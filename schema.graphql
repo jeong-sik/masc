@@ -563,6 +563,10 @@ type KeeperGroupsSnapshot {
   configuredKeeperNames: [String!]!
 }
 
+type KeeperProfileNotFound {
+  keeperName: String!
+}
+
 type McpClient implements Node {
   id: ID!
   name: String!
@@ -595,6 +599,7 @@ type Mutation {
   deletePatch(id: String!): DeletePatchResult!
   saveKeeperGroup(description: String!, goals: [String!]!, id: String!, instructions: String!, name: String!): SaveKeeperGroupResult!
   deleteKeeperGroup(id: String!): DeleteKeeperGroupResult!
+  setKeeperGroup(groupId: String, keeperName: String!): SetKeeperGroupResult!
 }
 
 interface Node {
@@ -640,6 +645,8 @@ type PatchbayCable {
   excludeActor: Boolean!
   gate: String
   lastDigest: String
+  lastSubjectKey: String
+  lastFiredAt: Float
 }
 
 type PatchbayGoalThroughput {
@@ -728,6 +735,7 @@ type PatchbaySnapshot {
   availableAddons: [PatchbayAddonPort!]!
   goalThroughput: PatchbayGoalThroughput!
   stateError: String
+  configuredKeeperNames: [String!]!
 }
 
 type PatchbaySwitchBranch {
@@ -936,6 +944,13 @@ union SavePatchResult = PatchAuthorityDenied | PatchValidationFailure | SavePatc
 
 type SavePatchSuccess {
   patch: PatchbayPatch!
+}
+
+union SetKeeperGroupResult = KeeperGroupNotFound | KeeperGroupValidationFailure | KeeperProfileNotFound | SetKeeperGroupSuccess
+
+type SetKeeperGroupSuccess {
+  keeperName: String!
+  groupId: String
 }
 
 type Task implements Node {

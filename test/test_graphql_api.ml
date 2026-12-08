@@ -4112,6 +4112,221 @@ let test_patchbay_rbac_and_get_mutation_rejection () =
     "unknown Mutation field rejected pre-execution" true
     (unknown_mut.status = `Bad_request)
 
+let gql_float_opt = function
+  | `Null -> None
+  | `Float f -> Some f
+  | `Int n -> Some (float_of_int n)
+  | other ->
+      Alcotest.failf "expected JSON float/int/null, got %s"
+        (Yojson.Safe.to_string other)
+
+(* 18. PatchbayCable.{lastSubjectKey,lastFiredAt}, PatchbaySnapshot.configuredKeeperNames,
+       and Mutation.setKeeperGroup (assign, unassign, missing group/profile,
+       validation, CanAdmin RBAC, GET rejection). *)
+let test_patchbay_cable_activity_and_set_keeper_group () =
+  with_workspace @@ fun ~base_path ~config ->
+  Alcotest.(check bool)
+    "field_permissions declares Mutation.setKeeperGroup with CanAdmin" true
+    (List.exists
+       (fun (p, f, pr) ->
+         p = "Mutation" && f = "setKeeperGroup" && pr = Masc_domain.CanAdmin)
+       Graphql_api.field_permissions);
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let groups_dir = Filename.concat config_root "groups" in
+  let patches_dir = Filename.concat config_root "patches" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p groups_dir;
+  mkdir_p patches_dir;
+  mkdir_p keepers_dir;
+  write_raw (Filename.concat groups_dir "builders.toml")
+    "[group]\nname = \"Builders\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  let keeper_path = Filename.concat keepers_dir "dev-one.toml" in
+  write_raw keeper_path
+    "[keeper]\nname = \"dev-one\"\ninstructions = \"Build cleanly\"\n";
+  write_raw (Filename.concat patches_dir "live-flow.toml")
+    "[patch]\nname = \"Live Flow\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-live\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"group:builders.in.dispatch_one\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-idle\"\nfrom = \"domain:verifier.out.verdict_approved\"\n\
+     to = \"keeper:dev-one.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  write_raw (Filename.concat config_root "patchbay-state.json")
+    {|{
+        "version": 1,
+        "next_seq": 2,
+        "join_arrivals": [],
+        "sample_hold_digests": [],
+        "turn_feedback_digests": [],
+        "cable_activity": [
+          {
+            "patch_id": "live-flow",
+            "cable_id": "c-live",
+            "subject_key": "task-123",
+            "digest": "task:8:task-123@2:r9",
+            "fired_at": 1700001234.5
+          }
+        ],
+        "group_rr_cursor": [],
+        "group_inboxes": []
+      }|};
+  let read_q =
+    {|{
+        patchbay {
+          stateError
+          configuredKeeperNames
+          groups { id members { name } }
+          patches {
+            id
+            cables { id lastDigest lastSubjectKey lastFiredAt }
+          }
+        }
+      }|}
+  in
+  let snap1 =
+    exec_ok ~config ~allow_mutations:false read_q
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  Alcotest.(check (option string))
+    "cable_activity state parses cleanly" None
+    (gql_string_opt (gql_member "stateError" snap1));
+  Alcotest.(check (list string))
+    "configuredKeeperNames exposed on PatchbaySnapshot" [ "dev-one" ]
+    (List.map gql_string (gql_list (gql_member "configuredKeeperNames" snap1)));
+  let cables =
+    gql_list (gql_member "patches" snap1)
+    |> List.hd |> gql_member "cables" |> gql_list
+  in
+  let find_cable cid =
+    List.find (fun c -> String.equal (gql_string (gql_member "id" c)) cid) cables
+  in
+  let c_live = find_cable "c-live" in
+  Alcotest.(check (option string))
+    "c-live lastDigest from cable_activity" (Some "task:8:task-123@2:r9")
+    (gql_string_opt (gql_member "lastDigest" c_live));
+  Alcotest.(check (option string))
+    "c-live lastSubjectKey" (Some "task-123")
+    (gql_string_opt (gql_member "lastSubjectKey" c_live));
+  Alcotest.(check (option (float 0.001)))
+    "c-live lastFiredAt" (Some 1700001234.5)
+    (gql_float_opt (gql_member "lastFiredAt" c_live));
+  let c_idle = find_cable "c-idle" in
+  Alcotest.(check (option string))
+    "c-idle lastSubjectKey null" None
+    (gql_string_opt (gql_member "lastSubjectKey" c_idle));
+  Alcotest.(check (option (float 0.001)))
+    "c-idle lastFiredAt null" None
+    (gql_float_opt (gql_member "lastFiredAt" c_idle));
+  (* Mutation.setKeeperGroup *)
+  let set_mut =
+    {|mutation SetKeeperGroup($keeperName: String!, $groupId: String) {
+        setKeeperGroup(keeperName: $keeperName, groupId: $groupId) {
+          __typename
+          ... on SetKeeperGroupSuccess { keeperName groupId }
+          ... on KeeperGroupNotFound { id }
+          ... on KeeperProfileNotFound { keeperName }
+          ... on KeeperGroupValidationFailure { reason }
+        }
+      }|}
+  in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let run_set ~caller ~keeper_name ~group_id =
+    let gid_json =
+      match group_id with None -> `Null | Some s -> `String s
+    in
+    exec_ok ~config ~caller
+      ~variables_json:
+        (`Assoc [ ("keeperName", `String keeper_name); ("groupId", gid_json) ])
+      set_mut
+  in
+  let denied =
+    run_set ~caller:worker ~keeper_name:"dev-one" ~group_id:(Some "builders")
+  in
+  Alcotest.(check bool)
+    "worker denied setKeeperGroup" true
+    (List.length (gql_list (gql_member "errors" denied)) >= 1);
+  let get_rej =
+    Graphql_api.handle_query ~config ~allow_mutations:false
+      ~query:
+        {|mutation { setKeeperGroup(keeperName: "dev-one", groupId: "builders") { __typename } }|}
+      ()
+  in
+  Alcotest.(check bool)
+    "GET rejects setKeeperGroup" true (get_rej.status = `Bad_request);
+  let bad_traversal =
+    run_set ~caller:admin ~keeper_name:"../escape" ~group_id:(Some "builders")
+    |> gql_member "data" |> gql_member "setKeeperGroup"
+  in
+  Alcotest.(check string)
+    "traversal keeperName rejected" "KeeperGroupValidationFailure"
+    (gql_string (gql_member "__typename" bad_traversal));
+  let blank_gid =
+    run_set ~caller:admin ~keeper_name:"dev-one" ~group_id:(Some "   ")
+    |> gql_member "data" |> gql_member "setKeeperGroup"
+  in
+  Alcotest.(check string)
+    "blank groupId rejected" "KeeperGroupValidationFailure"
+    (gql_string (gql_member "__typename" blank_gid));
+  let missing_profile =
+    run_set ~caller:admin ~keeper_name:"ghost-keeper" ~group_id:(Some "builders")
+    |> gql_member "data" |> gql_member "setKeeperGroup"
+  in
+  Alcotest.(check string)
+    "missing keeper profile" "KeeperProfileNotFound"
+    (gql_string (gql_member "__typename" missing_profile));
+  let missing_group =
+    run_set ~caller:admin ~keeper_name:"dev-one" ~group_id:(Some "no-such-group")
+    |> gql_member "data" |> gql_member "setKeeperGroup"
+  in
+  Alcotest.(check string)
+    "missing target group" "KeeperGroupNotFound"
+    (gql_string (gql_member "__typename" missing_group));
+  let assigned =
+    run_set ~caller:admin ~keeper_name:"dev-one" ~group_id:(Some "builders")
+    |> gql_member "data" |> gql_member "setKeeperGroup"
+  in
+  Alcotest.(check string)
+    "admin assigns keeper group" "SetKeeperGroupSuccess"
+    (gql_string (gql_member "__typename" assigned));
+  Alcotest.(check (option string))
+    "assigned groupId" (Some "builders")
+    (gql_string_opt (gql_member "groupId" assigned));
+  let snap2 =
+    exec_ok ~config ~allow_mutations:false read_q
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  let members2 =
+    gql_list (gql_member "groups" snap2)
+    |> List.hd |> gql_member "members" |> gql_list
+    |> List.map (fun m -> gql_string (gql_member "name" m))
+  in
+  Alcotest.(check (list string))
+    "snapshot cache invalidated immediately on assign" [ "dev-one" ] members2;
+  let unassigned =
+    run_set ~caller:admin ~keeper_name:"dev-one" ~group_id:None
+    |> gql_member "data" |> gql_member "setKeeperGroup"
+  in
+  Alcotest.(check string)
+    "admin unassigns keeper group" "SetKeeperGroupSuccess"
+    (gql_string (gql_member "__typename" unassigned));
+  Alcotest.(check (option string))
+    "unassigned groupId is null" None
+    (gql_string_opt (gql_member "groupId" unassigned));
+  let snap3 =
+    exec_ok ~config ~allow_mutations:false read_q
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  let members3 =
+    gql_list (gql_member "groups" snap3)
+    |> List.hd |> gql_member "members" |> gql_list
+  in
+  Alcotest.(check int)
+    "snapshot reflects unassign immediately" 0 (List.length members3)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -4216,5 +4431,7 @@ let () =
             `Quick test_patchbay_keeper_group_mutations
         ; test_case "patchbay field_permissions, RBAC narrowing, GET mutation rejection"
             `Quick test_patchbay_rbac_and_get_mutation_rejection
+        ; test_case "cable lastSubjectKey/lastFiredAt, configuredKeeperNames, setKeeperGroup"
+            `Quick test_patchbay_cable_activity_and_set_keeper_group
         ] )
     ]

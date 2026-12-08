@@ -77,6 +77,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Mutation", "deletePatch", Masc_domain.CanBroadcast)
   ; ("Mutation", "saveKeeperGroup", Masc_domain.CanAdmin)
   ; ("Mutation", "deleteKeeperGroup", Masc_domain.CanAdmin)
+  ; ("Mutation", "setKeeperGroup", Masc_domain.CanAdmin)
   ]
 
 (* ------------------------------------------------------------------------- *)
@@ -5964,6 +5965,10 @@ let patchbay_query_field, patchbay_mutation_fields =
       Result.map
         (fun live -> live.workspace_config)
         (authorize_entry ctx ~parent:"Mutation" ~field:"deleteKeeperGroup"))
+    ~authorize_keeper_group_assign:(fun ctx ->
+      Result.map
+        (fun live -> live.workspace_config)
+        (authorize_entry ctx ~parent:"Mutation" ~field:"setKeeperGroup"))
 
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"

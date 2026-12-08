@@ -141,6 +141,8 @@ type cable_view = {
   cable_exclude_actor : bool;
   cable_gate : string option;
   last_digest : string option;
+  last_subject_key : string option;
+  last_fired_at : float option;
 }
 
 type insert_view = {
@@ -201,6 +203,7 @@ type snapshot_view = {
   available_addons : addon_port_view list;
   goal_throughput : goal_throughput_view;
   state_error : string option;
+  configured_keeper_names : string list;
 }
 
 type group_has_members_view = {
@@ -228,6 +231,17 @@ type delete_group_outcome =
   | Delete_group_not_found of string
   | Delete_group_has_members of group_has_members_view
   | Delete_group_validation_failure of string
+
+type set_group_success_view = {
+  assigned_keeper_name : string;
+  assigned_group_id : string option;
+}
+
+type set_group_outcome =
+  | Set_group_ok of set_group_success_view
+  | Set_group_not_found of string
+  | Set_group_profile_not_found of string
+  | Set_group_validation_failure of string
 
 (* ------------------------------------------------------------------------- *)
 (* Formatting helpers (matching Patchbay_toml canonical syntax)              *)
@@ -633,6 +647,19 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
   let cables =
     List.map
       (fun (cable : Patchbay_signal.cable) ->
+        let last_digest, last_subject_key, last_fired_at =
+          match
+            Patchbay_engine.cable_last_activity state ~patch_id:doc.id
+              ~cable_id:cable.id
+          with
+          | Some (subject_key, digest, fired_at) ->
+              (Some digest, Some subject_key, fired_at)
+          | None ->
+              ( last_digest_for_cable ~state ~state_index ~patch_id:doc.id
+                  cable.id
+              , None
+              , None )
+        in
         {
           cable_view_id = cable.id;
           from_jack = Patchbay_toml.out_jack_to_string cable.from_jack;
@@ -641,8 +668,9 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
           when_filter = Patchbay_toml.filter_to_string cable.filter;
           cable_exclude_actor = cable.exclude_actor;
           cable_gate = Option.map Patchbay_toml.gate_to_string cable.gate;
-          last_digest =
-            last_digest_for_cable ~state ~state_index ~patch_id:doc.id cable.id;
+          last_digest;
+          last_subject_key;
+          last_fired_at;
         })
       doc.cables
   in
@@ -1121,6 +1149,7 @@ let load_snapshot ~(config : Workspace_utils.config)
     goal_throughput;
     state_error =
       Option.map (sanitize_host_paths ~base_path ~config_root ~access) state_error;
+    configured_keeper_names = configured_keepers;
   }
 
 (* ------------------------------------------------------------------------- *)
@@ -1407,6 +1436,92 @@ let delete_keeper_group ~(config : Workspace_utils.config) ~id :
           | Error (Keeper_group_config.Delete_io_error msg) ->
               Delete_group_validation_failure msg))
 
+let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
+    set_group_outcome =
+  let base_path = config.base_path in
+  let config_root = config_root_of config in
+  match Keeper_id.Keeper_name.of_string keeper_name with
+  | Error reason ->
+      Set_group_validation_failure
+        (Printf.sprintf "invalid keeper name %S: %s" keeper_name reason)
+  | Ok valid_keeper -> (
+      let valid_keeper_name = Keeper_id.Keeper_name.to_string valid_keeper in
+      let keeper_path =
+        Config_dir_resolver.keeper_toml_path_for_base_path ~base_path
+          valid_keeper_name
+      in
+      let profile_check =
+        match Unix.lstat keeper_path with
+        | exception Unix.Unix_error (code, _, _) ->
+            if code = Unix.ENOENT then Error `Not_found
+            else
+              Error
+                (`Validation
+                  (Printf.sprintf "cannot inspect keeper profile '%s': %s"
+                     valid_keeper_name (Unix.error_message code)))
+        | st ->
+            if st.Unix.st_kind <> Unix.S_REG then
+              Error
+                (`Validation
+                  (Printf.sprintf "keeper profile '%s' is not a regular file"
+                     valid_keeper_name))
+            else Ok ()
+      in
+      match profile_check with
+      | Error `Not_found -> Set_group_profile_not_found valid_keeper_name
+      | Error (`Validation reason) -> Set_group_validation_failure reason
+      | Ok () -> (
+          let edit_res =
+            match group_id with
+            | None -> Ok (("group", Keeper_toml_loader.Remove), None)
+            | Some raw ->
+                if String.equal (String.trim raw) "" then
+                  Error
+                    (`Validation
+                      "groupId must not be blank; pass null to unassign")
+                else (
+                  match Keeper_group_config.validate_id raw with
+                  | Error reason -> Error (`Validation reason)
+                  | Ok gid -> (
+                      match Keeper_group_config.load_one ~config_root ~id:gid with
+                      | Ok None ->
+                          Error (`Group_not_found (Keeper_group_config.id_to_string gid))
+                      | Error err ->
+                          Error
+                            (`Validation
+                              (Keeper_group_config.read_error_to_string err))
+                      | Ok (Some _) ->
+                          let gid_str = Keeper_group_config.id_to_string gid in
+                          Ok
+                            ( ( "group"
+                              , Keeper_toml_loader.Set
+                                  (Keeper_toml_loader.Toml_string gid_str) )
+                            , Some gid_str )))
+          in
+          match edit_res with
+          | Error (`Group_not_found missing_id) ->
+              Set_group_not_found missing_id
+          | Error (`Validation reason) -> Set_group_validation_failure reason
+          | Ok (field_edit, resolved_group_id) -> (
+              match
+                Keeper_toml_loader.edit_keeper_toml_fields_strict_staged
+                  ~path:keeper_path [ field_edit ]
+              with
+              | Ok () ->
+                  Keeper_types_profile.invalidate_keeper_profile_snapshots ();
+                  Set_group_ok
+                    {
+                      assigned_keeper_name = valid_keeper_name;
+                      assigned_group_id = resolved_group_id;
+                    }
+              | Error failure ->
+                  (match failure.stage with
+                  | Fs_compat.After_rename ->
+                      Keeper_types_profile.invalidate_keeper_profile_snapshots ()
+                  | Fs_compat.Before_rename -> ());
+                  Set_group_validation_failure
+                    (Fs_compat.atomic_replace_failure_to_string failure))))
+
 (* ------------------------------------------------------------------------- *)
 (* GraphQL schema wiring (invoked once at top level by Graphql_api)          *)
 (* ------------------------------------------------------------------------- *)
@@ -1419,7 +1534,9 @@ let make_fields (type ctx)
     ~(authorize_patch_delete :
        ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result)
     ~(authorize_group_write : ctx -> (Workspace_utils.config, string) result)
-    ~(authorize_group_delete : ctx -> (Workspace_utils.config, string) result) :
+    ~(authorize_group_delete : ctx -> (Workspace_utils.config, string) result)
+    ~(authorize_keeper_group_assign :
+       ctx -> (Workspace_utils.config, string) result) :
     (ctx, unit) Schema.field * (ctx, unit) Schema.field list =
   let member_status_typ =
     Schema.enum "PatchbayMemberStatus"
@@ -1678,6 +1795,14 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (c : cable_view) -> c.last_digest)
+        ; Schema.field "lastSubjectKey"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.last_subject_key)
+        ; Schema.field "lastFiredAt"
+            ~typ:Schema.float
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.last_fired_at)
         ]
   in
   let insert_typ =
@@ -1883,6 +2008,10 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.state_error)
+        ; Schema.field "configuredKeeperNames"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.configured_keeper_names)
         ]
   in
   (* Mutation union member object types *)
@@ -2037,6 +2166,47 @@ let make_fields (type ctx)
     Schema.add_type delete_keeper_group_result_typ
       keeper_group_validation_failure_typ
   in
+  let set_keeper_group_success_typ =
+    Schema.obj "SetKeeperGroupSuccess"
+      ~fields:
+        [ Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (v : set_group_success_view) ->
+              v.assigned_keeper_name)
+        ; Schema.field "groupId"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (v : set_group_success_view) ->
+              v.assigned_group_id)
+        ]
+  in
+  let keeper_profile_not_found_typ =
+    Schema.obj "KeeperProfileNotFound"
+      ~fields:
+        [ Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (keeper_name : string) -> keeper_name)
+        ]
+  in
+  let set_keeper_group_result_typ :
+      (ctx, [ `SetKeeperGroupResult ]) Schema.abstract_typ =
+    Schema.union "SetKeeperGroupResult"
+  in
+  let set_group_as_success =
+    Schema.add_type set_keeper_group_result_typ set_keeper_group_success_typ
+  in
+  let set_group_as_not_found =
+    Schema.add_type set_keeper_group_result_typ keeper_group_not_found_typ
+  in
+  let set_group_as_profile_not_found =
+    Schema.add_type set_keeper_group_result_typ keeper_profile_not_found_typ
+  in
+  let set_group_as_validation_failure =
+    Schema.add_type set_keeper_group_result_typ
+      keeper_group_validation_failure_typ
+  in
   let query_field =
     Schema.io_field "patchbay"
       ~typ:(Schema.non_null snapshot_typ)
@@ -2139,6 +2309,31 @@ let make_fields (type ctx)
                     delete_group_as_has_members conflict
                 | Delete_group_validation_failure reason ->
                     delete_group_as_validation_failure reason))
+    ; Schema.io_field "setKeeperGroup"
+        ~typ:(Schema.non_null set_keeper_group_result_typ)
+        ~args:
+          Arg.
+            [ arg "keeperName" ~typ:(non_null string)
+            ; arg "groupId" ~typ:string
+            ]
+        ~resolve:(fun info () keeper_name group_id ->
+          match authorize_keeper_group_assign info.ctx with
+          | Error msg -> Error msg
+          | Ok config ->
+              let outcome =
+                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                  (fun () ->
+                    set_keeper_group ~config ~keeper_name ~group_id)
+              in
+              Ok
+                (match outcome with
+                | Set_group_ok view -> set_group_as_success view
+                | Set_group_not_found missing_id ->
+                    set_group_as_not_found missing_id
+                | Set_group_profile_not_found missing_keeper ->
+                    set_group_as_profile_not_found missing_keeper
+                | Set_group_validation_failure reason ->
+                    set_group_as_validation_failure reason))
     ]
   in
   (query_field, mutation_fields)

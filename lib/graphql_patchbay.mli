@@ -28,8 +28,11 @@ val make_fields :
     ('ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result) ->
   authorize_group_write:('ctx -> (Workspace_utils.config, string) result) ->
   authorize_group_delete:('ctx -> (Workspace_utils.config, string) result) ->
+  authorize_keeper_group_assign:
+    ('ctx -> (Workspace_utils.config, string) result) ->
   ('ctx, unit) Graphql.Schema.field * ('ctx, unit) Graphql.Schema.field list
-(** Construct the [Query.patchbay] field and the four [Mutation] fields
-    ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup]).
+(** Construct the [Query.patchbay] field and the five [Mutation] fields
+    ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
+    [setKeeperGroup]).
     Must be invoked exactly once at top level when constructing the schema so
     every [Graphql.Schema.add_type] union registration executes once. *)

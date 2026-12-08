@@ -293,7 +293,9 @@ let run_keeper_cycle
     try
       Eio.Cancel.protect (fun () ->
         Keeper_registry.mark_turn_finished
-          ?outcome ~observation_token ~base_path:config.base_path meta.name)
+          ?outcome ~observation_token ~base_path:config.base_path meta.name);
+      Patchbay_runtime.on_keeper_turn_finished
+        ~base_path:config.base_path ~keeper_name:meta.name
     with
     | e -> (* cancel-guard-ok: the file write is protected from ambient cancellation. *)
       Log.Keeper.warn

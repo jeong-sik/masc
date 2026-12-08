@@ -1,0 +1,318 @@
+(** Stage 2 live runtime unit tests for [Masc.Patchbay_runtime]. *)
+
+module Patchbay_runtime = Masc.Patchbay_runtime
+module Workspace = Masc.Workspace
+
+let temp_dir () =
+  let dir = Filename.temp_file "test_patchbay_runtime_" "" in
+  Unix.unlink dir;
+  Unix.mkdir dir 0o755;
+  dir
+
+let cleanup_dir dir =
+  let rec rm path =
+    if Sys.file_exists path then
+      if Sys.is_directory path then begin
+        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
+        Unix.rmdir path
+      end else
+        Unix.unlink path
+  in
+  try rm dir with _ -> ()
+
+let rec mkdir_p path =
+  if path = "" || path = "/" || path = "." then ()
+  else if Sys.file_exists path then ()
+  else begin
+    mkdir_p (Filename.dirname path);
+    try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let write_raw path content =
+  mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun oc -> output_string oc content)
+
+let read_raw path =
+  In_channel.with_open_bin path In_channel.input_all
+
+let with_workspace f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_path)
+    (fun () ->
+      let config = Workspace_utils.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None);
+      let config_root =
+        Config_dir_resolver.config_root_path_for_base_path ~base_path
+      in
+      f ~base_path ~config_root ~config)
+
+let json_member key = function
+  | `Assoc fields -> (
+      match List.assoc_opt key fields with Some v -> v | None -> `Null)
+  | other ->
+      Alcotest.failf "expected JSON object for %S, got %s" key
+        (Yojson.Safe.to_string other)
+
+let json_string = function
+  | `String s -> s
+  | other ->
+      Alcotest.failf "expected JSON string, got %s"
+        (Yojson.Safe.to_string other)
+
+let json_list = function
+  | `List items -> items
+  | other ->
+      Alcotest.failf "expected JSON list, got %s" (Yojson.Safe.to_string other)
+
+let read_schedules config =
+  match Schedule_store.read_state_result config with
+  | Ok st -> st.schedules
+  | Error err ->
+      Alcotest.failf "Schedule_store.read_state_result failed: %s"
+        (Schedule_store.read_error_to_string err)
+
+let test_tick_due_at_and_carry_path () =
+  Alcotest.(check (float 0.001))
+    "exact 300s boundary unchanged" 600.0 (Patchbay_runtime.tick_due_at 600.0);
+  Alcotest.(check (float 0.001))
+    "rounds up to next 5-min grid" 900.0 (Patchbay_runtime.tick_due_at 601.5);
+  (match
+     Patchbay_runtime.carry_file_path ~config_root:"/tmp/cfg"
+       ~keeper_name:"../escape"
+   with
+  | Error _ -> ()
+  | Ok p -> Alcotest.failf "expected traversal rejection, got %s" p);
+  match
+    Patchbay_runtime.carry_file_path ~config_root:"/tmp/cfg"
+      ~keeper_name:"alpha"
+  with
+  | Ok p ->
+      Alcotest.(check string)
+        "valid carry path" "/tmp/cfg/patchbay-carry/alpha.json" p
+  | Error err -> Alcotest.fail err
+
+let test_emit_trigger_wake_modes_and_persistence () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let patch_path = Filename.concat (Filename.concat config_root "patches") "wakes.toml" in
+  write_raw patch_path
+    "[patch]\nname = \"Wake Modes\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-now\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-tick\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:beta.in.inbox\"\nwake = \"at_tick\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-carry\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:gamma.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let now = 1_700_000_050.0 in
+  let env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "ev-wake-1";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = "task-42";
+      fact = Patchbay_signal.Task_submitted;
+      refs =
+        [
+          {
+            Patchbay_signal.kind = Patchbay_signal.Task_ref;
+            id = "task-42";
+            revision_digest = "rev-1";
+          };
+        ];
+      actor = Some "submitter";
+    }
+  in
+  let effects =
+    match Patchbay_runtime.emit_trigger ~config ~now env with
+    | Ok effs -> effs
+    | Error err -> Alcotest.failf "emit_trigger failed: %s" err
+  in
+  Alcotest.(check int) "3 Wake_keeper effects dispatched" 3 (List.length effects);
+  (* Durable patchbay-state.json exists and records cable_last_activity with now_unix. *)
+  let state_path = Patchbay_runtime.state_file_path ~config_root in
+  Alcotest.(check bool) "state file created" true (Sys.file_exists state_path);
+  let persisted =
+    match Patchbay_engine.state_of_yojson (Yojson.Safe.from_string (read_raw state_path)) with
+    | Ok st -> st
+    | Error err -> Alcotest.failf "state_of_yojson failed: %s" err
+  in
+  (match
+     Patchbay_engine.cable_last_activity persisted ~patch_id:"wakes"
+       ~cable_id:"c-now"
+   with
+  | Some (subj, _digest, Some fired_at) ->
+      Alcotest.(check string) "activity subject" "task-42" subj;
+      Alcotest.(check (float 0.001)) "activity fired_at" now fired_at
+  | Some (_, _, None) -> Alcotest.fail "expected Some fired_at"
+  | None -> Alcotest.fail "expected cable_last_activity for c-now");
+  (* Only Wake_now and Wake_at_tick create durable schedules (Wake_carry does not). *)
+  let schedules = read_schedules config in
+  Alcotest.(check int) "2 schedules created (no schedule for Wake_carry)" 2
+    (List.length schedules);
+  let due_times =
+    List.map (fun (r : Schedule_domain.schedule_request) -> r.due_at) schedules
+    |> List.sort Float.compare
+  in
+  let expected_tick = Patchbay_runtime.tick_due_at now in
+  Alcotest.(check (list (float 0.001)))
+    "Wake_now = now, Wake_at_tick = 5-min grid"
+    [ now; expected_tick ] due_times;
+  List.iter
+    (fun (r : Schedule_domain.schedule_request) ->
+      Alcotest.(check bool)
+        "source is System_request" true
+        (r.source = Schedule_domain.System_request);
+      Alcotest.(check bool)
+        "recurrence is One_shot" true
+        (r.recurrence = Schedule_domain.One_shot))
+    schedules;
+  (* Wake_carry wrote durable receipt under patchbay-carry/gamma.json. *)
+  let carry_path =
+    match Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"gamma" with
+    | Ok p -> p
+    | Error err -> Alcotest.fail err
+  in
+  Alcotest.(check bool) "carry file created" true (Sys.file_exists carry_path);
+  let carry_doc = Yojson.Safe.from_string (read_raw carry_path) in
+  let items = json_list (json_member "items" carry_doc) in
+  Alcotest.(check int) "1 carry item persisted" 1 (List.length items);
+  Alcotest.(check string)
+    "carry item cable_id" "c-carry"
+    (json_string (json_member "cable_id" (List.hd items)))
+
+let test_on_keeper_idle_drains_group_inbox () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let groups_dir = Filename.concat config_root "groups" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  write_raw (Filename.concat groups_dir "reviewers.toml")
+    "[group]\nname = \"Reviewers\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  write_raw (Filename.concat keepers_dir "rev-a.toml")
+    "[keeper]\nname = \"rev-a\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
+  let state_path = Patchbay_runtime.state_file_path ~config_root in
+  write_raw state_path
+    {|{
+        "version": 1,
+        "next_seq": 2,
+        "join_arrivals": [],
+        "sample_hold_digests": [],
+        "turn_feedback_digests": [],
+        "group_rr_cursor": [],
+        "group_inboxes": [
+          {
+            "group_id": "reviewers",
+            "items": [
+              {
+                "item_id": "item-1",
+                "group_id": "reviewers",
+                "envelope": {
+                  "event_id": "ev-inbox-1",
+                  "source": { "kind": "domain", "source": "tasks" },
+                  "subject_key": "task-99",
+                  "fact": { "kind": "task_submitted" },
+                  "refs": [],
+                  "actor": "author-b"
+                },
+                "wake": "now",
+                "exclude_actor": "author-b",
+                "cable_id": "c-rev"
+              }
+            ]
+          }
+        ]
+      }|};
+  let now = 1_700_000_600.0 in
+  Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a";
+  let schedules = read_schedules config in
+  Alcotest.(check int) "drained inbox item enqueues 1 wake" 1
+    (List.length schedules);
+  let gid =
+    match Keeper_group_config.validate_id "reviewers" with
+    | Ok g -> g
+    | Error e -> Alcotest.fail e
+  in
+  let after_state =
+    match Patchbay_engine.state_of_yojson (Yojson.Safe.from_string (read_raw state_path)) with
+    | Ok st -> st
+    | Error e -> Alcotest.fail e
+  in
+  Alcotest.(check int)
+    "group inbox empty after drain" 0
+    (List.length (Patchbay_engine.group_inbox after_state ~group_id:gid))
+
+let test_corrupt_state_refused_without_overwrite () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let state_path = Patchbay_runtime.state_file_path ~config_root in
+  let corrupt = "{corrupt-patchbay-state" in
+  write_raw state_path corrupt;
+  let env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "ev-corrupt";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = "task-1";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [];
+      actor = None;
+    }
+  in
+  (match Patchbay_runtime.emit_trigger ~config ~now:1_700_000_100.0 env with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected Error on corrupt patchbay-state.json");
+  Alcotest.(check string) "corrupt file untouched" corrupt (read_raw state_path)
+
+let test_install_chains_prior_task_transition_hook () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let patch_path = Filename.concat (Filename.concat config_root "patches") "hook.toml" in
+  write_raw patch_path
+    "[patch]\nname = \"Hook\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-hook\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:watcher.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let prior_calls = ref 0 in
+  let saved = Atomic.get Workspace_hooks.observe_task_transition_fn in
+  Fun.protect
+    ~finally:(fun () ->
+      Atomic.set Workspace_hooks.observe_task_transition_fn saved)
+    (fun () ->
+      Atomic.set Workspace_hooks.observe_task_transition_fn
+        (fun _cfg ~agent_name:_ ~task_id:_ ~transition:_ ~details:_ ->
+          incr prior_calls);
+      Patchbay_runtime.install ();
+      (* Idempotent second call must not double-wrap. *)
+      Patchbay_runtime.install ();
+      (Atomic.get Workspace_hooks.observe_task_transition_fn)
+        config ~agent_name:"worker-1" ~task_id:"task-7"
+        ~transition:Masc_domain.Submit_for_verification ~details:`Null;
+      Alcotest.(check int) "prior hook invoked exactly once" 1 !prior_calls;
+      let carry_path =
+        match
+          Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"watcher"
+        with
+        | Ok p -> p
+        | Error e -> Alcotest.fail e
+      in
+      Alcotest.(check bool)
+        "chained hook wrote carry receipt" true (Sys.file_exists carry_path))
+
+let () =
+  Alcotest.run "Patchbay_runtime"
+    [ ( "helpers"
+      , [ Alcotest.test_case "tick grid and carry path validation" `Quick
+            test_tick_due_at_and_carry_path
+        ] )
+    ; ( "routing"
+      , [ Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"
+            `Quick test_emit_trigger_wake_modes_and_persistence
+        ; Alcotest.test_case "on_keeper_idle drains durable group inbox" `Quick
+            test_on_keeper_idle_drains_group_inbox
+        ; Alcotest.test_case "corrupt patchbay-state.json refused without overwrite"
+            `Quick test_corrupt_state_refused_without_overwrite
+        ; Alcotest.test_case "install chains prior observe_task_transition_fn"
+            `Quick test_install_chains_prior_task_transition_hook
+        ] )
+    ]

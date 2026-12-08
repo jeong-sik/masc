@@ -13,10 +13,10 @@
     [taskLoop(window: TaskLoopWindow!) : TaskLoopResult!],
     [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
     [tasks : TasksResult!], and [patchbay : PatchbaySnapshot!]) and [Mutation]
-    ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup]),
-    built with closed-sum enums and unions (no payload-carrying enum types,
-    no flat status strings). Mutations are rejected whenever
-    [~allow_mutations:false] (GET requests).
+    ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
+    [setKeeperGroup]), built with closed-sum enums and unions (no
+    payload-carrying enum types, no flat status strings). Mutations are
+    rejected whenever [~allow_mutations:false] (GET requests).
 
     SDL output ({!sdl}) and pre-execution document validation
     ({!validate_document}) derive directly from the schema's own [__schema]

@@ -1225,6 +1225,8 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
     Log.Backend.info "Board: JSONL default backend";
     Board_metric_hooks_adapter.install ();
     Workspace_metric_hooks.install ();
+    Patchbay_runtime.install ();
+    Patchbay_runtime.register_active_config config;
     Atomic.set
       Workspace_hooks.get_verifier_exact_lane_slots_fn
       Runtime.verifier_exact_lane_slots;

@@ -5587,6 +5587,11 @@
  (modules test_patchbay_core)
  (libraries alcotest yojson masc.patchbay fs_compat unix))
 
+(test
+ (name test_patchbay_runtime)
+ (modules test_patchbay_runtime)
+ (libraries masc_test_deps masc.patchbay masc_schedule))
+
 
 (rule
  (alias runtest)

@@ -1,0 +1,980 @@
+module StringMap = Map.Make (String)
+
+let tick_grid_sec = 300.0
+let sse_event_type = "patchbay_updated"
+
+(* Per-process serializer for patchbay-state.json read-step-write cycles and
+   patchbay-carry/<keeper>.json read-append-write cycles. Uses Stdlib.Mutex so
+   callers both inside and outside Eio_main.run work safely; external effects
+   (schedule creation, lane-addon RPC, SSE) always run outside the lock. *)
+let state_mutex = Stdlib.Mutex.create ()
+let carry_mutex = Stdlib.Mutex.create ()
+let installed : bool Atomic.t = Atomic.make false
+let active_config : Workspace.config option Atomic.t = Atomic.make None
+let event_seq : int Atomic.t = Atomic.make 0
+
+let next_event_id ~prefix =
+  let n = Atomic.fetch_and_add event_seq 1 + 1 in
+  Printf.sprintf "pb-%s-%d" prefix n
+
+let tick_due_at now = Float.ceil (now /. tick_grid_sec) *. tick_grid_sec
+
+let config_root_of (config : Workspace.config) =
+  (Config_dir_resolver.resolve_for_base_path ~base_path:config.base_path)
+    .config_root
+    .path
+
+let state_file_path ~config_root =
+  Filename.concat config_root "patchbay-state.json"
+
+let carry_dir_path ~config_root =
+  Filename.concat config_root "patchbay-carry"
+
+let carry_file_path ~config_root ~keeper_name =
+  match Keeper_id.Keeper_name.of_string keeper_name with
+  | Error reason ->
+      Error (Printf.sprintf "invalid keeper_name %S: %s" keeper_name reason)
+  | Ok valid ->
+      let fname = Keeper_id.Keeper_name.to_string valid ^ ".json" in
+      Ok (Filename.concat (carry_dir_path ~config_root) fname)
+
+(* ------------------------------------------------------------------------- *)
+(* Exhaustive Yojson.Safe.t helpers (never open Yojson.Safe.Util)            *)
+(* ------------------------------------------------------------------------- *)
+
+let json_assoc_opt = function
+  | `Assoc fields -> Some fields
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      None
+
+let json_string_opt = function
+  | `String s -> Some s
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+      None
+
+let json_list_opt = function
+  | `List items -> Some items
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
+      None
+
+(* ------------------------------------------------------------------------- *)
+(* Formatting helpers                                                        *)
+(* ------------------------------------------------------------------------- *)
+
+let trigger_fact_to_string = function
+  | Patchbay_signal.Turn_opened -> "turn_opened"
+  | Patchbay_signal.Tool_called { tool_name } -> "tool_called:" ^ tool_name
+  | Patchbay_signal.Tool_succeeded { tool_name } ->
+      "tool_succeeded:" ^ tool_name
+  | Patchbay_signal.Tool_failed { tool_name } -> "tool_failed:" ^ tool_name
+  | Patchbay_signal.Turn_closed -> "turn_closed"
+  | Patchbay_signal.Task_submitted -> "task_submitted"
+  | Patchbay_signal.Task_transitioned { to_status } ->
+      "task_transitioned:" ^ to_status
+  | Patchbay_signal.Goal_phase_changed { to_phase } ->
+      "goal_phase_changed:" ^ to_phase
+  | Patchbay_signal.Verification_verdict verdict ->
+      "verification_verdict:" ^ Patchbay_signal.verdict_to_string verdict
+  | Patchbay_signal.Artifact_published -> "artifact_published"
+  | Patchbay_signal.Addon_output_committed { output_id } ->
+      "addon_output_committed:" ^ output_id
+  | Patchbay_signal.Addon_action_completed { action_id } ->
+      "addon_action_completed:" ^ action_id
+  | Patchbay_signal.Group_all_idle -> "group_all_idle"
+  | Patchbay_signal.Patch_stalled -> "patch_stalled"
+  | Patchbay_signal.Barrier_released -> "barrier_released"
+  | Patchbay_signal.Quorum_settled -> "quorum_settled"
+
+let payload_ref_to_yojson (ref_ : Patchbay_signal.payload_ref) : Yojson.Safe.t =
+  `Assoc
+    [ ("kind", `String (Patchbay_signal.payload_ref_kind_to_string ref_.kind))
+    ; ("id", `String ref_.id)
+    ; ("revision_digest", `String ref_.revision_digest)
+    ]
+
+(* ------------------------------------------------------------------------- *)
+(* Atomic file I/O                                                           *)
+(* ------------------------------------------------------------------------- *)
+
+let is_enoent_path path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (code, _, _) -> code = Unix.ENOENT
+  | (_ : Unix.stats) -> false
+
+type file_read =
+  | Absent
+  | Present of string
+  | Read_failed of string
+
+let read_regular_file path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (code, _, _) ->
+      if code = Unix.ENOENT then Absent
+      else
+        Read_failed
+          (Printf.sprintf "stat %s: %s" path (Unix.error_message code))
+  | st ->
+      if st.Unix.st_kind <> Unix.S_REG then
+        Read_failed (Printf.sprintf "%s is not a regular file" path)
+      else (
+        match Fs_compat.load_file path with
+        | content -> Present content
+        | exception Unix.Unix_error (code, _, _) ->
+            if code = Unix.ENOENT then Absent
+            else
+              Read_failed
+                (Printf.sprintf "read %s: %s" path (Unix.error_message code))
+        | exception Sys_error msg ->
+            if is_enoent_path path then Absent else Read_failed msg)
+
+let ensure_dir dir =
+  match Fs_compat.mkdir_p dir with
+  | () -> Ok ()
+  | exception Unix.Unix_error (code, _, _) ->
+      Error (Printf.sprintf "mkdir %s: %s" dir (Unix.error_message code))
+  | exception Sys_error msg -> Error msg
+
+let load_state_unlocked ~config_root : (Patchbay_engine.state, string) result =
+  let path = state_file_path ~config_root in
+  match read_regular_file path with
+  | Absent -> Ok Patchbay_engine.empty_state
+  | Read_failed detail -> Error detail
+  | Present content -> (
+      match Safe_ops.parse_json_safe ~context:"patchbay-state.json" content with
+      | Error detail -> Error detail
+      | Ok json -> Patchbay_engine.state_of_yojson json)
+
+let save_state_unlocked ~config_root (state_json : Yojson.Safe.t) :
+    (unit, string) result =
+  match ensure_dir config_root with
+  | Error _ as err -> err
+  | Ok () ->
+      let path = state_file_path ~config_root in
+      let body = Yojson.Safe.pretty_to_string state_json ^ "\n" in
+      Fs_compat.save_file_atomic_strict path body
+
+(* ------------------------------------------------------------------------- *)
+(* Live workspace snapshots for routing                                      *)
+(* ------------------------------------------------------------------------- *)
+
+let keeper_status ~base_path keeper_name : Patchbay_engine.member_status =
+  match Keeper_registry.get ~base_path keeper_name with
+  | None -> Patchbay_engine.Member_idle
+  | Some (entry : Keeper_registry.registry_entry) -> (
+      match
+        (entry.current_turn_observation, Atomic.get entry.current_turn_switch)
+      with
+      | Some _, _ | _, Some _ -> Patchbay_engine.Member_busy
+      | None, None ->
+          if Atomic.get entry.waiting_for_inference then
+            Patchbay_engine.Member_busy
+          else Patchbay_engine.Member_idle)
+
+let load_group_table ~config_root =
+  let scan = Keeper_group_config.scan_dir ~config_root in
+  let tbl = Hashtbl.create (max 4 (List.length scan.groups)) in
+  let valid_ids =
+    List.fold_left
+      (fun acc (gid, res) ->
+        Hashtbl.replace tbl gid res;
+        match res with Ok _ -> gid :: acc | Error _ -> acc)
+      [] scan.groups
+    |> List.rev
+  in
+  (tbl, valid_ids)
+
+let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
+  let group_table, valid_ids = load_group_table ~config_root in
+  let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  let names = Keeper_types_profile.snapshot_configured_keeper_names snap in
+  let by_group =
+    List.fold_left
+      (fun acc keeper_name ->
+        match
+          Keeper_types_profile.snapshot_keeper_declaration snap keeper_name
+        with
+        | Error _ -> acc
+        | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
+            match
+              Keeper_group_config.resolve_membership ~groups:group_table
+                ~raw_group:decl.declared_group
+            with
+            | Keeper_group_config.Member group ->
+                let gid_str = Keeper_group_config.id_to_string group.id in
+                let st = keeper_status ~base_path keeper_name in
+                StringMap.update gid_str
+                  (function
+                    | None -> Some [ (keeper_name, st) ]
+                    | Some prev -> Some ((keeper_name, st) :: prev))
+                  acc
+            | Keeper_group_config.No_group
+            | Keeper_group_config.Missing_group _
+            | Keeper_group_config.Invalid_group_reference _
+            | Keeper_group_config.Unreadable_group _ ->
+                acc))
+      StringMap.empty names
+  in
+  List.map
+    (fun gid ->
+      let gid_str = Keeper_group_config.id_to_string gid in
+      let members =
+        Option.value ~default:[] (StringMap.find_opt gid_str by_group)
+        |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+      in
+      { Patchbay_engine.group_id = gid; members })
+    valid_ids
+
+let make_eval_gate ~(config : Workspace.config)
+    ~(rosters : Patchbay_engine.group_roster list) :
+    Patchbay_signal.gate_condition -> bool =
+  let goals_cache = ref None in
+  let approvals_clear_cache = ref None in
+  let load_goals () =
+    match !goals_cache with
+    | Some m -> m
+    | None ->
+        let m =
+          match Goal_store.list_goals_result config () with
+          | Error _ -> StringMap.empty
+          | Ok goals ->
+              List.fold_left
+                (fun acc (g : Goal_store.goal) -> StringMap.add g.id g acc)
+                StringMap.empty goals
+        in
+        goals_cache := Some m;
+        m
+  in
+  let approvals_clear () =
+    match !approvals_clear_cache with
+    | Some b -> b
+    | None ->
+        let b =
+          match
+            Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+              ~base_path:config.base_path
+          with
+          | Ok [] -> true
+          | Ok (_ :: _) | Error _ -> false
+        in
+        approvals_clear_cache := Some b;
+        b
+  in
+  let group_has_idle gid =
+    match
+      List.find_opt
+        (fun (r : Patchbay_engine.group_roster) ->
+          Keeper_group_config.equal_id r.group_id gid)
+        rosters
+    with
+    | None -> false
+    | Some r ->
+        List.exists
+          (fun (_, st) ->
+            match st with
+            | Patchbay_engine.Member_idle -> true
+            | Patchbay_engine.Member_busy -> false)
+          r.members
+  in
+  let rec eval = function
+    | Patchbay_signal.Gate_const b -> b
+    | Patchbay_signal.Gate_goal_phase_is { goal_id; phase } -> (
+        match StringMap.find_opt goal_id (load_goals ()) with
+        | None -> false
+        | Some (goal : Goal_store.goal) ->
+            let expected = String.lowercase_ascii (String.trim phase) in
+            let current =
+              Goal_phase.Kind.to_string (Goal_phase.kind goal.phase)
+            in
+            String.equal current expected)
+    | Patchbay_signal.Gate_group_has_idle gid -> group_has_idle gid
+    | Patchbay_signal.Gate_approval_clear -> approvals_clear ()
+    | Patchbay_signal.Gate_all conds -> List.for_all eval conds
+    | Patchbay_signal.Gate_not inner -> not (eval inner)
+  in
+  eval
+
+let make_owner_of_subject ~(config : Workspace.config) :
+    subject_key:string -> string option =
+  let tasks_cache = ref None in
+  let load_tasks () =
+    match !tasks_cache with
+    | Some m -> m
+    | None ->
+        let m =
+          Workspace.get_tasks_safe config
+          |> List.fold_left
+               (fun acc (task : Masc_domain.task) ->
+                 match Masc_domain.task_performer_of_status task.task_status with
+                 | Some performer -> StringMap.add task.id performer acc
+                 | None -> acc)
+               StringMap.empty
+        in
+        tasks_cache := Some m;
+        m
+  in
+  fun ~subject_key -> StringMap.find_opt subject_key (load_tasks ())
+
+(* ------------------------------------------------------------------------- *)
+(* Effect executors (run strictly outside state_mutex)                       *)
+(* ------------------------------------------------------------------------- *)
+
+let broadcast_patchbay_updated ~effect_count =
+  try
+    Sse.broadcast ~about:Sse_about.Workspace
+      (`Assoc
+        [ ("type", `String sse_event_type)
+        ; ("effect_count", `Int effect_count)
+        ])
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+      Log.Keeper.warn "patchbay_runtime: SSE broadcast failed: %s"
+        (Printexc.to_string exn)
+
+let build_wake_payload ~keeper_name ~cable_id
+    ~(envelope : Patchbay_signal.trigger_envelope) =
+  let source_str = Patchbay_signal.module_addr_to_string envelope.source in
+  let fact_str = trigger_fact_to_string envelope.fact in
+  let digest = Patchbay_signal.envelope_revision_digest envelope in
+  let title = Printf.sprintf "Patchbay signal: %s (%s)" cable_id fact_str in
+  let message =
+    Printf.sprintf
+      "Patchbay cable %s routed %s from %s for subject %s (event_id=%s, \
+       digest=%s)."
+      cable_id fact_str source_str envelope.subject_key envelope.event_id digest
+  in
+  let base_payload =
+    `Assoc
+      [ ("kind", `String Schedule_supported_kinds.keeper_wake)
+      ; ( "body"
+        , `Assoc
+            [ ("keeper_name", `String keeper_name)
+            ; ("title", `String title)
+            ; ("message", `String message)
+            ] )
+      ]
+  in
+  match
+    Schedule_payload_projection.set_keeper_wake_result_delivery
+      ~payload:base_payload ~channel:None
+  with
+  | Error _ as err -> err
+  | Ok payload -> (
+      match
+        Schedule_payload_projection.validate_request_payload_for_creation_detailed
+          ~payload
+      with
+      | Ok () -> Ok payload
+      | Error rej ->
+          Error
+            (Schedule_payload_projection.creation_rejection_message rej))
+
+let schedule_id_for_wake ~keeper_name ~cable_id ~event_id ~due_at =
+  let key =
+    Printf.sprintf "%s|%s|%s|%.0f" keeper_name cable_id event_id due_at
+  in
+  let hex = Digest.to_hex (Digest.string key) in
+  "patchbay-wake-" ^ String.sub hex 0 24
+
+let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
+    ~cable_id ~(envelope : Patchbay_signal.trigger_envelope) =
+  match build_wake_payload ~keeper_name ~cable_id ~envelope with
+  | Error detail ->
+      Log.Keeper.warn
+        "patchbay_runtime: invalid wake payload keeper=%s cable=%s: %s"
+        keeper_name cable_id detail
+  | Ok payload -> (
+      let actor : Schedule_domain.actor =
+        {
+          id = "patchbay:" ^ cable_id;
+          kind = Schedule_domain.System;
+          display_name = Some "Patchbay Runtime";
+        }
+      in
+      let schedule_id =
+        schedule_id_for_wake ~keeper_name ~cable_id ~event_id:envelope.event_id
+          ~due_at
+      in
+      let runner_tick_sec =
+        Env_config_runtime_services.ScheduleRunner.interval_sec
+      in
+      let create_fn () =
+        Schedule_service.create config ~now ~runner_tick_sec ~schedule_id
+          ~requested_at:now ~requested_by:actor ~scheduled_by:actor ~due_at
+          ~payload ~source:Schedule_domain.System_request
+          ~recurrence:Schedule_domain.One_shot ()
+      in
+      match
+        Keeper_schedule_creation_admission.run config ~keeper_name create_fn
+      with
+      | Ok (_ : Schedule_domain.schedule_request) -> ()
+      | Error ((Schedule_service.Store_error store_err) as err) -> (
+          match store_err with
+          | Schedule_store.Schedule_already_exists -> ()
+          | Schedule_store.Schedule_not_found
+          | Schedule_store.Not_schedule_owner _
+          | Schedule_store.Invalid_initial_status _
+          | Schedule_store.Transition_refused _
+          | Schedule_store.Changed_due_already_past _
+          | Schedule_store.Interval_below_runner_tick _
+          | Schedule_store.Expiry_before_reachable_due _
+          | Schedule_store.Running_wake_absent _
+          | Schedule_store.Running_wake_settled _
+          | Schedule_store.Schedule_not_due_candidate
+          | Schedule_store.Running_attempt_superseded _
+          | Schedule_store.Running_attempt_unavailable _
+          | Schedule_store.Stale_instance _
+          | Schedule_store.Queued_wake_withdrawal_failed _
+          | Schedule_store.Persistence_failed _
+          | Schedule_store.Primary_ledger_unavailable _
+          | Schedule_store.Corrupt_ledger _ ->
+              Log.Keeper.warn
+                "patchbay_runtime: wake schedule failed keeper=%s cable=%s \
+                 schedule_id=%s: %s"
+                keeper_name cable_id schedule_id
+                (Schedule_service.service_error_to_string err))
+      | Error
+          (( Schedule_service.Invalid_request _
+           | Schedule_service.Creation_rejected _
+           | Schedule_service.Due_already_past _ ) as err) ->
+          Log.Keeper.warn
+            "patchbay_runtime: wake schedule failed keeper=%s cable=%s \
+             schedule_id=%s: %s"
+            keeper_name cable_id schedule_id
+            (Schedule_service.service_error_to_string err))
+
+let carry_entry_matches ~cable_id ~event_id entry =
+  match json_assoc_opt entry with
+  | None -> false
+  | Some fields -> (
+      match
+        ( Option.bind (List.assoc_opt "cable_id" fields) json_string_opt
+        , Option.bind (List.assoc_opt "event_id" fields) json_string_opt )
+      with
+      | Some c, Some e -> String.equal c cable_id && String.equal e event_id
+      | Some _, None | None, Some _ | None, None -> false)
+
+let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
+    ~(envelope : Patchbay_signal.trigger_envelope) : (unit, string) result =
+  match carry_file_path ~config_root ~keeper_name with
+  | Error _ as err -> err
+  | Ok path ->
+      Stdlib.Mutex.protect carry_mutex (fun () ->
+          let existing_res =
+            match read_regular_file path with
+            | Absent -> Ok []
+            | Read_failed detail -> Error detail
+            | Present content -> (
+                match
+                  Safe_ops.parse_json_safe ~context:"patchbay-carry" content
+                with
+                | Error detail -> Error detail
+                | Ok json -> (
+                    match json_assoc_opt json with
+                    | None ->
+                        Error
+                          (Printf.sprintf "%s: carry root must be a JSON object"
+                             path)
+                    | Some fields -> (
+                        match
+                          Option.bind
+                            (List.assoc_opt "items" fields)
+                            json_list_opt
+                        with
+                        | Some items -> Ok items
+                        | None ->
+                            Error
+                              (Printf.sprintf
+                                 "%s: carry object missing 'items' array" path))))
+          in
+          match existing_res with
+          | Error _ as err -> err
+          | Ok existing ->
+              if
+                List.exists
+                  (carry_entry_matches ~cable_id ~event_id:envelope.event_id)
+                  existing
+              then Ok ()
+              else
+                let entry : Yojson.Safe.t =
+                  `Assoc
+                    [ ("cable_id", `String cable_id)
+                    ; ("event_id", `String envelope.event_id)
+                    ; ( "source"
+                      , `String
+                          (Patchbay_signal.module_addr_to_string envelope.source)
+                      )
+                    ; ("subject_key", `String envelope.subject_key)
+                    ; ("fact", `String (trigger_fact_to_string envelope.fact))
+                    ; ( "revision_digest"
+                      , `String
+                          (Patchbay_signal.envelope_revision_digest envelope) )
+                    ; ( "refs"
+                      , `List (List.map payload_ref_to_yojson envelope.refs) )
+                    ; ( "actor"
+                      , match envelope.actor with
+                        | None -> `Null
+                        | Some a -> `String a )
+                    ; ("recorded_at", `Float now)
+                    ]
+                in
+                let doc : Yojson.Safe.t =
+                  `Assoc
+                    [ ("version", `Int 1)
+                    ; ("keeper_name", `String keeper_name)
+                    ; ("items", `List (existing @ [ entry ]))
+                    ]
+                in
+                (match ensure_dir (carry_dir_path ~config_root) with
+                | Error _ as err -> err
+                | Ok () ->
+                    Fs_compat.save_file_atomic_strict path
+                      (Yojson.Safe.pretty_to_string doc ^ "\n")))
+
+let matching_live_instance_ids ~run_id ~installation_id (snap_json : Yojson.Safe.t)
+    : string list =
+  match json_assoc_opt snap_json with
+  | None -> []
+  | Some top -> (
+      match Option.bind (List.assoc_opt "instances" top) json_list_opt with
+      | None -> []
+      | Some instances ->
+          List.filter_map
+            (fun inst ->
+              match json_assoc_opt inst with
+              | None -> None
+              | Some fields ->
+                  let is_live =
+                    match
+                      Option.bind
+                        (List.assoc_opt "runtime_presence" fields)
+                        json_string_opt
+                    with
+                    | Some "live" -> true
+                    | Some _ | None -> false
+                  in
+                  let same_run =
+                    match
+                      Option.bind
+                        (List.assoc_opt "run_id" fields)
+                        json_string_opt
+                    with
+                    | Some r -> String.equal r run_id
+                    | None -> false
+                  in
+                  let same_inst =
+                    match
+                      Option.bind
+                        (List.assoc_opt "configuration" fields)
+                        json_assoc_opt
+                    with
+                    | Some cfg -> (
+                        match
+                          Option.bind
+                            (List.assoc_opt "id" cfg)
+                            json_string_opt
+                        with
+                        | Some id -> String.equal id installation_id
+                        | None -> false)
+                    | None -> false
+                  in
+                  if is_live && same_run && same_inst then
+                    Option.bind
+                      (List.assoc_opt "instance_id" fields)
+                      json_string_opt
+                  else None)
+            instances)
+
+let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
+    ~cable_id =
+  try
+    match
+      Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
+        ~access:Lane_addon_sources.Operator_configuration ~config
+        ~operation:Lane_addon_runtime.Inspect (`Assoc [])
+    with
+    | Error err ->
+        Log.Keeper.info
+          "patchbay_runtime: addon refresh inspect skipped cable=%s %s/%s: %s"
+          cable_id run_id installation_id
+          (Lane_addon_runtime.error_to_string err)
+    | Ok snap_json -> (
+        match matching_live_instance_ids ~run_id ~installation_id snap_json with
+        | [] ->
+            Log.Keeper.info
+              "patchbay_runtime: addon refresh target not live cable=%s %s/%s"
+              cable_id run_id installation_id;
+            Lane_addon_runtime.notify_activity ~config
+              ~activity:Lane_addon_sources.Tool_completed
+        | ids ->
+            List.iter
+              (fun instance_id ->
+                match
+                  Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
+                    ~access:Lane_addon_sources.Operator_configuration ~config
+                    ~operation:Lane_addon_runtime.Observe
+                    (`Assoc [ ("instance_id", `String instance_id) ])
+                with
+                | Ok _ -> ()
+                | Error err ->
+                    Log.Keeper.warn
+                      "patchbay_runtime: addon refresh observe failed cable=%s \
+                       instance=%s: %s"
+                      cable_id instance_id
+                      (Lane_addon_runtime.error_to_string err))
+              ids)
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+      Log.Keeper.warn
+        "patchbay_runtime: addon refresh raised cable=%s %s/%s: %s" cable_id
+        run_id installation_id (Printexc.to_string exn)
+
+let execute_effect ~(config : Workspace.config) ~config_root ~now
+    (effect_ : Patchbay_engine.dispatched_effect) =
+  match effect_ with
+  | Patchbay_engine.Wake_keeper { keeper_name; wake; envelope; cable_id } -> (
+      match wake with
+      | Patchbay_signal.Wake_now ->
+          enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name ~cable_id
+            ~envelope
+      | Patchbay_signal.Wake_at_tick ->
+          enqueue_keeper_wake ~config ~now ~due_at:(tick_due_at now)
+            ~keeper_name ~cable_id ~envelope
+      | Patchbay_signal.Wake_carry -> (
+          match
+            persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
+              ~envelope
+          with
+          | Ok () -> ()
+          | Error detail ->
+              Log.Keeper.warn
+                "patchbay_runtime: carry receipt failed keeper=%s cable=%s: %s"
+                keeper_name cable_id detail))
+  | Patchbay_engine.Enqueued_group_inbox item ->
+      Log.Keeper.debug
+        "patchbay_runtime: enqueued group inbox group=%s item=%s cable=%s"
+        (Keeper_group_config.id_to_string item.group_id)
+        item.item_id item.cable_id
+  | Patchbay_engine.Emit_derived_trigger env ->
+      Log.Keeper.debug
+        "patchbay_runtime: derived trigger event=%s fact=%s subject=%s"
+        env.event_id
+        (trigger_fact_to_string env.fact)
+        env.subject_key
+  | Patchbay_engine.Quorum_understaffed { group_id; required; eligible; cable_id }
+    ->
+      Log.Keeper.warn
+        "patchbay_runtime: quorum understaffed group=%s cable=%s required=%d \
+         eligible=%d"
+        (Keeper_group_config.id_to_string group_id)
+        cable_id required eligible
+  | Patchbay_engine.Trigger_addon_refresh
+      { run_id; installation_id; envelope = _; cable_id } ->
+      trigger_addon_refresh ~config ~run_id ~installation_id ~cable_id
+  | Patchbay_engine.Trigger_addon_act
+      { patch_id
+      ; authority = Patchbay_engine.Operator_declared
+      ; run_id
+      ; installation_id
+      ; action_id
+      ; subject_key
+      ; revision_digest
+      ; request_id
+      ; envelope = _
+      ; cable_id
+      } ->
+      Log.Keeper.info
+        "patchbay_runtime: operator-declared addon act recorded patch=%s \
+         cable=%s target=%s/%s action=%s subject=%s digest=%s request_id=%s"
+        patch_id cable_id run_id installation_id action_id subject_key
+        revision_digest request_id
+
+(* ------------------------------------------------------------------------- *)
+(* Public routing entrypoints                                                *)
+(* ------------------------------------------------------------------------- *)
+
+let emit_trigger ~(config : Workspace.config) ?now
+    (envelope : Patchbay_signal.trigger_envelope) :
+    (Patchbay_engine.dispatched_effect list, string) result =
+  let now = match now with Some t -> t | None -> Time_compat.now () in
+  let config_root = config_root_of config in
+  let scan = Patchbay_toml.scan_dir ~config_root in
+  let enabled_patches =
+    List.filter
+      (fun (p : Patchbay_toml.patch_doc) -> p.enabled)
+      scan.active_patches
+  in
+  let step_res =
+    match enabled_patches with
+    | [] ->
+        Stdlib.Mutex.protect state_mutex (fun () ->
+            Result.map (fun _ -> ([], false)) (load_state_unlocked ~config_root))
+    | _ :: _ ->
+        let rosters = load_rosters ~base_path:config.base_path ~config_root in
+        let eval_gate = make_eval_gate ~config ~rosters in
+        let owner_of_subject = make_owner_of_subject ~config in
+        Stdlib.Mutex.protect state_mutex (fun () ->
+            match load_state_unlocked ~config_root with
+            | Error _ as err -> err
+            | Ok prev_state ->
+                let prev_wire =
+                  Yojson.Safe.to_string
+                    (Patchbay_engine.state_to_yojson prev_state)
+                in
+                let next_state, effects =
+                  Patchbay_engine.step_trigger ~patches:enabled_patches
+                    ~eval_gate ~rosters ~owner_of_subject ~now_unix:now
+                    prev_state envelope
+                in
+                let next_json = Patchbay_engine.state_to_yojson next_state in
+                let changed =
+                  not
+                    (String.equal prev_wire (Yojson.Safe.to_string next_json))
+                in
+                if changed then
+                  Result.map
+                    (fun () -> (effects, true))
+                    (save_state_unlocked ~config_root next_json)
+                else Ok (effects, false))
+  in
+  match step_res with
+  | Error _ as err -> err
+  | Ok (effects, changed) ->
+      List.iter (execute_effect ~config ~config_root ~now) effects;
+      if changed || effects <> [] then
+        broadcast_patchbay_updated ~effect_count:(List.length effects);
+      Ok effects
+
+let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name : unit =
+  let now = match now with Some t -> t | None -> Time_compat.now () in
+  let base_path = config.base_path in
+  let config_root = config_root_of config in
+  let group_table, _ = load_group_table ~config_root in
+  let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  match Keeper_types_profile.snapshot_keeper_declaration snap keeper_name with
+  | Error _ -> ()
+  | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
+      match
+        Keeper_group_config.resolve_membership ~groups:group_table
+          ~raw_group:decl.declared_group
+      with
+      | Keeper_group_config.Member group -> (
+          let drain_res =
+            Stdlib.Mutex.protect state_mutex (fun () ->
+                match load_state_unlocked ~config_root with
+                | Error _ as err -> err
+                | Ok prev_state -> (
+                    let next_state, effect_opt =
+                      Patchbay_engine.drain_group_on_member_idle
+                        ~group_id:group.id ~keeper_name ~now_unix:now prev_state
+                    in
+                    match effect_opt with
+                    | None -> Ok None
+                    | Some eff ->
+                        let next_json =
+                          Patchbay_engine.state_to_yojson next_state
+                        in
+                        Result.map
+                          (fun () -> Some eff)
+                          (save_state_unlocked ~config_root next_json)))
+          in
+          match drain_res with
+          | Ok None -> ()
+          | Ok (Some eff) ->
+              execute_effect ~config ~config_root ~now eff;
+              broadcast_patchbay_updated ~effect_count:1
+          | Error detail ->
+              Log.Keeper.warn
+                "patchbay_runtime: on_keeper_idle failed keeper=%s: %s"
+                keeper_name detail)
+      | Keeper_group_config.No_group
+      | Keeper_group_config.Missing_group _
+      | Keeper_group_config.Invalid_group_reference _
+      | Keeper_group_config.Unreadable_group _ ->
+          ())
+
+(* ------------------------------------------------------------------------- *)
+(* Lifecycle hook wiring                                                     *)
+(* ------------------------------------------------------------------------- *)
+
+let emit_best_effort ~label ~config envelope =
+  try
+    match emit_trigger ~config envelope with
+    | Ok _ -> ()
+    | Error detail ->
+        Log.Keeper.warn "patchbay_runtime: %s emit_trigger failed: %s" label
+          detail
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+      Log.Keeper.warn "patchbay_runtime: %s raised: %s" label
+        (Printexc.to_string exn)
+
+let fact_of_task_action = function
+  | Masc_domain.Submit_for_verification -> Patchbay_signal.Task_submitted
+  | Masc_domain.Claim ->
+      Patchbay_signal.Task_transitioned { to_status = "claimed" }
+  | Masc_domain.Start ->
+      Patchbay_signal.Task_transitioned { to_status = "in_progress" }
+  | Masc_domain.Done_action ->
+      Patchbay_signal.Task_transitioned { to_status = "done" }
+  | Masc_domain.Cancel ->
+      Patchbay_signal.Task_transitioned { to_status = "cancelled" }
+  | Masc_domain.Release ->
+      Patchbay_signal.Task_transitioned { to_status = "todo" }
+
+let observe_task_transition config ~agent_name ~task_id ~transition =
+  let action_tag = Masc_domain.task_action_to_string transition in
+  let event_id = next_event_id ~prefix:"task" in
+  let actor =
+    if String.equal (String.trim agent_name) "" then None else Some agent_name
+  in
+  let envelope : Patchbay_signal.trigger_envelope =
+    {
+      event_id;
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = task_id;
+      fact = fact_of_task_action transition;
+      refs =
+        [
+          {
+            Patchbay_signal.kind = Patchbay_signal.Task_ref;
+            id = task_id;
+            revision_digest = action_tag ^ ":" ^ event_id;
+          };
+        ];
+      actor;
+    }
+  in
+  emit_best_effort ~label:"task_transition" ~config envelope
+
+let observe_verification_verdict config ~task_id ~authority ~verification_id
+    ~decision =
+  let verdict, decision_tag =
+    match decision with
+    | `Approve _ -> (Patchbay_signal.Verdict_approved, "approved")
+    | `Reject _ -> (Patchbay_signal.Verdict_rejected, "rejected")
+  in
+  let actor =
+    match authority with
+    | Masc_domain.System_llm_agent { agent_run_id } -> Some agent_run_id
+    | Masc_domain.Human_operator { operator_id } -> Some operator_id
+  in
+  let envelope : Patchbay_signal.trigger_envelope =
+    {
+      event_id = next_event_id ~prefix:"verdict";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_verifier;
+      subject_key = task_id;
+      fact = Patchbay_signal.Verification_verdict verdict;
+      refs =
+        [
+          {
+            Patchbay_signal.kind = Patchbay_signal.Task_ref;
+            id = task_id;
+            revision_digest = verification_id;
+          };
+          {
+            Patchbay_signal.kind = Patchbay_signal.Verification_ref;
+            id = verification_id;
+            revision_digest = decision_tag;
+          };
+        ];
+      actor;
+    }
+  in
+  emit_best_effort ~label:"verification_verdict" ~config envelope
+
+let current_keeper_safe () =
+  try Dispatch_caller.current_keeper () with Effect.Unhandled _ -> None
+
+let observe_tool_dispatch outcome result =
+  match (outcome, result) with
+  | Dispatch_outcome.No_handler, _ | Dispatch_outcome.Handled, None -> ()
+  | Dispatch_outcome.Handled, Some r -> (
+      match Atomic.get active_config with
+      | None -> ()
+      | Some config ->
+          let tool_name = Tool_result.tool_name r in
+          let fact =
+            match r with
+            | Tool_result.Completed _ | Tool_result.Deferred _ ->
+                Patchbay_signal.Tool_succeeded { tool_name }
+            | Tool_result.Failed _ -> Patchbay_signal.Tool_failed { tool_name }
+          in
+          let actor = current_keeper_safe () in
+          let event_id = next_event_id ~prefix:"tool" in
+          let envelope : Patchbay_signal.trigger_envelope =
+            {
+              event_id;
+              source = Patchbay_signal.Mod_tool tool_name;
+              subject_key = tool_name;
+              fact;
+              refs = [];
+              actor;
+            }
+          in
+          emit_best_effort ~label:"tool_dispatch" ~config envelope)
+
+let rec chain_atomic_hook cell wrap =
+  let prev = Atomic.get cell in
+  if not (Atomic.compare_and_set cell prev (wrap prev)) then
+    chain_atomic_hook cell wrap
+
+let register_active_config (config : Workspace.config) =
+  Atomic.set active_config (Some config)
+
+let install () =
+  if Atomic.compare_and_set installed false true then begin
+    chain_atomic_hook Workspace_hooks.observe_task_transition_fn
+      (fun prev config ~agent_name ~task_id ~transition ~details ->
+        prev config ~agent_name ~task_id ~transition ~details;
+        observe_task_transition config ~agent_name ~task_id ~transition);
+    chain_atomic_hook Workspace_hooks.verification_notify_verdict_fn
+      (fun
+        prev
+        config
+        ~task_id
+        ~producer
+        ~authority
+        ~verification_id
+        ~decision
+      ->
+        prev config ~task_id ~producer ~authority ~verification_id ~decision;
+        observe_verification_verdict config ~task_id ~authority ~verification_id
+          ~decision);
+    Tool_dispatch.register_dispatch_observer observe_tool_dispatch
+  end
+
+let on_keeper_turn_finished ~base_path ~keeper_name =
+  if Atomic.get installed then
+    let config_opt =
+      match Atomic.get active_config with
+      | Some cfg when String.equal cfg.base_path base_path -> Some cfg
+      | Some _ | None -> None
+    in
+    match (config_opt, Eio_context.get_root_switch_opt ()) with
+    | Some config, Some sw -> (
+        try
+          Eio.Switch.check sw;
+          Eio.Fiber.fork ~sw (fun () ->
+              Eio.Fiber.yield ();
+              let envelope : Patchbay_signal.trigger_envelope =
+                {
+                  event_id = next_event_id ~prefix:"turn";
+                  source = Patchbay_signal.Mod_keeper keeper_name;
+                  subject_key = keeper_name;
+                  fact = Patchbay_signal.Turn_closed;
+                  refs = [];
+                  actor = Some keeper_name;
+                }
+              in
+              emit_best_effort ~label:"turn_closed" ~config envelope;
+              try on_keeper_idle ~config ~keeper_name with
+              | Eio.Cancel.Cancelled _ as exn -> raise exn
+              | exn ->
+                  Log.Keeper.warn
+                    "patchbay_runtime: on_keeper_idle raised keeper=%s: %s"
+                    keeper_name (Printexc.to_string exn))
+        with Eio.Cancel.Cancelled _ -> ())
+    | Some _, None | None, Some _ | None, None -> ()

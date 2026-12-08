@@ -463,6 +463,9 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
        ~http_post:Server_repository_pulls.default_http_post ~config);
   Lane_addon_runtime.start_configuration_service ~config ~sw ~clock;
   Lane_addon_runtime.start_fleet_service ~config ~sw ~clock;
+  (* A receipt left open by the previous server names a request no worker of
+     this server holds, so it is settled once here and never sent again. *)
+  Eio.Fiber.fork ~sw (fun () -> Patchbay_runtime.recover_addon_acts ~config);
   Shutdown_hooks.register_lane_addon_shutdown (fun () ->
     match Lane_addon_runtime.detach_native_for_shutdown ~config with
     | Error message ->

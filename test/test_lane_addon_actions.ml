@@ -308,6 +308,37 @@ let test_observation_requested_beside_queued_actions_runs_once_after_them () = w
   check int "each action ran once" 2 !(fixture.calls);
   detach clock fixture id)
 
+(* A caller that queued a request learns it ended without asking again. The
+   observer hears each request once, when its terminal receipt can already be
+   read, whether the worker finished it or the worker's lifetime ended first. *)
+let test_a_settled_request_is_announced_once_its_receipt_is_terminal () = with_fixture (fun clock fixture ->
+  let announced = ref [] in
+  let observer ~base_path ~instance_id ~request_id ~requester =
+    let state = match Runtime.retained_action ~config:fixture.config ~instance_id ~request_id with
+      | Ok (Some receipt) -> text "state" (Action.to_json receipt)
+      | Ok None -> "absent"
+      | Error detail -> "unreadable: " ^ detail in
+    announced := (base_path, String.concat " " [request_id; requester; state]) :: !announced in
+  Runtime.For_testing.with_action_settled_observer observer (fun () ->
+    let id = attach clock fixture ~acting:true in
+    check bool "an instance holds no receipt for a request it was never sent" true
+      (Runtime.retained_action ~config:fixture.config ~instance_id:id ~request_id:"never-sent" = Ok None);
+    ignore (act fixture id "finished" (`Int 1) |> unwrap);
+    await clock (fun () -> !announced <> []);
+    let barrier, _release = Eio.Promise.create () in fixture.barrier := Some barrier;
+    ignore (act fixture id "held" (`Int 1) |> unwrap);
+    await clock (fun () -> !(fixture.calls) = 2);
+    ignore (act fixture id "queued-behind" (`Int 1) |> unwrap);
+    check int "a request that is running or queued is not announced" 1 (List.length !announced);
+    detach clock fixture id;
+    check (list string) "each request once, with the state its receipt already shows"
+      ["finished authenticated-tester confirmed";
+       "held authenticated-tester outcome_unknown";
+       "queued-behind authenticated-tester failed_before_effect"]
+      (List.rev_map snd !announced);
+    check bool "under the workspace the instance belongs to" true
+      (List.for_all (fun (base_path, _) -> String.equal base_path fixture.config.Workspace.base_path) !announced)))
+
 let test_orphan_receipts_are_not_replayed () = with_fixture (fun clock fixture ->
   let id = attach clock fixture ~acting:true in
   detach clock fixture id;
@@ -1125,4 +1156,6 @@ let () = run "Lane action workflow" ["canonical request identity",[
   test_case "an action commits its output once" `Quick test_action_commits_its_output_once;
   test_case "an observation beside queued actions runs once after them" `Quick test_observation_requested_beside_queued_actions_runs_once_after_them;
   test_case "orphan receipts recover without replay" `Quick test_orphan_receipts_are_not_replayed;
+  test_case "a settled request is announced once its receipt is terminal" `Quick
+    test_a_settled_request_is_announced_once_its_receipt_is_terminal;
   test_case "post-rename sync failure preserves observed result" `Quick test_result_survives_failed_parent_sync]]

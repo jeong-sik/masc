@@ -349,6 +349,7 @@
   masc.embedded_exact_addons
   masc.fusion_core
   masc.patchbay
+  masc.patchbay_addon
   masc.patchbay_stage)
  (preprocess
   (pps

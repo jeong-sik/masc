@@ -57,7 +57,8 @@ import {
 } from './types'
 import { decodeToolsCatalogPayload, ToolsTab } from './tools-tab'
 import { MCP_CLIENTS_TTL_MS, preloadToolsTabMcpClients } from './mcp-clients-reads'
-import { EfficiencyTab, preloadEfficiencyCacheStats } from './efficiency-tab'
+import { EfficiencyTab } from './efficiency-tab'
+import { CACHE_STATS_TTL_MS, cacheStatsRead } from './cache-stats-reads'
 import { loadRuntimeAccounts, OPERATOR_ACCOUNTS_ADMIN_ONLY } from './operator-accounts-read'
 
 /** The words a server 403 carries; a view that shows the failed read shows them. */
@@ -6414,7 +6415,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    preloadEfficiencyCacheStats()
+    void cacheStatsRead.refresh('route')
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -6427,7 +6428,7 @@ describe('workspaces/runtime', () => {
     await waitFor(() => expect(gqlCalls).toHaveLength(2))
   })
 
-  it('preloadEfficiencyCacheStats() + EfficiencyTab mount consumes preloaded query in 1 GET /graphql fetch total', async () => {
+  it('a cache stats read started before EfficiencyTab mounts is the only GET /graphql fetch the mount needs', async () => {
     const gqlCalls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -6440,7 +6441,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    preloadEfficiencyCacheStats()
+    void cacheStatsRead.refresh('route')
     expect(gqlCalls).toHaveLength(1)
     expect(gqlCalls[0]).toContain('/graphql?query=')
 
@@ -6453,42 +6454,56 @@ describe('workspaces/runtime', () => {
     expect(gqlCalls).toHaveLength(1)
   })
 
-  it('EfficiencyTab cacheStats mount -> unmount -> remount sends a 2nd GET /graphql fetch and updates rendered row', async () => {
-    let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCallCount += 1
-        return jsonResponse(
-          makeCacheStatsPayload(
-            gqlCallCount === 1
-              ? { entryKey: 'cache-key-v1', hitRatio: 0.5 }
-              : { entryKey: 'cache-key-v2', hitRatio: 0.92 },
-          ),
-        )
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    const first = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await waitFor(() => {
-      expect(first.container.textContent).toContain('cache-key-v1')
-    })
-    expect(gqlCallCount).toBe(1)
-
-    first.unmount()
-
-    const second = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  it('EfficiencyTab cacheStats remount keeps the answer within the TTL and reads again once it has passed', async () => {
+    const clock = startClock()
     try {
+      let gqlCallCount = 0
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        const aux = mockEfficiencyAuxUrl(url)
+        if (aux) return aux
+        if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+          gqlCallCount += 1
+          return jsonResponse(
+            makeCacheStatsPayload(
+              gqlCallCount === 1
+                ? { entryKey: 'cache-key-v1', hitRatio: 0.5 }
+                : { entryKey: 'cache-key-v2', hitRatio: 0.92 },
+            ),
+          )
+        }
+        return jsonResponse({})
+      }) as typeof fetch
+
+      const first = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
       await waitFor(() => {
-        expect(second.container.textContent).toContain('cache-key-v2')
-        expect(second.container.textContent).toContain('92.0%')
+        expect(first.container.textContent).toContain('cache-key-v1')
       })
-      expect(gqlCallCount).toBe(2)
-    } finally {
+      expect(gqlCallCount).toBe(1)
+      first.unmount()
+
+      clock.advance(CACHE_STATS_TTL_MS - 1)
+      const second = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      await waitFor(() => {
+        expect(second.container.textContent).toContain('cache-key-v1')
+      })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+      expect(gqlCallCount).toBe(1)
       second.unmount()
+
+      clock.advance(2)
+      const third = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      try {
+        await waitFor(() => {
+          expect(third.container.textContent).toContain('cache-key-v2')
+          expect(third.container.textContent).toContain('92.0%')
+        })
+        expect(gqlCallCount).toBe(2)
+      } finally {
+        third.unmount()
+      }
+    } finally {
+      vi.useRealTimers()
     }
   })
 
@@ -6612,5 +6627,161 @@ describe('workspaces/runtime', () => {
       expect(container.textContent).toContain('99.0%')
     })
     expect(refreshBtn.disabled).toBe(false)
+  })
+
+  it('EfficiencyTab cacheStats reads on its own Observer topics, on reconnect, resync and both buttons, and not on other topics', async () => {
+    const frameListeners = new Set<(frame: observer.ObserverFrame) => void>()
+    const reconnectListeners = new Set<() => void>()
+    const resyncListeners = new Set<(reason: string) => void>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      frameListeners.add(listener)
+      return () => {
+        frameListeners.delete(listener)
+      }
+    })
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnectListeners.add(listener)
+      return () => {
+        reconnectListeners.delete(listener)
+      }
+    })
+    vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
+      resyncListeners.add(listener)
+      return () => {
+        resyncListeners.delete(listener)
+      }
+    })
+    const emitTopic = (topic: string) => {
+      for (const listener of frameListeners) listener({ id: topic, event: topic, data: { topic }, raw: '{}' })
+    }
+
+    let gqlCallCount = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        return jsonResponse(makeCacheStatsPayload({ entryKey: `cache-read-${gqlCallCount}` }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.textContent).toContain('cache-read-1')
+    })
+
+    // Topics the tab watches for its other panels start no cache statistics read.
+    emitTopic('provider_usage')
+    emitTopic('tool_metrics')
+    emitTopic('keeper_turns')
+    await new Promise((r) => setTimeout(r, 750))
+    expect(gqlCallCount).toBe(1)
+
+    let expected = 1
+    const readsAgain = async () => {
+      await waitFor(() => expect(gqlCallCount).toBe(expected))
+      await waitFor(() => expect(container.textContent).toContain(`cache-read-${expected}`))
+    }
+    for (const topic of ['cache_stats', 'model_metrics', 'telemetry', 'dataset_invalidation']) {
+      expected += 1
+      emitTopic(topic)
+      await readsAgain()
+    }
+
+    expected += 1
+    act(() => {
+      for (const listener of reconnectListeners) listener()
+    })
+    await readsAgain()
+
+    expected += 1
+    act(() => {
+      for (const listener of resyncListeners) listener('observer_eof')
+    })
+    await readsAgain()
+
+    // Both buttons read, however fresh the answer is.
+    expected += 1
+    fireEvent.click(container.querySelector('[data-testid="efficiency-cache-stats-refresh-btn"]') as HTMLButtonElement)
+    await readsAgain()
+
+    expected += 1
+    const screenRefresh = Array.from(container.querySelectorAll('.ov-head button'))
+      .find((b) => b.textContent?.includes('새로고침')) as HTMLButtonElement
+    fireEvent.click(screenRefresh)
+    await readsAgain()
+  })
+
+  it('EfficiencyTab cacheStats replaces a read that is out when a change arrives, and the replaced read never draws', async () => {
+    const frameListeners = new Set<(frame: observer.ObserverFrame) => void>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      frameListeners.add(listener)
+      return () => {
+        frameListeners.delete(listener)
+      }
+    })
+    let gqlCallCount = 0
+    let resolveSecond!: (response: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCallCount += 1
+        if (gqlCallCount === 1) return jsonResponse(makeCacheStatsPayload({ entryKey: 'initial:cache:key' }))
+        if (gqlCallCount === 2) {
+          return new Promise<Response>((resolve) => {
+            resolveSecond = resolve
+          })
+        }
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'post-signal:cache:key' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.textContent).toContain('initial:cache:key')
+    })
+
+    fireEvent.click(container.querySelector('[data-testid="efficiency-cache-stats-refresh-btn"]') as HTMLButtonElement)
+    await waitFor(() => expect(gqlCallCount).toBe(2))
+
+    for (const listener of frameListeners) {
+      listener({ id: 'c1', event: 'cache_stats', data: { topic: 'cache_stats' }, raw: '{}' })
+    }
+    await waitFor(() => {
+      expect(gqlCallCount).toBe(3)
+      expect(container.textContent).toContain('post-signal:cache:key')
+    })
+
+    resolveSecond(jsonResponse(makeCacheStatsPayload({ entryKey: 'stale-during-signal:cache:key' })))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(container.textContent).toContain('post-signal:cache:key')
+    expect(container.textContent).not.toContain('stale-during-signal:cache:key')
+    expect(gqlCallCount).toBe(3)
+  })
+
+  it('EfficiencyTab cacheStats read carries the GET timeout the transport applies to every read', async () => {
+    const transportGet = vi.spyOn(transport, 'apiGet')
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'timed:cache:key' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.textContent).toContain('timed:cache:key')
+    })
+    const graphqlReads = transportGet.mock.calls.filter(([path]) => String(path).includes('EfficiencyTabCacheStatsQuery'))
+    expect(graphqlReads).toHaveLength(1)
+    expect(graphqlReads[0]?.[1]?.timeoutMs).toBe(DEFAULT_GET_TIMEOUT_MS)
   })
 })

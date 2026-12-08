@@ -1,11 +1,10 @@
 import { html } from '../../lib/html'
 import { Suspense, useEffect, useState } from 'react'
-import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core'
-import { getRelayEnvironment } from '../../core/relay-environment'
+import { sessionEpoch } from '../../core'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { MUSIC_STUDIO_SEGMENT } from '../../routes/paths'
 import { WorkspaceLoading } from '../workspace-loading'
-import { disposePreloadedEfficiencyCacheStats, EfficiencyTab, preloadEfficiencyCacheStats } from './efficiency-tab'
+import { EfficiencyTab } from './efficiency-tab'
 import { LanesTab } from './lanes-tab'
 import { PromptsTab } from './prompts-tab'
 import { QuotasTab } from './quotas-tab'
@@ -68,20 +67,11 @@ function renderRuntimeTab(active: RuntimeSubroute, props: WorkspaceViewProps) {
 export function RuntimeWorkspace(props: WorkspaceViewProps) {
   const active = normalizeRuntimeSubroute(props.subroute)
   const epoch = sessionEpoch.value
-  const canReadMember = canAccessMemberWorkspace(authSession.value)
   const [configEpoch, setConfigEpoch] = useState<number | null>(null)
   useEffect(() => {
     if (active === 'config') setConfigEpoch(epoch)
   }, [active, epoch])
 
-  useEffect(() => {
-    if (active !== 'efficiency' || !canReadMember) return
-    const env = getRelayEnvironment()
-    preloadEfficiencyCacheStats(env)
-    return () => {
-      disposePreloadedEfficiencyCacheStats(env)
-    }
-  }, [active, epoch, canReadMember])
   return html`
     ${renderRuntimeTab(active, props)}
     ${(configEpoch === epoch || active === 'config') && html`

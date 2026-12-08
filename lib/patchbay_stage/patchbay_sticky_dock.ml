@@ -34,22 +34,6 @@ let validate_thresholds ~acquire_radius ~release_radius ~switch_margin =
 let distance_2d (a : point2d) (b : point2d) =
   Float.hypot (a.x -. b.x) (a.y -. b.y)
 
-type wake_mode =
-  | Wake_now
-  | Wake_at_tick
-  | Wake_carry
-
-let wake_mode_to_string = function
-  | Wake_now -> "now"
-  | Wake_at_tick -> "at_tick"
-  | Wake_carry -> "carry"
-
-let wake_mode_of_string = function
-  | "now" -> Some Wake_now
-  | "at_tick" -> Some Wake_at_tick
-  | "carry" -> Some Wake_carry
-  | _ -> None
-
 type utility_decl = {
   id : FC.slug;
   kind : FC.utility_kind;
@@ -225,7 +209,7 @@ type intake_answer =
 
 type committed_cable_meta = {
   cable : BL.cable_edge;
-  wake : wake_mode;
+  wake : FC.wake_mode;
   exclude_actor : bool;
 }
 
@@ -306,7 +290,7 @@ let find_cable (cables : BL.cable_edge list) cable_id =
 let can_use_operator_ports (ctx : patch_context) = ctx.is_admin
 
 let default_wake_of_in_port = function
-  | FC.In_group_broadcast -> Wake_at_tick
+  | FC.In_group_broadcast -> FC.Wake_at_tick
   | FC.In_keeper_inbox
   | FC.In_group_dispatch_one
   | FC.In_group_route_owner
@@ -316,7 +300,7 @@ let default_wake_of_in_port = function
   | FC.In_addon_act _
   | FC.In_utility_slot _
   | FC.In_utility_trigger ->
-      Wake_now
+      FC.Wake_now
 
 let default_exclude_of_in_port ~is_feedback = function
   | FC.In_group_dispatch_one -> true
@@ -846,7 +830,7 @@ let splice_feedback_default_wake ~(orig : BL.cable_edge) ~in_fb ~out_fb =
   if out_fb && not in_fb then
     default_wake_of_in_port orig.BL.to_jack.FC.port
   else
-    Wake_now
+    FC.Wake_now
 
 (* ------------------------------------------------------------------------- *)
 (* Compatibility & Schmitt-trigger hysteresis snap resolution                *)
@@ -1264,7 +1248,7 @@ let feedback_questions ~default_wake =
         Q_select_one
           {
             options = wake_options;
-            default_key = Some (wake_mode_to_string default_wake);
+            default_key = Some (FC.wake_mode_to_string default_wake);
           };
     };
   ]
@@ -1751,7 +1735,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
           has_directed_path ~cables:ctx.cables ~start:dst_addr
             ~goal:out_j.FC.owner
         then
-          feedback_questions ~default_wake:Wake_now
+          feedback_questions ~default_wake:FC.Wake_now
         else
           []
       in
@@ -1863,7 +1847,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
       let fb_qs =
         if has_directed_path ~cables:ctx.cables ~start:dst_addr ~goal:src_addr
         then
-          feedback_questions ~default_wake:Wake_now
+          feedback_questions ~default_wake:FC.Wake_now
         else
           []
       in
@@ -2326,9 +2310,9 @@ let resolve_cable_meta_from_answers ~answers ~use_feedback_answers ~is_feedback
     let wake_res =
       Result.bind
         (get_string_answer ~required:false
-           ~default:(wake_mode_to_string default_wake) "wake_mode" answers)
+           ~default:(FC.wake_mode_to_string default_wake) "wake_mode" answers)
         (fun raw ->
-          match wake_mode_of_string raw with
+          match FC.wake_mode_of_string raw with
           | Some w -> Ok w
           | None ->
               Error

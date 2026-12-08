@@ -815,7 +815,7 @@ let test_feedback_prompt_and_inline_splice () =
       let meta = List.hd commit.added_cables in
       Alcotest.(check bool) "exclude_actor true" true meta.exclude_actor;
       Alcotest.(check string)
-        "wake at_tick" "at_tick" (SD.wake_mode_to_string meta.wake)
+        "wake at_tick" "at_tick" (FC.wake_mode_to_string meta.wake)
   | Ok _ | Error _ -> Alcotest.fail "feedback commit failed");
   (* Inline splice of Util_gate onto c1 -> 0-question fast split *)
   let gs1 =
@@ -915,13 +915,13 @@ let test_splice_feedback_defaults_and_templates () =
             m_in.exclude_actor;
           Alcotest.(check string)
             "c_in uses answered wake at_tick" "at_tick"
-            (SD.wake_mode_to_string m_in.wake);
+            (FC.wake_mode_to_string m_in.wake);
           Alcotest.(check bool)
             "c_out non-loop keeps exclude_actor = false" false
             m_out.exclude_actor;
           Alcotest.(check string)
             "c_out non-loop keeps wake = now" "now"
-            (SD.wake_mode_to_string m_out.wake)
+            (FC.wake_mode_to_string m_out.wake)
       | Ok _ -> Alcotest.fail "expected Session_idle after self-loop splice"
       | Error (_, err) ->
           Alcotest.failf "self-loop splice commit failed: %s"
@@ -1005,13 +1005,13 @@ let test_splice_feedback_defaults_and_templates () =
             m_in.exclude_actor;
           Alcotest.(check string)
             "dispatch_one c_in defaults wake = now" "now"
-            (SD.wake_mode_to_string m_in.wake);
+            (FC.wake_mode_to_string m_in.wake);
           Alcotest.(check bool)
             "broadcast c_out defaults exclude_actor = false" false
             m_out.exclude_actor;
           Alcotest.(check string)
             "broadcast c_out defaults wake = at_tick" "at_tick"
-            (SD.wake_mode_to_string m_out.wake)
+            (FC.wake_mode_to_string m_out.wake)
       | Ok _ -> Alcotest.fail "expected Session_idle for group splice"
       | Error (_, err) ->
           Alcotest.failf "group splice commit failed: %s"

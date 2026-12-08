@@ -58,9 +58,9 @@ type wake_mode =
 [@@deriving enumerate]
 
 let wake_mode_of = function
-  | Patchbay_signal.Wake_now -> Wake_now
-  | Patchbay_signal.Wake_at_tick -> Wake_at_tick
-  | Patchbay_signal.Wake_carry -> Wake_carry
+  | Patchbay_first_class.Wake_now -> Wake_now
+  | Patchbay_first_class.Wake_at_tick -> Wake_at_tick
+  | Patchbay_first_class.Wake_carry -> Wake_carry
 
 let wake_mode_name = function
   | Wake_now -> "NOW"
@@ -286,33 +286,9 @@ type set_group_outcome =
 (* Formatting helpers (matching Patchbay_toml canonical syntax)              *)
 (* ------------------------------------------------------------------------- *)
 
-let trigger_fact_to_string = function
-  | Patchbay_signal.Turn_opened -> "turn_opened"
-  | Patchbay_signal.Tool_called { tool_name } -> "tool_called:" ^ tool_name
-  | Patchbay_signal.Tool_succeeded { tool_name } ->
-      "tool_succeeded:" ^ tool_name
-  | Patchbay_signal.Tool_failed { tool_name } -> "tool_failed:" ^ tool_name
-  | Patchbay_signal.Turn_closed -> "turn_closed"
-  | Patchbay_signal.Task_submitted -> "task_submitted"
-  | Patchbay_signal.Task_transitioned { to_status } ->
-      "task_transitioned:" ^ to_status
-  | Patchbay_signal.Goal_phase_changed { to_phase } ->
-      "goal_phase_changed:" ^ to_phase
-  | Patchbay_signal.Verification_verdict verdict ->
-      "verification_verdict:" ^ Patchbay_signal.verdict_to_string verdict
-  | Patchbay_signal.Artifact_published -> "artifact_published"
-  | Patchbay_signal.Addon_output_committed { output_id } ->
-      "addon_output_committed:" ^ output_id
-  | Patchbay_signal.Addon_action_completed { action_id } ->
-      "addon_action_completed:" ^ action_id
-  | Patchbay_signal.Group_all_idle -> "group_all_idle"
-  | Patchbay_signal.Patch_stalled -> "patch_stalled"
-  | Patchbay_signal.Barrier_released -> "barrier_released"
-  | Patchbay_signal.Quorum_settled -> "quorum_settled"
-
 let insert_scope_to_string = function
   | `All_keepers -> "all"
-  | `Group gid -> "group:" ^ Keeper_group_config.id_to_string gid
+  | `Group gid -> "group:" ^ Patchbay_first_class.slug_to_string gid
   | `Keeper name -> "keeper:" ^ name
 
 let insert_point_to_string = function
@@ -601,9 +577,9 @@ let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
   {
     item_id = item.item_id;
     event_id = item.envelope.event_id;
-    source = Patchbay_signal.module_addr_to_string item.envelope.source;
+    source = Patchbay_first_class.module_addr_to_string item.envelope.source;
     subject_key = item.envelope.subject_key;
-    fact = trigger_fact_to_string item.envelope.fact;
+    fact = Patchbay_signal.trigger_fact_to_string item.envelope.fact;
     wake = wake_mode_of item.wake;
     exclude_actor = item.exclude_actor;
     cable_id = item.cable_id;
@@ -626,7 +602,7 @@ let project_group ~base_path ~state ~member_names
     |> List.map project_inbox_item
   in
   {
-    group_id = Keeper_group_config.id_to_string group.id;
+    group_id = Patchbay_first_class.slug_to_string group.id;
     group_name = group.name;
     group_description = group.description;
     group_instructions = group.instructions;
@@ -651,7 +627,8 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
     (doc : Patchbay_toml.patch_doc) : patch_view =
   let utilities =
     List.map
-      (fun (utility_id, spec) ->
+      (fun (utility_slug, spec) ->
+        let utility_id = Patchbay_first_class.slug_to_string utility_slug in
         match spec with
         | `Join slots ->
             let progress_entries =
@@ -665,7 +642,8 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
                     (fun (subject_key, arrived_slots) ->
                       let arrived, total =
                         Patchbay_engine.join_progress ~patches:all_patches state
-                          ~patch_id:doc.id ~utility_id ~subject_key
+                          ~patch_id:doc.id ~utility_id:utility_slug
+                          ~subject_key
                       in
                       {
                         join_subject_key = subject_key;
@@ -730,8 +708,8 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
         in
         {
           cable_view_id = cable.id;
-          from_jack = Patchbay_toml.out_jack_to_string cable.from_jack;
-          to_jack = Patchbay_toml.in_jack_to_string cable.to_jack;
+          from_jack = Patchbay_first_class.out_jack_to_string cable.from_jack;
+          to_jack = Patchbay_first_class.in_jack_to_string cable.to_jack;
           cable_wake = wake_mode_of cable.wake;
           when_filter = Patchbay_toml.filter_to_string cable.filter;
           cable_exclude_actor = cable.exclude_actor;
@@ -811,19 +789,19 @@ let load_available_tools () : tool_port_view list =
   in
   List.map
     (fun tool_name ->
-      let owner = Patchbay_signal.Mod_tool tool_name in
+      let owner = Patchbay_first_class.Mod_tool tool_name in
       let fmt_out port =
-        Patchbay_toml.out_jack_to_string { Patchbay_signal.owner; port }
+        Patchbay_first_class.out_jack_to_string { Patchbay_first_class.owner; port }
       in
       {
         tool_name;
         category = category_of_tool_name tool_name;
         tool_out_ports =
           [
-            fmt_out Patchbay_signal.Out_tool_called;
-            fmt_out Patchbay_signal.Out_tool_succeeded;
-            fmt_out Patchbay_signal.Out_tool_failed;
-            fmt_out Patchbay_signal.Out_trigger_all;
+            fmt_out Patchbay_first_class.Out_tool_called;
+            fmt_out Patchbay_first_class.Out_tool_succeeded;
+            fmt_out Patchbay_first_class.Out_tool_failed;
+            fmt_out Patchbay_first_class.Out_all;
           ];
       })
     names
@@ -854,20 +832,20 @@ let load_available_addons ~base_path ~config_root
            |> List.sort_uniq String.compare
          in
          let owner =
-           Patchbay_signal.Mod_addon
+           Patchbay_first_class.Mod_addon
              { run_id = decl.run_id; installation_id = decl.id }
          in
          let fmt_in port =
-           Patchbay_toml.in_jack_to_string
-             { Patchbay_signal.target = owner; port }
+           Patchbay_first_class.in_jack_to_string
+             { Patchbay_first_class.target = owner; port }
          in
          let fmt_out port =
-           Patchbay_toml.out_jack_to_string { Patchbay_signal.owner; port }
+           Patchbay_first_class.out_jack_to_string { Patchbay_first_class.owner; port }
          in
          let addon_in_ports =
-           fmt_in Patchbay_signal.In_addon_refresh
+           fmt_in Patchbay_first_class.In_addon_refresh
            :: List.map
-                (fun action_id -> fmt_in (Patchbay_signal.In_addon_act action_id))
+                (fun action_id -> fmt_in (Patchbay_first_class.In_addon_act action_id))
                 actions
          in
          let addon_out_ports =
@@ -875,14 +853,14 @@ let load_available_addons ~base_path ~config_root
            |> List.filter (fun output_id ->
                   not (is_reserved_addon_output_name output_id))
            |> List.map (fun output_id ->
-                  fmt_out (Patchbay_signal.Out_addon_output output_id))
+                  fmt_out (Patchbay_first_class.Out_addon_output output_id))
            |> fun out_jacks ->
            out_jacks
            @ List.map
                (fun action_id ->
-                 fmt_out (Patchbay_signal.Out_addon_action_completed action_id))
+                 fmt_out (Patchbay_first_class.Out_addon_action_completed action_id))
                actions
-           @ [ fmt_out Patchbay_signal.Out_trigger_all ]
+           @ [ fmt_out Patchbay_first_class.Out_all ]
          in
          {
            run_id = decl.run_id;
@@ -919,15 +897,23 @@ let collect_filter_goal_ids acc = function
   | Patchbay_signal.Filter_goal_id goal_id -> StringSet.add goal_id acc
 
 let add_group_addr ~valid_group_ids acc = function
-  | Patchbay_signal.Mod_group gid ->
-      let id_str = Keeper_group_config.id_to_string gid in
+  | Patchbay_first_class.Mod_group gid ->
+      let id_str = Patchbay_first_class.slug_to_string gid in
       if StringSet.mem id_str valid_group_ids then StringSet.add id_str acc
       else acc
-  | Patchbay_signal.Mod_keeper _
-  | Patchbay_signal.Mod_addon _
-  | Patchbay_signal.Mod_tool _
-  | Patchbay_signal.Mod_domain _
-  | Patchbay_signal.Mod_utility _ ->
+  | Patchbay_first_class.Mod_keeper _
+  | Patchbay_first_class.Mod_goal _
+  | Patchbay_first_class.Mod_tasks
+  | Patchbay_first_class.Mod_verifier
+  | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_board _
+  | Patchbay_first_class.Mod_schedule _
+  | Patchbay_first_class.Mod_connector _
+  | Patchbay_first_class.Mod_addon _
+  | Patchbay_first_class.Mod_tool _
+  | Patchbay_first_class.Mod_artifacts
+  | Patchbay_first_class.Mod_candle
+  | Patchbay_first_class.Mod_utility _ ->
       acc
 
 let is_operator_access = function
@@ -1138,7 +1124,7 @@ let load_snapshot ~(config : Workspace_utils.config)
         | Error err ->
             let refused =
               {
-                id_or_file = Keeper_group_config.id_to_string gid;
+                id_or_file = Patchbay_first_class.slug_to_string gid;
                 reason = group_read_error_reason err;
                 detail = Keeper_group_config.read_error_to_string err;
               }
@@ -1185,7 +1171,7 @@ let load_snapshot ~(config : Workspace_utils.config)
             with
             | Keeper_group_config.No_group -> (by_group, unresolved)
             | Keeper_group_config.Member group ->
-                let gid_str = Keeper_group_config.id_to_string group.id in
+                let gid_str = Patchbay_first_class.slug_to_string group.id in
                 let next =
                   StringMap.update gid_str
                     (function
@@ -1198,7 +1184,7 @@ let load_snapshot ~(config : Workspace_utils.config)
                 let row =
                   {
                     keeper_name;
-                    raw_group = Keeper_group_config.id_to_string gid;
+                    raw_group = Patchbay_first_class.slug_to_string gid;
                     status = Unresolved_missing_group;
                     unresolved_detail = None;
                   }
@@ -1218,7 +1204,7 @@ let load_snapshot ~(config : Workspace_utils.config)
                 let row =
                   {
                     keeper_name;
-                    raw_group = Keeper_group_config.id_to_string gid;
+                    raw_group = Patchbay_first_class.slug_to_string gid;
                     status = Unresolved_unreadable_group;
                     unresolved_detail =
                       Some (Keeper_group_config.read_error_to_string err);
@@ -1230,7 +1216,7 @@ let load_snapshot ~(config : Workspace_utils.config)
   let groups =
     List.map
       (fun (group : Keeper_group_config.t) ->
-        let gid_str = Keeper_group_config.id_to_string group.id in
+        let gid_str = Patchbay_first_class.slug_to_string group.id in
         let member_names =
           Option.value ~default:[] (StringMap.find_opt gid_str members_by_group)
         in
@@ -1470,7 +1456,7 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype
 (* Mutation handlers                                                         *)
 (* ------------------------------------------------------------------------- *)
 
-let toml_declares_addon_act toml =
+let toml_declares_operator_cable toml =
   match Otoml.Parser.from_string_result toml with
   | Ok (Otoml.TomlTable pairs) -> (
       match List.assoc_opt "cables" pairs with
@@ -1480,29 +1466,10 @@ let toml_declares_addon_act toml =
               | Otoml.TomlTable fields | Otoml.TomlInlineTable fields -> (
                   match List.assoc_opt "to" fields with
                   | Some (Otoml.TomlString raw) -> (
-                      match Patchbay_toml.parse_in_jack raw with
-                      | Ok
-                          {
-                            Patchbay_signal.port =
-                              Patchbay_signal.In_addon_act _;
-                            _;
-                          } ->
-                          true
-                      | Ok
-                          {
-                            Patchbay_signal.port =
-                              ( Patchbay_signal.In_keeper_inbox
-                              | Patchbay_signal.In_group_dispatch_one
-                              | Patchbay_signal.In_group_route_owner
-                              | Patchbay_signal.In_group_broadcast
-                              | Patchbay_signal.In_group_quorum _
-                              | Patchbay_signal.In_addon_refresh
-                              | Patchbay_signal.In_utility_slot _
-                              | Patchbay_signal.In_utility_trigger );
-                            _;
-                          }
-                      | Error _ ->
-                          false)
+                      match Patchbay_first_class.parse_in_jack raw with
+                      | Ok jack ->
+                          Patchbay_first_class.requires_operator_authority_in_port jack.port
+                      | Error _ -> false)
                   | Some
                       ( Otoml.TomlInteger _ | Otoml.TomlFloat _
                       | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
@@ -1571,14 +1538,15 @@ let save_patch ~(config : Workspace_utils.config)
                     match Patchbay_toml.parse_toml ~id:valid_id toml with
                     | Error (Patchbay_toml.Invalid_schema _ as err) -> (
                         match caller with
-                        | Patchbay_toml.Keeper _ when toml_declares_addon_act toml
+                        | Patchbay_toml.Keeper _ when toml_declares_operator_cable toml
                           ->
                             Error
                               (Save_patch_authority_denied
                                  (Patchbay_toml.auth_error_to_string
                                     (Patchbay_toml.Operator_authority_required
-                                       "wiring in.act:<action_id> cables \
-                                        requires Operator (CanAdmin)")))
+                                       "wiring in.act:<action_id> or \
+                                        in.deliberate cables requires Operator \
+                                        (CanAdmin)")))
                         | Patchbay_toml.Keeper _ | Patchbay_toml.Operator ->
                             Error
                               (Save_patch_validation_failure
@@ -1690,14 +1658,14 @@ let delete_patch ~(config : Workspace_utils.config)
           | Ok outcome -> outcome))
 
 let keeper_references_for_group ~exact_slug ~base_path
-    (gid : Keeper_group_config.id) =
-  let target = Keeper_group_config.id_to_string gid in
+    (gid : Patchbay_first_class.slug) =
+  let target = Patchbay_first_class.slug_to_string gid in
   let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let names = Keeper_types_profile.snapshot_configured_keeper_names snap in
   let matches_group raw =
     if exact_slug then
-      match Keeper_group_config.validate_id raw with
-      | Ok parsed -> Keeper_group_config.equal_id parsed gid
+      match Patchbay_first_class.validate_slug raw with
+      | Ok parsed -> Patchbay_first_class.equal_slug parsed gid
       | Error _ -> false
     else String.equal (String.trim raw) target
   in
@@ -1718,7 +1686,7 @@ let save_keeper_group ~(config : Workspace_utils.config) ~id ~name ~description
     ~instructions ~goals : save_group_outcome =
   let base_path = config.base_path in
   let config_root = config_root_of config in
-  match Keeper_group_config.validate_id id with
+  match Patchbay_first_class.validate_slug id with
   | Error reason -> Save_group_validation_failure reason
   | Ok valid_id -> (
       let group =
@@ -1751,7 +1719,7 @@ let delete_keeper_group ~(config : Workspace_utils.config) ~id :
     delete_group_outcome =
   let base_path = config.base_path in
   let config_root = config_root_of config in
-  match Keeper_group_config.validate_id id with
+  match Patchbay_first_class.validate_slug id with
   | Error reason -> Delete_group_validation_failure reason
   | Ok valid_id -> (
       let referenced_by, unreadable =
@@ -1763,7 +1731,7 @@ let delete_keeper_group ~(config : Workspace_utils.config) ~id :
             (Printf.sprintf
                "cannot verify whether unreadable keeper declarations reference \
                 group '%s': %s"
-               (Keeper_group_config.id_to_string valid_id)
+               (Patchbay_first_class.slug_to_string valid_id)
                (String.concat ", " unreadable))
       | _ :: _, _ | [], [] -> (
           match
@@ -1771,14 +1739,14 @@ let delete_keeper_group ~(config : Workspace_utils.config) ~id :
               ~id:valid_id
           with
           | Ok () ->
-              Delete_group_ok (Keeper_group_config.id_to_string valid_id)
+              Delete_group_ok (Patchbay_first_class.slug_to_string valid_id)
           | Error (Keeper_group_config.Group_not_found gid) ->
-              Delete_group_not_found (Keeper_group_config.id_to_string gid)
+              Delete_group_not_found (Patchbay_first_class.slug_to_string gid)
           | Error (Keeper_group_config.Group_has_members { id = gid; members })
             ->
               Delete_group_has_members
                 {
-                  conflict_group_id = Keeper_group_config.id_to_string gid;
+                  conflict_group_id = Patchbay_first_class.slug_to_string gid;
                   conflict_members = members;
                 }
           | Error (Keeper_group_config.Delete_io_error msg) ->
@@ -1828,18 +1796,18 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
                     (`Validation
                       "groupId must not be blank; pass null to unassign")
                 else (
-                  match Keeper_group_config.validate_id raw with
+                  match Patchbay_first_class.validate_slug raw with
                   | Error reason -> Error (`Validation reason)
                   | Ok gid -> (
                       match Keeper_group_config.load_one ~config_root ~id:gid with
                       | Ok None ->
-                          Error (`Group_not_found (Keeper_group_config.id_to_string gid))
+                          Error (`Group_not_found (Patchbay_first_class.slug_to_string gid))
                       | Error err ->
                           Error
                             (`Validation
                               (Keeper_group_config.read_error_to_string err))
                       | Ok (Some _) ->
-                          let gid_str = Keeper_group_config.id_to_string gid in
+                          let gid_str = Patchbay_first_class.slug_to_string gid in
                           Ok
                             ( ( "group"
                               , Keeper_toml_loader.Set

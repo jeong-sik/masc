@@ -251,7 +251,9 @@ let test_turnless_cycles () =
      FC.validate_turnless_cycles
        [ { patch_id = "p1"; edges = [ (u1, u2); (u2, u1) ] } ]
    with
-  | Error [ FC.Combinational_utility_cycle path ] ->
+  | Error [ FC.Combinational_utility_cycle { patch_ids; path } ] ->
+      Alcotest.(check (list string)) "utility cycle names its patch" [ "p1" ]
+        patch_ids;
       Alcotest.(check (list string))
         "utility cycle witness"
         [ "utility:u1"; "utility:u2"; "utility:u1" ]

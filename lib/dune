@@ -348,7 +348,8 @@
   masc.embedded_browser_addon
   masc.embedded_exact_addons
   masc.fusion_core
-  masc.patchbay)
+  masc.patchbay
+  masc.patchbay_stage)
  (preprocess
   (pps
    ppx_deriving_yojson

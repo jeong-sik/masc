@@ -15,5 +15,6 @@
   otoml
   masc.otoml_strings
   masc.agent_core.digest
+  masc.patchbay_stage
   unix
   fs_compat))

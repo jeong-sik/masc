@@ -55,6 +55,22 @@ module Timeouts = struct
       (get_float ~default:60.0 "MASC_MAINTENANCE_PULSE_INTERVAL_SEC")
 end
 
+(** {1 Maintenance} *)
+
+module Maintenance = struct
+  let jsonl_retention_days_env = "MASC_JSONL_RETENTION_DAYS"
+  let jsonl_retention_days_toml_key = "maintenance.jsonl_retention_days"
+
+  (** Days of dated JSONL day files kept under [.masc]. The startup prune,
+      the periodic prune, the orphan hygiene sweep and the tool metrics
+      hydration all read this one reader, so no two of them can delete by
+      different windows. *)
+  let jsonl_retention_days () =
+    get_int
+      ~default:(Shipped_runtime_toml.int jsonl_retention_days_toml_key)
+      jsonl_retention_days_env
+end
+
 (** {1 Schedule Runner Configuration} *)
 
 module ScheduleRunner = struct

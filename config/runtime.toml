@@ -212,9 +212,9 @@ ssh_preflight_read_ttl_sec = 300
 ssh_preflight_disk_free_min_kib = 1048576
 
 [maintenance]
-# Day-file retention for the JSONL stores under .masc, shared by the startup
-# prune and the periodic maintenance prune. Must be a positive integer.
-# Precedence is MASC_JSONL_RETENTION_DAYS, then this key, then 30.
+# Days of dated JSONL day files kept under .masc, 1 or more. The startup
+# prune, the periodic prune, the orphan hygiene sweep and the tool metrics
+# hydration all use this one window. Read when the server starts.
 jsonl_retention_days = 30
 
 [transport]

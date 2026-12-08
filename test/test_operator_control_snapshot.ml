@@ -1144,7 +1144,7 @@ let test_reuse_timeout_is_not_an_empty_runtime_trust () =
           Alcotest.failf "Current trust read bypassed cache yet timed out: %s" detail))
 ;;
 
-let test_current_snapshot_retains_backlog_failure_and_confirmation_deadline () =
+let test_current_snapshot_retains_ledger_and_backlog_failures_and_confirmation_deadline () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
@@ -1181,6 +1181,37 @@ let test_current_snapshot_retains_backlog_failure_and_confirmation_deadline () =
       | Dashboard_projection_cache.Observed observation -> observation
       | Cached_json _ -> Alcotest.fail "Current returned request-cache bytes" in
     let open Yojson.Safe.Util in
+    let ledger = Keeper_board_attention_candidate.ledger_path ~base_path:dir ~keeper_name:meta.name in
+    (* The real store refuses a directory at its private JSONL file path. *)
+    Fs_compat.mkdir_p ledger;
+    let unreadable = current () in
+    (match unreadable.completeness with
+     | Partial _ -> ()
+     | Complete -> Alcotest.fail "an unreadable Board-attention ledger settled as complete");
+    Alcotest.(check bool) "readable Keeper remains in the partial body" true
+      (unreadable.json |> member "keepers" |> member "items" |> to_list
+       |> List.exists (fun row -> row |> member "name" = `String meta.name));
+    Alcotest.(check string) "the ledger failure is the status error" "ledger_unavailable"
+      (unreadable.json |> member "board_attention_status" |> member "errors" |> to_list
+       |> List.hd |> member "problem" |> member "kind" |> to_string);
+    Unix.rmdir ledger;
+    let repaired = current () in
+    (match repaired.completeness with
+     | Complete -> ()
+     | Partial detail -> Alcotest.failf "repaired Current stayed partial: %s" detail);
+    (* The Keeper GET answers with the same row for one Keeper. *)
+    let row_for status =
+      status |> member "keepers" |> to_list
+      |> List.find_opt (fun row -> member "keeper_name" row = `String meta.name)
+    in
+    let snapshot_row = row_for (repaired.json |> member "board_attention_status") in
+    Alcotest.(check bool) "the snapshot lists the Keeper's status" true
+      (Option.is_some snapshot_row);
+    Alcotest.(check bool) "the snapshot row is the Keeper GET's row" true
+      (snapshot_row
+       = row_for
+           Keeper_board_attention_status.(
+             to_yojson (read ~base_path:dir ~keeper_names:[ meta.name ])));
     let backlog_path = Workspace.backlog_path config in
     let backlog_bytes = Fs_compat.load_file backlog_path in
     let save path bytes = match Fs_compat.save_file_atomic path bytes with
@@ -1303,8 +1334,8 @@ let () =
             test_reuse_timeout_is_not_an_empty_runtime_trust
         ; Alcotest.test_case "recent activity failure preserves the Keeper row" `Quick
             test_unreadable_activity_does_not_hide_the_keeper
-        ; Alcotest.test_case "Current retains actual backlog failure and confirmation expiry" `Quick
-            test_current_snapshot_retains_backlog_failure_and_confirmation_deadline] );
+        ; Alcotest.test_case "Current retains ledger and backlog failures and confirmation expiry" `Quick
+            test_current_snapshot_retains_ledger_and_backlog_failures_and_confirmation_deadline] );
       ( "runtime status"
       , [
           Alcotest.test_case

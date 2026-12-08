@@ -625,6 +625,7 @@
   test_keeper_waiting_inventory
   test_keeper_board_attention_candidate
   test_keeper_board_attention_partition
+  test_keeper_board_attention_status
   test_keeper_board_attention_worker
   test_keeper_runtime_trust_snapshot
   test_lsp_process_manager
@@ -974,6 +975,7 @@
   test_keeper_waiting_inventory
   test_keeper_board_attention_candidate
   test_keeper_board_attention_partition
+  test_keeper_board_attention_status
   test_keeper_board_attention_worker
   test_keeper_runtime_trust_snapshot
   test_lsp_process_manager

@@ -466,6 +466,26 @@ let handle_keeper_get_subroutes state req request reqd =
               ; "error", `String "observer generation unavailable"
               ])
            reqd))
+  | Some Route.(Keeper (Board_attention_status, name)) -> (
+    (* One Keeper's row of the Board-attention status the operator snapshot
+       serves for the fleet. The TUI's summary snapshot leaves Keepers out,
+       so a Keeper screen asks here. *)
+    if not (Keeper_config.validate_name name) then
+      Http.Response.json_value ~status:`Bad_request
+        (`Assoc
+           [ ("error", `String (Printf.sprintf "invalid keeper name: %s" name)) ])
+        reqd
+    else
+      let config = Mcp_server.workspace_config state in
+      let status =
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          Keeper_board_attention_status.read
+            ~base_path:config.Workspace.base_path
+            ~keeper_names:[ name ])
+      in
+      Http.Response.json_value ~request:req
+        (Keeper_board_attention_status.to_yojson status)
+        reqd)
   | Some Route.(Keeper (Working_context, name)) ->
     Memory_reads.handle_working_context_get state req reqd name
   | Some Route.(Keeper (Memory_facts, name)) ->

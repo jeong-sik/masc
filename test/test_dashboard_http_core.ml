@@ -222,6 +222,33 @@ let test_keeper_paused_work_route_is_admin_exact () =
     true
     (Server_dashboard_http_keeper_get_route.of_path (path ^ "/extra") = None)
 
+(* RFC board-attention-failure-reaches-the-keeper D6: one Keeper's
+   Board-attention counts under the operator snapshot's public read, and no
+   write route beside it (R6). *)
+let test_keeper_board_attention_status_route_is_read_only () =
+  let path = "/api/v1/keepers/fixture-keeper/board-attention/status" in
+  check bool
+    "status GET route kind"
+    true
+    (Server_dashboard_http_keeper_get_route.of_path path
+     = Some
+         Server_dashboard_http_keeper_get_route.(
+           Keeper (Board_attention_status, "fixture-keeper")));
+  check bool
+    "status route rejects trailing segment"
+    true
+    (Server_dashboard_http_keeper_get_route.of_path (path ^ "/extra") = None);
+  check bool
+    "status shares the operator snapshot's read gate"
+    true
+    (Server_dashboard_http_keeper_api.keeper_get_permission path = None);
+  check bool
+    "no recovery POST beside the status"
+    true
+    (Server_dashboard_http_keeper_api.classify_keeper_post_route
+       "/api/v1/keepers/fixture-keeper/board-attention/quarantines/ba-root-123/recovery"
+     = Server_dashboard_http_keeper_api.Keeper_post_unknown)
+
 let test_keeper_up_route_classifies_and_extracts () =
   let path = "/api/v1/keepers/fixture-keeper/up" in
   check bool
@@ -7713,6 +7740,8 @@ let () =
             test_asks_list_publishes_written_alternative_capability;
           test_case "keeper paused-work route is exact" `Quick
             test_keeper_paused_work_route_is_admin_exact;
+          test_case "keeper Board-attention status route is read-only" `Quick
+            test_keeper_board_attention_status_route_is_read_only;
           test_case "keeper up route classifies and extracts" `Quick
             test_keeper_up_route_classifies_and_extracts;
           test_case "keeper up binds mutation to probed workspace" `Quick

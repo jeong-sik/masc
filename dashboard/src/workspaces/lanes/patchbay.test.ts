@@ -2,7 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
-import { ok } from '../../lib/result'
+import { err, ok } from '../../lib/result'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { resourceCache } from '../../core/resource-cache'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { SUBSCRIPTIONS_PATH } from '../runtime/addon-subscriptions'
+import { shellToasts } from '../../shell/shell-state'
 import {
   BAUHAUS_POSTER_PALETTES,
   computePosterVariation,
@@ -11,12 +16,8 @@ import {
   AI_COVER_EXHAUSTED_NOTE,
   AI_COVER_UNAVAILABLE_STATUS,
   BUILT_IN_LANE_COVERS,
-  canStartAutoAiCoverDraw,
   isAiCoverQuotaExhausted,
   LaneHeadTile,
-  markAutoAiCoverDrawFinished,
-  markAutoAiCoverDrawStarted,
-  MAX_AUTO_AI_COVERS_PER_SESSION,
   resetAiCoverSessionForTest,
   resolveLaneCoverSrc,
 } from './lane-head-tile'
@@ -76,6 +77,7 @@ import {
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
+import { WorkflowsTab } from './workflows-tab'
 
 function makeUtilities(): readonly PatchbayUtility[] {
   return [
@@ -1563,6 +1565,8 @@ describe('patchbay-presets cartridge invariants', () => {
 describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)', () => {
   beforeEach(() => {
     resetRelayEnvironmentForTest()
+    resetAuthStateForTests()
+    resourceCache.clear()
   })
 
   afterEach(() => {
@@ -1914,6 +1918,8 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     resetAiCoverSessionForTest()
     vi.restoreAllMocks()
     resetRelayEnvironmentForTest()
+    resetAuthStateForTests()
+    resourceCache.clear()
   })
 
   it('enforces strict CSP-safe cover slug and root-relative path validation', () => {
@@ -2729,7 +2735,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(assignedCalls).toHaveLength(1)
   })
 
-  it('supports credit-aware AI cover generation: success, unavailable circuit-breaker fallback, quiet unavailable mode, and 2-per-session auto-draw cap', async () => {
+  it('supports credit-aware AI cover generation: success, unavailable circuit-breaker fallback, quiet unavailable mode, transient retry, and draft-switch guard', async () => {
     const attUrl = `/api/v1/attachments/att_${'a'.repeat(64)}`
     const savedCalls: Array<{ id: string; toml: string }> = []
     const base = makeFixtureSnapshot()
@@ -2827,18 +2833,261 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       liveContainer.remove()
     }
 
-    // (c) Bounded auto-draw cap: max 1 concurrent, max 2 per session
+    // (c1) Transient transport error (!res.ok) shows error note without tripping
+    //      the session quota circuit breaker, so manual retry succeeds.
     resetAiCoverSessionForTest()
-    expect(MAX_AUTO_AI_COVERS_PER_SESSION).toBe(2)
-    expect(canStartAutoAiCoverDraw('ws::goal:1')).toBe(true)
-    markAutoAiCoverDrawStarted('ws::goal:1')
-    expect(canStartAutoAiCoverDraw('ws::goal:2')).toBe(false) // concurrent blocked
-    markAutoAiCoverDrawFinished()
-    expect(canStartAutoAiCoverDraw('ws::goal:1')).toBe(false) // same anchor blocked
-    expect(canStartAutoAiCoverDraw('ws::goal:2')).toBe(true)
-    markAutoAiCoverDrawStarted('ws::goal:2')
-    markAutoAiCoverDrawFinished()
-    expect(canStartAutoAiCoverDraw('ws::goal:3')).toBe(false) // session cap 2 reached
+    const retryContainer = document.createElement('div')
+    document.body.appendChild(retryContainer)
+    let retryCalls = 0
+    const retryTransport: PatchbayTransport = {
+      ...liveTransport,
+      generateLaneCover: async () => {
+        retryCalls += 1
+        if (retryCalls === 1) {
+          return err({
+            kind: 'network',
+            status: 503,
+            code: null,
+            message: 'network timeout',
+            retryable: true,
+          })
+        }
+        return ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' })
+      },
+    }
+    try {
+      await act(async () => {
+        render(
+          h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: liveSnap, transport: retryTransport }),
+          { container: retryContainer },
+        )
+      })
+      await act(async () => {
+        fireEvent.click(retryContainer.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        fireEvent.click(retryContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement)
+      })
+      await waitFor(() => {
+        expect(retryContainer.querySelector('[data-testid="lane-head-ai-note"]')?.textContent).toBe('network timeout')
+      })
+      expect(isAiCoverQuotaExhausted()).toBe(false)
+      const retryBtn = retryContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement | null
+      expect(retryBtn).not.toBeNull()
+      expect(retryBtn?.disabled).toBe(false)
+      await act(async () => {
+        fireEvent.click(retryBtn!)
+      })
+      await waitFor(() => {
+        expect(retryCalls).toBe(2)
+      })
+      expect(isAiCoverQuotaExhausted()).toBe(false)
+    } finally {
+      retryContainer.remove()
+    }
+
+    // (c2) Switching to another patch draft while generateLaneCover is in flight
+    //      neither dirties the new draft nor fires the success toast.
+    resetAiCoverSessionForTest()
+    const switchContainer = document.createElement('div')
+    document.body.appendChild(switchContainer)
+    let resolveDeferred!: (value: Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>) => void
+    const deferredGen = new Promise<Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>>((resolve) => {
+      resolveDeferred = resolve
+    })
+    const patchAlpha = { ...base.patches[0]!, id: 'p-alpha', name: 'Alpha', cover: null }
+    const patchBeta = { ...base.patches[0]!, id: 'p-beta', name: 'Beta', cover: null }
+    const twoPatchSnap: PatchbaySnapshot = {
+      ...base,
+      aiCoverAvailable: true,
+      patches: [patchAlpha, patchBeta],
+    }
+    let switchGenCalls = 0
+    const switchTransport: PatchbayTransport = {
+      ...liveTransport,
+      loadSnapshot: async () => ok(twoPatchSnap),
+      generateLaneCover: () => {
+        switchGenCalls += 1
+        return deferredGen
+      },
+    }
+    try {
+      await act(async () => {
+        render(
+          h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: twoPatchSnap, transport: switchTransport }),
+          { container: switchContainer },
+        )
+      })
+      // P2 regression: PatchbayRack never triggers generateLaneCover automatically on mount.
+      expect(switchGenCalls).toBe(0)
+      await act(async () => {
+        fireEvent.click(switchContainer.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+      })
+      const toastCountBefore = shellToasts.peek().filter((t) => t.message.includes('AI 커버가 생성되었습니다')).length
+      await act(async () => {
+        fireEvent.click(switchContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        const select = switchContainer.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement
+        fireEvent.change(select, { target: { value: 'p-beta' } })
+      })
+      await act(async () => {
+        resolveDeferred(ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }))
+        await Promise.resolve()
+      })
+      const saveBtn = switchContainer.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
+      expect(saveBtn.disabled).toBe(true)
+      expect(switchContainer.querySelector('[data-testid="lane-head-ai-note"]')).toBeNull()
+      const toastCountAfter = shellToasts.peek().filter((t) => t.message.includes('AI 커버가 생성되었습니다')).length
+      expect(toastCountAfter).toBe(toastCountBefore)
+    } finally {
+      switchContainer.remove()
+    }
+  })
+
+  it('defers patchbay snapshot discovery until head editor opens, retries transient errors without tripping quota, and persists generated AI cover across unmount', async () => {
+    const wsId = 'ws-ai-unmount'
+    const attUrl = `/api/v1/attachments/att_${'d'.repeat(64)}`
+    authSession.value = makeSignedInSession({
+      role: 'admin',
+      workspaceId: wsId,
+      authMethods: { google: false, github: false, local_operator: true },
+      csrfToken: 'csrf-pb-ai',
+    })
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+    resetAiCoverSessionForTest()
+
+    const base = makeFixtureSnapshot()
+    const snap: PatchbaySnapshot = { ...base, patches: [], groups: [], aiCoverAvailable: true }
+    let loadSnapshotCalls = 0
+    let generateCalls = 0
+    let resolveDeferred!: (value: Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>) => void
+    const deferredGen = new Promise<Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>>((resolve) => {
+      resolveDeferred = resolve
+    })
+    const injectedTransport: PatchbayTransport = {
+      loadSnapshot: async () => {
+        loadSnapshotCalls += 1
+        return ok(snap)
+      },
+      savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } }),
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [] } }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+      generateLaneCover: async () => {
+        generateCalls += 1
+        if (generateCalls === 1) {
+          return err({
+            kind: 'network',
+            status: 503,
+            code: null,
+            message: '',
+            retryable: true,
+          })
+        }
+        return deferredGen
+      },
+    }
+
+    const jsonResp = (body: unknown) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/graphql')) {
+        return jsonResp({ data: { planning: { __typename: 'PlanningSnapshotUnavailable', reason: 'stub' } } })
+      }
+      if (url === '/api/v1/agents') return jsonResp({ ok: true, data: { agents: [{ name: 'k-solo' }] } })
+      if (url === '/api/v1/lane-addons') {
+        return jsonResp({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResp({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResp({
+          tasks: [{ id: 't-1', title: 'Ship release', priority: 1, status: 'in_progress', assignee: 'k-solo' }],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResp({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResp({
+          keepers: [{ name: 'k-solo', status: 'active', phase: 'busy', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' }],
+        })
+      }
+      if (url.includes('/turns')) return jsonResp({ keepers: [] })
+      return jsonResp({})
+    })
+
+    const wfContainer = document.createElement('div')
+    document.body.appendChild(wfContainer)
+    try {
+      let unmount!: () => void
+      await act(async () => {
+        const rendered = render(
+          h(WorkflowsTab, {
+            subroute: 'workflows',
+            onNavigate: vi.fn(),
+            onInspect: vi.fn(),
+            patchbayTransport: injectedTransport,
+          }),
+          { container: wfContainer },
+        )
+        unmount = rendered.unmount
+      })
+      const headBtn = await waitFor(() => {
+        const btn = wfContainer.querySelector('[data-testid^="lane-head-btn-"]') as HTMLButtonElement | null
+        expect(btn).not.toBeNull()
+        return btn!
+      })
+      // Zero unsolicited background patchbay fetch or AI cover mutation on initial mount.
+      expect(loadSnapshotCalls).toBe(0)
+      expect(generateCalls).toBe(0)
+
+      // Opening the head editor lazily discovers aiCoverAvailable once without generating a cover.
+      await act(async () => {
+        fireEvent.click(headBtn)
+      })
+      const genBtn = await waitFor(() => {
+        const btn = wfContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement | null
+        expect(btn).not.toBeNull()
+        return btn!
+      })
+      expect(loadSnapshotCalls).toBe(1)
+      expect(generateCalls).toBe(0)
+
+      // First explicit click returns transient !res.ok -> shows fallback error note without tripping circuit breaker.
+      await act(async () => {
+        fireEvent.click(genBtn)
+      })
+      await waitFor(() => {
+        expect(wfContainer.querySelector('[data-testid="lane-head-ai-note"]')?.textContent).toBe(
+          '일시적 통신 오류로 생성하지 못했습니다. 다시 시도하세요.',
+        )
+      })
+      expect(isAiCoverQuotaExhausted()).toBe(false)
+      const retryBtn = wfContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement | null
+      expect(retryBtn).not.toBeNull()
+      expect(retryBtn?.disabled).toBe(false)
+
+      // Second click starts deferred AI cover generation; unmount BEFORE resolving and confirm localStorage persistence.
+      await act(async () => {
+        fireEvent.click(retryBtn!)
+      })
+      expect(generateCalls).toBe(2)
+      await act(async () => {
+        unmount()
+      })
+      await act(async () => {
+        resolveDeferred(ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }))
+        await Promise.resolve()
+      })
+      const savedOverrides = loadLaneHeadOverrides(wsId)
+      expect(Object.values(savedOverrides).some((entry) => entry.cover === attUrl)).toBe(true)
+    } finally {
+      wfContainer.remove()
+    }
   })
 
   it('decodes Mutation.generateLaneCover closed union via POST /graphql', async () => {

@@ -96,12 +96,9 @@ import {
 import type { WorkspaceViewProps } from '../types'
 import {
   AI_COVER_EXHAUSTED_NOTE,
-  canStartAutoAiCoverDraw,
   isAiCoverQuotaExhausted,
   LaneHeadPopover,
   LaneHeadTile,
-  markAutoAiCoverDrawFinished,
-  markAutoAiCoverDrawStarted,
   tripAiCoverQuotaCircuitBreaker,
   type LaneHeadSize,
 } from './lane-head-tile'
@@ -122,7 +119,7 @@ import {
 import { LanesComposer } from './lanes-composer'
 import type { PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
 import { PatchbayRack } from './patchbay-rack'
-import { defaultPatchbayTransport } from './patchbay-relay'
+import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import {
   buildWorkflowLanes,
   classifyNonUrgentKeeperActivity,
@@ -732,7 +729,12 @@ function resolveInitialViewMode(entityTab: string | undefined): LanesViewMode {
   return 'flows'
 }
 
-export function WorkflowsTab(props: WorkspaceViewProps) {
+export interface WorkflowsTabProps extends WorkspaceViewProps {
+  readonly patchbayTransport?: PatchbayTransport
+}
+
+export function WorkflowsTab(props: WorkflowsTabProps) {
+  const patchbayTransport = props.patchbayTransport ?? defaultPatchbayTransport
   const session = authSession.value
   const epoch = sessionEpoch.value
   const isMember = canAccessMemberWorkspace(session)
@@ -774,10 +776,10 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     readonly groups: readonly PatchbayGroup[]
     readonly aiCoverAvailable: boolean
   }>({ patches: [], groups: [], aiCoverAvailable: false })
+  const [knownPatchbayLoaded, setKnownPatchbayLoaded] = useState(false)
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiGeneratingLaneId, setAiGeneratingLaneId] = useState<string | null>(null)
   const [aiNoteByLaneId, setAiNoteByLaneId] = useState<Readonly<Record<string, string>>>({})
-  const [autoAiTick, setAutoAiTick] = useState(0)
   const [focusedLaneId, setFocusedLaneId] = useState<string | null>(null)
   // The last load of every source that ran to its end, and the session it ran in.
   const [settledLoad, setSettledLoad] = useState<SettledLoadState | null>(null)
@@ -794,6 +796,33 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [openHeadEditorId])
+
+  useEffect(() => {
+    if (openHeadEditorId === null || !isAdmin || knownPatchbayLoaded) return undefined
+    const controller = new AbortController()
+    const startEpoch = epoch
+    void (async () => {
+      try {
+        const res = await patchbayTransport.loadSnapshot(controller.signal)
+        if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
+        if (res.ok) {
+          setKnownPatchbay({
+            patches: res.value.patches,
+            groups: res.value.groups,
+            aiCoverAvailable: Boolean(res.value.aiCoverAvailable),
+          })
+          setAiQuotaExhausted(isAiCoverQuotaExhausted())
+        }
+        setKnownPatchbayLoaded(true)
+      } catch {
+        if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
+        setKnownPatchbayLoaded(true)
+      }
+    })()
+    return () => {
+      controller.abort()
+    }
+  }, [openHeadEditorId, isAdmin, knownPatchbayLoaded, epoch, patchbayTransport])
 
   const updateLaneHeadOverride = useCallback(
     (anchorKey: string, updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null) => {
@@ -818,6 +847,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
       groups: snap.groups,
       aiCoverAvailable: Boolean(snap.aiCoverAvailable),
     })
+    setKnownPatchbayLoaded(true)
     setAiQuotaExhausted(isAiCoverQuotaExhausted())
   }, [])
 
@@ -829,10 +859,13 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         || aiQuotaExhausted
         || isAiCoverQuotaExhausted()
         || aiGeneratingLaneId !== null
-        || defaultPatchbayTransport.generateLaneCover === undefined
+        || patchbayTransport.generateLaneCover === undefined
       ) {
         return
       }
+      const targetWorkspaceId = workspaceId
+      const targetAnchorKey = identity.anchorKey
+      const startEpoch = currentSessionEpoch()
       setAiGeneratingLaneId(card.id)
       setAiNoteByLaneId((prev) => {
         if (!(card.id in prev)) return prev
@@ -840,29 +873,37 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         delete next[card.id]
         return next
       })
-      const res = await defaultPatchbayTransport.generateLaneCover({
+      const res = await patchbayTransport.generateLaneCover({
         title: card.title,
         archetype: identity.archetype,
         topic: LANE_TOPIC_LABELS[identity.topic],
       })
-      if (!mountedRef.current) return
+      if (res.ok && res.value.kind === 'generated') {
+        const url = res.value.coverUrl
+        const stored = loadLaneHeadOverrides(targetWorkspaceId)
+        const prevEntry = stored[targetAnchorKey]
+        const nextMap: Record<string, LaneHeadOverride> = {
+          ...stored,
+          [targetAnchorKey]: {
+            ...(prevEntry?.archetype !== undefined ? { archetype: prevEntry.archetype } : {}),
+            cover: url,
+          },
+        }
+        saveLaneHeadOverrides(targetWorkspaceId, nextMap)
+        if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+        setAiGeneratingLaneId(null)
+        setHeadOverrides(nextMap)
+        pushShellToast(`AI 커버 생성됨: ${card.title}`, 'success')
+        return
+      }
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       setAiGeneratingLaneId(null)
       if (!res.ok) {
-        tripAiCoverQuotaCircuitBreaker()
-        setAiQuotaExhausted(true)
-        setAiNoteByLaneId((prev) => ({ ...prev, [card.id]: AI_COVER_EXHAUSTED_NOTE }))
+        const msg = res.error.message.trim() || '일시적 통신 오류로 생성하지 못했습니다. 다시 시도하세요.'
+        setAiNoteByLaneId((prev) => ({ ...prev, [card.id]: msg }))
         return
       }
       switch (res.value.kind) {
-        case 'generated': {
-          const url = res.value.coverUrl
-          updateLaneHeadOverride(identity.anchorKey, (prev) => ({
-            ...(prev?.archetype !== undefined ? { archetype: prev.archetype } : {}),
-            cover: url,
-          }))
-          pushShellToast(`AI 커버 생성됨: ${card.title}`, 'success')
-          return
-        }
         case 'unavailable':
           tripAiCoverQuotaCircuitBreaker()
           setAiQuotaExhausted(true)
@@ -875,7 +916,7 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
         }
       }
     },
-    [isAdmin, knownPatchbay.aiCoverAvailable, aiQuotaExhausted, aiGeneratingLaneId, updateLaneHeadOverride],
+    [isAdmin, knownPatchbay.aiCoverAvailable, aiQuotaExhausted, aiGeneratingLaneId, patchbayTransport, workspaceId],
   )
 
   const loadAll = useCallback(async (
@@ -997,6 +1038,8 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     setExpandedTaskBuckets({})
     setExpandedSlimLanes({})
     setOpenHeadEditorId(null)
+    setKnownPatchbay({ patches: [], groups: [], aiCoverAvailable: false })
+    setKnownPatchbayLoaded(false)
     setFocusedLaneId(null)
     setSettledLoad(null)
     pendingScrollLaneRef.current = null
@@ -1424,64 +1467,6 @@ function WorkflowsTabBoard(
     () => assignAutoLaneHeads(visibleLaneEntries),
     [visibleLaneEntries],
   )
-
-  // Bounded zero-config background auto-AI draw for uncovered `flagship` lanes:
-  // max 1 concurrent, max 2 per page session, cached to localStorage so reloads
-  // never re-spend credits, immediately trips circuit breaker on first `unavailable`.
-  useEffect(() => {
-    if (
-      viewMode !== 'flows'
-      || !isAdmin
-      || !knownPatchbay.aiCoverAvailable
-      || aiQuotaExhausted
-      || isAiCoverQuotaExhausted()
-      || defaultPatchbayTransport.generateLaneCover === undefined
-    ) {
-      return
-    }
-    const candidate = primaryLaneEntries.find(
-      ({ identity }) =>
-        identity.tier === 'flagship'
-        && identity.cover === null
-        && canStartAutoAiCoverDraw(`${workspaceId}::${identity.anchorKey}`),
-    )
-    if (!candidate) return
-    const scopedKey = `${workspaceId}::${candidate.identity.anchorKey}`
-    const startEpoch = currentSessionEpoch()
-    markAutoAiCoverDrawStarted(scopedKey)
-    void defaultPatchbayTransport
-      .generateLaneCover({
-        title: candidate.card.title,
-        archetype: candidate.identity.archetype,
-        topic: LANE_TOPIC_LABELS[candidate.identity.topic],
-      })
-      .then((res) => {
-        markAutoAiCoverDrawFinished()
-        if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-        if (!res.ok || res.value.kind === 'unavailable') {
-          tripAiCoverQuotaCircuitBreaker()
-          setAiQuotaExhausted(true)
-          return
-        }
-        if (res.value.kind === 'generated') {
-          const url = res.value.coverUrl
-          updateLaneHeadOverride(candidate.identity.anchorKey, (prev) => ({
-            ...(prev?.archetype !== undefined ? { archetype: prev.archetype } : {}),
-            cover: url,
-          }))
-          setAutoAiTick((n) => n + 1)
-        }
-      })
-  }, [
-    viewMode,
-    isAdmin,
-    knownPatchbay.aiCoverAvailable,
-    aiQuotaExhausted,
-    primaryLaneEntries,
-    workspaceId,
-    autoAiTick,
-    updateLaneHeadOverride,
-  ])
 
   const visibleLanes = useMemo(
     () => visibleLaneEntries.map((entry) => entry.card),
@@ -2296,7 +2281,7 @@ function WorkflowsTabBoard(
             aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
             aiGenerating=${aiGeneratingLaneId === card.id}
             aiStatusNote=${aiNoteByLaneId[card.id] ?? null}
-            onGenerateAiCover=${defaultPatchbayTransport.generateLaneCover !== undefined
+            onGenerateAiCover=${patchbayTransport.generateLaneCover !== undefined
               ? () => { void handleGenerateLaneAiCover(card, identity) }
               : undefined}
             onSelectArchetype=${(nextArch: LaneArchetype | null) =>
@@ -2819,6 +2804,7 @@ function WorkflowsTabBoard(
               goals=${goals}
               keeperNames=${mergedKeepers.map((k) => k.name)}
               refreshToken=${patchbayRefreshToken}
+              transport=${patchbayTransport}
               onSnapshotChange=${handlePatchbaySnapshotChange}
             />
           `

@@ -114,12 +114,8 @@ export interface LaneHeadTileProps {
 
 export const AI_COVER_EXHAUSTED_NOTE = 'AI 크레딧/런타임 미사용 — 자동 포스터로 유지됩니다'
 export const AI_COVER_UNAVAILABLE_STATUS = 'AI 미연결 · 자동 포스터 사용 중'
-export const MAX_AUTO_AI_COVERS_PER_SESSION = 2
 
 let sessionAiQuotaExhausted = false
-let sessionAutoAiDrawsUsed = 0
-let sessionAutoAiInFlight = false
-const sessionAttemptedAutoAiAnchors = new Set<string>()
 
 export function isAiCoverQuotaExhausted(): boolean {
   return sessionAiQuotaExhausted
@@ -129,30 +125,8 @@ export function tripAiCoverQuotaCircuitBreaker(): void {
   sessionAiQuotaExhausted = true
 }
 
-export function canStartAutoAiCoverDraw(scopedAnchorKey: string): boolean {
-  return (
-    !sessionAiQuotaExhausted
-    && !sessionAutoAiInFlight
-    && sessionAutoAiDrawsUsed < MAX_AUTO_AI_COVERS_PER_SESSION
-    && !sessionAttemptedAutoAiAnchors.has(scopedAnchorKey)
-  )
-}
-
-export function markAutoAiCoverDrawStarted(scopedAnchorKey: string): void {
-  sessionAutoAiInFlight = true
-  sessionAutoAiDrawsUsed += 1
-  sessionAttemptedAutoAiAnchors.add(scopedAnchorKey)
-}
-
-export function markAutoAiCoverDrawFinished(): void {
-  sessionAutoAiInFlight = false
-}
-
 export function resetAiCoverSessionForTest(): void {
   sessionAiQuotaExhausted = false
-  sessionAutoAiDrawsUsed = 0
-  sessionAutoAiInFlight = false
-  sessionAttemptedAutoAiAnchors.clear()
 }
 
 export function LaneHeadTile(props: LaneHeadTileProps) {

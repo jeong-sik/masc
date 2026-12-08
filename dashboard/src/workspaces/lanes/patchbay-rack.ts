@@ -544,6 +544,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [draft, setDraft] = useState<PatchbayPatch | null>(
     props.initialSnapshot?.patches[0] ? clonePatch(props.initialSnapshot.patches[0]) : null,
   )
+  const currentDraftIdRef = useRef<string | null>(draft?.id ?? null)
+  currentDraftIdRef.current = draft?.id ?? null
   const [isNewPatch, setIsNewPatch] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -3264,10 +3266,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     })
     if (!mountedRef.current) return
     setAiGenerating(false)
+    if (currentDraftIdRef.current !== targetPatchId) return
     if (!res.ok) {
-      tripAiCoverQuotaCircuitBreaker()
-      setAiQuotaExhausted(true)
-      setAiStatusNote(AI_COVER_EXHAUSTED_NOTE)
+      const msg = res.error.message.trim() || '일시적 통신 오류로 생성하지 못했습니다. 다시 시도하세요.'
+      setAiStatusNote(msg)
       return
     }
     switch (res.value.kind) {

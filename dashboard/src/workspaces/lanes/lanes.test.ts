@@ -30,8 +30,7 @@ import {
   taskDriveSummary,
   turnViewOf,
 } from './lanes-model'
-import { preloadLanesSubroute } from './index'
-import { addonAct, keeperFaultLight, scheduleUntilText, subscriptionLamp } from './module-lamps'
+import { resetAiCoverSessionForTest } from './lane-head-tile'
 import { WorkflowsTab } from './workflows-tab'
 import {
   WORKFLOWS_GRAPHQL_KEY,
@@ -4804,5 +4803,143 @@ describe('scheduleUntilText: the countdown on a waiting schedule', () => {
     expect(scheduleUntilText(0)).toEqual({ text: '시각 지남', overdue: true })
     expect(scheduleUntilText(-30)).toEqual({ text: '시각 지남', overdue: true })
     expect(scheduleUntilText(Number.NaN)).toEqual({ text: '시각 지남', overdue: true })
+  })
+
+  it('never triggers Mutation.generateLaneCover automatically when opening Lanes or returning from Patchbay with aiCoverAvailable', async () => {
+    resetAiCoverSessionForTest()
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-ai-cover' })
+    const attUrl = `/api/v1/attachments/att_${'c'.repeat(64)}`
+    let patchbayQueryCalls = 0
+    let generateLaneCoverCalls = 0
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/graphql')) {
+        const bodyText = typeof init?.body === 'string' ? init.body : ''
+        const combined = `${url} ${bodyText}`
+        if (combined.includes('generateLaneCover')) {
+          generateLaneCoverCalls += 1
+          return jsonResponse({
+            data: {
+              generateLaneCover: {
+                __typename: 'GenerateLaneCoverSuccess',
+                coverUrl: attUrl,
+                runtimeId: 'gemini-image',
+              },
+            },
+          })
+        }
+        if (combined.includes('PatchbayRelayQuery') || combined.includes('aiCoverAvailable')) {
+          patchbayQueryCalls += 1
+          return jsonResponse({
+            data: {
+              patchbay: {
+                groups: [],
+                refusedGroups: [],
+                unresolvedKeepers: [],
+                patches: [],
+                refusedPatches: [],
+                availableTools: [],
+                availableAddons: [],
+                goalThroughput: {
+                  activeGoalCount: 1,
+                  patchedGroupCount: 0,
+                  idleVoiceCount: 1,
+                  busyVoiceCount: 0,
+                  queuedInboxCount: 0,
+                  stalledDigestCount: 0,
+                  activeCableCount: 0,
+                  linkedGoalIds: [],
+                },
+                stateError: null,
+                configuredKeeperNames: [],
+                aiCoverAvailable: true,
+              },
+            },
+          })
+        }
+        return planningResponse({
+          __typename: 'PlanningSnapshot',
+          goals: [jsonGoal('g-flag', 'Flagship Release Goal', 'EXECUTING')],
+        })
+      }
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [{ name: 'k-fast' }] } })
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [
+            { id: 't-1', title: 'Ship release', priority: 1, status: 'in_progress', assignee: 'k-fast', goal_id: 'g-flag' },
+            { id: 't-2', title: 'Verify build', priority: 1, status: 'todo', assignee: 'k-fast', goal_id: 'g-flag' },
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [
+            { name: 'k-fast', status: 'active', phase: 'busy', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
+          ],
+        })
+      }
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      if (url.startsWith('/api/v1/attachments/')) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'content-type': 'image/png' },
+        })
+      }
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid^="lane-head-btn-"]')).not.toBeNull()
+    })
+    expect(patchbayQueryCalls).toBe(0)
+    expect(generateLaneCoverCalls).toBe(0)
+
+    // Switch to Patchbay so `PatchbayRelayQuery` sets `knownPatchbay.aiCoverAvailable = true`,
+    // then return to Flows: still zero automatic generateLaneCover calls.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-view-patchbay"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(patchbayQueryCalls).toBeGreaterThanOrEqual(1)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-view-flows"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid^="lane-head-btn-"]')).not.toBeNull()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(generateLaneCoverCalls).toBe(0)
+
+    // Explicit admin click inside the head popover invokes generateLaneCover exactly once.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid^="lane-head-btn-"]') as HTMLButtonElement)
+    })
+    const genBtn = await waitFor(() => {
+      const btn = container.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement | null
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    await act(async () => {
+      fireEvent.click(genBtn)
+    })
+    await waitFor(() => {
+      expect(generateLaneCoverCalls).toBe(1)
+    })
   })
 })

@@ -128,6 +128,7 @@ let test_detailed_stop_reason_preserves_ordinal () =
       (Some ordinal) (Runtime_agent.final_provider_turn_ordinal stop_reason))
     [ Runtime_agent.Durable_stimulus_waiting
     ; Runtime_agent.Terminal_tool_completed
+    ; Runtime_agent.Input_limit_passed { peak_tokens = 401_000; input_limit = 400_000 }
     ];
   check (option int) "completed ordinal survives the public projection"
     (Some ordinal)
@@ -140,6 +141,43 @@ let test_detailed_stop_reason_preserves_ordinal () =
   check (option int) "input required carries no inference completion ordinal" None
     (Runtime_agent.final_provider_turn_ordinal
        (Runtime_agent.InputRequired { turns_used = 3; request }))
+
+(* RFC turn-rolls-over-when-one-turn-overflows-the-window, D2: a yield at the
+   input limit is a rollover, not a wait for a durable stimulus, and it keeps
+   the provider turn it yielded at and the two numbers the probe compared. *)
+let test_input_limit_yield_rolls_over () =
+  let reason = Runtime_agent.Input_limit_passed { peak_tokens = 401_000; input_limit = 400_000 } in
+  (match
+     classify ~yield_reason:(Some reason)
+       ~boundary_response:(Some (response ~id:"resp-past-limit" ()))
+       (Agent_core.Agent.Advanced.Yielded (yielded ()))
+   with
+   | Ok
+       (Runtime_agent.Advanced_yielded
+          (Runtime_agent.Input_limit_passed { peak_tokens; input_limit }, carried, _)) ->
+     check int "the count the probe read is carried" 401_000 peak_tokens;
+     check int "the limit the probe read is carried" 400_000 input_limit;
+     check int "the yield ordinal is carried" 17 carried.provider_turn_ordinal
+   | Ok
+       (Runtime_agent.Advanced_yielded
+          ( (Runtime_agent.Durable_stimulus_waiting | Runtime_agent.Terminal_tool_completed)
+          , _
+          , _ ))
+   | Ok (Runtime_agent.Advanced_completed _)
+   | Error _ -> fail "a yield at the input limit must pass through with its reason");
+  match
+    Runtime_agent.For_testing.stop_reason_of_cooperative_yield
+      ~provider_turn_ordinal:17 ~turns_used:2 reason
+  with
+  | Runtime_agent.Rolled_over { turns_used; provider_turn_ordinal; peak_tokens; input_limit } ->
+    check int "turns used" 2 turns_used;
+    check int "the provider turn the run yielded at" 17 provider_turn_ordinal;
+    check int "peak tokens" 401_000 peak_tokens;
+    check int "input limit" 400_000 input_limit
+  | Runtime_agent.Completed _
+  | Runtime_agent.Yielded_to_durable_stimulus _
+  | Runtime_agent.InputRequired _ ->
+    fail "a yield at the input limit must stop as Rolled_over"
 
 let () =
   run
@@ -163,5 +201,9 @@ let () =
             "typed yield passes through"
             `Quick
             test_yield_with_decision_and_response_passes_through
+        ; test_case
+            "input limit yield rolls over"
+            `Quick
+            test_input_limit_yield_rolls_over
         ] )
     ]

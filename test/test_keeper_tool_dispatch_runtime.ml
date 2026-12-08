@@ -5579,6 +5579,250 @@ let test_cooperative_boundary_result ~with_sink ~fail_sink () =
          | _ -> fail "runtime dropped the actual yielded boundary or checkpoint"))
 ;;
 
+(* RFC turn-rolls-over-when-one-turn-overflows-the-window, R2 and R3. The
+   provider answers each request with one tool call and reports the next
+   count of [prompt_tokens] ([None] reports no usage), then answers plainly.
+   The probe is the one the attempt installs, over Agent Core's real order:
+   AfterTurn records the count, the tool runs, then the boundary asks. *)
+let with_counted_tool_call_server ~tool_name ~prompt_tokens f =
+  let sw =
+    match Eio_context.get_switch_opt () with
+    | Some sw -> sw
+    | None -> fail "test Eio switch missing"
+  in
+  let net =
+    match Eio_context.get_net_opt () with
+    | Some net -> net
+    | None -> fail "test Eio net missing"
+  in
+  let provider_call_count = ref 0 in
+  let usage = function
+    | None -> []
+    | Some count ->
+      [ ( "usage"
+        , `Assoc
+            [ "prompt_tokens", `Int count
+            ; "completion_tokens", `Int 1
+            ; "total_tokens", `Int (count + 1)
+            ] )
+      ]
+  in
+  let body ~index ~message ~finish_reason count =
+    `Assoc
+      ([ "id", `String (Printf.sprintf "rollover-response-%d" index)
+       ; "object", `String "chat.completion"
+       ; "created", `Int 0
+       ; "model", `String "rollover-model"
+       ; ( "choices"
+         , `List
+             [ `Assoc
+                 [ "index", `Int 0
+                 ; "message", message
+                 ; "finish_reason", `String finish_reason
+                 ] ] )
+       ]
+       @ usage count)
+    |> Yojson.Safe.to_string
+  in
+  let tool_call index =
+    `Assoc
+      [ "role", `String "assistant"
+      ; "content", `Null
+      ; ( "tool_calls"
+        , `List
+            [ `Assoc
+                [ "id", `String (Printf.sprintf "rollover-call-%d" index)
+                ; "type", `String "function"
+                ; ( "function"
+                  , `Assoc [ "name", `String tool_name; "arguments", `String "{}" ] )
+                ] ] )
+      ]
+  in
+  let handler _conn _request request_body =
+    ignore Eio.Buf_read.(of_flow ~max_size:max_int request_body |> take_all);
+    let index = !provider_call_count in
+    incr provider_call_count;
+    let body =
+      match List.nth_opt prompt_tokens index with
+      | Some count -> body ~index ~message:(tool_call index) ~finish_reason:"tool_calls" count
+      | None ->
+        body ~index
+          ~message:(`Assoc [ "role", `String "assistant"; "content", `String "done" ])
+          ~finish_reason:"stop" (Some 1)
+    in
+    Cohttp_eio.Server.respond_string ~status:`OK ~body ()
+  in
+  let socket =
+    Eio.Net.listen net ~sw ~backlog:4 ~reuse_addr:true
+      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+  in
+  let port =
+    match Eio.Net.listening_addr socket with
+    | `Tcp (_, port) -> port
+    | _ -> fail "loopback rollover fixture did not expose a TCP port"
+  in
+  let server = Cohttp_eio.Server.make ~callback:handler () in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    Cohttp_eio.Server.run socket server ~on_error:(fun _ -> ()));
+  let result = f ~sw ~net ~base_url:(Printf.sprintf "http://127.0.0.1:%d" port) in
+  result, !provider_call_count
+;;
+
+let rollover_history =
+  Masc.Keeper_turn_driver_try_provider.Keeper_history
+    { trace_id = "rollover-trace"; continuity = Masc.Keeper_turn_driver_try_provider.No_read_end }
+;;
+
+(* Runs one turn under the attempt's probe. Returns the run, the provider
+   calls it made, and the ordinal of each provider turn AfterTurn saw. *)
+let run_under_rollover_probe
+      ?(request_input = rollover_history)
+      ?(inner = fun (_ : Agent_core.Agent.Advanced.tool_boundary) -> Ok Runtime_agent.Continue)
+      ~max_context
+      ~prompt_tokens
+      ()
+  =
+  let answered = ref None in
+  let answered_turns = ref [] in
+  let tool =
+    Agent_core.Tool.create ~name:"rollover_probe" ~description:"Return one local tool result"
+      ~parameters:[]
+      (fun _ -> Ok { content = "probe result"; content_blocks = None; _meta = None })
+  in
+  let result, provider_calls =
+    with_counted_tool_call_server ~tool_name:"rollover_probe" ~prompt_tokens
+      (fun ~sw ~net ~base_url ->
+         let provider_cfg =
+           Llm_provider.Provider_config.make
+             ~kind:Llm_provider.Provider_config.OpenAI_compat
+             ~model_id:"rollover-model" ~base_url ~api_key:"test-key"
+             ~request_path:"/chat/completions" ~tool_stream:false ?max_context ()
+         in
+         let hooks =
+           { Agent_core.Hooks.empty with
+             after_turn =
+               Some
+                 (function
+                   | Agent_core.Hooks.AfterTurn { turn; response; _ } ->
+                     answered :=
+                       Option.map
+                         (fun (usage : Agent_core.Types.api_usage) -> usage.input_tokens)
+                         response.Agent_core.Types.usage;
+                     answered_turns := turn :: !answered_turns;
+                     Agent_core.Hooks.Continue
+                   | Agent_core.Hooks.AfterRestoredTurn _
+                   | Agent_core.Hooks.BeforeTurn _
+                   | Agent_core.Hooks.BeforeTurnParams _
+                   | Agent_core.Hooks.PreToolUse _
+                   | Agent_core.Hooks.PostToolUse _
+                   | Agent_core.Hooks.PostToolUseFailure _
+                   | Agent_core.Hooks.OnStop _
+                   | Agent_core.Hooks.OnError _
+                   | Agent_core.Hooks.OnToolError _ -> Agent_core.Hooks.Continue)
+           }
+         in
+         let config =
+           Runtime_agent.default_config ~media_store:(Agent_core.History.Memory_store.create ())
+             ~name:"rollover-runtime" ~provider_cfg ~system_prompt:"Run the probe."
+             ~tools:[ tool ]
+         in
+         let config = { config with Runtime_agent.hooks = Some hooks } in
+         let cooperative_yield_probe =
+           Masc.Keeper_turn_driver_try_provider.closing_at_input_limit
+             ~keeper_name:"rollover-keeper" ~runtime_id:"rollover-runtime" ~request_input
+             ~input_limit:
+               (lazy (Masc.Keeper_turn_driver_try_provider.input_limit_of_provider_config provider_cfg))
+             ~answered_input_tokens:(fun () -> !answered)
+             (Some inner)
+         in
+         Runtime_agent.run_blocks ~sw ~net ~config ?cooperative_yield_probe
+           ~execution_capture:(Runtime_agent.execution_capture config)
+           [ Agent_core.Types.Text "run the probe" ]
+         |> Result.map_error Runtime_agent.run_failure_error)
+  in
+  result, provider_calls, List.rev !answered_turns
+;;
+
+let stop_name (result : (Runtime_agent.run_result, Agent_core.Error.t) result) =
+  match result with
+  | Ok run -> Masc.Keeper_execution_receipt_types.stop_reason_to_string run.Runtime_agent.stop_reason
+  | Error error -> "error: " ^ Agent_core.Error.to_string error
+;;
+
+let test_a_turn_past_the_input_limit_rolls_over_at_the_tool_boundary () =
+  with_exec_fixture ~bind_eio_context:true "rollover_past_limit"
+    (fun ~config:_ ~meta:_ ~publication_recovery:_ ~ctx_work:_ ->
+       (match
+          Masc.Keeper_turn_driver_try_provider.input_limit_of_provider_config
+            (Llm_provider.Provider_config.make
+               ~kind:Llm_provider.Provider_config.OpenAI_compat ~model_id:"rollover-model"
+               ~base_url:"http://127.0.0.1:1" ~max_context:400_000 ())
+        with
+        | Some limit ->
+          check int "the declared window is the input limit" 400_000
+            (Llm_provider.Input_budget.to_int limit)
+        | None -> fail "a declared 400,000 window resolves an input limit");
+       let result, provider_calls, answered_turns =
+         run_under_rollover_probe ~max_context:(Some 400_000)
+           ~prompt_tokens:[ Some 380_000; Some 401_000 ] ()
+       in
+       check int "the turn sends no request after the count passed the limit" 2 provider_calls;
+       match result, List.rev answered_turns with
+       | Ok { Runtime_agent.stop_reason =
+                Runtime_agent.Rolled_over
+                  { peak_tokens; input_limit; provider_turn_ordinal; turns_used = _ }
+            ; checkpoint
+            ; cooperative_boundary
+            ; _
+            }, last_answered :: _ ->
+         check int "the count of the request the boundary follows" 401_000 peak_tokens;
+         check int "the declared limit" 400_000 input_limit;
+         check int "the provider turn the run yielded at" last_answered provider_turn_ordinal;
+         check bool "the rolled-over run keeps its checkpoint" true (Option.is_some checkpoint);
+         check bool "the rollover is a cooperative boundary" true
+           (Option.is_some cooperative_boundary)
+       | Ok _, _ | Error _, _ ->
+         failf "the turn past the limit stopped as %s" (stop_name result))
+;;
+
+let test_the_rollover_closes_nothing_it_cannot_count () =
+  with_exec_fixture ~bind_eio_context:true "rollover_counts_only"
+    (fun ~config:_ ~meta:_ ~publication_recovery:_ ~ctx_work:_ ->
+       let completes label ?request_input ~max_context prompt_tokens =
+         let result, provider_calls, _ =
+           run_under_rollover_probe ?request_input ~max_context ~prompt_tokens ()
+         in
+         check int (label ^ ": every tool call is answered") (List.length prompt_tokens + 1)
+           provider_calls;
+         match result with
+         | Ok { Runtime_agent.stop_reason = Runtime_agent.Completed _; _ } -> ()
+         | Ok _ | Error _ -> failf "%s: stopped as %s" label (stop_name result)
+       in
+       completes "a count equal to the limit fits" ~max_context:(Some 400_000)
+         [ Some 380_000; Some 400_000 ];
+       completes "no usage, no rollover" ~max_context:(Some 400_000) [ Some 380_000; None ];
+       completes "no declared window, no rollover" ~max_context:None
+         [ Some 380_000; Some 401_000 ];
+       completes "a completion review does not roll over"
+         ~request_input:Masc.Keeper_turn_driver_try_provider.Completion_review
+         ~max_context:(Some 400_000) [ Some 380_000; Some 401_000 ])
+;;
+
+let test_a_deferred_result_at_the_same_boundary_stays_a_wait () =
+  with_exec_fixture ~bind_eio_context:true "rollover_inner_first"
+    (fun ~config:_ ~meta:_ ~publication_recovery:_ ~ctx_work:_ ->
+       let result, provider_calls, _ =
+         run_under_rollover_probe
+           ~inner:(fun _ -> Ok (Runtime_agent.Yield Runtime_agent.Durable_stimulus_waiting))
+           ~max_context:(Some 400_000) ~prompt_tokens:[ Some 401_000 ] ()
+       in
+       check int "the wait stops at the first boundary" 1 provider_calls;
+       match result with
+       | Ok { Runtime_agent.stop_reason = Runtime_agent.Yielded_to_durable_stimulus _; _ } -> ()
+       | Ok _ | Error _ ->
+         failf "the deferred result at the limit stopped as %s" (stop_name result))
+;;
+
 (* A Gate deferral parks the search and the turn keeps going: the model gets
    the deferred tool result and answers in the same turn. The parked call is
    replayed by the host once the approval resolves. *)
@@ -8361,6 +8605,12 @@ let () =
         (test_cooperative_boundary_result ~with_sink:true ~fail_sink:true);
       test_case "deferred WebSearch keeps the turn going" `Quick
         test_deferred_web_search_keeps_the_turn_going;
+      test_case "a turn past the input limit rolls over at the tool boundary" `Quick
+        test_a_turn_past_the_input_limit_rolls_over_at_the_tool_boundary;
+      test_case "the rollover closes nothing it cannot count" `Quick
+        test_the_rollover_closes_nothing_it_cannot_count;
+      test_case "a deferred result at the same boundary stays a wait" `Quick
+        test_a_deferred_result_at_the_same_boundary_stays_a_wait;
       test_case "invalid surface input stays correction-capable" `Quick
         test_invalid_surface_post_input_stays_correction_capable;
       test_case "memory calls in a mixed batch answer the model whatever they committed" `Quick

@@ -883,7 +883,10 @@ let acknowledge snapshot =
 let settle_after_turn snapshot ~(stop_reason : Runtime_agent_context.stop_reason) =
   match stop_reason with
   | Completed _ -> acknowledge snapshot
+  (* A rolled-over turn leaves its inputs to the turn that takes the work up
+     (RFC turn-rolls-over-when-one-turn-overflows-the-window, R6). *)
   | Yielded_to_durable_stimulus _
+  | Rolled_over _
   | InputRequired _ -> Ok ()
 
 type consumption = Consumption of snapshot list

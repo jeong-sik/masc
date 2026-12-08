@@ -33,6 +33,12 @@ type stop_reason =
   Runtime_agent_context.stop_reason =
   | Completed of { provider_turn_ordinal : int }
   | Yielded_to_durable_stimulus of { turns_used : int; provider_turn_ordinal : int }
+  | Rolled_over of
+      { turns_used : int
+      ; provider_turn_ordinal : int
+      ; peak_tokens : int
+      ; input_limit : int
+      }
   | InputRequired of {
       turns_used : int;
       request : Agent_core.Error.input_required;
@@ -40,7 +46,8 @@ type stop_reason =
 
 let final_provider_turn_ordinal = function
   | Completed { provider_turn_ordinal }
-  | Yielded_to_durable_stimulus { provider_turn_ordinal; _ } ->
+  | Yielded_to_durable_stimulus { provider_turn_ordinal; _ }
+  | Rolled_over { provider_turn_ordinal; _ } ->
     Some provider_turn_ordinal
   | InputRequired _ -> None
 ;;
@@ -48,6 +55,7 @@ let final_provider_turn_ordinal = function
 type cooperative_yield_reason =
   | Durable_stimulus_waiting
   | Terminal_tool_completed
+  | Input_limit_passed of { peak_tokens : int; input_limit : int }
 
 type cooperative_yield_decision =
   | Continue
@@ -1321,6 +1329,12 @@ let stop_reason_of_cooperative_yield ~provider_turn_ordinal ~turns_used = functi
      the typed reply effect already completed. This is successful completion,
      not a continuation checkpoint that should replay on the next cycle. *)
   | Terminal_tool_completed -> Completed { provider_turn_ordinal }
+  (* The host closed the turn because the request it had just answered passed
+     the binding's input limit. Its tool results and checkpoint are saved, as
+     for a durable stimulus, but nothing is waiting: the next turn takes the
+     work up. *)
+  | Input_limit_passed { peak_tokens; input_limit } ->
+    Rolled_over { turns_used; provider_turn_ordinal; peak_tokens; input_limit }
 ;;
 
 let cooperative_boundary_callback
@@ -1408,6 +1422,8 @@ let dashboard_status_of_stop_reason = function
   | Completed _ -> Dashboard_agent_core_bridge.Success
   | Yielded_to_durable_stimulus _ ->
       Dashboard_agent_core_bridge.Cancelled { reason = "yielded_to_durable_stimulus" }
+  | Rolled_over _ ->
+      Dashboard_agent_core_bridge.Cancelled { reason = "rolled_over" }
   | InputRequired _ ->
       Dashboard_agent_core_bridge.Cancelled { reason = "input_required" }
 

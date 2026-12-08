@@ -829,6 +829,7 @@ max-context = 100000
             (match selected.run_result.stop_reason with
              | Runtime_agent.Completed _ -> ()
              | Yielded_to_durable_stimulus _
+             | Rolled_over _
              | InputRequired _ -> fail "candidate did not complete its own request")
           | Error error -> fail (Agent_core.Error.to_string error)
         in

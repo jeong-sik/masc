@@ -19,6 +19,12 @@
 type stop_reason = Runtime_agent_context.stop_reason =
   | Completed of { provider_turn_ordinal : int }
   | Yielded_to_durable_stimulus of { turns_used : int; provider_turn_ordinal : int }
+  | Rolled_over of
+      { turns_used : int
+      ; provider_turn_ordinal : int
+      ; peak_tokens : int
+      ; input_limit : int
+      }
   | InputRequired of {
       turns_used : int;
       request : Agent_core.Error.input_required;
@@ -27,6 +33,11 @@ type stop_reason = Runtime_agent_context.stop_reason =
 type cooperative_yield_reason =
   | Durable_stimulus_waiting
   | Terminal_tool_completed
+  | Input_limit_passed of { peak_tokens : int; input_limit : int }
+      (** The provider counted [peak_tokens] for the request it had just
+          answered, past the binding's [input_limit]. The run stops at this
+          boundary as {!Rolled_over} (RFC
+          turn-rolls-over-when-one-turn-overflows-the-window, R3). *)
 
 val final_provider_turn_ordinal : stop_reason -> int option
 (** The producer's exact ordinal for completed/yielded outcomes. [None] only
@@ -49,6 +60,9 @@ type cooperative_yield_probe =
     [Yielded_to_durable_stimulus] fires after at least one provider turn when
     another durable event is waiting behind the event currently leased by the
     cycle.
+    [Rolled_over] fires at a tool boundary when the request the provider had
+    just answered passed the binding's input limit; nothing is waiting, and
+    the next turn takes the work up.
     Repeat-related variants carry an explicit runtime/host stop. Equality of
     tool inputs, receipts or assistant text does not establish absence of world
     progress and is not itself a Keeper stop condition.

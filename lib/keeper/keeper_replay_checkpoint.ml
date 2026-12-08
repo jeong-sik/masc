@@ -322,9 +322,11 @@ let checkpoint_for_replay_persistence
        Error
          "refusing to save input-required checkpoint: messages do not match \
           pre-turn history prefix")
-  | Runtime_agent.Yielded_to_durable_stimulus _ ->
+  | Runtime_agent.Yielded_to_durable_stimulus _
+  | Runtime_agent.Rolled_over _ ->
     (* A control-boundary checkpoint retains the current-turn tool result so
-       resumption cannot repeat an already committed effect. *)
+       resumption cannot repeat an already committed effect. A rollover stops
+       at the same boundary, after the tool results were saved. *)
     observation_replay_checkpoint ~history_messages ~session_id checkpoint
   | Runtime_agent.Completed _ ->
     canonical_success_replay_checkpoint

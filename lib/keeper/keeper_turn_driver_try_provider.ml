@@ -474,7 +474,8 @@ let apply_accept
   =
   match run_result.stop_reason with
   | Runtime_agent.InputRequired _
-  | Runtime_agent.Yielded_to_durable_stimulus _ ->
+  | Runtime_agent.Yielded_to_durable_stimulus _
+  | Runtime_agent.Rolled_over _ ->
     (* These are typed host-control terminals, not model deliverables. Running
        the normal response accept predicate over their question/blank carrier
        would turn them into [Accept_rejected] and incorrectly rotate providers,
@@ -1467,6 +1468,53 @@ let past_max_context_in_turn
   let* peak_tokens = Keeper_model_input_ledger.last_input_tokens ledger in
   window_past_input_limit ~input_limit ~peak_tokens ~continuity ~history_digest_at
     ~turn_boundary ledger
+;;
+
+(* The rollover (RFC turn-rolls-over-when-one-turn-overflows-the-window,
+   R1-R3, D1). A turn whose window already opens at its own boundary has
+   nowhere to move, so it grows past the input limit until the provider
+   refuses it. At a tool boundary, after the tool results and the checkpoint
+   were saved, the turn closes instead once the provider's count of the
+   request it had just answered passes the limit; the next turn's first
+   request shrinks what it carries. The probe the turn brought decides first:
+   a deferred result, a terminal tool or a wait for a receipt ends the turn as
+   it does now. No count or no declared limit closes nothing, and a count
+   equal to the limit fits. A completion review has no Keeper history and no
+   next turn, so it does not roll over. *)
+let closing_at_input_limit
+      ~keeper_name
+      ~runtime_id
+      ~(request_input : request_input)
+      ~(input_limit : Llm_provider.Input_budget.t option Lazy.t)
+      ~(answered_input_tokens : unit -> int option)
+      (probe : Runtime_agent.cooperative_yield_probe option)
+  : Runtime_agent.cooperative_yield_probe option
+  =
+  match request_input, probe with
+  | Completion_review, (Some _ | None) | Keeper_history _, None -> probe
+  | Keeper_history _, Some probe ->
+    Some
+      (fun boundary ->
+         match probe boundary with
+         | Ok
+             (Runtime_agent.Yield
+                ( Runtime_agent.Durable_stimulus_waiting
+                | Runtime_agent.Terminal_tool_completed
+                | Runtime_agent.Input_limit_passed _ ))
+         | Error _ as decided -> decided
+         | Ok Runtime_agent.Continue ->
+           (match Lazy.force input_limit, answered_input_tokens () with
+            | Some limit, Some peak_tokens
+              when peak_tokens > Llm_provider.Input_budget.to_int limit ->
+              let input_limit = Llm_provider.Input_budget.to_int limit in
+              Log.Keeper.info ~keeper_name
+                "turn rolled over at input limit runtime=%s peak_tokens=%d input_limit=%d"
+                runtime_id peak_tokens input_limit;
+              Ok
+                (Runtime_agent.Yield
+                   (Runtime_agent.Input_limit_passed { peak_tokens; input_limit }))
+            | Some _, Some _ | Some _, None | None, (Some _ | None) ->
+              Ok Runtime_agent.Continue))
 ;;
 
 (* What a window that stays keeps where it last sent it. *)
@@ -4060,6 +4108,22 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                  (compose messages))
       }
     in
+    (* The ledger's AfterTurn hook records the provider's count of each
+       request before its tools run, so at the tool boundary its last count is
+       the request the boundary follows. A boundary this invocation reached
+       without an AfterTurn of its own follows a restored response, whose
+       count the ledger may not hold; it closes nothing. *)
+    let cooperative_yield_probe =
+      closing_at_input_limit ~keeper_name:ctx.keeper_name ~runtime_id:ctx.runtime_id
+        ~request_input:ctx.request_input
+        ~input_limit:(lazy (input_limit_of_provider_config config.Runtime_agent.provider_cfg))
+        ~answered_input_tokens:(fun () ->
+          match !observed_provider_turn_ordinal with
+          | None -> None
+          | Some (_ : int) ->
+            Option.bind !(state.ledger) Keeper_model_input_ledger.last_input_tokens)
+        ctx.cooperative_yield_probe
+    in
     (* Explicit stream stall detection is handled by AGENT_CORE's
        [stream_idle_timeout_s]. No separate liveness FSM for the common
        case — provider stall is primarily an AGENT_CORE-level concern.
@@ -4156,7 +4220,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                   ~on_yield
                   ~on_resume
                   ~agent_ref:attempt_agent_ref
-                  ?cooperative_yield_probe:ctx.cooperative_yield_probe
+                  ?cooperative_yield_probe
                   ~execution_capture
                   ())
             | Native.New_input { blocks; metadata } ->
@@ -4169,7 +4233,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                   ~on_yield
                   ~on_resume
                   ~agent_ref:attempt_agent_ref
-                  ?cooperative_yield_probe:ctx.cooperative_yield_probe
+                  ?cooperative_yield_probe
                   ~input_metadata:metadata
                   ~execution_capture
                   blocks
@@ -4305,7 +4369,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
         && !observed_provider_turn_ordinal = Some provider_turn_ordinal
         && !saved_provider_turn_ordinal = Some provider_turn_ordinal
       | Ok {Runtime_agent.stop_reason=(Yielded_to_durable_stimulus _
-          | InputRequired _);_}
+          | Rolled_over _ | InputRequired _);_}
       | Error _ -> false in
     (* [Completed] identifies the provider turn that actually returned this
        response. Earlier refused requests, tool rounds, restored responses
@@ -4323,7 +4387,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
              Keeper_attempt_request_evidence.reply_request
                ~provider_turn:provider_turn_ordinal ~wire evidence
            else None
-         | Yielded_to_durable_stimulus _ | InputRequired _ -> None)
+         | Yielded_to_durable_stimulus _ | Rolled_over _ | InputRequired _ -> None)
       | Ok _, _, _ | Error _, _, _ -> None in
     let execution =
       match result with

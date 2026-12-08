@@ -129,6 +129,8 @@ let stop_reason_to_string = function
   | Runtime_agent.Completed _ -> "completed"
   | Runtime_agent.Yielded_to_durable_stimulus { turns_used; _ } ->
     Printf.sprintf "yielded_to_durable_stimulus:%d" turns_used
+  | Runtime_agent.Rolled_over { turns_used; _ } ->
+    Printf.sprintf "rolled_over:%d" turns_used
   | Runtime_agent.InputRequired _ ->
     Keeper_turn_disposition.to_wire Keeper_turn_disposition.Input_required
 ;;
@@ -138,14 +140,16 @@ let stop_reason_to_string = function
 let disposition_of_stop_reason = function
   | Runtime_agent.Completed _ -> Keeper_turn_disposition.Success
   | Runtime_agent.InputRequired _ -> Keeper_turn_disposition.Input_required
-  | Runtime_agent.Yielded_to_durable_stimulus _ ->
+  | Runtime_agent.Yielded_to_durable_stimulus _
+  | Runtime_agent.Rolled_over _ ->
     Keeper_turn_disposition.Checkpoint
 ;;
 
 let terminal_reason_of_stop_reason = function
   | Runtime_agent.Completed _ -> Keeper_terminal_reason.Completed
   | Runtime_agent.InputRequired _ -> Keeper_terminal_reason.Input_required
-  | Runtime_agent.Yielded_to_durable_stimulus _ -> Keeper_terminal_reason.Checkpoint
+  | Runtime_agent.Yielded_to_durable_stimulus _
+  | Runtime_agent.Rolled_over _ -> Keeper_terminal_reason.Checkpoint
 ;;
 
 let sandbox_kind_of_meta (meta : Keeper_meta_contract.keeper_meta) : Keeper_types_profile_sandbox.sandbox_profile =

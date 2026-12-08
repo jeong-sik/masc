@@ -17,6 +17,16 @@ type stop_reason =
     (* The current autonomous cycle completed at least one AGENT_CORE provider turn,
        then released its lane because another durable stimulus was queued
        behind the stimulus already leased by this cycle. *)
+  | Rolled_over of
+      { turns_used : int
+      ; provider_turn_ordinal : int
+      ; peak_tokens : int
+      ; input_limit : int
+      }
+    (* The host closed the turn at a tool boundary: the provider counted
+       [peak_tokens] for the request it had just answered, past the binding's
+       [input_limit]. Nothing waits; the next turn takes the work up (RFC
+       turn-rolls-over-when-one-turn-overflows-the-window, R3). *)
   | InputRequired of
       { turns_used : int
       ; request : Agent_core.Error.input_required

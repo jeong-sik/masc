@@ -143,6 +143,12 @@ let unfinished_run_reason (stop_reason : Runtime_agent.stop_reason) =
   | Runtime_agent.Completed _ -> "the run completed"
   | Runtime_agent.Yielded_to_durable_stimulus { turns_used; _ } ->
     Printf.sprintf "the run yielded to a durable stimulus after %d turns" turns_used
+  | Runtime_agent.Rolled_over { turns_used; peak_tokens; input_limit; _ } ->
+    Printf.sprintf
+      "the run rolled over after %d turns: the provider counted %d input tokens, past the limit %d"
+      turns_used
+      peak_tokens
+      input_limit
   | Runtime_agent.InputRequired { turns_used; request } ->
     Printf.sprintf
       "the run asked for operator input after %d turns: %s"
@@ -992,7 +998,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                       { model = result.response.model
                       ; text = Agent_core.Types.text_of_response result.response
                       }
-                  | (Runtime_agent_context.Yielded_to_durable_stimulus _ | Runtime_agent_context.InputRequired _) as stop_reason -> Error (Provider_rejected (unfinished_run_reason stop_reason)))))))
+                  | (Runtime_agent_context.Yielded_to_durable_stimulus _ | Runtime_agent_context.Rolled_over _ | Runtime_agent_context.InputRequired _) as stop_reason -> Error (Provider_rejected (unfinished_run_reason stop_reason)))))))
       | Runtime_execution.Claude_code execution ->
         (match authorize ~account_request execution.account_home with
          | Error failure -> Error failure

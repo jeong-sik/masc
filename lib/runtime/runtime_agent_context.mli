@@ -17,6 +17,18 @@
 type stop_reason =
   | Completed of { provider_turn_ordinal : int }
   | Yielded_to_durable_stimulus of { turns_used : int; provider_turn_ordinal : int }
+  | Rolled_over of
+      { turns_used : int
+      ; provider_turn_ordinal : int
+      ; peak_tokens : int
+      ; input_limit : int
+      }
+      (** The host closed the turn at a tool boundary because the provider's
+          count of the request it had just answered, [peak_tokens], passed the
+          binding's [input_limit] (RFC
+          turn-rolls-over-when-one-turn-overflows-the-window, R3). The tool
+          results and the checkpoint were saved; the next turn takes the work
+          up. *)
   | InputRequired of {
       turns_used : int;
       request : Agent_core.Error.input_required;

@@ -15,7 +15,8 @@ type t =
 
 let terminal_of_stop_reason = function
   | Runtime_agent.Completed _ -> Completed
-  | Runtime_agent.Yielded_to_durable_stimulus _ ->
+  | Runtime_agent.Yielded_to_durable_stimulus _
+  | Runtime_agent.Rolled_over _ ->
     Checkpointed
   | Runtime_agent.InputRequired _ -> Input_required
 ;;

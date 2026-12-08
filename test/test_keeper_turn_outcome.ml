@@ -331,7 +331,8 @@ let test_terminal_effect_defer_kinds_remain_distinct () =
       check string label expected
         (match actual with
          | Runtime_agent.Durable_stimulus_waiting -> "durable_stimulus_waiting"
-         | Runtime_agent.Terminal_tool_completed -> "terminal_tool_completed")
+         | Runtime_agent.Terminal_tool_completed -> "terminal_tool_completed"
+         | Runtime_agent.Input_limit_passed _ -> "input_limit_passed")
     | Ok Runtime_agent.Continue -> fail (label ^ " unexpectedly continued")
     | Error error -> fail (label ^ ": " ^ Agent_core.Error.to_string error)
   in
@@ -441,6 +442,8 @@ let test_receipt_wait_ends_the_turn_on_a_checkpoint () =
    | Ok Runtime_agent.Continue -> fail "a wait let the turn continue"
    | Ok (Runtime_agent.Yield Runtime_agent.Terminal_tool_completed) ->
      fail "a wait completed the turn instead of ending it on a checkpoint"
+   | Ok (Runtime_agent.Yield (Runtime_agent.Input_limit_passed _)) ->
+     fail "a wait rolled the turn over instead of ending it on a checkpoint"
    | Error error -> fail (Agent_core.Error.to_string error));
   (match
      Masc.Keeper_agent_run.For_testing.finalize_turn_surface
@@ -459,7 +462,10 @@ let test_receipt_wait_ends_the_turn_on_a_checkpoint () =
   in
   match Masc.Keeper_agent_run.terminal_effect_boundary_decision posted with
   | Ok (Runtime_agent.Yield Runtime_agent.Terminal_tool_completed) -> ()
-  | Ok Runtime_agent.Continue | Ok (Runtime_agent.Yield Runtime_agent.Durable_stimulus_waiting) ->
+  | Ok Runtime_agent.Continue
+  | Ok
+      (Runtime_agent.Yield
+         (Runtime_agent.Durable_stimulus_waiting | Runtime_agent.Input_limit_passed _)) ->
     fail "a posted update stopped completing the turn"
   | Error error -> fail (Agent_core.Error.to_string error)
 
@@ -738,6 +744,7 @@ let test_autonomous_yield_boundary_contract () =
      | Runtime_agent.Completed { provider_turn_ordinal = 17 } -> true
      | Runtime_agent.Completed _ -> false
      | Runtime_agent.Yielded_to_durable_stimulus _
+     | Runtime_agent.Rolled_over _
      | Runtime_agent.InputRequired _ -> false)
 
 let test_terminal_externalization_failure_contract () =

@@ -53,7 +53,8 @@ let terminal_outcome_of_result result =
   match result.Keeper_agent_run.stop_reason with
   | Runtime_agent.Completed _ -> Terminal_done
   | Runtime_agent.InputRequired _ -> Terminal_input_required
-  | Runtime_agent.Yielded_to_durable_stimulus _ ->
+  | Runtime_agent.Yielded_to_durable_stimulus _
+  | Runtime_agent.Rolled_over _ ->
     Terminal_checkpoint
 ;;
 
@@ -258,6 +259,8 @@ let emit_usage_metrics_and_log
     | Runtime_agent.Completed _ -> "completed"
     | Runtime_agent.Yielded_to_durable_stimulus { turns_used; _ } ->
       Printf.sprintf "yielded_to_durable_stimulus(%d)" turns_used
+    | Runtime_agent.Rolled_over { turns_used; _ } ->
+      Printf.sprintf "rolled_over(%d)" turns_used
     | Runtime_agent.InputRequired { turns_used; _ } ->
       Printf.sprintf "input_required(%d)" turns_used
   in
@@ -269,6 +272,7 @@ let emit_usage_metrics_and_log
       (match result.stop_reason with
        | Runtime_agent.Yielded_to_durable_stimulus _ ->
          "yielded_to_durable_stimulus"
+       | Runtime_agent.Rolled_over _ -> "rolled_over"
        | Runtime_agent.InputRequired _ -> "input_required"
        | Runtime_agent.Completed _ -> "success")
   in
@@ -466,6 +470,9 @@ let reset_turn_failures_for_stop_reason ~config ~updated_meta result =
        checkpoint saved — will resume next cycle"
       turns_used;
     reset_failure_state ()
+  (* The probe that closed the turn logged the rollover with its runtime
+     (RFC turn-rolls-over-when-one-turn-overflows-the-window, R9). *)
+  | Runtime_agent.Rolled_over _ -> reset_failure_state ()
   | Runtime_agent.InputRequired { turns_used; request } ->
     Log.Keeper.info ~keeper_name:updated_meta.name
       "typed input required after %d turn(s), checkpoint saved request_id=%s"

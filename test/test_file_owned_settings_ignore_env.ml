@@ -92,6 +92,7 @@ let file_owned_keys =
   ; "transport.rate_limit_full_entry_max_age_sec"
   ; "transport.list_page_size"
   ; "maintenance.jsonl_retention_days"
+  ; "maintenance.pulse_interval_sec"
   ; "bootstrap.startup_stall_sec"
   ; "session.max_age_sec"
   ; "session.sse_grace_period_sec"

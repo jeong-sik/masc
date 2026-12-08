@@ -3943,7 +3943,7 @@ let test_full_health_refresh_timing_uses_dedicated_budget () =
     Env_config_runtime.Dashboard.full_health_refresh_timeout_sec
     timeout_sec;
   Alcotest.(check bool) "shell full budget remains configured" true
-    (Env_config_runtime.Dashboard.shell_timeout_sec > 0.0);
+    (Env_config_runtime.Dashboard.shell_timeout_sec () > 0.0);
   Alcotest.(check bool) "full health timeout is positive" true
     (timeout_sec >= 1.0);
   Alcotest.(check bool) "full health interval exceeds timeout" true

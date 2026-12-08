@@ -483,6 +483,10 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "dashboard.keeper_action_stale_sec", "3600.1234567"
         ; "dashboard.execution_timeout_sec", "120.1234567"
         ; "dashboard.execution_trust_timeout_sec", "30.1234567"
+        ; "dashboard.shell_timeout_sec", "16.1234567"
+        ; "dashboard.shell_light_timeout_sec", "8.1234567"
+        ; "dashboard.shell_prewarm_inner_timeout_sec", "30.1234567"
+        ; "dashboard.shell_prewarm_outer_timeout_sec", "35.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -549,7 +553,15 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "execution timeout" 120.1234567
         (Env_config_runtime.Dashboard.execution_timeout_sec ());
       exact "execution-trust timeout" 30.1234567
-        (Env_config_runtime.Dashboard.execution_trust_timeout_sec ())))
+        (Env_config_runtime.Dashboard.execution_trust_timeout_sec ());
+      exact "shell timeout" 16.1234567
+        (Env_config_runtime.Dashboard.shell_timeout_sec ());
+      exact "light shell timeout" 8.1234567
+        (Env_config_runtime.Dashboard.shell_light_timeout_sec ());
+      exact "shell pre-warm render timeout" 30.1234567
+        (Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_sec ());
+      exact "shell pre-warm timeout" 35.1234567
+        (Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ())))
 ;;
 
 (* RFC-0482 §3.2: a command that saves through the running server edits the

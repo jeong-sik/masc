@@ -126,6 +126,10 @@ let file_owned_keys =
   ; "dashboard.keeper_action_stale_sec"
   ; "dashboard.execution_timeout_sec"
   ; "dashboard.execution_trust_timeout_sec"
+  ; "dashboard.shell_timeout_sec"
+  ; "dashboard.shell_light_timeout_sec"
+  ; "dashboard.shell_prewarm_inner_timeout_sec"
+  ; "dashboard.shell_prewarm_outer_timeout_sec"
   ]
 ;;
 

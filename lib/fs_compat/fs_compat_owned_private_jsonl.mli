@@ -14,7 +14,7 @@ val read_owned_private_jsonl_durable_locked_result :
   owner_uid:int -> ownership_root:string ->
   permissions:owned_private_jsonl_permissions -> string ->
   after:Private_jsonl_cursor.t option ->
-  (private_jsonl_snapshot, owned_private_jsonl_read_error) result
+  (private_jsonl_read, owned_private_jsonl_read_error) result
 (** Owned, single-link data and stable-lock admission runs under the canonical
     data-path mutex, before any parent/lock creation or body read. All admission
     descriptors close before the stable lock is acquired. The same mutex then
@@ -33,7 +33,7 @@ module Owned_private_jsonl_for_testing : sig
     owner_uid:int -> ownership_root:string ->
     permissions:owned_private_jsonl_permissions -> string ->
     after:Private_jsonl_cursor.t option ->
-    (private_jsonl_snapshot, owned_private_jsonl_read_error) result
+    (private_jsonl_read, owned_private_jsonl_read_error) result
   val path_mutex_available : string -> bool
   (** Nonblocking probe of the actual canonical transaction mutex. *)
 end

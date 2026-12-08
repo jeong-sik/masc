@@ -77,10 +77,19 @@ module Private_jsonl_cursor = struct
   ;;
 end
 
-type private_jsonl_snapshot =
+type private_jsonl_read =
   { bytes : string
   ; cursor : Private_jsonl_cursor.t
   }
+
+type private_jsonl_snapshot =
+  { content : Fs_compat_private_jsonl_content.t
+  ; cursor : Private_jsonl_cursor.t
+  }
+
+let snapshot_of_read ({ bytes; cursor } : private_jsonl_read) =
+  { content = Fs_compat_private_jsonl_content.of_read bytes; cursor }
+;;
 
 type private_jsonl_transaction_operation =
   | Create_parent_directory
@@ -133,6 +142,7 @@ type ('value, 'error) private_file_transaction_outcome =
       }
 
 type private_jsonl_transaction_success =
+  | Read_succeeded of private_jsonl_read
   | Snapshot_succeeded of private_jsonl_snapshot
   | Cursor_succeeded of Private_jsonl_cursor.t
   | Cursor_precondition_succeeded of Private_jsonl_cursor.t
@@ -205,6 +215,18 @@ let private_jsonl_settlement_success = function
   | Transaction_append_failed _ -> None
 ;;
 
+let private_jsonl_read_success_receipt = function
+  | Ok value -> Ok { value; settlement_error = None }
+  | Error error ->
+    (match private_jsonl_settlement_success error with
+     | Some (Read_succeeded value, settlement_error) ->
+       Ok { value; settlement_error = Some settlement_error }
+     | Some
+         ( (Snapshot_succeeded _ | Cursor_succeeded _ | Cursor_precondition_succeeded _)
+         , _ )
+     | None -> Error error)
+;;
+
 let private_jsonl_snapshot_success_receipt = function
   | Ok value -> Ok { value; settlement_error = None }
   | Error error ->
@@ -212,7 +234,7 @@ let private_jsonl_snapshot_success_receipt = function
      | Some (Snapshot_succeeded value, settlement_error) ->
        Ok { value; settlement_error = Some settlement_error }
      | Some
-         ( (Cursor_succeeded _ | Cursor_precondition_succeeded _)
+         ( (Read_succeeded _ | Cursor_succeeded _ | Cursor_precondition_succeeded _)
          , _ )
      | None -> Error error)
 ;;
@@ -224,7 +246,7 @@ let private_jsonl_cursor_success_receipt = function
      | Some (Cursor_succeeded value, settlement_error) ->
        Ok { value; settlement_error = Some settlement_error }
      | Some
-         ( (Snapshot_succeeded _ | Cursor_precondition_succeeded _)
+         ( (Read_succeeded _ | Snapshot_succeeded _ | Cursor_precondition_succeeded _)
          , _ )
      | None -> Error error)
 ;;
@@ -336,9 +358,13 @@ let rec private_jsonl_transaction_error_to_string = function
   | Transaction_settlement_failed { primary; cleanup_failures } ->
     let primary =
       match primary with
+      | Transaction_succeeded (Read_succeeded read) ->
+        Printf.sprintf
+          "private JSONL read succeeded (cursor=%s)"
+          (Private_jsonl_cursor.to_string read.cursor)
       | Transaction_succeeded (Snapshot_succeeded snapshot) ->
         Printf.sprintf
-          "private JSONL snapshot read succeeded (cursor=%s)"
+          "private JSONL snapshot operation succeeded (cursor=%s)"
           (Private_jsonl_cursor.to_string snapshot.cursor)
       | Transaction_succeeded (Cursor_succeeded cursor) ->
         Printf.sprintf

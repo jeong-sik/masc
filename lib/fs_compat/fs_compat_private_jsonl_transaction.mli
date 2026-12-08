@@ -22,10 +22,17 @@ module Private_jsonl_cursor :
     val matches_regular_stats : t -> Unix.stats -> bool
   end
 
-type private_jsonl_snapshot =
+type private_jsonl_read =
   { bytes : string
   ; cursor : Private_jsonl_cursor.t
   }
+
+type private_jsonl_snapshot =
+  { content : Fs_compat_private_jsonl_content.t
+  ; cursor : Private_jsonl_cursor.t
+  }
+
+val snapshot_of_read : private_jsonl_read -> private_jsonl_snapshot
 
 type private_jsonl_transaction_operation =
   | Create_parent_directory
@@ -78,6 +85,7 @@ type ('value, 'error) private_file_transaction_outcome =
       }
 
 type private_jsonl_transaction_success =
+  | Read_succeeded of private_jsonl_read
   | Snapshot_succeeded of private_jsonl_snapshot
   | Cursor_succeeded of Private_jsonl_cursor.t
   | Cursor_precondition_succeeded of Private_jsonl_cursor.t
@@ -118,6 +126,12 @@ type 'a private_jsonl_success_receipt =
   { value : 'a
   ; settlement_error : private_jsonl_transaction_error option
   }
+
+val private_jsonl_read_success_receipt :
+  (private_jsonl_read, private_jsonl_transaction_error) result ->
+  ( private_jsonl_read private_jsonl_success_receipt
+  , private_jsonl_transaction_error )
+  result
 
 val private_jsonl_snapshot_success_receipt :
   (private_jsonl_snapshot, private_jsonl_transaction_error) result ->

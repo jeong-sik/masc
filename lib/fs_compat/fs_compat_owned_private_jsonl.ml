@@ -30,10 +30,10 @@ let read_owned_private_jsonl_with_io ?parent_lstat ~io ~owner_uid ~ownership_roo
   in
   let result =
     with_private_jsonl_admitted_stable_lock ~io
-      ~success:(fun snapshot -> Snapshot_succeeded snapshot) ~admit
+      ~success:(fun read -> Read_succeeded read) ~admit
       ~map_transaction_error:(fun error -> Owned_transaction_failed error) path
       (fun ~dir:_ ~path ->
-        Fs_compat_private_jsonl_write.read_private_jsonl_snapshot_locked ~io path ~after)
+        Fs_compat_private_jsonl_write.read_private_jsonl_locked ~io path ~after)
   in
   (match Fs_compat_base_io.execution_context () with
    | Non_eio -> ()

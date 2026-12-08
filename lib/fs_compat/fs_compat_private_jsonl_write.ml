@@ -185,33 +185,34 @@ let private_jsonl_read_exact fd ~from ~end_offset =
 
 let private_jsonl_verify_chunk_bytes = 65_536
 
-let chunk_matches_expected
-    (buf : bytes) ~(expected_bytes : string) ~expected_offset ~len =
+(* [len] bytes of [buf] from [buf_at] against [piece] from [piece_at]: whole
+   eight-byte words first, then the remaining bytes one at a time. *)
+let range_matches_piece (buf : bytes) ~buf_at piece ~piece_at ~len =
   let word_limit = len - (len land 7) in
-  let i = ref 0 in
-  let matched = ref true in
-  while !matched && !i < word_limit do
-    let off = !i in
-    if Bytes.get_int64_ne buf off
-       <> String.get_int64_ne expected_bytes (expected_offset + off)
-    then matched := false
-    else i := off + 8
-  done;
-  while !matched && !i < len do
-    let off = !i in
-    if not (Char.equal (Bytes.get buf off)
-              (String.get expected_bytes (expected_offset + off)))
-    then matched := false
-    else i := off + 1
-  done;
-  !matched
+  let rec words i =
+    if i = word_limit
+    then rest i
+    else
+      Int64.equal
+        (Bytes.get_int64_ne buf (buf_at + i))
+        (String.get_int64_ne piece (piece_at + i))
+      && words (i + 8)
+  and rest i =
+    i = len
+    || (Char.equal (Bytes.get buf (buf_at + i)) (String.get piece (piece_at + i))
+        && rest (i + 1))
+  in
+  words 0
 ;;
 
-(* Compare [fd]'s bytes [0..end_offset) against [expected_bytes] using a single
-   bounded buffer so large JSONL files do not allocate a whole-file copy on the
-   major heap for snapshot CAS checks. *)
-let private_jsonl_verify_exact_bytes fd ~expected_bytes ~end_offset =
-  if String.length expected_bytes <> end_offset
+(* Compare [fd]'s bytes [0..end_offset) against [expected] through one bounded
+   buffer, so a large JSONL file is never copied onto the major heap for a
+   snapshot check. The pieces are walked in file order; a read chunk that
+   spans several pieces is compared against each in turn, and a piece longer
+   than the buffer is compared across several reads. *)
+let private_jsonl_verify_exact_content fd ~(expected : Fs_compat_private_jsonl_content.t)
+    ~end_offset =
+  if Fs_compat_private_jsonl_content.length expected <> end_offset
   then Ok false
   else if end_offset = 0
   then Ok true
@@ -221,21 +222,31 @@ let private_jsonl_verify_exact_bytes fd ~expected_bytes ~end_offset =
       ignore (Unix.lseek fd 0 Unix.SEEK_SET : int);
       let buf_len = Int.min private_jsonl_verify_chunk_bytes end_offset in
       let buf = Bytes.create buf_len in
-      let rec loop file_offset =
-        if file_offset = end_offset
-        then true
-        else
-          let to_read = Int.min buf_len (end_offset - file_offset) in
-          match Unix.read fd buf 0 to_read with
-          | 0 -> raise End_of_file
-          | count ->
-            if chunk_matches_expected buf ~expected_bytes
-                 ~expected_offset:file_offset ~len:count
-            then loop (file_offset + count)
-            else false
-          | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop file_offset
+      (* [buf.[used..filled)] holds file bytes read but not yet compared. *)
+      let read_offset = ref 0 and filled = ref 0 and used = ref 0 in
+      let rec refill () =
+        let to_read = Int.min buf_len (end_offset - !read_offset) in
+        match Unix.read fd buf 0 to_read with
+        | 0 -> raise End_of_file
+        | count ->
+          read_offset := !read_offset + count;
+          filled := count;
+          used := 0
+        | exception Unix.Unix_error (Unix.EINTR, _, _) -> refill ()
       in
-      loop 0)
+      let rec piece_matches piece piece_at =
+        piece_at = String.length piece
+        || begin
+          if !used = !filled then refill ();
+          let buf_at = !used in
+          let len = Int.min (String.length piece - piece_at) (!filled - buf_at) in
+          used := buf_at + len;
+          range_matches_piece buf ~buf_at piece ~piece_at ~len
+          && piece_matches piece (piece_at + len)
+        end
+      in
+      Fs_compat_private_jsonl_content.fold_pieces expected ~init:true
+        ~f:(fun matched ~offset:_ piece -> matched && piece_matches piece 0))
     |> Result.map_error (fun failure -> Private_jsonl_operation_failed failure)
 ;;
 
@@ -266,8 +277,8 @@ let purge_private_jsonl_durable_locked_at_snapshot_with_io ~io path
         let* () = if Private_jsonl_cursor.equal expected.cursor actual then Ok ()
           else Error (Cursor_mismatch {expected=expected.cursor;actual}) in
         let* matches =
-          private_jsonl_verify_exact_bytes fd
-            ~expected_bytes:expected.bytes ~end_offset:stats.Unix.st_size
+          private_jsonl_verify_exact_content fd
+            ~expected:expected.content ~end_offset:stats.Unix.st_size
         in
         let* () = if matches then Ok ()
           else Error (Transaction_content_changed {path}) in
@@ -287,7 +298,7 @@ let purge_private_jsonl_durable_locked_at_snapshot_with_io_for_testing =
 ;;
 
 let read_private_jsonl_window_locked ~io path ~after ~max_bytes =
-  let success snapshot = Snapshot_succeeded snapshot in
+  let success read = Read_succeeded read in
   match private_jsonl_open_existing ~close_fd:io.close_fd path [ Unix.O_RDONLY ] with
   | Error _ as error -> error
   | Ok None ->
@@ -348,12 +359,12 @@ let read_private_jsonl_window_locked ~io path ~after ~max_bytes =
                       |> Result.map (fun bytes -> { bytes; cursor }))))))
 ;;
 
-let read_private_jsonl_snapshot_locked ~io path ~after =
+let read_private_jsonl_locked ~io path ~after =
   read_private_jsonl_window_locked ~io path ~after ~max_bytes:None
 ;;
 
 let read_private_jsonl_durable_window_with_io ~io path ~after ~max_bytes =
-  let success snapshot = Snapshot_succeeded snapshot in
+  let success read = Read_succeeded read in
   with_private_jsonl_stable_lock ~io ~success path @@ fun ~dir:_ ~path ->
   read_private_jsonl_window_locked ~io path ~after ~max_bytes
 ;;
@@ -371,7 +382,7 @@ let verify_private_jsonl_snapshot_locked ~io path ~(expected : private_jsonl_sna
     let actual = Private_jsonl_cursor.Missing in
     if not (Private_jsonl_cursor.equal expected.cursor actual)
     then Error (Cursor_mismatch { expected = expected.cursor; actual })
-    else if not (String.equal expected.bytes "")
+    else if Fs_compat_private_jsonl_content.length expected.content <> 0
     then Error (Transaction_content_changed { path })
     else Ok ()
   | Some fd ->
@@ -393,9 +404,9 @@ let verify_private_jsonl_snapshot_locked ~io path ~(expected : private_jsonl_sna
          in
          let* () = private_jsonl_validate_complete_tail fd stats.Unix.st_size in
          let* matches =
-           private_jsonl_verify_exact_bytes
+           private_jsonl_verify_exact_content
              fd
-             ~expected_bytes:expected.bytes
+             ~expected:expected.content
              ~end_offset:stats.Unix.st_size
          in
          let* () =
@@ -471,7 +482,7 @@ let private_jsonl_recover_snapshot fd =
 ;;
 
 let recover_private_jsonl_durable_locked_with_io ~io path =
-  let success snapshot = Snapshot_succeeded snapshot in
+  let success read = Read_succeeded read in
   with_private_jsonl_stable_lock ~io ~success path @@ fun ~dir:_ ~path ->
   match private_jsonl_open_existing ~close_fd:io.close_fd path [ Unix.O_RDWR ] with
   | Error _ as error -> error
@@ -747,14 +758,15 @@ type private_jsonl_append_precondition =
   | Append_at_cursor of Private_jsonl_cursor.t
   | Append_at_snapshot of private_jsonl_snapshot
 
+(* [success] names the committed cursor in a settlement failure: the caller
+   chooses it because an at-snapshot append reports the snapshot it made. *)
 let append_private_jsonl_locked_with_io
-      ?(observe=ignore) ~io ~dir path ~precondition suffix =
+      ?(observe=ignore) ~io ~dir path ~precondition ~success suffix =
   if String.equal suffix ""
      || not (Char.equal suffix.[String.length suffix - 1] '\n')
   then Error Invalid_transaction_suffix
   else
     let open Result.Syntax in
-    let success cursor = Cursor_succeeded cursor in
     let check_cursor actual =
       let expected = match precondition with
         | Append_without_precondition -> None
@@ -773,7 +785,8 @@ let append_private_jsonl_locked_with_io
     | None ->
       let* () = check_cursor Private_jsonl_cursor.Missing in
       let* () = match precondition with
-        | Append_at_snapshot snapshot when not (String.equal snapshot.bytes "") ->
+        | Append_at_snapshot snapshot
+          when Fs_compat_private_jsonl_content.length snapshot.content <> 0 ->
           Error (Transaction_content_changed { path })
         | Append_without_precondition | Append_at_cursor _ | Append_at_snapshot _ -> Ok () in
       private_jsonl_replace_locked ~dir path suffix
@@ -799,7 +812,8 @@ let append_private_jsonl_locked_with_io
                 | Append_at_cursor _ | Append_at_snapshot _ -> Error error
                 | Append_without_precondition ->
                   private_jsonl_recover_snapshot fd
-                  |> Result.map (fun snapshot -> String.length snapshot.bytes))
+                  |> Result.map (fun (recovered : private_jsonl_read) ->
+                    String.length recovered.bytes))
              | Error
                  (( Stable_lock_contended _
                  | Unexpected_stable_lock_permissions _
@@ -820,8 +834,8 @@ let append_private_jsonl_locked_with_io
              | Append_without_precondition | Append_at_cursor _ -> Ok ()
              | Append_at_snapshot expected ->
                let* matches =
-                 private_jsonl_verify_exact_bytes fd
-                   ~expected_bytes:expected.bytes ~end_offset:stats.Unix.st_size
+                 private_jsonl_verify_exact_content fd
+                   ~expected:expected.content ~end_offset:stats.Unix.st_size
                in
                if not matches
                then Error (Transaction_content_changed { path })
@@ -848,14 +862,32 @@ let append_private_jsonl_durable_stable_with_io
      || not (Char.equal suffix.[String.length suffix - 1] '\n')
   then Error Invalid_transaction_suffix
   else
-    with_private_jsonl_stable_lock ~io ~success:(fun cursor -> Cursor_succeeded cursor)
+    let success cursor = Cursor_succeeded cursor in
+    with_private_jsonl_stable_lock ~io ~success
       path (fun ~dir ~path ->
-        append_private_jsonl_locked_with_io ~observe ~io ~dir path ~precondition suffix)
+        append_private_jsonl_locked_with_io ~observe ~io ~dir path ~precondition ~success suffix)
 ;;
 
-let append_private_jsonl_snapshot_locked ~io ~dir path ~expected suffix =
+(* The snapshot after the append holds the earlier pieces and [suffix] as one
+   more piece, so the whole file is never copied to describe one row. *)
+let append_private_jsonl_snapshot_locked ~io ~dir path ~(expected : private_jsonl_snapshot)
+    suffix =
+  let content = Fs_compat_private_jsonl_content.append expected.content suffix in
+  let snapshot cursor = { content; cursor } in
   append_private_jsonl_locked_with_io ~io ~dir path
-    ~precondition:(Append_at_snapshot expected) suffix
+    ~precondition:(Append_at_snapshot expected)
+    ~success:(fun cursor -> Snapshot_succeeded (snapshot cursor)) suffix
+  |> Result.map snapshot
+;;
+
+let append_private_jsonl_durable_at_snapshot_with_io ~io path ~expected suffix =
+  if String.equal suffix ""
+     || not (Char.equal suffix.[String.length suffix - 1] '\n')
+  then Error Invalid_transaction_suffix
+  else
+    with_private_jsonl_stable_lock ~io ~success:(fun snapshot -> Snapshot_succeeded snapshot)
+      path (fun ~dir ~path ->
+        append_private_jsonl_snapshot_locked ~io ~dir path ~expected suffix)
 ;;
 
 let append_private_jsonl_durable_stable_result path suffix =
@@ -884,14 +916,13 @@ let append_private_jsonl_durable_locked_at_cursor_with_io_for_testing
 ;;
 
 let append_private_jsonl_durable_locked_at_snapshot_result path ~expected suffix =
-  append_private_jsonl_durable_stable_with_io
-    ~io:private_jsonl_transaction_unix_io path ~precondition:(Append_at_snapshot expected) suffix
+  append_private_jsonl_durable_at_snapshot_with_io
+    ~io:private_jsonl_transaction_unix_io path ~expected suffix
 ;;
 
 let append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
       ~io path ~expected suffix =
-  append_private_jsonl_durable_stable_with_io
-    ~io path ~precondition:(Append_at_snapshot expected) suffix
+  append_private_jsonl_durable_at_snapshot_with_io ~io path ~expected suffix
 ;;
 
 let rewrite_private_jsonl_durable_locked_at_cursor_with_io
@@ -946,7 +977,7 @@ let rewrite_private_jsonl_durable_locked_at_cursor_with_io_for_testing
 ;;
 
 (* A cursor can repeat after an inode is recycled. Compare the full observed
-   bytes under the stable sibling lock before replacing the current store. *)
+   content under the stable sibling lock before replacing the current store. *)
 let rewrite_private_jsonl_durable_locked_at_snapshot_with_io
       ?before_lock_stage
       ?after_promote_stage
@@ -966,7 +997,8 @@ let rewrite_private_jsonl_durable_locked_at_snapshot_with_io
       let actual = Private_jsonl_cursor.Missing in
       if not (Private_jsonl_cursor.equal expected.cursor actual)
       then Error (Cursor_mismatch { expected = expected.cursor; actual })
-      else if not (String.equal expected.bytes "") then Error (Transaction_content_changed { path })
+      else if Fs_compat_private_jsonl_content.length expected.content <> 0
+      then Error (Transaction_content_changed { path })
       else
         private_jsonl_replace_locked
           ?before_lock_stage
@@ -986,8 +1018,8 @@ let rewrite_private_jsonl_durable_locked_at_snapshot_with_io
           else Error (Cursor_mismatch { expected = expected.cursor; actual }) in
         let* () = private_jsonl_validate_complete_tail fd stats.Unix.st_size in
         let* matches =
-          private_jsonl_verify_exact_bytes fd
-            ~expected_bytes:expected.bytes ~end_offset:stats.Unix.st_size
+          private_jsonl_verify_exact_content fd
+            ~expected:expected.content ~end_offset:stats.Unix.st_size
         in
         let* () = if matches then Ok () else Error (Transaction_content_changed { path }) in
         let* () = private_jsonl_validate_open_binding ~operation:Inspect_transaction_path ~path fd in

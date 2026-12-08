@@ -2557,6 +2557,161 @@ let verification_run_typ =
                   })
       ]
 
+(* ------------------------------------------------------------------------- *)
+(* Relay Cursor Connections (https://relay.dev/graphql/connections.htm)      *)
+(* ------------------------------------------------------------------------- *)
+
+let page_info_typ : (ctx, Graphql_relay_connection.page_info option) Schema.typ
+    =
+  Schema.obj "PageInfo"
+    ~fields:
+      [ Schema.field "hasNextPage"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
+            p.has_next_page)
+      ; Schema.field "hasPreviousPage"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
+            p.has_previous_page)
+      ; Schema.field "startCursor"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
+            p.start_cursor)
+      ; Schema.field "endCursor"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
+            p.end_cursor)
+      ]
+
+let encode_float_bits_hex (value : float) : string =
+  let normalized = if value = 0.0 then 0.0 else value in
+  Printf.sprintf "%016Lx" (Int64.bits_of_float normalized)
+
+let is_lower_hex_char = function
+  | '0' .. '9' | 'a' .. 'f' -> true
+  | _ -> false
+
+let decode_float_bits_hex (hex : string) : (float, string) result =
+  if String.length hex <> 16 || not (String.for_all is_lower_hex_char hex) then
+    Error "Invalid float cursor timestamp"
+  else
+    match Int64.of_string_opt ("0x" ^ hex) with
+    | None -> Error "Invalid float cursor timestamp"
+    | Some bits ->
+        let value = Int64.float_of_bits bits in
+        if not (Float.is_finite value) then
+          Error "Non-finite float cursor timestamp"
+        else if value = 0.0 && not (String.equal hex "0000000000000000") then
+          Error "Non-canonical negative zero cursor timestamp"
+        else Ok value
+
+let make_timed_id_key_codec ~prefix :
+    (float * string) Graphql_relay_connection.key_codec =
+  {
+    prefix;
+    encode_key =
+      (fun (started_at, id) -> encode_float_bits_hex started_at ^ ":" ^ id);
+    decode_key =
+      (fun raw ->
+        match String.index_opt raw ':' with
+        | None -> Error (Printf.sprintf "Missing %s cursor separator" prefix)
+        | Some sep ->
+            let hex = String.sub raw 0 sep in
+            let id = String.sub raw (sep + 1) (String.length raw - sep - 1) in
+            if String.length id = 0 then
+              Error (Printf.sprintf "Empty %s cursor id" prefix)
+            else
+              (match decode_float_bits_hex hex with
+               | Error _ as err -> err
+               | Ok started_at -> Ok (started_at, id)));
+    equal_key =
+      (fun (t1, id1) (t2, id2) ->
+        Float.compare t1 t2 = 0 && String.equal id1 id2);
+    compare_key =
+      (fun (t1, id1) (t2, id2) ->
+        match Float.compare t2 t1 with
+        | 0 -> String.compare id2 id1
+        | order -> order);
+  }
+
+let map_connection_nodes (f : 'a -> 'b)
+    (conn : 'a Graphql_relay_connection.connection) :
+    'b Graphql_relay_connection.connection =
+  {
+    conn with
+    edges =
+      List.map
+        (fun (e : 'a Graphql_relay_connection.edge) ->
+          { Graphql_relay_connection.node = f e.node; cursor = e.cursor })
+        conn.edges;
+  }
+
+let make_connection_typ ~prefix ?total_count_doc
+    (node_typ : (ctx, 'a option) Schema.typ) :
+    (ctx, 'a Graphql_relay_connection.connection option) Schema.typ =
+  let edge_typ : (ctx, 'a Graphql_relay_connection.edge option) Schema.typ =
+    Schema.obj (prefix ^ "Edge")
+      ~fields:
+        [ Schema.field "cursor"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (e : 'a Graphql_relay_connection.edge) -> e.cursor)
+        ; Schema.field "node"
+            ~typ:(Schema.non_null node_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (e : 'a Graphql_relay_connection.edge) -> e.node)
+        ]
+  in
+  Schema.obj (prefix ^ "Connection")
+    ~fields:
+      [ Schema.field "edges"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null edge_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
+            c.edges)
+      ; Schema.field "pageInfo"
+          ~typ:(Schema.non_null page_info_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
+            c.page_info)
+      ; Schema.field "totalCount" ?doc:total_count_doc
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
+            c.total_count)
+      ]
+
+let keyset_connection_field ~doc ~name ~codec ~key_of ~map_node
+    ~(conn_typ : (ctx, 'b Graphql_relay_connection.connection option) Schema.typ)
+    ~(items : 'src -> 'a list) : (ctx, 'src) Schema.field =
+  Schema.io_field ~doc name
+    ~typ:(Schema.non_null conn_typ)
+    ~args:
+      Arg.
+        [ Arg.arg "first" ~typ:Arg.int
+        ; Arg.arg "after" ~typ:Arg.string
+        ; Arg.arg "last" ~typ:Arg.int
+        ; Arg.arg "before" ~typ:Arg.string
+        ]
+    ~resolve:(fun _ (src : 'src) first after last before ->
+      Result.map (map_connection_nodes map_node)
+        (Graphql_relay_connection.slice_by_key ~codec ~key_of ?first ?after
+           ?last ?before (items src)))
+
+let verification_run_key_codec =
+  make_timed_id_key_codec ~prefix:"VerificationRun"
+
+let verification_run_connection_typ =
+  make_connection_typ ~prefix:"VerificationRun"
+    ~total_count_doc:
+      "Count of verification runs retained in this snapshot window (bounded by \
+       registry retention, not an unbounded historical total)."
+    verification_run_typ
+
 let verification_runs_snapshot_typ =
   Schema.obj "VerificationRunsSnapshot"
     ~fields:
@@ -2569,6 +2724,16 @@ let verification_runs_snapshot_typ =
             (Schema.non_null (Schema.list (Schema.non_null verification_run_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (s : verification_runs_snapshot) -> s.vr_runs)
+      ; keyset_connection_field
+          ~doc:
+            "Relay cursor connection over verification runs retained in this \
+             snapshot window, ordered newest-first with identity-anchored \
+             keyset cursors; totalCount reflects the retained snapshot window."
+          ~name:"runsConnection" ~codec:verification_run_key_codec
+          ~key_of:(fun (r : Verification_run_registry.run) ->
+            (r.started_at, r.verification_id))
+          ~map_node:Fun.id ~conn_typ:verification_run_connection_typ
+          ~items:(fun (s : verification_runs_snapshot) -> s.vr_runs)
       ]
 
 let goal_verification_review_kind_typ =
@@ -2815,6 +2980,33 @@ let gvr_row_as_review_run =
 let gvr_row_as_scan_skipped =
   Schema.add_type goal_verification_row_typ goal_verification_scan_skipped_typ
 
+let wrap_goal_verification_row = function
+  | Goal_verification_run_registry.Review run -> gvr_row_as_review_run run
+  | Goal_verification_run_registry.Scan_skipped
+      { run_id; started_at; unavailable } ->
+      gvr_row_as_scan_skipped
+        {
+          gvs_run_id = run_id;
+          gvs_started_at = started_at;
+          gvs_unavailable = unavailable;
+        }
+
+let goal_verification_row_key_codec =
+  make_timed_id_key_codec ~prefix:"GoalVerificationRow"
+
+let goal_verification_row_key = function
+  | Goal_verification_run_registry.Review run -> (run.started_at, run.run_id)
+  | Goal_verification_run_registry.Scan_skipped { run_id; started_at; _ } ->
+      (started_at, run_id)
+
+let goal_verification_row_connection_typ =
+  make_connection_typ ~prefix:"GoalVerificationRow"
+    ~total_count_doc:
+      "Count of goal verification rows retained in this snapshot window \
+       (bounded by per-kind registry retention, not an unbounded historical \
+       total)."
+    goal_verification_row_typ
+
 let goal_verification_runs_snapshot_typ =
   Schema.obj "GoalVerificationRunsSnapshot"
     ~fields:
@@ -2829,19 +3021,17 @@ let goal_verification_runs_snapshot_typ =
                (Schema.list (Schema.non_null goal_verification_row_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (s : goal_verification_runs_snapshot) ->
-            List.map
-              (function
-                | Goal_verification_run_registry.Review run ->
-                    gvr_row_as_review_run run
-                | Goal_verification_run_registry.Scan_skipped
-                    { run_id; started_at; unavailable } ->
-                    gvr_row_as_scan_skipped
-                      {
-                        gvs_run_id = run_id;
-                        gvs_started_at = started_at;
-                        gvs_unavailable = unavailable;
-                      })
-              s.gvr_rows)
+            List.map wrap_goal_verification_row s.gvr_rows)
+      ; keyset_connection_field
+          ~doc:
+            "Relay cursor connection over goal verification rows retained in \
+             this snapshot window, ordered newest-first with identity-anchored \
+             keyset cursors; totalCount reflects the retained snapshot window."
+          ~name:"rowsConnection" ~codec:goal_verification_row_key_codec
+          ~key_of:goal_verification_row_key
+          ~map_node:wrap_goal_verification_row
+          ~conn_typ:goal_verification_row_connection_typ
+          ~items:(fun (s : goal_verification_runs_snapshot) -> s.gvr_rows)
       ]
 
 (* ------------------------------------------------------------------------- *)
@@ -3605,6 +3795,32 @@ let wrap_cache_entry = function
   | Cache_computing_entry { key; computing_for_ms; has_stale_fallback } ->
       cache_entry_as_computing (key, computing_for_ms, has_stale_fallback)
 
+let cache_entry_key = function
+  | Cache_ready_entry { key; _ } -> key
+  | Cache_computing_entry { key; _ } -> key
+
+let dashboard_cache_entry_key_codec :
+    string Graphql_relay_connection.key_codec =
+  {
+    prefix = "DashboardCacheEntry";
+    encode_key = Fun.id;
+    decode_key =
+      (fun raw ->
+        if String.length raw = 0 then
+          Error "Empty DashboardCacheEntry cursor key"
+        else Ok raw);
+    equal_key = String.equal;
+    compare_key = String.compare;
+  }
+
+let dashboard_cache_entry_connection_typ =
+  make_connection_typ ~prefix:"DashboardCacheEntry"
+    ~total_count_doc:
+      "Count of cache entries in this snapshot's truncated detail window (at \
+       most DashboardCacheStats.entriesTruncatedTo), not the full \
+       DashboardCacheStats.entries store total."
+    dashboard_cache_entry_typ
+
 let dashboard_cache_stats_typ =
   Schema.obj "DashboardCacheStats"
     ~fields:
@@ -3663,6 +3879,20 @@ let dashboard_cache_stats_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : cache_stats_snapshot) ->
             List.map wrap_cache_entry s.entry_details)
+      ; keyset_connection_field
+          ~doc:
+            "Relay cursor connection over the snapshot's truncated cache entry \
+             window (up to entriesTruncatedTo), sorted canonically by \
+             ascending cache key with keyset cursors; totalCount reflects the \
+             truncated window, not DashboardCacheStats.entries."
+          ~name:"entriesConnection" ~codec:dashboard_cache_entry_key_codec
+          ~key_of:cache_entry_key ~map_node:wrap_cache_entry
+          ~conn_typ:dashboard_cache_entry_connection_typ
+          ~items:(fun (s : cache_stats_snapshot) ->
+            List.sort
+              (fun left right ->
+                String.compare (cache_entry_key left) (cache_entry_key right))
+              s.entry_details)
       ]
 
 (* ------------------------------------------------------------------------- *)
@@ -4404,6 +4634,22 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
     hcs_unreadable_record_count = window.unreadable_rows;
   }
 
+let compare_harness_verdict_key
+    (ts1, task1, notes1, agent1, runtime1)
+    (ts2, task2, notes2, agent2, runtime2) =
+  match Float.compare ts2 ts1 with
+  | 0 ->
+      (match String.compare task1 task2 with
+       | 0 ->
+           (match String.compare notes1 notes2 with
+            | 0 ->
+                (match String.compare agent1 agent2 with
+                 | 0 -> String.compare runtime1 runtime2
+                 | order -> order)
+            | order -> order)
+       | order -> order)
+  | order -> order
+
 let load_harness_health_snapshot ?since ?until ~base_path () :
     harness_health_snapshot =
   let since, until = effective_harness_health_window ~since ~until in
@@ -4418,7 +4664,17 @@ let load_harness_health_snapshot ?since ?until ~base_path () :
     List.sort
       (fun (left : Eval_calibration.verdict_record)
            (right : Eval_calibration.verdict_record) ->
-        Float.compare right.timestamp left.timestamp)
+        compare_harness_verdict_key
+          ( left.timestamp,
+            left.task_id,
+            left.notes_hash,
+            left.agent_name,
+            left.evaluator_runtime )
+          ( right.timestamp,
+            right.task_id,
+            right.notes_hash,
+            right.agent_name,
+            right.evaluator_runtime ))
       recent_window.verdicts
   in
   let trimmed_recent =
@@ -4760,6 +5016,59 @@ let harness_verdict_row_typ =
           ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_notes_hash)
       ]
 
+let harness_verdict_key_codec :
+    (float * string * string * string * string)
+    Graphql_relay_connection.key_codec =
+  {
+    prefix = "HarnessVerdict";
+    encode_key =
+      (fun (ts, task_id, notes_hash, agent_name, evaluator_runtime) ->
+        Yojson.Safe.to_string
+          (`List
+            [
+              `String (encode_float_bits_hex ts);
+              `String task_id;
+              `String notes_hash;
+              `String agent_name;
+              `String evaluator_runtime;
+            ]));
+    decode_key =
+      (fun raw ->
+        match Yojson.Safe.from_string raw with
+        | exception Yojson.Json_error _ ->
+            Error "Invalid HarnessVerdict cursor JSON"
+        | `List
+            [
+              `String ts_hex;
+              `String task_id;
+              `String notes_hash;
+              `String agent_name;
+              `String evaluator_runtime;
+            ] ->
+            (match decode_float_bits_hex ts_hex with
+             | Error _ as err -> err
+             | Ok ts ->
+                 Ok (ts, task_id, notes_hash, agent_name, evaluator_runtime))
+        | _ -> Error "Invalid HarnessVerdict cursor tuple");
+    equal_key = (fun k1 k2 -> compare_harness_verdict_key k1 k2 = 0);
+    compare_key = compare_harness_verdict_key;
+  }
+
+let harness_verdict_key (r : harness_verdict_row) =
+  ( r.hvr_timestamp,
+    r.hvr_task_id,
+    r.hvr_notes_hash,
+    r.hvr_agent_name,
+    r.hvr_evaluator_runtime )
+
+let harness_verdict_connection_typ =
+  make_connection_typ ~prefix:"HarnessVerdict"
+    ~total_count_doc:
+      "Count of recent verdicts in this snapshot's recentVerdicts window, \
+       distinct from HarnessCalibrationStats.totalVerdicts across the full \
+       scan window."
+    harness_verdict_row_typ
+
 let harness_health_snapshot_typ =
   Schema.obj "HarnessHealthSnapshot"
     ~fields:
@@ -4791,6 +5100,16 @@ let harness_health_snapshot_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : harness_health_snapshot) ->
             s.hhs_recent_verdicts_unreadable_count)
+      ; keyset_connection_field
+          ~doc:
+            "Relay cursor connection over this snapshot's recentVerdicts \
+             window, ordered deterministically newest-first with keyset \
+             cursors; totalCount reflects the recentVerdicts window, not \
+             HarnessCalibrationStats.totalVerdicts."
+          ~name:"recentVerdictsConnection" ~codec:harness_verdict_key_codec
+          ~key_of:harness_verdict_key ~map_node:Fun.id
+          ~conn_typ:harness_verdict_connection_typ
+          ~items:(fun (s : harness_health_snapshot) -> s.hhs_recent_verdicts)
       ]
 
 let authorize_entry (ctx : ctx) ~parent ~field =

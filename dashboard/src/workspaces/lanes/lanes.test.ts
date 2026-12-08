@@ -4,6 +4,7 @@ import { h } from '../../lib/html'
 import { render, act, fireEvent, waitFor } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
+import { forgetUnsavedPatch } from './patchbay-drafts'
 import * as observer from '../../core/observer'
 import { markViewSnapshot, resetObserverStateForTests, viewProvenance } from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -5072,6 +5073,20 @@ describe('WorkflowsTab DOM integration', () => {
     expect(pressed('patchbay')).toBe('true')
     expect(pressed('flows')).toBe('false')
 
+    // Picking up a cable starts a patch that is not saved. It is still open after each way of leaving the rack.
+    const openPatch = () =>
+      (container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement | null)?.value
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="patchbay-chassis"]')?.getAttribute('data-loading')).toBe('false')
+    })
+    expect(openPatch()).toBe('')
+    await act(async () => {
+      fireEvent.click(
+        container.querySelector('[data-testid="pb-jack-domain:tasks.out.task_submitted"]') as HTMLButtonElement,
+      )
+    })
+    expect(openPatch()).toBe('patch-1')
+
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="lanes-view-flows"]') as HTMLButtonElement)
     })
@@ -5087,6 +5102,7 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       expect(rack()).not.toBeNull()
     })
+    expect(openPatch()).toBe('patch-1')
 
     // The browser's back and forward buttons change the address and tell the router's listener, nothing else.
     const stopRouter = initAPlusRouter()
@@ -5106,8 +5122,10 @@ describe('WorkflowsTab DOM integration', () => {
         expect(rack()).not.toBeNull()
       })
       expect(pressed('patchbay')).toBe('true')
+      expect(openPatch()).toBe('patch-1')
     } finally {
       stopRouter()
+      forgetUnsavedPatch()
     }
   })
 })

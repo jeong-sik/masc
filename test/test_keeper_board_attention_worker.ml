@@ -2273,10 +2273,12 @@ let test_a_refused_failure_fact_waits_for_the_next_drain () =
    | Some A.Failure_enqueued_to_keeper_lane -> ()
    | Some (A.Parent_not_discoverable | A.Keeper_authored_not_forwarded) | None ->
      Alcotest.fail "the next drain did not deliver the failure");
-  (match (load_one_partition ~base_path).state with
-   | P.Settled _ -> ()
-   | P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _ ->
-     Alcotest.fail "the delivered failure did not settle its root");
+  (* The drain's first pass settled the root. Its candidate is consumed, so
+     the same drain's settled-receipt prune (#41422) dropped the receipt:
+     no root holds the candidate any more. *)
+  (match ok "load roots after the drain" (P.load ~base_path ~keeper_name:"alpha") with
+   | [] -> ()
+   | _ :: _ -> Alcotest.fail "the delivered failure left its root behind");
   match attention_events ~base_path ~keeper_name:"alpha" with
   | [ (candidate_id, Event_queue.Judgment_failed, _) ]
     when String.equal candidate_id persisted.candidate_id -> ()
@@ -2877,9 +2879,25 @@ let test_terminal_root_does_not_strand_ready_sibling () =
       partitions
     |> Option.map (fun (partition : P.t) -> partition.state)
   in
+  (* The terminal root failed and delivered its failure in the same step, so
+     it settled; the sibling's step pruned that settled receipt because the
+     candidate is consumed (#41422). *)
   (match state_for first.candidate_id with
-   | Some (P.Failed _) -> ()
-   | Some _ | None -> Alcotest.fail "first terminal root did not remain Failed");
+   | None -> ()
+   | Some _ -> Alcotest.fail "the first terminal root stayed after its failure went out");
+  let candidates =
+    ok "load candidates after the drain" (A.load_candidates ~base_path ~keeper_name:"alpha")
+  in
+  (match
+     List.find_opt
+       (fun (candidate : A.candidate) ->
+          String.equal candidate.candidate_id first.candidate_id)
+       candidates
+     |> Option.map failure_delivery_of
+   with
+   | Some (Some A.Failure_enqueued_to_keeper_lane) -> ()
+   | Some (Some (A.Parent_not_discoverable | A.Keeper_authored_not_forwarded))
+   | Some None | None -> Alcotest.fail "the first terminal root did not deliver its failure");
   match state_for sibling.candidate_id with
   | Some (P.Completed _) -> ()
   | Some _ | None -> Alcotest.fail "Ready sibling did not complete after terminal root"
@@ -3559,15 +3577,14 @@ let test_a_failing_lane_stops_the_reply_chain_at_keeper_replies () =
     "every Keeper reply ends not forwarded"
     (keepers * (keepers - 1))
     not_forwarded;
+  (* Each failed root settled once its failure was consumed, and the drain's
+     next pass pruned that settled receipt (#41422). An empty ledger is the
+     settled outcome; a root left Failed would stay. *)
   List.iter
     (fun keeper_name ->
-       List.iter
-         (fun (partition : P.t) ->
-            match partition.state with
-            | P.Settled _ -> ()
-            | P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _ ->
-              Alcotest.failf "%s: a failed root did not settle" keeper_name)
-         (ok "load roots" (P.load ~base_path ~keeper_name)))
+       match ok "load roots" (P.load ~base_path ~keeper_name) with
+       | [] -> ()
+       | _ :: _ -> Alcotest.failf "%s: a failed root did not settle" keeper_name)
     reply_chain_keepers
 ;;
 

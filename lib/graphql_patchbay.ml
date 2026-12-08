@@ -3160,7 +3160,17 @@ let make_fields (type ctx)
   let draft_result_typ : (ctx, [ `PatchbayDraftResult ]) Schema.abstract_typ =
     Schema.union "PatchbayDraftResult"
   in
-  let draft_as_patch = Schema.add_type draft_result_typ patch_typ in
+  let draft_view_typ : (ctx, patch_view option) Schema.typ =
+    Schema.obj "PatchbayDraftView"
+      ~doc:"The unsaved document as a patch. It is not stored."
+      ~fields:
+        [ Schema.field "patch"
+            ~typ:(Schema.non_null patch_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (patch : patch_view) -> patch)
+        ]
+  in
+  let draft_as_view = Schema.add_type draft_result_typ draft_view_typ in
   let draft_as_validation_failure =
     Schema.add_type draft_result_typ patch_validation_failure_typ
   in
@@ -3182,7 +3192,7 @@ let make_fields (type ctx)
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                    match view_draft ~config { patch_id; toml } with
-                   | Ok patch -> draft_as_patch patch
+                   | Ok patch -> draft_as_view patch
                    | Error reason -> draft_as_validation_failure reason)))
   in
   let mutation_fields =

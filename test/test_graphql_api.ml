@@ -5228,12 +5228,14 @@ let test_patchbay_draft () =
     {|query($patchId: String!, $toml: String!) {
         patchbayDraft(patchId: $patchId, toml: $toml) {
           __typename
-          ... on PatchbayPatch {
-            id
-            cables { fromJack toJack }
-            layout {
-              bays { index pinned modules { address slotIndex } }
-              cables { cableId geometry fromBay toBay }
+          ... on PatchbayDraftView {
+            patch {
+              id
+              cables { fromJack toJack }
+              layout {
+                bays { index pinned modules { address slotIndex } }
+                cables { cableId geometry fromBay toBay }
+              }
             }
           }
           ... on PatchValidationFailure { reason }
@@ -5277,13 +5279,15 @@ let test_patchbay_draft () =
               ( gql_string (gql_member "address" card),
                 gql_int (gql_member "slotIndex" card) ))
             (gql_list (gql_member "modules" bay)) ))
-      (gql_list (gql_member "bays" (gql_member "layout" reply)))
+      (gql_list
+         (gql_member "bays" (gql_member "layout" (gql_member "patch" reply))))
   in
   let drawn = view fan_out in
   Alcotest.(check string)
-    "an unsaved document comes back as a patch" "PatchbayPatch" (typename drawn);
+    "an unsaved document comes back as a patch" "PatchbayDraftView"
+    (typename drawn);
   Alcotest.(check string) "under the id it was sent with" "draft"
-    (gql_string (gql_member "id" drawn));
+    (gql_string (gql_member "id" (gql_member "patch" drawn)));
   Alcotest.(check (list (pair int (list (pair string int)))))
     "its cards stand on three stages, the two keepers one above the other"
     [
@@ -5301,7 +5305,9 @@ let test_patchbay_draft () =
             ( gql_string (gql_member "cableId" routed),
               gql_int (gql_member "fromBay" routed),
               gql_int (gql_member "toBay" routed) ))
-          (gql_list (gql_member "cables" (gql_member "layout" drawn)))));
+          (gql_list
+             (gql_member "cables"
+                (gql_member "layout" (gql_member "patch" drawn))))));
   (* The view follows the document sent, not a stored one. *)
   let shorter =
     view (header ^ cable "f1" "domain:tasks.out.task_submitted" "keeper:a.in.inbox")
@@ -5342,7 +5348,7 @@ let test_patchbay_draft () =
       ()
   in
   Alcotest.(check string)
-    "a read-only caller reads a draft" "PatchbayPatch"
+    "a read-only caller reads a draft" "PatchbayDraftView"
     (typename (view ~caller:read_only fan_out));
   Alcotest.(check bool)
     "field_permissions declares the draft query as a read" true

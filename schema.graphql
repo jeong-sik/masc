@@ -857,7 +857,11 @@ type PatchbayDocked {
   focusModule: String
 }
 
-union PatchbayDraftResult = PatchValidationFailure | PatchbayPatch
+union PatchbayDraftResult = PatchValidationFailure | PatchbayDraftView
+
+type PatchbayDraftView {
+  patch: PatchbayPatch!
+}
 
 type PatchbayGoalThroughput {
   activeGoalCount: Int!

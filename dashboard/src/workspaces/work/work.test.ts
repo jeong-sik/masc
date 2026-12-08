@@ -864,6 +864,23 @@ describe('workspaces/work', () => {
       expect(container.querySelector('[role="alert"]')).toBeNull()
     })
 
+    it('reads again on the next opening when a reread brought the same list that cannot be drawn', async () => {
+      goalsReply = () => gqlGoals([{ ...gqlGoal({ id: 'g', title: 'Read once' }), measure: { __typename: 'GoalFutureMeasure' } }])
+      openTab()
+      await vi.waitFor(() => {
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain('목표 목록 조회 불가')
+      })
+      // The same answer again: Relay hands the tab the same object, and the read records it as current once more.
+      pressReread()
+      await vi.waitFor(() => expect(reads.goals).toBe(2))
+      await vi.waitFor(() => expect(resourceCache.isFetching('work:goals:list')).toBe(false))
+      await flushUi()
+      render(null, { container })
+
+      openTab()
+      await vi.waitFor(() => expect(reads.goals).toBe(3))
+    })
+
     it('waits for the read of the reopening when the store was left without this tab\'s fields', async () => {
       openTab()
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
@@ -908,6 +925,14 @@ describe('workspaces/work', () => {
       const preloaded = preloadWorkSubroute('goals')
       // The session is known before the module's import has resolved.
       authSession.value = makeSignedInSession({ role: 'worker' })
+      await preloaded
+      await flushUi()
+      expect(reads).toEqual({ goals: 0, verification: 0 })
+    })
+
+    it('reads nothing for a session that changed while the read module was on its way', async () => {
+      const preloaded = preloadWorkSubroute('goals')
+      bumpSessionEpoch()
       await preloaded
       await flushUi()
       expect(reads).toEqual({ goals: 0, verification: 0 })

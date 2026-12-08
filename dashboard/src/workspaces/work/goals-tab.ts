@@ -627,9 +627,16 @@ export function GoalsTab(props: GoalsTabProps) {
   // that cannot is not kept for its TTL, so the next opening reads again, as
   // it does after any read that failed.
   const goalsCannotBeDrawn = goalsStored.kind === 'read' && goalsStored.read.ok === false
+  // Every read records its answer as current again, the same answer too, so
+  // the record is judged each time it changes and not each time the answer
+  // does. While a read is out the record is left alone: that read is about
+  // to write it.
+  const goalsRecordedAsCurrent = goalsRecorded.kind === 'value' && goalsRecorded.stale === false
   useEffect(() => {
-    if (goalsCannotBeDrawn) resourceCache.invalidateKey(goalListKey)
-  }, [goalsCannotBeDrawn, goalsAnswer])
+    if (goalsCannotBeDrawn && goalsRecordedAsCurrent && !resourceCache.isFetching(goalListKey)) {
+      resourceCache.invalidateKey(goalListKey)
+    }
+  }, [goalsCannotBeDrawn, goalsRecordedAsCurrent, goalsRecorded])
   useEffect(() => {
     setIncompleteStoreReread('out')
     if (goalsStoredKind !== 'incomplete' || !isEpochCurrent(epoch)) return undefined

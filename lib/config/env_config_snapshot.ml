@@ -29,6 +29,7 @@ let registry_section : Keeper_runtime_setting_registry.category -> registry_sect
   | Session -> Session_section
   | Board -> Storage_section
   | Dashboard -> Dashboard_section
+  | Maintenance -> Storage_section
   | Otel | Lane_addons | Voice -> Runtime_section
 ;;
 
@@ -101,15 +102,6 @@ let runtime_entries =
     entry ~default:"15.0" "MASC_SCHEDULE_RUNNER_INTERVAL_SEC"
       "Schedule runner due-row poll interval (seconds, floor 1.0); \
        stale_after is derived as interval x4";
-  ]
-
-let storage_entries =
-  [
-    (* Named through Env_config_core's own constants rather than restated here.
-       Env_setting cannot declare these: it reads through Env_config_core, so a
-       knob that module reads for itself would be a dependency cycle. *)
-    entry ~default:"30" Env_config_core.jsonl_retention_days_env_key
-      "Days of dated JSONL kept before pruning";
   ]
 
 let transport_entries =
@@ -217,7 +209,7 @@ let category_specs () =
     ( "transport"
     , transport_entries @ registry_entries Transport_section
       @ declared_entries "transport" );
-    "storage", storage_entries @ registry_entries Storage_section;
+    "storage", registry_entries Storage_section;
     ( "runtime"
     , runtime_entries
       @ sse_entries @ registry_entries Runtime_section

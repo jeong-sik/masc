@@ -15,7 +15,7 @@ let rec remove_tree path =
 let with_workspace run = Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio_guard.enable ();
-  let base_dir = Filename.temp_file "goal-notification-contract-" "" in
+  let base_dir = Filename.temp_file "workspace-message-projection-" "" in
   Sys.remove base_dir; Unix.mkdir base_dir 0o700;
   Fun.protect ~finally:(fun () -> Eio_guard.disable (); remove_tree base_dir) (fun () ->
     let config = Workspace_utils.default_config_uncached base_dir in
@@ -68,7 +68,7 @@ let test_active_mention_survives_projection () = with_workspace @@ fun config ->
   project config Lane_addon_broadcast_delivery.External_sender message;
   check bool "existing mention authority survives the passive fleet pass" true (rows config=before)
 
-let () = run "Goal notification contract"
+let () = run "Workspace message transcript projection"
   ["transcript", [
     test_case "external notification is passive" `Quick
       (test_passive Lane_addon_broadcast_delivery.External_sender);

@@ -857,6 +857,8 @@ type PatchbayDocked {
   focusModule: String
 }
 
+union PatchbayDraftResult = PatchValidationFailure | PatchbayPatch
+
 type PatchbayGoalThroughput {
   activeGoalCount: Int!
   patchedGroupCount: Int!
@@ -1091,6 +1093,7 @@ type Query {
   patchbay: PatchbaySnapshot!
   patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!
   patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
+  patchbayDraft(patchId: String!, toml: String!): PatchbayDraftResult!
 }
 
 type RuntimeConsoleSinkMetrics {

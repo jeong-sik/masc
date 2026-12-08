@@ -53,11 +53,14 @@ val make_fields :
     ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
       string )
     result) ->
+  authorize_draft:('ctx -> (Workspace_utils.config, string) result) ->
   ('ctx, unit) Graphql.Schema.field list * ('ctx, unit) Graphql.Schema.field list
 (** Construct the [Query] fields ([patchbay], [patchbayDock],
-    [patchbayDockTargets]) and the six [Mutation] fields ([savePatch],
-    [deletePatch], [saveKeeperGroup], [deleteKeeperGroup], [setKeeperGroup],
-    [generateLaneCover]). The two dock fields store nothing; see
-    {!Graphql_patchbay_dock}.
+    [patchbayDockTargets], [patchbayDraft]) and the six [Mutation] fields
+    ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
+    [setKeeperGroup], [generateLaneCover]). The two dock fields store nothing;
+    see {!Graphql_patchbay_dock}. [patchbayDraft] reads the editor's unsaved
+    document as a patch, with the stages and cable routes a stored patch gets,
+    and stores nothing either.
     Must be invoked exactly once at top level when constructing the schema so
     every [Graphql.Schema.add_type] union registration executes once. *)

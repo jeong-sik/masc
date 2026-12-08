@@ -8,7 +8,8 @@ The MASC server owns artifact cleanup through each Keeper's Owner mailbox.
 settings, not time limits on Keeper work or durable tasks.
 
 The first pass runs one maintenance pulse after the server starts
-(`MASC_MAINTENANCE_PULSE_INTERVAL_SEC`, one minute), and each later pass
+(`[maintenance] pulse_interval_sec` in `runtime.toml`, one minute as
+shipped), and each later pass
 follows the one before it by the interval. A server restarted within the
 interval still passes once.
 

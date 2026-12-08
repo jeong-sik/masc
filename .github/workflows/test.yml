@@ -153,12 +153,37 @@ jobs:
       # The preceding dependency action has already refreshed the apt index.
       - name: Install native media verification tools
         if: inputs.minimal == false
-        run: sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg imagemagick libreoffice-impress python3-venv
+        # Normal runs finish this step in 16-141 s. A slow Ubuntu EC2 mirror
+        # (10-60 KB/s for 153 MB) once held a run for 4839 s, and only the job
+        # limit (180 min) bounded it. apt keeps finished .deb files in
+        # /var/cache/apt/archives and resumes partial/ ones, so a killed
+        # attempt is not lost: bound each attempt, repair dpkg state, and
+        # call the same command again. 3 x (420 s + 30 s kill grace) stays
+        # under the 25 min step limit. A first-try success runs one apt-get
+        # with the same arguments as before.
+        timeout-minutes: 25
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            if sudo timeout --kill-after=30 420 apt-get install -y --no-install-recommends poppler-utils ffmpeg imagemagick libreoffice-impress python3-venv; then
+              exit 0
+            else
+              status=$?
+            fi
+            echo "::warning::apt-get install attempt ${attempt}/3 failed with status ${status}; resuming from cached archives"
+            sudo dpkg --configure -a || true
+          done
+          echo "::error::apt-get install did not finish in 3 attempts"
+          exit 1
 
       # Selected verifier and attachment suites decode real media. Resolve
       # each source as the targeted runner does before installing its tools.
       - name: Install native media tools for selected minimal suites
         if: inputs.minimal
+        # Same mirror-stall bound as the full media step above; this path
+        # installs at most poppler-utils, imagemagick and ffmpeg, so the
+        # limit is a ceiling only and adds no retry loop.
+        timeout-minutes: 25
         env:
           TARGET_SUITES: ${{ inputs.suite }}
         run: |

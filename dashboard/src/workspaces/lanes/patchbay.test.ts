@@ -3,6 +3,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { ok } from '../../lib/result'
+import {
+  BUILT_IN_LANE_COVERS,
+  LaneHeadTile,
+  resolveLaneCoverSrc,
+} from './lane-head-tile'
+import {
+  classifyPatchArchetype,
+  classifyPatchScaleTier,
+  classifyWorkflowLaneArchetype,
+  classifyWorkflowLaneScaleTier,
+  detectLaneTopicDomain,
+  isValidLaneCover,
+  LANE_HEAD_OVERRIDES_STORAGE_KEY,
+  laneAnchorKey,
+  loadLaneHeadOverrides,
+  normalizeLaneCover,
+  resolveWorkflowLaneIdentity,
+  saveLaneHeadOverrides,
+} from './lane-identity'
+import type { LaneKeeperNode, WorkflowLaneCard } from './lanes-model'
 import { computeCableGeometry } from './patchbay-cables-svg'
 import {
   buildFlowSummaryChips,
@@ -1560,6 +1580,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       wake: 'NOW',
                       excludeActor: 'b-2',
                       cableId: 'shared-c',
+                      patchId: 'patch-a',
                     },
                   ],
                 },
@@ -1575,6 +1596,8 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   description: '',
                   enabled: true,
                   operatorAuthority: false,
+                  archetype: 'PIPELINE',
+                  cover: 'it-studio',
                   toml: '[patch]\nname = "Patch A"\n',
                   utilities: [
                     {
@@ -1608,6 +1631,8 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   description: '',
                   enabled: true,
                   operatorAuthority: true,
+                  archetype: null,
+                  cover: null,
                   toml: '[patch]\nname = "Patch B"\n',
                   utilities: [
                     {
@@ -1697,6 +1722,11 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.availableAddons[0]?.inPorts).toEqual(['refresh', 'act:publish_card'])
     expect(res.value.unresolvedKeepers[0]?.groupRef).toBe('ghost')
     expect(res.value.patches[0]?.utilities[0]?.branches).toEqual(['ok=verdict:approved'])
+    expect(res.value.patches[0]?.archetype).toBe('pipeline')
+    expect(res.value.patches[0]?.cover).toBe('it-studio')
+    expect(res.value.groups[0]?.inboxItems[0]?.patchId).toBe('patch-a')
+    expect(res.value.patches[1]?.archetype).toBeNull()
+    expect(res.value.patches[1]?.cover).toBeNull()
     expect(res.value.patches[0]?.cables[0]?.fromJack).toBe('tool:masc_transition.out.succeeded')
     expect(res.value.patches[0]?.cables[0]?.lastSubjectKey).toBe('task-42')
     expect(res.value.patches[0]?.cables[0]?.lastFiredAt).toBe(1700000123.5)
@@ -1780,5 +1810,415 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     if (missRes.ok) {
       expect(missRes.value.kind).toBe('keeper_not_found')
     }
+  })
+})
+
+function makeKeeperStub(overrides: Partial<LaneKeeperNode> & { readonly name: string }): LaneKeeperNode {
+  return {
+    actorKind: 'keeper',
+    externalConnection: null,
+    group: null,
+    roster: null,
+    activeTurnDoing: null,
+    running: false,
+    faultState: 'none',
+    failing: false,
+    resting: false,
+    offline: false,
+    paused: false,
+    runtimeLabel: null,
+    sandboxLabel: null,
+    activeReachLabel: null,
+    whereSummary: [],
+    activeTurnStartedAtMs: null,
+    turnStartReasons: [],
+    turnTaskId: null,
+    turnTextTail: null,
+    blockerText: null,
+    addonToolLinks: [],
+    queuedHoldingCount: 0,
+    needsOperatorStart: false,
+    waitingHeads: [],
+    waitingUnavailable: null,
+    turns24h: null,
+    inboundSchedules: [],
+    outboundDirectives: [],
+    assignedTasks: [],
+    subscriptions: [],
+    activeTaskCount: 0,
+    awaitingVerificationCount: 0,
+    ...overrides,
+  }
+}
+
+function makeLaneCardStub(overrides: Partial<WorkflowLaneCard> = {}): WorkflowLaneCard {
+  return {
+    id: 'lane:keeper:solo-1',
+    title: '단독 작업',
+    titleSource: 'keeper',
+    runIds: [],
+    groups: [],
+    flowPulse: 'standby',
+    hasBlocker: false,
+    stageActivity: {
+      triggerActive: false,
+      addonActive: false,
+      keeperActive: false,
+      goalAttention: false,
+    },
+    schedules: [],
+    laneSchedules: [],
+    modules: [],
+    moduleEdges: [],
+    keepers: [makeKeeperStub({ name: 'solo-1' })],
+    tasks: [],
+    unassignedTasks: [],
+    taskCounts: { total: 0, todo: 0, inProgress: 0, awaitingVerification: 0, done: 0 },
+    goals: [],
+    ...overrides,
+  }
+}
+
+describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadata', () => {
+  let container: HTMLDivElement
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+  })
+
+  afterEach(() => {
+    container.remove()
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+  })
+
+  it('enforces strict CSP-safe cover slug and root-relative path validation', () => {
+    for (const opt of BUILT_IN_LANE_COVERS) {
+      expect(isValidLaneCover(opt.slug)).toBe(true)
+      expect(resolveLaneCoverSrc(opt.slug)).toBeTruthy()
+    }
+    expect(isValidLaneCover('goal-q4-2026')).toBe(true)
+    expect(isValidLaneCover('/dashboard/assets/lanes/custom_01.webp')).toBe(true)
+    expect(resolveLaneCoverSrc('/dashboard/assets/custom.webp')).toBe('/dashboard/assets/custom.webp')
+
+    const badCovers = [
+      '',
+      '   ',
+      'Upper-Slug',
+      '-leading-dash',
+      'trailing-dash-',
+      'double--dash',
+      'a'.repeat(65),
+      '/',
+      `/${'a'.repeat(256)}`,
+      '//evil.example/cover.png',
+      '/assets/../secret.png',
+      '../escape.png',
+      'https://evil.example/cover.png',
+      'http://evil.example/cover.png',
+      'javascript:alert(1)',
+      'data:image/svg+xml;base64,PHN2Zz4=',
+      '/assets/with space.png',
+      '/assets/ctrl\nchar.png',
+    ]
+    for (const bad of badCovers) {
+      expect(isValidLaneCover(bad)).toBe(false)
+      expect(normalizeLaneCover(bad)).toBeNull()
+      expect(resolveLaneCoverSrc(bad)).toBeNull()
+    }
+  })
+
+  it('emits optional archetype and cover in renderPatchToml without requiring operator_authority', () => {
+    const patch: PatchbayPatch = {
+      id: 'meta-patch',
+      name: '메타 패치',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      archetype: 'goal',
+      cover: 'goal-campaign',
+      toml: '',
+      utilities: [],
+      cables: [],
+      inserts: [],
+    }
+    const toml = renderPatchToml(patch)
+    expect(toml).toContain('operator_authority = false')
+    expect(toml).toContain('archetype = "goal"')
+    expect(toml).toContain('cover = "goal-campaign"')
+
+    const omitted = renderPatchToml({ ...patch, archetype: null, cover: 'https://evil.example/x.png' })
+    expect(omitted).not.toContain('archetype =')
+    expect(omitted).not.toContain('cover =')
+
+    expect(PATCHBAY_PRESETS.map((p) => [p.id, p.archetype, p.cover])).toEqual([
+      ['preset-it-studio', 'pipeline', 'it-studio'],
+      ['preset-publishing-house', 'pipeline', 'publishing-house'],
+      ['preset-music-studio', 'pipeline', 'music-studio'],
+    ])
+    for (const preset of PATCHBAY_PRESETS) {
+      expect(preset.patch.toml).toContain('operator_authority = false')
+      expect(preset.patch.toml).toContain(`archetype = "${preset.archetype}"`)
+      expect(preset.patch.toml).toContain(`cover = "${preset.cover}"`)
+    }
+  })
+
+  it('classifies 4 archetypes, 5 topic domains, and 3-tier scale with urgent-never-collapsed guard', () => {
+    // Topic domains (Korean + English + deterministic fallback)
+    expect(detectLaneTopicDomain('s1', ['IT 제품 개발·배포'])).toBe('code')
+    expect(detectLaneTopicDomain('s2', ['출판 원고 교열·조판'])).toBe('editorial')
+    expect(detectLaneTopicDomain('s3', ['음악 스템 믹싱·마스터링'])).toBe('media')
+    expect(detectLaneTopicDomain('s4', ['cron monitor heartbeat'])).toBe('ops')
+    expect(detectLaneTopicDomain('s5', ['wkbl 경기 데이터 분석'])).toBe('research')
+    expect(detectLaneTopicDomain('same-seed', ['xyz'])).toBe(detectLaneTopicDomain('same-seed', ['xyz']))
+
+    // Solo idle keeper with huge stale todo backlog stays slim (never flagship!)
+    const staleBacklogSolo = makeLaneCardStub({
+      taskCounts: { total: 40, todo: 40, inProgress: 0, awaitingVerification: 0, done: 0 },
+    })
+    expect(classifyWorkflowLaneArchetype(staleBacklogSolo)).toBe('solo')
+    expect(classifyWorkflowLaneScaleTier(staleBacklogSolo, 'solo')).toBe('slim')
+
+    // Urgent / error / focused solo lanes MUST NOT collapse to slim
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, flowPulse: 'running' }, 'solo')).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, flowPulse: 'blocked' }, 'solo')).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, flowPulse: 'attention' }, 'solo')).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, hasBlocker: true }, 'solo')).toBe('standard')
+    expect(
+      classifyWorkflowLaneScaleTier(
+        { ...staleBacklogSolo, keepers: [makeKeeperStub({ name: 'solo-1', waitingUnavailable: { reason: 'timeout' } })] },
+        'solo',
+      ),
+    ).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier(staleBacklogSolo, 'solo', staleBacklogSolo.id)).toBe('standard')
+
+    // Goal campaign with team/module promotes to flagship; multi-team pipeline promotes to flagship
+    const goalCampaign = makeLaneCardStub({
+      id: 'lane:goal:g-1',
+      groups: ['builders'],
+      goals: [{
+        id: 'g-1',
+        title: '릴리스 완료',
+        phase: 'Executing',
+        resumePhase: null,
+        priority: 1,
+        measure: null,
+        measureText: '',
+        procedure: '',
+        dueDate: null,
+        criterionRevision: null,
+        criterionVerdict: { kind: 'pending', state: 'pending', detail: null },
+        lastReviewNote: null,
+        verification: null,
+        linkedTaskCount: { kind: 'value', data: 4, stale: false, updatedAt: 0 },
+        linkedTasks: [],
+        pendingApprovalCount: null,
+        activity: { kind: 'unknown' },
+        createdAt: null,
+        updatedAt: null,
+      }],
+    })
+    expect(classifyWorkflowLaneArchetype(goalCampaign)).toBe('goal')
+    expect(classifyWorkflowLaneScaleTier(goalCampaign, 'goal')).toBe('flagship')
+
+    const multiTeam = makeLaneCardStub({
+      id: 'lane:pipe:1',
+      groups: ['builders', 'reviewers'],
+      keepers: [makeKeeperStub({ name: 'k1' }), makeKeeperStub({ name: 'k2' })],
+    })
+    expect(classifyWorkflowLaneArchetype(multiTeam)).toBe('pipeline')
+    expect(classifyWorkflowLaneScaleTier(multiTeam, 'pipeline')).toBe('flagship')
+
+    // Patch auto archetype & scale
+    const tinyWatch: PatchbayPatch = {
+      id: 'watch-1',
+      name: '관측',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      toml: '',
+      utilities: [],
+      cables: [{
+        id: 'c1',
+        fromJack: 'addon:run1/wkbl.out.summary',
+        toJack: 'keeper:scout.in.inbox',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      }],
+      inserts: [],
+    }
+    expect(classifyPatchArchetype(tinyWatch, [])).toBe('watch')
+    expect(classifyPatchScaleTier(tinyWatch, [])).toBe('slim')
+  })
+
+  it('persists workspace-scoped overrides in localStorage, avoids sibling keeper collisions, and resolves override > patch > auto', () => {
+    const qa1 = makeLaneCardStub({ id: 'lane:keeper:qa-1', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-1' })] })
+    const qa2 = makeLaneCardStub({ id: 'lane:keeper:qa-2', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-2' })] })
+    expect(laneAnchorKey(qa1)).toBe('keeper:qa-1')
+    expect(laneAnchorKey(qa2)).toBe('keeper:qa-2')
+
+    saveLaneHeadOverrides('ws-alpha', { 'keeper:qa-1': { archetype: 'goal', cover: 'goal-campaign' } })
+    saveLaneHeadOverrides('ws-beta', { 'keeper:qa-1': { archetype: 'watch', cover: 'music-studio' } })
+    expect(loadLaneHeadOverrides('ws-alpha')).toEqual({ 'keeper:qa-1': { archetype: 'goal', cover: 'goal-campaign' } })
+    expect(loadLaneHeadOverrides('ws-beta')).toEqual({ 'keeper:qa-1': { archetype: 'watch', cover: 'music-studio' } })
+
+    const inheritedPatch: PatchbayPatch = {
+      id: 'qa-pipe',
+      name: 'QA 파이프라인',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      archetype: 'pipeline',
+      cover: 'it-studio',
+      toml: '',
+      utilities: [],
+      cables: [{
+        id: 'c1',
+        fromJack: 'domain:tasks.out.task_submitted',
+        toJack: 'group:qa.in.dispatch_one',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      }],
+      inserts: [],
+    }
+
+    // qa-2 has no localStorage override -> inherits active patch's archetype & cover
+    const fromPatch = resolveWorkflowLaneIdentity(qa2, {
+      overrides: loadLaneHeadOverrides('ws-alpha'),
+      patches: [inheritedPatch],
+      patchGroups: [],
+    })
+    expect(fromPatch.archetype).toBe('pipeline')
+    expect(fromPatch.archetypeSource).toBe('patch')
+    expect(fromPatch.cover).toBe('it-studio')
+    expect(fromPatch.coverSource).toBe('patch')
+    expect(fromPatch.hasOverride).toBe(false)
+
+    // qa-1 has explicit localStorage override -> overrides inherited patch
+    const fromOverride = resolveWorkflowLaneIdentity(qa1, {
+      overrides: loadLaneHeadOverrides('ws-alpha'),
+      patches: [inheritedPatch],
+      patchGroups: [],
+    })
+    expect(fromOverride.archetype).toBe('goal')
+    expect(fromOverride.archetypeSource).toBe('override')
+    expect(fromOverride.cover).toBe('goal-campaign')
+    expect(fromOverride.hasOverride).toBe(true)
+
+    // Corrupted JSON fails closed cleanly
+    window.localStorage.setItem(LANE_HEAD_OVERRIDES_STORAGE_KEY, '{not-json')
+    expect(loadLaneHeadOverrides('ws-alpha')).toEqual({})
+    saveLaneHeadOverrides('ws-alpha', {})
+    expect(window.localStorage.getItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)).toBeNull()
+  })
+
+  it('falls back to geometric SVG signature tile when a root-relative cover image fails to load', async () => {
+    await act(async () => {
+      render(
+        h(LaneHeadTile, {
+          archetype: 'watch',
+          topic: 'ops',
+          seed: 'fallback-seed',
+          cover: '/dashboard/assets/missing.webp',
+          size: 'flagship',
+        }),
+        { container },
+      )
+    })
+    const img = container.querySelector('img.lh-cover-img')
+    expect(img).not.toBeNull()
+    expect(container.querySelector('.lh-tile')?.getAttribute('data-has-cover')).toBe('true')
+
+    await act(async () => {
+      fireEvent.error(img!)
+    })
+    expect(container.querySelector('img.lh-cover-img')).toBeNull()
+    expect(container.querySelector('svg.lh-crest-svg')).not.toBeNull()
+    expect(container.querySelector('.lh-tile')?.getAttribute('data-has-cover')).toBe('false')
+  })
+
+  it('renders Bar 1 Representative Head, bounded zones, preset covers, and persists archetype/cover via savePatch', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const snap = makeFixtureSnapshot()
+    const transport: PatchbayTransport = {
+      loadSnapshot: async () => ok(snap),
+      savePatch: async (id, toml) => {
+        savedCalls.push({ id, toml })
+        return ok({
+          kind: 'saved',
+          patch: { ...snap.patches[0]!, id, toml, archetype: 'goal', cover: 'goal-campaign' },
+        })
+      },
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({
+        kind: 'saved',
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+      }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    // Strictly 2 header bars + Railway spec strip + bounded functional zones
+    expect(container.querySelectorAll('.pb-header, .pb-bar2')).toHaveLength(2)
+    expect(container.querySelector('[data-testid="pb-header-spec-strip"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-zone-sources"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-zone-logic"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-zone-voices"]')).not.toBeNull()
+    // Zero nested buttons
+    expect(container.querySelectorAll('button button')).toHaveLength(0)
+
+    // Open head config popover & override archetype + cover
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-lane-head-popover"]')).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-popover-arch-goal"]') as HTMLButtonElement)
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-popover-cover-goal-campaign"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"] img.lh-cover-img')).not.toBeNull()
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.toml).toContain('archetype = "goal"')
+    expect(savedCalls[0]!.toml).toContain('cover = "goal-campaign"')
+    expect(savedCalls[0]!.toml).toContain('operator_authority = false')
+
+    // Reset back to auto-classification
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-popover-reset"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"] img.lh-cover-img')).toBeNull()
+
+    // Preset menu shows `.webp` cover thumbnails
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(3)
   })
 })

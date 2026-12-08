@@ -40,6 +40,7 @@ import {
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type {
+  LaneArchetype,
   PatchbayAddonPort,
   PatchbayCable,
   PatchbayGroup,
@@ -126,6 +127,7 @@ const patchbayRelayGroupFragment = graphql`
       wake
       excludeActor
       cableId
+      patchId
     }
   }
 `
@@ -137,6 +139,8 @@ const patchbayRelayPatchFragment = graphql`
     description
     enabled
     operatorAuthority
+    archetype
+    cover
     toml
     utilities {
       id
@@ -379,6 +383,22 @@ function mapWakeMode(raw: string): PatchbayWakeMode {
   throw new Error(`Unknown PatchbayWakeMode: ${raw}`)
 }
 
+function mapLaneArchetype(raw: string | null | undefined): LaneArchetype | null {
+  if (raw === null || raw === undefined) return null
+  switch (raw) {
+    case 'GOAL':
+      return 'goal'
+    case 'PIPELINE':
+      return 'pipeline'
+    case 'WATCH':
+      return 'watch'
+    case 'SOLO':
+      return 'solo'
+    default:
+      throw new Error(`Unknown PatchbayLaneArchetype: ${raw}`)
+  }
+}
+
 /**
  * Normalizes a canonical full jack address (`tool:x.out.succeeded`) or bare
  * port name (`succeeded`) to the bare port suffix for UI jack construction.
@@ -400,6 +420,7 @@ function mapGroup(g: PatchbayRelayGroup_group$data): PatchbayGroup {
   }))
   const inboxItems: PatchbayInboxItem[] = g.inboxItems.map((it) => ({
     eventId: it.eventId,
+    patchId: it.patchId,
     subjectKey: it.subjectKey,
     cableId: it.cableId,
     actor: it.excludeActor ?? null,
@@ -460,6 +481,8 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     description: p.description,
     enabled: p.enabled,
     operatorAuthority: p.operatorAuthority,
+    archetype: mapLaneArchetype(p.archetype),
+    cover: p.cover ?? null,
     toml: p.toml,
     utilities,
     cables,

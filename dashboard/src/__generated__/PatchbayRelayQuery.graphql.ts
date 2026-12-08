@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<8f699b190fcbe89d143bf94590e913ae>>
+ * @generated SignedSource<<7e85e9ca47eae127e3c8061982553937>>
  * @lightSyntaxTransform
  */
 
@@ -202,6 +202,13 @@ v7 = [
         "kind": "ScalarField",
         "name": "cableId",
         "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "patchId",
+        "storageKey": null
       }
     ],
     "storageKey": null
@@ -299,6 +306,20 @@ v15 = [
     "args": null,
     "kind": "ScalarField",
     "name": "operatorAuthority",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "archetype",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "cover",
     "storageKey": null
   },
   {
@@ -766,12 +787,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "36bccd2afaf9d9d87f73461e68ecc4cc",
+    "cacheID": "f8b61f4acf4ff5bb2ded5825702bc41d",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelayQuery",
     "operationKind": "query",
-    "text": "query PatchbayRelayQuery {\n  patchbay {\n    groups {\n      ...PatchbayRelayGroup_group\n    }\n    refusedGroups {\n      idOrFile\n      reason\n      detail\n    }\n    unresolvedKeepers {\n      keeperName\n      rawGroup\n      status\n      detail\n    }\n    patches {\n      ...PatchbayRelayPatch_patch\n    }\n    refusedPatches {\n      idOrFile\n      reason\n      detail\n    }\n    availableTools {\n      toolName\n      category\n      outPorts\n    }\n    availableAddons {\n      runId\n      installationId\n      enabled\n      title\n      outputs\n      actions\n      inPorts\n      outPorts\n    }\n    goalThroughput {\n      activeGoalCount\n      patchedGroupCount\n      idleVoiceCount\n      busyVoiceCount\n      queuedInboxCount\n      stalledDigestCount\n      activeCableCount\n      linkedGoalIds\n    }\n    stateError\n    configuredKeeperNames\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  members {\n    name\n    status\n  }\n  inboxDepth\n  inboxItems {\n    itemId\n    eventId\n    source\n    subjectKey\n    fact\n    wake\n    excludeActor\n    cableId\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  toml\n  utilities {\n    id\n    kind\n    slots\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n    joinProgress {\n      subjectKey\n      arrived\n      total\n      arrivedSlots\n    }\n  }\n  cables {\n    id\n    fromJack\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastDigest\n    lastSubjectKey\n    lastFiredAt\n  }\n  inserts {\n    id\n    targetScope\n    point\n    handlerAddon\n    gate\n  }\n}\n"
+    "text": "query PatchbayRelayQuery {\n  patchbay {\n    groups {\n      ...PatchbayRelayGroup_group\n    }\n    refusedGroups {\n      idOrFile\n      reason\n      detail\n    }\n    unresolvedKeepers {\n      keeperName\n      rawGroup\n      status\n      detail\n    }\n    patches {\n      ...PatchbayRelayPatch_patch\n    }\n    refusedPatches {\n      idOrFile\n      reason\n      detail\n    }\n    availableTools {\n      toolName\n      category\n      outPorts\n    }\n    availableAddons {\n      runId\n      installationId\n      enabled\n      title\n      outputs\n      actions\n      inPorts\n      outPorts\n    }\n    goalThroughput {\n      activeGoalCount\n      patchedGroupCount\n      idleVoiceCount\n      busyVoiceCount\n      queuedInboxCount\n      stalledDigestCount\n      activeCableCount\n      linkedGoalIds\n    }\n    stateError\n    configuredKeeperNames\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  members {\n    name\n    status\n  }\n  inboxDepth\n  inboxItems {\n    itemId\n    eventId\n    source\n    subjectKey\n    fact\n    wake\n    excludeActor\n    cableId\n    patchId\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  toml\n  utilities {\n    id\n    kind\n    slots\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n    joinProgress {\n      subjectKey\n      arrived\n      total\n      arrivedSlots\n    }\n  }\n  cables {\n    id\n    fromJack\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastDigest\n    lastSubjectKey\n    lastFiredAt\n  }\n  inserts {\n    id\n    targetScope\n    point\n    handlerAddon\n    gate\n  }\n}\n"
   }
 };
 })();

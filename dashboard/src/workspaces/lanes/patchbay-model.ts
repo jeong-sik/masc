@@ -6,6 +6,14 @@
  * without relying on unsafe wire casts or silent unknown-value fallbacks.
  */
 
+import {
+  normalizeLaneCover,
+  parseLaneArchetype,
+  type LaneArchetype,
+} from './lane-identity'
+
+export type { LaneArchetype }
+
 export type PatchbayWakeMode = 'NOW' | 'AT_TICK' | 'CARRY'
 
 export type PatchbayUtilityKind = 'JOIN' | 'GATE' | 'SWITCH'
@@ -57,6 +65,7 @@ export interface PatchbayGroupMember {
 
 export interface PatchbayInboxItem {
   readonly eventId: string
+  readonly patchId?: string
   readonly subjectKey: string
   readonly cableId: string
   readonly actor: string | null
@@ -130,6 +139,8 @@ export interface PatchbayPatch {
   readonly description: string
   readonly enabled: boolean
   readonly operatorAuthority: boolean
+  readonly archetype?: LaneArchetype | null
+  readonly cover?: string | null
   readonly toml: string
   readonly utilities: readonly PatchbayUtility[]
   readonly cables: readonly PatchbayCable[]
@@ -1026,6 +1037,8 @@ function renderTomlStringArray(items: readonly string[]): string {
  */
 export function renderPatchToml(patch: PatchbayPatch): string {
   const effectiveAuthority = patchRequiresOperatorAuthority(patch)
+  const archetype = parseLaneArchetype(patch.archetype ?? null)
+  const cover = normalizeLaneCover(patch.cover ?? null)
   const lines: string[] = [
     '[patch]',
     `name = ${quoteTomlString(patch.name.trim() || patch.id)}`,
@@ -1033,6 +1046,12 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     `enabled = ${patch.enabled ? 'true' : 'false'}`,
     `operator_authority = ${effectiveAuthority ? 'true' : 'false'}`,
   ]
+  if (archetype !== null) {
+    lines.push(`archetype = ${quoteTomlString(archetype)}`)
+  }
+  if (cover !== null) {
+    lines.push(`cover = ${quoteTomlString(cover)}`)
+  }
 
   for (const util of patch.utilities) {
     lines.push('')
@@ -1524,6 +1543,8 @@ export function createEmptyPatch(id: string, name?: string): PatchbayPatch {
     description: '',
     enabled: true,
     operatorAuthority: false,
+    archetype: null,
+    cover: null,
     toml: '',
     utilities: [],
     cables: [],

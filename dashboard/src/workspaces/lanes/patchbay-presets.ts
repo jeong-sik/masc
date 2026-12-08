@@ -7,6 +7,7 @@
  * ready for instant visual preview, `PULSE` simulation, and `APPLY` persistence.
  */
 
+import type { BuiltInCoverSlug, LaneArchetype } from './lane-identity'
 import {
   renderPatchToml,
   type PatchbayCable,
@@ -29,6 +30,8 @@ export interface PatchbayPreset {
   readonly code: string
   readonly shortLabel: string
   readonly name: string
+  readonly archetype: LaneArchetype
+  readonly cover: BuiltInCoverSlug
   readonly groups: readonly PresetGroupSpec[]
   readonly patch: PatchbayPatch
 }
@@ -37,6 +40,8 @@ function buildPatch(spec: {
   readonly id: string
   readonly name: string
   readonly description: string
+  readonly archetype: LaneArchetype
+  readonly cover: BuiltInCoverSlug
   readonly utilities: readonly PatchbayUtility[]
   readonly cables: readonly PatchbayCable[]
 }): PatchbayPatch {
@@ -46,6 +51,8 @@ function buildPatch(spec: {
     description: spec.description,
     enabled: true,
     operatorAuthority: false,
+    archetype: spec.archetype,
+    cover: spec.cover,
     toml: '',
     utilities: spec.utilities,
     cables: spec.cables,
@@ -59,6 +66,8 @@ const IT_DEV_PRESET: PatchbayPreset = {
   code: '01',
   shortLabel: 'IT 개발·배포',
   name: 'IT 제품 개발·리뷰·배포',
+  archetype: 'pipeline',
+  cover: 'it-studio',
   groups: [
     {
       id: 'app-builders',
@@ -89,6 +98,8 @@ const IT_DEV_PRESET: PatchbayPreset = {
     id: 'preset-it-studio',
     name: 'IT 제품 개발·리뷰·배포',
     description: 'BUILD → REVIEW → MUX/JOIN/VCA → SHIP + STALL escalation',
+    archetype: 'pipeline',
+    cover: 'it-studio',
     utilities: [
       {
         id: 'verdict-mux',
@@ -213,6 +224,8 @@ const PRESS_PRESET: PatchbayPreset = {
   code: '02',
   shortLabel: '출판·교열',
   name: '출판 원고·교열·조판·인쇄',
+  archetype: 'pipeline',
+  cover: 'publishing-house',
   groups: [
     {
       id: 'writers-desk',
@@ -251,6 +264,8 @@ const PRESS_PRESET: PatchbayPreset = {
     id: 'preset-publishing-house',
     name: '출판 원고·교열·조판·인쇄',
     description: 'DRAFT Y-split → PROOF + LAYOUT → JOIN/GATE → PRINT',
+    archetype: 'pipeline',
+    cover: 'publishing-house',
     utilities: [
       {
         id: 'press-join',
@@ -367,6 +382,8 @@ const AUDIO_PRESET: PatchbayPreset = {
   code: '03',
   shortLabel: '음악 제작',
   name: '음악 스템·믹싱·마스터링',
+  archetype: 'pipeline',
+  cover: 'music-studio',
   groups: [
     {
       id: 'stem-synths',
@@ -397,6 +414,8 @@ const AUDIO_PRESET: PatchbayPreset = {
     id: 'preset-music-studio',
     name: '음악 스템·믹싱·마스터링',
     description: 'TOOL stems → JOIN → MIX → QUORUM:2 MASTER → BOUNCE plugin',
+    archetype: 'pipeline',
+    cover: 'music-studio',
     utilities: [
       {
         id: 'stem-join',

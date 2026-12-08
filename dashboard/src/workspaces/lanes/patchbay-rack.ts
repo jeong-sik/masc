@@ -24,6 +24,15 @@ import {
 } from 'react'
 import { pushShellToast } from '../../shell/shell-state'
 import type { GoalItem } from '../work/types'
+import { LaneHeadPopover, LaneHeadTile, type LaneHeadSize } from './lane-head-tile'
+import {
+  classifyPatchScaleTier,
+  detectPatchTopic,
+  LANE_ARCHETYPE_META,
+  LANE_TIER_LABELS,
+  resolvePatchIdentity,
+  type LaneArchetype,
+} from './lane-identity'
 import {
   PatchbayCablesSvg,
   type GhostWireState,
@@ -33,6 +42,8 @@ import {
 import {
   buildFlowSummaryChips,
   canConnectJacks,
+  classifyCableSignal,
+  classifyCableTemporalState,
   createEmptyPatch,
   describeCableFlow,
   DOMAIN_SOURCES,
@@ -157,10 +168,12 @@ export interface PatchbayRackProps {
   readonly initialSnapshot?: PatchbaySnapshot
   /** Optional clock override (Unix seconds) for deterministic temporal flow tests. */
   readonly nowSec?: number
+  /** Notifies `WorkflowsTab` when Patchbay patches/groups load or save so `목록` can inherit head metadata. */
+  readonly onSnapshotChange?: (snapshot: PatchbaySnapshot) => void
 }
 
 type PortTone = 'orange' | 'blue' | 'ochre' | 'green' | 'stalled'
-type OpenPopover = 'preset' | 'add' | 'filter' | null
+type OpenPopover = 'head' | 'preset' | 'add' | 'filter' | null
 
 interface BayPort {
   readonly jack: string
@@ -363,6 +376,8 @@ function extractQuorumPorts(groupId: string, cables: readonly PatchbayCable[], p
 function clonePatch(patch: PatchbayPatch): PatchbayPatch {
   return {
     ...patch,
+    archetype: patch.archetype ?? null,
+    cover: patch.cover ?? null,
     utilities: patch.utilities.map((u) => ({
       ...u,
       slots: [...u.slots],
@@ -474,6 +489,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }, [props.nowSec])
 
   const [snapshot, setSnapshot] = useState<PatchbaySnapshot | null>(props.initialSnapshot ?? null)
+  const onSnapshotChangeRef = useRef(props.onSnapshotChange)
+  onSnapshotChangeRef.current = props.onSnapshotChange
+  useEffect(() => {
+    if (snapshot !== null) onSnapshotChangeRef.current?.(snapshot)
+  }, [snapshot])
   const [loading, setLoading] = useState(props.initialSnapshot === undefined)
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -2587,10 +2607,41 @@ export function PatchbayRack(props: PatchbayRackProps) {
     + (snapshot?.refusedPatches.length ?? 0)
     + (snapshot?.unresolvedKeepers.length ?? 0)
 
+  const patchIdentity = useMemo(
+    () => (draft !== null ? resolvePatchIdentity(draft, groups) : null),
+    [draft, groups],
+  )
+  const patchHeadSize: LaneHeadSize =
+    patchIdentity?.tier === 'flagship'
+      ? 'pb-flagship'
+      : patchIdentity?.tier === 'slim'
+        ? 'pb-slim'
+        : 'pb-standard'
+  const pulsingCableSet = useMemo(
+    () => new Set(activeWave?.hops.map((h) => h.cableId) ?? []),
+    [activeWave],
+  )
+  const hasAnyLiveCable = useMemo(() => {
+    if (!draft?.enabled) return false
+    for (const c of goalScope.visibleCables) {
+      const kind = classifyCableSignal(c, utilities)
+      const gState = evaluateGateState(c.gate, gateContext)
+      const st = classifyCableTemporalState(c, kind, gState, {
+        nowSec,
+        isPulsing: pulsingCableSet.has(c.id),
+        groups,
+      })
+      if (st === 'live') return true
+    }
+    return false
+  }, [draft?.enabled, goalScope.visibleCables, utilities, gateContext, nowSec, pulsingCableSet, groups])
+
   const expandedSig = [...expandedStrips].sort().join(',')
   const layoutSignature = [
     activePresetId ?? '',
     draft?.id ?? '',
+    draft?.archetype ?? '',
+    draft?.cover ?? '',
     category,
     focusedGoalId ?? 'all',
     expandedSig,
@@ -3133,6 +3184,62 @@ export function PatchbayRack(props: PatchbayRackProps) {
     >
       <header className="pb-header" data-testid="patchbay-efficiency-strip">
         <div className="pb-header-left">
+          ${draft !== null && patchIdentity !== null && html`
+            <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="pb-lane-head"
+                data-testid="pb-lane-head-btn"
+                data-tier=${patchIdentity.tier}
+                data-archetype=${patchIdentity.archetype}
+                aria-haspopup="dialog"
+                aria-expanded=${openPopover === 'head'}
+                aria-label="패치 종류 · 대표 헤드 설정"
+                title=${`${LANE_ARCHETYPE_META[patchIdentity.archetype].label} · ${LANE_TIER_LABELS[patchIdentity.tier]} (클릭하여 변경)`}
+                onClick=${() => setOpenPopover((p) => (p === 'head' ? null : 'head'))}
+              >
+                <${LaneHeadTile}
+                  archetype=${patchIdentity.archetype}
+                  topic=${patchIdentity.topic}
+                  seed=${`${draft.id}::${draft.name}`}
+                  cover=${patchIdentity.cover}
+                  size=${patchHeadSize}
+                  live=${hasAnyLiveCable}
+                  tone=${displayedStalled > 0 ? 'warn' : 'idle'}
+                  alt=""
+                />
+                <span className="pb-lane-head-meta">
+                  <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
+                    ${LANE_ARCHETYPE_META[patchIdentity.archetype].shortLabel}
+                  </span>
+                  <span className="pb-lane-head-tier">
+                    ${LANE_TIER_LABELS[patchIdentity.tier]}${patchIdentity.hasOverride ? ' · 수동' : ''}
+                  </span>
+                </span>
+              </button>
+              ${openPopover === 'head' && html`
+                <${LaneHeadPopover}
+                  testId="pb-lane-head-popover"
+                  autoArchetype=${patchIdentity.autoArchetype}
+                  currentArchetype=${patchIdentity.archetype}
+                  explicitArchetype=${patchIdentity.isArchetypeOverridden ? patchIdentity.archetype : null}
+                  currentCover=${patchIdentity.cover}
+                  topic=${patchIdentity.topic}
+                  seed=${`${draft.id}::${draft.name}`}
+                  hasOverride=${patchIdentity.hasOverride}
+                  disabled=${isReadOnly}
+                  onSelectArchetype=${(nextArch: LaneArchetype | null) =>
+                    mutateDraft((prev) => ({ ...prev, archetype: nextArch }))}
+                  onSelectCover=${(nextCover: string | null) =>
+                    mutateDraft((prev) => ({ ...prev, cover: nextCover }))}
+                  onResetAuto=${() =>
+                    mutateDraft((prev) => ({ ...prev, archetype: null, cover: null }))}
+                  onClose=${() => setOpenPopover(null)}
+                />
+              `}
+            </div>
+          `}
+
           <div className="pb-select-wrap">
             <span
               className="pb-dot"
@@ -3191,21 +3298,40 @@ export function PatchbayRack(props: PatchbayRackProps) {
               프리셋 ▾
             </button>
             ${openPopover === 'preset' && html`
-              <div className="pb-popover" data-testid="pb-preset-deck" role="menu" aria-label="예시 워크플로우">
-                ${PATCHBAY_PRESETS.map((preset) => html`
-                  <button
-                    key=${preset.id}
-                    type="button"
-                    role="menuitem"
-                    className="pb-pop-item"
-                    data-testid=${`pb-preset-${preset.id}`}
-                    data-selected=${activePresetId === preset.id ? 'true' : 'false'}
-                    onClick=${() => handleTogglePreset(preset)}
-                  >
-                    <span className="pb-pop-title">${preset.shortLabel}</span>
-                    <span className="pb-pop-desc">${preset.groups.map((g) => g.name).join(' · ')}</span>
-                  </button>
-                `)}
+              <div className="pb-popover pb-popover--presets" data-testid="pb-preset-deck" role="menu" aria-label="예시 워크플로우">
+                ${PATCHBAY_PRESETS.map((preset) => {
+                  const pTier = classifyPatchScaleTier(preset.patch, [], preset.archetype)
+                  const pTopic = detectPatchTopic(preset.patch, [])
+                  return html`
+                    <button
+                      key=${preset.id}
+                      type="button"
+                      role="menuitem"
+                      className="pb-pop-item pb-pop-item--preset"
+                      data-testid=${`pb-preset-${preset.id}`}
+                      data-selected=${activePresetId === preset.id ? 'true' : 'false'}
+                      onClick=${() => handleTogglePreset(preset)}
+                    >
+                      <${LaneHeadTile}
+                        archetype=${preset.archetype}
+                        topic=${pTopic}
+                        seed=${preset.id}
+                        cover=${preset.cover}
+                        size="thumb"
+                        alt=""
+                      />
+                      <span className="pb-pop-preset-copy">
+                        <span className="pb-pop-title-row">
+                          <span className="pb-pop-title">${preset.shortLabel}</span>
+                          <span className="pb-pop-badge" data-archetype=${preset.archetype}>
+                            ${LANE_ARCHETYPE_META[preset.archetype].label} · ${LANE_TIER_LABELS[pTier]}
+                          </span>
+                        </span>
+                        <span className="pb-pop-desc">${preset.groups.map((g) => g.name).join(' · ')}</span>
+                      </span>
+                    </button>
+                  `
+                })}
               </div>
             `}
           </div>
@@ -3437,7 +3563,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           `}
         </div>
 
-        <div className="pb-header-right">
+        <div className="pb-header-right pb-spec-strip" data-testid="pb-header-spec-strip">
           <dl className="pb-telemetry" aria-label="패치 요약 지표">
             <div className="pb-metric" title="활성 목표">
               <dd className="mono tnum">${throughput.activeGoalCount}</dd>
@@ -3523,13 +3649,28 @@ export function PatchbayRack(props: PatchbayRackProps) {
             onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}
           >
             <header className="pb-sheet-head">
-              <div>
-                <h3 className="pb-sheet-title">${activePreset.shortLabel} 적용</h3>
-                <p className="pb-sheet-sub">
-                  ${props.isAdmin
-                    ? '각 팀에 배정할 워크스페이스 키퍼를 선택하거나, 빈 팀으로 먼저 적용할 수 있습니다.'
-                    : '팀 생성과 키퍼 배정은 운영자 전용입니다. 패치 연결만 저장합니다.'}
-                </p>
+              <div className="pb-sheet-head-lead">
+                <${LaneHeadTile}
+                  archetype=${activePreset.archetype}
+                  topic=${detectPatchTopic(activePreset.patch, [])}
+                  seed=${activePreset.id}
+                  cover=${activePreset.cover}
+                  size="flagship"
+                  alt=""
+                />
+                <div>
+                  <div className="pb-sheet-title-row">
+                    <h3 className="pb-sheet-title">${activePreset.shortLabel} 적용</h3>
+                    <span className="pb-pop-badge" data-archetype=${activePreset.archetype}>
+                      ${LANE_ARCHETYPE_META[activePreset.archetype].label} · ${LANE_TIER_LABELS[classifyPatchScaleTier(activePreset.patch, [], activePreset.archetype)]}
+                    </span>
+                  </div>
+                  <p className="pb-sheet-sub">
+                    ${props.isAdmin
+                      ? '각 팀에 배정할 워크스페이스 키퍼를 선택하거나, 빈 팀으로 먼저 적용할 수 있습니다.'
+                      : '팀 생성과 키퍼 배정은 운영자 전용입니다. 패치 연결만 저장합니다.'}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -3657,40 +3798,64 @@ export function PatchbayRack(props: PatchbayRackProps) {
         }}
       >
         <div className="pb-shelf pb-shelf--top" data-pb-shelf-scroll="top" aria-label="원천 및 조건 모듈">
-          ${showDomain && renderDomainStrip()}
-          ${showPlugins && topAddons.map((a) => renderUnifiedAddonStrip(a, 'top'))}
-          ${showTools && renderToolsStrip()}
-          ${utilities.length === 0
-            ? html`
-                <div className="pb-strip-card pb-strip-card--top pb-strip-card--empty" data-testid="pb-util-blank">
-                  <div className="pb-strip-body" data-pb-zone="top-control">
-                    <span className="pb-kicker">제어 모듈</span>
-                    <h3 className="pb-strip-title">비어 있음</h3>
-                    <p className="pb-strip-sub">상단 + 추가에서 합류·조건·분기 선택</p>
-                  </div>
-                </div>
-              `
-            : utilities.map(renderUtilityStrip)}
+          ${(showDomain || (showPlugins && topAddons.length > 0) || showTools) && html`
+            <div className="pb-zone pb-zone--top pb-zone--sources" data-testid="pb-zone-sources">
+              <div className="pb-zone-head">
+                <span>신호원 · 플러그인 구획</span>
+              </div>
+              <div className="pb-zone-cards">
+                ${showDomain && renderDomainStrip()}
+                ${showPlugins && topAddons.map((a) => renderUnifiedAddonStrip(a, 'top'))}
+                ${showTools && renderToolsStrip()}
+              </div>
+            </div>
+          `}
+
+          <div className="pb-zone pb-zone--top pb-zone--logic" data-testid="pb-zone-logic">
+            <div className="pb-zone-head">
+              <span>논리 제어 구획</span>
+            </div>
+            <div className="pb-zone-cards">
+              ${utilities.length === 0
+                ? html`
+                    <div className="pb-strip-card pb-strip-card--top pb-strip-card--empty" data-testid="pb-util-blank">
+                      <div className="pb-strip-body" data-pb-zone="top-control">
+                        <span className="pb-kicker">제어 모듈</span>
+                        <h3 className="pb-strip-title">비어 있음</h3>
+                        <p className="pb-strip-sub">상단 + 추가에서 합류·조건·분기 선택</p>
+                      </div>
+                    </div>
+                  `
+                : utilities.map(renderUtilityStrip)}
+            </div>
+          </div>
 
           ${faultsCount > 0 && html`
-            <article className="pb-strip-card pb-strip-card--top pb-strip-card--fault" data-testid="pb-mod-faults">
-              <div className="pb-strip-body" data-pb-zone="top-control">
-                <span className="pb-kicker">설정 오류</span>
-                <h3 className="pb-strip-title">${faultsCount}건 확인 필요</h3>
-                <div className="pb-fault-list mono">
-                  ${snapshot?.stateError && html`<div title=${snapshot.stateError}>${snapshot.stateError}</div>`}
-                  ${snapshot?.refusedPatches.map((f) => html`
-                    <div key=${`rp-${f.idOrFile}`} title=${f.detail ?? f.reason}>${f.idOrFile} · ${f.reason}</div>
-                  `)}
-                  ${snapshot?.refusedGroups.map((f) => html`
-                    <div key=${`rg-${f.idOrFile}`} title=${f.detail ?? f.reason}>${f.idOrFile} · ${f.reason}</div>
-                  `)}
-                  ${snapshot?.unresolvedKeepers.map((u) => html`
-                    <div key=${`uk-${u.keeperName}`} title=${u.detail ?? u.groupRef}>${u.keeperName} · ${u.status}</div>
-                  `)}
-                </div>
+            <div className="pb-zone pb-zone--top pb-zone--fault" data-testid="pb-zone-faults">
+              <div className="pb-zone-head">
+                <span>설정 점검 구획</span>
               </div>
-            </article>
+              <div className="pb-zone-cards">
+                <article className="pb-strip-card pb-strip-card--top pb-strip-card--fault" data-testid="pb-mod-faults">
+                  <div className="pb-strip-body" data-pb-zone="top-control">
+                    <span className="pb-kicker">설정 오류</span>
+                    <h3 className="pb-strip-title">${faultsCount}건 확인 필요</h3>
+                    <div className="pb-fault-list mono">
+                      ${snapshot?.stateError && html`<div title=${snapshot.stateError}>${snapshot.stateError}</div>`}
+                      ${snapshot?.refusedPatches.map((f) => html`
+                        <div key=${`rp-${f.idOrFile}`} title=${f.detail ?? f.reason}>${f.idOrFile} · ${f.reason}</div>
+                      `)}
+                      ${snapshot?.refusedGroups.map((f) => html`
+                        <div key=${`rg-${f.idOrFile}`} title=${f.detail ?? f.reason}>${f.idOrFile} · ${f.reason}</div>
+                      `)}
+                      ${snapshot?.unresolvedKeepers.map((u) => html`
+                        <div key=${`uk-${u.keeperName}`} title=${u.detail ?? u.groupRef}>${u.keeperName} · ${u.status}</div>
+                      `)}
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </div>
           `}
         </div>
 
@@ -3701,9 +3866,18 @@ export function PatchbayRack(props: PatchbayRackProps) {
         </div>
 
         <div className="pb-shelf pb-shelf--bot" data-pb-shelf-scroll="bot" aria-label="담당 팀 및 실행 모듈">
-          ${showGroups && groups.map(renderGroupStrip)}
-          ${showPlugins && botAddons.map((a) => renderUnifiedAddonStrip(a, 'bot'))}
-          ${renderKeepers && renderKeepersStrip()}
+          ${((showGroups && groups.length > 0) || (showPlugins && botAddons.length > 0) || renderKeepers) && html`
+            <div className="pb-zone pb-zone--bot pb-zone--voices" data-testid="pb-zone-voices">
+              <div className="pb-zone-cards">
+                ${showGroups && groups.map(renderGroupStrip)}
+                ${showPlugins && botAddons.map((a) => renderUnifiedAddonStrip(a, 'bot'))}
+                ${renderKeepers && renderKeepersStrip()}
+              </div>
+              <div className="pb-zone-head pb-zone-head--bot">
+                <span>실행 팀 · 담당자 구획</span>
+              </div>
+            </div>
+          `}
         </div>
 
         <${PatchbayCablesSvg}

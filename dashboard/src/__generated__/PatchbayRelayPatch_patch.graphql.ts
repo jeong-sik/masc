@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<427e3e1579db5781a85223edead4e8a0>>
+ * @generated SignedSource<<cb88b0f128cc92aa2774524aefec8ab1>>
  * @lightSyntaxTransform
  */
 
@@ -8,10 +8,12 @@
 // @ts-nocheck
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
+export type PatchbayLaneArchetype = "GOAL" | "PIPELINE" | "SOLO" | "WATCH" | "%future added value";
 export type PatchbayUtilityKind = "GATE" | "JOIN" | "SWITCH" | "%future added value";
 export type PatchbayWakeMode = "AT_TICK" | "CARRY" | "NOW" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type PatchbayRelayPatch_patch$data = {
+  readonly archetype: PatchbayLaneArchetype | null | undefined;
   readonly cables: ReadonlyArray<{
     readonly excludeActor: boolean;
     readonly fromJack: string;
@@ -24,6 +26,7 @@ export type PatchbayRelayPatch_patch$data = {
     readonly wake: PatchbayWakeMode;
     readonly whenFilter: string;
   }>;
+  readonly cover: string | null | undefined;
   readonly description: string;
   readonly enabled: boolean;
   readonly id: string;
@@ -65,6 +68,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayPatch_patch"
 };
 
-(node as any).hash = "4180f65ad9a32efc6d2492982035758a";
+(node as any).hash = "c89392fe9a13c66556469d739775e63f";
 
 export default node;

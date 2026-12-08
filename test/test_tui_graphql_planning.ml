@@ -9,6 +9,8 @@ module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Wire_work = Masc_tui_protocol.Wire_work
 module Planning_query = Masc_tui_protocol.Planning_graphql_query
+module Planning_t = Masc_tui_protocol.Planning_graphql_t
+module Planning_j = Masc_tui_protocol.Planning_graphql_j
 module Normalize = Masc_tui_protocol.Planning_graphql_normalize
 module Clock = Masc_tui_core.Clock
 module Observed = Masc_tui_core.Observed
@@ -294,6 +296,175 @@ let test_normalizer_and_errors () =
   | Error msg ->
       Alcotest.(check string) "error message extracted" "CanReadState denied" msg
 
+(* 5. Compile-time atdgen query_root writers round-trip through
+      denormalize_unions / wrap_graphql_data into Wire_work.decode_planning_graphql
+      for both PlanningSnapshot and GoalStoreUnavailable, while leaving
+      homogeneous JSON lists intact. *)
+let test_atdgen_denormalize_roundtrip () =
+  let make_goal ~id ~title ~measure ~phase : Planning_t.goal =
+    {
+      Planning_t.goal_id = id;
+      criterion_revision = "rev-1";
+      title;
+      measure;
+      procedure = "Verify criterion";
+      due_date = None;
+      priority = 1;
+      phase;
+      last_review_note = None;
+      last_review_at = None;
+      created_at = "2026-11-20T00:00:00Z";
+      updated_at = "2026-11-20T00:00:00Z";
+      criterion_review =
+        {
+          Planning_t.state = Planning_t.UNCHECKED;
+          reason = None;
+          detail = None;
+        };
+    }
+  in
+  let executing =
+    { Planning_t.kind = Planning_t.EXECUTING; resume_phase = None }
+  in
+  let paused_verifying =
+    {
+      Planning_t.kind = Planning_t.PAUSED;
+      resume_phase = Some Planning_t.Resume_verifying;
+    }
+  in
+  let snap_root : Planning_t.query_root =
+    {
+      Planning_t.planning =
+        Planning_t.PlanningSnapshot
+          {
+            Planning_t.goals =
+              [ make_goal ~id:"g-count" ~title:"Count"
+                  ~measure:
+                    (Planning_t.GoalCountMeasure
+                       { Planning_t.noun = "stacks"; total = 3 })
+                  ~phase:executing
+              ; make_goal ~id:"g-qty" ~title:"Quantity"
+                  ~measure:
+                    (Planning_t.GoalQuantityMeasure
+                       {
+                         Planning_t.unit = "ms";
+                         direction = Planning_t.At_most;
+                         target = 50.0;
+                       })
+                  ~phase:paused_verifying
+              ; make_goal ~id:"g-done" ~title:"DoneWhen"
+                  ~measure:
+                    (Planning_t.GoalDoneWhenMeasure
+                       { Planning_t.condition = "All 4 tests pass" })
+                  ~phase:executing
+              ];
+            task_backlog =
+              {
+                Planning_t.todo = 2;
+                claimed = 1;
+                in_progress = 3;
+                awaiting_verification = 4;
+                done_count = 5;
+                cancelled = 6;
+              };
+          };
+    }
+  in
+  let snap_env =
+    Planning_j.string_of_query_root snap_root
+    |> Yojson.Safe.from_string
+    |> Normalize.wrap_graphql_data
+  in
+  let snap, counts =
+    ok_or_fail "atdgen snapshot roundtrip"
+      (Wire_work.decode_planning_graphql ~observed_at:(Clock.Mono.now ())
+         snap_env)
+  in
+  Alcotest.(check int) "3 goals decoded" 3 (List.length snap.goals);
+  let by_id id =
+    match List.find_opt (fun (g : Wire_work.goal) -> String.equal g.id id) snap.goals with
+    | Some g -> g
+    | None -> Alcotest.failf "missing goal %s" id
+  in
+  let dg_count = by_id "g-count" in
+  let dg_qty = by_id "g-qty" in
+  let dg_done = by_id "g-done" in
+  Alcotest.(check string) "count measure" "3 stacks" dg_count.measure;
+  Alcotest.(check bool) "count phase executing" true
+    (dg_count.phase = Wire_work.Executing);
+  Alcotest.(check string) "quantity measure" "<= 50 ms" dg_qty.measure;
+  Alcotest.(check bool) "quantity phase paused verifying" true
+    (dg_qty.phase = Wire_work.Paused Wire_work.Resume_verifying);
+  Alcotest.(check string) "done_when measure" "All 4 tests pass" dg_done.measure;
+  Alcotest.(check int) "todo" 2 counts.todo;
+  Alcotest.(check int) "claimed" 1 counts.claimed;
+  Alcotest.(check int) "in_progress" 3 counts.in_progress;
+  Alcotest.(check int) "awaiting_verification" 4 counts.awaiting_verification;
+  Alcotest.(check int) "done_total" 5 counts.done_total;
+  Alcotest.(check int) "cancelled" 6 counts.cancelled;
+  let unavailable_root : Planning_t.query_root =
+    {
+      Planning_t.planning =
+        Planning_t.GoalStoreUnavailable
+          {
+            Planning_t.file = "workspace/goals.json";
+            reason = Planning_t.NOT_JSON;
+            field = Some "goals";
+            mirror =
+              {
+                Planning_t.status = Planning_t.MIRROR_DECODES;
+                goal_count = Some 2;
+              };
+            reset_step = Planning_t.RESET_GOAL_STORE;
+          };
+    }
+  in
+  let unavailable_env =
+    Planning_j.string_of_query_root unavailable_root
+    |> Yojson.Safe.from_string
+    |> Normalize.wrap_graphql_data
+  in
+  (match
+     Wire_work.decode_planning_graphql ~observed_at:(Clock.Mono.now ())
+       unavailable_env
+   with
+  | Ok _ -> Alcotest.fail "expected GoalStoreUnavailable roundtrip error"
+  | Error msg ->
+      Alcotest.(check bool) "error names NOT_JSON" true
+        (contains_substring ~needle:"NOT_JSON" msg);
+      Alcotest.(check bool) "error names file" true
+        (contains_substring ~needle:"workspace/goals.json" msg);
+      Alcotest.(check bool) "error names RESET_GOAL_STORE" true
+        (contains_substring ~needle:"RESET_GOAL_STORE" msg));
+  let deduped =
+    Normalize.denormalize_unions
+      (`List
+         [ `String "GoalDoneWhenMeasure"
+         ; `Assoc
+             [ ("__typename", `String "Stale")
+             ; ("condition", `String "ok")
+             ]
+         ])
+  in
+  Alcotest.(check string)
+    "denormalize_unions strips duplicate __typename"
+    {|{"__typename":"GoalDoneWhenMeasure","condition":"ok"}|}
+    (Yojson.Safe.to_string deduped);
+  Alcotest.(check string)
+    "homogeneous string list preserved"
+    {|["a","b"]|}
+    (Yojson.Safe.to_string
+       (Normalize.denormalize_unions (`List [ `String "a"; `String "b" ])));
+  Alcotest.(check string)
+    "homogeneous object list preserved"
+    {|[{"x":1},{"x":2}]|}
+    (Yojson.Safe.to_string
+       (Normalize.denormalize_unions
+          (`List
+             [ `Assoc [ ("x", `Int 1) ]
+             ; `Assoc [ ("x", `Int 2) ]
+             ])))
+
 let () =
   Alcotest.run "tui_graphql_planning"
     [ ( "stage4"
@@ -309,5 +480,8 @@ let () =
         ; Alcotest.test_case
             "union normalizer and GraphQL errors envelope" `Quick
             test_normalizer_and_errors
+        ; Alcotest.test_case
+            "atdgen denormalize_unions round-trips PlanningSnapshot and GoalStoreUnavailable"
+            `Quick test_atdgen_denormalize_roundtrip
         ] )
     ]

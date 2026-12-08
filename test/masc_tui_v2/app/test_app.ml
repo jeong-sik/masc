@@ -2679,10 +2679,55 @@ let test_planning_retains_completed_tasks_across_refresh () =
     if String.equal path (Cmd.get_request_path Cmd.Get_planning) then begin
       incr planning_calls;
       let id = Printf.sprintf "g-%d" !planning_calls in
-      200, Yojson.Safe.from_string
-        (Printf.sprintf
-           {|{"data":{"planning":{"__typename":"PlanningSnapshot","goals":[{"goalId":"%s","criterionRevision":"rev-1","title":"Goal","measure":{"__typename":"GoalDoneWhenMeasure","condition":"One task"},"procedure":"Read the task","dueDate":null,"priority":1,"phase":{"kind":"EXECUTING","resumePhase":null},"lastReviewNote":null,"lastReviewAt":null,"createdAt":"2026-11-20T00:00:00Z","updatedAt":"2026-11-20T00:00:00Z","criterionReview":{"state":"UNCHECKED","reason":null,"detail":null}}],"taskBacklog":{"todo":1,"claimed":0,"inProgress":0,"awaitingVerification":0,"done":0,"cancelled":0}}}}|}
-           id)
+      let module Pg_t = Masc_tui_protocol.Planning_graphql_t in
+      let module Pg_j = Masc_tui_protocol.Planning_graphql_j in
+      let module Pg_norm = Masc_tui_protocol.Planning_graphql_normalize in
+      let root : Pg_t.query_root =
+        {
+          Pg_t.planning =
+            Pg_t.PlanningSnapshot
+              {
+                Pg_t.goals =
+                  [
+                    {
+                      Pg_t.goal_id = id;
+                      criterion_revision = "rev-1";
+                      title = "Goal";
+                      measure =
+                        Pg_t.GoalDoneWhenMeasure
+                          { Pg_t.condition = "One task" };
+                      procedure = "Read the task";
+                      due_date = None;
+                      priority = 1;
+                      phase = { Pg_t.kind = Pg_t.EXECUTING; resume_phase = None };
+                      last_review_note = None;
+                      last_review_at = None;
+                      created_at = "2026-11-20T00:00:00Z";
+                      updated_at = "2026-11-20T00:00:00Z";
+                      criterion_review =
+                        {
+                          Pg_t.state = Pg_t.UNCHECKED;
+                          reason = None;
+                          detail = None;
+                        };
+                    };
+                  ];
+                task_backlog =
+                  {
+                    Pg_t.todo = 1;
+                    claimed = 0;
+                    in_progress = 0;
+                    awaiting_verification = 0;
+                    done_count = 0;
+                    cancelled = 0;
+                  };
+              };
+        }
+      in
+      ( 200
+      , Pg_j.string_of_query_root root
+        |> Yojson.Safe.from_string
+        |> Pg_norm.wrap_graphql_data )
     end
     else if String.equal path W.execution_tasks_path then begin
       incr execution_calls;

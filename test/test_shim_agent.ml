@@ -18,6 +18,29 @@ let deadline_sec = 20.0
 let poll_interval_sec = 0.02
 let base_env = [| "PATH=/usr/bin:/bin" |]
 
+(* The input path holds a fixed amount before it refuses: this socket's send
+   buffer, the relay's queue (four payloads), the shim's stdin pipe, the
+   shim's own buffer and the payload's stdin pipe: 859,520 bytes in both
+   pressure cases on a Linux host with default socket buffers, reached in
+   about twenty milliseconds. So whether the path reached kernel
+   backpressure is read in bytes, not in time, and a relay that drained
+   input without bound would take this limit in well under a second on an
+   idle host. The one wait that depends on another process being scheduled
+   is the payload's report of its full pipe. That report is the only part
+   judged by time. The pressure cases once ran out of a single
+   twenty-second budget, shared by this loop and by the run itself, in a
+   full run (48117946052 on main 85c235d87e54) that recorded neither how
+   much had been written nor whether the payload was still there; a host
+   that does not schedule the payload's observer for that long reproduces
+   the failure with the path otherwise sound. So the report has a wider
+   budget of its own, every run records the loop's numbers in its test log
+   and a failure says what it saw, and the run is
+   allowed three such budgets: a report that never comes is then the loop's
+   to report, not the run's own end. *)
+let backpressure_bytes_limit = 64 * 1024 * 1024
+let report_wait_sec = 60.0
+let pressure_timeout_sec = 3.0 *. report_wait_sec
+
 let rec remove_tree path =
   match (Unix.lstat path).Unix.st_kind with
   | Unix.S_DIR ->
@@ -452,7 +475,7 @@ let test_output_is_drained_after_the_host_leaves () =
   check_exit_zero ~what:"the relay" pid;
   check string "the program wrote everything" "done" (read_file marker)
 
-let request ?(stdin = Exec_ssh_protocol.Framed 0L) ~root argv =
+let request ?(stdin = Exec_ssh_protocol.Framed 0L) ?(timeout_sec = deadline_sec) ~root argv =
   match
     Exec_ssh_protocol.encode_request
       { Exec_ssh_protocol.v = Exec_ssh_protocol.V3
@@ -460,7 +483,7 @@ let request ?(stdin = Exec_ssh_protocol.Framed 0L) ~root argv =
       ; env = []
       ; cwd = root
       ; remote_root = root
-      ; timeout_sec = deadline_sec
+      ; timeout_sec
       ; stdin
       ; mode = Exec_ssh_protocol.Effect
       ; acceptance_frame = true
@@ -606,7 +629,7 @@ let test_interactive_half_close_cancels_pressure ~output_pressure () =
   let hello = read_hello host in
   check int "the real relay advertises the interactive contract" 2 hello.Relay.relay_version;
   send host (kind_byte Relay.Interactive_run
-    ^ request ~root ~stdin:Exec_ssh_protocol.Interactive
+    ^ request ~root ~stdin:Exec_ssh_protocol.Interactive ~timeout_sec:pressure_timeout_sec
         [ "python3"; "-c"; pressure_payload; marker
         ; if output_pressure then "output" else "input" ]);
   let initial_stdout = Buffer.create 32 in
@@ -629,18 +652,36 @@ let test_interactive_half_close_cancels_pressure ~output_pressure () =
   payload_pid := Some payload;
   Unix.set_nonblock host;
   let bytes = String.make 65536 '\000' in
-  let deadline = Unix.gettimeofday () +. deadline_sec in
+  let started = Unix.gettimeofday () in
+  let written = ref 0 and refusals = ref 0 in
+  let payload_present () = try Unix.kill payload 0; true with Unix.Unix_error (Unix.ESRCH, _, _) -> false in
+  let stalled detail =
+    failf "the input path did not reach kernel backpressure: %s (%d bytes written, %d refusals, %.1fs in the loop, payload process %s)"
+      detail !written !refusals (Unix.gettimeofday () -. started)
+      (if payload_present () then "present" else "gone") in
   let rec saturate () =
-    if Unix.gettimeofday () >= deadline then fail "the input path did not reach kernel backpressure";
+    if !written >= backpressure_bytes_limit then
+      stalled "the host socket went on accepting input";
     match Unix.single_write_substring host bytes 0 (String.length bytes) with
-    | _ -> saturate ()
+    | count -> written := !written + count; saturate ()
     | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) ->
-      if not (Sys.file_exists marker) then begin
+      incr refusals;
+      if Sys.file_exists marker then ()
+      else if not (payload_present ()) then
+        stalled "the payload ended before it reported its full pipe"
+      else if Unix.gettimeofday () -. started >= report_wait_sec then
+        stalled "the payload did not report its full pipe in time"
+      else begin
         ignore (Unix.select [] [ host ] [] poll_interval_sec); saturate ()
       end
     | exception Unix.Unix_error (Unix.EINTR, _, _) -> saturate ()
+    | exception Unix.Unix_error ((Unix.EPIPE | Unix.ECONNRESET), _, _) ->
+      stalled "the relay closed the connection"
   in
   saturate ();
+  Printf.eprintf "pressure path: %d bytes written, %d refusals, %.3fs to the payload's report (%s)\n%!"
+    !written !refusals (Unix.gettimeofday () -. started)
+    (if output_pressure then "output" else "input");
   let incoming, capacity, outgoing, out_capacity =
     Scanf.sscanf (read_file marker) "%d %d %d %d" (fun a b c d -> a, b, c, d) in
   check bool "the real payload input pipe is full" true (capacity > 0 && incoming = capacity);

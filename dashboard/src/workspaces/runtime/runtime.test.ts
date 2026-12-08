@@ -5786,6 +5786,35 @@ describe('workspaces/runtime', () => {
     }
   }
 
+  it('mcp-clients refresh button still requests when the preload settled before the section mounted', async () => {
+    const gqlCalls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+        gqlCalls.push(url)
+        return jsonResponse(makeMcpClientsPayload({ name: 'settled-client' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    preloadToolsTabMcpClients()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+
+    render(html`<${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const clientsTabBtn = Array.from(container.querySelectorAll('button[role="tab"]'))
+      .find((b) => b.textContent?.includes('MCP 클라이언트')) as HTMLButtonElement
+    fireEvent.click(clientsTabBtn)
+    await waitFor(() => {
+      expect(container.textContent).toContain('settled-client')
+    })
+    expect(gqlCalls).toHaveLength(1)
+
+    fireEvent.click(container.querySelector('[data-testid="mcp-clients-refresh-btn"]') as HTMLButtonElement)
+    await waitFor(() => expect(gqlCalls).toHaveLength(2))
+  })
+
   it('preloadToolsTabMcpClients() + ToolsTab mount consumes preloaded query in 1 GET /graphql fetch total', async () => {
     const gqlCalls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -6171,6 +6200,32 @@ describe('workspaces/runtime', () => {
     if (url.startsWith('/api/v1/exact-lane/runs')) return jsonResponse({ runs: [] })
     return null
   }
+
+  it('EfficiencyTab cacheStats refresh button still requests when the preload settled before mount', async () => {
+    const gqlCalls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const aux = mockEfficiencyAuxUrl(url)
+      if (aux) return aux
+      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+        gqlCalls.push(url)
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'settled:cache:key' }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    preloadEfficiencyCacheStats()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+
+    render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await waitFor(() => {
+      expect(container.textContent).toContain('settled:cache:key')
+    })
+    expect(gqlCalls).toHaveLength(1)
+
+    fireEvent.click(container.querySelector('[data-testid="efficiency-cache-stats-refresh-btn"]') as HTMLButtonElement)
+    await waitFor(() => expect(gqlCalls).toHaveLength(2))
+  })
 
   it('preloadEfficiencyCacheStats() + EfficiencyTab mount consumes preloaded query in 1 GET /graphql fetch total', async () => {
     const gqlCalls: string[] = []

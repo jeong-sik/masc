@@ -462,16 +462,8 @@ function PulseTaskLoopDetails(props: {
 function PulseTaskLoopResultBody(props: {
   readonly resultRef: pulseTaskLoopResult_result$key
   readonly refreshError: string | null
-  readonly onReady: () => void
 }) {
   const result = useFragment(pulseTaskLoopResultFragment, props.resultRef)
-  const { onReady } = props
-
-  useEffect(() => {
-    if (result.__typename === 'TaskLoopSnapshot') {
-      onReady()
-    }
-  }, [onReady, result])
 
   if (result.__typename === 'TaskLoopUnreadable') {
     const reason = typeof result.error === 'string' && result.error !== '' ? result.error : '이유 없음'
@@ -528,14 +520,19 @@ function PulseTaskLoopResultBody(props: {
 function PulseTaskLoopReader(props: {
   readonly queryRef: PreloadedQuery<pulseTaskLoopQuery>
   readonly refreshError: string | null
-  readonly onReady: () => void
+  readonly onAnswered: (queryRef: PreloadedQuery<pulseTaskLoopQuery>) => void
 }) {
   const data = usePreloadedQuery<pulseTaskLoopQuery>(pulseTaskLoopQueryNode, props.queryRef)
+  const { onAnswered, queryRef } = props
+  // Keyed on the read, not on its value: an answer equal to the previous one
+  // leaves the fragment data unchanged, and the read has still finished.
+  useEffect(() => {
+    onAnswered(queryRef)
+  }, [onAnswered, queryRef])
   return html`
     <${PulseTaskLoopResultBody}
       resultRef=${data.taskLoop}
       refreshError=${props.refreshError}
-      onReady=${props.onReady}
     />
   `
 }
@@ -579,7 +576,9 @@ export function PulseTaskLoopCard(props: {
   const mountedRef = useRef(true)
   const refreshSubRef = useRef<{ unsubscribe: () => void } | null>(null)
   const refreshingRef = useRef(false)
-  const inFlightInitialRef = useRef(canReadMember)
+  // The read that has answered or failed. While the current read differs from
+  // it, that read is still in flight.
+  const settledQueryRef = useRef<PreloadedQuery<pulseTaskLoopQuery> | null>(null)
   const pendingRefreshRef = useRef(false)
   const boundaryFailedRef = useRef(false)
   const currentQueryRef = useRef<PreloadedQuery<pulseTaskLoopQuery> | null>(
@@ -631,7 +630,6 @@ export function PulseTaskLoopCard(props: {
     pendingRefreshRef.current = false
     setRefreshState({ env, refreshing: false, error: null })
     if (!canReadMember) {
-      inFlightInitialRef.current = false
       currentQueryRef.current = null
       currentWindowRef.current = null
       setActiveQuery(null)
@@ -644,9 +642,6 @@ export function PulseTaskLoopCard(props: {
     const nextRef = !switchingWindow && existing && !existing.isDisposed
       ? existing
       : preloadPulseTaskLoop(win, env, { force: switchingWindow })
-    if (nextRef !== prevRef) {
-      inFlightInitialRef.current = true
-    }
     currentQueryRef.current = nextRef
     currentWindowRef.current = gqlWindow
     if (!recoveringFromError && prevRef !== null && prevRef !== nextRef && !prevRef.isDisposed) {
@@ -671,7 +666,6 @@ export function PulseTaskLoopCard(props: {
     return () => {
       mountedRef.current = false
       refreshingRef.current = false
-      inFlightInitialRef.current = false
       pendingRefreshRef.current = false
       refreshSubRef.current?.unsubscribe()
       refreshSubRef.current = null
@@ -745,7 +739,6 @@ export function PulseTaskLoopCard(props: {
     if (boundaryFailedRef.current || currentQueryRef.current === null || currentQueryRef.current.isDisposed) {
       pendingRefreshRef.current = false
       refreshingRef.current = false
-      inFlightInitialRef.current = true
       boundaryFailedRef.current = false
       setRefreshState({ env: targetEnv, refreshing: false, error: null })
       const nextRef = preloadPulseTaskLoop(win, targetEnv, { force: true })
@@ -756,7 +749,7 @@ export function PulseTaskLoopCard(props: {
       return
     }
 
-    if (inFlightInitialRef.current) {
+    if (currentQueryRef.current !== settledQueryRef.current) {
       pendingRefreshRef.current = true
       return
     }
@@ -773,7 +766,7 @@ export function PulseTaskLoopCard(props: {
   }, [canReadMember, gqlWindow, startRefreshFetch, win])
 
   const handleBoundaryError = useCallback(() => {
-    inFlightInitialRef.current = false
+    settledQueryRef.current = currentQueryRef.current
     boundaryFailedRef.current = true
     disposePreloadedPulseTaskLoop(win, env)
     if (pendingRefreshRef.current) {
@@ -786,11 +779,11 @@ export function PulseTaskLoopCard(props: {
     }
   }, [env, handleRefresh, win])
 
-  const handleReady = useCallback(() => {
-    const wasInitial = inFlightInitialRef.current
-    inFlightInitialRef.current = false
+  const handleAnswered = useCallback((answered: PreloadedQuery<pulseTaskLoopQuery>) => {
+    const firstAnswer = settledQueryRef.current !== answered
+    settledQueryRef.current = answered
     boundaryFailedRef.current = false
-    if (wasInitial && pendingRefreshRef.current) {
+    if (firstAnswer && pendingRefreshRef.current) {
       pendingRefreshRef.current = false
       const startEpoch = currentSessionEpoch()
       const targetWindow = gqlWindow
@@ -800,7 +793,7 @@ export function PulseTaskLoopCard(props: {
         startRefreshFetch(getRelayEnvironment(), targetWindow)
       })
     }
-  }, [env, gqlWindow, startRefreshFetch])
+  }, [gqlWindow, startRefreshFetch])
 
   useEffect(() => {
     if (!refreshHandleRef) return
@@ -834,7 +827,7 @@ export function PulseTaskLoopCard(props: {
                         <${PulseTaskLoopReader}
                           queryRef=${effectiveQueryRef}
                           refreshError=${effectiveRefreshError}
-                          onReady=${handleReady}
+                          onAnswered=${handleAnswered}
                         />
                       `
                     : html`<${PulseTaskLoopLoadingFallback} />`}

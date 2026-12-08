@@ -249,15 +249,9 @@ function ToolsTabMcpClientsBody(props: {
   readonly refreshError: string | null
   readonly refreshing: boolean
   readonly onRefresh: () => void
-  readonly onReady: () => void
 }) {
   const snapshot = useFragment(toolsTabMcpClientsSnapshotFragment, props.snapshotRef)
   const [sortDir, setSortDir] = useState<'none' | 'asc' | 'desc'>('none')
-
-  const { onReady } = props
-  useEffect(() => {
-    onReady()
-  }, [onReady, snapshot])
 
   const orderedClients = useMemo(() => {
     if (sortDir === 'none') return snapshot.clients
@@ -334,16 +328,19 @@ function ToolsTabMcpClientsReader(props: {
   readonly refreshError: string | null
   readonly refreshing: boolean
   readonly onRefresh: () => void
-  readonly onReady: () => void
+  readonly onAnswered: (queryRef: PreloadedQuery<ToolsTabMcpClientsQuery>) => void
 }) {
   const data = usePreloadedQuery<ToolsTabMcpClientsQuery>(toolsTabMcpClientsQuery, props.queryRef)
+  const { onAnswered, queryRef } = props
+  useEffect(() => {
+    onAnswered(queryRef)
+  }, [onAnswered, queryRef])
   return html`
     <${ToolsTabMcpClientsBody}
       snapshotRef=${data.mcpClients}
       refreshError=${props.refreshError}
       refreshing=${props.refreshing}
       onRefresh=${props.onRefresh}
-      onReady=${props.onReady}
     />
   `
 }
@@ -385,7 +382,11 @@ function ToolsMcpClientsSection(props: {
   const mountedRef = useRef(true)
   const refreshSubRef = useRef<{ unsubscribe: () => void } | null>(null)
   const refreshingRef = useRef(false)
-  const inFlightInitialRef = useRef(true)
+  // The read that has answered or failed. While the current read differs from
+  // it, that read is still in flight. This section mounts when its sub-tab is
+  // opened, often after the preload has answered, so the answer is reported
+  // before the mount effect below runs.
+  const settledQueryRef = useRef<PreloadedQuery<ToolsTabMcpClientsQuery> | null>(null)
   const pendingRefreshRef = useRef(false)
   const boundaryFailedRef = useRef(false)
   const currentQueryRef = useRef<PreloadedQuery<ToolsTabMcpClientsQuery> | null>(
@@ -408,7 +409,6 @@ function ToolsMcpClientsSection(props: {
   useEffect(() => {
     mountedRef.current = true
     refreshingRef.current = false
-    inFlightInitialRef.current = true
     pendingRefreshRef.current = false
     boundaryFailedRef.current = false
     setRefreshState({ env, refreshing: false, error: null })
@@ -422,7 +422,6 @@ function ToolsMcpClientsSection(props: {
     return () => {
       mountedRef.current = false
       refreshingRef.current = false
-      inFlightInitialRef.current = false
       pendingRefreshRef.current = false
       refreshSubRef.current?.unsubscribe()
       refreshSubRef.current = null
@@ -497,7 +496,6 @@ function ToolsMcpClientsSection(props: {
     if (boundaryFailedRef.current || currentQueryRef.current === null || currentQueryRef.current.isDisposed) {
       pendingRefreshRef.current = false
       refreshingRef.current = false
-      inFlightInitialRef.current = true
       boundaryFailedRef.current = false
       setRefreshState({ env: targetEnv, refreshing: false, error: null })
       setBoundaryState({ env: targetEnv, failed: false })
@@ -508,7 +506,7 @@ function ToolsMcpClientsSection(props: {
       return
     }
 
-    if (inFlightInitialRef.current) {
+    if (currentQueryRef.current !== settledQueryRef.current) {
       pendingRefreshRef.current = true
       return
     }
@@ -525,7 +523,7 @@ function ToolsMcpClientsSection(props: {
   }, [startRefreshFetch])
 
   const handleBoundaryError = useCallback(() => {
-    inFlightInitialRef.current = false
+    settledQueryRef.current = currentQueryRef.current
     boundaryFailedRef.current = true
     if (pendingRefreshRef.current) {
       pendingRefreshRef.current = false
@@ -535,12 +533,12 @@ function ToolsMcpClientsSection(props: {
     setBoundaryState({ env, failed: true })
   }, [env, handleRefresh])
 
-  const handleReady = useCallback(() => {
-    const wasInitial = inFlightInitialRef.current
-    inFlightInitialRef.current = false
+  const handleAnswered = useCallback((answered: PreloadedQuery<ToolsTabMcpClientsQuery>) => {
+    const firstAnswer = settledQueryRef.current !== answered
+    settledQueryRef.current = answered
     boundaryFailedRef.current = false
     setBoundaryState((prev) => (prev.env === env && !prev.failed ? prev : { env, failed: false }))
-    if (wasInitial && pendingRefreshRef.current) {
+    if (firstAnswer && pendingRefreshRef.current) {
       pendingRefreshRef.current = false
       handleRefresh('observer')
     }
@@ -586,7 +584,7 @@ function ToolsMcpClientsSection(props: {
                     refreshError=${effectiveRefreshError}
                     refreshing=${effectiveRefreshing}
                     onRefresh=${handleManualRefresh}
-                    onReady=${handleReady}
+                    onAnswered=${handleAnswered}
                   />
                 `
               : html`<${ToolsMcpClientsLoadingFallback} />`}

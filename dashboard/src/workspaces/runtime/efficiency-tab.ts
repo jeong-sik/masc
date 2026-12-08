@@ -375,11 +375,16 @@ function EfficiencyTabCacheStatsReader(props: {
   readonly refreshing: boolean
   readonly onRefresh: () => void
   readonly onSummary: (summary: CacheStatsHeaderSummary) => void
+  readonly onAnswered: (queryRef: PreloadedQuery<EfficiencyTabCacheStatsQuery>) => void
 }) {
   const data = usePreloadedQuery<EfficiencyTabCacheStatsQuery>(
     efficiencyTabCacheStatsQuery,
     props.queryRef,
   )
+  const { onAnswered, queryRef } = props
+  useEffect(() => {
+    onAnswered(queryRef)
+  }, [onAnswered, queryRef])
   return html`
     <${EfficiencyTabCacheStatsBody}
       statsRef=${data.cacheStats}
@@ -429,7 +434,10 @@ function EfficiencyCacheStatsSection(props: {
   const mountedRef = useRef(true)
   const refreshSubRef = useRef<{ unsubscribe: () => void } | null>(null)
   const refreshingRef = useRef(false)
-  const inFlightInitialRef = useRef(true)
+  // The read that has answered or failed. While the current read differs from
+  // it, that read is still in flight. Comparing refs does not depend on whether
+  // the child's effects or this component's mount effect run first.
+  const settledQueryRef = useRef<PreloadedQuery<EfficiencyTabCacheStatsQuery> | null>(null)
   const pendingRefreshRef = useRef(false)
   const boundaryFailedRef = useRef(false)
   const currentQueryRef = useRef<PreloadedQuery<EfficiencyTabCacheStatsQuery> | null>(
@@ -452,7 +460,6 @@ function EfficiencyCacheStatsSection(props: {
   useEffect(() => {
     mountedRef.current = true
     refreshingRef.current = false
-    inFlightInitialRef.current = true
     pendingRefreshRef.current = false
     boundaryFailedRef.current = false
     setRefreshState({ env, refreshing: false, error: null })
@@ -466,7 +473,6 @@ function EfficiencyCacheStatsSection(props: {
     return () => {
       mountedRef.current = false
       refreshingRef.current = false
-      inFlightInitialRef.current = false
       pendingRefreshRef.current = false
       refreshSubRef.current?.unsubscribe()
       refreshSubRef.current = null
@@ -538,7 +544,6 @@ function EfficiencyCacheStatsSection(props: {
     if (boundaryFailedRef.current || currentQueryRef.current === null || currentQueryRef.current.isDisposed) {
       pendingRefreshRef.current = false
       refreshingRef.current = false
-      inFlightInitialRef.current = true
       boundaryFailedRef.current = false
       setRefreshState({ env: targetEnv, refreshing: false, error: null })
       setBoundaryState({ env: targetEnv, failed: false })
@@ -549,7 +554,7 @@ function EfficiencyCacheStatsSection(props: {
       return
     }
 
-    if (inFlightInitialRef.current) {
+    if (currentQueryRef.current !== settledQueryRef.current) {
       pendingRefreshRef.current = true
       return
     }
@@ -567,7 +572,7 @@ function EfficiencyCacheStatsSection(props: {
 
   const { onSummary } = props
   const handleBoundaryError = useCallback(() => {
-    inFlightInitialRef.current = false
+    settledQueryRef.current = currentQueryRef.current
     boundaryFailedRef.current = true
     if (pendingRefreshRef.current) {
       pendingRefreshRef.current = false
@@ -582,19 +587,22 @@ function EfficiencyCacheStatsSection(props: {
   }, [env, handleRefresh, onSummary])
 
   const handleSummary = useCallback((summary: CacheStatsHeaderSummary) => {
-    const wasInitial = inFlightInitialRef.current
-    inFlightInitialRef.current = false
     boundaryFailedRef.current = false
     setBoundaryState((prev) => (prev.env === env && !prev.failed ? prev : { env, failed: false }))
     onSummary(summary)
-    if (wasInitial && pendingRefreshRef.current) {
+  }, [env, onSummary])
+
+  const handleAnswered = useCallback((answered: PreloadedQuery<EfficiencyTabCacheStatsQuery>) => {
+    const firstAnswer = settledQueryRef.current !== answered
+    settledQueryRef.current = answered
+    if (firstAnswer && pendingRefreshRef.current) {
       pendingRefreshRef.current = false
       queueMicrotask(() => {
         if (!mountedRef.current) return
         handleRefresh('observer')
       })
     }
-  }, [env, handleRefresh, onSummary])
+  }, [handleRefresh])
 
   useEffect(() => {
     props.refreshHandleRef.current = handleRefresh
@@ -637,6 +645,7 @@ function EfficiencyCacheStatsSection(props: {
                     refreshing=${effectiveRefreshing}
                     onRefresh=${handleManualRefresh}
                     onSummary=${handleSummary}
+                    onAnswered=${handleAnswered}
                   />
                 `
               : html`<${EfficiencyCacheStatsLoadingFallback} />`}

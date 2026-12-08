@@ -398,6 +398,36 @@ describe('pulse/pulse-task-loop', () => {
     expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY'])
   })
 
+  it('still refreshes after 24h -> 7d (unanswered) -> 24h answers with the same counts', async () => {
+    const requestedWindows: string[] = []
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input: RequestInfo | URL) => {
+      const parsed = new URL(String(input), 'http://localhost')
+      const vars = JSON.parse(parsed.searchParams.get('variables') ?? '{}') as { window?: string }
+      requestedWindows.push(vars.window ?? '')
+      if (vars.window === 'WEEK') return new Promise<Response>(() => {})
+      return jsonResponse({ data: { taskLoop: { ...snapshot, windowDays: 1 } } })
+    }))
+
+    const refreshRef: { current: (() => void) | null } = { current: null }
+    const card = (win: '24h' | '7d') =>
+      html`<${PulseTaskLoopCard} win=${win} onNavigate=${vi.fn()} refreshHandleRef=${refreshRef} />`
+    const view = render(card('24h'))
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 6 · 반려 4 (반려 40%)')
+    })
+
+    view.rerender(card('7d'))
+    await waitFor(() => expect(requestedWindows).toEqual(['DAY', 'WEEK']))
+    view.rerender(card('24h'))
+    await waitFor(() => expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY']))
+
+    act(() => {
+      refreshRef.current?.()
+    })
+    await waitFor(() => expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY', 'DAY']))
+  })
+
   it('recovers ErrorBoundary when switching windows after a failure and refetches when returning to the failed window', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const requestedWindows: string[] = []

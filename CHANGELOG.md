@@ -41,6 +41,9 @@
 - Add interactive in-UI `따라해보기` hands-on walkthrough to Dashboard `Lanes → 패치베이` with 3 isolated non-destructive sandbox tracks (basic team handoff, optional Tools tap-out with `CARRY`, and `JOIN` utility wiring), step pills, target socket highlighting, `이 단계 자동 실행` autofill, lossless `연습 종료` state restoration, read-only local sandbox support, plus Korean guide `docs/guides/patchbay-walkthrough.md` and 6 canonical byte-verified example TOML patches under `docs/examples/patches/` (#57945).
 - A patch TOML keeps the modules mounted on the rack in `[patch].mounted` and its pinned stages in `[[bays]]` (`id`, `title`, `modules`). An earlier build refused both as unknown keys. A utility named by either must be declared in `[[utilities]]` (#57951).
 - `PatchbayPatch` in GraphQL has `mounted`, `bays` and `layout`. `layout` gives the stages from left to right, each module's kind as the enum `PatchbayModuleKind`, and for each cable the stage and slot it leaves and enters and whether it runs `FORWARD`, `INTRA_BAY` or `FEEDBACK`. The dashboard reads `mounted` and `bays` and writes them back when it saves a patch; it does not draw them yet. Removing a utility in the dashboard also removes its card from `mounted` and from the pinned bays (#57951).
+- GraphQL `Query.patchbayDock` answers what dropping a module or a cable would do to a patch that is not saved yet. The caller sends the draft TOML, what is dropped, where, and the answers so far. The reply is the docked document with its stage layout, the questions the drop still waits on, the reason the target refuses it, or that the draft is not a patch. Nothing is stored (#57966).
+- GraphQL `Query.patchbayDockTargets` takes the candidate targets of a drag and says, in the order sent, which take it and why the others do not (#57966).
+- Both fields need the permission `savePatch` needs. A cable into `in.act` or `in.deliberate` and a change to a promoted patch dock only for an admin (#57966).
 
 ### Changed
 
@@ -105,10 +108,12 @@
 - A Keeper's Memory store no longer stops at boot on a commit line it wrote itself. When a molt's synthesized fact was left out (`successor_unsupported`), the commit log stored it with its derived basis, then read it back with the model-answer parser, which refuses that basis (reported as an unknown token). Stored facts now decode with any basis their writer can give them, derived or personal; only an answer's `add`, `merge` and `revise` refuse a derived or personal basis, with the typed reason `Basis_not_answerable` (#57954).
 - Turning a provider or binding off (`enabled = false`) no longer makes every Keeper lane that names it refuse the whole runtime configuration. The lane is left without that candidate and walks the rest in order, as an exact-output lane already does with such a slot, and the load logs which candidates each lane walks without. A lane left with no candidate, an unknown id, or a binding dropped for any other reason is still refused (#57956).
 - A workspace's error card is cleared when the address changes by its query alone, so `Lanes로 이동` leaves a Patchbay that failed to render at `#/lanes?view=patchbay`. The button also clears the card when the address is `Lanes` already, where it used to do nothing (#57957).
+- A dashboard screen that fails to render when it is entered is drawn once and listed as one incident. It was drawn twice and listed twice, on a path change and on a query change such as opening the Patchbay from the `Lanes` list (#57973).
 
 ### Performance
 
 - The Keeper turn bridge reads a trace's history lines once and groups them by turn, instead of rescanning every line for each carried turn, when it hands official-client turns to Agent Core or tells a resumed official-client session what ran since its last turn; the work it did on the main domain no longer grows with turns times lines (#57932).
+- A verifier review original computes the digest of its canonical JSON once, when it is prepared or read, instead of re-writing and re-hashing the whole original each time an owner record, summary or execution is checked against it; the completion authority's start-up sweep over retained originals spends far less time on the main domain (#57960).
 
 ### Internal
 

@@ -327,8 +327,9 @@ type verdict_outcome =
 
 - 측정값이 목표에 닿으면 자동으로 완료 요청을 보내는 것. 완료는 Verifier 증명과 사람 확인이다.
 - 측정 이력을 측정 저장소에 쌓는 것. 측정 저장소는 Goal 마다 최신 한 행이다(`goal_measurement.ml:256-262`).
-  이력은 Goal 원장의 `measured` 행으로 남긴다. 첫 소비자는 Goals 탭의 측정 이력과 패치베이 진척이다
+  이력은 Goal 원장의 `measured` 행으로 남긴다. 첫 소비자는 Goals 탭의 측정 이력이다
   (2026-12-08 개정, [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.11).
+  패치베이 진척은 원장을 읽지 않는다. 측정을 기록한 호출이 진척을 바로 넣는다(같은 RFC §7.5).
 - 단위 변환과 단위 비교. 단위(`label`)는 붙여 보이는 낱말이다.
 - Goal 아래 Goal(Initiative). Task 연결 규칙(RFC-0267)은 그대로다.
 

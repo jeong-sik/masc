@@ -9,6 +9,11 @@ let muse_folder = "muse"
 let auth_file = "auth.json"
 let auth_lock_file = ".auth.json.lock"
 let host_settings_folder = Filename.concat ".config" muse_folder
+let settings_relative_path = Filename.concat host_settings_folder "settings.json"
+
+(* The version of muse's settings file format, at the top and in the
+   permissions table, as the operator's own file carries it (muse 1.4.25). *)
+let settings_schema_version = 1
 
 let keychain_relative_path =
   Filename.concat (Filename.concat "Library" "Keychains") "login.keychain-db"
@@ -138,6 +143,69 @@ let place_link ~path ~target =
        replace_with_link ~path ~target)
 ;;
 
+let settings ~permission_profile =
+  Yojson.Safe.to_string
+    (`Assoc
+       [ "schema_version", `Int settings_schema_version
+       ; ( "permissions"
+         , `Assoc
+             [ "schema_version", `Int settings_schema_version
+             ; "default_profile", `String permission_profile
+             ] )
+       ])
+  ^ "\n"
+;;
+
+let configured_permission_profile () =
+  match Env_config_runtime.Official_clients.muse_permission_profile () with
+  | profile -> Ok profile
+  | exception Env_config_core.Config_error detail ->
+    Error
+      (Printf.sprintf
+         "%s: %s"
+         Env_config_runtime.Official_clients.muse_permission_profile_toml_key
+         detail)
+;;
+
+let file_text path =
+  match In_channel.with_open_bin path In_channel.input_all with
+  | text -> Some text
+  | exception Sys_error _ -> None
+;;
+
+(* A file with the same text is kept; anything else is replaced in one
+   rename by a new [0600] file. *)
+let write_settings ~path text =
+  let replace () =
+    let staged =
+      Printf.sprintf
+        "%s.masc-settings-%d-%d"
+        path
+        (Unix.getpid ())
+        (Atomic.fetch_and_add staged_links 1)
+    in
+    Out_channel.with_open_gen
+      [ Open_wronly; Open_creat; Open_excl; Open_binary ]
+      0o600
+      staged
+      (fun channel -> Out_channel.output_string channel text);
+    match Unix.rename staged path with
+    | () -> Ok ()
+    | exception (Unix.Unix_error _ as exn) ->
+      (try Unix.unlink staged with
+       | Unix.Unix_error _ -> ());
+      raise exn
+  in
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> replace ()
+  | st ->
+    (match st.Unix.st_kind with
+     | Unix.S_DIR ->
+       Error (Printf.sprintf "%s is a folder, where MASC writes the host's settings" path)
+     | Unix.S_REG when file_text path = Some text -> Ok ()
+     | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> replace ())
+;;
+
 let prepare ~home sign_in =
   let place (relative, target) =
     let* () = ensure_folders ~home (Filename.dirname relative) in
@@ -147,12 +215,18 @@ let prepare ~home sign_in =
     if not (is_folder home)
     then Error (Printf.sprintf "the Muse host HOME %s is not a folder" home)
     else
-      List.fold_left
-        (fun placed link ->
-           let* () = placed in
-           place link)
-        (Ok ())
-        (links sign_in)
+      let* permission_profile = configured_permission_profile () in
+      let* () =
+        List.fold_left
+          (fun placed link ->
+             let* () = placed in
+             place link)
+          (Ok ())
+          (links sign_in)
+      in
+      write_settings
+        ~path:(Filename.concat home settings_relative_path)
+        (settings ~permission_profile)
   with
   | Unix.Unix_error (error, fn, arg) ->
     Error

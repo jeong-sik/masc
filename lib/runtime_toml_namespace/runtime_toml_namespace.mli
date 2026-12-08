@@ -63,6 +63,7 @@ type t =
   | Voice_bridge  (** voice bridge timeouts *)
   | Board  (** board persistence settings *)
   | Process_memory_log  (** the server's periodic memory log line *)
+  | Official_clients  (** what MASC writes into an official client host's own home *)
 [@@deriving enumerate]
 (* [all] is generated, so a table added to [t] is in it. *)
 

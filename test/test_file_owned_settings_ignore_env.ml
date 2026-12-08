@@ -109,6 +109,7 @@ let file_owned_keys =
   ; "sandbox.nofile_limit"
   ; "sandbox.memory"
   ; "sandbox.tmpfs_size"
+  ; "official_clients.muse_permission_profile"
   ; "sandbox.microvm_remove_timeout_sec"
   ; "sandbox.microvm_work_volume_size"
   ; "sandbox.microvm_build_volume_size"
@@ -632,6 +633,67 @@ let test_the_process_memory_log_settings_come_from_the_file () =
   Config_boot_overrides.reset_for_tests ()
 ;;
 
+module Official_clients = Env_config_runtime.Official_clients
+
+(* #54680: a Muse host starts in a HOME of its own, whose settings hold one
+   setting, the permission profile this file names. A value that is not a
+   name fails the load, and a profile the reader cannot give fails the host's
+   start instead of leaving the file out. *)
+let test_the_muse_permission_profile_comes_from_the_file () =
+  let operator_home = Filename.temp_dir "masc-muse-operator" "" in
+  Fun.protect
+    ~finally:(fun () ->
+      Fs_compat.remove_tree operator_home;
+      Config_boot_overrides.reset_for_tests ())
+  @@ fun () ->
+  let host_settings () =
+    let home = Filename.temp_dir "masc-muse-host-home" "" in
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree home) @@ fun () ->
+    match Runtime_muse_home.operator_sign_in ~env:[| "HOME=" ^ operator_home |] with
+    | Error detail -> Error detail
+    | Ok sign_in ->
+      Result.map
+        (fun () -> Yojson.Safe.from_file (Filename.concat home ".config/muse/settings.json"))
+        (Runtime_muse_home.prepare ~home sign_in)
+  in
+  let json = testable Yojson.Safe.pp Yojson.Safe.equal in
+  let settings_for profile =
+    `Assoc
+      [ "schema_version", `Int 1
+      ; ( "permissions"
+        , `Assoc [ "schema_version", `Int 1; "default_profile", `String profile ] )
+      ]
+  in
+  let load_fails content =
+    Config_boot_overrides.reset_for_tests ();
+    with_runtime_toml content (fun base_path ->
+      Result.is_error (Keeper_runtime_config.load_and_apply ~base_path))
+  in
+  Config_boot_overrides.reset_for_tests ();
+  let shipped = Shipped_runtime_toml.string Official_clients.muse_permission_profile_toml_key in
+  check (result json string) "without the table the host gets the shipped profile"
+    (Ok (settings_for shipped)) (host_settings ());
+  with_runtime_toml "[official_clients]\nmuse_permission_profile = \":ask-me\"\n"
+    (fun base_path ->
+       (match Keeper_runtime_config.load_and_apply ~base_path with
+        | Ok count -> check int "the key is applied" 1 count
+        | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
+       check string "the reader gives the file's profile" ":ask-me"
+         (Official_clients.muse_permission_profile ());
+       check (result json string) "the host's settings hold that profile and nothing else"
+         (Ok (settings_for ":ask-me")) (host_settings ()));
+  check bool "a blank profile fails the load" true
+    (load_fails "[official_clients]\nmuse_permission_profile = \"\"\n");
+  check bool "a profile that is not a string fails the load" true
+    (load_fails "[official_clients]\nmuse_permission_profile = 3\n");
+  Config_boot_overrides.reset_for_tests ();
+  Config_boot_overrides.set_typed
+    Official_clients.muse_permission_profile_env
+    (Config_boot_overrides.Int 3);
+  check bool "a profile the reader cannot give fails the host's start" true
+    (Result.is_error (host_settings ()))
+;;
+
 let test_a_declared_name_answers_from_the_file_only () =
   match file_owned_rows with
   | [] -> fail "the registry has no file-owned row"
@@ -693,6 +755,8 @@ let () =
             test_the_lane_addon_control_deadline_comes_from_the_file
         ; test_case "the process memory log settings come from the file" `Quick
             test_the_process_memory_log_settings_come_from_the_file
+        ; test_case "the Muse permission profile comes from the file" `Quick
+            test_the_muse_permission_profile_comes_from_the_file
         ; test_case "a declared name answers from the file only" `Quick
             test_a_declared_name_answers_from_the_file_only
         ; test_case "a name that is not declared still reads the environment" `Quick

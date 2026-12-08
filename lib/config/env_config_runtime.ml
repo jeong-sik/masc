@@ -739,6 +739,19 @@ end
 
 (** {1 Server memory log} *)
 
+module Official_clients = struct
+  (* [Toml_only]: the name is only where the boot load stores the runtime.toml
+     value. *)
+  let muse_permission_profile_env = "MASC_MUSE_PERMISSION_PROFILE"
+  let muse_permission_profile_toml_key = "official_clients.muse_permission_profile"
+
+  let muse_permission_profile () =
+    get_string
+      ~default:(Shipped_runtime_toml.string muse_permission_profile_toml_key)
+      muse_permission_profile_env
+  ;;
+end
+
 module Process_memory_log = struct
   (* Both rows are [Toml_only]: these names are only where the boot load
      stores the runtime.toml values, and the process environment is not read

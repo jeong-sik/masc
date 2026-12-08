@@ -5,6 +5,7 @@ module Closing = Keeper_turn_log_closing
 
 type closing_save =
   | Saved
+  | Saved_leaving_last_round_open
   | Stale
   | Failed
 
@@ -40,11 +41,12 @@ type exit =
 
 let ending exit closing_save : Writer.ending =
   match exit, closing_save with
-  | Cancelled, (None | Some (Saved | Stale | Failed)) -> Cancelled
+  | Cancelled, (None | Some (Saved | Saved_leaving_last_round_open | Stale | Failed)) -> Cancelled
   | (Returned_ok | Returned_error | Raised), Some Failed -> Save_failed
   | (Returned_ok | Returned_error | Raised), Some Stale -> Stale_save
   | Returned_ok, (None | Some Saved) -> Completed
-  | (Returned_error | Raised), (None | Some Saved) -> Errored
+  | Returned_ok, Some Saved_leaving_last_round_open -> Rolled_over
+  | (Returned_error | Raised), (None | Some (Saved | Saved_leaving_last_round_open)) -> Errored
 ;;
 
 (* The same two values the Librarian question shows for a Goal. *)

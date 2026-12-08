@@ -161,6 +161,7 @@ let finalize
              [ Agent_core.Types.Text response_text ]);
         capture_replay_response ~response_text)
   in
+  let closing = Keeper_turn_checkpoint.closing_of_stop_reason result.stop_reason in
   let save_agent_core_checkpoint result_checkpoint =
     let checkpoint =
         Keeper_replay_checkpoint.select_finalization_checkpoint
@@ -188,7 +189,7 @@ let finalize
          (* This save closes the turn: it writes the open messages as the
             turn's bundle, so it runs even when the pipeline already saved
             these messages. *)
-         (match save_closing_checkpoint patched with
+         (match save_closing_checkpoint closing patched with
        | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; _ }) ->
          append_manifest ~site:"checkpoint_saved"
            ~keeper_turn_id:turn_id
@@ -276,10 +277,15 @@ let finalize
       let saved = save_agent_core_checkpoint result_checkpoint in
       Keeper_turn_log_turn.note_closing_save
         turn_log
-        (match saved with
-         | Ok (Some (_ : Agent_core.Checkpoint.t)) -> Keeper_turn_log_turn.Saved
-         | Ok None -> Keeper_turn_log_turn.Stale
-         | Error (_ : Agent_core.Error.t) -> Keeper_turn_log_turn.Failed);
+        (match saved, closing with
+         | Ok (Some (_ : Agent_core.Checkpoint.t)), Keeper_turn_checkpoint.Closes_the_turn ->
+           Keeper_turn_log_turn.Saved
+         | Ok (Some (_ : Agent_core.Checkpoint.t)), Keeper_turn_checkpoint.Leaves_the_last_round_open ->
+           Keeper_turn_log_turn.Saved_leaving_last_round_open
+         | Ok None, (Keeper_turn_checkpoint.Closes_the_turn | Leaves_the_last_round_open) ->
+           Keeper_turn_log_turn.Stale
+         | Error (_ : Agent_core.Error.t), (Keeper_turn_checkpoint.Closes_the_turn | Leaves_the_last_round_open) ->
+           Keeper_turn_log_turn.Failed);
       saved
     | Runtime_execution.Masc_agent_core, None -> missing_agent_core_checkpoint ()
     | Runtime_execution.Official_client, Some _ ->

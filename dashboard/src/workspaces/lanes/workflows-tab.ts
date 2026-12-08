@@ -2,6 +2,7 @@ import { html } from '../../lib/html'
 import {
   Suspense,
   type Dispatch,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type SetStateAction,
   type SyntheticEvent,
@@ -99,7 +100,32 @@ import {
   type TaskItem,
 } from '../work/types'
 import type { WorkspaceViewProps } from '../types'
+import {
+  AI_COVER_EXHAUSTED_NOTE,
+  isAiCoverQuotaExhausted,
+  LaneHeadPopover,
+  LaneHeadTile,
+  tripAiCoverQuotaCircuitBreaker,
+  type LaneHeadSize,
+} from './lane-head-tile'
+import {
+  assignAutoLaneHeads,
+  LANE_ARCHETYPE_META,
+  LANE_ARCHETYPES,
+  LANE_TIER_LABELS,
+  LANE_TOPIC_LABELS,
+  loadLaneHeadOverrides,
+  resolveWorkflowLaneIdentity,
+  saveLaneHeadOverrides,
+  type LaneArchetype,
+  type LaneHeadOverride,
+  type LaneHeadOverrideMap,
+  type ResolvedLaneIdentity,
+} from './lane-identity'
 import { LanesComposer } from './lanes-composer'
+import type { PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
+import { PatchbayRack } from './patchbay-rack'
+import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import {
   buildWorkflowLanes,
   classifyNonUrgentKeeperActivity,
@@ -263,6 +289,32 @@ interface WorkflowsTabBoardState {
   readonly setFocusedLaneId: Dispatch<SetStateAction<string | null>>
   readonly settledLoad: SettledLoadState | null
   readonly loadAll: (reason: FetchReason, subscriptionsReason?: FetchReason | null) => Promise<void>
+  readonly viewMode: LanesViewMode
+  readonly setViewMode: Dispatch<SetStateAction<LanesViewMode>>
+  readonly patchbayTransport: PatchbayTransport
+  readonly patchbayRefreshToken: number
+  readonly setPatchbayRefreshToken: Dispatch<SetStateAction<number>>
+  readonly handlePatchbaySnapshotChange: (snap: PatchbaySnapshot) => void
+  readonly archetypeFilter: LaneArchetype | null
+  readonly setArchetypeFilter: Dispatch<SetStateAction<LaneArchetype | null>>
+  readonly expandedSlimLanes: Readonly<Record<string, boolean>>
+  readonly setExpandedSlimLanes: Dispatch<SetStateAction<Readonly<Record<string, boolean>>>>
+  readonly openHeadEditorId: string | null
+  readonly setOpenHeadEditorId: Dispatch<SetStateAction<string | null>>
+  readonly headOverrides: LaneHeadOverrideMap
+  readonly updateLaneHeadOverride: (
+    anchorKey: string,
+    updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null,
+  ) => void
+  readonly knownPatchbay: {
+    readonly patches: readonly PatchbayPatch[]
+    readonly groups: readonly PatchbayGroup[]
+    readonly aiCoverAvailable: boolean
+  }
+  readonly aiQuotaExhausted: boolean
+  readonly aiGeneratingLaneId: string | null
+  readonly aiNoteByLaneId: Readonly<Record<string, string>>
+  readonly handleGenerateLaneAiCover: (card: WorkflowLaneCard, identity: ResolvedLaneIdentity) => Promise<void>
 }
 
 const LAMP_TONE: Readonly<Record<RackLamp, 'ok' | 'info' | 'idle' | 'err'>> = {
@@ -761,7 +813,23 @@ function WorkflowsTabComposerHost(props: {
   `
 }
 
-export function WorkflowsTab(props: WorkspaceViewProps) {
+type LanesViewMode = 'patchbay' | 'flows'
+
+function resolveInitialViewMode(entityTab: string | undefined): LanesViewMode {
+  if (entityTab === 'patchbay') return 'patchbay'
+  if (typeof window !== 'undefined' && typeof window.location?.search === 'string') {
+    const view = new URLSearchParams(window.location.search).get('view')
+    if (view === 'patchbay') return 'patchbay'
+  }
+  return 'flows'
+}
+
+export interface WorkflowsTabProps extends WorkspaceViewProps {
+  readonly patchbayTransport?: PatchbayTransport
+}
+
+export function WorkflowsTab(props: WorkflowsTabProps) {
+  const patchbayTransport = props.patchbayTransport ?? defaultPatchbayTransport
   const session = authSession.value
   const epoch = sessionEpoch.value
   const isMember = canAccessMemberWorkspace(session)
@@ -784,18 +852,169 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
 
   const [missingRecovery, setMissingRecovery] = useState<MissingRecoveryState | null>(null)
   const [relayStoreRev, setRelayStoreRev] = useState(0)
+  const workspaceId = session.kind === 'signed_in' ? session.workspaceId : 'default'
+  const [viewMode, setViewMode] = useState<LanesViewMode>(() => resolveInitialViewMode(props.entityTab))
+  const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   const [savingWake, setSavingWake] = useState(false)
   const [composerInit, setComposerInit] = useState<{ keeper?: string; goalId?: string } | null>(null)
   const [lens, setLens] = useState<LaneFilterLens>('active')
+  const [archetypeFilter, setArchetypeFilter] = useState<LaneArchetype | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [teamFilter, setTeamFilter] = useState<string | null>(null)
   const [showAllSpotlight, setShowAllSpotlight] = useState(false)
   const [showAllDisconnected, setShowAllDisconnected] = useState(false)
   const [expandedTaskBuckets, setExpandedTaskBuckets] = useState<Readonly<Record<string, boolean>>>({})
+  const [expandedSlimLanes, setExpandedSlimLanes] = useState<Readonly<Record<string, boolean>>>({})
+  const [openHeadEditorId, setOpenHeadEditorId] = useState<string | null>(null)
+  const [headOverrides, setHeadOverrides] = useState<LaneHeadOverrideMap>(() => loadLaneHeadOverrides(workspaceId))
+  const [knownPatchbay, setKnownPatchbay] = useState<{
+    readonly patches: readonly PatchbayPatch[]
+    readonly groups: readonly PatchbayGroup[]
+    readonly aiCoverAvailable: boolean
+  }>({ patches: [], groups: [], aiCoverAvailable: false })
+  const [knownPatchbayLoaded, setKnownPatchbayLoaded] = useState(false)
+  const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
+  const [aiGeneratingLaneId, setAiGeneratingLaneId] = useState<string | null>(null)
+  const [aiNoteByLaneId, setAiNoteByLaneId] = useState<Readonly<Record<string, string>>>({})
   const [focusedLaneId, setFocusedLaneId] = useState<string | null>(null)
   // The last load of every source that ran to its end, and the session it ran in.
   const [settledLoad, setSettledLoad] = useState<SettledLoadState | null>(null)
+
+  useEffect(() => {
+    setHeadOverrides(loadLaneHeadOverrides(workspaceId))
+  }, [workspaceId])
+
+  useEffect(() => {
+    if (openHeadEditorId === null) return undefined
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenHeadEditorId(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [openHeadEditorId])
+
+  useEffect(() => {
+    if (openHeadEditorId === null || !isAdmin || knownPatchbayLoaded) return undefined
+    const controller = new AbortController()
+    const startEpoch = epoch
+    void (async () => {
+      try {
+        const res = await patchbayTransport.loadSnapshot(controller.signal)
+        if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
+        if (res.ok) {
+          setKnownPatchbay({
+            patches: res.value.patches,
+            groups: res.value.groups,
+            aiCoverAvailable: Boolean(res.value.aiCoverAvailable),
+          })
+          setAiQuotaExhausted(isAiCoverQuotaExhausted())
+        }
+        setKnownPatchbayLoaded(true)
+      } catch {
+        if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
+        setKnownPatchbayLoaded(true)
+      }
+    })()
+    return () => {
+      controller.abort()
+    }
+  }, [openHeadEditorId, isAdmin, knownPatchbayLoaded, epoch, patchbayTransport])
+
+  const updateLaneHeadOverride = useCallback(
+    (anchorKey: string, updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null) => {
+      setHeadOverrides((prev) => {
+        const nextEntry = updater(prev[anchorKey])
+        const nextMap: Record<string, LaneHeadOverride> = { ...prev }
+        if (nextEntry === null || (nextEntry.archetype === undefined && !('cover' in nextEntry))) {
+          delete nextMap[anchorKey]
+        } else {
+          nextMap[anchorKey] = nextEntry
+        }
+        saveLaneHeadOverrides(workspaceId, nextMap)
+        return nextMap
+      })
+    },
+    [workspaceId],
+  )
+
+  const handlePatchbaySnapshotChange = useCallback((snap: PatchbaySnapshot) => {
+    setKnownPatchbay({
+      patches: snap.patches,
+      groups: snap.groups,
+      aiCoverAvailable: Boolean(snap.aiCoverAvailable),
+    })
+    setKnownPatchbayLoaded(true)
+    setAiQuotaExhausted(isAiCoverQuotaExhausted())
+  }, [])
+
+  const handleGenerateLaneAiCover = useCallback(
+    async (card: WorkflowLaneCard, identity: ResolvedLaneIdentity) => {
+      if (
+        !isAdmin
+        || !knownPatchbay.aiCoverAvailable
+        || aiQuotaExhausted
+        || isAiCoverQuotaExhausted()
+        || aiGeneratingLaneId !== null
+        || patchbayTransport.generateLaneCover === undefined
+      ) {
+        return
+      }
+      const targetWorkspaceId = workspaceId
+      const targetAnchorKey = identity.anchorKey
+      const startEpoch = currentSessionEpoch()
+      setAiGeneratingLaneId(card.id)
+      setAiNoteByLaneId((prev) => {
+        if (!(card.id in prev)) return prev
+        const next = { ...prev }
+        delete next[card.id]
+        return next
+      })
+      const res = await patchbayTransport.generateLaneCover({
+        title: card.title,
+        archetype: identity.archetype,
+        topic: LANE_TOPIC_LABELS[identity.topic],
+      })
+      if (res.ok && res.value.kind === 'generated') {
+        const url = res.value.coverUrl
+        const stored = loadLaneHeadOverrides(targetWorkspaceId)
+        const prevEntry = stored[targetAnchorKey]
+        const nextMap: Record<string, LaneHeadOverride> = {
+          ...stored,
+          [targetAnchorKey]: {
+            ...(prevEntry?.archetype !== undefined ? { archetype: prevEntry.archetype } : {}),
+            cover: url,
+          },
+        }
+        saveLaneHeadOverrides(targetWorkspaceId, nextMap)
+        if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+        setAiGeneratingLaneId(null)
+        setHeadOverrides(nextMap)
+        pushShellToast(`AI 커버 생성됨: ${card.title}`, 'success')
+        return
+      }
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      setAiGeneratingLaneId(null)
+      if (!res.ok) {
+        const msg = res.error.message.trim() || '일시적 통신 오류로 생성하지 못했습니다. 다시 시도하세요.'
+        setAiNoteByLaneId((prev) => ({ ...prev, [card.id]: msg }))
+        return
+      }
+      switch (res.value.kind) {
+        case 'unavailable':
+          tripAiCoverQuotaCircuitBreaker()
+          setAiQuotaExhausted(true)
+          setAiNoteByLaneId((prev) => ({ ...prev, [card.id]: AI_COVER_EXHAUSTED_NOTE }))
+          return
+        case 'validation_failure': {
+          const reason = res.value.reason
+          setAiNoteByLaneId((prev) => ({ ...prev, [card.id]: reason }))
+          return
+        }
+      }
+    },
+    [isAdmin, knownPatchbay.aiCoverAvailable, aiQuotaExhausted, aiGeneratingLaneId, patchbayTransport, workspaceId],
+  )
 
   const loadAll = useCallback(async (
     reason: FetchReason,
@@ -908,11 +1127,16 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
     setTurnPreviews(NO_FLEET_TURN_PREVIEWS)
     setComposerInit(null)
     setLens('active')
+    setArchetypeFilter(null)
     setSearchQuery('')
     setTeamFilter(null)
     setShowAllSpotlight(false)
     setShowAllDisconnected(false)
     setExpandedTaskBuckets({})
+    setExpandedSlimLanes({})
+    setOpenHeadEditorId(null)
+    setKnownPatchbay({ patches: [], groups: [], aiCoverAvailable: false })
+    setKnownPatchbayLoaded(false)
     setFocusedLaneId(null)
     setSettledLoad(null)
     pendingScrollLaneRef.current = null
@@ -994,6 +1218,25 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
       setFocusedLaneId,
       settledLoad,
       loadAll,
+      viewMode,
+      setViewMode,
+      patchbayTransport,
+      patchbayRefreshToken,
+      setPatchbayRefreshToken,
+      handlePatchbaySnapshotChange,
+      archetypeFilter,
+      setArchetypeFilter,
+      expandedSlimLanes,
+      setExpandedSlimLanes,
+      openHeadEditorId,
+      setOpenHeadEditorId,
+      headOverrides,
+      updateLaneHeadOverride,
+      knownPatchbay,
+      aiQuotaExhausted,
+      aiGeneratingLaneId,
+      aiNoteByLaneId,
+      handleGenerateLaneAiCover,
     }),
     [
       turnPreviews,
@@ -1007,6 +1250,20 @@ export function WorkflowsTab(props: WorkspaceViewProps) {
       focusedLaneId,
       settledLoad,
       loadAll,
+      viewMode,
+      patchbayTransport,
+      patchbayRefreshToken,
+      handlePatchbaySnapshotChange,
+      archetypeFilter,
+      expandedSlimLanes,
+      openHeadEditorId,
+      headOverrides,
+      updateLaneHeadOverride,
+      knownPatchbay,
+      aiQuotaExhausted,
+      aiGeneratingLaneId,
+      aiNoteByLaneId,
+      handleGenerateLaneAiCover,
     ],
   )
 
@@ -1117,6 +1374,25 @@ function WorkflowsTabBoard(
     setFocusedLaneId,
     settledLoad,
     loadAll,
+    viewMode,
+    setViewMode,
+    patchbayTransport,
+    patchbayRefreshToken,
+    setPatchbayRefreshToken,
+    handlePatchbaySnapshotChange,
+    archetypeFilter,
+    setArchetypeFilter,
+    expandedSlimLanes,
+    setExpandedSlimLanes,
+    openHeadEditorId,
+    setOpenHeadEditorId,
+    headOverrides,
+    updateLaneHeadOverride,
+    knownPatchbay,
+    aiQuotaExhausted,
+    aiGeneratingLaneId,
+    aiNoteByLaneId,
+    handleGenerateLaneAiCover,
   } = state
   const session = authSession.value
   const epoch = sessionEpoch.value
@@ -1301,15 +1577,50 @@ function WorkflowsTabBoard(
     all: snapshot.lanes.length,
   }
 
-  const visibleLanes = useMemo(() => {
+  const resolvedAllLanes = useMemo(
+    () =>
+      snapshot.lanes.map((card) => ({
+        card,
+        identity: resolveWorkflowLaneIdentity(card, {
+          overrides: headOverrides,
+          patches: knownPatchbay.patches,
+          patchGroups: knownPatchbay.groups,
+          focusedLaneId,
+        }),
+      })),
+    [snapshot.lanes, headOverrides, knownPatchbay.patches, knownPatchbay.groups, focusedLaneId],
+  )
+
+  const visibleLaneEntries = useMemo(() => {
     const effectiveLens: LaneFilterLens = autoShowingAll ? 'all' : lens
-    return snapshot.lanes.filter(
-      (card) =>
+    return resolvedAllLanes.filter(
+      ({ card, identity }) =>
         matchesLaneLens(card, effectiveLens)
         && (activeTeamFilter === null || card.groups.includes(activeTeamFilter))
+        && (archetypeFilter === null || identity.archetype === archetypeFilter)
         && matchesLaneQuery(card, searchQuery),
     )
-  }, [snapshot.lanes, autoShowingAll, lens, activeTeamFilter, searchQuery])
+  }, [resolvedAllLanes, autoShowingAll, lens, activeTeamFilter, archetypeFilter, searchQuery])
+
+  const primaryLaneEntries = useMemo(
+    () => visibleLaneEntries.filter((entry) => entry.identity.tier !== 'slim'),
+    [visibleLaneEntries],
+  )
+
+  const compactLaneEntries = useMemo(
+    () => visibleLaneEntries.filter((entry) => entry.identity.tier === 'slim'),
+    [visibleLaneEntries],
+  )
+
+  const autoHeadAssignments = useMemo(
+    () => assignAutoLaneHeads(visibleLaneEntries),
+    [visibleLaneEntries],
+  )
+
+  const visibleLanes = useMemo(
+    () => visibleLaneEntries.map((entry) => entry.card),
+    [visibleLaneEntries],
+  )
 
   const visibleDisconnectedSessions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -1352,7 +1663,7 @@ function WorkflowsTabBoard(
       scrollLaneIntoView(el)
       return
     }
-    if (lens === 'all' && searchQuery === '' && activeTeamFilter === null) {
+    if (lens === 'all' && searchQuery === '' && activeTeamFilter === null && archetypeFilter === null) {
       pendingScrollLaneRef.current = null
     }
   }, [
@@ -1362,6 +1673,7 @@ function WorkflowsTabBoard(
     lens,
     searchQuery,
     activeTeamFilter,
+    archetypeFilter,
     expandedTaskBuckets,
     pendingScrollLaneRef,
     laneCardElsRef,
@@ -1381,6 +1693,7 @@ function WorkflowsTabBoard(
       setFocusedLaneId(laneId)
       if (!isVisible) {
         setLens('all')
+        setArchetypeFilter(null)
         setSearchQuery('')
         setTeamFilter(null)
         return
@@ -1941,7 +2254,7 @@ function WorkflowsTabBoard(
               : k.needsOperatorStart
                 ? html`
                     <span className="ln-doing" data-tone="warn">
-                      오프라인 상태 · Keeper를 기동하면 대기 ${k.queuedHoldingCount}건이 실행됩니다
+                      오프라인 · 대기 ${k.queuedHoldingCount}건
                     </span>
                   `
                 : html`
@@ -2031,17 +2344,186 @@ function WorkflowsTabBoard(
     `
   }
 
-  const renderLaneCard = (card: WorkflowLaneCard) => {
-    const pulse = PULSE_META[card.flowPulse]
-    // The lamps carry `running` and `blocked`; the pulse pill stays for what they do not say (attention, standby, dormant).
-    const flowActivity = laneActivity(card.keepers, turnView)
-    const isLive = card.flowPulse === 'running' || card.stageActivity.triggerActive || card.stageActivity.addonActive
+  const renderGroupChips = (card: WorkflowLaneCard) =>
+    card.groups.map((g) => {
+      const groupCardCount = laneCountByGroup.get(g) ?? 1
+      const isTeamFiltered = activeTeamFilter === g
+      if (groupCardCount > 1 || isTeamFiltered) {
+        const chipLabel = `팀:${g} · ${groupCardCount}개 흐름`
+        const lensSwitchHint = lens === 'all' || autoShowingAll ? '' : ' (전체 보기로 전환)'
+        return html`
+          <button
+            key=${g}
+            type="button"
+            className="ln-pill ln-pill--interactive tnum"
+            data-tone=${isTeamFiltered ? 'info' : undefined}
+            data-testid=${`lane-group-chip-${card.id}-${g}`}
+            aria-pressed=${isTeamFiltered}
+            aria-label=${`${chipLabel} (${isTeamFiltered ? '전체 기준 · 필터 해제' : '전체 기준 · 같은 팀 모아 보기'})`}
+            title=${isTeamFiltered ? `${g} 팀 필터 해제 (전체 기준 ${groupCardCount}개 흐름)` : `전체 기준 ${g} 팀 흐름 ${groupCardCount}개 모아 보기${lensSwitchHint}`}
+            onClick=${() => {
+              pendingScrollLaneRef.current = null
+              if (isTeamFiltered) {
+                setTeamFilter(null)
+              } else {
+                setTeamFilter(g)
+                setLens('all')
+                setSearchQuery('')
+              }
+            }}
+          >
+            ${chipLabel}
+          </button>
+        `
+      }
+      return html`<span key=${g} className="ln-pill">팀:${g}</span>`
+    })
+
+  const renderHeadControl = (
+    card: WorkflowLaneCard,
+    identity: ResolvedLaneIdentity,
+    size: LaneHeadSize,
+    isLive: boolean,
+    tone: 'info' | 'bad' | 'warn' | 'idle',
+  ) => {
+    const isOpen = openHeadEditorId === card.id
+    const stored = headOverrides[identity.anchorKey]
+    const headAssignment = autoHeadAssignments.get(card.id)
+    const displayCover = headAssignment ? headAssignment.displayCover : (identity.cover ?? identity.autoTheme)
+    const displayTheme = headAssignment ? headAssignment.theme : identity.autoTheme
+    const displaySeed = headAssignment ? headAssignment.posterSeed : `${card.id}::${card.title}`
+    const inheritedNote =
+      !identity.hasOverride && identity.inheritedPatchId !== null
+        ? `활성 패치 '${identity.inheritedPatchId}'의 설정을 상속 중입니다.`
+        : null
+    return html`
+      <div
+        className="ln-head-anchor"
+        onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          className=${`ln-head-trigger ln-head-trigger--${size}`}
+          data-testid=${`lane-head-btn-${card.id}`}
+          aria-haspopup="dialog"
+          aria-expanded=${isOpen}
+          aria-label=${`${card.title} 종류 · 대표 헤드 설정`}
+          title="클릭하여 레인 종류 · 대표 헤드 설정"
+          onClick=${() => setOpenHeadEditorId((cur) => (cur === card.id ? null : card.id))}
+        >
+          <${LaneHeadTile}
+            archetype=${identity.archetype}
+            topic=${identity.topic}
+            theme=${displayTheme}
+            seed=${displaySeed}
+            cover=${displayCover}
+            autoMode=${headAssignment?.autoMode}
+            size=${size}
+            live=${isLive}
+            tone=${tone}
+            alt=""
+          />
+        </button>
+        ${isOpen && html`
+          <${LaneHeadPopover}
+            testId=${`lane-head-popover-${card.id}`}
+            autoArchetype=${identity.autoArchetype}
+            currentArchetype=${identity.archetype}
+            explicitArchetype=${stored?.archetype ?? null}
+            currentCover=${identity.cover}
+            autoTheme=${identity.autoTheme}
+            topic=${identity.topic}
+            seed=${`${card.id}::${card.title}`}
+            hasOverride=${identity.hasOverride}
+            inheritedNote=${inheritedNote}
+            isAdmin=${isAdmin}
+            aiCoverAvailable=${knownPatchbay.aiCoverAvailable}
+            aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
+            aiGenerating=${aiGeneratingLaneId === card.id}
+            aiStatusNote=${aiNoteByLaneId[card.id] ?? null}
+            onGenerateAiCover=${patchbayTransport.generateLaneCover !== undefined
+              ? () => { void handleGenerateLaneAiCover(card, identity) }
+              : undefined}
+            onSelectArchetype=${(nextArch: LaneArchetype | null) =>
+              updateLaneHeadOverride(identity.anchorKey, (prev) => {
+                const next: { archetype?: LaneArchetype; cover?: string | null } = {}
+                if (prev && 'cover' in prev) next.cover = prev.cover
+                if (nextArch !== null) next.archetype = nextArch
+                return Object.keys(next).length > 0 ? next : null
+              })}
+            onSelectCover=${(nextCover: string | null) =>
+              updateLaneHeadOverride(identity.anchorKey, (prev) => {
+                const next: { archetype?: LaneArchetype; cover?: string | null } = {}
+                if (prev?.archetype !== undefined) next.archetype = prev.archetype
+                if (nextCover === null && identity.inheritedPatchId === null) {
+                  return Object.keys(next).length > 0 ? next : null
+                }
+                next.cover = nextCover
+                return next
+              })}
+            onResetAuto=${() => updateLaneHeadOverride(identity.anchorKey, () => null)}
+            onClose=${() => setOpenHeadEditorId(null)}
+          />
+        `}
+      </div>
+    `
+  }
+
+  const renderSpecStrip = (
+    card: WorkflowLaneCard,
+    identity: ResolvedLaneIdentity,
+    donePct: number,
+    pulse: { readonly label: string; readonly tone: 'info' | 'bad' | 'warn' | 'idle' },
+  ) => {
+    const archMeta = LANE_ARCHETYPE_META[identity.archetype]
+    const tierLabel = LANE_TIER_LABELS[identity.tier]
+    const isFlagship = identity.tier === 'flagship'
+    return html`
+      <dl
+        className=${`ln-spec-grid ${isFlagship ? 'ln-spec-grid--flagship' : 'ln-spec-grid--standard'}`}
+        data-testid=${`lane-spec-grid-${card.id}`}
+        aria-label="레인 요약 표"
+      >
+        <div className="ln-spec-cell">
+          <dt>종류</dt>
+          <dd>${archMeta.label} · ${tierLabel}</dd>
+        </div>
+        <div className="ln-spec-cell">
+          <dt>담당 · 팀</dt>
+          <dd className="tnum">
+            ${card.keepers.length}명${card.groups.length > 0 ? ` · ${card.groups.length}팀` : ''}
+          </dd>
+        </div>
+        <div className="ln-spec-cell ln-spec-cell--progress">
+          <dt>완료 · 진행률</dt>
+          <dd className="tnum">
+            ${card.taskCounts.total > 0
+              ? html`
+                  <span className="ln-spec-prog-wrap">
+                    <span className="ln-spec-prog-bar" aria-hidden="true">
+                      <span className="ln-spec-prog-fill" style=${{ width: `${donePct}%` }}></span>
+                    </span>
+                    <span>${donePct}% (${card.taskCounts.done}/${card.taskCounts.total})</span>
+                  </span>
+                `
+              : '작업 없음'}
+          </dd>
+        </div>
+        <div className="ln-spec-cell">
+          <dt>모듈 · 예약</dt>
+          <dd className="tnum">플러그인 ${card.modules.length} · 예약 ${card.schedules.length}</dd>
+        </div>
+        <div className="ln-spec-cell">
+          <dt>상태</dt>
+          <dd data-tone=${pulse.tone}>${pulse.label}</dd>
+        </div>
+      </dl>
+    `
+  }
+
+  const renderLaneCardBody = (card: WorkflowLaneCard, donePct: number) => {
     const drives = countTaskDrives(card.keepers, turnView)
     const driveSummary = taskDriveSummary(drives)
-    const keepersSeen = card.keepers.filter((k) => keeperActivity(k, turnView) !== 'unobserved').length
-    const donePct = card.taskCounts.total > 0
-      ? Math.round((card.taskCounts.done / card.taskCounts.total) * 100)
-      : 0
     const keepersKey = `keepers:${card.id}`
     const keepersUserExpanded = Boolean(expandedTaskBuckets[keepersKey])
     const hasSearch = searchQuery.trim() !== ''
@@ -2095,69 +2577,197 @@ function WorkflowsTabBoard(
     const hiddenUnassigned = card.unassignedTasks.length - visibleUnassigned.length
 
     return html`
+      ${(card.modules.length > 0 || card.laneSchedules.length > 0) && renderModulePipeline(card)}
+
+      ${card.keepers.length > 0
+        ? html`
+            <div className="ln-flow-table">
+              <div className="ln-flow-columns" aria-hidden="true">
+                <span>입력 · 트리거 / 대기열</span>
+                <span></span>
+                <span>담당 키퍼</span>
+                <span></span>
+                <span>담당 작업</span>
+              </div>
+              ${visibleKeepers.map((k) => renderSwimlaneRow(card, k))}
+              ${(hiddenKeeperCount > 0 || (keepersUserExpanded && !hasSearch && card.keepers.length > keepersVisibleLimit)) && html`
+                <button
+                  key="keepers-toggle"
+                  type="button"
+                  className=${`btn-ghost ln-wake-btn ln-more-btn${hiddenKeeperCount > 0 ? ' tnum' : ''}`}
+                  data-testid=${hiddenKeeperCount > 0 ? `lane-keepers-more-${card.id}` : `lane-keepers-less-${card.id}`}
+                  aria-expanded=${hiddenKeeperCount === 0}
+                  aria-label=${hiddenKeeperCount > 0 ? `${card.title} +${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}` : `${card.title} 작업자 접기`}
+                  onClick=${() => toggleTaskBucket(keepersKey)}
+                >
+                  ${hiddenKeeperCount > 0 ? `+${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}` : '작업자 접기'}
+                </button>
+              `}
+            </div>
+          `
+        : html`
+            <div className="ln-empty-slot">
+              <span>${card.modules.length > 0 ? describeModuleOnlyCard(card.modules) : '배치된 Keeper 없음'}</span>
+              ${canWrite && html`
+                <button
+                  type="button"
+                  className="btn-ghost ln-wake-btn"
+                  onClick=${() => setComposerInit({ goalId: card.goals[0]?.id })}
+                >
+                  ${card.modules.length > 0 ? '+ 구독 · Keeper 연결' : '+ Keeper 배치'}
+                </button>
+              `}
+            </div>
+          `}
+
+      ${card.unassignedTasks.length > 0 && html`
+        <div className="ln-unassigned-strip" aria-label="미할당 대기 Task">
+          <span className="ln-unassigned-label tnum">미할당 대기 Task (${card.unassignedTasks.length})</span>
+          <div className="ln-unassigned-list">
+            ${visibleUnassigned.map((task) => renderTaskChip(task))}
+            ${(hiddenUnassigned > 0 || (unassignedExpanded && card.unassignedTasks.length > UNASSIGNED_TASKS_LIMIT)) && html`
+              <button
+                key="unassigned-toggle"
+                type="button"
+                className=${`btn-ghost ln-wake-btn${hiddenUnassigned > 0 ? ' tnum' : ''}`}
+                data-testid=${hiddenUnassigned > 0 ? `lane-unassigned-more-${card.id}` : `lane-unassigned-less-${card.id}`}
+                aria-expanded=${hiddenUnassigned === 0}
+                aria-label=${hiddenUnassigned > 0 ? `${card.title} 미할당 Task +${hiddenUnassigned}건 더` : `${card.title} 미할당 Task 접기`}
+                onClick=${() => toggleTaskBucket(unassignedKey)}
+              >
+                ${hiddenUnassigned > 0 ? `+${hiddenUnassigned}건 더` : '접기'}
+              </button>
+            `}
+          </div>
+        </div>
+      `}
+
+      <footer
+        className="ln-goal-foot"
+        data-active=${card.stageActivity.goalAttention ? 'true' : 'false'}
+        aria-label="Goal 도달 및 검증"
+      >
+        <span className="ln-goal-foot-label">목표</span>
+        <div className="ln-goal-foot-body">
+          ${card.goals.length > 0
+            ? html`
+                <div className="ln-goal-list">
+                  ${card.goals.map((goal) => {
+                    const gTone = goalPhaseTone(goal.phase)
+                    return html`
+                      <button
+                        key=${goal.id}
+                        type="button"
+                        className="ln-goal-chip"
+                        data-tone=${gTone}
+                        data-testid=${`lane-goal-${goal.id}`}
+                        onClick=${() =>
+                          props.onNavigate(
+                            goal.phase === 'Awaiting_confirmation'
+                              ? ROUTE.workInbox
+                              : entityPath(ROUTE.workGoals, goal.id),
+                          )}
+                      >
+                        <span className="ln-node-top">
+                          <span className="ln-node-title">${goal.title}</span>
+                          <span className="ln-pill" data-tone=${gTone}>${goalPhaseLabel(goal.phase)}</span>
+                        </span>
+                        ${goal.measureText && html`<span className="ln-node-sub">${goal.measureText}</span>`}
+                        ${goal.phase === 'Awaiting_confirmation' && html`
+                          <span className="ln-goal-cta">최종 확인 대기 · Inbox에서 확정 →</span>
+                        `}
+                      </button>
+                    `
+                  })}
+                </div>
+              `
+            : card.taskCounts.total === 0
+              ? html`<span className="ln-goal-solo">단독 실행</span>`
+              : html`<span className="ln-goal-solo">Goal 미연결</span>`}
+
+          ${card.taskCounts.total > 0 && html`
+            <div className="ln-goal-progress">
+              <div className="ln-node-top tnum">
+                <span>Task 진행</span>
+                <span>${card.taskCounts.done}/${card.taskCounts.total} (${donePct}%)</span>
+              </div>
+              <div className="ln-progress" aria-hidden="true">
+                <div className="ln-progress-bar" style=${{ width: `${donePct}%` }}></div>
+              </div>
+              ${(card.taskCounts.inProgress > 0 || drives.moving > 0 || drives.unknown > 0) && html`
+                <span className="ln-goal-moving tnum" data-moving=${driveSummary.light === 'pulse' ? 'true' : 'false'}>
+                  <${GateLed} light=${driveSummary.light} />
+                  ${driveSummary.text}
+                </span>
+              `}
+              <span className="ln-node-sub tnum">
+                대기 ${card.taskCounts.todo} · 진행 ${card.taskCounts.inProgress} · 검증대기 ${card.taskCounts.awaitingVerification} · 완료 ${card.taskCounts.done}
+              </span>
+            </div>
+          `}
+        </div>
+      </footer>
+    `
+  }
+
+  const renderPrimaryLaneCard = ({ card, identity }: { readonly card: WorkflowLaneCard; readonly identity: ResolvedLaneIdentity }) => {
+    const pulse = PULSE_META[card.flowPulse]
+    // The lamps carry `running` and `blocked`; the pulse pill stays for what they do not say (attention, standby, dormant).
+    const flowActivity = laneActivity(card.keepers, turnView)
+    const isLive = card.flowPulse === 'running' || card.stageActivity.triggerActive || card.stageActivity.addonActive
+    const keepersSeen = card.keepers.filter((k) => keeperActivity(k, turnView) !== 'unobserved').length
+    const donePct = card.taskCounts.total > 0
+      ? Math.round((card.taskCounts.done / card.taskCounts.total) * 100)
+      : 0
+    const archMeta = LANE_ARCHETYPE_META[identity.archetype]
+    const isFlagship = identity.tier === 'flagship'
+
+    return html`
       <article
         key=${card.id}
         ref=${(el: HTMLElement | null) => {
           if (el) laneCardElsRef.current.set(card.id, el)
           else laneCardElsRef.current.delete(card.id)
         }}
-        className="ln-card"
+        className=${`ln-card ln-card--${identity.tier}`}
         data-testid="lane-workflow-card"
+        data-tier=${identity.tier}
+        data-archetype=${identity.archetype}
         data-pulse=${card.flowPulse}
         data-live=${isLive ? 'true' : 'false'}
         data-focused=${focusedLaneId === card.id ? 'true' : 'false'}
       >
-        <header className="ln-card-head">
-          <div className="ln-card-head-left">
-            ${flowActivity !== null && html`
-              <${ModuleLamps}
-                activity=${flowActivity}
-                fault=${card.hasBlocker ? 'err' : 'none'}
-                turning=${{ count: card.keepers.filter((k) => keeperActivity(k, turnView) === 'turning').length, of: keepersSeen }}
-                faultLabel="막힘"
-              />
-            `}
-            ${(flowActivity === null || (card.flowPulse !== 'running' && card.flowPulse !== 'blocked')) && html`
-              <span className="ln-pill" data-tone=${pulse.tone}>${pulse.label}</span>
-            `}
-            <h2 className="ln-card-title">${card.title}</h2>
-            <div className="ln-card-meta">
-              ${card.groups.map((g) => {
-                const groupCardCount = laneCountByGroup.get(g) ?? 1
-                const isTeamFiltered = activeTeamFilter === g
-                if (groupCardCount > 1 || isTeamFiltered) {
-                  const chipLabel = `팀:${g} · ${groupCardCount}개 흐름`
-                  const lensSwitchHint = lens === 'all' || autoShowingAll ? '' : ' (전체 보기로 전환)'
-                  return html`
-                    <button
-                      key=${g}
-                      type="button"
-                      className="ln-pill ln-pill--interactive tnum"
-                      data-tone=${isTeamFiltered ? 'info' : undefined}
-                      data-testid=${`lane-group-chip-${card.id}-${g}`}
-                      aria-pressed=${isTeamFiltered}
-                      aria-label=${`${chipLabel} (${isTeamFiltered ? '전체 기준 · 필터 해제' : '전체 기준 · 같은 팀 모아 보기'})`}
-                      title=${isTeamFiltered ? `${g} 팀 필터 해제 (전체 기준 ${groupCardCount}개 흐름)` : `전체 기준 ${g} 팀 흐름 ${groupCardCount}개 모아 보기${lensSwitchHint}`}
-                      onClick=${() => {
-                        pendingScrollLaneRef.current = null
-                        if (isTeamFiltered) {
-                          setTeamFilter(null)
-                        } else {
-                          setTeamFilter(g)
-                          setLens('all')
-                          setSearchQuery('')
-                        }
-                      }}
-                    >
-                      ${chipLabel}
-                    </button>
-                  `
-                }
-                return html`<span key=${g} className="ln-pill">팀:${g}</span>`
-              })}
-              ${card.runIds.map((r) => html`<span key=${r} className="ln-pill mono">run:${r}</span>`)}
-              ${card.stageActivity.addonActive && html`<span className="ln-pill" data-tone="warn">새 관측 대기</span>`}
-              ${card.stageActivity.goalAttention && html`<span className="ln-pill" data-tone="warn">검증 · 확인 필요</span>`}
+        <header className=${`ln-card-head ln-card-head--${identity.tier}`}>
+          <div className="ln-card-head-main">
+            ${renderHeadControl(card, identity, isFlagship ? 'flagship' : 'standard', isLive, pulse.tone)}
+            <div className="ln-card-head-copy">
+              <div className="ln-card-title-row">
+                <span className="ln-pill ln-arch-pill" data-archetype=${identity.archetype}>
+                  ${isFlagship ? `${archMeta.label} · 대형` : archMeta.label}
+                </span>
+                ${identity.hasOverride && html`
+                  <span className="ln-pill ln-override-pill" title="사용자가 직접 지정한 레인 종류/헤드">수동 지정</span>
+                `}
+                ${flowActivity !== null && html`
+                  <${ModuleLamps}
+                    activity=${flowActivity}
+                    fault=${card.hasBlocker ? 'err' : 'none'}
+                    turning=${{ count: card.keepers.filter((k) => keeperActivity(k, turnView) === 'turning').length, of: keepersSeen }}
+                    faultLabel="막힘"
+                  />
+                `}
+                ${(flowActivity === null || (card.flowPulse !== 'running' && card.flowPulse !== 'blocked')) && html`
+                  <span className="ln-pill" data-tone=${pulse.tone}>${pulse.label}</span>
+                `}
+                <h2 className=${`ln-card-title ${isFlagship ? 'ln-card-title--flagship' : ''}`}>${card.title}</h2>
+              </div>
+              <div className="ln-card-meta">
+                ${renderGroupChips(card)}
+                ${card.runIds.map((r) => html`<span key=${r} className="ln-pill mono">run:${r}</span>`)}
+                ${card.stageActivity.addonActive && html`<span className="ln-pill" data-tone="warn">새 관측 대기</span>`}
+                ${card.stageActivity.goalAttention && html`<span className="ln-pill" data-tone="warn">검증 · 확인 필요</span>`}
+              </div>
+              ${renderSpecStrip(card, identity, donePct, pulse)}
             </div>
           </div>
           <div className="ln-card-actions">
@@ -2178,136 +2788,118 @@ function WorkflowsTabBoard(
           </div>
         </header>
 
-        ${(card.modules.length > 0 || card.laneSchedules.length > 0) && renderModulePipeline(card)}
+        ${renderLaneCardBody(card, donePct)}
+      </article>
+    `
+  }
 
-        ${card.keepers.length > 0
-          ? html`
-              <div className="ln-flow-table">
-                <div className="ln-flow-columns" aria-hidden="true">
-                  <span>1. 입구 · 트리거 / 대기 큐</span>
-                  <span></span>
-                  <span>2. 작업자 · 누가 / 어디서 / 지금 무엇을</span>
-                  <span></span>
-                  <span>3. 맡은 Task · 진행</span>
-                </div>
-                ${visibleKeepers.map((k) => renderSwimlaneRow(card, k))}
-                ${(hiddenKeeperCount > 0 || (keepersUserExpanded && !hasSearch && card.keepers.length > keepersVisibleLimit)) && html`
-                  <button
-                    key="keepers-toggle"
-                    type="button"
-                    className=${`btn-ghost ln-wake-btn ln-more-btn${hiddenKeeperCount > 0 ? ' tnum' : ''}`}
-                    data-testid=${hiddenKeeperCount > 0 ? `lane-keepers-more-${card.id}` : `lane-keepers-less-${card.id}`}
-                    aria-expanded=${hiddenKeeperCount === 0}
-                    aria-label=${hiddenKeeperCount > 0 ? `${card.title} +${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}` : `${card.title} 작업자 접기`}
-                    onClick=${() => toggleTaskBucket(keepersKey)}
-                  >
-                    ${hiddenKeeperCount > 0 ? `+${hiddenKeeperCount}명 작업자 더 보기${hiddenKeeperSuffix}` : '작업자 접기'}
-                  </button>
-                `}
-              </div>
-            `
-          : html`
-              <div className="ln-empty-slot">
-                <span>${card.modules.length > 0 ? describeModuleOnlyCard(card.modules) : '배치된 Keeper 없음'}</span>
-                ${canWrite && html`
-                  <button
-                    type="button"
-                    className="btn-ghost ln-wake-btn"
-                    onClick=${() => setComposerInit({ goalId: card.goals[0]?.id })}
-                  >
-                    ${card.modules.length > 0 ? '+ 구독 · Keeper 연결' : '+ Keeper 배치'}
-                  </button>
-                `}
-              </div>
+  const renderSlimLaneRow = ({ card, identity }: { readonly card: WorkflowLaneCard; readonly identity: ResolvedLaneIdentity }) => {
+    const pulse = PULSE_META[card.flowPulse]
+    const isLive = card.flowPulse === 'running' || card.stageActivity.triggerActive || card.stageActivity.addonActive
+    const donePct = card.taskCounts.total > 0
+      ? Math.round((card.taskCounts.done / card.taskCounts.total) * 100)
+      : 0
+    const archMeta = LANE_ARCHETYPE_META[identity.archetype]
+    const hasSearch = searchQuery.trim() !== ''
+    const isSlimExpanded = Boolean(expandedSlimLanes[card.id]) || hasSearch
+    const primarySchedule = card.laneSchedules[0] ?? card.schedules[0] ?? null
+    const cadenceLabel = primarySchedule !== null
+      ? scheduleRepeatText(primarySchedule)
+      : card.modules.length > 0
+        ? `플러그인 ${card.modules.length}`
+        : '자율'
+
+    return html`
+      <article
+        key=${card.id}
+        ref=${(el: HTMLElement | null) => {
+          if (el) laneCardElsRef.current.set(card.id, el)
+          else laneCardElsRef.current.delete(card.id)
+        }}
+        className="ln-card ln-card--slim"
+        data-testid="lane-workflow-card"
+        data-tier="slim"
+        data-archetype=${identity.archetype}
+        data-pulse=${card.flowPulse}
+        data-live=${isLive ? 'true' : 'false'}
+        data-focused="false"
+        data-expanded=${isSlimExpanded ? 'true' : 'false'}
+      >
+        <div className="ln-slim-row">
+          <div className="ln-slim-cell ln-slim-cell--head">
+            ${renderHeadControl(card, identity, 'slim', isLive, pulse.tone)}
+            <h2 className="ln-card-title ln-card-title--slim" title=${card.title}>${card.title}</h2>
+          </div>
+          <div className="ln-slim-cell ln-slim-cell--arch">
+            <span className="ln-pill ln-arch-pill" data-archetype=${identity.archetype}>${archMeta.label}</span>
+            ${identity.hasOverride && html`
+              <span className="ln-pill ln-override-pill" title="수동 지정됨">수동</span>
             `}
-
-        ${card.unassignedTasks.length > 0 && html`
-          <div className="ln-unassigned-strip" aria-label="미할당 대기 Task">
-            <span className="ln-unassigned-label tnum">미할당 대기 Task (${card.unassignedTasks.length})</span>
-            <div className="ln-unassigned-list">
-              ${visibleUnassigned.map((task) => renderTaskChip(task))}
-              ${(hiddenUnassigned > 0 || (unassignedExpanded && card.unassignedTasks.length > UNASSIGNED_TASKS_LIMIT)) && html`
-                <button
-                  key="unassigned-toggle"
-                  type="button"
-                  className=${`btn-ghost ln-wake-btn${hiddenUnassigned > 0 ? ' tnum' : ''}`}
-                  data-testid=${hiddenUnassigned > 0 ? `lane-unassigned-more-${card.id}` : `lane-unassigned-less-${card.id}`}
-                  aria-expanded=${hiddenUnassigned === 0}
-                  aria-label=${hiddenUnassigned > 0 ? `${card.title} 미할당 Task +${hiddenUnassigned}건 더` : `${card.title} 미할당 Task 접기`}
-                  onClick=${() => toggleTaskBucket(unassignedKey)}
-                >
-                  ${hiddenUnassigned > 0 ? `+${hiddenUnassigned}건 더` : '접기'}
-                </button>
-              `}
-            </div>
+          </div>
+          <div className="ln-slim-cell ln-slim-cell--who">
+            ${renderGroupChips(card)}
+            ${card.keepers.map((k) => html`
+              <span
+                key=${k.name}
+                className="ln-slim-keeper"
+                data-testid=${isSlimExpanded ? undefined : `lane-keeper-${k.name}`}
+              >
+                <span className="ln-badge-deco" aria-hidden="true">
+                  <${KeeperBadge} id=${k.name} size="sm" variant="sigil" title="" beat=${k.running} />
+                </span>
+                ${k.actorKind === 'keeper'
+                  ? html`
+                      <button
+                        type="button"
+                        className="ln-actor-link ln-slim-keeper-link"
+                        onClick=${() => props.onNavigate(keeperPath(k.name, 'chat'))}
+                      >
+                        ${k.name}
+                      </button>
+                    `
+                  : html`<span className="ln-slim-keeper-name mono">${k.name}</span>`}
+              </span>
+            `)}
+            ${card.keepers.length === 0 && card.modules.length > 0 && html`
+              <span className="ln-slim-muted">독립 모듈 ${card.modules.length}개</span>
+            `}
+          </div>
+          <div className="ln-slim-cell ln-slim-cell--status">
+            <span className="ln-pill" data-tone=${pulse.tone}>${pulse.label}</span>
+            <span className="ln-slim-muted tnum">${cadenceLabel}</span>
+          </div>
+          <div className="ln-slim-cell ln-slim-cell--tasks">
+            <span className="ln-slim-task-count tnum">
+              ${card.taskCounts.total > 0 ? `${card.taskCounts.done}/${card.taskCounts.total}` : '—'}
+            </span>
+            ${canWrite && html`
+              <button
+                type="button"
+                className="btn-ghost ln-wake-btn"
+                onClick=${() => setComposerInit({ keeper: card.keepers.find((k) => k.actorKind === 'keeper')?.name, goalId: card.goals[0]?.id })}
+              >
+                + 작업 · 예약
+              </button>
+            `}
+          </div>
+          <div className="ln-slim-cell ln-slim-cell--toggle">
+            <button
+              type="button"
+              className="btn-ghost ln-wake-btn ln-slim-toggle"
+              data-testid=${`lane-slim-expand-${card.id}`}
+              aria-expanded=${isSlimExpanded}
+              onClick=${() =>
+                setExpandedSlimLanes((prev) => ({ ...prev, [card.id]: !prev[card.id] }))}
+            >
+              ${isSlimExpanded ? '접기 ▴' : '펼치기 ▾'}
+            </button>
+          </div>
+        </div>
+        ${isSlimExpanded && html`
+          <div className="ln-slim-detail">
+            ${renderLaneCardBody(card, donePct)}
           </div>
         `}
-
-        <footer
-          className="ln-goal-foot"
-          data-active=${card.stageActivity.goalAttention ? 'true' : 'false'}
-          aria-label="Goal 도달 및 검증"
-        >
-          <span className="ln-goal-foot-label">4. 도달 · Goal & 검증</span>
-          <div className="ln-goal-foot-body">
-            ${card.goals.length > 0
-              ? html`
-                  <div className="ln-goal-list">
-                    ${card.goals.map((goal) => {
-                      const gTone = goalPhaseTone(goal.phase)
-                      return html`
-                        <button
-                          key=${goal.id}
-                          type="button"
-                          className="ln-goal-chip"
-                          data-tone=${gTone}
-                          data-testid=${`lane-goal-${goal.id}`}
-                          onClick=${() =>
-                            props.onNavigate(
-                              goal.phase === 'Awaiting_confirmation'
-                                ? ROUTE.workInbox
-                                : entityPath(ROUTE.workGoals, goal.id),
-                            )}
-                        >
-                          <span className="ln-node-top">
-                            <span className="ln-node-title">${goal.title}</span>
-                            <span className="ln-pill" data-tone=${gTone}>${goalPhaseLabel(goal.phase)}</span>
-                          </span>
-                          ${goal.measureText && html`<span className="ln-node-sub">${goal.measureText}</span>`}
-                          ${goal.phase === 'Awaiting_confirmation' && html`
-                            <span className="ln-goal-cta">최종 확인 대기 · Inbox에서 확정 →</span>
-                          `}
-                        </button>
-                      `
-                    })}
-                  </div>
-                `
-              : card.taskCounts.total === 0
-                ? html`<span className="ln-goal-solo">Goal · Task 없이 단독 동작 중</span>`
-                : html`<span className="ln-goal-solo">연결된 Goal 없음 (단독 Task 흐름)</span>`}
-
-            ${card.taskCounts.total > 0 && html`
-              <div className="ln-goal-progress">
-                <div className="ln-node-top tnum">
-                  <span>Task 진행</span>
-                  <span>${card.taskCounts.done}/${card.taskCounts.total} (${donePct}%)</span>
-                </div>
-                <div className="ln-progress" aria-hidden="true">
-                  <div className="ln-progress-bar" style=${{ width: `${donePct}%` }}></div>
-                </div>
-                ${(card.taskCounts.inProgress > 0 || drives.moving > 0 || drives.unknown > 0) && html`
-                  <span className="ln-goal-moving tnum" data-moving=${driveSummary.light === 'pulse' ? 'true' : 'false'}>
-                    <${GateLed} light=${driveSummary.light} />
-                    ${driveSummary.text}
-                  </span>
-                `}
-                <span className="ln-node-sub tnum">
-                  대기 ${card.taskCounts.todo} · 진행 ${card.taskCounts.inProgress} · 검증대기 ${card.taskCounts.awaitingVerification} · 완료 ${card.taskCounts.done}
-                </span>
-              </div>
-            `}
-          </div>
-        </footer>
       </article>
     `
   }
@@ -2325,13 +2917,39 @@ function WorkflowsTabBoard(
     )
 
   return html`
-    <section className="ln-root" data-workspace="lanes" data-testid="lanes-workflows-root" aria-label="Lanes 워크플로우 보드">
+    <section
+      className="ln-root"
+      data-workspace="lanes"
+      data-testid="lanes-workflows-root"
+      aria-label="Lanes 워크플로우 보드"
+      onClick=${() => {
+        if (openHeadEditorId !== null) setOpenHeadEditorId(null)
+      }}
+    >
       <header className="ln-hero">
-        <div>
-          <h1 className="ln-hero-title">Lanes · 실시간 작업 흐름</h1>
-          <p className="ln-hero-sub">
-            지금 누가 · 어디서 · 어떤 Task와 Goal을 향해 움직이는지, 예약 · 지령 · Add-on 구독 · 대기 큐와 함께 한눈에 봅니다.
-          </p>
+        <div className="ln-hero-left">
+          <h1 className="ln-hero-title">Lanes</h1>
+          <div className="ln-view-switch" role="group" aria-label="보기 전환">
+            <button
+              type="button"
+              className="ln-view-btn"
+              data-testid="lanes-view-patchbay"
+              aria-pressed=${viewMode === 'patchbay'}
+              onClick=${() => setViewMode('patchbay')}
+            >
+              <span className="ln-view-dot" aria-hidden="true"></span>
+              패치베이
+            </button>
+            <button
+              type="button"
+              className="ln-view-btn"
+              data-testid="lanes-view-flows"
+              aria-pressed=${viewMode === 'flows'}
+              onClick=${() => setViewMode('flows')}
+            >
+              목록
+            </button>
+          </div>
         </div>
         <div className="ln-hero-actions">
           ${canWrite && html`
@@ -2341,19 +2959,37 @@ function WorkflowsTabBoard(
               data-testid="lanes-create-workflow-btn"
               onClick=${() => setComposerInit({})}
             >
-              + 새 작업 흐름 만들기
+              + FLOW
             </button>
           `}
           <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.lanesAddons)}>
-            Add-on 모듈 랙
+            Add-ons
           </button>
-          <${RefreshButton} onRefresh=${() => loadAll('manual')} />
+          <${RefreshButton}
+            onRefresh=${() => {
+              if (viewMode === 'patchbay') setPatchbayRefreshToken((n) => n + 1)
+              return loadAll('manual')
+            }}
+          />
         </div>
       </header>
 
+      ${viewMode === 'patchbay'
+        ? html`
+            <${PatchbayRack}
+              isAdmin=${isAdmin}
+              canWrite=${canWrite}
+              goals=${goals}
+              keeperNames=${mergedKeepers.map((k) => k.name)}
+              refreshToken=${patchbayRefreshToken}
+              transport=${patchbayTransport}
+              onSnapshotChange=${handlePatchbaySnapshotChange}
+            />
+          `
+        : html`
       ${sourceWarnings.length > 0 && html`
         <div className="ap-error" role="alert" data-testid="lanes-source-warnings">
-          일부 상태를 읽지 못했습니다: ${sourceWarnings.join(' · ')}
+          ${sourceWarnings.join(' · ')}
         </div>
       `}
 
@@ -2520,44 +3156,77 @@ function WorkflowsTabBoard(
 
       ${showFilterBar && html`
         <div className="ln-filter-bar" data-testid="lanes-filter-bar" role="region" aria-label="흐름 필터 및 검색">
-          <div className="ln-lens-group" role="group" aria-label="흐름 보기 기준">
-            <button
-              type="button"
-              className="ln-lens-btn"
-              data-testid="lanes-lens-active"
-              aria-pressed=${lens === 'active'}
-              onClick=${() => {
-                pendingScrollLaneRef.current = null
-                setLens('active')
-              }}
-            >
-              활성 흐름 <span className="tnum">${lensCounts.active}</span>
-            </button>
-            <button
-              type="button"
-              className="ln-lens-btn"
-              data-testid="lanes-lens-blocked"
-              data-tone=${lensCounts.blocked > 0 ? 'warn' : undefined}
-              aria-pressed=${lens === 'blocked'}
-              onClick=${() => {
-                pendingScrollLaneRef.current = null
-                setLens('blocked')
-              }}
-            >
-              막힘 · 주의 <span className="tnum">${lensCounts.blocked}</span>
-            </button>
-            <button
-              type="button"
-              className="ln-lens-btn"
-              data-testid="lanes-lens-all"
-              aria-pressed=${lens === 'all'}
-              onClick=${() => {
-                pendingScrollLaneRef.current = null
-                setLens('all')
-              }}
-            >
-              전체 <span className="tnum">${lensCounts.all}</span>
-            </button>
+          <div className="ln-filter-left">
+            <div className="ln-lens-group" role="group" aria-label="흐름 보기 기준">
+              <button
+                type="button"
+                className="ln-lens-btn"
+                data-testid="lanes-lens-active"
+                aria-pressed=${lens === 'active'}
+                onClick=${() => {
+                  pendingScrollLaneRef.current = null
+                  setLens('active')
+                }}
+              >
+                활성 흐름 <span className="tnum">${lensCounts.active}</span>
+              </button>
+              <button
+                type="button"
+                className="ln-lens-btn"
+                data-testid="lanes-lens-blocked"
+                data-tone=${lensCounts.blocked > 0 ? 'warn' : undefined}
+                aria-pressed=${lens === 'blocked'}
+                onClick=${() => {
+                  pendingScrollLaneRef.current = null
+                  setLens('blocked')
+                }}
+              >
+                막힘 · 주의 <span className="tnum">${lensCounts.blocked}</span>
+              </button>
+              <button
+                type="button"
+                className="ln-lens-btn"
+                data-testid="lanes-lens-all"
+                aria-pressed=${lens === 'all'}
+                onClick=${() => {
+                  pendingScrollLaneRef.current = null
+                  setLens('all')
+                }}
+              >
+                전체 <span className="tnum">${lensCounts.all}</span>
+              </button>
+            </div>
+            ${snapshot.lanes.length > 0 && html`
+              <div className="ln-arch-filter" role="group" aria-label="레인 종류 필터">
+                <button
+                  type="button"
+                  className="ln-arch-filter-btn"
+                  data-testid="lanes-arch-all"
+                  aria-pressed=${archetypeFilter === null}
+                  onClick=${() => {
+                    pendingScrollLaneRef.current = null
+                    setArchetypeFilter(null)
+                  }}
+                >
+                  전체
+                </button>
+                ${LANE_ARCHETYPES.map((meta) => html`
+                  <button
+                    key=${meta.id}
+                    type="button"
+                    className="ln-arch-filter-btn"
+                    data-testid=${`lanes-arch-${meta.id}`}
+                    aria-pressed=${archetypeFilter === meta.id}
+                    onClick=${() => {
+                      pendingScrollLaneRef.current = null
+                      setArchetypeFilter((cur) => (cur === meta.id ? null : meta.id))
+                    }}
+                  >
+                    ${meta.label}
+                  </button>
+                `)}
+              </div>
+            `}
           </div>
           <div className="ln-filter-right">
             ${activeTeamFilter !== null && html`
@@ -2631,7 +3300,7 @@ function WorkflowsTabBoard(
               <div className="ap-card" data-testid="lanes-empty-state">
                 <p className="ap-muted">
                   ${anyInitialLoading
-                    ? '작업 흐름 상태를 불러오는 중입니다…'
+                    ? '로딩 중…'
                     : sourceWarnings.length > 0
                       ? '일부 원본 데이터를 읽지 못해 작업 흐름을 완전히 표시할 수 없습니다. 새로고침으로 다시 시도하세요.'
                       : searchQuery.trim() !== ''
@@ -2685,6 +3354,7 @@ function WorkflowsTabBoard(
                     className="btn-ghost"
                     onClick=${() => {
                       setLens('all')
+                      setArchetypeFilter(null)
                       setSearchQuery('')
                       setTeamFilter(null)
                     }}
@@ -2693,7 +3363,46 @@ function WorkflowsTabBoard(
                   </button>
                 </div>
               `
-            : visibleLanes.map(renderLaneCard)}
+            : html`
+                ${primaryLaneEntries.length > 0 && html`
+                  <section
+                    className="ln-zone ln-zone--primary"
+                    data-testid="lanes-zone-primary"
+                    aria-label="주요 캠페인 · 팀 파이프라인 구획"
+                  >
+                    <header className="ln-zone-head">
+                      <span className="ln-zone-name">주요 캠페인 · 팀 파이프라인 구획</span>
+                      <span className="ln-zone-count tnum">${primaryLaneEntries.length}개 흐름</span>
+                    </header>
+                    <div className="ln-zone-list">
+                      ${primaryLaneEntries.map(renderPrimaryLaneCard)}
+                    </div>
+                  </section>
+                `}
+                ${compactLaneEntries.length > 0 && html`
+                  <section
+                    className="ln-zone ln-zone--compact"
+                    data-testid="lanes-zone-compact"
+                    aria-label="상시 관측 · 단독 흐름 구획"
+                  >
+                    <header className="ln-zone-head">
+                      <span className="ln-zone-name">상시 관측 · 단독 흐름 구획</span>
+                      <span className="ln-zone-count tnum">${compactLaneEntries.length}개 흐름</span>
+                    </header>
+                    <div className="ln-slim-table" role="region" aria-label="상시 관측 · 단독 흐름 표">
+                      <div className="ln-slim-table-head" aria-hidden="true">
+                        <span>대표 헤드 · 레인</span>
+                        <span>종류</span>
+                        <span>담당 · 대상</span>
+                        <span>주기 · 상태</span>
+                        <span>작업</span>
+                        <span>상세</span>
+                      </div>
+                      ${compactLaneEntries.map(renderSlimLaneRow)}
+                    </div>
+                  </section>
+                `}
+              `}
       </div>
 
       ${(snapshot.unassignedGoals.length > 0 || snapshot.idleKeepers.length > 0 || visibleDisconnectedSessions.length > 0) && html`
@@ -2822,6 +3531,7 @@ function WorkflowsTabBoard(
             </section>
           `}
         </div>
+      `}
       `}
     </section>
   `

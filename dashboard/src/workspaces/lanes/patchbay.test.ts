@@ -1,0 +1,3143 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { h } from '../../lib/html'
+import { err, ok } from '../../lib/result'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { resourceCache } from '../../core/resource-cache'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { SUBSCRIPTIONS_PATH } from '../runtime/addon-subscriptions'
+import { shellToasts } from '../../shell/shell-state'
+import {
+  BAUHAUS_POSTER_PALETTES,
+  computePosterVariation,
+} from './lane-generative-poster'
+import {
+  AI_COVER_EXHAUSTED_NOTE,
+  AI_COVER_UNAVAILABLE_STATUS,
+  BUILT_IN_LANE_COVERS,
+  isAiCoverQuotaExhausted,
+  LaneHeadTile,
+  resetAiCoverSessionForTest,
+  resolveLaneCoverSrc,
+} from './lane-head-tile'
+import {
+  assignAutoLaneHeads,
+  BUILT_IN_COVER_SLUGS,
+  classifyPatchArchetype,
+  classifyPatchScaleTier,
+  classifyWorkflowLaneArchetype,
+  classifyWorkflowLaneScaleTier,
+  detectLaneCoverTheme,
+  detectLaneTopicDomain,
+  isPosterCoverSlug,
+  isValidLaneCover,
+  LANE_HEAD_OVERRIDES_STORAGE_KEY,
+  laneAnchorKey,
+  loadLaneHeadOverrides,
+  nextPosterCoverSlug,
+  normalizeLaneCover,
+  resolveWorkflowLaneIdentity,
+  saveLaneHeadOverrides,
+} from './lane-identity'
+import type { LaneKeeperNode, WorkflowLaneCard } from './lanes-model'
+import { computeCableGeometry } from './patchbay-cables-svg'
+import {
+  buildFlowSummaryChips,
+  canConnectJacks,
+  classifyCableSignal,
+  classifyCableTemporalState,
+  encodeFilterExpr,
+  encodeGateExpr,
+  encodeHookPoint,
+  evaluateGateState,
+  filterPatchByGoal,
+  formatLastActivityKo,
+  formatRelativeTimeKo,
+  humanHookPointLabel,
+  humanHookScopeLabel,
+  LIVE_SIGNAL_WINDOW_SEC,
+  parseFilterExpr,
+  parseGateExpr,
+  parseHookPoint,
+  patchRequiresOperatorAuthority,
+  renderPatchToml,
+  validatePatchSlug,
+  type PatchbayCable,
+  type PatchbayPatch,
+  type PatchbaySnapshot,
+  type PatchbayUtility,
+} from './patchbay-model'
+import { PatchbayRack } from './patchbay-rack'
+import {
+  PATCHBAY_PRESETS,
+  buildPresetPreviewGroups,
+  findPatchbayPreset,
+} from './patchbay-presets'
+import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
+import { WorkflowsTab } from './workflows-tab'
+
+function makeUtilities(): readonly PatchbayUtility[] {
+  return [
+    {
+      id: 'release-join',
+      kind: 'JOIN',
+      slots: ['build', 'qa', 'docs'],
+      gate: null,
+      branches: [],
+      joinProgress: [
+        {
+          subjectKey: 'task-42',
+          arrivedSlots: ['build', 'qa'],
+          requiredSlots: ['build', 'qa', 'docs'],
+          arrivedCount: 2,
+          requiredCount: 3,
+        },
+      ],
+    },
+    {
+      id: 'review-gate',
+      kind: 'GATE',
+      slots: [],
+      gate: 'group_has_idle:reviewers',
+      branches: [],
+      joinProgress: [],
+    },
+    {
+      id: 'verdict-switch',
+      kind: 'SWITCH',
+      slots: [],
+      gate: null,
+      branches: ['ok=verdict:approved', 'fix=verdict:rejected'],
+      joinProgress: [],
+    },
+  ]
+}
+
+function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean }): PatchbaySnapshot {
+  const patch: PatchbayPatch = {
+    id: 'build-review-loop',
+    name: 'Build Review Loop',
+    description: '',
+    enabled: true,
+    operatorAuthority: overrides?.operatorAuthority ?? false,
+    toml: '',
+    utilities: makeUtilities(),
+    cables: [
+      {
+        id: 'submit-to-gate',
+        fromJack: 'group:builders.out.task_submitted',
+        toJack: 'utility:review-gate.in.trigger',
+        wake: 'NOW',
+        whenFilter: 'has_ref:task',
+        excludeActor: true,
+        gate: null,
+        lastDigest: 'rev-a1',
+      },
+      {
+        id: 'gate-to-review',
+        fromJack: 'utility:review-gate.out.fire',
+        toJack: 'group:reviewers.in.dispatch_one',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: true,
+        gate: null,
+        lastDigest: 'rev-a1',
+      },
+      {
+        id: 'reject-to-builders',
+        fromJack: 'group:reviewers.out.verdict_rejected',
+        toJack: 'group:builders.in.route_owner',
+        wake: 'NOW',
+        whenFilter: 'verdict:rejected',
+        excludeActor: true,
+        gate: null,
+        lastDigest: null,
+      },
+      {
+        id: 'stalled-escalate',
+        fromJack: 'group:builders.out.stalled',
+        toJack: 'group:reviewers.in.quorum:2',
+        wake: 'AT_TICK',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-stall',
+      },
+      {
+        id: 'tool-to-refresh',
+        fromJack: 'tool:masc_transition.out.succeeded',
+        toJack: 'addon:run1/wkbl.in.refresh',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-t9',
+      },
+      {
+        id: 'addon-to-join',
+        fromJack: 'addon:run1/wkbl.out.summary',
+        toJack: 'utility:release-join.in.slot:qa',
+        wake: 'CARRY',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+    ],
+    inserts: overrides?.operatorAuthority
+      ? [{
+          id: 'schema-guard',
+          scope: 'group:builders',
+          point: 'before_tool:masc_transition',
+          addon: 'run1/policy:check',
+          gate: 'approval_clear',
+        }]
+      : [],
+  }
+  return {
+    groups: [
+      {
+        id: 'builders',
+        name: 'builders',
+        description: 'Build pool',
+        instructions: '',
+        goals: ['g-alpha'],
+        members: [
+          { name: 'b-1', status: 'BUSY' },
+          { name: 'b-2', status: 'IDLE' },
+        ],
+        inboxDepth: 0,
+        inboxItems: [],
+      },
+      {
+        id: 'reviewers',
+        name: 'reviewers',
+        description: 'Review pool',
+        instructions: '',
+        goals: ['g-alpha', 'g-beta'],
+        members: [
+          { name: 'r-1', status: 'IDLE' },
+          { name: 'r-2', status: 'BUSY' },
+        ],
+        inboxDepth: 2,
+        inboxItems: [
+          { eventId: 'ev-1', subjectKey: 'task-42', cableId: 'gate-to-review', actor: 'b-1' },
+          { eventId: 'ev-2', subjectKey: 'task-43', cableId: 'gate-to-review', actor: 'b-2' },
+        ],
+      },
+    ],
+    refusedGroups: [],
+    unresolvedKeepers: [],
+    patches: [{ ...patch, toml: renderPatchToml(patch) }],
+    refusedPatches: [],
+    availableTools: [
+      { toolName: 'masc_transition', category: 'task', outPorts: ['called', 'succeeded', 'failed', 'all'] },
+      { toolName: 'masc_lane_act', category: 'lane', outPorts: ['called', 'succeeded', 'failed'] },
+    ],
+    availableAddons: [
+      {
+        runId: 'run1',
+        installationId: 'wkbl',
+        outputs: ['summary'],
+        actions: ['publish_card'],
+        inPorts: ['refresh', 'act:publish_card'],
+        outPorts: ['summary', 'action_completed:publish_card', 'all'],
+      },
+    ],
+    goalThroughput: {
+      activeGoalCount: 2,
+      patchedGroupCount: 2,
+      idleVoiceCount: 2,
+      busyVoiceCount: 2,
+      queuedInboxCount: 2,
+      stalledDigestCount: 1,
+      activeCableCount: 6,
+      linkedGoalIds: ['g-alpha', 'g-beta'],
+    },
+    stateError: null,
+  }
+}
+
+describe('patchbay-model', () => {
+  const utils = makeUtilities()
+
+  it('validates slugs strictly', () => {
+    expect(validatePatchSlug('build-review-1')).toBe(true)
+    expect(validatePatchSlug('')).toBe(false)
+    expect(validatePatchSlug('Build_Upper')).toBe(false)
+    expect(validatePatchSlug('-leading')).toBe(false)
+    expect(validatePatchSlug('a'.repeat(65))).toBe(false)
+  })
+
+  it('enforces closed-sum jack compatibility including tools, bidirectional addons, payload refs, and cycle rules', () => {
+    // Valid tool -> addon refresh & act (in.act requires admin authority when specified)
+    expect(canConnectJacks('tool:masc_transition.out.succeeded', 'addon:run1/wkbl.in.refresh', utils)).toEqual({ ok: true })
+    expect(canConnectJacks('tool:masc_lane_act.out.failed', 'addon:run1/wkbl.in.act:publish_card', utils, [], 'any', { isAdmin: true })).toEqual({ ok: true })
+    expect(canConnectJacks('tool:masc_lane_act.out.failed', 'addon:run1/wkbl.in.act:publish_card', utils, [], 'any', { isAdmin: false })).toEqual({
+      ok: false,
+      reason: 'operator_authority_required',
+    })
+    expect(canConnectJacks('addon:run1/wkbl.out.action_completed:publish_card', 'group:reviewers.in.dispatch_one', utils)).toEqual({ ok: true })
+
+    // Output-only targets rejected
+    expect(canConnectJacks('domain:tasks.out.task_submitted', 'tool:masc_transition.in.inbox', utils)).toEqual({
+      ok: false,
+      reason: 'output_only_target',
+    })
+    expect(canConnectJacks('group:builders.out.stalled', 'domain:tasks.in.trigger', utils)).toEqual({
+      ok: false,
+      reason: 'output_only_target',
+    })
+
+    // Invalid quorum, undeclared utility/slot/branch
+    expect(canConnectJacks('domain:tasks.out.all', 'group:reviewers.in.quorum:0', utils)).toEqual({
+      ok: false,
+      reason: 'invalid_quorum',
+    })
+    expect(canConnectJacks('domain:tasks.out.all', 'utility:missing.in.trigger', utils)).toEqual({
+      ok: false,
+      reason: 'undeclared_utility',
+    })
+    expect(canConnectJacks('domain:tasks.out.all', 'utility:release-join.in.slot:nope', utils)).toEqual({
+      ok: false,
+      reason: 'undeclared_join_slot',
+    })
+    expect(canConnectJacks('utility:verdict-switch.out.branch:missing', 'keeper:a.in.inbox', utils)).toEqual({
+      ok: false,
+      reason: 'undeclared_switch_branch',
+    })
+
+    // Duplicate cable rejected
+    const existing: PatchbayCable[] = [
+      {
+        id: 'c1',
+        fromJack: 'utility:review-gate.out.fire',
+        toJack: 'utility:release-join.in.slot:build',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+      {
+        id: 'c2',
+        fromJack: 'utility:release-join.out.fire',
+        toJack: 'utility:verdict-switch.in.trigger',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+    ]
+    expect(
+      canConnectJacks('utility:review-gate.out.fire', 'utility:release-join.in.slot:build', utils, existing),
+    ).toEqual({ ok: false, reason: 'duplicate_cable' })
+
+    // 0-delay combinational utility cycle rejected (self & 3-node)
+    expect(
+      canConnectJacks('utility:review-gate.out.fire', 'utility:review-gate.in.trigger', utils, existing),
+    ).toEqual({ ok: false, reason: 'combinational_cycle' })
+    expect(
+      canConnectJacks('utility:verdict-switch.out.branch:ok', 'utility:review-gate.in.trigger', utils, existing),
+    ).toEqual({ ok: false, reason: 'combinational_cycle' })
+
+    // Async Keeper/Group turn-boundary feedback cycles ARE allowed, while turnless addon/utility cycles are rejected.
+    const loopFixture: PatchbayCable[] = [
+      {
+        id: 'g1',
+        fromJack: 'group:builders.out.task_submitted',
+        toJack: 'group:reviewers.in.dispatch_one',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: true,
+        gate: null,
+        lastDigest: null,
+      },
+      {
+        id: 'k1',
+        fromJack: 'keeper:dev-1.out.turn_closed',
+        toJack: 'utility:review-gate.in.trigger',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+      {
+        id: 'a1',
+        fromJack: 'addon:run1/wkbl.out.summary',
+        toJack: 'utility:review-gate.in.trigger',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+    ]
+    expect(
+      canConnectJacks('group:reviewers.out.verdict_rejected', 'group:builders.in.route_owner', utils, loopFixture),
+    ).toEqual({ ok: true })
+    expect(
+      canConnectJacks('utility:review-gate.out.fire', 'keeper:dev-1.in.inbox', utils, loopFixture),
+    ).toEqual({ ok: true })
+    expect(
+      canConnectJacks('utility:review-gate.out.fire', 'addon:run1/wkbl.in.refresh', utils, loopFixture),
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+    expect(
+      canConnectJacks('addon:run1/wkbl.out.summary', 'addon:run1/wkbl.in.refresh', utils, []),
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+    // Conflicting tool:<other> filter rejected on tool: source.
+    expect(
+      canConnectJacks('tool:masc_transition.out.succeeded', 'keeper:k1.in.inbox', utils, [], 'tool:masc_lane_act'),
+    ).toEqual({ ok: false, reason: 'conflicting_tool_filter' })
+    expect(
+      canConnectJacks('tool:masc_transition.out.succeeded', 'keeper:k1.in.inbox', utils, [], 'tool:masc_transition'),
+    ).toEqual({ ok: true })
+
+    // Cross-patch turnless addon cycle detection across enabled peer patches (utility IDs stay patch-scoped!).
+    const peerEnabled: PatchbayPatch = {
+      id: 'peer-a',
+      name: 'Peer A',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      toml: '',
+      utilities: [{ id: 'review-gate', kind: 'GATE', slots: [], gate: 'true', branches: [], joinProgress: [] }],
+      cables: [
+        {
+          id: 'p1',
+          fromJack: 'addon:run1/b.out.summary',
+          toJack: 'utility:review-gate.in.trigger',
+          wake: 'NOW',
+          whenFilter: 'any',
+          excludeActor: false,
+          gate: null,
+          lastDigest: null,
+        },
+        {
+          id: 'p2',
+          fromJack: 'utility:review-gate.out.fire',
+          toJack: 'addon:run1/a.in.refresh',
+          wake: 'NOW',
+          whenFilter: 'any',
+          excludeActor: false,
+          gate: null,
+          lastDigest: null,
+        },
+      ],
+      inserts: [],
+    }
+    expect(
+      canConnectJacks('addon:run1/a.out.summary', 'addon:run1/b.in.refresh', utils, [], 'any', {
+        isAdmin: true,
+        peerEnabledPatches: [peerEnabled],
+      }),
+    ).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
+    // Disabled peer patch does NOT trigger a cross-patch cycle.
+    expect(
+      canConnectJacks('addon:run1/a.out.summary', 'addon:run1/b.in.refresh', utils, [], 'any', {
+        isAdmin: true,
+        peerEnabledPatches: [{ ...peerEnabled, enabled: false }],
+      }),
+    ).toEqual({ ok: true })
+    // Same utility slug `review-gate` in candidate vs peer never falsely merges utility vertices!
+    expect(
+      canConnectJacks('addon:run1/a.out.summary', 'utility:review-gate.in.trigger', utils, [], 'any', {
+        isAdmin: true,
+        peerEnabledPatches: [peerEnabled],
+      }),
+    ).toEqual({ ok: true })
+
+    // Disjoint payload_ref filter rejected, while Goal_ref on task_submitted is allowed
+    expect(
+      canConnectJacks('domain:tasks.out.task_submitted', 'keeper:k1.in.inbox', utils, [], 'has_ref:goal'),
+    ).toEqual({ ok: true })
+    expect(
+      canConnectJacks('domain:tasks.out.task_submitted', 'keeper:k1.in.inbox', utils, [], 'has_ref:artifact'),
+    ).toEqual({ ok: false, reason: 'incompatible_payload_ref' })
+    expect(
+      canConnectJacks('group:builders.out.all_idle', 'keeper:k1.in.inbox', utils, [], 'has_ref:task'),
+    ).toEqual({ ok: false, reason: 'incompatible_payload_ref' })
+    // Domain source rejects foreign domain out ports
+    expect(
+      canConnectJacks('domain:tasks.out.verdict_approved', 'keeper:k1.in.inbox', utils),
+    ).toEqual({ ok: false, reason: 'invalid_from_jack' })
+  })
+
+  it('renders canonical TOML supporting tool:, addon in.refresh/in.act:, escaping, and forcing operator_authority = true on inserts', () => {
+    const patch: PatchbayPatch = {
+      id: 'tool-addon-patch',
+      name: 'Tool "Quote" \\ Loop',
+      description: 'line1\nline2',
+      enabled: true,
+      operatorAuthority: false, // Must be promoted to true because inserts is non-empty!
+      toml: '',
+      utilities: [
+        { id: 'j1', kind: 'JOIN', slots: ['a', 'b'], gate: null, branches: [], joinProgress: [] },
+        { id: 'g1', kind: 'GATE', slots: [], gate: 'approval_clear', branches: [], joinProgress: [] },
+        { id: 's1', kind: 'SWITCH', slots: [], gate: null, branches: ['ok=verdict:approved'], joinProgress: [] },
+      ],
+      cables: [
+        {
+          id: 'c-refresh',
+          fromJack: 'tool:masc_transition.out.succeeded',
+          toJack: 'addon:run1/wkbl.in.refresh',
+          wake: 'NOW',
+          whenFilter: 'any',
+          excludeActor: false,
+          gate: null,
+          lastDigest: null,
+        },
+        {
+          id: 'c-act',
+          fromJack: 'addon:run1/wkbl.out.action_completed:publish_card',
+          toJack: 'addon:run1/pub.in.act:notify',
+          wake: 'AT_TICK',
+          whenFilter: 'has_ref:addon_output',
+          excludeActor: true,
+          gate: 'group_has_idle:reviewers',
+          lastDigest: null,
+        },
+      ],
+      inserts: [
+        {
+          id: 'ins-1',
+          scope: 'group:builders',
+          point: 'before_tool:masc_transition',
+          addon: 'run1/policy:check',
+          gate: 'approval_clear',
+        },
+      ],
+    }
+
+    const toml = renderPatchToml(patch)
+    expect(toml).toContain('[patch]')
+    // Never emit `id =` inside [patch] header (id lives only in [[utilities]]/[[cables]]/[[inserts]]).
+    const patchHeader = toml.split('[[utilities]]')[0] ?? ''
+    expect(patchHeader).not.toMatch(/^id = /m)
+    expect(toml).toContain('name = "Tool \\"Quote\\" \\\\ Loop"')
+    expect(toml).toContain('description = "line1\\nline2"')
+    expect(toml).toContain('operator_authority = true')
+    expect(toml).toContain('from = "tool:masc_transition.out.succeeded"')
+    expect(toml).toContain('to = "addon:run1/wkbl.in.refresh"')
+    expect(toml).toContain('from = "addon:run1/wkbl.out.action_completed:publish_card"')
+    expect(toml).toContain('to = "addon:run1/pub.in.act:notify"')
+    expect(toml).toContain('wake = "at_tick"')
+    expect(toml).toContain('gate = "group_has_idle:reviewers"')
+    expect(toml).toContain('[[inserts]]')
+    expect(toml).toContain('addon = "run1/policy:check"')
+
+    // A patch with zero inserts that targets `addon:...in.act:` also promotes operator_authority = true.
+    const actOnly: PatchbayPatch = { ...patch, operatorAuthority: false, inserts: [] }
+    expect(patchRequiresOperatorAuthority(actOnly)).toBe(true)
+    expect(renderPatchToml(actOnly)).toContain('operator_authority = true')
+
+    // Removing in.act & inserts keeps operator_authority = false.
+    const refreshOnly: PatchbayPatch = { ...actOnly, cables: [patch.cables[0]!] }
+    expect(patchRequiresOperatorAuthority(refreshOnly)).toBe(false)
+    expect(renderPatchToml(refreshOnly)).toContain('operator_authority = false')
+  })
+
+  it('derives concise plain-Korean flow summary chips collapsing 1-to-1 GATE passthroughs', () => {
+    const snap = makeFixtureSnapshot()
+    const patch = snap.patches[0]!
+    const chips = buildFlowSummaryChips(patch.cables, snap.groups, patch.utilities)
+    // submit-to-gate + gate-to-review collapses into one readable end-to-end chip!
+    const gateChain = chips.find((c) => c.cableIds.includes('submit-to-gate'))
+    expect(gateChain?.cableIds).toEqual(['submit-to-gate', 'gate-to-review'])
+    expect(gateChain?.label).toContain('작업 제출')
+    expect(gateChain?.label).toContain('빈 담당 1명')
+    expect(chips.every((c) => c.cableIds.length >= 1)).toBe(true)
+  })
+
+  it('round-trips structured Korean Gate, Filter, and Hook dropdown DSL codecs cleanly', () => {
+    // Gate codecs (including not(...) inversion and custom fallback)
+    expect(encodeGateExpr(parseGateExpr('group_has_idle:reviewers'))).toBe('group_has_idle:reviewers')
+    expect(parseGateExpr('not(group_has_idle:reviewers)')).toMatchObject({
+      kind: 'group_has_idle',
+      negated: true,
+      groupId: 'reviewers',
+    })
+    expect(encodeGateExpr(parseGateExpr('not(approval_clear)'))).toBe('not(approval_clear)')
+    expect(parseGateExpr('goal_phase:g-alpha=Executing')).toMatchObject({
+      kind: 'goal_phase',
+      goalId: 'g-alpha',
+      phase: 'Executing',
+      negated: false,
+    })
+    expect(encodeGateExpr(parseGateExpr('goal_phase:g-alpha=Verifying'))).toBe('goal_phase:g-alpha=Verifying')
+    expect(encodeGateExpr(parseGateExpr('true'), true)).toBeNull()
+    expect(parseGateExpr('all(approval_clear,group_has_idle:reviewers)').kind).toBe('custom')
+    expect(encodeGateExpr(parseGateExpr('all(approval_clear,group_has_idle:reviewers)'))).toBe(
+      'all(approval_clear,group_has_idle:reviewers)',
+    )
+
+    // Filter codecs
+    expect(encodeFilterExpr(parseFilterExpr('any'))).toBe('any')
+    expect(encodeFilterExpr(parseFilterExpr('verdict:approved'))).toBe('verdict:approved')
+    expect(encodeFilterExpr(parseFilterExpr('has_ref:artifact'))).toBe('has_ref:artifact')
+    expect(parseFilterExpr('tool:masc_transition')).toMatchObject({ kind: 'tool', value: 'masc_transition' })
+    expect(encodeFilterExpr(parseFilterExpr('goal:g-alpha'))).toBe('goal:g-alpha')
+    expect(parseFilterExpr('custom_expr').kind).toBe('custom')
+
+    // Hook point & scope helpers
+    expect(encodeHookPoint(parseHookPoint('before_tool:masc_transition'))).toBe('before_tool:masc_transition')
+    expect(encodeHookPoint(parseHookPoint('after_turn'))).toBe('after_turn')
+    expect(humanHookPointLabel('before_tool:masc_transition')).toBe('도구 실행 전 · transition')
+    expect(humanHookScopeLabel('group:builders', new Map([['builders', '개발팀']]))).toBe('개발팀')
+  })
+
+  it('classifies honest 4-state temporal flow (live / warm / standby / blocked / stalled) without 24/7 fake beads', () => {
+    const snap = makeFixtureSnapshot()
+    const nowSec = 1_700_000_000
+    const baseCable: PatchbayCable = {
+      id: 'c',
+      fromJack: 'domain:tasks.out.task_submitted',
+      toJack: 'group:builders.in.dispatch_one',
+      wake: 'NOW',
+      whenFilter: 'any',
+      excludeActor: false,
+      gate: null,
+      lastDigest: null,
+      lastSubjectKey: null,
+      lastFiredAt: null,
+    }
+
+    // Never fired -> standby
+    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, isPulsing: false, groups: snap.groups })).toBe('standby')
+    // Fired within 45s window -> live
+    expect(
+      classifyCableTemporalState(
+        { ...baseCable, lastFiredAt: nowSec - LIVE_SIGNAL_WINDOW_SEC, lastSubjectKey: 'task-1' },
+        'trigger',
+        'open',
+        { nowSec, isPulsing: false, groups: snap.groups },
+      ),
+    ).toBe('live')
+    // Fired 46s ago -> warm (static colored curve, NO moving beads!)
+    expect(
+      classifyCableTemporalState(
+        { ...baseCable, lastFiredAt: nowSec - (LIVE_SIGNAL_WINDOW_SEC + 1), lastSubjectKey: 'task-1' },
+        'trigger',
+        'open',
+        { nowSec, isPulsing: false, groups: snap.groups },
+      ),
+    ).toBe('warm')
+    // Historical lastDigest without recent timestamp -> warm
+    expect(
+      classifyCableTemporalState(
+        { ...baseCable, lastDigest: 'rev-old' },
+        'trigger',
+        'open',
+        { nowSec, isPulsing: false, groups: snap.groups },
+      ),
+    ).toBe('warm')
+    // Target group BUSY with matching in-flight subjectKey -> live
+    expect(
+      classifyCableTemporalState(
+        { ...baseCable, toJack: 'group:reviewers.in.dispatch_one', lastSubjectKey: 'task-42', lastFiredAt: nowSec - 120 },
+        'trigger',
+        'open',
+        { nowSec, isPulsing: false, groups: snap.groups },
+      ),
+    ).toBe('live')
+    // Manual pulse simulation -> live even on standby
+    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, isPulsing: true, groups: snap.groups })).toBe('live')
+    // Closed gate -> blocked even with pulse/recent fire
+    expect(
+      classifyCableTemporalState(
+        { ...baseCable, lastFiredAt: nowSec - 2 },
+        'gate',
+        'closed',
+        { nowSec, isPulsing: true, groups: snap.groups },
+      ),
+    ).toBe('blocked')
+    // Stalled port with history -> stalled
+    expect(
+      classifyCableTemporalState(
+        { ...baseCable, lastDigest: 'rev-stall' },
+        'stalled',
+        'open',
+        { nowSec, isPulsing: false, groups: snap.groups },
+      ),
+    ).toBe('stalled')
+
+    expect(formatRelativeTimeKo(nowSec - 2, nowSec)).toBe('방금 전')
+    expect(formatRelativeTimeKo(nowSec - 18, nowSec)).toBe('18초 전')
+    expect(formatRelativeTimeKo(nowSec - 180, nowSec)).toBe('3분 전')
+    expect(formatLastActivityKo({ lastDigest: 'r1', lastSubjectKey: 'task-42', lastFiredAt: nowSec - 18 }, nowSec)).toBe(
+      '마지막 통과: task-42 · 18초 전',
+    )
+  })
+
+  it('classifies signal kinds, evaluates gate expressions, and filters cables by focused Goal', () => {
+    const snap = makeFixtureSnapshot()
+    const patch = snap.patches[0]!
+    expect(classifyCableSignal(patch.cables[0]!, patch.utilities)).toBe('gate')
+    expect(classifyCableSignal(patch.cables[3]!, patch.utilities)).toBe('stalled')
+    expect(classifyCableSignal(patch.cables[4]!, patch.utilities)).toBe('tool')
+    expect(classifyCableSignal(patch.cables[5]!, patch.utilities)).toBe('join')
+
+    expect(evaluateGateState('group_has_idle:reviewers', { groups: snap.groups })).toBe('open')
+    expect(evaluateGateState('not(group_has_idle:reviewers)', { groups: snap.groups })).toBe('closed')
+    expect(
+      evaluateGateState('all(approval_clear,goal_phase:g-alpha=Executing)', {
+        groups: snap.groups,
+        goalPhases: new Map([['g-alpha', 'Executing']]),
+      }),
+    ).toBe('open')
+
+    const scoped = filterPatchByGoal(patch, snap.groups, 'g-beta')
+    expect(scoped.activeGroupIds.has('reviewers')).toBe(true)
+    expect(scoped.visibleCables.some((c) => c.id === 'gate-to-review')).toBe(true)
+  })
+})
+
+describe('patchbay-signal-flow & catenary geometry', () => {
+  it('traces multi-hop waves across utilities and terminates safely on feedback cycles', () => {
+    const snap = makeFixtureSnapshot()
+    const patch = snap.patches[0]!
+    const wave = traceSignalFlow('group:builders.out.task_submitted', patch.cables, patch.utilities, {
+      waveId: 7,
+      gateContext: { groups: snap.groups },
+    })
+
+    expect(wave.waveId).toBe(7)
+    expect(wave.hops.map((h) => [h.cableId, h.hopIndex])).toEqual([
+      ['submit-to-gate', 0],
+      ['gate-to-review', 1],
+      ['reject-to-builders', 2],
+      ['stalled-escalate', 3],
+    ])
+    // Feedback cycle back into submit-to-gate is caught without looping infinitely.
+    expect(wave.cycleEdgesDetected).toContain('submit-to-gate')
+    expect(wave.hops[1]!.delayMs).toBeGreaterThan(wave.hops[0]!.delayMs)
+  })
+
+  it('halts propagation at a closed Gate VCA and marks blocked utilities', () => {
+    const snap = makeFixtureSnapshot()
+    const allBusyGroups = snap.groups.map((g) => ({
+      ...g,
+      members: g.members.map((m) => ({ ...m, status: 'BUSY' as const })),
+    }))
+    const patch = snap.patches[0]!
+    const wave = traceSignalFlow('group:builders.out.task_submitted', patch.cables, patch.utilities, {
+      gateContext: { groups: allBusyGroups },
+    })
+    expect(wave.hops.map((h) => h.cableId)).toEqual(['submit-to-gate'])
+    expect(wave.blockedUtilities).toContain('review-gate')
+  })
+
+  it('traces Switch fan-out branches and direct cable pulse', () => {
+    const utils = makeUtilities()
+    const cables: PatchbayCable[] = [
+      { id: 'in', fromJack: 'domain:verifier.out.verdict_approved', toJack: 'utility:verdict-switch.in.trigger', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
+      { id: 'b-ok', fromJack: 'utility:verdict-switch.out.branch:ok', toJack: 'utility:release-join.in.slot:build', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
+      { id: 'b-fix', fromJack: 'utility:verdict-switch.out.branch:fix', toJack: 'keeper:fixer.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
+      { id: 'j-out', fromJack: 'utility:release-join.out.fire', toJack: 'keeper:lead.in.inbox', wake: 'CARRY', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
+    ]
+    const wave = traceCablePulse('in', cables, utils)
+    expect(wave.hops.map((h) => [h.cableId, h.hopIndex])).toEqual([
+      ['in', 0],
+      ['b-ok', 1],
+      ['b-fix', 1],
+      ['j-out', 2],
+    ])
+  })
+
+  it('routes every corridor cable strictly inside the open central corridor without intersecting card bodies', () => {
+    const corridor = { top: 240, bottom: 360 }
+
+    const topRelaxed = computeCableGeometry({ x: 180, y: 232 }, { x: 520, y: 232 }, 'top', 'top', 0, corridor, false)
+    const topLifted = computeCableGeometry({ x: 180, y: 232 }, { x: 520, y: 232 }, 'top', 'top', 0, corridor, true)
+    expect(topRelaxed.isFeedback).toBe(false)
+    expect(topRelaxed.mid.y).toBeGreaterThan(232)
+    expect(topRelaxed.mid.y).toBeLessThan(corridor.bottom)
+    expect(topLifted.mid.y).toBeLessThan(topRelaxed.mid.y)
+
+    const botLoop = computeCableGeometry({ x: 640, y: 368 }, { x: 260, y: 368 }, 'bot', 'bot', 1, corridor, false)
+    expect(botLoop.isFeedback).toBe(true)
+    expect(botLoop.mid.y).toBeLessThan(368)
+    expect(botLoop.mid.y).toBeGreaterThan(corridor.top)
+
+    const topToBot = computeCableGeometry({ x: 300, y: 232 }, { x: 760, y: 368 }, 'top', 'bot', 0, corridor, false)
+    expect(topToBot.isFeedback).toBe(false)
+    expect(topToBot.mid.y).toBeGreaterThanOrEqual(232)
+    expect(topToBot.mid.y).toBeLessThanOrEqual(368)
+
+    const botToTop = computeCableGeometry({ x: 820, y: 368 }, { x: 460, y: 232 }, 'bot', 'top', 0, corridor, false)
+    expect(botToTop.isFeedback).toBe(true)
+    expect(botToTop.mid.y).toBeGreaterThanOrEqual(232)
+    expect(botToTop.mid.y).toBeLessThanOrEqual(368)
+    expect(botToTop.pathD).not.toContain('NaN')
+  })
+})
+
+describe('PatchbayRack DOM integration', () => {
+  let container: HTMLDivElement
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    // Provide deterministic two-shelf horizontal geometry so happy-dom renders corridor SVG cables.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'patchbay-chassis') {
+        return new DOMRect(0, 0, 1180, 560)
+      }
+      if (this.dataset.pbCorridor === 'true') {
+        return new DOMRect(14, 224, 1152, 114)
+      }
+      const jack = this.dataset.pbJack
+      if (jack) {
+        let hash = 0
+        for (let i = 0; i < jack.length; i += 1) hash = (hash * 31 + jack.charCodeAt(i)) % 980
+        const isBot = this.dataset.pbShelf === 'bot'
+        return new DOMRect(60 + hash, isBot ? 345 : 200, 18, 18)
+      }
+      return new DOMRect(0, 0, 120, 28)
+    })
+  })
+
+  afterEach(() => {
+    render(null, { container })
+    container.remove()
+    vi.restoreAllMocks()
+  })
+
+  function makeMockTransport(
+    savedCalls: Array<{ id: string; toml: string }>,
+    assignedCalls: Array<{ keeperName: string; groupId: string | null }> = [],
+  ): PatchbayTransport {
+    return {
+      loadSnapshot: vi.fn(async () => ok(makeFixtureSnapshot())),
+      savePatch: vi.fn(async (id: string, toml: string) => {
+        savedCalls.push({ id, toml })
+        const base = makeFixtureSnapshot().patches[0]!
+        return ok({ kind: 'saved' as const, patch: { ...base, id, toml } })
+      }),
+      deletePatch: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
+      saveGroup: vi.fn(async (input) => ok({
+        kind: 'saved' as const,
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+      })),
+      deleteGroup: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
+      setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) => {
+        assignedCalls.push({ keeperName, groupId })
+        return ok({ kind: 'updated' as const, keeperName, groupId })
+      }),
+    }
+  }
+
+  it('renders 2-bar header, unified bidirectional plugin card, A2 IN/OUT sockets, honest 4-state flow, dropdown DSL, click-to-patch, and PULSE', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const transport = makeMockTransport(savedCalls)
+    const nowSec = 1_700_000_000
+    const base = makeFixtureSnapshot()
+    const snap: PatchbaySnapshot = {
+      ...base,
+      patches: [{
+        ...base.patches[0]!,
+        cables: base.patches[0]!.cables.map((c) =>
+          c.id === 'submit-to-gate'
+            ? { ...c, lastSubjectKey: 'task-99', lastFiredAt: nowSec - 12 }
+            : c.id === 'tool-to-refresh'
+              ? { ...c, lastSubjectKey: 'task-70', lastFiredAt: nowSec - 300 }
+              : c,
+        ),
+      }],
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+          nowSec,
+        }),
+        { container },
+      )
+    })
+
+    // Zero nested buttons & strictly 2 compact header bars (Bar 1 + Bar 2).
+    expect(container.querySelectorAll('button button')).toHaveLength(0)
+    expect(container.querySelectorAll('.pb-header')).toHaveLength(1)
+    expect(container.querySelectorAll('.pb-bar2')).toHaveLength(1)
+
+    // Unified bidirectional Plugin card: `wkbl` renders EXACTLY ONCE (zero duplicate Row-1/Row-2 cards!).
+    expect(container.querySelectorAll('[data-testid="pb-mod-addon-run1-wkbl"]')).toHaveLength(1)
+    expect(container.querySelectorAll('.pb-sock--in').length).toBeGreaterThan(0)
+    expect(container.querySelectorAll('.pb-sock--out').length).toBeGreaterThan(0)
+
+    // Zero raw code DSL text inputs on Gate card (uses structured Korean <select> dropdowns).
+    const gateKindSelect = container.querySelector('[data-testid="pb-gate-review-gate-kind"]') as HTMLSelectElement
+    expect(gateKindSelect).not.toBeNull()
+    expect(gateKindSelect.value).toBe('group_has_idle')
+
+    // Unwired secondary tool jack is hidden initially, then revealed via `+N 포트`.
+    expect(container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:publish_card"]')).toBeNull()
+
+    // Stepped JOIN LED meter shows 2 lit segments out of 3.
+    const meter = container.querySelector('[data-testid="pb-join-meter-release-join"]')!
+    expect(meter.querySelectorAll('.pb-led-seg[data-lit="true"]')).toHaveLength(2)
+    expect(meter.querySelectorAll('.pb-led-seg')).toHaveLength(3)
+    expect(meter.textContent).toContain('2/3')
+
+    // Honest 4-state temporal flow assertions:
+    // 1. `submit-to-gate` fired 12s ago -> `live` with moving comet beads
+    expect(container.querySelector('[data-testid="patchbay-cable-submit-to-gate"]')?.getAttribute('data-flow-state')).toBe('live')
+    expect(container.querySelector('[data-testid="patchbay-cable-submit-to-gate"] .pb-bead-group')).not.toBeNull()
+    // 2. `tool-to-refresh` fired 300s ago -> `warm` static colored line with ZERO moving beads!
+    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('warm')
+    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"] .pb-bead-group')).toBeNull()
+    // 3. `reject-to-builders` never fired -> `standby`
+    expect(container.querySelector('[data-testid="patchbay-cable-reject-to-builders"]')?.getAttribute('data-flow-state')).toBe('standby')
+    expect(container.querySelector('[data-testid="patchbay-cable-reject-to-builders"] .pb-bead-group')).toBeNull()
+    // 4. `stalled-escalate` -> `stalled` with alert mark
+    expect(container.querySelector('[data-testid="patchbay-cable-stalled-escalate"]')?.getAttribute('data-flow-state')).toBe('stalled')
+    expect(container.querySelector('[data-testid="patchbay-cable-stalled-escalate"] .pb-stall-mark')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-flow-legend"]')).not.toBeNull()
+
+    // Flow summary chip highlights its chain, swaps Bar 2 in-place to Cable Inspector (still 1 `.pb-bar2`!).
+    const firstChip = container.querySelector('[data-testid="pb-flow-chip-1"]') as HTMLButtonElement
+    expect(firstChip).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(firstChip)
+    })
+    expect(container.querySelectorAll('.pb-bar2')).toHaveLength(1)
+    expect(container.querySelector('[data-testid="pb-cable-activity"]')?.textContent).toContain('마지막 통과: task-99 · 12초 전')
+    expect(container.querySelector('[data-testid="patchbay-cable-submit-to-gate"]')?.classList.contains('pb-cable--dimmed')).toBe(false)
+    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.classList.contains('pb-cable--dimmed')).toBe(true)
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+
+    // Expand Tools strip to access unwired tool:masc_lane_act.out.failed.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-expand-tools"]') as HTMLButtonElement)
+    })
+    const outJack = container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]') as HTMLButtonElement
+    expect(outJack).not.toBeNull()
+
+    // Arming an Out jack automatically reveals compatible target In jacks!
+    await act(async () => {
+      fireEvent.click(outJack)
+    })
+    expect(outJack.dataset.armed).toBe('true')
+    const inActJack = container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:publish_card"]') as HTMLButtonElement
+    expect(inActJack).not.toBeNull()
+    expect(inActJack.dataset.compat).toBe('yes')
+    expect(container.querySelector('[data-testid="patchbay-armed-strip"]')).not.toBeNull()
+
+    // Verify duplicate jack gets dimmed as incompatible.
+    const outTrans = container.querySelector('[data-testid="pb-jack-tool:masc_transition.out.succeeded"]') as HTMLButtonElement
+    const inRefresh = container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.refresh"]') as HTMLButtonElement
+    await act(async () => {
+      fireEvent.click(outTrans)
+    })
+    expect(inRefresh.dataset.compat).toBe('no')
+
+    // Now plug tool:masc_lane_act.out.failed -> addon:run1/wkbl.in.act:publish_card.
+    await act(async () => {
+      fireEvent.click(outJack)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:publish_card"]') as HTMLButtonElement)
+    })
+
+    // New unsaved cable renders with dashed unsaved marker until saved.
+    expect(container.querySelector('[data-testid="patchbay-cable-cable-1"]')?.getAttribute('data-unsaved')).toBe('true')
+
+    // Cable strip opens immediately; switch wake mode to AT_TICK and save.
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="patchbay-cable-strip"]')).not.toBeNull()
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-wake-AT_TICK"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
+    })
+
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.id).toBe('build-review-loop')
+    expect(savedCalls[0]!.toml).toContain('operator_authority = true')
+    expect(savedCalls[0]!.toml).toContain('from = "tool:masc_lane_act.out.failed"')
+    expect(savedCalls[0]!.toml).toContain('to = "addon:run1/wkbl.in.act:publish_card"')
+    expect(savedCalls[0]!.toml).toContain('wake = "at_tick"')
+
+    // Trigger PULSE via Shift+click on group:builders.out.task_submitted -> pulsing classes cascade across cables & sockets.
+    const buildersSub = container.querySelector('[data-testid="pb-jack-group:builders.out.task_submitted"]') as HTMLButtonElement
+    await act(async () => {
+      fireEvent.click(buildersSub, { shiftKey: true })
+    })
+
+    const cable0 = container.querySelector('[data-testid="patchbay-cable-submit-to-gate"]')
+    const cable1 = container.querySelector('[data-testid="patchbay-cable-gate-to-review"]')
+    expect(cable0?.classList.contains('pb-cable--pulsing')).toBe(true)
+    expect(cable0?.getAttribute('data-pulsing')).toBe('true')
+    expect(cable0?.getAttribute('data-hop')).toBe('0')
+    expect(cable1?.classList.contains('pb-cable--pulsing')).toBe(true)
+    expect(cable1?.getAttribute('data-hop')).toBe('1')
+    expect(
+      container.querySelector('[data-testid="pb-jack-group:reviewers.in.dispatch_one"]')?.getAttribute('data-flashing'),
+    ).toBe('true')
+  })
+
+  it('enforces 운영자 전용 read-only mode on operator_authority AND in.act patches for non-admins while keeping PULSE active', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const transport = makeMockTransport(savedCalls)
+    const snap = makeFixtureSnapshot({ operatorAuthority: true })
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: false,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    expect(container.querySelector('[data-testid="patchbay-lock-badge"]')?.textContent?.trim()).toBe('운영자 전용')
+    // Attached [[inserts]] hook pill renders inline directly on the owning Team card!
+    const buildersCard = container.querySelector('[data-testid="pb-mod-group-builders"]')!
+    expect(buildersCard.querySelector('[data-testid="pb-hook-pill-schema-guard"]')).not.toBeNull()
+    expect((container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement).disabled).toBe(true)
+
+    const outJack = container.querySelector('[data-testid="pb-jack-tool:masc_transition.out.succeeded"]') as HTMLButtonElement
+    expect(outJack.getAttribute('aria-disabled')).toBe('true')
+
+    // Plain click does not arm editing when locked.
+    await act(async () => {
+      fireEvent.click(outJack)
+    })
+    expect(container.querySelector('[data-testid="patchbay-armed-strip"]')).toBeNull()
+
+    // Shift+click / double-click PULSE remains active even in read-only mode.
+    await act(async () => {
+      fireEvent.doubleClick(outJack)
+    })
+    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-pulsing')).toBe('true')
+
+    // A patch with `operatorAuthority: false` and zero inserts that includes an `in.act:` cable is ALSO locked for non-admins.
+    const base = makeFixtureSnapshot({ operatorAuthority: false })
+    const actSnap: PatchbaySnapshot = {
+      ...base,
+      patches: [{
+        ...base.patches[0]!,
+        cables: [
+          ...base.patches[0]!.cables,
+          {
+            id: 'act-cable',
+            fromJack: 'tool:masc_transition.out.failed',
+            toJack: 'addon:run1/wkbl.in.act:publish_card',
+            wake: 'NOW',
+            whenFilter: 'any',
+            excludeActor: false,
+            gate: null,
+            lastDigest: null,
+          },
+        ],
+      }],
+    }
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: false,
+          canWrite: true,
+          initialSnapshot: actSnap,
+          transport,
+        }),
+        { container },
+      )
+    })
+    expect(container.querySelector('[data-testid="patchbay-lock-badge"]')?.textContent?.trim()).toBe('운영자 전용')
+  })
+
+  it('preserves dirty draft and renders role="alert" when savePatch returns authority_denied, and requires 2-click confirmation to delete', async () => {
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      savePatch: vi.fn(async () => ok({ kind: 'authority_denied' as const, reason: 'operator_authority_required' })),
+    }
+    const snap = makeFixtureSnapshot()
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    // Toggle enabled to mark draft dirty, then attempt Save.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-toggle-enabled"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
+    })
+
+    await waitFor(() => {
+      const alert = container.querySelector('[role="alert"]')
+      expect(alert).not.toBeNull()
+      expect(alert?.textContent).toContain('operator_authority_required')
+    })
+    // Dirty draft toggle state is preserved after server refusal!
+    expect(container.querySelector('[data-testid="patchbay-toggle-enabled"]')?.textContent?.trim()).toBe('꺼짐')
+    expect(container.querySelector('[data-testid="patchbay-save-btn"]')?.textContent?.trim()).toBe('저장 *')
+
+    // 2-click delete guard: first click asks confirmation, cancel aborts without calling deletePatch.
+    const delBtn = container.querySelector('[data-testid="patchbay-delete-btn"]') as HTMLButtonElement
+    await act(async () => {
+      fireEvent.click(delBtn)
+    })
+    expect(transport.deletePatch).not.toHaveBeenCalled()
+    expect(delBtn.textContent?.trim()).toBe('삭제 확인')
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-delete-cancel"]') as HTMLButtonElement)
+    })
+    expect(delBtn.textContent?.trim()).toBe('삭제')
+    expect(transport.deletePatch).not.toHaveBeenCalled()
+
+    // Two consecutive clicks invoke deletePatch.
+    await act(async () => {
+      fireEvent.click(delBtn)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-delete-btn"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(transport.deletePatch).toHaveBeenCalledWith('build-review-loop')
+    })
+  })
+
+  it('adds utilities, updates cable filter, unplugs cables, and renders real faceplates on empty patch', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const transport = makeMockTransport(savedCalls)
+    const emptyPatchSnap: PatchbaySnapshot = {
+      ...makeFixtureSnapshot(),
+      patches: [{
+        id: 'blank-rack',
+        name: 'blank-rack',
+        description: '',
+        enabled: true,
+        operatorAuthority: false,
+        toml: '',
+        utilities: [],
+        cables: [],
+        inserts: [],
+      }],
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: emptyPatchSnap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    // Empty patch renders real hardware faceplates immediately without prose walls.
+    expect(container.querySelector('[data-testid="pb-mod-domain"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-mod-tools"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-mod-group-builders"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-util-blank"]')).not.toBeNull()
+
+    // Open `+ 추가 ▾` popover, add JOIN, and wire domain:tasks.out.task_submitted -> utility:join-1.in.slot:a.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-add-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-add-join"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-mod-util-join-1"]')).not.toBeNull()
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-domain:tasks.out.task_submitted"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-utility:join-1.in.slot:a"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="patchbay-cable-strip"]')).not.toBeNull()
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(1)
+
+    // Unplug removes the cable immediately.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-cable-unplug"]') as HTMLButtonElement)
+    })
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(0)
+
+    // Add intermediate hook via `+ 추가 ▾ -> 중간 훅` 1-line Korean builder -> promotes operator_authority = true!
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-add-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-add-hook"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="patchbay-hook-builder"]')).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-hook-submit"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-hook-pill-hook-1"]')).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.toml).toContain('operator_authority = true')
+    expect(savedCalls[0]!.toml).toContain('[[inserts]]')
+  })
+
+  it('renders wired secondary .out.all / group / keeper ports without dropping cables and displays honest 0 patchedGroupCount', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const transport = makeMockTransport(savedCalls)
+    const base = makeFixtureSnapshot()
+    const snap: PatchbaySnapshot = {
+      ...base,
+      goalThroughput: { ...base.goalThroughput, patchedGroupCount: 0 },
+      patches: [{
+        ...base.patches[0]!,
+        cables: [
+          {
+            id: 'c-tool-all',
+            fromJack: 'tool:masc_transition.out.all',
+            toJack: 'keeper:b-1.in.inbox',
+            wake: 'NOW',
+            whenFilter: 'any',
+            excludeActor: false,
+            gate: null,
+            lastDigest: null,
+          },
+          {
+            id: 'c-addon-all',
+            fromJack: 'addon:run1/wkbl.out.all',
+            toJack: 'keeper:b-2.in.inbox',
+            wake: 'CARRY',
+            whenFilter: 'any',
+            excludeActor: false,
+            gate: null,
+            lastDigest: null,
+          },
+          {
+            id: 'c-dom-ver-all',
+            fromJack: 'domain:verifier.out.all',
+            toJack: 'group:reviewers.in.broadcast',
+            wake: 'AT_TICK',
+            whenFilter: 'any',
+            excludeActor: false,
+            gate: null,
+            lastDigest: null,
+          },
+          {
+            id: 'c-grp-closed',
+            fromJack: 'group:builders.out.turn_closed',
+            toJack: 'addon:run1/wkbl.in.refresh',
+            wake: 'NOW',
+            whenFilter: 'any',
+            excludeActor: false,
+            gate: null,
+            lastDigest: null,
+          },
+          {
+            id: 'c-kpr-stall',
+            fromJack: 'keeper:b-1.out.stalled',
+            toJack: 'group:reviewers.in.dispatch_one',
+            wake: 'NOW',
+            whenFilter: 'any',
+            excludeActor: false,
+            gate: null,
+            lastDigest: null,
+          },
+        ],
+      }],
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    // GROUPS meter shows honest 0/2 instead of masking 0 with groups.length.
+    expect(container.querySelector('[data-testid="pb-meter-groups"] dd')?.textContent?.trim()).toBe('0/2')
+    // All 5 secondary-port cables render with sockets present.
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(5)
+    expect(container.querySelector('[data-testid="patchbay-cable-c-tool-all"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-cable-c-addon-all"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-cable-c-dom-ver-all"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-cable-c-grp-closed"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-cable-c-kpr-stall"]')).not.toBeNull()
+    // Zero audio-gear skeuomorphism props survive in DOM; A2 sockets rendered cleanly.
+    expect(container.querySelectorAll('.pb-bolt, .pb-screw-svg, .pb-rail, .pb-jack-nut, .pb-out-pad, .pb-pulse-btn, .pb-cable-braid, .pb-plug-knurl')).toHaveLength(0)
+    expect(container.querySelectorAll('.pb-sock').length).toBeGreaterThan(0)
+    expect(container.querySelectorAll('[data-pb-corridor="true"]')).toHaveLength(1)
+    // Zero HTML entities or banned cryptic abbreviations appear as visible labels.
+    const visibleText = container.textContent ?? ''
+    expect(visibleText).not.toContain('&amp;')
+    for (const banned of ['DISP_1', 'BCAST', 'ARTF', 'APPR', 'REJ', 'SUB', 'VCA', 'MUX', 'STEAL Q', 'TPL', 'EXCL', 'UNPLUG', 'SEND/RET', 'PLG', 'GRP', 'DOM', 'TICK', 'CARRY']) {
+      expect(visibleText).not.toMatch(new RegExp(`\\b${banned}\\b`))
+    }
+  })
+
+  it('previews domain workflow presets with Korean titles, duty subtitles, 예시 voices, 8 cables, PULSE, and exits cleanly via 닫기 / Escape', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const transport = makeMockTransport(savedCalls)
+    const snap = makeFixtureSnapshot()
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    // Open `프리셋 ▾` popover and stage 출판·교열 (publishing house: 4 Korean teams, 8 cables).
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(6)
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-deck"]')).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-publishing-house"]') as HTMLButtonElement)
+    })
+
+    expect(container.querySelector('[data-testid="pb-mod-group-writers-desk"]')?.textContent).toContain('집필 데스크')
+    expect(container.querySelector('[data-testid="pb-mod-group-copy-edit"]')?.textContent).toContain('교열·교정팀')
+    expect(container.querySelector('[data-testid="pb-mod-group-art-layout"]')?.textContent).toContain('조판·디자인')
+    expect(container.querySelector('[data-testid="pb-mod-group-chief-press"]')?.textContent).toContain('편집장')
+
+    const roles = [...container.querySelectorAll('.pb-role-sub')].map((el) => el.textContent?.trim())
+    expect(roles).toEqual(expect.arrayContaining(['원고 집필·개정', '팩트체크·교정', '표지·본문 조판', '인쇄 승인·중재']))
+    expect(container.querySelectorAll('.pb-tpl-note').length).toBeGreaterThan(0)
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(8)
+    expect(container.querySelectorAll('button button')).toHaveLength(0)
+
+    // Shift+click PULSE fires cascading signal waves on staged preset cables.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-group:writers-desk.out.artifact_published"]') as HTMLButtonElement, { shiftKey: true })
+    })
+    expect(container.querySelector('[data-testid="patchbay-cable-draft-to-proof"]')?.getAttribute('data-pulsing')).toBe('true')
+    expect(container.querySelector('[data-testid="patchbay-cable-draft-to-layout"]')?.getAttribute('data-pulsing')).toBe('true')
+
+    // 닫기 restores previous patch non-destructively without persisting.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-exit"]') as HTMLButtonElement)
+    })
+    expect(savedCalls).toHaveLength(0)
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(6)
+    expect(container.querySelector('[data-testid="pb-mod-group-builders"]')).not.toBeNull()
+
+    // Stage 음악 제작 via popover and dismiss via Escape key.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-music-studio"]') as HTMLButtonElement)
+    })
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(8)
+    expect(container.querySelector('[data-testid="pb-mod-group-stem-synths"]')?.textContent).toContain('작곡·신스')
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+    expect(container.querySelector('[data-testid="pb-mod-group-builders"]')).not.toBeNull()
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(6)
+  })
+
+  it('opens 1-step preset Keeper role sheet, runs saveGroup -> setKeeperGroup -> savePatch sequentially, preserves errors, and skips admin steps for writers', async () => {
+    const adminSaved: Array<{ id: string; toml: string }> = []
+    const assignedCalls: Array<{ keeperName: string; groupId: string | null }> = []
+    const callOrder: string[] = []
+    const baseTransport = makeMockTransport(adminSaved, assignedCalls)
+    const adminTransport: PatchbayTransport = {
+      ...baseTransport,
+      saveGroup: vi.fn(async (input) => {
+        callOrder.push(`saveGroup:${input.id}`)
+        return baseTransport.saveGroup(input)
+      }),
+      setKeeperGroup: vi.fn(async (keeperName, groupId) => {
+        callOrder.push(`setKeeperGroup:${keeperName}->${groupId}`)
+        return baseTransport.setKeeperGroup!(keeperName, groupId)
+      }),
+      savePatch: vi.fn(async (id, toml) => {
+        callOrder.push(`savePatch:${id}`)
+        return baseTransport.savePatch(id, toml)
+      }),
+    }
+    const base = makeFixtureSnapshot()
+    const snapWithExisting: PatchbaySnapshot = {
+      ...base,
+      configuredKeeperNames: ['real-dev-1', 'k-jiwon', 'k-taeho'],
+      groups: [
+        ...base.groups,
+        {
+          id: 'app-builders',
+          name: 'App Builders Live',
+          description: 'BUILD',
+          instructions: 'live',
+          goals: ['g-alpha'],
+          members: [{ name: 'real-dev-1', status: 'IDLE' }],
+          inboxDepth: 0,
+          inboxItems: [],
+        },
+      ],
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snapWithExisting,
+          transport: adminTransport,
+        }),
+        { container },
+      )
+    })
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    // Live member on existing group is preserved (not marked 예시).
+    const existingGroupCard = container.querySelector('[data-testid="pb-mod-group-app-builders"]')!
+    expect(existingGroupCard.textContent).toContain('real-dev-1')
+    expect(existingGroupCard.querySelectorAll('.pb-tpl-note')).toHaveLength(0)
+
+    // Clicking `이 프리셋 적용` opens the 1-step Keeper role assignment sheet.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-sheet"]')).not.toBeNull()
+
+    // Assign `k-jiwon` to `code-review` and `k-taeho` to `sre-release`.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-pick-code-review-k-jiwon"]') as HTMLButtonElement)
+      fireEvent.click(container.querySelector('[data-testid="pb-pick-sre-release-k-taeho"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
+    })
+
+    await waitFor(() => {
+      expect(adminSaved).toHaveLength(1)
+    })
+    expect(adminTransport.saveGroup).toHaveBeenCalledTimes(2)
+    expect(adminTransport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'code-review', goals: [] }))
+    expect(adminTransport.saveGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'sre-release', goals: [] }))
+    expect(assignedCalls).toEqual([
+      { keeperName: 'k-jiwon', groupId: 'code-review' },
+      { keeperName: 'k-taeho', groupId: 'sre-release' },
+    ])
+    expect(callOrder).toEqual([
+      'saveGroup:code-review',
+      'saveGroup:sre-release',
+      'setKeeperGroup:k-jiwon->code-review',
+      'setKeeperGroup:k-taeho->sre-release',
+      'savePatch:preset-it-studio',
+    ])
+    expect(adminSaved[0]!.id).toBe('preset-it-studio')
+    expect(adminSaved[0]!.toml).toContain('operator_authority = false')
+
+    // Re-previewing an already-applied preset must never emit duplicate <option value> entries.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    const select = container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement
+    const optionValues = [...select.options].map((o) => o.value)
+    expect(new Set(optionValues).size).toBe(optionValues.length)
+
+    // Non-admin writer skips saveGroup & setKeeperGroup and persists patch directly after confirming sheet.
+    const writerSaved: Array<{ id: string; toml: string }> = []
+    const writerTransport = makeMockTransport(writerSaved)
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: false,
+          canWrite: true,
+          initialSnapshot: makeFixtureSnapshot(),
+          transport: writerTransport,
+        }),
+        { container },
+      )
+    })
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-music-studio"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(writerSaved).toHaveLength(1)
+    })
+    expect(writerTransport.saveGroup).not.toHaveBeenCalled()
+    expect(writerTransport.setKeeperGroup).not.toHaveBeenCalled()
+    expect(writerSaved[0]!.id).toBe('preset-music-studio')
+  })
+})
+
+describe('patchbay-presets cartridge invariants', () => {
+  it('validates all 3 domain presets: 8 valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
+    expect(PATCHBAY_PRESETS.map((p) => [p.code, p.id, p.shortLabel])).toEqual([
+      ['01', 'preset-it-studio', 'IT 개발·배포'],
+      ['02', 'preset-publishing-house', '출판·교열'],
+      ['03', 'preset-music-studio', '음악 제작'],
+    ])
+
+    for (const preset of PATCHBAY_PRESETS) {
+      expect(findPatchbayPreset(preset.id)?.id).toBe(preset.id)
+      expect(validatePatchSlug(preset.patch.id)).toBe(true)
+      expect(preset.patch.operatorAuthority).toBe(false)
+      expect(preset.patch.inserts).toHaveLength(0)
+      expect(preset.patch.cables).toHaveLength(8)
+
+      const prior: PatchbayCable[] = []
+      for (const cable of preset.patch.cables) {
+        expect(validatePatchSlug(cable.id)).toBe(true)
+        expect(
+          canConnectJacks(cable.fromJack, cable.toJack, preset.patch.utilities, prior, cable.whenFilter),
+        ).toEqual({ ok: true })
+        prior.push(cable)
+      }
+
+      const toml = renderPatchToml(preset.patch)
+      const header = toml.split('[[utilities]]')[0] ?? ''
+      expect(header).not.toMatch(/^id = /m)
+      expect(header).toContain('operator_authority = false')
+
+      const preview = buildPresetPreviewGroups(preset, [])
+      expect(preview.groups).toHaveLength(preset.groups.length)
+      expect(preview.roleByGroupId.size).toBe(preset.groups.length)
+
+      // Multi-hop signal wave terminates safely across feedback loops.
+      const firstFrom = preset.patch.cables[0]!.fromJack
+      const wave = traceSignalFlow(firstFrom, preset.patch.cables, preset.patch.utilities, {
+        gateContext: { groups: preview.groups },
+      })
+      expect(wave.hops.length).toBeGreaterThanOrEqual(3)
+    }
+  })
+})
+
+describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)', () => {
+  beforeEach(() => {
+    resetRelayEnvironmentForTest()
+    resetAuthStateForTests()
+    resourceCache.clearAll()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('maps Query.patchbay via GET /graphql normalizing canonical outPorts/inPorts and preserving multi-patch cable/utility ids', async () => {
+    const calls: Array<{ url: string; method: string }> = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      calls.push({ url, method: (init?.method ?? 'GET').toUpperCase() })
+      return new Response(
+        JSON.stringify({
+          data: {
+            patchbay: {
+              groups: [
+                {
+                  id: 'builders',
+                  name: 'builders',
+                  description: '',
+                  instructions: '',
+                  goals: ['g-1'],
+                  members: [{ name: 'b-1', status: 'IDLE' }],
+                  inboxDepth: 1,
+                  inboxItems: [
+                    {
+                      itemId: 'it-1',
+                      eventId: 'ev-1',
+                      source: 'domain:tasks',
+                      subjectKey: 'task-1',
+                      fact: 'task_submitted',
+                      wake: 'NOW',
+                      excludeActor: 'b-2',
+                      cableId: 'shared-c',
+                      patchId: 'patch-a',
+                    },
+                  ],
+                },
+              ],
+              refusedGroups: [],
+              unresolvedKeepers: [
+                { keeperName: 'stray', rawGroup: 'ghost', status: 'MISSING_GROUP', detail: null },
+              ],
+              patches: [
+                {
+                  id: 'patch-a',
+                  name: 'Patch A',
+                  description: '',
+                  enabled: true,
+                  operatorAuthority: false,
+                  archetype: 'PIPELINE',
+                  cover: 'it-studio',
+                  toml: '[patch]\nname = "Patch A"\n',
+                  utilities: [
+                    {
+                      id: 'shared-u',
+                      kind: 'SWITCH',
+                      slots: [],
+                      gate: null,
+                      branches: [{ branch: 'ok', whenFilter: 'verdict:approved' }],
+                      joinProgress: [],
+                    },
+                  ],
+                  cables: [
+                    {
+                      id: 'shared-c',
+                      fromJack: 'tool:masc_transition.out.succeeded',
+                      toJack: 'addon:run1/wkbl.in.refresh',
+                      wake: 'NOW',
+                      whenFilter: 'any',
+                      excludeActor: false,
+                      gate: null,
+                      lastDigest: 'rev-1',
+                      lastSubjectKey: 'task-42',
+                      lastFiredAt: 1700000123.5,
+                    },
+                  ],
+                  inserts: [],
+                },
+                {
+                  id: 'patch-b',
+                  name: 'Patch B',
+                  description: '',
+                  enabled: true,
+                  operatorAuthority: true,
+                  archetype: null,
+                  cover: null,
+                  toml: '[patch]\nname = "Patch B"\n',
+                  utilities: [
+                    {
+                      id: 'shared-u',
+                      kind: 'JOIN',
+                      slots: ['a', 'b'],
+                      gate: null,
+                      branches: [],
+                      joinProgress: [{ subjectKey: 'task-1', arrived: 1, total: 2, arrivedSlots: ['a'] }],
+                    },
+                  ],
+                  cables: [
+                    {
+                      id: 'shared-c',
+                      fromJack: 'domain:tasks.out.task_submitted',
+                      toJack: 'group:builders.in.dispatch_one',
+                      wake: 'AT_TICK',
+                      whenFilter: 'has_ref:task',
+                      excludeActor: true,
+                      gate: null,
+                      lastDigest: null,
+                      lastSubjectKey: null,
+                      lastFiredAt: null,
+                    },
+                  ],
+                  inserts: [
+                    {
+                      id: 'ins-1',
+                      targetScope: 'group:builders',
+                      point: 'before_tool:masc_transition',
+                      handlerAddon: 'run1/policy:check',
+                      gate: 'approval_clear',
+                    },
+                  ],
+                },
+              ],
+              refusedPatches: [{ idOrFile: 'bad.toml', reason: 'invalid_toml', detail: 'line 1' }],
+              availableTools: [
+                {
+                  toolName: 'masc_transition',
+                  category: 'task',
+                  outPorts: [
+                    'tool:masc_transition.out.all',
+                    'tool:masc_transition.out.called',
+                    'tool:masc_transition.out.succeeded',
+                    'tool:masc_transition.out.failed',
+                  ],
+                },
+              ],
+              availableAddons: [
+                {
+                  runId: 'run1',
+                  installationId: 'wkbl',
+                  enabled: true,
+                  title: 'WKBL',
+                  outputs: ['summary'],
+                  actions: ['publish_card'],
+                  inPorts: ['addon:run1/wkbl.in.refresh', 'addon:run1/wkbl.in.act:publish_card'],
+                  outPorts: ['addon:run1/wkbl.out.summary', 'addon:run1/wkbl.out.action_completed:publish_card'],
+                },
+              ],
+              goalThroughput: {
+                activeGoalCount: 1,
+                patchedGroupCount: 1,
+                idleVoiceCount: 1,
+                busyVoiceCount: 0,
+                queuedInboxCount: 1,
+                stalledDigestCount: 0,
+                activeCableCount: 2,
+                linkedGoalIds: ['g-1'],
+              },
+              stateError: null,
+              configuredKeeperNames: ['b-1', 'b-2', 'stray'],
+              aiCoverAvailable: true,
+            },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    const res = await defaultPatchbayTransport.loadSnapshot(new AbortController().signal)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(calls[0]?.method).toBe('GET')
+    expect(calls[0]?.url).toContain('operationName=PatchbayRelayQuery')
+    expect(res.value.availableTools[0]?.outPorts).toEqual(['all', 'called', 'succeeded', 'failed'])
+    expect(res.value.availableAddons[0]?.inPorts).toEqual(['refresh', 'act:publish_card'])
+    expect(res.value.unresolvedKeepers[0]?.groupRef).toBe('ghost')
+    expect(res.value.patches[0]?.utilities[0]?.branches).toEqual(['ok=verdict:approved'])
+    expect(res.value.patches[0]?.archetype).toBe('pipeline')
+    expect(res.value.patches[0]?.cover).toBe('it-studio')
+    expect(res.value.groups[0]?.inboxItems[0]?.patchId).toBe('patch-a')
+    expect(res.value.patches[1]?.archetype).toBeNull()
+    expect(res.value.patches[1]?.cover).toBeNull()
+    expect(res.value.patches[0]?.cables[0]?.fromJack).toBe('tool:masc_transition.out.succeeded')
+    expect(res.value.patches[0]?.cables[0]?.lastSubjectKey).toBe('task-42')
+    expect(res.value.patches[0]?.cables[0]?.lastFiredAt).toBe(1700000123.5)
+    expect(res.value.configuredKeeperNames).toEqual(['b-1', 'b-2', 'stray'])
+    expect(res.value.aiCoverAvailable).toBe(true)
+    expect(res.value.patches[1]?.cables[0]?.fromJack).toBe('domain:tasks.out.task_submitted')
+    expect(res.value.patches[1]?.utilities[0]?.joinProgress[0]).toEqual({
+      subjectKey: 'task-1',
+      arrivedSlots: ['a'],
+      requiredSlots: ['a', 'b'],
+      arrivedCount: 1,
+      requiredCount: 2,
+    })
+    expect(res.value.patches[1]?.inserts[0]).toEqual({
+      id: 'ins-1',
+      scope: 'group:builders',
+      point: 'before_tool:masc_transition',
+      addon: 'run1/policy:check',
+      gate: 'approval_clear',
+    })
+  })
+
+  it('sends Mutation.savePatch via POST /graphql and decodes closed-sum authority union', async () => {
+    const methods: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      methods.push((init?.method ?? 'GET').toUpperCase())
+      return new Response(
+        JSON.stringify({
+          data: {
+            savePatch: {
+              __typename: 'PatchAuthorityDenied',
+              reason: 'operator_authority_required',
+            },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    const res = await defaultPatchbayTransport.savePatch('locked', '[patch]\nname="x"\n')
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(methods).toEqual(['POST'])
+    expect(res.value).toEqual({ kind: 'authority_denied', reason: 'operator_authority_required' })
+  })
+
+  it('sends Mutation.setKeeperGroup via POST /graphql and decodes SetKeeperGroupResult closed union', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () =>
+      new Response(
+        JSON.stringify({
+          data: {
+            setKeeperGroup: {
+              __typename: 'SetKeeperGroupSuccess',
+              keeperName: 'dev-1',
+              groupId: 'builders',
+            },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    ).mockImplementationOnce(async () =>
+      new Response(
+        JSON.stringify({
+          data: {
+            setKeeperGroup: {
+              __typename: 'KeeperProfileNotFound',
+              keeperName: 'ghost',
+            },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    )
+
+    const okRes = await defaultPatchbayTransport.setKeeperGroup!('dev-1', 'builders')
+    expect(okRes.ok).toBe(true)
+    if (okRes.ok) {
+      expect(okRes.value).toEqual({ kind: 'updated', keeperName: 'dev-1', groupId: 'builders' })
+    }
+    const missRes = await defaultPatchbayTransport.setKeeperGroup!('ghost', 'builders')
+    expect(missRes.ok).toBe(true)
+    if (missRes.ok) {
+      expect(missRes.value.kind).toBe('keeper_not_found')
+    }
+  })
+})
+
+function makeKeeperStub(overrides: Partial<LaneKeeperNode> & { readonly name: string }): LaneKeeperNode {
+  return {
+    actorKind: 'keeper',
+    externalConnection: null,
+    group: null,
+    roster: null,
+    activeTurnDoing: null,
+    running: false,
+    faultState: 'none',
+    failing: false,
+    resting: false,
+    offline: false,
+    paused: false,
+    runtimeLabel: null,
+    sandboxLabel: null,
+    activeReachLabel: null,
+    whereSummary: [],
+    activeTurnStartedAtMs: null,
+    turnStartReasons: [],
+    turnTaskId: null,
+    turnTextTail: null,
+    blockerText: null,
+    addonToolLinks: [],
+    queuedHoldingCount: 0,
+    needsOperatorStart: false,
+    waitingHeads: [],
+    waitingUnavailable: null,
+    turns24h: null,
+    inboundSchedules: [],
+    outboundDirectives: [],
+    assignedTasks: [],
+    subscriptions: [],
+    activeTaskCount: 0,
+    awaitingVerificationCount: 0,
+    ...overrides,
+  }
+}
+
+function makeLaneCardStub(overrides: Partial<WorkflowLaneCard> = {}): WorkflowLaneCard {
+  return {
+    id: 'lane:keeper:solo-1',
+    title: '단독 작업',
+    titleSource: 'keeper',
+    runIds: [],
+    groups: [],
+    flowPulse: 'standby',
+    hasBlocker: false,
+    stageActivity: {
+      triggerActive: false,
+      addonActive: false,
+      keeperActive: false,
+      goalAttention: false,
+    },
+    schedules: [],
+    laneSchedules: [],
+    modules: [],
+    moduleEdges: [],
+    keepers: [makeKeeperStub({ name: 'solo-1' })],
+    tasks: [],
+    unassignedTasks: [],
+    taskCounts: { total: 0, todo: 0, inProgress: 0, awaitingVerification: 0, done: 0 },
+    goals: [],
+    ...overrides,
+  }
+}
+
+describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadata', () => {
+  let container: HTMLDivElement
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+    resetAiCoverSessionForTest()
+  })
+
+  afterEach(() => {
+    container.remove()
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+    resetAiCoverSessionForTest()
+    vi.restoreAllMocks()
+    resetRelayEnvironmentForTest()
+    resetAuthStateForTests()
+    resourceCache.clearAll()
+  })
+
+  it('enforces strict CSP-safe cover slug and root-relative path validation', () => {
+    for (const opt of BUILT_IN_LANE_COVERS) {
+      expect(isValidLaneCover(opt.slug)).toBe(true)
+      expect(resolveLaneCoverSrc(opt.slug)).toBeTruthy()
+    }
+    expect(isValidLaneCover('goal-q4-2026')).toBe(true)
+    expect(isValidLaneCover('/dashboard/assets/lanes/custom_01.webp')).toBe(true)
+    expect(resolveLaneCoverSrc('/dashboard/assets/custom.webp')).toBe('/dashboard/assets/custom.webp')
+
+    const badCovers = [
+      '',
+      '   ',
+      'Upper-Slug',
+      '-leading-dash',
+      'trailing-dash-',
+      'double--dash',
+      'a'.repeat(65),
+      '/',
+      `/${'a'.repeat(256)}`,
+      '//evil.example/cover.png',
+      '/assets/../secret.png',
+      '../escape.png',
+      'https://evil.example/cover.png',
+      'http://evil.example/cover.png',
+      'javascript:alert(1)',
+      'data:image/svg+xml;base64,PHN2Zz4=',
+      '/assets/with space.png',
+      '/assets/ctrl\nchar.png',
+    ]
+    for (const bad of badCovers) {
+      expect(isValidLaneCover(bad)).toBe(false)
+      expect(normalizeLaneCover(bad)).toBeNull()
+      expect(resolveLaneCoverSrc(bad)).toBeNull()
+    }
+  })
+
+  it('emits optional archetype and cover in renderPatchToml without requiring operator_authority', () => {
+    const patch: PatchbayPatch = {
+      id: 'meta-patch',
+      name: '메타 패치',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      archetype: 'goal',
+      cover: 'goal-campaign',
+      toml: '',
+      utilities: [],
+      cables: [],
+      inserts: [],
+    }
+    const toml = renderPatchToml(patch)
+    expect(toml).toContain('operator_authority = false')
+    expect(toml).toContain('archetype = "goal"')
+    expect(toml).toContain('cover = "goal-campaign"')
+
+    const omitted = renderPatchToml({ ...patch, archetype: null, cover: 'https://evil.example/x.png' })
+    expect(omitted).not.toContain('archetype =')
+    expect(omitted).not.toContain('cover =')
+
+    expect(PATCHBAY_PRESETS.map((p) => [p.id, p.archetype, p.cover])).toEqual([
+      ['preset-it-studio', 'pipeline', 'it-studio'],
+      ['preset-publishing-house', 'pipeline', 'publishing-house'],
+      ['preset-music-studio', 'pipeline', 'music-studio'],
+    ])
+    for (const preset of PATCHBAY_PRESETS) {
+      expect(preset.patch.toml).toContain('operator_authority = false')
+      expect(preset.patch.toml).toContain(`archetype = "${preset.archetype}"`)
+      expect(preset.patch.toml).toContain(`cover = "${preset.cover}"`)
+    }
+  })
+
+  it('classifies 4 archetypes, 5 topic domains, and 3-tier scale with urgent-never-collapsed guard', () => {
+    // Topic domains (Korean + English + deterministic fallback)
+    expect(detectLaneTopicDomain('s1', ['IT 제품 개발·배포'])).toBe('code')
+    expect(detectLaneTopicDomain('s2', ['출판 원고 교열·조판'])).toBe('editorial')
+    expect(detectLaneTopicDomain('s3', ['음악 스템 믹싱·마스터링'])).toBe('media')
+    expect(detectLaneTopicDomain('s4', ['cron monitor heartbeat'])).toBe('ops')
+    expect(detectLaneTopicDomain('s5', ['wkbl 경기 데이터 분석'])).toBe('research')
+    expect(detectLaneTopicDomain('same-seed', ['xyz'])).toBe(detectLaneTopicDomain('same-seed', ['xyz']))
+
+    // Solo idle keeper with huge stale todo backlog stays slim (never flagship!)
+    const staleBacklogSolo = makeLaneCardStub({
+      taskCounts: { total: 40, todo: 40, inProgress: 0, awaitingVerification: 0, done: 0 },
+    })
+    expect(classifyWorkflowLaneArchetype(staleBacklogSolo)).toBe('solo')
+    expect(classifyWorkflowLaneScaleTier(staleBacklogSolo, 'solo')).toBe('slim')
+
+    // Urgent / error / focused solo lanes MUST NOT collapse to slim
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, flowPulse: 'running' }, 'solo')).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, flowPulse: 'blocked' }, 'solo')).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, flowPulse: 'attention' }, 'solo')).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, hasBlocker: true }, 'solo')).toBe('standard')
+    expect(
+      classifyWorkflowLaneScaleTier(
+        { ...staleBacklogSolo, keepers: [makeKeeperStub({ name: 'solo-1', waitingUnavailable: { reason: 'timeout' } })] },
+        'solo',
+      ),
+    ).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier(staleBacklogSolo, 'solo', staleBacklogSolo.id)).toBe('standard')
+
+    // Goal campaign with team/module promotes to flagship; multi-team pipeline promotes to flagship
+    const goalCampaign = makeLaneCardStub({
+      id: 'lane:goal:g-1',
+      groups: ['builders'],
+      goals: [{
+        id: 'g-1',
+        title: '릴리스 완료',
+        phase: 'Executing',
+        resumePhase: null,
+        priority: 1,
+        measure: null,
+        measureText: '',
+        procedure: '',
+        dueDate: null,
+        criterionRevision: null,
+        criterionVerdict: { kind: 'pending', state: 'pending', detail: null },
+        lastReviewNote: null,
+        verification: null,
+        linkedTaskCount: { kind: 'value', data: 4, stale: false, updatedAt: 0 },
+        linkedTasks: [],
+        pendingApprovalCount: null,
+        activity: { kind: 'unknown' },
+        createdAt: null,
+        updatedAt: null,
+      }],
+    })
+    expect(classifyWorkflowLaneArchetype(goalCampaign)).toBe('goal')
+    expect(classifyWorkflowLaneScaleTier(goalCampaign, 'goal')).toBe('flagship')
+
+    const multiTeam = makeLaneCardStub({
+      id: 'lane:pipe:1',
+      groups: ['builders', 'reviewers'],
+      keepers: [makeKeeperStub({ name: 'k1' }), makeKeeperStub({ name: 'k2' })],
+    })
+    expect(classifyWorkflowLaneArchetype(multiTeam)).toBe('pipeline')
+    expect(classifyWorkflowLaneScaleTier(multiTeam, 'pipeline')).toBe('flagship')
+
+    // Patch auto archetype & scale
+    const tinyWatch: PatchbayPatch = {
+      id: 'watch-1',
+      name: '관측',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      toml: '',
+      utilities: [],
+      cables: [{
+        id: 'c1',
+        fromJack: 'addon:run1/wkbl.out.summary',
+        toJack: 'keeper:scout.in.inbox',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      }],
+      inserts: [],
+    }
+    expect(classifyPatchArchetype(tinyWatch, [])).toBe('watch')
+    expect(classifyPatchScaleTier(tinyWatch, [])).toBe('slim')
+  })
+
+  it('persists workspace-scoped overrides in localStorage, avoids sibling keeper collisions, and resolves override > patch > auto', () => {
+    const qa1 = makeLaneCardStub({ id: 'lane:keeper:qa-1', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-1' })] })
+    const qa2 = makeLaneCardStub({ id: 'lane:keeper:qa-2', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-2' })] })
+    expect(laneAnchorKey(qa1)).toBe('keeper:qa-1')
+    expect(laneAnchorKey(qa2)).toBe('keeper:qa-2')
+
+    saveLaneHeadOverrides('ws-alpha', { 'keeper:qa-1': { archetype: 'goal', cover: 'goal-campaign' } })
+    saveLaneHeadOverrides('ws-beta', { 'keeper:qa-1': { archetype: 'watch', cover: 'music-studio' } })
+    expect(loadLaneHeadOverrides('ws-alpha')).toEqual({ 'keeper:qa-1': { archetype: 'goal', cover: 'goal-campaign' } })
+    expect(loadLaneHeadOverrides('ws-beta')).toEqual({ 'keeper:qa-1': { archetype: 'watch', cover: 'music-studio' } })
+
+    const inheritedPatch: PatchbayPatch = {
+      id: 'qa-pipe',
+      name: 'QA 파이프라인',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      archetype: 'pipeline',
+      cover: 'it-studio',
+      toml: '',
+      utilities: [],
+      cables: [{
+        id: 'c1',
+        fromJack: 'domain:tasks.out.task_submitted',
+        toJack: 'group:qa.in.dispatch_one',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      }],
+      inserts: [],
+    }
+
+    // qa-2 has no localStorage override -> inherits active patch's archetype & cover
+    const fromPatch = resolveWorkflowLaneIdentity(qa2, {
+      overrides: loadLaneHeadOverrides('ws-alpha'),
+      patches: [inheritedPatch],
+      patchGroups: [],
+    })
+    expect(fromPatch.archetype).toBe('pipeline')
+    expect(fromPatch.archetypeSource).toBe('patch')
+    expect(fromPatch.cover).toBe('it-studio')
+    expect(fromPatch.coverSource).toBe('patch')
+    expect(fromPatch.hasOverride).toBe(false)
+
+    // qa-1 has explicit localStorage override -> overrides inherited patch
+    const fromOverride = resolveWorkflowLaneIdentity(qa1, {
+      overrides: loadLaneHeadOverrides('ws-alpha'),
+      patches: [inheritedPatch],
+      patchGroups: [],
+    })
+    expect(fromOverride.archetype).toBe('goal')
+    expect(fromOverride.archetypeSource).toBe('override')
+    expect(fromOverride.cover).toBe('goal-campaign')
+    expect(fromOverride.hasOverride).toBe(true)
+
+    // Corrupted JSON fails closed cleanly
+    window.localStorage.setItem(LANE_HEAD_OVERRIDES_STORAGE_KEY, '{not-json')
+    expect(loadLaneHeadOverrides('ws-alpha')).toEqual({})
+    saveLaneHeadOverrides('ws-alpha', {})
+    expect(window.localStorage.getItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)).toBeNull()
+  })
+
+  it('falls back to geometric SVG signature tile when a root-relative cover image fails to load', async () => {
+    await act(async () => {
+      render(
+        h(LaneHeadTile, {
+          archetype: 'watch',
+          topic: 'ops',
+          seed: 'fallback-seed',
+          cover: '/dashboard/assets/missing.webp',
+          size: 'flagship',
+        }),
+        { container },
+      )
+    })
+    const img = container.querySelector('img.lh-cover-img')
+    expect(img).not.toBeNull()
+    expect(container.querySelector('.lh-tile')?.getAttribute('data-has-cover')).toBe('true')
+
+    await act(async () => {
+      fireEvent.error(img!)
+    })
+    expect(container.querySelector('img.lh-cover-img')).toBeNull()
+    expect(container.querySelector('svg.lh-crest-svg')).not.toBeNull()
+    expect(container.querySelector('.lh-tile')?.getAttribute('data-has-cover')).toBe('false')
+  })
+
+  it('renders Bar 1 Representative Head, bounded zones, preset covers, and persists archetype/cover via savePatch', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const snap = makeFixtureSnapshot()
+    const transport: PatchbayTransport = {
+      loadSnapshot: async () => ok(snap),
+      savePatch: async (id, toml) => {
+        savedCalls.push({ id, toml })
+        return ok({
+          kind: 'saved',
+          patch: { ...snap.patches[0]!, id, toml, archetype: 'goal', cover: 'goal-campaign' },
+        })
+      },
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({
+        kind: 'saved',
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+      }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    // Strictly 2 header bars + Railway spec strip + bounded functional zones
+    expect(container.querySelectorAll('.pb-header, .pb-bar2')).toHaveLength(2)
+    expect(container.querySelector('[data-testid="pb-header-spec-strip"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-zone-sources"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-zone-logic"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-zone-voices"]')).not.toBeNull()
+    // Zero nested buttons
+    expect(container.querySelectorAll('button button')).toHaveLength(0)
+
+    // Open head config popover & override archetype + cover
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-lane-head-popover"]')).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-popover-arch-goal"]') as HTMLButtonElement)
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-popover-cover-goal-campaign"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"] img.lh-cover-img')).not.toBeNull()
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.toml).toContain('archetype = "goal"')
+    expect(savedCalls[0]!.toml).toContain('cover = "goal-campaign"')
+    expect(savedCalls[0]!.toml).toContain('operator_authority = false')
+
+    // Reset back to auto-classification (zero-config displays auto-matched curated `.webp` cover, omitting explicit `cover =` in TOML)
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-popover-reset"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"] .lh-tile')?.getAttribute('data-auto-mode')).toBe('curated')
+
+    // Click `새 포스터 구도` reroll button -> switches to procedural tactile Bauhaus poster SVG
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lane-head-reroll"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"] svg.lh-poster-svg')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"] .lh-tile')?.getAttribute('data-auto-mode')).toBe('poster')
+
+    // Preset menu shows `.webp` cover thumbnails
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(3)
+  })
+
+  it('exits preset preview cleanly on snapshot refresh without binding another patch to preset id (P2-1) and hides 수동 on preset-declared head (P3)', async () => {
+    const base = makeFixtureSnapshot()
+    const refreshedSnap: PatchbaySnapshot = {
+      ...base,
+      patches: [
+        {
+          ...base.patches[0]!,
+          name: '서버에서 갱신된 기본 패치',
+          archetype: 'pipeline',
+          cover: 'it-studio',
+        },
+      ],
+    }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    let loadCount = 0
+    const transport: PatchbayTransport = {
+      loadSnapshot: async () => {
+        loadCount += 1
+        return ok(refreshedSnap)
+      },
+      savePatch: async (id, toml) => {
+        savedCalls.push({ id, toml })
+        return ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } })
+      },
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({
+        kind: 'saved',
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+      }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+    }
+
+    const { rerender } = render(
+      h(PatchbayRack, {
+        isAdmin: true,
+        canWrite: true,
+        initialSnapshot: base,
+        refreshToken: 0,
+        transport,
+      }),
+      { container },
+    )
+
+    // Enter preset preview: Bar 1 subtitle must NOT show `수동` for preset-declared metadata (P3)
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-apply"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"]')?.textContent).not.toContain('수동')
+
+    // Editing the head manually DOES display `수동`
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-popover-arch-goal"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"]')?.textContent).toContain('수동')
+
+    // Open role sheet, then trigger refresh while preview is active
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-sheet"]')).not.toBeNull()
+
+    await act(async () => {
+      rerender(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: base,
+          refreshToken: 1,
+          transport,
+        }),
+      )
+    })
+    await waitFor(() => {
+      expect(loadCount).toBe(1)
+    })
+
+    // Preview & sheet are cleanly cleared; active selection restored to server patch (not bound to preset id)
+    expect(container.querySelector('[data-testid="pb-preset-sheet"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-preset-apply"]')).toBeNull()
+    const select = container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement
+    expect(select.value).toBe(base.patches[0]!.id)
+    // TOML-declared archetype/cover on saved server patch must NOT show `수동` either
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"]')?.textContent).not.toContain('수동')
+    expect(savedCalls).toHaveLength(0)
+  })
+
+  it('protects an existing same-ID patch by defaulting to nextUniqueSlug and only overwriting on explicit opt-in (P2-2)', async () => {
+    const base = makeFixtureSnapshot()
+    const existingPreset: PatchbayPatch = {
+      ...base.patches[0]!,
+      id: 'preset-it-studio',
+      name: '운영자 커스텀 IT 패치',
+    }
+    const existingPresetCopy: PatchbayPatch = {
+      ...base.patches[0]!,
+      id: 'preset-it-studio-1',
+      name: '복사본 1',
+    }
+    const snap: PatchbaySnapshot = {
+      ...base,
+      patches: [existingPreset, existingPresetCopy],
+    }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const transport: PatchbayTransport = {
+      loadSnapshot: async () => ok(snap),
+      savePatch: async (id, toml) => {
+        savedCalls.push({ id, toml })
+        const enabledMatch = /^enabled\s*=\s*(true|false)$/m.exec(toml)
+        const nameMatch = /^name\s*=\s*"([^"]+)"$/m.exec(toml)
+        return ok({
+          kind: 'saved',
+          patch: {
+            ...findPatchbayPreset('preset-it-studio')!.patch,
+            id,
+            name: nameMatch?.[1] ?? id,
+            enabled: enabledMatch ? enabledMatch[1] === 'true' : true,
+            toml,
+          },
+        })
+      },
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({
+        kind: 'saved',
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+      }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+      setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    // Preview preset-it-studio when preset-it-studio & preset-it-studio-1 already exist -> default saves to preset-it-studio-2
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-conflict-box"]')).not.toBeNull()
+    expect((container.querySelector('[data-testid="pb-preset-mode-new"]') as HTMLInputElement).checked).toBe(true)
+    expect(container.querySelector('[data-testid="pb-preset-conflict-box"]')?.textContent).toContain('preset-it-studio-2')
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.id).toBe('preset-it-studio-2')
+    expect(savedCalls[0]!.toml).toContain('enabled = false')
+    expect(savedCalls[0]!.toml).toContain('(사본)')
+    // Existing preset-it-studio option remains preserved
+    const opts = [...container.querySelectorAll('[data-testid="patchbay-patch-select"] option')].map((o) => o.textContent)
+    expect(opts.some((t) => t?.includes('운영자 커스텀 IT 패치'))).toBe(true)
+
+    // Re-open preset-it-studio: conflict mode resets to safe 'new'; explicitly opt into overwrite -> saves enabled to preset-it-studio
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    expect((container.querySelector('[data-testid="pb-preset-mode-new"]') as HTMLInputElement).checked).toBe(true)
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-mode-overwrite"]') as HTMLInputElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(2)
+    })
+    expect(savedCalls[1]!.id).toBe('preset-it-studio')
+    expect(savedCalls[1]!.toml).toContain('enabled = true')
+    expect(savedCalls[1]!.toml).not.toContain('(사본)')
+  })
+
+  it('keeps strictly 1 enabled patch when applying the same preset twice with default new-copy mode (v7 P2)', async () => {
+    const base = makeFixtureSnapshot()
+    const snap: PatchbaySnapshot = { ...base, patches: [] }
+    const snapshots: PatchbaySnapshot[] = []
+    const transport: PatchbayTransport = {
+      loadSnapshot: async () => ok(snap),
+      savePatch: async (id, toml) => {
+        const enabled = !/^enabled\s*=\s*false$/m.test(toml)
+        const nameMatch = /^name\s*=\s*"([^"]+)"$/m.exec(toml)
+        return ok({
+          kind: 'saved',
+          patch: {
+            ...findPatchbayPreset('preset-it-studio')!.patch,
+            id,
+            name: nameMatch?.[1] ?? id,
+            enabled,
+            toml,
+          },
+        })
+      },
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({
+        kind: 'saved',
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+      }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+      setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+          onSnapshotChange: (s) => { snapshots.push(s) },
+        }),
+        { container },
+      )
+    })
+
+    // First apply -> preset-it-studio enabled: true
+    for (let i = 0; i < 2; i += 1) {
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+      })
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="pb-preset-sheet"]')).toBeNull()
+      })
+    }
+
+    const latest = snapshots.at(-1)
+    expect(latest).toBeDefined()
+    if (!latest) return
+    const first = latest.patches.find((p) => p.id === 'preset-it-studio')
+    const copy = latest.patches.find((p) => p.id === 'preset-it-studio-1')
+    expect(first?.enabled).toBe(true)
+    expect(copy?.enabled).toBe(false)
+    expect(copy?.name).toContain('(사본)')
+    expect(latest.patches.filter((p) => p.enabled)).toHaveLength(1)
+  })
+
+  it('classifies all 12 curated cover themes from Korean and English keywords and exposes 12 static WebP options', () => {
+    expect(BUILT_IN_COVER_SLUGS).toHaveLength(12)
+    expect(BUILT_IN_LANE_COVERS).toHaveLength(12)
+    expect(new Set(BUILT_IN_LANE_COVERS.map((c) => c.slug)).size).toBe(12)
+    expect(BAUHAUS_POSTER_PALETTES).toHaveLength(8)
+
+    expect(detectLaneCoverTheme('pipeline', ['보안 감사 RBAC 토큰 점검'])).toBe('security-vault')
+    expect(detectLaneCoverTheme('watch', ['인프라 헬스 순찰 telemetry'])).toBe('radar-telemetry')
+    expect(detectLaneCoverTheme('pipeline', ['데이터 통계 분석 벤치마크 sql'])).toBe('data-prism')
+    expect(detectLaneCoverTheme('pipeline', ['디자인 시스템 UI 레이아웃 테마'])).toBe('design-atelier')
+    expect(detectLaneCoverTheme('pipeline', ['긴급 장애 핫픽스 복구 incident'])).toBe('incident-rescue')
+    expect(detectLaneCoverTheme('watch', ['지식 위키 메모리 색인 neo4j'])).toBe('knowledge-archive')
+    expect(detectLaneCoverTheme('watch', ['정기 아침 스케줄 cron 배치'])).toBe('schedule-chronos')
+    expect(detectLaneCoverTheme('pipeline', ['음악 스템 믹싱 마스터링'])).toBe('music-studio')
+    expect(detectLaneCoverTheme('pipeline', ['출판 원고 교열 조판'])).toBe('publishing-house')
+    expect(detectLaneCoverTheme('pipeline', ['PR 코드 리뷰 빌드 배포'])).toBe('it-studio')
+    expect(detectLaneCoverTheme('goal', ['분기 목표 캠페인 로드맵'])).toBe('goal-campaign')
+    // Fallback by archetype when no specialized keyword hits
+    expect(detectLaneCoverTheme('solo', ['xyz-misc'])).toBe('solo-workbench')
+    expect(detectLaneCoverTheme('goal', ['xyz-misc'])).toBe('goal-campaign')
+    expect(detectLaneCoverTheme('watch', ['xyz-misc'])).toBe('radar-telemetry')
+    expect(detectLaneCoverTheme('pipeline', ['xyz-misc'])).toBe('it-studio')
+  })
+
+  it('de-duplicates sibling auto heads via assignAutoLaneHeads so same-theme siblings never share identical thumbnails', () => {
+    const laneA = makeLaneCardStub({ id: 'lane:pipe:a', title: '앱 코드 빌드 배포 A' })
+    const laneB = makeLaneCardStub({ id: 'lane:pipe:b', title: '백엔드 코드 빌드 배포 B' })
+    const laneC = makeLaneCardStub({ id: 'lane:sec:c', title: '보안 토큰 감사 C' })
+
+    const entries = [laneA, laneB, laneC].map((card) => ({
+      card,
+      identity: resolveWorkflowLaneIdentity(card),
+    }))
+    const assigned = assignAutoLaneHeads(entries)
+    expect(assigned.get('lane:pipe:a')?.autoMode).toBe('curated')
+    expect(assigned.get('lane:pipe:a')?.displayCover).toBe('it-studio')
+    expect(assigned.get('lane:pipe:b')?.autoMode).toBe('poster')
+    expect(assigned.get('lane:pipe:b')?.displayCover).toBeNull()
+    expect(assigned.get('lane:pipe:b')?.theme).toBe('it-studio')
+    expect(assigned.get('lane:sec:c')?.autoMode).toBe('curated')
+    expect(assigned.get('lane:sec:c')?.displayCover).toBe('security-vault')
+
+    // If laneB explicitly pins `it-studio`, auto laneA automatically gets a unique tactile poster instead!
+    const pinnedEntries = [
+      { card: laneA, identity: resolveWorkflowLaneIdentity(laneA) },
+      {
+        card: laneB,
+        identity: resolveWorkflowLaneIdentity(laneB, {
+          overrides: { [laneAnchorKey(laneB)]: { cover: 'it-studio' } },
+        }),
+      },
+    ]
+    const assignedPinned = assignAutoLaneHeads(pinnedEntries)
+    expect(assignedPinned.get('lane:pipe:b')?.autoMode).toBe('pinned')
+    expect(assignedPinned.get('lane:pipe:b')?.displayCover).toBe('it-studio')
+    expect(assignedPinned.get('lane:pipe:a')?.autoMode).toBe('poster')
+    expect(assignedPinned.get('lane:pipe:a')?.displayCover).toBeNull()
+  })
+
+  it('validates poster-<hex> slugs, round-trips TOML without operator_authority, and produces unique scoped SVG defs', async () => {
+    expect(isPosterCoverSlug('poster-a1f3c2')).toBe(true)
+    expect(isValidLaneCover('poster-a1f3c2')).toBe(true)
+    expect(resolveLaneCoverSrc('poster-a1f3c2')).toBeNull()
+    expect(isPosterCoverSlug('poster-')).toBe(false)
+    expect(isPosterCoverSlug('poster-UPPER')).toBe(false)
+    expect(isPosterCoverSlug('it-studio')).toBe(false)
+
+    const r1 = nextPosterCoverSlug(null, 'lane:1', 101)
+    const r2 = nextPosterCoverSlug(r1, 'lane:1', 102)
+    expect(isPosterCoverSlug(r1)).toBe(true)
+    expect(isPosterCoverSlug(r2)).toBe(true)
+    expect(r1).not.toBe(r2)
+
+    // Determinism & seed-driven variation
+    expect(computePosterVariation('it-studio', r1)).toEqual(computePosterVariation('it-studio', r1))
+    const varied = new Set(
+      ['poster-000001', 'poster-1a2b3c', 'poster-9f8e7d', 'poster-44cc22', 'poster-deadbe'].map((s) =>
+        JSON.stringify(computePosterVariation('data-prism', s)),
+      ),
+    )
+    expect(varied.size).toBeGreaterThanOrEqual(4)
+
+    const toml = renderPatchToml({
+      id: 'poster-demo',
+      name: '포스터 테스트',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      archetype: 'solo',
+      cover: 'poster-a1f3c2',
+      toml: '',
+      utilities: [],
+      cables: [],
+      inserts: [],
+    })
+    expect(toml).toContain('operator_authority = false')
+    expect(toml).toContain('cover = "poster-a1f3c2"')
+
+    // Two sibling tactile poster tiles have strictly distinct <defs> gradient IDs
+    await act(async () => {
+      render(
+        h('div', null,
+          h(LaneHeadTile, { archetype: 'pipeline', topic: 'code', theme: 'it-studio', seed: 'tile-a', cover: 'poster-a1f3c2', size: 'flagship' }),
+          h(LaneHeadTile, { archetype: 'pipeline', topic: 'code', theme: 'it-studio', seed: 'tile-b', cover: 'poster-9f8e7d', size: 'standard' }),
+        ),
+        { container },
+      )
+    })
+    const gradIds = [...container.querySelectorAll('linearGradient, radialGradient')].map((el) => el.id)
+    expect(gradIds.length).toBe(4)
+    expect(new Set(gradIds).size).toBe(4)
+  })
+
+  it('syncs created groups and reassigned keepers into snapshot with applied count summary when savePatch fails mid-apply (P2-3)', async () => {
+    const base = makeFixtureSnapshot()
+    const snap: PatchbaySnapshot = {
+      ...base,
+      configuredKeeperNames: ['b-1', 'b-2'],
+    }
+    const createdGroupIds: string[] = []
+    const assignedCalls: Array<{ keeperName: string; groupId: string | null }> = []
+    const snapshots: PatchbaySnapshot[] = []
+    let failSave = true
+
+    const transport: PatchbayTransport = {
+      loadSnapshot: async () => ok(snap),
+      saveGroup: async (input) => {
+        createdGroupIds.push(input.id)
+        return ok({
+          kind: 'saved',
+          group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+        })
+      },
+      setKeeperGroup: async (keeperName, groupId) => {
+        assignedCalls.push({ keeperName, groupId })
+        return ok({ kind: 'updated', keeperName, groupId })
+      },
+      savePatch: async (id, toml) => {
+        if (failSave) {
+          return ok({ kind: 'validation_failure', reason: 'disk_full' })
+        }
+        return ok({ kind: 'saved', patch: { ...findPatchbayPreset('preset-it-studio')!.patch, id, toml } })
+      },
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+          onSnapshotChange: (s) => { snapshots.push(s) },
+        }),
+        { container },
+      )
+    })
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-pick-app-builders-b-1"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pb-preset-sheet-error"]')).not.toBeNull()
+    })
+    const errText = container.querySelector('[data-testid="pb-preset-sheet-error"]')?.textContent ?? ''
+    expect(errText).toContain('disk_full')
+    expect(errText).toContain('팀 생성 3개')
+    expect(errText).toContain('키퍼 배정 1명')
+
+    // Snapshot was updated with the newly created groups and reassigned keeper b-1
+    const synced = snapshots.at(-1)
+    expect(synced).toBeDefined()
+    if (!synced) return
+    const appBuilders = synced.groups.find((g) => g.id === 'app-builders')
+    expect(appBuilders?.members.map((m) => m.name)).toContain('b-1')
+    const oldBuilders = synced.groups.find((g) => g.id === 'builders')
+    expect(oldBuilders?.members.map((m) => m.name)).not.toContain('b-1')
+
+    // Retrying skips already-created groups and already-assigned keeper b-1
+    failSave = false
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pb-preset-sheet"]')).toBeNull()
+    })
+    expect(createdGroupIds).toHaveLength(3)
+    expect(assignedCalls).toHaveLength(1)
+  })
+
+  it('supports credit-aware AI cover generation: success, unavailable circuit-breaker fallback, quiet unavailable mode, transient retry, and draft-switch guard', async () => {
+    const attUrl = `/api/v1/attachments/att_${'a'.repeat(64)}`
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const base = makeFixtureSnapshot()
+
+    // (a) aiCoverAvailable = false -> quiet status, zero AI button rendered
+    const quietSnap: PatchbaySnapshot = { ...base, aiCoverAvailable: false }
+    const quietTransport: PatchbayTransport = {
+      loadSnapshot: async () => ok(quietSnap),
+      savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } }),
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [] } }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+      generateLaneCover: async () => ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }),
+    }
+    const { unmount: unmountQuiet } = render(
+      h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: quietSnap, transport: quietTransport }),
+      { container },
+    )
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="lane-head-ai-generate"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-head-ai-status"]')?.textContent).toBe(AI_COVER_UNAVAILABLE_STATUS)
+    unmountQuiet()
+
+    // (b) aiCoverAvailable = true + success -> sets cover to /api/v1/attachments/att_... and saves in TOML
+    //     followed by `unavailable` -> trips session circuit breaker & shows non-blocking note!
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      }),
+    )
+    const liveContainer = document.createElement('div')
+    document.body.appendChild(liveContainer)
+    let callIdx = 0
+    const liveSnap: PatchbaySnapshot = { ...base, aiCoverAvailable: true }
+    const liveTransport: PatchbayTransport = {
+      ...quietTransport,
+      loadSnapshot: async () => ok(liveSnap),
+      savePatch: async (id, toml) => {
+        savedCalls.push({ id, toml })
+        return ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml, cover: attUrl } })
+      },
+      generateLaneCover: async () => {
+        callIdx += 1
+        if (callIdx === 1) {
+          return ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' })
+        }
+        return ok({ kind: 'unavailable', reason: 'quota_exhausted' })
+      },
+    }
+    try {
+      await act(async () => {
+        render(
+          h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: liveSnap, transport: liveTransport }),
+          { container: liveContainer },
+        )
+      })
+      await act(async () => {
+        fireEvent.click(liveContainer.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+      })
+      const genBtn = liveContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement
+      expect(genBtn).not.toBeNull()
+      await act(async () => {
+        fireEvent.click(genBtn)
+      })
+      await waitFor(() => {
+        expect(callIdx).toBe(1)
+      })
+      await act(async () => {
+        fireEvent.click(liveContainer.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
+      })
+      await waitFor(() => {
+        expect(savedCalls).toHaveLength(1)
+      })
+      expect(savedCalls[0]!.toml).toContain(`cover = "${attUrl}"`)
+      expect(savedCalls[0]!.toml).toContain('operator_authority = false')
+
+      if (liveContainer.querySelector('[data-testid="pb-lane-head-popover"]') === null) {
+        await act(async () => {
+          fireEvent.click(liveContainer.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+        })
+      }
+      // Second click hits `unavailable` -> trips session circuit breaker cleanly
+      await act(async () => {
+        fireEvent.click(liveContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement)
+      })
+      await waitFor(() => {
+        expect(isAiCoverQuotaExhausted()).toBe(true)
+      })
+      expect(liveContainer.querySelector('[data-testid="lane-head-ai-generate"]')).toBeNull()
+      expect(liveContainer.querySelector('[data-testid="lane-head-ai-note"]')?.textContent).toBe(AI_COVER_EXHAUSTED_NOTE)
+    } finally {
+      liveContainer.remove()
+    }
+
+    // (c1) Transient transport error (!res.ok) shows error note without tripping
+    //      the session quota circuit breaker, so manual retry succeeds.
+    resetAiCoverSessionForTest()
+    const retryContainer = document.createElement('div')
+    document.body.appendChild(retryContainer)
+    let retryCalls = 0
+    const retryTransport: PatchbayTransport = {
+      ...liveTransport,
+      generateLaneCover: async () => {
+        retryCalls += 1
+        if (retryCalls === 1) {
+          return err({
+            kind: 'network',
+            status: 503,
+            code: null,
+            message: 'network timeout',
+            retryable: true,
+          })
+        }
+        return ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' })
+      },
+    }
+    try {
+      await act(async () => {
+        render(
+          h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: liveSnap, transport: retryTransport }),
+          { container: retryContainer },
+        )
+      })
+      await act(async () => {
+        fireEvent.click(retryContainer.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        fireEvent.click(retryContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement)
+      })
+      await waitFor(() => {
+        expect(retryContainer.querySelector('[data-testid="lane-head-ai-note"]')?.textContent).toBe('network timeout')
+      })
+      expect(isAiCoverQuotaExhausted()).toBe(false)
+      const retryBtn = retryContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement | null
+      expect(retryBtn).not.toBeNull()
+      expect(retryBtn?.disabled).toBe(false)
+      await act(async () => {
+        fireEvent.click(retryBtn!)
+      })
+      await waitFor(() => {
+        expect(retryCalls).toBe(2)
+      })
+      expect(isAiCoverQuotaExhausted()).toBe(false)
+    } finally {
+      retryContainer.remove()
+    }
+
+    // (c2) Switching to another patch draft while generateLaneCover is in flight
+    //      neither dirties the new draft nor fires the success toast.
+    resetAiCoverSessionForTest()
+    const switchContainer = document.createElement('div')
+    document.body.appendChild(switchContainer)
+    let resolveDeferred!: (value: Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>) => void
+    const deferredGen = new Promise<Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>>((resolve) => {
+      resolveDeferred = resolve
+    })
+    const patchAlpha = { ...base.patches[0]!, id: 'p-alpha', name: 'Alpha', cover: null }
+    const patchBeta = { ...base.patches[0]!, id: 'p-beta', name: 'Beta', cover: null }
+    const twoPatchSnap: PatchbaySnapshot = {
+      ...base,
+      aiCoverAvailable: true,
+      patches: [patchAlpha, patchBeta],
+    }
+    let switchGenCalls = 0
+    const switchTransport: PatchbayTransport = {
+      ...liveTransport,
+      loadSnapshot: async () => ok(twoPatchSnap),
+      generateLaneCover: () => {
+        switchGenCalls += 1
+        return deferredGen
+      },
+    }
+    try {
+      await act(async () => {
+        render(
+          h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: twoPatchSnap, transport: switchTransport }),
+          { container: switchContainer },
+        )
+      })
+      // P2 regression: PatchbayRack never triggers generateLaneCover automatically on mount.
+      expect(switchGenCalls).toBe(0)
+      await act(async () => {
+        fireEvent.click(switchContainer.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+      })
+      const toastCountBefore = shellToasts.peek().filter((t) => t.message.includes('AI 커버가 생성되었습니다')).length
+      await act(async () => {
+        fireEvent.click(switchContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        const select = switchContainer.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement
+        fireEvent.change(select, { target: { value: 'p-beta' } })
+      })
+      await act(async () => {
+        resolveDeferred(ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }))
+        await Promise.resolve()
+      })
+      const saveBtn = switchContainer.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
+      expect(saveBtn.disabled).toBe(true)
+      expect(switchContainer.querySelector('[data-testid="lane-head-ai-note"]')).toBeNull()
+      const toastCountAfter = shellToasts.peek().filter((t) => t.message.includes('AI 커버가 생성되었습니다')).length
+      expect(toastCountAfter).toBe(toastCountBefore)
+    } finally {
+      switchContainer.remove()
+    }
+  })
+
+  it('defers patchbay snapshot discovery until head editor opens, retries transient errors without tripping quota, and persists generated AI cover across unmount', async () => {
+    const wsId = 'ws-ai-unmount'
+    const attUrl = `/api/v1/attachments/att_${'d'.repeat(64)}`
+    authSession.value = makeSignedInSession({
+      role: 'admin',
+      workspaceId: wsId,
+      authMethods: { google: false, github: false, local_operator: true },
+      csrfToken: 'csrf-pb-ai',
+    })
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+    resetAiCoverSessionForTest()
+
+    const base = makeFixtureSnapshot()
+    const snap: PatchbaySnapshot = { ...base, patches: [], groups: [], aiCoverAvailable: true }
+    let loadSnapshotCalls = 0
+    let generateCalls = 0
+    let resolveDeferred!: (value: Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>) => void
+    const deferredGen = new Promise<Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>>((resolve) => {
+      resolveDeferred = resolve
+    })
+    const injectedTransport: PatchbayTransport = {
+      loadSnapshot: async () => {
+        loadSnapshotCalls += 1
+        return ok(snap)
+      },
+      savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } }),
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [] } }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+      generateLaneCover: async () => {
+        generateCalls += 1
+        if (generateCalls === 1) {
+          return err({
+            kind: 'network',
+            status: 503,
+            code: null,
+            message: '',
+            retryable: true,
+          })
+        }
+        return deferredGen
+      },
+    }
+
+    const jsonResp = (body: unknown) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/graphql')) {
+        return jsonResp({ data: { planning: { __typename: 'PlanningSnapshotUnavailable', reason: 'stub' } } })
+      }
+      if (url === '/api/v1/agents') return jsonResp({ ok: true, data: { agents: [{ name: 'k-solo' }] } })
+      if (url === '/api/v1/lane-addons') {
+        return jsonResp({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResp({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResp({
+          tasks: [{ id: 't-1', title: 'Ship release', priority: 1, status: 'in_progress', assignee: 'k-solo' }],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResp({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResp({
+          keepers: [{ name: 'k-solo', status: 'active', phase: 'busy', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' }],
+        })
+      }
+      if (url.includes('/turns')) return jsonResp({ keepers: [] })
+      return jsonResp({})
+    })
+
+    const wfContainer = document.createElement('div')
+    document.body.appendChild(wfContainer)
+    try {
+      let unmount!: () => void
+      await act(async () => {
+        const rendered = render(
+          h(WorkflowsTab, {
+            subroute: 'workflows',
+            onNavigate: vi.fn(),
+            onInspect: vi.fn(),
+            patchbayTransport: injectedTransport,
+          }),
+          { container: wfContainer },
+        )
+        unmount = rendered.unmount
+      })
+      const headBtn = await waitFor(() => {
+        const btn = wfContainer.querySelector('[data-testid^="lane-head-btn-"]') as HTMLButtonElement | null
+        expect(btn).not.toBeNull()
+        return btn!
+      })
+      // Zero unsolicited background patchbay fetch or AI cover mutation on initial mount.
+      expect(loadSnapshotCalls).toBe(0)
+      expect(generateCalls).toBe(0)
+
+      // Opening the head editor lazily discovers aiCoverAvailable once without generating a cover.
+      await act(async () => {
+        fireEvent.click(headBtn)
+      })
+      const genBtn = await waitFor(() => {
+        const btn = wfContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement | null
+        expect(btn).not.toBeNull()
+        return btn!
+      })
+      expect(loadSnapshotCalls).toBe(1)
+      expect(generateCalls).toBe(0)
+
+      // First explicit click returns transient !res.ok -> shows fallback error note without tripping circuit breaker.
+      await act(async () => {
+        fireEvent.click(genBtn)
+      })
+      await waitFor(() => {
+        expect(wfContainer.querySelector('[data-testid="lane-head-ai-note"]')?.textContent).toBe(
+          '일시적 통신 오류로 생성하지 못했습니다. 다시 시도하세요.',
+        )
+      })
+      expect(isAiCoverQuotaExhausted()).toBe(false)
+      const retryBtn = wfContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement | null
+      expect(retryBtn).not.toBeNull()
+      expect(retryBtn?.disabled).toBe(false)
+
+      // Second click starts deferred AI cover generation; unmount BEFORE resolving and confirm localStorage persistence.
+      await act(async () => {
+        fireEvent.click(retryBtn!)
+      })
+      expect(generateCalls).toBe(2)
+      await act(async () => {
+        unmount()
+      })
+      await act(async () => {
+        resolveDeferred(ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }))
+        await Promise.resolve()
+      })
+      const savedOverrides = loadLaneHeadOverrides(wsId)
+      expect(Object.values(savedOverrides).some((entry) => entry.cover === attUrl)).toBe(true)
+    } finally {
+      wfContainer.remove()
+    }
+  })
+
+  it('decodes Mutation.generateLaneCover closed union via POST /graphql', async () => {
+    const attUrl = `/api/v1/attachments/att_${'b'.repeat(64)}`
+    vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              generateLaneCover: {
+                __typename: 'GenerateLaneCoverSuccess',
+                coverUrl: attUrl,
+                runtimeId: 'gemini-image',
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              generateLaneCover: {
+                __typename: 'LaneCoverGeneratorUnavailable',
+                reason: 'no_image_generator_available',
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+
+    const okRes = await defaultPatchbayTransport.generateLaneCover!({
+      title: '릴리스 캠페인',
+      archetype: 'goal',
+      topic: '개발·배포',
+    })
+    expect(okRes.ok).toBe(true)
+    if (okRes.ok) {
+      expect(okRes.value).toEqual({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' })
+    }
+    const unavailRes = await defaultPatchbayTransport.generateLaneCover!({
+      title: '릴리스 캠페인',
+      archetype: null,
+      topic: null,
+    })
+    expect(unavailRes.ok).toBe(true)
+    if (unavailRes.ok) {
+      expect(unavailRes.value).toEqual({ kind: 'unavailable', reason: 'no_image_generator_available' })
+    }
+  })
+})

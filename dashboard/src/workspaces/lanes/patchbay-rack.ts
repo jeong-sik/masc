@@ -1,0 +1,4093 @@
+/**
+ * Native MASC Modular Workflow Patchbay (`Lanes -> 패치베이`, v5).
+ *
+ * - Strictly `<= 2` compact header bars (Bar 1 controls + metrics + 4-state legend;
+ *   Bar 2 single-row flow chips swapping in-place to Cable / Hook / Armed inspector).
+ * - Zero raw code DSL inputs (structured Korean dropdown builders for Gate, Filter, Hook).
+ * - Honest 4-state temporal signal flow (`지금 흐름`, `통과 이력`, `첫 신호 대기`, `차단 / 정체`).
+ * - Distinct A2 receptor (`↓ 받음`) vs emitter (`↑ 내보냄`) sockets + unified bidirectional
+ *   Plugin cards (zero duplicate cards, zero cable-over-text overlap inside central corridor).
+ * - Inline `[[inserts]]` hook pills on owning Team/Tool cards + 1-line Korean Hook Builder.
+ * - 1-step Preset Keeper Role Assignment Sheet (`saveKeeperGroup -> setKeeperGroup -> savePatch`).
+ */
+
+import { html } from '../../lib/html'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type SyntheticEvent,
+} from 'react'
+import { pushShellToast } from '../../shell/shell-state'
+import type { GoalItem } from '../work/types'
+import {
+  AI_COVER_EXHAUSTED_NOTE,
+  isAiCoverQuotaExhausted,
+  LaneHeadPopover,
+  LaneHeadTile,
+  tripAiCoverQuotaCircuitBreaker,
+  type LaneHeadSize,
+} from './lane-head-tile'
+import {
+  classifyPatchScaleTier,
+  detectPatchTopic,
+  isPosterCoverSlug,
+  LANE_ARCHETYPE_META,
+  LANE_TIER_LABELS,
+  LANE_TOPIC_LABELS,
+  resolvePatchIdentity,
+  type LaneArchetype,
+} from './lane-identity'
+import {
+  PatchbayCablesSvg,
+  type GhostWireState,
+  type JackShelf,
+  type Point2D,
+} from './patchbay-cables-svg'
+import {
+  buildFlowSummaryChips,
+  canConnectJacks,
+  classifyCableSignal,
+  classifyCableTemporalState,
+  createEmptyPatch,
+  describeCableFlow,
+  DOMAIN_SOURCES,
+  encodeFilterExpr,
+  encodeGateExpr,
+  encodeHookPoint,
+  evaluateGateState,
+  extractJackModuleKey,
+  filterPatchByGoal,
+  formatLastActivityKo,
+  GOAL_PHASE_OPTIONS,
+  HOOK_POINT_OPTIONS,
+  humanFilterLabel,
+  humanGateLabel,
+  humanHookPointLabel,
+  humanHookScopeLabel,
+  nextUniqueSlug,
+  parseFilterExpr,
+  parseGateExpr,
+  parseHookPoint,
+  parseInJack,
+  parseOutJack,
+  parseSwitchBranches,
+  patchRequiresOperatorAuthority,
+  rejectReasonCode,
+  renderPatchToml,
+  shortJackLabel,
+  shortPortLabel,
+  utilityKindLabel,
+  validatePatchSlug,
+  WAKE_OPTIONS,
+  type GateEvalContext,
+  type HookPointKind,
+  type ParsedFilterKind,
+  type ParsedGateKind,
+  type PatchbayAddonPort,
+  type PatchbayCable,
+  type PatchbayCategoryFilter,
+  type PatchbayGroup,
+  type PatchbayInsert,
+  type PatchbayPatch,
+  type PatchbaySnapshot,
+  type PatchbayToolPort,
+  type PatchbayUtility,
+} from './patchbay-model'
+import {
+  buildPresetPreviewGroups,
+  findPatchbayPreset,
+  PATCHBAY_PRESETS,
+  type PatchbayPreset,
+} from './patchbay-presets'
+import {
+  defaultPatchbayTransport,
+  normalizeOutPortSuffix,
+  type PatchbayTransport,
+} from './patchbay-relay'
+import {
+  traceCablePulse,
+  traceSignalFlow,
+  type SignalWave,
+} from './patchbay-signal-flow'
+import './patchbay.css'
+
+const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'] as const
+const VISIBLE_FLOW_CHIPS_DEFAULT = 4
+
+const CATEGORY_TABS: readonly { readonly id: PatchbayCategoryFilter; readonly label: string }[] = [
+  { id: 'all', label: '전체' },
+  { id: 'goals', label: '목표' },
+  { id: 'tools', label: '도구' },
+  { id: 'plugins', label: '플러그인' },
+  { id: 'groups', label: '팀' },
+]
+
+const GROUP_DEFAULT_OUT_PORTS: readonly string[] = [
+  'task_submitted',
+  'verdict_approved',
+  'verdict_rejected',
+  'artifact_published',
+  'all_idle',
+  'stalled',
+]
+
+const KEEPER_DEFAULT_OUT_PORTS: readonly string[] = ['turn_closed']
+
+const FILTER_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedFilterKind, 'custom'>; readonly label: string }[] = [
+  { kind: 'any', label: '모든 신호' },
+  { kind: 'verdict_approved', label: '승인 판정만' },
+  { kind: 'verdict_rejected', label: '반려 판정만' },
+  { kind: 'has_ref_task', label: '작업 첨부됨' },
+  { kind: 'has_ref_goal', label: '목표 첨부됨' },
+  { kind: 'has_ref_artifact', label: '산출물 첨부됨' },
+  { kind: 'has_ref_verification', label: '검증 첨부됨' },
+  { kind: 'has_ref_addon_output', label: '플러그인 출력' },
+  { kind: 'tool', label: '특정 도구' },
+  { kind: 'goal', label: '특정 목표' },
+]
+
+const GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
+  { kind: 'always_open', label: '항상 통과' },
+  { kind: 'group_has_idle', label: '팀에 빈 담당자 있을 때' },
+  { kind: 'approval_clear', label: '승인 대기 없을 때' },
+  { kind: 'goal_phase', label: '목표 단계 일치' },
+  { kind: 'always_closed', label: '항상 차단' },
+]
+
+const CABLE_GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
+  { kind: 'always_open', label: '조건 없음' },
+  { kind: 'group_has_idle', label: '팀 빈 담당자' },
+  { kind: 'approval_clear', label: '승인 대기 없음' },
+  { kind: 'goal_phase', label: '목표 단계 일치' },
+  { kind: 'always_closed', label: '항상 차단' },
+]
+
+export interface PatchbayRackProps {
+  readonly isAdmin: boolean
+  readonly canWrite: boolean
+  readonly goals?: readonly GoalItem[]
+  readonly keeperNames?: readonly string[]
+  readonly refreshToken?: number
+  readonly transport?: PatchbayTransport
+  readonly initialSnapshot?: PatchbaySnapshot
+  /** Optional clock override (Unix seconds) for deterministic temporal flow tests. */
+  readonly nowSec?: number
+  /** Notifies `WorkflowsTab` when Patchbay patches/groups load or save so `목록` can inherit head metadata. */
+  readonly onSnapshotChange?: (snapshot: PatchbaySnapshot) => void
+}
+
+type PortTone = 'orange' | 'blue' | 'ochre' | 'green' | 'stalled'
+type OpenPopover = 'head' | 'preset' | 'add' | 'filter' | null
+
+interface BayPort {
+  readonly jack: string
+  readonly label: string
+  readonly tone: PortTone
+  readonly wired: boolean
+  readonly dir: 'in' | 'out'
+}
+
+interface HookDraft {
+  readonly scope: string
+  readonly pointKind: Exclude<HookPointKind, 'custom'>
+  readonly pointTool: string
+  readonly addon: string
+  readonly gate: string | null
+}
+
+function circledIndex(index: number): string {
+  return CIRCLED_NUMS[index - 1] ?? `${index}.`
+}
+
+function formatSlugTitle(slug: string): string {
+  return slug
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => (part.length <= 2 ? part.toUpperCase() : `${part[0]!.toUpperCase()}${part.slice(1)}`))
+    .join(' ')
+}
+
+function formatUtilityTitle(util: PatchbayUtility, allUtilities: readonly PatchbayUtility[]): string {
+  switch (util.id) {
+    case 'release-join':
+      return '릴리스 합류 대기'
+    case 'ship-join':
+      return '배포 합류 대기'
+    case 'press-join':
+      return '출고 합류 대기'
+    case 'stem-join':
+      return '스템 합류 대기'
+    case 'review-gate':
+      return '리뷰 통과 조건'
+    case 'deploy-vca':
+      return '배포 통과 조건'
+    case 'print-gate':
+      return '인쇄 통과 조건'
+    case 'verdict-switch':
+    case 'verdict-mux':
+      return '판정 분기'
+    case 'master-sw':
+      return '마스터 판정 분기'
+    default: {
+      const sameKind = allUtilities.filter((u) => u.kind === util.kind)
+      const base = utilityKindLabel(util.kind)
+      if (sameKind.length <= 1) return base
+      const pos = sameKind.findIndex((u) => u.id === util.id) + 1
+      return `${base} ${pos}`
+    }
+  }
+}
+
+function formatToolShortName(toolName: string): string {
+  return toolName.replace(/^(masc_|music_)/, '').replace(/_/g, ' ')
+}
+
+function formatAddonHandlerLabel(addon: string | null): string {
+  if (addon === null || addon.trim().length === 0) return '기본 검사'
+  const trimmed = addon.trim()
+  const slash = trimmed.indexOf('/')
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed
+}
+
+function cableSignature(c: PatchbayCable): string {
+  return `${c.id}|${c.fromJack}|${c.toJack}|${c.wake}|${c.whenFilter}|${c.excludeActor ? '1' : '0'}|${c.gate ?? ''}`
+}
+
+function wiredOutPortsFor(moduleKey: string, cables: readonly PatchbayCable[]): readonly string[] {
+  const prefix = `${moduleKey}.out.`
+  const out: string[] = []
+  for (const cable of cables) {
+    if (cable.fromJack.startsWith(prefix)) {
+      const port = cable.fromJack.slice(prefix.length)
+      if (port.length > 0 && !out.includes(port)) out.push(port)
+    }
+  }
+  return out
+}
+
+function mergeUnique(base: readonly string[], extra: readonly string[]): readonly string[] {
+  if (extra.length === 0) return base
+  const out = [...base]
+  for (const item of extra) {
+    if (!out.includes(item)) out.push(item)
+  }
+  return out
+}
+
+function defaultPortsForTool(tool: PatchbayToolPort): readonly string[] {
+  const wanted = ['called', 'succeeded', 'failed']
+  const available = tool.outPorts
+    .map(normalizeOutPortSuffix)
+    .filter((p) => p.length > 0 && p !== 'all')
+  return available.length > 0 ? [...new Set(available)] : wanted
+}
+
+function mergeWiredTools(
+  catalog: readonly PatchbayToolPort[],
+  cables: readonly PatchbayCable[],
+): readonly PatchbayToolPort[] {
+  const byName = new Map(catalog.map((t) => [t.toolName, t]))
+  for (const cable of cables) {
+    const out = parseOutJack(cable.fromJack)
+    if (out?.owner.kind !== 'tool') continue
+    if (!byName.has(out.owner.name)) {
+      byName.set(out.owner.name, {
+        toolName: out.owner.name,
+        category: 'wired',
+        outPorts: ['called', 'succeeded', 'failed'],
+      })
+    }
+  }
+  return [...byName.values()]
+}
+
+function mergeWiredAddons(
+  catalog: readonly PatchbayAddonPort[],
+  cables: readonly PatchbayCable[],
+): readonly PatchbayAddonPort[] {
+  const byKey = new Map<string, {
+    runId: string
+    installationId: string
+    outputs: Set<string>
+    actions: Set<string>
+    inPorts: Set<string>
+    outPorts: Set<string>
+  }>()
+  const ensure = (runId: string, installationId: string) => {
+    const key = `${runId}/${installationId}`
+    let entry = byKey.get(key)
+    if (!entry) {
+      entry = {
+        runId,
+        installationId,
+        outputs: new Set(),
+        actions: new Set(),
+        inPorts: new Set(['refresh']),
+        outPorts: new Set(),
+      }
+      byKey.set(key, entry)
+    }
+    return entry
+  }
+
+  for (const a of catalog) {
+    const entry = ensure(a.runId, a.installationId)
+    for (const o of a.outputs) entry.outputs.add(o)
+    for (const act of a.actions) entry.actions.add(act)
+    for (const ip of a.inPorts) entry.inPorts.add(ip)
+    for (const op of a.outPorts) entry.outPorts.add(op)
+  }
+
+  for (const cable of cables) {
+    const out = parseOutJack(cable.fromJack)
+    if (out?.owner.kind === 'addon') {
+      const entry = ensure(out.owner.runId, out.owner.installationId)
+      if (out.port.kind === 'addon_output') entry.outputs.add(out.port.outputId)
+      else if (out.port.kind === 'addon_action_completed') entry.actions.add(out.port.actionId)
+      else if (out.port.kind === 'all') entry.outPorts.add('all')
+    }
+    const inp = parseInJack(cable.toJack)
+    if (inp?.target.kind === 'addon') {
+      const entry = ensure(inp.target.runId, inp.target.installationId)
+      if (inp.port.kind === 'addon_act') entry.actions.add(inp.port.actionId)
+      else if (inp.port.kind === 'addon_refresh') entry.inPorts.add('refresh')
+    }
+  }
+
+  return [...byKey.values()].map((e) => ({
+    runId: e.runId,
+    installationId: e.installationId,
+    outputs: [...e.outputs],
+    actions: [...e.actions],
+    inPorts: [...e.inPorts],
+    outPorts: [...e.outPorts],
+  }))
+}
+
+function extractQuorumPorts(groupId: string, cables: readonly PatchbayCable[], preferredK: number): readonly number[] {
+  const prefix = `group:${groupId}.in.quorum:`
+  const ks = new Set<number>()
+  for (const cable of cables) {
+    if (cable.toJack.startsWith(prefix)) {
+      const parsed = Number.parseInt(cable.toJack.slice(prefix.length), 10)
+      if (Number.isSafeInteger(parsed) && parsed >= 1) ks.add(parsed)
+    }
+  }
+  ks.add(Math.max(1, preferredK))
+  return [...ks].sort((a, b) => a - b)
+}
+
+function clonePatch(patch: PatchbayPatch): PatchbayPatch {
+  return {
+    ...patch,
+    archetype: patch.archetype ?? null,
+    cover: patch.cover ?? null,
+    utilities: patch.utilities.map((u) => ({
+      ...u,
+      slots: [...u.slots],
+      branches: [...u.branches],
+      joinProgress: u.joinProgress.map((jp) => ({
+        ...jp,
+        arrivedSlots: [...jp.arrivedSlots],
+        requiredSlots: [...jp.requiredSlots],
+      })),
+    })),
+    cables: patch.cables.map((c) => ({ ...c })),
+    inserts: patch.inserts.map((ins) => ({ ...ins })),
+  }
+}
+
+function mergeGroupAndRoleProgress(
+  prevGroups: readonly PatchbayGroup[],
+  createdGroups: readonly PatchbayGroup[],
+  assignedPairs: readonly { readonly keeperName: string; readonly groupId: string }[],
+): readonly PatchbayGroup[] {
+  const baseGroups = [
+    ...prevGroups,
+    ...createdGroups.filter((cg) => !prevGroups.some((g) => g.id === cg.id)),
+  ]
+  const statusMap = new Map<string, 'IDLE' | 'BUSY'>()
+  for (const g of baseGroups) {
+    for (const m of g.members) statusMap.set(m.name, m.status)
+  }
+  const movedSet = new Map(assignedPairs.map((p) => [p.keeperName, p.groupId]))
+  return baseGroups.map((g) => {
+    const kept = g.members.filter((m) => !movedSet.has(m.name) || movedSet.get(m.name) === g.id)
+    const additions = assignedPairs
+      .filter((p) => p.groupId === g.id && !kept.some((m) => m.name === p.keeperName))
+      .map((p) => ({ name: p.keeperName, status: statusMap.get(p.keeperName) ?? ('IDLE' as const) }))
+    return additions.length > 0 || kept.length !== g.members.length
+      ? { ...g, members: [...kept, ...additions] }
+      : g
+  })
+}
+
+function formatPartialAppliedSuffix(createdCount: number, assignedCount: number): string {
+  const parts: string[] = []
+  if (createdCount > 0) parts.push(`팀 생성 ${createdCount}개`)
+  if (assignedCount > 0) parts.push(`키퍼 배정 ${assignedCount}명`)
+  return parts.length > 0 ? ` — 이미 반영됨: ${parts.join(', ')}` : ''
+}
+
+function emptyThroughput(): PatchbaySnapshot['goalThroughput'] {
+  return {
+    activeGoalCount: 0,
+    patchedGroupCount: 0,
+    idleVoiceCount: 0,
+    busyVoiceCount: 0,
+    queuedInboxCount: 0,
+    stalledDigestCount: 0,
+    activeCableCount: 0,
+    linkedGoalIds: [],
+  }
+}
+
+function filterBayPorts(
+  allPorts: readonly BayPort[],
+  expanded: boolean,
+  armedOutJack: string | null,
+  isCompatibleIn: (jack: string) => boolean,
+  keepOnePrimaryWhenEmpty: boolean,
+): { readonly visible: readonly BayPort[]; readonly hiddenCount: number } {
+  if (expanded) return { visible: allPorts, hiddenCount: 0 }
+  const kept: BayPort[] = []
+  for (const port of allPorts) {
+    if (port.wired) {
+      kept.push(port)
+    } else if (armedOutJack !== null && port.dir === 'in' && isCompatibleIn(port.jack)) {
+      kept.push(port)
+    } else if (armedOutJack !== null && port.dir === 'out' && port.jack === armedOutJack) {
+      kept.push(port)
+    }
+  }
+  if (kept.length === 0 && keepOnePrimaryWhenEmpty && allPorts.length > 0) {
+    kept.push(allPorts[0]!)
+  }
+  return {
+    visible: kept,
+    hiddenCount: Math.max(0, allPorts.length - kept.length),
+  }
+}
+
+function isParsedGateKind(raw: string): raw is ParsedGateKind {
+  return (
+    raw === 'always_open'
+    || raw === 'always_closed'
+    || raw === 'approval_clear'
+    || raw === 'group_has_idle'
+    || raw === 'goal_phase'
+    || raw === 'custom'
+  )
+}
+
+function isParsedFilterKind(raw: string): raw is ParsedFilterKind {
+  return (
+    raw === 'any'
+    || raw === 'verdict_approved'
+    || raw === 'verdict_rejected'
+    || raw === 'has_ref_task'
+    || raw === 'has_ref_goal'
+    || raw === 'has_ref_artifact'
+    || raw === 'has_ref_verification'
+    || raw === 'has_ref_addon_output'
+    || raw === 'tool'
+    || raw === 'goal'
+    || raw === 'custom'
+  )
+}
+
+function isEditableHookPointKind(raw: string): raw is Exclude<HookPointKind, 'custom'> {
+  return (
+    raw === 'before_tool'
+    || raw === 'after_tool'
+    || raw === 'before_turn'
+    || raw === 'after_turn'
+    || raw === 'before_transition'
+  )
+}
+
+export function PatchbayRack(props: PatchbayRackProps) {
+  const transport = props.transport ?? defaultPatchbayTransport
+  const [chassisEl, setChassisEl] = useState<HTMLDivElement | null>(null)
+  const mountedRef = useRef(true)
+  const waveSeqRef = useRef(0)
+  const waveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const [clockSec, setClockSec] = useState(() => Math.floor(Date.now() / 1000))
+  const nowSec = props.nowSec ?? clockSec
+
+  useEffect(() => {
+    if (props.nowSec !== undefined) return undefined
+    const id = setInterval(() => {
+      if (mountedRef.current) setClockSec(Math.floor(Date.now() / 1000))
+    }, 10_000)
+    return () => clearInterval(id)
+  }, [props.nowSec])
+
+  const [snapshot, setSnapshot] = useState<PatchbaySnapshot | null>(props.initialSnapshot ?? null)
+  const onSnapshotChangeRef = useRef(props.onSnapshotChange)
+  onSnapshotChangeRef.current = props.onSnapshotChange
+  useEffect(() => {
+    if (snapshot !== null) onSnapshotChangeRef.current?.(snapshot)
+  }, [snapshot])
+  const [loading, setLoading] = useState(props.initialSnapshot === undefined)
+  const [loadError, setLoadError] = useState<string | null>(null)
+
+  const [selectedPatchId, setSelectedPatchId] = useState<string | null>(
+    props.initialSnapshot?.patches[0]?.id ?? null,
+  )
+  const [draft, setDraft] = useState<PatchbayPatch | null>(
+    props.initialSnapshot?.patches[0] ? clonePatch(props.initialSnapshot.patches[0]) : null,
+  )
+  const currentDraftIdRef = useRef<string | null>(draft?.id ?? null)
+  currentDraftIdRef.current = draft?.id ?? null
+  const [isNewPatch, setIsNewPatch] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [opError, setOpError] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [openPopover, setOpenPopover] = useState<OpenPopover>(null)
+  const [aiGenerating, setAiGenerating] = useState(false)
+  const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
+  const [aiStatusNote, setAiStatusNote] = useState<string | null>(null)
+
+  const [creatingPatch, setCreatingPatch] = useState(false)
+  const [newPatchSlug, setNewPatchSlug] = useState('')
+  const [showToml, setShowToml] = useState(false)
+
+  const [creatingGroup, setCreatingGroup] = useState(false)
+  const [newGroupId, setNewGroupId] = useState('')
+  const [newGroupName, setNewGroupName] = useState('')
+  const [newGroupGoals, setNewGroupGoals] = useState('')
+
+  const [creatingHook, setCreatingHook] = useState(false)
+  const [hookDraft, setHookDraft] = useState<HookDraft>({
+    scope: 'workspace',
+    pointKind: 'before_tool',
+    pointTool: '',
+    addon: '',
+    gate: null,
+  })
+  const [selectedInsertId, setSelectedInsertId] = useState<string | null>(null)
+
+  const [focusedGoalId, setFocusedGoalId] = useState<string | null>(null)
+  const [category, setCategory] = useState<PatchbayCategoryFilter>('all')
+  const [toolFilter, setToolFilter] = useState('')
+  const [expandedStrips, setExpandedStrips] = useState<ReadonlySet<string>>(() => new Set())
+  const [showKeepersStrip, setShowKeepersStrip] = useState(false)
+  const [showAllFlows, setShowAllFlows] = useState(false)
+  const [quorumByGroup, setQuorumByGroup] = useState<Readonly<Record<string, number>>>({})
+
+  const [armedOutJack, setArmedOutJack] = useState<string | null>(null)
+  const [pointer, setPointer] = useState<Point2D | null>(null)
+  const [hoveredInJack, setHoveredInJack] = useState<string | null>(null)
+  const [selectedCableId, setSelectedCableId] = useState<string | null>(null)
+  const [hoveredCableId, setHoveredCableId] = useState<string | null>(null)
+  const [hoveredFlowId, setHoveredFlowId] = useState<string | null>(null)
+  const [pinnedFlowId, setPinnedFlowId] = useState<string | null>(null)
+  const [activeWave, setActiveWave] = useState<SignalWave | null>(null)
+
+  const [activePresetId, setActivePresetId] = useState<string | null>(null)
+  const [presetSheetOpen, setPresetSheetOpen] = useState(false)
+  const [presetConflictMode, setPresetConflictMode] = useState<'new' | 'overwrite'>('new')
+  const [presetRoleMap, setPresetRoleMap] = useState<Readonly<Record<string, string>>>({})
+  const [presetProgress, setPresetProgress] = useState<string | null>(null)
+  const [presetSheetError, setPresetSheetError] = useState<string | null>(null)
+  const savedBeforePresetRef = useRef<{
+    readonly patchId: string | null
+    readonly draft: PatchbayPatch | null
+    readonly dirty: boolean
+    readonly isNew: boolean
+  } | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (waveTimerRef.current !== null) clearTimeout(waveTimerRef.current)
+    }
+  }, [])
+
+  const toggleStripExpanded = useCallback((stripKey: string) => {
+    setExpandedStrips((prev) => {
+      const next = new Set(prev)
+      if (next.has(stripKey)) next.delete(stripKey)
+      else next.add(stripKey)
+      return next
+    })
+  }, [])
+
+  const clearBar2Modes = useCallback(() => {
+    setSelectedCableId(null)
+    setSelectedInsertId(null)
+    setPinnedFlowId(null)
+    setArmedOutJack(null)
+    setHoveredInJack(null)
+    setPointer(null)
+    setCreatingPatch(false)
+    setCreatingGroup(false)
+    setCreatingHook(false)
+  }, [])
+
+  const syncFromSnapshot = useCallback((next: PatchbaySnapshot, preferredPatchId?: string | null) => {
+    const priorBeforePreset = savedBeforePresetRef.current
+    savedBeforePresetRef.current = null
+    setActivePresetId(null)
+    setPresetSheetOpen(false)
+    setPresetConflictMode('new')
+    setPresetSheetError(null)
+    setPresetProgress(null)
+    setSnapshot(next)
+    setLoadError(null)
+    const targetId = preferredPatchId ?? priorBeforePreset?.patchId ?? selectedPatchId
+    const matched = (targetId !== null ? next.patches.find((p) => p.id === targetId) : undefined)
+      ?? next.patches[0]
+      ?? null
+    setSelectedPatchId(matched?.id ?? null)
+    setDraft(matched ? clonePatch(matched) : null)
+    setIsNewPatch(false)
+    setDirty(false)
+    setConfirmDelete(false)
+    clearBar2Modes()
+  }, [selectedPatchId, clearBar2Modes])
+
+  const loadSnapshot = useCallback(async (signal: AbortSignal, preferredPatchId?: string | null) => {
+    setLoading(true)
+    const res = await transport.loadSnapshot(signal)
+    if (!mountedRef.current || signal.aborted) return
+    setLoading(false)
+    if (!res.ok) {
+      setLoadError(res.error.message)
+      return
+    }
+    syncFromSnapshot(res.value, preferredPatchId)
+  }, [syncFromSnapshot, transport])
+
+  const skipInitialFetchRef = useRef(props.initialSnapshot !== undefined)
+  useEffect(() => {
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false
+      return undefined
+    }
+    const controller = new AbortController()
+    void loadSnapshot(controller.signal)
+    return () => controller.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional refresh trigger on token/transport change
+  }, [props.refreshToken, transport])
+
+  const exitPresetPreview = useCallback(() => {
+    const prev = savedBeforePresetRef.current
+    savedBeforePresetRef.current = null
+    setActivePresetId(null)
+    setPresetSheetOpen(false)
+    setPresetConflictMode('new')
+    setPresetSheetError(null)
+    setPresetProgress(null)
+    setConfirmDelete(false)
+    setHoveredFlowId(null)
+    setOpError(null)
+    clearBar2Modes()
+    if (prev !== null) {
+      setSelectedPatchId(prev.patchId)
+      setDraft(prev.draft)
+      setDirty(prev.dirty)
+      setIsNewPatch(prev.isNew)
+    }
+  }, [clearBar2Modes])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (openPopover !== null) {
+        setOpenPopover(null)
+      } else if (presetSheetOpen && !saving) {
+        setPresetSheetOpen(false)
+        setPresetSheetError(null)
+      } else if (armedOutJack !== null) {
+        setArmedOutJack(null)
+        setHoveredInJack(null)
+        setPointer(null)
+      } else if (confirmDelete) {
+        setConfirmDelete(false)
+      } else if (selectedInsertId !== null) {
+        setSelectedInsertId(null)
+      } else if (creatingHook) {
+        setCreatingHook(false)
+      } else if (selectedCableId !== null || pinnedFlowId !== null) {
+        setSelectedCableId(null)
+        setPinnedFlowId(null)
+      } else if (creatingPatch) {
+        setCreatingPatch(false)
+      } else if (creatingGroup) {
+        setCreatingGroup(false)
+      } else if (activePresetId !== null) {
+        exitPresetPreview()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [
+    openPopover,
+    presetSheetOpen,
+    saving,
+    armedOutJack,
+    confirmDelete,
+    selectedInsertId,
+    creatingHook,
+    selectedCableId,
+    pinnedFlowId,
+    creatingPatch,
+    creatingGroup,
+    activePresetId,
+    exitPresetPreview,
+  ])
+
+  const activePreset = useMemo<PatchbayPreset | null>(
+    () => (activePresetId !== null ? findPatchbayPreset(activePresetId) : null),
+    [activePresetId],
+  )
+  const liveGroups = snapshot?.groups ?? []
+  const presetPreview = useMemo(
+    () => (activePreset !== null ? buildPresetPreviewGroups(activePreset, liveGroups) : null),
+    [activePreset, liveGroups],
+  )
+  const groups = presetPreview !== null ? presetPreview.groups : liveGroups
+  const roleByGroupId = presetPreview?.roleByGroupId ?? null
+  const templateKeeperKeys = presetPreview?.templateKeeperKeys ?? null
+  const patches = snapshot?.patches ?? []
+  const throughput = snapshot?.goalThroughput ?? emptyThroughput()
+  const utilities = draft?.utilities ?? []
+  const cables = draft?.cables ?? []
+  const inserts = draft?.inserts ?? []
+
+  const workspaceKeeperNames = useMemo(() => {
+    const set = new Set<string>()
+    for (const name of snapshot?.configuredKeeperNames ?? []) {
+      if (name.trim()) set.add(name.trim())
+    }
+    for (const name of props.keeperNames ?? []) {
+      if (name.trim()) set.add(name.trim())
+    }
+    for (const g of liveGroups) {
+      for (const m of g.members) set.add(m.name)
+    }
+    for (const u of snapshot?.unresolvedKeepers ?? []) {
+      if (u.keeperName.trim()) set.add(u.keeperName.trim())
+    }
+    return [...set].sort((a, b) => a.localeCompare(b))
+  }, [snapshot?.configuredKeeperNames, snapshot?.unresolvedKeepers, props.keeperNames, liveGroups])
+
+  const groupNameById = useMemo(
+    () => new Map(groups.map((g) => [g.id, g.name || formatSlugTitle(g.id)])),
+    [groups],
+  )
+  const utilById = useMemo(
+    () => new Map(utilities.map((u) => [u.id, u])),
+    [utilities],
+  )
+
+  const isLocked = Boolean(
+    draft !== null && patchRequiresOperatorAuthority(draft) && !props.isAdmin,
+  )
+  const isReadOnly = !props.canWrite || isLocked || draft === null
+
+  const draftId = draft?.id ?? null
+  const draftEnabled = draft?.enabled ?? false
+  const peerEnabledPatches = useMemo(
+    () => (draftId !== null && draftEnabled ? patches.filter((p) => p.enabled && p.id !== draftId) : []),
+    [draftId, draftEnabled, patches],
+  )
+
+  const unsavedCableIds = useMemo<ReadonlySet<string>>(() => {
+    if (draft === null) return new Set()
+    if (activePreset !== null) {
+      const baseSigs = new Set(activePreset.patch.cables.map(cableSignature))
+      const out = new Set<string>()
+      for (const c of draft.cables) {
+        if (!baseSigs.has(cableSignature(c))) out.add(c.id)
+      }
+      return out
+    }
+    const persisted = patches.find((p) => p.id === draft.id)
+    if (isNewPatch || persisted === undefined) {
+      return new Set(draft.cables.map((c) => c.id))
+    }
+    const savedSigs = new Set(persisted.cables.map(cableSignature))
+    const out = new Set<string>()
+    for (const c of draft.cables) {
+      if (!savedSigs.has(cableSignature(c))) out.add(c.id)
+    }
+    return out
+  }, [draft, activePreset, patches, isNewPatch])
+
+  const goalPhases = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const g of props.goals ?? []) map.set(g.id, g.phase)
+    return map
+  }, [props.goals])
+
+  const goalTitleById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const g of props.goals ?? []) map.set(g.id, g.title)
+    return map
+  }, [props.goals])
+
+  const goalFilterIds = useMemo(() => {
+    const set = new Set<string>()
+    if (activePreset === null) {
+      for (const gid of throughput.linkedGoalIds) set.add(gid)
+    }
+    for (const g of groups) {
+      for (const gid of g.goals) set.add(gid)
+    }
+    for (const g of props.goals ?? []) set.add(g.id)
+    return [...set].sort()
+  }, [activePreset, throughput.linkedGoalIds, groups, props.goals])
+
+  const gateContext = useMemo<GateEvalContext>(
+    () => ({ groups, goalPhases }),
+    [groups, goalPhases],
+  )
+
+  const goalScope = useMemo(
+    () => filterPatchByGoal(draft, groups, focusedGoalId),
+    [draft, groups, focusedGoalId],
+  )
+
+  const flowChips = useMemo(
+    () => buildFlowSummaryChips(goalScope.visibleCables, groups, utilities),
+    [goalScope.visibleCables, groups, utilities],
+  )
+
+  const activeFlowId = hoveredFlowId ?? pinnedFlowId
+  const activeFlowChip = useMemo(
+    () => (activeFlowId !== null ? flowChips.find((c) => c.id === activeFlowId) ?? null : null),
+    [activeFlowId, flowChips],
+  )
+
+  const focusedCableIds = useMemo<ReadonlySet<string> | null>(
+    () => (activeFlowChip !== null ? new Set(activeFlowChip.cableIds) : null),
+    [activeFlowChip],
+  )
+
+  const focusedSocketKeys = useMemo<ReadonlySet<string> | null>(() => {
+    const targetIds = new Set<string>()
+    if (activeFlowChip !== null) {
+      for (const id of activeFlowChip.cableIds) targetIds.add(id)
+    }
+    if (hoveredCableId !== null) targetIds.add(hoveredCableId)
+    if (selectedCableId !== null) targetIds.add(selectedCableId)
+    if (targetIds.size === 0) return null
+    const sockets = new Set<string>()
+    for (const c of goalScope.visibleCables) {
+      if (targetIds.has(c.id)) {
+        sockets.add(c.fromJack)
+        sockets.add(c.toJack)
+      }
+    }
+    return sockets
+  }, [activeFlowChip, hoveredCableId, selectedCableId, goalScope.visibleCables])
+
+  const focusedModuleKeys = useMemo<ReadonlySet<string> | null>(() => {
+    if (focusedSocketKeys === null) return null
+    const mods = new Set<string>()
+    for (const jack of focusedSocketKeys) {
+      const k = extractJackModuleKey(jack)
+      if (k !== null) mods.add(k)
+    }
+    return mods
+  }, [focusedSocketKeys])
+
+  const wiredJacks = useMemo(() => {
+    const set = new Set<string>()
+    for (const c of cables) {
+      set.add(c.fromJack)
+      set.add(c.toJack)
+    }
+    return set
+  }, [cables])
+
+  const wiredModuleKeys = useMemo(() => {
+    const set = new Set<string>()
+    for (const c of cables) {
+      const s = extractJackModuleKey(c.fromJack)
+      const t = extractJackModuleKey(c.toJack)
+      if (s !== null) set.add(s)
+      if (t !== null) set.add(t)
+    }
+    return set
+  }, [cables])
+
+  const allTools = useMemo(
+    () => mergeWiredTools(snapshot?.availableTools ?? [], cables),
+    [snapshot?.availableTools, cables],
+  )
+
+  const filteredTools = useMemo(() => {
+    const q = toolFilter.trim().toLowerCase()
+    const matched = q.length === 0
+      ? allTools
+      : allTools.filter(
+          (t) => t.toolName.toLowerCase().includes(q) || t.category.toLowerCase().includes(q),
+        )
+    return [...matched].sort((a, b) => {
+      const aw = wiredModuleKeys.has(`tool:${a.toolName}`) ? 0 : 1
+      const bw = wiredModuleKeys.has(`tool:${b.toolName}`) ? 0 : 1
+      if (aw !== bw) return aw - bw
+      return a.toolName.localeCompare(b.toolName)
+    })
+  }, [allTools, toolFilter, wiredModuleKeys])
+
+  const allAddons = useMemo(
+    () => mergeWiredAddons(snapshot?.availableAddons ?? [], cables),
+    [snapshot?.availableAddons, cables],
+  )
+
+  // Partition plugins so EACH plugin renders EXACTLY ONCE as a unified card (zero duplicates!).
+  const { topAddons, botAddons } = useMemo(() => {
+    const top: PatchbayAddonPort[] = []
+    const bot: PatchbayAddonPort[] = []
+    for (const addon of allAddons) {
+      const key = `addon:${addon.runId}/${addon.installationId}`
+      const hasWiredOut = wiredOutPortsFor(key, cables).length > 0
+      const hasWiredIn = cables.some((c) => c.toJack.startsWith(`${key}.in.`))
+      if (activePreset !== null && !hasWiredOut && !hasWiredIn && armedOutJack === null) {
+        continue
+      }
+      if (addon.outputs.length > 0 || hasWiredOut) {
+        top.push(addon)
+      } else {
+        bot.push(addon)
+      }
+    }
+    return { topAddons: top, botAddons: bot }
+  }, [allAddons, cables, activePreset, armedOutJack])
+
+  const addonHandlerOptions = useMemo(() => {
+    const opts: { readonly value: string; readonly label: string }[] = []
+    const seen = new Set<string>()
+    for (const addon of allAddons) {
+      const base = `${addon.runId}/${addon.installationId}`
+      if (addon.actions.length === 0) {
+        if (!seen.has(base)) {
+          seen.add(base)
+          opts.push({ value: base, label: addon.installationId })
+        }
+      } else {
+        for (const act of addon.actions) {
+          const val = `${base}:${act}`
+          if (!seen.has(val)) {
+            seen.add(val)
+            opts.push({ value: val, label: `${addon.installationId} · ${act}` })
+          }
+        }
+      }
+    }
+    for (const ins of inserts) {
+      if (ins.addon && !seen.has(ins.addon)) {
+        seen.add(ins.addon)
+        opts.push({ value: ins.addon, label: formatAddonHandlerLabel(ins.addon) })
+      }
+    }
+    return opts
+  }, [allAddons, inserts])
+
+  // Partition `[[inserts]]` directly onto owning Team / Tool / Keeper / Domain cards.
+  const insertsByOwner = useMemo(() => {
+    const byGroup = new Map<string, PatchbayInsert[]>()
+    const forTools: PatchbayInsert[] = []
+    const forKeepers: PatchbayInsert[] = []
+    const globalHooks: PatchbayInsert[] = []
+    const groupIdSet = new Set(groups.map((g) => g.id))
+
+    for (const ins of inserts) {
+      const scope = ins.scope.trim()
+      if (scope.startsWith('group:')) {
+        const gid = scope.slice('group:'.length)
+        if (groupIdSet.has(gid)) {
+          const list = byGroup.get(gid) ?? []
+          list.push(ins)
+          byGroup.set(gid, list)
+          continue
+        }
+      }
+      if (scope.startsWith('tool:')) {
+        forTools.push(ins)
+      } else if (scope.startsWith('keeper:')) {
+        forKeepers.push(ins)
+      } else {
+        globalHooks.push(ins)
+      }
+    }
+    return { byGroup, forTools, forKeepers, globalHooks }
+  }, [inserts, groups])
+
+  const directKeepers = useMemo(() => {
+    const statusByName = new Map<string, 'IDLE' | 'BUSY'>()
+    for (const g of groups) {
+      for (const m of g.members) statusByName.set(m.name, m.status)
+    }
+    for (const name of workspaceKeeperNames) {
+      if (!statusByName.has(name)) statusByName.set(name, 'IDLE')
+    }
+    for (const c of cables) {
+      const out = parseOutJack(c.fromJack)
+      if (out?.owner.kind === 'keeper' && !statusByName.has(out.owner.name)) {
+        statusByName.set(out.owner.name, 'IDLE')
+      }
+      const inp = parseInJack(c.toJack)
+      if (inp?.target.kind === 'keeper' && !statusByName.has(inp.target.name)) {
+        statusByName.set(inp.target.name, 'IDLE')
+      }
+    }
+    return [...statusByName.entries()]
+      .map(([name, status]) => ({ name, status, wired: wiredModuleKeys.has(`keeper:${name}`) }))
+      .sort((a, b) => {
+        if (a.wired !== b.wired) return a.wired ? -1 : 1
+        return a.name.localeCompare(b.name)
+      })
+  }, [groups, workspaceKeeperNames, cables, wiredModuleKeys])
+
+  const hasWiredKeeper = useMemo(
+    () => directKeepers.some((k) => k.wired) || insertsByOwner.forKeepers.length > 0,
+    [directKeepers, insertsByOwner.forKeepers.length],
+  )
+
+  const reachedJacks = useMemo(() => new Set(activeWave?.reachedJacks ?? []), [activeWave])
+  const reachedModules = useMemo(() => new Set(activeWave?.reachedModules ?? []), [activeWave])
+  const blockedUtils = useMemo(() => new Set(activeWave?.blockedUtilities ?? []), [activeWave])
+
+  const moduleFlowTooltip = useCallback((moduleKey: string, fallback: string): string => {
+    const lines = cables
+      .filter((c) => extractJackModuleKey(c.fromJack) === moduleKey || extractJackModuleKey(c.toJack) === moduleKey)
+      .map((c) => describeCableFlow(c, groupNameById, utilById))
+    return lines.length > 0 ? `${fallback}\n${lines.join('\n')}` : fallback
+  }, [cables, groupNameById, utilById])
+
+  const triggerWave = useCallback((wave: SignalWave) => {
+    setActiveWave(wave)
+    if (waveTimerRef.current !== null) clearTimeout(waveTimerRef.current)
+    waveTimerRef.current = setTimeout(() => {
+      if (mountedRef.current) setActiveWave(null)
+    }, wave.totalDurationMs + 200)
+  }, [])
+
+  const handlePulseJack = useCallback((fromJack: string) => {
+    waveSeqRef.current += 1
+    const wave = traceSignalFlow(fromJack, goalScope.visibleCables, utilities, {
+      waveId: waveSeqRef.current,
+      gateContext,
+    })
+    triggerWave(wave)
+  }, [goalScope.visibleCables, utilities, gateContext, triggerWave])
+
+  const handlePulseCable = useCallback((cableId: string) => {
+    waveSeqRef.current += 1
+    const wave = traceCablePulse(cableId, goalScope.visibleCables, utilities, {
+      waveId: waveSeqRef.current,
+      gateContext,
+    })
+    triggerWave(wave)
+  }, [goalScope.visibleCables, utilities, gateContext, triggerWave])
+
+  const mutateDraft = useCallback((updater: (prev: PatchbayPatch) => PatchbayPatch) => {
+    setDraft((prev) => {
+      if (prev === null) return null
+      const next = updater(prev)
+      return { ...next, toml: renderPatchToml(next) }
+    })
+    setDirty(true)
+    setConfirmDelete(false)
+    setOpError(null)
+  }, [])
+
+  const handleTogglePreset = (preset: PatchbayPreset) => {
+    setOpenPopover(null)
+    if (activePresetId === preset.id) {
+      exitPresetPreview()
+      return
+    }
+    if (activePresetId === null) {
+      savedBeforePresetRef.current = {
+        patchId: selectedPatchId,
+        draft: draft ? clonePatch(draft) : null,
+        dirty,
+        isNew: isNewPatch,
+      }
+    }
+    setActivePresetId(preset.id)
+    setSelectedPatchId(preset.patch.id)
+    setDraft(clonePatch(preset.patch))
+    setIsNewPatch(!patches.some((p) => p.id === preset.patch.id))
+    setDirty(false)
+    setConfirmDelete(false)
+    setFocusedGoalId(null)
+    setHoveredFlowId(null)
+    setPresetSheetOpen(false)
+    setPresetConflictMode('new')
+    setPresetSheetError(null)
+    setPresetProgress(null)
+    setOpError(null)
+    clearBar2Modes()
+  }
+
+  const openPresetRoleSheet = () => {
+    if (activePreset === null || !props.canWrite || saving) return
+    const initialMap: Record<string, string> = {}
+    const presetGroupIds = new Set(activePreset.groups.map((g) => g.id))
+    for (const lg of liveGroups) {
+      if (!presetGroupIds.has(lg.id)) continue
+      for (const m of lg.members) {
+        initialMap[m.name] = lg.id
+      }
+    }
+    setPresetRoleMap(initialMap)
+    setPresetConflictMode('new')
+    setPresetSheetError(null)
+    setPresetProgress(null)
+    setPresetSheetOpen(true)
+  }
+
+  const toggleKeeperRoleAssignment = (keeperName: string, groupId: string) => {
+    setPresetRoleMap((prev) => {
+      const next = { ...prev }
+      if (next[keeperName] === groupId) delete next[keeperName]
+      else next[keeperName] = groupId
+      return next
+    })
+  }
+
+  const applyGroupAndRoleProgressToSnapshot = (
+    createdGroups: readonly PatchbayGroup[],
+    assignedPairs: readonly { readonly keeperName: string; readonly groupId: string }[],
+  ) => {
+    if (createdGroups.length === 0 && assignedPairs.length === 0) return
+    setSnapshot((prev) => (prev === null
+      ? prev
+      : { ...prev, groups: mergeGroupAndRoleProgress(prev.groups, createdGroups, assignedPairs) }))
+  }
+
+  const executeApplyPreset = async (assignKeepers: boolean) => {
+    if (activePreset === null || !props.canWrite || saving) return
+    setSaving(true)
+    setPresetSheetError(null)
+    setOpError(null)
+    const createdGroups: PatchbayGroup[] = []
+    const assignedPairs: Array<{ readonly keeperName: string; readonly groupId: string }> = []
+
+    const failPresetApply = (baseMsg: string, toastPrefix?: string) => {
+      applyGroupAndRoleProgressToSnapshot(createdGroups, assignedPairs)
+      setSaving(false)
+      setPresetProgress(null)
+      const fullMsg = `${baseMsg}${formatPartialAppliedSuffix(createdGroups.length, assignedPairs.length)}`
+      setPresetSheetError(fullMsg)
+      setOpError(fullMsg)
+      if (toastPrefix !== undefined) {
+        pushShellToast(toastPrefix ? `${toastPrefix}: ${fullMsg}` : fullMsg, 'error')
+      }
+    }
+
+    if (props.isAdmin) {
+      const existingIds = new Set(liveGroups.map((g) => g.id))
+      const missingSpecs = activePreset.groups.filter((s) => !existingIds.has(s.id))
+      for (let i = 0; i < missingSpecs.length; i += 1) {
+        const spec = missingSpecs[i]!
+        setPresetProgress(`팀 생성 중 (${i + 1}/${missingSpecs.length})…`)
+        const gRes = await transport.saveGroup({
+          id: spec.id,
+          name: spec.name,
+          description: spec.description,
+          instructions: spec.instructions,
+          goals: [],
+        })
+        if (!mountedRef.current) return
+        if (!gRes.ok) {
+          failPresetApply(`${spec.name}: ${gRes.error.message}`)
+          return
+        }
+        if (gRes.value.kind !== 'saved') {
+          failPresetApply(`${spec.name}: ${gRes.value.reason}`)
+          return
+        }
+        createdGroups.push(gRes.value.group)
+        existingIds.add(spec.id)
+      }
+
+      if (assignKeepers) {
+        const currentGroupByKeeper = new Map<string, string>()
+        for (const lg of liveGroups) {
+          for (const m of lg.members) currentGroupByKeeper.set(m.name, lg.id)
+        }
+        const toAssign = Object.entries(presetRoleMap).filter(
+          ([kName, gId]) => gId.length > 0 && currentGroupByKeeper.get(kName) !== gId,
+        )
+        for (let i = 0; i < toAssign.length; i += 1) {
+          const [keeperName, groupId] = toAssign[i]!
+          if (transport.setKeeperGroup === undefined) {
+            failPresetApply('키퍼 배정 API가 준비되지 않았습니다')
+            return
+          }
+          setPresetProgress(`키퍼 배정 중 (${i + 1}/${toAssign.length})…`)
+          const aRes = await transport.setKeeperGroup(keeperName, groupId)
+          if (!mountedRef.current) return
+          if (!aRes.ok) {
+            failPresetApply(`${keeperName}: ${aRes.error.message}`)
+            return
+          }
+          if (aRes.value.kind !== 'updated') {
+            failPresetApply(`${keeperName}: ${aRes.value.reason}`)
+            return
+          }
+          assignedPairs.push({ keeperName, groupId })
+        }
+      }
+    }
+
+    setPresetProgress('패치 저장 중…')
+    const rawPatch =
+      draft !== null && draft.id === activePreset.patch.id ? draft : activePreset.patch
+    const hasExistingSameId = patches.some((p) => p.id === activePreset.patch.id)
+    const isDisabledCopy = hasExistingSameId && presetConflictMode === 'new'
+    const targetPatchId = isDisabledCopy
+      ? nextUniqueSlug(activePreset.patch.id, patches.map((p) => p.id))
+      : activePreset.patch.id
+    const baseName = rawPatch.name.trim() || activePreset.patch.name || activePreset.patch.id
+    const copyName = baseName.endsWith('(사본)') ? baseName : `${baseName} (사본)`
+    const patchToSave: PatchbayPatch = isDisabledCopy
+      ? { ...rawPatch, id: targetPatchId, name: copyName, enabled: false }
+      : rawPatch
+    const toml = renderPatchToml(patchToSave)
+    const pRes = await transport.savePatch(targetPatchId, toml)
+    if (!mountedRef.current) return
+    if (!pRes.ok) {
+      failPresetApply(pRes.error.message, '프리셋 저장 오류')
+      return
+    }
+    if (pRes.value.kind !== 'saved') {
+      failPresetApply(pRes.value.reason, '')
+      return
+    }
+    setSaving(false)
+    setPresetProgress(null)
+    const savedPatch = pRes.value.patch
+    setSnapshot((prev) => {
+      if (prev === null) return prev
+      const updatedGroups = mergeGroupAndRoleProgress(prev.groups, createdGroups, assignedPairs)
+      const exists = prev.patches.some((p) => p.id === savedPatch.id)
+      const nextPatches = exists
+        ? prev.patches.map((p) => (p.id === savedPatch.id ? savedPatch : p))
+        : [...prev.patches, savedPatch]
+      const activeCableCount = nextPatches
+        .filter((p) => p.enabled)
+        .reduce((acc, p) => acc + p.cables.length, 0)
+      return {
+        ...prev,
+        groups: updatedGroups,
+        patches: nextPatches,
+        goalThroughput: { ...prev.goalThroughput, activeCableCount },
+      }
+    })
+    savedBeforePresetRef.current = null
+    setActivePresetId(null)
+    setPresetSheetOpen(false)
+    setPresetConflictMode('new')
+    setSelectedPatchId(savedPatch.id)
+    setDraft(clonePatch(savedPatch))
+    setIsNewPatch(false)
+    setDirty(false)
+    setConfirmDelete(false)
+    pushShellToast(`프리셋 적용됨: ${activePreset.shortLabel}`, 'success')
+  }
+
+  const handleSelectPatch = (patchId: string) => {
+    const found = patches.find((p) => p.id === patchId)
+    if (!found) return
+    savedBeforePresetRef.current = null
+    setActivePresetId(null)
+    setPresetSheetOpen(false)
+    setSelectedPatchId(found.id)
+    setDraft(clonePatch(found))
+    setIsNewPatch(false)
+    setDirty(false)
+    setConfirmDelete(false)
+    setHoveredFlowId(null)
+    setOpError(null)
+    clearBar2Modes()
+  }
+
+  const handleCreatePatch = (event: SyntheticEvent) => {
+    event.preventDefault()
+    const slug = newPatchSlug.trim().toLowerCase()
+    if (!validatePatchSlug(slug)) {
+      setOpError('패치 ID는 영소문자·숫자·하이픈만 가능합니다')
+      return
+    }
+    if (patches.some((p) => p.id === slug)) {
+      setOpError(`이미 존재하는 패치: ${slug}`)
+      return
+    }
+    const created = createEmptyPatch(slug, slug)
+    savedBeforePresetRef.current = null
+    setActivePresetId(null)
+    setSelectedPatchId(slug)
+    setDraft(created)
+    setIsNewPatch(true)
+    setDirty(true)
+    setConfirmDelete(false)
+    setNewPatchSlug('')
+    setOpError(null)
+    clearBar2Modes()
+  }
+
+  const handleSavePatch = async () => {
+    if (draft === null || isReadOnly || saving) return
+    setSaving(true)
+    setOpError(null)
+    const toml = renderPatchToml(draft)
+    const res = await transport.savePatch(draft.id, toml)
+    if (!mountedRef.current) return
+    setSaving(false)
+    if (!res.ok) {
+      setOpError(res.error.message)
+      pushShellToast(`저장 오류: ${res.error.message}`, 'error')
+      return
+    }
+    switch (res.value.kind) {
+      case 'saved': {
+        const saved = res.value.patch
+        setSnapshot((prev) => {
+          if (prev === null) return prev
+          const exists = prev.patches.some((p) => p.id === saved.id)
+          const nextPatches = exists
+            ? prev.patches.map((p) => (p.id === saved.id ? saved : p))
+            : [...prev.patches, saved]
+          const activeCableCount = nextPatches
+            .filter((p) => p.enabled)
+            .reduce((acc, p) => acc + p.cables.length, 0)
+          return {
+            ...prev,
+            patches: nextPatches,
+            goalThroughput: { ...prev.goalThroughput, activeCableCount },
+          }
+        })
+        savedBeforePresetRef.current = null
+        setActivePresetId(null)
+        setDraft(clonePatch(saved))
+        setSelectedPatchId(saved.id)
+        setIsNewPatch(false)
+        setDirty(false)
+        setConfirmDelete(false)
+        pushShellToast(`저장됨: ${saved.name || saved.id}`, 'success')
+        return
+      }
+      case 'validation_failure':
+      case 'authority_denied':
+        setOpError(res.value.reason)
+        pushShellToast(res.value.reason, 'error')
+        return
+    }
+  }
+
+  const handleDeletePatchClick = async () => {
+    if (draft === null || isReadOnly || saving) return
+    if (activePreset !== null) {
+      exitPresetPreview()
+      return
+    }
+    if (!confirmDelete) {
+      setConfirmDelete(true)
+      return
+    }
+    setConfirmDelete(false)
+    if (isNewPatch) {
+      const fallback = patches[0] ?? null
+      setSelectedPatchId(fallback?.id ?? null)
+      setDraft(fallback ? clonePatch(fallback) : null)
+      setIsNewPatch(false)
+      setDirty(false)
+      return
+    }
+    setSaving(true)
+    setOpError(null)
+    const res = await transport.deletePatch(draft.id)
+    if (!mountedRef.current) return
+    setSaving(false)
+    if (!res.ok) {
+      setOpError(res.error.message)
+      return
+    }
+    switch (res.value.kind) {
+      case 'deleted': {
+        const deletedId = res.value.id
+        const remaining = patches.filter((p) => p.id !== deletedId)
+        const activeCableCount = remaining
+          .filter((p) => p.enabled)
+          .reduce((acc, p) => acc + p.cables.length, 0)
+        setSnapshot((prev) => (prev
+          ? {
+              ...prev,
+              patches: remaining,
+              goalThroughput: { ...prev.goalThroughput, activeCableCount },
+            }
+          : prev))
+        const next = remaining[0] ?? null
+        setSelectedPatchId(next?.id ?? null)
+        setDraft(next ? clonePatch(next) : null)
+        setDirty(false)
+        clearBar2Modes()
+        pushShellToast(`삭제됨: ${deletedId}`, 'success')
+        return
+      }
+      case 'not_found':
+        setOpError(`찾을 수 없음: ${res.value.id}`)
+        return
+      case 'authority_denied':
+      case 'validation_failure':
+        setOpError(res.value.reason)
+        return
+    }
+  }
+
+  const handleCreateGroup = async (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (!props.isAdmin || saving) return
+    const gid = newGroupId.trim().toLowerCase()
+    if (!validatePatchSlug(gid)) {
+      setOpError('팀 ID는 영소문자·숫자·하이픈만 가능합니다')
+      return
+    }
+    const goalsList = newGroupGoals
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+    setSaving(true)
+    setOpError(null)
+    const res = await transport.saveGroup({
+      id: gid,
+      name: newGroupName.trim() || gid,
+      description: '',
+      instructions: '',
+      goals: goalsList,
+    })
+    if (!mountedRef.current) return
+    setSaving(false)
+    if (!res.ok) {
+      setOpError(res.error.message)
+      return
+    }
+    if (res.value.kind === 'saved') {
+      const saved = res.value.group
+      setSnapshot((prev) => {
+        if (!prev) return prev
+        const exists = prev.groups.some((g) => g.id === saved.id)
+        return {
+          ...prev,
+          groups: exists
+            ? prev.groups.map((g) => (g.id === saved.id ? saved : g))
+            : [...prev.groups, saved],
+        }
+      })
+      setCreatingGroup(false)
+      setNewGroupId('')
+      setNewGroupName('')
+      setNewGroupGoals('')
+      pushShellToast(`팀 추가됨: ${saved.name || saved.id}`, 'success')
+    } else {
+      setOpError(res.value.reason)
+    }
+  }
+
+  const handleDeleteGroup = async (groupId: string) => {
+    if (!props.isAdmin || saving) return
+    setSaving(true)
+    setOpError(null)
+    const res = await transport.deleteGroup(groupId)
+    if (!mountedRef.current) return
+    setSaving(false)
+    if (!res.ok) {
+      setOpError(res.error.message)
+      return
+    }
+    switch (res.value.kind) {
+      case 'deleted':
+        setSnapshot((prev) => (prev ? { ...prev, groups: prev.groups.filter((g) => g.id !== groupId) } : prev))
+        pushShellToast(`팀 삭제됨: ${groupId}`, 'success')
+        return
+      case 'group_has_members':
+        setOpError(`소속 키퍼가 남아 있습니다: ${res.value.members.join(', ')}`)
+        return
+      case 'not_found':
+        setOpError(`찾을 수 없음: ${res.value.id}`)
+        return
+      case 'validation_failure':
+      case 'authority_denied':
+        setOpError(res.value.reason)
+        return
+    }
+  }
+
+  const handleAddUtility = (kind: PatchbayUtility['kind']) => {
+    setOpenPopover(null)
+    if (isReadOnly || draft === null) return
+    const prefix = kind === 'JOIN' ? 'join' : kind === 'GATE' ? 'gate' : 'switch'
+    const id = nextUniqueSlug(prefix, draft.utilities.map((u) => u.id))
+    const util: PatchbayUtility = kind === 'JOIN'
+      ? { id, kind: 'JOIN', slots: ['a', 'b'], gate: null, branches: [], joinProgress: [] }
+      : kind === 'GATE'
+        ? { id, kind: 'GATE', slots: [], gate: 'approval_clear', branches: [], joinProgress: [] }
+        : { id, kind: 'SWITCH', slots: [], gate: null, branches: ['ok=verdict:approved', 'fix=verdict:rejected'], joinProgress: [] }
+    mutateDraft((prev) => ({ ...prev, utilities: [...prev.utilities, util] }))
+  }
+
+  const handleRemoveUtility = (utilityId: string) => {
+    if (isReadOnly) return
+    const prefix = `utility:${utilityId}.`
+    mutateDraft((prev) => ({
+      ...prev,
+      utilities: prev.utilities.filter((u) => u.id !== utilityId),
+      cables: prev.cables.filter((c) => !c.fromJack.startsWith(prefix) && !c.toJack.startsWith(prefix)),
+    }))
+    if (selectedCableId !== null) {
+      const sel = cables.find((c) => c.id === selectedCableId)
+      if (sel && (sel.fromJack.startsWith(prefix) || sel.toJack.startsWith(prefix))) {
+        setSelectedCableId(null)
+        setPinnedFlowId(null)
+      }
+    }
+  }
+
+  const handleUpdateUtilityGate = (utilityId: string, nextGate: string | null) => {
+    if (isReadOnly) return
+    mutateDraft((prev) => ({
+      ...prev,
+      utilities: prev.utilities.map((u) => (u.id === utilityId ? { ...u, gate: nextGate ?? 'true' } : u)),
+    }))
+  }
+
+  const handleAddJoinSlot = (utilityId: string) => {
+    if (isReadOnly) return
+    mutateDraft((prev) => ({
+      ...prev,
+      utilities: prev.utilities.map((u) => {
+        if (u.id !== utilityId || u.kind !== 'JOIN') return u
+        const nextSlot = nextUniqueSlug('s', u.slots)
+        return { ...u, slots: [...u.slots, nextSlot] }
+      }),
+    }))
+  }
+
+  const openHookBuilder = () => {
+    setOpenPopover(null)
+    if (!props.isAdmin || draft === null) {
+      setOpError('중간 훅 추가는 운영자 전용 기능입니다')
+      return
+    }
+    clearBar2Modes()
+    setHookDraft({
+      scope: groups[0] ? `group:${groups[0].id}` : 'workspace',
+      pointKind: 'before_tool',
+      pointTool: allTools[0]?.toolName ?? '*',
+      addon: addonHandlerOptions[0]?.value ?? '',
+      gate: null,
+    })
+    setCreatingHook(true)
+  }
+
+  const handleAddHook = (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (!props.isAdmin || draft === null) return
+    const id = nextUniqueSlug('hook', draft.inserts.map((i) => i.id))
+    const point = encodeHookPoint({
+      kind: hookDraft.pointKind,
+      toolName: hookDraft.pointTool,
+      raw: '',
+    })
+    const created: PatchbayInsert = {
+      id,
+      scope: hookDraft.scope || 'workspace',
+      point,
+      addon: hookDraft.addon.trim() ? hookDraft.addon.trim() : null,
+      gate: hookDraft.gate && hookDraft.gate.trim() ? hookDraft.gate.trim() : null,
+    }
+    mutateDraft((prev) => ({
+      ...prev,
+      operatorAuthority: true,
+      inserts: [...prev.inserts, created],
+    }))
+    setCreatingHook(false)
+    setSelectedInsertId(id)
+  }
+
+  const updateSelectedInsert = (fields: Partial<PatchbayInsert>) => {
+    if (!props.isAdmin || isReadOnly || selectedInsertId === null) return
+    mutateDraft((prev) => ({
+      ...prev,
+      operatorAuthority: true,
+      inserts: prev.inserts.map((ins) => (ins.id === selectedInsertId ? { ...ins, ...fields } : ins)),
+    }))
+  }
+
+  const handleRemoveSelectedInsert = () => {
+    if (!props.isAdmin || isReadOnly || selectedInsertId === null) return
+    const target = selectedInsertId
+    mutateDraft((prev) => ({
+      ...prev,
+      inserts: prev.inserts.filter((ins) => ins.id !== target),
+    }))
+    setSelectedInsertId(null)
+  }
+
+  const handleClickOutJack = (jack: string, shiftKey: boolean) => {
+    if (shiftKey) {
+      handlePulseJack(jack)
+      return
+    }
+    if (isReadOnly) return
+    setOpenPopover(null)
+    setConfirmDelete(false)
+    setSelectedCableId(null)
+    setSelectedInsertId(null)
+    setPinnedFlowId(null)
+    setCreatingPatch(false)
+    setCreatingGroup(false)
+    setCreatingHook(false)
+    setArmedOutJack((prev) => (prev === jack ? null : jack))
+    setHoveredInJack(null)
+  }
+
+  const handleClickInJack = (toJack: string) => {
+    if (isReadOnly || armedOutJack === null || draft === null) return
+    const check = canConnectJacks(armedOutJack, toJack, utilities, cables, 'any', {
+      isAdmin: props.isAdmin,
+      peerEnabledPatches,
+    })
+    if (!check.ok) {
+      setOpError(
+        `${rejectReasonCode(check.reason)}: ${shortJackLabel(armedOutJack, groupNameById, utilById)} → ${shortJackLabel(toJack, groupNameById, utilById)}`,
+      )
+      return
+    }
+    const id = nextUniqueSlug('cable', cables.map((c) => c.id))
+    const newCable: PatchbayCable = {
+      id,
+      fromJack: armedOutJack,
+      toJack,
+      wake: 'NOW',
+      whenFilter: 'any',
+      excludeActor: toJack.includes('.in.dispatch_one') || toJack.includes('.in.route_owner'),
+      gate: null,
+      lastDigest: null,
+      lastSubjectKey: null,
+      lastFiredAt: null,
+    }
+    const nextCables = [...cables, newCable]
+    mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, newCable] }))
+    setArmedOutJack(null)
+    setHoveredInJack(null)
+    setPointer(null)
+    setSelectedCableId(id)
+    setPinnedFlowId(null)
+    waveSeqRef.current += 1
+    triggerWave(traceCablePulse(id, nextCables, utilities, { waveId: waveSeqRef.current, gateContext }))
+  }
+
+  const updateSelectedCable = (patchFields: Partial<PatchbayCable>) => {
+    if (isReadOnly || selectedCableId === null) return
+    mutateDraft((prev) => ({
+      ...prev,
+      cables: prev.cables.map((c) => (c.id === selectedCableId ? { ...c, ...patchFields } : c)),
+    }))
+  }
+
+  const handleUnplugSelected = () => {
+    if (isReadOnly || selectedCableId === null) return
+    const target = selectedCableId
+    mutateDraft((prev) => ({
+      ...prev,
+      cables: prev.cables.filter((c) => c.id !== target),
+    }))
+    setSelectedCableId(null)
+    setPinnedFlowId(null)
+  }
+
+  const handleChassisPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (armedOutJack === null || chassisEl === null) return
+    const rect = chassisEl.getBoundingClientRect()
+    setPointer({ x: event.clientX - rect.left, y: event.clientY - rect.top })
+  }
+
+  const selectedCable = selectedCableId !== null
+    ? cables.find((c) => c.id === selectedCableId) ?? null
+    : null
+  const hoveredCable = hoveredCableId !== null
+    ? cables.find((c) => c.id === hoveredCableId) ?? null
+    : null
+  const selectedInsert = selectedInsertId !== null
+    ? inserts.find((i) => i.id === selectedInsertId) ?? null
+    : null
+
+  const ghostWire = useMemo<GhostWireState | null>(() => {
+    if (armedOutJack === null) return null
+    const compat = hoveredInJack !== null
+      ? canConnectJacks(armedOutJack, hoveredInJack, utilities, cables, 'any', {
+          isAdmin: props.isAdmin,
+          peerEnabledPatches,
+        }).ok
+      : true
+    return {
+      fromJack: armedOutJack,
+      pointer,
+      snappedInJack: hoveredInJack !== null && compat ? hoveredInJack : null,
+      compatible: compat,
+    }
+  }, [armedOutJack, hoveredInJack, pointer, utilities, cables, props.isAdmin, peerEnabledPatches])
+
+  const isCompatibleTarget = useCallback(
+    (toJack: string) =>
+      armedOutJack !== null
+      && canConnectJacks(armedOutJack, toJack, utilities, cables, 'any', {
+        isAdmin: props.isAdmin,
+        peerEnabledPatches,
+      }).ok,
+    [armedOutJack, utilities, cables, props.isAdmin, peerEnabledPatches],
+  )
+
+  const stripDimmed = (moduleKeys: readonly string[]): boolean => {
+    if (goalScope.activeModuleKeys !== null && !moduleKeys.some((k) => goalScope.activeModuleKeys!.has(k))) {
+      return true
+    }
+    if (focusedModuleKeys !== null && !moduleKeys.some((k) => focusedModuleKeys.has(k))) {
+      return true
+    }
+    return false
+  }
+
+  const showDomain = category === 'all' || category === 'goals'
+  const showTools = category === 'all' || category === 'tools'
+  const showPlugins = category === 'all' || category === 'plugins'
+  const showGroups = category === 'all' || category === 'groups' || category === 'goals'
+  const renderKeepers =
+    (category === 'all' || category === 'groups')
+    && directKeepers.length > 0
+    && (hasWiredKeeper || showKeepersStrip || armedOutJack !== null || category === 'groups')
+
+  /* ── Structured Korean Gate Builder Helper (Zero Raw Code DSL) ───── */
+  const renderGateBuilder = (
+    rawGate: string | null,
+    onChange: (next: string | null) => void,
+    opts: { readonly idPrefix: string; readonly optional: boolean; readonly disabled: boolean; readonly compact: boolean },
+  ) => {
+    const parsed = parseGateExpr(rawGate)
+    const kindOptions = opts.optional ? CABLE_GATE_KIND_OPTIONS : GATE_KIND_OPTIONS
+    const defaultGroupId = groups[0]?.id ?? ''
+    const defaultGoalId = goalFilterIds[0] ?? ''
+    const showNegate = parsed.kind === 'group_has_idle' || parsed.kind === 'approval_clear' || parsed.kind === 'goal_phase'
+
+    const handleKindChange = (nextRaw: string) => {
+      if (!isParsedGateKind(nextRaw)) return
+      onChange(
+        encodeGateExpr(
+          {
+            kind: nextRaw,
+            negated: nextRaw === 'always_open' || nextRaw === 'always_closed' ? false : parsed.negated,
+            groupId: parsed.groupId || defaultGroupId,
+            goalId: parsed.goalId || defaultGoalId,
+            phase: parsed.phase || 'Executing',
+            raw: parsed.raw,
+          },
+          opts.optional,
+        ),
+      )
+    }
+
+    return html`
+      <div className=${`pb-dsl-builder ${opts.compact ? 'pb-dsl-builder--compact' : 'pb-dsl-builder--stack'}`}>
+        <select
+          className="pb-dsl-select"
+          data-testid=${`${opts.idPrefix}-kind`}
+          aria-label="통과 조건 종류"
+          disabled=${opts.disabled}
+          value=${parsed.kind}
+          title=${rawGate ?? '항상 통과'}
+          onChange=${(e: SyntheticEvent<HTMLSelectElement>) => handleKindChange(e.currentTarget.value)}
+        >
+          ${kindOptions.map((opt) => html`
+            <option key=${opt.kind} value=${opt.kind}>${opt.label}</option>
+          `)}
+          ${parsed.kind === 'custom' && html`
+            <option value="custom">사용자 지정 조건</option>
+          `}
+        </select>
+
+        ${parsed.kind === 'group_has_idle' && html`
+          <select
+            className="pb-dsl-select"
+            data-testid=${`${opts.idPrefix}-group`}
+            aria-label="대상 팀"
+            disabled=${opts.disabled}
+            value=${parsed.groupId}
+            onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
+              onChange(encodeGateExpr({ ...parsed, groupId: e.currentTarget.value }, opts.optional))}
+          >
+            ${!groups.some((g) => g.id === parsed.groupId) && parsed.groupId && html`
+              <option value=${parsed.groupId}>${parsed.groupId}</option>
+            `}
+            ${groups.map((g) => html`
+              <option key=${g.id} value=${g.id}>${g.name || g.id}</option>
+            `)}
+          </select>
+        `}
+
+        ${parsed.kind === 'goal_phase' && html`
+          <select
+            className="pb-dsl-select"
+            data-testid=${`${opts.idPrefix}-goal`}
+            aria-label="대상 목표"
+            disabled=${opts.disabled}
+            value=${parsed.goalId}
+            onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
+              onChange(encodeGateExpr({ ...parsed, goalId: e.currentTarget.value }, opts.optional))}
+          >
+            ${!goalFilterIds.includes(parsed.goalId) && parsed.goalId && html`
+              <option value=${parsed.goalId}>${goalTitleById.get(parsed.goalId) ?? parsed.goalId}</option>
+            `}
+            ${goalFilterIds.length === 0 && !parsed.goalId && html`
+              <option value="">목표 없음</option>
+            `}
+            ${goalFilterIds.map((gid) => html`
+              <option key=${gid} value=${gid}>${goalTitleById.get(gid) ?? gid}</option>
+            `)}
+          </select>
+          <select
+            className="pb-dsl-select"
+            data-testid=${`${opts.idPrefix}-phase`}
+            aria-label="목표 단계"
+            disabled=${opts.disabled}
+            value=${parsed.phase}
+            onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
+              onChange(encodeGateExpr({ ...parsed, phase: e.currentTarget.value }, opts.optional))}
+          >
+            ${GOAL_PHASE_OPTIONS.map((p) => html`
+              <option key=${p.value} value=${p.value}>${p.label}</option>
+            `)}
+          </select>
+        `}
+
+        ${parsed.kind === 'custom' && html`
+          <span className="pb-custom-badge" title=${parsed.raw}>복합 조건</span>
+        `}
+
+        ${showNegate && html`
+          <button
+            type="button"
+            className="pb-neg-btn"
+            data-testid=${`${opts.idPrefix}-neg`}
+            disabled=${opts.disabled}
+            aria-pressed=${parsed.negated}
+            title="조건을 반대로 적용합니다"
+            onClick=${() => onChange(encodeGateExpr({ ...parsed, negated: !parsed.negated }, opts.optional))}
+          >
+            ${parsed.negated ? '조건 반전됨' : '조건 반전'}
+          </button>
+        `}
+      </div>
+    `
+  }
+
+  /* ── Inline Attached Intermediate Hook Pills (`[[inserts]]`) ─────── */
+  const renderHookPills = (attached: readonly PatchbayInsert[]) => {
+    if (attached.length === 0) return null
+    return html`
+      <div className="pb-hook-pills" aria-label="연결된 중간 훅">
+        ${attached.map((ins) => {
+          const isSel = selectedInsertId === ins.id
+          const gState = ins.gate ? evaluateGateState(ins.gate, gateContext) : 'open'
+          const tip = [
+            humanHookPointLabel(ins.point),
+            ins.addon ? `처리: ${ins.addon}` : null,
+            ins.gate ? `조건: ${humanGateLabel(ins.gate, groupNameById)}` : null,
+            '운영자 전용',
+          ].filter(Boolean).join(' · ')
+          return html`
+            <button
+              key=${ins.id}
+              type="button"
+              className="pb-hook-pill"
+              data-testid=${`pb-hook-pill-${ins.id}`}
+              aria-pressed=${isSel}
+              title=${tip}
+              onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+                e.stopPropagation()
+                setOpenPopover(null)
+                setArmedOutJack(null)
+                setSelectedCableId(null)
+                setPinnedFlowId(null)
+                setCreatingHook(false)
+                setSelectedInsertId((prev) => (prev === ins.id ? null : ins.id))
+              }}
+            >
+              <span
+                className="pb-dot"
+                data-state=${gState === 'open' ? 'idle' : gState === 'closed' ? 'off' : 'warn'}
+                aria-hidden="true"
+              ></span>
+              <span className="pb-hook-pill-text">
+                훅 · ${humanHookPointLabel(ins.point)}
+              </span>
+              ${ins.addon && html`
+                <span className="pb-hook-pill-addon">${formatAddonHandlerLabel(ins.addon)}</span>
+              `}
+            </button>
+          `
+        })}
+      </div>
+    `
+  }
+
+  /* ── A2 Distinct Physical `↓ 받음` (IN) vs `↑ 내보냄` (OUT) Sockets ─ */
+  const renderPortSocket = (port: BayPort, shelf: JackShelf) => {
+    const isFlashing = reachedJacks.has(port.jack)
+    const isSocketFocused = focusedSocketKeys !== null && focusedSocketKeys.has(port.jack)
+    const isSocketDimmed = focusedSocketKeys !== null && !isSocketFocused
+
+    if (port.dir === 'out') {
+      const isArmed = armedOutJack === port.jack
+      const tip = isReadOnly
+        ? `내보냄 · ${port.label} (${port.jack}) · Shift+클릭 또는 더블클릭으로 신호 흘려보기`
+        : `내보냄 · ${port.label} (${port.jack}) · 클릭해 연결, Shift+클릭 또는 더블클릭으로 신호 흘려보기`
+      const buttonEl = html`
+        <button
+          type="button"
+          className="pb-sock pb-sock--out"
+          data-pb-jack=${port.jack}
+          data-pb-dir="out"
+          data-pb-shelf=${shelf}
+          data-testid=${`pb-jack-${port.jack}`}
+          data-tone=${port.tone}
+          data-wired=${port.wired ? 'true' : 'false'}
+          data-armed=${isArmed ? 'true' : 'false'}
+          data-flashing=${isFlashing ? 'true' : 'false'}
+          data-focused=${isSocketFocused ? 'true' : 'false'}
+          data-readonly=${isReadOnly ? 'true' : 'false'}
+          aria-disabled=${isReadOnly ? 'true' : undefined}
+          aria-pressed=${isArmed}
+          aria-label=${`내보냄 ${port.label} (${port.jack})`}
+          title=${tip}
+          onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+            e.stopPropagation()
+            handleClickOutJack(port.jack, e.shiftKey)
+          }}
+          onDoubleClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+            e.stopPropagation()
+            handlePulseJack(port.jack)
+          }}
+        >
+          <span className="pb-sock-emitter" aria-hidden="true"></span>
+        </button>
+      `
+      const labelEl = html`<span className="pb-port-label" title=${port.jack}>${port.label}</span>`
+      return html`
+        <div
+          key=${port.jack}
+          className="pb-port pb-port--out"
+          data-shelf=${shelf}
+          data-wired=${port.wired ? 'true' : 'false'}
+          data-dimmed=${isSocketDimmed ? 'true' : 'false'}
+        >
+          ${shelf === 'top' ? html`${labelEl}${buttonEl}` : html`${buttonEl}${labelEl}`}
+        </div>
+      `
+    }
+
+    const compat = armedOutJack !== null
+      ? canConnectJacks(armedOutJack, port.jack, utilities, cables, 'any', {
+          isAdmin: props.isAdmin,
+          peerEnabledPatches,
+        })
+      : null
+    const compatAttr = compat === null ? 'idle' : compat.ok ? 'yes' : 'no'
+    const reasonText = compat !== null && !compat.ok ? ` (${rejectReasonCode(compat.reason)})` : ''
+    const buttonEl = html`
+      <button
+        type="button"
+        className="pb-sock pb-sock--in"
+        data-pb-jack=${port.jack}
+        data-pb-dir="in"
+        data-pb-shelf=${shelf}
+        data-testid=${`pb-jack-${port.jack}`}
+        data-tone=${port.tone}
+        data-wired=${port.wired ? 'true' : 'false'}
+        data-compat=${compatAttr}
+        data-flashing=${isFlashing ? 'true' : 'false'}
+        data-focused=${isSocketFocused ? 'true' : 'false'}
+        disabled=${isReadOnly || armedOutJack === null}
+        aria-label=${`받음 ${port.label} (${port.jack})${reasonText}`}
+        title=${`받음 · ${port.label} (${port.jack})${reasonText}`}
+        onMouseEnter=${() => {
+          if (armedOutJack !== null) setHoveredInJack(port.jack)
+        }}
+        onMouseLeave=${() => {
+          if (hoveredInJack === port.jack) setHoveredInJack(null)
+        }}
+        onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+          e.stopPropagation()
+          handleClickInJack(port.jack)
+        }}
+      >
+        <span className="pb-sock-cup" aria-hidden="true"></span>
+      </button>
+    `
+    const labelEl = html`<span className="pb-port-label" title=${port.jack}>${port.label}</span>`
+    return html`
+      <div
+        key=${port.jack}
+        className="pb-port pb-port--in"
+        data-shelf=${shelf}
+        data-wired=${port.wired ? 'true' : 'false'}
+        data-compat=${compatAttr}
+        data-dimmed=${isSocketDimmed || compatAttr === 'no' ? 'true' : 'false'}
+      >
+        ${shelf === 'top' ? html`${labelEl}${buttonEl}` : html`${buttonEl}${labelEl}`}
+      </div>
+    `
+  }
+
+  const renderJackBay = (
+    shelf: JackShelf,
+    inPorts: readonly BayPort[],
+    outPorts: readonly BayPort[],
+  ) => {
+    const hasIn = inPorts.length > 0
+    const hasOut = outPorts.length > 0
+    const showSplit = hasIn && hasOut
+    const inCaption = html`<span className="pb-bay-dir pb-bay-dir--in" aria-hidden="true">↓ 받음</span>`
+    const outCaption = html`<span className="pb-bay-dir pb-bay-dir--out" aria-hidden="true">↑ 내보냄</span>`
+
+    return html`
+      <div className=${`pb-bay pb-bay--${shelf}`} data-split=${showSplit ? 'true' : 'false'}>
+        ${hasIn && html`
+          <div className="pb-bay-group pb-bay-group--in" aria-label="받음 포트">
+            ${shelf === 'top' && inCaption}
+            <div className="pb-bay-row">${inPorts.map((p) => renderPortSocket(p, shelf))}</div>
+            ${shelf === 'bot' && inCaption}
+          </div>
+        `}
+        ${hasOut && html`
+          <div className="pb-bay-group pb-bay-group--out" aria-label="내보냄 포트">
+            ${shelf === 'top' && outCaption}
+            <div className="pb-bay-row">${outPorts.map((p) => renderPortSocket(p, shelf))}</div>
+            ${shelf === 'bot' && outCaption}
+          </div>
+        `}
+      </div>
+    `
+  }
+
+  /* ── Strip Renderers ─────────────────────────────────────────────── */
+
+  const renderDomainStrip = () => {
+    const stripKey = 'domain'
+    const isExpanded = expandedStrips.has(stripKey)
+    const domainKeys = DOMAIN_SOURCES.map((d) => `domain:${d.source}`)
+    const allPorts: BayPort[] = []
+    for (const dom of DOMAIN_SOURCES) {
+      const key = `domain:${dom.source}`
+      for (const port of mergeUnique(dom.ports, wiredOutPortsFor(key, cables))) {
+        const jack = `${key}.out.${port}`
+        allPorts.push({
+          jack,
+          label: port === 'all' ? `${dom.label} 전체` : shortPortLabel(port),
+          tone: 'orange',
+          wired: wiredJacks.has(jack),
+          dir: 'out',
+        })
+      }
+    }
+    const { visible, hiddenCount } = filterBayPorts(allPorts, isExpanded, armedOutJack, isCompatibleTarget, true)
+    const wiredCount = allPorts.filter((p) => p.wired).length
+    return html`
+      <article
+        className="pb-strip-card pb-strip-card--top"
+        data-testid="pb-mod-domain"
+        data-dimmed=${stripDimmed(domainKeys) ? 'true' : 'false'}
+      >
+        <div className="pb-strip-body" data-pb-zone="top-control">
+          <div className="pb-strip-kicker-row">
+            <span className="pb-kicker">도메인</span>
+            ${(hiddenCount > 0 || isExpanded) && html`
+              <button
+                type="button"
+                className="pb-more-btn"
+                data-testid="pb-expand-domain"
+                onClick=${() => toggleStripExpanded(stripKey)}
+              >
+                ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
+              </button>
+            `}
+          </div>
+          <h3 className="pb-strip-title">기본 이벤트</h3>
+          <p className="pb-strip-sub">
+            ${wiredCount > 0 ? `연결 ${wiredCount}개` : '작업 · 검증 · 산출물'}
+          </p>
+          ${renderHookPills(insertsByOwner.globalHooks)}
+        </div>
+        ${renderJackBay('top', [], visible)}
+      </article>
+    `
+  }
+
+  /** Unified bidirectional Plugin card (renders ONCE per plugin, zero duplicates!). */
+  const renderUnifiedAddonStrip = (addon: PatchbayAddonPort, shelf: JackShelf) => {
+    const key = `addon:${addon.runId}/${addon.installationId}`
+    const isExpanded = expandedStrips.has(key)
+
+    const allIn: BayPort[] = [
+      { jack: `${key}.in.refresh`, label: '새로고침', tone: 'blue', wired: wiredJacks.has(`${key}.in.refresh`), dir: 'in' },
+      ...addon.actions.map((act) => ({
+        jack: `${key}.in.act:${act}`,
+        label: `실행: ${act}`,
+        tone: 'blue' as const,
+        wired: wiredJacks.has(`${key}.in.act:${act}`),
+        dir: 'in' as const,
+      })),
+    ]
+
+    const baseOutNames = [
+      ...addon.outputs,
+      ...addon.actions.map((act) => `action_completed:${act}`),
+    ]
+    const allOutNames = mergeUnique(
+      baseOutNames.length > 0 ? baseOutNames : (isExpanded ? ['all'] : []),
+      wiredOutPortsFor(key, cables),
+    )
+    const allOut: BayPort[] = allOutNames.map((port) => {
+      const jack = `${key}.out.${port}`
+      return {
+        jack,
+        label: shortPortLabel(port),
+        tone: 'blue',
+        wired: wiredJacks.has(jack),
+        dir: 'out',
+      }
+    })
+
+    const hasAnyWired = allIn.some((p) => p.wired) || allOut.some((p) => p.wired)
+    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired && shelf === 'bot')
+    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired && shelf === 'top')
+    const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
+    const tip = moduleFlowTooltip(key, `${addon.installationId} (${addon.runId})`)
+    const isBidirectional = allIn.length > 0 && allOut.length > 0
+
+    const bodyEl = html`
+      <div className="pb-strip-body" data-pb-zone=${shelf === 'top' ? 'top-control' : 'bot-voice'}>
+        <div className="pb-strip-kicker-row">
+          <span className="pb-kicker">${isBidirectional ? '플러그인 · 양방향' : '플러그인'}</span>
+          ${(hiddenCount > 0 || isExpanded) && html`
+            <button
+              type="button"
+              className="pb-more-btn"
+              data-testid=${`pb-expand-addon-${addon.runId}-${addon.installationId}`}
+              onClick=${() => toggleStripExpanded(key)}
+            >
+              ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
+            </button>
+          `}
+        </div>
+        <h3 className="pb-strip-title">${addon.installationId}</h3>
+        <p className="pb-strip-sub">${addon.runId}</p>
+        ${addon.actions.length > 0 && !props.isAdmin && html`
+          <span className="pb-subtle-note">액션 연결은 운영자 전용</span>
+        `}
+      </div>
+    `
+    const bayEl = renderJackBay(shelf, inFiltered.visible, outFiltered.visible)
+
+    return html`
+      <article
+        key=${`addon-${key}`}
+        className=${`pb-strip-card pb-strip-card--${shelf} pb-strip-card--addon`}
+        data-testid=${`pb-mod-addon-${addon.runId}-${addon.installationId}`}
+        data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
+        data-pulsed=${reachedModules.has(key) ? 'true' : 'false'}
+        title=${tip}
+      >
+        ${shelf === 'top' ? html`${bodyEl}${bayEl}` : html`${bayEl}${bodyEl}`}
+      </article>
+    `
+  }
+
+  const renderToolsStrip = () => {
+    const stripKey = 'tools'
+    const isFiltering = toolFilter.trim().length > 0
+    const isExpanded = expandedStrips.has(stripKey) || isFiltering
+    const toolKeys = allTools.map((t) => `tool:${t.toolName}`)
+    const allPorts: BayPort[] = []
+    for (const tool of filteredTools) {
+      const key = `tool:${tool.toolName}`
+      const shortName = formatToolShortName(tool.toolName)
+      for (const port of mergeUnique(defaultPortsForTool(tool), wiredOutPortsFor(key, cables))) {
+        const jack = `${key}.out.${port}`
+        allPorts.push({
+          jack,
+          label: `${shortName} ${shortPortLabel(port)}`,
+          tone: 'ochre',
+          wired: wiredJacks.has(jack),
+          dir: 'out',
+        })
+      }
+    }
+    const { visible, hiddenCount } = filterBayPorts(allPorts, isExpanded, armedOutJack, isCompatibleTarget, true)
+    const wiredToolCount = allTools.filter((t) => wiredModuleKeys.has(`tool:${t.toolName}`)).length
+    return html`
+      <article
+        className="pb-strip-card pb-strip-card--top"
+        data-testid="pb-mod-tools"
+        data-dimmed=${stripDimmed(toolKeys) ? 'true' : 'false'}
+      >
+        <div className="pb-strip-body" data-pb-zone="top-control">
+          <div className="pb-strip-kicker-row">
+            <span className="pb-kicker">도구</span>
+            ${(hiddenCount > 0 || expandedStrips.has(stripKey)) && html`
+              <button
+                type="button"
+                className="pb-more-btn"
+                data-testid="pb-expand-tools"
+                onClick=${() => toggleStripExpanded(stripKey)}
+              >
+                ${expandedStrips.has(stripKey) ? '접기' : `+${hiddenCount} 포트`}
+              </button>
+            `}
+          </div>
+          <h3 className="pb-strip-title">도구 실행</h3>
+          <p className="pb-strip-sub">
+            ${wiredToolCount > 0 ? `연결 ${wiredToolCount} / ${allTools.length}개` : `등록 ${allTools.length}개`}
+          </p>
+          ${(expandedStrips.has(stripKey) || isFiltering) && html`
+            <input
+              type="search"
+              className="pb-quiet-input"
+              data-testid="pb-tool-filter"
+              aria-label="도구 검색"
+              placeholder="도구 이름 검색…"
+              value=${toolFilter}
+              onInput=${(e: SyntheticEvent<HTMLInputElement>) => setToolFilter(e.currentTarget.value)}
+            />
+          `}
+          ${renderHookPills(insertsByOwner.forTools)}
+        </div>
+        ${visible.length > 0
+          ? renderJackBay('top', [], visible)
+          : html`<div className="pb-bay pb-bay--top"><span className="pb-empty-note">일치하는 도구 없음</span></div>`}
+      </article>
+    `
+  }
+
+  const renderUtilityStrip = (util: PatchbayUtility) => {
+    const key = `utility:${util.id}`
+    const isExpanded = expandedStrips.has(key)
+    const isBlocked = blockedUtils.has(util.id)
+    const gateState = util.kind === 'GATE' ? evaluateGateState(util.gate, gateContext) : 'open'
+    const branches = util.kind === 'SWITCH' ? parseSwitchBranches(util) : []
+    const joinRows = util.kind === 'JOIN'
+      ? (util.joinProgress.length > 0
+          ? util.joinProgress
+          : [{
+              subjectKey: '대기 중',
+              arrivedSlots: [] as readonly string[],
+              requiredSlots: util.slots,
+              arrivedCount: 0,
+              requiredCount: util.slots.length,
+            }])
+      : []
+
+    const allIn: BayPort[] = util.kind === 'JOIN'
+      ? util.slots.map((slot) => {
+          const jack = `${key}.in.slot:${slot}`
+          return { jack, label: shortPortLabel(`slot:${slot}`), tone: 'ochre', wired: wiredJacks.has(jack), dir: 'in' }
+        })
+      : [{
+          jack: `${key}.in.trigger`,
+          label: '입력',
+          tone: util.kind === 'GATE' ? 'green' : 'blue',
+          wired: wiredJacks.has(`${key}.in.trigger`),
+          dir: 'in',
+        }]
+
+    const allOut: BayPort[] = util.kind === 'SWITCH'
+      ? branches.map((br) => {
+          const jack = `${key}.out.branch:${br.name}`
+          return { jack, label: shortPortLabel(`branch:${br.name}`), tone: 'blue', wired: wiredJacks.has(jack), dir: 'out' }
+        })
+      : [{
+          jack: `${key}.out.fire`,
+          label: '통과',
+          tone: util.kind === 'JOIN' ? 'ochre' : 'green',
+          wired: wiredJacks.has(`${key}.out.fire`),
+          dir: 'out',
+        }]
+
+    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, true)
+    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, true)
+    const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
+    const title = formatUtilityTitle(util, utilities)
+    const tip = moduleFlowTooltip(key, `${title} (${util.id})`)
+
+    return html`
+      <article
+        key=${util.id}
+        className=${`pb-strip-card pb-strip-card--top pb-strip-card--${util.kind.toLowerCase()}`}
+        data-testid=${`pb-mod-util-${util.id}`}
+        data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
+        data-pulsed=${reachedModules.has(key) ? 'true' : 'false'}
+        data-blocked=${isBlocked ? 'true' : 'false'}
+        title=${tip}
+      >
+        <div className="pb-strip-body" data-pb-zone="top-control">
+          <div className="pb-strip-kicker-row">
+            <span className="pb-kicker">${utilityKindLabel(util.kind)}</span>
+            <div className="pb-strip-head-actions">
+              ${(hiddenCount > 0 || isExpanded) && html`
+                <button
+                  type="button"
+                  className="pb-more-btn"
+                  data-testid=${`pb-expand-util-${util.id}`}
+                  onClick=${() => toggleStripExpanded(key)}
+                >
+                  ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
+                </button>
+              `}
+              ${!isReadOnly && util.kind === 'JOIN' && html`
+                <button
+                  type="button"
+                  className="pb-more-btn"
+                  aria-label=${`${title} 항목 추가`}
+                  onClick=${() => handleAddJoinSlot(util.id)}
+                >
+                  +항목
+                </button>
+              `}
+              ${!isReadOnly && html`
+                <button
+                  type="button"
+                  className="pb-icon-x"
+                  aria-label=${`${title} 제거`}
+                  title="모듈 제거"
+                  onClick=${() => handleRemoveUtility(util.id)}
+                >
+                  ×
+                </button>
+              `}
+            </div>
+          </div>
+
+          <h3 className="pb-strip-title">${title}</h3>
+
+          ${util.kind === 'JOIN' && html`
+            <div className="pb-join-readout" data-testid=${`pb-join-meter-${util.id}`}>
+              ${joinRows.map((row) => html`
+                <div key=${row.subjectKey} className="pb-join-row">
+                  <span className="pb-seg-bar" aria-hidden="true">
+                    ${row.requiredSlots.map((slot) => html`
+                      <span
+                        key=${slot}
+                        className="pb-led-seg"
+                        data-lit=${row.arrivedSlots.includes(slot) ? 'true' : 'false'}
+                        title=${shortPortLabel(`slot:${slot}`)}
+                      ></span>
+                    `)}
+                  </span>
+                  <span className="pb-join-ratio mono tnum">${row.arrivedCount}/${row.requiredCount}</span>
+                  <span className="pb-join-subj" title=${row.subjectKey}>${row.subjectKey}</span>
+                </div>
+              `)}
+            </div>
+          `}
+
+          ${util.kind === 'GATE' && html`
+            <div className="pb-gate-status" data-state=${gateState}>
+              <span className="pb-dot" data-state=${gateState === 'open' ? 'idle' : gateState === 'closed' ? 'off' : 'warn'} aria-hidden="true"></span>
+              <span>${gateState === 'open' ? '통과 가능' : gateState === 'closed' ? '차단됨' : '동적 확인'}</span>
+            </div>
+            ${isReadOnly
+              ? html`<p className="pb-strip-sub" title=${util.gate ?? ''}>${humanGateLabel(util.gate, groupNameById)}</p>`
+              : renderGateBuilder(
+                  util.gate,
+                  (next) => handleUpdateUtilityGate(util.id, next),
+                  { idPrefix: `pb-gate-${util.id}`, optional: false, disabled: false, compact: false },
+                )}
+          `}
+
+          ${util.kind === 'SWITCH' && html`
+            <div className="pb-branch-list">
+              ${branches.map((br) => html`
+                <span key=${br.name} className="pb-branch-item" title=${`${br.name}=${br.filter}`}>
+                  <span className="pb-branch-name">${shortPortLabel(`branch:${br.name}`)}</span>
+                  <span className="pb-branch-cond">${humanFilterLabel(br.filter)}</span>
+                </span>
+              `)}
+            </div>
+          `}
+        </div>
+
+        ${renderJackBay('top', inFiltered.visible, outFiltered.visible)}
+      </article>
+    `
+  }
+
+  const renderGroupStrip = (group: PatchbayGroup) => {
+    const key = `group:${group.id}`
+    const isExpanded = expandedStrips.has(key)
+    const preferredK = quorumByGroup[group.id] ?? 2
+    const quorumKs = extractQuorumPorts(group.id, cables, preferredK)
+    const duty = roleByGroupId?.get(group.id) || group.description || ''
+    const hasQueue = group.inboxDepth > 0
+    const inboxTip = hasQueue
+      ? group.inboxItems.map((it) => `${it.subjectKey} (${it.cableId})`).join('\n')
+      : '대기 중인 작업 없음'
+    const attachedHooks = insertsByOwner.byGroup.get(group.id) ?? []
+
+    const allIn: BayPort[] = [
+      { jack: `${key}.in.dispatch_one`, label: '빈 담당 1명', tone: 'orange', wired: wiredJacks.has(`${key}.in.dispatch_one`), dir: 'in' },
+      { jack: `${key}.in.route_owner`, label: '원 작성자', tone: 'orange', wired: wiredJacks.has(`${key}.in.route_owner`), dir: 'in' },
+      { jack: `${key}.in.broadcast`, label: '팀 전체', tone: 'orange', wired: wiredJacks.has(`${key}.in.broadcast`), dir: 'in' },
+      ...quorumKs.map((k) => ({
+        jack: `${key}.in.quorum:${k}`,
+        label: `${k}명 합동`,
+        tone: 'blue' as const,
+        wired: wiredJacks.has(`${key}.in.quorum:${k}`),
+        dir: 'in' as const,
+      })),
+    ]
+
+    const allOut: BayPort[] = mergeUnique(GROUP_DEFAULT_OUT_PORTS, wiredOutPortsFor(key, cables)).map((port) => {
+      const jack = `${key}.out.${port}`
+      return {
+        jack,
+        label: shortPortLabel(port),
+        tone: port === 'stalled' ? 'stalled' : 'orange',
+        wired: wiredJacks.has(jack),
+        dir: 'out',
+      }
+    })
+
+    const hasAnyWired = allIn.some((p) => p.wired) || allOut.some((p) => p.wired)
+    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired)
+    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired)
+    const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
+    const showQuorumStepper = !isReadOnly && (isExpanded || inFiltered.visible.some((p) => p.jack.includes('.in.quorum:')))
+    const titleText = group.name || formatSlugTitle(group.id)
+    const tip = moduleFlowTooltip(key, group.instructions ? `${titleText} · ${group.instructions}` : titleText)
+
+    return html`
+      <article
+        key=${group.id}
+        className="pb-strip-card pb-strip-card--bot pb-strip-card--group"
+        data-testid=${`pb-mod-group-${group.id}`}
+        data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
+        data-pulsed=${reachedModules.has(key) ? 'true' : 'false'}
+        title=${tip}
+      >
+        ${renderJackBay('bot', inFiltered.visible, outFiltered.visible)}
+
+        <div className="pb-strip-body" data-pb-zone="bot-voice">
+          <div className="pb-strip-kicker-row">
+            <span className="pb-kicker">팀</span>
+            <div className="pb-strip-head-actions">
+              ${hasQueue && html`
+                <span className="pb-queue-tag tnum" title=${inboxTip}>
+                  대기열 ${group.inboxDepth}
+                </span>
+              `}
+              ${(hiddenCount > 0 || isExpanded) && html`
+                <button
+                  type="button"
+                  className="pb-more-btn"
+                  data-testid=${`pb-expand-group-${group.id}`}
+                  onClick=${() => toggleStripExpanded(key)}
+                >
+                  ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
+                </button>
+              `}
+              ${props.isAdmin && group.members.length === 0 && html`
+                <button
+                  type="button"
+                  className="pb-icon-x"
+                  disabled=${saving}
+                  aria-label=${`${titleText} 팀 삭제`}
+                  title="팀 삭제"
+                  onClick=${() => void handleDeleteGroup(group.id)}
+                >
+                  ×
+                </button>
+              `}
+            </div>
+          </div>
+
+          <h3 className="pb-strip-title">${titleText}</h3>
+          ${duty && html`
+            <p className="pb-strip-sub pb-role-sub" title=${group.instructions || duty}>${duty}</p>
+          `}
+
+          <div className="pb-member-list" aria-label=${`${titleText} 구성원`}>
+            ${group.members.length === 0
+              ? html`<span className="pb-empty-note">배정된 담당자 없음</span>`
+              : group.members.map((member) => {
+                  const isTpl = templateKeeperKeys?.has(`${group.id}:${member.name}`) ?? false
+                  return html`
+                    <span
+                      key=${member.name}
+                      className="pb-member"
+                      data-status=${member.status.toLowerCase()}
+                      data-template=${isTpl ? 'true' : 'false'}
+                      title=${isTpl ? `${member.name} · 예시 구성원` : `${member.name} · ${member.status === 'BUSY' ? '작업 중' : '대기 중'}`}
+                    >
+                      <span className="pb-dot" data-state=${member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>
+                      <span className="pb-member-name">${member.name}</span>
+                      ${isTpl && html`<span className="pb-tpl-note">예시</span>`}
+                    </span>
+                  `
+                })}
+          </div>
+
+          ${renderHookPills(attachedHooks)}
+
+          ${(group.goals.length > 0 || showQuorumStepper) && html`
+            <div className="pb-strip-foot">
+              ${group.goals.map((gid) => html`
+                <button
+                  key=${gid}
+                  type="button"
+                  className="pb-goal-tag"
+                  aria-pressed=${focusedGoalId === gid}
+                  title=${goalTitleById.get(gid) ?? gid}
+                  onClick=${() => setFocusedGoalId((prev) => (prev === gid ? null : gid))}
+                >
+                  ${goalTitleById.get(gid) ?? gid}
+                </button>
+              `)}
+              ${showQuorumStepper && html`
+                <span className="pb-quorum-ctrl">
+                  <span>합동 ${preferredK}명</span>
+                  <button
+                    type="button"
+                    className="pb-step-btn"
+                    aria-label=${`${titleText} 합동 인원 줄이기`}
+                    disabled=${preferredK <= 1}
+                    onClick=${() => setQuorumByGroup((p) => ({ ...p, [group.id]: Math.max(1, (p[group.id] ?? 2) - 1) }))}
+                  >−</button>
+                  <button
+                    type="button"
+                    className="pb-step-btn"
+                    aria-label=${`${titleText} 합동 인원 늘리기`}
+                    onClick=${() => setQuorumByGroup((p) => ({ ...p, [group.id]: (p[group.id] ?? 2) + 1 }))}
+                  >+</button>
+                </span>
+              `}
+            </div>
+          `}
+        </div>
+      </article>
+    `
+  }
+
+  const renderKeepersStrip = () => {
+    const stripKey = 'keepers'
+    const isExpanded = expandedStrips.has(stripKey)
+    const keeperKeys = directKeepers.map((k) => `keeper:${k.name}`)
+    const allIn: BayPort[] = directKeepers.map((k) => {
+      const jack = `keeper:${k.name}.in.inbox`
+      return { jack, label: k.name, tone: 'orange', wired: wiredJacks.has(jack), dir: 'in' }
+    })
+    const allOut: BayPort[] = []
+    for (const k of directKeepers) {
+      const key = `keeper:${k.name}`
+      for (const port of mergeUnique(KEEPER_DEFAULT_OUT_PORTS, wiredOutPortsFor(key, cables))) {
+        const jack = `${key}.out.${port}`
+        allOut.push({
+          jack,
+          label: `${k.name} ${shortPortLabel(port)}`,
+          tone: port === 'stalled' ? 'stalled' : 'orange',
+          wired: wiredJacks.has(jack),
+          dir: 'out',
+        })
+      }
+    }
+    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, !hasWiredKeeper)
+    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, false)
+    const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
+    return html`
+      <article
+        className="pb-strip-card pb-strip-card--bot pb-strip-card--keepers"
+        data-testid="pb-mod-keepers"
+        data-dimmed=${stripDimmed(keeperKeys) ? 'true' : 'false'}
+      >
+        ${renderJackBay('bot', inFiltered.visible, outFiltered.visible)}
+        <div className="pb-strip-body" data-pb-zone="bot-voice">
+          <div className="pb-strip-kicker-row">
+            <span className="pb-kicker">개인 키퍼</span>
+            ${(hiddenCount > 0 || isExpanded) && html`
+              <button
+                type="button"
+                className="pb-more-btn"
+                data-testid="pb-expand-keepers"
+                onClick=${() => toggleStripExpanded(stripKey)}
+              >
+                ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
+              </button>
+            `}
+          </div>
+          <h3 className="pb-strip-title">직접 받은함</h3>
+          <p className="pb-strip-sub">${directKeepers.length}명 등록</p>
+          ${renderHookPills(insertsByOwner.forKeepers)}
+        </div>
+      </article>
+    `
+  }
+
+  /* ── Metrics & Layout Signature ──────────────────────────────────── */
+
+  const faultsCount =
+    (snapshot?.stateError ? 1 : 0)
+    + (snapshot?.refusedGroups.length ?? 0)
+    + (snapshot?.refusedPatches.length ?? 0)
+    + (snapshot?.unresolvedKeepers.length ?? 0)
+
+  const patchIdentity = useMemo(
+    () => (draft !== null ? resolvePatchIdentity(draft, groups) : null),
+    [draft, groups],
+  )
+  const headBaseline = useMemo<Pick<PatchbayPatch, 'archetype' | 'cover'> | null>(() => {
+    if (draft === null) return null
+    if (activePreset !== null) return activePreset.patch
+    if (isNewPatch) return { archetype: null, cover: null }
+    return patches.find((p) => p.id === draft.id) ?? null
+  }, [draft, activePreset, isNewPatch, patches])
+  const isHeadManualOverride =
+    draft !== null
+    && headBaseline !== null
+    && (
+      (draft.archetype ?? null) !== (headBaseline.archetype ?? null)
+      || (draft.cover ?? null) !== (headBaseline.cover ?? null)
+    )
+  const presetHasConflict =
+    activePreset !== null && patches.some((p) => p.id === activePreset.patch.id)
+  const suggestedPresetId = useMemo(
+    () => (activePreset !== null ? nextUniqueSlug(activePreset.patch.id, patches.map((p) => p.id)) : ''),
+    [activePreset, patches],
+  )
+  const patchHeadSize: LaneHeadSize =
+    patchIdentity?.tier === 'flagship'
+      ? 'pb-flagship'
+      : patchIdentity?.tier === 'slim'
+        ? 'pb-slim'
+        : 'pb-standard'
+  const pulsingCableSet = useMemo(
+    () => new Set(activeWave?.hops.map((h) => h.cableId) ?? []),
+    [activeWave],
+  )
+  const hasAnyLiveCable = useMemo(() => {
+    if (!draft?.enabled) return false
+    for (const c of goalScope.visibleCables) {
+      const kind = classifyCableSignal(c, utilities)
+      const gState = evaluateGateState(c.gate, gateContext)
+      const st = classifyCableTemporalState(c, kind, gState, {
+        nowSec,
+        isPulsing: pulsingCableSet.has(c.id),
+        groups,
+      })
+      if (st === 'live') return true
+    }
+    return false
+  }, [draft?.enabled, goalScope.visibleCables, utilities, gateContext, nowSec, pulsingCableSet, groups])
+
+  const expandedSig = [...expandedStrips].sort().join(',')
+  const layoutSignature = [
+    activePresetId ?? '',
+    draft?.id ?? '',
+    draft?.archetype ?? '',
+    draft?.cover ?? '',
+    category,
+    focusedGoalId ?? 'all',
+    expandedSig,
+    toolFilter,
+    showKeepersStrip ? '1' : '0',
+    showAllFlows ? '1' : '0',
+    armedOutJack ?? '',
+    utilities.map((u) => `${u.id}:${u.slots.length}:${u.branches.length}:${u.joinProgress.length}`).join(','),
+    groups.map((g) => `${g.id}:${g.members.length}:${quorumByGroup[g.id] ?? 2}`).join(','),
+    allAddons.map((a) => `${a.runId}/${a.installationId}:${a.outputs.length}:${a.actions.length}`).join(','),
+    inserts.length,
+    selectedCableId ?? '',
+    selectedInsertId ?? '',
+  ].join('|')
+
+  const displayedActiveCables = draft ? goalScope.visibleCables.length : throughput.activeCableCount
+  const displayedPatchedGroups = activePreset !== null ? activePreset.groups.length : throughput.patchedGroupCount
+  const displayedStealQ = activePreset !== null
+    ? groups.reduce((acc, g) => acc + g.inboxDepth, 0)
+    : throughput.queuedInboxCount
+  const displayedStalled = activePreset !== null
+    ? cables.filter((c) => c.fromJack.endsWith('.out.stalled') && (c.lastDigest !== null || c.lastFiredAt != null)).length
+    : throughput.stalledDigestCount
+  const idleVoices = activePreset !== null
+    ? groups.reduce((acc, g) => acc + g.members.filter((m) => m.status === 'IDLE').length, 0)
+    : (snapshot ? throughput.idleVoiceCount : 0)
+  const busyVoices = activePreset !== null
+    ? groups.reduce((acc, g) => acc + g.members.filter((m) => m.status === 'BUSY').length, 0)
+    : (snapshot ? throughput.busyVoiceCount : 0)
+
+  const activeFilterCount = (category !== 'all' ? 1 : 0) + (focusedGoalId !== null ? 1 : 0)
+  const visibleFlowChips = showAllFlows ? flowChips : flowChips.slice(0, VISIBLE_FLOW_CHIPS_DEFAULT)
+  const hiddenFlowCount = Math.max(0, flowChips.length - visibleFlowChips.length)
+
+  const inspectedCableForMeta = activeFlowChip
+    ? cables.find((c) => c.id === activeFlowChip.primaryCableId) ?? null
+    : hoveredCable
+  const hoveredActivity = inspectedCableForMeta ? formatLastActivityKo(inspectedCableForMeta, nowSec) : null
+
+  const hookScopeOptions = useMemo(() => {
+    const list: { readonly value: string; readonly label: string }[] = [
+      { value: 'workspace', label: '전체 워크스페이스' },
+    ]
+    for (const g of groups) {
+      list.push({ value: `group:${g.id}`, label: `팀 · ${g.name || g.id}` })
+    }
+    for (const t of allTools) {
+      list.push({ value: `tool:${t.toolName}`, label: `도구 · ${formatToolShortName(t.toolName)}` })
+    }
+    return list
+  }, [groups, allTools])
+
+  /* ── Bar 2 (Swapping Context Bar: Flow Chips OR Active Inspector) ── */
+  const renderBar2 = () => {
+    if (creatingPatch) {
+      return html`
+        <form className="pb-bar2 pb-bar2--active" onSubmit=${handleCreatePatch}>
+          <span className="pb-bar-label">새 패치</span>
+          <input
+            type="text"
+            className="pb-quiet-input mono"
+            data-testid="patchbay-new-patch-input"
+            aria-label="패치 ID"
+            value=${newPatchSlug}
+            placeholder="build-loop"
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewPatchSlug(e.currentTarget.value)}
+          />
+          <button type="submit" className="pb-btn pb-btn--primary">만들기</button>
+          <button type="button" className="pb-btn" onClick=${() => setCreatingPatch(false)}>취소</button>
+        </form>
+      `
+    }
+
+    if (creatingGroup && props.isAdmin) {
+      return html`
+        <form className="pb-bar2 pb-bar2--active" data-testid="pb-group-form" onSubmit=${(e: SyntheticEvent) => void handleCreateGroup(e)}>
+          <span className="pb-bar-label">새 팀</span>
+          <input
+            type="text"
+            className="pb-quiet-input mono"
+            aria-label="팀 ID"
+            placeholder="reviewers"
+            value=${newGroupId}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroupId(e.currentTarget.value)}
+          />
+          <input
+            type="text"
+            className="pb-quiet-input"
+            aria-label="팀 이름"
+            placeholder="코드 리뷰팀"
+            value=${newGroupName}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroupName(e.currentTarget.value)}
+          />
+          <input
+            type="text"
+            className="pb-quiet-input mono"
+            aria-label="연결 목표 ID"
+            placeholder="g-1, g-2"
+            value=${newGroupGoals}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroupGoals(e.currentTarget.value)}
+          />
+          <button type="submit" className="pb-btn pb-btn--primary" disabled=${saving}>팀 저장</button>
+          <button type="button" className="pb-btn" onClick=${() => setCreatingGroup(false)}>취소</button>
+        </form>
+      `
+    }
+
+    if (creatingHook && props.isAdmin) {
+      const needsTool = HOOK_POINT_OPTIONS.find((o) => o.kind === hookDraft.pointKind)?.needsTool ?? false
+      return html`
+        <form className="pb-bar2 pb-bar2--active" data-testid="patchbay-hook-builder" onSubmit=${handleAddHook}>
+          <span className="pb-bar-label">중간 훅 추가</span>
+          <span className="pb-lock-tag pb-lock-tag--inline" title="중간 훅이 있으면 운영자 전용 패치로 저장됩니다">운영자 전용</span>
+          <select
+            className="pb-dsl-select"
+            data-testid="pb-hook-scope"
+            aria-label="대상 모듈"
+            value=${hookDraft.scope}
+            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setHookDraft((p) => ({ ...p, scope: e.currentTarget.value }))}
+          >
+            ${hookScopeOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
+          </select>
+          <select
+            className="pb-dsl-select"
+            data-testid="pb-hook-point"
+            aria-label="실행 시점"
+            value=${hookDraft.pointKind}
+            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
+              const v = e.currentTarget.value
+              if (isEditableHookPointKind(v)) setHookDraft((p) => ({ ...p, pointKind: v }))
+            }}
+          >
+            ${HOOK_POINT_OPTIONS.map((o) => html`<option key=${o.kind} value=${o.kind}>${o.label}</option>`)}
+          </select>
+          ${needsTool && html`
+            <select
+              className="pb-dsl-select"
+              data-testid="pb-hook-tool"
+              aria-label="대상 도구"
+              value=${hookDraft.pointTool}
+              onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setHookDraft((p) => ({ ...p, pointTool: e.currentTarget.value }))}
+            >
+              <option value="*">모든 도구</option>
+              ${allTools.map((t) => html`<option key=${t.toolName} value=${t.toolName}>${formatToolShortName(t.toolName)}</option>`)}
+            </select>
+          `}
+          <select
+            className="pb-dsl-select"
+            data-testid="pb-hook-addon"
+            aria-label="플러그인 도구"
+            value=${hookDraft.addon}
+            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setHookDraft((p) => ({ ...p, addon: e.currentTarget.value }))}
+          >
+            <option value="">플러그인 없음</option>
+            ${addonHandlerOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
+          </select>
+          ${renderGateBuilder(
+            hookDraft.gate,
+            (next) => setHookDraft((p) => ({ ...p, gate: next })),
+            { idPrefix: 'pb-hook-gate', optional: true, disabled: false, compact: true },
+          )}
+          <div className="pb-bar2-right">
+            <button type="submit" className="pb-btn pb-btn--primary" data-testid="pb-hook-submit">추가</button>
+            <button type="button" className="pb-btn" onClick=${() => setCreatingHook(false)}>취소</button>
+          </div>
+        </form>
+      `
+    }
+
+    if (selectedInsert !== null) {
+      const parsedPt = parseHookPoint(selectedInsert.point)
+      const ptNeedsTool = parsedPt.kind === 'before_tool' || parsedPt.kind === 'after_tool'
+      const hookDisabled = !props.isAdmin || isReadOnly
+      return html`
+        <div className="pb-bar2 pb-bar2--active" data-testid="patchbay-hook-strip" role="region" aria-label="선택한 중간 훅">
+          <span className="pb-bar-label">중간 훅</span>
+          <span className="pb-lock-tag pb-lock-tag--inline">운영자 전용</span>
+          <span className="pb-route-text" title=${`${selectedInsert.scope} @ ${selectedInsert.point}`}>
+            ${humanHookScopeLabel(selectedInsert.scope, groupNameById)} · ${humanHookPointLabel(selectedInsert.point)}
+          </span>
+          ${!hookDisabled && html`
+            <select
+              className="pb-dsl-select"
+              aria-label="훅 대상"
+              value=${selectedInsert.scope}
+              onChange=${(e: SyntheticEvent<HTMLSelectElement>) => updateSelectedInsert({ scope: e.currentTarget.value })}
+            >
+              ${!hookScopeOptions.some((o) => o.value === selectedInsert.scope) && html`
+                <option value=${selectedInsert.scope}>${humanHookScopeLabel(selectedInsert.scope, groupNameById)}</option>
+              `}
+              ${hookScopeOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
+            </select>
+            ${parsedPt.kind !== 'custom' && html`
+              <select
+                className="pb-dsl-select"
+                aria-label="훅 시점"
+                value=${parsedPt.kind}
+                onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
+                  const v = e.currentTarget.value
+                  if (isEditableHookPointKind(v)) {
+                    updateSelectedInsert({ point: encodeHookPoint({ ...parsedPt, kind: v }) })
+                  }
+                }}
+              >
+                ${HOOK_POINT_OPTIONS.map((o) => html`<option key=${o.kind} value=${o.kind}>${o.label}</option>`)}
+              </select>
+            `}
+            ${ptNeedsTool && html`
+              <select
+                className="pb-dsl-select"
+                aria-label="훅 도구"
+                value=${parsedPt.toolName}
+                onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
+                  updateSelectedInsert({ point: encodeHookPoint({ ...parsedPt, toolName: e.currentTarget.value }) })}
+              >
+                <option value="*">모든 도구</option>
+                ${!allTools.some((t) => t.toolName === parsedPt.toolName) && parsedPt.toolName && parsedPt.toolName !== '*' && html`
+                  <option value=${parsedPt.toolName}>${formatToolShortName(parsedPt.toolName)}</option>
+                `}
+                ${allTools.map((t) => html`<option key=${t.toolName} value=${t.toolName}>${formatToolShortName(t.toolName)}</option>`)}
+              </select>
+            `}
+            <select
+              className="pb-dsl-select"
+              aria-label="훅 플러그인"
+              value=${selectedInsert.addon ?? ''}
+              onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
+                updateSelectedInsert({ addon: e.currentTarget.value || null })}
+            >
+              <option value="">플러그인 없음</option>
+              ${addonHandlerOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
+            </select>
+            ${renderGateBuilder(
+              selectedInsert.gate,
+              (next) => updateSelectedInsert({ gate: next }),
+              { idPrefix: 'pb-sel-hook-gate', optional: true, disabled: false, compact: true },
+            )}
+          `}
+          <div className="pb-bar2-right">
+            ${!hookDisabled && html`
+              <button
+                type="button"
+                className="pb-btn pb-btn--danger"
+                data-testid="pb-hook-remove"
+                onClick=${handleRemoveSelectedInsert}
+              >
+                훅 제거
+              </button>
+            `}
+            <button
+              type="button"
+              className="pb-icon-x"
+              aria-label="훅 설정 닫기"
+              onClick=${() => setSelectedInsertId(null)}
+            >×</button>
+          </div>
+        </div>
+      `
+    }
+
+    if (armedOutJack !== null) {
+      return html`
+        <div className="pb-bar2 pb-bar2--armed" data-testid="patchbay-armed-strip">
+          <span className="pb-dot" data-state="busy" aria-hidden="true"></span>
+          <span className="pb-bar-label">연결 대상 선택</span>
+          <span className="pb-route-text">
+            ${shortJackLabel(armedOutJack, groupNameById, utilById)}
+            <span aria-hidden="true"> → </span>
+            ${hoveredInJack !== null
+              ? shortJackLabel(hoveredInJack, groupNameById, utilById)
+              : '연결할 받음(↓) 포트를 클릭하세요'}
+          </span>
+          <div className="pb-bar2-right">
+            <button
+              type="button"
+              className="pb-btn pb-btn--pulse"
+              data-testid="pb-armed-pulse"
+              onClick=${() => handlePulseJack(armedOutJack)}
+            >
+              신호 흘려보기
+            </button>
+            <button
+              type="button"
+              className="pb-btn"
+              onClick=${() => {
+                setArmedOutJack(null)
+                setHoveredInJack(null)
+                setPointer(null)
+              }}
+            >
+              취소
+            </button>
+          </div>
+        </div>
+      `
+    }
+
+    if (selectedCable !== null) {
+      const parsedFilter = parseFilterExpr(selectedCable.whenFilter)
+      const activityMeta = formatLastActivityKo(selectedCable, nowSec)
+      return html`
+        <div className="pb-bar2 pb-bar2--active" data-testid="patchbay-cable-strip" role="region" aria-label="선택한 연결 설정">
+          <span className="pb-route-text" title=${`${selectedCable.fromJack} → ${selectedCable.toJack}`}>
+            ${describeCableFlow(selectedCable, groupNameById, utilById)}
+          </span>
+          ${activityMeta && html`
+            <span className="pb-activity-meta" data-testid="pb-cable-activity">${activityMeta}</span>
+          `}
+          <div className="pb-seg-group" role="group" aria-label="전달 시점">
+            ${WAKE_OPTIONS.map((opt) => html`
+              <button
+                key=${opt.mode}
+                type="button"
+                className="pb-seg-item"
+                data-testid=${`pb-wake-${opt.mode}`}
+                disabled=${isReadOnly}
+                aria-pressed=${selectedCable.wake === opt.mode}
+                onClick=${() => updateSelectedCable({ wake: opt.mode })}
+              >
+                ${opt.label}
+              </button>
+            `)}
+          </div>
+          <label className="pb-field">
+            <span>필터 조건</span>
+            <select
+              className="pb-dsl-select"
+              data-testid="pb-cable-when-kind"
+              aria-label="필터 조건"
+              disabled=${isReadOnly}
+              value=${parsedFilter.kind}
+              title=${selectedCable.whenFilter}
+              onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
+                const v = e.currentTarget.value
+                if (!isParsedFilterKind(v)) return
+                const defaultVal = v === 'tool'
+                  ? (allTools[0]?.toolName ?? '')
+                  : v === 'goal'
+                    ? (goalFilterIds[0] ?? '')
+                    : ''
+                updateSelectedCable({
+                  whenFilter: encodeFilterExpr({ kind: v, value: defaultVal, raw: parsedFilter.raw }),
+                })
+              }}
+            >
+              ${FILTER_KIND_OPTIONS.map((opt) => html`
+                <option key=${opt.kind} value=${opt.kind}>${opt.label}</option>
+              `)}
+              ${parsedFilter.kind === 'custom' && html`
+                <option value="custom">사용자 지정 필터</option>
+              `}
+            </select>
+            ${parsedFilter.kind === 'tool' && html`
+              <select
+                className="pb-dsl-select"
+                data-testid="pb-cable-when-value"
+                aria-label="필터 도구"
+                disabled=${isReadOnly}
+                value=${parsedFilter.value}
+                onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
+                  updateSelectedCable({ whenFilter: encodeFilterExpr({ ...parsedFilter, value: e.currentTarget.value }) })}
+              >
+                ${allTools.map((t) => html`
+                  <option key=${t.toolName} value=${t.toolName}>${formatToolShortName(t.toolName)}</option>
+                `)}
+              </select>
+            `}
+            ${parsedFilter.kind === 'goal' && html`
+              <select
+                className="pb-dsl-select"
+                data-testid="pb-cable-when-value"
+                aria-label="필터 목표"
+                disabled=${isReadOnly}
+                value=${parsedFilter.value}
+                onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
+                  updateSelectedCable({ whenFilter: encodeFilterExpr({ ...parsedFilter, value: e.currentTarget.value }) })}
+              >
+                ${goalFilterIds.map((gid) => html`
+                  <option key=${gid} value=${gid}>${goalTitleById.get(gid) ?? gid}</option>
+                `)}
+              </select>
+            `}
+          </label>
+          <div className="pb-field">
+            <span>통과 조건</span>
+            ${renderGateBuilder(
+              selectedCable.gate,
+              (next) => updateSelectedCable({ gate: next }),
+              { idPrefix: 'pb-cable-gate', optional: true, disabled: isReadOnly, compact: true },
+            )}
+          </div>
+          <button
+            type="button"
+            className="pb-btn pb-btn--sm"
+            data-testid="pb-cable-excl"
+            disabled=${isReadOnly}
+            aria-pressed=${selectedCable.excludeActor}
+            title="작업을 일으킨 담당자 본인은 대상에서 제외합니다"
+            onClick=${() => updateSelectedCable({ excludeActor: !selectedCable.excludeActor })}
+          >
+            작성자 본인 제외
+          </button>
+          <div className="pb-bar2-right">
+            <button
+              type="button"
+              className="pb-btn pb-btn--sm pb-btn--pulse"
+              data-testid="pb-cable-pulse"
+              onClick=${() => handlePulseCable(selectedCable.id)}
+            >
+              신호 흘려보기
+            </button>
+            ${!isReadOnly && html`
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--danger"
+                data-testid="pb-cable-unplug"
+                onClick=${handleUnplugSelected}
+              >
+                연결 해제
+              </button>
+            `}
+            <button
+              type="button"
+              className="pb-icon-x"
+              aria-label="설정 닫기"
+              onClick=${() => {
+                setSelectedCableId(null)
+                setPinnedFlowId(null)
+              }}
+            >×</button>
+          </div>
+        </div>
+      `
+    }
+
+    return html`
+      <div
+        className=${`pb-bar2 pb-bar2--flows ${showAllFlows ? 'pb-bar2--expanded' : ''}`}
+        data-testid="pb-flow-summary"
+        role="region"
+        aria-label="이 패치가 하는 일"
+      >
+        <span className="pb-bar-label">이 패치가 하는 일</span>
+        <div className="pb-flow-chips">
+          ${flowChips.length === 0
+            ? html`<span className="pb-empty-note">아직 연결된 흐름이 없습니다</span>`
+            : visibleFlowChips.map((chip) => {
+                const isPinned = pinnedFlowId === chip.id
+                const isHovered = hoveredFlowId === chip.id
+                const primaryCable = cables.find((c) => c.id === chip.primaryCableId)
+                const actTip = primaryCable ? formatLastActivityKo(primaryCable, nowSec) : null
+                return html`
+                  <button
+                    key=${chip.id}
+                    type="button"
+                    className="pb-flow-chip"
+                    data-testid=${`pb-flow-chip-${chip.index}`}
+                    data-signal=${chip.signal}
+                    data-active=${isPinned || isHovered ? 'true' : 'false'}
+                    aria-pressed=${isPinned}
+                    title=${actTip ? `${chip.detail} · ${actTip}` : chip.detail}
+                    onMouseEnter=${() => setHoveredFlowId(chip.id)}
+                    onMouseLeave=${() => setHoveredFlowId((cur) => (cur === chip.id ? null : cur))}
+                    onClick=${() => {
+                      if (isPinned) {
+                        setPinnedFlowId(null)
+                        setSelectedCableId(null)
+                      } else {
+                        setArmedOutJack(null)
+                        setSelectedInsertId(null)
+                        setPinnedFlowId(chip.id)
+                        setSelectedCableId(chip.primaryCableId)
+                      }
+                    }}
+                  >
+                    <span className="pb-flow-num">${circledIndex(chip.index)}</span>
+                    <span className="pb-flow-text">${chip.label}</span>
+                  </button>
+                `
+              })}
+          ${hiddenFlowCount > 0 && !showAllFlows && html`
+            <button
+              type="button"
+              className="pb-more-chip"
+              data-testid="pb-flows-more"
+              onClick=${() => setShowAllFlows(true)}
+            >
+              +${hiddenFlowCount} 더보기
+            </button>
+          `}
+          ${showAllFlows && flowChips.length > VISIBLE_FLOW_CHIPS_DEFAULT && html`
+            <button
+              type="button"
+              className="pb-more-chip"
+              data-testid="pb-flows-less"
+              onClick=${() => setShowAllFlows(false)}
+            >
+              접기
+            </button>
+          `}
+        </div>
+        <div className="pb-bar2-right">
+          ${hoveredActivity && html`
+            <span className="pb-activity-meta" data-testid="pb-flow-activity">${hoveredActivity}</span>
+          `}
+          ${activePreset !== null && html`
+            ${props.canWrite && html`
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--primary"
+                data-testid="pb-preset-apply"
+                disabled=${saving}
+                onClick=${openPresetRoleSheet}
+              >
+                이 프리셋 적용
+              </button>
+            `}
+            <button
+              type="button"
+              className="pb-btn pb-btn--sm"
+              data-testid="pb-preset-exit"
+              onClick=${exitPresetPreview}
+            >
+              닫기
+            </button>
+          `}
+        </div>
+      </div>
+    `
+  }
+
+  const handleGeneratePatchAiCover = async () => {
+    if (
+      draft === null
+      || patchIdentity === null
+      || isReadOnly
+      || !props.isAdmin
+      || !snapshot?.aiCoverAvailable
+      || aiQuotaExhausted
+      || isAiCoverQuotaExhausted()
+      || aiGenerating
+      || transport.generateLaneCover === undefined
+    ) {
+      return
+    }
+    setAiGenerating(true)
+    setAiStatusNote(null)
+    const targetPatchId = draft.id
+    const res = await transport.generateLaneCover({
+      title: draft.name.trim() || draft.id,
+      archetype: patchIdentity.archetype,
+      topic: LANE_TOPIC_LABELS[patchIdentity.topic],
+    })
+    if (!mountedRef.current) return
+    setAiGenerating(false)
+    if (currentDraftIdRef.current !== targetPatchId) return
+    if (!res.ok) {
+      const msg = res.error.message.trim() || '일시적 통신 오류로 생성하지 못했습니다. 다시 시도하세요.'
+      setAiStatusNote(msg)
+      return
+    }
+    switch (res.value.kind) {
+      case 'generated': {
+        const nextUrl = res.value.coverUrl
+        mutateDraft((prev) => (prev.id === targetPatchId ? { ...prev, cover: nextUrl } : prev))
+        setAiStatusNote(null)
+        pushShellToast('AI 커버가 생성되었습니다. 저장을 눌러 반영하세요.', 'success')
+        return
+      }
+      case 'unavailable':
+        tripAiCoverQuotaCircuitBreaker()
+        setAiQuotaExhausted(true)
+        setAiStatusNote(AI_COVER_EXHAUSTED_NOTE)
+        return
+      case 'validation_failure':
+        setAiStatusNote(res.value.reason)
+        return
+    }
+  }
+
+  return html`
+    <section
+      className="pb-root"
+      data-testid="patchbay-rack-root"
+      aria-label="패치베이"
+      onClick=${() => {
+        if (openPopover !== null) setOpenPopover(null)
+      }}
+    >
+      <header className="pb-header" data-testid="patchbay-efficiency-strip">
+        <div className="pb-header-left">
+          ${draft !== null && patchIdentity !== null && html`
+            <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="pb-lane-head"
+                data-testid="pb-lane-head-btn"
+                data-tier=${patchIdentity.tier}
+                data-archetype=${patchIdentity.archetype}
+                aria-haspopup="dialog"
+                aria-expanded=${openPopover === 'head'}
+                aria-label="패치 종류 · 대표 헤드 설정"
+                title=${`${LANE_ARCHETYPE_META[patchIdentity.archetype].label} · ${LANE_TIER_LABELS[patchIdentity.tier]} (클릭하여 변경)`}
+                onClick=${() => setOpenPopover((p) => (p === 'head' ? null : 'head'))}
+              >
+                <${LaneHeadTile}
+                  archetype=${patchIdentity.archetype}
+                  topic=${patchIdentity.topic}
+                  theme=${patchIdentity.autoTheme}
+                  seed=${`${draft.id}::${draft.name}`}
+                  cover=${patchIdentity.cover ?? patchIdentity.autoTheme}
+                  autoMode=${patchIdentity.cover === null ? 'curated' : (isPosterCoverSlug(patchIdentity.cover) ? 'poster' : 'pinned')}
+                  size=${patchHeadSize}
+                  live=${hasAnyLiveCable}
+                  tone=${displayedStalled > 0 ? 'warn' : 'idle'}
+                  alt=""
+                />
+                <span className="pb-lane-head-meta">
+                  <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
+                    ${LANE_ARCHETYPE_META[patchIdentity.archetype].shortLabel}
+                  </span>
+                  <span className="pb-lane-head-tier">
+                    ${LANE_TIER_LABELS[patchIdentity.tier]}${isHeadManualOverride ? ' · 수동' : ''}
+                  </span>
+                </span>
+              </button>
+              ${openPopover === 'head' && html`
+                <${LaneHeadPopover}
+                  testId="pb-lane-head-popover"
+                  autoArchetype=${patchIdentity.autoArchetype}
+                  currentArchetype=${patchIdentity.archetype}
+                  explicitArchetype=${patchIdentity.isArchetypeOverridden ? patchIdentity.archetype : null}
+                  currentCover=${patchIdentity.cover}
+                  autoTheme=${patchIdentity.autoTheme}
+                  topic=${patchIdentity.topic}
+                  seed=${`${draft.id}::${draft.name}`}
+                  hasOverride=${patchIdentity.hasOverride}
+                  disabled=${isReadOnly}
+                  isAdmin=${props.isAdmin}
+                  aiCoverAvailable=${Boolean(snapshot?.aiCoverAvailable)}
+                  aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
+                  aiGenerating=${aiGenerating}
+                  aiStatusNote=${aiStatusNote}
+                  onGenerateAiCover=${transport.generateLaneCover !== undefined
+                    ? () => { void handleGeneratePatchAiCover() }
+                    : undefined}
+                  onSelectArchetype=${(nextArch: LaneArchetype | null) =>
+                    mutateDraft((prev) => ({ ...prev, archetype: nextArch }))}
+                  onSelectCover=${(nextCover: string | null) =>
+                    mutateDraft((prev) => ({ ...prev, cover: nextCover }))}
+                  onResetAuto=${() =>
+                    mutateDraft((prev) => ({ ...prev, archetype: null, cover: null }))}
+                  onClose=${() => setOpenPopover(null)}
+                />
+              `}
+            </div>
+          `}
+
+          <div className="pb-select-wrap">
+            <span
+              className="pb-dot"
+              data-state=${draft?.enabled ? 'idle' : 'off'}
+              title=${draft?.enabled ? '활성' : '꺼짐'}
+              aria-hidden="true"
+            ></span>
+            <select
+              className="pb-select"
+              data-testid="patchbay-patch-select"
+              aria-label="패치 선택"
+              value=${activePreset !== null ? `__preset__:${activePreset.id}` : (selectedPatchId ?? '')}
+              disabled=${patches.length === 0 && !isNewPatch && activePreset === null}
+              onChange=${(e: SyntheticEvent<HTMLSelectElement>) => handleSelectPatch(e.currentTarget.value)}
+            >
+              ${activePreset !== null && html`
+                <option value=${`__preset__:${activePreset.id}`}>${activePreset.shortLabel} (미리보기)</option>
+              `}
+              ${isNewPatch && activePreset === null && draft !== null && html`
+                <option value=${draft.id}>${draft.name || draft.id} *</option>
+              `}
+              ${patches.length === 0 && !isNewPatch && activePreset === null && html`
+                <option value="">패치 없음</option>
+              `}
+              ${patches.map((p) => html`
+                <option key=${p.id} value=${p.id}>
+                  ${p.name || p.id}${patchRequiresOperatorAuthority(p) ? ' (운영자 전용)' : ''}
+                </option>
+              `)}
+            </select>
+          </div>
+
+          ${draft !== null && html`
+            <button
+              type="button"
+              className="pb-btn"
+              data-testid="patchbay-toggle-enabled"
+              data-active=${draft.enabled ? 'true' : 'false'}
+              disabled=${isReadOnly || saving}
+              aria-pressed=${draft.enabled}
+              onClick=${() => mutateDraft((p) => ({ ...p, enabled: !p.enabled }))}
+            >
+              ${draft.enabled ? '활성' : '꺼짐'}
+            </button>
+          `}
+
+          <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="pb-btn"
+              data-testid="pb-preset-menu-btn"
+              aria-expanded=${openPopover === 'preset'}
+              aria-pressed=${activePreset !== null}
+              onClick=${() => setOpenPopover((p) => (p === 'preset' ? null : 'preset'))}
+            >
+              프리셋 ▾
+            </button>
+            ${openPopover === 'preset' && html`
+              <div className="pb-popover pb-popover--presets" data-testid="pb-preset-deck" role="menu" aria-label="예시 워크플로우">
+                ${PATCHBAY_PRESETS.map((preset) => {
+                  const pTier = classifyPatchScaleTier(preset.patch, [], preset.archetype)
+                  const pTopic = detectPatchTopic(preset.patch, [])
+                  return html`
+                    <button
+                      key=${preset.id}
+                      type="button"
+                      role="menuitem"
+                      className="pb-pop-item pb-pop-item--preset"
+                      data-testid=${`pb-preset-${preset.id}`}
+                      data-selected=${activePresetId === preset.id ? 'true' : 'false'}
+                      onClick=${() => handleTogglePreset(preset)}
+                    >
+                      <${LaneHeadTile}
+                        archetype=${preset.archetype}
+                        topic=${pTopic}
+                        seed=${preset.id}
+                        cover=${preset.cover}
+                        size="thumb"
+                        alt=""
+                      />
+                      <span className="pb-pop-preset-copy">
+                        <span className="pb-pop-title-row">
+                          <span className="pb-pop-title">${preset.shortLabel}</span>
+                          <span className="pb-pop-badge" data-archetype=${preset.archetype}>
+                            ${LANE_ARCHETYPE_META[preset.archetype].label} · ${LANE_TIER_LABELS[pTier]}
+                          </span>
+                        </span>
+                        <span className="pb-pop-desc">${preset.groups.map((g) => g.name).join(' · ')}</span>
+                      </span>
+                    </button>
+                  `
+                })}
+              </div>
+            `}
+          </div>
+
+          ${props.canWrite && html`
+            <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="pb-btn"
+                data-testid="pb-add-menu-btn"
+                aria-expanded=${openPopover === 'add'}
+                onClick=${() => setOpenPopover((p) => (p === 'add' ? null : 'add'))}
+              >
+                + 추가 ▾
+              </button>
+              ${openPopover === 'add' && html`
+                <div className="pb-popover" data-testid="pb-add-menu" role="menu" aria-label="모듈 추가">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="pb-pop-item"
+                    data-testid="patchbay-new-patch-btn"
+                    onClick=${() => {
+                      setOpenPopover(null)
+                      clearBar2Modes()
+                      setCreatingPatch(true)
+                      setNewPatchSlug(nextUniqueSlug('patch', patches.map((p) => p.id)))
+                    }}
+                  >
+                    <span className="pb-pop-title">새 패치</span>
+                    <span className="pb-pop-desc">빈 연결판 만들기</span>
+                  </button>
+                  <div className="pb-pop-sep" role="separator"></div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="pb-pop-item"
+                    data-testid="pb-add-join"
+                    disabled=${isReadOnly}
+                    onClick=${() => handleAddUtility('JOIN')}
+                  >
+                    <span className="pb-pop-title">합류 대기</span>
+                    <span className="pb-pop-desc">여러 신호가 모두 모이면 통과</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="pb-pop-item"
+                    data-testid="pb-add-gate"
+                    disabled=${isReadOnly}
+                    onClick=${() => handleAddUtility('GATE')}
+                  >
+                    <span className="pb-pop-title">통과 조건</span>
+                    <span className="pb-pop-desc">팀 대기·승인·목표 단계 확인</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="pb-pop-item"
+                    data-testid="pb-add-switch"
+                    disabled=${isReadOnly}
+                    onClick=${() => handleAddUtility('SWITCH')}
+                  >
+                    <span className="pb-pop-title">판정 분기</span>
+                    <span className="pb-pop-desc">승인·반려에 따라 경로 분리</span>
+                  </button>
+                  <div className="pb-pop-sep" role="separator"></div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="pb-pop-item"
+                    data-testid="pb-add-hook"
+                    disabled=${!props.isAdmin || draft === null}
+                    onClick=${openHookBuilder}
+                  >
+                    <span className="pb-pop-title">
+                      중간 훅 ${!props.isAdmin ? '(운영자 전용)' : ''}
+                    </span>
+                    <span className="pb-pop-desc">도구·턴 실행 전후 검사 연결</span>
+                  </button>
+                  ${props.isAdmin && html`
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pb-pop-item"
+                      data-testid="pb-add-group"
+                      onClick=${() => {
+                        setOpenPopover(null)
+                        clearBar2Modes()
+                        setCreatingGroup(true)
+                      }}
+                    >
+                      <span className="pb-pop-title">새 팀</span>
+                      <span className="pb-pop-desc">담당 키퍼 그룹 생성</span>
+                    </button>
+                  `}
+                  ${directKeepers.length > 0 && !hasWiredKeeper && html`
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pb-pop-item"
+                      onClick=${() => {
+                        setShowKeepersStrip((v) => !v)
+                        setOpenPopover(null)
+                      }}
+                    >
+                      <span className="pb-pop-title">${showKeepersStrip ? '개인 키퍼 숨김' : '개인 키퍼 보기'}</span>
+                      <span className="pb-pop-desc">개별 받은함 직접 연결</span>
+                    </button>
+                  `}
+                </div>
+              `}
+            </div>
+          `}
+
+          <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="pb-btn pb-btn--quiet"
+              data-testid="pb-filter-menu-btn"
+              aria-expanded=${openPopover === 'filter'}
+              aria-pressed=${activeFilterCount > 0}
+              onClick=${() => setOpenPopover((p) => (p === 'filter' ? null : 'filter'))}
+            >
+              보기${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ▾
+            </button>
+            ${openPopover === 'filter' && html`
+              <div className="pb-popover pb-popover--wide" role="menu" aria-label="보기 필터">
+                <div className="pb-pop-section">
+                  <span className="pb-bar-label">모듈 분류</span>
+                  <div className="pb-pop-chips">
+                    ${CATEGORY_TABS.map((tab) => html`
+                      <button
+                        key=${tab.id}
+                        type="button"
+                        className="pb-seg-item"
+                        data-testid=${`pb-cat-${tab.id}`}
+                        aria-pressed=${category === tab.id}
+                        onClick=${() => setCategory(tab.id)}
+                      >
+                        ${tab.label}
+                      </button>
+                    `)}
+                  </div>
+                </div>
+                ${goalFilterIds.length > 0 && html`
+                  <div className="pb-pop-section">
+                    <span className="pb-bar-label">목표별 집중</span>
+                    <div className="pb-pop-chips">
+                      <button
+                        type="button"
+                        className="pb-seg-item"
+                        aria-pressed=${focusedGoalId === null}
+                        onClick=${() => setFocusedGoalId(null)}
+                      >
+                        모든 목표
+                      </button>
+                      ${goalFilterIds.map((gid) => html`
+                        <button
+                          key=${gid}
+                          type="button"
+                          className="pb-seg-item"
+                          data-testid=${`pb-goal-chip-${gid}`}
+                          aria-pressed=${focusedGoalId === gid}
+                          title=${goalTitleById.get(gid) ?? gid}
+                          onClick=${() => setFocusedGoalId((prev) => (prev === gid ? null : gid))}
+                        >
+                          ${goalTitleById.get(gid) ?? gid}
+                        </button>
+                      `)}
+                    </div>
+                  </div>
+                `}
+              </div>
+            `}
+          </div>
+
+          ${draft !== null && html`
+            <button
+              type="button"
+              className=${`pb-btn ${dirty ? 'pb-btn--primary' : ''}`}
+              data-testid="patchbay-save-btn"
+              disabled=${isReadOnly || saving || (!dirty && !isNewPatch)}
+              onClick=${() => void handleSavePatch()}
+            >
+              ${saving ? '저장 중…' : dirty ? '저장 *' : '저장'}
+            </button>
+            <button
+              type="button"
+              className="pb-btn pb-btn--quiet"
+              data-testid="patchbay-toml-btn"
+              aria-pressed=${showToml}
+              onClick=${() => setShowToml((v) => !v)}
+            >
+              TOML
+            </button>
+            ${!isReadOnly && activePreset === null && html`
+              <button
+                type="button"
+                className=${`pb-btn ${confirmDelete ? 'pb-btn--danger-solid' : 'pb-btn--danger pb-btn--quiet'}`}
+                data-testid="patchbay-delete-btn"
+                data-confirm=${confirmDelete ? 'true' : 'false'}
+                disabled=${saving}
+                onClick=${() => void handleDeletePatchClick()}
+              >
+                ${confirmDelete ? '삭제 확인' : '삭제'}
+              </button>
+              ${confirmDelete && html`
+                <button
+                  type="button"
+                  className="pb-btn pb-btn--quiet"
+                  data-testid="patchbay-delete-cancel"
+                  onClick=${() => setConfirmDelete(false)}
+                >
+                  취소
+                </button>
+              `}
+            `}
+          `}
+
+          ${isLocked && html`
+            <span
+              className="pb-lock-tag"
+              data-testid="patchbay-lock-badge"
+              title="운영자만 편집·저장할 수 있는 패치입니다"
+            >
+              운영자 전용
+            </span>
+          `}
+        </div>
+
+        <div className="pb-header-right pb-spec-strip" data-testid="pb-header-spec-strip">
+          <dl className="pb-telemetry" aria-label="패치 요약 지표">
+            <div className="pb-metric" title="활성 목표">
+              <dd className="mono tnum">${throughput.activeGoalCount}</dd>
+              <dt>목표</dt>
+            </div>
+            <div className="pb-metric" data-testid="pb-meter-groups" title="연결된 팀 / 전체 팀">
+              <dd className="mono tnum">${displayedPatchedGroups}/${groups.length}</dd>
+              <dt>팀</dt>
+            </div>
+            <div className="pb-metric" title="연결된 신호선">
+              <dd className="mono tnum">${displayedActiveCables}</dd>
+              <dt>연결</dt>
+            </div>
+            <div className="pb-metric" title="대기 / 작업 중 담당자">
+              <dd className="mono tnum">${idleVoices}/${busyVoices}</dd>
+              <dt>대기/작업</dt>
+            </div>
+            ${displayedStealQ > 0 && html`
+              <div className="pb-metric" data-warn="true" title="팀 대기열">
+                <dd className="mono tnum">${displayedStealQ}</dd>
+                <dt>대기열</dt>
+              </div>
+            `}
+            <div className="pb-metric" data-stalled=${displayedStalled > 0 ? 'true' : 'false'} title="진전 없음 알림">
+              ${displayedStalled > 0 && html`<span className="pb-dot pb-dot--stall" aria-hidden="true"></span>`}
+              <dd className="mono tnum">${displayedStalled}</dd>
+              <dt>정체</dt>
+            </div>
+          </dl>
+
+          <div className="pb-legend" data-testid="pb-flow-legend" aria-label="신호선 상태 범례">
+            <span className="pb-legend-item" title="최근 45초 내 통과했거나 대상이 작업 중">
+              <span className="pb-legend-line pb-legend-line--live" aria-hidden="true"></span>
+              지금 흐름
+            </span>
+            <span className="pb-legend-item" title="이전에 통과한 이력이 있는 정적 선">
+              <span className="pb-legend-line pb-legend-line--warm" aria-hidden="true"></span>
+              통과 이력
+            </span>
+            <span className="pb-legend-item" title="아직 신호가 지나가지 않은 대기 상태">
+              <span className="pb-legend-line pb-legend-line--standby" aria-hidden="true"></span>
+              대기
+            </span>
+            <span className="pb-legend-item" title="통과 조건이 닫혀 차단된 상태">
+              <span className="pb-legend-line pb-legend-line--blocked" aria-hidden="true"></span>
+              차단
+            </span>
+          </div>
+        </div>
+      </header>
+
+      ${renderBar2()}
+
+      ${(loadError !== null || opError !== null) && !presetSheetOpen && html`
+        <div className="pb-alert" role="alert" data-testid="patchbay-error">
+          <span>${opError ?? loadError}</span>
+          ${opError !== null && html`
+            <button type="button" className="pb-icon-x" aria-label="닫기" onClick=${() => setOpError(null)}>×</button>
+          `}
+        </div>
+      `}
+
+      ${showToml && draft !== null && html`
+        <pre className="pb-toml-drawer mono" data-testid="patchbay-toml-preview">${renderPatchToml(draft)}</pre>
+      `}
+
+      ${presetSheetOpen && activePreset !== null && html`
+        <div
+          className="pb-sheet-backdrop"
+          onClick=${() => {
+            if (!saving) {
+              setPresetSheetOpen(false)
+              setPresetSheetError(null)
+            }
+          }}
+        >
+          <div
+            className="pb-role-sheet"
+            data-testid="pb-preset-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="프리셋 적용 및 키퍼 배정"
+            onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}
+          >
+            <header className="pb-sheet-head">
+              <div className="pb-sheet-head-lead">
+                <${LaneHeadTile}
+                  archetype=${activePreset.archetype}
+                  topic=${detectPatchTopic(activePreset.patch, [])}
+                  seed=${activePreset.id}
+                  cover=${activePreset.cover}
+                  size="flagship"
+                  alt=""
+                />
+                <div>
+                  <div className="pb-sheet-title-row">
+                    <h3 className="pb-sheet-title">${activePreset.shortLabel} 적용</h3>
+                    <span className="pb-pop-badge" data-archetype=${activePreset.archetype}>
+                      ${LANE_ARCHETYPE_META[activePreset.archetype].label} · ${LANE_TIER_LABELS[classifyPatchScaleTier(activePreset.patch, [], activePreset.archetype)]}
+                    </span>
+                  </div>
+                  <p className="pb-sheet-sub">
+                    ${props.isAdmin
+                      ? '각 팀에 배정할 워크스페이스 키퍼를 선택하거나, 빈 팀으로 먼저 적용할 수 있습니다.'
+                      : '팀 생성과 키퍼 배정은 운영자 전용입니다. 패치 연결만 저장합니다.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="pb-icon-x"
+                disabled=${saving}
+                aria-label="닫기"
+                onClick=${() => {
+                  setPresetSheetOpen(false)
+                  setPresetSheetError(null)
+                }}
+              >×</button>
+            </header>
+
+            ${presetHasConflict && html`
+              <div
+                className="pb-sheet-conflict"
+                role="radiogroup"
+                aria-label="기존 패치 ID 충돌 해결"
+                data-testid="pb-preset-conflict-box"
+              >
+                <p className="pb-sheet-conflict-title">
+                  이미 저장된 '${activePreset.patch.id}' 패치가 있습니다.
+                </p>
+                <div className="pb-conflict-options">
+                  <label className="pb-conflict-opt" data-selected=${presetConflictMode === 'new' ? 'true' : 'false'}>
+                    <input
+                      type="radio"
+                      name="pb-preset-conflict-mode"
+                      value="new"
+                      data-testid="pb-preset-mode-new"
+                      checked=${presetConflictMode === 'new'}
+                      disabled=${saving}
+                      onChange=${() => setPresetConflictMode('new')}
+                    />
+                    <span className="pb-conflict-copy">
+                      <span className="pb-conflict-label">
+                        새 패치 ID로 비활성 사본 저장 (<code className="mono">${suggestedPresetId}</code>)
+                      </span>
+                      <span className="pb-conflict-hint">
+                        기존 패치와 신호가 중복 실행되지 않도록 비활성 상태로 저장됩니다. 확인 후 상단에서 활성화하세요.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="pb-conflict-opt" data-selected=${presetConflictMode === 'overwrite' ? 'true' : 'false'}>
+                    <input
+                      type="radio"
+                      name="pb-preset-conflict-mode"
+                      value="overwrite"
+                      data-testid="pb-preset-mode-overwrite"
+                      checked=${presetConflictMode === 'overwrite'}
+                      disabled=${saving}
+                      onChange=${() => setPresetConflictMode('overwrite')}
+                    />
+                    <span className="pb-conflict-copy">
+                      <span className="pb-conflict-label">
+                        기존 패치(<code className="mono">${activePreset.patch.id}</code>) 덮어쓰기
+                      </span>
+                      <span className="pb-conflict-hint">
+                        기존 패치 설정을 이 프리셋 초기 구성으로 교체합니다.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            `}
+
+            ${props.isAdmin && html`
+              <div className="pb-sheet-body">
+                ${activePreset.groups.map((spec) => {
+                  const alreadyExists = liveGroups.some((g) => g.id === spec.id)
+                  return html`
+                    <div key=${spec.id} className="pb-sheet-row" data-testid=${`pb-sheet-role-${spec.id}`}>
+                      <div className="pb-sheet-role">
+                        <span className="pb-sheet-role-name">
+                          ${spec.name}
+                          ${alreadyExists && html`<span className="pb-tpl-note">기존 팀</span>`}
+                        </span>
+                        <span className="pb-sheet-role-desc">${spec.role}</span>
+                      </div>
+                      <div className="pb-sheet-keepers">
+                        ${workspaceKeeperNames.length === 0
+                          ? html`<span className="pb-empty-note">등록된 키퍼 없음 · 빈 팀으로 생성</span>`
+                          : workspaceKeeperNames.map((kName) => {
+                              const assignedHere = presetRoleMap[kName] === spec.id
+                              const assignedOther = presetRoleMap[kName] !== undefined && !assignedHere
+                              const otherName = assignedOther
+                                ? activePreset.groups.find((g) => g.id === presetRoleMap[kName])?.name ?? presetRoleMap[kName]
+                                : null
+                              return html`
+                                <button
+                                  key=${kName}
+                                  type="button"
+                                  className="pb-keeper-pick"
+                                  data-testid=${`pb-pick-${spec.id}-${kName}`}
+                                  aria-pressed=${assignedHere}
+                                  data-other=${assignedOther ? 'true' : 'false'}
+                                  disabled=${saving}
+                                  title=${otherName ? `현재 ${otherName}에 선택됨 (클릭하면 이동)` : `${spec.name}에 배정`}
+                                  onClick=${() => toggleKeeperRoleAssignment(kName, spec.id)}
+                                >
+                                  <span className="pb-pick-box" aria-hidden="true">${assignedHere ? '✓' : ''}</span>
+                                  <span>${kName}</span>
+                                </button>
+                              `
+                            })}
+                      </div>
+                    </div>
+                  `
+                })}
+              </div>
+            `}
+
+            ${presetSheetError !== null && html`
+              <div className="pb-alert" role="alert" data-testid="pb-preset-sheet-error">
+                <span>${presetSheetError}</span>
+              </div>
+            `}
+
+            <footer className="pb-sheet-foot">
+              ${presetProgress && html`<span className="pb-sheet-progress">${presetProgress}</span>`}
+              <div className="pb-sheet-actions">
+                <button
+                  type="button"
+                  className="pb-btn"
+                  disabled=${saving}
+                  onClick=${() => {
+                    setPresetSheetOpen(false)
+                    setPresetSheetError(null)
+                  }}
+                >
+                  취소
+                </button>
+                ${props.isAdmin && workspaceKeeperNames.length > 0 && html`
+                  <button
+                    type="button"
+                    className="pb-btn"
+                    data-testid="pb-preset-sheet-skip"
+                    disabled=${saving}
+                    onClick=${() => void executeApplyPreset(false)}
+                  >
+                    빈 팀으로 적용
+                  </button>
+                `}
+                <button
+                  type="button"
+                  className="pb-btn pb-btn--primary"
+                  data-testid="pb-preset-sheet-submit"
+                  disabled=${saving}
+                  onClick=${() => void executeApplyPreset(props.isAdmin)}
+                >
+                  ${saving ? '적용 중…' : (props.isAdmin && Object.keys(presetRoleMap).length > 0 ? '배정 후 적용' : '패치 적용')}
+                </button>
+              </div>
+            </footer>
+          </div>
+        </div>
+      `}
+
+      <div
+        className="pb-chassis"
+        data-testid="patchbay-chassis"
+        data-loading=${loading ? 'true' : 'false'}
+        data-patching=${armedOutJack !== null ? 'true' : 'false'}
+        ref=${setChassisEl}
+        onPointerMove=${handleChassisPointerMove}
+        onClick=${() => {
+          if (openPopover !== null) setOpenPopover(null)
+          if (armedOutJack !== null) {
+            setArmedOutJack(null)
+            setHoveredInJack(null)
+            setPointer(null)
+          } else if (selectedCableId !== null || pinnedFlowId !== null || selectedInsertId !== null) {
+            setSelectedCableId(null)
+            setPinnedFlowId(null)
+            setSelectedInsertId(null)
+          }
+          if (confirmDelete) setConfirmDelete(false)
+        }}
+      >
+        <div className="pb-shelf pb-shelf--top" data-pb-shelf-scroll="top" aria-label="원천 및 조건 모듈">
+          ${(showDomain || (showPlugins && topAddons.length > 0) || showTools) && html`
+            <div className="pb-zone pb-zone--top pb-zone--sources" data-testid="pb-zone-sources">
+              <div className="pb-zone-head">
+                <span>신호원 · 플러그인 구획</span>
+              </div>
+              <div className="pb-zone-cards">
+                ${showDomain && renderDomainStrip()}
+                ${showPlugins && topAddons.map((a) => renderUnifiedAddonStrip(a, 'top'))}
+                ${showTools && renderToolsStrip()}
+              </div>
+            </div>
+          `}
+
+          <div className="pb-zone pb-zone--top pb-zone--logic" data-testid="pb-zone-logic">
+            <div className="pb-zone-head">
+              <span>논리 제어 구획</span>
+            </div>
+            <div className="pb-zone-cards">
+              ${utilities.length === 0
+                ? html`
+                    <div className="pb-strip-card pb-strip-card--top pb-strip-card--empty" data-testid="pb-util-blank">
+                      <div className="pb-strip-body" data-pb-zone="top-control">
+                        <span className="pb-kicker">제어 모듈</span>
+                        <h3 className="pb-strip-title">비어 있음</h3>
+                        <p className="pb-strip-sub">상단 + 추가에서 합류·조건·분기 선택</p>
+                      </div>
+                    </div>
+                  `
+                : utilities.map(renderUtilityStrip)}
+            </div>
+          </div>
+
+          ${faultsCount > 0 && html`
+            <div className="pb-zone pb-zone--top pb-zone--fault" data-testid="pb-zone-faults">
+              <div className="pb-zone-head">
+                <span>설정 점검 구획</span>
+              </div>
+              <div className="pb-zone-cards">
+                <article className="pb-strip-card pb-strip-card--top pb-strip-card--fault" data-testid="pb-mod-faults">
+                  <div className="pb-strip-body" data-pb-zone="top-control">
+                    <span className="pb-kicker">설정 오류</span>
+                    <h3 className="pb-strip-title">${faultsCount}건 확인 필요</h3>
+                    <div className="pb-fault-list mono">
+                      ${snapshot?.stateError && html`<div title=${snapshot.stateError}>${snapshot.stateError}</div>`}
+                      ${snapshot?.refusedPatches.map((f) => html`
+                        <div key=${`rp-${f.idOrFile}`} title=${f.detail ?? f.reason}>${f.idOrFile} · ${f.reason}</div>
+                      `)}
+                      ${snapshot?.refusedGroups.map((f) => html`
+                        <div key=${`rg-${f.idOrFile}`} title=${f.detail ?? f.reason}>${f.idOrFile} · ${f.reason}</div>
+                      `)}
+                      ${snapshot?.unresolvedKeepers.map((u) => html`
+                        <div key=${`uk-${u.keeperName}`} title=${u.detail ?? u.groupRef}>${u.keeperName} · ${u.status}</div>
+                      `)}
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </div>
+          `}
+        </div>
+
+        <div className="pb-corridor" data-pb-corridor="true" aria-hidden="true">
+          ${goalScope.visibleCables.length === 0 && html`
+            <span className="pb-corridor-hint">내보냄(↑) 포트를 눌러 받음(↓) 포트와 연결하세요</span>
+          `}
+        </div>
+
+        <div className="pb-shelf pb-shelf--bot" data-pb-shelf-scroll="bot" aria-label="담당 팀 및 실행 모듈">
+          ${((showGroups && groups.length > 0) || (showPlugins && botAddons.length > 0) || renderKeepers) && html`
+            <div className="pb-zone pb-zone--bot pb-zone--voices" data-testid="pb-zone-voices">
+              <div className="pb-zone-cards">
+                ${showGroups && groups.map(renderGroupStrip)}
+                ${showPlugins && botAddons.map((a) => renderUnifiedAddonStrip(a, 'bot'))}
+                ${renderKeepers && renderKeepersStrip()}
+              </div>
+              <div className="pb-zone-head pb-zone-head--bot">
+                <span>실행 팀 · 담당자 구획</span>
+              </div>
+            </div>
+          `}
+        </div>
+
+        <${PatchbayCablesSvg}
+          chassisEl=${chassisEl}
+          cables=${goalScope.visibleCables}
+          utilities=${utilities}
+          groups=${groups}
+          groupNameById=${groupNameById}
+          gateContext=${gateContext}
+          nowSec=${nowSec}
+          selectedCableId=${selectedCableId}
+          hoveredCableId=${hoveredCableId}
+          focusedCableIds=${focusedCableIds}
+          unsavedCableIds=${unsavedCableIds}
+          ghostWire=${ghostWire}
+          activeWave=${activeWave}
+          layoutSignature=${layoutSignature}
+          onSelectCable=${(id: string) => {
+            setOpenPopover(null)
+            setArmedOutJack(null)
+            setSelectedInsertId(null)
+            setCreatingHook(false)
+            setPinnedFlowId(null)
+            setSelectedCableId((prev) => (prev === id ? null : id))
+          }}
+          onHoverCable=${setHoveredCableId}
+        />
+      </div>
+    </section>
+  `
+}

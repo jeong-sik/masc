@@ -49,6 +49,7 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { entityPath, keeperPath, ROUTE } from '../../routes/paths'
+import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   NO_FLEET_TURN_PREVIEWS,
@@ -849,13 +850,16 @@ function WorkflowsTabPatchbayHost(props: {
   `
 }
 
-function resolveInitialViewMode(entityTab: string | undefined): LanesViewMode {
-  if (entityTab === 'patchbay') return 'patchbay'
-  if (typeof window !== 'undefined' && typeof window.location?.search === 'string') {
-    const view = new URLSearchParams(window.location.search).get('view')
-    if (view === 'patchbay') return 'patchbay'
-  }
-  return 'flows'
+// The view is part of the page's address, `#/lanes?view=patchbay`: a reload, a shared link and the browser's
+// back button all land on the view that was open. Any other value of the query is the list.
+const LANES_VIEW_QUERY = 'view'
+
+function lanesViewOfQuery(query: Readonly<Record<string, string>>): LanesViewMode {
+  return query[LANES_VIEW_QUERY] === 'patchbay' ? 'patchbay' : 'flows'
+}
+
+function lanesViewPath(view: LanesViewMode): string {
+  return view === 'patchbay' ? `${ROUTE.lanes}?${LANES_VIEW_QUERY}=patchbay` : ROUTE.lanes
 }
 
 export interface WorkflowsTabProps extends WorkspaceViewProps {
@@ -887,7 +891,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [missingRecovery, setMissingRecovery] = useState<MissingRecoveryState | null>(null)
   const [relayStoreRev, setRelayStoreRev] = useState(0)
   const workspaceId = session.kind === 'signed_in' ? session.workspaceId : 'default'
-  const [viewMode, setViewMode] = useState<LanesViewMode>(() => resolveInitialViewMode(props.entityTab))
+  const viewMode = lanesViewOfQuery(currentRoute.value.query)
   const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   const [savingWake, setSavingWake] = useState(false)
@@ -1351,7 +1355,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 className="ln-view-btn"
                 data-testid="lanes-view-patchbay"
                 aria-pressed=${isPatchbayView}
-                onClick=${() => setViewMode('patchbay')}
+                onClick=${() => props.onNavigate(lanesViewPath('patchbay'))}
               >
                 <span className="ln-view-dot" aria-hidden="true"></span>
                 패치베이
@@ -1361,7 +1365,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 className="ln-view-btn"
                 data-testid="lanes-view-flows"
                 aria-pressed=${!isPatchbayView}
-                onClick=${() => setViewMode('flows')}
+                onClick=${() => props.onNavigate(lanesViewPath('flows'))}
               >
                 목록
               </button>

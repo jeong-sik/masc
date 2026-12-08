@@ -11,19 +11,20 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-
 # RFC patchbay-stages-first-class-modules-across-bays: 패치베이가 1급 모듈을 개별 페이스플레이트로 세우고 신호 단(Bay)을 따라 직렬·병렬로 잇는다
 
 - 상태: **초안.** [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) 의 후속 확장 계약이다.
-- 기준 코드 좌표: `origin/main` `97525d0aa29`.
-- 독립 구현 코어: `lib/patchbay_stage/` (`masc.patchbay_stage`: `Patchbay_first_class`, `Patchbay_bay_layout`) — 아직 `main` 에 병합되지 않은 열린 형제 Native Stack `#57829` (`lib/patchbay/`, `dashboard/src/workspaces/lanes/patchbay-*` 의 6종 패치베이 계획/구현)와 파일 충돌 없이 병행 착지할 수 있는 순수 OCaml 코어다.
+- 기준 코드 좌표: 처음 초안은 `origin/main` `97525d0aa29` 에서 읽었다.
+- **2026-12-08 개정(§2.2, §7)**: 생산자가 없는 `Schedule`·`Connector`·`Artifact`·`Candle` 모듈과 ref kind 를 지우고, 사건이 들리는 주소 집합, Goal `out.executing`, 깨울 때 진척을 보는 Sample & Hold, 서버가 내는 패치 템플릿, Goal 판정 알림과 측정 사건을 정한다. 기준 좌표는 `origin/main` `b75b585eff3` 다.
+- 독립 구현 코어: `lib/patchbay_stage/` (`masc.patchbay_stage`: `Patchbay_first_class`, `Patchbay_bay_layout`) 는 순수 OCaml 코어다. 형제 Native Stack `#57829` (`lib/patchbay/`, `dashboard/src/workspaces/lanes/patchbay-*`)와 파일이 겹치지 않는다. 두 쪽 모두 2026-12-08 에 `main` 에 병합됐다(`#57825`~`#57828`, `#57868`).
 
 ## 0. 요약
 
-1. **14-생성자 1급 모듈 우주 (`Patchbay_first_class.module_addr`)**: [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) 와 열린 형제 스택 `#57829` 의 6종 패치베이 모듈 계획(아직 `main` 미병합)에 더해 MASC 헌법(`docs/constitution.xml` `<domain>` · `<feature_surface>`)이 정의한 핵심 도메인·심의·자율·입출력 객체를 개별 주소가 있는 1급 모듈로 확장한다 — 개별 `Goal` (`goal:<goal_id>`), `Task` 세부 전이 포트(`domain:tasks`), `Verifier` (`domain:verifier`), `Fusion` 패널+심판 심의(`fusion:<profile_id>`), 개별 `Board` 서브보드(`board:<sub_board>`), `Schedule` 시계/LFO(`schedule:<schedule_id>`), `Connector` 외부 입출력(`connector:discord | slack | broadcast`), `Artifact` (`domain:artifacts`), `Candle` 보상 원장(`domain:candle`).
-   - 각 새 출력 포트가 가리키는 불변 포인터(`11`-생성자 `payload_ref_kind`, `produced_ref_kinds`, `id`·`revision_digest`)는 §2.3 에서, `fusion:<slug>.in.deliberate` 의 실행 주체·수신 싱크·프롬프트 해소·결정적 `request_id`/호출 전 영속 영수증·`unknown outcome` 비재시도·Sample & Hold 규칙은 §2.4 에서 확정한다.
+1. **10-생성자 1급 모듈 우주 (`Patchbay_first_class.module_addr`)**: [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) 와 형제 스택 `#57829`(2026-12-08 병합)의 6종 패치베이 모듈에 더해 MASC 헌법(`docs/constitution.xml` `<domain>` · `<feature_surface>`)이 정의한 핵심 도메인·심의·자율·입출력 객체를 개별 주소가 있는 1급 모듈로 확장한다 — 개별 `Goal` (`goal:<goal_id>`), `Task` 세부 전이 포트(`domain:tasks`), `Verifier` (`domain:verifier`), `Fusion` 패널+심판 심의(`fusion:<profile_id>`), 개별 `Board` 서브보드(`board:<sub_board>`).
+   - 각 새 출력 포트가 가리키는 불변 포인터(`6`-생성자 `payload_ref_kind`, `produced_ref_kinds`, `id`·`revision_digest`)는 §2.3 에서, `fusion:<slug>.in.deliberate` 의 실행 주체·수신 싱크·프롬프트 해소·결정적 `request_id`/호출 전 영속 영수증·`unknown outcome` 비재시도·Sample & Hold 규칙은 §2.4 에서 확정한다.
 2. **개별 1급 페이스플레이트 법칙 (Un-Bucketing Law)**: `[[cables]]` 또는 `[[bays]]` 에서 참조되거나 명시적으로 마운트된 모든 모듈은 자기만의 독립 카드(1 vertex = 1 `module_addr`)로 랙에 선다. `All Keepers` / `All Domains` / `All Tools` 같은 묶음(bucket) 카드로 합치지 않으며, 미연결 카탈로그 항목은 검색 가능한 `+ 모듈 꽂기` 서랍에 둔다.
 3. **N-Bay 신호 단(Stage Bay) 레이아웃 대수 (`Patchbay_bay_layout`)**: 모듈 종류가 아니라 **신호 흐름 위상(topology)** 과 선택적 **`[[bays]]` 고정 핀**으로 가로 단(`Bay 0 .. Bay K-1`)과 세로 슬롯(`Slot 0 .. Slot M-1`)을 계산한다.
    - **직렬 N-단 체인** (`- a - b - c - d - e -`)은 가로 5단(`Bay 0..4`)으로 펼쳐진다.
    - **다이아몬드 팬아웃 + 단 내부 수직 스파인 + 팬인** (`가 -> {a, b, c, d} -> 나` 와 `a - b - c - d` 수직 연결)은 단순 최장 경로 계단화가 아니라 **병렬 코호트 축약(Parallel Cohort Contraction)** 으로 `Bay 0 = [가]`, `Bay 1 = [a, b, c, d]`(수직 슬롯 `0..3`), `Bay 2 = [나]` 로 배치된다.
 4. **닫힌 3분기 케이블 기하**: 모든 케이블은 `Forward_span | Intra_bay_vertical | Feedback_return` 세 변형 중 하나로 결정적 분류된다.
-5. **무턴 순환 차단 일관성**: `Mod_fusion` 은 `Mod_addon` 과 마찬가지로 `evaluate_turn_feedback` 이 도는 LLM 턴 경계가 아니므로, `Mod_keeper` 나 `Mod_group` 을 거치지 않고 `Mod_utility` · `Mod_addon` · `Mod_fusion` 만으로 닫히는 단일/다중 패치 순환은 결정적 Tarjan SCC 가 정적으로 거절한다(`Combinational_utility_cycle` / `Turnless_async_cycle`). `fusion:*.in.deliberate` 역시 `addon:*.in.act:*` 와 동일하게 `[patch].operator_authority = true` 를 요구한다.
+5. **무턴 순환 차단 일관성**: `Mod_fusion` 은 `Mod_addon` 과 마찬가지로 LLM 턴 경계가 아니므로, `Mod_keeper` 나 `Mod_group` 을 거치지 않고 `Mod_utility` · `Mod_addon` · `Mod_fusion` 만으로 닫히는 단일/다중 패치 순환은 결정적 Tarjan SCC 가 정적으로 거절한다(`Combinational_utility_cycle` / `Turnless_async_cycle`). `fusion:*.in.deliberate` 역시 `addon:*.in.act:*` 와 동일하게 `[patch].operator_authority = true` 를 요구한다.
 6. **드래깅 · 마그네틱 스티키 도킹 · 스티키 시점 인테이크 질문 상태 머신 (`Patchbay_sticky_dock`)**: 모듈 레일/인라인 케이블 스플라이스 드래그와 케이블 플러그/카드 전체 드래그 모두 명시적 슈미트 트리거 히스테리시스(`acquire_radius <= release_radius`)와 사전 호환성·순환·권한 검증으로 자석 흡착하며, 식별자·포트·권한 승격·피드백 안전 옵션이 비어 있을 때만 흡착을 고정한 채(`Session_awaiting_intake`) 타입드 질문/추가 입력을 받는다(확정된 연결은 0-질문 즉시 커밋).
 
 ## 1. 문제 정의: 고정 섀시와 묶음 카드의 두 가지 한계
@@ -38,29 +39,25 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-
 ### 1.2 묶음 카드와 전역 도메인 싱글턴은 MASC 1급 객체를 가린다
 
 - 개별 `Keeper`(`keeper:a`, `keeper:b`), 개별 `Tool`(`tool:masc_transition`), 개별 도메인을 하나의 "기본 이벤트" / "개인 키퍼" / "도구 실행" 카드로 접어 넣으면 `a` 와 `b` 를 서로 다른 단(Bay)에 세울 수 없다.
-- 열린 형제 스택 `#57829` (`lib/patchbay/` — 아직 `main` 미병합)의 `domain:goals`, `domain:board` 는 `out.all` 외 전용 출력 포트가 없었고, 특정 `goal:<goal_id>` 나 특정 서브보드 `board:<sub_board>` 를 독립 모듈로 꽂을 수 없었다.
-- 모듈러 신스의 **시계/LFO** 역할을 하는 `Schedule`(`lib/schedule/schedule_domain.mli`), **외부 입력** 역할을 하는 `Connector`(`lib/connector_trigger_policy.mli`), **병렬 패널+심판 심의** 역할을 하는 `Fusion`(`lib/fusion_core/fusion_types.mli`), **보상 원장** `Candle`(`lib/candle/`)이 패치베이 1급 주소 타입에 빠져 있었다.
+- 형제 스택 `#57829` (`lib/patchbay/`, 2026-12-08 병합)의 `domain:goals`, `domain:board` 는 `out.all` 외 전용 출력 포트가 없었고, 특정 `goal:<goal_id>` 나 특정 서브보드 `board:<sub_board>` 를 독립 모듈로 꽂을 수 없었다.
+- 모듈러 신스의 **시계/LFO** 역할을 하는 `Schedule`(`lib/schedule/schedule_domain.mli`), **외부 입력** 역할을 하는 `Connector`(`lib/connector_trigger_policy.mli`), **병렬 패널+심판 심의** 역할을 하는 `Fusion`(`lib/fusion_core/fusion_types.mli`), **보상 원장** `Candle`(`lib/candle/`)이 패치베이 1급 주소 타입에 빠져 있었다. 2026-12-08 개정은 이 가운데 `Fusion` 만 남긴다(§7.4).
 
-## 2. MASC 1급 모듈 우주 (14-Constructor Closed Sum `module_addr`)
+## 2. MASC 1급 모듈 우주 (10-Constructor Closed Sum `module_addr`)
 
-`docs/constitution.xml:195-199`(`closed_sum_over_string`) 및 `201-205`(`strict_parse_no_default`)에 따라 모든 1급 모듈은 catch-all 문자열 비교 없이 14개 명시 생성자로 표현한다.
+`docs/constitution.xml:195-199`(`closed_sum_over_string`) 및 `201-205`(`strict_parse_no_default`)에 따라 모든 1급 모듈은 catch-all 문자열 비교 없이 10개 명시 생성자로 표현한다.
 
 | # | 생성자 | 정규 주소 형식 | MASC SSOT 좌표 (`origin/main` `97525d0aa29`) | 순환 경계 | `Out` 잭 | `In` 잭 | 운영자 권한 필수 `In` |
 |---|---|---|---|---|---|---|---|
-| 1 | `Mod_keeper of string` | `keeper:<name>` | `lib/keeper/` | `Turn_bearing` | `turn_closed`, `task_submitted`, `verdict_approved`, `verdict_rejected`, `artifact_published`, `stalled`, `all` | `inbox` | 없음 |
-| 2 | `Mod_group of slug` | `group:<slug>` | `<config_root>/groups/<id>.toml` | `Turn_bearing` | `task_submitted`, `verdict_approved`, `verdict_rejected`, `artifact_published`, `turn_closed`, `all_idle`, `stalled`, `all` | `dispatch_one`, `route_owner`, `broadcast`, `quorum:<k>` (`k >= 1`) | 없음 |
-| 3 | `Mod_goal of goal_scope` | `goal:<goal_id>` \| `domain:goals` | `lib/goal/goal_phase.mli` | 출력 전용 (`Combinational_zero_delay`) | `phase_changed`, `verifying`, `awaiting_confirmation`, `completed`, `blocked`, `paused`, `dropped`, `criterion_reviewed`, `all` | 없음 | — |
+| 1 | `Mod_keeper of string` | `keeper:<name>` | `lib/keeper/` | `Turn_bearing` | `turn_closed`, `task_submitted`, `verdict_approved`, `verdict_rejected`, `stalled`, `all` | `inbox` | 없음 |
+| 2 | `Mod_group of slug` | `group:<slug>` | `<config_root>/groups/<id>.toml` | `Turn_bearing` | `task_submitted`, `verdict_approved`, `verdict_rejected`, `turn_closed`, `all_idle`, `stalled`, `all` | `dispatch_one`, `route_owner`, `broadcast`, `quorum:<k>` (`k >= 1`) | 없음 |
+| 3 | `Mod_goal of goal_scope` | `goal:<goal_id>` \| `domain:goals` | `lib/goal/goal_phase.mli` | 출력 전용 (`Combinational_zero_delay`) | `phase_changed`, `executing`, `verifying`, `awaiting_confirmation`, `completed`, `blocked`, `paused`, `dropped`, `criterion_reviewed`, `all` | 없음 | — |
 | 4 | `Mod_tasks` | `domain:tasks` | `lib/types/types_core.mli` | 출력 전용 (`Combinational_zero_delay`) | `task_submitted`, `task_claimed`, `task_started`, `task_done`, `task_cancelled`, `all` | 없음 | — |
 | 5 | `Mod_verifier` | `domain:verifier` | `lib/completion_authority_agent.mli` | 출력 전용 (`Combinational_zero_delay`) | `verdict_approved`, `verdict_rejected`, `all` | 없음 | — |
 | 6 | `Mod_fusion of slug` | `fusion:<slug>` | `lib/fusion_core/fusion_types.mli` | `Turnless_async` | `settled`, `degraded`, `all` | `deliberate` | **`in.deliberate`** |
 | 7 | `Mod_board of board_scope` | `board:<slug>` \| `domain:board` | `lib/board_types/board_types.mli` | 출력 전용 (`Combinational_zero_delay`) | `post_published`, `comment_published`, `upvoted`, `all` | 없음 | — |
-| 8 | `Mod_schedule of string` | `schedule:<id>` | `lib/schedule/schedule_domain.mli` | 출력 전용 (`Combinational_zero_delay`) | `tick`, `completed`, `failed`, `all` | 없음 | — |
-| 9 | `Mod_connector of connector_kind` | `connector:discord` \| `slack` \| `broadcast` | `lib/connector_trigger_policy.mli` | 출력 전용 (`Combinational_zero_delay`) | `message_received`, `mention_received`, `all` | 없음 | — |
-| 10 | `Mod_addon of { run_id; installation_id }` | `addon:<run_id>/<installation_id>` | `lib/lane_addon/` | `Turnless_async` | `<output_id>`, `action_completed:<action_id>`, `all` (`all`·`action_completed:` 예약) | `refresh`, `act:<action_id>` | **`in.act:<action_id>`** |
-| 11 | `Mod_tool of string` | `tool:<tool_name>` | MCP `Tap Out` (동기 개입은 `[[inserts]]`) | 출력 전용 (`Combinational_zero_delay`) | `called`, `succeeded`, `failed`, `all` | 없음 | — |
-| 12 | `Mod_artifacts` | `domain:artifacts` | 산출물 발행 스트림 | 출력 전용 (`Combinational_zero_delay`) | `artifact_published`, `all` | 없음 | — |
-| 13 | `Mod_candle` | `domain:candle` | `lib/candle/` | 출력 전용 (`Combinational_zero_delay`) | `payout_recorded`, `all` | 없음 | — |
-| 14 | `Mod_utility of slug` | `utility:<slug>` | 내장 `Join` / `Gate` / `Switch` | `Combinational_zero_delay` | `fire` (`Join`/`Gate`), `branch:<name>` (`Switch`) | `slot:<name>` (`Join`), `trigger` (`Gate`/`Switch`) | 없음 |
+| 8 | `Mod_addon of { run_id; installation_id }` | `addon:<run_id>/<installation_id>` | `lib/lane_addon/` | `Turnless_async` | `<output_id>`, `action_completed:<action_id>`, `all` (`all`·`action_completed:` 예약) | `refresh`, `act:<action_id>` | **`in.act:<action_id>`** |
+| 9 | `Mod_tool of string` | `tool:<tool_name>` | MCP `Tap Out` (동기 개입은 `[[inserts]]`) | 출력 전용 (`Combinational_zero_delay`) | `called`, `succeeded`, `failed`, `all` | 없음 | — |
+| 10 | `Mod_utility of slug` | `utility:<slug>` | 내장 `Join` / `Gate` / `Switch` | `Combinational_zero_delay` | `fire` (`Join`/`Gate`), `branch:<name>` (`Switch`) | `slot:<name>` (`Join`), `trigger` (`Gate`/`Switch`) | 없음 |
 
 ```ocaml
 type slug = private string
@@ -73,11 +70,6 @@ type board_scope =
   | All_boards
   | Sub_board of slug
 
-type connector_kind =
-  | Connector_discord
-  | Connector_slack
-  | Connector_broadcast
-
 type module_addr =
   | Mod_keeper of string
   | Mod_group of slug
@@ -86,76 +78,74 @@ type module_addr =
   | Mod_verifier
   | Mod_fusion of slug
   | Mod_board of board_scope
-  | Mod_schedule of string
-  | Mod_connector of connector_kind
   | Mod_addon of { run_id : string; installation_id : string }
   | Mod_tool of string
-  | Mod_artifacts
-  | Mod_candle
   | Mod_utility of slug
 ```
 
 ### 2.1 식별자 및 엄격 파싱 규칙
 
 - `slug` 는 `[a-z0-9]+(-[a-z0-9]+)*`, 길이 `1..64` 만 허용한다(`RFC-keeper-group-is-a-config-file-that-names-its-goals` D1과 동일).
-- 비-slug 식별자(`keeper:<name>`, `goal:<goal_id>`, `schedule:<id>`, `tool:<name>`, `addon:<run_id>/<installation_id>`)는 공백·`.` 을 포함하지 않는 비어 있지 않은 문자열이어야 하며, 알 수 없는 접두사·빈 값·중복 `.out.` / `.in.` 구분자는 기본값으로 누르지 않고 `Error` 로 거절한다.
-- 출력 전용 모듈(`Mod_goal`, `Mod_tasks`, `Mod_verifier`, `Mod_board`, `Mod_schedule`, `Mod_connector`, `Mod_tool`, `Mod_artifacts`, `Mod_candle`)을 `in_jack` 수신 대상으로 지정하면 `Incompatible_module_port` 로 정적 거절한다.
-  - `Connector` 역시 트리거 케이블에서는 인바운드 입력 전용(`Tap Out`)으로 유지해 외부 채널 발신(`Discord`/`Slack`/`Broadcast`)의 작성자·승인·컨텍스트 책임이 인증된 Keeper 턴(`RFC-a-connector-reply-is-the-turns-answer`) 또는 선언된 Add-on 액션에 남도록 한다.
+- 비-slug 식별자(`keeper:<name>`, `goal:<goal_id>`, `tool:<name>`, `addon:<run_id>/<installation_id>`)는 공백·`.` 을 포함하지 않는 비어 있지 않은 문자열이어야 하며, 알 수 없는 접두사·빈 값·중복 `.out.` / `.in.` 구분자는 기본값으로 누르지 않고 `Error` 로 거절한다.
+- 출력 전용 모듈(`Mod_goal`, `Mod_tasks`, `Mod_verifier`, `Mod_board`, `Mod_tool`)을 `in_jack` 수신 대상으로 지정하면 `Incompatible_module_port` 로 정적 거절한다.
 - **`Fusion` 헌법 정합성 (`docs/constitution.xml:167-177`)**: `fusion:<profile_id>` 의 `in.deliberate` 는 다중 모델 패널+심판 실행을 유발하므로 수치 패널 cap 이나 합성 fan-out timeout 을 두지 않으며, free-text 패널 답변 계약을 유지한다. 토폴로지는 `lib/fusion_core/fusion_types.mli` 의 닫힌 합을 그대로 따른다.
 
-### 2.2 `Schedule` 과 `no_wall_clock_death`
+### 2.2 사건이 들리는 주소
 
-- `schedule:<schedule_id>` 는 상태 만료 타이머가 아니라 영속 스케줄(`lib/schedule/schedule_domain.mli`)의 발생 펄스(`out.tick`, `out.completed`, `out.failed`)를 방출하는 모듈러 신스 **Clock / LFO** 다. Task 나 Board attention 후보에 wall-clock 만료를 도입하지 않는다(`docs/constitution.xml:187-193`).
+- 사건 하나는 출처 모듈 하나(`envelope.source`)를 가진다. 엔진은 출처와 사실에서 그 사건이 들리는 주소 집합을 만든다(`Patchbay_engine.heard_at`). 케이블의 출발 모듈이 이 집합에 있으면 케이블이 울린다.
+- 사건을 다시 내지 않는다. 그래서 사건 id 는 하나이고, 한 케이블은 사건 하나에 한 번만 울린다.
 
-### 2.3 11종 `payload_ref_kind` 확장 및 포트별 `Payload_ref` 계약
+| 출처와 사실 | 들리는 주소 |
+|---|---|
+| `goal:<id>` 의 모든 사실 | `goal:<id>`, `domain:goals` |
+| `board:<slug>` 의 모든 사실 | `board:<slug>`, `domain:board` |
+| `domain:tasks` 의 `task_submitted` (actor `K`) | `domain:tasks`, `keeper:K`, `group:G(K)` |
+| `domain:tasks` 의 나머지 전이 | `domain:tasks` |
+| `domain:verifier` 의 판정 (작업을 제출한 Keeper `P`) | `domain:verifier`, `keeper:P`, `group:G(P)` |
+| `keeper:K` 의 `turn_closed`·`stalled` | `keeper:K`, `group:G(K)` |
+| 그 밖의 사실 | 출처 하나 |
 
-[RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §3 의 「원문 금지, 불변 포인터 전용」 규칙을 새 모듈 출력 잭에서도 깨뜨리지 않기 위해 닫힌 합 `payload_ref_kind` 를 기존 7종에서 **11종**으로 확장한다(`Fusion_run_ref`, `Schedule_occurrence_ref`, `Connector_message_ref`, `Candle_event_ref` 추가).
+- `G(K)` 는 그 사건을 라우팅할 때 읽은 그룹 명단에서 정한다. 그룹에 속하지 않은 Keeper 는 그룹 주소가 없다.
+- 판정의 `P` 는 판정 hook 이 받는 `producer` 다. 판정을 내린 주체(검증 실행, 운영자)는 지금처럼 `actor` 로 남는다.
+- 거절된 작업의 producer Keeper 는 케이블 없이도 깨어난다. 내장 durable 전달이 거절을 그 Keeper 큐에 먼저 넣는다(`lib/completion_authority_wakeup.mli:1-8`). 이 길은 그대로 둔다. `keeper:P.out.verdict_*` 는 그 밖의 반응에 쓴다. 예: 그룹이나 다른 Keeper 를 깨운다.
+- 한 번의 라우팅에서 사건 하나는 한 Keeper 를 많아야 한 번 깨운다. 깨우기는 `(keeper, event_id)` 로 합친다. 그래서 한 패치에 `keeper:K.out.all` 과 `group:G.out.all` 케이블이 같이 있어도 같은 대상을 두 번 깨우지 않는다.
+- 주소 집합은 엔진 한 곳에서 만든다. 생산자는 출처 하나만 정한다.
+
+### 2.3 6종 `payload_ref_kind` 와 포트별 `Payload_ref` 계약
+
+[RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §3 의 「원문 금지, 불변 포인터 전용」 규칙을 새 모듈 출력 잭에서도 깨뜨리지 않기 위해 닫힌 합 `payload_ref_kind` 는 생산자가 싣는 **6종**이다(§7.4).
 
 ```ocaml
 type payload_ref_kind =
   | Task_ref
   | Goal_ref
   | Verification_ref
-  | Artifact_ref
   | Addon_output_ref
   | Board_post_ref
-  | Turn_receipt_ref
   | Fusion_run_ref
-  | Schedule_occurrence_ref
-  | Connector_message_ref
-  | Candle_event_ref
 ```
 
 | 생성자 | wire 태그 | `id` 형식 | 권위 있는 저장소 좌표 | `revision_digest` 정의 |
 |---|---|---|---|---|
 | `Task_ref` | `"task"` | `task_id` | `lib/types/types_core.mli` (backlog) | `sha256(task_id, status, transition_payload)` |
-| `Goal_ref` | `"goal"` | `goal_id` | `lib/goal/goal_phase.mli` / `goal_store.mli` | `sha256(goal_id, Goal_phase, criterion_revision)` |
+| `Goal_ref` | `"goal"` | `goal_id` | `lib/goal/goal_phase.mli` / `goal_store.mli` | `sha256(goal_id, Goal_phase, criterion_revision, 사람이 낸 마지막 단계 행의 event_id)` (§7.3) |
 | `Verification_ref` | `"verification"` | `verification_id` | `lib/completion_authority_agent.mli` | `verdict_tag ^ ":" ^ verification_id` (`approved` \| `rejected`) |
-| `Artifact_ref` | `"artifact"` | `artifact_id` | 산출물 저장소 | `content_sha256` |
 | `Addon_output_ref` | `"addon_output"` | `run_id ^ "/" ^ installation_id ^ ":" ^ (output_id \| "act:" ^ action_id)` | `lib/lane_addon/` | 관측 fingerprint 또는 액션 영수증 `sha256` |
 | `Board_post_ref` | `"board_post"` | `post_id` (댓글 `post_id ^ "#c:" ^ comment_id`, 추천 `post_id ^ "#v:" ^ voter`) | `lib/board/` | 원장 행 내용 `sha256` |
-| `Turn_receipt_ref` | `"turn_receipt"` | `keeper_name ^ ":" ^ turn_id` | `lib/keeper/` | 턴 종단 영수증 digest |
 | `Fusion_run_ref` | `"fusion_run"` | `run_id` (`fusion_request.run_id`) | **`Fusion_evidence_store` (신규 추가, 통합 단계)**: `<base-path>/.masc/fusion/evidence/<run_id>.json` (현행 `Fusion_run_registry.run` `lib/fusion_core/fusion_run_registry.mli:54-73` 는 수명주기 메타데이터와 요약 `outcome` 만 저장하고 `Keeper_msg_async` 증거 전달은 `keeper_name` continuation channel 에 묶여 있으므로, Keeper 비의존 증거 저장소를 별도 추가한다) | 정규 `Fusion_types.deliberation_evidence` JSON (`lib/fusion_core/fusion_types.mli:445`) 또는 종단 degrade 봉투 `{ run_id; degraded_reason }` 파일의 `sha256` |
-| `Schedule_occurrence_ref` | `"schedule_occurrence"` | `schedule_id ^ ":" ^ occurrence_id` | `lib/schedule/schedule_occurrence_id.mli` | `sha256(schedule_id, occurrence_id, outcome_tag)` (`tick` \| `completed` \| `failed`) |
-| `Connector_message_ref` | `"connector_message"` | `connector_kind ^ ":" ^ channel_id ^ ":" ^ external_message_id` | 트리거 방출 전 영속 저장된 인바운드 봉투(`persist_before_model_call`) | 정규 인바운드 메시지 봉투 `sha256` |
-| `Candle_event_ref` | `"candle_event"` | 단사 길이 접두 `len_prefixed [goal_id; request_id; verification_run_id]` (`"<len>:<goal_id>/<len>:<request_id>/<len>:<verification_run_id>"` — `Candle_event.Paid of Candle_payment.t` 의 `payment.identity : Candle_appraisal.identity`, `candle-ledger.jsonl` 스키마 변경 없음) | `lib/candle/candle_event.mli:142` · `lib/candle/candle_payment.mli:8` · `lib/candle/candle_appraisal.mli:3` (`candle-ledger.jsonl`) | 해당 `Paid` 행의 정규 `Candle_event.to_line` JSON `sha256` |
 
-- **포트별 `produced_ref_kinds`** (38개 `out_port` 생성자 망라 매칭 — 형제 스택 `#57826` `22a706398c99` `Patchbay_signal.produced_ref_kinds` 의 **엄격한 상위집합**을 유지해 기존 `goal:<id>` · `has_ref:*` 필터와 `out.stalled` 승격 배선을 좁히지 않는다):
+- **포트별 `produced_ref_kinds`** (32개 `out_port` 생성자 망라 매칭 — 형제 스택 `#57826` `22a706398c99` `Patchbay_signal.produced_ref_kinds` 의 **엄격한 상위집합**을 유지해 기존 `goal:<id>` · `has_ref:*` 필터와 `out.stalled` 승격 배선을 좁히지 않는다):
   - **순수 상태 펄스 (`[]`)**: `Out_group_all_idle` (문서/사건 포인터가 없는 유일한 순수 신호).
   - **와일드카드 · 통과 · 원 봉투 포워딩 포트 (`all_payload_ref_kinds`)**: `Out_all`, `Out_stalled` (`Patch_stalled` 가 원 사건의 `env.refs` 를 그대로 전달하므로 `has_ref:task` · `goal:<id>` · `in.route_owner` · `in.deliberate` 유지), `Out_turn_closed`, `Out_addon_action_completed _`, `Out_tool_called`, `Out_tool_succeeded`, `Out_tool_failed`, `Out_utility_fire`, `Out_switch_branch _`.
   - **전용 도메인·모듈 출력**:
     - `Out_task_submitted | Out_task_claimed | Out_task_started | Out_task_done | Out_task_cancelled` → `[Task_ref; Goal_ref]` (`#57826` 의 `goal:<id>` 필터 보존)
-    - `Out_verdict_approved | Out_verdict_rejected` → `[Verification_ref; Task_ref; Goal_ref; Artifact_ref]` (`#57826` 의 `Artifact_ref` 보존)
-    - `Out_artifact_published` → `[Artifact_ref; Task_ref; Goal_ref]` (`#57826` 의 `Task_ref` · `Goal_ref` 보존)
-    - `Out_goal_phase_changed | Out_goal_verifying | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked | Out_goal_paused | Out_goal_dropped | Out_goal_criterion_reviewed` → `[Goal_ref]`
+    - `Out_verdict_approved | Out_verdict_rejected` → `[Verification_ref; Task_ref; Goal_ref]`
+    - `Out_goal_phase_changed | Out_goal_executing | Out_goal_verifying | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked | Out_goal_paused | Out_goal_dropped | Out_goal_criterion_reviewed` → `[Goal_ref]`
     - `Out_fusion_settled | Out_fusion_degraded` → `[Fusion_run_ref]`
     - `Out_board_post_published | Out_board_comment_published | Out_board_upvoted` → `[Board_post_ref]`
-    - `Out_schedule_tick | Out_schedule_completed | Out_schedule_failed` → `[Schedule_occurrence_ref]`
-    - `Out_connector_message_received | Out_connector_mention_received` → `[Connector_message_ref]`
     - `Out_addon_output _` → `[Addon_output_ref]`
-    - `Out_candle_payout_recorded` → `[Candle_event_ref; Goal_ref]`
 - **입력 포트별 `required_refs_of_in_port`** (`type ref_requirement = Req_any | Req_all_of of payload_ref_kind list | Req_at_least_one_of of payload_ref_kind list`):
-  - `In_group_route_owner` → `Req_all_of [Task_ref]` (`produced_ref_kinds` 에 `Task_ref` 필수; 예: `schedule:*.out.tick` · `board:*.out.post_published` → `group:*.in.route_owner` 는 `Disjoint_payload_refs` 로 정적 거절, 반면 `out.stalled` · `out.task_submitted` · `out.verdict_*` · `out.artifact_published` · `out.turn_closed` 는 허용).
+  - `In_group_route_owner` → `Req_all_of [Task_ref]` (`produced_ref_kinds` 에 `Task_ref` 필수; 예: `board:*.out.post_published` → `group:*.in.route_owner` 는 `Disjoint_payload_refs` 로 정적 거절, 반면 `out.stalled` · `out.task_submitted` · `out.verdict_*` · `out.turn_closed` 는 허용).
   - `In_fusion_deliberate` → `Req_at_least_one_of all_payload_ref_kinds` (읽을 수 있는 참조를 최소 1종 생산하는 출력만 허용; `Out_group_all_idle` 연결은 저장/스냅 시점에 `Disjoint_payload_refs` 로 정적 거절).
   - 그 외 모든 `in_port` → `Req_any`.
 
@@ -191,7 +181,7 @@ type payload_ref_kind =
    - `keeper:a` 와 `keeper:b` 는 서로 다른 카드다(`Bay 0` 과 `Bay 1` 에 떨어져 설 수 있다).
    - `goal:g-1` 과 `goal:g-2`, `board:rfc` 와 `board:incidents`, `tool:masc_transition` 과 `tool:masc_lane_act` 역시 각각 독립 카드다.
    - 케이블이 아직 없는 카드도 `[patch].mounted` (자동 단 배치) 또는 `[[bays]]` (고정 단 배치)에 저장되어 재로드 시 사라지지 않는다(§5.1).
-2. **미연결 카탈로그 분리**: 현재 패치에 연결·마운트되지 않은 모듈을 묶음 카드로 활성 랙에 쌓지 않고, UI 에서는 14종 카테고리별 검색이 되는 **`+ 모듈 꽂기` 서랍(Module Palette)** 으로 분리한다. 케이블이 0개인 빈 패치에서도 1클릭 마운트나 프리셋 스키프(직렬 5단 / 다이아몬드 심의단 등)로 즉시 시작할 수 있다.
+2. **미연결 카탈로그 분리**: 현재 패치에 연결·마운트되지 않은 모듈을 묶음 카드로 활성 랙에 쌓지 않고, UI 에서는 10종 카테고리별 검색이 되는 **`+ 모듈 꽂기` 서랍(Module Palette)** 으로 분리한다. 케이블이 0개인 빈 패치에서도 1클릭 마운트나 프리셋 스키프(직렬 5단 / 다이아몬드 심의단 등)로 즉시 시작할 수 있다.
 
 ## 4. N-Bay 신호 단(Stage Bay) 레이아웃 대수
 
@@ -207,7 +197,7 @@ Bay 0       Bay 1       Bay 2       Bay 3       Bay 4
 ```
 
 - 모든 케이블은 `Forward_span { span = 1 }`.
-- `a..e` 가 전부 `Keeper` 이든, `schedule -> addon -> group -> fusion -> keeper` 혼합 체인이든 동일하게 5단으로 펼쳐진다.
+- `a..e` 가 전부 `Keeper` 이든, `tool -> addon -> group -> fusion -> keeper` 혼합 체인이든 동일하게 5단으로 펼쳐진다.
 
 #### (2) 다이아몬드 팬아웃 + 단 내부 수직 스파인 + 팬인 (`가 -- {a|b|c|d} -- 나`)
 
@@ -278,7 +268,7 @@ type cable_geometry =
 ```toml
 [patch]
 name = "다이아몬드 심의단"
-mounted = ["schedule:hourly"]
+mounted = ["board:announcements"]
 
 [[bays]]
 id = "intake"
@@ -299,7 +289,7 @@ modules = ["keeper:na"]
 - `[patch].mounted` (선택): 문자열 배열이며 각 원소는 `parse_module_addr` 를 통과해야 하고 중복을 금지한다(`[[bays]]` 에 적힌 모듈은 암묵적으로 마운트되므로 중복 나열하지 않아도 유지된다).
 - `[[bays]]` 허용 키는 `id` (필수, `slug`), `title` (선택, 문자열, 생략·공백 시 `id` 로 정규화), `modules` (필수, 비어 있지 않은 문자열 배열 — 각 원소는 `parse_module_addr` 통과 필수) 세 가지뿐이다. 알 수 없는 키는 즉시 거절한다(`strict_parse_no_default`).
 - 중복 `bay.id`, 빈 `modules`, 서로 다른 단(또는 같은 단 안)에 동일 `module_addr` 중복 핀은 각각 `Duplicate_bay_id`, `Empty_bay_modules`, `Duplicate_module_pin` 으로 거절한다.
-- **통합 전 엄격 파서 순서 주의**: 열린 형제 스택 `#57829` (`#57826` `Patchbay_toml.parse_toml`)는 알 수 없는 최상위 키와 `[patch]` 키를 거절한다. 따라서 **후속 통합 단계에서 `Patchbay_toml.patch_doc` 에 `mounted` · `bays` 를 연결하고 `Mutation.savePatch` 왕복에서 두 필드를 보존하기 전까지는** 운영 `<config_root>/patches/*.toml` 에 `mounted` / `[[bays]]` 를 기록하지 않는다.
+- **엄격 파서와의 순서**: `#57826` 의 `Patchbay_toml.parse_toml` 은 알 수 없는 최상위 키와 `[patch]` 키를 거절한다. `#57951` 부터 `Patchbay_toml.patch_doc` 이 `mounted`·`bays` 를 읽고 다시 쓴다(`lib/patchbay/patchbay_toml.mli:22-27`). 그래서 `savePatch` 왕복에서 두 키가 남는다.
 
 ### 5.2 다중 패치 무턴 순환 및 권한 불변식
 
@@ -312,11 +302,11 @@ modules = ["keeper:na"]
 
 | 단계 | 범위 | 비고 |
 |---|---|---|
-| **L1 (본 RFC)** | 14종 1급 모듈 주소·포트 규격, Un-Bucketing 법칙, N-Bay 4단계 레이아웃 대수, `[[bays]]` TOML 문법 | `docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md` |
+| **L1 (본 RFC)** | 1급 모듈 주소·포트 규격, Un-Bucketing 법칙, N-Bay 4단계 레이아웃 대수, `[[bays]]` TOML 문법 | `docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md` |
 | **L2 (`masc.patchbay_stage`)** | 순수 OCaml 라이브러리 `Patchbay_first_class` + `Patchbay_bay_layout` + `test/patchbay_stage/test_patchbay_stage.ml` | `#57829` 와 파일 중복 0건 |
 | **L3 (`Patchbay_sticky_dock`)** | 드래깅 · 슈미트 트리거 마그네틱 스티키 스냅 · 스티키 시점 인테이크 질문 상태 머신 + `test/patchbay_stage/test_patchbay_sticky_dock.ml` | `#57829` 와 파일 중복 0건 |
 | **L4 (`masc.patchbay_fusion`, `#57900`)** | 독립 라이브러리 `lib/patchbay_fusion/` (`Fusion_evidence_store`, `Patchbay_fusion_receipt` — 3단계 `Terminal_pending_emit` 영수증·`recover_all`·Sample & Hold, 영수증 파일명 `<64-hex>.json`) + `test/patchbay_fusion/test_patchbay_fusion.ml` | 순수 `lib/fusion_core/` 에 `fs_compat`/Eio 의존을 끌어들이지 않기 위한 **영구 배치**. 후속 통합 때 이동·복제 없이 `lib/fusion/` 과 `lib/patchbay/` 가 직접 링크한다. `#57829` 와 파일 중복 0건. |
-| **후속 통합 (`#57829` 착지 후)** | `lib/patchbay/` · `lib/graphql_patchbay.ml` (`Query.patchbay.bays`, `savePatch` `mounted`/`[[bays]]` 왕복 보존) · `lib/fusion_core/` (`fusion_request`/`Fusion_run_registry.run` 의 순수 `fusion_delivery_target` 일반화) · `lib/fusion/` 및 `lib/patchbay/` 에 `masc.patchbay_fusion` (`Fusion_evidence_store` · 3단계 영수증 · `recover_all` · Sample & Hold) 직접 링크 · 대시보드 N-Bay 가로 레일 + `+ 모듈 꽂기` 서랍 + 스티키 인테이크 팝오버 연결 | **단일 정본 교체 (`legacy_residue`)**: `#57829` 의 6-생성자 `Patchbay_signal.module_addr`(`Mod_domain`), 7-생성자 `payload_ref_kind`, `Turnless_addon_cycle`/`validate_patch_union`, 고정 3열/2선반 UI 배치를 `Patchbay_first_class` 의 14-생성자 `module_addr` · 11-생성자 `payload_ref_kind` · `Turnless_async_cycle`/`validate_turnless_cycles` · N-Bay 배치로 **직접 대체·삭제**하며 이중 대수나 호환 어댑터를 남기지 않는다. |
+| **후속 통합 (`#57829` 병합 뒤)** | `lib/patchbay/` · `lib/graphql_patchbay.ml` (`Query.patchbay.bays`, `savePatch` `mounted`/`[[bays]]` 왕복 보존) · `lib/fusion_core/` (`fusion_request`/`Fusion_run_registry.run` 의 순수 `fusion_delivery_target` 일반화) · `lib/fusion/` 및 `lib/patchbay/` 에 `masc.patchbay_fusion` (`Fusion_evidence_store` · 3단계 영수증 · `recover_all` · Sample & Hold) 직접 링크 · 대시보드 N-Bay 가로 레일 + `+ 모듈 꽂기` 서랍 + 스티키 인테이크 팝오버 연결 | `#57829` 넉 층은 2026-12-08 에 병합됐다. 엔진은 `Patchbay_first_class` 로 라우팅하고(`#57938`), `mounted`·`[[bays]]` 는 `savePatch` 와 GraphQL 에 있다(`#57951`). **단일 정본 교체 (`legacy_residue`)**: `#57829` 의 6-생성자 `Patchbay_signal.module_addr`(`Mod_domain`), 7-생성자 `payload_ref_kind`, `Turnless_addon_cycle`/`validate_patch_union`, 고정 3열/2선반 UI 배치를 `Patchbay_first_class` 의 `module_addr` · `payload_ref_kind` · `Turnless_async_cycle`/`validate_turnless_cycles` · N-Bay 배치로 **직접 대체·삭제**하며 이중 대수나 호환 어댑터를 남기지 않는다. |
 
 ## 6. 드래깅 · 마그네틱 스티키 스냅 · 스티키 인테이크 질문 계약 (`Patchbay_sticky_dock`)
 
@@ -339,7 +329,7 @@ modules = ["keeper:na"]
   - `operator_authority = true` 패치의 모든 변경(모듈 이동·스플라이스·배선) 및 `in.act:*`·`fusion:*.in.deliberate` 배선은 `is_admin = true`(`CanAdmin`)일 때만 허용하며, 비관리자는 이미 승격된 패치에서도 `Refuse_operator_authority_required` 로 fail-closed 거절한다(`RFC-a-patch-cable-connects-named-jacks-across-modules.md` §0.6).
   - 출력 전용 수신 거절(`Refuse_output_only_target`)
   - 호환 포트 부재(`Refuse_no_compatible_ports`)
-  - 비호환 `Payload_ref` 거절(`Refuse_incompatible_payload_refs` — `Patchbay_first_class.validate_cable_payload_refs` / `Disjoint_payload_refs`, 예: `out.all_idle` → `fusion:*.in.deliberate`, `schedule:*.out.tick` · `board:*.out.post_published` → `group:*.in.route_owner`)
+  - 비호환 `Payload_ref` 거절(`Refuse_incompatible_payload_refs` — `Patchbay_first_class.validate_cable_payload_refs` / `Disjoint_payload_refs`, 예: `out.all_idle` → `fusion:*.in.deliberate`, `board:*.out.post_published` → `group:*.in.route_owner`)
   - 단일/다중 패치 Tarjan SCC 무턴 순환(`Refuse_turnless_cycle`)
   - 기준 패치 레이아웃 오류(`Refuse_invalid_patch_layout of Patchbay_bay_layout.layout_error` — 중복 `bay.id`·`cable.id` 등)
   - 범위 밖 도킹(`Refuse_out_of_bounds_dock`)
@@ -355,7 +345,7 @@ modules = ["keeper:na"]
 
 - **무질문 즉시 커밋 Fast Path**: 식별자·포트·권한이 이미 확정된 드롭(`keeper:e` 를 5단 끝에 도킹, `keeper:d` 를 `Bay 1` 에 수직 추가, 비순환 `keeper:a.out.turn_closed -> keeper:b.in.inbox` 배선, 단일 입출력 `Util_gate` 케이블 스플라이스 등)은 질문 없이 `Drop_committed of dock_commit` 을 즉시 반환한다.
 - **질문 · 추가 입력이 열리는 5가지 조건 (`Drop_awaiting_intake`)**:
-  1. **미바인딩 템플릿 모듈 도킹** (`Tpl_keeper`, `Tpl_group`, `Tpl_goal`, `Tpl_fusion`, `Tpl_board`, `Tpl_schedule`, `Tpl_connector`, `Tpl_addon`, `Tpl_tool`, `Tpl_utility_join` [`slots >= 2`], `Tpl_utility_gate` [`gate_expr`], `Tpl_utility_switch` [`branches >= 1`]).
+  1. **미바인딩 템플릿 모듈 도킹** (`Tpl_keeper`, `Tpl_group`, `Tpl_goal`, `Tpl_fusion`, `Tpl_board`, `Tpl_schedule`, `Tpl_connector`, `Tpl_addon`, `Tpl_tool`, `Tpl_utility_join` [`slots >= 2`], `Tpl_utility_gate` [`gate_expr`], `Tpl_utility_switch` [`branches >= 1`]). `Tpl_schedule`·`Tpl_connector` 는 §7.4 에서 지운다.
   2. **다중 포트 카드 드롭** (`Group` 4종 폴리포닉 `In` 잭 + `quorum:<k>` 인원수 `k >= 1`, `Addon` `refresh` vs `act:<action>`, `Join` 슬롯 선택 — 미연결 첫 슬롯을 기본값으로 제안, `Drag_cable_from_card` 다중 `Out` 포트 선택).
   3. **관리자 운영자 보호 승격 확인 (`Q_confirm_operator_authority`)**: `operator_authority = false` 패치에 관리자(`is_admin = true`)가 `in.act:*` 또는 `fusion:*.in.deliberate` 를 연결할 때 `operator_authority = true` 승격 동의(비관리자는 `operator_authority` 값과 무관하게 보호 포트 및 이미 승격된 패치 변경 모두 스냅·커밋 시 fail-closed 거절).
   4. **피드백 루프 폐쇄 시 안전 질문 및 포트별 기본값**: 직접 배선과 인라인 케이블 스플라이스(`Snap_cable_splice` 의 분할 케이블 `c_in`, `c_out` 각각) 모두 추가 간선이 `dst ->* src` 순환(자기 루프 포함)을 만들면 `exclude_actor` (기본 `true`)와 `wake_mode` (`now | at_tick | carry`)를 확인한다(템플릿 스플라이스가 입력된 이름으로 순환을 닫는 경우에도 커밋 직전 피드백 질문을 덧붙여 확인). 비순환 케이블을 포함한 모든 케이블은 포트별 기본값(`dispatch_one` → `exclude_actor = true`, `broadcast` → `Wake_at_tick`, 그 외 `Wake_now`)을 동일하게 적용한다.
@@ -376,5 +366,200 @@ modules = ["keeper:na"]
 - **화면에 남는 것**: 포인터 좌표와 히스테리시스(§6.2 의 반경 셋). 좌표는 화면만 안다.
 - **입력 모양**: GraphQL 에는 입력 union 이 없다. `subject`·`target`·답은 종류마다 필드를 하나씩 두고 정확히 하나만 채운다. 둘 이상 채우거나 하나도 안 채우면 GraphQL 오류다.
 - **권한**: 두 필드는 `savePatch` 와 같은 권한(`CanBroadcast`)을 요구한다. `in.act:*`·`in.deliberate` 배선과 승격된 패치 변경은 §6.2 대로 `CanAdmin` 일 때만 붙는다.
-- **이름 목록**: 질문의 추천 값은 설치된 Add-on, 설정된 Keeper, 그룹, 도구, Goal 에서 온다. Fusion preset·sub-board·schedule 추천은 아직 없어서 그 질문은 id 를 직접 받는다.
+- **이름 목록**: 질문의 추천 값은 설치된 Add-on, 설정된 Keeper, 그룹, 도구, Goal 에서 온다. Fusion preset·sub-board·schedule 추천은 아직 없어서 그 질문은 id 를 직접 받는다. schedule 과 connector 템플릿 질문은 §7.4 의 삭제와 같이 사라진다. `Tpl_connector` 는 P 스택의 잭 삭제 층에서, `Tpl_schedule` 은 Add-on 사슬을 바꾼 뒤 지운다.
 - **새 케이블의 `when`·gate**: 드롭이 더한 케이블은 `when = "any"`, gate 없음으로 시작한다. 케이블을 둘로 자르면 원래 잭에서 나가는 쪽이 옛 `when` 과 gate 를 물려받는다. 그래서 자른다고 더 자주 발화하지 않는다.
+
+## 7. 2026-12-08 개정: 저장된 잭이 실제 사건에서 울린다
+
+### 7.1 무엇이 보였나
+
+- `origin/main` `b75b585eff3` 에서 패치베이로 사건을 내는 곳은 다섯이다. Task 전이, 판정, 도구 `succeeded`·`failed`, Keeper `turn_closed`, Add-on `action_completed` 다.
+  - 앞의 넷은 `lib/patchbay_runtime.ml` 이 봉투를 만든다(`observe_task_transition`, `observe_verification_verdict`, `observe_tool_dispatch`, `on_keeper_turn_finished`).
+  - Add-on 봉투는 `lib/patchbay_addon_host.ml:51` 이 만든다.
+- 엔진은 케이블 출발 모듈과 사건 출처가 정확히 같을 때만 이었다(`lib/patchbay/patchbay_engine.ml` `route_envelope`).
+- 그래서 `goal:<id>`·`domain:goals`·`group:<id>`·Board·Schedule·Connector·Candle·Artifacts 잭과 Keeper 의 `task_submitted`·`verdict_*` 잭은 저장만 되고 울리지 않았다.
+- ref 가 없는 봉투는 비교 값이 늘 새 사건 id 다. `turn_closed`, 도구 사건(`observe_tool_dispatch` 의 `refs = []`), 그런 봉투만 받은 Join 해제가 그렇다. 그래서 Keeper 가 아무것도 남기지 않는 턴을 되풀이해도 Sample & Hold 가 막지 못했다.
+- 턴 끝 검사(`evaluate_turn_feedback`)는 lib·bin 에서 부르는 곳이 0곳이다. 시험 파일 하나(`test/test_patchbay_core.ml`)만 부른다.
+- 사건 id 가 프로세스 카운터(`pb-<prefix>-<n>`)라서 재시작하면 같은 id 가 다시 나온다.
+- `wake = "carry"` 영수증은 파일에 쌓이기만 하고 읽는 곳이 없다.
+
+### 7.2 생산자 목록
+
+- 봉투는 닫힌 variant `Patchbay_producer.t` 의 생성자로만 만든다. 관찰자(Task 전이, 판정, 도구, Keeper 턴, 그룹, Goal 원장, Board, Add-on, Fusion)는 모두 이 모듈을 거친다.
+- `Patchbay_producer.produces : out_jack -> bool` 은 생성자마다 내는 사실에서 끌어낸다. 손으로 쓴 두 번째 목록은 두지 않는다.
+- 시험은 두 방향을 본다. 관찰자가 내는 봉투의 잭은 모두 `produces` 이다. `produces` 인 잭은 모두 어떤 생성자가 낸다.
+- `Query.patchbay` 의 잭 목록은 `produced` 를 함께 내린다. 화면과 연결 검사는 이 값을 읽는다.
+
+### 7.3 Goal 잭과 Goal 원장 생산자
+
+- Goal 출력 포트에 `executing`(`Out_goal_executing`)을 더한다. 지금은 `executing` 으로 돌아오는 전이(검증 거절, 재개, 기준 수정)가 `phase_changed` 로만 울린다.
+- Goal 사건은 `goal_events.jsonl` 원장 행에서 만든다(`Patchbay_goal_source`). 원장 행 하나가 봉투 하나다. 봉투의 `event_id` 는 원장 행의 `event_id` 다.
+- 생산자가 라우팅하는 행은 단계 행과 `goal_criterion_reviewed` 행이다. `measured` 행은 라우팅하지 않는다. 측정은 기록한 호출이 §7.5 진척으로 바로 넣는다.
+- 단계 행은 스스로 읽힌다. 행마다 `phase`, `previous_phase`, `criterion_revision`, `actor`, `cause` 가 있다. `actor` 에는 주체의 종류(사람, Keeper, 검증 실행)도 적는다. 기준 검토가 끝나면 `goal_criterion_reviewed` 행이 붙는다.
+- `Goal_ref.revision_digest` 는 `sha256(goal_id, Goal_phase, criterion_revision, 사람이 낸 마지막 단계 행의 event_id)` 다(§2.3).
+  - Keeper 와 검증 실행만 오간 전이는 같은 단계로 돌아오면 같은 값이다. 그 사이의 진척은 §7.5 가 따로 본다.
+  - 운영자가 Resume·Unblock 하면 값이 바뀐다. 그래서 Keeper 진척이 없어도 그 Goal 의 케이블은 Keeper 를 다시 깨운다.
+
+원장에 붙는 때:
+
+- Goal 전이는 커밋한 호출 안에서 바로 `pending_events` 를 원장에 옮긴다(`lib/workspace_goals.ml:692-698` `deliver_goal_effects`). 60초 정비 단계는 실패한 옮기기만 다시 한다.
+- 그래서 `goal:<id>` 잭은 정비 주기를 기다리지 않는다. 바로 옮기기가 실패했을 때만 다음 정비까지 늦는다.
+
+cursor:
+
+- cursor 는 마지막으로 다 읽은 행 바로 뒤의 byte 위치와 그 행의 `event_id` 다. 엔진 상태와 같은 쓰기로 저장한다. 그래서 라우팅한 행을 다시 읽거나 건너뛰지 않는다.
+- 읽을 때 둘을 같이 맞춰 본다. 그 위치 바로 앞 행의 `event_id` 가 다르면 파일이 바뀌었거나 잘린 것이다. 이때는 짐작하지 않고 엔진 상태 오류로 멈춘다.
+- cursor 가 파일 끝을 넘어도 엔진 상태 오류다. 백업으로 되돌린 파일이나 잘린 파일이 그렇다.
+- 줄바꿈 없이 덜 쓰인 마지막 행은 읽지 않는다. cursor 는 다 쓴 행 뒤에만 선다.
+- 다 쓴 행이 JSON 으로 읽히지 않으면 건너뛰고 엔진 상태 오류로 남긴다.
+- cursor 가 없으면 마지막으로 다 쓴 행 뒤에서 시작한다. 처음 켤 때 지난 사건을 다시 울리지 않는다.
+- `main` 에는 원장을 돌려 쓰는(rotate) 코드가 없다.
+
+깨어나기와 잠금:
+
+- 생산자는 원장에 행이 붙을 때(`Goal_event_observation`), 부팅 때, 감사 기록 옮기기가 끝난 뒤에 깨어난다.
+- `Goal_event_observation` callback 은 멈추면 안 된다(`lib/goal/goal_event_observation.mli:3-4`). 그래서 생산자 fiber 를 깨우기만 한다.
+- 원장은 엔진 잠금 밖에서 읽는다. 잠금 안에서는 cursor 가 그대로인지만 본다. 잠금 한 번에 행 하나를 라우팅한다.
+
+### 7.4 지우는 모듈·포트·ref kind
+
+운영자 결정(2026-12-08): 만들 계획이 없는 잭은 문법에서 지운다. 패치베이 세션(Fusion·Add-on·Lanes 화면 담당)과 이 작업 모두 Schedule·Connector·Candle·Artifacts 생산자를 만들 계획이 없다.
+
+- 모듈: `schedule:<id>`, `connector:*`, `domain:candle`, `domain:artifacts`. 모두 지우면 `module_addr` 는 10개 생성자다.
+- 포트: `keeper:*.out.artifact_published`, `group:*.out.artifact_published`.
+- `payload_ref_kind`: `Artifact_ref`, `Turn_receipt_ref`, `Schedule_occurrence_ref`, `Connector_message_ref`, `Candle_event_ref`. 어느 생산자도 싣지 않는다.
+- 사실(`trigger_fact`): `Turn_opened`, `Artifact_published`, `Quorum_settled`. 포트도 생산자도 없다.
+- `Patchbay_sticky_dock` 템플릿: `Tpl_schedule`, `Tpl_connector`.
+- GraphQL enum 값도 빠진다. `PatchbayModuleKind` 에서 `SCHEDULE`·`CONNECTOR`·`ARTIFACTS`·`CANDLE` 이, `PatchbayModuleTemplate` 에서 `SCHEDULE`·`CONNECTOR` 가 빠진다(`schema.graphql`). 대시보드도 같은 층에서 바꾼다.
+- 지운 잭을 쓰는 저장된 패치는 부팅·스캔 때 `refusedPatches` 로 간다. 이유는 지금 모르는 잭을 만났을 때와 같은 파싱 오류다. 옛 패치를 고쳐 읽는 코드는 만들지 않는다.
+- 대시보드 프리셋과 따라해보기도 지울 잭을 쓴다. 잭을 지우면 이것들이 만드는 패치를 서버가 거절한다. 그래서 이 정리는 잭 삭제와 같은 층이나 그 앞에 둔다(§7.12).
+  - `group:*.out.artifact_published`: `dashboard/src/workspaces/lanes/patchbay-presets.ts` 498·847·857·887·1029행, `patchbay-walkthrough.ts` 228·461·594·628·767행.
+  - 그룹 기본 출력 포트 목록(`patchbay-rack.ts:152`)과 산출물 원천(`patchbay-model.ts:290`).
+- Fusion(`fusion:<slug>`)과 Add-on 출력은 남는다. 두 생산자는 패치베이 세션이 만든다.
+
+지우는 순서:
+
+- `connector:*`·`domain:candle`·`domain:artifacts`·`Tpl_connector` 는 P 스택의 잭 삭제 층에서 지운다.
+- `schedule:` 는 그 뒤에 지운다. Add-on 사슬 `build_observation_delivery_chain`(`lib/patchbay_addon/patchbay_addon_chain.ml:1084`)이 `schedule:<id>.out.tick` 에서 케이블을 시작하기 때문이다.
+  - 이 잭을 내는 곳이 없어서 사슬은 울리지 않는다. 지금은 시험만 이 함수를 부른다.
+  - 무엇으로 사슬을 시작할지는 Add-on 담당 세션이 정한다. 예: `#57955` 의 Add-on `out.<output_id>`.
+  - `schedule:` 와 `Tpl_schedule` 은 그 변경 뒤에 지운다.
+- 생성자 삭제는 `main` 의 `Patchbay_first_class.module_addr`(`lib/patchbay_stage/patchbay_first_class.ml:136-150`, 14개 생성자)를 hard cut 한다. task-4486 1층이 이 타입을 그대로 쓴다. 그래서 생성자 삭제는 그 층이 병합된 뒤 그 위로 rebase 해서 넣는다.
+
+### 7.5 진척
+
+[RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2 가 깨울 때 보는 「진척」이다. 이 목록은 빈 고리를 멈추는 브레이크다. Keeper 가 일을 잘했는지 재는 값이 아니다.
+
+- Keeper `K` 의 진척 digest 는 `K` 가 새 내용을 남길 때만 바뀐다: `progress[K] := sha256(progress[K], 종류, ref id, 내용 digest)`.
+- 같은 내용은 두 번 세지 않는다. `(K, 종류, ref id)` 마다 마지막 내용 digest 를 엔진 상태에 둔다. 새 내용이 그 값과 같으면 진척이 아니다.
+- 진척으로 세는 것은 넷이다.
+  1. `K` 가 제출·완료한 Task(`task_submitted`, `task_done`). 내용은 `Task_ref.revision_digest` 다. 이 값은 전이 내용의 Task 메모(notes)까지 묶으므로 메모만 바꿔도 센다.
+  2. `K` 가 기록한 Goal 측정. 내용은 측정값과 증거다.
+  3. `K` 가 쓴 Board 글. 내용은 글 행의 `sha256` 이다.
+  4. `K` 의 `request_complete`. 그 Goal 에 대한 `K` 의 바로 앞 요청과 증거가 다를 때만 센다.
+- Board 댓글, 도구 호출, 턴 시작·끝, 그 밖의 Goal 단계 전이는 진척이 아니다.
+- 그룹 `G` 의 진척은 구성원 진척을 Keeper 이름순으로 묶은 digest 다.
+- 이 목록 밖에만 결과를 남기는 Keeper 도 있다. 예: GitHub 에만 커밋과 PR 을 남기는 Keeper. 이 Keeper 는 `turn_closed` 고리에서 한 바퀴 뒤 막힌다. 고리를 계속 돌리려면 Task 메모나 측정을 남긴다.
+
+진척을 넣는 때:
+
+- 진척은 그것을 커밋한 호출 안에서 엔진에 바로 넣는다. Task 전이, Board 글, `transact_goal` 안의 측정, Goal 전이 안의 `request_complete` 가 그렇다. 그래서 그 턴의 `turn_closed` 를 라우팅할 때 진척은 이미 들어와 있다.
+- 진척 넣기는 엔진 상태의 진척 칸만 쓴다. 봉투를 라우팅하지 않고 Goal 저장소를 읽지 않는다. 잠금 순서는 Goal 잠금 → 엔진 잠금이다. 엔진은 Goal 잠금을 잡지 않는다.
+- 진척 넣기가 실패해도 삼키지 않는다. 커밋은 그대로 두고, 실패를 엔진 상태 오류로 남긴다. 랙은 그것을 `Query.patchbay.stateError` 로 보인다. 지금 이 칸은 상태 파일을 읽지 못한 오류만 담는다.
+
+### 7.6 사건 id
+
+- 패치베이 사건 id 는 `pb-<부팅 nonce>-<prefix>-<n>` 이다. nonce 는 부팅마다 새로 뽑는 16자리 hex 다. 재시작해도 같은 id 가 다시 나오지 않는다.
+- Goal 원장 봉투는 원장의 `event_id` 를 그대로 쓴다.
+
+### 7.7 carry 전달
+
+- `wake = "carry"` 케이블이 남긴 영수증은 대상 Keeper 의 다음 턴 문맥이 읽는다.
+- 문맥에는 포인터만 넣는다. 출발 잭, 케이블 id, ref 의 `kind`·`id`·`revision_digest` 다. 원문은 넣지 않는다(§3 의 「원문 금지」).
+- 영수증은 그것을 실은 턴이 성공으로 끝날 때 소비했다고 표시한다. 표시한 영수증은 다시 싣지 않는다.
+- 같은 턴 안에서 문맥을 다시 만들면(예: provider 거절 뒤) 영수증을 다시 싣는다. 턴이 실패하면 표시하지 않고 다음 턴에 다시 싣는다.
+
+### 7.8 엔진 상태 v3
+
+- `patchbay-state.json` 은 v3 이다.
+- 더하는 칸:
+  - Keeper 진척과, `(Keeper, 종류, ref id)` 마다 마지막 내용 digest(§7.5).
+  - Goal 마다 사람이 낸 마지막 단계 행의 `event_id`(§7.3).
+  - Goal 원장 cursor: byte 위치와 마지막 행의 `event_id`(§7.3).
+  - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2).
+  - 케이블마다 아직 턴으로 돌지 않은 깨우기 표시(같은 §6.2).
+  - 라우팅이 만들고 아직 보내지 않은 효과. cursor 와 같은 쓰기로 저장하고, 보낸 뒤 지운다. 그래서 cursor 를 옮긴 뒤 죽어도 깨우기를 잃지 않는다.
+- 지우는 칸: `turn_feedback_digests`.
+- v2 파일은 읽지 않고 오류로 거절한다(hard cut). changelog 에 Fresh state required 로 적는다.
+- v2 와 같이 버리는 것: 대기 중인 `group_inboxes` 와 반쯤 찬 `join_arrivals` 도 사라진다. carry 영수증 파일(`<config_root>/patchbay-carry/`)도 끊는다. 영수증에 소비 표시가 생기므로 빈 상태에서 시작한다.
+- validate-stores 가 `patchbay-state.json` 을 검사하기 시작한다. 지금은 보지 않는다(`bin/deployment_preflight_helper.ml` `validate_stores`).
+- v2 파일을 둔 채 새 빌드를 띄우면 이렇게 보인다.
+  - 서버는 뜬다. 사건마다 `patchbay_runtime: <label> emit_trigger failed` 경고가 남고, 케이블은 울리지 않는다(`lib/patchbay_runtime.ml:878-883`).
+  - 랙에는 `Query.patchbay.stateError` 로 보인다.
+  - `<config_root>/patchbay-state.json` 과 `<config_root>/patchbay-carry/` 를 지우면 빈 v3 상태에서 시작한다.
+
+### 7.9 서버가 내는 패치 템플릿
+
+- 템플릿 파일은 `config/patch-templates/<id>.toml` 이고 바이너리에 같이 들어간다.
+- 템플릿은 패치와 같은 파서(`Patchbay_toml`)로 읽는다. 시험이 모든 템플릿을 그 파서와 그래프 검사에 통과시킨다.
+- 템플릿에는 통과 이력(digest, 마지막 시각, Join 진행)이 없다. 그 값은 엔진 상태에만 있다.
+- `Query.patchbay.templates` 가 템플릿을 내린다. 대시보드는 템플릿 목록을 따로 들지 않는다.
+- 이 개정이 더하는 GraphQL 표면(§7.2 `produced`, §7.9 `templates`, §7.11 `Goal.measurements`)은 task-4486 의 id 권고를 따른다. `Node` 가 아닌 새 타입에 `id: String` 을 두지 않는다. 실체면 `Node` 를 구현하고, 아니면 `templateId` 처럼 이름 붙인 id 를 쓴다([RFC-a-client-asks-by-name-and-the-shape-is-written-once.md](RFC-a-client-asks-by-name-and-the-shape-is-written-once.md) §3.7).
+
+### 7.10 Goal 판정 알림을 패치베이로 옮긴다
+
+지금은 검증 판정으로 Goal 단계가 바뀌면 `[goal_verdict]` 줄을 모든 Keeper 대화 기록에 붙인다. `goals.json` 의 `pending_notifications`, 전달 잠금, 60초 재시도가 이 일을 한다. Keeper 를 깨우지는 않는다.
+
+바꾼 뒤:
+
+1. 거절 이유는 Keeper 가 턴마다 읽는 Goal 블록에 이미 있다. 새 읽기나 칸은 더하지 않는다.
+   - 검증이 거절하면 이유가 `last_review_note` 에 들어간다(`lib/workspace_goals.ml` `goal_after_proof`).
+   - 기준이 바뀌면 지워진다(`lib/goal/goal_store.ml:890-892`).
+   - Keeper 프롬프트는 이 값을 「Latest review」 줄로 보인다(`lib/keeper/keeper_unified_prompt.ml:449-455`).
+2. 모든 Keeper 에게 보내던 알림을 지운다. `pending_notifications`, 전달 잠금, 재시도도 같이 지운다. 60초 정비 단계는 감사 기록 옮기기(`pending_events` → `goal_events.jsonl`)를 다시 하는 일만 한다.
+   - 서버 등록(`lib/server/server_bootstrap_loops.ml` `goal_notification_backend`)과 blob 정리 범위의 잠금 항목(`lib/server/server_tool_blob_scope.ml:159`)도 지운다.
+   - 감사 기록 옮기기는 이 잠금을 쓰지 않고 `goals.json` 잠금을 쓴다. 그래서 남은 `.masc/goal-notification-delivery.lock` 은 changelog 의 Fresh state required 에 적고, validate-stores 가 알린다.
+   - 옛 `goals.json` 에 남은 `pending_notifications` 키는 decoder 가 읽지 않는다. 최상위 키는 이름으로 골라 읽기 때문이다(`lib/goal/goal_document.ml:365-424`). 다음 쓰기에서 빠진다.
+3. 누구를 깨울지는 패치가 정한다. 예: `goal:<id>.out.executing -> keeper:<K>.in.inbox`.
+
+바뀌는 것:
+
+- 전달 방식이 받는 사람마다 확인(ack)하고 다시 보내던 것에서, 케이블마다 많아야 한 번으로 바뀐다.
+- 증명 통과는 Keeper 에게 닿지 않는다. 통과한 Goal 은 `Awaiting_confirmation` 인데, Goal 블록은 `Executing`·`Verifying` 만 보인다(`Goal_phase.admits_self_directed_progress`). workspace 알림 행(`Workspace_broadcast.broadcast_once`)도 사라진다.
+- 알림이 사라지면 Keeper 는 케이블이 알려 줄 때만 통과를 안다. 예: `goal:<id>.out.awaiting_confirmation -> keeper:<K>.in.inbox`.
+- 운영자는 지금처럼 Goals 탭에서 단계와 「최근 전환 메모」를 본다.
+
+Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재시도·취소, Candle 지급, 화면 갱신이다. 케이블 하나가 빠졌다고 Goal 이 멈추면 안 되기 때문이다.
+
+### 7.11 Goal 측정 사건
+
+- 측정을 기록하면 원장에 `measured` 행이 붙는다. 행에는 `measurement_id`, `goal_id`, `criterion_revision`, `observed_value`, `evidence`, `actor`, `recorded_at` 가 있다.
+- `measured` 사건은 측정 행을 쓰는 Goal 트랜잭션 안에서 `goals.json` `pending_events` 에 넣는다. 측정 기록은 지금도 `transact_goal` 안에서 `goal_measurements.json` 을 쓴다(`lib/goal/goal_measurement.ml:220-262`).
+- 대기열을 하나만 두므로 원장의 행 순서가 커밋 순서와 같다.
+- `goal_measurements.json` 에는 새 칸이 없다. 스키마는 version 1 그대로이고, 지우는 것도 없다.
+- 지금 `transact_goal` 은 Goal 행이 그대로면 아무것도 쓰지 않는다(`lib/goal/goal_store.mli:312-319`). `measured` 사건이 있으면 Goal 행이 그대로여도 `goals.json` 을 쓴다.
+- 측정 행을 먼저 쓴다. 두 쓰기 사이에 죽으면 최신 값은 남고 이력 행은 빠진다.
+- 기록한 호출이 바로 원장에 옮긴다. 60초 정비 단계는 실패한 옮기기만 다시 한다(§7.3).
+- 측정 저장소는 지금처럼 Goal 마다 최신 한 행이다. 이력은 원장에서 읽는다(GraphQL `Goal.measurements`).
+
+### 7.12 단계
+
+| 스택 | 내용 |
+|---|---|
+| G | 판정 알림 삭제(§7.10-2) → `pending_notifications` 삭제 → 단계 행 정리와 `goal_criterion_reviewed` → `measured` 행(§7.11) |
+| A | Goals 탭: 측정·증거 링크·확인한 사람 → 측정 이력 → 검증 실행 Node 와 목록 |
+| P | 생산자 목록(§7.2) → 주소 집합(§2.2) → 사건 id·그룹 `all_idle`(§7.6) → 엔진 상태 v3·진척·§6.2(§7.5, §7.8) → Goal 원장 생산자(§7.3) → Board·도구 `called` 생산자 → carry 전달(§7.7) → 대시보드 프리셋·따라해보기 정리와 잭 삭제(§7.4) |
+| B·C | 템플릿을 서버로(§7.9), 대시보드 프리셋의 가짜 통과 이력 삭제 |
+
+- P 의 진척 층은 진척을 커밋한 호출에서 바로 넣는다(§7.5). 원장을 따라잡아 진척을 얻지 않는다.
+- P 의 §6.2 층 시험은 ref 없는 봉투가 닫는 고리 둘을 돈다.
+  - 도구 `succeeded` 가 그 도구를 부른 Keeper 를 다시 깨우는 고리.
+  - `turn_closed` 와 도구 사건을 받는 Join 이 풀려 같은 Keeper 를 깨우는 고리.
+  - 진척이 없으면 한 바퀴 뒤 막히고 `out.stalled` 는 한 번만 울린다. 사건보다 먼저 진척을 남기면 계속 돈다.
+- 잭 삭제 층은 task-4486 1층 위로 rebase 해서 넣는다. `schedule:` 삭제는 Add-on 사슬을 바꾼 뒤다(§7.4).
+
+### 7.13 남는 것
+
+- 포트별 `produced_ref_kinds` 가 실제보다 넓다. 도구 사건과 `turn_closed` 는 ref 를 싣지 않는데 모든 kind 를 낸다고 적혀 있다.
+- Pause·Resume·Block·Unblock 에 적은 메모는 `last_review_note` 를 덮는다(`lib/workspace_goals.ml:1214-1217`). 거절 → 메모 있는 Pause → Resume 이면 Goal 블록은 메모를 보이고 거절 이유는 사라진다. 판정은 검증 원장에 남는다.
+- Goal 블록의 그 줄에는 판정 결과 낱말, 시각, 기준 리비전이 없다(`config/prompts/keeper.md:157-158`). Drop 이유와 Pause·Reopen 메모도 같은 줄을 쓴다.

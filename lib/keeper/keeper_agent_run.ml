@@ -2513,7 +2513,7 @@ let run_turn
                        Equal bytes on a different request do not bind this capture. *)
                     Some node_id
                   else None
-                | Yielded_to_durable_stimulus _ | InputRequired _ -> None)
+                | Yielded_to_durable_stimulus _ | Rolled_over _ | InputRequired _ -> None)
              | Ok _, _ | Error _, _ -> None in
            let write () = Keeper_provider_input_snapshot.write_best_effort
              ~config

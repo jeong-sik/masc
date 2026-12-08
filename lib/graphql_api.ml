@@ -48,6 +48,7 @@ type cache_stats_snapshot = {
 let max_query_depth = 16
 let planning_cache_ttl_s = 60.0
 let harness_health_cache_ttl_s = 60.0
+let harness_health_cache_max_entries = 64
 
 (* ------------------------------------------------------------------------- *)
 (* Declarative field / Node-type permission table (RFC #57418 §3.2 & §6.3)   *)
@@ -4128,6 +4129,49 @@ let rec atomic_update_harness_health_cache f =
       if not (Atomic.compare_and_set harness_health_cache cur next) then
         atomic_update_harness_health_cache f
 
+let is_harness_health_entry_live ~now (entry : cached_harness_health_entry) =
+  now >= entry.hh_cached_at
+  && now -. entry.hh_cached_at <= harness_health_cache_ttl_s
+
+let insert_bounded_harness_health_cache ~now
+    (key : Harness_health_cache_key.t)
+    (entry : cached_harness_health_entry) entries =
+  let live_entries =
+    HarnessHealthCacheMap.filter
+      (fun _ e -> is_harness_health_entry_live ~now e)
+      entries
+  in
+  let with_entry = HarnessHealthCacheMap.add key entry live_entries in
+  let rec trim_to_max map =
+    if HarnessHealthCacheMap.cardinal map <= harness_health_cache_max_entries
+    then map
+    else
+      let victim =
+        HarnessHealthCacheMap.fold
+          (fun k e best ->
+            if Harness_health_cache_key.compare k key = 0 then best
+            else
+              match best with
+              | None -> Some (k, e)
+              | Some (best_k, best_e) ->
+                  let cmp_ts =
+                    Float.compare e.hh_cached_at best_e.hh_cached_at
+                  in
+                  if
+                    cmp_ts < 0
+                    || (cmp_ts = 0
+                        && Harness_health_cache_key.compare k best_k < 0)
+                  then Some (k, e)
+                  else best)
+          map None
+      in
+      match victim with
+      | None -> map
+      | Some (victim_k, _) ->
+          trim_to_max (HarnessHealthCacheMap.remove victim_k map)
+  in
+  trim_to_max with_entry
+
 let invalidate_harness_health_cache ?base_path () =
   atomic_update_harness_health_cache (fun cur ->
       let hhc_entries =
@@ -5001,10 +5045,7 @@ let schema : ctx Schema.schema =
                     HarnessHealthCacheMap.find_opt key
                       (Atomic.get harness_health_cache).hhc_entries
                   with
-                  | Some entry
-                    when now >= entry.hh_cached_at
-                         && now -. entry.hh_cached_at
-                            <= harness_health_cache_ttl_s ->
+                  | Some entry when is_harness_health_entry_live ~now entry ->
                       Ok entry.hh_snapshot
                   | Some _ | None ->
                       Ok
@@ -5024,7 +5065,8 @@ let schema : ctx Schema.schema =
                                      {
                                        hhc_gen = cur.hhc_gen;
                                        hhc_entries =
-                                         HarnessHealthCacheMap.add key
+                                         insert_bounded_harness_health_cache
+                                           ~now:read_started_at key
                                            {
                                              hh_cached_at = read_started_at;
                                              hh_snapshot = snapshot;

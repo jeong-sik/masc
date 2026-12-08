@@ -2153,6 +2153,100 @@ let test_harness_health_validation_and_cache () =
         (4, 1)
         (read_counts ()))
 
+let test_harness_health_cache_bounded_eviction () =
+  with_workspace @@ fun ~base_path ~config ->
+  Graphql_api.invalidate_harness_health_cache ();
+  let open Yojson.Safe.Util in
+  let query =
+    {|query HarnessHealthCacheBound($since: String, $until: String) {
+        harnessHealth(since: $since, until: $until) {
+          generatedAt
+          calibration {
+            totalVerdicts
+          }
+        }
+      }|}
+  in
+  let module Review = Masc.Task.Anti_rationalization in
+  let record_sample task_id notes =
+    let req : Review.review_request =
+      {
+        task_title = "title-" ^ task_id;
+        task_description = "desc";
+        task_id;
+        completion_notes = notes;
+        agent_name = "producer-a";
+        evidence_refs = [];
+        evidence_images = [];
+      }
+    in
+    let result : Review.review_result =
+      {
+        verdict = Some (Review.Approve "ok");
+        evaluator_runtime = "judge-rt";
+        generator_runtime = Some "prod-rt";
+        evaluator_execution = None;
+        gate = Review.Structured_tool;
+        fallback_reason = None;
+        retryable_runtimes = [];
+        model_absent_runtimes = [];
+      }
+    in
+    Masc.Eval_calibration.record_verdict ~base_path ~task_id ~req ~result ()
+  in
+  record_sample "task-hh-b1" "notes-b1";
+  record_sample "task-hh-b2" "notes-b2";
+  let read_window ?variables_json () =
+    let resp =
+      exec_ok ~config ~allow_mutations:false ?variables_json query
+    in
+    Alcotest.(check bool) "no errors" true (member "errors" resp = `Null);
+    let hh = resp |> member "data" |> member "harnessHealth" in
+    ( hh |> member "generatedAt" |> to_float
+    , hh |> member "calibration" |> member "totalVerdicts" |> to_int )
+  in
+  let wide_vars =
+    `Assoc
+      [ ("since", `String "2020-01-01")
+      ; ("until", `String "2099-12-31")
+      ]
+  in
+  (* Query unbounded (None, None) first: earliest timestamp and smallest key
+     under Option.compare (None < Some _), so eviction is deterministic even
+     when hh_cached_at floats tie inside a tight loop. *)
+  let _, initial_unbounded = read_window () in
+  Alcotest.(check int) "initial unbounded count" 2 initial_unbounded;
+  (* 63 distinct valid single-day windows in non-leap year 2025:
+     Jan (31) + Feb (28) + Mar 1..4 (4) = 63. *)
+  let past_dates =
+    List.concat
+      [ List.init 31 (fun i -> Printf.sprintf "2025-01-%02d" (i + 1))
+      ; List.init 28 (fun i -> Printf.sprintf "2025-02-%02d" (i + 1))
+      ; List.init 4 (fun i -> Printf.sprintf "2025-03-%02d" (i + 1))
+      ]
+  in
+  Alcotest.(check int) "63 distinct past dates" 63 (List.length past_dates);
+  List.iter
+    (fun day ->
+      let vars = `Assoc [ ("since", `String day); ("until", `String day) ] in
+      let _, count = read_window ~variables_json:vars () in
+      Alcotest.(check int) ("past day " ^ day ^ " count") 0 count)
+    past_dates;
+  (* 64th distinct bounded window (65th total insert) evicts (None, None)
+     while retaining the newly inserted wide window at totalVerdicts = 2. *)
+  let wide_gen_at, initial_wide = read_window ~variables_json:wide_vars () in
+  Alcotest.(check int) "initial wide window count" 2 initial_wide;
+  record_sample "task-hh-b3" "notes-b3";
+  let cached_wide_gen_at, cached_wide =
+    read_window ~variables_json:wide_vars ()
+  in
+  Alcotest.(check int) "wide window remains cached after eviction" 2 cached_wide;
+  Alcotest.(check (float 0.0)) "wide window preserves generatedAt"
+    wide_gen_at cached_wide_gen_at;
+  let _, refreshed_unbounded = read_window () in
+  Alcotest.(check int) "evicted unbounded key recomputes with new verdict" 3
+    refreshed_unbounded
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -2209,6 +2303,8 @@ let () =
             `Quick test_harness_health_query
         ; test_case "strict YYYY-MM-DD validation, one-sided bounds, TTL cache, observer invalidation"
             `Quick test_harness_health_validation_and_cache
+        ; test_case "bounded 64-entry cache deterministically evicts oldest entry"
+            `Quick test_harness_health_cache_bounded_eviction
         ] )
     ; ( "auth"
       , [ test_case "permission set narrowing denies planning, goals, keeperGroups, and node"

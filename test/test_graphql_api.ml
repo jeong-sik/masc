@@ -3319,7 +3319,7 @@ let test_patchbay_query_and_state_error () =
   let state_path = Filename.concat config_root "patchbay-state.json" in
   let valid_state_json =
     {|{
-        "version": 1,
+        "version": 2,
         "next_seq": 3,
         "join_arrivals": [
           {
@@ -3331,7 +3331,7 @@ let test_patchbay_query_and_state_error () =
                 "slot": "build",
                 "envelope": {
                   "event_id": "ev-1",
-                  "source": { "kind": "domain", "source": "tasks" },
+                  "source": "domain:tasks",
                   "subject_key": "task-1",
                   "fact": { "kind": "task_submitted" },
                   "refs": [
@@ -3363,7 +3363,7 @@ let test_patchbay_query_and_state_error () =
                 "group_id": "reviewers",
                 "envelope": {
                   "event_id": "ev-2",
-                  "source": { "kind": "tool", "name": "masc_transition" },
+                  "source": "tool:masc_transition",
                   "subject_key": "task-1",
                   "fact": { "kind": "tool_succeeded", "tool_name": "masc_transition" },
                   "refs": [],
@@ -4209,7 +4209,7 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
      exclude_actor = false\n";
   write_raw (Filename.concat config_root "patchbay-state.json")
     {|{
-        "version": 1,
+        "version": 2,
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],

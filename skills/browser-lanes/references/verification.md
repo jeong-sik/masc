@@ -12,7 +12,7 @@
 | 탭을 조작했다 | open_tab 전후 목록, 실제 id, 특정 탭 close 뒤 남은 목록 |
 | 화면을 판독했다 | 캡처 artifact와 그 artifact를 사용한 이미지 분석 호출 |
 | 파일을 전송했다 | 실제 입력 파일과 수신 파일의 바이트·해시, 제출 호출과 수신 시점 |
-| 브라우저를 종료했다 | 자신의 close 결과와 후속 세션/driver 상태 |
+| Space를 끝냈다 | `finish_space` 영수증과 그 뒤 `list_spaces`의 Space 목록 |
 
 실측에서는 source commit·실행 파일 hash·runtime instance를 기록하고 도중 변경을
 구분한다. model tool call의 시작·종료·실제 인자·오류·artifact를 연결한다.

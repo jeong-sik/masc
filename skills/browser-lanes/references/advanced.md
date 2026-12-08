@@ -17,7 +17,7 @@ alert/confirm/prompt를 여는 클릭은 실제로 대화상자를 연 뒤 오�
 그때는 `BrowserRead mode=dialog`로 현재 대화상자를 확인한다.
 `BrowserAct accept_dialog` 또는 `dismiss_dialog`를 사용하며 prompt 입력은
 `accept_dialog`의 `text`로 전달한다. 처리 후 페이지에서 결과를 확인한다.
-`BrowserTabs list_tabs`의 해당 탭 행이 `dialog`(`type`, `message`, prompt면 `defaultValue`)를
+BrowserTabs의 해당 탭 행이 `dialog`(`type`, `message`, prompt면 `defaultValue`)를
 싣고, `accept_dialog`·`dismiss_dialog`는 에이전트가 연 페이지에서 한다.
 사용자가 쓰는 탭의 대화상자는 사용자가 답한다. 연결 전에 이미 열려 있던 대화상자는 목록에 나오지 않는다.
 ego에서는 클릭·키 입력이 대화상자를 열면 그 영수증에 `dialog`가 바로 온다. fill처럼 페이지 스크립트로 하는 입력이
@@ -64,5 +64,3 @@ ego 연결은 그 연결이 한 번이라도 다룬 agent 페이지(연 탭 포�
 그 시각이다. 그 전의 다운로드는 목록에 없을 수 있다.
 완료는 클릭·파일명·디렉터리가 아니라 반환된 상태로 판단한다. 완료 상태와 파일 증거가
 다르면 그대로 보고한다. 끝난 파일은 사용자의 다운로드 폴더가 아니라 `artifact`로 온다.
-
-공식 계약: [CSS selector의 escape](https://developer.mozilla.org/en-US/docs/Web/API/Document/querySelectorAll).

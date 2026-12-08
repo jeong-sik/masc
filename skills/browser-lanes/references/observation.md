@@ -39,6 +39,7 @@ documentId/nodeId를 그대로 쓴다. ref가 필요하면 같은 탭의 새 sna
 | method | 필드 |
 |---|---|
 | click, dblclick, hover | selector |
+| clickAndWaitForPopup | selector, 선택적 popupOptions(popup을 기다리는 timeout); 뒤 step은 popup에서 실행 |
 | dragAndDrop | selector, destination: 관측한 native locator |
 | mouse.click, mouse.move | x, y: 관측한 CSS 픽셀 좌표 |
 | mouse.wheel | x, y: 수평·수직 delta; 같은 호출에서 먼저 관측한 scroll container로 move/click |
@@ -51,12 +52,13 @@ documentId/nodeId를 그대로 쓴다. ref가 필요하면 같은 탭의 새 sna
 | keyboard.press | key |
 | selectOption | selector, selectionJson: string/object/array/null 선택값을 담은 JSON 문자열 |
 | goto | url: 절대 HTTP(S) 주소 |
-| waitForURL | url: SDK의 문자열/glob |
+| waitForURL | url: SDK의 문자열/glob, 또는 urlRegex |
 | waitForSelector | selector, state: attached/detached/visible/hidden |
 | waitForLoadState | 선택적 state: domcontentloaded/load/networkidle; 생략 시 SDK 기본값 |
 | evaluate | source, 선택적 argumentJson |
 | waitForFunction | source, 선택적 argumentJson |
 | fetch | url: HTTP(S) 절대 주소 또는 페이지 상대 주소 |
+| download.cancel | downloadId: `mode=downloads`가 돌려준 진행 중 다운로드의 ID |
 | url, title, info | 없음; native Page 상태를 step receipt로 반환 |
 | snapshot | 선택적 options: scope, root, includeActionMarks, includeStableLocator |
 | events | 없음; SDK 프로세스의 해당 Page 이벤트 버퍼를 읽고 비움 |
@@ -73,7 +75,7 @@ selectOption의 `selectionJson` 예시는 `"{\"label\":\"Beta\"}"`이며 `{value
 실행은 기존 호스트 권한과 명시적 취소를 따른다.
 
 `keyboard.type`·`keyboard.press`는 `options.delay`를 받는다. `evaluate`·`keyboard.insertText`·
-`keyboard.paste`·`url`·`title`·`info`·`events`·`waitForTimeout`은 options를 받지 않는다.
+`keyboard.paste`·`download.cancel`·`url`·`title`·`info`·`events`·`waitForTimeout`은 options를 받지 않는다.
 `label` 옵션은 포인터 동작에만 넣는다.
 현재 포커스가 입력 대상을 정하므로
 앞에서 관측한 selector로 `focus`를 실행한다. `keyboard.insertText`는 문자열을 직접 넣고,
@@ -182,7 +184,7 @@ BrowserRead `mode=regions`는 화면의 의미 영역을 관측한다. 반환된
 
 ## 관측하고 조작하기
 
-- Ego 이외의 연결에서는 다음 결정에 필요한 정보를 정한다. 내용 확인은 `mode=text`, 화면 안의 조작 대상과
+- snapshot 말고 다른 읽기는 다음 결정에 필요한 것으로 고른다. 내용 확인은 `mode=text`, 화면 안의 조작 대상과
   참조는 지원되는 `mode=scene`, 추가 컨트롤 정보는 `mode=elements`로 읽는다.
   셋 중 그 결정에 필요한 mode만 호출한다. `truncated=true`이면 scope나 한도를 바꿔
   다시 읽는다. 잘림 원인이 출력 한도이면 스키마가 허용하는 더 큰 maxChars로
@@ -195,12 +197,10 @@ BrowserRead `mode=regions`는 화면의 의미 영역을 관측한다. 반환된
   재배치되어도 같은 요소를 가리키며, 교체·새로고침으로 참조가 만료되면 다시 관측한다.
   scene은 top document의 DOM 순서와 사각형이다. 가림·iframe·shadow tree 전체를
   증명하지 않는다. 필요한 추가 문맥은 screenshot 또는 [고급 조작](advanced.md)으로 확인한다.
-- 스키마에 있는 mode라도 선택한 live 연결이 지원하지 않을 수 있다.
-  `unsupported live browser verb`이면 그 연결의 기능 불일치를 남기고 지원되는
-  관측으로 이어간다. 같은 mode는 연결 기능이 바뀐 근거가 있을 때 다시 시도한다.
 - selector는 같은 탭·프레임에서 반환된 **디코딩된 문자열 그대로** 사용한다.
   `>`와 따옴표, 기존 CSS escape를 보존한다. JSON 표시용 escape는 selector 값의
-  일부가 아니고, 값에 든 backslash는 CSS escape다.
+  일부가 아니고, 값에 든 backslash는 CSS escape다
+  ([CSS selector의 escape](https://developer.mozilla.org/en-US/docs/Web/API/Document/querySelectorAll)).
   긴 `nth-of-type` 경로가 실패하면 같은 프레임을 다시 관측해 새 selector를 받는다.
 - CSS selector는 문서에서 하나뿐인 id(`#…`)가 있으면 거기서 시작한다. 그 앞부분을
   elements 의 `within` 에 그대로 넘기면 그 영역의 컨트롤만 다시 읽는다.
@@ -210,8 +210,8 @@ BrowserRead `mode=regions`는 화면의 의미 영역을 관측한다. 반환된
   별개의 동작이다.
 - `page_url_changed`로 거절되면 현재 URL과 대상을 다시 관측한다. 새 expectedUrl은
   그 관측이 돌려준 URL이다.
-- 조작 후 다시 읽어 실제 결과를 확인한다. Ego의 대상 오류는 새 snapshot으로,
-  다른 연결은 같은 프레임의 scene 또는 elements로 대상을 다시 고른다.
+- 조작 후 다시 읽어 실제 결과를 확인한다. ref 대상의 오류는 새 snapshot으로,
+  scene·elements로 고른 대상은 같은 프레임의 scene 또는 elements로 다시 고른다.
   재호출은 관측이나 입력이 바뀐 뒤에 한다.
 - 카드사·옵션 선택은 글자 text보다 관측된 control을 고른다. 숨겨진 native
   radio/checkbox에는 연결된 label이 control로 나타나며 `checked`는 연결된 입력의
@@ -230,9 +230,6 @@ BrowserRead `mode=regions`는 화면의 의미 영역을 관측한다. 반환된
 `set_viewport`는 `expectedUrl`과 함께 `width`·`height`(100~4096 CSS px)를 같이 주면 그 탭의 viewport 크기를 바꾼다.
 둘 다 빼면 브라우저 원래 크기로 돌아간다.
 바꾼 뒤에는 screenshot을 다시 찍는다.
-`hover_at`이 `live_transport_unsupported`로 거절되면 `references/connection.md`의
-같은 항목대로 한다. 필요한 조작을 지원하는 현재 페이지의 관측된 컨트롤이 있으면
-요청 범위 안에서 사용하고, 그렇지 않으면 미수행 상태를 남긴다.
 
 마우스를 올려야 나타나는 컨트롤(예: 메시지 줄의 리액션 버튼)은 연결 하나에서
 이 순서로 한다. 올리기 전에 읽은 목록에 그 컨트롤이 없는 것은 정상이다.
@@ -242,8 +239,6 @@ BrowserRead `mode=regions`는 화면의 의미 영역을 관측한다. 반환된
 3. `mode=elements`나 `mode=scene`, 새 screenshot으로 나타난 컨트롤을 확인한다.
 4. 새 screenshot의 `viewport`와 그 컨트롤 위의 `point`로 `click_at` 한다.
 5. 다시 읽어 결과를 확인한다.
-
-그 연결이 `hover_at`을 `live_transport_unsupported`로 거절하면 이 일은 할 수 없다. 운영자에게 알린다.
 
 화면 확인이 필요하면 관측된 `tabId`로 `BrowserRead mode=screenshot`을 호출한다.
 현재 런타임에 `keeper_image_read`가 제공되면 Keeper 응답의 이미지 `artifact`를
@@ -257,4 +252,4 @@ BrowserRead `mode=regions`는 화면의 의미 영역을 관측한다. 반환된
 다음 행동에 필요한 대상과 참조를 확보했다면 artifact를 끝까지 읽기 전에 그 행동으로
 넘어간다. 특정 대상을 찾았다는 것과 페이지 전체를 확인했다는 것은 다르다.
 `maxChars`는 text·scene·regions·snapshot의 글자 수 한도다. elements는 `within`으로
-줄인다. 현재 live elements는 긴 selector를 포함하므로 작은 maxChars로도 큰 artifact가 나올 수 있다.
+줄인다. elements 응답은 긴 selector를 담아 클 수 있다.

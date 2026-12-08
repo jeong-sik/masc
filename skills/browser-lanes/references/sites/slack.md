@@ -6,7 +6,7 @@ Slack Web에서 채널을 찾거나 메시지를 수집할 때 browser-lanes 본
 
 ## 사이트 지침과 도구를 필요할 때 합친다
 
-현재 BrowserRead 스키마에 `regions`와 `scope`가 있으면 먼저 의미 영역을 읽고,
+먼저 `mode=regions`로 의미 영역을 읽고,
 실제 메시지 영역의 documentId/nodeId로 `mode=scene`의 scope를 지정한다.
 채널 목록과 메시지 영역은 각 영역의 scope로 따로 읽는다. 영역은
 목록의 고정 순번이나 추정된 DOM id가 아니라 반환된 이름·역할·내용으로 고른다.
@@ -33,9 +33,9 @@ workspace·채널 제목·메시지가 요청 대상임을 확인한 뒤 현재 
 이미 관측한 clientId/tabId와 workspace를 이어 쓴다. 연결이 유효하고 목적지가
 확인돼 있으면 그 탭을 바로 읽는다.
 
-채널로 이동하려면 현재 화면의 채널 링크나 채널 선택기를 찾는다. 목적 채널이
-텍스트에 보이는 것만으로 클릭 참조가 확보된 것은 아니다. 지원되는 scene에서
-대상의 documentId/nodeId를 얻거나 elements의 반환 selector를 그대로 쓴다.
+채널로 이동하려면 현재 화면의 채널 링크나 채널 선택기를 찾는다. 클릭 대상은
+snapshot의 ref, 보이는 글이나 role·이름으로 고른 `target`, scene의 documentId/nodeId,
+elements가 돌려준 selector 가운데 하나로 준다.
 현재 관측에 목적 채널 링크가 없다면 채널 선택기의 입력과 결과 목록을 읽는다.
 입력 후 나타난 실제 후보를 선택하고 채널 제목·URL로 도착을 확인한다.
 `#채널명` selector는 채널 이름이 아니라 같은 값의 DOM id를 찾는다.

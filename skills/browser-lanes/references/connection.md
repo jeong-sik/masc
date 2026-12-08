@@ -24,30 +24,16 @@ sandbox를 보여 준다.
   - `no_live_client`: 이 lane에 연결된 브라우저가 없다. `inventoryIssues`에 사용자 소유나
     사라진 Space가 있으면 `take_over`(lane=live)로 되찾는다. 없으면 `open_space`로 내 Space를
     열어 본다. 운영자가 붙인 ego 설치가 돌지 않으면 그 호출도 거절되고, 그때는 운영자에게 알린다.
-  - `live_transport_unsupported`: 고른 연결(`clientId`, `transport`)이 그 일
-    (`capability`)을 못 한다. `mode=snapshot`
-    (ego 자신의 접근성 트리와 ref)과 click·fill 의 `target`(그 ref, 또는 role·이름이나
-    보이는 글로 고른 대상)을 쓸 수 있다. `ego_task_space`
-    연결은 읽기(`mode=text`·`elements`·`scene`·`screenshot`), `open_tab`, `close_tab`, `back`·`forward`·`reload`, `accept_dialog`·`dismiss_dialog`,
-    `hand_off`·`take_over`, `upload`(`selector` 의 파일 입력, 또는 `opener` 로 뜨는 파일 선택 창),
-    `mode=downloads`, `BrowserGoto`,
-    그리고 click·`click_at`·`double_click`·hover·`drag_to`·`scroll`·`scroll_at`·fill·
-    `select_option`·`follow_link`·`type_text`·`press_key` 를 한다. `drag_to` 는 셀렉터 하나를
-    다른 셀렉터 위로 SDK 의 `dragAndDrop` 으로 끌고, 영수증에 `dialog` 가 없으면 입력이
-    풀린 것으로 본다.
-    프레임은 snapshot 으로
-    다룬다: snapshot 이 iframe 내용을 ref 와 함께 담고, 그 ref 나 role·글 `target` 으로
-    프레임 안을 누르고 채운다. `press_key` 는
-    이름 있는 키와 ASCII 문자만 누르고, 다른 글자는 `type_text` 로 친다. 이동·닫기·
-    입력은 그 공간에서 에이전트가 연 페이지만 한다(첫 페이지 `p1` 포함). 그 공간에서
-    운영자가 연 탭은 목록에는 나오지만 읽거나 옮기거나 누르면 거절된다. 로그인이
-    필요한 사이트는 `open_tab` 으로 그 주소를 열고 읽는다.
-    로그인 화면이나 캡차처럼 사람이 해야 하는 단계가 나오면 아래 로그인 인계를 따른다.
-    그 일을 하는 다른 연결이 있으면 그 clientId로 탭 목록과 페이지를 다시
-    읽은 뒤 거기서 다시 한다. 탭 ID와 관측은 연결마다 따로다. 그런 연결이 없으면
-    운영자에게 알린다.
-- live 응답은 성공했을 때도 `clientId` 옆에 `transport`를 싣는다. hover나 drag가 필요한
-  일이면 시작할 때 이 값을 본다.
+- ego 연결(`ego_task_space`)에서 알아 둘 것:
+  - 프레임은 snapshot으로 다룬다. snapshot이 iframe 내용을 ref와 함께 담고, 그 ref나 role·글
+    `target`으로 프레임 안을 누르고 채운다.
+  - `press_key`는 이름 있는 키와 ASCII 문자만 누르고, 다른 글자는 `type_text`로 친다.
+  - `drag_to`는 셀렉터 하나를 다른 셀렉터 위로 SDK의 `dragAndDrop`으로 끈다. 영수증에 `dialog`가
+    없으면 입력이 풀린 것으로 본다.
+  - 이동·닫기·입력은 그 공간에서 에이전트가 연 페이지에 한다(첫 페이지 `p1` 포함). 라벨이 없는 탭은
+    그대로는 거절되고, `adopt_tab`으로 맡으면 읽고 조작할 수 있다.
+  - 로그인이 필요한 사이트는 `open_tab`으로 그 주소를 열고 읽는다. 로그인 화면이나 캡차처럼
+    사람이 해야 하는 단계가 나오면 아래 로그인 인계를 따른다.
 - 특정 탭을 읽을 수 없으면 그 문제를 알린다. 다른 탭에서 읽은 것은 그 탭의 결과로 적는다.
 
 탭 목록이 `complete=false`이면 일부 탭의 메타데이터를 읽지 못한 것이다.

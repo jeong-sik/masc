@@ -2303,14 +2303,36 @@ val update_private_file_durable_locked_result :
   (string -> string option * 'a) ->
   ('a, durable_append_error) private_file_transaction_outcome
 
+type private_jsonl_rows_end =
+  { device : int
+  ; inode : int
+  ; end_offset : int
+  }
+(** The end of the rows an update read: an offset in the file of that device
+    and inode. It is a plain value a caller may keep anywhere, a file beside
+    the rows included. It grants nothing: the next update checks it against
+    the file it locked. *)
+
+type private_jsonl_locked_file =
+  { locked_device : int
+  ; locked_inode : int
+  ; locked_length : int
+    (** The file as the update locked it. *)
+  ; read_locked : offset:int -> length:int -> string
+    (** [read_locked ~offset ~length] is [length] bytes of the locked file
+        from [offset]. It raises [Invalid_argument] for a range outside
+        [0, locked_length] and once [after] has returned. *)
+  }
+(** What [after] sees of the file it names an end in. *)
+
 type 'kept private_jsonl_rows_read =
   | Rows_after_cursor of 'kept
-      (** The read started at the caller's cursor: the rows after it, with what
-          the caller kept with that cursor. *)
+      (** The read started at the end [after] named: the rows after it, with
+          what the caller kept with that end. *)
   | Rows_from_start
-      (** There was no cursor, or it names another file, an offset past this
-          file's end, or an offset where no row of this file starts: every row
-          of the file, without what the caller kept. *)
+      (** [after] named no end, or one of another file, past this file's end,
+          or where no row of this file starts: every row of the file, without
+          what the caller kept. *)
 
 type 'kept private_jsonl_rows_from_cursor =
   { read : 'kept private_jsonl_rows_read
@@ -2318,7 +2340,7 @@ type 'kept private_jsonl_rows_from_cursor =
     (** The bytes read, up to and including their last newline. Bytes after
         it are an append that stopped part way and not a row: [decide] does
         not receive them. *)
-  ; rows_end : Private_jsonl_cursor.t
+  ; rows_end : private_jsonl_rows_end
     (** This file at the end of [rows]. *)
   }
 
@@ -2326,29 +2348,37 @@ type 'kept private_jsonl_rows_from_cursor =
     is {!update_private_file_durable_locked_result} for an append-only JSONL
     file whose caller keeps what it derived from the rows it has already read.
     The lock, the append, the rollback and the binding checks are the same; the
-    read is not. With [after = Some (cursor, kept)], where [cursor] names this
+    read is not.
+
+    [after] runs under the lock, before the read, and names where the read
+    starts. A caller that keeps its end where another process or another
+    holder can move it reads that end here, so two holders that take turns
+    never read the same rows as new. [after] may read the bytes of the locked
+    file, to check that the bytes before its end are the ones it derived
+    [kept] from. With [Some (rows_end, kept)], where [rows_end] names this
     file's device and inode and an offset no greater than its length at which
     a row starts (the first byte, or the byte after a newline), the read starts
     at that offset, and [decide] receives the rows after it together with
     [kept]. Otherwise the read starts at the first byte, and [decide] receives
     every row and not [kept]: what was derived from a file that has since been
     replaced, shortened or rewritten across that offset does not describe this
-    one. When the caller has taken [rows] into what it keeps, it passes
-    [rows_end] with that as [after] next time.
+    one. When the caller has taken [rows] into what it keeps, it keeps
+    [rows_end] with that and names them next time.
 
     A suffix [decide] returns is written after the last row. Bytes after the
     file's last newline are cut and the cut fsynced before the suffix goes in,
     as {!append_private_jsonl_durable_locked_result} cuts them; an update
     whose [decide] returns no suffix leaves them where they are.
 
-    Of the bytes before the cursor, only the last is read. A change below it
-    that keeps the device, the inode, at least the length and a row start at
-    the cursor is therefore not seen: the caller relies on the file being
-    appended to only, as every cursor of this module does. *)
+    Of the bytes before the end, the update itself reads only the last. A
+    change below it that keeps the device, the inode, at least the length and
+    a row start at the end is seen only by an [after] that reads those bytes.
+    [after] and [decide] run in the same blocking worker and must not perform
+    Eio effects. *)
 val update_private_jsonl_after_cursor_durable_locked_result :
   ?create:bool ->
   string ->
-  after:(Private_jsonl_cursor.t * 'kept) option ->
+  after:(private_jsonl_locked_file -> (private_jsonl_rows_end * 'kept) option) ->
   ('kept private_jsonl_rows_from_cursor -> string option * 'a) ->
   ('a, durable_append_error) private_file_transaction_outcome
 

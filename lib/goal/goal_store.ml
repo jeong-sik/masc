@@ -783,7 +783,8 @@ let flush_pending_events_locked config =
                newline are an append a crash cut short, never an event; a
                suffix written here goes in after the update cuts them. *)
             (fun () -> Fs_compat.update_private_jsonl_after_cursor_durable_locked_result path
-               ~after:(None : (Fs_compat.Private_jsonl_cursor.t * unit) option)
+               ~after:(fun (_ : Fs_compat.private_jsonl_locked_file) ->
+                 (None : (Fs_compat.private_jsonl_rows_end * unit) option))
                (fun { Fs_compat.rows = existing; _ } ->
             let inspect () =
                 let rec decode acc malformed = function

@@ -31,6 +31,19 @@ val update_private_file_durable_locked_result :
   (string -> string option * 'a) ->
   ('a, durable_append_error) private_file_transaction_outcome
 
+type private_jsonl_rows_end =
+  { device : int
+  ; inode : int
+  ; end_offset : int
+  }
+
+type private_jsonl_locked_file =
+  { locked_device : int
+  ; locked_inode : int
+  ; locked_length : int
+  ; read_locked : offset:int -> length:int -> string
+  }
+
 type 'kept private_jsonl_rows_read =
   | Rows_after_cursor of 'kept
   | Rows_from_start
@@ -38,13 +51,13 @@ type 'kept private_jsonl_rows_read =
 type 'kept private_jsonl_rows_from_cursor =
   { read : 'kept private_jsonl_rows_read
   ; rows : string
-  ; rows_end : Private_jsonl_cursor.t
+  ; rows_end : private_jsonl_rows_end
   }
 
 val update_private_jsonl_after_cursor_durable_locked_result :
   ?create:bool ->
   string ->
-  after:(Private_jsonl_cursor.t * 'kept) option ->
+  after:(private_jsonl_locked_file -> (private_jsonl_rows_end * 'kept) option) ->
   ('kept private_jsonl_rows_from_cursor -> string option * 'a) ->
   ('a, durable_append_error) private_file_transaction_outcome
 

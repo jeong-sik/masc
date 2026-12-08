@@ -4876,6 +4876,108 @@ describe('WorkflowsTab DOM integration', () => {
       expect(generateLaneCoverCalls).toBe(1)
     })
   })
+
+  it('keeps the Patchbay editor mounted across awaiting_answer -> answered, so the rack is read once and what it holds stays', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-patchbay-host' })
+    let resolveGraphql!: (res: Response) => void
+    const pendingGraphql = new Promise<Response>((resolve) => {
+      resolveGraphql = resolve
+    })
+    let patchbayQueryCalls = 0
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/graphql')) {
+        const bodyText = typeof init?.body === 'string' ? init.body : ''
+        const combined = `${url} ${bodyText}`
+        if (combined.includes('PatchbayRelayQuery')) {
+          patchbayQueryCalls += 1
+          return jsonResponse({
+            data: {
+              patchbay: {
+                groups: [],
+                refusedGroups: [],
+                unresolvedKeepers: [],
+                patches: [],
+                refusedPatches: [],
+                availableTools: [],
+                availableAddons: [],
+                goalThroughput: {
+                  activeGoalCount: 0,
+                  patchedGroupCount: 0,
+                  idleVoiceCount: 1,
+                  busyVoiceCount: 0,
+                  queuedInboxCount: 0,
+                  stalledDigestCount: 0,
+                  activeCableCount: 0,
+                  linkedGoalIds: [],
+                },
+                stateError: null,
+                configuredKeeperNames: [],
+                aiCoverAvailable: false,
+              },
+            },
+          })
+        }
+        if (combined.includes('WorkflowsTabQuery')) return pendingGraphql
+        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      }
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [
+            { name: 'k-rack', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' },
+          ],
+        })
+      }
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-view-patchbay"]') as HTMLButtonElement)
+    })
+    const rackBefore = await waitFor(() => {
+      const el = container.querySelector('[data-testid="patchbay-rack-root"]')
+      expect(el).not.toBeNull()
+      return el
+    })
+    await waitFor(() => {
+      expect(patchbayQueryCalls).toBe(1)
+    })
+    expect(workflowsQueryPreparation.value.kind).not.toBe('answered')
+
+    await act(async () => {
+      resolveGraphql(
+        planningResponse(
+          { __typename: 'PlanningSnapshot', goals: [jsonGoal('g-late', '뒤늦게 도착한 목표', 'EXECUTING')] },
+          { clients: [] },
+        ),
+      )
+    })
+    await waitFor(() => {
+      expect(workflowsQueryPreparation.value.kind).toBe('answered')
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(container.querySelectorAll('[data-testid="patchbay-rack-root"]')).toHaveLength(1)
+    expect(container.querySelector('[data-testid="patchbay-rack-root"]')).toBe(rackBefore)
+    expect(patchbayQueryCalls).toBe(1)
+  })
 })
 
 describe('scheduleDrive: whether a schedule row is moving now', () => {

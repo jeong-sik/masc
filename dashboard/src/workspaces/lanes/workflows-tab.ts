@@ -1,5 +1,6 @@
 import { html } from '../../lib/html'
 import {
+  Fragment,
   Suspense,
   type Dispatch,
   type MouseEvent as ReactMouseEvent,
@@ -290,11 +291,7 @@ interface WorkflowsTabBoardState {
   readonly settledLoad: SettledLoadState | null
   readonly loadAll: (reason: FetchReason, subscriptionsReason?: FetchReason | null) => Promise<void>
   readonly viewMode: LanesViewMode
-  readonly setViewMode: Dispatch<SetStateAction<LanesViewMode>>
   readonly patchbayTransport: PatchbayTransport
-  readonly patchbayRefreshToken: number
-  readonly setPatchbayRefreshToken: Dispatch<SetStateAction<number>>
-  readonly handlePatchbaySnapshotChange: (snap: PatchbaySnapshot) => void
   readonly archetypeFilter: LaneArchetype | null
   readonly setArchetypeFilter: Dispatch<SetStateAction<LaneArchetype | null>>
   readonly expandedSlimLanes: Readonly<Record<string, boolean>>
@@ -750,6 +747,33 @@ function orderModulesForChain(
   return ordered
 }
 
+// The composer and the Patchbay editor hold unsaved input in their own state, and the board is drawn again from
+// nothing when the Relay store answers or suspends. Both are drawn beside the board and read these two themselves.
+function useKeeperNamesBesideBoard(): readonly string[] {
+  const { roster: listingObs } = readKeeperRosterSources()
+  return useMemo(
+    () => (listingObs.kind === 'value' ? listingObs.data.rows.map((k) => k.name) : EMPTY_KEEPER_NAMES),
+    [listingObs],
+  )
+}
+
+function useGoalsBesideBoard(isAnswered: boolean, relayStoreRev: number): readonly GoalItem[] {
+  const environment = useRelayEnvironment()
+  const graphqlKeptObs = resourceCache.observeKeepingLastValue<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
+  return useMemo(() => {
+    void relayStoreRev
+    if (
+      !isAnswered
+      || graphqlKeptObs.kind !== 'value'
+      || environment.check(workflowsTabOperation).status !== 'available'
+    ) {
+      return EMPTY_GOALS
+    }
+    const snapshot = environment.lookup(workflowsTabOperation.fragment)
+    return extractGoalsFromPlanning((snapshot.data as WorkflowsTabQueryData).planning).goals
+  }, [isAnswered, relayStoreRev, graphqlKeptObs.kind, environment])
+}
+
 function WorkflowsTabComposerHost(props: {
   readonly epoch: number
   readonly isAdmin: boolean
@@ -759,18 +783,12 @@ function WorkflowsTabComposerHost(props: {
   readonly onClose: () => void
   readonly onRefreshAfterMutation: () => Promise<void>
 }) {
-  const environment = useRelayEnvironment()
   const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const asksObs = resourceCache.observeKeepingLastValue<LaneAddonAsksResponse>(ASKS_CACHE_KEY).value
   // A save starts from what the last read of the configuration answered; a kept value is not offered for editing.
   const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
-  const graphqlKeptObs = resourceCache.observeKeepingLastValue<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
-  const { roster: listingObs } = readKeeperRosterSources()
 
-  const keeperNames = useMemo(
-    () => (listingObs.kind === 'value' ? listingObs.data.rows.map((k) => k.name) : EMPTY_KEEPER_NAMES),
-    [listingObs],
-  )
+  const keeperNames = useKeeperNamesBesideBoard()
   const rack = useMemo(
     () =>
       addonsObs.kind === 'value'
@@ -779,18 +797,7 @@ function WorkflowsTabComposerHost(props: {
     [addonsObs, asksObs],
   )
   const editableSubConfig = props.isAdmin && subsRead.kind === 'value' ? subsRead.data : null
-  const goals = useMemo(() => {
-    void props.relayStoreRev
-    if (
-      !props.isAnswered
-      || graphqlKeptObs.kind !== 'value'
-      || environment.check(workflowsTabOperation).status !== 'available'
-    ) {
-      return EMPTY_GOALS
-    }
-    const snapshot = environment.lookup(workflowsTabOperation.fragment)
-    return extractGoalsFromPlanning((snapshot.data as WorkflowsTabQueryData).planning).goals
-  }, [props.isAnswered, props.relayStoreRev, graphqlKeptObs.kind, environment])
+  const goals = useGoalsBesideBoard(props.isAnswered, props.relayStoreRev)
 
   return html`
     <${LanesComposer}
@@ -814,6 +821,31 @@ function WorkflowsTabComposerHost(props: {
 }
 
 type LanesViewMode = 'patchbay' | 'flows'
+
+function WorkflowsTabPatchbayHost(props: {
+  readonly isAdmin: boolean
+  readonly canWrite: boolean
+  readonly isAnswered: boolean
+  readonly relayStoreRev: number
+  readonly refreshToken: number
+  readonly transport: PatchbayTransport
+  readonly onSnapshotChange: (snapshot: PatchbaySnapshot) => void
+}) {
+  const keeperNames = useKeeperNamesBesideBoard()
+  const goals = useGoalsBesideBoard(props.isAnswered, props.relayStoreRev)
+
+  return html`
+    <${PatchbayRack}
+      isAdmin=${props.isAdmin}
+      canWrite=${props.canWrite}
+      goals=${goals}
+      keeperNames=${keeperNames}
+      refreshToken=${props.refreshToken}
+      transport=${props.transport}
+      onSnapshotChange=${props.onSnapshotChange}
+    />
+  `
+}
 
 function resolveInitialViewMode(entityTab: string | undefined): LanesViewMode {
   if (entityTab === 'patchbay') return 'patchbay'
@@ -1219,11 +1251,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       settledLoad,
       loadAll,
       viewMode,
-      setViewMode,
       patchbayTransport,
-      patchbayRefreshToken,
-      setPatchbayRefreshToken,
-      handlePatchbaySnapshotChange,
       archetypeFilter,
       setArchetypeFilter,
       expandedSlimLanes,
@@ -1252,8 +1280,6 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       loadAll,
       viewMode,
       patchbayTransport,
-      patchbayRefreshToken,
-      handlePatchbaySnapshotChange,
       archetypeFilter,
       expandedSlimLanes,
       openHeadEditorId,
@@ -1301,28 +1327,98 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   )
 
   const isComposerOpen = composerInit !== null && canWrite
+  const isPatchbayView = viewMode === 'patchbay'
 
   return html`
     <${RelayEnvironmentProvider} environment=${environment}>
-      ${isAnswered
-        ? html`
-            <${Suspense} fallback=${renderBoard(UNANSWERED_LOADING_GRAPHQL, true)}>
-              <${WorkflowsRelayStoreReader}
-                key=${epoch}
-                queryRef=${preparation.queryRef}
-                rawObs=${graphqlRawObs}
-                keptObs=${graphqlKeptObs}
-                epoch=${epoch}
-                missingRecovery=${missingRecovery}
-                trackStoreRevision=${isComposerOpen}
-                onStoreRevision=${handleStoreRevision}
-                onMissingDetected=${handleMissingDetected}
-                onMissingCleared=${handleMissingCleared}
-                render=${renderBoard}
-              />
-            <//>
-          `
-        : renderBoard(unansweredGraphql)}
+      <section
+        className="ln-root"
+        data-workspace="lanes"
+        data-testid="lanes-workflows-root"
+        aria-label="Lanes 워크플로우 보드"
+        onClick=${() => {
+          if (openHeadEditorId !== null) setOpenHeadEditorId(null)
+        }}
+      >
+        <header className="ln-hero">
+          <div className="ln-hero-left">
+            <h1 className="ln-hero-title">Lanes</h1>
+            <div className="ln-view-switch" role="group" aria-label="보기 전환">
+              <button
+                type="button"
+                className="ln-view-btn"
+                data-testid="lanes-view-patchbay"
+                aria-pressed=${viewMode === 'patchbay'}
+                onClick=${() => setViewMode('patchbay')}
+              >
+                <span className="ln-view-dot" aria-hidden="true"></span>
+                패치베이
+              </button>
+              <button
+                type="button"
+                className="ln-view-btn"
+                data-testid="lanes-view-flows"
+                aria-pressed=${viewMode === 'flows'}
+                onClick=${() => setViewMode('flows')}
+              >
+                목록
+              </button>
+            </div>
+          </div>
+          <div className="ln-hero-actions">
+            ${canWrite && html`
+              <button
+                type="button"
+                className="btn-primary"
+                data-testid="lanes-create-workflow-btn"
+                onClick=${() => setComposerInit({})}
+              >
+                + FLOW
+              </button>
+            `}
+            <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.lanesAddons)}>
+              Add-ons
+            </button>
+            <${RefreshButton}
+              onRefresh=${() => {
+                if (viewMode === 'patchbay') setPatchbayRefreshToken((n) => n + 1)
+                return loadAll('manual')
+              }}
+            />
+          </div>
+        </header>
+
+        ${isPatchbayView && html`
+          <${WorkflowsTabPatchbayHost}
+            isAdmin=${isAdmin}
+            canWrite=${canWrite}
+            isAnswered=${isAnswered}
+            relayStoreRev=${relayStoreRev}
+            refreshToken=${patchbayRefreshToken}
+            transport=${patchbayTransport}
+            onSnapshotChange=${handlePatchbaySnapshotChange}
+          />
+        `}
+        ${isAnswered
+          ? html`
+              <${Suspense} fallback=${renderBoard(UNANSWERED_LOADING_GRAPHQL, true)}>
+                <${WorkflowsRelayStoreReader}
+                  key=${epoch}
+                  queryRef=${preparation.queryRef}
+                  rawObs=${graphqlRawObs}
+                  keptObs=${graphqlKeptObs}
+                  epoch=${epoch}
+                  missingRecovery=${missingRecovery}
+                  trackStoreRevision=${isComposerOpen || isPatchbayView}
+                  onStoreRevision=${handleStoreRevision}
+                  onMissingDetected=${handleMissingDetected}
+                  onMissingCleared=${handleMissingCleared}
+                  render=${renderBoard}
+                />
+              <//>
+            `
+          : renderBoard(unansweredGraphql)}
+      </section>
       ${isComposerOpen && html`
         <${WorkflowsTabComposerHost}
           epoch=${epoch}
@@ -1375,11 +1471,7 @@ function WorkflowsTabBoard(
     settledLoad,
     loadAll,
     viewMode,
-    setViewMode,
     patchbayTransport,
-    patchbayRefreshToken,
-    setPatchbayRefreshToken,
-    handlePatchbaySnapshotChange,
     archetypeFilter,
     setArchetypeFilter,
     expandedSlimLanes,
@@ -2916,77 +3008,11 @@ function WorkflowsTabBoard(
       c.keepers.some((k) => k.actorKind === 'external_agent' && k.externalConnection === 'unknown'),
     )
 
-  return html`
-    <section
-      className="ln-root"
-      data-workspace="lanes"
-      data-testid="lanes-workflows-root"
-      aria-label="Lanes 워크플로우 보드"
-      onClick=${() => {
-        if (openHeadEditorId !== null) setOpenHeadEditorId(null)
-      }}
-    >
-      <header className="ln-hero">
-        <div className="ln-hero-left">
-          <h1 className="ln-hero-title">Lanes</h1>
-          <div className="ln-view-switch" role="group" aria-label="보기 전환">
-            <button
-              type="button"
-              className="ln-view-btn"
-              data-testid="lanes-view-patchbay"
-              aria-pressed=${viewMode === 'patchbay'}
-              onClick=${() => setViewMode('patchbay')}
-            >
-              <span className="ln-view-dot" aria-hidden="true"></span>
-              패치베이
-            </button>
-            <button
-              type="button"
-              className="ln-view-btn"
-              data-testid="lanes-view-flows"
-              aria-pressed=${viewMode === 'flows'}
-              onClick=${() => setViewMode('flows')}
-            >
-              목록
-            </button>
-          </div>
-        </div>
-        <div className="ln-hero-actions">
-          ${canWrite && html`
-            <button
-              type="button"
-              className="btn-primary"
-              data-testid="lanes-create-workflow-btn"
-              onClick=${() => setComposerInit({})}
-            >
-              + FLOW
-            </button>
-          `}
-          <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.lanesAddons)}>
-            Add-ons
-          </button>
-          <${RefreshButton}
-            onRefresh=${() => {
-              if (viewMode === 'patchbay') setPatchbayRefreshToken((n) => n + 1)
-              return loadAll('manual')
-            }}
-          />
-        </div>
-      </header>
+  // In the Patchbay view the board draws nothing and stays mounted: its effects, the page's sync mark among them, keep running.
+  if (viewMode === 'patchbay') return null
 
-      ${viewMode === 'patchbay'
-        ? html`
-            <${PatchbayRack}
-              isAdmin=${isAdmin}
-              canWrite=${canWrite}
-              goals=${goals}
-              keeperNames=${mergedKeepers.map((k) => k.name)}
-              refreshToken=${patchbayRefreshToken}
-              transport=${patchbayTransport}
-              onSnapshotChange=${handlePatchbaySnapshotChange}
-            />
-          `
-        : html`
+  return html`
+    <${Fragment}>
       ${sourceWarnings.length > 0 && html`
         <div className="ap-error" role="alert" data-testid="lanes-source-warnings">
           ${sourceWarnings.join(' · ')}
@@ -3532,7 +3558,6 @@ function WorkflowsTabBoard(
           `}
         </div>
       `}
-      `}
-    </section>
+    <//>
   `
 }

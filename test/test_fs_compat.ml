@@ -30,6 +30,38 @@ let check_optional_read_error path =
   | Some _ -> fail "an unreadable path must not return content"
 ;;
 
+(* [Fs_compat.load_file] reads a whole file and raises Sys_error on an I/O
+   failure. These three cases were pinned through Server_routes_http_pages.read_file,
+   which only the GraphQL Playground used; they sit here with the function. *)
+let test_load_file_binary_roundtrip () =
+  with_tmp_dir @@ fun base ->
+  let path = Filename.concat base "asset.bin" in
+  let payload = String.init 256 Char.chr in
+  Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc payload);
+  check string "byte-exact round-trip" payload (Fs_compat.load_file path)
+;;
+
+let test_load_file_empty () =
+  with_tmp_dir @@ fun base ->
+  let path = Filename.concat base "empty.css" in
+  Out_channel.with_open_bin path (fun _ -> ());
+  check string "empty file" "" (Fs_compat.load_file path)
+;;
+
+let test_load_file_missing_raises () =
+  with_tmp_dir @@ fun base ->
+  match Fs_compat.load_file (Filename.concat base "does-not-exist.js") with
+  | exception Sys_error _ -> ()
+  | _ -> fail "a missing file must not return content"
+;;
+
+let load_file_cases =
+  [ "binary round-trip", test_load_file_binary_roundtrip
+  ; "empty file", test_load_file_empty
+  ; "missing file raises Sys_error", test_load_file_missing_raises
+  ]
+;;
+
 let test_optional_read_absence_and_content () =
   with_tmp_dir @@ fun base ->
   let path = Filename.concat base "snapshot" in
@@ -1623,6 +1655,13 @@ let () =
       , List.map (fun (name, test) ->
           test_case name `Quick (with_optional_read_fs (Some (Eio.Stdenv.fs env)) test))
           optional_read_cases )
+    ; ( "load_file fallback"
+      , List.map (fun (name, test) ->
+          test_case name `Quick (with_optional_read_fs None test)) load_file_cases )
+    ; ( "load_file Eio"
+      , List.map (fun (name, test) ->
+          test_case name `Quick (with_optional_read_fs (Some (Eio.Stdenv.fs env)) test))
+          load_file_cases )
     ; ( "optional read cancellation"
       , [ test_case "caller cancellation joins the owned reader" `Quick
             (test_optional_read_cancellation_joins_reader ~fs:(Eio.Stdenv.fs env)) ] )

@@ -16,7 +16,7 @@
       production sister aliases are unused leftovers
       (cycle 223 unused-alias pattern).
 
-    External surface (16 entries):
+    External surface:
     - {b Legacy dashboard handlers}
       ({!serve_dashboard_index},
       {!serve_dashboard_asset},
@@ -37,8 +37,8 @@
     - {b Misc} ({!serve_favicon}).
 
     Internal helpers stay private at this boundary
-    (~5 internal lets — [handle_get_graphql],
-    [graphql_headers] helper). *)
+    ([handle_get_graphql], [graphql_headers] and the other unexported
+    lets). *)
 
 (** {1 GraphQL Playground assets} *)
 

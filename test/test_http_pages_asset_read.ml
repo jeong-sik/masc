@@ -218,21 +218,29 @@ let http2_dashboard_asset_response path =
 (* MASC_ASSETS_DIR names an empty directory, as in a server installed without
    assets/playground, where the page's script and stylesheet were a 404. *)
 let test_playground_assets_are_served_from_the_binary () =
+  let script = "static/js/middleware.js" in
+  let files = [ script; "static/css/middleware.css" ] in
   with_temp_dir (fun empty_assets ->
     with_env [ "MASC_ASSETS_DIR", empty_assets ] (fun () ->
-      check (list string) "the binary carries the script and the stylesheet"
-        [ "static/css/middleware.css"; "static/js/middleware.js" ]
-        (List.sort String.compare Embedded_playground.file_list);
+      List.iter (fun name ->
+        check bool (name ^ " is carried by the binary") true
+          (List.mem name Embedded_playground.file_list))
+        files;
       List.iter (fun (protocol, request) ->
         List.iter (fun name ->
           let status, body = request ("/" ^ name) in
           check int (protocol ^ " answers /" ^ name) 200 status;
-          match Embedded_playground.read name with
-          | Some embedded ->
-            check bool (protocol ^ " sends the embedded bytes of " ^ name) true
-              (String.equal embedded body)
-          | None -> failf "%s is not embedded" name)
-          Embedded_playground.file_list)
+          (match Embedded_playground.read name with
+           | Some embedded ->
+             check bool (protocol ^ " sends the embedded bytes of " ^ name) true
+               (String.equal embedded body)
+           | None -> failf "%s is not embedded" name);
+          check bool (protocol ^ " sends a body for " ^ name) true (body <> "");
+          (* The page's boot script calls GraphQLPlayground.init. *)
+          if String.equal name script then
+            check bool (protocol ^ " sends a script that defines GraphQLPlayground") true
+              (String_util.contains_substring body "GraphQLPlayground"))
+          files)
         [ "HTTP/1", http1_dashboard_asset_response; "HTTP/2", http2_dashboard_asset_response ]))
 ;;
 

@@ -108,6 +108,20 @@ import {
   type PatchbayPreset,
 } from './patchbay-presets'
 import {
+  applyWalkthroughStepAutofill,
+  buildWalkthroughSandboxGroups,
+  createWalkthroughSandboxPatch,
+  evaluateWalkthroughProgress,
+  findWalkthroughTrack,
+  mergeWalkthroughTools,
+  missingWalkthroughTeamIds,
+  PATCHBAY_WALKTHROUGH_TRACKS,
+  type WalkthroughTrack,
+  type WalkthroughTrackId,
+  WALKTHROUGH_AI_COVER_NOTE,
+  walkthroughKeepBlockedCopy,
+} from './patchbay-walkthrough'
+import {
   defaultPatchbayTransport,
   normalizeOutPortSuffix,
   type PatchbayTransport,
@@ -185,7 +199,7 @@ export interface PatchbayRackProps {
 }
 
 type PortTone = 'orange' | 'blue' | 'ochre' | 'green' | 'stalled'
-type OpenPopover = 'head' | 'preset' | 'add' | 'filter' | null
+type OpenPopover = 'head' | 'preset' | 'walkthrough' | 'add' | 'filter' | null
 
 interface BayPort {
   readonly jack: string
@@ -458,6 +472,7 @@ function filterBayPorts(
   armedOutJack: string | null,
   isCompatibleIn: (jack: string) => boolean,
   keepOnePrimaryWhenEmpty: boolean,
+  pinnedJack?: string | null,
 ): { readonly visible: readonly BayPort[]; readonly hiddenCount: number } {
   if (expanded) return { visible: allPorts, hiddenCount: 0 }
   const kept: BayPort[] = []
@@ -467,6 +482,8 @@ function filterBayPorts(
     } else if (armedOutJack !== null && port.dir === 'in' && isCompatibleIn(port.jack)) {
       kept.push(port)
     } else if (armedOutJack !== null && port.dir === 'out' && port.jack === armedOutJack) {
+      kept.push(port)
+    } else if (pinnedJack !== null && pinnedJack !== undefined && port.jack === pinnedJack) {
       kept.push(port)
     }
   }
@@ -610,6 +627,19 @@ export function PatchbayRack(props: PatchbayRackProps) {
     readonly isNew: boolean
   } | null>(null)
 
+  const [activeWalkthroughId, setActiveWalkthroughId] = useState<WalkthroughTrackId | null>(null)
+  const [walkthroughPulsed, setWalkthroughPulsed] = useState(false)
+  const savedBeforeWalkthroughRef = useRef<{
+    readonly patchId: string | null
+    readonly draft: PatchbayPatch | null
+    readonly dirty: boolean
+    readonly isNew: boolean
+    readonly expandedStrips: ReadonlySet<string>
+    readonly category: PatchbayCategoryFilter
+    readonly focusedGoalId: string | null
+    readonly toolFilter: string
+  } | null>(null)
+
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -641,15 +671,20 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const syncFromSnapshot = useCallback((next: PatchbaySnapshot, preferredPatchId?: string | null) => {
     const priorBeforePreset = savedBeforePresetRef.current
+    const priorBeforeWalkthrough = savedBeforeWalkthroughRef.current
     savedBeforePresetRef.current = null
+    savedBeforeWalkthroughRef.current = null
     setActivePresetId(null)
+    setActiveWalkthroughId(null)
+    setWalkthroughPulsed(false)
     setPresetSheetOpen(false)
     setPresetConflictMode('new')
     setPresetSheetError(null)
     setPresetProgress(null)
     setSnapshot(next)
     setLoadError(null)
-    const targetId = preferredPatchId ?? priorBeforePreset?.patchId ?? selectedPatchId
+    const targetId =
+      preferredPatchId ?? priorBeforePreset?.patchId ?? priorBeforeWalkthrough?.patchId ?? selectedPatchId
     const matched = (targetId !== null ? next.patches.find((p) => p.id === targetId) : undefined)
       ?? next.patches[0]
       ?? null
@@ -705,6 +740,39 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
   }, [clearBar2Modes])
 
+  const exitWalkthrough = useCallback(() => {
+    const prev = savedBeforeWalkthroughRef.current
+    savedBeforeWalkthroughRef.current = null
+    setActiveWalkthroughId(null)
+    setWalkthroughPulsed(false)
+    setConfirmDelete(false)
+    setHoveredFlowId(null)
+    setOpError(null)
+    clearBar2Modes()
+    if (prev !== null) {
+      setSelectedPatchId(prev.patchId)
+      setDraft(prev.draft)
+      setDirty(prev.dirty)
+      setIsNewPatch(prev.isNew)
+      setExpandedStrips(prev.expandedStrips)
+      setCategory(prev.category)
+      setFocusedGoalId(prev.focusedGoalId)
+      setToolFilter(prev.toolFilter)
+    }
+  }, [clearBar2Modes])
+
+  const keepWalkthroughPatch = useCallback(() => {
+    if (!props.canWrite || draft === null) return
+    savedBeforeWalkthroughRef.current = null
+    setActiveWalkthroughId(null)
+    setWalkthroughPulsed(false)
+    setIsNewPatch(true)
+    setDirty(true)
+    setConfirmDelete(false)
+    setOpError(null)
+    pushShellToast('연습 패치를 초안으로 남겼습니다. 저장 버튼으로 반영할 수 있습니다.', 'success')
+  }, [props.canWrite, draft])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
@@ -732,6 +800,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
         setCreatingGroup(false)
       } else if (activePresetId !== null) {
         exitPresetPreview()
+      } else if (activeWalkthroughId !== null) {
+        exitWalkthrough()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -750,20 +820,43 @@ export function PatchbayRack(props: PatchbayRackProps) {
     creatingGroup,
     activePresetId,
     exitPresetPreview,
+    activeWalkthroughId,
+    exitWalkthrough,
   ])
 
   const activePreset = useMemo<PatchbayPreset | null>(
     () => (activePresetId !== null ? findPatchbayPreset(activePresetId) : null),
     [activePresetId],
   )
+  const activeWalkthrough = useMemo<WalkthroughTrack | null>(
+    () => (activeWalkthroughId !== null ? findWalkthroughTrack(activeWalkthroughId) : null),
+    [activeWalkthroughId],
+  )
+  const inWalkthrough = activeWalkthrough !== null
   const liveGroups = snapshot?.groups ?? []
   const presetPreview = useMemo(
     () => (activePreset !== null ? buildPresetPreviewGroups(activePreset, liveGroups) : null),
     [activePreset, liveGroups],
   )
-  const groups = presetPreview !== null ? presetPreview.groups : liveGroups
-  const roleByGroupId = presetPreview?.roleByGroupId ?? null
-  const templateKeeperKeys = presetPreview?.templateKeeperKeys ?? null
+  const walkthroughPreview = useMemo(
+    () => (activeWalkthrough !== null ? buildWalkthroughSandboxGroups(activeWalkthrough, liveGroups) : null),
+    [activeWalkthrough, liveGroups],
+  )
+  // 「연습 패치 남기기」 is off while a team is missing: a patch kept without its teams is saved
+  // but reaches no one, and the rack stops drawing cables to a team it does not have.
+  const missingTeamIds = useMemo(
+    () => (activeWalkthrough !== null ? missingWalkthroughTeamIds(draft, liveGroups) : []),
+    [activeWalkthrough, draft, liveGroups],
+  )
+  const groups =
+    presetPreview !== null
+      ? presetPreview.groups
+      : walkthroughPreview !== null
+        ? walkthroughPreview.groups
+        : liveGroups
+  const roleByGroupId = presetPreview?.roleByGroupId ?? walkthroughPreview?.roleByGroupId ?? null
+  const templateKeeperKeys =
+    presetPreview?.templateKeeperKeys ?? walkthroughPreview?.templateKeeperKeys ?? null
   const patches = snapshot?.patches ?? []
   const throughput = snapshot?.goalThroughput ?? emptyThroughput()
   const utilities = draft?.utilities ?? []
@@ -799,7 +892,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const isLocked = Boolean(
     draft !== null && patchRequiresOperatorAuthority(draft) && !props.isAdmin,
   )
-  const isReadOnly = !props.canWrite || isLocked || draft === null
+  const isReadOnly = inWalkthrough ? draft === null : (!props.canWrite || isLocked || draft === null)
 
   const draftId = draft?.id ?? null
   const draftEnabled = draft?.enabled ?? false
@@ -929,9 +1022,28 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }, [cables])
 
   const allTools = useMemo(
-    () => mergeWiredTools(snapshot?.availableTools ?? [], cables),
-    [snapshot?.availableTools, cables],
+    () => mergeWiredTools(mergeWalkthroughTools(snapshot?.availableTools ?? [], activeWalkthrough), cables),
+    [snapshot?.availableTools, activeWalkthrough, cables],
   )
+
+  const walkthroughProgress = useMemo(
+    () => (activeWalkthrough !== null
+      ? evaluateWalkthroughProgress(activeWalkthrough, {
+          draft,
+          armedOutJack,
+          selectedCableId,
+          openPopover,
+          expandedStrips,
+          pulsedAfterWiring: walkthroughPulsed,
+        })
+      : null),
+    [activeWalkthrough, draft, armedOutJack, selectedCableId, openPopover, expandedStrips, walkthroughPulsed],
+  )
+  const walkthroughTargetTestId = walkthroughProgress?.targetTestId ?? null
+  const walkthroughTargetJack =
+    walkthroughTargetTestId !== null && walkthroughTargetTestId.startsWith('pb-jack-')
+      ? walkthroughTargetTestId.slice('pb-jack-'.length)
+      : null
 
   const filteredTools = useMemo(() => {
     const q = toolFilter.trim().toLowerCase()
@@ -1082,7 +1194,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
       gateContext,
     })
     triggerWave(wave)
-  }, [goalScope.visibleCables, utilities, gateContext, triggerWave])
+    if (walkthroughProgress?.wiringReadyForPulse) {
+      setWalkthroughPulsed(true)
+    }
+  }, [goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress?.wiringReadyForPulse])
 
   const handlePulseCable = useCallback((cableId: string) => {
     waveSeqRef.current += 1
@@ -1091,7 +1206,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
       gateContext,
     })
     triggerWave(wave)
-  }, [goalScope.visibleCables, utilities, gateContext, triggerWave])
+    if (walkthroughProgress?.wiringReadyForPulse) {
+      setWalkthroughPulsed(true)
+    }
+  }, [goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress?.wiringReadyForPulse])
 
   const mutateDraft = useCallback((updater: (prev: PatchbayPatch) => PatchbayPatch) => {
     setDraft((prev) => {
@@ -1102,7 +1220,105 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setDirty(true)
     setConfirmDelete(false)
     setOpError(null)
+    setWalkthroughPulsed(false)
   }, [])
+
+  const handleStartWalkthrough = (track: WalkthroughTrack) => {
+    setOpenPopover(null)
+    if (activeWalkthroughId === track.id) {
+      exitWalkthrough()
+      return
+    }
+    if (activeWalkthroughId === null) {
+      const priorPreset = savedBeforePresetRef.current
+      savedBeforePresetRef.current = null
+      setActivePresetId(null)
+      setPresetSheetOpen(false)
+      setPresetConflictMode('new')
+      setPresetSheetError(null)
+      setPresetProgress(null)
+      savedBeforeWalkthroughRef.current = {
+        patchId: priorPreset !== null ? priorPreset.patchId : selectedPatchId,
+        draft: priorPreset !== null ? priorPreset.draft : (draft ? clonePatch(draft) : null),
+        dirty: priorPreset !== null ? priorPreset.dirty : dirty,
+        isNew: priorPreset !== null ? priorPreset.isNew : isNewPatch,
+        expandedStrips: new Set(expandedStrips),
+        category,
+        focusedGoalId,
+        toolFilter,
+      }
+    }
+    const sandbox = createWalkthroughSandboxPatch(track, patches.map((p) => p.id))
+    setActiveWalkthroughId(track.id)
+    setWalkthroughPulsed(false)
+    setSelectedPatchId(sandbox.id)
+    setDraft(sandbox)
+    setIsNewPatch(true)
+    setDirty(false)
+    setConfirmDelete(false)
+    setCategory('all')
+    setFocusedGoalId(null)
+    setToolFilter('')
+    setExpandedStrips(new Set())
+    setHoveredFlowId(null)
+    setOpError(null)
+    clearBar2Modes()
+  }
+
+  const handleWalkthroughAutofill = () => {
+    if (activeWalkthrough === null || draft === null) return
+    const res = applyWalkthroughStepAutofill(activeWalkthrough, {
+      draft,
+      armedOutJack,
+      selectedCableId,
+      openPopover,
+      expandedStrips,
+      pulsedAfterWiring: walkthroughPulsed,
+    })
+    if (res.closePopover) setOpenPopover(null)
+    if (res.expandStripKey !== undefined) {
+      const key = res.expandStripKey
+      setExpandedStrips((prev) => {
+        if (prev.has(key)) return prev
+        const next = new Set(prev)
+        next.add(key)
+        return next
+      })
+    }
+    if (res.nextDraft !== null) {
+      setDraft(res.nextDraft)
+      setDirty(true)
+      setConfirmDelete(false)
+      setOpError(null)
+      setWalkthroughPulsed(false)
+    }
+    if (res.armedOutJack !== undefined) {
+      setArmedOutJack(res.armedOutJack)
+      setHoveredInJack(null)
+      setPointer(null)
+    }
+    if (res.selectedCableId !== undefined) {
+      setSelectedCableId(res.selectedCableId)
+      setPinnedFlowId(null)
+    }
+    if (res.triggerPulse !== undefined) {
+      const targetCables = res.nextDraft?.cables ?? goalScope.visibleCables
+      const targetUtils = res.nextDraft?.utilities ?? utilities
+      waveSeqRef.current += 1
+      const wave =
+        res.triggerPulse.kind === 'cable'
+          ? traceCablePulse(res.triggerPulse.cableId, targetCables, targetUtils, {
+              waveId: waveSeqRef.current,
+              gateContext,
+            })
+          : traceSignalFlow(res.triggerPulse.fromJack, targetCables, targetUtils, {
+              waveId: waveSeqRef.current,
+              gateContext,
+            })
+      triggerWave(wave)
+      setWalkthroughPulsed(true)
+    }
+  }
 
   const handleTogglePreset = (preset: PatchbayPreset) => {
     setOpenPopover(null)
@@ -1111,11 +1327,27 @@ export function PatchbayRack(props: PatchbayRackProps) {
       return
     }
     if (activePresetId === null) {
-      savedBeforePresetRef.current = {
-        patchId: selectedPatchId,
-        draft: draft ? clonePatch(draft) : null,
-        dirty,
-        isNew: isNewPatch,
+      const priorWalkthrough = savedBeforeWalkthroughRef.current
+      savedBeforeWalkthroughRef.current = null
+      setActiveWalkthroughId(null)
+      setWalkthroughPulsed(false)
+      savedBeforePresetRef.current = priorWalkthrough !== null
+        ? {
+            patchId: priorWalkthrough.patchId,
+            draft: priorWalkthrough.draft,
+            dirty: priorWalkthrough.dirty,
+            isNew: priorWalkthrough.isNew,
+          }
+        : {
+            patchId: selectedPatchId,
+            draft: draft ? clonePatch(draft) : null,
+            dirty,
+            isNew: isNewPatch,
+          }
+      if (priorWalkthrough !== null) {
+        setExpandedStrips(priorWalkthrough.expandedStrips)
+        setCategory(priorWalkthrough.category)
+        setToolFilter(priorWalkthrough.toolFilter)
       }
     }
     setActivePresetId(preset.id)
@@ -1306,7 +1538,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const found = patches.find((p) => p.id === patchId)
     if (!found) return
     savedBeforePresetRef.current = null
+    savedBeforeWalkthroughRef.current = null
     setActivePresetId(null)
+    setActiveWalkthroughId(null)
+    setWalkthroughPulsed(false)
     setPresetSheetOpen(false)
     setSelectedPatchId(found.id)
     setDraft(clonePatch(found))
@@ -1331,7 +1566,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
     const created = createEmptyPatch(slug, slug)
     savedBeforePresetRef.current = null
+    savedBeforeWalkthroughRef.current = null
     setActivePresetId(null)
+    setActiveWalkthroughId(null)
+    setWalkthroughPulsed(false)
     setSelectedPatchId(slug)
     setDraft(created)
     setIsNewPatch(true)
@@ -1343,7 +1581,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const handleSavePatch = async () => {
-    if (draft === null || isReadOnly || saving) return
+    if (draft === null || isReadOnly || inWalkthrough || saving) return
     setSaving(true)
     setOpError(null)
     const toml = renderPatchToml(draft)
@@ -1960,6 +2198,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       const tip = isReadOnly
         ? `내보냄 · ${port.label} (${port.jack}) · Shift+클릭 또는 더블클릭으로 신호 흘려보기`
         : `내보냄 · ${port.label} (${port.jack}) · 클릭해 연결, Shift+클릭 또는 더블클릭으로 신호 흘려보기`
+      const isWalkthroughTarget = walkthroughTargetTestId === `pb-jack-${port.jack}`
       const buttonEl = html`
         <button
           type="button"
@@ -1974,6 +2213,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           data-flashing=${isFlashing ? 'true' : 'false'}
           data-focused=${isSocketFocused ? 'true' : 'false'}
           data-readonly=${isReadOnly ? 'true' : 'false'}
+          data-walkthrough-target=${isWalkthroughTarget ? 'true' : undefined}
           aria-disabled=${isReadOnly ? 'true' : undefined}
           aria-pressed=${isArmed}
           aria-label=${`내보냄 ${port.label} (${port.jack})`}
@@ -2012,6 +2252,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       : null
     const compatAttr = compat === null ? 'idle' : compat.ok ? 'yes' : 'no'
     const reasonText = compat !== null && !compat.ok ? ` (${rejectReasonCode(compat.reason)})` : ''
+    const isWalkthroughTarget = walkthroughTargetTestId === `pb-jack-${port.jack}`
     const buttonEl = html`
       <button
         type="button"
@@ -2025,6 +2266,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         data-compat=${compatAttr}
         data-flashing=${isFlashing ? 'true' : 'false'}
         data-focused=${isSocketFocused ? 'true' : 'false'}
+        data-walkthrough-target=${isWalkthroughTarget ? 'true' : undefined}
         disabled=${isReadOnly || armedOutJack === null}
         aria-label=${`받음 ${port.label} (${port.jack})${reasonText}`}
         title=${`받음 · ${port.label} (${port.jack})${reasonText}`}
@@ -2108,7 +2350,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
         })
       }
     }
-    const { visible, hiddenCount } = filterBayPorts(allPorts, isExpanded, armedOutJack, isCompatibleTarget, true)
+    const { visible, hiddenCount } = filterBayPorts(
+      allPorts,
+      isExpanded,
+      armedOutJack,
+      isCompatibleTarget,
+      true,
+      walkthroughTargetJack,
+    )
     const wiredCount = allPorts.filter((p) => p.wired).length
     return html`
       <article
@@ -2241,7 +2490,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
         })
       }
     }
-    const { visible, hiddenCount } = filterBayPorts(allPorts, isExpanded, armedOutJack, isCompatibleTarget, true)
+    const { visible, hiddenCount } = filterBayPorts(
+      allPorts,
+      isExpanded,
+      armedOutJack,
+      isCompatibleTarget,
+      true,
+      walkthroughTargetJack,
+    )
     const wiredToolCount = allTools.filter((t) => wiredModuleKeys.has(`tool:${t.toolName}`)).length
     return html`
       <article
@@ -2257,6 +2513,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 type="button"
                 className="pb-more-btn"
                 data-testid="pb-expand-tools"
+                data-walkthrough-target=${walkthroughTargetTestId === 'pb-expand-tools' ? 'true' : undefined}
                 onClick=${() => toggleStripExpanded(stripKey)}
               >
                 ${expandedStrips.has(stripKey) ? '접기' : `+${hiddenCount} 포트`}
@@ -2333,8 +2590,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
           dir: 'out',
         }]
 
-    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, true)
-    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, true)
+    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, true, walkthroughTargetJack)
+    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, true, walkthroughTargetJack)
     const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
     const title = formatUtilityTitle(util, utilities)
     const tip = moduleFlowTooltip(key, `${title} (${util.id})`)
@@ -2478,8 +2735,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     })
 
     const hasAnyWired = allIn.some((p) => p.wired) || allOut.some((p) => p.wired)
-    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired)
-    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired)
+    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired, walkthroughTargetJack)
+    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired, walkthroughTargetJack)
     const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
     const showQuorumStepper = !isReadOnly && (isExpanded || inFiltered.visible.some((p) => p.jack.includes('.in.quorum:')))
     const titleText = group.name || formatSlugTitle(group.id)
@@ -3028,6 +3285,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 type="button"
                 className="pb-seg-item"
                 data-testid=${`pb-wake-${opt.mode}`}
+                data-walkthrough-target=${walkthroughTargetTestId === `pb-wake-${opt.mode}` ? 'true' : undefined}
                 disabled=${isReadOnly}
                 aria-pressed=${selectedCable.wake === opt.mode}
                 onClick=${() => updateSelectedCable({ wake: opt.mode })}
@@ -3108,6 +3366,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             type="button"
             className="pb-btn pb-btn--sm"
             data-testid="pb-cable-excl"
+            data-walkthrough-target=${walkthroughTargetTestId === 'pb-cable-excl' ? 'true' : undefined}
             disabled=${isReadOnly}
             aria-pressed=${selectedCable.excludeActor}
             title="작업을 일으킨 담당자 본인은 대상에서 제외합니다"
@@ -3120,6 +3379,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               type="button"
               className="pb-btn pb-btn--sm pb-btn--pulse"
               data-testid="pb-cable-pulse"
+              data-walkthrough-target=${walkthroughTargetTestId === 'pb-cable-pulse' ? 'true' : undefined}
               onClick=${() => handlePulseCable(selectedCable.id)}
             >
               신호 흘려보기
@@ -3249,6 +3509,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       draft === null
       || patchIdentity === null
       || isReadOnly
+      || inWalkthrough
       || !props.isAdmin
       || !snapshot?.aiCoverAvailable
       || aiQuotaExhausted
@@ -3355,8 +3616,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   aiCoverAvailable=${Boolean(snapshot?.aiCoverAvailable)}
                   aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
                   aiGenerating=${aiGenerating}
-                  aiStatusNote=${aiStatusNote}
-                  onGenerateAiCover=${transport.generateLaneCover !== undefined
+                  aiStatusNote=${inWalkthrough ? WALKTHROUGH_AI_COVER_NOTE : aiStatusNote}
+                  onGenerateAiCover=${transport.generateLaneCover !== undefined && !inWalkthrough
                     ? () => { void handleGeneratePatchAiCover() }
                     : undefined}
                   onSelectArchetype=${(nextArch: LaneArchetype | null) =>
@@ -3477,12 +3738,58 @@ export function PatchbayRack(props: PatchbayRackProps) {
             `}
           </div>
 
-          ${props.canWrite && html`
+          <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="pb-btn"
+              data-testid="pb-walkthrough-menu-btn"
+              aria-expanded=${openPopover === 'walkthrough'}
+              aria-pressed=${inWalkthrough}
+              onClick=${() => setOpenPopover((p) => (p === 'walkthrough' ? null : 'walkthrough'))}
+            >
+              따라해보기 ▾
+            </button>
+            ${openPopover === 'walkthrough' && html`
+              <div className="pb-popover pb-popover--walkthrough" data-testid="pb-walkthrough-deck" role="menu" aria-label="패치베이 따라해보기 코스">
+                <div className="pb-preset-cat-head">미저장 샌드박스 실습 · 기존 패치에 영향 없음</div>
+                ${PATCHBAY_WALKTHROUGH_TRACKS.map((track) => html`
+                  <button
+                    key=${track.id}
+                    type="button"
+                    role="menuitem"
+                    className="pb-pop-item pb-pop-item--preset"
+                    data-testid=${`pb-walkthrough-${track.id}`}
+                    data-selected=${activeWalkthroughId === track.id ? 'true' : 'false'}
+                    onClick=${() => handleStartWalkthrough(track)}
+                  >
+                    <${LaneHeadTile}
+                      archetype=${track.archetype}
+                      topic="general"
+                      seed=${track.id}
+                      cover=${track.cover}
+                      size="thumb"
+                      alt=""
+                    />
+                    <span className="pb-pop-preset-copy">
+                      <span className="pb-pop-title-row">
+                        <span className="pb-pop-title">${track.title}</span>
+                        <span className="pb-pop-badge pb-pop-badge--count">${track.durationLabel}</span>
+                      </span>
+                      <span className="pb-pop-desc">${track.summary}</span>
+                    </span>
+                  </button>
+                `)}
+              </div>
+            `}
+          </div>
+
+          ${(props.canWrite || inWalkthrough) && html`
             <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
               <button
                 type="button"
                 className="pb-btn"
                 data-testid="pb-add-menu-btn"
+                data-walkthrough-target=${walkthroughTargetTestId === 'pb-add-menu-btn' ? 'true' : undefined}
                 aria-expanded=${openPopover === 'add'}
                 onClick=${() => setOpenPopover((p) => (p === 'add' ? null : 'add'))}
               >
@@ -3490,27 +3797,30 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </button>
               ${openPopover === 'add' && html`
                 <div className="pb-popover" data-testid="pb-add-menu" role="menu" aria-label="모듈 추가">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="pb-pop-item"
-                    data-testid="patchbay-new-patch-btn"
-                    onClick=${() => {
-                      setOpenPopover(null)
-                      clearBar2Modes()
-                      setCreatingPatch(true)
-                      setNewPatchSlug(nextUniqueSlug('patch', patches.map((p) => p.id)))
-                    }}
-                  >
-                    <span className="pb-pop-title">새 패치</span>
-                    <span className="pb-pop-desc">빈 연결판 만들기</span>
-                  </button>
-                  <div className="pb-pop-sep" role="separator"></div>
+                  ${props.canWrite && !inWalkthrough && html`
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pb-pop-item"
+                      data-testid="patchbay-new-patch-btn"
+                      onClick=${() => {
+                        setOpenPopover(null)
+                        clearBar2Modes()
+                        setCreatingPatch(true)
+                        setNewPatchSlug(nextUniqueSlug('patch', patches.map((p) => p.id)))
+                      }}
+                    >
+                      <span className="pb-pop-title">새 패치</span>
+                      <span className="pb-pop-desc">빈 연결판 만들기</span>
+                    </button>
+                    <div className="pb-pop-sep" role="separator"></div>
+                  `}
                   <button
                     type="button"
                     role="menuitem"
                     className="pb-pop-item"
                     data-testid="pb-add-join"
+                    data-walkthrough-target=${walkthroughTargetTestId === 'pb-add-join' ? 'true' : undefined}
                     disabled=${isReadOnly}
                     onClick=${() => handleAddUtility('JOIN')}
                   >
@@ -3545,15 +3855,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     role="menuitem"
                     className="pb-pop-item"
                     data-testid="pb-add-hook"
-                    disabled=${!props.isAdmin || draft === null}
+                    disabled=${!props.isAdmin || draft === null || inWalkthrough}
                     onClick=${openHookBuilder}
                   >
                     <span className="pb-pop-title">
-                      중간 훅 ${!props.isAdmin ? '(운영자 전용)' : ''}
+                      중간 훅 ${!props.isAdmin ? '(운영자 전용)' : inWalkthrough ? '(연습 후 사용)' : ''}
                     </span>
                     <span className="pb-pop-desc">도구·턴 실행 전후 검사 연결</span>
                   </button>
-                  ${props.isAdmin && html`
+                  ${props.isAdmin && !inWalkthrough && html`
                     <button
                       type="button"
                       role="menuitem"
@@ -3655,7 +3965,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
               type="button"
               className=${`pb-btn ${dirty ? 'pb-btn--primary' : ''}`}
               data-testid="patchbay-save-btn"
-              disabled=${isReadOnly || saving || (!dirty && !isNewPatch)}
+              disabled=${inWalkthrough || isReadOnly || saving || (!dirty && !isNewPatch)}
+              title=${inWalkthrough ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.' : undefined}
               onClick=${() => void handleSavePatch()}
             >
               ${saving ? '저장 중…' : dirty ? '저장 *' : '저장'}
@@ -3669,7 +3980,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             >
               TOML
             </button>
-            ${!isReadOnly && activePreset === null && html`
+            ${!isReadOnly && activePreset === null && !inWalkthrough && html`
               <button
                 type="button"
                 className=${`pb-btn ${confirmDelete ? 'pb-btn--danger-solid' : 'pb-btn--danger pb-btn--quiet'}`}
@@ -3969,6 +4280,104 @@ export function PatchbayRack(props: PatchbayRackProps) {
           </div>
         </div>
       `}
+
+      ${activeWalkthrough !== null && walkthroughProgress !== null && (() => {
+        const activeStep =
+          walkthroughProgress.activeStepIndex !== null
+            ? activeWalkthrough.steps[walkthroughProgress.activeStepIndex] ?? null
+            : null
+        const doneCount = walkthroughProgress.completedSteps.filter(Boolean).length
+        return html`
+          <section
+            className="pb-walkthrough-coach"
+            data-testid="pb-walkthrough-coach"
+            data-track-id=${activeWalkthrough.id}
+            data-done=${walkthroughProgress.allDone ? 'true' : 'false'}
+            aria-label="패치베이 따라해보기 안내"
+          >
+            <div className="pb-wt-top">
+              <div className="pb-wt-head">
+                <span className="pb-wt-tag">연습 · 미저장</span>
+                <strong className="pb-wt-title">${activeWalkthrough.title}</strong>
+                <span className="pb-wt-count mono tnum">${doneCount}/${activeWalkthrough.steps.length}</span>
+              </div>
+              <ol className="pb-wt-pills" aria-label="실습 단계">
+                ${activeWalkthrough.steps.map((step, idx) => {
+                  const isDone = walkthroughProgress.completedSteps[idx] === true
+                  const isCurrent = walkthroughProgress.activeStepIndex === idx
+                  const state = isDone ? 'done' : isCurrent ? 'active' : 'todo'
+                  return html`
+                    <li
+                      key=${step.id}
+                      className="pb-wt-pill"
+                      data-testid=${`pb-wt-step-${idx + 1}`}
+                      data-state=${state}
+                    >
+                      <span className="pb-wt-pill-num" aria-hidden="true">${isDone ? '✓' : idx + 1}</span>
+                      <span>${step.title}</span>
+                    </li>
+                  `
+                })}
+              </ol>
+              <div className="pb-wt-actions">
+                ${!walkthroughProgress.allDone && html`
+                  <button
+                    type="button"
+                    className="pb-btn pb-btn--sm pb-btn--primary"
+                    data-testid="pb-walkthrough-autofill"
+                    onClick=${handleWalkthroughAutofill}
+                  >
+                    이 단계 자동 실행
+                  </button>
+                `}
+                ${walkthroughProgress.allDone && props.canWrite && html`
+                  <button
+                    type="button"
+                    className="pb-btn pb-btn--sm pb-btn--primary"
+                    data-testid="pb-walkthrough-keep"
+                    disabled=${missingTeamIds.length > 0}
+                    onClick=${keepWalkthroughPatch}
+                  >
+                    연습 패치 남기기
+                  </button>
+                `}
+                <button
+                  type="button"
+                  className="pb-btn pb-btn--sm pb-btn--quiet"
+                  data-testid="pb-walkthrough-exit"
+                  onClick=${exitWalkthrough}
+                >
+                  연습 종료
+                </button>
+              </div>
+            </div>
+            <div className="pb-wt-copy">
+              ${activeStep !== null
+                ? html`
+                    <p className="pb-wt-instr" data-testid="pb-wt-instruction">
+                      <strong>${(walkthroughProgress.activeStepIndex ?? 0) + 1}단계.</strong> ${activeStep.instruction}
+                    </p>
+                    <p className="pb-wt-why">${activeStep.rationale}</p>
+                  `
+                : html`
+                    <p className="pb-wt-instr" data-testid="pb-wt-instruction">
+                      <strong>완료!</strong> ${activeWalkthrough.shortLabel} 흐름을 직접 연결하고 신호 전파까지 확인했습니다.
+                    </p>
+                    <p
+                      className="pb-wt-why"
+                      data-testid=${props.canWrite && missingTeamIds.length > 0 ? 'pb-walkthrough-keep-blocked' : undefined}
+                    >
+                      ${props.canWrite
+                        ? missingTeamIds.length > 0
+                          ? walkthroughKeepBlockedCopy(missingTeamIds, props.isAdmin)
+                          : '「연습 패치 남기기」를 누르면 비활성(꺼짐) 초안으로 유지되며, 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
+                        : '「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다. 읽기 전용 세션에서는 저장 없이 실습만 진행됩니다.'}
+                    </p>
+                  `}
+            </div>
+          </section>
+        `
+      })()}
 
       <div
         className="pb-chassis"

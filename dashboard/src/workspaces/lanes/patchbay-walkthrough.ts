@@ -1,0 +1,811 @@
+/**
+ * Pure interactive hands-on walkthrough ("따라해보기") tracks for the Patchbay.
+ *
+ * Each track opens an isolated, unsaved, disabled (`enabled = false`) sandbox
+ * draft with dedicated template team slots and tool ports so learners can
+ * practice wiring cables, expanding optional `tool:*` tap-out ports, toggling
+ * `exclude_actor` / `CARRY` wake modes, assembling a `JOIN` utility, and running
+ * `신호 흘려보기` (`PULSE`) without touching live workspace patches or requiring
+ * pre-existing server groups/tools.
+ */
+
+import type { BuiltInCoverSlug, LaneArchetype } from './lane-identity'
+import {
+  nextUniqueSlug,
+  parseInJack,
+  parseOutJack,
+  renderPatchToml,
+  type ParsedModuleAddr,
+  type PatchbayCable,
+  type PatchbayGroup,
+  type PatchbayPatch,
+  type PatchbayToolPort,
+  type PatchbayUtility,
+} from './patchbay-model'
+import type { PresetGroupSpec } from './patchbay-presets'
+
+export type WalkthroughTrackId =
+  | 'track-basic-handoff'
+  | 'track-tools-tapout'
+  | 'track-logic-join'
+
+export interface WalkthroughStep {
+  readonly id: string
+  readonly title: string
+  readonly instruction: string
+  readonly rationale: string
+}
+
+export interface WalkthroughTrack {
+  readonly id: WalkthroughTrackId
+  readonly code: string
+  readonly title: string
+  readonly shortLabel: string
+  readonly durationLabel: string
+  readonly summary: string
+  readonly archetype: LaneArchetype
+  readonly cover: BuiltInCoverSlug
+  readonly patchId: string
+  readonly patchName: string
+  readonly patchDescription: string
+  readonly groups: readonly PresetGroupSpec[]
+  readonly sandboxTools: readonly PatchbayToolPort[]
+  readonly steps: readonly WalkthroughStep[]
+}
+
+export interface WalkthroughEvalInput {
+  readonly draft: PatchbayPatch | null
+  readonly armedOutJack: string | null
+  readonly selectedCableId: string | null
+  readonly openPopover: string | null
+  readonly expandedStrips: ReadonlySet<string>
+  readonly pulsedAfterWiring: boolean
+}
+
+export interface WalkthroughProgress {
+  readonly completedSteps: readonly boolean[]
+  readonly activeStepIndex: number | null
+  readonly allDone: boolean
+  readonly targetTestId: string | null
+  readonly wiringReadyForPulse: boolean
+  readonly pulseCableId: string | null
+  readonly pulseFromJack: string | null
+}
+
+export type WalkthroughPulseRequest =
+  | { readonly kind: 'cable'; readonly cableId: string }
+  | { readonly kind: 'jack'; readonly fromJack: string }
+
+export interface WalkthroughAutofillResult {
+  readonly nextDraft: PatchbayPatch | null
+  readonly armedOutJack?: string | null
+  readonly selectedCableId?: string | null
+  readonly expandStripKey?: string
+  readonly closePopover?: boolean
+  readonly triggerPulse?: WalkthroughPulseRequest
+}
+
+const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
+  id: 'track-basic-handoff',
+  code: '01',
+  title: '코스 1 · 첫 팀 바통 터치 꽂기',
+  shortLabel: '첫 팀 바통 터치',
+  durationLabel: '약 2분 · 4단계',
+  summary: '도구 지정 없이 작업 제출 신호를 구현팀 → 리뷰팀으로 넘기고 본인 제외와 신호 흐름을 확인합니다.',
+  archetype: 'pipeline',
+  cover: 'design-atelier',
+  patchId: 'walkthrough-basic-handoff',
+  patchName: '연습 · 첫 팀 바통 터치',
+  patchDescription: 'Task submitted -> builders -> reviewers handoff with exclude_actor',
+  groups: [
+    {
+      id: 'builders',
+      name: '구현팀',
+      role: '작업 구현·제출',
+      description: '작업 구현·제출',
+      instructions: '자율적으로 도구를 선택해 작업을 구현하고 검증에 제출합니다',
+      templateKeepers: ['dev-minji', 'dev-jun'],
+    },
+    {
+      id: 'reviewers',
+      name: '리뷰팀',
+      role: '교차 검토',
+      description: '교차 검토',
+      instructions: '작성자 본인을 제외하고 제출된 작업을 교차 검토합니다',
+      templateKeepers: ['rev-sora'],
+    },
+  ],
+  sandboxTools: [],
+  steps: [
+    {
+      id: 'arm-task-submitted',
+      title: '출력 포트 집기',
+      instruction: '상단「기본 이벤트」카드의 작업 제출 출력(↑) 포트를 클릭하세요.',
+      rationale: '패치 케이블은 항상 내보냄(↑) 포트에서 시작해 받음(↓) 포트로 연결됩니다.',
+    },
+    {
+      id: 'wire-builders',
+      title: '구현팀에 연결',
+      instruction: '하단「구현팀」카드의 빈 담당 1명 입력(↓) 포트를 클릭해 첫 신호선을 꽂으세요.',
+      rationale: 'dispatch_one은 쉬고 있는 키퍼 1명만 깨워 중복 작업을 막습니다.',
+    },
+    {
+      id: 'wire-reviewers-excl',
+      title: '리뷰팀 교차 검토 + 본인 제외',
+      instruction: '「구현팀」작업 제출(↑) → 「리뷰팀」빈 담당 1명(↓)을 연결하고, 작성자 본인 제외가 켜져 있는지 확인하세요.',
+      rationale: 'exclude_actor = true를 켜면 작업을 제출한 키퍼가 스스로 리뷰하는 루프를 차단합니다.',
+    },
+    {
+      id: 'pulse-basic',
+      title: '신호 흘려보기',
+      instruction: '상단 두 번째 바의「신호 흘려보기」를 누르거나 작업 제출(↑)을 Shift+클릭하세요.',
+      rationale: '실제 키퍼를 깨우지 않고도 어느 케이블과 팀으로 신호가 전파되는지 즉시 시뮬레이션합니다.',
+    },
+  ],
+}
+
+const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
+  id: 'track-tools-tapout',
+  code: '02',
+  title: '코스 2 · Tools 이벤트 감지 패치',
+  shortLabel: 'Tools 이벤트 감지',
+  durationLabel: '약 2분 · 4단계',
+  summary: '키퍼의 도구 선택을 강제하지 않고, 도구 실패·성공 결과만 출력 전용(↑)으로 감지해 구조·기록 팀에 연결합니다.',
+  archetype: 'watch',
+  cover: 'incident-rescue',
+  patchId: 'walkthrough-tools-tapout',
+  patchName: '연습 · Tools 이벤트 감지',
+  patchDescription: 'Optional output-only tool tap-out: failure rescue + CARRY audit log',
+  groups: [
+    {
+      id: 'incident-team',
+      name: '장애 구조팀',
+      role: '실패 즉시 대응',
+      description: '실패 즉시 대응',
+      instructions: '도구 실행 실패 신호를 받으면 원인을 진단하고 복구합니다',
+      templateKeepers: ['ops-han'],
+    },
+    {
+      id: 'ops-chronicle',
+      name: '운영 기록팀',
+      role: '성공 이력 적재',
+      description: '성공 이력 적재',
+      instructions: '다음 턴에 carry된 상태 전이 결과를 모아 회고 기록을 남깁니다',
+      templateKeepers: ['log-yuna'],
+    },
+  ],
+  sandboxTools: [
+    {
+      toolName: 'masc_lane_act',
+      category: 'lane',
+      outPorts: ['called', 'succeeded', 'failed', 'all'],
+    },
+    {
+      toolName: 'masc_transition',
+      category: 'task',
+      outPorts: ['called', 'succeeded', 'failed', 'all'],
+    },
+  ],
+  steps: [
+    {
+      id: 'expand-tools',
+      title: '도구 포트 펼치기',
+      instruction: '상단「도구 실행」카드의 +포트 펼치기 버튼을 클릭하세요.',
+      rationale: 'tool:* 모듈은 출력 전용(↑) 탭아웃입니다. 키퍼의 도구 선택은 자율이며, 실행 결과 신호만 선택 감지합니다.',
+    },
+    {
+      id: 'wire-tool-failed',
+      title: '실패 신호 → 장애 구조팀',
+      instruction: 'lane_act 실패(↑) 포트를 하단「장애 구조팀」빈 담당 1명(↓) 포트에 연결하세요.',
+      rationale: '실패 이벤트에만 NOW(즉시) 케이블을 달아 정상 실행 때는 방해하지 않고 이상 시에만 대응 팀을 깨웁니다.',
+    },
+    {
+      id: 'wire-tool-carry',
+      title: '성공 신호 → 기록팀 (CARRY)',
+      instruction: 'transition 성공(↑) → 「운영 기록팀」팀 전체(↓)를 연결한 뒤 전달 시점을「다음 턴에」로 바꾸세요.',
+      rationale: 'CARRY(carry) 모드는 별도 턴을 깨우지 않고 다음 턴 컨텍스트에 결과를 조용히 실어 비용을 아낍니다.',
+    },
+    {
+      id: 'pulse-tools',
+      title: '신호 흘려보기',
+      instruction: '「신호 흘려보기」버튼이나 tool 출력(↑) Shift+클릭으로 실패·성공 분기 경로를 확인하세요.',
+      rationale: '실제 도구 호출 없이도 감지 대상과 깨움 경로가 올바르게 이어졌는지 검증합니다.',
+    },
+  ],
+}
+
+const LOGIC_JOIN_TRACK: WalkthroughTrack = {
+  id: 'track-logic-join',
+  code: '03',
+  title: '코스 3 · 합류 대기(JOIN) 조립',
+  shortLabel: '합류 대기(JOIN)',
+  durationLabel: '약 2분 · 3단계',
+  summary: '산출물 게시와 승인 판정이 모두 도착한 뒤에만 배포팀을 깨우는 JOIN 동기화 장치를 직접 조립합니다.',
+  archetype: 'goal',
+  cover: 'goal-campaign',
+  patchId: 'walkthrough-logic-join',
+  patchName: '연습 · 합류 대기(JOIN)',
+  patchDescription: 'Join artifact_published and verdict_approved before waking release-team',
+  groups: [
+    {
+      id: 'builders',
+      name: '구현팀',
+      role: '산출물 게시',
+      description: '산출물 게시',
+      instructions: '구현 완료 후 검증 가능한 산출물을 게시합니다',
+      templateKeepers: ['dev-minji'],
+    },
+    {
+      id: 'release-team',
+      name: '배포팀',
+      role: '합류 후 배포',
+      description: '합류 후 배포',
+      instructions: '산출물과 검증 승인이 모두 모이면 배포를 진행합니다',
+      templateKeepers: ['rel-tae'],
+    },
+  ],
+  sandboxTools: [],
+  steps: [
+    {
+      id: 'add-join',
+      title: '합류 대기(JOIN) 추가',
+      instruction: '상단「+ 추가 ▾」메뉴를 열고「합류 대기」를 선택하세요.',
+      rationale: 'JOIN 유틸리티는 같은 subject_key로 필요한 슬롯 신호가 모두 도착할 때까지 다음 단계를 보류합니다.',
+    },
+    {
+      id: 'wire-join-slots',
+      title: '두 입력 슬롯 연결',
+      instruction: '「구현팀」산출물 게시(↑) → 첫째 슬롯(↓), 「기본 이벤트」승인(↑) → 둘째 슬롯(↓)에 각각 꽂으세요.',
+      rationale: '어느 쪽이 먼저 끝나더라도 나머지 한쪽이 도착하기 전에는 배포팀이 조기 기동되지 않습니다.',
+    },
+    {
+      id: 'wire-join-fire-and-pulse',
+      title: '배포팀 연결 + 신호 흘려보기',
+      instruction: 'JOIN 통과(↑) → 「배포팀」빈 담당 1명(↓)을 연결한 뒤「신호 흘려보기」로 확인하세요.',
+      rationale: '모두 모였을 때만 fire 출력이 열리며, 통과 경로를 미리 시뮬레이션해 볼 수 있습니다.',
+    },
+  ],
+}
+
+export const PATCHBAY_WALKTHROUGH_TRACKS: readonly WalkthroughTrack[] = [
+  BASIC_HANDOFF_TRACK,
+  TOOLS_TAPOUT_TRACK,
+  LOGIC_JOIN_TRACK,
+]
+
+export function findWalkthroughTrack(id: string): WalkthroughTrack | null {
+  return PATCHBAY_WALKTHROUGH_TRACKS.find((track) => track.id === id) ?? null
+}
+
+export function buildWalkthroughSandboxGroups(
+  track: WalkthroughTrack,
+  liveGroups: readonly PatchbayGroup[],
+): {
+  readonly groups: readonly PatchbayGroup[]
+  readonly roleByGroupId: ReadonlyMap<string, string>
+  readonly templateKeeperKeys: ReadonlySet<string>
+} {
+  const liveById = new Map(liveGroups.map((g) => [g.id, g]))
+  const roleByGroupId = new Map<string, string>()
+  const templateKeeperKeys = new Set<string>()
+  const groups: PatchbayGroup[] = track.groups.map((spec) => {
+    roleByGroupId.set(spec.id, spec.role)
+    const live = liveById.get(spec.id)
+    if (live !== undefined && live.members.length > 0) {
+      return {
+        ...live,
+        name: live.name || spec.name,
+        instructions: live.instructions || spec.instructions,
+      }
+    }
+    for (const k of spec.templateKeepers) templateKeeperKeys.add(`${spec.id}:${k}`)
+    return {
+      id: spec.id,
+      name: spec.name,
+      description: spec.description,
+      instructions: spec.instructions,
+      goals: live?.goals ?? [],
+      members: spec.templateKeepers.map((name, idx) => ({
+        name,
+        status: idx === 0 && spec.templateKeepers.length > 1 ? 'BUSY' : 'IDLE',
+      })),
+      inboxDepth: live?.inboxDepth ?? 0,
+      inboxItems: live?.inboxItems ?? [],
+    }
+  })
+  return { groups, roleByGroupId, templateKeeperKeys }
+}
+
+/**
+ * The teams a practice patch wires that the workspace does not have yet, in the
+ * order the cables first name them. The server saves a patch without checking
+ * that the teams it names exist, so a patch kept without them is stored but
+ * reaches no one, and the rack stops drawing the cables that end at them.
+ */
+export function missingWalkthroughTeamIds(
+  draft: PatchbayPatch | null,
+  liveGroups: readonly PatchbayGroup[],
+): readonly string[] {
+  if (draft === null) return []
+  const live = new Set(liveGroups.map((group) => group.id))
+  const missing: string[] = []
+  const note = (addr: ParsedModuleAddr | undefined): void => {
+    if (addr === undefined || addr.kind !== 'group') return
+    if (!live.has(addr.id) && !missing.includes(addr.id)) missing.push(addr.id)
+  }
+  for (const cable of draft.cables) {
+    note(parseOutJack(cable.fromJack)?.owner)
+    note(parseInJack(cable.toJack)?.target)
+  }
+  return missing
+}
+
+/** The practice patch is a sandbox, so the cover picker does not offer the AI cover request. */
+export const WALKTHROUGH_AI_COVER_NOTE = '연습 중에는 AI 커버를 만들 수 없습니다. 연습을 마친 뒤에 만들 수 있습니다.'
+
+/** Why 「연습 패치 남기기」 is off: the teams the practice patch wires do not exist yet. */
+export function walkthroughKeepBlockedCopy(teamIds: readonly string[], isAdmin: boolean): string {
+  const next = isAdmin
+    ? '「연습 종료」로 이전 작업 상태로 돌아간 뒤 「새 팀」으로 팀을 만들고 다시 연습하면 남길 수 있습니다.'
+    : '팀은 관리자가 만들 수 있습니다. 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
+  return `이 작업공간에 없는 팀이 있어 연습 패치를 남길 수 없습니다: ${teamIds.join(', ')}. 남겨서 저장하면 그 팀에 닿지 않고 케이블도 그려지지 않습니다. ${next}`
+}
+
+export function mergeWalkthroughTools(
+  catalog: readonly PatchbayToolPort[],
+  track: WalkthroughTrack | null,
+): readonly PatchbayToolPort[] {
+  if (track === null || track.sandboxTools.length === 0) return catalog
+  const byName = new Map(catalog.map((t) => [t.toolName, t]))
+  for (const tool of track.sandboxTools) {
+    const existing = byName.get(tool.toolName)
+    if (existing === undefined) {
+      byName.set(tool.toolName, tool)
+    } else {
+      const mergedPorts = [...new Set([...existing.outPorts, ...tool.outPorts])]
+      byName.set(tool.toolName, { ...existing, outPorts: mergedPorts })
+    }
+  }
+  return [...byName.values()]
+}
+
+export function createWalkthroughSandboxPatch(
+  track: WalkthroughTrack,
+  existingPatchIds: readonly string[],
+): PatchbayPatch {
+  const id = nextUniqueSlug(track.patchId, existingPatchIds)
+  const base: PatchbayPatch = {
+    id,
+    name: track.patchName,
+    description: track.patchDescription,
+    enabled: false,
+    operatorAuthority: false,
+    archetype: track.archetype,
+    cover: track.cover,
+    toml: '',
+    utilities: [],
+    cables: [],
+    inserts: [],
+  }
+  return { ...base, toml: renderPatchToml(base) }
+}
+
+function findCable(
+  cables: readonly PatchbayCable[],
+  fromJack: string,
+  toJack: string,
+): PatchbayCable | undefined {
+  return cables.find((c) => c.fromJack === fromJack && c.toJack === toJack)
+}
+
+function appendCable(
+  draft: PatchbayPatch,
+  spec: {
+    readonly fromJack: string
+    readonly toJack: string
+    readonly wake?: PatchbayCable['wake']
+    readonly excludeActor?: boolean
+  },
+): { readonly nextDraft: PatchbayPatch; readonly cableId: string } {
+  const existing = findCable(draft.cables, spec.fromJack, spec.toJack)
+  if (existing !== undefined) {
+    const nextWake = spec.wake ?? existing.wake
+    const nextExcl = spec.excludeActor ?? existing.excludeActor
+    if (existing.wake === nextWake && existing.excludeActor === nextExcl) {
+      return { nextDraft: draft, cableId: existing.id }
+    }
+    const updated: PatchbayPatch = {
+      ...draft,
+      cables: draft.cables.map((c) =>
+        c.id === existing.id ? { ...c, wake: nextWake, excludeActor: nextExcl } : c,
+      ),
+    }
+    return { nextDraft: { ...updated, toml: renderPatchToml(updated) }, cableId: existing.id }
+  }
+  const id = nextUniqueSlug('cable', draft.cables.map((c) => c.id))
+  const created: PatchbayCable = {
+    id,
+    fromJack: spec.fromJack,
+    toJack: spec.toJack,
+    wake: spec.wake ?? 'NOW',
+    whenFilter: 'any',
+    excludeActor: spec.excludeActor
+      ?? (spec.toJack.includes('.in.dispatch_one') || spec.toJack.includes('.in.route_owner')),
+    gate: null,
+    lastDigest: null,
+    lastSubjectKey: null,
+    lastFiredAt: null,
+  }
+  const updated: PatchbayPatch = {
+    ...draft,
+    cables: [...draft.cables, created],
+  }
+  return { nextDraft: { ...updated, toml: renderPatchToml(updated) }, cableId: id }
+}
+
+function findJoinUtility(utilities: readonly PatchbayUtility[]): PatchbayUtility | undefined {
+  return utilities.find((u) => u.kind === 'JOIN' && u.slots.length >= 2)
+}
+
+function findWiredJoinSlotCables(
+  cables: readonly PatchbayCable[],
+  util: PatchbayUtility,
+): {
+  readonly artifactCable: PatchbayCable | undefined
+  readonly approvedCable: PatchbayCable | undefined
+  readonly slot0: string
+  readonly slot1: string
+} {
+  const slot0 = util.slots[0]!
+  const slot1 = util.slots[1]!
+  const artifactFrom = 'group:builders.out.artifact_published'
+  const approvedFrom = 'domain:verifier.out.verdict_approved'
+  const slotPrefix = `utility:${util.id}.in.slot:`
+  const artifactCable = cables.find(
+    (c) => c.fromJack === artifactFrom && c.toJack.startsWith(slotPrefix),
+  )
+  const approvedCable = cables.find(
+    (c) =>
+      c.fromJack === approvedFrom
+      && c.toJack.startsWith(slotPrefix)
+      && (artifactCable === undefined || c.toJack !== artifactCable.toJack),
+  )
+  return { artifactCable, approvedCable, slot0, slot1 }
+}
+
+export function evaluateWalkthroughProgress(
+  track: WalkthroughTrack,
+  input: WalkthroughEvalInput,
+): WalkthroughProgress {
+  const cables = input.draft?.cables ?? []
+  const utilities = input.draft?.utilities ?? []
+
+  switch (track.id) {
+    case 'track-basic-handoff': {
+      const src1 = 'domain:tasks.out.task_submitted'
+      const dst1 = 'group:builders.in.dispatch_one'
+      const src2 = 'group:builders.out.task_submitted'
+      const dst2 = 'group:reviewers.in.dispatch_one'
+      const c1 = findCable(cables, src1, dst1)
+      const c2 = findCable(cables, src2, dst2)
+
+      const s1 = c1 !== undefined || input.armedOutJack === src1
+      const s2 = c1 !== undefined
+      const s3 = c2 !== undefined && c2.excludeActor === true
+      const wiringReadyForPulse = s2 && s3
+      const s4 = wiringReadyForPulse && input.pulsedAfterWiring
+
+      const completedSteps = [s1, s2, s3, s4] as const
+      const activeIdx = completedSteps.findIndex((done) => !done)
+      const activeStepIndex = activeIdx === -1 ? null : activeIdx
+
+      let targetTestId: string | null = null
+      if (activeStepIndex === 0) {
+        targetTestId = `pb-jack-${src1}`
+      } else if (activeStepIndex === 1) {
+        targetTestId = input.armedOutJack === src1 ? `pb-jack-${dst1}` : `pb-jack-${src1}`
+      } else if (activeStepIndex === 2) {
+        if (c2 === undefined) {
+          targetTestId = input.armedOutJack === src2 ? `pb-jack-${dst2}` : `pb-jack-${src2}`
+        } else {
+          targetTestId = input.selectedCableId === c2.id ? 'pb-cable-excl' : `pb-jack-${src2}`
+        }
+      } else if (activeStepIndex === 3) {
+        targetTestId = input.selectedCableId !== null ? 'pb-cable-pulse' : `pb-jack-${src1}`
+      }
+
+      return {
+        completedSteps,
+        activeStepIndex,
+        allDone: activeStepIndex === null,
+        targetTestId,
+        wiringReadyForPulse,
+        pulseCableId: c1?.id ?? c2?.id ?? null,
+        pulseFromJack: src1,
+      }
+    }
+
+    case 'track-tools-tapout': {
+      const srcFail = 'tool:masc_lane_act.out.failed'
+      const dstFail = 'group:incident-team.in.dispatch_one'
+      const srcOk = 'tool:masc_transition.out.succeeded'
+      const dstOk = 'group:ops-chronicle.in.broadcast'
+      const cFail = findCable(cables, srcFail, dstFail)
+      const cOk = findCable(cables, srcOk, dstOk)
+
+      const toolsExpanded = input.expandedStrips.has('tools')
+      const s1 = toolsExpanded || cFail !== undefined || cOk !== undefined
+      const s2 = cFail !== undefined
+      const s3 = cOk !== undefined && cOk.wake === 'CARRY'
+      const wiringReadyForPulse = s2 && s3
+      const s4 = wiringReadyForPulse && input.pulsedAfterWiring
+
+      const completedSteps = [s1, s2, s3, s4] as const
+      const activeIdx = completedSteps.findIndex((done) => !done)
+      const activeStepIndex = activeIdx === -1 ? null : activeIdx
+
+      let targetTestId: string | null = null
+      if (activeStepIndex === 0) {
+        targetTestId = 'pb-expand-tools'
+      } else if (activeStepIndex === 1) {
+        targetTestId = input.armedOutJack === srcFail ? `pb-jack-${dstFail}` : `pb-jack-${srcFail}`
+      } else if (activeStepIndex === 2) {
+        if (cOk === undefined) {
+          targetTestId = input.armedOutJack === srcOk ? `pb-jack-${dstOk}` : `pb-jack-${srcOk}`
+        } else {
+          targetTestId = input.selectedCableId === cOk.id ? 'pb-wake-CARRY' : `pb-jack-${srcOk}`
+        }
+      } else if (activeStepIndex === 3) {
+        targetTestId = input.selectedCableId !== null ? 'pb-cable-pulse' : `pb-jack-${srcFail}`
+      }
+
+      return {
+        completedSteps,
+        activeStepIndex,
+        allDone: activeStepIndex === null,
+        targetTestId,
+        wiringReadyForPulse,
+        pulseCableId: cFail?.id ?? cOk?.id ?? null,
+        pulseFromJack: srcFail,
+      }
+    }
+
+    case 'track-logic-join': {
+      const joinUtil = findJoinUtility(utilities)
+      const s1 = joinUtil !== undefined
+      const slotInfo = joinUtil ? findWiredJoinSlotCables(cables, joinUtil) : null
+      const s2 = slotInfo !== null
+        && slotInfo.artifactCable !== undefined
+        && slotInfo.approvedCable !== undefined
+      const fireJack = joinUtil ? `utility:${joinUtil.id}.out.fire` : null
+      const releaseIn = 'group:release-team.in.dispatch_one'
+      const cFire = fireJack !== null ? findCable(cables, fireJack, releaseIn) : undefined
+      const wiringReadyForPulse = s1 && s2 && cFire !== undefined
+      const s3 = wiringReadyForPulse && input.pulsedAfterWiring
+
+      const completedSteps = [s1, s2, s3] as const
+      const activeIdx = completedSteps.findIndex((done) => !done)
+      const activeStepIndex = activeIdx === -1 ? null : activeIdx
+
+      let targetTestId: string | null = null
+      if (activeStepIndex === 0) {
+        targetTestId = input.openPopover === 'add' ? 'pb-add-join' : 'pb-add-menu-btn'
+      } else if (activeStepIndex === 1 && joinUtil && slotInfo) {
+        const artifactFrom = 'group:builders.out.artifact_published'
+        const approvedFrom = 'domain:verifier.out.verdict_approved'
+        const targetSlotForArtifact = `utility:${joinUtil.id}.in.slot:${slotInfo.slot0}`
+        const takenSlot = slotInfo.artifactCable?.toJack
+        const fallbackSlot =
+          takenSlot === targetSlotForArtifact
+            ? `utility:${joinUtil.id}.in.slot:${slotInfo.slot1}`
+            : targetSlotForArtifact
+        if (slotInfo.artifactCable === undefined) {
+          targetTestId = input.armedOutJack === artifactFrom
+            ? `pb-jack-${targetSlotForArtifact}`
+            : `pb-jack-${artifactFrom}`
+        } else {
+          targetTestId = input.armedOutJack === approvedFrom
+            ? `pb-jack-${fallbackSlot}`
+            : `pb-jack-${approvedFrom}`
+        }
+      } else if (activeStepIndex === 2 && fireJack !== null) {
+        if (cFire === undefined) {
+          targetTestId = input.armedOutJack === fireJack
+            ? `pb-jack-${releaseIn}`
+            : `pb-jack-${fireJack}`
+        } else {
+          targetTestId = input.selectedCableId !== null ? 'pb-cable-pulse' : `pb-jack-${fireJack}`
+        }
+      }
+
+      return {
+        completedSteps,
+        activeStepIndex,
+        allDone: activeStepIndex === null,
+        targetTestId,
+        wiringReadyForPulse,
+        pulseCableId: cFire?.id ?? null,
+        pulseFromJack: 'group:builders.out.artifact_published',
+      }
+    }
+  }
+}
+
+export function applyWalkthroughStepAutofill(
+  track: WalkthroughTrack,
+  input: WalkthroughEvalInput,
+): WalkthroughAutofillResult {
+  const draft = input.draft
+  if (draft === null) return { nextDraft: null }
+  const progress = evaluateWalkthroughProgress(track, input)
+  if (progress.activeStepIndex === null) return { nextDraft: null }
+
+  switch (track.id) {
+    case 'track-basic-handoff': {
+      const src1 = 'domain:tasks.out.task_submitted'
+      const dst1 = 'group:builders.in.dispatch_one'
+      const src2 = 'group:builders.out.task_submitted'
+      const dst2 = 'group:reviewers.in.dispatch_one'
+      if (progress.activeStepIndex === 0) {
+        return {
+          nextDraft: null,
+          armedOutJack: src1,
+          selectedCableId: null,
+          closePopover: true,
+        }
+      }
+      if (progress.activeStepIndex === 1) {
+        const { nextDraft, cableId } = appendCable(draft, {
+          fromJack: src1,
+          toJack: dst1,
+          wake: 'NOW',
+          excludeActor: true,
+        })
+        return {
+          nextDraft,
+          armedOutJack: null,
+          selectedCableId: cableId,
+          closePopover: true,
+        }
+      }
+      if (progress.activeStepIndex === 2) {
+        const { nextDraft, cableId } = appendCable(draft, {
+          fromJack: src2,
+          toJack: dst2,
+          wake: 'NOW',
+          excludeActor: true,
+        })
+        return {
+          nextDraft,
+          armedOutJack: null,
+          selectedCableId: cableId,
+          closePopover: true,
+        }
+      }
+      return {
+        nextDraft: null,
+        triggerPulse: { kind: 'jack', fromJack: src1 },
+      }
+    }
+
+    case 'track-tools-tapout': {
+      const srcFail = 'tool:masc_lane_act.out.failed'
+      const dstFail = 'group:incident-team.in.dispatch_one'
+      const srcOk = 'tool:masc_transition.out.succeeded'
+      const dstOk = 'group:ops-chronicle.in.broadcast'
+      if (progress.activeStepIndex === 0) {
+        return {
+          nextDraft: null,
+          expandStripKey: 'tools',
+          closePopover: true,
+        }
+      }
+      if (progress.activeStepIndex === 1) {
+        const { nextDraft, cableId } = appendCable(draft, {
+          fromJack: srcFail,
+          toJack: dstFail,
+          wake: 'NOW',
+          excludeActor: true,
+        })
+        return {
+          nextDraft,
+          armedOutJack: null,
+          selectedCableId: cableId,
+          expandStripKey: 'tools',
+          closePopover: true,
+        }
+      }
+      if (progress.activeStepIndex === 2) {
+        const { nextDraft, cableId } = appendCable(draft, {
+          fromJack: srcOk,
+          toJack: dstOk,
+          wake: 'CARRY',
+          excludeActor: false,
+        })
+        return {
+          nextDraft,
+          armedOutJack: null,
+          selectedCableId: cableId,
+          expandStripKey: 'tools',
+          closePopover: true,
+        }
+      }
+      return {
+        nextDraft: null,
+        triggerPulse: { kind: 'jack', fromJack: srcFail },
+      }
+    }
+
+    case 'track-logic-join': {
+      if (progress.activeStepIndex === 0) {
+        const id = nextUniqueSlug('join', draft.utilities.map((u) => u.id))
+        const util: PatchbayUtility = {
+          id,
+          kind: 'JOIN',
+          slots: ['impl', 'verify'],
+          gate: null,
+          branches: [],
+          joinProgress: [],
+        }
+        const updated: PatchbayPatch = { ...draft, utilities: [...draft.utilities, util] }
+        return {
+          nextDraft: { ...updated, toml: renderPatchToml(updated) },
+          closePopover: true,
+        }
+      }
+      const joinUtil = findJoinUtility(draft.utilities)
+      if (joinUtil === undefined) return { nextDraft: null }
+      if (progress.activeStepIndex === 1) {
+        const slotInfo = findWiredJoinSlotCables(draft.cables, joinUtil)
+        const s0 = `utility:${joinUtil.id}.in.slot:${slotInfo.slot0}`
+        const s1 = `utility:${joinUtil.id}.in.slot:${slotInfo.slot1}`
+        let cur = draft
+        let lastCableId: string | null = null
+        if (slotInfo.artifactCable === undefined) {
+          const target = slotInfo.approvedCable?.toJack === s0 ? s1 : s0
+          const res = appendCable(cur, {
+            fromJack: 'group:builders.out.artifact_published',
+            toJack: target,
+            wake: 'NOW',
+            excludeActor: false,
+          })
+          cur = res.nextDraft
+          lastCableId = res.cableId
+        }
+        const refreshed = findWiredJoinSlotCables(cur.cables, joinUtil)
+        if (refreshed.approvedCable === undefined) {
+          const target = refreshed.artifactCable?.toJack === s0 ? s1 : s0
+          const res = appendCable(cur, {
+            fromJack: 'domain:verifier.out.verdict_approved',
+            toJack: target,
+            wake: 'NOW',
+            excludeActor: false,
+          })
+          cur = res.nextDraft
+          lastCableId = res.cableId
+        }
+        return {
+          nextDraft: cur,
+          armedOutJack: null,
+          selectedCableId: lastCableId,
+          closePopover: true,
+        }
+      }
+      const fireJack = `utility:${joinUtil.id}.out.fire`
+      const releaseIn = 'group:release-team.in.dispatch_one'
+      const res = appendCable(draft, {
+        fromJack: fireJack,
+        toJack: releaseIn,
+        wake: 'NOW',
+        excludeActor: false,
+      })
+      return {
+        nextDraft: res.nextDraft === draft ? null : res.nextDraft,
+        armedOutJack: null,
+        selectedCableId: res.cableId,
+        closePopover: true,
+        triggerPulse: { kind: 'cable', cableId: res.cableId },
+      }
+    }
+  }
+}

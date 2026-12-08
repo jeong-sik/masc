@@ -2156,6 +2156,183 @@
 .pb-ghost--bad .pb-ghost-path { stroke: var(--pb-orange); }
 .pb-ghost--bad .pb-ghost-dot { fill: var(--pb-orange); }
 
+.pb-popover--walkthrough {
+  min-width: 340px;
+  max-width: min(440px, 92vw);
+  max-height: min(72vh, 520px);
+  overflow-y: auto;
+}
+
+/* ── Interactive Hands-On Walkthrough Coach Banner ──────────────────── */
+
+.pb-walkthrough-coach {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--pb-blue) 8%, var(--pb-surface));
+  border: 1px solid color-mix(in srgb, var(--pb-blue) 36%, var(--pb-hairline-strong));
+  font-size: 12px;
+}
+
+.pb-walkthrough-coach[data-done="true"] {
+  background: color-mix(in srgb, var(--pb-green) 9%, var(--pb-surface));
+  border-color: color-mix(in srgb, var(--pb-green) 42%, var(--pb-hairline-strong));
+}
+
+.pb-wt-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.pb-wt-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.pb-wt-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pb-blue);
+  background: color-mix(in srgb, var(--pb-blue) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pb-blue) 32%, transparent);
+  white-space: nowrap;
+}
+
+.pb-walkthrough-coach[data-done="true"] .pb-wt-tag {
+  color: var(--pb-green);
+  background: color-mix(in srgb, var(--pb-green) 16%, transparent);
+  border-color: color-mix(in srgb, var(--pb-green) 36%, transparent);
+}
+
+.pb-wt-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pb-ink);
+}
+
+.pb-wt-count {
+  font-size: 11px;
+  color: var(--pb-muted);
+}
+
+.pb-wt-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pb-wt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--pb-muted);
+  background: var(--pb-surface-subtle);
+  border: 1px solid var(--pb-hairline);
+}
+
+.pb-wt-pill[data-state="active"] {
+  color: var(--pb-ink);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--pb-blue) 14%, var(--pb-surface));
+  border-color: color-mix(in srgb, var(--pb-blue) 48%, transparent);
+}
+
+.pb-wt-pill[data-state="done"] {
+  color: var(--pb-green);
+  background: color-mix(in srgb, var(--pb-green) 11%, var(--pb-surface));
+  border-color: color-mix(in srgb, var(--pb-green) 36%, transparent);
+}
+
+.pb-wt-pill-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--pb-hairline);
+  color: var(--pb-ink-soft);
+}
+
+.pb-wt-pill[data-state="active"] .pb-wt-pill-num {
+  background: var(--pb-blue);
+  color: #ffffff;
+}
+
+.pb-wt-pill[data-state="done"] .pb-wt-pill-num {
+  background: var(--pb-green);
+  color: #ffffff;
+}
+
+.pb-wt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.pb-wt-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.pb-wt-instr {
+  margin: 0;
+  font-size: 12px;
+  color: var(--pb-ink);
+  line-height: 1.45;
+}
+
+.pb-wt-why {
+  margin: 0;
+  font-size: 11px;
+  color: var(--pb-muted);
+  line-height: 1.45;
+}
+
+@keyframes pb-wt-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px var(--pb-blue), 0 0 0 5px color-mix(in srgb, var(--pb-blue) 28%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 2px var(--pb-blue), 0 0 0 9px color-mix(in srgb, var(--pb-blue) 10%, transparent);
+  }
+}
+
+.pb-root [data-walkthrough-target="true"] {
+  position: relative;
+  z-index: 2;
+  outline: 2px solid var(--pb-blue);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--pb-blue) 28%, transparent);
+  animation: pb-wt-pulse 1.6s ease-in-out infinite;
+}
+
+.pb-sock[data-walkthrough-target="true"] {
+  outline-offset: 1px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pb-bead-group,
   .pb-bead,
@@ -2163,6 +2340,9 @@
   .pb-comet-tail,
   .pb-cable-flow {
     display: none;
+  }
+  .pb-root [data-walkthrough-target="true"] {
+    animation: none;
   }
   .pb-strip-card,
   .pb-port,

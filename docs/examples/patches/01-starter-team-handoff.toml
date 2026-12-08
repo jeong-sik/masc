@@ -1,0 +1,23 @@
+[patch]
+name = "입문 · 팀 바통 터치"
+description = "Task submitted -> builders -> reviewers handoff with exclude_actor"
+enabled = true
+operator_authority = false
+archetype = "pipeline"
+cover = "design-atelier"
+
+[[cables]]
+id = "c-task-to-builders"
+from = "domain:tasks.out.task_submitted"
+to = "group:builders.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "c-builders-to-reviewers"
+from = "group:builders.out.task_submitted"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = true

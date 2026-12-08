@@ -1,0 +1,49 @@
+[patch]
+name = "목표 캠페인 · 합류(JOIN) + 승인 게이트"
+description = "Wait for both artifact_published and verdict_approved before passing approval_clear gate"
+enabled = true
+operator_authority = false
+archetype = "goal"
+cover = "goal-campaign"
+
+[[utilities]]
+id = "milestone-join"
+kind = "join"
+slots = ["impl", "verify"]
+
+[[utilities]]
+id = "release-gate"
+kind = "gate"
+gate = "approval_clear"
+
+[[cables]]
+id = "c-join-impl"
+from = "group:builders.out.artifact_published"
+to = "utility:milestone-join.in.slot:impl"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-join-verify"
+from = "domain:verifier.out.verdict_approved"
+to = "utility:milestone-join.in.slot:verify"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-join-to-gate"
+from = "utility:milestone-join.out.fire"
+to = "utility:release-gate.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-gate-to-release"
+from = "utility:release-gate.out.fire"
+to = "group:release-team.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false

@@ -74,8 +74,23 @@ let field_permissions : (string * string * Masc_domain.permission) list =
 (* Global Relay Node identifiers                                             *)
 (* ------------------------------------------------------------------------- *)
 
-let encode_global_id ~type_name raw_id =
-  Base64.encode_string (type_name ^ ":" ^ raw_id)
+(* The object types that implement [Node]. [node(id:)] matches on this type,
+   so a new constructor does not compile until it has a refetch branch. *)
+type node_type =
+  | Goal_node
+  | Mcp_client_node
+[@@deriving enumerate]
+
+let all_node_types = all_of_node_type
+
+(* The GraphQL type name, which is also the prefix inside the global id: an
+   id names the [__typename] that [node(id:)] returns for it. *)
+let node_type_name = function
+  | Goal_node -> "Goal"
+  | Mcp_client_node -> "McpClient"
+
+let encode_global_id node_type raw_id =
+  Base64.encode_string (node_type_name node_type ^ ":" ^ raw_id)
 
 let decode_global_id encoded =
   match Base64.decode encoded with
@@ -88,10 +103,16 @@ let decode_global_id encoded =
            let raw_id =
              String.sub decoded (idx + 1) (String.length decoded - idx - 1)
            in
-           if String.length type_name > 0 && String.length raw_id > 0 then
-             Some (type_name, raw_id)
-           else
-             None)
+           (match
+              List.find_opt
+                (fun node_type ->
+                  String.equal (node_type_name node_type) type_name)
+                all_node_types
+            with
+            | None -> None
+            | Some node_type ->
+                if String.length raw_id > 0 then Some (node_type, raw_id)
+                else None))
 
 (* ------------------------------------------------------------------------- *)
 (* Payload-free enum projections                                             *)
@@ -1816,13 +1837,13 @@ let activity_as_unavailable =
   Schema.add_type goal_activity_typ goal_activity_unavailable_typ
 
 let goal_typ =
-  Schema.obj "Goal"
+  Schema.obj (node_type_name Goal_node)
     ~fields:
       [ Schema.field "id"
           ~typ:(Schema.non_null Schema.guid)
           ~args:Arg.[]
           ~resolve:(fun _ (g : Goal_store.goal) ->
-            encode_global_id ~type_name:"Goal" g.id)
+            encode_global_id Goal_node g.id)
       ; Schema.field "goalId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -3445,13 +3466,13 @@ let mcp_client_source_typ =
    Workspace_state holds workspace start time and Keeper_registry holds the read
    time, so both project null for sessionBoundAt and lastSeen. *)
 let mcp_client_typ =
-  Schema.obj "McpClient"
+  Schema.obj (node_type_name Mcp_client_node)
     ~fields:
       [ Schema.field "id"
           ~typ:(Schema.non_null Schema.guid)
           ~args:Arg.[]
           ~resolve:(fun _ ((a : Masc_domain.agent), _) ->
-            encode_global_id ~type_name:"McpClient" a.name)
+            encode_global_id Mcp_client_node a.name)
       ; Schema.field "name"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -4792,43 +4813,46 @@ let schema : ctx Schema.schema =
           | Error msg -> Error msg
           | Ok live ->
               (match decode_global_id raw_id with
-               | Some ("Goal", goal_id) ->
-                   (match authorize_entry info.ctx ~parent:"Node" ~field:"Goal" with
-                    | Error msg -> Error msg
-                    | Ok _ ->
-                        (match
-                           Goal_store.find_goal live.workspace_config ~goal_id
-                         with
-                         | Goal_store.Goal_found goal ->
-                             Ok (Some (goal_as_node goal))
-                         | Goal_store.Goal_absent -> Ok None
-                         | Goal_store.Store_unavailable unavailable ->
-                             Error
-                               (Goal_store.unavailable_to_string unavailable)))
-               | Some ("McpClient", agent_name) ->
+               | None -> Ok None
+               | Some (node_type, domain_id) ->
                    (match
-                      authorize_entry info.ctx ~parent:"Node" ~field:"McpClient"
+                      authorize_entry info.ctx ~parent:"Node"
+                        ~field:(node_type_name node_type)
                     with
                     | Error msg -> Error msg
                     | Ok _ ->
-                        let rows, read_failures =
-                          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                            (fun () ->
-                              Workspace.get_active_agent_sources_observed
-                                live.workspace_config)
-                        in
-                        (match
-                           List.find_opt
-                             (fun ((a : Masc_domain.agent), _) ->
-                               String.equal a.name agent_name)
-                             rows
-                         with
-                         | Some row -> Ok (Some (mcp_client_as_node row))
-                         | None ->
-                             (match read_failures with
-                              | [] -> Ok None
-                              | failures -> Error (String.concat "; " failures))))
-               | Some _ | None -> Ok None))
+                        (match node_type with
+                         | Goal_node ->
+                             (match
+                                Goal_store.find_goal live.workspace_config
+                                  ~goal_id:domain_id
+                              with
+                              | Goal_store.Goal_found goal ->
+                                  Ok (Some (goal_as_node goal))
+                              | Goal_store.Goal_absent -> Ok None
+                              | Goal_store.Store_unavailable unavailable ->
+                                  Error
+                                    (Goal_store.unavailable_to_string
+                                       unavailable))
+                         | Mcp_client_node ->
+                             let rows, read_failures =
+                               Domain_pool_ref.submit_io_or_inline
+                                 ~name:__FUNCTION__ (fun () ->
+                                   Workspace.get_active_agent_sources_observed
+                                     live.workspace_config)
+                             in
+                             (match
+                                List.find_opt
+                                  (fun ((a : Masc_domain.agent), _) ->
+                                    String.equal a.name domain_id)
+                                  rows
+                              with
+                              | Some row -> Ok (Some (mcp_client_as_node row))
+                              | None ->
+                                  (match read_failures with
+                                   | [] -> Ok None
+                                   | failures ->
+                                       Error (String.concat "; " failures)))))))
     ; Schema.io_field "planning"
         ~typ:(Schema.non_null planning_result_typ)
         ~args:Arg.[]

@@ -104,6 +104,46 @@ let test_sdl_matches_schema_file () =
   let actual = Graphql_api.sdl () in
   Alcotest.(check string) "schema.graphql byte-for-byte parity" expected actual
 
+(* Every [Node] type's global id decodes to the same type and domain id. The
+   names must differ, or [decode_global_id] returns the first type that has the
+   name. A domain id may hold ':' because the first ':' ends the type name. *)
+let test_global_id_round_trips_every_node_type () =
+  let names = List.map Graphql_api.node_type_name Graphql_api.all_node_types in
+  Alcotest.(check (list string))
+    "Node type names are distinct"
+    (List.sort String.compare names)
+    (List.sort_uniq String.compare names);
+  let decoded_by_name encoded =
+    Option.map
+      (fun (node_type, domain_id) ->
+        (Graphql_api.node_type_name node_type, domain_id))
+      (Graphql_api.decode_global_id encoded)
+  in
+  List.iter
+    (fun node_type ->
+      let name = Graphql_api.node_type_name node_type in
+      List.iter
+        (fun domain_id ->
+          Alcotest.(check (option (pair string string)))
+            (Printf.sprintf "%s %S round-trips" name domain_id)
+            (Some (name, domain_id))
+            (decoded_by_name
+               (Graphql_api.encode_global_id node_type domain_id)))
+        [ "plain"; "with:colon" ])
+    Graphql_api.all_node_types;
+  List.iter
+    (fun (label, encoded) ->
+      Alcotest.(check (option (pair string string)))
+        label None (decoded_by_name encoded))
+    [ ("not Base64", "%%%")
+    ; ("no separator", Base64.encode_string "Goal")
+    ; ("a type that is not a Node", Base64.encode_string "Query:root")
+    ; ("empty domain id", Base64.encode_string "Goal:")
+    ; ("empty type name", Base64.encode_string ":abc")
+    ; ("type name with a suffix", Base64.encode_string "Goalx:abc")
+    ; ("type name in another case", Base64.encode_string "goal:abc")
+    ]
+
 (* 2. Every enum type exposes every expected uppercase variant via __type. *)
 let test_enum_exhaustiveness () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -400,7 +440,7 @@ let test_planning_snapshot_and_node_roundtrip () =
   let global_id = j1 |> member "id" |> to_string in
   Alcotest.(check string)
     "encode_global_id parity"
-    (Graphql_api.encode_global_id ~type_name:"Goal" "goal-count")
+    (Graphql_api.encode_global_id Graphql_api.Goal_node "goal-count")
     global_id;
   let node_json =
     exec_ok ~config
@@ -532,7 +572,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ];
-  let gid = Graphql_api.encode_global_id ~type_name:"Goal" "missing-goal" in
+  let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "missing-goal" in
   let denied_node =
     exec_ok ~config ~caller:narrowed_caller
       ~variables_json:(`Assoc [ ("id", `String gid) ])
@@ -592,7 +632,7 @@ let test_permission_set_narrowing_denies_reads () =
              && field = type_name
              && perm = Masc_domain.CanReadState)
            Graphql_api.field_permissions))
-    [ "Goal"; "McpClient" ]
+    (List.map Graphql_api.node_type_name Graphql_api.all_node_types)
 
 (* 6. Pre-execution validation catches unknown fields in empty lists, unvisited
       union branches, excessive query depth, and mutations when disallowed. *)
@@ -1468,7 +1508,7 @@ let test_mcp_clients_and_node_roundtrip () =
     (state_row |> member "lastSeen" = `Null);
   let record_row = List.nth clients 1 in
   let expected_id =
-    Graphql_api.encode_global_id ~type_name:"McpClient" "z-agent"
+    Graphql_api.encode_global_id Graphql_api.Mcp_client_node "z-agent"
   in
   Alcotest.(check string) "record id" expected_id (record_row |> member "id" |> to_string);
   Alcotest.(check string) "record status" "BUSY" (record_row |> member "status" |> to_string);
@@ -1501,7 +1541,7 @@ let test_mcp_clients_and_node_roundtrip () =
   Alcotest.(check string) "node name" "z-agent" (node |> member "name" |> to_string);
   Alcotest.(check string) "node status" "BUSY" (node |> member "status" |> to_string);
   let missing_id =
-    Graphql_api.encode_global_id ~type_name:"McpClient" "no-such-agent"
+    Graphql_api.encode_global_id Graphql_api.Mcp_client_node "no-such-agent"
   in
   let missing_json =
     exec_ok ~config
@@ -2292,6 +2332,8 @@ let () =
             test_sdl_matches_schema_file
         ; test_case "all enum values are exhaustive uppercase" `Quick
             test_enum_exhaustiveness
+        ; test_case "every Node type's global id round-trips" `Quick
+            test_global_id_round_trips_every_node_type
         ] )
     ; ( "planning"
       , [ test_case "snapshot measures, paused resumePhase, cache, node round-trip"

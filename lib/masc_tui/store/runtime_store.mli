@@ -423,9 +423,8 @@ val apply_lane_addon_asks :
 val lane_addon_asks_list : t -> Wire_runtime.lane_addon_ask_row list
 val open_lane_addon_asks : t -> Wire_runtime.lane_addon_ask_row list
 val apply_mcp_clients :
-  ?read_failures:string list ->
   observed_at:Clock.Mono.t ->
-  Wire_runtime.mcp_client_row list ->
+  Wire_runtime.mcp_clients_snapshot ->
   t ->
   t
 val toggle_browser_right_focus : t -> t

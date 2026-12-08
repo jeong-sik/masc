@@ -217,7 +217,8 @@ let test_live_harness_health_roundtrip () =
       Alcotest.(check harness_decision_testable) "ok decision"
         Wire_work.Harness_approve r_ok.decision;
       Alcotest.(check string) "ok reason empty" "" r_ok.reason;
-      Alcotest.(check string) "ok verdict empty reason" "approve" r_ok.verdict;
+      Alcotest.(check string) "ok verdict empty reason" "approve"
+        (Wire_work.harness_verdict_label r_ok);
       Alcotest.(check (option string)) "ok fallback_reason" None
         r_ok.fallback_reason;
       let r_ok_reason = find_row "task-hh-ok-reason" in
@@ -228,7 +229,7 @@ let test_live_harness_health_roundtrip () =
       Alcotest.(check string) "ok-reason reason" "all checks green"
         r_ok_reason.reason;
       Alcotest.(check string) "ok-reason verdict" "approve:all checks green"
-        r_ok_reason.verdict;
+        (Wire_work.harness_verdict_label r_ok_reason);
       Alcotest.(check (option string)) "ok-reason fallback_reason" None
         r_ok_reason.fallback_reason;
       let r_rej = find_row "task-hh-rej" in
@@ -239,7 +240,9 @@ let test_live_harness_health_roundtrip () =
         r_rej.reason;
       Alcotest.(check string)
         "rej verdict preserves colon in reason" "reject:missing:proof"
-        r_rej.verdict;
+        (Wire_work.harness_verdict_label r_rej);
+      Alcotest.(check string) "rej verdict empty reason" "reject"
+        (Wire_work.format_harness_verdict Wire_work.Harness_reject "");
       Alcotest.(check (option string))
         "rej fallback_reason" (Some "timeout") r_rej.fallback_reason)
     [ ("formatted query", Hh_query.query)

@@ -7587,7 +7587,7 @@ let test_wave3_live_wire_codecs () =
   Alcotest.(check string) "harness reason empty" ""
     (List.hd hh.recent_verdicts).reason;
   Alcotest.(check string) "harness verdict" "approve"
-    (List.hd hh.recent_verdicts).verdict;
+    (Wire_work.harness_verdict_label (List.hd hh.recent_verdicts));
   Alcotest.(check string) "harness notes_hash exact" valid_hash
     (List.hd hh.recent_verdicts).notes_hash;
   let vev =

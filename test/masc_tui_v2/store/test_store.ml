@@ -4274,7 +4274,6 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
             gate = "completion";
             decision = Wire_work.Harness_approve;
             reason = "";
-            verdict = "approve";
             evaluator_runtime = "glm";
             fallback_reason = None;
             notes_hash = valid_hash64;
@@ -6418,7 +6417,8 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
         Runtime_store.empty
         |> Runtime_store.set_tab Nav.Runtime_connectors
         |> Runtime_store.apply_connectors ~observed_at:t0 conns6
-        |> Runtime_store.apply_mcp_clients ~observed_at:t0 mcps2;
+        |> Runtime_store.apply_mcp_clients ~observed_at:t0
+             { Wire_runtime.clients = mcps2; read_failures = [] };
     }
   in
   (* A refresh that shrinks the selected connector's bindings keeps the stored
@@ -16597,7 +16597,6 @@ let test_ux_batch2_modals_settings_overlays () =
             gate = "harness";
             decision = Wire_work.Harness_reject;
             reason = "";
-            verdict = "reject";
             evaluator_runtime = "claude";
             fallback_reason = None;
             notes_hash =
@@ -19064,7 +19063,6 @@ let test_ux_sweep_12_fixes () =
             gate = "completion";
             decision = Wire_work.Harness_approve;
             reason = "";
-            verdict = "approve";
             evaluator_runtime = "glm";
             fallback_reason = None;
             notes_hash = hash64;
@@ -19348,7 +19346,6 @@ let test_ux_sweep_12_fixes () =
       gate = "harness";
       decision = Wire_work.Harness_reject;
       reason = "";
-      verdict = "reject";
       evaluator_runtime = "claude";
       fallback_reason = None;
       notes_hash = h;

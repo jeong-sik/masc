@@ -1295,10 +1295,8 @@ let open_lane_addon_asks t =
       | Wire_work.Ask_answered _ | Wire_work.Ask_withdrawn _ -> false)
     (lane_addon_asks_list t)
 
-let apply_mcp_clients ?(read_failures = []) ~observed_at clients t =
-  let snapshot : Wire_runtime.mcp_clients_snapshot =
-    { clients; read_failures }
-  in
+let apply_mcp_clients ~observed_at
+    (snapshot : Wire_runtime.mcp_clients_snapshot) t =
   {
     t with
     mcp_clients =

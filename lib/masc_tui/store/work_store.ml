@@ -254,7 +254,7 @@ let filtered_harness_verdicts t =
             contains_ci ~needle:q v.task_id
             || contains_ci ~needle:q v.task_title
             || contains_ci ~needle:q v.agent_name
-            || contains_ci ~needle:q v.verdict
+            || contains_ci ~needle:q (Wire_work.harness_verdict_label v)
             || contains_ci ~needle:q v.gate)
           hh.recent_verdicts
 

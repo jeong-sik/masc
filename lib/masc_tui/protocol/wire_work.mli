@@ -806,11 +806,17 @@ type harness_verdict_row = {
   gate : string;
   decision : harness_verdict_decision;
   reason : string;
-  verdict : string;
   evaluator_runtime : string;
   fallback_reason : string option;
   notes_hash : string;
 }
+
+val format_harness_verdict : harness_verdict_decision -> string -> string
+(** Render [(decision, reason)] as ["approve"], ["approve:<reason>"],
+    ["reject"], or ["reject:<reason>"]. *)
+
+val harness_verdict_label : harness_verdict_row -> string
+(** [format_harness_verdict row.decision row.reason]. *)
 
 type harness_calibration = {
   total_verdicts : int;

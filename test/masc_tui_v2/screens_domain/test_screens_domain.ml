@@ -1226,19 +1226,23 @@ let make_rich_model ~lang ~cols ~rows =
            error = None;
          }
     |> Runtime_store.apply_mcp_clients ~observed_at:now_mono
-         [
-           {
-             name = "codex-mcp-client";
-             agent_type = "mcp";
-             keeper_name = Some "e-masc-the-leader";
-             keeper_id = Some "k-1";
-             status = "connected";
-             current_task = Some "task-3898";
-             session_bound_at_unix = Some (now_unix -. 600.0);
-             last_seen_unix = Some (now_unix -. 5.0);
-             capabilities = [ "tools"; "resources" ];
-           };
-         ]
+         {
+           Wire_runtime.clients =
+             [
+               {
+                 name = "codex-mcp-client";
+                 agent_type = "mcp";
+                 keeper_name = Some "e-masc-the-leader";
+                 keeper_id = Some "k-1";
+                 status = "connected";
+                 current_task = Some "task-3898";
+                 session_bound_at_unix = Some (now_unix -. 600.0);
+                 last_seen_unix = Some (now_unix -. 5.0);
+                 capabilities = [ "tools"; "resources" ];
+               };
+             ];
+           read_failures = [];
+         }
   in
   (* Infra fixtures *)
   let metrics_ok : Wire_infra.tool_metrics_24h =

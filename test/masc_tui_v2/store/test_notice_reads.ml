@@ -930,6 +930,42 @@ let test_clients_notice_rereads_the_open_tab () =
   Alcotest.(check bool) "the clients are stale" true
     (Observed.is_stale next.runtime.mcp_clients)
 
+let test_mcp_clients_filter_preserves_snapshot_and_read_failures () =
+  let sample_client : Wire_runtime.mcp_client_row =
+    {
+      name = "codex-mcp-client";
+      agent_type = "mcp";
+      keeper_name = Some "keeper-alpha";
+      keeper_id = Some "k-1";
+      status = "connected";
+      current_task = None;
+      session_bound_at_unix = None;
+      last_seen_unix = None;
+      capabilities = [ "tools" ];
+    }
+  in
+  let rt =
+    Runtime_store.empty
+    |> Runtime_store.apply_mcp_clients ~observed_at:t0
+         {
+           Wire_runtime.clients = [ sample_client ];
+           read_failures = [ "keeper_registry: timeout" ];
+         }
+    |> Runtime_store.set_filter "zzz"
+  in
+  Alcotest.(check int) "non-matching filter hides rows" 0
+    (List.length (Runtime_store.filtered_mcp_clients rt));
+  let retained_count =
+    match Observed.to_option rt.mcp_clients with
+    | Some (snap : Wire_runtime.mcp_clients_snapshot) -> List.length snap.clients
+    | None -> Alcotest.fail "expected Observed.Value for mcp_clients"
+  in
+  Alcotest.(check int) "underlying snapshot retains connected client" 1
+    retained_count;
+  Alcotest.(check (list string)) "read_failures retained alongside filtered rows"
+    [ "keeper_registry: timeout" ]
+    (Runtime_store.mcp_client_read_failures rt)
+
 let test_clients_notice_on_another_tab_waits () =
   let m = with_runtime_tab Nav.Runtime_quotas_credits (on_workspace Nav.Runtime) in
   let m =
@@ -1388,6 +1424,9 @@ let () =
             test_clients_notice_rereads_the_open_tab;
           Alcotest.test_case "clients on another tab wait for the tab" `Quick
             test_clients_notice_on_another_tab_waits;
+          Alcotest.test_case
+            "mcp_clients filter preserves underlying clients and read_failures"
+            `Quick test_mcp_clients_filter_preserves_snapshot_and_read_failures;
           Alcotest.test_case "account emails re-read where they are drawn" `Quick
             test_account_emails_notice_reads_where_they_are_drawn;
           Alcotest.test_case "account emails elsewhere only mark stale" `Quick

@@ -140,7 +140,12 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   cells =
                     [
                       ( "verdict"
-                      , Table.Badge { glyph = None; text = v.verdict; tone } );
+                      , Table.Badge
+                          {
+                            glyph = None;
+                            text = Wire_work.harness_verdict_label v;
+                            tone;
+                          } );
                       ("task", Table.text_cell v.task_title);
                       ("agent", Table.text_cell ("@" ^ v.agent_name));
                       ( "eval"

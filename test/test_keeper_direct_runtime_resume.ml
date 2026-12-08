@@ -420,7 +420,8 @@ is-default = true
         (match named.run_result.stop_reason with
          | Runtime_agent.Completed { provider_turn_ordinal } ->
            reply_completion := Some (named.selected_runtime_id, named.lane_attempt_index, provider_turn_ordinal)
-         | Runtime_agent.Yielded_to_durable_stimulus _ | Runtime_agent.InputRequired _ ->
+         | Runtime_agent.Yielded_to_durable_stimulus _ | Runtime_agent.Rolled_over _
+         | Runtime_agent.InputRequired _ ->
            fail "alternate did not complete a provider reply");
         Owner.Operation_succeeded {outcome_ref="alternate-http-completion"}
       | Error error, None -> fail (Agent_core.Error.to_string error)

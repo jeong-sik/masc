@@ -6,17 +6,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   buildTaskLoopRows,
   mapRelayTaskLoop,
-  preloadPulseTaskLoop,
   PulseTaskLoopCard,
   taskLoopIsEmpty,
   taskLoopNotes,
-  taskLoopWindowOf,
   type TaskLoopReading,
 } from './pulse-task-loop'
+import {
+  readTaskLoopAfterChange,
+  refreshTaskLoop,
+  TASK_LOOP_TTL_MS,
+  taskLoopWindowOf,
+} from './pulse-task-loop-reads'
 
 const MINUTE = 60
 const HOUR = 60 * MINUTE
@@ -46,6 +51,27 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+/**
+ * Moves the clock the read cache measures TTLs by and nothing else, so a test
+ * can show a card again after the TTL without waiting for it.
+ */
+function startClock(): { readonly advance: (ms: number) => void } {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  let now = Date.UTC(2026, 11, 8, 0, 0, 0)
+  vi.setSystemTime(now)
+  return {
+    advance: (ms) => {
+      now += ms
+      vi.setSystemTime(now)
+    },
+  }
+}
+
+const verdictsText = (root: HTMLElement) =>
+  root.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent
+const windowPill = (root: HTMLElement) =>
+  root.querySelector('.pulse-card-head .pulse-pill')?.textContent
+
 describe('pulse/pulse-task-loop', () => {
   beforeEach(() => {
     resetAuthStateForTests()
@@ -55,6 +81,7 @@ describe('pulse/pulse-task-loop', () => {
 
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     resetAuthStateForTests()
@@ -133,11 +160,11 @@ describe('pulse/pulse-task-loop', () => {
     ])
   })
 
-  it('preloadPulseTaskLoop() + PulseTaskLoopCard mount consumes preloaded query in 1 GET /graphql fetch total', async () => {
+  it('a task loop read started before the card mounts is the only GET /graphql fetch the mount needs', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ data: { taskLoop: snapshot } }))
     vi.stubGlobal('fetch', fetchMock)
 
-    preloadPulseTaskLoop('7d')
+    void refreshTaskLoop('7d', 'route')
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const calledUrl = String(fetchMock.mock.calls[0]?.[0] ?? '')
     const parsed = new URL(calledUrl, 'http://localhost')
@@ -153,7 +180,8 @@ describe('pulse/pulse-task-loop', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('mount -> unmount -> remount sends a 2nd GET /graphql fetch and updates rendered rows', async () => {
+  it('remount keeps the answer within the TTL and reads again once it has passed', async () => {
+    const clock = startClock()
     let calls = 0
     vi.stubGlobal('fetch', vi.fn(async () => {
       calls += 1
@@ -170,17 +198,24 @@ describe('pulse/pulse-task-loop', () => {
 
     const first = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
     await waitFor(() => {
-      expect(first.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
-        .toBe('승인 6 · 반려 4 (반려 40%)')
+      expect(verdictsText(first.container)).toBe('승인 6 · 반려 4 (반려 40%)')
     })
     expect(calls).toBe(1)
-
     first.unmount()
 
+    clock.advance(TASK_LOOP_TTL_MS - 1)
     const second = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
     await waitFor(() => {
-      expect(second.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
-        .toBe('승인 12 · 반려 3 (반려 20%)')
+      expect(verdictsText(second.container)).toBe('승인 6 · 반려 4 (반려 40%)')
+    })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(calls).toBe(1)
+    second.unmount()
+
+    clock.advance(2)
+    const third = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(verdictsText(third.container)).toBe('승인 12 · 반려 3 (반려 20%)')
     })
     expect(calls).toBe(2)
   })
@@ -261,8 +296,7 @@ describe('pulse/pulse-task-loop', () => {
       return new Promise<Response>((resolve) => { resolveSecond = resolve })
     }))
 
-    const refreshRef: { current: (() => void) | null } = { current: null }
-    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} refreshHandleRef=${refreshRef} />`)
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
     await waitFor(() => {
       expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
         .toBe('승인 6 · 반려 4 (반려 40%)')
@@ -271,7 +305,7 @@ describe('pulse/pulse-task-loop', () => {
     expect(primaryBefore).not.toBeNull()
 
     act(() => {
-      refreshRef.current?.()
+      void refreshTaskLoop('7d', 'manual')
     })
 
     await waitFor(() => expect(calls).toBe(2))
@@ -320,7 +354,7 @@ describe('pulse/pulse-task-loop', () => {
     })
   })
 
-  it('queues an observer task change arriving while request #1 is in-flight and runs request #2 after #1 settles', async () => {
+  it('replaces a request that is out when a task change arrives, and the replaced request never draws', async () => {
     let calls = 0
     let resolveInitial!: (res: Response) => void
     vi.stubGlobal('fetch', vi.fn(async () => {
@@ -331,99 +365,139 @@ describe('pulse/pulse-task-loop', () => {
       return jsonResponse({ data: { taskLoop: { ...snapshot, approved: 19, rejected: 1 } } })
     }))
 
-    const refreshRef: { current: ((mode?: 'manual' | 'observer') => void) | null } = { current: null }
-    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} refreshHandleRef=${refreshRef} />`)
-
+    const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
     await waitFor(() => expect(calls).toBe(1))
-    expect(refreshRef.current).not.toBeNull()
 
-    // Observer task signal arrives while initial preload #1 is still in-flight
+    // A task change arrives while the first read is still out. It is not
+    // dropped: the read that started before it cannot hold the change, so it
+    // is replaced by one that starts after it.
     act(() => {
-      refreshRef.current?.('observer')
+      void readTaskLoopAfterChange('7d')
     })
-    expect(calls).toBe(1)
-
-    // Initial request #1 resolves with pre-signal counts -> queued follow-up #2 fires automatically
-    resolveInitial(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 3, rejected: 2 } } }))
-
     await waitFor(() => {
       expect(calls).toBe(2)
-      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
-        .toBe('승인 19 · 반려 1 (반려 5%)')
+      expect(verdictsText(view.container)).toBe('승인 19 · 반려 1 (반려 5%)')
     })
+
+    // The replaced read answers late; what it carries is not drawn.
+    resolveInitial(jsonResponse({ data: { taskLoop: { ...snapshot, approved: 3, rejected: 2 } } }))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(verdictsText(view.container)).toBe('승인 19 · 반려 1 (반려 5%)')
+    expect(calls).toBe(2)
   })
 
-  it('fetches fresh data on 24h -> 7d -> 24h window round-trip (3 total GET /graphql requests)', async () => {
+  function stubWindowReads(
+    answerFor: (win: string, nth: number) => Promise<Response> | Response,
+  ): string[] {
     const requestedWindows: string[] = []
-    let dayCalls = 0
+    const perWindow: Record<string, number> = {}
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input: RequestInfo | URL) => {
       const parsed = new URL(String(input), 'http://localhost')
       const vars = JSON.parse(parsed.searchParams.get('variables') ?? '{}') as { window?: string }
       const winVar = vars.window ?? ''
       requestedWindows.push(winVar)
-      if (winVar === 'DAY') {
-        dayCalls += 1
-        return jsonResponse({
-          data: {
-            taskLoop: dayCalls === 1
-              ? { ...snapshot, windowDays: 1, approved: 4, rejected: 1 }
-              : { ...snapshot, windowDays: 1, approved: 11, rejected: 0 },
-          },
-        })
-      }
-      return jsonResponse({
-        data: { taskLoop: { ...snapshot, windowDays: 7, approved: 6, rejected: 4 } },
-      })
+      perWindow[winVar] = (perWindow[winVar] ?? 0) + 1
+      return answerFor(winVar, perWindow[winVar] ?? 0)
     }))
+    return requestedWindows
+  }
+
+  it('reads a window again when a task change made its answer stale before it is chosen again, and never draws the stale figures meanwhile', async () => {
+    let resolveSecondDay!: (res: Response) => void
+    const requestedWindows = stubWindowReads((winVar, nth) => {
+      if (winVar === 'DAY') {
+        if (nth === 1) return jsonResponse({ data: { taskLoop: { ...snapshot, windowDays: 1, approved: 4, rejected: 1 } } })
+        return new Promise<Response>((resolve) => { resolveSecondDay = resolve })
+      }
+      return jsonResponse({ data: { taskLoop: { ...snapshot, windowDays: 7, approved: 6, rejected: 4 } } })
+    })
 
     const view = render(html`<${PulseTaskLoopCard} win="24h" onNavigate=${vi.fn()} />`)
     await waitFor(() => {
-      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
-        .toBe('승인 4 · 반려 1 (반려 20%)')
+      expect(verdictsText(view.container)).toBe('승인 4 · 반려 1 (반려 20%)')
     })
     expect(requestedWindows).toEqual(['DAY'])
 
     view.rerender(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
     await waitFor(() => {
-      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
-        .toBe('승인 6 · 반려 4 (반려 40%)')
+      expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)')
     })
     expect(requestedWindows).toEqual(['DAY', 'WEEK'])
 
+    // A task change makes both answers stale (the Observer invalidates by topic).
+    act(() => {
+      resourceCache.invalidateTopics(['task'])
+    })
     view.rerender(html`<${PulseTaskLoopCard} win="24h" onNavigate=${vi.fn()} />`)
+    await waitFor(() => expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY']))
+
+    // The first 24h figures are stale: the card keeps the 7d rows under the
+    // 7d title until the new 24h answer is in, and never shows the old ones.
+    expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)')
+    expect(windowPill(view.container)).toBe('7d')
+    expect(view.container.textContent).not.toContain('승인 4 · 반려 1')
+
+    resolveSecondDay(jsonResponse({ data: { taskLoop: { ...snapshot, windowDays: 1, approved: 11, rejected: 0 } } }))
     await waitFor(() => {
-      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
-        .toBe('승인 11 · 반려 0 (반려 0%)')
+      expect(verdictsText(view.container)).toBe('승인 11 · 반려 0 (반려 0%)')
+      expect(windowPill(view.container)).toBe('24h')
     })
     expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY'])
   })
 
-  it('still refreshes after 24h -> 7d (unanswered) -> 24h answers with the same counts', async () => {
-    const requestedWindows: string[] = []
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input: RequestInfo | URL) => {
-      const parsed = new URL(String(input), 'http://localhost')
-      const vars = JSON.parse(parsed.searchParams.get('variables') ?? '{}') as { window?: string }
-      requestedWindows.push(vars.window ?? '')
-      if (vars.window === 'WEEK') return new Promise<Response>(() => {})
-      return jsonResponse({ data: { taskLoop: { ...snapshot, windowDays: 1 } } })
+  it('shows the answer a window already holds, and reads nothing, when it is chosen again within the TTL', async () => {
+    const requestedWindows = stubWindowReads((winVar) => jsonResponse({
+      data: {
+        taskLoop: winVar === 'DAY'
+          ? { ...snapshot, windowDays: 1, approved: 4, rejected: 1 }
+          : { ...snapshot, windowDays: 7, approved: 6, rejected: 4 },
+      },
     }))
 
-    const refreshRef: { current: (() => void) | null } = { current: null }
-    const card = (win: '24h' | '7d') =>
-      html`<${PulseTaskLoopCard} win=${win} onNavigate=${vi.fn()} refreshHandleRef=${refreshRef} />`
+    const view = render(html`<${PulseTaskLoopCard} win="24h" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(verdictsText(view.container)).toBe('승인 4 · 반려 1 (반려 20%)')
+    })
+    view.rerender(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)')
+    })
+    view.rerender(html`<${PulseTaskLoopCard} win="24h" onNavigate=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(verdictsText(view.container)).toBe('승인 4 · 반려 1 (반려 20%)')
+      expect(windowPill(view.container)).toBe('24h')
+    })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(requestedWindows).toEqual(['DAY', 'WEEK'])
+  })
+
+  it('still refreshes after 24h -> 7d (unanswered) -> 24h answers with the same counts', async () => {
+    const requestedWindows = stubWindowReads((winVar) => {
+      if (winVar === 'WEEK') return new Promise<Response>(() => {})
+      return jsonResponse({ data: { taskLoop: { ...snapshot, windowDays: 1 } } })
+    })
+
+    const card = (win: '24h' | '7d') => html`<${PulseTaskLoopCard} win=${win} onNavigate=${vi.fn()} />`
     const view = render(card('24h'))
     await waitFor(() => {
-      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
-        .toBe('승인 6 · 반려 4 (반려 40%)')
+      expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)')
     })
 
     view.rerender(card('7d'))
     await waitFor(() => expect(requestedWindows).toEqual(['DAY', 'WEEK']))
+    act(() => {
+      resourceCache.invalidateTopics(['task'])
+    })
     view.rerender(card('24h'))
     await waitFor(() => expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY']))
+    // The second 24h answer carries the same counts as the first.
+    await waitFor(() => {
+      expect(verdictsText(view.container)).toBe('승인 6 · 반려 4 (반려 40%)')
+      expect(windowPill(view.container)).toBe('24h')
+    })
 
     act(() => {
-      refreshRef.current?.()
+      void refreshTaskLoop('24h', 'manual')
     })
     await waitFor(() => expect(requestedWindows).toEqual(['DAY', 'WEEK', 'DAY', 'DAY']))
   })

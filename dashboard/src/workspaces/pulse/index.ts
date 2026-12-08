@@ -33,7 +33,6 @@ import {
   type TimeWindow,
 } from '../../core/time-window'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, sessionEpoch } from '../../core/auth'
-import { getRelayEnvironment } from '../../core/relay-environment'
 import { useLateRead } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -60,7 +59,8 @@ import {
   UNANSWERED_REJECTIONS_LABEL,
   unansweredRejectionCount,
 } from './pulse-unanswered-rejections'
-import { preloadPulseTaskLoop, PulseTaskLoopCard } from './pulse-task-loop'
+import { PulseTaskLoopCard } from './pulse-task-loop'
+import { readTaskLoopAfterChange, refreshTaskLoop } from './pulse-task-loop-reads'
 import {
   buildWaitingDecisionRows,
   waitingDecisionSourceNotes,
@@ -267,7 +267,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
   const [attentionExpanded, setAttentionExpanded] = useState(false)
-  const taskLoopRefreshRef = useRef<((mode?: 'manual' | 'observer') => void) | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -283,19 +282,21 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   ) => {
     const startEpoch = currentSessionEpoch()
     const refreshWindow = timeWindow.peek()
-    if (reason === 'manual') {
-      taskLoopRefreshRef.current?.('manual')
-    } else if (reason === 'sse') {
-      const shouldRefreshTaskLoop =
-        sseTopics === undefined
-        || Array.from(sseTopics).some((topic) => PULSE_TASK_LOOP_TOPICS.has(topic))
-      if (shouldRefreshTaskLoop) {
-        taskLoopRefreshRef.current?.('observer')
+    const reads: Promise<unknown>[] = [loadPulseBundle(refreshWindow, reason)]
+    // The verification loop card reads when it mounts or shows another
+    // window. Here a press reads, and so does a Task change or a stream that
+    // was cut, so the button ends with the card's read too.
+    if (canAccessMemberWorkspace(authSession.peek())) {
+      if (reason === 'manual') {
+        reads.push(refreshTaskLoop(refreshWindow, 'manual'))
+      } else if (
+        reason === 'sse'
+        && (sseTopics === undefined || Array.from(sseTopics).some((topic) => PULSE_TASK_LOOP_TOPICS.has(topic)))
+      ) {
+        reads.push(readTaskLoopAfterChange(refreshWindow))
       }
-    } else if (canAccessMemberWorkspace(authSession.peek())) {
-      preloadPulseTaskLoop(refreshWindow, getRelayEnvironment())
     }
-    await loadPulseBundle(refreshWindow, reason)
+    await Promise.all(reads)
     if (!mountedRef.current || currentSessionEpoch() !== startEpoch || timeWindow.peek() !== refreshWindow) return
     setObservedAtSec(Math.floor(Date.now() / 1000))
     markViewSynced()
@@ -1021,7 +1022,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                   `}
           </section>
 
-          <${PulseTaskLoopCard} win=${win} onNavigate=${props.onNavigate} refreshHandleRef=${taskLoopRefreshRef} />
+          <${PulseTaskLoopCard} win=${win} onNavigate=${props.onNavigate} />
 
           <!-- World Memory & Candle Pulse Digest (flat cards, no nested h2 or double padding) -->
           ${(() => {

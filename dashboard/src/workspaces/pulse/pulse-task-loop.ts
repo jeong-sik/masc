@@ -1,50 +1,30 @@
 // How Tasks went round the submit–verdict loop over the page's time window.
 //
 // The server measures it from the task event log each time it is asked
-// (GraphQL Query.taskLoop). This module loads and renders that answer via
-// strict Relay 21 Client Hooks (`loadQuery` + `usePreloadedQuery` + nested
-// `useFragment` data masking + non-suspending `fetchQuery` refresh).
+// (GraphQL Query.taskLoop). The answer lives in the Relay store and is read
+// by `pulse-task-loop-reads.ts`; this module draws it through
+// `usePreloadedQuery` and nested `useFragment` data masking.
 
-import {
-  Component,
-  Suspense,
-  startTransition,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type MutableRefObject,
-  type ReactNode,
-} from 'react'
+import { Suspense, useState } from 'react'
 import {
   RelayEnvironmentProvider,
-  loadQuery,
   useFragment,
   usePreloadedQuery,
   type PreloadedQuery,
 } from 'react-relay'
-import { fetchQuery, graphql, type Environment } from 'relay-runtime'
+import { graphql } from 'relay-runtime'
 import { html } from '../../lib/html'
-import {
-  authSession,
-  canAccessMemberWorkspace,
-  currentSessionEpoch,
-  isEpochCurrent,
-  sessionEpoch,
-} from '../../core/auth'
-import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { getRelayEnvironment } from '../../core/relay-environment'
+import { sessionEpoch } from '../../core/auth'
+import { StoreReadBoundary, storeReadOpening, useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import type { TimeWindow } from '../../core/time-window'
 import { formatDuration } from '../../lib/format-time'
 import { isRecord } from '../../lib/type-guards'
 import { tasksRouteForFilter } from '../../routes/work-tasks-view'
-import type {
-  pulseTaskLoopQuery,
-  TaskLoopWindow,
-} from '../../__generated__/pulseTaskLoopQuery.graphql'
+import type { pulseTaskLoopQuery } from '../../__generated__/pulseTaskLoopQuery.graphql'
 import type { pulseTaskLoopResult_result$key } from '../../__generated__/pulseTaskLoopResult_result.graphql'
 import type { pulseTaskLoopPrimary_snapshot$key } from '../../__generated__/pulseTaskLoopPrimary_snapshot.graphql'
 import type { pulseTaskLoopDetails_snapshot$key } from '../../__generated__/pulseTaskLoopDetails_snapshot.graphql'
+import { taskLoopReadOf } from './pulse-task-loop-reads'
 
 const pulseTaskLoopQueryNode = graphql`
   query pulseTaskLoopQuery($window: TaskLoopWindow!) {
@@ -139,84 +119,6 @@ export interface TaskLoopReading {
   readonly afterRejection: TaskLoopAfterRejection
   /** Rows of the event log that did not read and took no part. */
   readonly unreadableRows: number
-}
-
-/** Maps the page's time window to the closed GraphQL TaskLoopWindow enum. */
-export function taskLoopWindowOf(win: TimeWindow): TaskLoopWindow {
-  switch (win) {
-    case '24h':
-      return 'DAY'
-    case '7d':
-      return 'WEEK'
-    case '30d':
-      return 'MONTH'
-  }
-}
-
-const preloadedTaskLoopByEnvironment = new WeakMap<
-  Environment,
-  Map<TaskLoopWindow, PreloadedQuery<pulseTaskLoopQuery>>
->()
-
-/**
- * Starts (or reuses) the Relay `loadQuery` for `Query.taskLoop(window)` on the
- * active epoch's `Environment`. Keyed by `(Environment, TaskLoopWindow)` in a
- * `WeakMap` so `sessionEpoch` changes and `resetRelayEnvironmentForTest()` drop
- * stale references cleanly.
- */
-export function preloadPulseTaskLoop(
-  win: TimeWindow,
-  environment: Environment = getRelayEnvironment(),
-  options: { readonly force?: boolean } = {},
-): PreloadedQuery<pulseTaskLoopQuery> {
-  const gqlWindow = taskLoopWindowOf(win)
-  let byWindow = preloadedTaskLoopByEnvironment.get(environment)
-  if (!byWindow) {
-    byWindow = new Map()
-    preloadedTaskLoopByEnvironment.set(environment, byWindow)
-  }
-  const existing = byWindow.get(gqlWindow)
-  if (!options.force && existing && !existing.isDisposed) {
-    return existing
-  }
-  if (existing && !existing.isDisposed) {
-    existing.dispose()
-  }
-  const next = loadQuery<pulseTaskLoopQuery>(
-    environment,
-    pulseTaskLoopQueryNode,
-    { window: gqlWindow },
-    {
-      fetchPolicy: 'network-only',
-      networkCacheConfig: {
-        metadata: { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
-      },
-    },
-  )
-  byWindow.set(gqlWindow, next)
-  return next
-}
-
-export function disposePreloadedPulseTaskLoop(
-  win?: TimeWindow,
-  environment: Environment = getRelayEnvironment(),
-): void {
-  const byWindow = preloadedTaskLoopByEnvironment.get(environment)
-  if (!byWindow) return
-  if (win !== undefined) {
-    const gqlWindow = taskLoopWindowOf(win)
-    const existing = byWindow.get(gqlWindow)
-    if (existing) {
-      byWindow.delete(gqlWindow)
-      if (!existing.isDisposed) existing.dispose()
-    }
-    return
-  }
-  for (const ref of byWindow.values()) {
-    if (!ref.isDisposed) ref.dispose()
-  }
-  byWindow.clear()
-  preloadedTaskLoopByEnvironment.delete(environment)
 }
 
 function count(raw: Record<string, unknown>, key: string): number {
@@ -333,47 +235,6 @@ export function taskLoopNotes(reading: Pick<TaskLoopReading, 'afterRejection' | 
     notes.push(`이벤트 ${reading.unreadableRows}줄을 읽지 못해 빠졌습니다.`)
   }
   return notes
-}
-
-interface PulseTaskLoopErrorBoundaryProps {
-  readonly onError: (reason: string) => void
-  readonly children: ReactNode
-}
-
-interface PulseTaskLoopErrorBoundaryState {
-  readonly errorReason: string | null
-}
-
-class PulseTaskLoopErrorBoundary extends Component<
-  PulseTaskLoopErrorBoundaryProps,
-  PulseTaskLoopErrorBoundaryState
-> {
-  override state: PulseTaskLoopErrorBoundaryState = { errorReason: null }
-
-  static getDerivedStateFromError(error: unknown): PulseTaskLoopErrorBoundaryState {
-    const reason = error instanceof Error && error.message.trim().length > 0
-      ? error.message
-      : '검증 루프 조회 실패'
-    return { errorReason: reason }
-  }
-
-  override componentDidCatch(error: unknown) {
-    const reason = error instanceof Error && error.message.trim().length > 0
-      ? error.message
-      : '검증 루프 조회 실패'
-    this.props.onError(reason)
-  }
-
-  override render() {
-    if (this.state.errorReason !== null) {
-      return html`
-        <div className="ap-error" role="alert" data-testid="pulse-task-loop-error">
-          검증 루프 조회 실패: ${this.state.errorReason}
-        </div>
-      `
-    }
-    return this.props.children
-  }
 }
 
 function PulseTaskLoopPrimary(props: {
@@ -520,15 +381,8 @@ function PulseTaskLoopResultBody(props: {
 function PulseTaskLoopReader(props: {
   readonly queryRef: PreloadedQuery<pulseTaskLoopQuery>
   readonly refreshError: string | null
-  readonly onAnswered: (queryRef: PreloadedQuery<pulseTaskLoopQuery>) => void
 }) {
   const data = usePreloadedQuery<pulseTaskLoopQuery>(pulseTaskLoopQueryNode, props.queryRef)
-  const { onAnswered, queryRef } = props
-  // Keyed on the read, not on its value: an answer equal to the previous one
-  // leaves the fragment data unchanged, and the read has still finished.
-  useEffect(() => {
-    onAnswered(queryRef)
-  }, [onAnswered, queryRef])
   return html`
     <${PulseTaskLoopResultBody}
       resultRef=${data.taskLoop}
@@ -543,298 +397,85 @@ function PulseTaskLoopLoadingFallback() {
   `
 }
 
-export type PulseTaskLoopRefreshMode = 'manual' | 'observer'
+const TASK_LOOP_UNNAMED_FAILURE = '검증 루프 조회 실패'
+
+function unansweredDetail(read: UnansweredRead): string {
+  switch (read.kind) {
+    case 'failed':
+      return read.error.message
+    case 'absent':
+    case 'unreported':
+      return read.reason ?? TASK_LOOP_UNNAMED_FAILURE
+  }
+}
+
+function taskLoopFailure(reason: string) {
+  return html`
+    <div className="ap-error" role="alert" data-testid="pulse-task-loop-error">
+      검증 루프 조회 실패: ${reason}
+    </div>
+  `
+}
 
 export function PulseTaskLoopCard(props: {
   readonly win: TimeWindow
   readonly onNavigate: (path: string) => void
-  readonly refreshHandleRef?: MutableRefObject<((mode?: PulseTaskLoopRefreshMode) => void) | null>
 }) {
-  const { win, onNavigate, refreshHandleRef } = props
+  const { win, onNavigate } = props
   const epoch = sessionEpoch.value
-  const canReadMember = canAccessMemberWorkspace(authSession.value)
-  const env = getRelayEnvironment()
-  const gqlWindow = taskLoopWindowOf(win)
+  const requested = useStoreRead(taskLoopReadOf(win))
+  const [shown, setShown] = useState<TimeWindow>(win)
+  // A window is drawn once its answer is current. Until then the card keeps
+  // the window it was showing, so the title and the figures always name the
+  // same window and an answer from an earlier visit that a change has since
+  // made stale is not drawn as it stands.
+  const settled = requested.kind !== 'reading' && !(requested.kind === 'readable' && requested.refreshing)
+  if (settled && shown !== win) setShown(win)
+  const showing = settled || shown === win ? win : shown
+  const read = taskLoopReadOf(showing)
+  const opening = showing === win ? requested : storeReadOpening(read)
+  const answer = read.answers.value
 
-  const [refreshState, setRefreshState] = useState<{
-    readonly env: Environment
-    readonly refreshing: boolean
-    readonly error: string | null
-  }>(() => ({ env, refreshing: false, error: null }))
-  const [boundaryVersion, setBoundaryVersion] = useState(0)
-  const [activeQuery, setActiveQuery] = useState<{
-    readonly env: Environment
-    readonly window: TaskLoopWindow
-    readonly win: TimeWindow
-    readonly ref: PreloadedQuery<pulseTaskLoopQuery>
-  } | null>(() => {
-    if (!canReadMember) return null
-    const existing = preloadedTaskLoopByEnvironment.get(env)?.get(gqlWindow)
-    return existing && !existing.isDisposed ? { env, window: gqlWindow, win, ref: existing } : null
-  })
-
-  const mountedRef = useRef(true)
-  const refreshSubRef = useRef<{ unsubscribe: () => void } | null>(null)
-  const refreshingRef = useRef(false)
-  // The read that has answered or failed. While the current read differs from
-  // it, that read is still in flight.
-  const settledQueryRef = useRef<PreloadedQuery<pulseTaskLoopQuery> | null>(null)
-  const pendingRefreshRef = useRef(false)
-  const boundaryFailedRef = useRef(false)
-  const currentQueryRef = useRef<PreloadedQuery<pulseTaskLoopQuery> | null>(
-    activeQuery?.ref ?? null,
-  )
-  const currentWindowRef = useRef<TaskLoopWindow | null>(activeQuery?.window ?? null)
-  const committedQueryRef = useRef<{
-    readonly env: Environment
-    readonly window: TaskLoopWindow
-    readonly ref: PreloadedQuery<pulseTaskLoopQuery>
-  } | null>(null)
-
-  const effectiveRefreshError = refreshState.env === env ? refreshState.error : null
-  const displayedWin: TimeWindow = activeQuery && activeQuery.env === env ? activeQuery.win : win
-
-  const effectiveQueryRef: PreloadedQuery<pulseTaskLoopQuery> | null = (() => {
-    if (!canReadMember) return null
-    if (activeQuery && activeQuery.env === env && !activeQuery.ref.isDisposed) {
-      return activeQuery.ref
+  const body = () => {
+    switch (opening.kind) {
+      case 'not_permitted':
+        return html`<div className="pulse-empty">워크스페이스 구성원만 조회할 수 있습니다.</div>`
+      case 'reading':
+        return html`<${PulseTaskLoopLoadingFallback} />`
+      case 'unreadable':
+        return taskLoopFailure(unansweredDetail(opening.read))
+      // The query reference reads the Relay store it was prepared on, so the
+      // card is given that store.
+      case 'readable':
+        return html`
+          <${RelayEnvironmentProvider} environment=${opening.environment}>
+            <${StoreReadBoundary}
+              key=${`${epoch}:${showing}`}
+              answer=${answer}
+              unnamed=${TASK_LOOP_UNNAMED_FAILURE}
+              fallback=${taskLoopFailure}
+            >
+              <${Suspense} fallback=${html`<${PulseTaskLoopLoadingFallback} />`}>
+                <${PulseTaskLoopReader}
+                  queryRef=${opening.queryRef}
+                  refreshError=${opening.refreshError === null ? null : opening.refreshError.message}
+                />
+              <//>
+            <//>
+          <//>
+        `
     }
-    const existing = preloadedTaskLoopByEnvironment.get(env)?.get(gqlWindow)
-    return existing && !existing.isDisposed ? existing : null
-  })()
-
-  // Post-commit cleanup: dispose the previous window's PreloadedQuery only after
-  // startTransition finishes committing the new window so returning to an earlier
-  // window (e.g. 24h -> 7d -> 24h) always triggers a fresh network-only fetch.
-  useEffect(() => {
-    const prev = committedQueryRef.current
-    committedQueryRef.current = activeQuery
-    if (prev && prev.ref !== activeQuery?.ref) {
-      const byWindow = preloadedTaskLoopByEnvironment.get(prev.env)
-      if (byWindow?.get(prev.window) === prev.ref) {
-        byWindow.delete(prev.window)
-      }
-      if (!prev.ref.isDisposed) {
-        prev.ref.dispose()
-      }
-    }
-  }, [activeQuery])
-
-  useEffect(() => {
-    const recoveringFromError = boundaryFailedRef.current
-    if (recoveringFromError) {
-      boundaryFailedRef.current = false
-      setBoundaryVersion((v) => v + 1)
-    }
-    refreshingRef.current = false
-    pendingRefreshRef.current = false
-    setRefreshState({ env, refreshing: false, error: null })
-    if (!canReadMember) {
-      currentQueryRef.current = null
-      currentWindowRef.current = null
-      setActiveQuery(null)
-      return
-    }
-    const prevRef = currentQueryRef.current
-    const prevWindow = currentWindowRef.current
-    const switchingWindow = prevRef !== null && prevWindow !== null && prevWindow !== gqlWindow
-    const existing = preloadedTaskLoopByEnvironment.get(env)?.get(gqlWindow)
-    const nextRef = !switchingWindow && existing && !existing.isDisposed
-      ? existing
-      : preloadPulseTaskLoop(win, env, { force: switchingWindow })
-    currentQueryRef.current = nextRef
-    currentWindowRef.current = gqlWindow
-    if (!recoveringFromError && prevRef !== null && prevRef !== nextRef && !prevRef.isDisposed) {
-      // Smooth window switch: keep previous rows visible until the new window resolves.
-      startTransition(() => {
-        setActiveQuery({ env, window: gqlWindow, win, ref: nextRef })
-      })
-    } else {
-      setActiveQuery({ env, window: gqlWindow, win, ref: nextRef })
-    }
-    return () => {
-      refreshSubRef.current?.unsubscribe()
-      refreshSubRef.current = null
-      refreshingRef.current = false
-      pendingRefreshRef.current = false
-    }
-  }, [env, win, gqlWindow, canReadMember])
-
-  useEffect(() => {
-    mountedRef.current = true
-    boundaryFailedRef.current = false
-    return () => {
-      mountedRef.current = false
-      refreshingRef.current = false
-      pendingRefreshRef.current = false
-      refreshSubRef.current?.unsubscribe()
-      refreshSubRef.current = null
-      disposePreloadedPulseTaskLoop(undefined, env)
-      const current = currentQueryRef.current
-      currentQueryRef.current = null
-      currentWindowRef.current = null
-      if (current && !current.isDisposed) {
-        current.dispose()
-      }
-      const committed = committedQueryRef.current
-      committedQueryRef.current = null
-      if (committed && !committed.ref.isDisposed) {
-        committed.ref.dispose()
-      }
-    }
-  }, [env])
-
-  const startRefreshFetch = useCallback((targetEnv: Environment, targetWindow: TaskLoopWindow) => {
-    refreshSubRef.current?.unsubscribe()
-    refreshSubRef.current = null
-    const startEpoch = currentSessionEpoch()
-    refreshingRef.current = true
-    setRefreshState({ env: targetEnv, refreshing: true, error: null })
-
-    const settle = (errorReason: string | null) => {
-      refreshSubRef.current = null
-      refreshingRef.current = false
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (pendingRefreshRef.current) {
-        pendingRefreshRef.current = false
-        queueMicrotask(() => {
-          if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-          if (currentWindowRef.current !== targetWindow) return
-          startRefreshFetch(getRelayEnvironment(), targetWindow)
-        })
-        return
-      }
-      setRefreshState({ env: targetEnv, refreshing: false, error: errorReason })
-    }
-
-    const observable = fetchQuery<pulseTaskLoopQuery>(
-      targetEnv,
-      pulseTaskLoopQueryNode,
-      { window: targetWindow },
-      {
-        fetchPolicy: 'network-only',
-        networkCacheConfig: {
-          force: true,
-          metadata: { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
-        },
-      },
-    )
-    refreshSubRef.current = observable.subscribe({
-      error: (err: unknown) => {
-        const reason = err instanceof Error && err.message.trim().length > 0
-          ? err.message
-          : '검증 루프 조회 실패'
-        settle(reason)
-      },
-      complete: () => {
-        settle(null)
-      },
-    })
-  }, [])
-
-  const handleRefresh = useCallback((mode: PulseTaskLoopRefreshMode = 'manual') => {
-    if (!canReadMember) return
-    const targetEnv = getRelayEnvironment()
-
-    if (boundaryFailedRef.current || currentQueryRef.current === null || currentQueryRef.current.isDisposed) {
-      pendingRefreshRef.current = false
-      refreshingRef.current = false
-      boundaryFailedRef.current = false
-      setRefreshState({ env: targetEnv, refreshing: false, error: null })
-      const nextRef = preloadPulseTaskLoop(win, targetEnv, { force: true })
-      currentQueryRef.current = nextRef
-      currentWindowRef.current = gqlWindow
-      setActiveQuery({ env: targetEnv, window: gqlWindow, win, ref: nextRef })
-      setBoundaryVersion((v) => v + 1)
-      return
-    }
-
-    if (currentQueryRef.current !== settledQueryRef.current) {
-      pendingRefreshRef.current = true
-      return
-    }
-
-    if (refreshingRef.current) {
-      if (mode === 'observer') {
-        pendingRefreshRef.current = true
-        return
-      }
-      pendingRefreshRef.current = false
-    }
-
-    startRefreshFetch(targetEnv, gqlWindow)
-  }, [canReadMember, gqlWindow, startRefreshFetch, win])
-
-  const handleBoundaryError = useCallback(() => {
-    settledQueryRef.current = currentQueryRef.current
-    boundaryFailedRef.current = true
-    disposePreloadedPulseTaskLoop(win, env)
-    if (pendingRefreshRef.current) {
-      pendingRefreshRef.current = false
-      queueMicrotask(() => {
-        if (!mountedRef.current) return
-        handleRefresh('observer')
-      })
-      return
-    }
-  }, [env, handleRefresh, win])
-
-  const handleAnswered = useCallback((answered: PreloadedQuery<pulseTaskLoopQuery>) => {
-    const firstAnswer = settledQueryRef.current !== answered
-    settledQueryRef.current = answered
-    boundaryFailedRef.current = false
-    if (firstAnswer && pendingRefreshRef.current) {
-      pendingRefreshRef.current = false
-      const startEpoch = currentSessionEpoch()
-      const targetWindow = gqlWindow
-      queueMicrotask(() => {
-        if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-        if (currentWindowRef.current !== targetWindow) return
-        startRefreshFetch(getRelayEnvironment(), targetWindow)
-      })
-    }
-  }, [gqlWindow, startRefreshFetch])
-
-  useEffect(() => {
-    if (!refreshHandleRef) return
-    refreshHandleRef.current = handleRefresh
-    return () => {
-      if (refreshHandleRef.current === handleRefresh) {
-        refreshHandleRef.current = null
-      }
-    }
-  }, [handleRefresh, refreshHandleRef])
+  }
 
   return html`
     <section className="pulse-card" aria-label="검증 루프" data-testid="pulse-task-loop">
       <div className="pulse-card-head">
-        <h2>검증 루프 <span className="pulse-pill" data-tone="info">${displayedWin}</span></h2>
+        <h2>검증 루프 <span className="pulse-pill" data-tone="info">${showing}</span></h2>
         <button type="button" className="btn-ghost" onClick=${() => onNavigate(tasksRouteForFilter('rejected'))}>
           반려된 Task →
         </button>
       </div>
-      ${!canReadMember
-        ? html`<div className="pulse-empty">워크스페이스 구성원만 조회할 수 있습니다.</div>`
-        : html`
-            <${RelayEnvironmentProvider} environment=${env}>
-              <${PulseTaskLoopErrorBoundary}
-                key=${`${epoch}:${boundaryVersion}`}
-                onError=${handleBoundaryError}
-              >
-                <${Suspense} fallback=${html`<${PulseTaskLoopLoadingFallback} />`}>
-                  ${effectiveQueryRef !== null
-                    ? html`
-                        <${PulseTaskLoopReader}
-                          queryRef=${effectiveQueryRef}
-                          refreshError=${effectiveRefreshError}
-                          onAnswered=${handleAnswered}
-                        />
-                      `
-                    : html`<${PulseTaskLoopLoadingFallback} />`}
-                <//>
-              <//>
-            <//>
-          `}
+      ${body()}
     </section>
   `
 }

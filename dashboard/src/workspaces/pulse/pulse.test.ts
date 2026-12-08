@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { html } from '../../lib/html'
-import { render, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, act, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import {
   formatObserved,
   observedAbsent,
@@ -40,6 +40,7 @@ import {
 import type { ReviewObservation } from '../../lib/review-observation'
 import { buildPulseRuntimeUsage } from './pulse-runtime-usage'
 import { PulseWorkspace } from './index'
+import { REFRESH_BUSY_LABEL, REFRESH_MIN_BUSY_MS } from '../../components/primitives/refresh-button'
 import type { PulseKeeperRow } from './types'
 import type { ProviderUsageScope, RuntimeAccountsPayload, RuntimeResolvedPayload } from '../runtime/types'
 
@@ -1956,5 +1957,89 @@ describe('PulseWorkspace DOM Integration', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+
+  it('reads taskLoop again on reconnect and resync, and the refresh button ends only when that read does', async () => {
+    const reconnectListeners = new Set<() => void>()
+    const resyncListeners = new Set<(reason: string) => void>()
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnectListeners.add(listener)
+      return () => {
+        reconnectListeners.delete(listener)
+      }
+    })
+    vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
+      resyncListeners.add(listener)
+      return () => {
+        resyncListeners.delete(listener)
+      }
+    })
+
+    const taskLoopOf = (approved: number) => ({
+      __typename: 'TaskLoopSnapshot',
+      windowDays: 1,
+      generatedAt: '2026-12-06T00:00:00Z',
+      windowStart: '2026-12-05T00:00:00Z',
+      windowEnd: '2026-12-06T00:00:00Z',
+      approved,
+      rejected: 0,
+      submitToVerdict: null,
+      verdictsWithoutSubmission: 0,
+      rejectionToNextMove: null,
+      rejectionToResubmission: null,
+      afterRejection: { resubmitted: 0, released: 0, cancelled: 0, completed: 0, unanswered: 0 },
+      unreadableRows: 0,
+    })
+    const json = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    let taskLoopCalls = 0
+    let resolveManualRead!: (res: Response) => void
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/graphql') && url.includes('pulseTaskLoopQuery')) {
+        taskLoopCalls += 1
+        // The fourth read is the refresh button's: it stays out until released.
+        if (taskLoopCalls === 4) return new Promise<Response>((resolve) => { resolveManualRead = resolve })
+        return json({ data: { taskLoop: taskLoopOf(taskLoopCalls + 1) } })
+      }
+      if (url.includes('/graphql')) {
+        return json({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] },
+          },
+        })
+      }
+      return json({ keepers: [], points: [], tree: [], posts: [], pending: [], asks: [], data: {} })
+    }))
+
+    const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const verdicts = () => view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent
+    await waitFor(() => expect(verdicts()).toBe('승인 2 · 반려 0 (반려 0%)'))
+    expect(taskLoopCalls).toBe(1)
+
+    act(() => {
+      for (const listener of reconnectListeners) listener()
+    })
+    await waitFor(() => expect(verdicts()).toBe('승인 3 · 반려 0 (반려 0%)'))
+    expect(taskLoopCalls).toBe(2)
+
+    act(() => {
+      for (const listener of resyncListeners) listener('observer_eof')
+    })
+    await waitFor(() => expect(verdicts()).toBe('승인 4 · 반려 0 (반려 0%)'))
+    expect(taskLoopCalls).toBe(3)
+
+    // The button reads the card too, and says so until that read ends: the
+    // rest of the screen answers well within the time the label stays up.
+    const refreshButton = view.container.querySelector('button.refresh-btn') as HTMLButtonElement
+    fireEvent.click(refreshButton)
+    await waitFor(() => expect(taskLoopCalls).toBe(4))
+    await new Promise((resolve) => setTimeout(resolve, REFRESH_MIN_BUSY_MS + 300))
+    expect(refreshButton.textContent?.trim()).toBe(REFRESH_BUSY_LABEL)
+
+    resolveManualRead(json({ data: { taskLoop: taskLoopOf(9) } }))
+    await waitFor(() => expect(verdicts()).toBe('승인 9 · 반려 0 (반려 0%)'))
+    await waitFor(() => expect(refreshButton.textContent?.trim()).toBe('새로고침'))
   })
 })

@@ -8900,6 +8900,49 @@ let test_wave4_layer1_wire_codecs () =
      && Wire_common.has_field (parse_json dir_json) "operator_operation_id"
      && Wire_common.has_field (parse_json dir_json) "expected_workspace")
 
+(* RFC board-attention-failure-reaches-the-keeper D6: one Keeper's
+   Board-attention counts as the server writes them. *)
+let test_board_attention_status_wire () =
+  Alcotest.(check string) "status path"
+    "/api/v1/keepers/alpha%201/board-attention/status"
+    (Wire_runtime.keeper_board_attention_status_path ~keeper:"alpha 1");
+  let status =
+    expect_ok "decode_board_attention_status"
+      (Wire_runtime.decode_board_attention_status
+         (parse_json
+            {|{"keepers":[{"keeper_name":"alpha","waiting":{"count":2,"oldest_created_at":1.0},
+               "failed":null,
+               "held":[{"reason":"exact_completion_failed","count":1,"latest_blocked_at":4.0}]}],
+               "errors":[{"keeper_name":"beta","ledger":"candidate","problem":{"kind":"rows_unreadable","rows":3}}]}|}))
+  in
+  (match status with
+   | { keepers =
+         [ { keeper_name = "alpha"
+           ; waiting = Some { count = 2; oldest_created_at = 1.0 }
+           ; failed = None
+           ; held = [ { reason = "exact_completion_failed"; count = 1; latest_blocked_at = 4.0 } ]
+           } ]
+     ; errors =
+         [ { keeper_name = "beta"
+           ; ledger = Wire_runtime.Board_attention_candidate_ledger
+           ; problem = Wire_runtime.Board_attention_rows_unreadable 3
+           } ]
+     } -> ()
+   | _ -> Alcotest.fail "the status did not decode as the server wrote it");
+  (match
+     Wire_runtime.decode_board_attention_status
+       (parse_json {|{"keepers":[{"keeper_name":"alpha","waiting":null,"held":[]}],"errors":[]}|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a missing section must not read as none");
+  match
+    Wire_runtime.decode_board_attention_status
+      (parse_json
+         {|{"keepers":[],"errors":[{"keeper_name":"beta","ledger":"candidate","problem":{"kind":"gone"}}]}|})
+  with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "an unknown read problem must fail to decode"
+
 let test_wave4_layer2_wire_codecs () =
   (* 1. Full Gate snapshot: pending + retry_meta + rules + recent_resolved (server ts/keeper/tool) + hitl *)
   let snap =
@@ -10824,6 +10867,8 @@ let () =
             test_wave4_layer1_wire_codecs;
           Alcotest.test_case "Feature Wave 4 Layer 2: HITL Gate Policy/Rules/Modes/Retry/Recovery, Tool Quality, Waiting Inventory & Stateless MCP 2026-07-28" `Quick
             test_wave4_layer2_wire_codecs;
+          Alcotest.test_case "Board-attention status wire" `Quick
+            test_board_attention_status_wire;
           Alcotest.test_case "Feature Wave 4 Layer 3: Skills Editor/CRUD, Async Requests, Prompts, Presets & Runtime Params" `Quick
             test_wave4_layer3_wire_codecs;
           Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Add-ons & Browser Operator" `Quick

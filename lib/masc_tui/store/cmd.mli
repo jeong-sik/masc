@@ -232,6 +232,7 @@ type get_request =
   | Get_tool_quality of { n : int option; window_hours : int option }
   | Get_gate_tool_events of { window_minutes : int option }
   | Get_keeper_waiting_inventory of { keeper : string }
+  | Get_keeper_board_attention_status of { keeper : string }
   (* Wave 4 Layer 3: Skill Editor, Async Requests, Prompts, Presets & Runtime Params *)
   | Get_skill_editor_sources
   | Get_skill_editor_tools

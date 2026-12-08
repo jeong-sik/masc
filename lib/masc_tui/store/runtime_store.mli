@@ -219,6 +219,9 @@ type t = {
   keeper_waiting_inventory :
     (string * Wire_runtime.keeper_waiting_inventory) Observed.t;
   keeper_waiting_inventory_absent_keepers : String_set.t;
+  keeper_board_attention_status :
+    (string * Wire_runtime.board_attention_status) Observed.t;
+      (** The Keeper the status was read for, and the read. *)
   mcp_tools_list : Wire_runtime.mcp_tool_schema_entry list Observed.t;
   mcp_call_result : Wire_runtime.mcp_tool_call_result Observed.t;
   mcp_call_form : (int * Nav.inline_action_kind) option;
@@ -721,6 +724,13 @@ val mark_keeper_waiting_inventory_absent : keeper:string -> t -> t
 val clear_keeper_waiting_inventory_absent : keeper:string -> t -> t
 val keeper_waiting_inventory_for :
   keeper:string -> t -> Wire_runtime.keeper_waiting_inventory option
+
+val apply_keeper_board_attention_status :
+  observed_at:Clock.Mono.t ->
+  keeper:string ->
+  Wire_runtime.board_attention_status ->
+  t ->
+  t
 
 val apply_runtime_standings :
   (string * Wire_runtime.runtime_standing) list -> t -> t

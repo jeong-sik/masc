@@ -210,6 +210,8 @@ type t = {
   keeper_waiting_inventory :
     (string * Wire_runtime.keeper_waiting_inventory) Observed.t;
   keeper_waiting_inventory_absent_keepers : String_set.t;
+  keeper_board_attention_status :
+    (string * Wire_runtime.board_attention_status) Observed.t;
   mcp_tools_list : Wire_runtime.mcp_tool_schema_entry list Observed.t;
   mcp_call_result : Wire_runtime.mcp_tool_call_result Observed.t;
   mcp_call_form : (int * Nav.inline_action_kind) option;
@@ -424,6 +426,7 @@ let empty =
     gate_tool_events_absent = false;
     keeper_waiting_inventory = Observed.absent;
     keeper_waiting_inventory_absent_keepers = String_set.empty;
+    keeper_board_attention_status = Observed.absent;
     mcp_tools_list = Observed.unreported;
     mcp_call_result = Observed.absent;
     mcp_call_form = None;
@@ -3629,6 +3632,8 @@ let mark_stale_all t =
     gate_tool_events_absent = false;
     keeper_waiting_inventory = Observed.invalidate t.keeper_waiting_inventory;
     keeper_waiting_inventory_absent_keepers = String_set.empty;
+    keeper_board_attention_status =
+      Observed.invalidate t.keeper_board_attention_status;
     mcp_tools_list = Observed.invalidate t.mcp_tools_list;
     skills = Observed.invalidate t.skills;
     skill_editor_sources = Observed.invalidate t.skill_editor_sources;
@@ -3821,6 +3826,15 @@ let apply_keeper_waiting_inventory ~observed_at ~keeper inv t =
         t.keeper_waiting_inventory;
     keeper_waiting_inventory_absent_keepers =
       String_set.remove keeper t.keeper_waiting_inventory_absent_keepers;
+  }
+
+let apply_keeper_board_attention_status ~observed_at ~keeper status t =
+  {
+    t with
+    keeper_board_attention_status =
+      Observed.settle
+        (Observed.answer ~observed_at (keeper, status))
+        t.keeper_board_attention_status;
   }
 
 let is_keeper_waiting_inventory_absent ~keeper t =

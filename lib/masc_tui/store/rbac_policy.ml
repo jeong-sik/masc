@@ -112,6 +112,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_keeper_turn_flow _
   | Cmd.Get_keeper_operator_note _
   | Cmd.Get_keeper_waiting_inventory _
+  | Cmd.Get_keeper_board_attention_status _
   | Cmd.Get_oauth_providers
   | Cmd.Get_oauth_attached_tools _
   | Cmd.Get_keeper_memory_health _

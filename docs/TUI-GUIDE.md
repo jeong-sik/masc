@@ -477,8 +477,8 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    (`/api/v1/keepers/:name/memory-facts` with `Enter` category expand/collapse),
    and **Journal** (`/api/v1/keepers/:name/memory-journal?limit=50&activity=1`).
 4. **Work & Sandbox** (`Keeper_work_sandbox`): split overview combining Keeper's
-   work (turn cadence, assigned Tasks, Goals, Schedules, Board posts, and
-   Candle balance/equipped portrait items) and
+   work (Board judging counts, turn cadence, assigned Tasks, Goals, Schedules,
+   Board posts, and Candle balance/equipped portrait items) and
    Sandbox (backend, network mode, agent socket, shim parity, 24h tool metrics,
    and on-demand probe `[p]`). In the detail pane, press `<` or `>` to try
    on the previous or next catalog item. The cycle includes the current
@@ -1008,3 +1008,7 @@ TUI v2.6 tracks every dataset with an explicit `Observed.t` state (`Loading`,
 `Value`, `Absent`, `Unreported`, `Failed`) so missing or failed reads are never
 fabricated as zero. Press `I` to inspect HTTP/SSE failure details in the
 Historical Incidents drawer and `r` to force-refresh.
+
+### Board judging counts
+
+A Keeper's **Work & Sandbox** tab reads `GET /api/v1/keepers/:name/board-attention/status` and shows three counts: roots waiting for their lane (with the oldest), judgment failures the ledger still holds (with the latest), and roots held on masc's own record failure, per reason. A ledger the server could not read is shown as an error line, never as zero. The view is read only: nothing in the TUI requeues or judges again.

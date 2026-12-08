@@ -277,6 +277,7 @@ let has_get_health cmds =
               | Cmd.Get_tool_quality _
               | Cmd.Get_gate_tool_events _
               | Cmd.Get_keeper_waiting_inventory _
+              | Cmd.Get_keeper_board_attention_status _
               | Cmd.Get_skill_editor_sources
               | Cmd.Get_skill_editor_tools
               | Cmd.Get_async_requests
@@ -2884,6 +2885,10 @@ let test_round2_store_regressions () =
     | Cmd.Get_keeper_sandbox { keeper; _ } -> String.equal keeper name
     | _ -> false
   in
+  let is_board_attention_status_for name = function
+    | Cmd.Get_keeper_board_attention_status { keeper } -> String.equal keeper name
+    | _ -> false
+  in
   let is_schema_for name = function
     | Cmd.Get_config_schema (Wire_config.Target_keeper k) ->
         String.equal k name
@@ -3025,6 +3030,39 @@ let test_round2_store_regressions () =
   Alcotest.(check bool)
     "Keeper_work_sandbox move alpha->beta fetches Get_keeper_sandbox(beta)" true
     (has_get (is_sandbox_for "beta") cmds_ksb_beta);
+  (* RFC board-attention-failure-reaches-the-keeper D6: the work tab reads
+     the Keeper's Board-attention counts, and the reply lands for that
+     Keeper. *)
+  Alcotest.(check bool)
+    "Keeper_work_sandbox move alpha->beta reads beta's Board-attention status" true
+    (has_get (is_board_attention_status_for "beta") cmds_ksb_beta);
+  let beta_status : Wire_runtime.board_attention_status =
+    {
+      keepers =
+        [
+          {
+            keeper_name = "beta";
+            waiting = None;
+            failed = Some { count = 1; latest_failed_at = 3.0 };
+            held = [];
+          };
+        ];
+      errors = [];
+    }
+  in
+  let m_status, _ =
+    Update.step ~now:t2 m_ksb_beta
+      (Msg.Http_reply
+         {
+           epoch = m_ksb_beta.epoch;
+           reply =
+             Msg.Reply_keeper_board_attention_status
+               { keeper = "beta"; result = Ok beta_status };
+         })
+  in
+  (match m_status.runtime.keeper_board_attention_status with
+   | Observed.Value { data = "beta", read; _ } when read = beta_status -> ()
+   | _ -> Alcotest.fail "beta's Board-attention status did not reach the store");
   let beta_read = Infra_store.keeper_sandbox_read_for ~keeper:"beta" m_ksb_beta.infra in
   Alcotest.(check bool) "beta detail dispatch has an outstanding read" true
     (Option.equal Clock.Mono.equal beta_read.requested_at (Some t2));

@@ -649,10 +649,30 @@ let test_payload_ref_kinds_and_cable_validation () =
     "all_idle produces no refs" []
     (List.map FC.payload_ref_kind_to_string
        (FC.produced_ref_kinds FC.Out_group_all_idle));
+  Alcotest.(check int)
+    "stalled forwards all 11 ref kinds (#57826 parity)" 11
+    (List.length (FC.produced_ref_kinds FC.Out_stalled));
+  Alcotest.(check int)
+    "turn_closed forwards all 11 ref kinds (#57826 parity)" 11
+    (List.length (FC.produced_ref_kinds FC.Out_turn_closed));
+  Alcotest.(check int)
+    "addon action_completed forwards all 11 ref kinds (#57826 parity)" 11
+    (List.length (FC.produced_ref_kinds (FC.Out_addon_action_completed "pub")));
   Alcotest.(check (list string))
-    "stalled produces no refs" []
+    "task_submitted produces task + goal (#57826 parity)"
+    [ "task"; "goal" ]
     (List.map FC.payload_ref_kind_to_string
-       (FC.produced_ref_kinds FC.Out_stalled));
+       (FC.produced_ref_kinds FC.Out_task_submitted));
+  Alcotest.(check (list string))
+    "verdict_approved produces verification + task + goal + artifact (#57826 parity)"
+    [ "verification"; "task"; "goal"; "artifact" ]
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_verdict_approved));
+  Alcotest.(check (list string))
+    "artifact_published produces artifact + task + goal (#57826 parity)"
+    [ "artifact"; "task"; "goal" ]
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_artifact_published));
   Alcotest.(check (list string))
     "candle payout produces candle_event + goal"
     [ "candle_event"; "goal" ]
@@ -669,16 +689,36 @@ let test_payload_ref_kinds_and_cable_validation () =
   | Error err ->
       Alcotest.failf "expected Disjoint_payload_refs, got %s"
         (FC.jack_error_to_string err));
-  (* turn_closed -> group route_owner rejected (no Task_ref) *)
+  (* schedule tick & board post -> group route_owner rejected (no Task_ref) *)
   (match
      FC.validate_cable_payload_refs
-       (out_exn "keeper:a.out.turn_closed")
+       (out_exn "schedule:hourly.out.tick")
        (in_exn "group:builders.in.route_owner")
    with
   | Error (FC.Disjoint_payload_refs _) -> ()
-  | Ok () -> Alcotest.fail "turn_closed -> route_owner must be rejected"
+  | Ok () -> Alcotest.fail "schedule tick -> route_owner must be rejected"
   | Error err ->
       Alcotest.failf "expected Disjoint_payload_refs, got %s"
+        (FC.jack_error_to_string err));
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "board:rfc.out.post_published")
+       (in_exn "group:builders.in.route_owner")
+   with
+  | Error (FC.Disjoint_payload_refs _) -> ()
+  | Ok () -> Alcotest.fail "board post -> route_owner must be rejected"
+  | Error err ->
+      Alcotest.failf "expected Disjoint_payload_refs, got %s"
+        (FC.jack_error_to_string err));
+  (* stalled -> group route_owner & fusion deliberate accepted (#57826 env.refs forwarding) *)
+  (match
+     FC.validate_cable_payload_refs
+       (out_exn "group:builders.out.stalled")
+       (in_exn "group:architects.in.route_owner")
+   with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.failf "stalled -> route_owner should pass: %s"
         (FC.jack_error_to_string err));
   (* connector mention -> fusion in.deliberate accepted *)
   (match

@@ -511,24 +511,26 @@ let compare_payload_ref_kind a b =
 let equal_payload_ref_kind a b = Int.equal (compare_payload_ref_kind a b) 0
 
 let produced_ref_kinds = function
-  | Out_group_all_idle | Out_stalled -> []
+  | Out_group_all_idle -> []
   | Out_all
+  | Out_stalled
+  | Out_turn_closed
+  | Out_addon_action_completed _
   | Out_tool_called
   | Out_tool_succeeded
   | Out_tool_failed
   | Out_utility_fire
   | Out_switch_branch _ ->
       all_payload_ref_kinds
-  | Out_turn_closed -> [ Turn_receipt_ref ]
   | Out_task_submitted
   | Out_task_claimed
   | Out_task_started
   | Out_task_done
   | Out_task_cancelled ->
-      [ Task_ref ]
+      [ Task_ref; Goal_ref ]
   | Out_verdict_approved | Out_verdict_rejected ->
-      [ Verification_ref; Task_ref; Goal_ref ]
-  | Out_artifact_published -> [ Artifact_ref ]
+      [ Verification_ref; Task_ref; Goal_ref; Artifact_ref ]
+  | Out_artifact_published -> [ Artifact_ref; Task_ref; Goal_ref ]
   | Out_goal_phase_changed
   | Out_goal_verifying
   | Out_goal_awaiting_confirmation
@@ -545,7 +547,7 @@ let produced_ref_kinds = function
       [ Schedule_occurrence_ref ]
   | Out_connector_message_received | Out_connector_mention_received ->
       [ Connector_message_ref ]
-  | Out_addon_output _ | Out_addon_action_completed _ -> [ Addon_output_ref ]
+  | Out_addon_output _ -> [ Addon_output_ref ]
   | Out_candle_payout_recorded -> [ Candle_event_ref; Goal_ref ]
 
 type ref_requirement =

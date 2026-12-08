@@ -1,22 +1,47 @@
 (** Deterministic Patchbay Fusion invocation, 3-phase crash-safe receipt FSM,
     recovery, and per-cable Sample & Hold digest ledger (RFC §2.4).
 
-    Persists receipts under [<masc_dir>/patchbay/fusion-receipts/<request_id>.json]
-    so a Patchbay cable waking [fusion:<slug>.in.deliberate] obeys
-    [persist_before_model_call], never retries multi-model deliberation across
-    an [unknown outcome] crash, preserves already-written terminal evidence, and
-    re-emits unacknowledged downstream signals.
+    Persists receipts under [<masc_dir>/patchbay/fusion-receipts/<64-hex>.json]
+    (colon-free basename derived bijectively from
+    [request_id = "patchbay-fusion:<64-hex>"]) so a Patchbay cable waking
+    [fusion:<slug>.in.deliberate] obeys [persist_before_model_call], never
+    retries multi-model deliberation across an [unknown outcome] crash,
+    preserves already-written terminal evidence, and re-emits unacknowledged
+    downstream signals.
+
+    {b Library boundary (RFC §5.3):} [lib/patchbay_fusion/]
+    ([masc.patchbay_fusion]) is the permanent home of these stateful modules so
+    pure [masc.fusion_core] never depends on [fs_compat]/Eio. Post-[#57829]
+    integration links [masc.patchbay_fusion] directly from [lib/fusion/] and
+    [lib/patchbay/] without moving or duplicating this module.
+
+    {b Canonical [run_id] contract (RFC §2.4.4):} For Patchbay-triggered
+    deliberations, [request_id] (["patchbay-fusion:<64-hex>"]) is used verbatim
+    as [fusion_request.run_id], [Fusion_run_registry.run.run_id],
+    {!Fusion_evidence_store} [<run_id>], and [Fusion_run_ref.id] — a second
+    registry [run_id] is never minted.
 
     @stability Evolving *)
 
 (** Schema version stamped onto persisted receipt and Sample & Hold JSON. *)
 val schema_version : int
 
+(** Fixed prefix prepended to every Patchbay Fusion [request_id]
+    (["patchbay-fusion:"]). *)
+val request_id_prefix : string
+
+(** Validates that [request_id] has the canonical form
+    ["patchbay-fusion:<64-lowercase-hex>"] and returns the 64-character hex
+    digest used as the colon-free receipt filename stem. *)
+val hex_digest_of_request_id : string -> (string, string) result
+
 (** Provably injective length-prefixed framing ([Printf.sprintf "%d:%s"]
     concatenated across all segments). *)
 val len_prefixed : string list -> string
 
-(** Deterministic [request_id] ([fusion_request.run_id]):
+(** Deterministic [request_id] — also used verbatim as [fusion_request.run_id],
+    [Fusion_run_registry.run.run_id], {!Fusion_evidence_store} [<run_id>], and
+    [Fusion_run_ref.id] (RFC §2.4.4):
     ["patchbay-fusion:" ^ sha256_hex (len_prefixed [patch_id; cable_id;
     preset_slug; subject_key; input_revision_digest])]. Rejects empty or
     whitespace-only segments. *)
@@ -44,6 +69,8 @@ type patchbay_fusion_invocation = private
   ; trigger : Fusion_types.fusion_trigger
   }
 
+(** Builds a {!patchbay_fusion_invocation} whose [run_id] equals [request_id]
+    (validated via {!hex_digest_of_request_id}). *)
 val build_invocation :
   request_id:string ->
   patch_id:string ->
@@ -94,7 +121,9 @@ val receipt_of_yojson : Yojson.Safe.t -> (receipt, string) result
 (** [<masc_dir>/patchbay/fusion-receipts]. *)
 val receipts_dir : masc_dir:string -> string
 
-(** [<masc_dir>/patchbay/fusion-receipts/<request_id>.json]. *)
+(** [<masc_dir>/patchbay/fusion-receipts/<64-hex>.json], where [<64-hex>] is
+    extracted via {!hex_digest_of_request_id} so on-disk receipt filenames never
+    contain [':']. *)
 val receipt_path :
   masc_dir:string -> request_id:string -> (string, string) result
 
@@ -153,7 +182,9 @@ val record_degraded :
 val mark_emitted :
   masc_dir:string -> request_id:string -> (receipt, string) result
 
-(** Downstream signal awaiting emission after crash recovery. *)
+(** Downstream signal awaiting emission after crash recovery. By contract
+    (RFC §2.4.4), [fusion_run_id] always equals [request_id]
+    (["patchbay-fusion:<64-hex>"]). *)
 type pending_emission =
   { request_id : string
   ; patch_id : string
@@ -169,7 +200,10 @@ val equal_pending_emission : pending_emission -> pending_emission -> bool
 
 (** Scans [<masc_dir>/patchbay/fusion-receipts] in sorted filename order:
     - missing directory returns [Ok []];
-    - temp files containing [".tmp"] are skipped;
+    - dotfiles (including [Fs_compat] [.atomic_*.tmp] orphans), non-[.json]
+      files (including [*.tmp]), and [*.tmp.json] files are skipped;
+    - each [<64-hex>.json] maps back to [request_id = "patchbay-fusion:" ^ hex]
+      and verifies the JSON ["request_id"] matches;
     - [Emitted] receipts are skipped;
     - [Terminal_pending_emit] receipts are verified against
       {!Fusion_evidence_store} and returned for re-emission;

@@ -41,51 +41,50 @@ let expect_error label = function
   | Error msg -> msg
 
 let sample_synthesis answer_text : Fusion_types.judge_synthesis =
-  { consensus =
-      [ { text = "keep pointer-only cables"
-        ; supporting_models = [ "model-a"; "model-b" ]
-        }
-      ]
-  ; contradictions = []
-  ; partial_coverage = []
-  ; unique_insights = []
-  ; blind_spots = []
-  ; resolved_answer = answer_text
-  ; decision = Fusion_types.Answer answer_text
-  }
+  Fusion_types.
+    { consensus =
+        [ { text = "keep pointer-only cables"
+          ; supporting_models = [ "model-a"; "model-b" ]
+          }
+        ]
+    ; contradictions = []
+    ; partial_coverage = []
+    ; unique_insights = []
+    ; blind_spots = []
+    ; resolved_answer = answer_text
+    ; decision = Answer answer_text
+    }
 
 let sample_evidence ?(answer_text = "adopt RFC 2.4") ()
   : Fusion_types.deliberation_evidence
   =
   let synth = sample_synthesis answer_text in
   let panel_usage : Fusion_types.usage =
-    { input_tokens = 120; output_tokens = 45 }
+    Fusion_types.{ input_tokens = 120; output_tokens = 45 }
   in
   let judge_usage : Fusion_types.usage =
-    { input_tokens = 200; output_tokens = 60 }
+    Fusion_types.{ input_tokens = 200; output_tokens = 60 }
   in
-  { question = "Should patchbay gate fusion with a 3-phase receipt?"
-  ; panel =
-      [ Fusion_types.Answered
-          { model = "model-a"; answer = "yes"; usage = panel_usage }
-      ; Fusion_types.Answered
-          { model = "model-b"; answer = "yes"; usage = panel_usage }
-      ]
-  ; judge = Ok synth
-  ; judges =
-      [ Fusion_types.Synthesized
-          { role = Fusion_types.Single; synthesis = synth; usage = judge_usage }
-      ]
-  ; judge_usage
-  ; tool_trace = Fusion_types.empty_tool_trace
-  ; seat_routes =
-      [ { seat = Fusion_types.Panel_seat "model-a"
-        ; route = "lane-fast"
-        ; answered_by = Some "rt-a"
-        ; failed_attempts = []
-        }
-      ]
-  }
+  Fusion_types.
+    { question = "Should patchbay gate fusion with a 3-phase receipt?"
+    ; panel =
+        [ Answered { model = "model-a"; answer = "yes"; usage = panel_usage }
+        ; Answered { model = "model-b"; answer = "yes"; usage = panel_usage }
+        ]
+    ; judge = Ok synth
+    ; judges =
+        [ Synthesized { role = Single; synthesis = synth; usage = judge_usage }
+        ]
+    ; judge_usage
+    ; tool_trace = empty_tool_trace
+    ; seat_routes =
+        [ { seat = Panel_seat "model-a"
+          ; route = "lane-fast"
+          ; answered_by = Some "rt-a"
+          ; failed_attempts = []
+          }
+        ]
+    }
 
 let write_raw_file path contents =
   let oc = open_out_bin path in
@@ -98,62 +97,66 @@ let write_raw_file path contents =
 let test_settled_evidence_roundtrip () =
   with_temp_masc_dir (fun masc_dir ->
     let record : ES.terminal_record =
-      { run_id = "patchbay-fusion:settled-01"
-      ; preset = "review-panel"
-      ; target =
-          ES.Patchbay_signal_target
-            { patch_id = "patch-alpha"; cable_id = "cable-1" }
-      ; body = ES.Settled_evidence (sample_evidence ())
-      }
+      ES.
+        { run_id = "patchbay-fusion:settled-01"
+        ; preset = "review-panel"
+        ; target =
+            Patchbay_signal_target
+              { patch_id = "patch-alpha"; cable_id = "cable-1" }
+        ; body = Settled_evidence (sample_evidence ())
+        }
     in
-    let stored = expect_ok "write settled" (ES.write_terminal ~masc_dir record) in
+    let (stored : ES.stored_evidence) =
+      expect_ok "write settled" (ES.write_terminal ~masc_dir record)
+    in
     Alcotest.(check int)
       "sha256 hex length"
       64
-      (String.length stored.revision_digest);
+      (String.length stored.ES.revision_digest);
     Alcotest.(check string)
       "digest matches canonical_json"
-      (ES.sha256_hex stored.canonical_json)
-      stored.revision_digest;
-    let loaded =
+      (ES.sha256_hex stored.ES.canonical_json)
+      stored.ES.revision_digest;
+    let (loaded : ES.stored_evidence) =
       expect_ok
         "read settled with expected_digest"
         (ES.read_terminal
            ~masc_dir
-           ~run_id:record.run_id
-           ~expected_digest:stored.revision_digest
+           ~run_id:record.ES.run_id
+           ~expected_digest:stored.ES.revision_digest
            ())
     in
     Alcotest.(check bool)
       "record equals"
       true
-      (ES.equal_terminal_record record loaded.record);
+      (ES.equal_terminal_record record loaded.ES.record);
     Alcotest.(check string)
       "loaded digest equals"
-      stored.revision_digest
-      loaded.revision_digest;
+      stored.ES.revision_digest
+      loaded.ES.revision_digest;
     let keeper_record : ES.terminal_record =
-      { record with
-        run_id = "keeper-fusion:01"
-      ; target = ES.Keeper_chat_lane "sangsu"
-      }
+      ES.
+        { record with
+          run_id = "keeper-fusion:01"
+        ; target = Keeper_chat_lane "sangsu"
+        }
     in
-    let k_stored =
+    let (k_stored : ES.stored_evidence) =
       expect_ok "write keeper target" (ES.write_terminal ~masc_dir keeper_record)
     in
-    let k_loaded =
+    let (k_loaded : ES.stored_evidence) =
       expect_ok
         "read keeper target"
         (ES.read_terminal
            ~masc_dir
-           ~run_id:keeper_record.run_id
-           ~expected_digest:k_stored.revision_digest
+           ~run_id:keeper_record.ES.run_id
+           ~expected_digest:k_stored.ES.revision_digest
            ())
     in
     Alcotest.(check bool)
       "keeper record equals"
       true
-      (ES.equal_terminal_record keeper_record k_loaded.record))
+      (ES.equal_terminal_record keeper_record k_loaded.ES.record))
 
 let test_all_degrade_reasons_roundtrip () =
   with_temp_masc_dir (fun masc_dir ->
@@ -331,8 +334,22 @@ let test_request_id_and_invocation () =
   Alcotest.(check bool)
     "prefix patchbay-fusion:"
     true
-    (String.starts_with ~prefix:"patchbay-fusion:" id1);
+    (String.starts_with ~prefix:FR.request_id_prefix id1);
   Alcotest.(check int) "request_id length" (16 + 64) (String.length id1);
+  let hex1 = expect_ok "hex_digest_of_request_id" (FR.hex_digest_of_request_id id1) in
+  Alcotest.(check int) "hex digest length" 64 (String.length hex1);
+  Alcotest.(check bool) "hex has no colon" false (String.contains hex1 ':');
+  List.iter
+    (fun bad_req ->
+       ignore
+         (expect_error
+            ("malformed request_id rejected: " ^ bad_req)
+            (FR.hex_digest_of_request_id bad_req)))
+    [ "wrong-prefix:" ^ String.make 64 'a'
+    ; FR.request_id_prefix ^ String.make 63 'a'
+    ; FR.request_id_prefix ^ String.make 64 'A'
+    ; FR.request_id_prefix ^ String.make 64 'g'
+    ];
   Alcotest.(check bool)
     "length-prefixed injectivity (ab,c) <> (a,bc)"
     true
@@ -350,7 +367,7 @@ let test_request_id_and_invocation () =
           ~preset_slug:"council"
           ~subject_key:"task:1"
           ~input_revision_digest:"rev-1"));
-  let inv =
+  let (inv : FR.patchbay_fusion_invocation) =
     expect_ok
       "build_invocation"
       (FR.build_invocation
@@ -360,28 +377,28 @@ let test_request_id_and_invocation () =
          ~preset_slug:"council"
          ~prompt:"Deliberate over task:1@rev-1")
   in
-  Alcotest.(check string) "inv.run_id" id1 inv.run_id;
+  Alcotest.(check string) "inv.run_id" id1 inv.FR.run_id;
   Alcotest.(check bool)
     "inv.target is Patchbay_signal_target"
     true
     (ES.equal_fusion_delivery_target
-       inv.target
+       inv.FR.target
        (ES.Patchbay_signal_target { patch_id = "ab"; cable_id = "c" }));
-  Alcotest.(check string) "inv.preset" "council" inv.preset;
-  Alcotest.(check bool) "inv.web_tools = false" false inv.web_tools;
+  Alcotest.(check string) "inv.preset" "council" inv.FR.preset;
+  Alcotest.(check bool) "inv.web_tools = false" false inv.FR.web_tools;
   Alcotest.(check bool)
     "inv.roster = preset_roster"
     true
-    (Fusion_types.equal_roster inv.roster Fusion_types.preset_roster);
+    (Fusion_types.equal_roster inv.FR.roster Fusion_types.preset_roster);
   Alcotest.(check bool)
     "inv.depth = Top"
     true
-    (Fusion_types.Fusion_depth.equal inv.depth Fusion_types.Fusion_depth.Top);
+    (Fusion_types.Fusion_depth.equal inv.FR.depth Fusion_types.Fusion_depth.Top);
   Alcotest.(check bool)
     "inv.trigger = Operator_requested"
     true
     (Fusion_types.equal_fusion_trigger
-       inv.trigger
+       inv.FR.trigger
        Fusion_types.Operator_requested);
   ignore
     (expect_error
@@ -408,7 +425,7 @@ let test_three_phase_lifecycle () =
            ~subject_key:"goal:g-9"
            ~input_revision_digest:"sha-in-1")
     in
-    let r0 =
+    let (r0 : FR.receipt) =
       match admission with
       | FR.Admit_new_dispatch r -> r
       | FR.Skip_already_emitted _ -> Alcotest.fail "unexpected Skip_already_emitted"
@@ -416,10 +433,25 @@ let test_three_phase_lifecycle () =
       | FR.Interrupted_during_prior_run _ ->
         Alcotest.fail "unexpected Interrupted_during_prior_run"
     in
+    let r0_path =
+      expect_ok
+        "receipt_path"
+        (FR.receipt_path ~masc_dir ~request_id:r0.FR.request_id)
+    in
+    let r0_base = Filename.basename r0_path in
+    Alcotest.(check int) "receipt basename is <64-hex>.json" 69 (String.length r0_base);
+    Alcotest.(check bool)
+      "receipt basename has no colon"
+      false
+      (String.contains r0_base ':');
+    Alcotest.(check bool)
+      "receipt basename ends in .json"
+      true
+      (Filename.check_suffix r0_base ".json");
     Alcotest.(check bool)
       "phase is Dispatched"
       true
-      (FR.equal_receipt_phase r0.phase FR.Dispatched);
+      (FR.equal_receipt_phase r0.FR.phase FR.Dispatched);
     ignore
       (expect_error
          "Dispatched -> Emitted rejected"
@@ -535,40 +567,46 @@ let test_recover_dispatched_without_evidence () =
            ~subject_key:"task:101"
            ~input_revision_digest:"rev-101")
     in
-    let r =
+    let (r : FR.receipt) =
       match admission with
       | FR.Admit_new_dispatch r -> r
       | FR.Skip_already_emitted _
       | FR.Needs_signal_reemit _
       | FR.Interrupted_during_prior_run _ -> Alcotest.fail "expected admit"
     in
-    (* Drop an unrelated .tmp file to verify recover_all skips it. *)
+    (* Drop Fs_compat atomic temp, .tmp, and .tmp.json orphans to verify recover_all skips them. *)
     write_raw_file
-      (Filename.concat (FR.receipts_dir ~masc_dir) "orphan.json.tmp.999")
+      (Filename.concat (FR.receipts_dir ~masc_dir) ".atomic_orphan.tmp")
+      "{not valid json";
+    write_raw_file
+      (Filename.concat (FR.receipts_dir ~masc_dir) "orphan.tmp")
+      "{not valid json";
+    write_raw_file
+      (Filename.concat (FR.receipts_dir ~masc_dir) "orphan.tmp.json")
       "{not valid json";
     let pending = expect_ok "recover_all" (FR.recover_all ~masc_dir) in
     Alcotest.(check int) "exactly 1 pending" 1 (List.length pending);
-    let item = List.hd pending in
-    Alcotest.(check string) "request_id" r.request_id item.request_id;
-    Alcotest.(check string) "fusion_run_id" r.request_id item.fusion_run_id;
+    let (item : FR.pending_emission) = List.hd pending in
+    Alcotest.(check string) "request_id" r.FR.request_id item.FR.request_id;
+    Alcotest.(check string) "fusion_run_id" r.FR.request_id item.FR.fusion_run_id;
     Alcotest.(check bool)
       "port is Emit_degraded"
       true
-      (FR.equal_emit_port item.port FR.Emit_degraded);
-    let ev =
+      (FR.equal_emit_port item.FR.port FR.Emit_degraded);
+    let (ev : ES.stored_evidence) =
       expect_ok
         "stored degraded evidence"
         (ES.read_terminal
            ~masc_dir
-           ~run_id:r.request_id
-           ~expected_digest:item.evidence_revision_digest
+           ~run_id:r.FR.request_id
+           ~expected_digest:item.FR.evidence_revision_digest
            ())
     in
     Alcotest.(check bool)
       "body is Interrupted_unknown_outcome"
       true
       (ES.equal_terminal_body
-         ev.record.body
+         ev.ES.record.ES.body
          (ES.Degraded_terminal ES.Interrupted_unknown_outcome));
     ignore
       (expect_ok "mark_emitted" (FR.mark_emitted ~masc_dir ~request_id:r.request_id));
@@ -590,7 +628,7 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
            ~subject_key:"task:202"
            ~input_revision_digest:"rev-202")
     in
-    let r =
+    let (r : FR.receipt) =
       match admission with
       | FR.Admit_new_dispatch r -> r
       | FR.Skip_already_emitted _
@@ -600,32 +638,37 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
     (* Simulate crash right after Fusion_evidence_store.write_terminal and before
        updating receipt from Dispatched to Terminal_pending_emit. *)
     let ev = sample_evidence ~answer_text:"computed before crash" () in
-    let pre_stored =
+    let (pre_stored : ES.stored_evidence) =
       expect_ok
         "pre-write settled evidence"
         (ES.write_terminal
            ~masc_dir
-           { run_id = r.request_id
-           ; preset = r.preset_slug
-           ; target =
-               ES.Patchbay_signal_target
-                 { patch_id = r.patch_id; cable_id = r.cable_id }
-           ; body = ES.Settled_evidence ev
-           })
+           ES.
+             { run_id = r.FR.request_id
+             ; preset = r.FR.preset_slug
+             ; target =
+                 Patchbay_signal_target
+                   { patch_id = r.FR.patch_id; cable_id = r.FR.cable_id }
+             ; body = Settled_evidence ev
+             })
     in
     let pending = expect_ok "recover_all" (FR.recover_all ~masc_dir) in
     Alcotest.(check int) "1 pending emission" 1 (List.length pending);
-    let item = List.hd pending in
+    let (item : FR.pending_emission) = List.hd pending in
     Alcotest.(check bool)
       "preserves Emit_settled"
       true
-      (FR.equal_emit_port item.port FR.Emit_settled);
+      (FR.equal_emit_port item.FR.port FR.Emit_settled);
     Alcotest.(check string)
       "preserves revision_digest"
-      pre_stored.revision_digest
-      item.evidence_revision_digest;
-    let reloaded_receipt =
-      match expect_ok "read_receipt" (FR.read_receipt ~masc_dir ~request_id:r.request_id) with
+      pre_stored.ES.revision_digest
+      item.FR.evidence_revision_digest;
+    let (reloaded_receipt : FR.receipt) =
+      match
+        expect_ok
+          "read_receipt"
+          (FR.read_receipt ~masc_dir ~request_id:r.FR.request_id)
+      with
       | Some x -> x
       | None -> Alcotest.fail "expected receipt"
     in
@@ -633,10 +676,10 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
       "receipt promoted to Terminal_pending_emit(settled)"
       true
       (FR.equal_receipt_phase
-         reloaded_receipt.phase
+         reloaded_receipt.FR.phase
          (FR.Terminal_pending_emit
             { port = FR.Emit_settled
-            ; evidence_revision_digest = pre_stored.revision_digest
+            ; evidence_revision_digest = pre_stored.ES.revision_digest
             }));
     ignore
       (expect_ok "mark_emitted" (FR.mark_emitted ~masc_dir ~request_id:r.request_id));

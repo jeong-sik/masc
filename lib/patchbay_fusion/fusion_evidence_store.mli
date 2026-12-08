@@ -5,6 +5,18 @@
     [Fusion_run_ref { id = run_id; revision_digest }] pointers without coupling
     deliberation evidence to a Keeper chat lane or fake Keeper name.
 
+    {b Library boundary (RFC §5.3):} [lib/patchbay_fusion/]
+    ([masc.patchbay_fusion]) is the permanent home of this store so pure
+    [masc.fusion_core] never depends on [fs_compat]/Eio. Post-[#57829]
+    integration links [masc.patchbay_fusion] directly from [lib/fusion/] and
+    [lib/patchbay/] without moving or duplicating this module.
+
+    {b Canonical [run_id] contract (RFC §2.4.4):} For Patchbay-triggered
+    deliberations, the deterministic [request_id] (["patchbay-fusion:<64-hex>"])
+    is passed verbatim as [fusion_request.run_id],
+    [Fusion_run_registry.run.run_id], this store's [<run_id>], and
+    [Fusion_run_ref.id].
+
     @stability Evolving *)
 
 (** Schema version stamped onto every persisted evidence JSON file. *)

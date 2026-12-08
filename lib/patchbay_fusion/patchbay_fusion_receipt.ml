@@ -1,6 +1,46 @@
 let ( let* ) = Result.bind
 
 let schema_version = 1
+let request_id_prefix = "patchbay-fusion:"
+let request_id_hex_len = 64
+
+let is_lower_hex c =
+  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+let hex_digest_of_request_id request_id =
+  let prefix_len = String.length request_id_prefix in
+  let expected_len = prefix_len + request_id_hex_len in
+  if not (String.starts_with ~prefix:request_id_prefix request_id)
+  then
+    Error
+      (Printf.sprintf
+         "invalid patchbay fusion request_id %S: must start with %S"
+         request_id
+         request_id_prefix)
+  else if String.length request_id <> expected_len
+  then
+    Error
+      (Printf.sprintf
+         "invalid patchbay fusion request_id %S: expected %d chars, got %d"
+         request_id
+         expected_len
+         (String.length request_id))
+  else
+    let rec check i =
+      if i >= expected_len
+      then Ok (String.sub request_id prefix_len request_id_hex_len)
+      else if is_lower_hex request_id.[i]
+      then check (i + 1)
+      else
+        Error
+          (Printf.sprintf
+             "invalid patchbay fusion request_id %S: non-lowercase-hex char %C \
+              at index %d"
+             request_id
+             request_id.[i]
+             i)
+    in
+    check prefix_len
 
 let is_blank s = String.length (String.trim s) = 0
 
@@ -34,7 +74,7 @@ let make_request_id
     len_prefixed
       [ patch_id; cable_id; preset_slug; subject_key; input_revision_digest ]
   in
-  Ok ("patchbay-fusion:" ^ Fusion_evidence_store.sha256_hex framed)
+  Ok (request_id_prefix ^ Fusion_evidence_store.sha256_hex framed)
 
 type patchbay_fusion_invocation =
   { run_id : string
@@ -48,7 +88,7 @@ type patchbay_fusion_invocation =
   }
 
 let build_invocation ~request_id ~patch_id ~cable_id ~preset_slug ~prompt =
-  let* () = Fusion_evidence_store.validate_run_id request_id in
+  let* _hex = hex_digest_of_request_id request_id in
   let* () = require_non_blank ~field:"patch_id" patch_id in
   let* () = require_non_blank ~field:"cable_id" cable_id in
   let* () = require_non_blank ~field:"preset_slug" preset_slug in
@@ -232,7 +272,7 @@ type receipt =
   ; phase : receipt_phase
   }
 
-let equal_receipt a b =
+let equal_receipt (a : receipt) (b : receipt) =
   String.equal a.request_id b.request_id
   && String.equal a.patch_id b.patch_id
   && String.equal a.cable_id b.cable_id
@@ -241,7 +281,7 @@ let equal_receipt a b =
   && String.equal a.input_revision_digest b.input_revision_digest
   && equal_receipt_phase a.phase b.phase
 
-let receipt_to_yojson r =
+let receipt_to_yojson (r : receipt) =
   `Assoc
     [ ("schema_version", `Int schema_version)
     ; ("request_id", `String r.request_id)
@@ -283,7 +323,7 @@ let receipt_of_yojson json =
            schema_version)
   in
   let* request_id = req_string ~context fields "request_id" in
-  let* () = Fusion_evidence_store.validate_run_id request_id in
+  let* _hex = hex_digest_of_request_id request_id in
   let* patch_id = req_non_blank_string ~context fields "patch_id" in
   let* cable_id = req_non_blank_string ~context fields "cable_id" in
   let* preset_slug = req_non_blank_string ~context fields "preset_slug" in
@@ -313,24 +353,25 @@ let receipt_of_yojson json =
   let* phase_json = req_field ~context fields "phase" in
   let* phase = receipt_phase_of_yojson phase_json in
   Ok
-    { request_id
-    ; patch_id
-    ; cable_id
-    ; preset_slug
-    ; subject_key
-    ; input_revision_digest
-    ; phase
-    }
+    ({ request_id
+     ; patch_id
+     ; cable_id
+     ; preset_slug
+     ; subject_key
+     ; input_revision_digest
+     ; phase
+     }
+     : receipt)
 
 let receipts_dir ~masc_dir =
   Filename.concat (Filename.concat masc_dir "patchbay") "fusion-receipts"
 
 let receipt_path ~masc_dir ~request_id =
   let* () = require_non_blank ~field:"masc_dir" masc_dir in
-  let* () = Fusion_evidence_store.validate_run_id request_id in
-  Ok (Filename.concat (receipts_dir ~masc_dir) (request_id ^ ".json"))
+  let* hex = hex_digest_of_request_id request_id in
+  Ok (Filename.concat (receipts_dir ~masc_dir) (hex ^ ".json"))
 
-let write_receipt_atomic ~masc_dir receipt =
+let write_receipt_atomic ~masc_dir (receipt : receipt) =
   let* path = receipt_path ~masc_dir ~request_id:receipt.request_id in
   Fs_compat.mkdir_p (receipts_dir ~masc_dir);
   let payload = Yojson.Safe.to_string (receipt_to_yojson receipt) ^ "\n" in
@@ -364,7 +405,7 @@ let read_receipt ~masc_dir ~request_id =
            r.request_id)
     else Ok (Some r)
 
-let verify_receipt_evidence ~masc_dir ~receipt ~port ~expected_digest =
+let verify_receipt_evidence ~masc_dir ~(receipt : receipt) ~port ~expected_digest =
   let* stored =
     Fusion_evidence_store.read_terminal
       ~masc_dir
@@ -435,7 +476,7 @@ let acquire_dispatch
   let* existing_opt = read_receipt ~masc_dir ~request_id in
   match existing_opt with
   | None ->
-    let receipt =
+    let (receipt : receipt) =
       { request_id
       ; patch_id
       ; cable_id
@@ -496,7 +537,7 @@ let record_terminal ~masc_dir ~request_id ~port ~body =
             request_id)
      | Dispatched ->
        let* stored = Fusion_evidence_store.write_terminal ~masc_dir record in
-       let updated =
+       let (updated : receipt) =
          { existing with
            phase =
              Terminal_pending_emit
@@ -553,7 +594,7 @@ let mark_emitted ~masc_dir ~request_id =
            ~port
            ~expected_digest:evidence_revision_digest
        in
-       let updated =
+       let (updated : receipt) =
          { existing with phase = Emitted { port; evidence_revision_digest } }
        in
        let* () = write_receipt_atomic ~masc_dir updated in
@@ -579,7 +620,7 @@ type pending_emission =
   ; evidence_revision_digest : string
   }
 
-let equal_pending_emission a b =
+let equal_pending_emission (a : pending_emission) (b : pending_emission) =
   String.equal a.request_id b.request_id
   && String.equal a.patch_id b.patch_id
   && String.equal a.cable_id b.cable_id
@@ -589,7 +630,12 @@ let equal_pending_emission a b =
   && String.equal a.fusion_run_id b.fusion_run_id
   && String.equal a.evidence_revision_digest b.evidence_revision_digest
 
-let pending_of_receipt ~receipt ~port ~evidence_revision_digest =
+let pending_of_receipt
+    ~(receipt : receipt)
+    ~port
+    ~evidence_revision_digest
+  : pending_emission
+  =
   { request_id = receipt.request_id
   ; patch_id = receipt.patch_id
   ; cable_id = receipt.cable_id
@@ -600,29 +646,10 @@ let pending_of_receipt ~receipt ~port ~evidence_revision_digest =
   ; evidence_revision_digest
   }
 
-let contains_substring ~needle haystack =
-  let h_len = String.length haystack in
-  let n_len = String.length needle in
-  if n_len = 0
-  then true
-  else if n_len > h_len
-  then false
-  else
-    let rec matches i j =
-      if j >= n_len
-      then true
-      else if haystack.[i + j] = needle.[j]
-      then matches i (j + 1)
-      else false
-    in
-    let rec scan i =
-      if i + n_len > h_len
-      then false
-      else if matches i 0
-      then true
-      else scan (i + 1)
-    in
-    scan 0
+let is_receipt_json_file name =
+  (not (String.starts_with ~prefix:"." name))
+  && Filename.check_suffix name ".json"
+  && not (Filename.check_suffix name ".tmp.json")
 
 let recover_one ~masc_dir ~request_id =
   let* receipt_opt = read_receipt ~masc_dir ~request_id in
@@ -661,7 +688,7 @@ let recover_one ~masc_dir ~request_id =
               ~port
               ~expected_digest:stored.revision_digest
           in
-          let updated =
+          let (updated : receipt) =
             { receipt with
               phase =
                 Terminal_pending_emit
@@ -705,16 +732,13 @@ let recover_all ~masc_dir =
           (Printf.sprintf "failed to read fusion receipts dir %S: %s" dir msg)
     in
     let json_files =
-      entries
-      |> List.filter (fun name ->
-        (not (contains_substring ~needle:".tmp" name))
-        && Filename.check_suffix name ".json")
-      |> List.sort String.compare
+      entries |> List.filter is_receipt_json_file |> List.sort String.compare
     in
     let rec loop acc = function
       | [] -> Ok (List.rev acc)
       | name :: rest ->
-        let request_id = Filename.chop_suffix name ".json" in
+        let stem = Filename.chop_suffix name ".json" in
+        let request_id = request_id_prefix ^ stem in
         let* recovered = recover_one ~masc_dir ~request_id in
         let acc =
           match recovered with

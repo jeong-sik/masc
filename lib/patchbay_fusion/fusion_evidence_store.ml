@@ -384,19 +384,19 @@ type terminal_record =
   ; body : terminal_body
   }
 
-let equal_terminal_record a b =
+let equal_terminal_record (a : terminal_record) (b : terminal_record) =
   String.equal a.run_id b.run_id
   && String.equal a.preset b.preset
   && equal_fusion_delivery_target a.target b.target
   && equal_terminal_body a.body b.body
 
-let validate_terminal_record record =
+let validate_terminal_record (record : terminal_record) =
   let* () = validate_run_id record.run_id in
   let* () = require_non_blank ~field:"terminal_record.preset" record.preset in
   let* () = validate_delivery_target record.target in
   validate_terminal_body record.body
 
-let terminal_record_to_yojson record =
+let terminal_record_to_yojson (record : terminal_record) =
   `Assoc
     [ ("schema_version", `Int schema_version)
     ; ("run_id", `String record.run_id)
@@ -432,7 +432,7 @@ let terminal_record_of_yojson json =
   let* target = fusion_delivery_target_of_yojson target_json in
   let* body_json = req_field ~context fields "body" in
   let* body = terminal_body_of_yojson body_json in
-  Ok { run_id; preset; target; body }
+  Ok ({ run_id; preset; target; body } : terminal_record)
 
 type stored_evidence =
   { record : terminal_record
@@ -448,7 +448,7 @@ let evidence_path ~masc_dir ~run_id =
   let* () = validate_run_id run_id in
   Ok (Filename.concat (evidence_dir ~masc_dir) (run_id ^ ".json"))
 
-let write_terminal ~masc_dir record =
+let write_terminal ~masc_dir (record : terminal_record) =
   let* () = require_non_blank ~field:"masc_dir" masc_dir in
   let* () = validate_terminal_record record in
   let* path = evidence_path ~masc_dir ~run_id:record.run_id in
@@ -459,7 +459,7 @@ let write_terminal ~masc_dir record =
   match Fs_compat.load_file_opt path with
   | Some existing ->
     if String.equal existing canonical_json
-    then Ok { record; canonical_json; revision_digest }
+    then Ok ({ record; canonical_json; revision_digest } : stored_evidence)
     else
       Error
         (Printf.sprintf
@@ -477,7 +477,7 @@ let write_terminal ~masc_dir record =
            record.run_id)
         (Fs_compat.save_file_atomic_strict path canonical_json)
     in
-    Ok { record; canonical_json; revision_digest }
+    Ok ({ record; canonical_json; revision_digest } : stored_evidence)
 
 let read_terminal_opt ~masc_dir ~run_id ?expected_digest () =
   let* path = evidence_path ~masc_dir ~run_id in
@@ -517,7 +517,11 @@ let read_terminal_opt ~masc_dir ~run_id ?expected_digest () =
            "fusion evidence run_id mismatch: path %S contains run_id %S"
            run_id
            record.run_id)
-    else Ok (Some { record; canonical_json = raw; revision_digest = actual_digest })
+    else
+      Ok
+        (Some
+           ({ record; canonical_json = raw; revision_digest = actual_digest }
+            : stored_evidence))
 
 let read_terminal ~masc_dir ~run_id ?expected_digest () =
   let* res = read_terminal_opt ~masc_dir ~run_id ?expected_digest () in

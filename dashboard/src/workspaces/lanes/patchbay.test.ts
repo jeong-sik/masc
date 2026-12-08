@@ -2221,4 +2221,281 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     })
     expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(3)
   })
+
+  it('exits preset preview cleanly on snapshot refresh without binding another patch to preset id (P2-1) and hides 수동 on preset-declared head (P3)', async () => {
+    const base = makeFixtureSnapshot()
+    const refreshedSnap: PatchbaySnapshot = {
+      ...base,
+      patches: [
+        {
+          ...base.patches[0]!,
+          name: '서버에서 갱신된 기본 패치',
+          archetype: 'pipeline',
+          cover: 'it-studio',
+        },
+      ],
+    }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    let loadCount = 0
+    const transport: PatchbayTransport = {
+      loadSnapshot: async () => {
+        loadCount += 1
+        return ok(refreshedSnap)
+      },
+      savePatch: async (id, toml) => {
+        savedCalls.push({ id, toml })
+        return ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } })
+      },
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({
+        kind: 'saved',
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+      }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+    }
+
+    const { rerender } = render(
+      h(PatchbayRack, {
+        isAdmin: true,
+        canWrite: true,
+        initialSnapshot: base,
+        refreshToken: 0,
+        transport,
+      }),
+      { container },
+    )
+
+    // Enter preset preview: Bar 1 subtitle must NOT show `수동` for preset-declared metadata (P3)
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-apply"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"]')?.textContent).not.toContain('수동')
+
+    // Editing the head manually DOES display `수동`
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-lane-head-popover-arch-goal"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"]')?.textContent).toContain('수동')
+
+    // Open role sheet, then trigger refresh while preview is active
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-sheet"]')).not.toBeNull()
+
+    await act(async () => {
+      rerender(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: base,
+          refreshToken: 1,
+          transport,
+        }),
+      )
+    })
+    await waitFor(() => {
+      expect(loadCount).toBe(1)
+    })
+
+    // Preview & sheet are cleanly cleared; active selection restored to server patch (not bound to preset id)
+    expect(container.querySelector('[data-testid="pb-preset-sheet"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-preset-apply"]')).toBeNull()
+    const select = container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement
+    expect(select.value).toBe(base.patches[0]!.id)
+    // TOML-declared archetype/cover on saved server patch must NOT show `수동` either
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"]')?.textContent).not.toContain('수동')
+    expect(savedCalls).toHaveLength(0)
+  })
+
+  it('protects an existing same-ID patch by defaulting to nextUniqueSlug and only overwriting on explicit opt-in (P2-2)', async () => {
+    const base = makeFixtureSnapshot()
+    const existingPreset: PatchbayPatch = {
+      ...base.patches[0]!,
+      id: 'preset-it-studio',
+      name: '운영자 커스텀 IT 패치',
+    }
+    const existingPresetCopy: PatchbayPatch = {
+      ...base.patches[0]!,
+      id: 'preset-it-studio-1',
+      name: '복사본 1',
+    }
+    const snap: PatchbaySnapshot = {
+      ...base,
+      patches: [existingPreset, existingPresetCopy],
+    }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const transport: PatchbayTransport = {
+      loadSnapshot: async () => ok(snap),
+      savePatch: async (id, toml) => {
+        savedCalls.push({ id, toml })
+        return ok({ kind: 'saved', patch: { ...findPatchbayPreset('preset-it-studio')!.patch, id, toml } })
+      },
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({
+        kind: 'saved',
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+      }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+      setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+        }),
+        { container },
+      )
+    })
+
+    // Preview preset-it-studio when preset-it-studio & preset-it-studio-1 already exist -> default saves to preset-it-studio-2
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-conflict-box"]')).not.toBeNull()
+    expect((container.querySelector('[data-testid="pb-preset-mode-new"]') as HTMLInputElement).checked).toBe(true)
+    expect(container.querySelector('[data-testid="pb-preset-conflict-box"]')?.textContent).toContain('preset-it-studio-2')
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.id).toBe('preset-it-studio-2')
+    // Existing preset-it-studio option remains preserved
+    const opts = [...container.querySelectorAll('[data-testid="patchbay-patch-select"] option')].map((o) => o.textContent)
+    expect(opts.some((t) => t?.includes('운영자 커스텀 IT 패치'))).toBe(true)
+
+    // Re-open preset-it-studio: conflict mode resets to safe 'new'; explicitly opt into overwrite -> saves to preset-it-studio
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    expect((container.querySelector('[data-testid="pb-preset-mode-new"]') as HTMLInputElement).checked).toBe(true)
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-mode-overwrite"]') as HTMLInputElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(2)
+    })
+    expect(savedCalls[1]!.id).toBe('preset-it-studio')
+  })
+
+  it('syncs created groups and reassigned keepers into snapshot with applied count summary when savePatch fails mid-apply (P2-3)', async () => {
+    const base = makeFixtureSnapshot()
+    const snap: PatchbaySnapshot = {
+      ...base,
+      configuredKeeperNames: ['b-1', 'b-2'],
+    }
+    const createdGroupIds: string[] = []
+    const assignedCalls: Array<{ keeperName: string; groupId: string | null }> = []
+    const snapshots: PatchbaySnapshot[] = []
+    let failSave = true
+
+    const transport: PatchbayTransport = {
+      loadSnapshot: async () => ok(snap),
+      saveGroup: async (input) => {
+        createdGroupIds.push(input.id)
+        return ok({
+          kind: 'saved',
+          group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+        })
+      },
+      setKeeperGroup: async (keeperName, groupId) => {
+        assignedCalls.push({ keeperName, groupId })
+        return ok({ kind: 'updated', keeperName, groupId })
+      },
+      savePatch: async (id, toml) => {
+        if (failSave) {
+          return ok({ kind: 'validation_failure', reason: 'disk_full' })
+        }
+        return ok({ kind: 'saved', patch: { ...findPatchbayPreset('preset-it-studio')!.patch, id, toml } })
+      },
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+    }
+
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: snap,
+          transport,
+          onSnapshotChange: (s) => { snapshots.push(s) },
+        }),
+        { container },
+      )
+    })
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-pick-app-builders-b-1"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pb-preset-sheet-error"]')).not.toBeNull()
+    })
+    const errText = container.querySelector('[data-testid="pb-preset-sheet-error"]')?.textContent ?? ''
+    expect(errText).toContain('disk_full')
+    expect(errText).toContain('팀 생성 3개')
+    expect(errText).toContain('키퍼 배정 1명')
+
+    // Snapshot was updated with the newly created groups and reassigned keeper b-1
+    const synced = snapshots.at(-1)
+    expect(synced).toBeDefined()
+    if (!synced) return
+    const appBuilders = synced.groups.find((g) => g.id === 'app-builders')
+    expect(appBuilders?.members.map((m) => m.name)).toContain('b-1')
+    const oldBuilders = synced.groups.find((g) => g.id === 'builders')
+    expect(oldBuilders?.members.map((m) => m.name)).not.toContain('b-1')
+
+    // Retrying skips already-created groups and already-assigned keeper b-1
+    failSave = false
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pb-preset-sheet"]')).toBeNull()
+    })
+    expect(createdGroupIds).toHaveLength(3)
+    expect(assignedCalls).toHaveLength(1)
+  })
 })

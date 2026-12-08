@@ -393,6 +393,38 @@ function clonePatch(patch: PatchbayPatch): PatchbayPatch {
   }
 }
 
+function mergeGroupAndRoleProgress(
+  prevGroups: readonly PatchbayGroup[],
+  createdGroups: readonly PatchbayGroup[],
+  assignedPairs: readonly { readonly keeperName: string; readonly groupId: string }[],
+): readonly PatchbayGroup[] {
+  const baseGroups = [
+    ...prevGroups,
+    ...createdGroups.filter((cg) => !prevGroups.some((g) => g.id === cg.id)),
+  ]
+  const statusMap = new Map<string, 'IDLE' | 'BUSY'>()
+  for (const g of baseGroups) {
+    for (const m of g.members) statusMap.set(m.name, m.status)
+  }
+  const movedSet = new Map(assignedPairs.map((p) => [p.keeperName, p.groupId]))
+  return baseGroups.map((g) => {
+    const kept = g.members.filter((m) => !movedSet.has(m.name) || movedSet.get(m.name) === g.id)
+    const additions = assignedPairs
+      .filter((p) => p.groupId === g.id && !kept.some((m) => m.name === p.keeperName))
+      .map((p) => ({ name: p.keeperName, status: statusMap.get(p.keeperName) ?? ('IDLE' as const) }))
+    return additions.length > 0 || kept.length !== g.members.length
+      ? { ...g, members: [...kept, ...additions] }
+      : g
+  })
+}
+
+function formatPartialAppliedSuffix(createdCount: number, assignedCount: number): string {
+  const parts: string[] = []
+  if (createdCount > 0) parts.push(`팀 생성 ${createdCount}개`)
+  if (assignedCount > 0) parts.push(`키퍼 배정 ${assignedCount}명`)
+  return parts.length > 0 ? ` — 이미 반영됨: ${parts.join(', ')}` : ''
+}
+
 function emptyThroughput(): PatchbaySnapshot['goalThroughput'] {
   return {
     activeGoalCount: 0,
@@ -548,6 +580,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const [activePresetId, setActivePresetId] = useState<string | null>(null)
   const [presetSheetOpen, setPresetSheetOpen] = useState(false)
+  const [presetConflictMode, setPresetConflictMode] = useState<'new' | 'overwrite'>('new')
   const [presetRoleMap, setPresetRoleMap] = useState<Readonly<Record<string, string>>>({})
   const [presetProgress, setPresetProgress] = useState<string | null>(null)
   const [presetSheetError, setPresetSheetError] = useState<string | null>(null)
@@ -588,9 +621,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }, [])
 
   const syncFromSnapshot = useCallback((next: PatchbaySnapshot, preferredPatchId?: string | null) => {
+    const priorBeforePreset = savedBeforePresetRef.current
+    savedBeforePresetRef.current = null
+    setActivePresetId(null)
+    setPresetSheetOpen(false)
+    setPresetConflictMode('new')
+    setPresetSheetError(null)
+    setPresetProgress(null)
     setSnapshot(next)
     setLoadError(null)
-    const targetId = preferredPatchId ?? selectedPatchId
+    const targetId = preferredPatchId ?? priorBeforePreset?.patchId ?? selectedPatchId
     const matched = (targetId !== null ? next.patches.find((p) => p.id === targetId) : undefined)
       ?? next.patches[0]
       ?? null
@@ -631,6 +671,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     savedBeforePresetRef.current = null
     setActivePresetId(null)
     setPresetSheetOpen(false)
+    setPresetConflictMode('new')
     setPresetSheetError(null)
     setPresetProgress(null)
     setConfirmDelete(false)
@@ -1074,6 +1115,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setFocusedGoalId(null)
     setHoveredFlowId(null)
     setPresetSheetOpen(false)
+    setPresetConflictMode('new')
     setPresetSheetError(null)
     setPresetProgress(null)
     setOpError(null)
@@ -1091,6 +1133,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       }
     }
     setPresetRoleMap(initialMap)
+    setPresetConflictMode('new')
     setPresetSheetError(null)
     setPresetProgress(null)
     setPresetSheetOpen(true)
@@ -1105,6 +1148,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
     })
   }
 
+  const applyGroupAndRoleProgressToSnapshot = (
+    createdGroups: readonly PatchbayGroup[],
+    assignedPairs: readonly { readonly keeperName: string; readonly groupId: string }[],
+  ) => {
+    if (createdGroups.length === 0 && assignedPairs.length === 0) return
+    setSnapshot((prev) => (prev === null
+      ? prev
+      : { ...prev, groups: mergeGroupAndRoleProgress(prev.groups, createdGroups, assignedPairs) }))
+  }
+
   const executeApplyPreset = async (assignKeepers: boolean) => {
     if (activePreset === null || !props.canWrite || saving) return
     setSaving(true)
@@ -1112,6 +1165,18 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setOpError(null)
     const createdGroups: PatchbayGroup[] = []
     const assignedPairs: Array<{ readonly keeperName: string; readonly groupId: string }> = []
+
+    const failPresetApply = (baseMsg: string, toastPrefix?: string) => {
+      applyGroupAndRoleProgressToSnapshot(createdGroups, assignedPairs)
+      setSaving(false)
+      setPresetProgress(null)
+      const fullMsg = `${baseMsg}${formatPartialAppliedSuffix(createdGroups.length, assignedPairs.length)}`
+      setPresetSheetError(fullMsg)
+      setOpError(fullMsg)
+      if (toastPrefix !== undefined) {
+        pushShellToast(toastPrefix ? `${toastPrefix}: ${fullMsg}` : fullMsg, 'error')
+      }
+    }
 
     if (props.isAdmin) {
       const existingIds = new Set(liveGroups.map((g) => g.id))
@@ -1128,19 +1193,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
         })
         if (!mountedRef.current) return
         if (!gRes.ok) {
-          setSaving(false)
-          setPresetProgress(null)
-          const msg = `${spec.name}: ${gRes.error.message}`
-          setPresetSheetError(msg)
-          setOpError(msg)
+          failPresetApply(`${spec.name}: ${gRes.error.message}`)
           return
         }
         if (gRes.value.kind !== 'saved') {
-          setSaving(false)
-          setPresetProgress(null)
-          const msg = `${spec.name}: ${gRes.value.reason}`
-          setPresetSheetError(msg)
-          setOpError(msg)
+          failPresetApply(`${spec.name}: ${gRes.value.reason}`)
           return
         }
         createdGroups.push(gRes.value.group)
@@ -1158,30 +1215,18 @@ export function PatchbayRack(props: PatchbayRackProps) {
         for (let i = 0; i < toAssign.length; i += 1) {
           const [keeperName, groupId] = toAssign[i]!
           if (transport.setKeeperGroup === undefined) {
-            setSaving(false)
-            setPresetProgress(null)
-            const msg = '키퍼 배정 API가 준비되지 않았습니다'
-            setPresetSheetError(msg)
-            setOpError(msg)
+            failPresetApply('키퍼 배정 API가 준비되지 않았습니다')
             return
           }
           setPresetProgress(`키퍼 배정 중 (${i + 1}/${toAssign.length})…`)
           const aRes = await transport.setKeeperGroup(keeperName, groupId)
           if (!mountedRef.current) return
           if (!aRes.ok) {
-            setSaving(false)
-            setPresetProgress(null)
-            const msg = `${keeperName}: ${aRes.error.message}`
-            setPresetSheetError(msg)
-            setOpError(msg)
+            failPresetApply(`${keeperName}: ${aRes.error.message}`)
             return
           }
           if (aRes.value.kind !== 'updated') {
-            setSaving(false)
-            setPresetProgress(null)
-            const msg = `${keeperName}: ${aRes.value.reason}`
-            setPresetSheetError(msg)
-            setOpError(msg)
+            failPresetApply(`${keeperName}: ${aRes.value.reason}`)
             return
           }
           assignedPairs.push({ keeperName, groupId })
@@ -1190,45 +1235,30 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
 
     setPresetProgress('패치 저장 중…')
-    const patchToSave = draft ?? activePreset.patch
+    const patchToSave =
+      draft !== null && draft.id === activePreset.patch.id ? draft : activePreset.patch
+    const hasExistingSameId = patches.some((p) => p.id === activePreset.patch.id)
+    const targetPatchId =
+      hasExistingSameId && presetConflictMode === 'new'
+        ? nextUniqueSlug(activePreset.patch.id, patches.map((p) => p.id))
+        : activePreset.patch.id
     const toml = renderPatchToml(patchToSave)
-    const pRes = await transport.savePatch(activePreset.patch.id, toml)
+    const pRes = await transport.savePatch(targetPatchId, toml)
     if (!mountedRef.current) return
-    setSaving(false)
-    setPresetProgress(null)
     if (!pRes.ok) {
-      setPresetSheetError(pRes.error.message)
-      setOpError(pRes.error.message)
-      pushShellToast(`프리셋 저장 오류: ${pRes.error.message}`, 'error')
+      failPresetApply(pRes.error.message, '프리셋 저장 오류')
       return
     }
     if (pRes.value.kind !== 'saved') {
-      setPresetSheetError(pRes.value.reason)
-      setOpError(pRes.value.reason)
-      pushShellToast(pRes.value.reason, 'error')
+      failPresetApply(pRes.value.reason, '')
       return
     }
+    setSaving(false)
+    setPresetProgress(null)
     const savedPatch = pRes.value.patch
     setSnapshot((prev) => {
       if (prev === null) return prev
-      const baseGroups = [
-        ...prev.groups,
-        ...createdGroups.filter((cg) => !prev.groups.some((g) => g.id === cg.id)),
-      ]
-      const statusMap = new Map<string, 'IDLE' | 'BUSY'>()
-      for (const g of baseGroups) {
-        for (const m of g.members) statusMap.set(m.name, m.status)
-      }
-      const movedSet = new Map(assignedPairs.map((p) => [p.keeperName, p.groupId]))
-      const updatedGroups = baseGroups.map((g) => {
-        const kept = g.members.filter((m) => !movedSet.has(m.name) || movedSet.get(m.name) === g.id)
-        const additions = assignedPairs
-          .filter((p) => p.groupId === g.id && !kept.some((m) => m.name === p.keeperName))
-          .map((p) => ({ name: p.keeperName, status: statusMap.get(p.keeperName) ?? ('IDLE' as const) }))
-        return additions.length > 0 || kept.length !== g.members.length
-          ? { ...g, members: [...kept, ...additions] }
-          : g
-      })
+      const updatedGroups = mergeGroupAndRoleProgress(prev.groups, createdGroups, assignedPairs)
       const exists = prev.patches.some((p) => p.id === savedPatch.id)
       const nextPatches = exists
         ? prev.patches.map((p) => (p.id === savedPatch.id ? savedPatch : p))
@@ -1246,6 +1276,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     savedBeforePresetRef.current = null
     setActivePresetId(null)
     setPresetSheetOpen(false)
+    setPresetConflictMode('new')
     setSelectedPatchId(savedPatch.id)
     setDraft(clonePatch(savedPatch))
     setIsNewPatch(false)
@@ -2611,6 +2642,25 @@ export function PatchbayRack(props: PatchbayRackProps) {
     () => (draft !== null ? resolvePatchIdentity(draft, groups) : null),
     [draft, groups],
   )
+  const headBaseline = useMemo<Pick<PatchbayPatch, 'archetype' | 'cover'> | null>(() => {
+    if (draft === null) return null
+    if (activePreset !== null) return activePreset.patch
+    if (isNewPatch) return { archetype: null, cover: null }
+    return patches.find((p) => p.id === draft.id) ?? null
+  }, [draft, activePreset, isNewPatch, patches])
+  const isHeadManualOverride =
+    draft !== null
+    && headBaseline !== null
+    && (
+      (draft.archetype ?? null) !== (headBaseline.archetype ?? null)
+      || (draft.cover ?? null) !== (headBaseline.cover ?? null)
+    )
+  const presetHasConflict =
+    activePreset !== null && patches.some((p) => p.id === activePreset.patch.id)
+  const suggestedPresetId = useMemo(
+    () => (activePreset !== null ? nextUniqueSlug(activePreset.patch.id, patches.map((p) => p.id)) : ''),
+    [activePreset, patches],
+  )
   const patchHeadSize: LaneHeadSize =
     patchIdentity?.tier === 'flagship'
       ? 'pb-flagship'
@@ -3213,7 +3263,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     ${LANE_ARCHETYPE_META[patchIdentity.archetype].shortLabel}
                   </span>
                   <span className="pb-lane-head-tier">
-                    ${LANE_TIER_LABELS[patchIdentity.tier]}${patchIdentity.hasOverride ? ' · 수동' : ''}
+                    ${LANE_TIER_LABELS[patchIdentity.tier]}${isHeadManualOverride ? ' · 수동' : ''}
                   </span>
                 </span>
               </button>
@@ -3683,6 +3733,45 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 }}
               >×</button>
             </header>
+
+            ${presetHasConflict && html`
+              <div
+                className="pb-sheet-conflict"
+                role="radiogroup"
+                aria-label="기존 패치 ID 충돌 해결"
+                data-testid="pb-preset-conflict-box"
+              >
+                <p className="pb-sheet-conflict-title">
+                  이미 저장된 '${activePreset.patch.id}' 패치가 있습니다.
+                </p>
+                <div className="pb-conflict-options">
+                  <label className="pb-conflict-opt" data-selected=${presetConflictMode === 'new' ? 'true' : 'false'}>
+                    <input
+                      type="radio"
+                      name="pb-preset-conflict-mode"
+                      value="new"
+                      data-testid="pb-preset-mode-new"
+                      checked=${presetConflictMode === 'new'}
+                      disabled=${saving}
+                      onChange=${() => setPresetConflictMode('new')}
+                    />
+                    <span>새 패치 ID로 저장 (<code className="mono">${suggestedPresetId}</code>)</span>
+                  </label>
+                  <label className="pb-conflict-opt" data-selected=${presetConflictMode === 'overwrite' ? 'true' : 'false'}>
+                    <input
+                      type="radio"
+                      name="pb-preset-conflict-mode"
+                      value="overwrite"
+                      data-testid="pb-preset-mode-overwrite"
+                      checked=${presetConflictMode === 'overwrite'}
+                      disabled=${saving}
+                      onChange=${() => setPresetConflictMode('overwrite')}
+                    />
+                    <span>기존 패치(<code className="mono">${activePreset.patch.id}</code>) 덮어쓰기</span>
+                  </label>
+                </div>
+              </div>
+            `}
 
             ${props.isAdmin && html`
               <div className="pb-sheet-body">

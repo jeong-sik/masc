@@ -1,6 +1,6 @@
 ---
 name: browser-ego
-description: Observe and operate an ego lite task space through its snapshots, refs and native workflows.
+description: "Operates an ego lite task space: reads pages through snapshots and refs, fills, types and runs several native steps as one workflow, uploads and downloads files, answers dialogs and stops a stuck navigation. Also covers the space itself: opening a task space of the Keeper's own in a chosen Profile, listing the browser's Profiles and spaces, reading who controls a space, handing a step to a person and taking the space back. Use whenever the selected browser connection's transport is ego_task_space."
 ---
 
 For assigned Task work, first call `BrowserTabs {}` without `mode`, `lane` or

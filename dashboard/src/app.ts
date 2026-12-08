@@ -329,9 +329,14 @@ function WorkspaceHost(): ReactElement {
   const session = authSession.value
   const decision = evaluateRouteAccess(route.access, session)
   const mayPreload = decision.allowed || (decision.reason === 'probing' && route.access === 'member')
+  const allowed = decision.allowed
+  // The preload runs while the session is still being probed, and again when
+  // the route becomes allowed. Code loads once either way. A read that needs
+  // the session starts on the second run: the workspace may mount later than
+  // that, since React holds a resolved Suspense boundary back for a moment.
   useLayoutEffect(() => {
     if (mayPreload) preloadEntrySubroute(route.workspace, route.subroute)
-  }, [mayPreload, route.workspace, route.subroute])
+  }, [mayPreload, allowed, route.workspace, route.subroute])
 
   if (!decision.allowed) {
     if (decision.reason === 'probing') {

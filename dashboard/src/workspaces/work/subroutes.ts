@@ -1,6 +1,6 @@
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { WorkspaceViewProps } from '../types'
-import { preloadGoalsTabReads, type GoalsTabProps } from './goals-tab-reads'
+import type { GoalsTabProps } from './goals-tab-reads'
 import type { TasksTabProps } from './tasks-tab'
 
 export type WorkSubroute = 'goals' | 'tasks' | 'inbox' | 'candle'
@@ -22,8 +22,17 @@ export const workTabs = {
 
 export function preloadWorkSubroute(subroute: string): Promise<void> {
   const tab = normalizeWorkSubroute(subroute)
+  const code = workTabs[tab].preload()
+  if (tab !== 'goals') return code
   // The Goals tab's reads start with its code, so neither waits for the
   // other. A session that may not read the member workspace starts no read.
-  if (tab === 'goals') preloadGoalsTabReads()
-  return workTabs[tab].preload()
+  //
+  // The module that starts them holds the query's compiled document. The
+  // entry bundle imports this table, so the module is loaded on demand here
+  // and not imported: it travels with the Work workspace, which is loaded by
+  // the time a pointer can reach the Goals link.
+  const reads = import('./goals-tab-reads').then((module) => {
+    module.preloadGoalsTabReads()
+  })
+  return Promise.all([reads, code]).then(() => undefined)
 }

@@ -90,6 +90,50 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(container.querySelector('.copilot-dock')).toBeNull()
   })
 
+  it('runs the entry preload again once the session allows the route', async () => {
+    window.location.hash = '#/work/goals'
+    resetRouterForTests('/work/goals')
+    // What the session was each time the preload ran. A read that needs the
+    // session can start only on a run that sees it signed in.
+    const sessionAtPreload: string[] = []
+    vi.spyOn(WORKSPACE_LOADERS.work, 'preloadSubroute').mockImplementation(async () => {
+      sessionAtPreload.push(authSession.peek().kind)
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/health') {
+        return jsonResponse({
+          account_mode: 'Multi_account',
+          auth_methods: { google: true, github: true, local_operator: false },
+        })
+      }
+      if (url === '/auth/session') {
+        return jsonResponse({ user_id: 'u-worker', csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: 'u-worker' }, role: 'worker' })
+      }
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
+      if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
+      if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
+      if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
+      return jsonResponse({ ok: true })
+    })
+
+    await act(async () => {
+      render(h(App, {}), { container })
+    })
+
+    await waitFor(() => {
+      expect(authSession.value.kind).toBe('signed_in')
+      expect(sessionAtPreload).toEqual(['probing', 'signed_in'])
+    })
+  })
+
   it('blocks non-Admin Workers on Admin-only routes (/infra/sandboxes, /settings) without speculative 403 fetches', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url

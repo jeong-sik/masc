@@ -447,7 +447,7 @@ val keeper_tool_request : keeper_name:string -> request
     remain: the full replacement catalog the exact-output registry is built
     from, which every caller of the process shares at once, and an official
     client run that does not carry who started it (a fusion panelist and its
-    web search, an image read). Succeeds in a host-tool or
+    web search, an image read, an image generation). Succeeds in a host-tool or
     test-operator process; a multi-account process refuses it with
     {!Host_account}, because it cannot tell the operator from a person. A
     caller that knows who asks uses {!authorize_host_for}. *)

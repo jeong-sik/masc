@@ -858,18 +858,17 @@ let test_multi_account () =
                     label
                     (Access.refusal_to_string refusal))
               [ "registered Operator Keeper", op_turn; "Operator_call", Access.Operator_call ])
-          Access.
-            [ Acp_client Runtime_acp_client.Antigravity
-            ; Acp_client Runtime_acp_client.Kimi_code
-            ; Acp_client Runtime_acp_client.Mistral_vibe
-            ; Acp_client Runtime_acp_client.Muse_code
-            ; Api_provider
-            ; Files_api
-            ; Replacement_catalog
-            ; Web_search
-            ; Systemone_cloud
-            ; Voice_endpoint
-            ];
+          (List.map
+             (fun driver -> Access.Acp_client driver)
+             Runtime_acp_client.all_drivers
+           @ Access.
+               [ Api_provider
+               ; Files_api
+               ; Replacement_catalog
+               ; Web_search
+               ; Systemone_cloud
+               ; Voice_endpoint
+               ]);
         List.iter
           (fun (label, req) ->
             match Access.host_access_for req with

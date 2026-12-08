@@ -82,7 +82,7 @@ let accept_update ?base_dir ~claim_root ~resolve ~dispatch_for_delivery ~bot_use
 module For_testing = struct let accept_update=accept_update end
 let start ~sw ~env ~state =
   let clock=Eio.Stdenv.clock env in
-  let pause ()=Eio.Time.sleep clock Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec in
+  let pause ()=Eio.Time.sleep clock (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ()) in
   let config=Mcp_server.workspace_config state in
   let resolve ~channel_id = State.resolve_keeper_for_channel_result ~channel_id
     |> Result.map_error Channel_gate_binding_store.binding_store_error_to_string in

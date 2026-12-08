@@ -834,7 +834,7 @@ let schedule_retry (runtime : runtime) ~goal_id ~request_id deferral =
       (try
          Eio.Switch.check runtime.sw;
          let seconds = Verification_retry.delay
-             ~retry_interval_sec:Env_config.Timeouts.maintenance_pulse_interval_sec
+             ~retry_interval_sec:(Env_config.Timeouts.maintenance_pulse_interval_sec ())
              ~now:(Eio.Time.now runtime.clock) runtimes in
          Eio.Fiber.fork_daemon ~sw:runtime.sw (fun () ->
            entered := true;
@@ -861,7 +861,7 @@ let schedule_retry (runtime : runtime) ~goal_id ~request_id deferral =
                          "goal verifier retry binding unavailable goal_id=%s request_id=%s; retaining retry: %s"
                          goal_id request_id detail;
                        if List.exists (same_retry entry) (Atomic.get runtime.scheduling).retries then
-                         reread_after Env_config.Timeouts.maintenance_pulse_interval_sec
+                         reread_after (Env_config.Timeouts.maintenance_pulse_interval_sec ())
                in
                reread_after seconds);
            `Stop_daemon);

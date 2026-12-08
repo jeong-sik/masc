@@ -48,7 +48,7 @@ let start ~sw ~clock ~(config : Workspace.config) =
     (fun () ->
        (* The first pass waits one maintenance pulse, so its container
           commands do not start while the server is still starting. *)
-       Eio.Time.sleep clock Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec;
+       Eio.Time.sleep clock (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ());
        let rec tick () =
          let observed = pass ~base_path in
          log_pass observed;

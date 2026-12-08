@@ -487,6 +487,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "dashboard.shell_light_timeout_sec", "8.1234567"
         ; "dashboard.shell_prewarm_inner_timeout_sec", "30.1234567"
         ; "dashboard.shell_prewarm_outer_timeout_sec", "35.1234567"
+        ; "maintenance.pulse_interval_sec", "60.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -561,7 +562,9 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "shell pre-warm render timeout" 30.1234567
         (Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_sec ());
       exact "shell pre-warm timeout" 35.1234567
-        (Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ())))
+        (Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ());
+      exact "maintenance pulse interval" 60.1234567
+        (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ())))
 ;;
 
 (* RFC-0482 §3.2: a command that saves through the running server edits the

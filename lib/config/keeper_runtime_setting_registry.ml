@@ -951,6 +951,30 @@ let all =
       ~category:Maintenance
       "Days of dated JSONL day files kept under .masc"
   ; shipped_file_setting
+      ~range:(float_range ~min:1.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ())))
+      ~env_name:Env_config_runtime_services.Timeouts.maintenance_pulse_interval_env
+      ~toml_key:Env_config_runtime_services.Timeouts.maintenance_pulse_interval_toml_key
+      ~value_kind:Float
+      ~consumers:
+        [ "Workspace_orphan_observation.start"
+        ; "Completion_authority_agent"
+        ; "Goal_criterion_agent"
+        ; "Goal_verification_agent"
+        ; "Keeper_board_attention_worker"
+        ; "Lane_addon_runtime"
+        ; "Server_keeper_build_maintenance"
+        ; "Server_keeper_volume_maintenance"
+        ; "Server_sandbox_volume_gc_report"
+        ; "Server_telegram_in_process_gateway"
+        ]
+      ~category:Maintenance
+      "Seconds between maintenance pulses"
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:
         (Reader

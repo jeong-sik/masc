@@ -2465,7 +2465,7 @@ let run
                ~sleep:(Eio.Time.sleep clock)
                ~request:(fun () -> Wake.request ~base_path ~keeper_name)
                ~delay_s:
-                 Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec
+                 (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ())
            in
            let rec await () =
              match Wake.await registration with

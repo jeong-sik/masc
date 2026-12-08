@@ -39,9 +39,12 @@ end
 (** {1 Timeouts} *)
 
 module Timeouts : sig
-  val maintenance_pulse_interval_sec : float
-  (** [MASC_MAINTENANCE_PULSE_INTERVAL_SEC] (default [60.0]). Floor [1.0].
-      Controls the orphan-observation and channel-dedup consumers, and bounds
+  val maintenance_pulse_interval_env : string
+  val maintenance_pulse_interval_toml_key : string
+
+  val maintenance_pulse_interval_sec : unit -> float
+  (** [maintenance.pulse_interval_sec], at least [1.0]. Controls the
+      orphan-observation and channel-dedup consumers, and bounds
       completion-authority retry delay. *)
 
 end

@@ -216,6 +216,11 @@ ssh_preflight_disk_free_min_kib = 1048576
 # prune, the periodic prune, the orphan hygiene sweep and the tool metrics
 # hydration all use this one window. Read when the server starts.
 jsonl_retention_days = 30
+# Seconds between maintenance pulses, at least 1. The orphan observation, the
+# volume reports and other background passes wait one pulse between runs, and
+# a goal or completion obligation that cannot settle yet is retried one pulse
+# later.
+pulse_interval_sec = 60.0
 
 [transport]
 # Restart-scoped H2 listener resources. Both H2-only and Auto use these.

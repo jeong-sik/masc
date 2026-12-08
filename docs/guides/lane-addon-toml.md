@@ -263,7 +263,7 @@ viewport 결속·정리 검사는 계속 적용된다. Hook을 임의 코드로 
 ## 반영 시점과 화면 읽기
 
 서버 시작 시 한 번 읽고, 기존 maintenance cadence를 쓰는 독립 Pulse에서 다시 읽는다.
-기본 간격은 60초이며 기존 `MASC_MAINTENANCE_PULSE_INTERVAL_SEC` 설정을 재사용한다.
+간격은 `runtime.toml` 의 `[maintenance] pulse_interval_sec` 를 같이 쓴다(빌드 값 60초).
 소유한 worker의 정리가 끝나면 추가 재조정을 알린다. 파일 저장 즉시 실행되는 watcher나
 Keeper 턴의 필수 선행조건은 없다. Dashboard의 Refresh는 현재 결과를 읽는 동작이다.
 worker 시작이나 복구 의존성이 실패하면 기존 maintenance cadence에서 다시 시도하며,

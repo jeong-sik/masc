@@ -1749,7 +1749,7 @@ let make_runtime ~sw ~clock ~(config:Workspace_utils_backend_setup.config) =
     ; rejection_retry_pending = Atomic.make false
     ; targets = Atomic.make []
     ; retry_pending = Atomic.make None
-    ; retry_interval_sec = Env_config.Timeouts.maintenance_pulse_interval_sec
+    ; retry_interval_sec = Env_config.Timeouts.maintenance_pulse_interval_sec ()
     ; in_flight = Atomic.make []
     ; review_slots = shared_review_slots
     }

@@ -1630,7 +1630,7 @@ let test_runtime_defaults_query () =
           defaultModel
           defaultMaxContext
           runtimes {
-            id
+            runtimeId
             provider
             model
             maxContext

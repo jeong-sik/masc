@@ -2752,7 +2752,7 @@ describe('fetchRuntimeDefaults', () => {
           defaultMaxContext: 128000,
           runtimes: [
             {
-              id: 'openai.gpt-4o',
+              runtimeId: 'openai.gpt-4o',
               provider: 'OpenAI',
               model: 'gpt-4o',
               maxContext: 128000,
@@ -2784,6 +2784,7 @@ describe('fetchRuntimeDefaults', () => {
     expect(result.default_runtime_id).toBe('openai.gpt-4o')
     expect(result.default_model).toBe('gpt-4o')
     expect(result.default_max_context).toBe(128000)
+    expect(result.runtimes[0]?.id).toBe('openai.gpt-4o')
     expect(result.runtimes[0]?.is_default).toBe(true)
     expect(result.runtimes[0]?.supports_image_input).toBe(true)
     expect(result.runtimes[0]?.supports_image_output).toBe(false)

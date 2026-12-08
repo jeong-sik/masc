@@ -2398,7 +2398,7 @@ const dashboardRuntimeDefaultsQueryNode = graphql`
       defaultModel
       defaultMaxContext
       runtimes {
-        id
+        runtimeId
         provider
         model
         maxContext
@@ -2495,7 +2495,7 @@ function mapRelayRuntimeDefaults(raw: unknown): RuntimeDefaultsResponse {
       throw new Error(`Invalid runtimeDefaults.runtimes[${idx}]: expected object`)
     }
     return {
-      id: requireRuntimeDefaultsString(entry.id, `runtimes[${idx}].id`),
+      id: requireRuntimeDefaultsString(entry.runtimeId, `runtimes[${idx}].runtimeId`),
       provider: requireRuntimeDefaultsString(entry.provider, `runtimes[${idx}].provider`),
       model: requireRuntimeDefaultsString(entry.model, `runtimes[${idx}].model`),
       max_context: requireRuntimeDefaultsInt(entry.maxContext, `runtimes[${idx}].maxContext`),

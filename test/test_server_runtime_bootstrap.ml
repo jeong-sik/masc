@@ -6619,7 +6619,7 @@ let read_startup_health ~output_dir ~port ~session_headers =
 
 let read_dashboard_runtime_defaults ~output_dir ~port ~session_headers =
   let encoded_query =
-    "%7BruntimeDefaults%7BdefaultRuntimeId%20runtimes%7Bid%7D%7D%7D"
+    "%7BruntimeDefaults%7BdefaultRuntimeId%20runtimes%7BruntimeId%7D%7D%7D"
   in
   let headers, body =
     curl_request_capture ~headers:session_headers ~output_dir
@@ -6752,7 +6752,7 @@ let test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime () =
           Alcotest.(check (list string)) "dashboard lists only admitted runtime"
             ["custom.stable"]
             Yojson.Safe.Util.(dashboard |> member "runtimes" |> to_list
-              |> List.map (fun row -> row |> member "id" |> to_string))))
+              |> List.map (fun row -> row |> member "runtimeId" |> to_string))))
 
 let test_main_eio_uncatalogued_default_never_selects_catalogued_alternative () =
   with_temp_dir "startup-default-uncatalogued-runtime" (fun dir ->

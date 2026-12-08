@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<465a547c41e8306ee82fb079e52090b5>>
+ * @generated SignedSource<<3f548b9aca1db55232255db1c6e837a5>>
  * @lightSyntaxTransform
  */
 
@@ -21,11 +21,11 @@ export type dashboardRuntimeDefaultsQuery$data = {
       readonly visionReader: string | null | undefined;
     };
     readonly runtimes: ReadonlyArray<{
-      readonly id: string;
       readonly isDefault: boolean;
       readonly maxContext: number;
       readonly model: string;
       readonly provider: string;
+      readonly runtimeId: string;
       readonly supportsImageInput: boolean;
       readonly supportsImageOutput: boolean;
     }>;
@@ -93,7 +93,7 @@ var v0 = [
             "alias": null,
             "args": null,
             "kind": "ScalarField",
-            "name": "id",
+            "name": "runtimeId",
             "storageKey": null
           },
           {
@@ -188,16 +188,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "5572df9edaa4d1d267e376b2c25fb323",
+    "cacheID": "fc3484385fd2e7d3c36db99ddd01006a",
     "id": null,
     "metadata": {},
     "name": "dashboardRuntimeDefaultsQuery",
     "operationKind": "query",
-    "text": "query dashboardRuntimeDefaultsQuery {\n  runtimeDefaults {\n    generatedAt\n    configPath\n    defaultRuntimeId\n    defaultModel\n    defaultMaxContext\n    runtimes {\n      id\n      provider\n      model\n      maxContext\n      isDefault\n      supportsImageInput\n      supportsImageOutput\n    }\n    media {\n      visionReader\n      imageGenerator\n    }\n  }\n}\n"
+    "text": "query dashboardRuntimeDefaultsQuery {\n  runtimeDefaults {\n    generatedAt\n    configPath\n    defaultRuntimeId\n    defaultModel\n    defaultMaxContext\n    runtimes {\n      runtimeId\n      provider\n      model\n      maxContext\n      isDefault\n      supportsImageInput\n      supportsImageOutput\n    }\n    media {\n      visionReader\n      imageGenerator\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "6e36de028c155acf2b8610690252bc93";
+(node as any).hash = "d49ca6fef16885134657142e1d51c004";
 
 export default node;

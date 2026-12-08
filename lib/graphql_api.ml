@@ -3721,7 +3721,9 @@ let runtime_media_overrides_typ =
 let runtime_default_entry_typ =
   Schema.obj "RuntimeDefaultEntry"
     ~fields:
-      [ Schema.field "id"
+      (* Not [id]: Relay keys a store record by any [id] it reads, and a
+         runtime name is not a global [Node] id. *)
+      [ Schema.field "runtimeId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (e : runtime_default_entry) -> e.rde_id)

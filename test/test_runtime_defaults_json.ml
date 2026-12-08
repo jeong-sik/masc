@@ -7,7 +7,7 @@ let query =
         defaultModel
         defaultMaxContext
         runtimes {
-          id
+          runtimeId
           provider
           model
           maxContext

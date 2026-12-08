@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-07
 updated: 2026-12-07
 author: jeong-sik
-related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feedback", "keeper-reaction-and-queue", "lane-declaration-operator-authority", "a-client-asks-by-name-and-the-shape-is-written-once", "0482"]
+related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feedback", "keeper-reaction-and-queue", "lane-declaration-operator-authority", "a-client-asks-by-name-and-the-shape-is-written-once", "0482", "patchbay-stages-first-class-modules-across-bays"]
 ---
 
 # RFC a-patch-cable-connects-named-jacks-across-modules: 패치 케이블이 모듈의 이름 있는 잭을 잇고 그룹 사이를 깨운다
@@ -65,6 +65,8 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
 | `Tool` (MCP 도구) | `tool:<tool_name>` | `out.called`, `out.succeeded`, `out.failed`, `out.all` (예: `tool:masc_transition.out.succeeded`, `tool:masc_lane_act.out.failed`) | 없음 (**출력 전용**; 동기 개입은 `[[inserts]]` 사용) |
 | `Domain` | `domain:tasks \| goals \| verifier \| artifacts \| board` | `out.task_submitted`, `out.verdict_approved`, `out.verdict_rejected`, `out.artifact_published`, `out.all` | 없음 (도메인 상태 변경은 기존 소유 경로와 권한으로만 수행) |
 | `Utility` | `utility:<id>` | `out.fire`, `out.branch:<name>` | `in.slot:<name>`, `in.trigger` |
+
+- **후속 14-생성자 1급 모듈 확장**: 개별 `goal:<goal_id>`, `board:<sub_board>`, `schedule:<id>`, `connector:discord|slack|broadcast`, `fusion:<profile_id>`, `domain:candle`, `domain:tasks` 세부 전이 포트 및 개별 페이스플레이트(Un-Bucketing) 법칙은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §2–§3 에서 정의한다.
 
 ### `Tool` (`tool:<tool_name>`) 의 출력 전용 원칙
 
@@ -487,6 +489,7 @@ gate = "approval_clear"
   - `Mutation.saveKeeperGroup(...)` / `Mutation.deleteKeeperGroup(id)`: `CanAdmin` 전용이며, 참조 중인 Keeper 가 남아 있으면 `GroupHasMembers` 로 삭제를 거절한다.
 - **Signal-Flow Eurorack 패치베이 UI (`dashboard/src/workspaces/lanes/workflows-tab.ts` 및 패치베이 랙 뷰)**:
   - **3열 Eurorack 섀시 배치**: `Sources`(`Domain`, `Tools`, `Lane Plugins` `Out`) -> `Conditioning`(`Join`, `Gate`, `Switch`) -> `Voices & Actuators`(`Groups` 폴리포닉 4종 `In` + 구성원 idle/busy 마이크로 LED + `STEAL Q` + 피드백 `Out`, `Keepers` `in.inbox`, `Lane Plugins` `in.refresh`/`in.act:<action_id>`). 기존 대시보드 CSS 디자인 토큰을 사용해 **다크·라이트 테마** 모두에서 선명한 대비를 유지한다.
+  - **후속 N-Bay 신호 단(Stage Bay) 확장**: 직렬 체인(`-a-b-c-d-e-`)과 다이아몬드 팬아웃·수직 스파인·팬인(`가 -- {a|b|c|d} -- 나`)을 개별 1급 모듈 카드로 배치하는 4단계 레이아웃 대수와 선택적 `[[bays]]` TOML 핀 문법은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §4–§5 를 따른다.
   - **SVG Catenary Bezier 패치 케이블과 전기/오디오 신호 흐름** (`prefers-reduced-motion` 존중):
     - DOM 실측 잭 좌표 사이에 스팬 비례 처짐(slack/sag)을 갖는 SVG catenary Bezier 케이블, 양단 플러그 칼라, 호버/선택 시 장력 리프트(tension lift)와 비선택 케이블 디밍, 클릭-투-패치(arming 시 호환 `In` 잭 점등 + 비호환 잭 디밍 + 고스트 러버밴드 와이어)를 렌더링한다.
     - **`Trigger` 케이블**: 활성 리비전 전파 또는 `Out` 잭 `PULSE` 테스트 발화 시 `Out -> In` 으로 이동하는 **발광 전압 펄스(traveling voltage pulse) + 양단 잭 링 플래시**. `Switch`/`Gate`/`Join` 을 거쳐 순환 보호 하에 다중 홉 파동으로 전파된다.

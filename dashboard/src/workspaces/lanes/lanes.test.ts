@@ -10,7 +10,7 @@ import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/re
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ROUTE } from '../../routes/paths'
-import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
+import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
 import { observedAbsent, observedValue } from '../../core/resource-cache'
 import type { KeeperRosterItem } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
@@ -5088,12 +5088,27 @@ describe('WorkflowsTab DOM integration', () => {
       expect(rack()).not.toBeNull()
     })
 
-    // The browser's back button changes the address and nothing else.
-    await act(async () => {
-      navigate(ROUTE.lanes)
-    })
-    expect(rack()).toBeNull()
-    expect(pressed('flows')).toBe('true')
+    // The browser's back and forward buttons change the address and tell the router's listener, nothing else.
+    const stopRouter = initAPlusRouter()
+    try {
+      await act(async () => {
+        window.location.hash = '#/lanes'
+        window.dispatchEvent(new Event('hashchange'))
+      })
+      expect(rack()).toBeNull()
+      expect(pressed('flows')).toBe('true')
+
+      await act(async () => {
+        window.location.hash = '#/lanes?view=patchbay'
+        window.dispatchEvent(new Event('hashchange'))
+      })
+      await waitFor(() => {
+        expect(rack()).not.toBeNull()
+      })
+      expect(pressed('patchbay')).toBe('true')
+    } finally {
+      stopRouter()
+    }
   })
 })
 

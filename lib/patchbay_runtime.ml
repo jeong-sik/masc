@@ -1130,22 +1130,63 @@ let active_config_for ~base_path =
   | Some cfg when String.equal cfg.base_path base_path -> Some cfg
   | Some _ | None -> None
 
-(* The Lane add-on runtime calls this on the worker's own fiber, so the receipt
-   is settled on a fiber of the server instead, which yields first to let the
-   worker go on. With no server switch the receipt keeps what is owed until
+(* The Lane add-on runtime calls its observers on the worker's own fiber, so
+   the work runs on a fiber of the server instead, which yields first to let
+   the worker go on. With no server switch nothing runs. *)
+let fork_for_addon ~base_path (work : Workspace.config -> unit) =
+  match
+    (active_config_for ~base_path, Eio_context.get_owner_root_switch_opt ())
+  with
+  | Some config, Some sw -> (
+      try
+        Eio.Switch.check sw;
+        Eio.Fiber.fork ~sw (fun () ->
+            Eio.Fiber.yield ();
+            work config)
+      with Eio.Cancel.Cancelled _ -> ())
+  | Some _, None | None, Some _ | None, None -> ()
+
+(* A settle that does not run leaves the receipt owing it until
    [recover_addon_acts]. *)
 let on_addon_action_settled ~base_path ~instance_id:_ ~request_id ~requester =
   if String.equal requester Patchbay_addon_host.requester then
-    match (active_config_for ~base_path, Eio_context.get_root_switch_opt ()) with
-    | Some config, Some sw -> (
-        try
-          Eio.Switch.check sw;
-          Eio.Fiber.fork ~sw (fun () ->
-              Eio.Fiber.yield ();
-              Patchbay_addon_host.settle ~config
-                ~emit:(emit_for_addon_host ~config) ~request_id)
-        with Eio.Cancel.Cancelled _ -> ())
-    | Some _, None | None, Some _ | None, None -> ()
+    fork_for_addon ~base_path (fun config ->
+        Patchbay_addon_host.settle ~config ~emit:(emit_for_addon_host ~config)
+          ~request_id)
+
+(* The outputs some enabled patch draws a cable from. This is the source side
+   of the engine's own match, without the cable's filter and gate, so an output
+   left out here would have routed nowhere. An add-on commits far more often
+   than a patch listens, and a routing pass takes the state lock. *)
+let cabled_addon_outputs ~(config : Workspace.config) ~run_id ~installation_id
+    output_ids =
+  let owner = Patchbay_first_class.Mod_addon { run_id; installation_id } in
+  let scan = Patchbay_toml.scan_dir ~config_root:(config_root_of config) in
+  let listens output_id =
+    let fact = Patchbay_signal.Addon_output_committed { output_id } in
+    List.exists
+      (fun (patch : Patchbay_toml.patch_doc) ->
+        patch.enabled
+        && List.exists
+             (fun (cable : Patchbay_signal.cable) ->
+               Patchbay_first_class.equal_module_addr cable.from_jack.owner
+                 owner
+               && Patchbay_signal.out_port_matches_fact cable.from_jack.port
+                    fact)
+             patch.cables)
+      scan.active_patches
+  in
+  List.filter listens output_ids
+
+let on_addon_observation_committed ~base_path ~run_id ~installation_id
+    ~instance_id ~seq ~output_ids =
+  fork_for_addon ~base_path (fun config ->
+      match cabled_addon_outputs ~config ~run_id ~installation_id output_ids with
+      | [] -> ()
+      | _ :: _ as output_ids ->
+          Patchbay_addon_host.publish_outputs
+            ~emit:(emit_for_addon_host ~config) ~run_id ~installation_id
+            ~instance_id ~seq ~output_ids)
 
 let recover_addon_acts ~(config : Workspace.config) =
   Patchbay_addon_host.recover ~config ~emit:(emit_for_addon_host ~config)
@@ -1170,7 +1211,9 @@ let install () =
         observe_verification_verdict config ~task_id ~authority ~verification_id
           ~decision);
     Tool_dispatch.register_dispatch_observer observe_tool_dispatch;
-    Lane_addon_runtime.install_action_settled_observer on_addon_action_settled
+    Lane_addon_runtime.install_action_settled_observer on_addon_action_settled;
+    Lane_addon_runtime.install_observation_committed_observer
+      on_addon_observation_committed
   end
 
 let on_keeper_turn_finished ~base_path ~keeper_name =

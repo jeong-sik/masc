@@ -900,7 +900,24 @@ let notify_commit m e =
   Workspace_dataset_event.announce_lane_addon
     ~instance_id:e.instance_id ~visibility:(visibility_to_json e.visibility)
 
-let persist m e = Eio.Mutex.use_ro e.persistence_mutex (fun () ->
+let observation_committed_observer =
+  ref (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ())
+let install_observation_committed_observer observer = observation_committed_observer := observer
+(* Only a declared installation has the id a patch cable names it by. *)
+let notify_observation_committed m (e : entry) ~seq =
+  match e.configuration with
+  | None -> ()
+  | Some (owner : configuration_owner) ->
+      try !observation_committed_observer ~base_path:m.base_path ~run_id:e.run_id
+        ~installation_id:owner.id ~instance_id:e.instance_id ~seq
+        ~output_ids:(List.map fst e.package.outputs)
+      with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | exn -> Log.Misc.warn "Lane observation committed observer failed instance=%s seq=%d: %s"
+          e.instance_id seq (Printexc.to_string exn)
+let persist m e =
+  let committed = ref None in
+  let result = Eio.Mutex.use_ro e.persistence_mutex (fun () ->
   (* Capture mutable state on the owning domain after serializing writes.
      The I/O thread sees only the immutable snapshot. Every write, including
      a late one after detach, derives the file from the same state under this
@@ -921,7 +938,8 @@ let persist m e = Eio.Mutex.use_ro e.persistence_mutex (fun () ->
     let commit ~unconfirmed = Option.iter (fun (seq, output, settle) ->
       e.seq <- seq; e.output <- output; e.held <- None;
       if not e.stopping then e.state <- unconfirmed (settle e.state);
-      wake_dependents m e) held in
+      wake_dependents m e;
+      committed := Some seq) held in
     match offload (fun () -> write ~store:m.store ~instance_id:e.instance_id json) with
     | Ok () -> commit ~unconfirmed:Fun.id; notify_commit m e; Ok ()
     | Error (Lane_addon_store.Binding_rejected detail) -> Error detail
@@ -938,7 +956,11 @@ let persist m e = Eio.Mutex.use_ro e.persistence_mutex (fun () ->
          | Fs_compat.Before_rename -> ());
         (match failure.exception_ with
          | Eio.Cancel.Cancelled _ -> Printexc.raise_with_backtrace failure.exception_ failure.backtrace
-         | _ -> Error detail))
+         | _ -> Error detail)) in
+  (* Told after the mutex is released, so the observer never runs inside the
+     commit's no-yield step. *)
+  Option.iter (fun seq -> notify_observation_committed m e ~seq) !committed;
+  result
 let failed m e cause =
   if not e.stopping then (e.state <- fail_state e cause; notify_exports m e);
   match persist m e with Ok () -> wake_dependents m e | Error error ->

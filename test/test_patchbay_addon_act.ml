@@ -49,6 +49,8 @@ image="fixture/image"
 command=["fixture"]
 [world.actions]
 tool="lane_act"
+[world.outputs.rows]
+all_lanes = true
 [resources]
 cpus=0.5
 memory_bytes=67108864
@@ -75,6 +77,22 @@ exclude_actor = false
 [[cables]]
 id = "composed-tells-reader"
 from = "addon:desk/composer.out.action_completed:compose"
+to = "keeper:reader.in.inbox"
+wake = "carry"
+when = "any"
+exclude_actor = false
+|}
+
+(* A second patch: the installation's [rows] output tells the reader. *)
+let output_patch = {|[patch]
+name = "Output chain"
+description = ""
+enabled = true
+operator_authority = false
+
+[[cables]]
+id = "rows-tell-reader"
+from = "addon:desk/composer.out.rows"
 to = "keeper:reader.in.inbox"
 wake = "carry"
 when = "any"
@@ -170,18 +188,22 @@ let ledger config request_id =
 let closed = testable (fun ppf value -> Format.pp_print_string ppf (match value with
   | Open -> "open" | Confirmed -> "confirmed" | Aborted -> "aborted" | Missing -> "missing")) ( = )
 
-(* The reader's carried deliveries: the cable and the pointer each one holds. *)
-let told_reader ~config_root =
+(* What the reader's inbox carries, as stored. *)
+let carried ~config_root =
   let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"reader" |> unwrap in
   if not (Sys.file_exists path) then []
   else
     In_channel.with_open_bin path In_channel.input_all |> Yojson.Safe.from_string
     |> member "items" |> Yojson.Safe.Util.to_list
-    |> List.map (fun item ->
-      text "cable_id" item,
-      member "refs" item |> Yojson.Safe.Util.to_list |> List.map (fun ref_ -> text "kind" ref_, text "id" ref_))
+
+(* The reader's carried deliveries: the cable and the pointer each one holds. *)
+let told_reader ~config_root =
+  carried ~config_root |> List.map (fun item ->
+    text "cable_id" item,
+    member "refs" item |> Yojson.Safe.Util.to_list |> List.map (fun ref_ -> text "kind" ref_, text "id" ref_))
 
 let completion = [ "composed-tells-reader", [ "addon_output", "desk/composer:act:compose" ] ]
+let rows_committed = "rows-tell-reader", [ "addon_output", "desk/composer:rows" ]
 let delivery = list (pair string (list (pair string string)))
 
 (* A declared installation [composer] on run [desk] with a live worker, the
@@ -280,6 +302,50 @@ let test_recovery_settles_a_receipt_a_stopped_server_left_open () =
     check delivery "a second recovery owes nothing" completion (told_reader ~config_root);
     check int "the worker ran the action once" 1 (List.length !(worker.calls)))
 
+(* A settle told by the worker and one made by recovery can both read the same
+   owed completion and publish it. The second carries the same event and the
+   same revision, and the cable must not deliver it again. *)
+let test_a_completion_published_twice_is_delivered_once () =
+  with_chain (fun ~clock ~config ~config_root ~worker:_ ~declare:_ ->
+    let request_id = fire config (submitted ~task:"task-4" ~revision:"rev-1") in
+    await clock (fun () -> ledger config request_id = Confirmed);
+    check delivery "the completion is delivered" completion (told_reader ~config_root);
+    let item = List.hd (carried ~config_root) in
+    let pointer = member "refs" item |> Yojson.Safe.Util.to_list |> List.hd in
+    let again : Patchbay_signal.trigger_envelope =
+      { event_id = text "event_id" item
+      ; source = Patchbay_first_class.Mod_addon { run_id = "desk"; installation_id = "composer" }
+      ; subject_key = text "subject_key" item
+      ; fact = Patchbay_signal.Addon_action_completed { action_id = "compose" }
+      ; refs = [ { Patchbay_first_class.kind = Patchbay_first_class.Addon_output_ref
+                 ; id = text "id" pointer; revision_digest = text "revision_digest" pointer } ]
+      ; actor = None } in
+    ignore (Patchbay_runtime.emit_trigger ~config again |> unwrap);
+    check delivery "the same completion published again is not delivered again" completion
+      (told_reader ~config_root))
+
+(* The action's result carries an output, and the installation commits it as
+   its next observation. The attach observation may or may not come after the
+   patch is written, so the deliveries are compared as a set: each commit names
+   the same cable and the same pointer id. *)
+let test_a_committed_observation_reaches_the_cable_from_its_output () =
+  with_chain (fun ~clock ~config ~config_root ~worker:_ ~declare:_ ->
+    write (Filename.concat config_root "patches/out-chain.toml") output_patch;
+    let request_id = fire config (submitted ~task:"task-5" ~revision:"rev-1") in
+    await clock (fun () -> ledger config request_id = Confirmed);
+    await clock (fun () -> List.mem rows_committed (told_reader ~config_root));
+    check delivery "the output and the completion each reach their own cable"
+      (List.sort_uniq compare (rows_committed :: completion))
+      (List.sort_uniq compare (told_reader ~config_root));
+    let revisions = carried ~config_root |> List.filter_map (fun item ->
+      if String.equal (text "cable_id" item) "rows-tell-reader"
+      then Some (text "event_id" item, member "refs" item |> Yojson.Safe.Util.to_list |> List.map (text "revision_digest"))
+      else None) in
+    check int "each commit delivered is its own event" (List.length revisions)
+      (List.length (List.sort_uniq compare (List.map fst revisions)));
+    check int "and its own revision" (List.length revisions)
+      (List.length (List.sort_uniq compare (List.map snd revisions))))
+
 let test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written () =
   with_chain (fun ~clock ~config ~config_root ~worker ~declare ->
     declare ~enabled:false;
@@ -298,5 +364,10 @@ let () =
             test_a_worker_that_ends_first_closes_the_receipt_and_publishes_nothing
         ; test_case "recovery settles a receipt a stopped server left open" `Quick
             test_recovery_settles_a_receipt_a_stopped_server_left_open
+        ; test_case "a completion published twice is delivered once" `Quick
+            test_a_completion_published_twice_is_delivered_once
         ; test_case "with no live worker nothing is sent and no receipt is written" `Quick
-            test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written ] ) ]
+            test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written ] )
+    ; ( "out.<output_id>",
+        [ test_case "a committed observation reaches the cable from its output" `Quick
+            test_a_committed_observation_reaches_the_cable_from_its_output ] ) ]

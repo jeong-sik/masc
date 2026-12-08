@@ -23,6 +23,10 @@
       live instance belongs to the add-on. When the worker confirms the
       action, [addon:<run_id>/<installation_id>.out.action_completed:<action_id>]
       is published as a routing pass of its own.
+
+    After {!install}, an observation a declared add-on commits is published as
+    [addon:<run_id>/<installation_id>.out.<output_id>] for each output its
+    package declares.
     - Broadcasts an SSE [patchbay_updated] workspace notification after durable
       state changes.
 
@@ -69,7 +73,8 @@ val install : unit -> unit
     ({!Workspace_hooks.observe_task_transition_fn},
     {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously
     installed hooks first, register the {!Tool_dispatch} dispatch observer, and
-    install the Lane add-on runtime's action-settled observer. *)
+    install the Lane add-on runtime's action-settled and observation-committed
+    observers. *)
 
 val recover_addon_acts : config:Workspace.config -> unit
 (** Settles every add-on act receipt a stopped server left open: a confirmed

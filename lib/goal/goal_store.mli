@@ -91,20 +91,6 @@ type pending_event = {
 val event_kind_to_string : event_kind -> string
 val pending_event_to_yojson : pending_event -> Yojson.Safe.t
 
-type notification_delivery =
-  | Awaiting_recipients
-  | Pending_recipients of Keeper_id.Keeper_name.t list
-
-type pending_notification = {
-  notification_id : string;
-  goal_id : string;
-  sender : string;
-  content : string;
-  delivery : notification_delivery;
-}
-(** Immutable message identity and content. The first successful recipient
-    snapshot is persisted; acknowledgements remove only those exact recipients. *)
-
 type transition_effects = {
   events : (event_kind * Yojson.Safe.t) list;
 }
@@ -114,7 +100,6 @@ type state = {
   updated_at : string;
   goals : goal list;
   pending_events : pending_event list;
-  pending_notifications : pending_notification list;
 }
 (** On-disk shape persisted to {!goals_path}. [version] increments on every
     write so concurrent readers detect drift. *)
@@ -450,22 +435,6 @@ val append_audit_event : Workspace_utils.config -> Yojson.Safe.t -> (unit, strin
 (** Publish existing outbox intents before appending a later ordinary event.
     Requires the caller to hold the Goal lock. *)
 val append_audit_event_after_pending_locked : Workspace_utils.config -> Yojson.Safe.t -> (unit, string) result
-
-(** Read only authoritative pending notifications, independently of current Goal
-    phase or existence. An unavailable store is an error, never an empty queue. *)
-val pending_notifications : Workspace_utils.config -> (pending_notification list, write_error) result
-
-(** These operations re-read under the Goal lock and require the same immutable
-    id/goal/sender/content. An absent intent is already acknowledged. The first
-    snapshot wins; concurrent later snapshots cannot replace its audience. *)
-val snapshot_notification_recipients : Workspace_utils.config -> pending_notification ->
-  recipients:string list -> (pending_notification option, write_error) result
-val acknowledge_notification_recipient : Workspace_utils.config -> pending_notification ->
-  recipient:Keeper_id.Keeper_name.t -> (unit, write_error) result
-val acknowledge_notification : Workspace_utils.config -> pending_notification -> (unit, write_error) result
-(** Acknowledge only after the exact workspace row is committed and every
-    snapshotted recipient was durably accepted. Refuses uninitialised/nonempty
-    recipient obligations. External delivery always happens outside the Goal lock. *)
 
 val goals_filename : string
 (** The goal ledger below [<base>/.masc]. *)

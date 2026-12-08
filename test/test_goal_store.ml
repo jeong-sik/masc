@@ -176,7 +176,7 @@ let test_delete_goal_bumps_version () =
   with_workspace @@ fun config ->
   let g = make_goal "g-1" "to delete" in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 10; updated_at = iso_now (); goals = [g] };
+    { pending_events = []; version = 10; updated_at = iso_now (); goals = [g] };
   let v_before = (available config).version in
   check int "initial version" 10 v_before;
   (match Goal_store.delete_goal config ~goal_id:"g-1" with
@@ -192,7 +192,7 @@ let test_multiple_deletes_each_bump () =
   let goals = List.init 3 (fun i ->
     make_goal (Printf.sprintf "g-%d" i) (Printf.sprintf "goal %d" i)) in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 5; updated_at = iso_now (); goals };
+    { pending_events = []; version = 5; updated_at = iso_now (); goals };
   let v0 = (available config).version in
   List.iter (fun i ->
     let _ = Goal_store.delete_goal config
@@ -206,7 +206,7 @@ let test_delete_nonexistent_does_not_bump () =
   with_workspace @@ fun config ->
   let g = make_goal "exists" "one goal" in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 42; updated_at = iso_now (); goals = [g] };
+    { pending_events = []; version = 42; updated_at = iso_now (); goals = [g] };
   let v_before = (available config).version in
   (match Goal_store.delete_goal config ~goal_id:"ghost" with
    | Error (Goal_store.Unknown_goal _) -> ()
@@ -221,7 +221,7 @@ let test_updated_at_also_refreshed () =
   let g = make_goal "g-1" "x" in
   let stale_ts = "2020-01-01T00:00:00Z" in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 1; updated_at = stale_ts; goals = [g] };
+    { pending_events = []; version = 1; updated_at = stale_ts; goals = [g] };
   let _ = Goal_store.delete_goal config ~goal_id:"g-1" in
   let after = available config in
   check bool "updated_at refreshed" true (after.updated_at <> stale_ts)
@@ -233,7 +233,7 @@ let test_delete_goal_prunes_goal_task_links () =
   let preserved = make_goal "g-2" "preserved goal" in
   Goal_store.write_state
     config
-    { pending_events = []; pending_notifications = []; version = 1; updated_at = iso_now (); goals = [ deleted; preserved ] };
+    { pending_events = []; version = 1; updated_at = iso_now (); goals = [ deleted; preserved ] };
   Workspace_goal_index.write_goal_task_links
     config
     [ "g-1", [ "task-a"; "task-b" ]; "g-2", [ "task-c" ] ];
@@ -262,7 +262,7 @@ let test_delete_refuses_duplicate_goal_identity () =
                               criterion_revision = "other-revision" } in
   let independent = make_goal "independent" "Independent Goal" in
   (match Goal_store.write_state_result config
-      { pending_events = []; pending_notifications = []; version = 3; updated_at = iso_now ();
+      { pending_events = []; version = 3; updated_at = iso_now ();
         goals = [goal; duplicate; independent] } with
    | Ok () -> () | Error detail -> fail detail);
   Workspace_goal_index.write_goal_task_links config
@@ -293,7 +293,7 @@ let test_delete_goal_wraps_prune_failure_after_goal_delete () =
   @@ fun config ->
   let deleted = make_goal "g-1" "deleted goal" in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 1; updated_at = iso_now (); goals = [ deleted ] };
+    { pending_events = []; version = 1; updated_at = iso_now (); goals = [ deleted ] };
   Workspace_goal_index.write_goal_task_links config [ "g-1", [ "task-a" ] ];
   let links_path = Workspace_goal_index.goal_task_links_path config in
   Sys.remove links_path;
@@ -316,7 +316,7 @@ let test_delete_goal_reports_ambiguous_link_cleanup () =
   with_workspace @@ fun config ->
   let goal = make_goal "g-1" "deleted goal" in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 1; updated_at = iso_now (); goals = [goal] };
+    { pending_events = []; version = 1; updated_at = iso_now (); goals = [goal] };
   Workspace_goal_index.write_goal_task_links config [ "g-1", [ "task-a" ] ];
   let path = Workspace_goal_index.goal_task_links_path config in
   let mirror = path ^ ".last-good" in
@@ -437,7 +437,7 @@ let test_other_unknown_goal_field_still_fails () =
   with_workspace @@ fun config ->
   let goal = make_goal "unknown-field" "unknown field fails" in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 1; updated_at = iso_now (); goals = [ goal ] };
+    { pending_events = []; version = 1; updated_at = iso_now (); goals = [ goal ] };
   add_goal_field config "unexpected_assignment" (`String "still-closed");
   (match unavailable config with
    | { reason = Goal_store.Schema_rejected { field; _ };
@@ -456,13 +456,54 @@ let test_other_unknown_goal_field_still_fails () =
              { reason = Goal_store.Schema_rejected { field = "unexpected_assignment"; _ }; _ }) -> ()
   | Error other -> fail ("unknown field write was not Store_unavailable: " ^ write_error_msg other)
 
+(* A goals.json an earlier build wrote still carries a [pending_notifications]
+   member. The root decoder reads only the members it names, so the store
+   loads, and the next write leaves that member out. *)
+let test_leftover_notification_outbox_member_is_dropped_on_write () =
+  with_workspace @@ fun config ->
+  let goal = make_goal "leftover-outbox" "leftover notification outbox" in
+  Goal_store.write_state config
+    { pending_events = []; version = 1; updated_at = iso_now (); goals = [ goal ] };
+  let leftover =
+    `List [ `Assoc [ "notification_id", `String "wmsg-0123456789abcdef0123456789abcdef"
+                   ; "goal_id", `String goal.id
+                   ; "sender", `String "verifier"
+                   ; "content", `String "[goal_verdict] proof recorded"
+                   ; "recipients", `Null ] ] in
+  let paths = [ Goal_store.goals_path config; goals_recovery_path config ] in
+  List.iter (fun path ->
+    match Yojson.Safe.from_file path with
+    | `Assoc fields ->
+      Workspace.write_json config path (`Assoc (fields @ [ "pending_notifications", leftover ]))
+    | _ -> fail "expected persisted goal state object")
+    paths;
+  (match Goal_store.load_source config with
+   | Goal_store.Available state ->
+     check (list string) "the Goal still loads" [ goal.id ]
+       (List.map (fun (loaded : Goal_store.goal) -> loaded.id) state.goals)
+   | Goal_store.Uninitialized | Goal_store.Unavailable _ ->
+     fail "a leftover notification outbox member made the store unavailable");
+  (match
+     Goal_store.transact_goal config ~goal_id:goal.id (fun current ->
+       Ok ({ current with last_review_note = Some "next write" }, ()))
+   with
+   | Ok _ -> ()
+   | Error error -> fail (write_error_msg error));
+  List.iter (fun path ->
+    match Yojson.Safe.from_file path with
+    | `Assoc fields ->
+      check bool "the next write leaves the member out" false
+        (List.mem_assoc "pending_notifications" fields)
+    | _ -> fail "expected persisted goal state object")
+    paths
+
 let test_duplicate_document_members_refuse_writes () =
   with_workspace @@ fun config ->
   let goal = make_goal "goal-duplicate-member" "original title" in
   let independent = make_goal "independent-goal" "another title" in
   (match Goal_store.write_state_result config
       { version = 1; updated_at = iso_now (); goals = [goal; independent];
-        pending_events = []; pending_notifications = [] } with
+        pending_events = [] } with
    | Ok () -> () | Error detail -> fail detail);
   let primary = Goal_store.goals_path config in
   let mirror = goals_recovery_path config in
@@ -482,7 +523,6 @@ let test_duplicate_document_members_refuse_writes () =
     `Root, "goals", "goals", `List [];
     `Root, "version", "version", `Int 42;
     `Root, "pending_events", "pending_events", `List [];
-    `Root, "pending_notifications", "pending_notifications", `List [];
     `Root, "", "$", `Int 1;
     `Root, " ", "$", `Int 1;
     `Root, "name with spaces", "$", `Int 1;
@@ -578,7 +618,7 @@ let test_undecodable_store_read_error_names_path () =
   with_workspace @@ fun config ->
   let goal = make_goal "read-error" "read error names the store path" in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 1; updated_at = iso_now (); goals = [ goal ] };
+    { pending_events = []; version = 1; updated_at = iso_now (); goals = [ goal ] };
   add_goal_field config "unexpected_assignment" (`String "still-closed");
   match Goal_store.list_goals_result config () with
   | Ok _ -> fail "undecodable store listed goals"
@@ -739,7 +779,7 @@ let test_update_missing_goal_does_not_bump () =
   with_workspace @@ fun config ->
   let goal = make_goal "exists" "one goal" in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 9; updated_at = iso_now (); goals = [ goal ] };
+    { pending_events = []; version = 9; updated_at = iso_now (); goals = [ goal ] };
   let before = available config in
   (match
      Goal_store.transact_goal config ~goal_id:"ghost" (fun current -> Ok (current, ()))
@@ -763,7 +803,7 @@ let test_write_state_sanitizes_invalid_utf8_before_persisting () =
     }
   in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 1; updated_at = iso_now (); goals = [ goal ] };
+    { pending_events = []; version = 1; updated_at = iso_now (); goals = [ goal ] };
   let raw = Fs_compat.load_file (Goal_store.goals_path config) in
   check bool "raw file has no original invalid byte" false
     (String.contains raw '\255');
@@ -877,7 +917,7 @@ let test_write_state_result_keeps_primary_commit_when_recovery_write_fails
   Unix.mkdir (goals_recovery_path config) 0o755;
   let goal = make_goal "recovery-mirror-fail" "recovery mirror fail" in
   let state =
-    { Goal_store.pending_events = []; pending_notifications = []; version = 3;
+    { Goal_store.pending_events = []; version = 3;
       updated_at = iso_now (); goals = [goal] }
   in
   let generation = Goal_projection_generation.current () in
@@ -985,7 +1025,7 @@ let test_criterion_edits_invalidate_proof_phase () =
   check bool "creation has revision" true (original.criterion_revision <> "");
   let completed = { original with phase = Goal_phase.Completed;
     last_review_note = Some "proved"; last_review_at = Some (iso_now ()) } in
-  Goal_store.write_state config { pending_events = []; pending_notifications = []; version = 1; updated_at = iso_now (); goals = [completed] };
+  Goal_store.write_state config { pending_events = []; version = 1; updated_at = iso_now (); goals = [completed] };
   let same = upsert_exn config ~id:original.id ~title:original.title ~measure:(Goal_measure_fixture.done_when "400ms")
       ~procedure:"p99" ~priority:1 ~due_date:(Goal_store.Set_due_date "2027-09-23") () in
   check string "priority, due date and no-op criterion preserve revision" original.criterion_revision same.criterion_revision;
@@ -999,11 +1039,11 @@ let test_criterion_edits_invalidate_proof_phase () =
   check bool "ABA cannot restore old proof identity" false
     (Goal_store.criterion_equal (Goal_store.criterion_of_goal original) (Goal_store.criterion_of_goal restored));
   let verifying = { restored with phase = Goal_phase.Verifying } in
-  Goal_store.write_state config { pending_events = []; pending_notifications = []; version = 4; updated_at = iso_now (); goals = [verifying] };
+  Goal_store.write_state config { pending_events = []; version = 4; updated_at = iso_now (); goals = [verifying] };
   let renamed = upsert_exn config ~id:original.id ~title:"Another measurement" () in
   check bool "title edit supersedes active review" true (renamed.phase = Goal_phase.Executing);
   let dropped = { renamed with phase = Goal_phase.Dropped } in
-  Goal_store.write_state config { pending_events = []; pending_notifications = []; version = 6; updated_at = iso_now (); goals = [dropped] };
+  Goal_store.write_state config { pending_events = []; version = 6; updated_at = iso_now (); goals = [dropped] };
   let updated = upsert_exn config ~id:original.id ~procedure:"p95" () in
   check bool "criterion edit does not reopen dropped Goal" true (updated.phase = Goal_phase.Dropped)
 
@@ -1178,7 +1218,7 @@ let test_duplicate_identity_refuses_goal_writers () =
   let other = make_goal "independent-goal" "Independent" in
   (match Goal_store.write_state_result config
       { version = 7; updated_at = iso_now (); goals = [first; duplicate; other];
-        pending_events = []; pending_notifications = [] } with
+        pending_events = [] } with
    | Ok () -> () | Error detail -> fail detail);
   let primary = Goal_store.goals_path config in
   let mirror = goals_recovery_path config in
@@ -1352,7 +1392,7 @@ let test_source_uninitialized_only_when_both_files_absent () =
    times the server boots. *)
 let rows_before_the_measure_cut config ~edit =
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 1;
+    { pending_events = []; version = 1;
       updated_at = iso_now ();
       goals = List.mapi (fun index phase ->
         { (make_goal (Printf.sprintf "pre-cut-%d" index) "Pre-cut Goal") with phase })
@@ -1413,7 +1453,7 @@ let test_source_missing_after_init () =
   with_workspace @@ fun config ->
   let stamp = "2026-09-08T16:20:13Z" in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 7; updated_at = stamp; goals = [ make_goal "g-1" "survivor" ] };
+    { pending_events = []; version = 7; updated_at = stamp; goals = [ make_goal "g-1" "survivor" ] };
   Sys.remove (Goal_store.goals_path config);
   (match unavailable config with
    | { file; reason = Goal_store.Missing_after_init;
@@ -1477,7 +1517,7 @@ let fifo_mirror_link_case dir =
   with_workspace ~dir @@ fun config ->
   let state : Goal_store.state =
     { version = 1; updated_at = iso_now (); goals = [make_goal "fifo-mirror" "mirror"];
-      pending_events = []; pending_notifications = [] } in
+      pending_events = [] } in
   (match Goal_store.write_state_result config state with Ok () -> () | Error e -> fail e);
   let primary = Goal_store.goals_path config in
   let mirror = mirror_path config in
@@ -1569,7 +1609,7 @@ let test_regular_file_links_remain_readable () =
   with_workspace @@ fun config ->
   let stamp = "2026-09-08T16:20:13Z" in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 7; updated_at = stamp;
+    { pending_events = []; version = 7; updated_at = stamp;
       goals = [make_goal "linked-goal" "linked"] };
   let primary = Goal_store.goals_path config in
   let primary_target = "regular-primary-target" in
@@ -1684,7 +1724,7 @@ let test_mirror_symlink_is_not_replaced_on_write () =
   with_workspace @@ fun config ->
   let state : Goal_store.state =
     { version = 1; updated_at = iso_now (); goals = [make_goal "mirror-goal" "mirror"];
-      pending_events = []; pending_notifications = [] } in
+      pending_events = [] } in
   (match Goal_store.write_state_result config state with Ok () -> () | Error e -> fail e);
   let mirror = mirror_path config in
   let target = "original-goals-mirror.json" in
@@ -1702,7 +1742,7 @@ let test_dangling_mirror_is_preserved_after_primary_commit () =
   with_workspace @@ fun config ->
   let state : Goal_store.state =
     { version = 1; updated_at = iso_now (); goals = [make_goal "mirror-goal" "mirror"];
-      pending_events = []; pending_notifications = [] } in
+      pending_events = [] } in
   (match Goal_store.write_state_result config state with Ok () -> () | Error e -> fail e);
   let mirror = mirror_path config in
   Unix.unlink mirror;
@@ -1759,7 +1799,7 @@ let test_document_rejection_order_through_public_consumers () =
     Yojson.Safe.Util.(proof_reopened_json |> member "event_type" |> to_string);
   let state : Goal_store.state =
     { version = 8; updated_at = stamp; goals = [goal];
-      pending_events = events; pending_notifications = [] }
+      pending_events = events }
   in
   (match Goal_store.write_state_result config state with
    | Ok () -> () | Error detail -> fail detail);
@@ -1785,8 +1825,7 @@ let test_document_rejection_order_through_public_consumers () =
       :: List.remove_assoc "resume_phase" goal_fields) in
     Yojson.Safe.to_string (`Assoc [
       "version", `Int state.version; "updated_at", `String stamp;
-      "goals", `List [row]; "pending_events", `Null;
-      "pending_notifications", `List []])
+      "goals", `List [row]; "pending_events", `Null])
   in
   let expect_unavailable expected_field expected_detail (u : Goal_store.unavailable) =
     check string "unavailable names the primary file" primary u.file;
@@ -1859,7 +1898,7 @@ let test_source_unreadable_eacces () =
   end;
   with_workspace @@ fun config ->
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 1; updated_at = iso_now (); goals = [ make_goal "g-1" "locked out" ] };
+    { pending_events = []; version = 1; updated_at = iso_now (); goals = [ make_goal "g-1" "locked out" ] };
   let path = Goal_store.goals_path config in
   Unix.chmod path 0o000;
   Fun.protect ~finally:(fun () -> Unix.chmod path 0o644) (fun () ->
@@ -1873,7 +1912,7 @@ let test_source_unreadable_eacces () =
 let test_source_available_never_consults_the_mirror () =
   with_workspace @@ fun config ->
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 2; updated_at = iso_now ();
+    { pending_events = []; version = 2; updated_at = iso_now ();
       goals = [ make_goal "g-1" "first"; make_goal "g-2" "second" ] };
   write_raw (mirror_path config) "{broken";
   let state = available config in
@@ -1903,7 +1942,7 @@ let test_mirror_four_states_are_evidence () =
   Unix.rmdir mirror;
   let stamp = "2026-09-09T00:10:29Z" in
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 3; updated_at = stamp; goals = phase_fixture_goals () };
+    { pending_events = []; version = 3; updated_at = stamp; goals = phase_fixture_goals () };
   write_raw primary "{broken";
   expect "decodes" (function
     | Goal_store.Mirror_decodes { goal_count = 5; updated_at } -> String.equal updated_at stamp
@@ -1975,7 +2014,7 @@ let test_writers_refuse_unavailable_and_keep_bytes () =
 let test_find_goal_three_arms () =
   with_workspace @@ fun config ->
   Goal_store.write_state config
-    { pending_events = []; pending_notifications = []; version = 1; updated_at = iso_now (); goals = [ make_goal "known" "found" ] };
+    { pending_events = []; version = 1; updated_at = iso_now (); goals = [ make_goal "known" "found" ] };
   (match Goal_store.find_goal config ~goal_id:"known" with
    | Goal_store.Goal_found goal -> check string "found the row" "found" goal.title
    | Goal_store.Goal_absent -> fail "known id read as absent"
@@ -2452,6 +2491,8 @@ let () =
             test_serializer_omits_status;
           test_case "other unknown goal field still fails" `Quick
             test_other_unknown_goal_field_still_fails;
+          test_case "a leftover notification outbox member is dropped on write" `Quick
+            test_leftover_notification_outbox_member_is_dropped_on_write;
           test_case "duplicate document members refuse writes" `Quick
             test_duplicate_document_members_refuse_writes;
           test_case "undecodable store read error names the path" `Quick

@@ -5278,7 +5278,7 @@
 
 (include stanzas/test_goal_drop_delivery.inc)
 
-(include stanzas/test_goal_notification_contract.inc)
+(include stanzas/test_workspace_message_transcript_projection.inc)
 
 (test
  (name test_goal_suspension)

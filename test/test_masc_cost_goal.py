@@ -43,7 +43,7 @@ def exercise(binary, base):
     proof = {"state": "human_confirmed", "verdict": verdict,
              "operator_id": "operator", "confirmed_at": END}
     goals = {"version": 1, "updated_at": END, "goals": [goal],
-             "pending_events": [], "pending_notifications": []}
+             "pending_events": []}
     proofs = {"version": 1, "updated_at": END, "records": [
         {"goal_id": "g", "completion": proof, "submitted_evidence": [], "updated_at": END}]}
     links = {"version": 1, "last_updated": END, "links": [

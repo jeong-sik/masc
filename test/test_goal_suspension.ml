@@ -189,8 +189,7 @@ let test_bound_result () = with_workspace @@ fun config wakes ->
         Ok () in
       let result = commit ~before_proof_commit config goal request "bound-review" decision |> success in
       check bool "Goal unchanged by bound result" true (before = saved config goal.id);
-      check int "no Goal rewrite or completion notice" version (state config).version;
-      check int "no completion notifications" 0 (List.length (state config).pending_notifications);
+      check int "no Goal rewrite" version (state config).version;
       check bool "proof committed" true (Yojson.Safe.Util.member "verification" result <> `Null);
       ignore (commit ~before_proof_commit config goal request "bound-review" decision |> success);
       refused (commit ~before_proof_commit config goal request "different-run" decision);
@@ -205,12 +204,7 @@ let test_bound_result () = with_workspace @@ fun config wakes ->
       (match Goals.reconcile_committed_proof config ~goal_id:goal.id with
        | Ok (Goals.Reconciled _) -> () | _ -> fail "restored proof was not reconciled");
       phase (match decision with Goals.Proof_proven -> GP.Awaiting_confirmation | Proof_refuted _ -> GP.Executing)
-        (saved config goal.id);
-      (* No recipients in this isolated workspace. Drain durable notices. *)
-      List.iter (fun notice ->
-        ignore (Goal_store.snapshot_notification_recipients config notice ~recipients:[]);
-        ignore (Goal_store.acknowledge_notification config notice))
-        (state config).pending_notifications)
+        (saved config goal.id))
       [Goals.Proof_proven; Goals.Proof_refuted {reason="target not reached"}])
     ["pause","resume"; "block","unblock"]
 

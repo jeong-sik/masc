@@ -15,7 +15,7 @@ let rec remove_tree path =
 let with_workspace run = Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio_guard.enable ();
-  let base_dir = Filename.temp_file "goal-notification-contract-" "" in
+  let base_dir = Filename.temp_file "workspace-message-projection-" "" in
   Sys.remove base_dir; Unix.mkdir base_dir 0o700;
   Fun.protect ~finally:(fun () -> Eio_guard.disable (); remove_tree base_dir) (fun () ->
     let config = Workspace_utils.default_config_uncached base_dir in
@@ -68,46 +68,10 @@ let test_active_mention_survives_projection () = with_workspace @@ fun config ->
   project config Lane_addon_broadcast_delivery.External_sender message;
   check bool "existing mention authority survives the passive fleet pass" true (rows config=before)
 
-let create_goal config =
-  match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Notification identity"
-    ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"durable notifications" () with
-  | Ok (goal, _, _) -> goal
-  | Error error -> fail (Goal_store.write_error_to_string error)
-
-let test_notification_id request_id should_accept () = with_workspace @@ fun config ->
-  let goal = create_goal config in
-  let state = match Goal_store.load_source config with
-    | Goal_store.Available state -> state | _ -> fail "fixture store is unavailable" in
-  let notice : Goal_store.pending_notification =
-    {notification_id=request_id;goal_id=goal.id;sender="verifier";content="proof recorded";
-     delivery=Awaiting_recipients} in
-  Goal_store.write_state config {state with pending_notifications=[notice]};
-  let path = Goal_store.goals_path config in
-  let before = Fs_compat.load_file path in
-  match Goal_store.load_source config with
-  | Goal_store.Available _ -> check bool "only canonical identities are authoritative" true should_accept
-  | Goal_store.Uninitialized -> fail "initialized Goal store disappeared"
-  | Goal_store.Unavailable failure ->
-      check bool "malformed identity refuses the source" false should_accept;
-      (match failure.reason with
-       | Goal_store.Schema_rejected {field="pending_notifications";_} -> ()
-       | _ -> fail (Goal_store.unavailable_to_string failure));
-      (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal.id ~title:"must not commit" () with
-       | Error (Goal_store.Store_unavailable _) -> ()
-       | _ -> fail "a corrupt notification outbox authorized a Goal mutation");
-      check string "failed mutation preserves the primary" before (Fs_compat.load_file path)
-
-let () = run "Goal notification contract"
+let () = run "Workspace message transcript projection"
   ["transcript", [
     test_case "external notification is passive" `Quick
       (test_passive Lane_addon_broadcast_delivery.External_sender);
     test_case "Keeper fleet context is passive" `Quick
       (test_passive Lane_addon_broadcast_delivery.Keeper_sender);
-    test_case "active mention survives passive projection" `Quick test_active_mention_survives_projection];
-   "identity", List.map (fun (name,id,valid) -> test_case name `Quick (test_notification_id id valid))
-      ["canonical", "wmsg-0123456789abcdef0123456789abcdef", true;
-       "untyped", "notification", false;
-       "short", "wmsg-0123", false;
-       "uppercase", "wmsg-0123456789ABCDEF0123456789ABCDEF", false;
-       "nonhex", ("wmsg-" ^ String.make 31 '0' ^ "g"), false;
-       "path", ("wmsg-" ^ String.make 31 '0' ^ "/"), false]]
+    test_case "active mention survives passive projection" `Quick test_active_mention_survives_projection]]

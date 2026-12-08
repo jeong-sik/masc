@@ -47,7 +47,7 @@ let ensure_dirs config =
    write on an [Uninitialized] store; no reader
    builds it. *)
 let default_state : unit -> state = fun () ->
-  { version = 1; updated_at = Masc_domain.now_iso (); goals = []; pending_events = []; pending_notifications = [] }
+  { version = 1; updated_at = Masc_domain.now_iso (); goals = []; pending_events = [] }
 
 (* {1 Source} *)
 
@@ -569,7 +569,6 @@ let transact_goal ?effects config ~goal_id f =
             ; updated_at = now
             ; goals = replace_goal state.goals updated
             ; pending_events = state.pending_events @ events
-            ; pending_notifications = state.pending_notifications
             } in
           (match write_state_result config next with
            | Ok () -> Ok (updated, result)
@@ -986,7 +985,7 @@ let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
           let pending = upsert_event_intents ~actor ~revision goal action in
           Ok {
             next_state =
-              { state with version = revision; updated_at = now; goals;
+              { version = revision; updated_at = now; goals;
                 pending_events = state.pending_events @ pending };
             value = goal, action, pending;
           })
@@ -1004,63 +1003,3 @@ let compute_rollup goals =
     paused_count = count (fun goal -> Goal_phase.kind goal.phase = Goal_phase.Kind.Paused);
     blocked_count = count (fun goal -> Goal_phase.kind goal.phase = Goal_phase.Kind.Blocked);
   }
-
-let pending_notifications config = match load_source config with
-  | Uninitialized -> Ok []
-  | Unavailable unavailable -> Error (Store_unavailable unavailable)
-  | Available state -> Ok state.pending_notifications
-
-let update_notification config (expected : pending_notification) change =
-  Workspace_utils.with_file_lock config (goals_path config) (fun () ->
-    match load_source config with
-    | Uninitialized -> Ok None
-    | Unavailable unavailable -> Error (Store_unavailable unavailable)
-    | Available state ->
-        match List.find_opt (fun notice -> notice.notification_id = expected.notification_id)
-            state.pending_notifications with
-        | None -> Ok None
-        | Some current ->
-            if current.goal_id <> expected.goal_id || current.sender <> expected.sender
-              || current.content <> expected.content then
-              Error (Rejected "Goal notification identity has different content")
-            else
-              let* next = change current |> Result.map_error (fun detail -> Rejected detail) in
-              if next = Some current then Ok next else
-              let pending_notifications = List.filter_map (fun notice ->
-                if notice.notification_id = expected.notification_id then next else Some notice)
-                state.pending_notifications in
-              let updated = {state with pending_notifications; version=state.version + 1;
-                updated_at=Masc_domain.now_iso ()} in
-              write_state_with_effect ~projection_effect:Projection_unchanged config updated
-              |> Result.map_error (fun detail -> Persist_failed detail)
-              |> Result.map (fun () -> next))
-
-(* The host roster arrives as strings; each is parsed here once and the
-   captured audience keeps the parsed names. *)
-let snapshot_notification_recipients config notice ~recipients =
-  let parsed = List.map Keeper_id.Keeper_name.of_string recipients in
-  if List.exists Result.is_error parsed then
-    Error (Rejected "invalid Goal notification recipient")
-  else
-    let names = List.filter_map Result.to_option parsed in
-    update_notification config notice (fun current -> match current.delivery with
-      | Pending_recipients _ -> Ok (Some current)
-      | Awaiting_recipients ->
-          Ok (Some {current with delivery=Pending_recipients (List.sort_uniq Keeper_id.Keeper_name.compare names)}))
-
-let acknowledge_notification_recipient config notice ~recipient =
-  let* () = match notice.delivery with
-    | Pending_recipients names when List.exists (Keeper_id.Keeper_name.equal recipient) names -> Ok ()
-    | Pending_recipients _ | Awaiting_recipients -> Error (Rejected "recipient is outside the captured Goal notification") in
-  update_notification config notice (fun current -> match current.delivery with
-    | Awaiting_recipients -> Error "Goal notification recipients have not been captured"
-    | Pending_recipients remaining ->
-        Ok (Some {current with delivery=Pending_recipients
-          (List.filter (fun name -> not (Keeper_id.Keeper_name.equal name recipient)) remaining)}))
-  |> Result.map (fun _ -> ())
-
-let acknowledge_notification config notice =
-  update_notification config notice (fun current -> match current.delivery with
-    | Pending_recipients [] -> Ok None
-    | Awaiting_recipients | Pending_recipients (_ :: _) -> Error "Goal notification recipients are still pending")
-  |> Result.map (fun _ -> ())

@@ -95,24 +95,11 @@ let pending_event_to_yojson event =
            "event_type", `String (event_kind_to_string event.kind);
            "payload", event.payload ]
 
-type notification_delivery =
-  | Awaiting_recipients
-  | Pending_recipients of Keeper_id.Keeper_name.t list
-
-type pending_notification = {
-  notification_id : string;
-  goal_id : string;
-  sender : string;
-  content : string;
-  delivery : notification_delivery;
-}
-
 type state = {
   version : int;
   updated_at : string;
   goals : goal list;
   pending_events : pending_event list;
-  pending_notifications : pending_notification list;
 }
 
 let goal_to_yojson (goal : goal) =
@@ -134,14 +121,6 @@ let goal_to_yojson (goal : goal) =
         | None -> []
         | Some target -> ["resume_phase", `String (Goal_phase.to_string target)])
 
-let pending_notification_to_yojson (notice : pending_notification) =
-  let recipients = match notice.delivery with
-    | Awaiting_recipients -> `Null
-    | Pending_recipients names ->
-        `List (List.map (fun name -> `String (Keeper_id.Keeper_name.to_string name)) names) in
-  `Assoc ["notification_id", `String notice.notification_id; "goal_id", `String notice.goal_id;
-    "sender", `String notice.sender; "content", `String notice.content; "recipients", recipients]
-
 let state_to_yojson (state : state) =
   `Assoc
     [
@@ -149,7 +128,6 @@ let state_to_yojson (state : state) =
       ("updated_at", `String state.updated_at);
       ("goals", `List (List.map goal_to_yojson state.goals));
       ("pending_events", `List (List.map pending_event_to_yojson state.pending_events));
-      ("pending_notifications", `List (List.map pending_notification_to_yojson state.pending_notifications));
     ]
 
 (* {1 Decoder}
@@ -330,38 +308,6 @@ let pending_event_of_yojson = function
          | _ -> rejected ~field:"pending_events" "malformed pending event")
   | _ -> rejected ~field:"pending_events" "pending event must be an object"
 
-let pending_notification_of_yojson = function
-  | `Assoc fields as json ->
-      let expected = ["notification_id"; "goal_id"; "sender"; "content"; "recipients"] in
-      if List.sort String.compare (List.map fst fields) <> List.sort String.compare expected then
-        rejected ~field:"pending_notifications" "unexpected notification fields"
-      else
-        let* delivery = match Json_util.assoc_member_opt "recipients" json with
-          | Some `Null -> Ok Awaiting_recipients
-          | Some (`List values) ->
-              let rec names acc = function
-                | [] -> Ok (Pending_recipients (List.rev acc))
-                | `String raw :: rest ->
-                    (match Keeper_id.Keeper_name.of_string raw with
-                     | Ok name when not (List.exists (Keeper_id.Keeper_name.equal name) acc) ->
-                         names (name :: acc) rest
-                     | Ok _ | Error _ ->
-                         rejected ~field:"pending_notifications" "invalid or duplicate recipient")
-                | _ -> rejected ~field:"pending_notifications" "invalid or duplicate recipient" in
-              names [] values
-          | _ -> rejected ~field:"pending_notifications" "missing recipients" in
-        (match Json_util.get_string json "notification_id", Json_util.get_string json "goal_id",
-               Json_util.get_string json "sender", Json_util.get_string json "content" with
-         | Some notification_id, Some goal_id, Some sender, Some content
-           when goal_id <> "" && String.trim sender <> "" && content <> "" ->
-             (match Workspace_request_id.of_string notification_id with
-              | Error detail -> rejected ~field:"pending_notifications" detail
-              | Ok request_id ->
-                  let notification_id = Workspace_request_id.to_string request_id in
-                  Ok {notification_id; goal_id; sender; content; delivery})
-         | _ -> rejected ~field:"pending_notifications" "invalid notification identity or content")
-  | _ -> rejected ~field:"pending_notifications" "notification must be an object"
-
 let state_of_yojson : Yojson.Safe.t -> (state, schema_rejection) result = function
   | `Assoc fields as json ->
       let* () = reject_duplicate_members ~fallback_location:document_root_field fields in
@@ -404,24 +350,7 @@ let state_of_yojson : Yojson.Safe.t -> (state, schema_rejection) result = functi
         | None -> Ok []
         | Some (`List rows) -> collect_events String_set.empty [] rows
         | Some _ -> rejected ~field:"pending_events" "pending_events must be a list" in
-      let* pending_notifications =
-        let module String_set = Set.Make (String) in
-        let rec collect seen acc = function
-          | [] -> Ok (List.rev acc)
-          | row :: rest ->
-              let* notice = pending_notification_of_yojson row in
-              if String_set.mem notice.notification_id seen then
-                rejected ~field:"pending_notifications" "duplicate notification identity"
-              else
-                collect
-                  (String_set.add notice.notification_id seen)
-                  (notice :: acc)
-                  rest in
-        match Json_util.assoc_member_opt "pending_notifications" json with
-        | None -> Ok []
-        | Some (`List rows) -> collect String_set.empty [] rows
-        | Some _ -> rejected ~field:"pending_notifications" "pending_notifications must be a list" in
-      Ok { version; updated_at; goals; pending_events; pending_notifications }
+      Ok { version; updated_at; goals; pending_events }
   | json ->
       rejected ~field:document_root_field
         ("state is not an object: " ^ Yojson.Safe.to_string json)

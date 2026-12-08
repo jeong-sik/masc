@@ -1898,7 +1898,7 @@ let test_config_snapshot_carries_open_goals_without_a_task () =
   (match
      Goal_store.write_state_result config
        { Goal_store.version = 1; updated_at = "2026-10-22T00:00:00Z"
-       ; pending_events = []; pending_notifications = []
+       ; pending_events = []
        ; goals =
            [ goal "goal-open" "Ship the preview release" Goal_phase.Executing
                "tags named v0.100.0"

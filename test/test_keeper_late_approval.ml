@@ -915,12 +915,13 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
         (Late.remember_late first ~base_path:workspace ~keeper_name:keeper
           ~tool_call_id:"original" ~approval_id ~actor:"operator" decision ());
       let registry = Registry.create () in
-      let published = ref [] in
+      let attempted = Events.create () in
       let held_during_publication = ref [] in
       let gate = Gate.create ~registry ~late_approvals:first ~redact_text:Fun.id
         ~publish:(fun event ->
-          published := event :: !published;
-          held_during_publication := Registry.pending registry;
+          Events.publish attempted event;
+          held_during_publication :=
+            List.length (Registry.pending registry) :: !held_during_publication;
           raise Publication_failed)
         ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:0.05 in
       let failed =
@@ -930,9 +931,14 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
           false
         with Publication_failed -> true in
       check bool "the publication failure is observable" true failed;
-      check int "a remembered decision publishes without any live waiter" 0
-        (List.length !held_during_publication);
-      check int "the first publication was attempted once" 1 (List.length !published);
+      check (list int) "a remembered decision publishes without any live waiter" [0; 0]
+        !held_during_publication;
+      (* The question may reach a reader before its publication raises, so the
+         gate closes that same approval with settled(failed) instead of
+         leaving the prompt open. The question itself is not retried. *)
+      check (list string) "the question is attempted once, then settled as failed"
+        ["requested(remembered-retry,Run it?,policy: needs an operator's eye)";
+         "settled(remembered-retry,failed)"] (event_labels attempted);
       let restored = make () in
       check bool "the consumed decision restores cleanly" true (Late.journal_error restored = None);
       check int "a committed Deliver intent leaves no consume-only uncertainty" 0

@@ -51,6 +51,13 @@ val create :
     The registry's [asked_at] is captured at registration, before publication;
     the approval timeout starts after publication completes.
 
+    Every [Tool_approval_requested] the gate tries to publish is followed by
+    one try to publish [Tool_approval_settled] for the same approval, also
+    when the question's publication raised: [failed], or [cancelled] under
+    cancellation. The question may have reached a reader before the
+    failure, and the settlement stops it showing as open. The question is
+    not published again.
+
     [timeout_sec] bounds how long a call waits. It is required: a wait with no
     bound parks the turn for the life of the process when nobody is watching,
     and how long an operator gets is not something this module can know.

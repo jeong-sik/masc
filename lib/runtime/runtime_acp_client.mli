@@ -894,6 +894,7 @@ val start
   -> ?mcp_server:mcp_http_server
   -> ?native_posture:Runtime_native_tools.posture
   -> ?grok_host_use:Runtime_grok_home.host_use
+  -> ?muse_home:string
   -> unit
   -> (t, error) result
 (** Spawn the persistent ACP CLI child under [sw], register cleanup on [sw],
@@ -927,7 +928,16 @@ val start
     offers for [grok_host_use]. A start that gives none is a Keeper's
     ([Keeper_turn native_posture]); a run whose prompts are answered with
     another policy names its use, as Fusion does. Other drivers ignore
-    [grok_host_use]. *)
+    [grok_host_use].
+
+    A Muse Code host starts with [HOME] set to [muse_home], the Keeper's own
+    folder ([Keeper_native_cwd.muse_home]), or, when none is given, to an
+    empty folder made for it and removed with it. The variables of
+    {!Runtime_muse_home.variables_left_out} are removed from its environment,
+    and {!Runtime_muse_home.prepare} places the links to the operator's
+    sign-in in that [HOME] first; a [HOME] it cannot prepare returns
+    [Invalid_config] with nothing spawned. Other drivers ignore
+    [muse_home]. *)
 
 val driver : t -> driver
 val mcp_server_isolation : t -> mcp_server_isolation

@@ -665,7 +665,7 @@ let muse_stand_in_host ~dir =
   let script = Filename.concat dir "muse" in
   Out_channel.with_open_text script (fun oc -> output_string oc
     {|#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 from pathlib import Path
 if sys.argv[1] == "plugins":
     if sys.argv[2] == "list":
@@ -686,6 +686,8 @@ if sys.argv[1] == "skills":
     sys.exit(0)
 with open(sys.argv[1], "w") as out:
     json.dump(sys.argv[2:], out)
+with open(sys.argv[1] + ".env", "w") as out:
+    json.dump({"HOME": os.environ.get("HOME")}, out)
 for line in sys.stdin:
     request = json.loads(line)
     if "id" in request:
@@ -5925,6 +5927,126 @@ let test_grok_host_session_tools () =
     [ "todo_write", plan; "search_tool", search ]
 ;;
 
+(* #54680: a Muse host reads the operator's settings, plugins, skills and
+   rules through HOME, so it starts in a HOME of its own that links back
+   only to the operator's sign-in. *)
+let test_muse_home_links_to_the_operator_sign_in () =
+  let root = Filename.temp_dir "masc-muse-home-links-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let operator_home = Filename.concat root "operator" in
+  let config_home = Filename.concat root "config" in
+  let keychains = Filename.concat operator_home "Library/Keychains" in
+  Fs_compat.mkdir_p keychains;
+  Out_channel.with_open_bin (Filename.concat keychains "login.keychain-db") ignore;
+  let home = Filename.concat root "keeper-home" in
+  Unix.mkdir home 0o700;
+  let sign_in ~env =
+    match Runtime_muse_home.operator_sign_in ~env with
+    | Ok sign_in -> sign_in
+    | Error detail -> fail detail
+  in
+  let with_xdg =
+    sign_in ~env:[| "HOME=" ^ operator_home; "XDG_CONFIG_HOME=" ^ config_home |]
+  in
+  let expected =
+    [ ".config/muse/auth.json", Filename.concat config_home "muse/auth.json"
+    ; ".config/muse/.auth.json.lock", Filename.concat config_home "muse/.auth.json.lock"
+    ; ( "Library/Keychains/login.keychain-db"
+      , Filename.concat keychains "login.keychain-db" )
+    ]
+  in
+  check (list (pair string string)) "XDG_CONFIG_HOME names the settings folder" expected
+    (Runtime_muse_home.links with_xdg);
+  check (list (pair string string)) "else ~/.config, and no keychain link without a keychain"
+    [ ".config/muse/auth.json", Filename.concat root "elsewhere/.config/muse/auth.json"
+    ; ( ".config/muse/.auth.json.lock"
+      , Filename.concat root "elsewhere/.config/muse/.auth.json.lock" )
+    ]
+    (Runtime_muse_home.links
+       (sign_in ~env:[| "HOME=" ^ Filename.concat root "elsewhere" |]));
+  check bool "no absolute HOME or XDG_CONFIG_HOME is refused" true
+    (Result.is_error
+       (Runtime_muse_home.operator_sign_in ~env:[| "HOME=home"; "XDG_CONFIG_HOME=" |]));
+  let placed () =
+    List.map
+      (fun (relative, _) -> relative, Unix.readlink (Filename.concat home relative))
+      expected
+  in
+  check (result unit string) "the links are placed" (Ok ())
+    (Runtime_muse_home.prepare ~home with_xdg);
+  check (list (pair string string)) "each name links to the operator's file" expected (placed ());
+  check int "folders on the way are private" 0o700
+    ((Unix.stat (Filename.concat home ".config/muse")).Unix.st_perm land 0o777);
+  check (result unit string) "a second start keeps them" (Ok ())
+    (Runtime_muse_home.prepare ~home with_xdg);
+  let auth = Filename.concat home ".config/muse/auth.json" in
+  Unix.unlink auth;
+  Out_channel.with_open_bin auth (fun oc -> output_string oc "{}");
+  check (result unit string) "an auth.json the host wrote as a file is linked again" (Ok ())
+    (Runtime_muse_home.prepare ~home with_xdg);
+  check (list (pair string string)) "and links to the operator's file" expected (placed ());
+  let lock = Filename.concat home ".config/muse/.auth.json.lock" in
+  Unix.unlink lock;
+  Unix.mkdir lock 0o700;
+  check bool "a folder where a link goes is refused" true
+    (Result.is_error (Runtime_muse_home.prepare ~home with_xdg))
+;;
+
+let test_muse_host_environment () =
+  let env =
+    Runtime_muse_home.host_environment
+      ~home:"/keeper/home"
+      [| "HOME=/Users/op"
+       ; "PATH=/usr/bin"
+       ; "XDG_CONFIG_HOME=/Users/op/.config"
+       ; "XDG_DATA_HOME=/Users/op/.local/share"
+       ; "XDG_STATE_HOME=/Users/op/.local/state"
+       ; "CODEX_HOME=/Users/op/.codex"
+       ; "CLAUDE_CONFIG_DIR=/Users/op/.claude"
+       ; "TBH_USER_SKILLS_HOME=/Users/op/.agents/skills"
+      |]
+  in
+  check (list string) "only PATH stays, and HOME is the host's"
+    [ "PATH=/usr/bin"; "HOME=/keeper/home" ]
+    (Array.to_list env)
+;;
+
+let test_muse_host_starts_in_the_home_it_is_given () =
+  let cwd = Filename.temp_dir "masc-muse-home-start-" "" in
+  let muse_home = Filename.temp_dir "masc-muse-keeper-home-" "" in
+  Fun.protect
+    ~finally:(fun () ->
+      Fs_compat.remove_tree cwd;
+      Fs_compat.remove_tree muse_home)
+  @@ fun () ->
+  let script = muse_stand_in_host ~dir:cwd and argv_file = Filename.concat cwd "argv" in
+  Yojson.Safe.to_file (Filename.concat cwd "plugins.json") (`List []);
+  Yojson.Safe.to_file (Filename.concat cwd "skills.json") (`List []);
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+  Eio.Switch.run @@ fun sw ->
+  let config =
+    { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
+      cli_path = script
+    ; args = [ argv_file ]
+    }
+  in
+  (match
+     Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
+       ~muse_home ()
+   with
+   | Error err -> fail (Runtime_acp_client.error_to_string err)
+   | Ok client -> Runtime_acp_client.close client);
+  check (option string) "the host's HOME is the one it was given" (Some muse_home)
+    (Yojson.Safe.from_file (argv_file ^ ".env")
+     |> Yojson.Safe.Util.member "HOME"
+     |> Yojson.Safe.Util.to_string_option);
+  check bool "the sign-in link is in it" true
+    ((Unix.lstat (Filename.concat muse_home ".config/muse/auth.json")).Unix.st_kind
+     = Unix.S_LNK)
+;;
+
 let test_grok_home_environment () =
   let home_env ~env =
     Runtime_acp_client.For_testing.grok_home_environment ~env ~isolated_home:"/tmp/iso"
@@ -9345,6 +9467,11 @@ let () =
         ; test_case "Vibe 3.1.0 toolCallId permission cache & agy wire" `Quick
             test_vibe_310_tool_call_id_permission_cache_and_agy_wire
         ; test_case "Grok Build profile" `Quick test_grok_build_profile
+        ; test_case "Muse HOME links to the operator's sign-in" `Quick
+            test_muse_home_links_to_the_operator_sign_in
+        ; test_case "Muse host environment" `Quick test_muse_host_environment
+        ; test_case "Muse host starts in the HOME it is given" `Quick
+            test_muse_host_starts_in_the_home_it_is_given
         ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment
         ; test_case "Grok Build HOME files" `Quick test_grok_home_files
         ; test_case "Grok Build profile tools by posture" `Quick test_grok_profile_tools_by_posture

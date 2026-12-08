@@ -1,0 +1,56 @@
+(** The [HOME] a Muse Code host starts with, and the three names in it that
+    lead back to the operator's sign-in.
+
+    muse 1.4.25 reads the operator's configuration through [HOME] and a few
+    variables: its settings folder [$XDG_CONFIG_HOME/muse] (else
+    [~/.config/muse]) with [settings.json] (hooks, permission profile, MCP
+    servers) and [AGENTS.md], its data folder (installed plugins, skills,
+    sessions), the personal skill folders [~/.agents/skills],
+    [~/.claude/skills] and [$CODEX_HOME/skills], and the rules
+    [~/.claude/CLAUDE.md] and [$CODEX_HOME/AGENTS.md]. A host started with the
+    server's [HOME] loaded all of them (#54680). So the host gets a [HOME] of
+    its own, and the variables of {!variables_left_out} are removed from its
+    environment.
+
+    The sign-in is the one thing the two homes share. [auth.json] in the
+    settings folder names the account and where its token is kept; on macOS
+    the token is a login-keychain item, and macOS finds the login keychain
+    only at [$HOME/Library/Keychains/login.keychain-db]: with another [HOME]
+    the item was not found (security(1), 2026-12-08). muse takes a lock on
+    [.auth.json.lock] beside [auth.json] and writes [auth.json] as a new file
+    (the operator's file had its birth time equal to its change time after
+    a token refresh, while the lock file kept its first birth time). {!prepare}
+    links all three names to the operator's files, so every host refreshes the
+    token under the operator's one lock. *)
+
+type sign_in
+(** Where the operator's sign-in lives, read from the server's environment. *)
+
+val operator_sign_in : env:string array -> (sign_in, string) result
+(** The operator's settings folder is [$XDG_CONFIG_HOME/muse] when
+    [XDG_CONFIG_HOME] is an absolute path, else [$HOME/.config/muse]. Their
+    login keychain is [$HOME/Library/Keychains/login.keychain-db] when that is
+    a file; otherwise the host gets no keychain link. [Error] when neither
+    variable is an absolute path. *)
+
+val links : sign_in -> (string * string) list
+(** Each link {!prepare} places, as (path under the host's [HOME], target):
+    [.config/muse/auth.json] and [.config/muse/.auth.json.lock] to the files
+    of the same names in the operator's settings folder, and
+    [Library/Keychains/login.keychain-db] to the operator's login keychain
+    when they have one. *)
+
+val prepare : home:string -> sign_in -> (unit, string) result
+(** Place {!links} under [home], an existing folder. Missing folders on the
+    way are made [0700]. A name that already links to its target is kept;
+    any other file or link there is replaced by the link in one rename, since
+    muse writes [auth.json] as a new file. [Error] when a folder on the way is
+    not a folder or a name is a folder; nothing else in [home] is touched. *)
+
+val variables_left_out : string list
+(** [XDG_CONFIG_HOME], [XDG_DATA_HOME], [XDG_STATE_HOME], [CODEX_HOME],
+    [CLAUDE_CONFIG_DIR] and [TBH_USER_SKILLS_HOME]: the variables muse 1.4.25
+    reads to find a settings, data, skill or rules folder outside [HOME]. *)
+
+val host_environment : home:string -> string array -> string array
+(** [env] without {!variables_left_out}, with [HOME] set to [home]. *)

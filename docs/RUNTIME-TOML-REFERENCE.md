@@ -154,7 +154,20 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
 
 - The client signs in with `muse login`. On macOS the secret is in the Keychain
   and `~/.config/muse/auth.json` holds metadata; other platforms are not
-  verified. MASC adds these after `args`: `--trust-workspace` (the host
+  verified. The host does not start with the server's `HOME`: a Keeper's host
+  gets `official-clients/<base path SHA-256>/muse-homes/<Keeper name SHA-256>`
+  in the user's MASC config directory, kept across starts, and any other host
+  an empty folder removed with it. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  `XDG_STATE_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and
+  `TBH_USER_SKILLS_HOME` are removed from its environment, so the operator's
+  muse settings (hooks, permission profile, MCP servers), installed plugins,
+  personal skills and rules (`AGENTS.md`, `~/.claude/CLAUDE.md`) do not load.
+  Before every start MASC links three names in that `HOME` to the operator's
+  files: `.config/muse/auth.json` and `.config/muse/.auth.json.lock` in the
+  operator's muse settings folder, and `Library/Keychains/login.keychain-db`
+  (macOS finds the login keychain only there) when the operator has one.
+  Every host therefore refreshes the token under the operator's one lock.
+  MASC adds these after `args`: `--trust-workspace` (the host
   connects the session's MCP server only with it), one
   `-c runtime_capabilities.<id>.enabled=false` per bundled reminder observer
   and per runtime capability of an installed plugin, one
@@ -220,22 +233,17 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   the history of a session the Keeper resumes names the tools the new bridge
   serves. A session made under one name also loaded under another (echo
   provider, 2026-11-25).
-  MASC gives the host no settings of its own, so those entries stay loaded:
-  under `none` and `read` the list leaves their tools out, under `full` the
-  host offers them. `args` must not contain `run.toolset`,
+  The operator's muse settings do not load (first bullet); the `.mcp.json`
+  entries of the workspace do: under `none` and `read` the list leaves their
+  tools out, under `full` the host offers them. `args` must not contain `run.toolset`,
   because the host refuses to start on a repeated key. Fusion and runtime
   verification run Muse Code at `none`. MASC's own permission policy applies only to
-  requests the host forwards. With the operator's muse settings on the
-  `:ask-me` profile in `$XDG_CONFIG_HOME/muse/settings.json` (default
-  `~/.config/muse/settings.json`) and the client in the `promptUnmatched` mode,
-  the host forwarded MCP tool calls in 2 of 2 measured sessions. MASC starts
-  every session in `onRequest`, and `:ask-me` with `onRequest` was not tried.
-  The setting applies to every muse session of that user:
-
-  ```json
-  { "schema_version": 1,
-    "permissions": { "schema_version": 1, "default_profile": ":ask-me" } }
-  ```
+  requests the host forwards. The operator's `permissions.default_profile`
+  does not reach the host, whose `HOME` is its own (first bullet). With
+  settings on the `:ask-me` profile and the client in the `promptUnmatched`
+  mode, the host forwarded MCP tool calls in 2 of 2 measured sessions. MASC
+  starts every session in `onRequest`, and `:ask-me` with `onRequest` was not
+  tried.
 
 - `contributor-mode = "on"` or `"off"` is the mode the host runs in; a runtime
   that omits it runs the host with `off`. Without the flag the host reads

@@ -908,6 +908,7 @@ let spawn_persistent_entry
       ~pinned_tool_specs
       ~agent_compaction
       ~git_author_environment
+      ~muse_home
       ~(config : Runtime_execution.acp_client)
   : (pool_entry, Acp.error) result
   =
@@ -970,6 +971,7 @@ let spawn_persistent_entry
                    ~config:acp_config
                    ~mcp_server
                    ~native_posture
+                   ?muse_home
                    ())
              with
              | Error err -> Eio.Promise.resolve resolve_ready (Error err)
@@ -1032,6 +1034,7 @@ let acquire_persistent_entry
       ~pinned_tool_specs
       ~agent_compaction
       ~git_author_environment
+      ~muse_home
       ~(config : Runtime_execution.acp_client)
   : (pool_entry, Acp.error) result
   =
@@ -1059,6 +1062,7 @@ let acquire_persistent_entry
         ~pinned_tool_specs
         ~agent_compaction
         ~git_author_environment
+        ~muse_home
         ~config
     in
     let winner =
@@ -2454,6 +2458,21 @@ let native_cwd_of_posture ~config_dir ~base_path ~keeper_name ~required_native_p
     |> Result.map_error (config_error ~field:"acp.native_workspace")
 ;;
 
+(* A Muse Code Keeper's host starts with the Keeper's own HOME, kept across
+   starts so the sessions it resumes are still there ({!Keeper_native_cwd}).
+   Other drivers take none. *)
+let muse_home_of_driver ~base_path ~keeper_name (driver : Acp.driver) =
+  match driver with
+  | Acp.Muse_code ->
+    Keeper_native_cwd.muse_home
+      ~config_dir:(Env_config_core.masc_config_dir_opt ())
+      ~base_path
+      ~keeper_name
+    |> Result.map Option.some
+    |> Result.map_error (config_error ~field:"acp.muse_home")
+  | Acp.Antigravity | Acp.Kimi_code | Acp.Mistral_vibe | Acp.Grok_build -> Ok None
+;;
+
 (* Antigravity advertises built-in host tools whose calls MASC rejects under
    [Native_none] isolation. Carry operator-managed posture guidance through
    [Prompt_registry] (matching [keeper.codex.native_read]) so the model routes
@@ -2594,6 +2613,7 @@ let run_without_lifecycle
     native_cwd_of_posture ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~base_path
       ~keeper_name ~required_native_posture native_posture
   in
+  let* muse_home = muse_home_of_driver ~base_path ~keeper_name config.driver in
   let* posture_notes =
     native_posture_note ~driver:config.driver native_posture
     |> Result.map_error
@@ -3743,6 +3763,7 @@ let run_without_lifecycle
           ~agent_compaction
           ~pinned_tool_specs
           ~git_author_environment
+          ~muse_home
           ~config
         |> Result.map_error (fun err ->
           recovery_failure := recovery_failure_of_acp_error err;
@@ -3797,6 +3818,7 @@ let run_without_lifecycle
             ~config:acp_config
             ~mcp_server
             ~native_posture
+            ?muse_home
             ()
           |> Result.map_error (fun err ->
             recovery_failure := recovery_failure_of_acp_error err;

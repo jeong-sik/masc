@@ -232,8 +232,13 @@ type request =
   | Operator_call
       (** A call on the authority of the person who runs the process, not of
           the owner of a Keeper: a probe, a verification run of the operator,
-          a one-shot output of the librarian, a summary, the vision tool or
-          Fusion. *)
+          a summary, and the one-shot answer of an exact-output lane (the
+          Librarian's among them). An exact-output lane is a service the
+          operator pays for every Keeper, a person's too, and starts its
+          HTTP, Claude Code, Codex and ACP slots alike as this call. A Fusion
+          seat, the vision tool and image generation start Claude Code and
+          Codex as this call, and an ACP host as a call that names no request
+          ({!authorize_host_without_request}). *)
 
 type refusal =
   | Not_published  (** The process has not published its access. *)
@@ -442,7 +447,7 @@ val keeper_tool_request : keeper_name:string -> request
     remain: the full replacement catalog the exact-output registry is built
     from, which every caller of the process shares at once, and an official
     client run that does not carry who started it (a fusion panelist and its
-    web search, an image read, an exact lane slot). Succeeds in a host-tool or
+    web search, an image read). Succeeds in a host-tool or
     test-operator process; a multi-account process refuses it with
     {!Host_account}, because it cannot tell the operator from a person. A
     caller that knows who asks uses {!authorize_host_for}. *)

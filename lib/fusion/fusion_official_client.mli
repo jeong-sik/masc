@@ -24,14 +24,15 @@ val is_official_client : runtime_id:string -> bool
 type caller =
   | Unnamed
       (** The run does not say who started it. A Fusion seat is one: the
-          owner of a Keeper may start a Fusion run on that Keeper. So are the
-          vision tool and image generation, which do not pass the turn that
-          called them. Only a single-user process shares the host with it
+          owner of a Keeper may start a Fusion run on that Keeper. The vision
+          tool and image generation pass it too, as they did before this
+          type. Only a single-user process shares the host with it
           ({!Runtime_account_access.authorize_host_without_request}). *)
   | Operator
-      (** A call on the operator's authority that no person starts: the
-          one-shot answer of a [cli_slots] slot of an exact-output lane, the
-          Librarian's among them ({!Runtime_account_access.Operator_call}). *)
+      (** The one-shot answer of a [cli_slots] slot of an exact-output lane,
+          the Librarian's among them. The lane serves every Keeper, a
+          person's too, on the operator's account, as its HTTP, Claude Code
+          and Codex slots do ({!Runtime_account_access.Operator_call}). *)
 
 module For_testing : sig
   val host_account

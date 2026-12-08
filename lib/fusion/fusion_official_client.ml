@@ -318,7 +318,8 @@ type caller =
    carry who started it, and the owner of a Keeper may start a fusion run on
    that Keeper, so it names no request: only a single-user process shares the
    host with it (plan D3b). A one-shot answer of an exact-output lane is a
-   call of the operator, the request its Claude Code and Codex runs make. *)
+   call of the operator for whichever Keeper it serves, a person's too, the
+   request its HTTP, Claude Code and Codex slots make. *)
 let host_account ~caller client =
   match caller with
   | Unnamed -> Runtime_account_access.authorize_host_without_request client
@@ -751,7 +752,6 @@ module For_testing = struct
   (* Re-exported so a test can reach every arm without driving the
      process-global Eio context, which has no reset. *)
   (* TEL-OK: alias of a pure function; no behaviour of its own. *)
-  let host_account = host_account
   let missing_handle_detail = missing_handle_detail
   let resolved_timeout_s = resolved_timeout_s
   let bounded_claude_probe_config = bounded_claude_probe_config
@@ -759,4 +759,7 @@ module For_testing = struct
   let codex_usage = codex_usage
   let claude_quota_standing = claude_quota_standing
   let acp_standing_of_error = acp_standing_of_error
+
+  (* Reads the access the process published; a test publishes it once. *)
+  let host_account = host_account
 end

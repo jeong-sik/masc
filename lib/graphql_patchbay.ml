@@ -983,6 +983,144 @@ let sanitize_refused ~base_path ~config_root ~access ~dir_label
       detail = sanitize_host_paths ~base_path ~config_root ~access item.detail;
     }
 
+(* ------------------------------------------------------------------------- *)
+(* Credit-aware live AI lane cover generator                                 *)
+(* ------------------------------------------------------------------------- *)
+
+let default_has_image_generator () =
+  try Runtime_agent.image_generator_candidates () <> [] with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | _ -> false
+
+let parse_cover_execution_outcome (exec : Keeper_tool_execution.t) :
+    (string * string, string) result =
+  let ( let* ) = Result.bind in
+  match exec.disposition with
+  | Tool_result.Completed _ ->
+      let* json =
+        Safe_ops.parse_json_safe ~context:"keeper_generate_image"
+          exec.raw_output
+      in
+      let* fields =
+        match json_assoc_opt json with
+        | Some f -> Ok f
+        | None -> Error "image generator returned non-object payload"
+      in
+      let* () =
+        match Option.bind (json_field "ok" fields) json_bool_opt with
+        | Some true -> Ok ()
+        | Some false | None ->
+            let detail =
+              match Option.bind (json_field "detail" fields) json_string_opt with
+              | Some s when not (String.equal (String.trim s) "") -> s
+              | Some _ | None -> (
+                  match
+                    Option.bind (json_field "error" fields) json_string_opt
+                  with
+                  | Some s when not (String.equal (String.trim s) "") -> s
+                  | Some _ | None -> "image_generation_failed")
+            in
+            Error detail
+      in
+      let* raw_att_id =
+        match
+          Option.bind (json_field "attachment_id" fields) json_string_opt
+        with
+        | Some s -> Ok s
+        | None -> Error "image generator payload missing attachment_id"
+      in
+      (* Attachment_store.parse_id strips the "att_" prefix and returns the
+         validated bare 64-hex sha256, whereas url_of_id expects the full
+         "att_<64hex>" attachment id (see keeper_generate_image.ml:861). *)
+      let* _sha256 = Attachment_store.parse_id raw_att_id in
+      let cover_url = Attachment_store.url_of_id raw_att_id in
+      let* () =
+        if String.starts_with ~prefix:"/api/v1/attachments/att_" cover_url then
+          Ok ()
+        else Error "invalid generated attachment url"
+      in
+      let runtime_id =
+        match Option.bind (json_field "runtime_id" fields) json_string_opt with
+        | Some s when not (String.equal (String.trim s) "") -> s
+        | Some _ | None -> "unknown"
+      in
+      Ok (cover_url, runtime_id)
+  | Tool_result.Failed _ ->
+      let detail =
+        match
+          Safe_ops.parse_json_safe ~context:"keeper_generate_image"
+            exec.raw_output
+        with
+        | Ok (`Assoc fields) -> (
+            match Option.bind (json_field "error" fields) json_string_opt with
+            | Some code when not (String.equal (String.trim code) "") -> (
+                match
+                  Option.bind (json_field "detail" fields) json_string_opt
+                with
+                | Some msg when not (String.equal (String.trim msg) "") ->
+                    code ^ ": " ^ msg
+                | Some _ | None -> code)
+            | Some _ | None -> exec.raw_output)
+        | Ok
+            ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
+            | `List _ )
+        | Error _ ->
+            exec.raw_output
+      in
+      let trimmed = String.trim detail in
+      Error
+        (if String.equal trimmed "" then "image_generation_failed" else trimmed)
+  | Tool_result.Deferred _ -> Error "image_generation_deferred"
+
+let default_generate_lane_cover ~base_path ~prompt :
+    (string * string, string) result =
+  match (Eio_context.get_net_opt (), Eio_context.get_clock_opt ()) with
+  | None, _ | _, None -> Error "no_image_generator_available"
+  | Some net, Some clock -> (
+      if not (default_has_image_generator ()) then
+        Error "no_image_generator_available"
+      else
+        match Eio_guard.execution_context () with
+        | Eio_guard.Non_eio -> Error "no_image_generator_available"
+        | Eio_guard.Eio_fiber -> (
+            try
+              let exec =
+                Eio.Switch.run @@ fun sw ->
+                Keeper_generate_image.handle_with_outcome_for_owner ~base_path
+                  ~sw ~clock ~net ~owner_name:"patchbay-cover"
+                  ~args:
+                    (`Assoc
+                      [ ("prompt", `String prompt)
+                      ; ("aspect_ratio", `String "4:3")
+                      ; ("count", `Int 1)
+                      ])
+                  ()
+              in
+              parse_cover_execution_outcome exec
+            with
+            | Eio.Cancel.Cancelled _ as exn -> raise exn
+            | exn -> Error (Printexc.to_string exn)))
+
+let default_lane_cover_generator : lane_cover_generator =
+  {
+    is_available = default_has_image_generator;
+    generate = default_generate_lane_cover;
+  }
+
+let lane_cover_generator_override : lane_cover_generator option Atomic.t =
+  Atomic.make None
+
+let active_lane_cover_generator () =
+  match Atomic.get lane_cover_generator_override with
+  | Some gen -> gen
+  | None -> default_lane_cover_generator
+
+let with_lane_cover_generator_for_test (gen : lane_cover_generator) f =
+  let prev = Atomic.exchange lane_cover_generator_override (Some gen) in
+  Fun.protect
+    ~finally:(fun () -> Atomic.set lane_cover_generator_override prev)
+    f
+
 let load_snapshot ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) : snapshot_view =
   let base_path = config.base_path in
@@ -1228,141 +1366,6 @@ let load_snapshot ~(config : Workspace_utils.config)
        | _ -> false);
   }
 
-(* ------------------------------------------------------------------------- *)
-(* Credit-aware live AI lane cover generator                                 *)
-(* ------------------------------------------------------------------------- *)
-
-let default_has_image_generator () =
-  try Runtime_agent.image_generator_candidates () <> [] with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | _ -> false
-
-let parse_cover_execution_outcome (exec : Keeper_tool_execution.t) :
-    (string * string, string) result =
-  let ( let* ) = Result.bind in
-  match exec.disposition with
-  | Tool_result.Completed _ ->
-      let* json =
-        Safe_ops.parse_json_safe ~context:"keeper_generate_image"
-          exec.raw_output
-      in
-      let* fields =
-        match json_assoc_opt json with
-        | Some f -> Ok f
-        | None -> Error "image generator returned non-object payload"
-      in
-      let* () =
-        match Option.bind (json_field "ok" fields) json_bool_opt with
-        | Some true -> Ok ()
-        | Some false | None ->
-            let detail =
-              match Option.bind (json_field "detail" fields) json_string_opt with
-              | Some s when not (String.equal (String.trim s) "") -> s
-              | Some _ | None -> (
-                  match
-                    Option.bind (json_field "error" fields) json_string_opt
-                  with
-                  | Some s when not (String.equal (String.trim s) "") -> s
-                  | Some _ | None -> "image_generation_failed")
-            in
-            Error detail
-      in
-      let* raw_att_id =
-        match
-          Option.bind (json_field "attachment_id" fields) json_string_opt
-        with
-        | Some s -> Ok s
-        | None -> Error "image generator payload missing attachment_id"
-      in
-      let* att_id = Attachment_store.parse_id raw_att_id in
-      let cover_url = Attachment_store.url_of_id att_id in
-      let* () =
-        if String.starts_with ~prefix:"/api/v1/attachments/" cover_url then
-          Ok ()
-        else Error "invalid generated attachment url"
-      in
-      let runtime_id =
-        match Option.bind (json_field "runtime_id" fields) json_string_opt with
-        | Some s when not (String.equal (String.trim s) "") -> s
-        | Some _ | None -> "unknown"
-      in
-      Ok (cover_url, runtime_id)
-  | Tool_result.Failed _ ->
-      let detail =
-        match
-          Safe_ops.parse_json_safe ~context:"keeper_generate_image"
-            exec.raw_output
-        with
-        | Ok (`Assoc fields) -> (
-            match Option.bind (json_field "error" fields) json_string_opt with
-            | Some code when not (String.equal (String.trim code) "") -> (
-                match
-                  Option.bind (json_field "detail" fields) json_string_opt
-                with
-                | Some msg when not (String.equal (String.trim msg) "") ->
-                    code ^ ": " ^ msg
-                | Some _ | None -> code)
-            | Some _ | None -> exec.raw_output)
-        | Ok
-            ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
-            | `List _ )
-        | Error _ ->
-            exec.raw_output
-      in
-      let trimmed = String.trim detail in
-      Error
-        (if String.equal trimmed "" then "image_generation_failed" else trimmed)
-  | Tool_result.Deferred _ -> Error "image_generation_deferred"
-
-let default_generate_lane_cover ~base_path ~prompt :
-    (string * string, string) result =
-  match (Eio_context.get_net_opt (), Eio_context.get_clock_opt ()) with
-  | None, _ | _, None -> Error "no_image_generator_available"
-  | Some net, Some clock -> (
-      if not (default_has_image_generator ()) then
-        Error "no_image_generator_available"
-      else
-        match Eio_guard.execution_context () with
-        | Eio_guard.Non_eio -> Error "no_image_generator_available"
-        | Eio_guard.Eio_fiber -> (
-            try
-              let exec =
-                Eio.Switch.run @@ fun sw ->
-                Keeper_generate_image.handle_with_outcome_for_owner ~base_path
-                  ~sw ~clock ~net ~owner_name:"patchbay-cover"
-                  ~args:
-                    (`Assoc
-                      [ ("prompt", `String prompt)
-                      ; ("aspect_ratio", `String "4:3")
-                      ; ("count", `Int 1)
-                      ])
-                  ()
-              in
-              parse_cover_execution_outcome exec
-            with
-            | Eio.Cancel.Cancelled _ as exn -> raise exn
-            | exn -> Error (Printexc.to_string exn)))
-
-let default_lane_cover_generator : lane_cover_generator =
-  {
-    is_available = default_has_image_generator;
-    generate = default_generate_lane_cover;
-  }
-
-let lane_cover_generator_override : lane_cover_generator option Atomic.t =
-  Atomic.make None
-
-let active_lane_cover_generator () =
-  match Atomic.get lane_cover_generator_override with
-  | Some gen -> gen
-  | None -> default_lane_cover_generator
-
-let with_lane_cover_generator_for_test (gen : lane_cover_generator) f =
-  let prev = Atomic.exchange lane_cover_generator_override (Some gen) in
-  Fun.protect
-    ~finally:(fun () -> Atomic.set lane_cover_generator_override prev)
-    f
-
 let sanitize_prompt_fragment raw =
   let buf = Buffer.create (String.length raw) in
   let prev_space = ref true in
@@ -1449,7 +1452,7 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype
           let config_root = config_root_of config in
           let scrub reason =
             sanitize_host_paths ~base_path:config.base_path ~config_root
-              ~access:Lane_addon_sources.Keeper_runtime reason
+              ~access:Lane_addon_sources.Unauthenticated reason
           in
           match gen.generate ~base_path:config.base_path ~prompt with
           | Ok (cover_url, runtime_id) ->

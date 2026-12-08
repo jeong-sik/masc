@@ -132,8 +132,15 @@ let capability_ids_of_inspect text =
 ;;
 
 (* The kind [muse plugins inspect] gives a plugin's skills among its
-   effective capabilities; its commands have the kind [command]. *)
-let skill_kind = "skill"
+   effective capabilities; its commands have the kind [command].
+   Parsed once to a closed sum; downstream branches on the sum. *)
+type capability_kind =
+  | Skill_kind
+  | Other_capability_kind of string
+
+let capability_kind_of_string = function
+  | "skill" -> Skill_kind
+  | other -> Other_capability_kind other
 
 let skill_ids_of_inspect text =
   let* json = parse_json text in
@@ -142,10 +149,15 @@ let skill_ids_of_inspect text =
     read_each
       ~list_name:"effective_capabilities"
       (fun capability ->
-         match string_field "kind" capability, non_empty_string (field "stable_id" capability) with
-         | None, (Some _ | None) -> Error "has no string kind"
-         | Some _, None -> Error "has no non-empty string stable_id"
-         | Some kind, Some id -> Ok (if String.equal kind skill_kind then Some id else None))
+         match string_field "kind" capability with
+         | None -> Error "has no string kind"
+         | Some kind ->
+           (match non_empty_string (field "stable_id" capability) with
+            | None -> Error "has no non-empty string stable_id"
+            | Some id ->
+              (match capability_kind_of_string kind with
+               | Skill_kind -> Ok (Some id)
+               | Other_capability_kind _ -> Ok None)))
       capabilities
   in
   Ok (List.filter_map Fun.id skill_ids)

@@ -950,6 +950,22 @@ type tool_call_wire =
   ; locations : string list
   }
 
+(* The structured proxy name Antigravity carries for its MCP call.
+   Downstream branches on the closed sum, never on the wire string. *)
+type antigravity_proxy_call =
+  | Call_mcp_tool
+  | Not_call_mcp_tool
+
+let call_mcp_tool_name = "call_mcp_tool"
+
+let antigravity_proxy_call_of_wire (wire : tool_call_wire) : antigravity_proxy_call =
+  let candidate =
+    match wire.meta_tool_name with
+    | Some _ as candidate -> candidate
+    | None -> (match wire.name with Some _ as candidate -> candidate | None -> wire.title)
+  in
+  match candidate with Some name when String.equal name call_mcp_tool_name -> Call_mcp_tool | _ -> Not_call_mcp_tool
+
 let grok_tool_meta_key = "x.ai/tool"
 
 (* The native tool through which Grok Build calls an MCP tool. *)
@@ -1458,16 +1474,10 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
     in
     Native_tool { name; kind = wire.kind; locations = wire.locations }
   in
-  (* 1. Structured MCP proxy call (Antigravity [call_mcp_tool] carrying
-        explicit [ServerName]/[server_name]/[mcp_server] and
-        [ToolName]/[tool_name]/[name] in [rawInput]/[args]). *)
-  let is_call_mcp_tool =
-    match wire.meta_tool_name, wire.name, wire.title with
-    | Some "call_mcp_tool", _, _ -> true
-    | None, Some "call_mcp_tool", _ -> true
-    | None, None, Some "call_mcp_tool" -> true
-    | _ -> false
-  in
+  (* The proxy name Antigravity carries for its structured MCP call.
+     Parsed once to a closed sum; downstream branches never compare the
+     wire string again. *)
+  let is_call_mcp_tool = antigravity_proxy_call_of_wire wire = Call_mcp_tool in
   (* 0. Grok Build's [use_tool] (see the Grok_build profile): the host names
         the MCP tool as [<server>__<tool>] in [rawInput.tool_name]. Only a
         frame whose [_meta."x.ai/tool".name] is [use_tool] and only under a
@@ -1484,7 +1494,9 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
         ({!parse_tool_call_wire}); Grok sends the last. *)
   let is_grok_use_tool =
     driver_allows_mcp_syntax driver Grok_use_tool_wrapper
-    && Option.equal String.equal wire.meta_tool_name (Some grok_use_tool_name)
+    && (match wire.meta_tool_name with
+        | Some name -> Runtime_grok_home.host_tool_of_name name = Some Runtime_grok_home.Use_tool
+        | None -> false)
   in
   (* -1. A host tool that touches only the host's own session: Grok Build's
          plan list and its MCP tool search, named in [_meta."x.ai/tool"]

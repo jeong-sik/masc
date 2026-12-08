@@ -681,6 +681,7 @@ type memoized_keeper_groups = {
   mkg_snapshot : keeper_groups_snapshot;
   mkg_named : keeper_group_row StringMap.t;
   mkg_ungrouped : keeper_group_row option;
+  mkg_by_keeper : keeper_group_row StringMap.t;
 }
 
 let memo_load_observer : (string -> unit) option Atomic.t = Atomic.make None
@@ -722,6 +723,7 @@ type live_ctx = {
   goal_verification_runs_cache :
     Goal_verification_run_registry.row list option ref;
   keeper_groups_cache : memoized_keeper_groups option ref;
+  entity_edge_resolutions : int ref;
 }
 
 type ctx =
@@ -1314,7 +1316,23 @@ let make_live_ctx ~(config : Workspace_utils.config) ?caller ?read_cache_stats (
       verification_runs_cache = ref None;
       goal_verification_runs_cache = ref None;
       keeper_groups_cache = ref None;
+      entity_edge_resolutions = ref 0;
     }
+
+let max_entity_edge_resolutions = 2000
+
+let consume_entity_edge_budget (live : live_ctx) (count : int) :
+    (unit, string) result =
+  let charge = max 1 count in
+  let next = !(live.entity_edge_resolutions) + charge in
+  if next > max_entity_edge_resolutions then
+    Error
+      (Printf.sprintf
+         "GraphQL entity edge resolution limit exceeded (max %d per request)"
+         max_entity_edge_resolutions)
+  else (
+    live.entity_edge_resolutions := next;
+    Ok ())
 
 let load_goals_memoized (live : live_ctx) :
     (memoized_goals, Goal_store.unavailable) result =
@@ -1368,15 +1386,23 @@ let load_keeper_groups_memoized (live : live_ctx) : memoized_keeper_groups =
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
             load_keeper_groups_snapshot live.workspace_config)
       in
-      let mkg_named, mkg_ungrouped =
+      let mkg_named, mkg_ungrouped, mkg_by_keeper =
         List.fold_left
-          (fun (named, ungrouped) (g : keeper_group_row) ->
-            match g.group_name with
-            | Some name -> (StringMap.add name g named, ungrouped)
-            | None -> (named, Some g))
-          (StringMap.empty, None) mkg_snapshot.groups
+          (fun (named, ungrouped, by_keeper) (g : keeper_group_row) ->
+            let named, ungrouped =
+              match g.group_name with
+              | Some name -> (StringMap.add name g named, ungrouped)
+              | None -> (named, Some g)
+            in
+            let by_keeper =
+              List.fold_left
+                (fun acc keeper_name -> StringMap.add keeper_name g acc)
+                by_keeper g.keepers
+            in
+            (named, ungrouped, by_keeper))
+          (StringMap.empty, None, StringMap.empty) mkg_snapshot.groups
       in
-      { mkg_snapshot; mkg_named; mkg_ungrouped })
+      { mkg_snapshot; mkg_named; mkg_ungrouped; mkg_by_keeper })
 
 let ordered_seconds start finish =
   match start, finish with
@@ -1448,6 +1474,16 @@ let authorize (ctx : ctx) (perm : Masc_domain.permission) =
            (match Auth_gate.holds caller perm with
             | Ok _ -> Ok live
             | Error reason -> Error (Auth_gate.reason_to_string reason)))
+
+let authorize_entry (ctx : ctx) ~parent ~field =
+  match
+    List.find_opt
+      (fun (p, f, _) -> String.equal p parent && String.equal f field)
+      field_permissions
+  with
+  | None ->
+      Error (Printf.sprintf "Missing permission declaration for %s.%s" parent field)
+  | Some (_, _, perm) -> authorize ctx perm
 
 let require_live = function
   | Introspection_only -> failwith "unreachable in introspection context"
@@ -2030,131 +2066,1059 @@ let activity_as_observed =
 let activity_as_unavailable =
   Schema.add_type goal_activity_typ goal_activity_unavailable_typ
 
-let goal_typ =
-  Schema.obj (node_type_name Goal_node)
+(* ------------------------------------------------------------------------- *)
+(* Relay Cursor Connections (https://relay.dev/graphql/connections.htm)      *)
+(* ------------------------------------------------------------------------- *)
+
+let page_info_typ : (ctx, Graphql_relay_connection.page_info option) Schema.typ
+    =
+  Schema.obj "PageInfo"
     ~fields:
-      [ Schema.field "id"
-          ~typ:(Schema.non_null Schema.guid)
+      [ Schema.field "hasNextPage"
+          ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) ->
-            encode_global_id Goal_node g.id)
-      ; Schema.field "goalId"
-          ~typ:(Schema.non_null Schema.string)
+          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
+            p.has_next_page)
+      ; Schema.field "hasPreviousPage"
+          ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> g.id)
-      ; Schema.field "criterionRevision"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> g.criterion_revision)
-      ; Schema.field "title"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> g.title)
-      ; Schema.field "measure"
-          ~typ:(Schema.non_null goal_measure_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> wrap_goal_measure g.measure)
-      ; Schema.field "procedure"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> g.procedure)
-      ; Schema.field "dueDate"
+          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
+            p.has_previous_page)
+      ; Schema.field "startCursor"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> g.due_date)
-      ; Schema.field "priority"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> g.priority)
-      ; Schema.field "phase"
-          ~typ:(Schema.non_null goal_phase_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> g.phase)
-      ; Schema.field "lastReviewNote"
+          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
+            p.start_cursor)
+      ; Schema.field "endCursor"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> g.last_review_note)
-      ; Schema.field "lastReviewAt"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> g.last_review_at)
-      ; Schema.field "createdAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> g.created_at)
-      ; Schema.field "updatedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : Goal_store.goal) -> g.updated_at)
-      ; Schema.field "criterionReview"
-          ~typ:(Schema.non_null goal_criterion_review_typ)
-          ~args:Arg.[]
-          ~resolve:(fun info (g : Goal_store.goal) ->
-            let live = require_live info.ctx in
-            (Lazy.force live.criterion_review_lookup) g)
-      ; Schema.field "verification"
-          ~typ:(Schema.non_null goal_verification_result_typ)
-          ~args:Arg.[]
-          ~resolve:(fun info (g : Goal_store.goal) ->
-            let live = require_live info.ctx in
-            match (Lazy.force live.verification_lookup) g with
-            | Ok view -> verif_as_record view
-            | Error detail -> verif_as_error detail)
-      ; Schema.io_field "linkedTaskCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun info (g : Goal_store.goal) ->
-            let live = require_live info.ctx in
-            Result.map
-              (fun table -> (links_for_goal table g.id).summary.total)
-              (Lazy.force live.goal_links_lookup))
-      ; Schema.io_field "linkedTaskSummary"
-          ~typ:(Schema.non_null goal_linked_task_summary_typ)
-          ~args:Arg.[]
-          ~resolve:(fun info (g : Goal_store.goal) ->
-            let live = require_live info.ctx in
-            Result.map
-              (fun table -> (links_for_goal table g.id).summary)
-              (Lazy.force live.goal_links_lookup))
-      ; Schema.io_field "linkedTasks"
-          ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null goal_linked_task_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun info (g : Goal_store.goal) ->
-            let live = require_live info.ctx in
-            Result.map
-              (fun table -> (links_for_goal table g.id).linked_task_views)
-              (Lazy.force live.goal_links_lookup))
-      ; Schema.io_field "pendingApprovalCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun info (g : Goal_store.goal) ->
-            let live = require_live info.ctx in
-            Result.map
-              (fun table -> (links_for_goal table g.id).pending_approval_count)
-              (Lazy.force live.goal_links_lookup))
-      ; Schema.io_field "linkedKeeperNames"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun info (g : Goal_store.goal) ->
-            let live = require_live info.ctx in
-            Result.map
-              (fun table -> (links_for_goal table g.id).linked_keeper_names)
-              (Lazy.force live.goal_links_lookup))
-      ; Schema.io_field "activity"
-          ~typ:(Schema.non_null goal_activity_typ)
-          ~args:Arg.[]
-          ~resolve:(fun info (g : Goal_store.goal) ->
-            let live = require_live info.ctx in
-            Result.map
-              (fun lookup ->
-                match lookup g with
-                | Activity_observed obs -> activity_as_observed obs
-                | Activity_unavailable -> activity_as_unavailable ())
-              (Lazy.force live.goal_activity_lookup))
+          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
+            p.end_cursor)
       ]
 
+let encode_float_bits_hex (value : float) : string =
+  let normalized = if value = 0.0 then 0.0 else value in
+  Printf.sprintf "%016Lx" (Int64.bits_of_float normalized)
+
+let is_lower_hex_char = function
+  | '0' .. '9' | 'a' .. 'f' -> true
+  | _ -> false
+
+let decode_float_bits_hex (hex : string) : (float, string) result =
+  if String.length hex <> 16 || not (String.for_all is_lower_hex_char hex) then
+    Error "Invalid float cursor timestamp"
+  else
+    match Int64.of_string_opt ("0x" ^ hex) with
+    | None -> Error "Invalid float cursor timestamp"
+    | Some bits ->
+        let value = Int64.float_of_bits bits in
+        if not (Float.is_finite value) then
+          Error "Non-finite float cursor timestamp"
+        else if value = 0.0 && not (String.equal hex "0000000000000000") then
+          Error "Non-canonical negative zero cursor timestamp"
+        else Ok value
+
+let make_timed_id_key_codec ~prefix :
+    (float * string) Graphql_relay_connection.key_codec =
+  {
+    prefix;
+    encode_key =
+      (fun (started_at, id) -> encode_float_bits_hex started_at ^ ":" ^ id);
+    decode_key =
+      (fun raw ->
+        match String.index_opt raw ':' with
+        | None -> Error (Printf.sprintf "Missing %s cursor separator" prefix)
+        | Some sep ->
+            let hex = String.sub raw 0 sep in
+            let id = String.sub raw (sep + 1) (String.length raw - sep - 1) in
+            if String.length id = 0 then
+              Error (Printf.sprintf "Empty %s cursor id" prefix)
+            else
+              (match decode_float_bits_hex hex with
+               | Error _ as err -> err
+               | Ok started_at -> Ok (started_at, id)));
+    equal_key =
+      (fun (t1, id1) (t2, id2) ->
+        Float.compare t1 t2 = 0 && String.equal id1 id2);
+    compare_key =
+      (fun (t1, id1) (t2, id2) ->
+        match Float.compare t2 t1 with
+        | 0 -> String.compare id2 id1
+        | order -> order);
+  }
+
+let map_connection_nodes (f : 'a -> 'b)
+    (conn : 'a Graphql_relay_connection.connection) :
+    'b Graphql_relay_connection.connection =
+  {
+    conn with
+    edges =
+      List.map
+        (fun (e : 'a Graphql_relay_connection.edge) ->
+          { Graphql_relay_connection.node = f e.node; cursor = e.cursor })
+        conn.edges;
+  }
+
+let make_connection_typ ~prefix ?total_count_doc
+    (node_typ : (ctx, 'a option) Schema.typ) :
+    (ctx, 'a Graphql_relay_connection.connection option) Schema.typ =
+  let edge_typ : (ctx, 'a Graphql_relay_connection.edge option) Schema.typ =
+    Schema.obj (prefix ^ "Edge")
+      ~fields:
+        [ Schema.field "cursor"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (e : 'a Graphql_relay_connection.edge) -> e.cursor)
+        ; Schema.field "node"
+            ~typ:(Schema.non_null node_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (e : 'a Graphql_relay_connection.edge) -> e.node)
+        ]
+  in
+  Schema.obj (prefix ^ "Connection")
+    ~fields:
+      [ Schema.field "edges"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null edge_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
+            c.edges)
+      ; Schema.field "pageInfo"
+          ~typ:(Schema.non_null page_info_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
+            c.page_info)
+      ; Schema.field "totalCount" ?doc:total_count_doc
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
+            c.total_count)
+      ]
+
+let keyset_connection_field ~doc ~name ~codec ~key_of ~map_node
+    ~(conn_typ : (ctx, 'b Graphql_relay_connection.connection option) Schema.typ)
+    ~(items : 'src -> 'a list) : (ctx, 'src) Schema.field =
+  Schema.io_field ~doc name
+    ~typ:(Schema.non_null conn_typ)
+    ~args:
+      Arg.
+        [ Arg.arg "first" ~typ:Arg.int
+        ; Arg.arg "after" ~typ:Arg.string
+        ; Arg.arg "last" ~typ:Arg.int
+        ; Arg.arg "before" ~typ:Arg.string
+        ]
+    ~resolve:(fun _ (src : 'src) first after last before ->
+      Result.map (map_connection_nodes map_node)
+        (Graphql_relay_connection.slice_by_key ~codec ~key_of ?first ?after
+           ?last ?before (items src)))
+
+(* ------------------------------------------------------------------------- *)
+(* Verification run & Task leaf types (shared by Schema.fix entity graph)    *)
+(* ------------------------------------------------------------------------- *)
+
+type verification_run_completed_view = {
+  vr_outcome : Verification_run_registry.outcome;
+  vr_evaluator_runtime : string option;
+  vr_elapsed_seconds : float;
+  vr_tools : Verification_run_registry.tool_observation list;
+}
+
+type verification_runs_snapshot = {
+  vr_generated_at : string;
+  vr_runs : Verification_run_registry.run list;
+}
+
+let verification_tool_disposition_typ =
+  Schema.enum "VerificationToolDisposition"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (verification_tool_disposition_name v) ~value:v)
+         all_of_verification_tool_disposition)
+
+let verification_infrastructure_stage_typ =
+  Schema.enum "VerificationInfrastructureStage"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value
+             (verification_infrastructure_stage_name v)
+             ~value:v)
+         all_of_verification_infrastructure_stage)
+
+let verification_tool_observation_typ =
+  Schema.obj "VerificationToolObservation"
+    ~fields:
+      [ Schema.field "toolName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            t.tool_name)
+      ; Schema.field "inputJson"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            Yojson.Safe.to_string t.input)
+      ; Schema.field "disposition"
+          ~typ:(Schema.non_null verification_tool_disposition_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            verification_tool_disposition_of t.disposition)
+      ; Schema.field "outputExcerpt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            t.output_excerpt)
+      ; Schema.field "outputTruncated"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            t.output_truncated)
+      ; Schema.field "durationMs"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            t.duration_ms)
+      ; Schema.field "finishedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
+            t.finished_at)
+      ]
+
+let string_field_obj type_name field_name =
+  Schema.obj type_name
+    ~fields:
+      [ Schema.field field_name
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ value -> value)
+      ]
+
+let verification_outcome_approved_typ =
+  string_field_obj "VerificationOutcomeApproved" "reason"
+
+let verification_outcome_rejected_typ =
+  string_field_obj "VerificationOutcomeRejected" "reason"
+
+let verification_outcome_infrastructure_unavailable_typ =
+  Schema.obj "VerificationOutcomeInfrastructureUnavailable"
+    ~fields:
+      [ Schema.field "stage"
+          ~typ:(Schema.non_null verification_infrastructure_stage_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (stage, _detail) -> stage)
+      ; Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_stage, detail) -> detail)
+      ]
+
+let verification_outcome_not_reviewed_typ =
+  Schema.obj "VerificationOutcomeNotReviewed"
+    ~fields:
+      [ Schema.field "gate"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (gate, _detail) -> gate)
+      ; Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_gate, detail) -> detail)
+      ]
+
+let verification_outcome_commit_failed_typ =
+  string_field_obj "VerificationOutcomeCommitFailed" "detail"
+
+let verification_outcome_execution_pending_typ =
+  string_field_obj "VerificationOutcomeExecutionPending" "detail"
+
+let verification_outcome_execution_repair_required_typ =
+  string_field_obj "VerificationOutcomeExecutionRepairRequired" "detail"
+
+let verification_outcome_raised_typ =
+  string_field_obj "VerificationOutcomeRaised" "detail"
+
+let verification_outcome_review_cancelled_typ =
+  string_field_obj "VerificationOutcomeReviewCancelled" "detail"
+
+let verification_outcome_superseded_typ =
+  string_field_obj "VerificationOutcomeSuperseded" "authority"
+
+let verification_outcome_typ :
+    (ctx, [ `VerificationOutcome ]) Schema.abstract_typ =
+  Schema.union "VerificationOutcome"
+
+let vo_as_approved =
+  Schema.add_type verification_outcome_typ verification_outcome_approved_typ
+
+let vo_as_commit_failed =
+  Schema.add_type verification_outcome_typ verification_outcome_commit_failed_typ
+
+let vo_as_execution_pending =
+  Schema.add_type verification_outcome_typ
+    verification_outcome_execution_pending_typ
+
+let vo_as_execution_repair_required =
+  Schema.add_type verification_outcome_typ
+    verification_outcome_execution_repair_required_typ
+
+let vo_as_infrastructure_unavailable =
+  Schema.add_type verification_outcome_typ
+    verification_outcome_infrastructure_unavailable_typ
+
+let vo_as_not_reviewed =
+  Schema.add_type verification_outcome_typ verification_outcome_not_reviewed_typ
+
+let vo_as_raised =
+  Schema.add_type verification_outcome_typ verification_outcome_raised_typ
+
+let vo_as_rejected =
+  Schema.add_type verification_outcome_typ verification_outcome_rejected_typ
+
+let vo_as_review_cancelled =
+  Schema.add_type verification_outcome_typ
+    verification_outcome_review_cancelled_typ
+
+let vo_as_superseded =
+  Schema.add_type verification_outcome_typ verification_outcome_superseded_typ
+
+let wrap_verification_outcome = function
+  | Verification_run_registry.Approved { reason } -> vo_as_approved reason
+  | Verification_run_registry.Rejected { reason } -> vo_as_rejected reason
+  | Verification_run_registry.Infrastructure_unavailable { stage; detail } ->
+      vo_as_infrastructure_unavailable
+        (verification_infrastructure_stage_of stage, detail)
+  | Verification_run_registry.Not_reviewed { gate; detail } ->
+      vo_as_not_reviewed (gate, detail)
+  | Verification_run_registry.Commit_failed { detail } ->
+      vo_as_commit_failed detail
+  | Verification_run_registry.Execution_pending { detail } ->
+      vo_as_execution_pending detail
+  | Verification_run_registry.Execution_repair_required { detail } ->
+      vo_as_execution_repair_required detail
+  | Verification_run_registry.Raised { detail } -> vo_as_raised detail
+  | Verification_run_registry.Review_cancelled { detail } ->
+      vo_as_review_cancelled detail
+  | Verification_run_registry.Superseded_by { authority } ->
+      vo_as_superseded authority
+
+let verification_run_running_typ =
+  Schema.obj "VerificationRunRunning"
+    ~fields:
+      [ Schema.field "running"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let verification_run_completed_typ =
+  Schema.obj "VerificationRunCompleted"
+    ~fields:
+      [ Schema.field "outcome"
+          ~typ:(Schema.non_null verification_outcome_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : verification_run_completed_view) ->
+            wrap_verification_outcome c.vr_outcome)
+      ; Schema.field "evaluatorRuntime"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : verification_run_completed_view) ->
+            c.vr_evaluator_runtime)
+      ; Schema.field "elapsedSeconds"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : verification_run_completed_view) ->
+            c.vr_elapsed_seconds)
+      ; Schema.field "tools"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null verification_tool_observation_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : verification_run_completed_view) -> c.vr_tools)
+      ]
+
+let verification_run_state_typ :
+    (ctx, [ `VerificationRunState ]) Schema.abstract_typ =
+  Schema.union "VerificationRunState"
+
+let vr_state_as_completed =
+  Schema.add_type verification_run_state_typ verification_run_completed_typ
+
+let vr_state_as_running =
+  Schema.add_type verification_run_state_typ verification_run_running_typ
+
+type task_claimed_view = {
+  tc_assignee : string;
+  tc_claimed_at : string;
+}
+
+type task_in_progress_view = {
+  tip_assignee : string;
+  tip_started_at : string;
+}
+
+type task_awaiting_verification_view = {
+  tav_assignee : string;
+  tav_started_at : string;
+  tav_submitted_at : string;
+  tav_verification_id : string;
+}
+
+type task_done_view = {
+  td_assignee : string;
+  td_completed_at : string;
+  td_notes : string option;
+}
+
+type task_cancelled_view = {
+  tcan_cancelled_by : string;
+  tcan_cancelled_at : string;
+  tcan_reason : string option;
+}
+
+type tasks_snapshot = {
+  ts_generated_at : string;
+  ts_tasks : Masc_domain.task list;
+  ts_backlog : task_backlog_counts;
+}
+
+let task_todo_typ =
+  Schema.obj "TaskTodo"
+    ~fields:
+      [ Schema.field "todo"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let task_claimed_typ =
+  Schema.obj "TaskClaimed"
+    ~fields:
+      [ Schema.field "assignee"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_assignee)
+      ; Schema.field "claimedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_claimed_at)
+      ]
+
+let task_in_progress_typ =
+  Schema.obj "TaskInProgress"
+    ~fields:
+      [ Schema.field "assignee"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_assignee)
+      ; Schema.field "startedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_started_at)
+      ]
+
+let task_done_typ =
+  Schema.obj "TaskDone"
+    ~fields:
+      [ Schema.field "assignee"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_done_view) -> v.td_assignee)
+      ; Schema.field "completedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_done_view) -> v.td_completed_at)
+      ; Schema.field "notes"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_done_view) -> v.td_notes)
+      ]
+
+let task_cancelled_typ =
+  Schema.obj "TaskCancelled"
+    ~fields:
+      [ Schema.field "cancelledBy"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_cancelled_view) -> v.tcan_cancelled_by)
+      ; Schema.field "cancelledAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_cancelled_view) -> v.tcan_cancelled_at)
+      ; Schema.field "reason"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_cancelled_view) -> v.tcan_reason)
+      ]
+
+let task_lifecycle_typ : (ctx, [ `TaskLifecycle ]) Schema.abstract_typ =
+  Schema.union "TaskLifecycle"
+
+let lifecycle_as_todo = Schema.add_type task_lifecycle_typ task_todo_typ
+let lifecycle_as_claimed = Schema.add_type task_lifecycle_typ task_claimed_typ
+
+let lifecycle_as_in_progress =
+  Schema.add_type task_lifecycle_typ task_in_progress_typ
+
+let lifecycle_as_done = Schema.add_type task_lifecycle_typ task_done_typ
+
+let lifecycle_as_cancelled =
+  Schema.add_type task_lifecycle_typ task_cancelled_typ
+
+let task_contract_typ =
+  Schema.obj "TaskContract"
+    ~fields:
+      [ Schema.field "completionContract"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
+            c.completion_contract)
+      ; Schema.field "requiredEvidence"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Masc_domain.task_contract) -> c.required_evidence)
+      ; Schema.field "inspectGateEvidence"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
+            c.inspect_gate_evidence)
+      ; Schema.field "verifyGateEvidence"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
+            c.verify_gate_evidence)
+      ]
+
+let task_key_codec : (string * string) Graphql_relay_connection.key_codec =
+  {
+    prefix = "Task";
+    encode_key =
+      (fun (created_at, task_id) ->
+        Base64.encode_string created_at ^ ":" ^ task_id);
+    decode_key =
+      (fun raw ->
+        match String.index_opt raw ':' with
+        | None -> Error "Missing Task cursor separator"
+        | Some sep ->
+            let b64_ts = String.sub raw 0 sep in
+            let task_id =
+              String.sub raw (sep + 1) (String.length raw - sep - 1)
+            in
+            if String.length task_id = 0 then Error "Empty Task cursor id"
+            else
+              (match Base64.decode b64_ts with
+               | Error _ -> Error "Invalid Task cursor timestamp"
+               | Ok created_at -> Ok (created_at, task_id)));
+    equal_key =
+      (fun (c1, id1) (c2, id2) ->
+        String.equal c1 c2 && String.equal id1 id2);
+    compare_key =
+      (fun (c1, id1) (c2, id2) ->
+        match String.compare c2 c1 with
+        | 0 -> String.compare id2 id1
+        | order -> order);
+  }
+
+let sort_tasks_for_connection (tasks : Masc_domain.task list) :
+    Masc_domain.task list =
+  List.sort
+    (fun (a : Masc_domain.task) (b : Masc_domain.task) ->
+      task_key_codec.compare_key (a.created_at, a.id) (b.created_at, b.id))
+    tasks
+
+(* ------------------------------------------------------------------------- *)
+(* Mutually recursive entity graph (Goal <-> Task <-> VerificationRun)       *)
+(* ------------------------------------------------------------------------- *)
+
+type entity_graph_types = {
+  eg_goal_typ : (ctx, Goal_store.goal option) Schema.typ;
+  eg_task_typ : (ctx, Masc_domain.task option) Schema.typ;
+  eg_task_connection_typ :
+    (ctx, Masc_domain.task Graphql_relay_connection.connection option) Schema.typ;
+  eg_verification_run_typ :
+    (ctx, Verification_run_registry.run option) Schema.typ;
+}
+
+(* Goal, Task, TaskConnection, and VerificationRun fields are defined inside
+   this [Schema.fix] block so their cross-entity edges can reference one
+   another without cycles. *)
+let entity_graph : entity_graph_types =
+  Schema.fix (fun recurse ->
+      let task_awaiting_verification_typ =
+        recurse.obj "TaskAwaitingVerification" ~fields:(fun self ->
+            [ Schema.field "assignee"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_awaiting_verification_view) ->
+                  v.tav_assignee)
+            ; Schema.field "startedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_awaiting_verification_view) ->
+                  v.tav_started_at)
+            ; Schema.field "submittedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_awaiting_verification_view) ->
+                  v.tav_submitted_at)
+            ; Schema.field "verificationId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_awaiting_verification_view) ->
+                  v.tav_verification_id)
+            ; Schema.io_field "verificationRun"
+                ~typ:self.eg_verification_run_typ
+                ~args:Arg.[]
+                ~resolve:(fun info (v : task_awaiting_verification_view) ->
+                  match
+                    authorize_entry info.ctx ~parent:"Node"
+                      ~field:(node_type_name Verification_run_node)
+                  with
+                  | Error msg -> Error msg
+                  | Ok live ->
+                      (match consume_entity_edge_budget live 1 with
+                       | Error msg -> Error msg
+                       | Ok () ->
+                           let vr = load_verification_runs_memoized live in
+                           Ok (StringMap.find_opt v.tav_verification_id vr.mvr_by_id)))
+            ])
+      in
+      let lifecycle_as_awaiting_verification =
+        Schema.add_type task_lifecycle_typ task_awaiting_verification_typ
+      in
+      let wrap_task_lifecycle = function
+        | Masc_domain.Todo -> lifecycle_as_todo ()
+        | Masc_domain.Claimed { assignee; claimed_at } ->
+            lifecycle_as_claimed
+              { tc_assignee = assignee; tc_claimed_at = claimed_at }
+        | Masc_domain.InProgress { assignee; started_at } ->
+            lifecycle_as_in_progress
+              { tip_assignee = assignee; tip_started_at = started_at }
+        | Masc_domain.AwaitingVerification
+            { assignee; started_at; submitted_at; verification_id } ->
+            lifecycle_as_awaiting_verification
+              {
+                tav_assignee = assignee;
+                tav_started_at = started_at;
+                tav_submitted_at = submitted_at;
+                tav_verification_id = verification_id;
+              }
+        | Masc_domain.Done { assignee; completed_at; notes } ->
+            lifecycle_as_done
+              {
+                td_assignee = assignee;
+                td_completed_at = completed_at;
+                td_notes = notes;
+              }
+        | Masc_domain.Cancelled { cancelled_by; cancelled_at; reason } ->
+            lifecycle_as_cancelled
+              {
+                tcan_cancelled_by = cancelled_by;
+                tcan_cancelled_at = cancelled_at;
+                tcan_reason = reason;
+              }
+      in
+      let eg_task_typ =
+        recurse.obj (node_type_name Task_node) ~fields:(fun self ->
+            [ Schema.field "id"
+                ~typ:(Schema.non_null Schema.guid)
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) ->
+                  encode_global_id Task_node t.id)
+            ; Schema.field "taskId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) -> t.id)
+            ; Schema.field "title"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) -> t.title)
+            ; Schema.field "description"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) -> t.description)
+            ; Schema.field "priority"
+                ~typ:(Schema.non_null Schema.int)
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) -> t.priority)
+            ; Schema.field "createdAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) -> t.created_at)
+            ; Schema.field "lastTransitionAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) ->
+                  Masc_domain.task_last_transition_at t)
+            ; Schema.io_field "goalId"
+                ~typ:Schema.string
+                ~args:Arg.[]
+                ~resolve:(fun info (t : Masc_domain.task) ->
+                  let live = require_live info.ctx in
+                  Result.map
+                    (fun task_goal_map ->
+                      match
+                        Workspace_goal_index.goals_for_task_in_map
+                          task_goal_map ~task_id:t.id
+                      with
+                      | goal_id :: _ -> Some goal_id
+                      | [] -> None)
+                    (load_task_goal_map_memoized live))
+            ; Schema.field "lifecycle"
+                ~typ:(Schema.non_null task_lifecycle_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) ->
+                  wrap_task_lifecycle t.task_status)
+            ; Schema.field "contract"
+                ~typ:task_contract_typ
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) -> t.contract)
+            ; Schema.io_field "goal"
+                ~typ:self.eg_goal_typ
+                ~args:Arg.[]
+                ~resolve:(fun info (t : Masc_domain.task) ->
+                  match
+                    authorize_entry info.ctx ~parent:"Node"
+                      ~field:(node_type_name Goal_node)
+                  with
+                  | Error msg -> Error msg
+                  | Ok live ->
+                      (match consume_entity_edge_budget live 1 with
+                       | Error msg -> Error msg
+                       | Ok () ->
+                           (match load_task_goal_map_memoized live with
+                            | Error detail -> Error detail
+                            | Ok task_goal_map ->
+                                (match
+                                   Workspace_goal_index.goals_for_task_in_map
+                                     task_goal_map ~task_id:t.id
+                                 with
+                                 | [] -> Ok None
+                                 | goal_id :: _ ->
+                                     (match load_goals_memoized live with
+                                      | Error unavailable ->
+                                          Error
+                                            (Goal_store.unavailable_to_string
+                                               unavailable)
+                                      | Ok mg ->
+                                          Ok (StringMap.find_opt goal_id mg.mg_by_id))))))
+            ])
+      in
+      let task_edge_typ =
+        recurse.obj "TaskEdge" ~fields:(fun self ->
+            [ Schema.field "cursor"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _
+                              (e : Masc_domain.task Graphql_relay_connection.edge) ->
+                  e.cursor)
+            ; Schema.field "node"
+                ~typ:(Schema.non_null self.eg_task_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _
+                              (e : Masc_domain.task Graphql_relay_connection.edge) ->
+                  e.node)
+            ])
+      in
+      let eg_task_connection_typ =
+        recurse.obj "TaskConnection" ~fields:(fun _self ->
+            [ Schema.field "edges"
+                ~typ:
+                  (Schema.non_null (Schema.list (Schema.non_null task_edge_typ)))
+                ~args:Arg.[]
+                ~resolve:(fun _
+                              (c :
+                                Masc_domain.task
+                                Graphql_relay_connection.connection) ->
+                  c.edges)
+            ; Schema.field "pageInfo"
+                ~typ:(Schema.non_null page_info_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _
+                              (c :
+                                Masc_domain.task
+                                Graphql_relay_connection.connection) ->
+                  c.page_info)
+            ; Schema.field "totalCount"
+                ~doc:"Count of tasks in this backlog snapshot."
+                ~typ:(Schema.non_null Schema.int)
+                ~args:Arg.[]
+                ~resolve:(fun _
+                              (c :
+                                Masc_domain.task
+                                Graphql_relay_connection.connection) ->
+                  c.total_count)
+            ])
+      in
+      let eg_goal_typ =
+        recurse.obj (node_type_name Goal_node) ~fields:(fun self ->
+            [ Schema.field "id"
+                ~typ:(Schema.non_null Schema.guid)
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) ->
+                  encode_global_id Goal_node g.id)
+            ; Schema.field "goalId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) -> g.id)
+            ; Schema.field "criterionRevision"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) -> g.criterion_revision)
+            ; Schema.field "title"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) -> g.title)
+            ; Schema.field "measure"
+                ~typ:(Schema.non_null goal_measure_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) ->
+                  wrap_goal_measure g.measure)
+            ; Schema.field "procedure"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) -> g.procedure)
+            ; Schema.field "dueDate"
+                ~typ:Schema.string
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) -> g.due_date)
+            ; Schema.field "priority"
+                ~typ:(Schema.non_null Schema.int)
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) -> g.priority)
+            ; Schema.field "phase"
+                ~typ:(Schema.non_null goal_phase_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) -> g.phase)
+            ; Schema.field "lastReviewNote"
+                ~typ:Schema.string
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) -> g.last_review_note)
+            ; Schema.field "lastReviewAt"
+                ~typ:Schema.string
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) -> g.last_review_at)
+            ; Schema.field "createdAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) -> g.created_at)
+            ; Schema.field "updatedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (g : Goal_store.goal) -> g.updated_at)
+            ; Schema.field "criterionReview"
+                ~typ:(Schema.non_null goal_criterion_review_typ)
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  let live = require_live info.ctx in
+                  (Lazy.force live.criterion_review_lookup) g)
+            ; Schema.field "verification"
+                ~typ:(Schema.non_null goal_verification_result_typ)
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  let live = require_live info.ctx in
+                  match (Lazy.force live.verification_lookup) g with
+                  | Ok view -> verif_as_record view
+                  | Error detail -> verif_as_error detail)
+            ; Schema.io_field "linkedTaskCount"
+                ~typ:(Schema.non_null Schema.int)
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  let live = require_live info.ctx in
+                  Result.map
+                    (fun table -> (links_for_goal table g.id).summary.total)
+                    (Lazy.force live.goal_links_lookup))
+            ; Schema.io_field "linkedTaskSummary"
+                ~typ:(Schema.non_null goal_linked_task_summary_typ)
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  let live = require_live info.ctx in
+                  Result.map
+                    (fun table -> (links_for_goal table g.id).summary)
+                    (Lazy.force live.goal_links_lookup))
+            ; Schema.io_field "linkedTasks"
+                ~typ:
+                  (Schema.non_null
+                     (Schema.list (Schema.non_null goal_linked_task_typ)))
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  let live = require_live info.ctx in
+                  Result.map
+                    (fun table -> (links_for_goal table g.id).linked_task_views)
+                    (Lazy.force live.goal_links_lookup))
+            ; Schema.io_field "pendingApprovalCount"
+                ~typ:(Schema.non_null Schema.int)
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  let live = require_live info.ctx in
+                  Result.map
+                    (fun table ->
+                      (links_for_goal table g.id).pending_approval_count)
+                    (Lazy.force live.goal_links_lookup))
+            ; Schema.io_field "linkedKeeperNames"
+                ~typ:
+                  (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  let live = require_live info.ctx in
+                  Result.map
+                    (fun table ->
+                      (links_for_goal table g.id).linked_keeper_names)
+                    (Lazy.force live.goal_links_lookup))
+            ; Schema.io_field "activity"
+                ~typ:(Schema.non_null goal_activity_typ)
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  let live = require_live info.ctx in
+                  Result.map
+                    (fun lookup ->
+                      match lookup g with
+                      | Activity_observed obs -> activity_as_observed obs
+                      | Activity_unavailable -> activity_as_unavailable ())
+                    (Lazy.force live.goal_activity_lookup))
+            ; Schema.io_field "tasks"
+                ~typ:
+                  (Schema.non_null (Schema.list (Schema.non_null self.eg_task_typ)))
+                ~args:Arg.[]
+                ~resolve:(fun info (g : Goal_store.goal) ->
+                  match
+                    authorize_entry info.ctx ~parent:"Node"
+                      ~field:(node_type_name Task_node)
+                  with
+                  | Error msg -> Error msg
+                  | Ok live ->
+                      (match Lazy.force live.goal_links_lookup with
+                       | Error detail -> Error detail
+                       | Ok table ->
+                           let tasks = (links_for_goal table g.id).linked_tasks in
+                           Result.map (fun () -> tasks)
+                             (consume_entity_edge_budget live (List.length tasks))))
+            ; Schema.io_field
+                ~doc:
+                  "Relay cursor connection over canonical Task nodes linked to \
+                   this Goal, ordered newest-first by (createdAt, taskId) with \
+                   identity-anchored keyset cursors."
+                "tasksConnection"
+                ~typ:(Schema.non_null self.eg_task_connection_typ)
+                ~args:
+                  Arg.
+                    [ Arg.arg "first" ~typ:Arg.int
+                    ; Arg.arg "after" ~typ:Arg.string
+                    ; Arg.arg "last" ~typ:Arg.int
+                    ; Arg.arg "before" ~typ:Arg.string
+                    ]
+                ~resolve:(fun info (g : Goal_store.goal) first after last before ->
+                  match
+                    authorize_entry info.ctx ~parent:"Node"
+                      ~field:(node_type_name Task_node)
+                  with
+                  | Error msg -> Error msg
+                  | Ok live ->
+                      (match Lazy.force live.goal_links_lookup with
+                       | Error detail -> Error detail
+                       | Ok table ->
+                           let tasks =
+                             sort_tasks_for_connection
+                               (links_for_goal table g.id).linked_tasks
+                           in
+                           (match
+                              Graphql_relay_connection.slice_by_key
+                                ~codec:task_key_codec
+                                ~key_of:(fun (t : Masc_domain.task) ->
+                                  (t.created_at, t.id))
+                                ?first ?after ?last ?before tasks
+                            with
+                            | Error detail -> Error detail
+                            | Ok conn ->
+                                Result.map (fun () -> conn)
+                                  (consume_entity_edge_budget live
+                                     (List.length
+                                        conn.Graphql_relay_connection.edges)))))
+            ])
+      in
+      let eg_verification_run_typ =
+        recurse.obj (node_type_name Verification_run_node) ~fields:(fun self ->
+            [ Schema.field "id"
+                ~typ:(Schema.non_null Schema.guid)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                  encode_global_id Verification_run_node r.verification_id)
+            ; Schema.field "verificationId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                  r.verification_id)
+            ; Schema.field "taskId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) -> r.task_id)
+            ; Schema.field "producer"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                  r.producer)
+            ; Schema.field "authorityKind"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                  r.authority_kind)
+            ; Schema.field "authorityActor"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                  r.authority_actor)
+            ; Schema.field "startedAt"
+                ~typ:(Schema.non_null Schema.float)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                  r.started_at)
+            ; Schema.field "state"
+                ~typ:(Schema.non_null verification_run_state_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                  match r.status with
+                  | Verification_run_registry.Running -> vr_state_as_running ()
+                  | Verification_run_registry.Completed
+                      { outcome; evaluator_runtime; elapsed_s; tools } ->
+                      vr_state_as_completed
+                        {
+                          vr_outcome = outcome;
+                          vr_evaluator_runtime = evaluator_runtime;
+                          vr_elapsed_seconds = elapsed_s;
+                          vr_tools = tools;
+                        })
+            ; Schema.io_field "task"
+                ~typ:self.eg_task_typ
+                ~args:Arg.[]
+                ~resolve:(fun info (r : Verification_run_registry.run) ->
+                  match
+                    authorize_entry info.ctx ~parent:"Node"
+                      ~field:(node_type_name Task_node)
+                  with
+                  | Error msg -> Error msg
+                  | Ok live ->
+                      (match consume_entity_edge_budget live 1 with
+                       | Error msg -> Error msg
+                       | Ok () ->
+                           Result.map
+                             (fun mt -> StringMap.find_opt r.task_id mt.mt_by_id)
+                             (load_tasks_memoized live)))
+            ])
+      in
+      {
+        eg_goal_typ;
+        eg_task_typ;
+        eg_task_connection_typ;
+        eg_verification_run_typ;
+      })
+
+let goal_typ = entity_graph.eg_goal_typ
 let goal_as_node = Schema.add_type node_typ goal_typ
+let task_typ = entity_graph.eg_task_typ
+let task_as_node = Schema.add_type node_typ task_typ
+let task_connection_typ = entity_graph.eg_task_connection_typ
+let verification_run_typ = entity_graph.eg_verification_run_typ
+let verification_run_as_node = Schema.add_type node_typ verification_run_typ
 
 let goal_rollup_typ =
   Schema.obj "GoalRollup"
@@ -2436,18 +3400,6 @@ let keeper_groups_snapshot_typ =
 (* Verification runs & Goal verification runs                                *)
 (* ------------------------------------------------------------------------- *)
 
-type verification_run_completed_view = {
-  vr_outcome : Verification_run_registry.outcome;
-  vr_evaluator_runtime : string option;
-  vr_elapsed_seconds : float;
-  vr_tools : Verification_run_registry.tool_observation list;
-}
-
-type verification_runs_snapshot = {
-  vr_generated_at : string;
-  vr_runs : Verification_run_registry.run list;
-}
-
 type goal_verification_run_completed_view = {
   gvr_outcome : Goal_verification_run_registry.outcome;
   gvr_evaluated_verdict : Goal_verification_run_registry.evaluated_verdict option;
@@ -2466,425 +3418,6 @@ type goal_verification_runs_snapshot = {
   gvr_generated_at : string;
   gvr_rows : Goal_verification_run_registry.row list;
 }
-
-let verification_tool_disposition_typ =
-  Schema.enum "VerificationToolDisposition"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value (verification_tool_disposition_name v) ~value:v)
-         all_of_verification_tool_disposition)
-
-let verification_infrastructure_stage_typ =
-  Schema.enum "VerificationInfrastructureStage"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value
-             (verification_infrastructure_stage_name v)
-             ~value:v)
-         all_of_verification_infrastructure_stage)
-
-let verification_tool_observation_typ =
-  Schema.obj "VerificationToolObservation"
-    ~fields:
-      [ Schema.field "toolName"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            t.tool_name)
-      ; Schema.field "inputJson"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            Yojson.Safe.to_string t.input)
-      ; Schema.field "disposition"
-          ~typ:(Schema.non_null verification_tool_disposition_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            verification_tool_disposition_of t.disposition)
-      ; Schema.field "outputExcerpt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            t.output_excerpt)
-      ; Schema.field "outputTruncated"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            t.output_truncated)
-      ; Schema.field "durationMs"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            t.duration_ms)
-      ; Schema.field "finishedAt"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            t.finished_at)
-      ]
-
-let string_field_obj type_name field_name =
-  Schema.obj type_name
-    ~fields:
-      [ Schema.field field_name
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ value -> value)
-      ]
-
-let verification_outcome_approved_typ =
-  string_field_obj "VerificationOutcomeApproved" "reason"
-
-let verification_outcome_rejected_typ =
-  string_field_obj "VerificationOutcomeRejected" "reason"
-
-let verification_outcome_infrastructure_unavailable_typ =
-  Schema.obj "VerificationOutcomeInfrastructureUnavailable"
-    ~fields:
-      [ Schema.field "stage"
-          ~typ:(Schema.non_null verification_infrastructure_stage_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (stage, _detail) -> stage)
-      ; Schema.field "detail"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_stage, detail) -> detail)
-      ]
-
-let verification_outcome_not_reviewed_typ =
-  Schema.obj "VerificationOutcomeNotReviewed"
-    ~fields:
-      [ Schema.field "gate"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (gate, _detail) -> gate)
-      ; Schema.field "detail"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_gate, detail) -> detail)
-      ]
-
-let verification_outcome_commit_failed_typ =
-  string_field_obj "VerificationOutcomeCommitFailed" "detail"
-
-let verification_outcome_execution_pending_typ =
-  string_field_obj "VerificationOutcomeExecutionPending" "detail"
-
-let verification_outcome_execution_repair_required_typ =
-  string_field_obj "VerificationOutcomeExecutionRepairRequired" "detail"
-
-let verification_outcome_raised_typ =
-  string_field_obj "VerificationOutcomeRaised" "detail"
-
-let verification_outcome_review_cancelled_typ =
-  string_field_obj "VerificationOutcomeReviewCancelled" "detail"
-
-let verification_outcome_superseded_typ =
-  string_field_obj "VerificationOutcomeSuperseded" "authority"
-
-let verification_outcome_typ :
-    (ctx, [ `VerificationOutcome ]) Schema.abstract_typ =
-  Schema.union "VerificationOutcome"
-
-let vo_as_approved =
-  Schema.add_type verification_outcome_typ verification_outcome_approved_typ
-
-let vo_as_commit_failed =
-  Schema.add_type verification_outcome_typ verification_outcome_commit_failed_typ
-
-let vo_as_execution_pending =
-  Schema.add_type verification_outcome_typ
-    verification_outcome_execution_pending_typ
-
-let vo_as_execution_repair_required =
-  Schema.add_type verification_outcome_typ
-    verification_outcome_execution_repair_required_typ
-
-let vo_as_infrastructure_unavailable =
-  Schema.add_type verification_outcome_typ
-    verification_outcome_infrastructure_unavailable_typ
-
-let vo_as_not_reviewed =
-  Schema.add_type verification_outcome_typ verification_outcome_not_reviewed_typ
-
-let vo_as_raised =
-  Schema.add_type verification_outcome_typ verification_outcome_raised_typ
-
-let vo_as_rejected =
-  Schema.add_type verification_outcome_typ verification_outcome_rejected_typ
-
-let vo_as_review_cancelled =
-  Schema.add_type verification_outcome_typ
-    verification_outcome_review_cancelled_typ
-
-let vo_as_superseded =
-  Schema.add_type verification_outcome_typ verification_outcome_superseded_typ
-
-let wrap_verification_outcome = function
-  | Verification_run_registry.Approved { reason } -> vo_as_approved reason
-  | Verification_run_registry.Rejected { reason } -> vo_as_rejected reason
-  | Verification_run_registry.Infrastructure_unavailable { stage; detail } ->
-      vo_as_infrastructure_unavailable
-        (verification_infrastructure_stage_of stage, detail)
-  | Verification_run_registry.Not_reviewed { gate; detail } ->
-      vo_as_not_reviewed (gate, detail)
-  | Verification_run_registry.Commit_failed { detail } ->
-      vo_as_commit_failed detail
-  | Verification_run_registry.Execution_pending { detail } ->
-      vo_as_execution_pending detail
-  | Verification_run_registry.Execution_repair_required { detail } ->
-      vo_as_execution_repair_required detail
-  | Verification_run_registry.Raised { detail } -> vo_as_raised detail
-  | Verification_run_registry.Review_cancelled { detail } ->
-      vo_as_review_cancelled detail
-  | Verification_run_registry.Superseded_by { authority } ->
-      vo_as_superseded authority
-
-let verification_run_running_typ =
-  Schema.obj "VerificationRunRunning"
-    ~fields:
-      [ Schema.field "running"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ () -> true)
-      ]
-
-let verification_run_completed_typ =
-  Schema.obj "VerificationRunCompleted"
-    ~fields:
-      [ Schema.field "outcome"
-          ~typ:(Schema.non_null verification_outcome_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : verification_run_completed_view) ->
-            wrap_verification_outcome c.vr_outcome)
-      ; Schema.field "evaluatorRuntime"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : verification_run_completed_view) ->
-            c.vr_evaluator_runtime)
-      ; Schema.field "elapsedSeconds"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : verification_run_completed_view) ->
-            c.vr_elapsed_seconds)
-      ; Schema.field "tools"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null verification_tool_observation_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : verification_run_completed_view) -> c.vr_tools)
-      ]
-
-let verification_run_state_typ :
-    (ctx, [ `VerificationRunState ]) Schema.abstract_typ =
-  Schema.union "VerificationRunState"
-
-let vr_state_as_completed =
-  Schema.add_type verification_run_state_typ verification_run_completed_typ
-
-let vr_state_as_running =
-  Schema.add_type verification_run_state_typ verification_run_running_typ
-
-let verification_run_typ =
-  Schema.obj (node_type_name Verification_run_node)
-    ~fields:
-      [ Schema.field "id"
-          ~typ:(Schema.non_null Schema.guid)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Verification_run_registry.run) ->
-            encode_global_id Verification_run_node r.verification_id)
-      ; Schema.field "verificationId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Verification_run_registry.run) ->
-            r.verification_id)
-      ; Schema.field "taskId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Verification_run_registry.run) -> r.task_id)
-      ; Schema.field "producer"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Verification_run_registry.run) -> r.producer)
-      ; Schema.field "authorityKind"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Verification_run_registry.run) ->
-            r.authority_kind)
-      ; Schema.field "authorityActor"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Verification_run_registry.run) ->
-            r.authority_actor)
-      ; Schema.field "startedAt"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Verification_run_registry.run) -> r.started_at)
-      ; Schema.field "state"
-          ~typ:(Schema.non_null verification_run_state_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Verification_run_registry.run) ->
-            match r.status with
-            | Verification_run_registry.Running -> vr_state_as_running ()
-            | Verification_run_registry.Completed
-                { outcome; evaluator_runtime; elapsed_s; tools } ->
-                vr_state_as_completed
-                  {
-                    vr_outcome = outcome;
-                    vr_evaluator_runtime = evaluator_runtime;
-                    vr_elapsed_seconds = elapsed_s;
-                    vr_tools = tools;
-                  })
-      ]
-
-let verification_run_as_node = Schema.add_type node_typ verification_run_typ
-
-(* ------------------------------------------------------------------------- *)
-(* Relay Cursor Connections (https://relay.dev/graphql/connections.htm)      *)
-(* ------------------------------------------------------------------------- *)
-
-let page_info_typ : (ctx, Graphql_relay_connection.page_info option) Schema.typ
-    =
-  Schema.obj "PageInfo"
-    ~fields:
-      [ Schema.field "hasNextPage"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
-            p.has_next_page)
-      ; Schema.field "hasPreviousPage"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
-            p.has_previous_page)
-      ; Schema.field "startCursor"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
-            p.start_cursor)
-      ; Schema.field "endCursor"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
-            p.end_cursor)
-      ]
-
-let encode_float_bits_hex (value : float) : string =
-  let normalized = if value = 0.0 then 0.0 else value in
-  Printf.sprintf "%016Lx" (Int64.bits_of_float normalized)
-
-let is_lower_hex_char = function
-  | '0' .. '9' | 'a' .. 'f' -> true
-  | _ -> false
-
-let decode_float_bits_hex (hex : string) : (float, string) result =
-  if String.length hex <> 16 || not (String.for_all is_lower_hex_char hex) then
-    Error "Invalid float cursor timestamp"
-  else
-    match Int64.of_string_opt ("0x" ^ hex) with
-    | None -> Error "Invalid float cursor timestamp"
-    | Some bits ->
-        let value = Int64.float_of_bits bits in
-        if not (Float.is_finite value) then
-          Error "Non-finite float cursor timestamp"
-        else if value = 0.0 && not (String.equal hex "0000000000000000") then
-          Error "Non-canonical negative zero cursor timestamp"
-        else Ok value
-
-let make_timed_id_key_codec ~prefix :
-    (float * string) Graphql_relay_connection.key_codec =
-  {
-    prefix;
-    encode_key =
-      (fun (started_at, id) -> encode_float_bits_hex started_at ^ ":" ^ id);
-    decode_key =
-      (fun raw ->
-        match String.index_opt raw ':' with
-        | None -> Error (Printf.sprintf "Missing %s cursor separator" prefix)
-        | Some sep ->
-            let hex = String.sub raw 0 sep in
-            let id = String.sub raw (sep + 1) (String.length raw - sep - 1) in
-            if String.length id = 0 then
-              Error (Printf.sprintf "Empty %s cursor id" prefix)
-            else
-              (match decode_float_bits_hex hex with
-               | Error _ as err -> err
-               | Ok started_at -> Ok (started_at, id)));
-    equal_key =
-      (fun (t1, id1) (t2, id2) ->
-        Float.compare t1 t2 = 0 && String.equal id1 id2);
-    compare_key =
-      (fun (t1, id1) (t2, id2) ->
-        match Float.compare t2 t1 with
-        | 0 -> String.compare id2 id1
-        | order -> order);
-  }
-
-let map_connection_nodes (f : 'a -> 'b)
-    (conn : 'a Graphql_relay_connection.connection) :
-    'b Graphql_relay_connection.connection =
-  {
-    conn with
-    edges =
-      List.map
-        (fun (e : 'a Graphql_relay_connection.edge) ->
-          { Graphql_relay_connection.node = f e.node; cursor = e.cursor })
-        conn.edges;
-  }
-
-let make_connection_typ ~prefix ?total_count_doc
-    (node_typ : (ctx, 'a option) Schema.typ) :
-    (ctx, 'a Graphql_relay_connection.connection option) Schema.typ =
-  let edge_typ : (ctx, 'a Graphql_relay_connection.edge option) Schema.typ =
-    Schema.obj (prefix ^ "Edge")
-      ~fields:
-        [ Schema.field "cursor"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : 'a Graphql_relay_connection.edge) -> e.cursor)
-        ; Schema.field "node"
-            ~typ:(Schema.non_null node_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : 'a Graphql_relay_connection.edge) -> e.node)
-        ]
-  in
-  Schema.obj (prefix ^ "Connection")
-    ~fields:
-      [ Schema.field "edges"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null edge_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
-            c.edges)
-      ; Schema.field "pageInfo"
-          ~typ:(Schema.non_null page_info_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
-            c.page_info)
-      ; Schema.field "totalCount" ?doc:total_count_doc
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
-            c.total_count)
-      ]
-
-let keyset_connection_field ~doc ~name ~codec ~key_of ~map_node
-    ~(conn_typ : (ctx, 'b Graphql_relay_connection.connection option) Schema.typ)
-    ~(items : 'src -> 'a list) : (ctx, 'src) Schema.field =
-  Schema.io_field ~doc name
-    ~typ:(Schema.non_null conn_typ)
-    ~args:
-      Arg.
-        [ Arg.arg "first" ~typ:Arg.int
-        ; Arg.arg "after" ~typ:Arg.string
-        ; Arg.arg "last" ~typ:Arg.int
-        ; Arg.arg "before" ~typ:Arg.string
-        ]
-    ~resolve:(fun _ (src : 'src) first after last before ->
-      Result.map (map_connection_nodes map_node)
-        (Graphql_relay_connection.slice_by_key ~codec ~key_of ?first ?after
-           ?last ?before (items src)))
 
 let verification_run_key_codec =
   make_timed_id_key_codec ~prefix:"VerificationRun"
@@ -2919,310 +3452,6 @@ let verification_runs_snapshot_typ =
           ~map_node:Fun.id ~conn_typ:verification_run_connection_typ
           ~items:(fun (s : verification_runs_snapshot) -> s.vr_runs)
       ]
-
-(* ------------------------------------------------------------------------- *)
-(* Tasks (closed-sum TaskLifecycle, Task Node, Query.tasks)                  *)
-(* ------------------------------------------------------------------------- *)
-
-type task_claimed_view = {
-  tc_assignee : string;
-  tc_claimed_at : string;
-}
-
-type task_in_progress_view = {
-  tip_assignee : string;
-  tip_started_at : string;
-}
-
-type task_awaiting_verification_view = {
-  tav_assignee : string;
-  tav_started_at : string;
-  tav_submitted_at : string;
-  tav_verification_id : string;
-}
-
-type task_done_view = {
-  td_assignee : string;
-  td_completed_at : string;
-  td_notes : string option;
-}
-
-type task_cancelled_view = {
-  tcan_cancelled_by : string;
-  tcan_cancelled_at : string;
-  tcan_reason : string option;
-}
-
-type tasks_snapshot = {
-  ts_generated_at : string;
-  ts_tasks : Masc_domain.task list;
-  ts_backlog : task_backlog_counts;
-}
-
-let task_todo_typ =
-  Schema.obj "TaskTodo"
-    ~fields:
-      [ Schema.field "todo"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ () -> true)
-      ]
-
-let task_claimed_typ =
-  Schema.obj "TaskClaimed"
-    ~fields:
-      [ Schema.field "assignee"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_assignee)
-      ; Schema.field "claimedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_claimed_at)
-      ]
-
-let task_in_progress_typ =
-  Schema.obj "TaskInProgress"
-    ~fields:
-      [ Schema.field "assignee"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_assignee)
-      ; Schema.field "startedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_started_at)
-      ]
-
-let task_awaiting_verification_typ =
-  Schema.obj "TaskAwaitingVerification"
-    ~fields:
-      [ Schema.field "assignee"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_awaiting_verification_view) ->
-            v.tav_assignee)
-      ; Schema.field "startedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_awaiting_verification_view) ->
-            v.tav_started_at)
-      ; Schema.field "submittedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_awaiting_verification_view) ->
-            v.tav_submitted_at)
-      ; Schema.field "verificationId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_awaiting_verification_view) ->
-            v.tav_verification_id)
-      ]
-
-let task_done_typ =
-  Schema.obj "TaskDone"
-    ~fields:
-      [ Schema.field "assignee"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_done_view) -> v.td_assignee)
-      ; Schema.field "completedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_done_view) -> v.td_completed_at)
-      ; Schema.field "notes"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_done_view) -> v.td_notes)
-      ]
-
-let task_cancelled_typ =
-  Schema.obj "TaskCancelled"
-    ~fields:
-      [ Schema.field "cancelledBy"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_cancelled_view) -> v.tcan_cancelled_by)
-      ; Schema.field "cancelledAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_cancelled_view) -> v.tcan_cancelled_at)
-      ; Schema.field "reason"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : task_cancelled_view) -> v.tcan_reason)
-      ]
-
-let task_lifecycle_typ : (ctx, [ `TaskLifecycle ]) Schema.abstract_typ =
-  Schema.union "TaskLifecycle"
-
-let lifecycle_as_todo = Schema.add_type task_lifecycle_typ task_todo_typ
-let lifecycle_as_claimed = Schema.add_type task_lifecycle_typ task_claimed_typ
-
-let lifecycle_as_in_progress =
-  Schema.add_type task_lifecycle_typ task_in_progress_typ
-
-let lifecycle_as_awaiting_verification =
-  Schema.add_type task_lifecycle_typ task_awaiting_verification_typ
-
-let lifecycle_as_done = Schema.add_type task_lifecycle_typ task_done_typ
-
-let lifecycle_as_cancelled =
-  Schema.add_type task_lifecycle_typ task_cancelled_typ
-
-let wrap_task_lifecycle = function
-  | Masc_domain.Todo -> lifecycle_as_todo ()
-  | Masc_domain.Claimed { assignee; claimed_at } ->
-      lifecycle_as_claimed
-        { tc_assignee = assignee; tc_claimed_at = claimed_at }
-  | Masc_domain.InProgress { assignee; started_at } ->
-      lifecycle_as_in_progress
-        { tip_assignee = assignee; tip_started_at = started_at }
-  | Masc_domain.AwaitingVerification
-      { assignee; started_at; submitted_at; verification_id } ->
-      lifecycle_as_awaiting_verification
-        {
-          tav_assignee = assignee;
-          tav_started_at = started_at;
-          tav_submitted_at = submitted_at;
-          tav_verification_id = verification_id;
-        }
-  | Masc_domain.Done { assignee; completed_at; notes } ->
-      lifecycle_as_done
-        { td_assignee = assignee; td_completed_at = completed_at; td_notes = notes }
-  | Masc_domain.Cancelled { cancelled_by; cancelled_at; reason } ->
-      lifecycle_as_cancelled
-        {
-          tcan_cancelled_by = cancelled_by;
-          tcan_cancelled_at = cancelled_at;
-          tcan_reason = reason;
-        }
-
-let task_contract_typ =
-  Schema.obj "TaskContract"
-    ~fields:
-      [ Schema.field "completionContract"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
-            c.completion_contract)
-      ; Schema.field "requiredEvidence"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Masc_domain.task_contract) -> c.required_evidence)
-      ; Schema.field "inspectGateEvidence"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
-            c.inspect_gate_evidence)
-      ; Schema.field "verifyGateEvidence"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
-            c.verify_gate_evidence)
-      ]
-
-let task_typ =
-  Schema.obj (node_type_name Task_node)
-    ~fields:
-      [ Schema.field "id"
-          ~typ:(Schema.non_null Schema.guid)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Masc_domain.task) ->
-            encode_global_id Task_node t.id)
-      ; Schema.field "taskId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Masc_domain.task) -> t.id)
-      ; Schema.field "title"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Masc_domain.task) -> t.title)
-      ; Schema.field "description"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Masc_domain.task) -> t.description)
-      ; Schema.field "priority"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Masc_domain.task) -> t.priority)
-      ; Schema.field "createdAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Masc_domain.task) -> t.created_at)
-      ; Schema.field "lastTransitionAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Masc_domain.task) ->
-            Masc_domain.task_last_transition_at t)
-      ; Schema.io_field "goalId"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun info (t : Masc_domain.task) ->
-            let live = require_live info.ctx in
-            Result.map
-              (fun task_goal_map ->
-                match
-                  Workspace_goal_index.goals_for_task_in_map task_goal_map
-                    ~task_id:t.id
-                with
-                | goal_id :: _ -> Some goal_id
-                | [] -> None)
-              (load_task_goal_map_memoized live))
-      ; Schema.field "lifecycle"
-          ~typ:(Schema.non_null task_lifecycle_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Masc_domain.task) ->
-            wrap_task_lifecycle t.task_status)
-      ; Schema.field "contract"
-          ~typ:task_contract_typ
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : Masc_domain.task) -> t.contract)
-      ]
-
-let task_as_node = Schema.add_type node_typ task_typ
-
-let task_key_codec : (string * string) Graphql_relay_connection.key_codec =
-  {
-    prefix = "Task";
-    encode_key =
-      (fun (created_at, task_id) ->
-        Base64.encode_string created_at ^ ":" ^ task_id);
-    decode_key =
-      (fun raw ->
-        match String.index_opt raw ':' with
-        | None -> Error "Missing Task cursor separator"
-        | Some sep ->
-            let b64_ts = String.sub raw 0 sep in
-            let task_id =
-              String.sub raw (sep + 1) (String.length raw - sep - 1)
-            in
-            if String.length task_id = 0 then Error "Empty Task cursor id"
-            else
-              (match Base64.decode b64_ts with
-               | Error _ -> Error "Invalid Task cursor timestamp"
-               | Ok created_at -> Ok (created_at, task_id)));
-    equal_key =
-      (fun (c1, id1) (c2, id2) ->
-        String.equal c1 c2 && String.equal id1 id2);
-    compare_key =
-      (fun (c1, id1) (c2, id2) ->
-        match String.compare c2 c1 with
-        | 0 -> String.compare id2 id1
-        | order -> order);
-  }
-
-let sort_tasks_for_connection (tasks : Masc_domain.task list) :
-    Masc_domain.task list =
-  List.sort
-    (fun (a : Masc_domain.task) (b : Masc_domain.task) ->
-      task_key_codec.compare_key (a.created_at, a.id) (b.created_at, b.id))
-    tasks
-
-let task_connection_typ =
-  make_connection_typ ~prefix:"Task"
-    ~total_count_doc:"Count of tasks in this backlog snapshot."
-    task_typ
 
 let tasks_snapshot_typ =
   Schema.obj "TasksSnapshot"
@@ -3500,6 +3729,23 @@ let goal_verification_review_run_typ =
                     gvr_elapsed_seconds = elapsed_s;
                     gvr_tools = tools;
                   })
+      ; Schema.io_field "goal"
+          ~typ:goal_typ
+          ~args:Arg.[]
+          ~resolve:(fun info (r : Goal_verification_run_registry.run) ->
+            match
+              authorize_entry info.ctx ~parent:"Node"
+                ~field:(node_type_name Goal_node)
+            with
+            | Error msg -> Error msg
+            | Ok live ->
+                (match consume_entity_edge_budget live 1 with
+                 | Error msg -> Error msg
+                 | Ok () ->
+                     (match load_goals_memoized live with
+                      | Error unavailable ->
+                          Error (Goal_store.unavailable_to_string unavailable)
+                      | Ok mg -> Ok (StringMap.find_opt r.goal_id mg.mg_by_id))))
       ]
 
 let goal_verification_row_typ :
@@ -4245,6 +4491,24 @@ let mcp_client_typ =
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
           ~resolve:(fun _ ((a : Masc_domain.agent), _) -> a.capabilities)
+      ; Schema.io_field "keeperGroup"
+          ~typ:keeper_group_typ
+          ~args:Arg.[]
+          ~resolve:(fun info ((a : Masc_domain.agent), _) ->
+            match
+              authorize_entry info.ctx ~parent:"Node"
+                ~field:(node_type_name Keeper_group_node)
+            with
+            | Error msg -> Error msg
+            | Ok live ->
+                (match consume_entity_edge_budget live 1 with
+                 | Error msg -> Error msg
+                 | Ok () ->
+                     (match Option.bind a.meta (fun m -> m.keeper_name) with
+                      | None -> Ok None
+                      | Some keeper_name ->
+                          let kg = load_keeper_groups_memoized live in
+                          Ok (StringMap.find_opt keeper_name kg.mkg_by_keeper))))
       ]
 
 let mcp_client_as_node = Schema.add_type node_typ mcp_client_typ
@@ -5643,16 +5907,6 @@ let harness_health_snapshot_typ =
           ~conn_typ:harness_verdict_connection_typ
           ~items:(fun (s : harness_health_snapshot) -> s.hhs_recent_verdicts)
       ]
-
-let authorize_entry (ctx : ctx) ~parent ~field =
-  match
-    List.find_opt
-      (fun (p, f, _) -> String.equal p parent && String.equal f field)
-      field_permissions
-  with
-  | None ->
-      Error (Printf.sprintf "Missing permission declaration for %s.%s" parent field)
-  | Some (_, _, perm) -> authorize ctx perm
 
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query"

@@ -87,6 +87,8 @@ type Goal implements Node {
   pendingApprovalCount: Int!
   linkedKeeperNames: [String!]!
   activity: GoalActivity!
+  tasks: [Task!]!
+  tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
 }
 
 union GoalActivity = GoalActivityObserved | GoalActivityUnavailable
@@ -370,6 +372,7 @@ type GoalVerificationReviewRun {
   authorityActor: String!
   startedAt: Float!
   state: GoalVerificationRunState!
+  goal: Goal
 }
 
 union GoalVerificationRow = GoalVerificationReviewRun | GoalVerificationScanSkipped
@@ -547,6 +550,7 @@ type McpClient implements Node {
   sessionBoundAt: String
   lastSeen: String
   capabilities: [String!]!
+  keeperGroup: KeeperGroup
 }
 
 enum McpClientSource {
@@ -733,6 +737,7 @@ type Task implements Node {
   goalId: String
   lifecycle: TaskLifecycle!
   contract: TaskContract
+  goal: Goal
 }
 
 type TaskAwaitingVerification {
@@ -740,6 +745,7 @@ type TaskAwaitingVerification {
   startedAt: String!
   submittedAt: String!
   verificationId: String!
+  verificationRun: VerificationRun
 }
 
 type TaskBacklogCounts {
@@ -920,6 +926,7 @@ type VerificationRun implements Node {
   authorityActor: String!
   startedAt: Float!
   state: VerificationRunState!
+  task: Task
 }
 
 type VerificationRunCompleted {

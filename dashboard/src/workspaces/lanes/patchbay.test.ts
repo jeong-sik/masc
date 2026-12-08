@@ -601,10 +601,16 @@ describe('patchbay-model', () => {
     expect(encodeFilterExpr(parseFilterExpr('goal:g-alpha'))).toBe('goal:g-alpha')
     expect(parseFilterExpr('custom_expr').kind).toBe('custom')
 
-    // Hook point & scope helpers
+    // Hook point & scope helpers (server-canonical before_tool/after_tool without :*)
     expect(encodeHookPoint(parseHookPoint('before_tool:masc_transition'))).toBe('before_tool:masc_transition')
+    expect(parseHookPoint('before_tool')).toMatchObject({ kind: 'before_tool', toolName: '*' })
+    expect(encodeHookPoint(parseHookPoint('before_tool'))).toBe('before_tool')
+    expect(encodeHookPoint(parseHookPoint('before_tool:*'))).toBe('before_tool')
+    expect(encodeHookPoint(parseHookPoint('after_tool:*'))).toBe('after_tool')
+    expect(humanHookPointLabel('before_tool')).toBe('도구 실행 전 · 모든 도구')
     expect(encodeHookPoint(parseHookPoint('after_turn'))).toBe('after_turn')
     expect(humanHookPointLabel('before_tool:masc_transition')).toBe('도구 실행 전 · transition')
+    expect(humanHookScopeLabel('all')).toBe('전체 워크스페이스')
     expect(humanHookScopeLabel('group:builders', new Map([['builders', '개발팀']]))).toBe('개발팀')
   })
 
@@ -1176,6 +1182,7 @@ describe('PatchbayRack DOM integration', () => {
     // Empty patch renders real hardware faceplates immediately without prose walls.
     expect(container.querySelector('[data-testid="pb-mod-domain"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-mod-tools"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-mod-tools"]')?.textContent).toContain('도구 선택은 키퍼 자율')
     expect(container.querySelector('[data-testid="pb-mod-group-builders"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-util-blank"]')).not.toBeNull()
 
@@ -1211,6 +1218,25 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.click(container.querySelector('[data-testid="pb-add-hook"]') as HTMLButtonElement)
     })
     expect(container.querySelector('[data-testid="patchbay-hook-builder"]')).not.toBeNull()
+    expect((container.querySelector('[data-testid="pb-hook-tool"]') as HTMLSelectElement).value).toBe('*')
+    expect((container.querySelector('[data-testid="pb-hook-addon"]') as HTMLSelectElement).value).toBe('')
+    // Clearing gate while addon is also empty must fail closed instead of producing invalid TOML.
+    await act(async () => {
+      fireEvent.change(container.querySelector('[data-testid="pb-hook-gate-kind"]') as HTMLSelectElement, {
+        target: { value: 'always_open' },
+      })
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-hook-submit"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-hook-pill-hook-1"]')).toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain('하나 이상')
+    // Restore approval_clear gate and submit cleanly.
+    await act(async () => {
+      fireEvent.change(container.querySelector('[data-testid="pb-hook-gate-kind"]') as HTMLSelectElement, {
+        target: { value: 'approval_clear' },
+      })
+    })
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-hook-submit"]') as HTMLButtonElement)
     })
@@ -1223,6 +1249,9 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(savedCalls[0]!.toml).toContain('operator_authority = true')
     expect(savedCalls[0]!.toml).toContain('[[inserts]]')
+    expect(savedCalls[0]!.toml).toContain('point = "before_tool"')
+    expect(savedCalls[0]!.toml).not.toContain('before_tool:*')
+    expect(savedCalls[0]!.toml).toContain('gate = "approval_clear"')
   })
 
   it('renders wired secondary .out.all / group / keeper ports without dropping cables and displays honest 0 patchedGroupCount', async () => {
@@ -1537,19 +1566,35 @@ describe('PatchbayRack DOM integration', () => {
 })
 
 describe('patchbay-presets cartridge invariants', () => {
-  it('validates all 3 domain presets: 8 valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
-    expect(PATCHBAY_PRESETS.map((p) => [p.code, p.id, p.shortLabel])).toEqual([
-      ['01', 'preset-it-studio', 'IT 개발·배포'],
-      ['02', 'preset-publishing-house', '출판·교열'],
-      ['03', 'preset-music-studio', '음악 제작'],
+  it('validates all 10 categorized presets across all 4 archetypes: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
+    expect(PATCHBAY_PRESETS.map((p) => [p.code, p.id, p.category, p.shortLabel])).toEqual([
+      ['01', 'preset-starter-handoff', 'starter', '입문 · 팀 바통 터치'],
+      ['02', 'preset-solo-workbench', 'starter', '단독 · 개인 작업대'],
+      ['03', 'preset-tool-tapout-rescue', 'tools_addons', '도구 감지 · 실패 구조'],
+      ['04', 'preset-tool-safety-audit', 'tools_addons', '도구 감사 · 승인 게이트'],
+      ['05', 'preset-addon-bidirectional', 'tools_addons', '플러그인 · 양방향 관측'],
+      ['06', 'preset-goal-campaign', 'operations', '목표 캠페인 · 합류 달성'],
+      ['07', 'preset-watch-radar', 'operations', '정기 관측 · 유휴 순찰'],
+      ['08', 'preset-it-studio', 'pipeline', 'IT 개발·배포'],
+      ['09', 'preset-publishing-house', 'pipeline', '출판·교열'],
+      ['10', 'preset-music-studio', 'pipeline', '음악 제작'],
     ])
 
+    const seenArchetypes = new Set<string>()
+    const seenCovers = new Set<string>()
+
     for (const preset of PATCHBAY_PRESETS) {
+      seenArchetypes.add(preset.archetype)
+      seenCovers.add(preset.cover)
+      expect(preset.summary.trim().length).toBeGreaterThan(0)
       expect(findPatchbayPreset(preset.id)?.id).toBe(preset.id)
       expect(validatePatchSlug(preset.patch.id)).toBe(true)
       expect(preset.patch.operatorAuthority).toBe(false)
       expect(preset.patch.inserts).toHaveLength(0)
-      expect(preset.patch.cables).toHaveLength(8)
+      expect(preset.patch.cables.length).toBeGreaterThanOrEqual(2)
+      if (preset.category === 'pipeline') {
+        expect(preset.patch.cables).toHaveLength(8)
+      }
 
       const prior: PatchbayCable[] = []
       for (const cable of preset.patch.cables) {
@@ -1561,7 +1606,7 @@ describe('patchbay-presets cartridge invariants', () => {
       }
 
       const toml = renderPatchToml(preset.patch)
-      const header = toml.split('[[utilities]]')[0] ?? ''
+      const header = toml.split('[[')[0] ?? ''
       expect(header).not.toMatch(/^id = /m)
       expect(header).toContain('operator_authority = false')
 
@@ -1569,13 +1614,16 @@ describe('patchbay-presets cartridge invariants', () => {
       expect(preview.groups).toHaveLength(preset.groups.length)
       expect(preview.roleByGroupId.size).toBe(preset.groups.length)
 
-      // Multi-hop signal wave terminates safely across feedback loops.
+      // Signal wave terminates safely across feedback loops.
       const firstFrom = preset.patch.cables[0]!.fromJack
       const wave = traceSignalFlow(firstFrom, preset.patch.cables, preset.patch.utilities, {
         gateContext: { groups: preview.groups },
       })
-      expect(wave.hops.length).toBeGreaterThanOrEqual(3)
+      expect(wave.hops.length).toBeGreaterThanOrEqual(1)
     }
+
+    expect(seenArchetypes).toEqual(new Set(['solo', 'goal', 'watch', 'pipeline']))
+    expect(seenCovers.size).toBe(10)
   })
 })
 
@@ -2008,6 +2056,13 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(omitted).not.toContain('cover =')
 
     expect(PATCHBAY_PRESETS.map((p) => [p.id, p.archetype, p.cover])).toEqual([
+      ['preset-starter-handoff', 'pipeline', 'design-atelier'],
+      ['preset-solo-workbench', 'solo', 'solo-workbench'],
+      ['preset-tool-tapout-rescue', 'watch', 'incident-rescue'],
+      ['preset-tool-safety-audit', 'watch', 'security-vault'],
+      ['preset-addon-bidirectional', 'watch', 'data-prism'],
+      ['preset-goal-campaign', 'goal', 'goal-campaign'],
+      ['preset-watch-radar', 'watch', 'radar-telemetry'],
       ['preset-it-studio', 'pipeline', 'it-studio'],
       ['preset-publishing-house', 'pipeline', 'publishing-house'],
       ['preset-music-studio', 'pipeline', 'music-studio'],
@@ -2363,11 +2418,15 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(container.querySelector('[data-testid="pb-lane-head-btn"] svg.lh-poster-svg')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-lane-head-btn"] .lh-tile')?.getAttribute('data-auto-mode')).toBe('poster')
 
-    // Preset menu shows `.webp` cover thumbnails
+    // Preset menu shows `.webp` cover thumbnails grouped into 4 categories
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
     })
-    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(3)
+    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(10)
+    expect(container.querySelector('[data-testid="pb-preset-cat-starter"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-preset-cat-tools_addons"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-preset-cat-operations"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-preset-cat-pipeline"]')).not.toBeNull()
   })
 
   it('exits preset preview cleanly on snapshot refresh without binding another patch to preset id (P2-1) and hides 수동 on preset-declared head (P3)', async () => {

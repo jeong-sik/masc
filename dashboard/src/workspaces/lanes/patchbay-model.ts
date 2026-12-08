@@ -1272,6 +1272,16 @@ function humanTokenLabel(token: string): string {
       return '리믹스'
     case 'summary':
       return '요약'
+    case 'impl':
+      return '구현'
+    case 'verify':
+      return '검증'
+    case 'recheck':
+      return '재점검'
+    case 'alert':
+      return '경보'
+    case 'audit':
+      return '감사'
     default:
       return token
   }
@@ -1925,7 +1935,6 @@ export const HOOK_POINT_OPTIONS: readonly { readonly kind: Exclude<HookPointKind
   { kind: 'before_tool', label: '도구 실행 전', needsTool: true },
   { kind: 'after_tool', label: '도구 실행 후', needsTool: true },
   { kind: 'before_turn', label: '턴 시작 전', needsTool: false },
-  { kind: 'after_turn', label: '턴 종료 후', needsTool: false },
   { kind: 'before_transition', label: '상태 변경 전', needsTool: false },
 ]
 
@@ -1937,11 +1946,19 @@ export interface ParsedHookPoint {
 
 export function parseHookPoint(raw: string): ParsedHookPoint {
   const trimmed = raw.trim()
+  if (trimmed === 'before_tool' || trimmed === 'before_tool:*') {
+    return { kind: 'before_tool', toolName: '*', raw: trimmed }
+  }
+  if (trimmed === 'after_tool' || trimmed === 'after_tool:*') {
+    return { kind: 'after_tool', toolName: '*', raw: trimmed }
+  }
   if (trimmed.startsWith('before_tool:')) {
-    return { kind: 'before_tool', toolName: trimmed.slice('before_tool:'.length).trim(), raw: trimmed }
+    const toolName = trimmed.slice('before_tool:'.length).trim()
+    return { kind: 'before_tool', toolName: toolName || '*', raw: trimmed }
   }
   if (trimmed.startsWith('after_tool:')) {
-    return { kind: 'after_tool', toolName: trimmed.slice('after_tool:'.length).trim(), raw: trimmed }
+    const toolName = trimmed.slice('after_tool:'.length).trim()
+    return { kind: 'after_tool', toolName: toolName || '*', raw: trimmed }
   }
   if (trimmed === 'before_turn' || trimmed === 'after_turn' || trimmed === 'before_transition') {
     return { kind: trimmed, toolName: '', raw: trimmed }
@@ -1951,10 +1968,14 @@ export function parseHookPoint(raw: string): ParsedHookPoint {
 
 export function encodeHookPoint(parsed: ParsedHookPoint): string {
   switch (parsed.kind) {
-    case 'before_tool':
-      return parsed.toolName.trim() ? `before_tool:${parsed.toolName.trim()}` : 'before_tool:*'
-    case 'after_tool':
-      return parsed.toolName.trim() ? `after_tool:${parsed.toolName.trim()}` : 'after_tool:*'
+    case 'before_tool': {
+      const t = parsed.toolName.trim()
+      return t.length > 0 && t !== '*' ? `before_tool:${t}` : 'before_tool'
+    }
+    case 'after_tool': {
+      const t = parsed.toolName.trim()
+      return t.length > 0 && t !== '*' ? `after_tool:${t}` : 'after_tool'
+    }
     case 'before_turn':
     case 'after_turn':
     case 'before_transition':
@@ -1988,7 +2009,7 @@ export function humanHookScopeLabel(
   groupNameById?: ReadonlyMap<string, string>,
 ): string {
   const trimmed = scope.trim()
-  if (trimmed === 'workspace' || trimmed === '*' || trimmed === '') return '전체 워크스페이스'
+  if (trimmed === 'all' || trimmed === 'workspace' || trimmed === '*' || trimmed === '') return '전체 워크스페이스'
   if (trimmed.startsWith('group:')) {
     const gid = trimmed.slice('group:'.length)
     return groupNameById?.get(gid) ?? gid

@@ -25,11 +25,27 @@ export interface PresetGroupSpec {
   readonly templateKeepers: readonly string[]
 }
 
+export type PatchbayPresetCategory = 'starter' | 'tools_addons' | 'operations' | 'pipeline'
+
+export interface PatchbayPresetCategoryMeta {
+  readonly id: PatchbayPresetCategory
+  readonly label: string
+}
+
+export const PATCHBAY_PRESET_CATEGORIES: readonly PatchbayPresetCategoryMeta[] = [
+  { id: 'starter', label: '입문 · 1~2선 기본 흐름' },
+  { id: 'tools_addons', label: '도구 감지 · 플러그인 패치' },
+  { id: 'operations', label: '목표 캠페인 · 정기 관측' },
+  { id: 'pipeline', label: '팀 파이프라인 (심화 8선)' },
+] as const
+
 export interface PatchbayPreset {
   readonly id: string
   readonly code: string
+  readonly category: PatchbayPresetCategory
   readonly shortLabel: string
   readonly name: string
+  readonly summary: string
   readonly archetype: LaneArchetype
   readonly cover: BuiltInCoverSlug
   readonly groups: readonly PresetGroupSpec[]
@@ -61,11 +77,542 @@ function buildPatch(spec: {
   return { ...base, toml: renderPatchToml(base) }
 }
 
+const STARTER_HANDOFF_PRESET: PatchbayPreset = {
+  id: 'preset-starter-handoff',
+  code: '01',
+  category: 'starter',
+  shortLabel: '입문 · 팀 바통 터치',
+  name: '입문 · 팀 바통 터치 (2선)',
+  summary: '도구 지정 없이 작업 제출 시 빈 리뷰어 1명을 깨우고, 반려 시 원 작성자에게 되돌립니다.',
+  archetype: 'pipeline',
+  cover: 'design-atelier',
+  groups: [
+    {
+      id: 'builders',
+      name: '구현팀',
+      role: '작업 구현·제출',
+      description: '작업 구현·제출',
+      instructions: '자율적으로 도구를 선택해 작업을 구현하고 검증에 제출',
+      templateKeepers: ['dev-minji', 'dev-jun'],
+    },
+    {
+      id: 'reviewers',
+      name: '리뷰팀',
+      role: '교차 검토',
+      description: '교차 검토',
+      instructions: '작성자 본인을 제외하고 제출된 작업을 교차 검토',
+      templateKeepers: ['rev-sora'],
+    },
+  ],
+  patch: buildPatch({
+    id: 'preset-starter-handoff',
+    name: '입문 · 팀 바통 터치 (2선)',
+    description: 'BUILD -> REVIEW work-stealing handoff + rejection owner return',
+    archetype: 'pipeline',
+    cover: 'design-atelier',
+    utilities: [],
+    cables: [
+      {
+        id: 'submit-to-review',
+        fromJack: 'group:builders.out.task_submitted',
+        toJack: 'group:reviewers.in.dispatch_one',
+        wake: 'NOW',
+        whenFilter: 'has_ref:task',
+        excludeActor: true,
+        gate: null,
+        lastDigest: 'rev-st-1',
+      },
+      {
+        id: 'reject-to-builder',
+        fromJack: 'group:reviewers.out.verdict_rejected',
+        toJack: 'group:builders.in.route_owner',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: true,
+        gate: null,
+        lastDigest: null,
+      },
+    ],
+  }),
+}
+
+const SOLO_WORKBENCH_PRESET: PatchbayPreset = {
+  id: 'preset-solo-workbench',
+  code: '02',
+  category: 'starter',
+  shortLabel: '단독 · 개인 작업대',
+  name: '단독 · 개인 작업대 (2선)',
+  summary: '1인 전담 키퍼가 새 작업과 검증 반려 신호만 받아 자율 도구로 처리합니다.',
+  archetype: 'solo',
+  cover: 'solo-workbench',
+  groups: [
+    {
+      id: 'solo-desk',
+      name: '전담 작업대',
+      role: '단독 처리',
+      description: '단독 처리',
+      instructions: '도메인 작업 제출과 검증 반려 신호를 순서대로 단독 처리',
+      templateKeepers: ['solo-han'],
+    },
+  ],
+  patch: buildPatch({
+    id: 'preset-solo-workbench',
+    name: '단독 · 개인 작업대 (2선)',
+    description: 'Domain task + verifier rejection -> single-keeper autonomous desk',
+    archetype: 'solo',
+    cover: 'solo-workbench',
+    utilities: [],
+    cables: [
+      {
+        id: 'domain-task-solo',
+        fromJack: 'domain:tasks.out.task_submitted',
+        toJack: 'group:solo-desk.in.dispatch_one',
+        wake: 'NOW',
+        whenFilter: 'has_ref:task',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-so-1',
+      },
+      {
+        id: 'domain-reject-solo',
+        fromJack: 'domain:verifier.out.verdict_rejected',
+        toJack: 'group:solo-desk.in.route_owner',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+    ],
+  }),
+}
+
+const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
+  id: 'preset-tool-tapout-rescue',
+  code: '03',
+  category: 'tools_addons',
+  shortLabel: '도구 감지 · 실패 구조',
+  name: '도구 감지 · 실패 즉시 구조 + 성공 기록 동봉',
+  summary: '키퍼의 도구 선택은 강제하지 않고, 도구 실행 실패 시 즉시 구조팀을 깨우며 성공 기록은 다음 턴에 동봉합니다.',
+  archetype: 'watch',
+  cover: 'incident-rescue',
+  groups: [
+    {
+      id: 'incident-team',
+      name: '장애 구조팀',
+      role: '실패 즉시 대응',
+      description: '실패 즉시 대응',
+      instructions: 'masc_lane_act 실패 이벤트 수신 시 원인 점검 및 복구',
+      templateKeepers: ['sre-yuna', 'sre-taeho'],
+    },
+    {
+      id: 'ops-chronicle',
+      name: '운영 기록팀',
+      role: '이력 동봉 기록',
+      description: '이력 동봉 기록',
+      instructions: '다음 턴에 동봉된 상태 전이 성공 신호를 요약 기록',
+      templateKeepers: ['ops-mina'],
+    },
+  ],
+  patch: buildPatch({
+    id: 'preset-tool-tapout-rescue',
+    name: '도구 감지 · 실패 즉시 구조 + 성공 기록 동봉',
+    description: 'Tool Tap-Out: failed -> idle GATE -> incident-team (now), succeeded -> ops-chronicle (carry)',
+    archetype: 'watch',
+    cover: 'incident-rescue',
+    utilities: [
+      {
+        id: 'rescue-gate',
+        kind: 'GATE',
+        slots: [],
+        gate: 'group_has_idle:incident-team',
+        branches: [],
+        joinProgress: [],
+      },
+    ],
+    cables: [
+      {
+        id: 'act-fail-gate',
+        fromJack: 'tool:masc_lane_act.out.failed',
+        toJack: 'utility:rescue-gate.in.trigger',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-tt-1',
+      },
+      {
+        id: 'gate-to-incident',
+        fromJack: 'utility:rescue-gate.out.fire',
+        toJack: 'group:incident-team.in.dispatch_one',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-tt-2',
+      },
+      {
+        id: 'transition-ok-carry',
+        fromJack: 'tool:masc_transition.out.succeeded',
+        toJack: 'group:ops-chronicle.in.broadcast',
+        wake: 'CARRY',
+        whenFilter: 'tool:masc_transition',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+    ],
+  }),
+}
+
+const TOOL_SAFETY_AUDIT_PRESET: PatchbayPreset = {
+  id: 'preset-tool-safety-audit',
+  code: '04',
+  category: 'tools_addons',
+  shortLabel: '도구 감사 · 승인 게이트',
+  name: '도구 감사 · 주기 수집 + 승인 통과',
+  summary: '외부 게시 도구 호출을 주기마다 모아 감사팀에 전달하고, 승인 조건 통과 시 배포 데스크로 넘깁니다.',
+  archetype: 'watch',
+  cover: 'security-vault',
+  groups: [
+    {
+      id: 'security-auditors',
+      name: '보안 감사팀',
+      role: '주기 호출 검수',
+      description: '주기 호출 검수',
+      instructions: '게시 도구 호출 내역을 주기 단위로 검토하고 판정',
+      templateKeepers: ['sec-jihoon', 'sec-erin'],
+    },
+    {
+      id: 'release-desk',
+      name: '배포 데스크',
+      role: '승인 후 후속',
+      description: '승인 후 후속',
+      instructions: '감사 승인 및 approval_clear 통과 건 후속 처리',
+      templateKeepers: ['rel-seo'],
+    },
+  ],
+  patch: buildPatch({
+    id: 'preset-tool-safety-audit',
+    name: '도구 감사 · 주기 수집 + 승인 통과',
+    description: 'Tool called (at_tick) -> security-auditors -> approval_clear GATE -> release-desk',
+    archetype: 'watch',
+    cover: 'security-vault',
+    utilities: [
+      {
+        id: 'audit-gate',
+        kind: 'GATE',
+        slots: [],
+        gate: 'approval_clear',
+        branches: [],
+        joinProgress: [],
+      },
+    ],
+    cables: [
+      {
+        id: 'board-post-audit',
+        fromJack: 'tool:masc_board_post.out.called',
+        toJack: 'group:security-auditors.in.dispatch_one',
+        wake: 'AT_TICK',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-sa-1',
+      },
+      {
+        id: 'audit-ok-gate',
+        fromJack: 'group:security-auditors.out.verdict_approved',
+        toJack: 'utility:audit-gate.in.trigger',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-sa-2',
+      },
+      {
+        id: 'gate-to-release',
+        fromJack: 'utility:audit-gate.out.fire',
+        toJack: 'group:release-desk.in.dispatch_one',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+    ],
+  }),
+}
+
+const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
+  id: 'preset-addon-bidirectional',
+  code: '05',
+  category: 'tools_addons',
+  shortLabel: '플러그인 · 양방향 관측',
+  name: '플러그인 · 이상 감지 → 판정 → 재관측',
+  summary: '플러그인 이상 신호로 분석팀을 깨우고, 판정 분기에 따라 플러그인 관측을 새로고침하거나 재점검합니다.',
+  archetype: 'watch',
+  cover: 'data-prism',
+  groups: [
+    {
+      id: 'triage-analysts',
+      name: '관측 분석팀',
+      role: '이상 원인 판정',
+      description: '이상 원인 판정',
+      instructions: 'metrics-probe 이상 출력 검토 후 승인/반려 판정',
+      templateKeepers: ['data-hyejin', 'data-woo'],
+    },
+  ],
+  patch: buildPatch({
+    id: 'preset-addon-bidirectional',
+    name: '플러그인 · 이상 감지 → 판정 → 재관측',
+    description: 'Addon out -> triage-analysts -> SWITCH -> addon in.refresh / recheck owner',
+    archetype: 'watch',
+    cover: 'data-prism',
+    utilities: [
+      {
+        id: 'obs-switch',
+        kind: 'SWITCH',
+        slots: [],
+        gate: null,
+        branches: ['ok=verdict:approved', 'recheck=verdict:rejected'],
+        joinProgress: [],
+      },
+    ],
+    cables: [
+      {
+        id: 'probe-to-triage',
+        fromJack: 'addon:telemetry/metrics-probe.out.anomaly_detected',
+        toJack: 'group:triage-analysts.in.dispatch_one',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-ab-1',
+      },
+      {
+        id: 'triage-to-switch',
+        fromJack: 'group:triage-analysts.out.all',
+        toJack: 'utility:obs-switch.in.trigger',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-ab-2',
+      },
+      {
+        id: 'switch-ok-refresh',
+        fromJack: 'utility:obs-switch.out.branch:ok',
+        toJack: 'addon:telemetry/metrics-probe.in.refresh',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-ab-3',
+      },
+      {
+        id: 'switch-recheck-owner',
+        fromJack: 'utility:obs-switch.out.branch:recheck',
+        toJack: 'group:triage-analysts.in.route_owner',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: true,
+        gate: null,
+        lastDigest: null,
+      },
+    ],
+  }),
+}
+
+const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
+  id: 'preset-goal-campaign',
+  code: '06',
+  category: 'operations',
+  shortLabel: '목표 캠페인 · 합류 달성',
+  name: '목표 캠페인 · 산출물+검증 합류 보고',
+  summary: '목표 연결 작업의 산출물과 검증 승인이 모두 모이면 리더 그룹 전체에 마일스톤 도달을 알립니다.',
+  archetype: 'goal',
+  cover: 'goal-campaign',
+  groups: [
+    {
+      id: 'campaign-squad',
+      name: '캠페인 실행팀',
+      role: '목표 작업 수행',
+      description: '목표 작업 수행',
+      instructions: '목표 참조가 붙은 작업을 실행하고 산출물을 발행',
+      templateKeepers: ['goal-sujin', 'goal-hyun'],
+    },
+    {
+      id: 'campaign-leads',
+      name: '캠페인 리더',
+      role: '마일스톤 확인',
+      description: '마일스톤 확인',
+      instructions: '구현+검증 합류 및 승인 통과 시 최종 목표 진행 확인',
+      templateKeepers: ['lead-dong'],
+    },
+  ],
+  patch: buildPatch({
+    id: 'preset-goal-campaign',
+    name: '목표 캠페인 · 산출물+검증 합류 보고',
+    description: 'Goal task -> squad artifact + verifier approval JOIN -> approval_clear GATE -> leads broadcast',
+    archetype: 'goal',
+    cover: 'goal-campaign',
+    utilities: [
+      {
+        id: 'milestone-join',
+        kind: 'JOIN',
+        slots: ['impl', 'verify'],
+        gate: null,
+        branches: [],
+        joinProgress: [
+          {
+            subjectKey: 'goal-q4',
+            arrivedSlots: ['impl'],
+            requiredSlots: ['impl', 'verify'],
+            arrivedCount: 1,
+            requiredCount: 2,
+          },
+        ],
+      },
+      {
+        id: 'phase-gate',
+        kind: 'GATE',
+        slots: [],
+        gate: 'approval_clear',
+        branches: [],
+        joinProgress: [],
+      },
+    ],
+    cables: [
+      {
+        id: 'goal-task-squad',
+        fromJack: 'domain:tasks.out.task_submitted',
+        toJack: 'group:campaign-squad.in.dispatch_one',
+        wake: 'NOW',
+        whenFilter: 'has_ref:goal',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-gc-1',
+      },
+      {
+        id: 'squad-impl-join',
+        fromJack: 'group:campaign-squad.out.artifact_published',
+        toJack: 'utility:milestone-join.in.slot:impl',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-gc-2',
+      },
+      {
+        id: 'verifier-ok-join',
+        fromJack: 'domain:verifier.out.verdict_approved',
+        toJack: 'utility:milestone-join.in.slot:verify',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+      {
+        id: 'join-to-phase-gate',
+        fromJack: 'utility:milestone-join.out.fire',
+        toJack: 'utility:phase-gate.in.trigger',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+      {
+        id: 'phase-gate-leads',
+        fromJack: 'utility:phase-gate.out.fire',
+        toJack: 'group:campaign-leads.in.broadcast',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+    ],
+  }),
+}
+
+const WATCH_RADAR_PRESET: PatchbayPreset = {
+  id: 'preset-watch-radar',
+  code: '07',
+  category: 'operations',
+  shortLabel: '정기 관측 · 유휴 순찰',
+  name: '정기 관측 · 보드 순찰 + 정체 에스컬레이션',
+  summary: '보드 글을 주기마다 모아서 순찰하고, 전원 대기 시 피드를 갱신하며 진전 정체 시 당직 리더를 즉시 깨웁니다.',
+  archetype: 'watch',
+  cover: 'radar-telemetry',
+  groups: [
+    {
+      id: 'radar-patrol',
+      name: '레이더 순찰팀',
+      role: '주기 보드 순찰',
+      description: '주기 보드 순찰',
+      instructions: '새 보드 글을 주기마다 묶어 확인하고 이상 여부 판단',
+      templateKeepers: ['watch-ara', 'watch-bin'],
+    },
+    {
+      id: 'duty-leads',
+      name: '당직 리더',
+      role: '정체 즉시 중재',
+      description: '정체 즉시 중재',
+      instructions: 'Sample & Hold 정체(stalled) 신호 수신 시 즉시 개입',
+      templateKeepers: ['duty-kang'],
+    },
+  ],
+  patch: buildPatch({
+    id: 'preset-watch-radar',
+    name: '정기 관측 · 보드 순찰 + 정체 에스컬레이션',
+    description: 'Board (at_tick) -> radar-patrol; all_idle -> feed refresh; stalled -> duty-leads (now)',
+    archetype: 'watch',
+    cover: 'radar-telemetry',
+    utilities: [],
+    cables: [
+      {
+        id: 'board-to-patrol',
+        fromJack: 'domain:board.out.all',
+        toJack: 'group:radar-patrol.in.dispatch_one',
+        wake: 'AT_TICK',
+        whenFilter: 'has_ref:board_post',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-wr-1',
+      },
+      {
+        id: 'idle-refresh-feed',
+        fromJack: 'group:radar-patrol.out.all_idle',
+        toJack: 'addon:ops/radar-feed.in.refresh',
+        wake: 'AT_TICK',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      },
+      {
+        id: 'patrol-stall-duty',
+        fromJack: 'group:radar-patrol.out.stalled',
+        toJack: 'group:duty-leads.in.dispatch_one',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: 'rev-wr-stall',
+      },
+    ],
+  }),
+}
+
 const IT_DEV_PRESET: PatchbayPreset = {
   id: 'preset-it-studio',
-  code: '01',
+  code: '08',
+  category: 'pipeline',
   shortLabel: 'IT 개발·배포',
   name: 'IT 제품 개발·리뷰·배포',
+  summary: '구현→리뷰 판정 분기→리뷰·도구 합류→대기 게이트→배포 및 정체 승격 8선 파이프라인입니다.',
   archetype: 'pipeline',
   cover: 'it-studio',
   groups: [
@@ -221,9 +768,11 @@ const IT_DEV_PRESET: PatchbayPreset = {
 
 const PRESS_PRESET: PatchbayPreset = {
   id: 'preset-publishing-house',
-  code: '02',
+  code: '09',
+  category: 'pipeline',
   shortLabel: '출판·교열',
   name: '출판 원고·교열·조판·인쇄',
+  summary: '원고 Y-분기(교열+조판)→합류 대기→승인 게이트→편집장 인쇄 및 정체 중재 8선 파이프라인입니다.',
   archetype: 'pipeline',
   cover: 'publishing-house',
   groups: [
@@ -379,9 +928,11 @@ const PRESS_PRESET: PatchbayPreset = {
 
 const AUDIO_PRESET: PatchbayPreset = {
   id: 'preset-music-studio',
-  code: '03',
+  code: '10',
+  category: 'pipeline',
   shortLabel: '음악 제작',
   name: '음악 스템·믹싱·마스터링',
+  summary: '음악 도구 탭아웃 2종 합류→믹싱→2인 합동(quorum:2) 마스터링→분기·바운스 8선 파이프라인입니다.',
   archetype: 'pipeline',
   cover: 'music-studio',
   groups: [
@@ -528,6 +1079,13 @@ const AUDIO_PRESET: PatchbayPreset = {
 }
 
 export const PATCHBAY_PRESETS: readonly PatchbayPreset[] = [
+  STARTER_HANDOFF_PRESET,
+  SOLO_WORKBENCH_PRESET,
+  TOOL_TAPOUT_RESCUE_PRESET,
+  TOOL_SAFETY_AUDIT_PRESET,
+  ADDON_BIDIRECTIONAL_PRESET,
+  GOAL_CAMPAIGN_PRESET,
+  WATCH_RADAR_PRESET,
   IT_DEV_PRESET,
   PRESS_PRESET,
   AUDIO_PRESET,

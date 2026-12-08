@@ -1,7 +1,12 @@
 (** Read pixels into the calling model without a vision provider sub-call.
-    Paths use the ordinary Keeper sandbox boundary; artifact handles resolve
-    only inside that Keeper's verified image store. The model-facing transport
-    owns image capability admission for its materialized runtime snapshot. *)
+    Paths use the ordinary Keeper sandbox boundary. An artifact handle
+    ([att_<sha256>] or the 64-hex SHA-256) resolves in that Keeper's verified
+    image store first, then in the Agent Core media store of its BasePath
+    ({!Keeper_vision_tool.load_history_media}), which holds the images of the
+    Keeper history by that SHA-256. That store has no per-Keeper read rule,
+    like {!Keeper_artifact_read} over the same blob store. The model-facing
+    transport owns image capability admission for its materialized runtime
+    snapshot. *)
 val handle :
   ?turn_sandbox_factory:Keeper_sandbox_factory.t ->
   config:Workspace.config ->

@@ -16,4 +16,4 @@ description = "Image file in your own sandbox, resolved like Read."
 [[params]]
 name = "artifact"
 type = "string"
-description = "Exact Keeper-local image handle returned by a screenshot or image tool; not a tool-blob reference."
+description = "Exact image handle: att_<sha256> or the 64-character SHA-256 a screenshot or image tool returned, or that an image handle in the conversation names."

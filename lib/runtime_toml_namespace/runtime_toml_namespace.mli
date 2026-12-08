@@ -51,6 +51,8 @@ type t =
   | Generated_media  (** keeper generated-media size settings *)
   | Peer_artifact  (** keeper artifact handoff size settings *)
   | Maintenance  (** JSONL retention and maintenance settings *)
+  | Operator  (** operator snapshot cache settings *)
+  | Host_pressure  (** host fd pressure poller settings *)
   | Transport  (** HTTP/2 and HTTPS transport settings *)
   | Sandbox  (** keeper sandbox and microVM settings *)
   | Web_search  (** web search provider settings *)

@@ -34,6 +34,8 @@ type t =
   | Generated_media
   | Peer_artifact
   | Maintenance
+  | Operator
+  | Host_pressure
   | Transport
   | Sandbox
   | Web_search
@@ -82,6 +84,8 @@ let key = function
   | Generated_media -> "generated_media"
   | Peer_artifact -> "peer_artifact"
   | Maintenance -> "maintenance"
+  | Operator -> "operator"
+  | Host_pressure -> "host_pressure"
   | Transport -> "transport"
   | Sandbox -> "sandbox"
   | Web_search -> "web_search"

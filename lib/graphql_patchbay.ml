@@ -777,6 +777,21 @@ let category_of_tool_name name =
         | Some _ -> "keeper"
         | None -> if Tool_catalog.is_public_mcp name then "mcp" else "tool")
 
+(* An offered jack is one a saved cable may name: each is built and checked by
+   the grammar the save path uses, so a module or port that grammar refuses is
+   not offered. *)
+let offered_out_jack owner port =
+  let jack = { Patchbay_first_class.owner; port } in
+  match Patchbay_first_class.validate_out_jack jack with
+  | Ok () -> Some (Patchbay_first_class.out_jack_to_string jack)
+  | Error _ -> None
+
+let offered_in_jack target port =
+  let jack = { Patchbay_first_class.target; port } in
+  match Patchbay_first_class.validate_in_jack jack with
+  | Ok () -> Some (Patchbay_first_class.in_jack_to_string jack)
+  | Error _ -> None
+
 let load_available_tools () : tool_port_view list =
   let names =
     List.fold_left
@@ -787,27 +802,27 @@ let load_available_tools () : tool_port_view list =
       (Config.all_tool_names () @ Tool_dispatch.all_registered_names ())
     |> StringSet.elements
   in
-  List.map
+  List.filter_map
     (fun tool_name ->
       let owner = Patchbay_first_class.Mod_tool tool_name in
-      let fmt_out port =
-        Patchbay_first_class.out_jack_to_string { Patchbay_first_class.owner; port }
-      in
-      {
-        tool_name;
-        category = category_of_tool_name tool_name;
-        tool_out_ports =
+      match
+        List.filter_map (offered_out_jack owner)
           [
-            fmt_out Patchbay_first_class.Out_tool_called;
-            fmt_out Patchbay_first_class.Out_tool_succeeded;
-            fmt_out Patchbay_first_class.Out_tool_failed;
-            fmt_out Patchbay_first_class.Out_all;
-          ];
-      })
+            Patchbay_first_class.Out_tool_called;
+            Patchbay_first_class.Out_tool_succeeded;
+            Patchbay_first_class.Out_tool_failed;
+            Patchbay_first_class.Out_all;
+          ]
+      with
+      | [] -> None
+      | tool_out_ports ->
+          Some
+            {
+              tool_name;
+              category = category_of_tool_name tool_name;
+              tool_out_ports;
+            })
     names
-
-let is_reserved_addon_output_name s =
-  String.equal s "all" || String.starts_with ~prefix:"action_completed:" s
 
 let load_available_addons ~base_path ~config_root
     ~(access : Lane_addon_sources.access) : addon_port_view list =
@@ -835,32 +850,23 @@ let load_available_addons ~base_path ~config_root
            Patchbay_first_class.Mod_addon
              { run_id = decl.run_id; installation_id = decl.id }
          in
-         let fmt_in port =
-           Patchbay_first_class.in_jack_to_string
-             { Patchbay_first_class.target = owner; port }
-         in
-         let fmt_out port =
-           Patchbay_first_class.out_jack_to_string { Patchbay_first_class.owner; port }
-         in
          let addon_in_ports =
-           fmt_in Patchbay_first_class.In_addon_refresh
-           :: List.map
-                (fun action_id -> fmt_in (Patchbay_first_class.In_addon_act action_id))
-                actions
+           List.filter_map (offered_in_jack owner)
+             (Patchbay_first_class.In_addon_refresh
+             :: List.map
+                  (fun action_id -> Patchbay_first_class.In_addon_act action_id)
+                  actions)
          in
          let addon_out_ports =
-           outputs
-           |> List.filter (fun output_id ->
-                  not (is_reserved_addon_output_name output_id))
-           |> List.map (fun output_id ->
-                  fmt_out (Patchbay_first_class.Out_addon_output output_id))
-           |> fun out_jacks ->
-           out_jacks
-           @ List.map
-               (fun action_id ->
-                 fmt_out (Patchbay_first_class.Out_addon_action_completed action_id))
-               actions
-           @ [ fmt_out Patchbay_first_class.Out_all ]
+           List.filter_map (offered_out_jack owner)
+             (List.map
+                (fun output_id -> Patchbay_first_class.Out_addon_output output_id)
+                outputs
+             @ List.map
+                 (fun action_id ->
+                   Patchbay_first_class.Out_addon_action_completed action_id)
+                 actions
+             @ [ Patchbay_first_class.Out_all ])
          in
          {
            run_id = decl.run_id;

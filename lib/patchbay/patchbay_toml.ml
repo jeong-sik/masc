@@ -485,6 +485,47 @@ let parse_switch_branch ~ctx raw =
           (fun f -> (name, f))
           (map_schema_err ~ctx (parse_filter filter_raw))
 
+(* A join slot or a switch branch is reached only through its jack, so a name
+   the jack grammar refuses is refused where it is declared. *)
+let check_addressable_ports ~ctx id (spec : Patchbay_signal.utility_spec) =
+  let utilities = [ (id, Patchbay_signal.utility_kind_of_spec spec) ] in
+  let utility = Patchbay_first_class.Mod_utility id in
+  let errors_of = function
+    | Ok () -> []
+    | Error errors -> errors
+  in
+  let errors =
+    match spec with
+    | `Join slots ->
+        List.concat_map
+          (fun slot ->
+            errors_of
+              (Patchbay_first_class.validate_in_jack ~utilities
+                 {
+                   Patchbay_first_class.target = utility;
+                   port = Patchbay_first_class.In_utility_slot slot;
+                 }))
+          slots
+    | `Gate _ -> []
+    | `Switch branches ->
+        List.concat_map
+          (fun (branch, _) ->
+            errors_of
+              (Patchbay_first_class.validate_out_jack ~utilities
+                 {
+                   Patchbay_first_class.owner = utility;
+                   port = Patchbay_first_class.Out_switch_branch branch;
+                 }))
+          branches
+  in
+  match errors with
+  | [] -> Ok (id, spec)
+  | first :: _ ->
+      Error
+        (Invalid_schema
+           (Printf.sprintf "%s: %s" ctx
+              (Patchbay_first_class.jack_error_to_string first)))
+
 let parse_utility idx entries =
   let ctx = Printf.sprintf "[[utilities]][%d]" idx in
   let rec walk uid kind slots gate branches = function
@@ -600,7 +641,7 @@ let parse_utility idx entries =
   in
   Result.bind (walk None None None None None entries) (fun (raw_id, spec) ->
       match Patchbay_first_class.validate_slug raw_id with
-      | Ok id -> Ok (id, spec)
+      | Ok id -> check_addressable_ports ~ctx id spec
       | Error msg ->
           Error (Invalid_schema (Printf.sprintf "%s.id: %s" ctx msg)))
 

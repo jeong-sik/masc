@@ -54,6 +54,8 @@ import {
   filterPatchByGoal,
   formatLastActivityKo,
   formatRelativeTimeKo,
+  GOAL_PHASE_OPTIONS,
+  humanGateLabel,
   humanHookPointLabel,
   humanHookScopeLabel,
   LIVE_SIGNAL_WINDOW_SEC,
@@ -563,13 +565,27 @@ describe('patchbay-model', () => {
       groupId: 'reviewers',
     })
     expect(encodeGateExpr(parseGateExpr('not(approval_clear)'))).toBe('not(approval_clear)')
-    expect(parseGateExpr('goal_phase:g-alpha=Executing')).toMatchObject({
+    expect(parseGateExpr('goal_phase:g-alpha=executing')).toMatchObject({
       kind: 'goal_phase',
       goalId: 'g-alpha',
-      phase: 'Executing',
+      phase: 'executing',
       negated: false,
     })
-    expect(encodeGateExpr(parseGateExpr('goal_phase:g-alpha=Verifying'))).toBe('goal_phase:g-alpha=Verifying')
+    expect(encodeGateExpr(parseGateExpr('goal_phase:g-alpha=verifying'))).toBe('goal_phase:g-alpha=verifying')
+    // The server reads these seven names and no other spelling, so the editor offers exactly them.
+    expect(GOAL_PHASE_OPTIONS.map((opt) => opt.value)).toEqual([
+      'executing',
+      'verifying',
+      'awaiting_confirmation',
+      'blocked',
+      'paused',
+      'completed',
+      'dropped',
+    ])
+    expect(
+      encodeGateExpr({ ...parseGateExpr('approval_clear'), kind: 'goal_phase', goalId: 'g-alpha' }),
+    ).toBe('goal_phase:g-alpha=executing')
+    expect(humanGateLabel('goal_phase:g-alpha=awaiting_confirmation')).toBe('목표 g-alpha가 확인 대기 단계일 때')
     expect(encodeGateExpr(parseGateExpr('true'), true)).toBeNull()
     expect(parseGateExpr('all(approval_clear,group_has_idle:reviewers)').kind).toBe('custom')
     expect(encodeGateExpr(parseGateExpr('all(approval_clear,group_has_idle:reviewers)'))).toBe(
@@ -685,7 +701,7 @@ describe('patchbay-model', () => {
     expect(evaluateGateState('group_has_idle:reviewers', { groups: snap.groups })).toBe('open')
     expect(evaluateGateState('not(group_has_idle:reviewers)', { groups: snap.groups })).toBe('closed')
     expect(
-      evaluateGateState('all(approval_clear,goal_phase:g-alpha=Executing)', {
+      evaluateGateState('all(approval_clear,goal_phase:g-alpha=executing)', {
         groups: snap.groups,
         goalPhases: new Map([['g-alpha', 'Executing']]),
       }),

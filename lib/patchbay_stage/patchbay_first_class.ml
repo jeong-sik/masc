@@ -2028,13 +2028,16 @@ type cycle_error =
       path : string list;
     }
 
+let quoted_patch_ids patch_ids =
+  patch_ids |> List.map (Printf.sprintf "'%s'") |> String.concat ", "
+
 let cycle_error_to_string = function
-  | Combinational_utility_cycle { patch_ids = _; path } ->
-      "combinational utility cycle: " ^ String.concat " -> " path
+  | Combinational_utility_cycle { patch_ids; path } ->
+      Printf.sprintf "combinational utility cycle in patch(es) %s: %s"
+        (quoted_patch_ids patch_ids)
+        (String.concat " -> " path)
   | Turnless_async_cycle { patch_ids; path } ->
-      let ids_s =
-        patch_ids |> List.map (Printf.sprintf "'%s'") |> String.concat ", "
-      in
+      let ids_s = quoted_patch_ids patch_ids in
       Printf.sprintf
         "turnless async cycle across patch(es) %s (must traverse a keeper or group): %s"
         ids_s (String.concat " -> " path)

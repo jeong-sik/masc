@@ -637,55 +637,82 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
       Alcotest.(check bool)
         "blank tool rejected" true
         (has (function
-          | Patchbay_signal.Invalid_jack { cable_id = "blank-tool"; error = _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "blank-tool"
+              ; error = Patchbay_first_class.Empty_identifier _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "bad tool out rejected" true
         (has (function
-          | Patchbay_signal.Invalid_jack { cable_id = "bad-tool-out"; error = _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "bad-tool-out"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "tool as target rejected" true
         (has (function
-          | Patchbay_signal.Invalid_jack { cable_id = "tool-as-target"; error = _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "tool-as-target"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "blank addon act in rejected" true
         (has (function
-          | Patchbay_signal.Invalid_jack { cable_id = "blank-addon-act-in"; error = _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "blank-addon-act-in"
+              ; error = Patchbay_first_class.Empty_identifier _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "blank addon act out rejected" true
         (has (function
-          | Patchbay_signal.Invalid_jack { cable_id = "blank-addon-act-out"; error = _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "blank-addon-act-out"
+              ; error = Patchbay_first_class.Empty_identifier _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "bad addon in rejected" true
         (has (function
-          | Patchbay_signal.Invalid_jack { cable_id = "bad-addon-in"; error = _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "bad-addon-in"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "reserved addon output 'all' rejected" true
         (has (function
-          | Patchbay_signal.Invalid_jack { cable_id = "reserved-addon-all"; error = _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "reserved-addon-all"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "reserved addon output 'action_completed:*' rejected" true
         (has (function
-          | Patchbay_signal.Invalid_jack { cable_id = "reserved-addon-act"; error = _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "reserved-addon-act"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
         "domain:tasks rejects verdict_approved" true
         (has (function
-          | Patchbay_signal.Invalid_jack { cable_id = "bad-domain-port"; error = _ } ->
+          | Patchbay_signal.Invalid_jack
+              { cable_id = "bad-domain-port"
+              ; error = Patchbay_first_class.Incompatible_module_port _
+              } ->
               true
           | _ -> false));
       Alcotest.(check bool)
@@ -1961,7 +1988,11 @@ exclude_actor = true
      Patchbay_toml.parse_toml ~id:"bad-tool-target"
        "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = \"tool:masc_transition.in.refresh\"\n"
    with
-  | Error (Patchbay_toml.Invalid_schema _) -> ()
+  | Error (Patchbay_toml.Invalid_schema msg) ->
+      Alcotest.(check string)
+        "the refusal names the output-only module"
+        "[[cables]][0].to: tool:masc_transition is output-only and has no In jacks"
+        msg
   | Error other ->
       Alcotest.failf "expected Invalid_schema for a tool in jack, got %s"
         (Patchbay_toml.parse_error_to_string other)
@@ -1983,7 +2014,54 @@ exclude_actor = true
   expect_schema "blank addon act"
     "[patch]\nname = \"x\"\noperator_authority = true\n[[cables]]\nid = \"c\"\nfrom = \"tool:masc_transition.out.succeeded\"\nto = \"addon:run1/pub.in.act:\"\n";
   expect_schema "in.act requires operator_authority = true"
-    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:artifacts.out.artifact_published\"\nto = \"addon:run1/pub.in.act:publish_card\"\n"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:artifacts.out.artifact_published\"\nto = \"addon:run1/pub.in.act:publish_card\"\n";
+  (* A '.' separates a module from its port, so no identifier inside a jack
+     may hold one, and a utility is named by a slug. *)
+  expect_schema "keeper name with '.'"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"keeper:dev.one.out.turn_closed\"\nto = \"keeper:alice.in.inbox\"\n";
+  expect_schema "tool name with '.'"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"tool:fs.read.out.succeeded\"\nto = \"keeper:alice.in.inbox\"\n";
+  expect_schema "addon output_id with '.'"
+    "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"addon:run1/pub.out.report.v1\"\nto = \"keeper:alice.in.inbox\"\n";
+  expect_schema "utility id that is not a slug"
+    "[patch]\nname = \"x\"\n[[utilities]]\nid = \"join_a\"\nkind = \"join\"\nslots = [\"a\", \"b\"]\n";
+  (* A slot or branch no jack can name is refused where it is declared. *)
+  expect_schema "join slot with '.'"
+    "[patch]\nname = \"x\"\n[[utilities]]\nid = \"j\"\nkind = \"join\"\nslots = [\"a.b\", \"c\"]\n";
+  expect_schema "switch branch with '.'"
+    "[patch]\nname = \"x\"\n[[utilities]]\nid = \"sw\"\nkind = \"switch\"\nbranches = [\"ok.x=verdict:approved\", \"fix=verdict:rejected\"]\n";
+  ignore
+    (must_parse_patch ~id:"plain-utilities"
+       "[patch]\nname = \"x\"\n[[utilities]]\nid = \"j\"\nkind = \"join\"\nslots = [\"a\", \"b\"]\n[[utilities]]\nid = \"sw\"\nkind = \"switch\"\nbranches = [\"ok=verdict:approved\", \"fix=verdict:rejected\"]\n");
+  (* in.route_owner sends to the owner of a task, so its source has to carry
+     a task pointer. *)
+  let route_owner_from source =
+    Patchbay_toml.parse_toml ~id:"route-owner"
+      (Printf.sprintf
+         "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"%s\"\nto = \"group:reviewers.in.route_owner\"\n"
+         source)
+  in
+  (match route_owner_from "group:builders.out.all_idle" with
+  | Error
+      (Patchbay_toml.Invalid_graph
+        [
+          Patchbay_signal.Invalid_jack
+            {
+              cable_id = "c";
+              error = Patchbay_first_class.Disjoint_payload_refs _;
+            };
+        ]) ->
+      ()
+  | Error other ->
+      Alcotest.failf "route_owner without a task pointer: got %s"
+        (Patchbay_toml.parse_error_to_string other)
+  | Ok _ ->
+      Alcotest.fail "route_owner from a source with no task pointer was accepted");
+  (match route_owner_from "domain:tasks.out.task_submitted" with
+  | Ok _ -> ()
+  | Error err ->
+      Alcotest.failf "route_owner from a task source: %s"
+        (Patchbay_toml.parse_error_to_string err))
 
 let test_engine_tool_addon_actuation_and_json_round_trip () =
   let builders = must_id "builders" in

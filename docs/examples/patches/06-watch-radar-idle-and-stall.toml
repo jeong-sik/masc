@@ -1,7 +1,7 @@
 [patch]
 name = "정기 관측 레이더 · 유휴 갱신 및 정체 에스컬레이션"
 description = "Periodic board watch with all_idle addon refresh and immediate stalled escalation"
-enabled = true
+enabled = false
 operator_authority = false
 archetype = "watch"
 cover = "radar-telemetry"
@@ -18,7 +18,7 @@ exclude_actor = true
 id = "c-idle-refresh"
 from = "group:watch-analysts.out.all_idle"
 to = "addon:ops/radar-feed.in.refresh"
-wake = "at_tick"
+wake = "now"
 when = "any"
 exclude_actor = false
 

@@ -1,7 +1,7 @@
 [patch]
-name = "운영자 전용 · 도구 실행 전 안전 훅"
-description = "Operator-authority before_tool safety gates using canonical server insert schema"
-enabled = true
+name = "운영자 전용 · 도구 실행 전 훅 선언"
+description = "Operator-authority before_tool inserts written in the canonical server insert schema"
+enabled = false
 operator_authority = true
 archetype = "watch"
 cover = "security-vault"

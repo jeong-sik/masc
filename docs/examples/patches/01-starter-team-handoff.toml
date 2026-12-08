@@ -1,7 +1,7 @@
 [patch]
 name = "입문 · 팀 바통 터치"
 description = "Task submitted -> builders -> reviewers handoff with exclude_actor"
-enabled = true
+enabled = false
 operator_authority = false
 archetype = "pipeline"
 cover = "design-atelier"

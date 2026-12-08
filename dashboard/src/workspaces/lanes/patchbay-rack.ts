@@ -795,6 +795,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
     savedBeforeWalkthroughRef.current = null
     setActiveWalkthroughId(null)
     setWalkthroughPulsed(false)
+    // The coach promises a switched-off draft, and the practice sandbox lets the 활성 toggle be pressed.
+    setDraft((prev) => {
+      if (prev === null) return null
+      const next = { ...prev, enabled: false }
+      return { ...next, toml: renderPatchToml(next) }
+    })
     setIsNewPatch(true)
     setDirty(true)
     setConfirmDelete(false)
@@ -1148,10 +1154,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return opts
   }, [allAddons, inserts])
 
-  // Partition `[[inserts]]` directly onto owning Team / Tool / Keeper / Domain cards.
+  // Partition `[[inserts]]` directly onto owning Team / Keeper / Domain cards.
+  // The server accepts only `all`, `group:<id>` and `keeper:<name>` as an insert scope.
   const insertsByOwner = useMemo(() => {
     const byGroup = new Map<string, PatchbayInsert[]>()
-    const forTools: PatchbayInsert[] = []
     const forKeepers: PatchbayInsert[] = []
     const globalHooks: PatchbayInsert[] = []
     const groupIdSet = new Set(groups.map((g) => g.id))
@@ -1167,15 +1173,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
           continue
         }
       }
-      if (scope.startsWith('tool:')) {
-        forTools.push(ins)
-      } else if (scope.startsWith('keeper:')) {
+      if (scope.startsWith('keeper:')) {
         forKeepers.push(ins)
       } else {
         globalHooks.push(ins)
       }
     }
-    return { byGroup, forTools, forKeepers, globalHooks }
+    return { byGroup, forKeepers, globalHooks }
   }, [inserts, groups])
 
   const directKeepers = useMemo(() => {
@@ -2629,7 +2633,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
               onInput=${(e: SyntheticEvent<HTMLInputElement>) => setToolFilter(e.currentTarget.value)}
             />
           `}
-          ${renderHookPills(insertsByOwner.forTools)}
         </div>
         ${visible.length > 0
           ? renderJackBay('top', [], visible)
@@ -3100,6 +3103,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     : hoveredCable
   const hoveredActivity = inspectedCableForMeta ? formatLastActivityKo(inspectedCableForMeta, nowSec) : null
 
+  // The server parses an insert scope as `all`, `group:<id>` or `keeper:<name>` and refuses anything else,
+  // so a hook is aimed at one tool through its point (`before_tool:<tool>`), never through its scope.
   const hookScopeOptions = useMemo(() => {
     const list: { readonly value: string; readonly label: string }[] = [
       { value: 'all', label: '전체 워크스페이스' },
@@ -3107,11 +3112,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
     for (const g of groups) {
       list.push({ value: `group:${g.id}`, label: `팀 · ${g.name || g.id}` })
     }
-    for (const t of allTools) {
-      list.push({ value: `tool:${t.toolName}`, label: `도구 · ${formatToolShortName(t.toolName)}` })
-    }
     return list
-  }, [groups, allTools])
+  }, [groups])
 
   /* ── Bar 2 (Swapping Context Bar: Flow Chips OR Active Inspector) ── */
   const renderBar2 = () => {
@@ -3179,7 +3181,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
             data-testid="pb-hook-scope"
             aria-label="대상 모듈"
             value=${hookDraft.scope}
-            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setHookDraft((p) => ({ ...p, scope: e.currentTarget.value }))}
+            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
+              const scope = e.currentTarget.value
+              setHookDraft((p) => ({ ...p, scope }))
+            }}
           >
             ${hookScopeOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
           </select>
@@ -3201,7 +3206,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
               data-testid="pb-hook-tool"
               aria-label="대상 도구"
               value=${hookDraft.pointTool}
-              onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setHookDraft((p) => ({ ...p, pointTool: e.currentTarget.value }))}
+              onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
+                const pointTool = e.currentTarget.value
+                setHookDraft((p) => ({ ...p, pointTool }))
+              }}
             >
               <option value="*">모든 도구</option>
               ${allTools.map((t) => html`<option key=${t.toolName} value=${t.toolName}>${formatToolShortName(t.toolName)}</option>`)}
@@ -3212,7 +3220,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
             data-testid="pb-hook-addon"
             aria-label="플러그인 도구"
             value=${hookDraft.addon}
-            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setHookDraft((p) => ({ ...p, addon: e.currentTarget.value }))}
+            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
+              const addon = e.currentTarget.value
+              setHookDraft((p) => ({ ...p, addon }))
+            }}
           >
             <option value="">플러그인 없음</option>
             ${addonHandlerOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}

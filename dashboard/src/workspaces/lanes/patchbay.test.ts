@@ -1238,6 +1238,25 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="patchbay-hook-builder"]')).not.toBeNull()
     expect((container.querySelector('[data-testid="pb-hook-tool"]') as HTMLSelectElement).value).toBe('*')
     expect((container.querySelector('[data-testid="pb-hook-addon"]') as HTMLSelectElement).value).toBe('')
+    // The server reads an insert scope as all | group:<id> | keeper:<name> and refuses `tool:<name>`;
+    // a tool is chosen through the point (`before_tool:<tool>`), so the scope list never offers one.
+    const scopeSelect = container.querySelector('[data-testid="pb-hook-scope"]') as HTMLSelectElement
+    // The builder opens aimed at the first team, with the approval gate already chosen.
+    expect(scopeSelect.value).toBe('group:builders')
+    expect((container.querySelector('[data-testid="pb-hook-gate-kind"]') as HTMLSelectElement).value).toBe('approval_clear')
+    expect(Array.from(scopeSelect.options).map((option) => option.value)).toEqual([
+      'all',
+      'group:builders',
+      'group:reviewers',
+    ])
+    // `after_turn` is not an insert point the server accepts.
+    const pointSelect = container.querySelector('[data-testid="pb-hook-point"]') as HTMLSelectElement
+    expect(Array.from(pointSelect.options).map((option) => option.value)).toEqual([
+      'before_tool',
+      'after_tool',
+      'before_turn',
+      'before_transition',
+    ])
     // Clearing gate while addon is also empty must fail closed instead of producing invalid TOML.
     await act(async () => {
       fireEvent.change(container.querySelector('[data-testid="pb-hook-gate-kind"]') as HTMLSelectElement, {
@@ -1249,12 +1268,30 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(container.querySelector('[data-testid="pb-hook-pill-hook-1"]')).toBeNull()
     expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain('하나 이상')
-    // Restore approval_clear gate and submit cleanly.
+    // Restore approval_clear gate, aim the hook at one team, and submit cleanly.
     await act(async () => {
       fireEvent.change(container.querySelector('[data-testid="pb-hook-gate-kind"]') as HTMLSelectElement, {
         target: { value: 'approval_clear' },
       })
     })
+    await act(async () => {
+      fireEvent.change(scopeSelect, { target: { value: 'group:reviewers' } })
+    })
+    expect(scopeSelect.value).toBe('group:reviewers')
+    // The tool and plugin lists share the builder's draft; changing them in turn must not throw either.
+    for (const testId of ['pb-hook-tool', 'pb-hook-addon']) {
+      const select = container.querySelector(`[data-testid="${testId}"]`) as HTMLSelectElement
+      const initial = select.value
+      const other = Array.from(select.options).map((option) => option.value).find((value) => value !== initial)!
+      await act(async () => {
+        fireEvent.change(select, { target: { value: other } })
+      })
+      expect(select.value).toBe(other)
+      await act(async () => {
+        fireEvent.change(select, { target: { value: initial } })
+      })
+      expect(select.value).toBe(initial)
+    }
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-hook-submit"]') as HTMLButtonElement)
     })
@@ -1267,6 +1304,7 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(savedCalls[0]!.toml).toContain('operator_authority = true')
     expect(savedCalls[0]!.toml).toContain('[[inserts]]')
+    expect(savedCalls[0]!.toml).toContain('scope = "group:reviewers"')
     expect(savedCalls[0]!.toml).toContain('point = "before_tool"')
     expect(savedCalls[0]!.toml).not.toContain('before_tool:*')
     expect(savedCalls[0]!.toml).toContain('gate = "approval_clear"')
@@ -1959,6 +1997,8 @@ describe('patchbay-presets cartridge invariants', () => {
         expect(
           canConnectJacks(cable.fromJack, cable.toJack, preset.patch.utilities, prior, cable.whenFilter),
         ).toEqual({ ok: true })
+        // The engine refreshes an add-on at once and never reads the cable's wake for in.refresh.
+        if (cable.toJack.endsWith('.in.refresh')) expect(cable.wake).toBe('NOW')
         prior.push(cable)
       }
 
@@ -4156,14 +4196,22 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     const coach = () => container.querySelector('[data-testid="pb-walkthrough-coach"]') as HTMLElement | null
     expect(coach()?.textContent).toContain('0/3')
 
-    // Click `이 단계 자동 실행` 3 times.
+    const enabledToggle = () => container.querySelector('[data-testid="patchbay-toggle-enabled"]') as HTMLButtonElement
+    // Click `이 단계 자동 실행` 3 times. Before the last one, press 활성: the sandbox lets it be pressed,
+    // yet the coach promises a switched-off draft.
     for (let step = 1; step <= 3; step += 1) {
+      if (step === 3) {
+        await act(async () => {
+          fireEvent.click(enabledToggle())
+        })
+      }
       await act(async () => {
         fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-autofill"]') as HTMLButtonElement)
       })
       expect(coach()?.textContent).toContain(`${step}/3`)
     }
     expect(coach()?.getAttribute('data-done')).toBe('true')
+    expect(enabledToggle().textContent?.trim()).toBe('활성')
 
     // Click `연습 패치 남기기` -> exits coach while preserving disabled unsaved draft.
     await act(async () => {
@@ -4346,7 +4394,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(files).toEqual([
       '01-starter-team-handoff.toml',
       '02-tool-failure-tapout-and-carry.toml',
-      '03-operator-before-tool-safety-hook.toml',
+      '03-operator-before-tool-hook.toml',
       '04-addon-bidirectional-loop.toml',
       '05-goal-campaign-join-and-gate.toml',
       '06-watch-radar-idle-and-stall.toml',
@@ -4359,8 +4407,10 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
 
       const header = raw.split('[[')[0] ?? ''
       expect(header).not.toMatch(/^id = /m)
+      // A fresh workspace has none of the teams an example names, so every example ships switched off.
+      expect(parsed.enabled).toBe(false)
       expect(parsed.operatorAuthority).toBe(patchRequiresOperatorAuthority(parsed))
-      if (file === '03-operator-before-tool-safety-hook.toml') {
+      if (file === '03-operator-before-tool-hook.toml') {
         expect(parsed.operatorAuthority).toBe(true)
         expect(parsed.inserts.length).toBeGreaterThanOrEqual(2)
       } else {
@@ -4376,6 +4426,8 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
             isAdmin: parsed.operatorAuthority,
           }),
         ).toEqual({ ok: true })
+        // The engine refreshes an add-on at once and never reads the cable's wake for in.refresh.
+        if (cable.toJack.endsWith('.in.refresh')) expect(cable.wake).toBe('NOW')
         prior.push(cable)
       }
 

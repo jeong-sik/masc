@@ -422,6 +422,13 @@ type try_provider_ctx =
             eager schemas are excluded. This is a breaking field addition for
             direct [try_provider_ctx] constructors; use the turn driver's
             record update. *)
+  ; image_reader : Keeper_model_input_image_handle.image_reader
+        (** Whether the tools this turn can run, the ones behind a listing
+            included, offer [keeper_image_read]. With it, and a runtime that
+            takes the request's images as pixels
+            ({!Keeper_turn_media.takes_images_directly}), the images of turns
+            that ended go as handles
+            ({!Keeper_model_input_image_handle.Images_as_handles}). *)
   ; initial_messages : Agent_core.Types.message list
   ; argument_demotion_seed : Agent_core.Types.message list option
   ; argument_replay_prefix : Keeper_replay_prefix.projection
@@ -1044,6 +1051,7 @@ module For_testing : sig
     ?past_max_context:past_max_context ->
     ?held_window:held_window ->
     ?finished_turn_results:finished_turn_results ->
+    ?images:Keeper_model_input_image_handle.policy ->
     ?this_turn_start:int ->
     ?same_turn_result_as_pointer:(string -> bool) ->
     ?in_turn_demotion:in_turn_overflow_demotion ->
@@ -1066,6 +1074,7 @@ module For_testing : sig
     ?past_max_context:past_max_context ->
     ?held_window:held_window ->
     ?finished_turn_results:finished_turn_results ->
+    ?images:Keeper_model_input_image_handle.policy ->
     ?this_turn_start:int ->
     ?same_turn_result_as_pointer:(string -> bool) ->
     ?in_turn_demotion:in_turn_overflow_demotion ->

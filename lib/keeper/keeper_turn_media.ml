@@ -396,14 +396,24 @@ let project_prepared_request_images images blocks =
   in
   project [] blocks
 
+(* The images of a request go as pixels: the runtime takes images and the
+   request's other media kinds do not make it project them all. *)
+let plan_takes_images { caps; project_all_media; required = _ } =
+  caps.Llm_provider.Capabilities.supports_image_input && not project_all_media
+
+let takes_images_directly runtime messages =
+  match projection_for runtime ~goal_blocks:[] ~initial_messages:messages ~checkpoint_messages:[] with
+  | None -> true
+  | Some plan -> plan_takes_images plan
+
 let prepare_request ~eager_images ~on_prepared ~prepare_media ~project_images
     (runtime : Runtime_instance.t) : Keeper_history_projection.preparation =
   fun messages ->
     match projection_for runtime ~goal_blocks:[] ~initial_messages:messages ~checkpoint_messages:[] with
     | None -> Ok (fun messages -> Ok messages)
-    | Some ({ caps; required; project_all_media } as plan) ->
+    | Some ({ required; caps = _; project_all_media = _ } as plan) ->
       let images =
-        if caps.supports_image_input && not project_all_media then None
+        if plan_takes_images plan then None
         else Some (prepare_request_images ~eager_images ~project_images messages)
       in
       let prepared = prepare_media ~needs_projection:(needs_projection plan)

@@ -268,6 +268,7 @@ type try_provider_ctx =
   ; system_prompt : string
   ; tools : Agent_core.Tool.t list
   ; deferred_tools : Agent_core.Tool.t list
+  ; image_reader : Keeper_model_input_image_handle.image_reader
   ; initial_messages : Agent_core.Types.message list
   ; argument_demotion_seed : Agent_core.Types.message list option
   ; argument_replay_prefix : Keeper_replay_prefix.projection
@@ -1805,6 +1806,7 @@ let compose_carried_model_input_internal
       ?past_max_context
       ?held_window
       ?(finished_turn_results = Finished_turns_verbatim)
+      ?(images = Keeper_model_input_image_handle.Every_image_as_pixels)
       ?this_turn_start
       ?(same_turn_result_as_pointer = fun (_ : string) -> false)
       ?(in_turn_demotion = No_in_turn_demotion)
@@ -1856,6 +1858,20 @@ let compose_carried_model_input_internal
       ~enabled:same_turn_result_as_pointer
       ~min_bytes:aged_result_min_bytes
       messages
+  in
+  (* The images of turns that ended go as handles below the same boundary as
+     the results of those turns ([finished_boundary]), whatever their size and
+     on every request of the turn, a size refusal's resend included. This runs
+     before the plan, so the window measures the handles. The plan leaves a
+     handle as it is: a marker would carry a 64-character address and the
+     first 200 bytes of the handle, which is longer than the handle. *)
+  let messages =
+    match images with
+    | Keeper_model_input_image_handle.Every_image_as_pixels -> messages
+    | Keeper_model_input_image_handle.Images_as_handles ->
+      Keeper_model_input_image_handle.ended_turns
+        ~before:(finished_boundary ~held_window ~start ~atom_count:history_atom_count ~turn_boundary)
+        messages
   in
   (* The resend that answers a size refusal demotes every atom of the refused
      request with the completed arguments the attempt bound: the resend is the
@@ -1963,6 +1979,7 @@ let compose_carried_model_input
       ?past_max_context
       ?held_window
       ?finished_turn_results
+      ?images
       ?this_turn_start
       ?same_turn_result_as_pointer
       ?in_turn_demotion
@@ -1984,6 +2001,7 @@ let compose_carried_model_input
     ?past_max_context
     ?held_window
     ?finished_turn_results
+    ?images
     ?this_turn_start
     ?same_turn_result_as_pointer
     ?in_turn_demotion
@@ -2063,6 +2081,7 @@ let materialize_request_history
       ?past_max_context
       ?held_window
       ?finished_turn_results
+      ?images
       ?this_turn_start
       ?same_turn_result_as_pointer
       ?in_turn_demotion
@@ -2082,7 +2101,7 @@ let materialize_request_history
     offload_model_input_cpu (fun () ->
       compose_carried_model_input_internal
         ?continuity ?compaction_anchor ?completed_arguments ?past_max_context ?held_window ?finished_turn_results
-        ?this_turn_start ?same_turn_result_as_pointer ?in_turn_demotion ?dropped_current_turn_atoms
+        ?images ?this_turn_start ?same_turn_result_as_pointer ?in_turn_demotion ?dropped_current_turn_atoms
         ~auto_bind_closed_arguments:false
         ~measure_message_bytes
         ~measure_wire_bytes
@@ -2158,7 +2177,7 @@ let carried_source_indices ~dropped_current_turn_atoms ~messages (view : request
 
 let request_view
       ?continuity ?compaction_anchor ?completed_arguments ?past_max_context ?held_window ?finished_turn_results
-      ?this_turn_start ?same_turn_result_as_pointer
+      ?images ?this_turn_start ?same_turn_result_as_pointer
       ?(in_turn_demotion = No_in_turn_demotion)
       ?(dropped_current_turn_atoms = [])
       ?(tools = []) ~provider_config ~measure_message_bytes ~measure_wire_bytes ~front
@@ -2183,7 +2202,7 @@ let request_view
   in
   let materialized ?(materialize = materialize) completed_arguments =
     materialize_request_history ?continuity ?compaction_anchor ?completed_arguments ?past_max_context
-      ?held_window ?finished_turn_results ?this_turn_start ?same_turn_result_as_pointer
+      ?held_window ?finished_turn_results ?images ?this_turn_start ?same_turn_result_as_pointer
       ~in_turn_demotion ~dropped_current_turn_atoms
       ~measure_message_bytes ~measure_wire_bytes ~front ~accepted
       ~history_digest_at
@@ -2642,6 +2661,21 @@ let bounded_model_input_projection
         ~history_digest_at !(state.ledger)
     in
     let current_turn_results = !(state.current_turn_results) in
+    (* The images of turns that ended go as handles when the turn offers the
+       reader they name and this request's runtime takes its images as pixels
+       (RFC-tool-results-age-out-of-context, #48999). A runtime that does not
+       leaves them to the request's media projection, as before. Asked of the
+       whole history: the carried range needs no more media kinds than it. *)
+    let images =
+      match ctx.image_reader, ctx.input_runtime with
+      | Keeper_model_input_image_handle.Image_reader_offered, Some runtime ->
+        if offload_model_input_cpu (fun () -> Keeper_turn_media.takes_images_directly runtime messages)
+        then Keeper_model_input_image_handle.Images_as_handles
+        else Keeper_model_input_image_handle.Every_image_as_pixels
+      | Keeper_model_input_image_handle.Image_reader_offered, None
+      | Keeper_model_input_image_handle.No_image_reader, (Some _ | None) ->
+        Keeper_model_input_image_handle.Every_image_as_pixels
+    in
     state.last_history_messages := Some messages;
     state.last_input_limit := Option.map Llm_provider.Input_budget.to_int (Lazy.force input_limit);
     let build_view () =
@@ -2652,6 +2686,7 @@ let bounded_model_input_projection
         ?past_max_context
         ?held_window
         ~finished_turn_results
+        ~images
         ?this_turn_start:ctx.this_turn_start
         ~same_turn_result_as_pointer
         ~in_turn_demotion:!(state.in_turn_demotion)
@@ -2800,6 +2835,7 @@ let bounded_model_input_projection
                  ?completed_arguments
                  ?past_max_context
                  ?held_window
+                 ~images
                  ?this_turn_start:ctx.this_turn_start
                  ~same_turn_result_as_pointer
                  ~measure_message_bytes

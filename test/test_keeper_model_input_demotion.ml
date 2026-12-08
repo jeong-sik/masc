@@ -2271,13 +2271,14 @@ let current_batch ~id_prefix ~fill sizes =
        sizes
 ;;
 
-let compose_from_the_oldest_atom ?completed_arguments ?finished_turn_results ?held_window
+let compose_from_the_oldest_atom ?completed_arguments ?finished_turn_results ?images ?held_window
       ?same_turn_result_as_pointer
       ?(measure_wire_bytes = stored_wire_bytes) ~base_path ~current_turn_results ~turn_boundary
       messages =
   Try_provider.For_testing.compose_carried_model_input
     ?completed_arguments
     ?finished_turn_results
+    ?images
     ?held_window
     ?same_turn_result_as_pointer
     ~measure_message_bytes
@@ -2964,6 +2965,125 @@ let only_a_keeper_with_a_reader_asks_for_markers () =
   Alcotest.(check bool) "without a reader" false (asks false)
 ;;
 
+(* --- Images of turns that ended (#48999) ------------------------------- *)
+
+module Image_handle = Masc.Keeper_model_input_image_handle
+
+let message_of role content : Types.message = { (assistant "") with role; content }
+
+(* Distinct bytes per index, kept in the fixtures' media store by digest. *)
+let image_stored i =
+  match test_media_store.put ~media_type:"image/png" ~raw:(Printf.sprintf "pixels of screen %d" i) with
+  | Ok stored -> stored
+  | Error error -> failwith (Agent_core.Error.to_string (Agent_core.Error.Media error))
+;;
+
+let image_block stored = Types.Image { media_type = "image/png"; source = Types.Stored stored }
+
+let screen_call id = message_of Types.Assistant [ Types.ToolUse { id; name = "masc_dos_screen"; input = `Assoc [] } ]
+
+let screen_result id stored =
+  tool_message ~id ~content_blocks:(Some [ Types.Text "screen"; image_block stored ]) "screen"
+;;
+
+(* Three images in the turns that ended, one in a user message and two in
+   tool results, and two in tool results of the turn that runs. *)
+let image_history ~ended:(e1, e2, e3) ~running:(r1, r2) =
+  let ended =
+    [ message_of Types.User [ Types.Text "Show both screens."; image_block e1 ]
+    ; screen_call "s1"; screen_result "s1" e2
+    ; screen_call "s2"; screen_result "s2" e3
+    ; assistant "Both screens read."
+    ]
+  in
+  let running =
+    [ message_of Types.User [ Types.Text "Again." ]
+    ; screen_call "s3"; screen_result "s3" r1
+    ; screen_call "s4"; screen_result "s4" r2
+    ]
+  in
+  ended, running
+;;
+
+(* The images a list carries as pixels, and the text blocks it carries, in
+   order, tool results' blocks included. *)
+let rec pixels_and_texts blocks =
+  List.fold_right
+    (fun (block : Types.content_block) (pixels, texts) ->
+       match block with
+       | Types.Image { source = Types.Stored stored; media_type = _ } -> stored :: pixels, texts
+       | Types.Text text -> pixels, text :: texts
+       | Types.ToolResult { content_blocks = Some nested; _ } ->
+         let nested_pixels, nested_texts = pixels_and_texts nested in
+         nested_pixels @ pixels, nested_texts @ texts
+       | Types.Image { source = Types.Url _ | Types.File_id _; media_type = _ }
+       | Types.ToolResult { content_blocks = None; _ }
+       | Types.Thinking _ | Types.ReasoningDetails _ | Types.RedactedThinking _
+       | Types.ToolUse _ | Types.ToolReference _ | Types.Document _ | Types.Audio _ ->
+         pixels, texts)
+    blocks
+    ([], [])
+;;
+
+let carried_pixels_and_texts (composed : Try_provider.composed) =
+  pixels_and_texts
+    (List.concat_map
+       (fun (m : Types.message) -> m.content)
+       composed.Try_provider.projection.Window.messages)
+;;
+
+(* The finished-turn images go as handles made from their [Stored] values,
+   the running turn's as pixels; a message appended to the history leaves the
+   messages before it as they were; an unknown boundary, or a turn that does
+   not offer [keeper_image_read], sends every image as pixels. *)
+let finished_turn_images_go_as_handles () =
+  let ended_images = image_stored 1, image_stored 2, image_stored 3 in
+  let running_images = image_stored 4, image_stored 5 in
+  let ended, running = image_history ~ended:ended_images ~running:running_images in
+  let messages = ended @ running in
+  let turn_end = snd (Window.annotate ended) in
+  let compose ?images turn_boundary messages =
+    compose_from_the_oldest_atom ?images ~base_path:""
+      ~current_turn_results:Try_provider.Current_turn_verbatim ~turn_boundary messages
+  in
+  let handled = compose ~images:Image_handle.Images_as_handles (finished_turns_through turn_end) messages in
+  let pixels, texts = carried_pixels_and_texts handled in
+  let (r1, r2), (e1, e2, e3) = running_images, ended_images in
+  Alcotest.(check (list string)) "the running turn's two images go as pixels"
+    [ r1.sha256; r2.sha256 ]
+    (List.map (fun (stored : Agent_core.History.stored) -> stored.sha256) pixels);
+  Alcotest.(check int) "and carry their own bytes" (r1.bytes + r2.bytes)
+    (List.fold_left (fun sum (stored : Agent_core.History.stored) -> sum + stored.bytes) 0 pixels);
+  let handle stored = Image_handle.handle_text Image_handle.Ended_turn ~media_type:"image/png" stored in
+  Alcotest.(check (list string)) "the ended turns' three images go as handles, in order"
+    [ handle e1; handle e2; handle e3 ]
+    (List.filter (fun text -> List.mem text [ handle e1; handle e2; handle e3 ]) texts);
+  let next =
+    compose ~images:Image_handle.Images_as_handles (finished_turns_through turn_end)
+      (messages @ [ assistant "Both read again." ])
+  in
+  let carried (composed : Try_provider.composed) = composed.Try_provider.projection.Window.messages in
+  Alcotest.(check bool) "the next request carries the same messages before the appended one" true
+    (List.filteri (fun index _ -> index < List.length (carried handled)) (carried next) = carried handled);
+  let unknown =
+    compose ~images:Image_handle.Images_as_handles
+      (Masc.Keeper_carried_front.Turn_boundary_unknown { reason = "unreadable" }) messages
+  in
+  Alcotest.(check int) "an unknown turn boundary sends all five as pixels" 5
+    (List.length (fst (carried_pixels_and_texts unknown)));
+  Alcotest.(check bool) "a turn without keeper_image_read offers no reader" true
+    (Image_handle.image_reader_of_tools [] = Image_handle.No_image_reader);
+  let reader =
+    Agent_core.Tool.create ~name:"keeper_image_read" ~description:"Read pixels" ~parameters:[]
+      (fun _ -> Ok { Agent_core.Types.content = ""; content_blocks = None; _meta = None })
+  in
+  Alcotest.(check bool) "a turn with it offers the reader" true
+    (Image_handle.image_reader_of_tools [ reader ] = Image_handle.Image_reader_offered);
+  let no_reader = compose (finished_turns_through turn_end) messages in
+  Alcotest.(check int) "without the reader all five go as pixels" 5
+    (List.length (fst (carried_pixels_and_texts no_reader)))
+;;
+
 (* A turn boundary at the end of the history names the newest atom as ended.
    That atom is what the request has to answer, so it keeps its results. *)
 let the_newest_atom_keeps_its_results () =
@@ -3311,6 +3431,10 @@ let () =
             "the ledger reads a turn as markers only when they are written"
             `Quick
             the_ledger_reads_a_turn_as_markers_only_when_they_are_written
+        ; Alcotest.test_case
+            "finished-turn images go as handles"
+            `Quick
+            finished_turn_images_go_as_handles
         ; Alcotest.test_case
             "the newest atom keeps its results"
             `Quick

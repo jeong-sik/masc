@@ -1,10 +1,15 @@
 /**
  * Dragging a cable out of a 내보냄 jack.
  *
- * A press on the jack that stays put is left alone, so the click that arms the
- * jack still works. Once the pointer has moved away the press is a drag: the
- * rack is told where it started, where the pointer is, and which 받음 jack it
- * was released over.
+ * A press that is released without leaving the jack is left alone, so the
+ * click that arms the jack still works however much the hand shook on it.
+ * Once the pointer has left the jack the press is a drag: the rack is told
+ * where it started, where the pointer is, and which 받음 jack it was released
+ * over.
+ *
+ * The drag lasts only while the rack holds its cable. When the rack puts the
+ * cable down some other way (Escape, a click elsewhere), the rest of the
+ * gesture is ignored.
  *
  * The listeners sit on the window for as long as the button is down, so a
  * release outside the rack still ends the drag.
@@ -12,15 +17,15 @@
 
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 
-/** How far the pointer travels from the pressed jack before the press is a
- *  drag. Under this the press stays a click. */
+/** The least the pointer travels before a press can be a drag. A press on the
+ *  rim of a jack does not turn into a drag on a one-pixel slip. */
 export const JACK_DRAG_START_DISTANCE_PX = 4
 
 const IN_JACK_SELECTOR = '[data-pb-jack][data-pb-dir="in"]'
 
 export interface JackDragCallbacks {
   /** The pointer left the jack. False when no cable may start there; the
-   *  press is then dropped. */
+   *  press is then dropped. The rack holds the cable from here on. */
   readonly onStart: (fromJack: string, clientX: number, clientY: number) => boolean
   readonly onMove: (clientX: number, clientY: number) => void
   /** Released. `toJack` is the 받음 jack under the pointer, or null. */
@@ -43,6 +48,8 @@ interface Press {
   readonly startX: number
   readonly startY: number
   dragging: boolean
+  /** The rack put the cable down before the button came up. */
+  abandoned: boolean
 }
 
 function inJackUnder(target: EventTarget | null): string | null {
@@ -50,23 +57,30 @@ function inJackUnder(target: EventTarget | null): string | null {
   return target.closest(IN_JACK_SELECTOR)?.getAttribute('data-pb-jack') ?? null
 }
 
-export function useJackDrag(callbacks: JackDragCallbacks): JackDrag {
+/** `heldJack` is the 내보냄 jack whose cable the rack holds, or null. */
+export function useJackDrag(heldJack: string | null, callbacks: JackDragCallbacks): JackDrag {
   // The window listeners outlive the render that added them. They read the
   // callbacks of the latest render, which see the draft the drag itself made.
   const latest = useRef(callbacks)
   latest.current = callbacks
   const stopListening = useRef<(() => void) | null>(null)
+  const pressed = useRef<Press | null>(null)
   const clickAfterDrag = useRef(false)
 
   useEffect(() => () => stopListening.current?.(), [])
+
+  useEffect(() => {
+    const current = pressed.current
+    if (current !== null && current.dragging && heldJack !== current.jack) current.abandoned = true
+  }, [heldJack])
 
   const press = (jack: string, event: ReactPointerEvent<HTMLElement>) => {
     if (!event.isPrimary || event.button !== 0 || event.shiftKey) return
     stopListening.current?.()
     // A touch pointer is captured by the element it went down on. Let it go,
     // so the jack under the finger is the one that hears the release.
-    const pressed = event.currentTarget
-    if (pressed.hasPointerCapture(event.pointerId)) pressed.releasePointerCapture(event.pointerId)
+    const jackEl = event.currentTarget
+    if (jackEl.hasPointerCapture(event.pointerId)) jackEl.releasePointerCapture(event.pointerId)
 
     const current: Press = {
       jack,
@@ -74,19 +88,23 @@ export function useJackDrag(callbacks: JackDragCallbacks): JackDrag {
       startX: event.clientX,
       startY: event.clientY,
       dragging: false,
+      abandoned: false,
     }
+    pressed.current = current
     const stop = () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onCancel)
       stopListening.current = null
+      if (pressed.current === current) pressed.current = null
     }
     const onMove = (e: PointerEvent) => {
       if (e.pointerId !== current.pointerId) return
       if (current.dragging) {
-        latest.current.onMove(e.clientX, e.clientY)
+        if (!current.abandoned) latest.current.onMove(e.clientX, e.clientY)
         return
       }
+      if (e.target instanceof Node && jackEl.contains(e.target)) return
       const travelled = Math.hypot(e.clientX - current.startX, e.clientY - current.startY)
       if (travelled < JACK_DRAG_START_DISTANCE_PX) return
       if (latest.current.onStart(current.jack, e.clientX, e.clientY)) {
@@ -104,12 +122,12 @@ export function useJackDrag(callbacks: JackDragCallbacks): JackDrag {
       window.setTimeout(() => {
         clickAfterDrag.current = false
       }, 0)
-      latest.current.onDrop(current.jack, inJackUnder(e.target))
+      if (!current.abandoned) latest.current.onDrop(current.jack, inJackUnder(e.target))
     }
     const onCancel = (e: PointerEvent) => {
       if (e.pointerId !== current.pointerId) return
       stop()
-      if (current.dragging) latest.current.onCancel(current.jack)
+      if (current.dragging && !current.abandoned) latest.current.onCancel(current.jack)
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)

@@ -1749,10 +1749,23 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.keyDown(window, { key: 'Escape' })
     })
     expect(armedStrip()).toBeNull()
+    // The button is still down. Where the pointer goes now is not the cable's end.
+    await act(async () => {
+      fireEvent.pointerMove(chassisEl(), pointerAt(480, 300))
+    })
     await act(async () => {
       fireEvent.pointerUp(target, pointerAt(320, 350))
     })
     expect(cableCount()).toBe(0)
+    // Picked up again without a pointer move, the cable has no loose end to draw.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    await act(async () => {
+      fireEvent.click(jackEl(OUT_JACK)!)
+    })
+    expect(armedStrip()).not.toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-ghost-wire"]')).toBeNull()
   })
 
   it('says why a jack refuses the cable and puts the cable down', async () => {
@@ -1781,12 +1794,14 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-corridor-hint"]')?.textContent).toContain('끌어다 놓거나')
     expect(jackEl(OUT_JACK)!.getAttribute('aria-disabled')).toBeNull()
 
+    // Holding the cable changes nothing yet.
     await dragCableOutOf(OUT_JACK)
-    expect(select().value).toBe('patch-1')
     expect(armedStrip()).not.toBeNull()
+    expect(select().value).toBe('')
     await act(async () => {
       fireEvent.pointerUp(jackEl(IN_JACK)!, pointerAt(320, 350))
     })
+    expect(select().value).toBe('patch-1')
     expect(cableCount()).toBe(1)
 
     await act(async () => {
@@ -1805,14 +1820,110 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-corridor-hint"]')?.textContent).toContain('읽기 전용')
     expect(jackEl(OUT_JACK)!.getAttribute('aria-disabled')).toBe('true')
 
+    // Both clicks of a double-click say why, in one toast. No line is added
+    // above the rack, so the jack stays where the second click expects it.
+    const reasons = () => shellToasts.peek().filter((t) => t.message.includes('읽기 전용')).length
+    const before = reasons()
+    await act(async () => {
+      fireEvent.click(jackEl(OUT_JACK)!)
+    })
     await act(async () => {
       fireEvent.click(jackEl(OUT_JACK)!)
     })
     expect(armedStrip()).toBeNull()
-    expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain('읽기 전용')
+    expect(reasons()).toBe(before + 1)
+    expect(container.querySelector('[data-testid="patchbay-error"]')).toBeNull()
 
     await dragCableOutOf(OUT_JACK)
     expect(armedStrip()).toBeNull()
+  })
+
+  it('makes no patch for a cable that is only held', async () => {
+    await mountRack({ ...makeFixtureSnapshot(), patches: [] })
+    const select = () => container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement
+    const canSave = () => {
+      const button = container.querySelector('[data-testid="patchbay-save-btn"]')
+      return button instanceof HTMLButtonElement && !button.disabled
+    }
+    expect(canSave()).toBe(false)
+
+    // A double-click sends a test signal. Its two clicks pick the cable up and
+    // put it down again.
+    const out = jackEl(OUT_JACK)!
+    await act(async () => {
+      fireEvent.click(out)
+    })
+    expect(armedStrip()).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(out)
+    })
+    await act(async () => {
+      fireEvent.dblClick(out)
+    })
+    expect(armedStrip()).toBeNull()
+    expect(select().value).toBe('')
+    expect(canSave()).toBe(false)
+
+    // Picked up and put down with Escape: still nothing to save.
+    await act(async () => {
+      fireEvent.click(out)
+    })
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape' })
+    })
+    expect(select().value).toBe('')
+    expect(canSave()).toBe(false)
+
+    // The click that plugs it in is what starts the patch.
+    await act(async () => {
+      fireEvent.click(out)
+    })
+    await act(async () => {
+      fireEvent.click(jackEl(IN_JACK)!)
+    })
+    expect(select().value).toBe('patch-1')
+    expect(cableCount()).toBe(1)
+    expect(canSave()).toBe(true)
+  })
+
+  it('keeps a press that shakes on the jack as the click that picks the cable up', async () => {
+    await mountRack(blankRackSnapshot())
+    const out = jackEl(OUT_JACK)!
+    // In browser order: the pointer travels past the drag distance without
+    // leaving the jack, the release renders, then the click arrives.
+    act(() => {
+      fireEvent.pointerDown(out, pointerAt(100, 200))
+      fireEvent.pointerMove(out, pointerAt(100, 200 + JACK_DRAG_START_DISTANCE_PX + 1))
+      fireEvent.pointerUp(out, pointerAt(100, 200 + JACK_DRAG_START_DISTANCE_PX + 1))
+    })
+    act(() => {
+      fireEvent.click(out)
+    })
+    expect(armedStrip()).not.toBeNull()
+  })
+
+  it('finishes a drag that is released before the rack has redrawn', async () => {
+    await mountRack(blankRackSnapshot())
+    // Press, leave the jack and release inside one frame: the release is
+    // handled by the render that had not yet seen the cable picked up.
+    act(() => {
+      fireEvent.pointerDown(jackEl(OUT_JACK)!, pointerAt(100, 200))
+      fireEvent.pointerMove(chassisEl(), pointerAt(100, 200 + JACK_DRAG_START_DISTANCE_PX))
+      fireEvent.pointerUp(chassisEl(), pointerAt(500, 280))
+    })
+    expect(armedStrip()).toBeNull()
+    expect(cableCount()).toBe(0)
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    act(() => {
+      fireEvent.pointerDown(jackEl(OUT_JACK)!, pointerAt(100, 200))
+      fireEvent.pointerMove(chassisEl(), pointerAt(100, 200 + JACK_DRAG_START_DISTANCE_PX))
+      fireEvent.pointerUp(jackEl(IN_JACK)!, pointerAt(320, 350))
+    })
+    expect(armedStrip()).toBeNull()
+    expect(cableCount()).toBe(1)
   })
 
   /* ── An unsaved patch outlives the rack ─────────────────────────── */

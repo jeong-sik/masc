@@ -9,18 +9,27 @@ type point2d = {
 type snap_thresholds = {
   acquire_radius : float;
   release_radius : float;
+  switch_margin : float;
 }
 
-let validate_thresholds (t : snap_thresholds) =
-  if not (Float.is_finite t.acquire_radius && Float.is_finite t.release_radius)
+let validate_thresholds ~acquire_radius ~release_radius ~switch_margin =
+  if
+    not
+      (Float.is_finite acquire_radius
+      && Float.is_finite release_radius
+      && Float.is_finite switch_margin)
   then
     Error "snap thresholds must be finite floats"
-  else if t.acquire_radius <= 0.0 then
+  else if acquire_radius <= 0.0 then
     Error "acquire_radius must be strictly positive"
-  else if t.release_radius < t.acquire_radius then
+  else if release_radius < acquire_radius then
     Error "release_radius must be >= acquire_radius"
+  else if switch_margin <= 0.0 then
+    Error "switch_margin must be strictly positive"
+  else if switch_margin > release_radius then
+    Error "switch_margin must be <= release_radius"
   else
-    Ok t
+    Ok { acquire_radius; release_radius; switch_margin }
 
 let distance_2d (a : point2d) (b : point2d) =
   Float.hypot (a.x -. b.x) (a.y -. b.y)
@@ -144,6 +153,7 @@ type refusal_reason =
   | Refuse_operator_authority_required of string
   | Refuse_turnless_cycle of FC.cycle_error list
   | Refuse_out_of_bounds_dock of string
+  | Refuse_invalid_patch_layout of BL.layout_error
   | Refuse_cable_not_found of string
   | Refuse_duplicate_cable of string
   | Refuse_invalid_subject_target_pair of string
@@ -159,6 +169,8 @@ let refusal_reason_to_string = function
       "turnless cycle: "
       ^ String.concat "; " (List.map FC.cycle_error_to_string errs)
   | Refuse_out_of_bounds_dock detail -> "out-of-bounds dock: " ^ detail
+  | Refuse_invalid_patch_layout err ->
+      "invalid patch layout: " ^ BL.layout_error_to_string err
   | Refuse_cable_not_found id -> Printf.sprintf "cable '%s' not found" id
   | Refuse_duplicate_cable detail -> "duplicate cable: " ^ detail
   | Refuse_invalid_subject_target_pair detail ->
@@ -291,8 +303,44 @@ let find_cable (cables : BL.cable_edge list) cable_id =
     (fun (c : BL.cable_edge) -> String.equal c.BL.id cable_id)
     cables
 
-let can_use_operator_ports (ctx : patch_context) =
-  ctx.operator_authority || ctx.is_admin
+let can_use_operator_ports (ctx : patch_context) = ctx.is_admin
+
+let default_wake_of_in_port = function
+  | FC.In_group_broadcast -> Wake_at_tick
+  | FC.In_keeper_inbox
+  | FC.In_group_dispatch_one
+  | FC.In_group_route_owner
+  | FC.In_group_quorum _
+  | FC.In_fusion_deliberate
+  | FC.In_addon_refresh
+  | FC.In_addon_act _
+  | FC.In_utility_slot _
+  | FC.In_utility_trigger ->
+      Wake_now
+
+let default_exclude_of_in_port ~is_feedback = function
+  | FC.In_group_dispatch_one -> true
+  | FC.In_keeper_inbox
+  | FC.In_group_route_owner
+  | FC.In_group_broadcast
+  | FC.In_group_quorum _
+  | FC.In_fusion_deliberate
+  | FC.In_addon_refresh
+  | FC.In_addon_act _
+  | FC.In_utility_slot _
+  | FC.In_utility_trigger ->
+      is_feedback
+
+let is_undeclared_switch_branch = function
+  | FC.Undeclared_switch_branch _ -> true
+  | FC.Empty_identifier _
+  | FC.Invalid_identifier _
+  | FC.Incompatible_module_port _
+  | FC.Invalid_quorum _
+  | FC.Undeclared_utility _
+  | FC.Undeclared_join_slot _
+  | FC.Disjoint_payload_refs _ ->
+      false
 
 let check_cycles_with_edges (ctx : patch_context) candidate_edges =
   let current_entry : FC.patch_edges =
@@ -367,6 +415,18 @@ let cable_exists (cables : BL.cable_edge list) (from_j : FC.out_jack)
       && FC.equal_in_port c.BL.to_jack.FC.port to_j.FC.port)
     cables
 
+let group_out_options : intake_option list =
+  let opt p label = { key = FC.out_port_to_string p; label } in
+  [
+    opt FC.Out_task_submitted "작업 제출 (task_submitted)";
+    opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
+    opt FC.Out_verdict_rejected "검증 거절 (verdict_rejected)";
+    opt FC.Out_artifact_published "산출물 발행 (artifact_published)";
+    opt FC.Out_turn_closed "턴 종료 (turn_closed)";
+    opt FC.Out_group_all_idle "전원 대기 (all_idle)";
+    opt FC.Out_stalled "정체 탈출 (stalled)";
+  ]
+
 let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
     (addr : FC.module_addr) : intake_option list =
   let opt p label = { key = FC.out_port_to_string p; label } in
@@ -383,16 +443,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           opt FC.Out_artifact_published "산출물 발행 (artifact_published)";
           opt FC.Out_stalled "정체 탈출 (stalled)";
         ]
-  | FC.Mod_group _ ->
-      [
-        opt FC.Out_task_submitted "작업 제출 (task_submitted)";
-        opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
-        opt FC.Out_verdict_rejected "검증 거절 (verdict_rejected)";
-        opt FC.Out_artifact_published "산출물 발행 (artifact_published)";
-        opt FC.Out_turn_closed "턴 종료 (turn_closed)";
-        opt FC.Out_group_all_idle "전원 대기 (all_idle)";
-        opt FC.Out_stalled "정체 탈출 (stalled)";
-      ]
+  | FC.Mod_group _ -> group_out_options
   | FC.Mod_goal _ ->
       [
         opt FC.Out_goal_phase_changed "단계 변경 (phase_changed)";
@@ -602,20 +653,219 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
 let baseline_layout (ctx : patch_context) =
   BL.compute ~mounted:ctx.mounted ~bays:ctx.bays ~cables:ctx.cables ()
 
+let concrete_out_jacks ~(for_splice : bool) (ctx : patch_context)
+    (src_addr : FC.module_addr) : FC.out_jack list =
+  candidate_out_options ~for_splice ctx src_addr
+  |> List.filter_map (fun (o : intake_option) ->
+         match
+           FC.parse_out_jack
+             (Printf.sprintf "%s.out.%s"
+                (FC.module_addr_to_string src_addr)
+                o.key)
+         with
+         | Ok j -> Some j
+         | Error _ -> None)
+
+type card_in_jacks =
+  | Card_in_polyphonic_group
+  | Card_in_finite of FC.in_jack list
+
+let concrete_card_in_jacks (ctx : patch_context) (dst_addr : FC.module_addr) :
+    card_in_jacks =
+  match dst_addr with
+  | FC.Mod_group _ -> Card_in_polyphonic_group
+  | FC.Mod_keeper _ ->
+      Card_in_finite [ { FC.target = dst_addr; FC.port = FC.In_keeper_inbox } ]
+  | FC.Mod_fusion _ ->
+      if can_use_operator_ports ctx then
+        Card_in_finite
+          [ { FC.target = dst_addr; FC.port = FC.In_fusion_deliberate } ]
+      else
+        Card_in_finite []
+  | FC.Mod_addon { run_id; installation_id } ->
+      let base = [ { FC.target = dst_addr; FC.port = FC.In_addon_refresh } ] in
+      let acts =
+        if can_use_operator_ports ctx then
+          match find_addon_entry ctx ~run_id ~installation_id with
+          | None -> []
+          | Some e ->
+              List.map
+                (fun a -> { FC.target = dst_addr; FC.port = FC.In_addon_act a })
+                e.actions
+        else
+          []
+      in
+      Card_in_finite (base @ acts)
+  | FC.Mod_utility uid -> (
+      match find_utility_decl ctx.utilities uid with
+      | None -> Card_in_finite []
+      | Some { kind = FC.Util_gate | FC.Util_switch _; _ } ->
+          Card_in_finite
+            [ { FC.target = dst_addr; FC.port = FC.In_utility_trigger } ]
+      | Some { kind = FC.Util_join slots; _ } ->
+          Card_in_finite
+            (List.map
+               (fun s -> { FC.target = dst_addr; FC.port = FC.In_utility_slot s })
+               slots))
+  | FC.Mod_goal _
+  | FC.Mod_tasks
+  | FC.Mod_verifier
+  | FC.Mod_board _
+  | FC.Mod_schedule _
+  | FC.Mod_connector _
+  | FC.Mod_tool _
+  | FC.Mod_artifacts
+  | FC.Mod_candle ->
+      Card_in_finite []
+
+let check_candidate_cable_pairs ~(cables : BL.cable_edge list)
+    ~(out_jacks : FC.out_jack list) ~(card_ins : card_in_jacks) :
+    (unit, refusal_reason) result =
+  match card_ins with
+  | Card_in_polyphonic_group -> (
+      match out_jacks with
+      | [] -> Error (Refuse_no_compatible_ports "no output ports")
+      | _ :: _ -> Ok ())
+  | Card_in_finite in_jacks -> (
+      let pairs =
+        List.concat_map
+          (fun out_j -> List.map (fun in_j -> (out_j, in_j)) in_jacks)
+          out_jacks
+      in
+      match pairs with
+      | [] -> Error (Refuse_no_compatible_ports "no compatible port pairs")
+      | (first_out, first_in) :: _ -> (
+          let payload_ok =
+            List.filter
+              (fun (o, i) -> Result.is_ok (FC.validate_cable_payload_refs o i))
+              pairs
+          in
+          match payload_ok with
+          | [] -> (
+              match check_payload_refs first_out first_in with
+              | Error r -> Error r
+              | Ok () ->
+                  Error
+                    (Refuse_incompatible_payload_refs "disjoint payload refs"))
+          | (ok_out, ok_in) :: _ -> (
+              let non_dup =
+                List.filter
+                  (fun (o, i) -> not (cable_exists cables o i))
+                  payload_ok
+              in
+              match non_dup with
+              | _ :: _ -> Ok ()
+              | [] ->
+                  Error
+                    (Refuse_duplicate_cable
+                       (Printf.sprintf "%s -> %s"
+                          (FC.out_jack_to_string ok_out)
+                          (FC.in_jack_to_string ok_in))))))
+
+let option_is_operator (o : intake_option) =
+  String.equal o.key "deliberate" || String.starts_with ~prefix:"act:" o.key
+
+let filter_in_options_for_out ~(cables : BL.cable_edge list)
+    (out_j : FC.out_jack) (dst_addr : FC.module_addr)
+    (options : intake_option list) (default_key : string option) =
+  let keep (o : intake_option) =
+    if String.equal o.key "quorum" then
+      true
+    else
+      let raw =
+        Printf.sprintf "%s.in.%s" (FC.module_addr_to_string dst_addr) o.key
+      in
+      match FC.parse_in_jack raw with
+      | Error _ -> false
+      | Ok in_j ->
+          Result.is_ok (FC.validate_cable_payload_refs out_j in_j)
+          && not (cable_exists cables out_j in_j)
+  in
+  let filtered = List.filter keep options in
+  let next_default =
+    match default_key with
+    | Some dk
+      when List.exists
+             (fun (o : intake_option) -> String.equal o.key dk)
+             filtered ->
+        Some dk
+    | Some _ | None -> (
+        match filtered with
+        | first :: _ -> Some first.key
+        | [] -> None)
+  in
+  (filtered, next_default)
+
+let filter_out_options_for_in ~(cables : BL.cable_edge list)
+    (src_addr : FC.module_addr) (in_j : FC.in_jack)
+    (options : intake_option list) =
+  let keep (o : intake_option) =
+    let raw =
+      Printf.sprintf "%s.out.%s" (FC.module_addr_to_string src_addr) o.key
+    in
+    match FC.parse_out_jack raw with
+    | Error _ -> false
+    | Ok out_j ->
+        Result.is_ok (FC.validate_cable_payload_refs out_j in_j)
+        && not (cable_exists cables out_j in_j)
+  in
+  List.filter keep options
+
+let splice_feedback_flags ~(cables : BL.cable_edge list) ~cable_id
+    ~(orig : BL.cable_edge) (addr : FC.module_addr) =
+  let kept =
+    List.filter
+      (fun (e : BL.cable_edge) -> not (String.equal e.BL.id cable_id))
+      cables
+  in
+  let dummy_out : BL.cable_edge =
+    {
+      BL.id = "__splice_out";
+      BL.from_jack = { FC.owner = addr; FC.port = FC.Out_all };
+      BL.to_jack = orig.BL.to_jack;
+    }
+  in
+  let dummy_in : BL.cable_edge =
+    {
+      BL.id = "__splice_in";
+      BL.from_jack = orig.BL.from_jack;
+      BL.to_jack = { FC.target = addr; FC.port = FC.In_keeper_inbox };
+    }
+  in
+  let in_fb =
+    has_directed_path ~cables:(dummy_out :: kept) ~start:addr
+      ~goal:orig.BL.from_jack.FC.owner
+  in
+  let out_fb =
+    has_directed_path ~cables:(dummy_in :: kept)
+      ~start:orig.BL.to_jack.FC.target ~goal:addr
+  in
+  (in_fb, out_fb)
+
+let splice_feedback_default_wake ~(orig : BL.cable_edge) ~in_fb ~out_fb =
+  if out_fb && not in_fb then
+    default_wake_of_in_port orig.BL.to_jack.FC.port
+  else
+    Wake_now
+
 (* ------------------------------------------------------------------------- *)
 (* Compatibility & Schmitt-trigger hysteresis snap resolution                *)
 (* ------------------------------------------------------------------------- *)
 
 let evaluate_target_compatibility ~(ctx : patch_context)
     ~(subject : drag_subject) (target : snap_target) =
+  if ctx.operator_authority && not ctx.is_admin then
+    Error
+      (Refuse_operator_authority_required
+         "modifying an operator_authority = true patch requires admin (CanAdmin)")
+  else
   let util_pairs = utility_pairs_of ctx.utilities in
   match subject with
   | Drag_module_bound addr -> (
       match target with
       | Snap_bay_gap { insert_index } -> (
           match baseline_layout ctx with
-          | Error err ->
-              Error (Refuse_out_of_bounds_dock (BL.layout_error_to_string err))
+          | Error err -> Error (Refuse_invalid_patch_layout err)
           | Ok layout ->
               let count = List.length layout.BL.bays in
               if insert_index >= 0 && insert_index <= count then
@@ -627,8 +877,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                         count)))
       | Snap_bay_slot { bay_index; slot_index } -> (
           match baseline_layout ctx with
-          | Error err ->
-              Error (Refuse_out_of_bounds_dock (BL.layout_error_to_string err))
+          | Error err -> Error (Refuse_invalid_patch_layout err)
           | Ok layout -> (
               match List.nth_opt layout.BL.bays bay_index with
               | None ->
@@ -680,12 +929,50 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                               not (String.equal e.BL.id cable_id))
                             ctx.cables
                         in
-                        let edges =
-                          (c.BL.from_jack.FC.owner, addr)
-                          :: (addr, c.BL.to_jack.FC.target)
-                          :: module_edges_of_cables kept
+                        let card_ins = concrete_card_in_jacks ctx addr in
+                        let splice_outs =
+                          concrete_out_jacks ~for_splice:true ctx addr
                         in
-                        check_cycles_with_edges ctx edges)))
+                        Result.bind
+                          (check_candidate_cable_pairs ~cables:kept
+                             ~out_jacks:[ c.BL.from_jack ] ~card_ins)
+                          (fun () ->
+                            Result.bind
+                              (check_candidate_cable_pairs ~cables:kept
+                                 ~out_jacks:splice_outs
+                                 ~card_ins:(Card_in_finite [ c.BL.to_jack ]))
+                              (fun () ->
+                                let single_self_dup =
+                                  match card_ins with
+                                  | Card_in_polyphonic_group -> false
+                                  | Card_in_finite [ only_in ] -> (
+                                      match splice_outs with
+                                      | [ only_out ] ->
+                                          let c_in_stub : BL.cable_edge =
+                                            {
+                                              BL.id = "__splice_in";
+                                              BL.from_jack = c.BL.from_jack;
+                                              BL.to_jack = only_in;
+                                            }
+                                          in
+                                          cable_exists [ c_in_stub ] only_out
+                                            c.BL.to_jack
+                                      | [] | _ :: _ :: _ -> false)
+                                  | Card_in_finite ([] | _ :: _ :: _) -> false
+                                in
+                                if single_self_dup then
+                                  Error
+                                    (Refuse_duplicate_cable
+                                       (Printf.sprintf "%s -> %s"
+                                          (FC.out_jack_to_string c.BL.from_jack)
+                                          (FC.in_jack_to_string c.BL.to_jack)))
+                                else
+                                  let edges =
+                                    (c.BL.from_jack.FC.owner, addr)
+                                    :: (addr, c.BL.to_jack.FC.target)
+                                    :: module_edges_of_cables kept
+                                  in
+                                  check_cycles_with_edges ctx edges)))))
       | Snap_in_jack _ | Snap_in_card _ ->
           Error
             (Refuse_invalid_subject_target_pair
@@ -694,8 +981,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
       match target with
       | Snap_bay_gap { insert_index } -> (
           match baseline_layout ctx with
-          | Error err ->
-              Error (Refuse_out_of_bounds_dock (BL.layout_error_to_string err))
+          | Error err -> Error (Refuse_invalid_patch_layout err)
           | Ok layout ->
               let count = List.length layout.BL.bays in
               if insert_index >= 0 && insert_index <= count then
@@ -707,8 +993,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                         count)))
       | Snap_bay_slot { bay_index; slot_index } -> (
           match baseline_layout ctx with
-          | Error err ->
-              Error (Refuse_out_of_bounds_dock (BL.layout_error_to_string err))
+          | Error err -> Error (Refuse_invalid_patch_layout err)
           | Ok layout -> (
               match List.nth_opt layout.BL.bays bay_index with
               | None ->
@@ -814,27 +1099,11 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                     (Refuse_no_compatible_ports
                        (FC.module_addr_to_string dst_addr))
               | In_available _ -> (
-                  let card_ref_check =
-                    match dst_addr with
-                    | FC.Mod_fusion _ ->
-                        check_payload_refs out_j
-                          { FC.target = dst_addr; FC.port = FC.In_fusion_deliberate }
-                    | FC.Mod_keeper _
-                    | FC.Mod_group _
-                    | FC.Mod_goal _
-                    | FC.Mod_tasks
-                    | FC.Mod_verifier
-                    | FC.Mod_board _
-                    | FC.Mod_schedule _
-                    | FC.Mod_connector _
-                    | FC.Mod_addon _
-                    | FC.Mod_tool _
-                    | FC.Mod_artifacts
-                    | FC.Mod_candle
-                    | FC.Mod_utility _ ->
-                        Ok ()
-                  in
-                  match card_ref_check with
+                  match
+                    check_candidate_cable_pairs ~cables:ctx.cables
+                      ~out_jacks:[ out_j ]
+                      ~card_ins:(concrete_card_in_jacks ctx dst_addr)
+                  with
                   | Error reason -> Error reason
                   | Ok () ->
                       let edges =
@@ -852,6 +1121,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
           Error
             (Refuse_no_compatible_ports (FC.module_addr_to_string src_addr))
       | _ :: _ -> (
+          let src_out_jacks = concrete_out_jacks ~for_splice:false ctx src_addr in
           match target with
           | Snap_in_jack in_j -> (
               if FC.is_output_only_addr in_j.FC.target then
@@ -874,11 +1144,18 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                         (Refuse_operator_authority_required
                            (FC.in_jack_to_string in_j))
                     else
-                      let edges =
-                        (src_addr, in_j.FC.target)
-                        :: module_edges_of_cables ctx.cables
-                      in
-                      check_cycles_with_edges ctx edges)
+                      match
+                        check_candidate_cable_pairs ~cables:ctx.cables
+                          ~out_jacks:src_out_jacks
+                          ~card_ins:(Card_in_finite [ in_j ])
+                      with
+                      | Error reason -> Error reason
+                      | Ok () ->
+                          let edges =
+                            (src_addr, in_j.FC.target)
+                            :: module_edges_of_cables ctx.cables
+                          in
+                          check_cycles_with_edges ctx edges)
           | Snap_in_card dst_addr -> (
               match candidate_in_options ctx dst_addr with
               | In_output_only ->
@@ -893,11 +1170,18 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                   Error
                     (Refuse_no_compatible_ports
                        (FC.module_addr_to_string dst_addr))
-              | In_available _ ->
-                  let edges =
-                    (src_addr, dst_addr) :: module_edges_of_cables ctx.cables
-                  in
-                  check_cycles_with_edges ctx edges)
+              | In_available _ -> (
+                  match
+                    check_candidate_cable_pairs ~cables:ctx.cables
+                      ~out_jacks:src_out_jacks
+                      ~card_ins:(concrete_card_in_jacks ctx dst_addr)
+                  with
+                  | Error reason -> Error reason
+                  | Ok () ->
+                      let edges =
+                        (src_addr, dst_addr) :: module_edges_of_cables ctx.cables
+                      in
+                      check_cycles_with_edges ctx edges))
           | Snap_bay_gap _ | Snap_bay_slot _ | Snap_cable_splice _ ->
               Error
                 (Refuse_invalid_subject_target_pair
@@ -943,7 +1227,7 @@ let resolve_pointer_snap ~(ctx : patch_context) ~(thresholds : snap_thresholds)
   match (!retained_latch, !best_compat) with
   | Some kept, Some challenger
     when (not (equal_snap_target kept.target challenger.target))
-         && challenger.distance < kept.distance ->
+         && challenger.distance +. thresholds.switch_margin <= kept.distance ->
       Snap_latched challenger
   | Some kept, (Some _ | None) -> Snap_latched kept
   | None, Some winner -> Snap_latched winner
@@ -1175,10 +1459,26 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
     (target : snap_target) : intake_question list =
   match (subject, target) with
   | Drag_module_bound _, (Snap_bay_gap _ | Snap_bay_slot _) -> []
-  | Drag_module_bound addr, Snap_cable_splice _ ->
+  | Drag_module_bound addr, Snap_cable_splice { cable_id } ->
+      let orig_opt = find_cable ctx.cables cable_id in
+      let kept =
+        List.filter
+          (fun (e : BL.cable_edge) -> not (String.equal e.BL.id cable_id))
+          ctx.cables
+      in
       let in_qs =
         match candidate_in_options ctx addr with
         | In_available { options; default_key; has_operator_option; is_group } ->
+            let options, default_key, has_op =
+              match orig_opt with
+              | None -> (options, default_key, has_operator_option)
+              | Some orig ->
+                  let f_opts, f_def =
+                    filter_in_options_for_out ~cables:kept orig.BL.from_jack addr
+                      options default_key
+                  in
+                  (f_opts, f_def, List.exists option_is_operator f_opts)
+            in
             let port_q =
               if List.length options >= 2 then
                 [
@@ -1206,7 +1506,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
                 []
             in
             let auth_q =
-              if has_operator_option && not ctx.operator_authority then
+              if has_op && not ctx.operator_authority then
                 [
                   operator_auth_question
                     ~required:(Int.equal (List.length options) 1)
@@ -1218,7 +1518,14 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
             port_q @ quorum_q @ auth_q
         | In_output_only | In_blocked_by_authority | In_empty -> []
       in
-      let out_opts = candidate_out_options ~for_splice:true ctx addr in
+      let raw_out_opts = candidate_out_options ~for_splice:true ctx addr in
+      let out_opts =
+        match orig_opt with
+        | None -> raw_out_opts
+        | Some orig ->
+            filter_out_options_for_in ~cables:kept addr orig.BL.to_jack
+              raw_out_opts
+      in
       let out_qs =
         if List.length out_opts >= 2 then
           let default_key =
@@ -1235,10 +1542,24 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
         else
           []
       in
-      in_qs @ out_qs
+      let fb_qs =
+        match orig_opt with
+        | None -> []
+        | Some orig ->
+            let in_fb, out_fb =
+              splice_feedback_flags ~cables:ctx.cables ~cable_id ~orig addr
+            in
+            if in_fb || out_fb then
+              feedback_questions
+                ~default_wake:
+                  (splice_feedback_default_wake ~orig ~in_fb ~out_fb)
+            else
+              []
+      in
+      in_qs @ out_qs @ fb_qs
   | Drag_module_template tpl, (Snap_bay_gap _ | Snap_bay_slot _) ->
       template_identity_questions ctx tpl
-  | Drag_module_template tpl, Snap_cable_splice _ ->
+  | Drag_module_template tpl, Snap_cable_splice { cable_id } ->
       let base = template_identity_questions ctx tpl in
       let extra =
         match tpl with
@@ -1272,21 +1593,86 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
                 required = false;
                 kind = Q_positive_int { min_value = 1; default_value = 2 };
               };
+              {
+                field_id = "out_port";
+                prompt_ko = "기존 하류로 이어질 출력(Out) 포트 선택";
+                required = true;
+                kind =
+                  Q_select_one
+                    {
+                      options = group_out_options;
+                      default_key = Some "task_submitted";
+                    };
+              };
             ]
+        | Tpl_utility_switch ->
+            [
+              {
+                field_id = "out_port";
+                prompt_ko = "기존 하류로 이어질 분기 이름 (예: ok 또는 branch:ok)";
+                required = true;
+                kind =
+                  Q_ident { placeholder = "ok"; suggestions = [ "ok"; "fix" ] };
+              };
+            ]
+        | Tpl_addon ->
+            let auth_q =
+              if not ctx.operator_authority then
+                [
+                  operator_auth_question ~required:false
+                    ~detail:"addon.in.act:*";
+                ]
+              else
+                []
+            in
+            [
+              {
+                field_id = "in_port";
+                prompt_ko = "스플라이스 입력(In) 포트 (refresh 또는 act:<action_id>)";
+                required = false;
+                kind =
+                  Q_ident
+                    { placeholder = "refresh"; suggestions = [ "refresh" ] };
+              };
+              {
+                field_id = "out_port";
+                prompt_ko =
+                  "기존 하류로 이어질 출력(Out) 포트 (all, <output_id>, action_completed:<id>)";
+                required = true;
+                kind = Q_ident { placeholder = "all"; suggestions = [ "all" ] };
+              };
+            ]
+            @ auth_q
         | Tpl_fusion
         | Tpl_keeper
         | Tpl_goal
         | Tpl_board
         | Tpl_schedule
         | Tpl_connector
-        | Tpl_addon
         | Tpl_tool
         | Tpl_utility_join
-        | Tpl_utility_gate
-        | Tpl_utility_switch ->
+        | Tpl_utility_gate ->
             []
       in
-      base @ extra
+      let fb_qs =
+        match find_cable ctx.cables cable_id with
+        | None -> []
+        | Some orig ->
+            let kept =
+              List.filter
+                (fun (e : BL.cable_edge) -> not (String.equal e.BL.id cable_id))
+                ctx.cables
+            in
+            if
+              has_directed_path ~cables:kept ~start:orig.BL.to_jack.FC.target
+                ~goal:orig.BL.from_jack.FC.owner
+            then
+              feedback_questions
+                ~default_wake:(default_wake_of_in_port orig.BL.to_jack.FC.port)
+            else
+              []
+      in
+      base @ extra @ fb_qs
   | Drag_cable_from_jack out_j, Snap_in_jack in_j ->
       let auth_q =
         if
@@ -1300,20 +1686,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
         else
           []
       in
-      let default_wake =
-        match in_j.FC.port with
-        | FC.In_group_broadcast -> Wake_at_tick
-        | FC.In_keeper_inbox
-        | FC.In_group_dispatch_one
-        | FC.In_group_route_owner
-        | FC.In_group_quorum _
-        | FC.In_fusion_deliberate
-        | FC.In_addon_refresh
-        | FC.In_addon_act _
-        | FC.In_utility_slot _
-        | FC.In_utility_trigger ->
-            Wake_now
-      in
+      let default_wake = default_wake_of_in_port in_j.FC.port in
       let fb_qs =
         if
           has_directed_path ~cables:ctx.cables ~start:in_j.FC.target
@@ -1327,7 +1700,13 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
   | Drag_cable_from_jack out_j, Snap_in_card dst_addr ->
       let in_qs =
         match candidate_in_options ctx dst_addr with
-        | In_available { options; default_key; has_operator_option; is_group } ->
+        | In_available { options; default_key; has_operator_option = _; is_group }
+          ->
+            let options, default_key =
+              filter_in_options_for_out ~cables:ctx.cables out_j dst_addr options
+                default_key
+            in
+            let has_op = List.exists option_is_operator options in
             let port_q =
               if List.length options >= 2 then
                 [
@@ -1355,7 +1734,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
                 []
             in
             let auth_q =
-              if has_operator_option && not ctx.operator_authority then
+              if has_op && not ctx.operator_authority then
                 [
                   operator_auth_question
                     ~required:(Int.equal (List.length options) 1)
@@ -1378,7 +1757,10 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
       in
       in_qs @ fb_qs
   | Drag_cable_from_card src_addr, Snap_in_jack in_j ->
-      let opts = candidate_out_options ~for_splice:false ctx src_addr in
+      let opts =
+        candidate_out_options ~for_splice:false ctx src_addr
+        |> filter_out_options_for_in ~cables:ctx.cables src_addr in_j
+      in
       let out_qs =
         if List.length opts >= 2 then
           let default_key =
@@ -1407,20 +1789,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
         else
           []
       in
-      let default_wake =
-        match in_j.FC.port with
-        | FC.In_group_broadcast -> Wake_at_tick
-        | FC.In_keeper_inbox
-        | FC.In_group_dispatch_one
-        | FC.In_group_route_owner
-        | FC.In_group_quorum _
-        | FC.In_fusion_deliberate
-        | FC.In_addon_refresh
-        | FC.In_addon_act _
-        | FC.In_utility_slot _
-        | FC.In_utility_trigger ->
-            Wake_now
-      in
+      let default_wake = default_wake_of_in_port in_j.FC.port in
       let fb_qs =
         if
           has_directed_path ~cables:ctx.cables ~start:in_j.FC.target
@@ -1527,11 +1896,13 @@ let get_string_answer ~required ?default field_id answers =
   | Some (Ans_string s) -> Ok (String.trim s)
   | Some (Ans_int _ | Ans_bool _ | Ans_string_list _) ->
       Error (Invalid_answer { field_id; detail = "expected string answer" })
-  | None -> (
-      match default with
-      | Some d -> Ok d
-      | None ->
-          if required then Error (Missing_required_answer field_id) else Ok "")
+  | None ->
+      if required then
+        Error (Missing_required_answer field_id)
+      else
+        match default with
+        | Some d -> Ok d
+        | None -> Ok ""
 
 let get_int_answer ~default field_id answers =
   match List.assoc_opt field_id answers with
@@ -1718,8 +2089,30 @@ let resolve_in_port_choice (target : FC.module_addr) ~port_key ~answers =
           Error (Invalid_answer { field_id = "in_port"; detail }))
 
 let resolve_out_port_choice (owner : FC.module_addr) ~port_key =
+  let normalized_key =
+    match owner with
+    | FC.Mod_utility _
+      when (not (String.equal port_key "fire"))
+           && not (String.starts_with ~prefix:"branch:" port_key) ->
+        "branch:" ^ port_key
+    | FC.Mod_keeper _
+    | FC.Mod_group _
+    | FC.Mod_goal _
+    | FC.Mod_tasks
+    | FC.Mod_verifier
+    | FC.Mod_fusion _
+    | FC.Mod_board _
+    | FC.Mod_schedule _
+    | FC.Mod_connector _
+    | FC.Mod_addon _
+    | FC.Mod_tool _
+    | FC.Mod_artifacts
+    | FC.Mod_candle
+    | FC.Mod_utility _ ->
+        port_key
+  in
   let raw =
-    Printf.sprintf "%s.out.%s" (FC.module_addr_to_string owner) port_key
+    Printf.sprintf "%s.out.%s" (FC.module_addr_to_string owner) normalized_key
   in
   match FC.parse_out_jack raw with
   | Ok j -> Ok j
@@ -1727,14 +2120,19 @@ let resolve_out_port_choice (owner : FC.module_addr) ~port_key =
 
 let check_operator_promotion ~(ctx : patch_context) ~(in_j : FC.in_jack)
     ~answers =
-  if not (FC.requires_operator_authority_in_port in_j.FC.port) then
+  if ctx.operator_authority && not ctx.is_admin then
+    Error
+      (Commit_refused
+         (Refuse_operator_authority_required
+            "modifying an operator_authority = true patch requires admin (CanAdmin)"))
+  else if not (FC.requires_operator_authority_in_port in_j.FC.port) then
     Ok ctx.operator_authority
-  else if ctx.operator_authority then
-    Ok true
   else if not ctx.is_admin then
     Error
       (Commit_refused
          (Refuse_operator_authority_required (FC.in_jack_to_string in_j)))
+  else if ctx.operator_authority then
+    Ok true
   else
     match List.assoc_opt "confirm_operator_authority" answers with
     | Some (Ans_bool true) -> Ok true
@@ -1817,9 +2215,7 @@ let resolve_template_module (ctx : patch_context) (tpl : module_template)
           | Error detail ->
               Error (Invalid_answer { field_id = "schedule_id"; detail }))
   | Tpl_connector ->
-      Result.bind
-        (get_string_answer ~required:true ~default:"slack" "connector_kind"
-           answers)
+      Result.bind (get_string_answer ~required:true "connector_kind" answers)
         (fun raw ->
           match FC.connector_kind_of_string raw with
           | Some k -> Ok (FC.Mod_connector k, None)
@@ -1910,575 +2306,515 @@ let resolve_template_module (ctx : patch_context) (tpl : module_template)
                           } ))
                     (get_string_list_answer ~min_items:1 "branches" answers)))
 
-let commit_drop ~(ctx : patch_context) ~(subject : drag_subject)
-    ~(target : snap_target) ~(answers : (string * intake_answer) list) :
+type commit_outcome =
+  | Committed of dock_commit
+  | Commit_failed of intake_error
+  | Need_feedback_questions of intake_question list
+
+let outcome_of_result = function
+  | Ok commit -> Committed commit
+  | Error err -> Commit_failed err
+
+let resolve_cable_meta_from_answers ~answers ~use_feedback_answers ~is_feedback
+    (cable : BL.cable_edge) : (committed_cable_meta, intake_error) result =
+  let port = cable.BL.to_jack.FC.port in
+  let default_wake = default_wake_of_in_port port in
+  let default_exclude = default_exclude_of_in_port ~is_feedback port in
+  if not use_feedback_answers then
+    Ok { cable; wake = default_wake; exclude_actor = default_exclude }
+  else
+    let wake_res =
+      Result.bind
+        (get_string_answer ~required:false
+           ~default:(wake_mode_to_string default_wake) "wake_mode" answers)
+        (fun raw ->
+          match wake_mode_of_string raw with
+          | Some w -> Ok w
+          | None ->
+              Error
+                (Invalid_answer
+                   {
+                     field_id = "wake_mode";
+                     detail = "expected now, at_tick, or carry";
+                   }))
+    in
+    Result.bind wake_res (fun wake ->
+        Result.map
+          (fun exclude_actor -> { cable; wake; exclude_actor })
+          (get_bool_answer ~default:default_exclude "exclude_actor" answers))
+
+let validate_splice_cables ~utilities (c_in : BL.cable_edge)
+    (c_out : BL.cable_edge) : (unit, intake_error) result =
+  match FC.validate_out_jack ~utilities c_out.BL.from_jack with
+  | Error errs -> (
+      match List.find_opt is_undeclared_switch_branch errs with
+      | Some e ->
+          Error
+            (Invalid_answer
+               { field_id = "out_port"; detail = FC.jack_error_to_string e })
+      | None ->
+          Error
+            (Commit_refused
+               (Refuse_no_compatible_ports
+                  (String.concat "; " (List.map FC.jack_error_to_string errs)))))
+  | Ok () -> (
+      match validate_cable_jacks ~utilities c_in.BL.from_jack c_in.BL.to_jack with
+      | Error reason -> Error (Commit_refused reason)
+      | Ok () -> (
+          match
+            validate_cable_jacks ~utilities c_out.BL.from_jack c_out.BL.to_jack
+          with
+          | Error reason -> Error (Commit_refused reason)
+          | Ok () -> Ok ()))
+
+let commit_splice ~(ctx : patch_context) ~(asked_fields : string list)
+    ~cable_id ~require_explicit_out_port ~optional_in_port_default
+    ~(resolved : (FC.module_addr * utility_decl list, intake_error) result)
+    ~(answers : (string * intake_answer) list) : commit_outcome =
+  match find_cable ctx.cables cable_id with
+  | None -> Commit_failed (Commit_refused (Refuse_cable_not_found cable_id))
+  | Some orig -> (
+      let kept =
+        List.filter
+          (fun (e : BL.cable_edge) -> not (String.equal e.BL.id cable_id))
+          ctx.cables
+      in
+      let pre =
+        Result.bind resolved (fun (addr, next_utils) ->
+            let ctx' = { ctx with utilities = next_utils } in
+            let in_res =
+              match candidate_in_options ctx' addr with
+              | In_available { options; default_key; _ } ->
+                  if optional_in_port_default then
+                    Result.bind
+                      (get_string_answer ~required:false ?default:default_key
+                         "in_port" answers)
+                      (fun port_key ->
+                        resolve_in_port_choice addr ~port_key ~answers)
+                  else
+                    let filtered, _ =
+                      filter_in_options_for_out ~cables:kept orig.BL.from_jack
+                        addr options default_key
+                    in
+                    (match
+                       (filtered, List.assoc_opt "in_port" answers)
+                     with
+                    | [ single ], None ->
+                        resolve_in_port_choice addr ~port_key:single.key
+                          ~answers
+                    | _ :: _, (Some _ | None) ->
+                        Result.bind
+                          (get_string_answer ~required:true "in_port" answers)
+                          (fun port_key ->
+                            resolve_in_port_choice addr ~port_key ~answers)
+                    | [], (Some _ | None) ->
+                        Error
+                          (Commit_refused
+                             (Refuse_no_compatible_ports
+                                (FC.module_addr_to_string addr))))
+              | In_output_only ->
+                  Error
+                    (Commit_refused
+                       (Refuse_output_only_target
+                          (FC.module_addr_to_string addr)))
+              | In_blocked_by_authority ->
+                  Error
+                    (Commit_refused
+                       (Refuse_operator_authority_required
+                          (FC.module_addr_to_string addr)))
+              | In_empty ->
+                  Error
+                    (Commit_refused
+                       (Refuse_no_compatible_ports
+                          (FC.module_addr_to_string addr)))
+            in
+            Result.bind in_res (fun mid_in ->
+                let out_res =
+                  if require_explicit_out_port then
+                    Result.bind
+                      (get_string_answer ~required:true "out_port" answers)
+                      (fun port_key -> resolve_out_port_choice addr ~port_key)
+                  else
+                    let out_opts =
+                      candidate_out_options ~for_splice:true ctx' addr
+                      |> filter_out_options_for_in ~cables:kept addr
+                           orig.BL.to_jack
+                    in
+                    match (out_opts, List.assoc_opt "out_port" answers) with
+                    | [ single ], None ->
+                        resolve_out_port_choice addr ~port_key:single.key
+                    | _ :: _, (Some _ | None) ->
+                        Result.bind
+                          (get_string_answer ~required:true "out_port" answers)
+                          (fun port_key ->
+                            resolve_out_port_choice addr ~port_key)
+                    | [], (Some _ | None) ->
+                        Error
+                          (Commit_refused
+                             (Refuse_no_compatible_ports
+                                (FC.module_addr_to_string addr)))
+                in
+                Result.bind out_res (fun mid_out ->
+                    Result.bind
+                      (check_operator_promotion ~ctx:ctx' ~in_j:mid_in ~answers)
+                      (fun next_auth ->
+                        let util_pairs = utility_pairs_of next_utils in
+                        let used_ids =
+                          List.map (fun (e : BL.cable_edge) -> e.BL.id) kept
+                        in
+                        let id_in =
+                          alloc_cable_id used_ids (cable_id ^ "-in")
+                        in
+                        let id_out =
+                          alloc_cable_id (id_in :: used_ids) (cable_id ^ "-out")
+                        in
+                        let c_in : BL.cable_edge =
+                          {
+                            BL.id = id_in;
+                            BL.from_jack = orig.BL.from_jack;
+                            BL.to_jack = mid_in;
+                          }
+                        in
+                        let c_out : BL.cable_edge =
+                          {
+                            BL.id = id_out;
+                            BL.from_jack = mid_out;
+                            BL.to_jack = orig.BL.to_jack;
+                          }
+                        in
+                        Result.bind
+                          (validate_splice_cables ~utilities:util_pairs c_in
+                             c_out)
+                          (fun () ->
+                            if cable_exists kept c_in.BL.from_jack c_in.BL.to_jack
+                            then
+                              Error
+                                (Commit_refused
+                                   (Refuse_duplicate_cable
+                                      (Printf.sprintf "%s -> %s"
+                                         (FC.out_jack_to_string c_in.BL.from_jack)
+                                         (FC.in_jack_to_string c_in.BL.to_jack))))
+                            else if
+                              cable_exists (c_in :: kept) c_out.BL.from_jack
+                                c_out.BL.to_jack
+                            then
+                              Error
+                                (Commit_refused
+                                   (Refuse_duplicate_cable
+                                      (Printf.sprintf "%s -> %s"
+                                         (FC.out_jack_to_string c_out.BL.from_jack)
+                                         (FC.in_jack_to_string c_out.BL.to_jack))))
+                            else
+                              let next_cables = kept @ [ c_in; c_out ] in
+                              Result.map
+                                (fun () ->
+                                  (addr, next_utils, next_auth, c_in, c_out, next_cables))
+                                (Result.map_error
+                                   (fun r -> Commit_refused r)
+                                   (check_cycles_with_edges ctx'
+                                      (module_edges_of_cables next_cables))))))))
+      in
+      match pre with
+      | Error err -> Commit_failed err
+      | Ok (addr, next_utils, next_auth, c_in, c_out, next_cables) ->
+          let in_fb, out_fb =
+            splice_feedback_flags ~cables:ctx.cables ~cable_id ~orig addr
+          in
+          let feedback_already_handled =
+            List.exists (String.equal "exclude_actor") asked_fields
+            || Option.is_some (List.assoc_opt "exclude_actor" answers)
+            || Option.is_some (List.assoc_opt "wake_mode" answers)
+          in
+          if (in_fb || out_fb) && not feedback_already_handled then
+            Need_feedback_questions
+              (feedback_questions
+                 ~default_wake:
+                   (splice_feedback_default_wake ~orig ~in_fb ~out_fb))
+          else
+            outcome_of_result
+              (Result.bind
+                 (resolve_cable_meta_from_answers ~answers
+                    ~use_feedback_answers:in_fb ~is_feedback:in_fb c_in)
+                 (fun meta_in ->
+                   Result.bind
+                     (resolve_cable_meta_from_answers ~answers
+                        ~use_feedback_answers:out_fb ~is_feedback:out_fb c_out)
+                     (fun meta_out ->
+                       let next_mounted = add_mounted_unique ctx.mounted addr in
+                       Result.map_error
+                         (fun e -> Layout_failed e)
+                         (BL.compute ~mounted:next_mounted ~bays:ctx.bays
+                            ~cables:next_cables ())
+                       |> Result.map (fun layout ->
+                              {
+                                operator_authority = next_auth;
+                                utilities = next_utils;
+                                mounted = next_mounted;
+                                bays = ctx.bays;
+                                cables = next_cables;
+                                added_cables = [ meta_in; meta_out ];
+                                removed_cable_ids = [ cable_id ];
+                                focus_module = Some addr;
+                                layout;
+                              })))))
+
+let commit_direct_cable ~(ctx : patch_context) ~(from_j : FC.out_jack)
+    ~(to_j : FC.in_jack) ~(answers : (string * intake_answer) list) :
     (dock_commit, intake_error) result =
-  Result.bind
-    (Result.map_error
-       (fun r -> Commit_refused r)
-       (evaluate_target_compatibility ~ctx ~subject target))
-    (fun () ->
+  if cable_exists ctx.cables from_j to_j then
+    Error
+      (Commit_refused
+         (Refuse_duplicate_cable
+            (Printf.sprintf "%s -> %s"
+               (FC.out_jack_to_string from_j)
+               (FC.in_jack_to_string to_j))))
+  else
+    let util_pairs = utility_pairs_of ctx.utilities in
+    match validate_cable_jacks ~utilities:util_pairs from_j to_j with
+    | Error reason -> Error (Commit_refused reason)
+    | Ok () ->
+        Result.bind (check_operator_promotion ~ctx ~in_j:to_j ~answers)
+          (fun next_auth ->
+            let is_feedback =
+              has_directed_path ~cables:ctx.cables ~start:to_j.FC.target
+                ~goal:from_j.FC.owner
+            in
+            let used_ids =
+              List.map (fun (e : BL.cable_edge) -> e.BL.id) ctx.cables
+            in
+            let new_id =
+              alloc_cable_id used_ids
+                (Printf.sprintf "cable-%d" (List.length ctx.cables + 1))
+            in
+            let new_cable : BL.cable_edge =
+              { BL.id = new_id; BL.from_jack = from_j; BL.to_jack = to_j }
+            in
+            Result.bind
+              (resolve_cable_meta_from_answers ~answers
+                 ~use_feedback_answers:true ~is_feedback new_cable)
+              (fun meta ->
+                let next_cables = ctx.cables @ [ new_cable ] in
+                Result.bind
+                  (Result.map_error
+                     (fun r -> Commit_refused r)
+                     (check_cycles_with_edges ctx
+                        (module_edges_of_cables next_cables)))
+                  (fun () ->
+                    Result.map_error
+                      (fun e -> Layout_failed e)
+                      (BL.compute ~mounted:ctx.mounted ~bays:ctx.bays
+                         ~cables:next_cables ())
+                    |> Result.map (fun layout ->
+                           {
+                             operator_authority = next_auth;
+                             utilities = ctx.utilities;
+                             mounted = ctx.mounted;
+                             bays = ctx.bays;
+                             cables = next_cables;
+                             added_cables = [ meta ];
+                             removed_cable_ids = [];
+                             focus_module = Some to_j.FC.target;
+                             layout;
+                           }))))
+
+let commit_drop ~(ctx : patch_context) ~(asked_fields : string list)
+    ~(subject : drag_subject) ~(target : snap_target)
+    ~(answers : (string * intake_answer) list) : commit_outcome =
+  match evaluate_target_compatibility ~ctx ~subject target with
+  | Error r -> Commit_failed (Commit_refused r)
+  | Ok () -> (
       match (subject, target) with
       | Drag_module_bound addr, Snap_bay_gap { insert_index } ->
-          Result.bind
-            (Result.map_error (fun e -> Layout_failed e) (baseline_layout ctx))
-            (fun base_layout ->
-              let next_bays =
-                apply_module_bay_drop base_layout addr (`Gap insert_index)
-              in
-              let next_mounted = add_mounted_unique ctx.mounted addr in
-              Result.map_error (fun e -> Layout_failed e)
-                (BL.compute ~mounted:next_mounted ~bays:next_bays
-                   ~cables:ctx.cables ())
-              |> Result.map (fun layout ->
-                     {
-                       operator_authority = ctx.operator_authority;
-                       utilities = ctx.utilities;
-                       mounted = next_mounted;
-                       bays = next_bays;
-                       cables = ctx.cables;
-                       added_cables = [];
-                       removed_cable_ids = [];
-                       focus_module = Some addr;
-                       layout;
-                     }))
+          outcome_of_result
+            (Result.bind
+               (Result.map_error (fun e -> Layout_failed e) (baseline_layout ctx))
+               (fun base_layout ->
+                 let next_bays =
+                   apply_module_bay_drop base_layout addr (`Gap insert_index)
+                 in
+                 let next_mounted = add_mounted_unique ctx.mounted addr in
+                 Result.map_error (fun e -> Layout_failed e)
+                   (BL.compute ~mounted:next_mounted ~bays:next_bays
+                      ~cables:ctx.cables ())
+                 |> Result.map (fun layout ->
+                        {
+                          operator_authority = ctx.operator_authority;
+                          utilities = ctx.utilities;
+                          mounted = next_mounted;
+                          bays = next_bays;
+                          cables = ctx.cables;
+                          added_cables = [];
+                          removed_cable_ids = [];
+                          focus_module = Some addr;
+                          layout;
+                        })))
       | Drag_module_bound addr, Snap_bay_slot { bay_index; slot_index } ->
-          Result.bind
-            (Result.map_error (fun e -> Layout_failed e) (baseline_layout ctx))
-            (fun base_layout ->
-              let next_bays =
-                apply_module_bay_drop base_layout addr
-                  (`Slot (bay_index, slot_index))
-              in
-              let next_mounted = add_mounted_unique ctx.mounted addr in
-              Result.map_error (fun e -> Layout_failed e)
-                (BL.compute ~mounted:next_mounted ~bays:next_bays
-                   ~cables:ctx.cables ())
-              |> Result.map (fun layout ->
-                     {
-                       operator_authority = ctx.operator_authority;
-                       utilities = ctx.utilities;
-                       mounted = next_mounted;
-                       bays = next_bays;
-                       cables = ctx.cables;
-                       added_cables = [];
-                       removed_cable_ids = [];
-                       focus_module = Some addr;
-                       layout;
-                     }))
+          outcome_of_result
+            (Result.bind
+               (Result.map_error (fun e -> Layout_failed e) (baseline_layout ctx))
+               (fun base_layout ->
+                 let next_bays =
+                   apply_module_bay_drop base_layout addr
+                     (`Slot (bay_index, slot_index))
+                 in
+                 let next_mounted = add_mounted_unique ctx.mounted addr in
+                 Result.map_error (fun e -> Layout_failed e)
+                   (BL.compute ~mounted:next_mounted ~bays:next_bays
+                      ~cables:ctx.cables ())
+                 |> Result.map (fun layout ->
+                        {
+                          operator_authority = ctx.operator_authority;
+                          utilities = ctx.utilities;
+                          mounted = next_mounted;
+                          bays = next_bays;
+                          cables = ctx.cables;
+                          added_cables = [];
+                          removed_cable_ids = [];
+                          focus_module = Some addr;
+                          layout;
+                        })))
       | Drag_module_template tpl, Snap_bay_gap { insert_index } ->
-          Result.bind (resolve_template_module ctx tpl answers)
-            (fun (addr, util_opt) ->
-              let next_utils =
-                match util_opt with
-                | None -> ctx.utilities
-                | Some u -> ctx.utilities @ [ u ]
-              in
-              Result.bind
-                (Result.map_error
-                   (fun e -> Layout_failed e)
-                   (baseline_layout ctx))
-                (fun base_layout ->
-                  let next_bays =
-                    apply_module_bay_drop base_layout addr (`Gap insert_index)
-                  in
-                  let next_mounted = add_mounted_unique ctx.mounted addr in
-                  Result.map_error (fun e -> Layout_failed e)
-                    (BL.compute ~mounted:next_mounted ~bays:next_bays
-                       ~cables:ctx.cables ())
-                  |> Result.map (fun layout ->
-                         {
-                           operator_authority = ctx.operator_authority;
-                           utilities = next_utils;
-                           mounted = next_mounted;
-                           bays = next_bays;
-                           cables = ctx.cables;
-                           added_cables = [];
-                           removed_cable_ids = [];
-                           focus_module = Some addr;
-                           layout;
-                         })))
+          outcome_of_result
+            (Result.bind (resolve_template_module ctx tpl answers)
+               (fun (addr, util_opt) ->
+                 let next_utils =
+                   match util_opt with
+                   | None -> ctx.utilities
+                   | Some u -> ctx.utilities @ [ u ]
+                 in
+                 Result.bind
+                   (Result.map_error
+                      (fun e -> Layout_failed e)
+                      (baseline_layout ctx))
+                   (fun base_layout ->
+                     let next_bays =
+                       apply_module_bay_drop base_layout addr (`Gap insert_index)
+                     in
+                     let next_mounted = add_mounted_unique ctx.mounted addr in
+                     Result.map_error (fun e -> Layout_failed e)
+                       (BL.compute ~mounted:next_mounted ~bays:next_bays
+                          ~cables:ctx.cables ())
+                     |> Result.map (fun layout ->
+                            {
+                              operator_authority = ctx.operator_authority;
+                              utilities = next_utils;
+                              mounted = next_mounted;
+                              bays = next_bays;
+                              cables = ctx.cables;
+                              added_cables = [];
+                              removed_cable_ids = [];
+                              focus_module = Some addr;
+                              layout;
+                            }))))
       | Drag_module_template tpl, Snap_bay_slot { bay_index; slot_index } ->
-          Result.bind (resolve_template_module ctx tpl answers)
-            (fun (addr, util_opt) ->
-              let next_utils =
-                match util_opt with
-                | None -> ctx.utilities
-                | Some u -> ctx.utilities @ [ u ]
-              in
-              Result.bind
-                (Result.map_error
-                   (fun e -> Layout_failed e)
-                   (baseline_layout ctx))
-                (fun base_layout ->
-                  let next_bays =
-                    apply_module_bay_drop base_layout addr
-                      (`Slot (bay_index, slot_index))
-                  in
-                  let next_mounted = add_mounted_unique ctx.mounted addr in
-                  Result.map_error (fun e -> Layout_failed e)
-                    (BL.compute ~mounted:next_mounted ~bays:next_bays
-                       ~cables:ctx.cables ())
-                  |> Result.map (fun layout ->
-                         {
-                           operator_authority = ctx.operator_authority;
-                           utilities = next_utils;
-                           mounted = next_mounted;
-                           bays = next_bays;
-                           cables = ctx.cables;
-                           added_cables = [];
-                           removed_cable_ids = [];
-                           focus_module = Some addr;
-                           layout;
-                         })))
+          outcome_of_result
+            (Result.bind (resolve_template_module ctx tpl answers)
+               (fun (addr, util_opt) ->
+                 let next_utils =
+                   match util_opt with
+                   | None -> ctx.utilities
+                   | Some u -> ctx.utilities @ [ u ]
+                 in
+                 Result.bind
+                   (Result.map_error
+                      (fun e -> Layout_failed e)
+                      (baseline_layout ctx))
+                   (fun base_layout ->
+                     let next_bays =
+                       apply_module_bay_drop base_layout addr
+                         (`Slot (bay_index, slot_index))
+                     in
+                     let next_mounted = add_mounted_unique ctx.mounted addr in
+                     Result.map_error (fun e -> Layout_failed e)
+                       (BL.compute ~mounted:next_mounted ~bays:next_bays
+                          ~cables:ctx.cables ())
+                     |> Result.map (fun layout ->
+                            {
+                              operator_authority = ctx.operator_authority;
+                              utilities = next_utils;
+                              mounted = next_mounted;
+                              bays = next_bays;
+                              cables = ctx.cables;
+                              added_cables = [];
+                              removed_cable_ids = [];
+                              focus_module = Some addr;
+                              layout;
+                            }))))
       | Drag_module_bound addr, Snap_cable_splice { cable_id } ->
-          let resolved = Ok (addr, ctx.utilities) in
-          (match find_cable ctx.cables cable_id with
-          | None -> Error (Commit_refused (Refuse_cable_not_found cable_id))
-          | Some orig ->
-              Result.bind resolved (fun (addr, next_utils) ->
-                  let ctx' = { ctx with utilities = next_utils } in
-                  let in_res =
-                    match candidate_in_options ctx' addr with
-                    | In_available { options; default_key; _ } -> (
-                        match options with
-                        | [ single ] ->
-                            resolve_in_port_choice addr ~port_key:single.key
-                              ~answers
-                        | _ :: _ ->
-                            Result.bind
-                              (get_string_answer ~required:true
-                                 ?default:default_key "in_port" answers)
-                              (fun port_key ->
-                                resolve_in_port_choice addr ~port_key ~answers)
-                        | [] ->
-                            Error
-                              (Commit_refused
-                                 (Refuse_no_compatible_ports
-                                    (FC.module_addr_to_string addr))))
-                    | In_output_only ->
-                        Error
-                          (Commit_refused
-                             (Refuse_output_only_target
-                                (FC.module_addr_to_string addr)))
-                    | In_blocked_by_authority ->
-                        Error
-                          (Commit_refused
-                             (Refuse_operator_authority_required
-                                (FC.module_addr_to_string addr)))
-                    | In_empty ->
-                        Error
-                          (Commit_refused
-                             (Refuse_no_compatible_ports
-                                (FC.module_addr_to_string addr)))
-                  in
-                  Result.bind in_res (fun mid_in ->
-                      let out_opts =
-                        candidate_out_options ~for_splice:true ctx' addr
-                      in
-                      let out_res =
-                        match out_opts with
-                        | [ single ] ->
-                            resolve_out_port_choice addr ~port_key:single.key
-                        | first :: _ ->
-                            Result.bind
-                              (get_string_answer ~required:true
-                                 ~default:first.key "out_port" answers)
-                              (fun port_key ->
-                                resolve_out_port_choice addr ~port_key)
-                        | [] ->
-                            Error
-                              (Commit_refused
-                                 (Refuse_no_compatible_ports
-                                    (FC.module_addr_to_string addr)))
-                      in
-                      Result.bind out_res (fun mid_out ->
-                          Result.bind
-                            (check_operator_promotion ~ctx:ctx' ~in_j:mid_in
-                               ~answers)
-                            (fun next_auth ->
-                              let util_pairs = utility_pairs_of next_utils in
-                              let kept =
-                                List.filter
-                                  (fun (e : BL.cable_edge) ->
-                                    not (String.equal e.BL.id cable_id))
-                                  ctx.cables
-                              in
-                              let used_ids =
-                                List.map (fun (e : BL.cable_edge) -> e.BL.id) kept
-                              in
-                              let id_in =
-                                alloc_cable_id used_ids (cable_id ^ "-in")
-                              in
-                              let id_out =
-                                alloc_cable_id (id_in :: used_ids)
-                                  (cable_id ^ "-out")
-                              in
-                              let c_in : BL.cable_edge =
-                                {
-                                  BL.id = id_in;
-                                  BL.from_jack = orig.BL.from_jack;
-                                  BL.to_jack = mid_in;
-                                }
-                              in
-                              let c_out : BL.cable_edge =
-                                {
-                                  BL.id = id_out;
-                                  BL.from_jack = mid_out;
-                                  BL.to_jack = orig.BL.to_jack;
-                                }
-                              in
-                              match
-                                ( FC.validate_in_jack ~utilities:util_pairs mid_in,
-                                  FC.validate_out_jack ~utilities:util_pairs
-                                    mid_out )
-                              with
-                              | Error errs, _ | _, Error errs ->
-                                  Error
-                                    (Commit_refused
-                                       (Refuse_no_compatible_ports
-                                          (String.concat "; "
-                                             (List.map FC.jack_error_to_string
-                                                errs))))
-                              | Ok (), Ok () ->
-                                  let next_cables = kept @ [ c_in; c_out ] in
-                                  Result.bind
-                                    (Result.map_error
-                                       (fun r -> Commit_refused r)
-                                       (check_cycles_with_edges ctx'
-                                          (module_edges_of_cables next_cables)))
-                                    (fun () ->
-                                      let next_mounted =
-                                        add_mounted_unique ctx.mounted addr
-                                      in
-                                      Result.map_error
-                                        (fun e -> Layout_failed e)
-                                        (BL.compute ~mounted:next_mounted
-                                           ~bays:ctx.bays ~cables:next_cables ())
-                                      |> Result.map (fun layout ->
-                                             {
-                                               operator_authority = next_auth;
-                                               utilities = next_utils;
-                                               mounted = next_mounted;
-                                               bays = ctx.bays;
-                                               cables = next_cables;
-                                               added_cables =
-                                                 [
-                                                   {
-                                                     cable = c_in;
-                                                     wake = Wake_now;
-                                                     exclude_actor = false;
-                                                   };
-                                                   {
-                                                     cable = c_out;
-                                                     wake = Wake_now;
-                                                     exclude_actor = false;
-                                                   };
-                                                 ];
-                                               removed_cable_ids = [ cable_id ];
-                                               focus_module = Some addr;
-                                               layout;
-                                             })))))))
-      | Drag_module_template tpl, Snap_cable_splice { cable_id } -> (
-          match find_cable ctx.cables cable_id with
-          | None -> Error (Commit_refused (Refuse_cable_not_found cable_id))
-          | Some orig ->
-              let resolved =
-                Result.map
-                  (fun (a, u_opt) ->
-                    let us =
-                      match u_opt with
-                      | None -> ctx.utilities
-                      | Some u -> ctx.utilities @ [ u ]
-                    in
-                    (a, us))
-                  (resolve_template_module ctx tpl answers)
-              in
-              Result.bind resolved (fun (addr, next_utils) ->
-                  let ctx' = { ctx with utilities = next_utils } in
-                  let in_res =
-                    match candidate_in_options ctx' addr with
-                    | In_available { options; default_key; _ } -> (
-                        match options with
-                        | [ single ] ->
-                            resolve_in_port_choice addr ~port_key:single.key
-                              ~answers
-                        | _ :: _ ->
-                            Result.bind
-                              (get_string_answer ~required:true
-                                 ?default:default_key "in_port" answers)
-                              (fun port_key ->
-                                resolve_in_port_choice addr ~port_key ~answers)
-                        | [] ->
-                            Error
-                              (Commit_refused
-                                 (Refuse_no_compatible_ports
-                                    (FC.module_addr_to_string addr))))
-                    | In_output_only ->
-                        Error
-                          (Commit_refused
-                             (Refuse_output_only_target
-                                (FC.module_addr_to_string addr)))
-                    | In_blocked_by_authority ->
-                        Error
-                          (Commit_refused
-                             (Refuse_operator_authority_required
-                                (FC.module_addr_to_string addr)))
-                    | In_empty ->
-                        Error
-                          (Commit_refused
-                             (Refuse_no_compatible_ports
-                                (FC.module_addr_to_string addr)))
-                  in
-                  Result.bind in_res (fun mid_in ->
-                      let out_opts =
-                        candidate_out_options ~for_splice:true ctx' addr
-                      in
-                      let out_res =
-                        match out_opts with
-                        | [ single ] ->
-                            resolve_out_port_choice addr ~port_key:single.key
-                        | first :: _ ->
-                            Result.bind
-                              (get_string_answer ~required:true
-                                 ~default:first.key "out_port" answers)
-                              (fun port_key ->
-                                resolve_out_port_choice addr ~port_key)
-                        | [] ->
-                            Error
-                              (Commit_refused
-                                 (Refuse_no_compatible_ports
-                                    (FC.module_addr_to_string addr)))
-                      in
-                      Result.bind out_res (fun mid_out ->
-                          Result.bind
-                            (check_operator_promotion ~ctx:ctx' ~in_j:mid_in
-                               ~answers)
-                            (fun next_auth ->
-                              let util_pairs = utility_pairs_of next_utils in
-                              let kept =
-                                List.filter
-                                  (fun (e : BL.cable_edge) ->
-                                    not (String.equal e.BL.id cable_id))
-                                  ctx.cables
-                              in
-                              let used_ids =
-                                List.map (fun (e : BL.cable_edge) -> e.BL.id) kept
-                              in
-                              let id_in =
-                                alloc_cable_id used_ids (cable_id ^ "-in")
-                              in
-                              let id_out =
-                                alloc_cable_id (id_in :: used_ids)
-                                  (cable_id ^ "-out")
-                              in
-                              let c_in : BL.cable_edge =
-                                {
-                                  BL.id = id_in;
-                                  BL.from_jack = orig.BL.from_jack;
-                                  BL.to_jack = mid_in;
-                                }
-                              in
-                              let c_out : BL.cable_edge =
-                                {
-                                  BL.id = id_out;
-                                  BL.from_jack = mid_out;
-                                  BL.to_jack = orig.BL.to_jack;
-                                }
-                              in
-                              match
-                                ( FC.validate_in_jack ~utilities:util_pairs mid_in,
-                                  FC.validate_out_jack ~utilities:util_pairs
-                                    mid_out )
-                              with
-                              | Error errs, _ | _, Error errs ->
-                                  Error
-                                    (Commit_refused
-                                       (Refuse_no_compatible_ports
-                                          (String.concat "; "
-                                             (List.map FC.jack_error_to_string
-                                                errs))))
-                              | Ok (), Ok () ->
-                                  let next_cables = kept @ [ c_in; c_out ] in
-                                  Result.bind
-                                    (Result.map_error
-                                       (fun r -> Commit_refused r)
-                                       (check_cycles_with_edges ctx'
-                                          (module_edges_of_cables next_cables)))
-                                    (fun () ->
-                                      let next_mounted =
-                                        add_mounted_unique ctx.mounted addr
-                                      in
-                                      Result.map_error
-                                        (fun e -> Layout_failed e)
-                                        (BL.compute ~mounted:next_mounted
-                                           ~bays:ctx.bays ~cables:next_cables ())
-                                      |> Result.map (fun layout ->
-                                             {
-                                               operator_authority = next_auth;
-                                               utilities = next_utils;
-                                               mounted = next_mounted;
-                                               bays = ctx.bays;
-                                               cables = next_cables;
-                                               added_cables =
-                                                 [
-                                                   {
-                                                     cable = c_in;
-                                                     wake = Wake_now;
-                                                     exclude_actor = false;
-                                                   };
-                                                   {
-                                                     cable = c_out;
-                                                     wake = Wake_now;
-                                                     exclude_actor = false;
-                                                   };
-                                                 ];
-                                               removed_cable_ids = [ cable_id ];
-                                               focus_module = Some addr;
-                                               layout;
-                                             })))))))
+          commit_splice ~ctx ~asked_fields ~cable_id
+            ~require_explicit_out_port:false ~optional_in_port_default:false
+            ~resolved:(Ok (addr, ctx.utilities))
+            ~answers
+      | Drag_module_template tpl, Snap_cable_splice { cable_id } ->
+          let require_explicit_out_port =
+            match tpl with
+            | Tpl_group | Tpl_utility_switch | Tpl_addon -> true
+            | Tpl_keeper
+            | Tpl_goal
+            | Tpl_fusion
+            | Tpl_board
+            | Tpl_schedule
+            | Tpl_connector
+            | Tpl_tool
+            | Tpl_utility_join
+            | Tpl_utility_gate ->
+                false
+          in
+          let optional_in_port_default =
+            match tpl with
+            | Tpl_addon | Tpl_utility_join -> true
+            | Tpl_keeper
+            | Tpl_group
+            | Tpl_goal
+            | Tpl_fusion
+            | Tpl_board
+            | Tpl_schedule
+            | Tpl_connector
+            | Tpl_tool
+            | Tpl_utility_gate
+            | Tpl_utility_switch ->
+                false
+          in
+          let resolved =
+            Result.map
+              (fun (a, u_opt) ->
+                let us =
+                  match u_opt with
+                  | None -> ctx.utilities
+                  | Some u -> ctx.utilities @ [ u ]
+                in
+                (a, us))
+              (resolve_template_module ctx tpl answers)
+          in
+          commit_splice ~ctx ~asked_fields ~cable_id ~require_explicit_out_port
+            ~optional_in_port_default ~resolved ~answers
       | Drag_cable_from_jack from_j, Snap_in_jack to_j ->
-          let out_res = Ok from_j in
-          let in_res = Ok to_j in
-          Result.bind out_res (fun from_j ->
-              Result.bind in_res (fun to_j ->
-                  if cable_exists ctx.cables from_j to_j then
-                    Error
-                      (Commit_refused
-                         (Refuse_duplicate_cable
-                            (Printf.sprintf "%s -> %s"
-                               (FC.out_jack_to_string from_j)
-                               (FC.in_jack_to_string to_j))))
-                  else
-                    let util_pairs = utility_pairs_of ctx.utilities in
-                    match
-                      validate_cable_jacks ~utilities:util_pairs from_j to_j
-                    with
-                    | Error reason -> Error (Commit_refused reason)
-                    | Ok () ->
-                        Result.bind
-                          (check_operator_promotion ~ctx ~in_j:to_j ~answers)
-                          (fun next_auth ->
-                            let is_feedback =
-                              has_directed_path ~cables:ctx.cables
-                                ~start:to_j.FC.target ~goal:from_j.FC.owner
-                            in
-                            let default_wake =
-                              match to_j.FC.port with
-                              | FC.In_group_broadcast -> Wake_at_tick
-                              | FC.In_keeper_inbox
-                              | FC.In_group_dispatch_one
-                              | FC.In_group_route_owner
-                              | FC.In_group_quorum _
-                              | FC.In_fusion_deliberate
-                              | FC.In_addon_refresh
-                              | FC.In_addon_act _
-                              | FC.In_utility_slot _
-                              | FC.In_utility_trigger ->
-                                  Wake_now
-                            in
-                            let wake_res =
-                              Result.bind
-                                (get_string_answer ~required:false
-                                   ~default:(wake_mode_to_string default_wake)
-                                   "wake_mode" answers)
-                                (fun raw ->
-                                  match wake_mode_of_string raw with
-                                  | Some w -> Ok w
-                                  | None ->
-                                      Error
-                                        (Invalid_answer
-                                           {
-                                             field_id = "wake_mode";
-                                             detail =
-                                               "expected now, at_tick, or carry";
-                                           }))
-                            in
-                            let default_exclude =
-                              is_feedback
-                              ||
-                              match to_j.FC.port with
-                              | FC.In_group_dispatch_one -> true
-                              | FC.In_keeper_inbox
-                              | FC.In_group_route_owner
-                              | FC.In_group_broadcast
-                              | FC.In_group_quorum _
-                              | FC.In_fusion_deliberate
-                              | FC.In_addon_refresh
-                              | FC.In_addon_act _
-                              | FC.In_utility_slot _
-                              | FC.In_utility_trigger ->
-                                  false
-                            in
-                            Result.bind wake_res (fun wake ->
-                                Result.bind
-                                  (get_bool_answer ~default:default_exclude
-                                     "exclude_actor" answers)
-                                  (fun exclude_actor ->
-                                    let used_ids =
-                                      List.map
-                                        (fun (e : BL.cable_edge) -> e.BL.id)
-                                        ctx.cables
-                                    in
-                                    let new_id =
-                                      alloc_cable_id used_ids
-                                        (Printf.sprintf "cable-%d"
-                                           (List.length ctx.cables + 1))
-                                    in
-                                    let new_cable : BL.cable_edge =
-                                      {
-                                        BL.id = new_id;
-                                        BL.from_jack = from_j;
-                                        BL.to_jack = to_j;
-                                      }
-                                    in
-                                    let next_cables =
-                                      ctx.cables @ [ new_cable ]
-                                    in
-                                    Result.bind
-                                      (Result.map_error
-                                         (fun r -> Commit_refused r)
-                                         (check_cycles_with_edges ctx
-                                            (module_edges_of_cables next_cables)))
-                                      (fun () ->
-                                        Result.map_error
-                                          (fun e -> Layout_failed e)
-                                          (BL.compute ~mounted:ctx.mounted
-                                             ~bays:ctx.bays ~cables:next_cables
-                                             ())
-                                        |> Result.map (fun layout ->
-                                               {
-                                                 operator_authority = next_auth;
-                                                 utilities = ctx.utilities;
-                                                 mounted = ctx.mounted;
-                                                 bays = ctx.bays;
-                                                 cables = next_cables;
-                                                 added_cables =
-                                                   [
-                                                     {
-                                                       cable = new_cable;
-                                                       wake;
-                                                       exclude_actor;
-                                                     };
-                                                   ];
-                                                 removed_cable_ids = [];
-                                                 focus_module =
-                                                   Some to_j.FC.target;
-                                                 layout;
-                                               })))))))
+          outcome_of_result (commit_direct_cable ~ctx ~from_j ~to_j ~answers)
       | (Drag_cable_from_jack _ | Drag_cable_from_card _),
         (Snap_in_jack _ | Snap_in_card _) ->
           let resolve_src = function
             | Drag_cable_from_jack j -> Ok j
             | Drag_cable_from_card a -> (
-                match candidate_out_options ~for_splice:false ctx a with
-                | [ single ] -> resolve_out_port_choice a ~port_key:single.key
-                | first :: _ ->
+                let raw_opts = candidate_out_options ~for_splice:false ctx a in
+                let opts =
+                  match target with
+                  | Snap_in_jack in_j ->
+                      filter_out_options_for_in ~cables:ctx.cables a in_j
+                        raw_opts
+                  | Snap_in_card _
+                  | Snap_bay_gap _
+                  | Snap_bay_slot _
+                  | Snap_cable_splice _ ->
+                      raw_opts
+                in
+                match (opts, List.assoc_opt "out_port" answers) with
+                | [ single ], None ->
+                    resolve_out_port_choice a ~port_key:single.key
+                | _ :: _, (Some _ | None) ->
                     Result.bind
-                      (get_string_answer ~required:true ~default:first.key
-                         "out_port" answers)
+                      (get_string_answer ~required:true "out_port" answers)
                       (fun port_key -> resolve_out_port_choice a ~port_key)
-                | [] ->
+                | [], (Some _ | None) ->
                     Error
                       (Commit_refused
                          (Refuse_no_compatible_ports
@@ -2493,16 +2829,26 @@ let commit_drop ~(ctx : patch_context) ~(subject : drag_subject)
             | Snap_in_card a -> (
                 match candidate_in_options ctx a with
                 | In_available { options; default_key; _ } -> (
-                    match options with
-                    | [ single ] ->
+                    let filtered =
+                      match subject with
+                      | Drag_cable_from_jack out_j ->
+                          fst
+                            (filter_in_options_for_out ~cables:ctx.cables out_j a
+                               options default_key)
+                      | Drag_cable_from_card _
+                      | Drag_module_bound _
+                      | Drag_module_template _ ->
+                          options
+                    in
+                    match (filtered, List.assoc_opt "in_port" answers) with
+                    | [ single ], None ->
                         resolve_in_port_choice a ~port_key:single.key ~answers
-                    | _ :: _ ->
+                    | _ :: _, (Some _ | None) ->
                         Result.bind
-                          (get_string_answer ~required:true ?default:default_key
-                             "in_port" answers)
+                          (get_string_answer ~required:true "in_port" answers)
                           (fun port_key ->
                             resolve_in_port_choice a ~port_key ~answers)
-                    | [] ->
+                    | [], (Some _ | None) ->
                         Error
                           (Commit_refused
                              (Refuse_no_compatible_ports
@@ -2527,136 +2873,14 @@ let commit_drop ~(ctx : patch_context) ~(subject : drag_subject)
                   (Commit_refused
                      (Refuse_invalid_subject_target_pair "expected cable target"))
           in
-          Result.bind (resolve_src subject) (fun from_j ->
-              Result.bind (resolve_dst target) (fun to_j ->
-                  if cable_exists ctx.cables from_j to_j then
-                    Error
-                      (Commit_refused
-                         (Refuse_duplicate_cable
-                            (Printf.sprintf "%s -> %s"
-                               (FC.out_jack_to_string from_j)
-                               (FC.in_jack_to_string to_j))))
-                  else
-                    let util_pairs = utility_pairs_of ctx.utilities in
-                    match
-                      validate_cable_jacks ~utilities:util_pairs from_j to_j
-                    with
-                    | Error reason -> Error (Commit_refused reason)
-                    | Ok () ->
-                        Result.bind
-                          (check_operator_promotion ~ctx ~in_j:to_j ~answers)
-                          (fun next_auth ->
-                            let is_feedback =
-                              has_directed_path ~cables:ctx.cables
-                                ~start:to_j.FC.target ~goal:from_j.FC.owner
-                            in
-                            let default_wake =
-                              match to_j.FC.port with
-                              | FC.In_group_broadcast -> Wake_at_tick
-                              | FC.In_keeper_inbox
-                              | FC.In_group_dispatch_one
-                              | FC.In_group_route_owner
-                              | FC.In_group_quorum _
-                              | FC.In_fusion_deliberate
-                              | FC.In_addon_refresh
-                              | FC.In_addon_act _
-                              | FC.In_utility_slot _
-                              | FC.In_utility_trigger ->
-                                  Wake_now
-                            in
-                            let wake_res =
-                              Result.bind
-                                (get_string_answer ~required:false
-                                   ~default:(wake_mode_to_string default_wake)
-                                   "wake_mode" answers)
-                                (fun raw ->
-                                  match wake_mode_of_string raw with
-                                  | Some w -> Ok w
-                                  | None ->
-                                      Error
-                                        (Invalid_answer
-                                           {
-                                             field_id = "wake_mode";
-                                             detail =
-                                               "expected now, at_tick, or carry";
-                                           }))
-                            in
-                            let default_exclude =
-                              is_feedback
-                              ||
-                              match to_j.FC.port with
-                              | FC.In_group_dispatch_one -> true
-                              | FC.In_keeper_inbox
-                              | FC.In_group_route_owner
-                              | FC.In_group_broadcast
-                              | FC.In_group_quorum _
-                              | FC.In_fusion_deliberate
-                              | FC.In_addon_refresh
-                              | FC.In_addon_act _
-                              | FC.In_utility_slot _
-                              | FC.In_utility_trigger ->
-                                  false
-                            in
-                            Result.bind wake_res (fun wake ->
-                                Result.bind
-                                  (get_bool_answer ~default:default_exclude
-                                     "exclude_actor" answers)
-                                  (fun exclude_actor ->
-                                    let used_ids =
-                                      List.map
-                                        (fun (e : BL.cable_edge) -> e.BL.id)
-                                        ctx.cables
-                                    in
-                                    let new_id =
-                                      alloc_cable_id used_ids
-                                        (Printf.sprintf "cable-%d"
-                                           (List.length ctx.cables + 1))
-                                    in
-                                    let new_cable : BL.cable_edge =
-                                      {
-                                        BL.id = new_id;
-                                        BL.from_jack = from_j;
-                                        BL.to_jack = to_j;
-                                      }
-                                    in
-                                    let next_cables =
-                                      ctx.cables @ [ new_cable ]
-                                    in
-                                    Result.bind
-                                      (Result.map_error
-                                         (fun r -> Commit_refused r)
-                                         (check_cycles_with_edges ctx
-                                            (module_edges_of_cables next_cables)))
-                                      (fun () ->
-                                        Result.map_error
-                                          (fun e -> Layout_failed e)
-                                          (BL.compute ~mounted:ctx.mounted
-                                             ~bays:ctx.bays ~cables:next_cables
-                                             ())
-                                        |> Result.map (fun layout ->
-                                               {
-                                                 operator_authority = next_auth;
-                                                 utilities = ctx.utilities;
-                                                 mounted = ctx.mounted;
-                                                 bays = ctx.bays;
-                                                 cables = next_cables;
-                                                 added_cables =
-                                                   [
-                                                     {
-                                                       cable = new_cable;
-                                                       wake;
-                                                       exclude_actor;
-                                                     };
-                                                   ];
-                                                 removed_cable_ids = [];
-                                                 focus_module =
-                                                   Some to_j.FC.target;
-                                                 layout;
-                                               })))))))
+          outcome_of_result
+            (Result.bind (resolve_src subject) (fun from_j ->
+                 Result.bind (resolve_dst target) (fun to_j ->
+                     commit_direct_cable ~ctx ~from_j ~to_j ~answers)))
       | (Drag_module_bound _ | Drag_module_template _), (Snap_in_jack _ | Snap_in_card _)
       | ( (Drag_cable_from_jack _ | Drag_cable_from_card _),
           (Snap_bay_gap _ | Snap_bay_slot _ | Snap_cable_splice _) ) ->
-          Error
+          Commit_failed
             (Commit_refused
                (Refuse_invalid_subject_target_pair "incompatible drag pair")))
 
@@ -2699,10 +2923,26 @@ let drop_drag ~(ctx : patch_context) = function
       | Error reason -> Error (Commit_refused reason)
       | Ok () -> (
           match questions_for_drop ~ctx ~subject latch.target with
-          | [] ->
-              Result.map
-                (fun commit -> (Session_idle, Drop_committed commit))
-                (commit_drop ~ctx ~subject ~target:latch.target ~answers:[])
+          | [] -> (
+              match
+                commit_drop ~ctx ~asked_fields:[] ~subject ~target:latch.target
+                  ~answers:[]
+              with
+              | Committed commit -> Ok (Session_idle, Drop_committed commit)
+              | Commit_failed err -> Error err
+              | Need_feedback_questions fb_qs ->
+                  let next_state =
+                    Session_awaiting_intake
+                      {
+                        subject;
+                        latch;
+                        questions = fb_qs;
+                        draft_answers = [];
+                      }
+                  in
+                  Ok
+                    ( next_state,
+                      Drop_awaiting_intake { latch; questions = fb_qs } ))
           | questions ->
               let next_state =
                 Session_awaiting_intake
@@ -2720,9 +2960,26 @@ let submit_intake ~(ctx : patch_context)
         Session_awaiting_intake
           { subject; latch; questions; draft_answers = merged }
       in
-      match commit_drop ~ctx ~subject ~target:latch.target ~answers:merged with
-      | Ok commit -> Ok (Session_idle, commit)
-      | Error err -> Error (preserved, err))
+      let asked_fields =
+        List.map (fun (q : intake_question) -> q.field_id) questions
+      in
+      match
+        commit_drop ~ctx ~asked_fields ~subject ~target:latch.target
+          ~answers:merged
+      with
+      | Committed commit -> Ok (Session_idle, commit)
+      | Commit_failed err -> Error (preserved, err)
+      | Need_feedback_questions fb_qs ->
+          let updated =
+            Session_awaiting_intake
+              {
+                subject;
+                latch;
+                questions = questions @ fb_qs;
+                draft_answers = merged;
+              }
+          in
+          Error (updated, Missing_required_answer "exclude_actor"))
 
 let cancel_session = function
   | Session_idle | Session_dragging _ | Session_awaiting_intake _ -> Session_idle

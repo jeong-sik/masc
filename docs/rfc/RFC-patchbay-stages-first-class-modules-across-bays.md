@@ -333,19 +333,20 @@ modules = ["keeper:na"]
 
 ### 6.2 슈미트 트리거 히스테리시스 스티키 스냅 (`resolve_pointer_snap`)
 
-- 흡착·해제 반경은 호출자가 명시적으로 주입하는 `snap_thresholds = { acquire_radius : float; release_radius : float }` (`0.0 < acquire_radius <= release_radius`, 유한 실수)로 검증한다.
+- 흡착·해제·전환 반경은 호출자가 `validate_thresholds` 로만 생성할 수 있는 private 레코드 `snap_thresholds = private { acquire_radius : float; release_radius : float; switch_margin : float }` (`0.0 < acquire_radius <= release_radius`, `0.0 < switch_margin <= release_radius`, 모두 유한 실수)로 검증한다. 미검증 값은 `resolve_pointer_snap`·`move_drag` 에 전달할 수 없다.
 - 모든 후보는 흡착 전 `evaluate_target_compatibility` 로 사전 검사한다:
+  - `operator_authority = true` 패치의 모든 변경(모듈 이동·스플라이스·배선) 및 `in.act:*`·`fusion:*.in.deliberate` 배선은 `is_admin = true`(`CanAdmin`)일 때만 허용하며, 비관리자는 이미 승격된 패치에서도 `Refuse_operator_authority_required` 로 fail-closed 거절한다(`RFC-a-patch-cable-connects-named-jacks-across-modules.md` §0.6).
   - 출력 전용 수신 거절(`Refuse_output_only_target`)
   - 호환 포트 부재(`Refuse_no_compatible_ports`)
   - 비호환 `Payload_ref` 거절(`Refuse_incompatible_payload_refs` — `Patchbay_first_class.validate_cable_payload_refs` / `Disjoint_payload_refs`, 예: `out.all_idle`/`out.stalled` → `fusion:*.in.deliberate`, `out.turn_closed` → `group:*.in.route_owner`)
-  - 비관리자 운영자 권한 부족(`Refuse_operator_authority_required`)
   - 단일/다중 패치 Tarjan SCC 무턴 순환(`Refuse_turnless_cycle`)
+  - 기준 패치 레이아웃 오류(`Refuse_invalid_patch_layout of Patchbay_bay_layout.layout_error` — 중복 `bay.id`·`cable.id` 등)
   - 범위 밖 도킹(`Refuse_out_of_bounds_dock`)
   - 대상 케이블 미존재(`Refuse_cable_not_found`)
-  - 동일 `(from_jack, to_jack)` 중복 케이블(`Refuse_duplicate_cable`)
+  - 동일 `(from_jack, to_jack)` 중복 케이블(`Refuse_duplicate_cable` — 잭 드래그뿐 아니라 `Drag_cable_from_card`·`Snap_in_card`·`Snap_cable_splice` 에서도 모든 호환 포트 쌍이 이미 연결돼 있으면 흡착 전 거절)
   - 드래그 주체-타깃 불일치(`Refuse_invalid_subject_target_pair`)
 - **비호환 후보는 절대 자석 흡착하지 않으며**, `acquire_radius` 안에 들어온 가장 가까운 비호환 후보는 `Snap_near_refused` 로 사유만 보고한다.
-- 이미 흡착된 호환 타깃(`current_latch`)은 포인터가 `release_radius` 안에 있는 동안 유지되며, `acquire_radius` 안에 **더 가까운** 다른 호환 후보가 진입할 때만 부드럽게 전환된다(손떨림으로 인한 깜빡임 방지).
+- 이미 흡착된 호환 타깃(`current_latch`)은 포인터가 `release_radius` 안에 있는 동안 유지되며, `acquire_radius` 안에 들어온 다른 호환 후보가 최소 거리 차 **`challenger.distance +. switch_margin <= kept.distance`** 를 만족할 때만 전환된다(빈 공간 해제뿐 아니라 인접 두 대상 중간점 왕복 손떨림 깜빡임까지 방지).
 
 ### 6.3 스티키 시점 인테이크 질문 상태 머신 (`Session_awaiting_intake`)
 
@@ -355,7 +356,7 @@ modules = ["keeper:na"]
 - **질문 · 추가 입력이 열리는 5가지 조건 (`Drop_awaiting_intake`)**:
   1. **미바인딩 템플릿 모듈 도킹** (`Tpl_keeper`, `Tpl_group`, `Tpl_goal`, `Tpl_fusion`, `Tpl_board`, `Tpl_schedule`, `Tpl_connector`, `Tpl_addon`, `Tpl_tool`, `Tpl_utility_join` [`slots >= 2`], `Tpl_utility_gate` [`gate_expr`], `Tpl_utility_switch` [`branches >= 1`]).
   2. **다중 포트 카드 드롭** (`Group` 4종 폴리포닉 `In` 잭 + `quorum:<k>` 인원수 `k >= 1`, `Addon` `refresh` vs `act:<action>`, `Join` 슬롯 선택 — 미연결 첫 슬롯을 기본값으로 제안, `Drag_cable_from_card` 다중 `Out` 포트 선택).
-  3. **관리자 운영자 보호 승격 확인 (`Q_confirm_operator_authority`)**: `operator_authority = false` 패치에 `in.act:*` 또는 `fusion:*.in.deliberate` 를 연결할 때 `operator_authority = true` 승격 동의(비관리자는 스냅 단계에서 fail-closed 거절).
-  4. **피드백 루프 폐쇄 시 안전 질문**: 추가 간선이 `dst ->* src` 순환(자기 루프 포함)을 만들면 `exclude_actor` (기본 `true`)와 `wake_mode` (`now | at_tick | carry`, `broadcast` 시 기본 `at_tick`)를 확인한다.
-  5. **다중 분기 인라인 스플라이스**: `Util_switch` 등 복수 출력 포트를 가진 모듈을 기존 케이블에 스플라이스할 때 하류로 이어질 `out.branch:<name>` 등을 선택한다.
+  3. **관리자 운영자 보호 승격 확인 (`Q_confirm_operator_authority`)**: `operator_authority = false` 패치에 관리자(`is_admin = true`)가 `in.act:*` 또는 `fusion:*.in.deliberate` 를 연결할 때 `operator_authority = true` 승격 동의(비관리자는 `operator_authority` 값과 무관하게 보호 포트 및 이미 승격된 패치 변경 모두 스냅·커밋 시 fail-closed 거절).
+  4. **피드백 루프 폐쇄 시 안전 질문 및 포트별 기본값**: 직접 배선과 인라인 케이블 스플라이스(`Snap_cable_splice` 의 분할 케이블 `c_in`, `c_out` 각각) 모두 추가 간선이 `dst ->* src` 순환(자기 루프 포함)을 만들면 `exclude_actor` (기본 `true`)와 `wake_mode` (`now | at_tick | carry`)를 확인한다(템플릿 스플라이스가 입력된 이름으로 순환을 닫는 경우에도 커밋 직전 피드백 질문을 덧붙여 확인). 비순환 케이블을 포함한 모든 케이블은 포트별 기본값(`dispatch_one` → `exclude_actor = true`, `broadcast` → `Wake_at_tick`, 그 외 `Wake_now`)을 동일하게 적용한다.
+  5. **다중 분기 인라인 스플라이스**: 기존 바인딩 모듈(`Util_switch`, `Group`, 다중 출력 `Addon`)뿐 아니라 템플릿 스플라이스(`Tpl_group`, `Tpl_utility_switch`, `Tpl_addon`)에서도 하류로 이어질 `out_port`(`branch:<name>` 또는 분기 이름)를 필수 질문(`required = true`)으로 선택한다.
 - **스티키 고정 및 실패 증거 보존**: `Session_awaiting_intake` 상태에서는 포인터 이동(`move_drag`)이 흡착된 `latch` 를 풀지 않는다. `submit_intake` 가 잘못된 답변을 받으면 `Error (preserved_session, intake_error)` 를 반환하며 `latch` 와 누적 `draft_answers` 를 그대로 보존한다. 유효한 답변이면 `[[bays]]` 고정 핀 갱신(자동 단 승격 포함) · `validate_turnless_cycles` · `Patchbay_bay_layout.compute` 를 통과한 `dock_commit` 을 돌려주고 `Session_idle` 로 복귀한다. `cancel_session` 은 부분 변경 없이 `Session_idle` 로 취소한다.

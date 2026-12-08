@@ -10,12 +10,22 @@ type point2d = {
   y : float;
 }
 
-type snap_thresholds = {
+type snap_thresholds = private {
   acquire_radius : float;
   release_radius : float;
+  switch_margin : float;
 }
 
-val validate_thresholds : snap_thresholds -> (snap_thresholds, string) result
+val validate_thresholds :
+  acquire_radius:float ->
+  release_radius:float ->
+  switch_margin:float ->
+  (snap_thresholds, string) result
+(** Construct validated hysteresis thresholds requiring all three values to be
+    finite, [0.0 < acquire_radius <= release_radius], and
+    [0.0 < switch_margin <= release_radius]. Because {!snap_thresholds} is a
+    [private] record, {!resolve_pointer_snap} and {!move_drag} only accept
+    validated values. *)
 
 type wake_mode =
   | Wake_now
@@ -95,6 +105,7 @@ type refusal_reason =
   | Refuse_operator_authority_required of string
   | Refuse_turnless_cycle of Patchbay_first_class.cycle_error list
   | Refuse_out_of_bounds_dock of string
+  | Refuse_invalid_patch_layout of Patchbay_bay_layout.layout_error
   | Refuse_cable_not_found of string
   | Refuse_duplicate_cable of string
   | Refuse_invalid_subject_target_pair of string

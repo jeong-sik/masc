@@ -3,9 +3,90 @@ open Server_auth
 
 module Http = Http_server_eio
 
-let graphql_headers request =
-  [("content-type", "application/json")]
-  @ admitted_cors_headers request
+let graphql_json_content_type = "application/json; charset=utf-8"
+let graphql_response_content_type = "application/graphql-response+json; charset=utf-8"
+
+let parse_q_param params =
+  let rec loop = function
+    | [] -> 1.0
+    | raw :: rest ->
+        (match String.split_on_char '=' raw with
+         | [ k; v ]
+           when String.equal (String.lowercase_ascii (String.trim k)) "q" ->
+             (match float_of_string_opt (String.trim v) with
+              | Some q when Float.is_finite q && q >= 0.0 && q <= 1.0 -> q
+              | Some _ | None -> 0.0)
+         | [] | [ _ ] | [ _; _ ] | _ :: _ :: _ :: _ -> loop rest)
+  in
+  loop params
+
+let parse_accept_ranges (request : Httpun.Request.t) =
+  let raw_values =
+    Httpun.Headers.get_multi request.Httpun.Request.headers "accept"
+  in
+  let idx = ref 0 in
+  List.concat_map
+    (fun header_val ->
+      String.split_on_char ',' header_val
+      |> List.filter_map (fun item ->
+             let trimmed = String.trim item in
+             if String.length trimmed = 0 then None
+             else
+               match String.split_on_char ';' trimmed with
+               | [] -> None
+               | media :: params ->
+                   let media_type =
+                     String.lowercase_ascii (String.trim media)
+                   in
+                   if String.length media_type = 0 then None
+                   else
+                     let pos = !idx in
+                     incr idx;
+                     Some (pos, media_type, parse_q_param params)))
+    raw_values
+
+let best_accept_match ranges target =
+  List.fold_left
+    (fun best (pos, media_type, q) ->
+      if not (String.equal media_type target) then best
+      else
+        match best with
+        | None -> Some (q, pos)
+        | Some (best_q, best_pos) ->
+            if q > best_q || (Float.equal q best_q && pos < best_pos) then
+              Some (q, pos)
+            else best)
+    None ranges
+
+let prefers_graphql_response_json request =
+  let ranges = parse_accept_ranges request in
+  match
+    best_accept_match ranges "application/graphql-response+json",
+    best_accept_match ranges "application/json"
+  with
+  | Some (qg, _), None -> qg > 0.0
+  | Some (qg, pos_g), Some (qj, pos_j) ->
+      qg > 0.0 && (qg > qj || (Float.equal qg qj && pos_g < pos_j))
+  | None, (None | Some _) -> false
+
+let get_without_query_wants_json_error request =
+  let ranges = parse_accept_ranges request in
+  match ranges with
+  | [] -> false
+  | _ :: _ ->
+      let accepts_any targets =
+        List.exists
+          (fun (_, media_type, q) ->
+            q > 0.0 && List.exists (String.equal media_type) targets)
+          ranges
+      in
+      let wants_json =
+        accepts_any [ "application/graphql-response+json"; "application/json" ]
+      in
+      let wants_html_or_wildcard =
+        accepts_any [ "text/html"; "application/xhtml+xml"; "text/*"; "*/*" ]
+      in
+      wants_json && not wants_html_or_wildcard
 
 (** GraphQL Playground HTML (GET /graphql) *)
 let graphql_playground_html ~nonce =
@@ -530,9 +611,23 @@ let favicon_svg = {|
 let serve_favicon _request reqd =
   Http.Response.bytes ~content_type:"image/svg+xml" favicon_svg reqd
 
-let http_status_of_graphql = function
-  | `OK -> `OK
+let graphql_content_type ~prefers_graphql_response =
+  if prefers_graphql_response then graphql_response_content_type
+  else graphql_json_content_type
+
+let graphql_response_has_data body =
+  match Safe_ops.parse_json_safe ~context:"graphql_response" body with
+  | Ok (`Assoc fields) -> List.mem_assoc "data" fields
+  | Ok _ | Error _ -> false
+
+let graphql_effective_status ~prefers_graphql_response
+    (response : Graphql_api.response) : [ `OK | `Bad_request ] =
+  match response.status with
   | `Bad_request -> `Bad_request
+  | `OK ->
+      if prefers_graphql_response && not (graphql_response_has_data response.body)
+      then `Bad_request
+      else `OK
 
 (** Shared by HTTP/2 gateway handlers that require initialized server state. *)
 let get_server_state_result () =
@@ -560,19 +655,74 @@ let graphql_response_has_errors body =
        | Some (`List []) | Some _ | None -> false)
   | Ok _ | Error _ -> true
 
-let respond_graphql_no_store request reqd status body =
+let respond_graphql_no_store ~prefers_graphql_response request reqd status body
+    =
   let headers =
     Httpun.Headers.of_list
-      (("content-length", string_of_int (String.length body))
+      (("content-type", graphql_content_type ~prefers_graphql_response)
+       :: ("content-length", string_of_int (String.length body))
        :: ("cache-control", "no-store")
-       :: graphql_headers request)
+       :: ("vary", "accept")
+       :: admitted_cors_headers request)
   in
   let http_response = Httpun.Response.create ~headers status in
-  Http_reqd.respond_with_string reqd http_response body
+  let wire_body =
+    match Http.Request.method_ request with
+    | `HEAD -> ""
+    | `GET | `POST | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE | `Other _ ->
+        body
+  in
+  Http_reqd.respond_with_string reqd http_response wire_body
+
+let respond_graphql_response_json_cached request reqd body =
+  let etag = Http.Response.weak_etag_value body in
+  let base_headers =
+    ("etag", etag)
+    :: ("cache-control", Http.Response.json_revalidate_cache_control)
+    :: ("vary", "accept")
+    :: admitted_cors_headers request
+  in
+  match Httpun.Headers.get request.Httpun.Request.headers "if-none-match" with
+  | Some client_tag when Http.Response.client_tag_matches ~etag ~client_tag ->
+      let headers = Httpun.Headers.of_list base_headers in
+      let http_response = Httpun.Response.create ~headers `Not_modified in
+      Http_reqd.respond_with_string reqd http_response ""
+  | Some _ | None ->
+      let headers =
+        Httpun.Headers.of_list
+          (("content-type", graphql_response_content_type)
+           :: ("content-length", string_of_int (String.length body))
+           :: base_headers)
+      in
+      let http_response = Httpun.Response.create ~headers `OK in
+      let wire_body =
+        match Http.Request.method_ request with
+        | `HEAD -> ""
+        | `GET | `POST | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE
+        | `Other _ ->
+            body
+      in
+      Http_reqd.respond_with_string reqd http_response wire_body
 
 let handle_get_graphql state request reqd =
+  let prefers_graphql_response = prefers_graphql_response_json request in
   match Server_utils.query_param request "query" with
-  | None -> handle_get_graphql_playground request reqd
+  | None ->
+      if get_without_query_wants_json_error request then
+        let body =
+          Yojson.Basic.to_string
+            (`Assoc
+               [
+                 ( "errors",
+                   `List
+                     [
+                       `Assoc [ ("message", `String "Missing query parameter") ];
+                     ] );
+               ])
+        in
+        respond_graphql_no_store ~prefers_graphql_response request reqd
+          `Bad_request body
+      else handle_get_graphql_playground request reqd
   | Some query ->
       let caller = current_graphql_caller () in
       let operation_name =
@@ -597,7 +747,8 @@ let handle_get_graphql state request reqd =
                (`Assoc
                   [ ("errors", `List [ `Assoc [ ("message", `String msg) ] ]) ])
            in
-           respond_graphql_no_store request reqd `Bad_request body
+           respond_graphql_no_store ~prefers_graphql_response request reqd
+             `Bad_request body
        | Ok variables_json ->
            let response =
              Graphql_api.handle_query
@@ -610,22 +761,31 @@ let handle_get_graphql state request reqd =
                ~query
                ()
            in
-           (match response.status with
-            | `Bad_request ->
-                respond_graphql_no_store request reqd `Bad_request response.body
+           let status =
+             graphql_effective_status ~prefers_graphql_response response
+           in
+           (match status with
             | `OK ->
                 if graphql_response_has_errors response.body then
-                  respond_graphql_no_store request reqd `OK response.body
+                  respond_graphql_no_store ~prefers_graphql_response request
+                    reqd `OK response.body
+                else if prefers_graphql_response then
+                  respond_graphql_response_json_cached request reqd
+                    response.body
                 else
                   let prepared =
                     Server_cached_read_http.prepare_json_string response.body
                   in
                   Server_cached_read_http.respond_prepared
-                    ~extra_headers:(admitted_cors_headers request)
-                    ~request reqd prepared))
+                    ~extra_headers:
+                      (("vary", "accept") :: admitted_cors_headers request)
+                    ~request reqd prepared
+            | `Bad_request ->
+                respond_graphql_no_store ~prefers_graphql_response request reqd
+                  `Bad_request response.body))
 
 let handle_post_graphql state request reqd =
-  let cors = graphql_headers request in
+  let prefers_graphql_response = prefers_graphql_response_json request in
   let caller = current_graphql_caller () in
   let config = Mcp_server.workspace_config state in
   Http.Request.read_body_async reqd (fun body_str ->
@@ -633,13 +793,12 @@ let handle_post_graphql state request reqd =
       Graphql_api.handle_request ~config ?caller
         ~read_cache_stats:Dashboard_cache.stats_snapshot body_str
     in
-    let status = http_status_of_graphql response.status in
-    let headers = Httpun.Headers.of_list (
-      ("content-length", string_of_int (String.length response.body))
-      :: cors
-    ) in
-    let http_response = Httpun.Response.create ~headers status in
-    Http_reqd.respond_with_string reqd http_response response.body
+    let status =
+      (graphql_effective_status ~prefers_graphql_response response
+        :> Httpun.Status.t)
+    in
+    respond_graphql_no_store ~prefers_graphql_response request reqd status
+      response.body
   )
 
 let handle_graphql state request reqd =

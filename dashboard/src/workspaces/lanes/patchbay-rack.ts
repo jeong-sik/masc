@@ -48,6 +48,7 @@ import {
   type JackShelf,
   type Point2D,
 } from './patchbay-cables-svg'
+import { useJackDrag } from './patchbay-jack-drag'
 import {
   buildFlowSummaryChips,
   canConnectJacks,
@@ -601,7 +602,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [category, setCategory] = useState<PatchbayCategoryFilter>('all')
   const [toolFilter, setToolFilter] = useState('')
   const [expandedStrips, setExpandedStrips] = useState<ReadonlySet<string>>(() => new Set())
-  const [showKeepersStrip, setShowKeepersStrip] = useState(false)
   const [showAllFlows, setShowAllFlows] = useState(false)
   const [quorumByGroup, setQuorumByGroup] = useState<Readonly<Record<string, number>>>({})
 
@@ -893,6 +893,18 @@ export function PatchbayRack(props: PatchbayRackProps) {
     draft !== null && patchRequiresOperatorAuthority(draft) && !props.isAdmin,
   )
   const isReadOnly = inWalkthrough ? draft === null : (!props.canWrite || isLocked || draft === null)
+  // With no patch yet, the first cable starts an unsaved one.
+  const canStartDraft = draft === null && props.canWrite && !inWalkthrough && snapshot !== null && !loading
+  const canBeginCable = !isReadOnly || canStartDraft
+  const editBlockedReason = canBeginCable
+    ? null
+    : !props.canWrite && !inWalkthrough
+      ? '읽기 전용입니다. 연결을 바꾸려면 쓰기 권한이 필요합니다.'
+      : isLocked
+        ? '운영자 전용 패치입니다. 관리자만 연결을 바꿀 수 있습니다.'
+        : loading
+          ? '패치를 불러오는 중입니다.'
+          : '패치를 불러오지 못했습니다. 새로고침 뒤 다시 시도해 주세요.'
 
   const draftId = draft?.id ?? null
   const draftEnabled = draft?.enabled ?? false
@@ -1162,11 +1174,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
         return a.name.localeCompare(b.name)
       })
   }, [groups, workspaceKeeperNames, cables, wiredModuleKeys])
-
-  const hasWiredKeeper = useMemo(
-    () => directKeepers.some((k) => k.wired) || insertsByOwner.forKeepers.length > 0,
-    [directKeepers, insertsByOwner.forKeepers.length],
-  )
 
   const reachedJacks = useMemo(() => new Set(activeWave?.reachedJacks ?? []), [activeWave])
   const reachedModules = useMemo(() => new Set(activeWave?.reachedModules ?? []), [activeWave])
@@ -1553,6 +1560,22 @@ export function PatchbayRack(props: PatchbayRackProps) {
     clearBar2Modes()
   }
 
+  const startNewPatch = (slug: string) => {
+    savedBeforePresetRef.current = null
+    savedBeforeWalkthroughRef.current = null
+    setActivePresetId(null)
+    setActiveWalkthroughId(null)
+    setWalkthroughPulsed(false)
+    setSelectedPatchId(slug)
+    setDraft(createEmptyPatch(slug, slug))
+    setIsNewPatch(true)
+    setDirty(true)
+    setConfirmDelete(false)
+    setNewPatchSlug('')
+    setOpError(null)
+    clearBar2Modes()
+  }
+
   const handleCreatePatch = (event: SyntheticEvent) => {
     event.preventDefault()
     const slug = newPatchSlug.trim().toLowerCase()
@@ -1564,20 +1587,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       setOpError(`이미 존재하는 패치: ${slug}`)
       return
     }
-    const created = createEmptyPatch(slug, slug)
-    savedBeforePresetRef.current = null
-    savedBeforeWalkthroughRef.current = null
-    setActivePresetId(null)
-    setActiveWalkthroughId(null)
-    setWalkthroughPulsed(false)
-    setSelectedPatchId(slug)
-    setDraft(created)
-    setIsNewPatch(true)
-    setDirty(true)
-    setConfirmDelete(false)
-    setNewPatchSlug('')
-    setOpError(null)
-    clearBar2Modes()
+    startNewPatch(slug)
   }
 
   const handleSavePatch = async () => {
@@ -1880,12 +1890,24 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setSelectedInsertId(null)
   }
 
-  const handleClickOutJack = (jack: string, shiftKey: boolean) => {
-    if (shiftKey) {
-      handlePulseJack(jack)
-      return
+  const dropCableInHand = () => {
+    setArmedOutJack(null)
+    setHoveredInJack(null)
+    setPointer(null)
+  }
+
+  /** Picks up a cable at a 내보냄 jack. False when the rack cannot be edited;
+   *  the reason is then shown. */
+  const beginCable = (jack: string): boolean => {
+    if (editBlockedReason !== null) {
+      setOpError(editBlockedReason)
+      return false
     }
-    if (isReadOnly) return
+    if (canStartDraft) {
+      const slug = nextUniqueSlug('patch', patches.map((p) => p.id))
+      startNewPatch(slug)
+      pushShellToast(`패치가 없어 새 초안 ${slug} 을 만들었습니다. 저장 버튼으로 반영할 수 있습니다.`, 'info')
+    }
     setOpenPopover(null)
     setConfirmDelete(false)
     setSelectedCableId(null)
@@ -1894,26 +1916,40 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setCreatingPatch(false)
     setCreatingGroup(false)
     setCreatingHook(false)
-    setArmedOutJack((prev) => (prev === jack ? null : jack))
+    setArmedOutJack(jack)
     setHoveredInJack(null)
+    return true
   }
 
-  const handleClickInJack = (toJack: string) => {
-    if (isReadOnly || armedOutJack === null || draft === null) return
-    const check = canConnectJacks(armedOutJack, toJack, utilities, cables, 'any', {
+  const handleClickOutJack = (jack: string, shiftKey: boolean) => {
+    if (shiftKey) {
+      handlePulseJack(jack)
+      return
+    }
+    if (armedOutJack === jack) {
+      dropCableInHand()
+      return
+    }
+    beginCable(jack)
+  }
+
+  /** Plugs a cable in. False when the pair is refused; the reason is then shown. */
+  const connectJacks = (fromJack: string, toJack: string): boolean => {
+    if (isReadOnly || draft === null) return false
+    const check = canConnectJacks(fromJack, toJack, utilities, cables, 'any', {
       isAdmin: props.isAdmin,
       peerEnabledPatches,
     })
     if (!check.ok) {
       setOpError(
-        `${rejectReasonCode(check.reason)}: ${shortJackLabel(armedOutJack, groupNameById, utilById)} → ${shortJackLabel(toJack, groupNameById, utilById)}`,
+        `${rejectReasonCode(check.reason)}: ${shortJackLabel(fromJack, groupNameById, utilById)} → ${shortJackLabel(toJack, groupNameById, utilById)}`,
       )
-      return
+      return false
     }
     const id = nextUniqueSlug('cable', cables.map((c) => c.id))
     const newCable: PatchbayCable = {
       id,
-      fromJack: armedOutJack,
+      fromJack,
       toJack,
       wake: 'NOW',
       whenFilter: 'any',
@@ -1932,6 +1968,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setPinnedFlowId(null)
     waveSeqRef.current += 1
     triggerWave(traceCablePulse(id, nextCables, utilities, { waveId: waveSeqRef.current, gateContext }))
+    return true
+  }
+
+  const handleClickInJack = (toJack: string) => {
+    if (armedOutJack !== null) connectJacks(armedOutJack, toJack)
   }
 
   const updateSelectedCable = (patchFields: Partial<PatchbayCable>) => {
@@ -1953,11 +1994,33 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setPinnedFlowId(null)
   }
 
-  const handleChassisPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (armedOutJack === null || chassisEl === null) return
+  const trackPointer = (clientX: number, clientY: number) => {
+    if (chassisEl === null) return
     const rect = chassisEl.getBoundingClientRect()
-    setPointer({ x: event.clientX - rect.left, y: event.clientY - rect.top })
+    setPointer({ x: clientX - rect.left, y: clientY - rect.top })
   }
+
+  const handleChassisPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (armedOutJack !== null) trackPointer(event.clientX, event.clientY)
+  }
+
+  const jackDrag = useJackDrag({
+    onStart: (fromJack, clientX, clientY) => {
+      if (!beginCable(fromJack)) return false
+      trackPointer(clientX, clientY)
+      return true
+    },
+    onMove: trackPointer,
+    onDrop: (fromJack, toJack) => {
+      // Escape, or anything else that put the cable down, already ended this drag.
+      if (armedOutJack !== fromJack) return
+      // A cable released over nothing, or over a jack that refuses it, is put down.
+      if (toJack === null || !connectJacks(fromJack, toJack)) dropCableInHand()
+    },
+    onCancel: (fromJack) => {
+      if (armedOutJack === fromJack) dropCableInHand()
+    },
+  })
 
   const selectedCable = selectedCableId !== null
     ? cables.find((c) => c.id === selectedCableId) ?? null
@@ -2012,7 +2075,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const renderKeepers =
     (category === 'all' || category === 'groups')
     && directKeepers.length > 0
-    && (hasWiredKeeper || showKeepersStrip || armedOutJack !== null || category === 'groups')
 
   /* ── Structured Korean Gate Builder Helper (Zero Raw Code DSL) ───── */
   const renderGateBuilder = (
@@ -2195,9 +2257,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
     if (port.dir === 'out') {
       const isArmed = armedOutJack === port.jack
-      const tip = isReadOnly
-        ? `내보냄 · ${port.label} (${port.jack}) · Shift+클릭 또는 더블클릭으로 신호 흘려보기`
-        : `내보냄 · ${port.label} (${port.jack}) · 클릭해 연결, Shift+클릭 또는 더블클릭으로 신호 흘려보기`
+      const tip = canBeginCable
+        ? `내보냄 · ${port.label} (${port.jack}) · 받음 포트로 끌거나 눌러 연결, Shift+클릭 또는 더블클릭으로 신호 흘려보기`
+        : `내보냄 · ${port.label} (${port.jack}) · Shift+클릭 또는 더블클릭으로 신호 흘려보기`
       const isWalkthroughTarget = walkthroughTargetTestId === `pb-jack-${port.jack}`
       const buttonEl = html`
         <button
@@ -2212,12 +2274,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
           data-armed=${isArmed ? 'true' : 'false'}
           data-flashing=${isFlashing ? 'true' : 'false'}
           data-focused=${isSocketFocused ? 'true' : 'false'}
-          data-readonly=${isReadOnly ? 'true' : 'false'}
+          data-readonly=${canBeginCable ? 'false' : 'true'}
           data-walkthrough-target=${isWalkthroughTarget ? 'true' : undefined}
-          aria-disabled=${isReadOnly ? 'true' : undefined}
+          aria-disabled=${canBeginCable ? undefined : 'true'}
           aria-pressed=${isArmed}
           aria-label=${`내보냄 ${port.label} (${port.jack})`}
           title=${tip}
+          onPointerDown=${(e: ReactPointerEvent<HTMLButtonElement>) => jackDrag.press(port.jack, e)}
           onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
             e.stopPropagation()
             handleClickOutJack(port.jack, e.shiftKey)
@@ -2270,10 +2333,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
         disabled=${isReadOnly || armedOutJack === null}
         aria-label=${`받음 ${port.label} (${port.jack})${reasonText}`}
         title=${`받음 · ${port.label} (${port.jack})${reasonText}`}
-        onMouseEnter=${() => {
+        onPointerEnter=${() => {
           if (armedOutJack !== null) setHoveredInJack(port.jack)
         }}
-        onMouseLeave=${() => {
+        onPointerLeave=${() => {
           if (hoveredInJack === port.jack) setHoveredInJack(null)
         }}
         onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
@@ -2876,16 +2939,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
         })
       }
     }
-    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, !hasWiredKeeper)
+    // Every Keeper's 받은함 is a place a cable can go, so none is folded away.
     const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, false)
-    const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
+    const hiddenCount = outFiltered.hiddenCount
     return html`
       <article
         className="pb-strip-card pb-strip-card--bot pb-strip-card--keepers"
         data-testid="pb-mod-keepers"
         data-dimmed=${stripDimmed(keeperKeys) ? 'true' : 'false'}
       >
-        ${renderJackBay('bot', inFiltered.visible, outFiltered.visible)}
+        ${renderJackBay('bot', allIn, outFiltered.visible)}
         <div className="pb-strip-body" data-pb-zone="bot-voice">
           <div className="pb-strip-kicker-row">
             <span className="pb-kicker">개인 키퍼</span>
@@ -2974,7 +3037,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     focusedGoalId ?? 'all',
     expandedSig,
     toolFilter,
-    showKeepersStrip ? '1' : '0',
     showAllFlows ? '1' : '0',
     armedOutJack ?? '',
     utilities.map((u) => `${u.id}:${u.slots.length}:${u.branches.length}:${u.joinProgress.length}`).join(','),
@@ -3240,7 +3302,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <span aria-hidden="true"> → </span>
             ${hoveredInJack !== null
               ? shortJackLabel(hoveredInJack, groupNameById, utilById)
-              : '연결할 받음(↓) 포트를 클릭하세요'}
+              : '받음(↓) 포트에 놓거나 클릭하세요'}
           </span>
           <div className="pb-bar2-right">
             <button
@@ -3879,20 +3941,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       <span className="pb-pop-desc">담당 키퍼 그룹 생성</span>
                     </button>
                   `}
-                  ${directKeepers.length > 0 && !hasWiredKeeper && html`
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pb-pop-item"
-                      onClick=${() => {
-                        setShowKeepersStrip((v) => !v)
-                        setOpenPopover(null)
-                      }}
-                    >
-                      <span className="pb-pop-title">${showKeepersStrip ? '개인 키퍼 숨김' : '개인 키퍼 보기'}</span>
-                      <span className="pb-pop-desc">개별 받은함 직접 연결</span>
-                    </button>
-                  `}
                 </div>
               `}
             </div>
@@ -4386,6 +4434,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
         data-patching=${armedOutJack !== null ? 'true' : 'false'}
         ref=${setChassisEl}
         onPointerMove=${handleChassisPointerMove}
+        onClickCapture=${(e: ReactMouseEvent<HTMLDivElement>) => {
+          if (jackDrag.isClickAfterDrag()) e.stopPropagation()
+        }}
         onClick=${() => {
           if (openPopover !== null) setOpenPopover(null)
           if (armedOutJack !== null) {
@@ -4464,7 +4515,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
         <div className="pb-corridor" data-pb-corridor="true" aria-hidden="true">
           ${goalScope.visibleCables.length === 0 && html`
-            <span className="pb-corridor-hint">내보냄(↑) 포트를 눌러 받음(↓) 포트와 연결하세요</span>
+            <span className="pb-corridor-hint" data-testid="pb-corridor-hint">
+              ${editBlockedReason ?? '내보냄(↑) 포트에서 받음(↓) 포트로 끌어다 놓거나, 차례로 눌러 연결하세요'}
+            </span>
           `}
         </div>
 

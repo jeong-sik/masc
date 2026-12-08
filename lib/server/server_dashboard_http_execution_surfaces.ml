@@ -1886,7 +1886,7 @@ let start_execution_trust_refresh_loop ~state ~sw ~clock =
                ~label:"execution_trust"
                ~interval_s:Dashboard_http_keeper_types.execution_trust_refresh_interval_s)
             with
-            timeout_s = Env_config_runtime.Dashboard.execution_trust_timeout_sec;
+            timeout_s = Env_config_runtime.Dashboard.execution_trust_timeout_sec ();
             change_read_spacing_s =
               Dashboard_http_keeper_types.execution_trust_refresh_interval_s;
             on_failure = Some (fun failure ->
@@ -1972,7 +1972,7 @@ let cached_dashboard_execution_http_response (type result)
   in
   match actor, full_mode with
   | None, false when force ->
-    let timeout_sec = Env_config_runtime.Dashboard.execution_timeout_sec in
+    let timeout_sec = Env_config_runtime.Dashboard.execution_timeout_sec () in
     let attempt = ref None in
     let publish_failure message =
       Option.iter
@@ -2034,7 +2034,7 @@ let cached_dashboard_execution_http_response (type result)
     let selected =
       cached_execution_or_first_observation ~owner
         ~clock
-        ~timeout_sec:Env_config_runtime.Dashboard.execution_timeout_sec
+        ~timeout_sec:(Env_config_runtime.Dashboard.execution_timeout_sec ())
         (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
           compute_execution_observation ~state ~config ~sw ~clock ?net ?mono_clock ()))
     in
@@ -2086,7 +2086,7 @@ let cached_dashboard_execution_http_response (type result)
       |> with_execution_publication_generation ~owner ~generation
       |> with_execution_metadata ~config ~cache_key ~query
     in
-    let ttl = deep_surface_cache_ttl_s and timeout_sec = Env_config_runtime.Dashboard.execution_timeout_sec in
+    let ttl = deep_surface_cache_ttl_s and timeout_sec = Env_config_runtime.Dashboard.execution_timeout_sec () in
     let decorate_timeout json = with_execution_metadata ~config ~cache_key ~query json in
     (* Both readers share the same SWR value. A screen needing only task
        rows must not prepare all HTTP encodings of the source on a miss. *)
@@ -2216,7 +2216,7 @@ let dashboard_execution_trust_http_json ~state ~sw ~clock _request =
         ~cache_key:scoped_cache_key
         ~ttl:shell_surface_cache_ttl_s
         ~clock
-        ~timeout_sec:Env_config_runtime.Dashboard.execution_trust_timeout_sec
+        ~timeout_sec:(Env_config_runtime.Dashboard.execution_trust_timeout_sec ())
         (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
            fst (compute_execution_trust_observation
              ~state ~config:scope.config ~sw ~clock)))

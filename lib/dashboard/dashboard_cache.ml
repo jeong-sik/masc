@@ -551,8 +551,8 @@ let max_wait_sec () =
   let longest_caller_budget =
     List.fold_left Float.max 1.0
       [
-        execution_timeout_sec;
-        execution_trust_timeout_sec;
+        execution_timeout_sec ();
+        execution_trust_timeout_sec ();
         shell_timeout_sec;
         shell_light_timeout_sec;
         shell_prewarm_inner_timeout_sec;

@@ -2786,6 +2786,292 @@ let test_cross_patch_union_save_scan_and_engine () =
     "duplicate patch.id excluded while distinct p3 still routes" [ "alice" ]
     (woke_keepers fx_dup)
 
+let test_engine_cable_last_activity_and_json_compat () =
+  let reviewers = must_id "reviewers" in
+  let activity_testable =
+    Alcotest.(option (triple string string (option (float 0.0))))
+  in
+  let patch_a =
+    must_parse_patch ~id:"act-alpha"
+      {|
+[patch]
+name = "Activity alpha"
+
+[[utilities]]
+id = "gate-u"
+kind = "gate"
+gate = "approval_clear"
+
+[[cables]]
+id = "c-direct"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:alice.in.inbox"
+wake = "now"
+exclude_actor = true
+
+[[cables]]
+id = "c-filtered"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:bob.in.inbox"
+when = "goal:only-g9"
+wake = "now"
+
+[[cables]]
+id = "c-gated"
+from = "domain:tasks.out.task_submitted"
+to = "utility:gate-u.in.trigger"
+wake = "now"
+
+[[cables]]
+id = "c-after-gate"
+from = "utility:gate-u.out.fire"
+to = "keeper:carol.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "c-group"
+from = "domain:tasks.out.task_submitted"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+exclude_actor = true
+|}
+  in
+  let patch_b =
+    must_parse_patch ~id:"act-beta"
+      {|
+[patch]
+name = "Activity beta"
+
+[[cables]]
+id = "c-direct"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:dave.in.inbox"
+wake = "now"
+|}
+  in
+  let owner_of_subject ~subject_key:_ = None in
+  let env1 : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "act-e1";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = "task-1";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "task-1" "r1" ];
+      actor = Some "alice";
+    }
+  in
+  let d1 = Patchbay_signal.envelope_revision_digest env1 in
+  (* 1. Closed gate + filtered-out + excluded actor do NOT record activity;
+        patch_b.c-direct records None timestamp when ~now_unix is omitted. *)
+  let rosters_busy : Patchbay_engine.group_roster list =
+    [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
+  in
+  let st1, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a; patch_b ]
+      ~eval_gate:(fun _ -> false) ~rosters:rosters_busy ~owner_of_subject
+      Patchbay_engine.empty_state env1
+  in
+  Alcotest.check activity_testable
+    "excluded actor alice leaves act-alpha/c-direct None" None
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-alpha"
+       ~cable_id:"c-direct");
+  Alcotest.check activity_testable
+    "filtered-out cable leaves None" None
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-alpha"
+       ~cable_id:"c-filtered");
+  Alcotest.check activity_testable
+    "closed gate utility cable leaves None" None
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-alpha"
+       ~cable_id:"c-gated");
+  Alcotest.check activity_testable
+    "downstream of closed gate leaves None" None
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-alpha"
+       ~cable_id:"c-after-gate");
+  Alcotest.check activity_testable
+    "act-beta/c-direct scoped separately with fired_at=None"
+    (Some ("task-1", d1, None))
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-beta"
+       ~cable_id:"c-direct");
+  Alcotest.check activity_testable
+    "enqueued group cable records activity with fired_at=None"
+    (Some ("task-1", d1, None))
+    (Patchbay_engine.cable_last_activity st1 ~patch_id:"act-alpha"
+       ~cable_id:"c-group");
+  (* 2. Open gate + non-excluded actor with ~now_unix populates fired_at *)
+  let env2 : Patchbay_signal.trigger_envelope =
+    { env1 with event_id = "act-e2"; actor = Some "erin" }
+  in
+  let st2, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a; patch_b ]
+      ~eval_gate:(fun _ -> true) ~rosters:rosters_busy ~owner_of_subject
+      ~now_unix:1700000100.5 st1 env2
+  in
+  Alcotest.check activity_testable
+    "act-alpha/c-direct records Some timestamp"
+    (Some ("task-1", d1, Some 1700000100.5))
+    (Patchbay_engine.cable_last_activity st2 ~patch_id:"act-alpha"
+       ~cable_id:"c-direct");
+  Alcotest.check activity_testable
+    "open gate incoming cable records timestamp"
+    (Some ("task-1", d1, Some 1700000100.5))
+    (Patchbay_engine.cable_last_activity st2 ~patch_id:"act-alpha"
+       ~cable_id:"c-gated");
+  Alcotest.check activity_testable
+    "open gate outgoing cable records timestamp"
+    (Some ("task-1", d1, Some 1700000100.5))
+    (Patchbay_engine.cable_last_activity st2 ~patch_id:"act-alpha"
+       ~cable_id:"c-after-gate");
+  (* act-beta/c-direct was suppressed by Sample & Hold (same digest d1) -> keeps fired_at=None! *)
+  Alcotest.check activity_testable
+    "sample-hold suppressed cable keeps original activity unchanged"
+    (Some ("task-1", d1, None))
+    (Patchbay_engine.cable_last_activity st2 ~patch_id:"act-beta"
+       ~cable_id:"c-direct");
+  (* 3. Sample-hold suppression on act-alpha/c-direct at later time does NOT overwrite timestamp *)
+  let st3, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a ]
+      ~eval_gate:(fun _ -> true) ~rosters:rosters_busy ~owner_of_subject
+      ~now_unix:1700000999.0 st2 { env2 with event_id = "act-e3" }
+  in
+  Alcotest.check activity_testable
+    "suppressed duplicate leaves 1700000100.5 intact"
+    (Some ("task-1", d1, Some 1700000100.5))
+    (Patchbay_engine.cable_last_activity st3 ~patch_id:"act-alpha"
+       ~cable_id:"c-direct");
+  (* 4. drain_group_on_member_idle updates fired_at when ~now_unix is supplied, preserves when omitted *)
+  let st4, drained_opt =
+    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+      ~keeper_name:"rev-1" ~now_unix:1700000250.25 st3
+  in
+  Alcotest.(check bool) "drained queued task-1" true (Option.is_some drained_opt);
+  Alcotest.check activity_testable
+    "drain ~now_unix updates act-alpha/c-group fired_at"
+    (Some ("task-1", d1, Some 1700000250.25))
+    (Patchbay_engine.cable_last_activity st4 ~patch_id:"act-alpha"
+       ~cable_id:"c-group");
+  (* Enqueue task-2 with timestamp 1700000300.0, then drain WITHOUT ~now_unix -> preserves 1700000300.0 *)
+  let env_t2 : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "act-e4";
+      source = Patchbay_signal.Mod_domain Patchbay_signal.Domain_tasks;
+      subject_key = "task-2";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "task-2" "r2" ];
+      actor = Some "erin";
+    }
+  in
+  let d2 = Patchbay_signal.envelope_revision_digest env_t2 in
+  let st5, _ =
+    Patchbay_engine.step_trigger ~patches:[ patch_a ]
+      ~eval_gate:(fun _ -> false) ~rosters:rosters_busy ~owner_of_subject
+      ~now_unix:1700000300.0 st4 env_t2
+  in
+  let st6, drained2 =
+    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+      ~keeper_name:"rev-1" st5
+  in
+  Alcotest.(check bool) "drained queued task-2" true (Option.is_some drained2);
+  Alcotest.check activity_testable
+    "drain without ~now_unix preserves fired_at 1700000300.0"
+    (Some ("task-2", d2, Some 1700000300.0))
+    (Patchbay_engine.cable_last_activity st6 ~patch_id:"act-alpha"
+       ~cable_id:"c-group");
+  (* 5. state_to_yojson / state_of_yojson round-trip preserves cable_activity *)
+  let st6_json = Patchbay_engine.state_to_yojson st6 in
+  let restored =
+    match Patchbay_engine.state_of_yojson st6_json with
+    | Ok s -> s
+    | Error msg -> Alcotest.failf "cable_activity round-trip failed: %s" msg
+  in
+  Alcotest.(check string)
+    "canonical JSON with cable_activity stable"
+    (Yojson.Safe.to_string st6_json)
+    (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored));
+  Alcotest.check activity_testable
+    "restored act-alpha/c-group"
+    (Some ("task-2", d2, Some 1700000300.0))
+    (Patchbay_engine.cable_last_activity restored ~patch_id:"act-alpha"
+       ~cable_id:"c-group");
+  Alcotest.check activity_testable
+    "restored act-beta/c-direct fired_at=None"
+    (Some ("task-1", d1, None))
+    (Patchbay_engine.cable_last_activity restored ~patch_id:"act-beta"
+       ~cable_id:"c-direct");
+  (* 6. Legacy v1 fixture omitting "cable_activity" loads cleanly with empty activity *)
+  let v1_no_activity : Yojson.Safe.t =
+    `Assoc
+      [
+        ("version", `Int 1);
+        ("next_seq", `Int 1);
+        ("join_arrivals", `List []);
+        ("sample_hold_digests", `List []);
+        ("turn_feedback_digests", `List []);
+        ("group_rr_cursor", `List []);
+        ("group_inboxes", `List []);
+      ]
+  in
+  (match Patchbay_engine.state_of_yojson v1_no_activity with
+  | Ok s ->
+      Alcotest.check activity_testable
+        "omitted cable_activity defaults to empty" None
+        (Patchbay_engine.cable_last_activity s ~patch_id:"act-alpha"
+           ~cable_id:"c-direct")
+  | Error msg -> Alcotest.failf "v1 fixture without cable_activity failed: %s" msg);
+  (* 7. Strictly reject duplicate (patch_id, cable_id) and unknown key inside cable_activity *)
+  let mk_state_with_activity rows : Yojson.Safe.t =
+    `Assoc
+      [
+        ("version", `Int 1);
+        ("next_seq", `Int 1);
+        ("join_arrivals", `List []);
+        ("sample_hold_digests", `List []);
+        ("turn_feedback_digests", `List []);
+        ("cable_activity", `List rows);
+        ("group_rr_cursor", `List []);
+        ("group_inboxes", `List []);
+      ]
+  in
+  let valid_row : Yojson.Safe.t =
+    `Assoc
+      [
+        ("patch_id", `String "act-alpha");
+        ("cable_id", `String "c-direct");
+        ("subject_key", `String "task-1");
+        ("digest", `String "d1");
+        ("fired_at", `Int 1700000000);
+      ]
+  in
+  (match Patchbay_engine.state_of_yojson (mk_state_with_activity [ valid_row ]) with
+  | Ok s ->
+      Alcotest.check activity_testable
+        "integer JSON timestamp decoded as float"
+        (Some ("task-1", "d1", Some 1700000000.0))
+        (Patchbay_engine.cable_last_activity s ~patch_id:"act-alpha"
+           ~cable_id:"c-direct")
+  | Error msg -> Alcotest.failf "expected int fired_at accepted, got: %s" msg);
+  (match
+     Patchbay_engine.state_of_yojson
+       (mk_state_with_activity [ valid_row; valid_row ])
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected duplicate (patch_id, cable_id) rejected");
+  let unknown_key_row : Yojson.Safe.t =
+    `Assoc
+      [
+        ("patch_id", `String "act-alpha");
+        ("cable_id", `String "c-direct");
+        ("subject_key", `String "task-1");
+        ("digest", `String "d1");
+        ("fired_at", `Null);
+        ("extra", `Bool true);
+      ]
+  in
+  match
+    Patchbay_engine.state_of_yojson (mk_state_with_activity [ unknown_key_row ])
+  with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "expected unknown key in cable_activity row rejected"
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -2843,5 +3129,8 @@ let () =
           Alcotest.test_case
             "cross-patch union save_atomic, scan_dir quarantine, engine defense"
             `Quick test_cross_patch_union_save_scan_and_engine;
+          Alcotest.test_case
+            "per-cable last activity, ?now_unix, JSON v1 compat" `Quick
+            test_engine_cable_last_activity_and_json_compat;
         ] );
     ]

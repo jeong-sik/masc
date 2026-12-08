@@ -99,11 +99,22 @@ val last_turn_feedback_digest :
   subject_key:string ->
   string option
 
+val cable_last_activity :
+  state ->
+  patch_id:string ->
+  cable_id:string ->
+  (string * string * float option) option
+(** Return [Some (subject_key, digest, fired_at)] for the most recent actual
+    dispatch on [(patch_id, cable_id)], or [None] when the cable has never
+    dispatched (blocked, filtered-out, excluded, understaffed, or Sample & Hold
+    suppressed attempts are not recorded). *)
+
 val step_trigger :
   patches:Patchbay_toml.patch_doc list ->
   eval_gate:(Patchbay_signal.gate_condition -> bool) ->
   rosters:group_roster list ->
   owner_of_subject:(subject_key:string -> string option) ->
+  ?now_unix:float ->
   state ->
   Patchbay_signal.trigger_envelope ->
   state * dispatched_effect list
@@ -129,11 +140,15 @@ val step_trigger :
 val drain_group_on_member_idle :
   group_id:Keeper_group_config.id ->
   keeper_name:string ->
+  ?now_unix:float ->
   state ->
   state * dispatched_effect option
 (** When [keeper_name] in [group_id] transitions to [Member_idle], pop the
     oldest [group_inbox_item] whose [exclude_actor <> Some keeper_name] and
-    return [Some (Wake_keeper _)]. *)
+    return [Some (Wake_keeper _)]. When [?now_unix] is [Some ts] and the owning
+    patch for the drained cable is uniquely identified in [state], updates its
+    {!cable_last_activity} timestamp to [Some ts]; otherwise preserves existing
+    activity unchanged. *)
 
 type feedback_outcome =
   | Feedback_advance of { next_digest : string }

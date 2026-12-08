@@ -25,7 +25,11 @@ export function preloadWorkSubroute(subroute: string): Promise<void> {
   const code = workTabs[tab].preload()
   if (tab !== 'goals') return code
   // The Goals tab's reads start with its code, so neither waits for the
-  // other. A session that may not read the member workspace starts no read.
+  // other. A session that may not read the member workspace starts no read,
+  // and that includes a page load, where this runs while the session is still
+  // being probed: the tab then reads when it mounts. Starting earlier there
+  // would read before the Observer stream's first handshake, which
+  // invalidates every read that preceded it.
   //
   // The module that starts them holds the query's compiled document. The
   // entry bundle imports this table, so the module is loaded on demand here

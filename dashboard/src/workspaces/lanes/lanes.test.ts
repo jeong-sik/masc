@@ -30,6 +30,8 @@ import {
   taskDriveSummary,
   turnViewOf,
 } from './lanes-model'
+import { preloadLanesSubroute } from './index'
+import { addonAct, keeperFaultLight, scheduleUntilText, subscriptionLamp } from './module-lamps'
 import { resetAiCoverSessionForTest } from './lane-head-tile'
 import { WorkflowsTab } from './workflows-tab'
 import {
@@ -4736,74 +4738,6 @@ describe('WorkflowsTab DOM integration', () => {
     const kpiAfter = [...container.querySelectorAll('.ln-kpi dd')].map((el) => el.textContent?.trim())
     expect(kpiAfter[4]).toBe('1')
   })
-})
-
-describe('scheduleDrive: whether a schedule row is moving now', () => {
-  const drive = (status: string | null, queueStatus: 'matched_pending' | null = null) => scheduleDrive({ status, queueStatus })
-
-  it('splits a row that is due or delivering from one set for later and one already settled', () => {
-    expect(drive('due')).toBe('live')
-    expect(drive('running')).toBe('live')
-    expect(drive('scheduled')).toBe('waiting')
-    for (const settled of ['succeeded', 'failed', 'cancelled', 'expired']) expect(drive(settled)).toBe('ended')
-  })
-
-  it('reads a wake waiting in the queue as live whatever the schedule status says', () => {
-    expect(drive('scheduled', 'matched_pending')).toBe('live')
-  })
-
-  it('reads the status without regard to case, as the flow-level live check always did', () => {
-    expect(drive('Due')).toBe('live')
-    expect(drive('RUNNING')).toBe('live')
-  })
-
-  it('does not guess for a missing or unrecognized status', () => {
-    expect(drive(null)).toBe('unknown')
-    expect(drive('paused-by-a-future-server')).toBe('unknown')
-  })
-})
-
-describe('subscriptionLamp: a patch cable reads as lit, dim, cut or unseen', () => {
-  it('lights a cable with new observations, dims a quiet one, and shows a cut or refused cable as an error', () => {
-    expect(subscriptionLamp('unread').light).toBe('lit')
-    expect(subscriptionLamp('read').light).toBe('dim')
-    expect(subscriptionLamp('unavailable')).toEqual({ light: 'err', label: '끊김' })
-    expect(subscriptionLamp('keeper_cannot_read')).toEqual({ light: 'err', label: '권한 없음' })
-    expect(subscriptionLamp('unknown').light).toBe('unseen')
-  })
-
-  it('names every state in words, so a quiet or unknown cable is not told apart by shade alone', () => {
-    for (const state of ['unread', 'read', 'unavailable', 'keeper_cannot_read', 'unknown'] as const) {
-      expect(subscriptionLamp(state).label.length).toBeGreaterThan(0)
-    }
-  })
-})
-
-describe('addonAct: what an Add-on lamp claims', () => {
-  it('uses the rack words for on, busy and off', () => {
-    expect(addonAct('on')).toEqual({ light: 'lit', label: '켜짐', fault: 'none' })
-    expect(addonAct('busy')).toEqual({ light: 'changing', label: '바뀌는 중', fault: 'none' })
-    expect(addonAct('off')).toEqual({ light: 'off', label: '꺼짐', fault: 'none' })
-  })
-
-  it('does not say a module with a problem is off: the lamp cannot tell if its worker still runs', () => {
-    expect(addonAct('trouble')).toEqual({ light: 'unseen', label: '가동 미확인', fault: 'err' })
-  })
-})
-
-describe('scheduleUntilText: the countdown on a waiting schedule', () => {
-  it('rounds the last minute up to whole seconds', () => {
-    expect(scheduleUntilText(59.743).text).toBe('1분 후')
-    expect(scheduleUntilText(41.2).text).toBe('42초 후')
-    expect(scheduleUntilText(0.4).text).toBe('1초 후')
-    expect(scheduleUntilText(59.743).overdue).toBe(false)
-  })
-
-  it('says the time has passed when a row still waits after its due time', () => {
-    expect(scheduleUntilText(0)).toEqual({ text: '시각 지남', overdue: true })
-    expect(scheduleUntilText(-30)).toEqual({ text: '시각 지남', overdue: true })
-    expect(scheduleUntilText(Number.NaN)).toEqual({ text: '시각 지남', overdue: true })
-  })
 
   it('never triggers Mutation.generateLaneCover automatically when opening Lanes or returning from Patchbay with aiCoverAvailable', async () => {
     resetAiCoverSessionForTest()
@@ -4941,5 +4875,73 @@ describe('scheduleUntilText: the countdown on a waiting schedule', () => {
     await waitFor(() => {
       expect(generateLaneCoverCalls).toBe(1)
     })
+  })
+})
+
+describe('scheduleDrive: whether a schedule row is moving now', () => {
+  const drive = (status: string | null, queueStatus: 'matched_pending' | null = null) => scheduleDrive({ status, queueStatus })
+
+  it('splits a row that is due or delivering from one set for later and one already settled', () => {
+    expect(drive('due')).toBe('live')
+    expect(drive('running')).toBe('live')
+    expect(drive('scheduled')).toBe('waiting')
+    for (const settled of ['succeeded', 'failed', 'cancelled', 'expired']) expect(drive(settled)).toBe('ended')
+  })
+
+  it('reads a wake waiting in the queue as live whatever the schedule status says', () => {
+    expect(drive('scheduled', 'matched_pending')).toBe('live')
+  })
+
+  it('reads the status without regard to case, as the flow-level live check always did', () => {
+    expect(drive('Due')).toBe('live')
+    expect(drive('RUNNING')).toBe('live')
+  })
+
+  it('does not guess for a missing or unrecognized status', () => {
+    expect(drive(null)).toBe('unknown')
+    expect(drive('paused-by-a-future-server')).toBe('unknown')
+  })
+})
+
+describe('subscriptionLamp: a patch cable reads as lit, dim, cut or unseen', () => {
+  it('lights a cable with new observations, dims a quiet one, and shows a cut or refused cable as an error', () => {
+    expect(subscriptionLamp('unread').light).toBe('lit')
+    expect(subscriptionLamp('read').light).toBe('dim')
+    expect(subscriptionLamp('unavailable')).toEqual({ light: 'err', label: '끊김' })
+    expect(subscriptionLamp('keeper_cannot_read')).toEqual({ light: 'err', label: '권한 없음' })
+    expect(subscriptionLamp('unknown').light).toBe('unseen')
+  })
+
+  it('names every state in words, so a quiet or unknown cable is not told apart by shade alone', () => {
+    for (const state of ['unread', 'read', 'unavailable', 'keeper_cannot_read', 'unknown'] as const) {
+      expect(subscriptionLamp(state).label.length).toBeGreaterThan(0)
+    }
+  })
+})
+
+describe('addonAct: what an Add-on lamp claims', () => {
+  it('uses the rack words for on, busy and off', () => {
+    expect(addonAct('on')).toEqual({ light: 'lit', label: '켜짐', fault: 'none' })
+    expect(addonAct('busy')).toEqual({ light: 'changing', label: '바뀌는 중', fault: 'none' })
+    expect(addonAct('off')).toEqual({ light: 'off', label: '꺼짐', fault: 'none' })
+  })
+
+  it('does not say a module with a problem is off: the lamp cannot tell if its worker still runs', () => {
+    expect(addonAct('trouble')).toEqual({ light: 'unseen', label: '가동 미확인', fault: 'err' })
+  })
+})
+
+describe('scheduleUntilText: the countdown on a waiting schedule', () => {
+  it('rounds the last minute up to whole seconds', () => {
+    expect(scheduleUntilText(59.743).text).toBe('1분 후')
+    expect(scheduleUntilText(41.2).text).toBe('42초 후')
+    expect(scheduleUntilText(0.4).text).toBe('1초 후')
+    expect(scheduleUntilText(59.743).overdue).toBe(false)
+  })
+
+  it('says the time has passed when a row still waits after its due time', () => {
+    expect(scheduleUntilText(0)).toEqual({ text: '시각 지남', overdue: true })
+    expect(scheduleUntilText(-30)).toEqual({ text: '시각 지남', overdue: true })
+    expect(scheduleUntilText(Number.NaN)).toEqual({ text: '시각 지남', overdue: true })
   })
 })

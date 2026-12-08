@@ -1,13 +1,19 @@
 import { html } from '../../lib/html'
 import {
+  Suspense,
+  type Dispatch,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type SetStateAction,
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
+import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { readInlineData } from 'relay-runtime'
@@ -283,6 +289,32 @@ interface WorkflowsTabBoardState {
   readonly setFocusedLaneId: Dispatch<SetStateAction<string | null>>
   readonly settledLoad: SettledLoadState | null
   readonly loadAll: (reason: FetchReason, subscriptionsReason?: FetchReason | null) => Promise<void>
+  readonly viewMode: LanesViewMode
+  readonly setViewMode: Dispatch<SetStateAction<LanesViewMode>>
+  readonly patchbayTransport: PatchbayTransport
+  readonly patchbayRefreshToken: number
+  readonly setPatchbayRefreshToken: Dispatch<SetStateAction<number>>
+  readonly handlePatchbaySnapshotChange: (snap: PatchbaySnapshot) => void
+  readonly archetypeFilter: LaneArchetype | null
+  readonly setArchetypeFilter: Dispatch<SetStateAction<LaneArchetype | null>>
+  readonly expandedSlimLanes: Readonly<Record<string, boolean>>
+  readonly setExpandedSlimLanes: Dispatch<SetStateAction<Readonly<Record<string, boolean>>>>
+  readonly openHeadEditorId: string | null
+  readonly setOpenHeadEditorId: Dispatch<SetStateAction<string | null>>
+  readonly headOverrides: LaneHeadOverrideMap
+  readonly updateLaneHeadOverride: (
+    anchorKey: string,
+    updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null,
+  ) => void
+  readonly knownPatchbay: {
+    readonly patches: readonly PatchbayPatch[]
+    readonly groups: readonly PatchbayGroup[]
+    readonly aiCoverAvailable: boolean
+  }
+  readonly aiQuotaExhausted: boolean
+  readonly aiGeneratingLaneId: string | null
+  readonly aiNoteByLaneId: Readonly<Record<string, string>>
+  readonly handleGenerateLaneAiCover: (card: WorkflowLaneCard, identity: ResolvedLaneIdentity) => Promise<void>
 }
 
 const LAMP_TONE: Readonly<Record<RackLamp, 'ok' | 'info' | 'idle' | 'err'>> = {
@@ -718,6 +750,69 @@ function orderModulesForChain(
   return ordered
 }
 
+function WorkflowsTabComposerHost(props: {
+  readonly epoch: number
+  readonly isAdmin: boolean
+  readonly isAnswered: boolean
+  readonly relayStoreRev: number
+  readonly composerInit: { keeper?: string; goalId?: string }
+  readonly onClose: () => void
+  readonly onRefreshAfterMutation: () => Promise<void>
+}) {
+  const environment = useRelayEnvironment()
+  const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
+  const asksObs = resourceCache.observeKeepingLastValue<LaneAddonAsksResponse>(ASKS_CACHE_KEY).value
+  // A save starts from what the last read of the configuration answered; a kept value is not offered for editing.
+  const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
+  const graphqlKeptObs = resourceCache.observeKeepingLastValue<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
+  const { roster: listingObs } = readKeeperRosterSources()
+
+  const keeperNames = useMemo(
+    () => (listingObs.kind === 'value' ? listingObs.data.rows.map((k) => k.name) : EMPTY_KEEPER_NAMES),
+    [listingObs],
+  )
+  const rack = useMemo(
+    () =>
+      addonsObs.kind === 'value'
+        ? rackOf(addonsObs.data, asksObs.kind === 'value' ? (asksObs.data.asks ?? EMPTY_ASKS) : EMPTY_ASKS)
+        : null,
+    [addonsObs, asksObs],
+  )
+  const editableSubConfig = props.isAdmin && subsRead.kind === 'value' ? subsRead.data : null
+  const goals = useMemo(() => {
+    void props.relayStoreRev
+    if (
+      !props.isAnswered
+      || graphqlKeptObs.kind !== 'value'
+      || environment.check(workflowsTabOperation).status !== 'available'
+    ) {
+      return EMPTY_GOALS
+    }
+    const snapshot = environment.lookup(workflowsTabOperation.fragment)
+    return extractGoalsFromPlanning((snapshot.data as WorkflowsTabQueryData).planning).goals
+  }, [props.isAnswered, props.relayStoreRev, graphqlKeptObs.kind, environment])
+
+  return html`
+    <${LanesComposer}
+      key=${props.epoch}
+      keepers=${keeperNames}
+      goals=${goals}
+      rack=${rack}
+      subscriptionConfig=${editableSubConfig}
+      canEditSubscriptions=${props.isAdmin}
+      initialKeeper=${props.composerInit.keeper}
+      initialGoalId=${props.composerInit.goalId}
+      onClose=${props.onClose}
+      onPartialRefresh=${() => { void props.onRefreshAfterMutation() }}
+      onCreated=${(summary: string) => {
+        props.onClose()
+        pushShellToast(`배치 완료: ${summary}`, 'success')
+        void props.onRefreshAfterMutation()
+      }}
+    />
+  `
+}
+
 type LanesViewMode = 'patchbay' | 'flows'
 
 function resolveInitialViewMode(entityTab: string | undefined): LanesViewMode {
@@ -755,6 +850,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const missingRecoveryTokenRef = useRef<symbol | null>(null)
   const lastRecoveryEpochRef = useRef<number | null>(null)
 
+  const [missingRecovery, setMissingRecovery] = useState<MissingRecoveryState | null>(null)
+  const [relayStoreRev, setRelayStoreRev] = useState(0)
   const workspaceId = session.kind === 'signed_in' ? session.workspaceId : 'default'
   const [viewMode, setViewMode] = useState<LanesViewMode>(() => resolveInitialViewMode(props.entityTab))
   const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
@@ -1121,6 +1218,25 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       setFocusedLaneId,
       settledLoad,
       loadAll,
+      viewMode,
+      setViewMode,
+      patchbayTransport,
+      patchbayRefreshToken,
+      setPatchbayRefreshToken,
+      handlePatchbaySnapshotChange,
+      archetypeFilter,
+      setArchetypeFilter,
+      expandedSlimLanes,
+      setExpandedSlimLanes,
+      openHeadEditorId,
+      setOpenHeadEditorId,
+      headOverrides,
+      updateLaneHeadOverride,
+      knownPatchbay,
+      aiQuotaExhausted,
+      aiGeneratingLaneId,
+      aiNoteByLaneId,
+      handleGenerateLaneAiCover,
     }),
     [
       turnPreviews,
@@ -1134,6 +1250,20 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       focusedLaneId,
       settledLoad,
       loadAll,
+      viewMode,
+      patchbayTransport,
+      patchbayRefreshToken,
+      handlePatchbaySnapshotChange,
+      archetypeFilter,
+      expandedSlimLanes,
+      openHeadEditorId,
+      headOverrides,
+      updateLaneHeadOverride,
+      knownPatchbay,
+      aiQuotaExhausted,
+      aiGeneratingLaneId,
+      aiNoteByLaneId,
+      handleGenerateLaneAiCover,
     ],
   )
 
@@ -1244,6 +1374,25 @@ function WorkflowsTabBoard(
     setFocusedLaneId,
     settledLoad,
     loadAll,
+    viewMode,
+    setViewMode,
+    patchbayTransport,
+    patchbayRefreshToken,
+    setPatchbayRefreshToken,
+    handlePatchbaySnapshotChange,
+    archetypeFilter,
+    setArchetypeFilter,
+    expandedSlimLanes,
+    setExpandedSlimLanes,
+    openHeadEditorId,
+    setOpenHeadEditorId,
+    headOverrides,
+    updateLaneHeadOverride,
+    knownPatchbay,
+    aiQuotaExhausted,
+    aiGeneratingLaneId,
+    aiNoteByLaneId,
+    handleGenerateLaneAiCover,
   } = state
   const session = authSession.value
   const epoch = sessionEpoch.value
@@ -1517,7 +1666,18 @@ function WorkflowsTabBoard(
     if (lens === 'all' && searchQuery === '' && activeTeamFilter === null && archetypeFilter === null) {
       pendingScrollLaneRef.current = null
     }
-  }, [snapshot.lanes, visibleLanes, focusedLaneId, lens, searchQuery, activeTeamFilter, archetypeFilter, expandedTaskBuckets])
+  }, [
+    snapshot.lanes,
+    visibleLanes,
+    focusedLaneId,
+    lens,
+    searchQuery,
+    activeTeamFilter,
+    archetypeFilter,
+    expandedTaskBuckets,
+    pendingScrollLaneRef,
+    laneCardElsRef,
+  ])
 
   const jumpToLane = useCallback(
     (laneId: string, revealKeepers = false) => {
@@ -2362,6 +2522,8 @@ function WorkflowsTabBoard(
   }
 
   const renderLaneCardBody = (card: WorkflowLaneCard, donePct: number) => {
+    const drives = countTaskDrives(card.keepers, turnView)
+    const driveSummary = taskDriveSummary(drives)
     const keepersKey = `keepers:${card.id}`
     const keepersUserExpanded = Boolean(expandedTaskBuckets[keepersKey])
     const hasSearch = searchQuery.trim() !== ''
@@ -2462,7 +2624,7 @@ function WorkflowsTabBoard(
         <div className="ln-unassigned-strip" aria-label="미할당 대기 Task">
           <span className="ln-unassigned-label tnum">미할당 대기 Task (${card.unassignedTasks.length})</span>
           <div className="ln-unassigned-list">
-            ${visibleUnassigned.map(renderTaskChip)}
+            ${visibleUnassigned.map((task) => renderTaskChip(task))}
             ${(hiddenUnassigned > 0 || (unassignedExpanded && card.unassignedTasks.length > UNASSIGNED_TASKS_LIMIT)) && html`
               <button
                 key="unassigned-toggle"
@@ -2532,6 +2694,12 @@ function WorkflowsTabBoard(
               <div className="ln-progress" aria-hidden="true">
                 <div className="ln-progress-bar" style=${{ width: `${donePct}%` }}></div>
               </div>
+              ${(card.taskCounts.inProgress > 0 || drives.moving > 0 || drives.unknown > 0) && html`
+                <span className="ln-goal-moving tnum" data-moving=${driveSummary.light === 'pulse' ? 'true' : 'false'}>
+                  <${GateLed} light=${driveSummary.light} />
+                  ${driveSummary.text}
+                </span>
+              `}
               <span className="ln-node-sub tnum">
                 대기 ${card.taskCounts.todo} · 진행 ${card.taskCounts.inProgress} · 검증대기 ${card.taskCounts.awaitingVerification} · 완료 ${card.taskCounts.done}
               </span>
@@ -2544,7 +2712,10 @@ function WorkflowsTabBoard(
 
   const renderPrimaryLaneCard = ({ card, identity }: { readonly card: WorkflowLaneCard; readonly identity: ResolvedLaneIdentity }) => {
     const pulse = PULSE_META[card.flowPulse]
+    // The lamps carry `running` and `blocked`; the pulse pill stays for what they do not say (attention, standby, dormant).
+    const flowActivity = laneActivity(card.keepers, turnView)
     const isLive = card.flowPulse === 'running' || card.stageActivity.triggerActive || card.stageActivity.addonActive
+    const keepersSeen = card.keepers.filter((k) => keeperActivity(k, turnView) !== 'unobserved').length
     const donePct = card.taskCounts.total > 0
       ? Math.round((card.taskCounts.done / card.taskCounts.total) * 100)
       : 0
@@ -2577,9 +2748,16 @@ function WorkflowsTabBoard(
                 ${identity.hasOverride && html`
                   <span className="ln-pill ln-override-pill" title="사용자가 직접 지정한 레인 종류/헤드">수동 지정</span>
                 `}
-                <span className="ln-pill" data-tone=${pulse.tone}>${pulse.label}</span>
-                ${card.flowPulse === 'running' && card.hasBlocker && html`
-                  <span className="ln-pill" data-tone="bad">차단 · 오류 동반</span>
+                ${flowActivity !== null && html`
+                  <${ModuleLamps}
+                    activity=${flowActivity}
+                    fault=${card.hasBlocker ? 'err' : 'none'}
+                    turning=${{ count: card.keepers.filter((k) => keeperActivity(k, turnView) === 'turning').length, of: keepersSeen }}
+                    faultLabel="막힘"
+                  />
+                `}
+                ${(flowActivity === null || (card.flowPulse !== 'running' && card.flowPulse !== 'blocked')) && html`
+                  <span className="ln-pill" data-tone=${pulse.tone}>${pulse.label}</span>
                 `}
                 <h2 className=${`ln-card-title ${isFlagship ? 'ln-card-title--flagship' : ''}`}>${card.title}</h2>
               </div>
@@ -3354,26 +3532,6 @@ function WorkflowsTabBoard(
           `}
         </div>
       `}
-      `}
-
-      ${composerInit !== null && canWrite && html`
-        <${LanesComposer}
-          key=${epoch}
-          keepers=${mergedKeepers.map((k) => k.name)}
-          goals=${goals}
-          rack=${rack}
-          subscriptionConfig=${subConfig}
-          canEditSubscriptions=${isAdmin}
-          initialKeeper=${composerInit.keeper}
-          initialGoalId=${composerInit.goalId}
-          onClose=${() => setComposerInit(null)}
-          onPartialRefresh=${() => { void refreshAfterMutation() }}
-          onCreated=${(summary: string) => {
-            setComposerInit(null)
-            pushShellToast(`배치 완료: ${summary}`, 'success')
-            void refreshAfterMutation()
-          }}
-        />
       `}
     </section>
   `

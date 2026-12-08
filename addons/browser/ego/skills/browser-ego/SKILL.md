@@ -9,7 +9,10 @@ when present. Retain the returned `browserSelection.lane` and `clientId` for
 subsequent calls, and preserve `browserGoal` when returned. `BrowserTabs`
 `mode = "connections"` is global connection diagnostics; it does not select the
 current Task's Goal. Never pick its first listed client as a substitute for
-Task-aware discovery. An intentional advanced `lane`/`clientId` override selects
+Task-aware discovery. It lists only what is connected here. `mode = "spaces"`
+lists every Profile and every task Space the ego browser has, connected or
+not: each Space with its `profileId`, its `ownership` and the `clientId` that
+serves it here, or null. Read it before saying a Space does not exist. An intentional advanced `lane`/`clientId` override selects
 that browser instead of consulting the Task's Goal.
 
 When the selected client's transport is `ego_task_space`, start with
@@ -96,6 +99,11 @@ A changed or lost boundary result does not authorize another active tab,
 another Space or automatic takeover replay. Confirm login with a fresh read
 of the intended managed Page. Explicit input/navigation/activation can
 then use an adopted native Page without changing its origin.
+
+A Space listed with `ownership` `user` is the operator's own. It is not
+connected and its name does not open. To work with the sign-ins of its
+Profile, open a Space of your own in that Profile: `open_space` with a name of
+yours and `profile` set to that Space's `profileId`.
 
 For work of your own, open a Space of your own by name and work there:
 BrowserAct `{"action":"open_space","name":"<name>"}` with no lane, `clientId`

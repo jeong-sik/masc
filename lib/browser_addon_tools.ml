@@ -169,7 +169,7 @@ let prepare ~upload_paths tool json =
             Error "live navigation needs the tabId of a tab this connection opened with open_tab"
         | (Automatic|Exact (B.Live_route _)),(None|Some _) -> Ok () in
       prepared request Raw (B.Page_goto {url;tab_id=request.tab_id})
-type metadata_request = Connections | Bind_goal of {goal_id:string;client_id:B.client_id} | Goal_status of string
+type metadata_request = Connections | Spaces | Bind_goal of {goal_id:string;client_id:B.client_id} | Goal_status of string
   | Unbind_goal of string | Open_space of {name:string;profile:string option}
 type request = Browser of prepared | Metadata of metadata_request
 let prepare_request ~upload_paths tool json =
@@ -179,7 +179,8 @@ let prepare_request ~upload_paths tool json =
       let* fields=fields ["mode"] json in
       (match List.assoc_opt "mode" fields with
        | Some (`String "connections") -> Ok (Metadata Connections)
-       | None|Some _ -> Error "BrowserTabs mode must be connections; omit mode for tab discovery")
+       | Some (`String "spaces") -> Ok (Metadata Spaces)
+       | None|Some _ -> Error "BrowserTabs mode must be connections or spaces; omit mode for tab discovery")
   | C.Session,`Assoc supplied when List.mem (List.assoc_opt "action" supplied)
       [Some (`String "bind_goal");Some (`String "goal_status");Some (`String "unbind_goal")] ->
       let* goal_id=match List.assoc_opt "goalId" supplied with
@@ -314,6 +315,13 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
                      ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_pre_effect detail
                  | Ok inventory -> Tool_result.make_ok ~tool_name ~start_time
                      ~data:(Browser_connection_inventory.to_json inventory) ())
+          | Metadata Spaces ->
+              (match principal with
+               | Lane_addon_call_context.Anonymous -> refuse "browser calls require verified host authority"
+               | Keeper _|Authenticated_agent _|Host_actor _|Operator ->
+                 with_host (fun host -> match Host.list_spaces host with
+                   | Error result -> restamp ~tool_name ~start_time result
+                   | Ok data -> Tool_result.make_ok ~tool_name ~start_time ~data ()))
           | Metadata (Bind_goal {goal_id;client_id}) -> with_host (fun host ->
               (match Host.bind_goal_space host ~goal_id ~client_id with
                | Error error -> refuse (Browser_goal_space.error_message error)

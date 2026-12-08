@@ -143,3 +143,14 @@ val command : t -> arguments:Yojson.Safe.t -> (Mcp_protocol.Mcp_types.tool_resul
     pass as before. The host chooses as {!issue} does and returns the worker's
     result with the chosen browser's [browserSelection] and
     [browserConnection], in success and failure alike. *)
+val list_spaces : t -> (Yojson.Safe.t, Tool_result.result) result
+(** Every browser Profile ([id], [name], [isDefault]) and every task Space
+    ([id], [name], [profileId], [ownership]) the ego browser lists, read once
+    through the first ego connection of the snapshot: each ego connection of
+    one browser lists the same. A Space this server serves carries its
+    [clientId]; any other carries null, and so does one the operator owns.
+    [readThrough] names the connection that was asked. Nothing is opened,
+    claimed or selected, and the read is answered while the operator holds
+    that connection's Space. The listing is not stored: it is ego's, read
+    again on each call. With no ego connection observed the call is refused
+    before any command. *)

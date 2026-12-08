@@ -12,7 +12,7 @@ let client n browser transport = {B.client_id=require (B.client_id_of_string
 let ego=client 2 B.Ego_lite B.Ego_task_space
 let one backend clients={F.serves=backend;clients;exports=true}
 let tabs=B.Answered (`Assoc ["ok",`Bool true;"data",`Assoc ["tabs",`List []]])
-let run_with ?opened workers check_routes =
+let run_with ?opened ?(respond=fun ~serves:_ ~route:_ _verb -> tabs) workers check_routes =
   let base=Filename.temp_dir "browser-backend-routes-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     Eio_main.run (fun env ->
@@ -20,7 +20,6 @@ let run_with ?opened workers check_routes =
       let config=Workspace.default_config base in
       (* Every command any worker received, before it checks its clients. *)
       let received=ref [] in
-      let respond ~serves:_ ~route:_ _verb=tabs in
       F.with_workers ?opened ~env ~config ~workers ~received:(fun ~serves ~route -> received:=(serves,route) :: !received)
         ~respond (fun attached ->
         let host=match Browser_addon_host.connect ~config ~access:Lane_addon_sources.Operator_configuration
@@ -166,6 +165,63 @@ let unreadable_live_controller_never_authorizes_ego_input () =
       second_worker.set_snapshot (F.Snapshot_clients [reconnected]);
       reaches_instance "Goal re-resolves its own Space after client reconnect" attached second_worker (live reconnected) B.Tabs_list
         (goal second_goal B.Tabs_list))
+
+(* RFC-browser-ego-spaces 4.4: a Keeper reads the browser's Profiles and
+   Spaces before it opens a Space of its own. One ego connection is asked,
+   once, and each Space carries the connection that serves it here. *)
+let the_listing_is_read_once_and_names_the_serving_connections () =
+  let first={ego with space=Some {B.id=51;name="First"}} in
+  let second={ego with client_id=(client 5 B.Ego_lite B.Ego_task_space).client_id;
+    space=Some {B.id=52;name="Second"}} in
+  let space id name profile ownership=
+    `Assoc ["id",`Int id;"name",`String name;"profileId",`String profile;"ownership",`String ownership] in
+  let profiles=`List [`Assoc ["id",`String "Default";"name",`String "Work";"isDefault",`Bool true];
+    `Assoc ["id",`String "Profile 2";"name",`String "Personal";"isDefault",`Bool false]] in
+  let listing=B.Answered (`Assoc ["ok",`Bool true;"data",`Assoc ["action",`String "list_spaces";
+    "profiles",profiles;
+    "spaces",`List [space 7 "operator own" "Profile 2" "user";space 51 "First" "Default" "agent";
+      space 52 "Second" "Default" "agent"]]]) in
+  let respond ~serves:_ ~route:_ = function
+    | B.Page_act (B.Action.Control B.Action.List_spaces) -> listing
+    | _ -> tabs in
+  run_with ~respond [one Ego [first];one Ego [second]]
+    (fun ~config:_ ~host ~issue:_ ~attached ->
+      let before=ledger attached in
+      let listed=match Browser_addon_host.list_spaces host with
+        | Ok listed -> listed | Error result -> fail (Tool_result.message result) in
+      let asked=List.concat_map (fun (worker:F.attached) ->
+        let earlier=List.length (List.assoc worker.instance_id before) in
+        List.filteri (fun index _ -> index >= earlier) (worker.commands ())) attached in
+      let read_through=match Yojson.Safe.Util.member "readThrough" listed with
+        | `Assoc fields -> (match List.assoc_opt "clientId" fields with
+            | Some (`String id) -> id | Some _|None -> fail "the listing does not name the connection it was read through")
+        | _ -> fail "the listing does not name the connection it was read through" in
+      check bool "it was read through one of the ego connections" true
+        (List.mem read_through (ids [first;second]));
+      check bool "one worker was asked, once, on that exact connection" true (match asked with
+        | [B.Live_route (Some asked_client),B.Page_act (B.Action.Control B.Action.List_spaces)] ->
+            B.client_id_to_string asked_client=read_through
+        | [] | _::_ -> false);
+      check string "the Profiles are the worker's rows" (Yojson.Safe.to_string profiles)
+        (Yojson.Safe.to_string (Yojson.Safe.Util.member "profiles" listed));
+      let served (client:B.client_info)=`String (B.client_id_to_string client.client_id) in
+      let with_client row client=match row with
+        | `Assoc fields -> `Assoc (fields @ ["clientId",client]) | value -> value in
+      check string "each Space carries the connection that serves it here; the operator's own carries none"
+        (Yojson.Safe.to_string (`List [with_client (space 7 "operator own" "Profile 2" "user") `Null;
+          with_client (space 51 "First" "Default" "agent") (served first);
+          with_client (space 52 "Second" "Default" "agent") (served second)]))
+        (Yojson.Safe.to_string (Yojson.Safe.Util.member "spaces" listed)))
+let the_listing_needs_an_ego_connection () =
+  run_with [one Ego []]
+    (fun ~config:_ ~host ~issue:_ ~attached ->
+      let before=ledger attached in
+      (match Browser_addon_host.list_spaces host with
+       | Ok _ -> fail "a listing was answered with no ego connection"
+       | Error result -> check bool "the refusal says no ego connection is observed" true
+           (String_util.string_contains_substring ~needle:"no ego browser connection is observed"
+              (Tool_result.message result)));
+      check bool "no worker was asked" true (ledger attached=before))
 
 (* RFC-browser-ego-spaces 4.3: a caller opens an ego Space by name, served
    by one more installation of the ego package that already runs. *)
@@ -588,6 +644,9 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "a second controller of a Space is not kept" `Slow a_second_controller_of_a_space_is_not_kept;
   test_case "a Space whose observation fails is detached" `Slow a_space_whose_observation_fails_is_detached;
   test_case "a lost reply does not end the installation" `Slow a_lost_reply_does_not_end_the_installation;
+  test_case "the Profile and Space listing is read once and names the serving connections" `Slow
+    the_listing_is_read_once_and_names_the_serving_connections;
+  test_case "the Profile and Space listing needs an ego connection" `Slow the_listing_needs_an_ego_connection;
   test_case "a caller that leaves while its worker starts leaves nothing" `Slow
     a_caller_that_leaves_while_its_worker_starts_leaves_nothing;
   test_case "a caller that leaves while the host reads leaves nothing" `Slow

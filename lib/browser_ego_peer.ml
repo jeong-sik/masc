@@ -2398,6 +2398,54 @@ let space_status t =
   | Unknown reason,None -> Error (Live.Before_effect (unknown_presence_message reason))
   | (Present,None)|((Missing|Unknown _),Some _) -> Error (Live.Before_effect "inconsistent native Space presence observation")
 
+(* Every browser Profile and every task Space ego lists, whichever connection
+   is asked. No taskSpace call is made, so nothing is opened or claimed and
+   who holds this connection's Space does not matter, as for space_status. A
+   field ego leaves out is passed as null and refused below. *)
+let list_spaces_script = frame ~step:"space.list" ~args:`Null [
+  "  const spaces = await listTaskSpaces();";
+  "  const browserProfiles = await profiles();";
+  "  if (!Array.isArray(spaces)) throw new Error('task space listing is not an array');";
+  "  if (!Array.isArray(browserProfiles)) throw new Error('profile listing is not an array');";
+  "  const known = value => value === undefined ? null : value;";
+  "  const row = (value, pick) => value !== null && typeof value === \"object\" ? pick(value) : null;";
+  "  emit({ok: true, value: {";
+  "    profiles: browserProfiles.map(value => row(value, p => ({id: known(p.id), name: known(p.name), isDefault: known(p.isDefault)}))),";
+  "    spaces: spaces.map(value => row(value, s => ({id: known(s.id), name: known(s.name), profileId: known(s.profileId), ownership: known(s.ownership)})))}});" ]
+
+(* The rows as a Keeper reads them. A row is kept whole or the listing is
+   refused: a Space shown without its Profile or its owner would be read as
+   one that may be opened. The owner is ego's own word, shown and not judged
+   here; [open_space] judges it when a name is opened. *)
+let listed_inventory value =
+  let rows label decode = function
+    | Some (`List rows) ->
+      List.fold_right (fun row decoded ->
+        let* decoded = decoded in
+        match decode row with
+        | Some row -> Ok (row :: decoded)
+        | None -> Error (Printf.sprintf "ego listed a %s without the fields this server reads: %s"
+            label (Yojson.Safe.to_string row))) rows (Ok [])
+    | Some _ | None -> Error (Printf.sprintf "ego did not list its %ss as an array" label) in
+  let profile row = match field "id" row, field "name" row, field "isDefault" row with
+    | Some (`String id), Some (`String name), Some (`Bool is_default) ->
+      Some (obj ["id",str id;"name",str name;"isDefault",`Bool is_default])
+    | _ -> None in
+  let space row = match field "id" row, field "name" row, field "profileId" row, field "ownership" row with
+    | Some (`Int id), Some (`String name), Some (`String profile_id), Some (`String ownership)
+      when Result.is_ok (Browser_configuration.validate_space_id id) ->
+      Some (obj ["id",`Int id;"name",str name;"profileId",str profile_id;"ownership",str ownership])
+    | _ -> None in
+  let* profiles = rows "browser Profile" profile (field "profiles" value) in
+  let* spaces = rows "task space" space (field "spaces" value) in
+  Ok (obj ["action",str "list_spaces";"profiles",`List profiles;"spaces",`List spaces])
+
+let list_spaces t =
+  match run_native_script t list_spaces_script with
+  | Error failure -> Error (Live.Before_effect
+      ("the browser's Profiles and task spaces could not be read; nothing changed: " ^ step_failure_message failure))
+  | Ok value -> Result.map_error (fun detail -> Live.Before_effect detail) (listed_inventory value)
+
 let page_management_script = {js|async (task, args) => {
   const tabs = await task.tabs();
   let page;
@@ -2459,6 +2507,7 @@ let act ?actor t args =
   | Ok (Browser_lane.Action.Control Browser_lane.Action.Take_over) -> take_over t
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Wait_for_control options)) -> wait_for_control t options
   | Ok (Browser_lane.Action.Control Browser_lane.Action.Space_status) -> space_status t
+  | Ok (Browser_lane.Action.Control Browser_lane.Action.List_spaces) -> list_spaces t
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Finish_space keep)) -> finish_space t keep
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Adopt_tab {tab_id;label})) -> manage_tab t ~tab_id (Adopt label)
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Release_tab tab_id)) -> manage_tab t ~tab_id Release
@@ -2628,7 +2677,7 @@ let admit_after_finish t ~verb args =
     match (verb : Live.verb) with
     | Browser_info -> Ok ()
     | Page_act -> (match Browser_lane.Action.parse args with
-        | Ok (Control (Space_status|Finish_space _)) -> Ok ()
+        | Ok (Control (Space_status|List_spaces|Finish_space _)) -> Ok ()
         | Ok (Open_tab _|Control (Hand_off|Take_over|Wait_for_control _|Adopt_tab _|Release_tab _)|On_tab _)
         | Error _ -> Error (Live.Before_effect "Space completion is terminal or uncertain; former Page/control work is refused; use space_status to reconcile"))
     | Tabs_list|Page_read|Page_elements|Page_scene|Page_capture|Page_goto|Page_context|Page_snapshot

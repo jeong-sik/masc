@@ -22,6 +22,7 @@ let roundtrips () =
     Page_context {tab_id=7};
     Page_act (B.Action.On_tab {tab_id=7;interaction=B.Action.Upload {target=B.Action.File_input "#edit";paths=["/staged/a.txt"]}});
     Page_act (B.Action.Control B.Action.Space_status);
+    Page_act (B.Action.Control B.Action.List_spaces);
     Page_act (B.Action.Control (B.Action.Finish_space (B.Action.Keep_labels ["p2"])));
     Page_act (B.Action.Control (B.Action.Finish_space B.Action.Keep_all));
     Page_act (B.Action.Control (B.Action.Wait_for_control {interval_ms=Some 0.5;timeout_ms=Some 100000.}));

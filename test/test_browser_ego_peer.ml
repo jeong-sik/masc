@@ -34,7 +34,7 @@ let sent_of ~window_s script =
   let space,profile = match step with
     | "space.status" | "space.profile" | "space.claim" -> Yojson.Safe.Util.member "spaceId" args, None
     | "space.named" -> Yojson.Safe.Util.member "name" args, None
-    | "space.inspect" -> `Null, None
+    | "space.inspect" | "space.list" -> `Null, None
     | _ -> split_profile (trailing (find "task = await taskSpace(") ");") in
   { step;args;space;profile;window_s }
 
@@ -4466,6 +4466,78 @@ const listTaskSpaces=async()=>{seen.push('listTaskSpaces');const row={id:%d,name
   ignore (dispatch peer Live.Page_act (obj ["action",str "hand_off"]));
   check bool "control changes invalidate cached owner metadata" true (Option.is_none (Peer.space_observation peer))
 
+(* The listing a Keeper reads before it opens a Space of its own: every
+   Profile and every Space of the browser, the operator's included. It runs
+   the production script against ego's two list calls and nothing else. *)
+let test_native_list_spaces () =
+  let profiles=ref {js|[{id:'Default',name:'Work',isDefault:true},{id:'Profile 2',name:'Personal',isDefault:false}]|js} in
+  let spaces=ref {js|[{id:3,name:'operator own',profileId:'Profile 2',ownership:'user',createdBy:'user'},{id:51,name:'SDK Space',profileId:'Default',ownership:'agent'}]|js} in
+  let unavailable=ref false and output=ref "" in
+  let run ~window_s script =
+    let sent=sent_of ~window_s script in
+    match sent.step with
+    | "space.open" -> answered (obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str "agent"])
+    | "tabs.list" -> answered tabs
+    | "space.list" ->
+      check (float 0.) "the listing uses the SDK clock" 0. sent.window_s;
+      if !unavailable then Error (Peer.Unobserved "listing connection lost") else
+      let shim=Printf.sprintf {js|
+const seen=[];
+process.on('exit',()=>console.log('seen '+JSON.stringify(seen)));
+const forbidden=name=>{seen.push(name);throw new Error('unexpected '+name);};
+const takeOverTaskSpace=async()=>forbidden('takeOver');
+const claimTaskSpace=async()=>forbidden('claim');
+const taskSpace=async()=>forbidden('taskSpace');
+const listTaskSpaces=async()=>{seen.push('listTaskSpaces');return %s;};
+const profiles=async()=>{seen.push('profiles');return %s;};
+|js} !spaces !profiles in
+      output:=in_node (shim ^ script);Ok !output
+    | "space.hand_off" -> answered (obj ["spaceId",`Int 51;"spaceName",str "SDK Space"])
+    | other -> failf "unexpected listing fixture step %s" other in
+  let peer=match Peer.open_space ~run ~run_native:(run ~window_s:0.) ~now
+    ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture"
+    ~capture_directory:(capture_directory ()) ~downloads:no_downloads with
+    | Ok peer -> peer | Error detail -> fail detail in
+  let listing ()=dispatch peer Live.Page_act (obj ["action",str "list_spaces"]) in
+  let value=match listing () with Ok value -> value | Error _ -> fail "the listing failed" in
+  check string "both Profiles are listed with id, name and default"
+    {|[{"id":"Default","name":"Work","isDefault":true},{"id":"Profile 2","name":"Personal","isDefault":false}]|}
+    (Yojson.Safe.to_string (field "profiles" value));
+  check string "every Space is listed with its Profile and owner, the operator's too, and nothing else of the row"
+    {|[{"id":3,"name":"operator own","profileId":"Profile 2","ownership":"user"},{"id":51,"name":"SDK Space","profileId":"Default","ownership":"agent"}]|}
+    (Yojson.Safe.to_string (field "spaces" value));
+  check bool "only ego's two list calls ran" true
+    (contains !output "seen [\"listTaskSpaces\",\"profiles\"]");
+  check bool "the bound Space's own observation is left as it was" true (Option.is_some (Peer.space_observation peer));
+  (* An owner word this build does not know is shown, not judged. *)
+  spaces:={js|[{id:9,name:'later',profileId:'Default',ownership:'future-native-owner'}]|js};
+  let value=match listing () with Ok value -> value | Error _ -> fail "an unfamiliar owner word refused the listing" in
+  check string "an unfamiliar owner word is data"
+    {|[{"id":9,"name":"later","profileId":"Default","ownership":"future-native-owner"}]|}
+    (Yojson.Safe.to_string (field "spaces" value));
+  (* A row that cannot be read whole refuses the listing: it is not dropped. *)
+  List.iter (fun (name,rows) ->
+    spaces:=rows;
+    ignore (before_effect name (listing ())))
+    [ "a Space without its Profile is refused", {js|[{id:9,name:'later',ownership:'agent'}]|js};
+      "a Space without an owner is refused", {js|[{id:9,name:'later',profileId:'Default'}]|js};
+      "a Space whose number is not a number is refused", {js|[{id:'9',name:'later',profileId:'Default',ownership:'agent'}]|js};
+      "a row that is not an object is refused", {js|[null]|js};
+      "a list that is not an array is refused", {js|({})|js} ];
+  spaces:={js|[]|js};
+  profiles:={js|[{id:'Default',isDefault:true}]|js};
+  ignore (before_effect "a Profile without its name is refused" (listing ()));
+  profiles:={js|[]|js};
+  let value=match listing () with Ok value -> value | Error _ -> fail "an empty browser refused the listing" in
+  check string "a browser that lists nothing answers two empty lists" {|[] []|}
+    (Yojson.Safe.to_string (field "profiles" value) ^ " " ^ Yojson.Safe.to_string (field "spaces" value));
+  unavailable:=true;
+  ignore (before_effect "a listing that did not answer changed nothing" (listing ()));
+  unavailable:=false;
+  (* The operator holding this connection's Space does not stop the listing. *)
+  ignore (dispatch peer Live.Page_act (obj ["action",str "hand_off"]));
+  check bool "the listing answers while the operator holds the Space" true (Result.is_ok (listing ()))
+
 (* ego lite 0.6.2.5 throws from taskSpace itself for a number it does not
    list (probed 2026-11-04), with no error code. The production script runs
    under node with that taskSpace; the body never runs, and one read of
@@ -4646,6 +4718,7 @@ let () =
       test_case "popup workflow preserves Page routing and Space input uncertainty" `Quick test_popup_workflow_identity_and_scope;
       test_case "popup workflow binds the full pre-effect source and fails closed on changed identity" `Quick test_popup_workflow_source_binding;
       test_case "Space status reads native metadata without Page or control effects" `Quick test_native_space_status;
+      test_case "the Profile and Space listing reads ego's two lists and nothing else" `Quick test_native_list_spaces;
       test_case "a bound Space that did not open is looked up once, and nothing ran" `Quick test_a_space_that_did_not_open_is_looked_up_once;
       test_case "production workflow envelope preserves special JSON header keys" `Quick test_native_workflow_json_headers;
       test_case "first evaluation timeout preserves unknown native receipt" `Quick test_first_evaluation_timeout_preserves_unknown_native_receipt;

@@ -391,10 +391,10 @@ let act_route preference (action : Browser_lane.Action.t) =
   match preference,action with
   | Browser_selection.Exact (Browser_lane.Live_route None),Browser_lane.Action.Control Browser_lane.Action.Take_over -> Ok ()
   | Browser_selection.Exact (Browser_lane.Live_route None),
-    (Browser_lane.Action.Open_tab _|Control (Hand_off|Space_status|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _))
-  | Automatic,Control (Hand_off|Take_over|Space_status|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _) ->
+    (Browser_lane.Action.Open_tab _|Control (Hand_off|Space_status|List_spaces|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _))
+  | Automatic,Control (Hand_off|Take_over|Space_status|List_spaces|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _) ->
       Error explicit_client_required
-  | Exact (Live_route (Some _)),Control (Hand_off|Take_over|Space_status|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _)
+  | Exact (Live_route (Some _)),Control (Hand_off|Take_over|Space_status|List_spaces|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _)
   | (Automatic|Exact (Live_route _)),(Open_tab _|On_tab _) -> Ok ()
 (* Choose from the worker's snapshot, then run the command once on the chosen
    route. A refusal after the snapshot is returned as the worker gave it; the
@@ -639,3 +639,59 @@ let issue ?goal_space ?upload_paths ?(required_actions=[]) t ~preference verb =
   | Ok receipt -> Ok receipt
   | Error detail -> fail ?metadata:result._meta ~data:raw ~class_:Tool_result.Runtime_failure
       ~effect_disposition:Tool_result.Effect_outcome_unknown detail)
+
+(* The browser's Profiles and task spaces are the same whichever ego
+   connection reads them, so the first one of the snapshot is asked, once.
+   The rows are the worker's; this adds to each Space the connection that
+   serves it here, which only the host's snapshot knows. *)
+let no_ego_connection =
+  "no ego browser connection is observed, so the browser's Profiles and task spaces cannot be listed; \
+   BrowserTabs mode=connections says what is connected and what could not be read"
+let list_spaces t =
+  let start_time=Tool_timing.start () in
+  let fail ~class_ ~effect_disposition message =
+    Error (Tool_result.make_err ~tool_name:Browser_addon_tool.definition.name ~start_time
+      ~class_ ~effect_disposition message) in
+  let* published=match selection_snapshot t with
+    | Ok (published,_) -> Ok published
+    | Error (Snapshot_unavailable detail) -> fail ~class_:Tool_result.Dependency_unavailable
+        ~effect_disposition:Tool_result.Proven_pre_effect detail
+    | Error (Snapshot_unreadable detail) -> fail ~class_:Tool_result.Runtime_failure
+        ~effect_disposition:Tool_result.Proven_pre_effect detail in
+  let ego=List.filter (fun (client:Browser_lane.client_info) -> match client.transport with
+    | Browser_lane.Ego_task_space -> true) published.clients in
+  match ego with
+  | [] -> fail ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect no_ego_connection
+  | (asked:Browser_lane.client_info)::_ ->
+    let* receipt=issue t ~preference:(Browser_selection.Exact (Browser_lane.Live_route (Some asked.client_id)))
+      (Browser_lane.Page_act (Browser_lane.Action.Control Browser_lane.Action.List_spaces)) in
+    let serving id=List.find_map (fun (client:Browser_lane.client_info) -> match client.space with
+      | Some (space:Browser_lane.ego_space) when space.id=id -> Some client.client_id
+      | Some _|None -> None) published.clients in
+    let with_connection = function
+      | `Assoc fields ->
+        (match List.assoc_opt "id" fields with
+         | Some (`Int id) -> Ok (`Assoc (fields @ ["clientId",(match serving id with
+             | Some client_id -> `String (Browser_lane.client_id_to_string client_id)
+             | None -> `Null)]))
+         | Some _|None -> Error "a listed task space has no number")
+      | _ -> Error "a listed task space is not an object" in
+    let listed=match receipt.data with
+      | `Assoc fields ->
+        (match List.assoc_opt "profiles" fields,List.assoc_opt "spaces" fields with
+         | Some (`List profiles),Some (`List spaces) ->
+           List.fold_right (fun space rows -> let* rows=rows in let* row=with_connection space in Ok (row::rows))
+             spaces (Ok [])
+           |> Result.map (fun spaces -> profiles,spaces)
+         | (None|Some _),(None|Some _) -> Error "the listing has no profiles and spaces arrays")
+      | _ -> Error "the listing is not an object" in
+    match listed with
+    | Ok (profiles,spaces) -> Ok (`Assoc [
+        "profiles",`List profiles;
+        "spaces",`List spaces;
+        "readThrough",`Assoc ["clientId",`String (Browser_lane.client_id_to_string asked.client_id);
+          "space",(match asked.space with
+            | Some (space:Browser_lane.ego_space) -> `Assoc ["id",`Int space.id;"name",`String space.name]
+            | None -> `Null)]])
+    | Error detail -> fail ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_pre_effect
+        ("the worker listed the browser's Profiles and task spaces in a shape this server cannot read: " ^ detail)

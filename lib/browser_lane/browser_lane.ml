@@ -143,7 +143,7 @@ let reply_policy = function
   | Page_native_workflow _ -> Executor_owned
   | Page_act action ->
     (match action with
-     | Action.Control (Action.Space_status|Action.Finish_space _|Action.Wait_for_control _|Action.Adopt_tab _|Action.Release_tab _) -> Executor_owned
+     | Action.Control (Action.Space_status|Action.List_spaces|Action.Finish_space _|Action.Wait_for_control _|Action.Adopt_tab _|Action.Release_tab _) -> Executor_owned
      | Action.Open_tab _ | Action.Control (Action.Hand_off|Action.Take_over) -> Reply_window
      | Action.On_tab {interaction;_} ->
        (match interaction with
@@ -543,7 +543,7 @@ let live_capability = function
   | Page_snapshot _ -> Accessibility_snapshot
   | Page_interact { action; _ } -> live_capability_of_interaction action
   | Page_act (Action.Open_tab _) -> Tab_creation
-  | Page_act (Action.Control (Action.Hand_off | Action.Take_over | Action.Space_status | Action.Finish_space _ | Action.Wait_for_control _)) -> Operator_handoff
+  | Page_act (Action.Control (Action.Hand_off | Action.Take_over | Action.Space_status | Action.List_spaces | Action.Finish_space _ | Action.Wait_for_control _)) -> Operator_handoff
   | Page_act (Action.Control (Action.Adopt_tab _|Action.Release_tab _)) -> Page_management
   | Page_act (Action.On_tab {interaction = (Action.Back | Action.Forward | Action.Reload); _}) -> Tab_history
   | Page_act (Action.On_tab {interaction = Action.Stop_loading; _}) -> Page_recovery
@@ -720,9 +720,10 @@ let activity_scope = function
   | Page_act (Action.On_tab {tab_id;_}) -> Some tab_id
   | Page_read {tab_id;_} | Page_elements {tab_id;_} | Page_goto {tab_id;_} -> tab_id
   | Tabs_list
-  | Page_act (Action.Open_tab _|Control (Hand_off|Take_over|Space_status|Finish_space _|Wait_for_control _)) -> None
+  | Page_act (Action.Open_tab _|Control (Hand_off|Take_over|Space_status|List_spaces|Finish_space _|Wait_for_control _)) -> None
 let activity_name = function
   | Page_act (Action.Control Action.Space_status) -> "space_status"
+  | Page_act (Action.Control Action.List_spaces) -> "list_spaces"
   | Page_act (Action.Control (Action.Finish_space _)) -> "finish_space"
   | Page_act (Action.Control (Action.Wait_for_control _)) -> "wait_for_control"
   | Page_act (Action.Control (Action.Adopt_tab _)) -> "adopt_tab"

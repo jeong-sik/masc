@@ -97,6 +97,18 @@ Ego Space는 같은 브라우저 안의 작업 공간이다. 작업할 때마다
    완료 답변 자체를 로그인 성공으로 기록하지 않는다. 원래 페이지가 없거나 연결이
    끊겼다면 관측한 상태를 알리고, 다른 공간으로 재개 권한을 옮겨 해석하지 않는다.
 
+## 브라우저에 있는 Profile과 Space 보기
+
+`BrowserTabs {"mode":"connections"}`는 여기에 연결된 Space만 보여 준다. 거기에 없다고
+브라우저에 없는 것이 아니다. `BrowserTabs {"mode":"spaces"}`가 ego 브라우저의 Profile과
+Space를 연결 여부와 상관없이 모두 보여 준다. 읽기만 하고 아무것도 열지 않는다.
+
+- Profile은 `id`, `name`, `isDefault`다. `open_space`의 `profile`에는 `id`를 준다.
+- Space는 `id`, `name`, `profileId`, `ownership`, `clientId`다. `clientId`가 null이면 여기에 연결되지 않은 Space다.
+- `ownership`이 `user`인 Space는 운영자 것이다. 연결되지 않고, 그 이름으로 열리지도 않는다.
+  그 Profile의 로그인으로 일하려면 그 Space의 `profileId`를 `profile`에 주고 내 이름으로 Space를 새로 연다.
+- "그 Space가 없다"고 말하기 전에 이 목록을 읽는다.
+
 ## 이름으로 Space 열기
 
 내 작업에는 내 Space를 이름으로 열어 거기서 한다. 여러 Keeper가 같이 쓰는 Space에서는

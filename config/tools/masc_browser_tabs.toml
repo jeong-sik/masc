@@ -7,8 +7,8 @@ defer_loading = true
 [[params]]
 name = "mode"
 type = "string"
-enum = ["connections"]
-description = "connections: every observed live client with inventoryIssues and inventoryComplete; reads no Page and selects nothing. Give it alone. Not a substitute for BrowserTabs {} in Task work."
+enum = ["connections", "spaces"]
+description = "connections: every observed live client with inventoryIssues and inventoryComplete; reads no Page and selects nothing. Give it alone. Not a substitute for BrowserTabs {} in Task work. spaces: every Profile and every task space the ego browser lists, connected here or not, each space with its profileId, its ownership and the clientId that serves it here (null when none does); reads no Page and opens nothing. Give it alone. A space with ownership user is the operator's and is not connected; to work with the logins of its Profile, open a space of your own there with BrowserAct open_space {name, profile: that profileId}."
 
 [[params]]
 name = "lane"

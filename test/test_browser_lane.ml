@@ -571,6 +571,17 @@ let test_native_control_wait_contract () =
   check bool "Space metadata uses the SDK reply clock" true
     (Lane.ego_reply_policy (Lane.Page_act status)=Lane.Executor_owned);
   check string "Space status activity names its metadata operation" "space_status" (Lane.activity_name (Lane.Page_act status));
+  let listing=Lane.Action.Control Lane.Action.List_spaces in
+  check bool "the Profile and Space listing is a closed no-argument action" true
+    (Lane.Action.parse (Lane.Action.to_json listing)=Ok listing);
+  check bool "the listing refuses a name, a Profile or a tab" true
+    (List.for_all (fun extra -> Result.is_error (Lane.Action.parse (`Assoc (("action",`String "list_spaces")::extra))))
+      [["name",`String "mine"];["profile",`String "Default"];["tabId",`Int 1]]);
+  check bool "the listing uses the SDK reply clock" true
+    (Lane.ego_reply_policy (Lane.Page_act listing)=Lane.Executor_owned);
+  check string "the listing's activity names it" "list_spaces" (Lane.activity_name (Lane.Page_act listing));
+  check bool "the listing is not the control a live lane answers without a client" false
+    (Lane.Action.is_take_over listing);
   let finish=Lane.Action.Control (Lane.Action.Finish_space (Lane.Action.Keep_labels ["p2"])) in
   check bool "Space completion retains requested permanent labels" true
     (Lane.Action.parse (Lane.Action.to_json finish)=Ok finish);

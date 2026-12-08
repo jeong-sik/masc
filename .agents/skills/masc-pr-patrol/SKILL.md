@@ -1,96 +1,281 @@
 ---
 name: masc-pr-patrol
-description: "MASC 스택 PR의 현재 head를 읽고 기능·논리·코드 청결도를 리뷰한다. 일반 PR은 source review, Release/Tag는 명시적 Full CI 증거로 판단한다."
+description: "jeong-sik/masc 의 PR 을 리뷰할 때 쓴다. 무엇을 위주로 보는지, 어떤 순서로 읽는지, 판정을 어떻게 남기는지, 스택에서 무엇을 하는지 담는다. Release/Tag 검증 절차도 여기 있다."
 ---
 
 # MASC PR 순찰
 
-먼저 `docs/constitution.xml` 전체를 읽는다. 실행 규약과 운영자의 지시가 이 문서보다 우선한다.
-일반 PR에는 CI green이나 run ID를 요구하지 않는다. 자동 CI dispatch·watch·대기·반복 조회를 하지 않는다.
+먼저 `docs/constitution.xml` 전체를 읽는다. 헌법과 운영자의 지시가 이 문서보다 우선한다.
 
-## 현재 변경 읽기
+리뷰는 main 에 들어가기 전에 위험을 걸러 내는 일이다. 승인이 모이면 자동화가 병합한다.
+그래서 승인은 "이대로 main 에 넣어도 된다"는 말이다.
 
-직접 요청과 맡은 Task의 PR을 먼저 보고, 그다음 인증된 계정이 `requested_reviewers`에 있는 열린 Ready PR,
-그다음 나머지 열린 PR을 오래된 순으로 본다. 병합되거나 닫힌 PR의 코드 리뷰는 마친다. 맡은 릴리스 작업에 후보 검증이 남아 있으면 아래 Release/Tag 절차를 따른다.
-GitHub 사용자·팀의 기존 리뷰 요청을 보존하고, 요청·실행·리뷰·승인을 별개로 기록한다.
-전체 미리뷰 PR 배분은 `python3 scripts/review/review-worklist.py --repo OWNER/REPO --reviewer LOGIN`으로 계획한다.
-`--reviewer`를 반복해 독립 계정 풀을 지정하며, 누락된 요청 게시에는 `--request`를 명시한다.
-출력의 `current_head_submissions`는 같은 head에 실제 제출된 리뷰다. COMMENTED도 보존하므로
-APPROVE가 없다는 이유만으로 미착수라 적지 않는다. 제출 기록만으로 전체 소스 검토 완료를
-판정하지 말고 본문과 읽은 범위를 확인한다. 승인·변경 요청은 기존 정식 판정으로 따로 읽는다.
+## 무엇을 위주로 보나
+
+PR 하나를 리뷰어 한 명만 보는 경우가 많다. 맡은 관점이 따로 있어도 아래 네 가지는 모두 본다.
+그다음에 맡은 관점을 더 깊게 판다.
+
+### 1. 한다고 한 일을 실제로 하는가
+
+- PR 본문과 작업이 말한 동작을 호출 경로에서 확인한다.
+- 값이 만들어지는 곳 → 저장하는 곳 → 읽는 곳 → 부르는 진입점을 따라간다.
+- 부르는 곳이 없는 코드는 아직 동작하지 않는 코드다.
+- 사용자가 보는 화면, 응답, 오류 문구가 본문 설명과 같은지 본다.
+
+### 2. 순서가 어긋나도 맞는가
+
+- 실패, 재시도, 취소, 재시작, 동시 실행을 대입해 본다.
+- 늦게 온 응답, A → B → A 처럼 빨리 되돌아오는 조작을 대입해 본다.
+- 상태가 바뀌는 코드는 상태와 사건의 짝을 빠짐없이 따진다.
+- 실패한 뒤에 무엇이 남는지 본다. 반쯤 쓴 파일, 풀리지 않은 lock, 계속 "진행 중"인 표시가 대표적이다.
+
+### 3. 코드가 깨끗한가
+
+아래는 지금 맞게 돌아가 보여도 P2 다.
+
+- 실패를 조용히 넘긴다. 모르는 입력을 기본값으로 바꾸거나 `_ ->` 로 삼킨다.
+- 닫힌 variant 를 쓸 수 있는 자리에서 문자열 모양으로 뜻을 가른다.
+- 같은 사실을 두 곳에 저장한다.
+- stub 이 있거나, PR 과 스택 어디에서도 부르지 않는 새 코드가 있다.
+- 포트, 주소, 한도 같은 운영 값을 코드에 박는다.
+- 원인은 두고 증상만 가린다. cap, cooldown, 로그 숨기기, 읽을 때 고쳐 주기가 그렇다.
+
+### 4. 시험이 고장을 잡는가
+
+시험마다 "무엇이 고장 나면 이 시험이 실패하는가"를 댄다. 답이 없으면 빼라고 한다.
+아래 시험을 더한 PR 은 P2 다.
+
+- 화면 문구, 배치, 행 순서, snapshot 을 확인한다. TUI 시험은 보낸 요청, 저장한 상태, 결정만 본다.
+- 근거 없는 숫자나 휴리스틱을 확인한다. 실제 API, 프로토콜, 보안, 자원 경계의 제한값은 확인할 값이다.
+- 구현을 그대로 옮겨 적어서 코드가 틀려도 같이 틀린다.
+- 검사기 자체를 시험하거나, 변경과 무관한 무거운 fixture 를 매 PR 에 돌린다.
+- 시험만을 위해 production 코드에 함수를 연다(`set_X_for_test`, `reset_for_test`).
+
+리뷰어도 시험을 위한 시험을 요구하지 않는다. 시험을 더하라고 할 때는 그 시험이 잡을 고장을 적는다.
+
+## 심각도
+
+| 등급 | 뜻 | 판정 |
+|---|---|---|
+| P0 | 데이터를 잃거나 망가뜨린다. 비밀 값이 새거나 권한이 뚫린다. 서버가 뜨지 않거나 멈춘다 | 변경 요청 |
+| P1 | PR 이 한다고 한 일이나 쓰던 기능이 보통의 사용에서 깨진다 | 변경 요청 |
+| P2 | 특정 순서·실패·재시작·동시 실행에서 틀린 결과나 유실이 생긴다. 위 3번·4번 목록도 여기다 | 변경 요청 |
+| P3 | 동작은 맞다. 이름, 주석, 정리, 시험 보강 | 승인하고 판정문에 모아 적는다. 고치는 것은 나중에 모아서 한다 |
+
+## 어떻게 리뷰하나
+
+### 1. 대상을 고른다
+
+직접 받은 요청과 맡은 Task 의 PR, `requested_reviewers` 에 내 계정이 있는 Ready PR, 나머지 열린 PR(오래된 것부터) 순서로 본다.
+Draft 도 리뷰하고 판정한다. Draft 에 낸 판정은 남고, head 가 그대로면 Ready 로 바꿀 때 승인으로 센다.
+병합됐거나 닫힌 PR 은 더 리뷰하지 않는다.
+맡은 릴리스 작업에 후보 검증이 남아 있으면 아래 Release/Tag 절차를 따른다.
 
 ```sh
 gh api --paginate 'repos/jeong-sik/masc/pulls?state=open&per_page=100' \
   --jq '.[] | {number,title,headRefName:.head.ref,baseRefName:.base.ref,isDraft:.draft,stack}'
-gh pr view <N> --repo jeong-sik/masc --json headRefOid,baseRefName,isDraft,reviews,comments
+```
+
+이 명령은 모든 페이지의 PR 을 JSON 객체 스트림으로 출력한다. 조회가 실패하면 전체 목록을 본 것이 아니다.
+
+아직 리뷰가 없는 PR 을 나눠 맡을 때는 `python3 scripts/review/review-worklist.py --repo OWNER/REPO --reviewer LOGIN` 을 쓴다.
+`--reviewer` 를 반복해 독립 계정을 여럿 적고, 빠진 리뷰 요청을 올리려면 `--request` 를 붙인다.
+출력의 `current_head_submissions` 는 같은 head 에 실제로 올라온 리뷰다. 승인이 없어도 누가 보고 있을 수 있으니 본문을 연다.
+이 스크립트는 Draft 를 배정하지 않는다. Draft 는 직접 골라 본다.
+GitHub 사용자·팀의 기존 리뷰 요청은 지우지 않는다.
+
+### 2. 읽는다
+
+```sh
+gh pr view <N> --repo jeong-sik/masc --json headRefOid,baseRefName,isDraft,body,reviews,comments
 gh pr diff <N> --repo jeong-sik/masc
 ```
 
-목록 명령은 모든 페이지의 PR 을 JSON 객체 스트림으로 출력한다. 조회가 실패하면 전체 목록을 확인한 것으로 판단하지 않는다.
+1. head SHA 를 적어 둔다. 판정은 이 SHA 에 대한 것이다.
+2. PR 본문에서 "무엇이 달라지는가"를 한 문장으로 적는다. 이 문장이 확인 대상이다.
+3. 앞선 리뷰와 댓글을 읽고 남은 지적을 적는다.
+4. 전체 diff 를 읽는다.
+5. 바뀐 함수와 타입을 부르는 곳을 같은 head 에서 읽는다.
+6. 바뀐 시험이 2번 문장을 실제로 확인하는지 본다. 고치기 전 코드에서도 통과할 시험은 증거가 아니다.
 
-현재 head와 base, 원래 작업 계약, 전체 diff를 직접 확인한다. 이전 리뷰·과거 녹색 CI·요약은 현재 변경의 증거가 아니다.
-수정이 필요하다고 적기 전에 그 주장을 반박하는 경로도 같은 head에서 읽는다. fallback이
-없다는 지적은 해당 분기의 호출과 후속 처리를, alias·open·include 지적은 실제 대상 구현과
-인터페이스를 확인한다. 검색 결과나 이름만으로 대상의 내용을 대신하지 않는다.
-확인하지 않은 외부 구현·동시 실행 전제가 필요한 우려는 조건부 관찰로 남기고 확정 결함으로 쓰지 않는다.
-부분 복제 저장소에서 옛 head에 넓은 `git grep`을 돌리면 빠진 blob을 하나씩 내려받느라 오래 걸린다.
-경로를 먼저 좁히고, 나머지는 그 head의 GitHub 원문으로 읽는다. 검색 실패나 시간 초과는 일치 항목이 없다는 뜻이 아니다.
-읽기가 거절되거나 출력이 잘렸으면 그 범위는 미확인이다. 실제로 받은 원문으로 범위를 보완한
-뒤 판정하고, 명령을 보냈다는 사실을 전체 파일 판독으로 쓰지 않는다. 실행·조회 여부는 실제
-호출과 반환에 맞춰 적는다. PR 조회에 `statusCheckRollup`을 넣었으면 체크를 조회한 것이다.
-Draft는 작업 중이라는 뜻이다. CI가 없다는 이유로 일반 PR을 Draft로 되돌리거나 승인 대기시키지 않는다.
+이전 리뷰, 지난 녹색 CI, 남의 요약은 지금 변경의 증거가 아니다.
 
-## 여러 관점에서 리뷰
+### 3. 지적하기 전에 스스로 반박한다
 
-기능과 사용자 흐름, 상태 전이·실패 처리 논리, 코드 청결도를 독립적으로 확인한다.
-P0·P1·P2가 남으면 구체적인 위치·트리거·영향·수정 방향을 기록한다. 리뷰 내용과 수정 사항이 맞으면 GitHub에 바로 승인한다.
-P3는 모아서 후속 청소로 처리한다. 자기 변경은 자기가 승인하지 않는다.
+- 지적이 틀렸다면 있어야 할 코드를 찾아 읽는다. "fallback 이 없다"면 그 분기의 호출과 뒤처리를 읽는다. alias·`open`·`include` 는 실제 대상의 구현과 인터페이스를 읽는다.
+- 검색 결과와 이름은 내용이 아니다. 검색 실패, 시간 초과, 잘린 출력은 "없다"가 아니라 "못 봤다"다.
+- 확인하지 못한 외부 구현이나 동시 실행을 가정해야 성립하는 우려는 결함이 아니라 관찰로 적는다.
+- 부분 복제 저장소에서 옛 head 에 넓은 `git grep` 을 돌리면 빠진 blob 을 하나씩 받느라 오래 걸린다. 경로를 좁히거나 GitHub 원문을 읽는다.
 
-리뷰어는 현재 head·base와 전체 diff를 확인한 뒤 아래처럼 승인할 수 있다.
+### 4. 검사는 한 번만 읽는다
+
+판정은 소스를 읽고 낸다. CI run 을 걸거나 기다리지 않는다. 안 돌아간 시험은 이름을 "안 본 것"에 적는다.
+
+- CI 가 없다는 이유로 PR 을 Draft 로 되돌리거나 승인을 미루지 않는다.
+- 필수 검사 `changes` 와 `type-check` 는 병합할 때 GitHub 이 확인한다.
+- `dashboard` 검사는 필수가 아니라서 실패해도 병합된다. `dashboard/` 를 바꾼 PR 은 `gh pr checks <N>` 을 한 번 읽고, 실패면 변경 요청을 낸다.
+- 그때 `dashboard` 검사가 아직 돌고 있으면 기다리지 않는다. "안 본 것"에 적고 판정한다. 승인하면 결과가 나오기 전에 병합될 수 있다.
+
+## 판정을 남긴다
+
+| 판정 | `event` | 일어나는 일 |
+|---|---|---|
+| 승인 | `APPROVE` | 필요한 승인이 모이면 자동 병합된다 |
+| 변경 요청 | `REQUEST_CHANGES` | 병합이 막힌다. 지적이 풀린 뒤 그 계정이 승인해야 풀린다 |
+| 의견 | `COMMENT` | 아무것도 막지 않는다. 자동화는 읽지 않는다 |
+
+병합을 막아야 하면 변경 요청을 낸다. "승인 보류"를 의견으로 남기면 다른 계정의 승인 하나로 병합된다.
+
+판정문은 이 모양으로 쓴다.
+
+```markdown
+**변경 요청** · <리뷰어 이름> · head `<40자 SHA>` · stack #<번호> 2/2
+
+본 것: <확인한 질문과 읽은 파일>
+안 본 것: <읽지 않은 파일, 안 돌아간 시험, 다른 층>
+
+## P2 — <무엇이 틀리는지 한 문장>
+- 위치: `path:line`
+- 언제: <재현 순서>
+- 결과: <사용자나 데이터에 생기는 일>
+- 고칠 방향: <한두 줄>
+- 근거: <읽은 코드, 돌린 시험. 확인 못 했으면 그렇게 적는다>
+
+## P3
+- <한 줄씩>
+```
+
+승인에도 첫 줄, "본 것", "안 본 것"을 적는다. 여러 리뷰어가 GitHub 계정 하나를 같이 쓸 수 있으므로 첫 줄에 이름을 적는다.
+
+게시 직전에 head 와 리뷰 목록을 다시 읽는다. 리뷰하는 동안 둘 다 바뀔 수 있다.
 
 ```sh
-# repo 와 pr 을 리뷰할 저장소와 PR 번호로 지정한다.
-snapshot=$(gh api "repos/$repo/pulls/$pr")
-head=$(printf '%s' "$snapshot" | jq -r '.head.sha')
-gh pr diff "$pr" --repo "$repo"
-# 전체 diff 와 소스 문맥을 읽고 검토한 head 를 지정한다.
+gh api "repos/jeong-sik/masc/pulls/$pr" --jq .head.sha
+gh api --paginate "repos/jeong-sik/masc/pulls/$pr/reviews" \
+  --jq '.[] | "\(.submitted_at) \(.state) \(.user.login) \(.commit_id[0:11]) \(.body | split("\n")[0])"'
+```
+
+- head 가 바뀌었으면 게시하지 않고 다시 리뷰한다.
+- 내 계정의 변경 요청이 새로 올라와 있으면, 그 지적이 풀린 것을 확인하기 전에는 승인하지 않는다. 내 승인이 그 변경 요청을 덮는다.
+
+```sh
+# head 는 리뷰를 시작할 때 적어 둔 SHA 다. 게시할 때 다시 읽어 넣지 않는다.
 # 판정문은 쓰기가 되는 작업 폴더의 파일로 쓰고 -F 로 보낸다.
 # -f 와 --raw-field 는 파일을 읽지 않고 "@경로" 글자를 그대로 본문으로 보낸다.
-gh api --method POST "repos/$repo/pulls/$pr/reviews" \
+gh api --method POST "repos/jeong-sik/masc/pulls/$pr/reviews" \
   -f event=APPROVE -f commit_id="$head" -F body=@review.md
 ```
 
-변경 범위가 달라지면 다시 리뷰한다. 소스 검토가 끝나면
-CI를 기다리지 않고 승인한다. 게시 뒤 리뷰 ID·상태·commit_id를
-재조회하고 결과가 불명확하면 기존 효과를 확인한 뒤에만 후속 처리한다.
+`event` 만 바꾸면 변경 요청과 의견도 같은 명령이다. 게시한 뒤 리뷰 ID, 상태, `commit_id` 를 다시 읽는다.
+결과가 불분명하면 이미 올라갔는지 확인한 뒤에만 다시 보낸다.
 
-승인 자격은 GitHub 규칙을 따른다. PR 을 연 계정만 자기 PR 을 승인하지 못한다.
-커밋 author·committer 계정은 승인 자격과 상관없다. 여러 세션이 한 계정으로 커밋하기 때문이다.
-GitHub 리뷰의 commit_id 는 검토한 base·전체 diff 를 증명하지 않는다.
-같은 계정의 이후 정식 승인은 그 계정의 이전 변경 요청을 대체하며 다른 계정의 요청은 남는다.
-같은 GitHub 계정의 Keeper는 별도 공식 계정으로 세지 않는다. 원래 지적이 실제 해결됐는지도 확인한다.
-일반 head에는 Actions API를 읽지 않는다. GitHub 계정 제한 때문에 자기 PR에 공식 APPROVE를 쓸 수 없으면
-독립 리뷰의 결과와 제약을 명시하며 자기 승인을 만들지 않는다.
+### 누가 승인하나
 
-## 스택과 병합
+- PR 을 연 GitHub 계정은 승인하지 못한다. 그 계정의 리뷰는 의견으로 남기고 사정을 적는다. 커밋 author·committer 계정은 상관없다.
+- 그 PR 의 내용(코드, 시험, 워크플로, 문서)을 고친 커밋을 넣은 세션은 승인하지 않는다. 바꾼 내용과 새 head 를 댓글로 남기고 다른 세션에 맡긴다.
+- 같은 계정의 새 승인은 그 계정의 이전 변경 요청을 지운다. 다른 리뷰어가 남긴 지적도 풀린 것을 확인한 뒤 승인한다.
+- 계정 하나를 같이 쓰는 리뷰어 여럿의 승인은 하나로 센다.
 
-먼저 `docs/guides/NATIVE-GITHUB-STACKS.md`를 읽고 REST PR의 `stack`과 Stacks API를 조회한다.
-Native Stack은 맨 위 PR 하나로 스택 전체를 한 번에 병합한다. 개별 PR 리뷰와 스택 전체
-병합 판정을 구분하고 포함된 모든 PR의 현재 head·독립 승인·FAIL/HOLD·변경 요청을 확인한다.
-non-main base만으로 부모 선행 병합이나 수동 retarget을 요구하지 않는다. stack 없는 일반
-브랜치 체인은 부모부터 처리한다. API 오류는 미확인이다. 구성·base·head 변경 뒤에는 다시 검토한다.
+### 다시 리뷰한다
+
+diff 가 바뀐 push 를 하면 GitHub 이 이전 승인을 지운다.
+
+1. 이전 지적마다 현재 head 에서 풀렸는지 확인한다.
+2. 이전 head 와 새 head 의 차이를 읽는다.
+3. 고친 코드를 "순서가 어긋나도 맞는가"에 다시 넣어 본다.
+
+## 스택
+
+Native Stack 은 GitHub 서버에 등록된 PR 묶음이다. `gh stack submit` 이나 `gh stack link` 가 GitHub API 로 만든다.
+base 를 아래층 브랜치로 잡기만 해서는 스택이 되지 않는다. 그건 그냥 브랜치 체인이고, 부모부터 한 층씩 병합된다.
+스택은 **맨 위 PR 로 통째로 한 번에** main 에 들어간다. 한 층씩 병합하지 않는다.
+
+### GitHub API 로 확인한다
+
+브랜치 이름이나 base 로 짐작하지 않는다.
 
 ```sh
-gh api repos/OWNER/REPO/pulls/TOP_PR_NUMBER
-gh api repos/OWNER/REPO/stacks/STACK_NUMBER
+gh api repos/jeong-sik/masc/pulls/<N> --jq .stack            # null 이면 스택이 아니다. 있으면 number, position, size, base
+gh api repos/jeong-sik/masc/stacks/<stack.number>             # 층 목록. 맨 아래층부터 나온다. stack.id 가 아니다
+gh api 'repos/jeong-sik/masc/stacks?pull_request=<N>'         # PR 번호로 스택 찾기
 ```
 
-**Native Stack은 맨 위 PR 하나로 스택 전체를 한 번에
-병합한다. 아래부터 한 층씩 병합하지 않는다.** 스택 전체가 승인된 경우
-`PUT repos/{owner}/{repo}/pulls/{맨 위 PR 번호}/merge-async`에 맨 위 PR의 head를 `sha`로 전달한다.
-스택이 main과 충돌하면 `gh stack rebase`로 스택 전체를 다시 올려 한 번에 push하고, 아래층만 고쳐 push하지 않는다.
-일반 PR은 `gh pr merge --squash --match-head-commit <SHA>`를 쓴다. `--auto`·`--admin`을 쓰지 않는다.
-병합 직전에 구성과 모든 head·리뷰를 다시 읽고 비동기 접수를 완료로 보고하지 않는다.
+- base 가 main 이 아닌 것은 정상이다. 부모를 먼저 병합하라고 하거나 base 를 main 으로 바꾸라고 하지 않는다.
+- API 오류는 "스택이 아니다"가 아니라 "모른다"다.
+- 더 자세한 경우는 `docs/guides/NATIVE-GITHUB-STACKS.md` 에 있다.
+
+### 읽는다
+
+1. 맨 아래층부터 위로 읽는다. 층마다 그 PR 의 diff 만 본다. base 는 바로 아래층이다.
+2. 아래층을 승인하기 전에 위층이 그 코드를 어떻게 부르는지 읽는다.
+3. 맨 위 head 에서 전체 동작을 한 번 따라간다. 아래층이 만든 것을 위층이 실제로 부르는지, 위층이 아래층의 일을 다시 하거나 덮어쓰지 않는지 본다.
+4. `type-check` 와 `dashboard` 검사는 맨 위 PR 에서 돈다. 아래층의 `skipped` 는 실패가 아니다. 대시보드를 바꾼 스택은 맨 위 PR 의 `dashboard` 검사를 읽는다.
+
+### 판정한다
+
+- 층마다 따로 판정한다. 승인은 그 PR 의 현재 head 에 단다.
+- 어느 층의 변경 요청이든 스택 전체를 막는다. 지적은 고쳐야 할 층에 남긴다.
+- 모든 층이 Ready 이고, 층마다 현재 head 에 승인이 있고, 열린 변경 요청이 없으면 자동화가 스택 전체를 병합한다.
+
+승인하기 전에 모든 층의 상태를 읽는다.
+
+```sh
+for pr in $(gh api repos/jeong-sik/masc/stacks/<stack.number> --jq '.pull_requests[].number'); do
+  gh pr view "$pr" --repo jeong-sik/masc --json number,state,isDraft,headRefOid,reviewDecision,reviews \
+    --jq '.headRefOid as $h | "#\(.number) \(.state) draft=\(.isDraft) \(.reviewDecision) head=\([.reviews[] | select(.commit.oid == $h) | "\(.state):\(.author.login)"] | join(","))"'
+done
+```
+
+- 내 승인으로 위 조건이 다 차면 그 승인이 곧 스택 병합이다. "읽는다" 3번을 끝낸 뒤에만 승인한다.
+- 조건이 아직 안 차면 본 층을 바로 승인한다.
+
+### rebase 한다
+
+스택이 main 과 충돌하거나 아래층을 고쳤으면 스택 전체를 다시 올린다. 그 스택의 작성자가 한다.
+
+```sh
+gh stack checkout <스택 번호 또는 PR 번호>   # GitHub 의 스택을 로컬로 가져온다
+gh stack rebase                              # 아래층부터 차례로 다시 올린다. 충돌을 풀면 --continue, 그만두면 --abort
+gh stack push                                # 층마다 --force-with-lease 로 push 한다
+```
+
+- 모든 층을 한 번에 올린다. 아래층만 먼저 push 하지 않는다.
+- `gh stack push` 는 atomic 이 아니다. 거절된 브랜치가 있으면 고친 뒤 다시 실행하고, 모든 층의 head 를 확인한다.
+- main 이나 다른 PR 을 스택 브랜치에 merge 하지 않는다. 필수 검사 `changes` 가 merge 커밋을 거절한다.
+- `--force` 를 쓰지 않는다. `main`, `release/*`, 남의 브랜치에는 force-push 하지 않는다.
+- 충돌은 맨 아래 PR 이 아니라 "stack #N 이 main 과 충돌, 전체 rebase 필요"처럼 스택 단위로 알린다.
+
+### rebase 뒤에 다시 승인한다
+
+모든 층의 head 가 바뀌고, 자동화는 현재 head 에 단 승인만 센다.
+
+```sh
+# 옛 SHA 는 이전 리뷰의 commit_id 에서 얻는다.
+# 옛 base 는 아래층의 옛 head 다. 맨 아래층은 git merge-base origin/main <옛 head> 다.
+git fetch origin <옛 head> <새 head>
+git range-diff <옛 base>..<옛 head> <새 base>..<새 head>
+```
+
+내용이 같은 층은 새 head 를 승인하고 "range-diff 에 내용 변화 없음"을 적는다. 달라진 층은 다시 읽는다.
+
+## 병합
+
+병합은 자동화가 한다. `release/*` 는 자동 병합 대상이 아니다.
+`.github/workflows` 를 바꾼 PR 도 자동으로 병합되지 않는다. 스택은 어느 층이 바꿔도 같다. 결과가 `workflow_merge_needs_human` 이면 사람이 병합한다.
+손으로 병합할 때는 `docs/guides/NATIVE-GITHUB-STACKS.md` 를 따른다.
+
+스택 PR 은 `merge-async` API 로 병합한다. 일반 merge API 는 스택 PR 을 받지 않는다.
+
+```sh
+# 맨 위 PR 하나를 병합하면 아래층이 모두 함께 들어간다.
+gh api --method PUT repos/jeong-sik/masc/pulls/<맨 위 PR>/merge-async -f merge_method=squash -f sha=<맨 위 head>
+gh api repos/jeong-sik/masc/pulls/<맨 위 PR>/merge-async/<details.uuid>   # 접수 결과를 읽는다
+```
+
+- 병합 직전에 스택 구성과 모든 head·리뷰를 다시 읽는다.
+- 접수는 완료가 아니다. `merged` 상태와 병합 커밋을 읽는다. 결과를 읽기 전에는 다시 보내지 않는다.
+- 스택이 아닌 PR 은 `gh pr merge --squash --match-head-commit <SHA>` 를 쓴다.
+- `--auto`·`--admin` 을 쓰지 않는다.
 
 ## Release/Tag 검증
 

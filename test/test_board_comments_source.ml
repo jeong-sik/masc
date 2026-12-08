@@ -298,7 +298,10 @@ let test_restart_keeps_complete_prefix_before_torn_tail base_path =
   Board.reset_global_for_test ()
 
 let test_unknown_rewrite_requires_explicit_recovery_and_reload base_path =
-  let _, post = seed base_path in
+  let seed_store, post = seed base_path in
+  (* A row already on disk is the read piece of the store below; its own
+     append adds the second piece the uncertain rewrite is issued against. *)
+  ignore (require (append seed_store post "row the uncertain store reads"));
   let armed = ref false in
   let io : Fs_compat.private_jsonl_transaction_io_for_testing =
     { before_sync_parent = (fun _ ->
@@ -316,8 +319,8 @@ let test_unknown_rewrite_requires_explicit_recovery_and_reload base_path =
   let pending = match store.comments_source with
     | Board.Comments_unsettled { pending; _ } -> pending
     | _ -> Alcotest.fail "actual published rewrite must retain uncertainty" in
-  (* T6: the write was issued against the appended snapshot, two pieces. *)
-  Alcotest.(check int) "the interrupted write's snapshot holds the append as a piece" 2
+  (* T6: the write was issued against the read piece plus the appended one. *)
+  Alcotest.(check int) "the interrupted write's snapshot holds the read and the append" 2
     (List.length (pieces pending.expected.snapshot.content));
   Alcotest.(check bool) "ordinary reload cannot settle" true
     (Result.is_error (Rows.load_persisted_comments store));

@@ -385,7 +385,7 @@ let confirm_accepted_user_row ~base_dir ~keeper_name ~delivery_key =
     let result =
       let* rows = scan_transcript_rows ~first_line:1 contents in
       let index = empty_provenance_index () in
-      List.iter (add_scanned_provenance index) rows.scanned;
+      let* () = add_scanned_provenances index rows.scanned in
       find_indexed_provenance index ~provenance
     in
     match result with

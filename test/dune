@@ -129,6 +129,7 @@
 (include stanzas/test_server_login_http.inc)
 (include stanzas/test_github_oauth.inc)
 (include stanzas/test_keeper_chat_store_announces.inc)
+(include stanzas/test_keeper_chat_store_index_sidecar.inc)
 (include stanzas/test_keeper_chat_store_transcript_index.inc)
 (include stanzas/test_keeper_composite_cleared_before_announce.inc)
 (include stanzas/test_runtime_blocker_classification.inc)

@@ -78,6 +78,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Mutation", "saveKeeperGroup", Masc_domain.CanAdmin)
   ; ("Mutation", "deleteKeeperGroup", Masc_domain.CanAdmin)
   ; ("Mutation", "setKeeperGroup", Masc_domain.CanAdmin)
+  ; ("Mutation", "generateLaneCover", Masc_domain.CanAdmin)
   ]
 
 (* ------------------------------------------------------------------------- *)
@@ -5969,6 +5970,14 @@ let patchbay_query_field, patchbay_mutation_fields =
       Result.map
         (fun live -> live.workspace_config)
         (authorize_entry ctx ~parent:"Mutation" ~field:"setKeeperGroup"))
+    ~authorize_cover_generate:(fun ctx ->
+      Result.map
+        (fun live -> live.workspace_config)
+        (authorize_entry ctx ~parent:"Mutation" ~field:"generateLaneCover"))
+
+let with_lane_cover_generator_for_test ~is_available ~generate f =
+  Graphql_patchbay.with_lane_cover_generator_for_test
+    { is_available; generate } f
 
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"

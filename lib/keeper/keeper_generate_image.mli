@@ -49,6 +49,23 @@ val validate_remote_download_url : string -> (unit, string) result
 (** Guard remote image URL fetches against non-HTTPS schemes, missing hosts,
     and loopback/private literal addresses. *)
 
+val handle_with_outcome_for_owner
+  :  ?base_path:string
+  -> ?active_runtime:Runtime_instance.t
+  -> ?candidates:Runtime_agent.image_generator_target list
+  -> ?generate_endpoint:endpoint_generate_fn
+  -> ?complete_in_turn:Keeper_provider_subcall.complete_fn
+  -> ?fetch_remote_url:remote_fetch_fn
+  -> ?sw:Eio.Switch.t
+  -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> ?net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  -> owner_name:string
+  -> args:Yojson.Safe.t
+  -> unit
+  -> Keeper_tool_execution.t
+(** Same contract as {!handle_with_outcome} keyed directly by attachment/log
+    [owner_name] for operator-level callers without a Keeper meta record. *)
+
 val handle_with_outcome
   :  ?base_path:string
   -> ?active_runtime:Runtime_instance.t

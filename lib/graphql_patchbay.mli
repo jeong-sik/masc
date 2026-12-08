@@ -19,6 +19,17 @@
 
     Blocking filesystem work runs inside {!Domain_pool_ref.submit_io_or_inline}. *)
 
+type lane_cover_generator = {
+  is_available : unit -> bool;
+  generate :
+    base_path:string -> prompt:string -> (string * string, string) result;
+}
+
+val with_lane_cover_generator_for_test :
+  lane_cover_generator -> (unit -> 'a) -> 'a
+(** Temporarily override the process-level lane cover image generator while
+    executing a callback, restoring the previous override via [Fun.protect]. *)
+
 val make_fields :
   authorize_read:
     ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
@@ -30,9 +41,11 @@ val make_fields :
   authorize_group_delete:('ctx -> (Workspace_utils.config, string) result) ->
   authorize_keeper_group_assign:
     ('ctx -> (Workspace_utils.config, string) result) ->
+  authorize_cover_generate:
+    ('ctx -> (Workspace_utils.config, string) result) ->
   ('ctx, unit) Graphql.Schema.field * ('ctx, unit) Graphql.Schema.field list
-(** Construct the [Query.patchbay] field and the five [Mutation] fields
+(** Construct the [Query.patchbay] field and the six [Mutation] fields
     ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
-    [setKeeperGroup]).
+    [setKeeperGroup], [generateLaneCover]).
     Must be invoked exactly once at top level when constructing the schema so
     every [Graphql.Schema.add_type] union registration executes once. *)

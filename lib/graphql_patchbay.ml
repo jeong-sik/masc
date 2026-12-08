@@ -226,12 +226,29 @@ type snapshot_view = {
   goal_throughput : goal_throughput_view;
   state_error : string option;
   configured_keeper_names : string list;
+  ai_cover_available : bool;
 }
 
 type group_has_members_view = {
   conflict_group_id : string;
   conflict_members : string list;
 }
+
+type lane_cover_generator = {
+  is_available : unit -> bool;
+  generate :
+    base_path:string -> prompt:string -> (string * string, string) result;
+}
+
+type generate_cover_success_view = {
+  cover_url : string;
+  runtime_id : string;
+}
+
+type generate_cover_outcome =
+  | Generate_cover_ok of generate_cover_success_view
+  | Generate_cover_unavailable of string
+  | Generate_cover_validation_failure of string
 
 type save_patch_outcome =
   | Save_patch_ok of patch_view
@@ -328,6 +345,11 @@ let json_assoc_opt = function
 let json_string_opt = function
   | `String s -> Some s
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+      None
+
+let json_bool_opt = function
+  | `Bool b -> Some b
+  | `Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _ ->
       None
 
 let json_list_opt = function
@@ -1198,7 +1220,248 @@ let load_snapshot ~(config : Workspace_utils.config)
     state_error =
       Option.map (sanitize_host_paths ~base_path ~config_root ~access) state_error;
     configured_keeper_names = configured_keepers;
+    ai_cover_available =
+      is_operator_access access
+      &&
+      (try (active_lane_cover_generator ()).is_available () with
+       | Eio.Cancel.Cancelled _ as exn -> raise exn
+       | _ -> false);
   }
+
+(* ------------------------------------------------------------------------- *)
+(* Credit-aware live AI lane cover generator                                 *)
+(* ------------------------------------------------------------------------- *)
+
+let default_has_image_generator () =
+  try Runtime_agent.image_generator_candidates () <> [] with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | _ -> false
+
+let parse_cover_execution_outcome (exec : Keeper_tool_execution.t) :
+    (string * string, string) result =
+  let ( let* ) = Result.bind in
+  match exec.disposition with
+  | Tool_result.Completed _ ->
+      let* json =
+        Safe_ops.parse_json_safe ~context:"keeper_generate_image"
+          exec.raw_output
+      in
+      let* fields =
+        match json_assoc_opt json with
+        | Some f -> Ok f
+        | None -> Error "image generator returned non-object payload"
+      in
+      let* () =
+        match Option.bind (json_field "ok" fields) json_bool_opt with
+        | Some true -> Ok ()
+        | Some false | None ->
+            let detail =
+              match Option.bind (json_field "detail" fields) json_string_opt with
+              | Some s when not (String.equal (String.trim s) "") -> s
+              | Some _ | None -> (
+                  match
+                    Option.bind (json_field "error" fields) json_string_opt
+                  with
+                  | Some s when not (String.equal (String.trim s) "") -> s
+                  | Some _ | None -> "image_generation_failed")
+            in
+            Error detail
+      in
+      let* raw_att_id =
+        match
+          Option.bind (json_field "attachment_id" fields) json_string_opt
+        with
+        | Some s -> Ok s
+        | None -> Error "image generator payload missing attachment_id"
+      in
+      let* att_id = Attachment_store.parse_id raw_att_id in
+      let cover_url = Attachment_store.url_of_id att_id in
+      let* () =
+        if String.starts_with ~prefix:"/api/v1/attachments/" cover_url then
+          Ok ()
+        else Error "invalid generated attachment url"
+      in
+      let runtime_id =
+        match Option.bind (json_field "runtime_id" fields) json_string_opt with
+        | Some s when not (String.equal (String.trim s) "") -> s
+        | Some _ | None -> "unknown"
+      in
+      Ok (cover_url, runtime_id)
+  | Tool_result.Failed _ ->
+      let detail =
+        match
+          Safe_ops.parse_json_safe ~context:"keeper_generate_image"
+            exec.raw_output
+        with
+        | Ok (`Assoc fields) -> (
+            match Option.bind (json_field "error" fields) json_string_opt with
+            | Some code when not (String.equal (String.trim code) "") -> (
+                match
+                  Option.bind (json_field "detail" fields) json_string_opt
+                with
+                | Some msg when not (String.equal (String.trim msg) "") ->
+                    code ^ ": " ^ msg
+                | Some _ | None -> code)
+            | Some _ | None -> exec.raw_output)
+        | Ok
+            ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
+            | `List _ )
+        | Error _ ->
+            exec.raw_output
+      in
+      let trimmed = String.trim detail in
+      Error
+        (if String.equal trimmed "" then "image_generation_failed" else trimmed)
+  | Tool_result.Deferred _ -> Error "image_generation_deferred"
+
+let default_generate_lane_cover ~base_path ~prompt :
+    (string * string, string) result =
+  match (Eio_context.get_net_opt (), Eio_context.get_clock_opt ()) with
+  | None, _ | _, None -> Error "no_image_generator_available"
+  | Some net, Some clock -> (
+      if not (default_has_image_generator ()) then
+        Error "no_image_generator_available"
+      else
+        match Eio_guard.execution_context () with
+        | Eio_guard.Non_eio -> Error "no_image_generator_available"
+        | Eio_guard.Eio_fiber -> (
+            try
+              let exec =
+                Eio.Switch.run @@ fun sw ->
+                Keeper_generate_image.handle_with_outcome_for_owner ~base_path
+                  ~sw ~clock ~net ~owner_name:"patchbay-cover"
+                  ~args:
+                    (`Assoc
+                      [ ("prompt", `String prompt)
+                      ; ("aspect_ratio", `String "4:3")
+                      ; ("count", `Int 1)
+                      ])
+                  ()
+              in
+              parse_cover_execution_outcome exec
+            with
+            | Eio.Cancel.Cancelled _ as exn -> raise exn
+            | exn -> Error (Printexc.to_string exn)))
+
+let default_lane_cover_generator : lane_cover_generator =
+  {
+    is_available = default_has_image_generator;
+    generate = default_generate_lane_cover;
+  }
+
+let lane_cover_generator_override : lane_cover_generator option Atomic.t =
+  Atomic.make None
+
+let active_lane_cover_generator () =
+  match Atomic.get lane_cover_generator_override with
+  | Some gen -> gen
+  | None -> default_lane_cover_generator
+
+let with_lane_cover_generator_for_test (gen : lane_cover_generator) f =
+  let prev = Atomic.exchange lane_cover_generator_override (Some gen) in
+  Fun.protect
+    ~finally:(fun () -> Atomic.set lane_cover_generator_override prev)
+    f
+
+let sanitize_prompt_fragment raw =
+  let buf = Buffer.create (String.length raw) in
+  let prev_space = ref true in
+  String.iter
+    (fun ch ->
+      let code = Char.code ch in
+      if code < 0x20 || code = 0x7f || ch = '`' || ch = '"' || ch = '\'' then (
+        if not !prev_space then begin
+          Buffer.add_char buf ' ';
+          prev_space := true
+        end)
+      else if ch = ' ' then (
+        if not !prev_space then begin
+          Buffer.add_char buf ' ';
+          prev_space := true
+        end)
+      else begin
+        Buffer.add_char buf ch;
+        prev_space := false
+      end)
+    raw;
+  String.trim (Buffer.contents buf)
+
+let archetype_motif_phrase = function
+  | Some Lane_goal -> "concentric target goal campaign"
+  | Some Lane_pipeline -> "modular multi-stage pipeline bus"
+  | Some Lane_watch -> "precision radar telemetry watch"
+  | Some Lane_solo -> "minimal solo craft workbench"
+  | None -> "modular architectural workflow composition"
+
+let build_lane_cover_prompt ~title ~archetype ~topic =
+  let clean_title = sanitize_prompt_fragment title in
+  let motif = archetype_motif_phrase archetype in
+  let focus_clause =
+    match topic with
+    | None -> ""
+    | Some t ->
+        let clean_topic = sanitize_prompt_fragment t in
+        if String.equal clean_topic "" then "" else "; focus: " ^ clean_topic
+  in
+  Printf.sprintf
+    "Minimalist 4:3 isometric architectural product illustration in the style \
+     of Dieter Rams, Braun, Teenage Engineering, and Swiss Bauhaus. Matte \
+     mineral off-white and charcoal paper ground with soft studio ambient \
+     shadow, one restrained vermilion or brass accent, bold silhouette legible \
+     at thumbnail size. Subject motif: %s; theme: %s%s. Strictly zero text, no \
+     letters, no words, no numbers, no labels, no logos, no watermarks."
+    motif clean_title focus_clause
+
+let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype
+    ~topic : generate_cover_outcome =
+  let trimmed_title = String.trim title in
+  if String.equal trimmed_title "" then
+    Generate_cover_validation_failure "title must not be empty"
+  else if String.length trimmed_title > 160 then
+    Generate_cover_validation_failure "title must be at most 160 bytes"
+  else
+    let topic_res =
+      match topic with
+      | None -> Ok None
+      | Some raw ->
+          let t = String.trim raw in
+          if String.length t > 64 then
+            Error "topic must be at most 64 bytes"
+          else if String.equal t "" then Ok None
+          else Ok (Some t)
+    in
+    match topic_res with
+    | Error msg -> Generate_cover_validation_failure msg
+    | Ok valid_topic -> (
+        let gen = active_lane_cover_generator () in
+        let available =
+          try gen.is_available () with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | _ -> false
+        in
+        if not available then
+          Generate_cover_unavailable "no_image_generator_available"
+        else
+          let prompt =
+            build_lane_cover_prompt ~title:trimmed_title ~archetype
+              ~topic:valid_topic
+          in
+          let config_root = config_root_of config in
+          let scrub reason =
+            sanitize_host_paths ~base_path:config.base_path ~config_root
+              ~access:Lane_addon_sources.Keeper_runtime reason
+          in
+          match gen.generate ~base_path:config.base_path ~prompt with
+          | Ok (cover_url, runtime_id) ->
+              if
+                String.starts_with ~prefix:"/api/v1/attachments/" cover_url
+                && not (String.equal (String.trim runtime_id) "")
+              then Generate_cover_ok { cover_url; runtime_id }
+              else Generate_cover_unavailable "invalid generated attachment url"
+          | Error reason -> Generate_cover_unavailable (scrub reason)
+          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+          | exception exn ->
+              Generate_cover_unavailable (scrub (Printexc.to_string exn)))
 
 (* ------------------------------------------------------------------------- *)
 (* Mutation handlers                                                         *)
@@ -1618,6 +1881,8 @@ let make_fields (type ctx)
     ~(authorize_group_write : ctx -> (Workspace_utils.config, string) result)
     ~(authorize_group_delete : ctx -> (Workspace_utils.config, string) result)
     ~(authorize_keeper_group_assign :
+       ctx -> (Workspace_utils.config, string) result)
+    ~(authorize_cover_generate :
        ctx -> (Workspace_utils.config, string) result) :
     (ctx, unit) Schema.field * (ctx, unit) Schema.field list =
   let member_status_typ =
@@ -1650,6 +1915,13 @@ let make_fields (type ctx)
   in
   let lane_archetype_typ =
     Schema.enum "PatchbayLaneArchetype"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (lane_archetype_name v) ~value:v)
+           all_of_lane_archetype)
+  in
+  let lane_archetype_arg_typ =
+    Arg.enum "PatchbayLaneArchetype"
       ~values:
         (List.map
            (fun v -> Schema.enum_value (lane_archetype_name v) ~value:v)
@@ -2113,6 +2385,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.configured_keeper_names)
+        ; Schema.field "aiCoverAvailable"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.ai_cover_available)
         ]
   in
   (* Mutation union member object types *)
@@ -2308,6 +2584,53 @@ let make_fields (type ctx)
     Schema.add_type set_keeper_group_result_typ
       keeper_group_validation_failure_typ
   in
+  let generate_lane_cover_success_typ =
+    Schema.obj "GenerateLaneCoverSuccess"
+      ~fields:
+        [ Schema.field "coverUrl"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (v : generate_cover_success_view) -> v.cover_url)
+        ; Schema.field "runtimeId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (v : generate_cover_success_view) -> v.runtime_id)
+        ]
+  in
+  let lane_cover_generator_unavailable_typ =
+    Schema.obj "LaneCoverGeneratorUnavailable"
+      ~fields:
+        [ Schema.field "reason"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (reason : string) -> reason)
+        ]
+  in
+  let lane_cover_validation_failure_typ =
+    Schema.obj "LaneCoverValidationFailure"
+      ~fields:
+        [ Schema.field "reason"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (reason : string) -> reason)
+        ]
+  in
+  let generate_lane_cover_result_typ :
+      (ctx, [ `GenerateLaneCoverResult ]) Schema.abstract_typ =
+    Schema.union "GenerateLaneCoverResult"
+  in
+  let generate_cover_as_success =
+    Schema.add_type generate_lane_cover_result_typ
+      generate_lane_cover_success_typ
+  in
+  let generate_cover_as_unavailable =
+    Schema.add_type generate_lane_cover_result_typ
+      lane_cover_generator_unavailable_typ
+  in
+  let generate_cover_as_validation_failure =
+    Schema.add_type generate_lane_cover_result_typ
+      lane_cover_validation_failure_typ
+  in
   let query_field =
     Schema.io_field "patchbay"
       ~typ:(Schema.non_null snapshot_typ)
@@ -2435,6 +2758,28 @@ let make_fields (type ctx)
                     set_group_as_profile_not_found missing_keeper
                 | Set_group_validation_failure reason ->
                     set_group_as_validation_failure reason))
+    ; Schema.io_field "generateLaneCover"
+        ~typ:(Schema.non_null generate_lane_cover_result_typ)
+        ~args:
+          Arg.
+            [ arg "archetype" ~typ:lane_archetype_arg_typ
+            ; arg "title" ~typ:(non_null string)
+            ; arg "topic" ~typ:string
+            ]
+        ~resolve:(fun info () archetype title topic ->
+          match authorize_cover_generate info.ctx with
+          | Error msg -> Error msg
+          | Ok config ->
+              (* Runs on the caller Eio fiber because Eio.Switch.run + net/clock
+                 require an active Eio context; non-Eio callers return
+                 LaneCoverGeneratorUnavailable gracefully. *)
+              Ok
+                (match generate_lane_cover ~config ~title ~archetype ~topic with
+                | Generate_cover_ok view -> generate_cover_as_success view
+                | Generate_cover_unavailable reason ->
+                    generate_cover_as_unavailable reason
+                | Generate_cover_validation_failure reason ->
+                    generate_cover_as_validation_failure reason))
     ]
   in
   (query_field, mutation_fields)

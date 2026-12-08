@@ -4072,7 +4072,9 @@ let test_patchbay_rbac_and_get_mutation_rejection () =
      && has_perm "Mutation" "savePatch" Masc_domain.CanBroadcast
      && has_perm "Mutation" "deletePatch" Masc_domain.CanBroadcast
      && has_perm "Mutation" "saveKeeperGroup" Masc_domain.CanAdmin
-     && has_perm "Mutation" "deleteKeeperGroup" Masc_domain.CanAdmin);
+     && has_perm "Mutation" "deleteKeeperGroup" Masc_domain.CanAdmin
+     && has_perm "Mutation" "setKeeperGroup" Masc_domain.CanAdmin
+     && has_perm "Mutation" "generateLaneCover" Masc_domain.CanAdmin);
   let ps_id =
     id_or_fail "ps_id"
       (Authz_types.Permission_set_id.of_string "ps-read-only-patchbay")
@@ -4463,6 +4465,164 @@ let test_patchbay_archetype_and_cover_roundtrip () =
         "deletePatch does not create stray config_root" false
         (Sys.file_exists fresh_root))
 
+let test_patchbay_ai_cover_generation () =
+  with_workspace @@ fun ~base_path ~config ->
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let gen_mutation =
+    {|mutation($title: String!, $archetype: PatchbayLaneArchetype, $topic: String) {
+        generateLaneCover(archetype: $archetype, title: $title, topic: $topic) {
+          __typename
+          ... on GenerateLaneCoverSuccess { coverUrl runtimeId }
+          ... on LaneCoverGeneratorUnavailable { reason }
+          ... on LaneCoverValidationFailure { reason }
+        }
+      }|}
+  in
+  let avail_query = "{ patchbay { aiCoverAvailable } }" in
+  let query_avail caller =
+    exec_ok ~config ~caller ~allow_mutations:false avail_query
+    |> gql_member "data" |> gql_member "patchbay"
+    |> gql_member "aiCoverAvailable" |> gql_bool
+  in
+  let sample_url =
+    "/api/v1/attachments/att_" ^ String.make 64 'a'
+  in
+  let captured_prompt = ref "" in
+  (* 1. With available stub generator: worker still sees false and is denied mutation;
+        admin sees true, validates title/topic, sanitizes prompt, and succeeds. *)
+  Graphql_api.with_lane_cover_generator_for_test
+    ~is_available:(fun () -> true)
+    ~generate:(fun ~base_path:_ ~prompt ->
+      captured_prompt := prompt;
+      Ok (sample_url, "gemini-image"))
+    (fun () ->
+      Alcotest.(check bool)
+        "worker sees aiCoverAvailable=false even when generator is ready" false
+        (query_avail worker);
+      let worker_denied =
+        exec_ok ~config ~caller:worker ~allow_mutations:true
+          ~variables_json:(`Assoc [ ("title", `String "IT Studio") ])
+          gen_mutation
+      in
+      Alcotest.(check bool)
+        "worker denied Mutation.generateLaneCover (CanAdmin)" true
+        (List.length (gql_list (gql_member "errors" worker_denied)) >= 1);
+      Alcotest.(check bool)
+        "admin sees aiCoverAvailable=true" true (query_avail admin);
+      let blank_res =
+        exec_ok ~config ~caller:admin ~allow_mutations:true
+          ~variables_json:(`Assoc [ ("title", `String "   ") ])
+          gen_mutation
+        |> gql_member "data" |> gql_member "generateLaneCover"
+      in
+      Alcotest.(check string)
+        "blank title -> LaneCoverValidationFailure" "LaneCoverValidationFailure"
+        (gql_string (gql_member "__typename" blank_res));
+      let long_title_res =
+        exec_ok ~config ~caller:admin ~allow_mutations:true
+          ~variables_json:(`Assoc [ ("title", `String (String.make 161 'x')) ])
+          gen_mutation
+        |> gql_member "data" |> gql_member "generateLaneCover"
+      in
+      Alcotest.(check string)
+        "overlong title -> LaneCoverValidationFailure"
+        "LaneCoverValidationFailure"
+        (gql_string (gql_member "__typename" long_title_res));
+      let long_topic_res =
+        exec_ok ~config ~caller:admin ~allow_mutations:true
+          ~variables_json:
+            (`Assoc
+              [ ("title", `String "Valid")
+              ; ("topic", `String (String.make 65 't'))
+              ])
+          gen_mutation
+        |> gql_member "data" |> gql_member "generateLaneCover"
+      in
+      Alcotest.(check string)
+        "overlong topic -> LaneCoverValidationFailure"
+        "LaneCoverValidationFailure"
+        (gql_string (gql_member "__typename" long_topic_res));
+      let ok_res =
+        exec_ok ~config ~caller:admin ~allow_mutations:true
+          ~variables_json:
+            (`Assoc
+              [ ("title", `String "Release `Ops`\n\"Pipe\"")
+              ; ("archetype", `String "PIPELINE")
+              ; ("topic", `String "code'deploy")
+              ])
+          gen_mutation
+        |> gql_member "data" |> gql_member "generateLaneCover"
+      in
+      Alcotest.(check string)
+        "admin generateLaneCover succeeds" "GenerateLaneCoverSuccess"
+        (gql_string (gql_member "__typename" ok_res));
+      Alcotest.(check string)
+        "coverUrl preserved" sample_url
+        (gql_string (gql_member "coverUrl" ok_res));
+      Alcotest.(check string)
+        "runtimeId preserved" "gemini-image"
+        (gql_string (gql_member "runtimeId" ok_res));
+      Alcotest.(check bool)
+        "prompt strips newlines, backticks, and quotes" false
+        (String.contains !captured_prompt '\n'
+         || String.contains !captured_prompt '`'
+         || String.contains !captured_prompt '"'
+         || String.contains !captured_prompt '\''));
+  (* 2. No configured image generator -> aiCoverAvailable=false and graceful unavailable. *)
+  Graphql_api.with_lane_cover_generator_for_test
+    ~is_available:(fun () -> false)
+    ~generate:(fun ~base_path:_ ~prompt:_ ->
+      Alcotest.fail "generate should not run when unavailable")
+    (fun () ->
+      Alcotest.(check bool)
+        "admin sees aiCoverAvailable=false when unconfigured" false
+        (query_avail admin);
+      let unavail_res =
+        exec_ok ~config ~caller:admin ~allow_mutations:true
+          ~variables_json:(`Assoc [ ("title", `String "Release") ])
+          gen_mutation
+        |> gql_member "data" |> gql_member "generateLaneCover"
+      in
+      Alcotest.(check string)
+        "no generator -> LaneCoverGeneratorUnavailable"
+        "LaneCoverGeneratorUnavailable"
+        (gql_string (gql_member "__typename" unavail_res)));
+  (* 3. Quota exhaustion error returns graceful LaneCoverGeneratorUnavailable (HTTP 200)
+        and scrubs raw host base_path. *)
+  Graphql_api.with_lane_cover_generator_for_test
+    ~is_available:(fun () -> true)
+    ~generate:(fun ~base_path:_ ~prompt:_ ->
+      Error (Printf.sprintf "quota_exhausted at %s/cache" base_path))
+    (fun () ->
+      let resp =
+        Graphql_api.handle_query ~config ~caller:admin ~allow_mutations:true
+          ~variables_json:(`Assoc [ ("title", `String "Campaign") ])
+          ~query:gen_mutation ()
+      in
+      Alcotest.(check bool) "HTTP 200 on quota_exhausted" true (resp.status = `OK);
+      let quota_res =
+        Yojson.Safe.from_string resp.body
+        |> gql_member "data" |> gql_member "generateLaneCover"
+      in
+      Alcotest.(check string)
+        "quota error -> LaneCoverGeneratorUnavailable"
+        "LaneCoverGeneratorUnavailable"
+        (gql_string (gql_member "__typename" quota_res));
+      let reason = gql_string (gql_member "reason" quota_res) in
+      let contains_substr ~needle text =
+        let nlen = String.length needle and tlen = String.length text in
+        let rec loop i =
+          if i > tlen - nlen then false
+          else if String.equal (String.sub text i nlen) needle then true
+          else loop (i + 1)
+        in
+        nlen > 0 && loop 0
+      in
+      Alcotest.(check bool)
+        "quota reason scrubs raw host base_path" false
+        (contains_substr ~needle:base_path reason))
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -4571,5 +4731,7 @@ let () =
             `Quick test_patchbay_cable_activity_and_set_keeper_group
         ; test_case "patch archetype/cover round-trip, validation, and lock-safe delete"
             `Quick test_patchbay_archetype_and_cover_roundtrip
+        ; test_case "aiCoverAvailable and generateLaneCover RBAC, validation, stubbed gen, quota fallback"
+            `Quick test_patchbay_ai_cover_generation
         ] )
     ]

@@ -153,6 +153,14 @@ val validate_document :
 
 (** {1 Request entry points} *)
 
+val with_lane_cover_generator_for_test :
+  is_available:(unit -> bool) ->
+  generate:(base_path:string -> prompt:string -> (string * string, string) result) ->
+  (unit -> 'a) ->
+  'a
+(** Temporarily override the Patchbay lane cover image generator for offline
+    tests, restoring the previous override via [Fun.protect]. *)
+
 val handle_query :
   config:Workspace.config ->
   ?caller:Auth_gate.authenticated ->

@@ -7,7 +7,7 @@ updated: 2026-12-08
 author: claude
 supersedes: []
 superseded_by: null
-related: ["curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line", "runtime-and-infra-screens-lead-with-counts-and-spend", "exact-lane-walks-one-slot-list", "exact-lane-waits-for-a-stated-reset", "exact-request-skips-a-slot-that-refused-its-input", "0517"]
+related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-first-class-modules-across-bays", "curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line", "runtime-and-infra-screens-lead-with-counts-and-spend", "exact-lane-walks-one-slot-list", "exact-lane-waits-for-a-stated-reset", "exact-request-skips-a-slot-that-refused-its-input", "0517"]
 ---
 
 # lane 호출은 값 계단을 보고 크기를 정하고, 쓴 돈을 남긴다
@@ -163,9 +163,19 @@ provider 는 크레딧 소진을 타입으로 주지 않는다. 메시지 문구
 - **Q2. 값 계단을 어디부터 쓸까?** — 정함(운영자, 2026-12-08).
   - 큐레이터 요청 크기에 먼저 쓴다.
   - molt 기준과 briefing 은 4.2(a) 캐시 측정 뒤에 다시 정한다.
-- **Q3. slot 의 거절을 가르는 규칙을 어디에 둘까?** — 열림. 운영자가 검토 중이다.
-  - 후보는 셋이다. 큐레이터와 exact lane, Add-on exact lane 까지, 그리고 이 판단을 core 밖의 Add-on 으로 두는 길이다.
-  - Add-on exact lane 은 따로 걷는다(`lib/server/server_lane_addon_exact.ml`). 그 걸음은 자리도 잡지 않고 slot 을 쉬게 하지도 않는다.
+- **Q3. slot 의 거절을 가르는 규칙을 어디에 둘까?** — 방향 정함(운영자, 2026-12-08): 확장을 생각해 패치베이 방식으로 둔다. 세부는 열림.
+  - 걷는 코드 셋(큐레이터, exact lane, Add-on exact lane)에 같은 규칙을 세 번 쓰지 않는다. Add-on exact lane 의 걸음(`lib/server/server_lane_addon_exact.ml`)은 지금 자리도 잡지 않고 slot 을 쉬게 하지도 않는다.
+  - 그림은 이렇다.
+    - lane 걸음이 slot 결과를 `Tap Out` 으로 낸다. 예: `lane:<lane_id>.out.slot_refused`. 원문 대신 거절 증거를 가리키는 `Payload_ref` 를 싣는다(RFC a-patch-cable-connects-named-jacks-across-modules §3).
+    - 판단은 모듈이 한다. Utility 나 Add-on 이 「같은 slot 이 서로 겹치지 않는 두 요청을 `Unsized` 로 거절」을 보고 `out.slot_unavailable` 을 낸다.
+    - lane 은 `in.rest_slot` 잭으로 받고, 쉬게 하는 일은 자리를 가진 lane 이 한다.
+    - 같은 잭에 다른 판단 모듈을 꽂을 수 있다. Q4 의 돈 한도를 다시 볼 때나 값 계단에 따라 slot 을 고를 때가 그 예다.
+  - 이 방향이 요구하는 것.
+    - 패치베이 모듈 우주(닫힌 합 `module_addr`)에 `lane:<lane_id>` 를 더한다. 패치베이 RFC 의 개정이다.
+    - 걷는 코드 셋이 같은 잭을 내야 한다. 걸음을 하나로 모으는 RFC(ACP 한 번 답하기와 slot 걷기)와 같이 가거나 그것이 먼저다.
+  - 열린 것.
+    - 비동기 `Tap Out` 으로 충분한가, 동기 `Insert`(예: `before_slot_visit`)가 필요한가. 같은 패스의 다음 요청 전에 slot 을 빼려면 `Insert` 가 맞다. `Insert` 는 `operator_authority = true` 가 필요하다(패치베이 RFC §4.2).
+    - 판단 모듈을 기본으로 꽂아 둘지, 운영자가 꽂을 때만 켤지.
 - **Q4. 돈의 한도를 Gate 로 둘까?** — 정함(운영자, 2026-12-08). 두지 않는다.
   - 4.1 의 칸으로 「지금 속도로 남은 날」을 보이고, 운영자가 정한다.
   - Gate 는 수치가 쌓인 뒤 다시 본다.
@@ -181,9 +191,9 @@ provider 는 크레딧 소진을 타입으로 주지 않는다. 메시지 문구
 ## 8. 단계
 
 1. L1: 4.1 지출 칸. 다른 판단의 근거다.
-2. L2: 4.4 거절 가르기. 큐레이터의 헛걸음을 멈춘다.
+2. L2: 4.4 거절 가르기. 큐레이터의 헛걸음을 멈춘다. 패치베이 방식(Q3)이라 `lane:` 모듈과 걸음 통합이 먼저 필요하다.
 3. L3: 4.2(a) 측정, 결과에 따라 캐시 적용.
 4. L4: 4.3 값 계단 선언과 크기 규칙.
 5. L5: 4.5 의 「남은 날」 표시, 4.6 의 미리보기 경고.
 
-L2 는 Q3 이 정해질 때까지 시작하지 않는다.
+L1 은 RFC 리뷰 뒤에 시작한다(운영자, 2026-12-08). L2 는 Q3 의 열린 것이 정해질 때까지 시작하지 않는다.

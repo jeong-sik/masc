@@ -16,11 +16,15 @@
 (** Why an image goes as a handle. *)
 type reason =
   | Ended_turn  (** The image is in an atom of a turn that ended. *)
+  | Same_as of { tool_use_id : string option }
+      (** An earlier message of the request carries the same image as pixels:
+          in the result of this tool call, or in a message body ([None]). *)
 
 val handle_text : reason -> media_type:string -> Agent_core.History.stored -> string
 (** [[image sha256=<hex> media_type=<type> bytes=<n> ended_turn; keeper_image_read
     artifact=<hex>]]: the facts of the image, why it is not pixels, and the
-    call that opens it again. *)
+    call that opens it again. {!Same_as} writes [same_as], followed by
+    [tool_use_id=<id>] when it names a result. *)
 
 (** Whether the tools a turn can run include [keeper_image_read], the reader a
     handle names. A tool loaded on demand counts: the model can load it. *)
@@ -38,9 +42,10 @@ val image_reader_of_tools : Agent_core.Tool.t list -> image_reader
 type policy =
   | Every_image_as_pixels
   | Images_as_handles
-      (** The images of turns that ended go as handles. Chosen only when the
-          request's runtime takes its images as pixels and the turn offers
-          [keeper_image_read]. *)
+      (** The images of turns that ended go as handles ({!ended_turns}), and
+          then an image already carried as pixels goes as a handle where it
+          comes again ({!repeats}). Chosen only when the request's runtime
+          takes its images as pixels and the turn offers [keeper_image_read]. *)
 
 val ended_turns : before:int -> Agent_core.Types.message list -> Agent_core.Types.message list
 (** Every [Image] block with a [Stored] source in an atom below [before], in a
@@ -51,3 +56,17 @@ val ended_turns : before:int -> Agent_core.Types.message list -> Agent_core.Type
     images. A [Url] or [File_id] source names no bytes and stays an image.
     Messages and blocks with nothing to replace are returned physically
     unchanged, so a bound [ToolUse] occurrence keeps its identity. Pure. *)
+
+val repeats :
+  is_transmitted:(int -> bool) -> Agent_core.Types.message list -> Agent_core.Types.message list
+(** Walk the messages the request transmits ([is_transmitted] of a message's
+    index in this list) from the front. An [Image] block with a [Stored]
+    source whose SHA-256 and media type an earlier transmitted block already
+    carries as pixels becomes a [Text] block holding its {!handle_text} with
+    {!Same_as}, naming the tool result of those first pixels. Each decision
+    reads only earlier messages, so a message appended later changes none
+    before it. Run after {!ended_turns}: an image that went as a handle is not
+    pixels, so an image of a turn that ended counts for nothing and its first
+    return in the running turn goes as pixels. A message that is not
+    transmitted is left as it is and counts for nothing. Physically unchanged
+    when nothing repeats. Pure. *)

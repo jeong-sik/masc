@@ -1861,7 +1861,10 @@ let compose_carried_model_input_internal
   in
   (* The images of turns that ended go as handles below the same boundary as
      the results of those turns ([finished_boundary]), whatever their size and
-     on every request of the turn, a size refusal's resend included. This runs
+     on every request of the turn, a size refusal's resend included. Then an
+     image the request already carries as pixels goes as a handle where it
+     comes again, among the messages it transmits ([is_transmitted]); after
+     the first step only the running turn has pixels to repeat. This runs
      before the plan, so the window measures the handles. The plan leaves a
      handle as it is: a marker would carry a 64-character address and the
      first 200 bytes of the handle, which is longer than the handle. *)
@@ -1872,6 +1875,7 @@ let compose_carried_model_input_internal
       Keeper_model_input_image_handle.ended_turns
         ~before:(finished_boundary ~held_window ~start ~atom_count:history_atom_count ~turn_boundary)
         messages
+      |> Keeper_model_input_image_handle.repeats ~is_transmitted
   in
   (* The resend that answers a size refusal demotes every atom of the refused
      request with the completed arguments the attempt bound: the resend is the

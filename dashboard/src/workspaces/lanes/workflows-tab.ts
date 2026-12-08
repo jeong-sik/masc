@@ -1,6 +1,5 @@
 import { html } from '../../lib/html'
 import {
-  Fragment,
   Suspense,
   type Dispatch,
   type MouseEvent as ReactMouseEvent,
@@ -1351,7 +1350,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 type="button"
                 className="ln-view-btn"
                 data-testid="lanes-view-patchbay"
-                aria-pressed=${viewMode === 'patchbay'}
+                aria-pressed=${isPatchbayView}
                 onClick=${() => setViewMode('patchbay')}
               >
                 <span className="ln-view-dot" aria-hidden="true"></span>
@@ -1361,7 +1360,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 type="button"
                 className="ln-view-btn"
                 data-testid="lanes-view-flows"
-                aria-pressed=${viewMode === 'flows'}
+                aria-pressed=${!isPatchbayView}
                 onClick=${() => setViewMode('flows')}
               >
                 목록
@@ -1384,7 +1383,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             </button>
             <${RefreshButton}
               onRefresh=${() => {
-                if (viewMode === 'patchbay') setPatchbayRefreshToken((n) => n + 1)
+                if (isPatchbayView) setPatchbayRefreshToken((n) => n + 1)
                 return loadAll('manual')
               }}
             />
@@ -3034,7 +3033,6 @@ function WorkflowsTabBoard(
   if (viewMode === 'patchbay') return null
 
   return html`
-    <${Fragment}>
       ${sourceWarnings.length > 0 && html`
         <div className="ap-error" role="alert" data-testid="lanes-source-warnings">
           ${sourceWarnings.join(' · ')}
@@ -3580,6 +3578,5 @@ function WorkflowsTabBoard(
           `}
         </div>
       `}
-    <//>
   `
 }

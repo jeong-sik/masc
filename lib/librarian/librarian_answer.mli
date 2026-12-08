@@ -118,6 +118,9 @@ val schemas : Librarian_memory_lane.answer_schemas
     that was left out in this shape. *)
 val new_fact_to_json : new_fact -> Yojson.Safe.t
 
+(** Read what {!new_fact_to_json} wrote, with the basis it wrote: a derived or
+    personal basis too. Only an answer's [add], [merge] and [revise] refuse
+    those, with {!Keeper_memory_os_types.Basis_not_answerable}. *)
 val new_fact_of_json : Yojson.Safe.t -> (new_fact, wire_error) result
 
 (** Decode an answer to the question [asked]. Every object is field-exact. *)

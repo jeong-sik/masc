@@ -330,21 +330,30 @@ let category_field fields =
   | None -> wire_fail [ Wire_field field_category ] (Unknown_token category_token)
 ;;
 
+(* A fact in the shape an op carries. It keeps the basis its writer gave it: a
+   commit line stores the claim of an op that was left out, and a synthesize op
+   or a personal proposal leaves one out with a derived or personal basis. *)
 let new_fact_of_fields fields =
   let* claim = nonblank_field field_claim fields in
   let* category = category_field fields in
   let* basis_json = wire_json_field field_basis fields in
   let* basis = wire_at (Wire_field field_basis) (basis_of_json basis_json) in
-  let* basis =
-    match basis with
-    | Observed (Transcript | Board _) -> Ok basis
-    | Observed (Personal _) ->
-      wire_fail [ Wire_field field_basis; Wire_field wire_field_kind ] (Unknown_token "personal")
-    | Derived _ ->
-      wire_fail [ Wire_field field_basis; Wire_field wire_field_kind ] (Unknown_token "derived")
-  in
   let* from_units = names_field field_from fields in
   Ok { claim; category; basis; from_units }
+;;
+
+(* An answer's add, merge or revise states only what it observed in the
+   transcript or on the Board. masc writes a derived basis for a synthesize op,
+   and a personal observation comes in through remember_personal. *)
+let answered_fact_of_fields fields =
+  let* fact = new_fact_of_fields fields in
+  let reserved basis =
+    wire_fail [ Wire_field field_basis; Wire_field wire_field_kind ] (Basis_not_answerable basis)
+  in
+  match fact.basis with
+  | Observed (Transcript | Board _) -> Ok fact
+  | Observed (Personal _) -> reserved Reserved_personal
+  | Derived _ -> reserved Reserved_derived
 ;;
 
 let new_fact_to_json fact = `Assoc (new_fact_to_fields fact)
@@ -368,7 +377,7 @@ let op_of_json = function
        in
        (match kind with
         | Kind_add ->
-          let* fact = new_fact_of_fields fields in
+          let* fact = answered_fact_of_fields fields in
           Ok (Add fact)
         | Kind_remember_personal ->
           let* unit_name = nonblank_field field_unit fields in
@@ -387,11 +396,11 @@ let op_of_json = function
           Ok (Drop { ref_; reason })
         | Kind_merge ->
           let* refs = unique_nonempty_refs field_refs fields in
-          let* into = new_fact_of_fields fields in
+          let* into = answered_fact_of_fields fields in
           Ok (Merge { refs; into })
         | Kind_revise ->
           let* ref_ = nonblank_field field_ref fields in
-          let* into = new_fact_of_fields fields in
+          let* into = answered_fact_of_fields fields in
           Ok (Revise { ref_; into })
         | Kind_seen ->
           let* ref_ = nonblank_field field_ref fields in

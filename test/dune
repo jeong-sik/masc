@@ -5597,6 +5597,11 @@
  (libraries alcotest yojson masc.patchbay masc.patchbay_stage fs_compat unix))
 
 (test
+ (name test_patchbay_dock)
+ (modules test_patchbay_dock)
+ (libraries alcotest masc.patchbay masc.patchbay_stage))
+
+(test
  (name test_patchbay_runtime)
  (modules test_patchbay_runtime)
  (libraries masc_test_deps masc.patchbay masc.patchbay_stage masc_schedule))

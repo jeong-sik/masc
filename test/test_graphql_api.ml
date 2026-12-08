@@ -4713,6 +4713,233 @@ let test_patchbay_mounted_bays_and_layout () =
     "a module pinned in two bays is refused" "PatchValidationFailure"
     (gql_string (gql_member "__typename" refused))
 
+(* Query.patchbayDock: one drop on the editor's unsaved document. *)
+let test_patchbay_dock () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let query =
+    {|query($patchId: String!, $toml: String!,
+            $subject: PatchbayDockSubjectInput!,
+            $target: PatchbayDockTargetInput!,
+            $answers: [PatchbayDockAnswerInput!]!) {
+        patchbayDock(patchId: $patchId, toml: $toml, subject: $subject,
+                     target: $target, answers: $answers) {
+          __typename
+          ... on PatchbayDocked {
+            focusModule
+            patch {
+              id mounted
+              cables { fromJack toJack }
+              layout { bays { modules { address } } }
+            }
+          }
+          ... on PatchbayDockNeedsAnswers {
+            questions {
+              __typename
+              ... on PatchbayDockTextQuestion { fieldId required suggestions slug }
+              ... on PatchbayDockSelectQuestion { fieldId defaultKey options { key } }
+              ... on PatchbayDockNumberQuestion { fieldId minNumber defaultNumber }
+              ... on PatchbayDockListQuestion { fieldId minItems defaultItems }
+              ... on PatchbayDockFlagQuestion { fieldId defaultFlag }
+              ... on PatchbayDockAuthorityQuestion { fieldId detail }
+            }
+            rejected { fieldId refusal detail }
+          }
+          ... on PatchbayDockRefused { code detail }
+          ... on PatchValidationFailure { reason }
+        }
+      }|}
+  in
+  let draft =
+    "[patch]\nname = \"Draft\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n"
+  in
+  let run ?(caller = worker) ?(toml = draft) ?(answers = []) subject target =
+    exec_ok ~config ~caller
+      ~variables_json:
+        (`Assoc
+           [ ("patchId", `String "draft")
+           ; ("toml", `String toml)
+           ; ("subject", `Assoc subject)
+           ; ("target", `Assoc target)
+           ; ("answers", `List answers)
+           ])
+      query
+  in
+  let dock ?caller ?toml ?answers subject target =
+    run ?caller ?toml ?answers subject target
+    |> gql_member "data" |> gql_member "patchbayDock"
+  in
+  let typename reply = gql_string (gql_member "__typename" reply) in
+  let error_count response = List.length (gql_list (gql_member "errors" response)) in
+  (* A cable from a jack to a jack needs no answer. *)
+  let wired =
+    dock
+      [ ("cableFromJack", `String "keeper:scout.out.turn_closed") ]
+      [ ("inJack", `String "keeper:reader.in.inbox") ]
+  in
+  Alcotest.(check string) "a cable docks at once" "PatchbayDocked" (typename wired);
+  Alcotest.(check (list (pair string string)))
+    "the docked document has the cable"
+    [ ("keeper:scout.out.turn_closed", "keeper:reader.in.inbox") ]
+    (List.map
+       (fun cable ->
+         ( gql_string (gql_member "fromJack" cable)
+         , gql_string (gql_member "toJack" cable) ))
+       (gql_list (gql_member "cables" (gql_member "patch" wired))));
+  let stored =
+    exec_ok ~config ~caller:worker "{ patchbay { patches { id } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches"
+    |> gql_list
+  in
+  Alcotest.(check int) "nothing is stored" 0 (List.length stored);
+  (* A new keeper is asked for by name, then mounted on its own stage. *)
+  let template = [ ("template", `String "KEEPER") ] in
+  let gap = [ ("bayGap", `Int 0) ] in
+  let asked = dock template gap in
+  Alcotest.(check string)
+    "a template waits for its name" "PatchbayDockNeedsAnswers" (typename asked);
+  Alcotest.(check (list (pair string string)))
+    "with one text question"
+    [ ("PatchbayDockTextQuestion", "keeper_name") ]
+    (List.map
+       (fun question ->
+         (typename question, gql_string (gql_member "fieldId" question)))
+       (gql_list (gql_member "questions" asked)));
+  Alcotest.(check bool)
+    "and nothing rejected yet" true
+    (gql_member "rejected" asked = `Null);
+  let named =
+    dock template gap
+      ~answers:
+        [ `Assoc [ ("fieldId", `String "keeper_name"); ("text", `String "writer") ] ]
+  in
+  Alcotest.(check string) "the answer docks it" "PatchbayDocked" (typename named);
+  Alcotest.(check (option string))
+    "the new card is the one to show" (Some "keeper:writer")
+    (gql_string_opt (gql_member "focusModule" named));
+  Alcotest.(check (list string))
+    "it is mounted" [ "keeper:writer" ]
+    (List.map gql_string
+       (gql_list (gql_member "mounted" (gql_member "patch" named))));
+  Alcotest.(check (list (list string)))
+    "and laid out on a stage of its own"
+    [ [ "keeper:writer" ] ]
+    (List.map
+       (fun bay ->
+         List.map
+           (fun placed -> gql_string (gql_member "address" placed))
+           (gql_list (gql_member "modules" bay)))
+       (gql_list
+          (gql_member "bays" (gql_member "layout" (gql_member "patch" named)))));
+  (* An answer of the wrong kind keeps the question open and says which. *)
+  let wrong =
+    dock template gap
+      ~answers:[ `Assoc [ ("fieldId", `String "keeper_name"); ("flag", `Bool true) ] ]
+  in
+  Alcotest.(check string)
+    "a wrong answer still waits" "PatchbayDockNeedsAnswers" (typename wrong);
+  Alcotest.(check (option string))
+    "on the question it was for" (Some "keeper_name")
+    (gql_string_opt (gql_member "fieldId" (gql_member "rejected" wrong)));
+  (* A tool card only sends. *)
+  let refused =
+    dock
+      [ ("cableFromJack", `String "keeper:scout.out.turn_closed") ]
+      [ ("inCard", `String "tool:masc_transition") ]
+  in
+  Alcotest.(check (pair string string))
+    "a cable into a tool card is refused"
+    ("PatchbayDockRefused", "OUTPUT_ONLY_TARGET")
+    (typename refused, gql_string (gql_member "code" refused));
+  (* A drag asks once which of its targets take it. *)
+  let checks =
+    exec_ok ~config ~caller:worker
+      ~variables_json:
+        (`Assoc
+           [ ("patchId", `String "draft")
+           ; ("toml", `String draft)
+           ; ( "subject"
+             , `Assoc
+                 [ ("cableFromJack", `String "keeper:scout.out.turn_closed") ] )
+           ; ( "targets"
+             , `List
+                 [ `Assoc [ ("inJack", `String "keeper:reader.in.inbox") ]
+                 ; `Assoc [ ("inCard", `String "tool:masc_transition") ]
+                 ] )
+           ])
+      {|query($patchId: String!, $toml: String!,
+              $subject: PatchbayDockSubjectInput!,
+              $targets: [PatchbayDockTargetInput!]!) {
+          patchbayDockTargets(patchId: $patchId, toml: $toml, subject: $subject,
+                              targets: $targets) {
+            __typename
+            ... on PatchbayDockTargets { checks { refusal detail } }
+            ... on PatchValidationFailure { reason }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "patchbayDockTargets"
+  in
+  Alcotest.(check string)
+    "targets are checked" "PatchbayDockTargets" (typename checks);
+  Alcotest.(check (list (option string)))
+    "in the order sent: the jack takes the cable, the tool card does not"
+    [ None; Some "OUTPUT_ONLY_TARGET" ]
+    (List.map
+       (fun check -> gql_string_opt (gql_member "refusal" check))
+       (gql_list (gql_member "checks" checks)));
+  (* A document that is not a patch is said to be one, not dropped on. *)
+  let broken =
+    dock ~toml:"[patch"
+      [ ("module", `String "keeper:scout") ]
+      gap
+  in
+  Alcotest.(check string)
+    "a draft that does not parse" "PatchValidationFailure" (typename broken);
+  (* Exactly one field of a one-of input. *)
+  Alcotest.(check bool)
+    "a subject with two fields set is an error" true
+    (error_count
+       (run
+          [ ("module", `String "keeper:scout"); ("template", `String "KEEPER") ]
+          gap)
+     >= 1);
+  Alcotest.(check bool)
+    "a target with no field set is an error" true
+    (error_count (run [ ("module", `String "keeper:scout") ] []) >= 1);
+  (* Docking is for callers who may save a patch. *)
+  let ps_id =
+    id_or_fail "ps_id"
+      (Authz_types.Permission_set_id.of_string "ps-read-only-dock")
+  in
+  let read_only =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           {
+             permission_set_id = ps_id;
+             name = "read-only";
+             permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanReadState ];
+           })
+      ()
+  in
+  Alcotest.(check bool)
+    "a read-only caller is denied" true
+    (error_count (run ~caller:read_only [ ("module", `String "keeper:scout") ] gap)
+     >= 1);
+  Alcotest.(check bool)
+    "field_permissions declares both dock queries" true
+    (List.for_all
+       (fun dock_field ->
+         List.exists
+           (fun (parent, field, perm) ->
+             parent = "Query" && field = dock_field
+             && perm = Masc_domain.CanBroadcast)
+           Graphql_api.field_permissions)
+       [ "patchbayDock"; "patchbayDockTargets" ])
+
 let test_patchbay_ai_cover_generation () =
   with_workspace @@ fun ~base_path ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -4981,6 +5208,8 @@ let () =
             `Quick test_patchbay_archetype_and_cover_roundtrip
         ; test_case "patch mounted, pinned bays and stage layout"
             `Quick test_patchbay_mounted_bays_and_layout
+        ; test_case "patchbayDock: drop, questions, targets, refusal, one-of inputs, RBAC"
+            `Quick test_patchbay_dock
         ; test_case "aiCoverAvailable and generateLaneCover RBAC, validation, stubbed gen, quota fallback"
             `Quick test_patchbay_ai_cover_generation
         ] )

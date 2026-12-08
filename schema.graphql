@@ -677,6 +677,135 @@ enum PatchbayCableGeometry {
   FEEDBACK
 }
 
+input PatchbayDockAnswerInput {
+  fieldId: String!
+  text: String
+  number: Int
+  flag: Boolean
+  items: [String!]
+}
+
+type PatchbayDockAuthorityQuestion {
+  fieldId: String!
+  prompt: String!
+  required: Boolean!
+  detail: String!
+}
+
+input PatchbayDockBaySlotInput {
+  bayIndex: Int!
+  slotIndex: Int!
+}
+
+type PatchbayDockFlagQuestion {
+  fieldId: String!
+  prompt: String!
+  required: Boolean!
+  defaultFlag: Boolean!
+}
+
+type PatchbayDockListQuestion {
+  fieldId: String!
+  prompt: String!
+  required: Boolean!
+  minItems: Int!
+  defaultItems: [String!]!
+}
+
+type PatchbayDockNeedsAnswers {
+  questions: [PatchbayDockQuestion!]!
+  rejected: PatchbayDockRejected
+}
+
+type PatchbayDockNumberQuestion {
+  fieldId: String!
+  prompt: String!
+  required: Boolean!
+  minNumber: Int!
+  defaultNumber: Int!
+}
+
+type PatchbayDockOption {
+  key: String!
+  label: String!
+}
+
+union PatchbayDockQuestion = PatchbayDockAuthorityQuestion | PatchbayDockFlagQuestion | PatchbayDockListQuestion | PatchbayDockNumberQuestion | PatchbayDockSelectQuestion | PatchbayDockTextQuestion
+
+enum PatchbayDockRefusalCode {
+  OUTPUT_ONLY_TARGET
+  NO_COMPATIBLE_PORTS
+  INCOMPATIBLE_PAYLOAD_REFS
+  OPERATOR_AUTHORITY_REQUIRED
+  TURNLESS_CYCLE
+  OUT_OF_BOUNDS
+  INVALID_LAYOUT
+  CABLE_NOT_FOUND
+  DUPLICATE_CABLE
+  INVALID_PAIR
+}
+
+type PatchbayDockRefused {
+  code: PatchbayDockRefusalCode!
+  detail: String!
+}
+
+type PatchbayDockRejected {
+  fieldId: String
+  refusal: PatchbayDockRefusalCode
+  detail: String!
+}
+
+union PatchbayDockResult = PatchValidationFailure | PatchbayDockNeedsAnswers | PatchbayDockRefused | PatchbayDocked
+
+type PatchbayDockSelectQuestion {
+  fieldId: String!
+  prompt: String!
+  required: Boolean!
+  options: [PatchbayDockOption!]!
+  defaultKey: String
+}
+
+input PatchbayDockSubjectInput {
+  module: String
+  template: PatchbayModuleTemplate
+  cableFromJack: String
+  cableFromCard: String
+}
+
+type PatchbayDockTargetCheck {
+  refusal: PatchbayDockRefusalCode
+  detail: String
+}
+
+input PatchbayDockTargetInput {
+  bayGap: Int
+  baySlot: PatchbayDockBaySlotInput
+  cableSplice: String
+  inJack: String
+  inCard: String
+}
+
+type PatchbayDockTargets {
+  checks: [PatchbayDockTargetCheck!]!
+}
+
+union PatchbayDockTargetsResult = PatchValidationFailure | PatchbayDockTargets
+
+type PatchbayDockTextQuestion {
+  fieldId: String!
+  prompt: String!
+  required: Boolean!
+  placeholder: String!
+  suggestions: [String!]!
+  slug: Boolean!
+}
+
+type PatchbayDocked {
+  patch: PatchbayPatch!
+  focusModule: String
+}
+
 type PatchbayGoalThroughput {
   activeGoalCount: Int!
   patchedGroupCount: Int!
@@ -758,6 +887,21 @@ enum PatchbayModuleKind {
   ARTIFACTS
   CANDLE
   UTILITY
+}
+
+enum PatchbayModuleTemplate {
+  KEEPER
+  GROUP
+  GOAL
+  FUSION
+  BOARD
+  SCHEDULE
+  CONNECTOR
+  ADDON
+  TOOL
+  UTILITY_JOIN
+  UTILITY_GATE
+  UTILITY_SWITCH
 }
 
 type PatchbayPatch {
@@ -894,6 +1038,8 @@ type Query {
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   tasks: TasksResult!
   patchbay: PatchbaySnapshot!
+  patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!
+  patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
 }
 
 type RuntimeConsoleSinkMetrics {

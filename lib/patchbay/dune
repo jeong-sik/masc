@@ -9,6 +9,7 @@
   keeper_group_config
   patchbay_signal
   patchbay_toml
+  patchbay_dock
   patchbay_engine)
  (libraries
   yojson

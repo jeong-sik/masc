@@ -1811,6 +1811,131 @@ let save_patch ~(config : Workspace_utils.config)
               in
               Save_patch_ok view))
 
+(* Goals, fusion presets, sub-boards and schedules only feed a question's
+   suggestions. Fusion presets, sub-boards and schedules are not listed yet:
+   their questions take a typed id. *)
+let dock_catalog ~(config : Workspace_utils.config)
+    ~(access : Lane_addon_sources.access) : Patchbay_dock.catalog =
+  let base_path = config.base_path in
+  let config_root = config_root_of config in
+  let group_scan = Keeper_group_config.scan_dir ~config_root in
+  {
+    addons =
+      List.map
+        (fun (addon : addon_port_view) ->
+          {
+            Patchbay_sticky_dock.run_id = addon.run_id;
+            installation_id = addon.installation_id;
+            outputs = addon.outputs;
+            actions = addon.actions;
+          })
+        (load_available_addons ~base_path ~config_root ~access);
+    keepers =
+      Keeper_types_profile.snapshot_configured_keeper_names
+        (Keeper_types_profile.read_keeper_profile_snapshot ~base_path);
+    groups =
+      List.filter_map
+        (fun (group_id, read) ->
+          match read with
+          | Ok (_ : Keeper_group_config.t) -> Some group_id
+          | Error (_ : Keeper_group_config.read_error) -> None)
+        group_scan.groups;
+    goals =
+      (match Goal_store.list_goals_result config () with
+       | Ok goals -> List.map (fun (goal : Goal_store.goal) -> goal.id) goals
+       | Error _ -> []);
+    fusions = [];
+    sub_boards = [];
+    schedules = [];
+    tools =
+      List.map
+        (fun (tool : tool_port_view) -> tool.tool_name)
+        (load_available_tools ());
+  }
+
+type dock_ground = {
+  dock_draft : Patchbay_toml.patch_doc;
+  dock_others : Patchbay_toml.patch_doc list;
+  dock_is_admin : bool;
+  dock_catalog : Patchbay_dock.catalog;
+}
+
+(* What a drop or a drag stands on: the draft as a patch, the stored patches
+   other than it, and what the caller may bind. *)
+let dock_ground ~(config : Workspace_utils.config)
+    ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller)
+    (draft : Graphql_patchbay_dock.draft) : (dock_ground, string) result =
+  let config_root = config_root_of config in
+  match Patchbay_toml.validate_patch_id draft.patch_id with
+  | Error reason -> Error reason
+  | Ok id -> (
+      match Patchbay_toml.parse_toml ~id draft.toml with
+      | Error err -> Error (Patchbay_toml.parse_error_to_string err)
+      | Ok dock_draft ->
+          let stored, _ = scan_patches_dir ~config_root in
+          Ok
+            {
+              dock_draft;
+              dock_others =
+                List.filter
+                  (fun (peer : Patchbay_toml.patch_doc) ->
+                    not (String.equal peer.id id))
+                  stored;
+              dock_is_admin =
+                (match caller with
+                 | Patchbay_toml.Operator -> true
+                 | Patchbay_toml.Keeper _ -> false);
+              dock_catalog = dock_catalog ~config ~access;
+            })
+
+let enabled_patches (patches : Patchbay_toml.patch_doc list) =
+  List.filter (fun (patch : Patchbay_toml.patch_doc) -> patch.enabled) patches
+
+let dock_patch ~(config : Workspace_utils.config)
+    ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller)
+    (drop : Graphql_patchbay_dock.drop) :
+    patch_view Graphql_patchbay_dock.drop_outcome =
+  match dock_ground ~config ~access ~caller drop.draft with
+  | Error reason -> Graphql_patchbay_dock.Invalid_draft reason
+  | Ok ground -> (
+      match
+        Patchbay_dock.dock ~is_admin:ground.dock_is_admin
+          ~catalog:ground.dock_catalog
+          ~peers:(enabled_patches ground.dock_others)
+          ~subject:drop.subject ~target:drop.target ~answers:drop.answers
+          ground.dock_draft
+      with
+      | Error reason -> Graphql_patchbay_dock.Invalid_draft reason
+      | Ok (Patchbay_dock.Refused reason) ->
+          Graphql_patchbay_dock.Refused reason
+      | Ok (Patchbay_dock.Needs_answers { questions; rejected }) ->
+          Graphql_patchbay_dock.Needs_answers { questions; rejected }
+      | Ok (Patchbay_dock.Docked { doc; focus }) ->
+          let state, _ =
+            load_engine_state ~config_root:(config_root_of config)
+          in
+          let state_index = index_engine_state state in
+          Graphql_patchbay_dock.Docked
+            {
+              patch =
+                project_patch
+                  ~all_patches:(doc :: ground.dock_others)
+                  ~state ~state_index doc;
+              focus;
+            })
+
+let dock_targets ~(config : Workspace_utils.config)
+    ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller)
+    (drag : Graphql_patchbay_dock.drag) : Graphql_patchbay_dock.drag_outcome =
+  match dock_ground ~config ~access ~caller drag.dragged_over with
+  | Error reason -> Graphql_patchbay_dock.Targets_invalid_draft reason
+  | Ok ground ->
+      Graphql_patchbay_dock.Targets_checked
+        (Patchbay_dock.check_targets ~is_admin:ground.dock_is_admin
+           ~catalog:ground.dock_catalog
+           ~peers:(enabled_patches ground.dock_others)
+           ~subject:drag.dragged ~targets:drag.targets ground.dock_draft)
+
 let unlink_patch_file ~config_root ~id : delete_patch_outcome =
   let path = Patchbay_toml.patch_file_path ~config_root ~id in
   match Unix.unlink path with
@@ -2062,8 +2187,18 @@ let make_fields (type ctx)
     ~(authorize_keeper_group_assign :
        ctx -> (Workspace_utils.config, string) result)
     ~(authorize_cover_generate :
-       ctx -> (Workspace_utils.config, string) result) :
-    (ctx, unit) Schema.field * (ctx, unit) Schema.field list =
+       ctx -> (Workspace_utils.config, string) result)
+    ~(authorize_dock :
+       ctx ->
+       ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
+         string )
+       result)
+    ~(authorize_dock_targets :
+       ctx ->
+       ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
+         string )
+       result) :
+    (ctx, unit) Schema.field list * (ctx, unit) Schema.field list =
   let member_status_typ =
     Schema.enum "PatchbayMemberStatus"
       ~values:
@@ -2955,6 +3090,24 @@ let make_fields (type ctx)
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                    load_snapshot ~config ~access)))
   in
+  let dock_fields =
+    Graphql_patchbay_dock.make_fields ~patch_typ
+      ~invalid_draft_typ:patch_validation_failure_typ
+      ~dock:(fun ctx drop ->
+        match authorize_dock ctx with
+        | Error msg -> Error msg
+        | Ok (config, access, caller) ->
+            Ok
+              (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                   dock_patch ~config ~access ~caller drop)))
+      ~check_targets:(fun ctx drag ->
+        match authorize_dock_targets ctx with
+        | Error msg -> Error msg
+        | Ok (config, access, caller) ->
+            Ok
+              (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                   dock_targets ~config ~access ~caller drag)))
+  in
   let mutation_fields =
     [ Schema.io_field "savePatch"
         ~typ:(Schema.non_null save_patch_result_typ)
@@ -3094,4 +3247,4 @@ let make_fields (type ctx)
                     generate_cover_as_validation_failure reason))
     ]
   in
-  (query_field, mutation_fields)
+  (query_field :: dock_fields, mutation_fields)

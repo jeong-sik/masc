@@ -68,6 +68,8 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "tasks", Masc_domain.CanReadState)
   ; ("Query", "patchbay", Masc_domain.CanReadState)
+  ; ("Query", "patchbayDock", Masc_domain.CanBroadcast)
+  ; ("Query", "patchbayDockTargets", Masc_domain.CanBroadcast)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
@@ -6007,7 +6009,7 @@ let patchbay_caller_of_live (live : live_ctx) : Patchbay_toml.caller =
       | Error _ ->
           Patchbay_toml.Keeper (Auth_gate.actor_of_principal caller.principal))
 
-let patchbay_query_field, patchbay_mutation_fields =
+let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields
     ~authorize_read:(fun ctx ->
       Result.map
@@ -6037,6 +6039,20 @@ let patchbay_query_field, patchbay_mutation_fields =
       Result.map
         (fun live -> live.workspace_config)
         (authorize_entry ctx ~parent:"Mutation" ~field:"generateLaneCover"))
+    ~authorize_dock:(fun ctx ->
+      Result.map
+        (fun live ->
+          ( live.workspace_config,
+            patchbay_read_access_of_live live,
+            patchbay_caller_of_live live ))
+        (authorize_entry ctx ~parent:"Query" ~field:"patchbayDock"))
+    ~authorize_dock_targets:(fun ctx ->
+      Result.map
+        (fun live ->
+          ( live.workspace_config,
+            patchbay_read_access_of_live live,
+            patchbay_caller_of_live live ))
+        (authorize_entry ctx ~parent:"Query" ~field:"patchbayDockTargets"))
 
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
@@ -6045,7 +6061,7 @@ let with_lane_cover_generator_for_test ~is_available ~generate f =
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
     ~mutations:patchbay_mutation_fields
-    [ Schema.io_field "node"
+    ([ Schema.io_field "node"
         ~typ:node_typ
         ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.guid) ]
         ~resolve:(fun info () raw_id ->
@@ -6343,8 +6359,8 @@ let schema : ctx Schema.schema =
                           ts_tasks = mt.mt_tasks;
                           ts_backlog = compute_task_backlog_counts mt.mt_tasks;
                         })))
-    ; patchbay_query_field
     ]
+    @ patchbay_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

@@ -224,7 +224,7 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 - 같은 `request_id` 로 다시 POST 하면, 서버는 그 operation 을 알 때만 journal 을 `since_seq` 의 이벤트부터(포함) 다시 보낸다(`server_routes_http_keeper_stream.ml:3834-3851`, `acceptance.existing`). 새 턴은 시작하지 않는다.
 - 서버가 모르는 operation 이면 `since_seq` 를 무시하고 처음 제출로 받는다.
 - 다시 보낸 본문의 admission 이 처음과 다르면 `Idempotency_conflict` 로 거절한다(`lib/keeper_chat_operations/keeper_chat_operation_store.ml:1572-1577`, `admission_digest`).
-- journal 은 운영자 보존 일수(`Server_maintenance_toml_config.resolve_retention_days`)가 지나면 서버가 시작할 때 지운다.
+- journal 은 운영자 보존 일수(`[maintenance] jsonl_retention_days`, `Env_config_runtime_services.Maintenance.jsonl_retention_days`)가 지나면 서버가 시작할 때 지운다.
 - journal 쓰기가 실패한 이벤트는 실시간으로만 나가고, 더 높은 seq 뒤에 올 수 있다(`live_event_is_new` 위 주석).
 
 그래서 앱은 다음과 같이 한다.

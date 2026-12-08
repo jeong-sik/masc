@@ -926,6 +926,206 @@ let test_goals_store_unavailable () =
   Alcotest.(check string) "reason" "NOT_JSON"
     (body |> member "reason" |> to_string)
 
+(* Goal.measurement reads the latest measurement of the current criterion and
+   names its evidence as one EvidenceReference member. *)
+let measurement_goal config ~id ~condition =
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label condition))
+  in
+  match
+    Goal_store.upsert_goal_with_events config ~actor:"tester" ~id ~title:id
+      ~measure ~procedure:"Count the rows" ~priority:1 ()
+  with
+  | Ok (goal, _, _) -> goal
+  | Error err -> Alcotest.fail (Goal_store.write_error_to_string err)
+
+let record_goal_measurement config (goal : Goal_store.goal) ~evidence =
+  match
+    Goal_measurement.record config ~goal_id:goal.id
+      ~criterion_revision:goal.criterion_revision ~observed_value:"3" ~evidence
+      ~actor:"keeper-a"
+  with
+  | Ok _ -> ()
+  | Error err -> Alcotest.fail (Goal_measurement.error_to_string err)
+
+(* goalId -> Goal.measurement, read in one request that must carry no errors. *)
+let goal_measurements config =
+  let open Yojson.Safe.Util in
+  let body =
+    exec_ok ~config
+      {|{
+          goals {
+            __typename
+            ... on GoalsSnapshot {
+              goals {
+                goalId
+                measurement {
+                  __typename
+                  ... on GoalMeasurementReported {
+                    measurementId
+                    criterionRevision
+                    observedValue
+                    actor
+                    recordedAt
+                    evidence {
+                      __typename
+                      ... on EvidenceArtifact { reference path }
+                      ... on EvidenceNote { reference text }
+                      ... on EvidenceBoardPost { reference postId }
+                      ... on EvidenceFusionRun { reference runId }
+                      ... on EvidenceTask { reference taskId }
+                    }
+                  }
+                  ... on GoalMeasurementNotRecorded { criterionRevision }
+                  ... on GoalMeasurementUnavailable { reason }
+                }
+              }
+            }
+          }
+        }|}
+  in
+  Alcotest.(check string) "no GraphQL errors" "null"
+    (body |> member "errors" |> Yojson.Safe.to_string);
+  let goals = body |> member "data" |> member "goals" in
+  Alcotest.(check string) "goals typename" "GoalsSnapshot"
+    (goals |> member "__typename" |> to_string);
+  goals |> member "goals" |> to_list
+  |> List.map (fun row ->
+         (row |> member "goalId" |> to_string, row |> member "measurement"))
+
+let measurement_of rows goal_id =
+  match List.assoc_opt goal_id rows with
+  | Some measurement -> measurement
+  | None -> Alcotest.failf "Goal %s is not in the snapshot" goal_id
+
+let test_goal_measurement_evidence_forms () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  (* Goal id, stored evidence, union member, member field, field value. *)
+  let cases =
+    [ ("goal-artifact", "artifact:reports/rows.txt", "EvidenceArtifact", "path",
+       "reports/rows.txt")
+    ; ("goal-note", "note:counted by hand", "EvidenceNote", "text",
+       "counted by hand")
+    ; ("goal-board", "board:post-17", "EvidenceBoardPost", "postId", "post-17")
+    ; ("goal-fusion", "fusion:run-9", "EvidenceFusionRun", "runId", "run-9")
+    ; ("goal-task", "task:task-7", "EvidenceTask", "taskId", "task-7")
+    ]
+  in
+  let revisions =
+    List.map
+      (fun (goal_id, evidence, _, _, _) ->
+        let goal = measurement_goal config ~id:goal_id ~condition:goal_id in
+        record_goal_measurement config goal ~evidence;
+        (goal_id, goal.criterion_revision))
+      cases
+  in
+  let rows = goal_measurements config in
+  let open Yojson.Safe.Util in
+  List.iter
+    (fun (goal_id, reference, member_name, field, value) ->
+      let measurement = measurement_of rows goal_id in
+      let check label expected json =
+        Alcotest.(check string) (goal_id ^ " " ^ label) expected (to_string json)
+      in
+      check "reported" "GoalMeasurementReported" (member "__typename" measurement);
+      check "criterionRevision" (List.assoc goal_id revisions)
+        (member "criterionRevision" measurement);
+      check "observedValue" "3" (member "observedValue" measurement);
+      check "actor" "keeper-a" (member "actor" measurement);
+      Alcotest.(check bool) (goal_id ^ " measurementId") true
+        (to_string (member "measurementId" measurement) <> "");
+      Alcotest.(check bool) (goal_id ^ " recordedAt") true
+        (to_string (member "recordedAt" measurement) <> "");
+      let evidence = member "evidence" measurement in
+      check "member" member_name (member "__typename" evidence);
+      check "reference" reference (member "reference" evidence);
+      check field value (member field evidence))
+    cases
+
+let test_goal_measurement_of_an_earlier_criterion_is_not_recorded () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let goal =
+    measurement_goal config ~id:"goal-revised" ~condition:"Rows are counted"
+  in
+  record_goal_measurement config goal ~evidence:"note:first count";
+  let revised =
+    match
+      Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:goal.id
+        ~measure:
+          (Goal_measure.done_when
+             ~condition:
+               (ok_or_fail "cond"
+                  (Goal_measure.make_label "Rows are counted twice")))
+        ()
+    with
+    | Ok (goal, _, _) -> goal
+    | Error err -> Alcotest.fail (Goal_store.write_error_to_string err)
+  in
+  Alcotest.(check bool) "the criterion revision moved" false
+    (String.equal goal.criterion_revision revised.criterion_revision);
+  (match Goal_measurement.load config with
+   | Ok [ row ] ->
+       Alcotest.(check string) "the stored row keeps the earlier revision"
+         goal.criterion_revision row.Goal_measurement.criterion_revision
+   | Ok rows -> Alcotest.failf "expected one stored row, got %d" (List.length rows)
+   | Error reason -> Alcotest.fail reason);
+  let open Yojson.Safe.Util in
+  let measurement = measurement_of (goal_measurements config) goal.id in
+  Alcotest.(check string) "typename" "GoalMeasurementNotRecorded"
+    (measurement |> member "__typename" |> to_string);
+  Alcotest.(check string) "names the current revision"
+    revised.criterion_revision
+    (measurement |> member "criterionRevision" |> to_string)
+
+(* The store refuses a row whose evidence has no readable form, so such a row
+   makes the whole store unreadable. *)
+let test_goal_measurement_unreadable_store () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let goal =
+    measurement_goal config ~id:"goal-unread" ~condition:"Rows are counted"
+  in
+  let contains_substr ~needle haystack =
+    let nlen = String.length needle in
+    let hlen = String.length haystack in
+    let rec loop i =
+      if i + nlen > hlen then false
+      else if String.sub haystack i nlen = needle then true
+      else loop (i + 1)
+    in
+    nlen = 0 || loop 0
+  in
+  let open Yojson.Safe.Util in
+  let unavailable label =
+    let measurement = measurement_of (goal_measurements config) goal.id in
+    Alcotest.(check string) (label ^ " typename") "GoalMeasurementUnavailable"
+      (measurement |> member "__typename" |> to_string);
+    measurement |> member "reason" |> to_string
+  in
+  write_raw (Goal_measurement.path config) "not JSON";
+  Alcotest.(check bool) "not JSON names the parse failure" true
+    (contains_substr ~needle:"invalid JSON" (unavailable "not JSON"));
+  write_raw (Goal_measurement.path config)
+    (Yojson.Safe.to_string
+       (`Assoc
+          [ ("version", `Int 1)
+          ; ( "measurements",
+              `List
+                [ `Assoc
+                    [ ("id", `String "m-1")
+                    ; ("goal_id", `String goal.id)
+                    ; ("criterion_revision", `String goal.criterion_revision)
+                    ; ("observed_value", `String "3")
+                    ; ("evidence", `String "counted by hand")
+                    ; ("actor", `String "keeper-a")
+                    ; ("recorded_at", `String "2026-12-08T00:00:00Z")
+                    ]
+                ] )
+          ]));
+  Alcotest.(check bool) "unresolvable evidence names the accepted forms" true
+    (contains_substr ~needle:"evidence must be one of"
+       (unavailable "unresolvable evidence"))
+
 (* 11. Multi-account RBAC: Player is denied on Query.goals while Worker is allowed. *)
 let test_goals_player_denied_worker_allowed () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -5122,6 +5322,14 @@ let () =
             `Quick test_goals_task_links_unavailable_preserves_goals
         ; test_case "corrupt goals.json returns GoalStoreUnavailable on Query.goals"
             `Quick test_goals_store_unavailable
+        ] )
+    ; ( "goalMeasurement"
+      , [ test_case "each evidence reference form reads as its own union member"
+            `Quick test_goal_measurement_evidence_forms
+        ; test_case "a measurement of an earlier criterion reads as not recorded"
+            `Quick test_goal_measurement_of_an_earlier_criterion_is_not_recorded
+        ; test_case "an unreadable store, also one with unresolvable evidence, reads as unavailable"
+            `Quick test_goal_measurement_unreadable_store
         ] )
     ; ( "keeperGroups"
       , [ test_case "grouping, trimming, null-last ordering, unreadable retention, delete visibility"

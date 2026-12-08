@@ -1408,14 +1408,14 @@ module For_testing = struct
 end
 
 let ready_slot_state_to_string = function
-  | Graphql_api.Cache_fresh -> "fresh"
-  | Graphql_api.Cache_stale -> "stale"
-  | Graphql_api.Cache_expired -> "expired"
+  | Cache_stats_types.Cache_fresh -> "fresh"
+  | Cache_stats_types.Cache_stale -> "stale"
+  | Cache_stats_types.Cache_expired -> "expired"
 ;;
 
 let max_entries_in_stats = 50
 
-let stats_snapshot () : Graphql_api.cache_stats_snapshot =
+let stats_snapshot () : Cache_stats_types.cache_stats_snapshot =
   let map = Atomic.get table in
   let now_ts = Time_compat.now () in
   let ready_fresh = ref 0 in
@@ -1430,15 +1430,15 @@ let stats_snapshot () : Graphql_api.cache_stats_snapshot =
         let state =
           if now_ts <= e.expires_at then (
             incr ready_fresh;
-            Graphql_api.Cache_fresh)
+            Cache_stats_types.Cache_fresh)
           else if now_ts <= e.stale_until then (
             incr ready_stale;
-            Graphql_api.Cache_stale)
+            Cache_stats_types.Cache_stale)
           else (
             incr ready_expired;
-            Graphql_api.Cache_expired)
+            Cache_stats_types.Cache_expired)
         in
-        Graphql_api.Cache_ready_entry {
+        Cache_stats_types.Cache_ready_entry {
           key = k;
           state;
           ttl_remaining_ms = int_of_float ((e.expires_at -. now_ts) *. 1000.0);
@@ -1446,7 +1446,7 @@ let stats_snapshot () : Graphql_api.cache_stats_snapshot =
         }
       | Computing { started_at; stale; _ } ->
         incr computing;
-        Graphql_api.Cache_computing_entry {
+        Cache_stats_types.Cache_computing_entry {
           key = k;
           computing_for_ms = int_of_float ((now_ts -. started_at) *. 1000.0);
           has_stale_fallback = Option.is_some stale;
@@ -1465,8 +1465,8 @@ let stats_snapshot () : Graphql_api.cache_stats_snapshot =
          actionable) — sort computing slots first (by -computing_for_ms), then
          ready slots by ttl_remaining_ms ascending, and take first N. *)
       let key_of = function
-        | Graphql_api.Cache_ready_entry { ttl_remaining_ms; _ } -> ttl_remaining_ms
-        | Graphql_api.Cache_computing_entry { computing_for_ms; _ } -> -computing_for_ms
+        | Cache_stats_types.Cache_ready_entry { ttl_remaining_ms; _ } -> ttl_remaining_ms
+        | Cache_stats_types.Cache_computing_entry { computing_for_ms; _ } -> -computing_for_ms
       in
       List.sort (fun a b -> compare (key_of a) (key_of b)) all
       |> List.filteri (fun i _ -> i < max_entries_in_stats))
@@ -1484,7 +1484,7 @@ let stats_snapshot () : Graphql_api.cache_stats_snapshot =
     ) timeout_circuit_map 0
   in
   {
-    Graphql_api.entries = SMap.cardinal map;
+    Cache_stats_types.entries = SMap.cardinal map;
     fresh = !ready_fresh;
     stale = !ready_stale;
     expired = !ready_expired;
@@ -1501,14 +1501,14 @@ let stats_snapshot () : Graphql_api.cache_stats_snapshot =
 ;;
 
 let entry_stat_to_json = function
-  | Graphql_api.Cache_ready_entry { key; state; ttl_remaining_ms; stale_remaining_ms } ->
+  | Cache_stats_types.Cache_ready_entry { key; state; ttl_remaining_ms; stale_remaining_ms } ->
     `Assoc [
       ("key", `String key);
       ("kind", `String (ready_slot_state_to_string state));
       ("ttl_remaining_ms", `Int ttl_remaining_ms);
       ("stale_remaining_ms", `Int stale_remaining_ms);
     ]
-  | Graphql_api.Cache_computing_entry { key; computing_for_ms; has_stale_fallback } ->
+  | Cache_stats_types.Cache_computing_entry { key; computing_for_ms; has_stale_fallback } ->
     `Assoc [
       ("key", `String key);
       ("kind", `String "computing");

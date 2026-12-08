@@ -31,12 +31,12 @@ type response = {
 
 (** {1 Dashboard cache stats snapshot} *)
 
-type cache_ready_state =
+type cache_ready_state = Cache_stats_types.cache_ready_state =
   | Cache_fresh
   | Cache_stale
   | Cache_expired
 
-type cache_entry_stat =
+type cache_entry_stat = Cache_stats_types.cache_entry_stat =
   | Cache_ready_entry of {
       key : string;
       state : cache_ready_state;
@@ -49,7 +49,7 @@ type cache_entry_stat =
       has_stale_fallback : bool;
     }
 
-type cache_stats_snapshot = {
+type cache_stats_snapshot = Cache_stats_types.cache_stats_snapshot = {
   entries : int;
   fresh : int;
   stale : int;

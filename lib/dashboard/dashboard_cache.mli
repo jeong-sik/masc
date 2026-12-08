@@ -209,7 +209,7 @@ val invalidate_prefix : string -> unit
 val invalidate_all : unit -> unit
 (** Remove all cache entries. Useful after mutations that change dashboard state. *)
 
-val stats_snapshot : unit -> Graphql_api.cache_stats_snapshot
+val stats_snapshot : unit -> Cache_stats_types.cache_stats_snapshot
 (** Typed cache diagnostics snapshot projected directly by GraphQL
     [Query.cacheStats] and serialized by {!stats}. *)
 

@@ -24,6 +24,17 @@ type DashboardCacheComputingEntry {
 
 union DashboardCacheEntry = DashboardCacheComputingEntry | DashboardCacheReadyEntry
 
+type DashboardCacheEntryConnection {
+  edges: [DashboardCacheEntryEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type DashboardCacheEntryEdge {
+  cursor: String!
+  node: DashboardCacheEntry!
+}
+
 type DashboardCacheReadyEntry {
   key: String!
   state: DashboardCacheReadyState!
@@ -51,6 +62,7 @@ type DashboardCacheStats {
   timeoutCircuitTracked: Int!
   entriesTruncatedTo: Int!
   entryDetails: [DashboardCacheEntry!]!
+  entriesConnection(after: String, before: String, first: Int, last: Int): DashboardCacheEntryConnection!
 }
 
 type Goal implements Node {
@@ -362,6 +374,17 @@ type GoalVerificationReviewRun {
 
 union GoalVerificationRow = GoalVerificationReviewRun | GoalVerificationScanSkipped
 
+type GoalVerificationRowConnection {
+  edges: [GoalVerificationRowEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type GoalVerificationRowEdge {
+  cursor: String!
+  node: GoalVerificationRow!
+}
+
 type GoalVerificationRunCompleted {
   outcome: GoalVerificationOutcome!
   evaluatedVerdict: GoalEvaluatedVerdict
@@ -379,6 +402,7 @@ union GoalVerificationRunState = GoalVerificationRunCompleted | GoalVerification
 type GoalVerificationRunsSnapshot {
   generatedAt: String!
   rows: [GoalVerificationRow!]!
+  rowsConnection(after: String, before: String, first: Int, last: Int): GoalVerificationRowConnection!
 }
 
 type GoalVerificationScanSkipped {
@@ -446,6 +470,7 @@ type HarnessHealthSnapshot {
   calibration: HarnessCalibrationStats!
   recentVerdicts: [HarnessVerdictRow!]!
   recentVerdictsUnreadableCount: Int!
+  recentVerdictsConnection(after: String, before: String, first: Int, last: Int): HarnessVerdictConnection!
 }
 
 type HarnessModelIdentityObservation {
@@ -470,9 +495,20 @@ enum HarnessRailStatus {
   IDLE
 }
 
+type HarnessVerdictConnection {
+  edges: [HarnessVerdictEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
 enum HarnessVerdictDecision {
   APPROVE
   REJECT
+}
+
+type HarnessVerdictEdge {
+  cursor: String!
+  node: HarnessVerdictRow!
 }
 
 type HarnessVerdictRow {
@@ -526,6 +562,13 @@ type McpClientsSnapshot {
 
 interface Node {
   id: ID!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+  endCursor: String
 }
 
 union PlanningResult = GoalStoreUnavailable | PlanningSnapshot
@@ -804,6 +847,17 @@ type VerificationRunCompleted {
   tools: [VerificationToolObservation!]!
 }
 
+type VerificationRunConnection {
+  edges: [VerificationRunEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type VerificationRunEdge {
+  cursor: String!
+  node: VerificationRun!
+}
+
 type VerificationRunRunning {
   running: Boolean!
 }
@@ -813,6 +867,7 @@ union VerificationRunState = VerificationRunCompleted | VerificationRunRunning
 type VerificationRunsSnapshot {
   generatedAt: String!
   runs: [VerificationRun!]!
+  runsConnection(after: String, before: String, first: Int, last: Int): VerificationRunConnection!
 }
 
 enum VerificationToolDisposition {

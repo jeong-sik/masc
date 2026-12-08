@@ -3384,7 +3384,7 @@
 (test
  (name test_graphql_spec_validation)
  (modules test_graphql_spec_validation)
- (libraries masc_test_deps graphql_parser))
+ (libraries masc_test_deps masc.goal_measure graphql_parser))
 
 (test
  (name test_tui_graphql_planning)

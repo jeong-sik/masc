@@ -516,7 +516,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       expect(container.querySelector('[data-invite-id="inv-expired-1"]')).not.toBeNull()
     })
     const row = container.querySelector('[data-invite-id="inv-expired-1"]')!
-    expect(row.textContent).toContain('Revoke')
+    expect(row.textContent).toContain('해지')
   })
 
   it('renders cross-tab account_changed banner cleanly', async () => {
@@ -614,15 +614,15 @@ describe('Unified /account wire parsers & workspace surface', () => {
 
     const tab = container.querySelector('[data-testid="account-profile-tab"]')!
     const labels = [...tab.querySelectorAll('dl > div > dt')].map((dt) => dt.textContent)
-    // The same 64 characters were drawn twice, as Principal and as Account ID.
-    expect(labels).not.toContain('Principal')
-    expect(labels.filter((label) => label === 'Account ID')).toHaveLength(1)
+    // The same 64 characters were drawn twice, as the name and as the account ID.
+    expect(labels).not.toContain('이름')
+    expect(labels.filter((label) => label === '계정 ID')).toHaveLength(1)
     expect(tab.querySelector('.ap-short-id code')!.textContent).toBe('8bde6559…')
     // Session internals sit in a folded section.
     const advanced = tab.querySelector('details.ap-advanced')!
     expect(advanced.hasAttribute('open')).toBe(false)
-    expect(advanced.textContent).toContain('Session Epoch')
-    expect(advanced.textContent).toContain('CSRF Guard')
+    expect(advanced.textContent).toContain('세션 epoch')
+    expect(advanced.textContent).toContain('CSRF 보호')
   })
 
   it('manages Multi-Workspace Targets in ProfileSessionsTab (rejects cross-origin, adds/switches same-origin)', async () => {
@@ -655,7 +655,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(container.querySelector('[data-testid="account-profile-tab"]')).not.toBeNull()
 
     // Reject cross-origin URLs fail-closed (matching resolveWorkspaceUrl)
-    const labelInput = container.querySelector('input[placeholder="e.g. Staging MASC"]') as HTMLInputElement
+    const labelInput = container.querySelector('input[placeholder="예: 스테이징 MASC"]') as HTMLInputElement
     const urlInput = container.querySelector('input[placeholder="/workspace-b"]') as HTMLInputElement
     await act(async () => {
       fireEvent.input(labelInput, { target: { value: 'Cross Origin' } })
@@ -715,7 +715,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       render(h(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
     })
 
-    const labelInput = container.querySelector('input[placeholder="e.g. Staging MASC"]') as HTMLInputElement
+    const labelInput = container.querySelector('input[placeholder="예: 스테이징 MASC"]') as HTMLInputElement
     const urlInput = container.querySelector('input[placeholder="/workspace-b"]') as HTMLInputElement
     await act(async () => {
       fireEvent.input(labelInput, { target: { value: 'Off Host' } })

@@ -47,7 +47,7 @@ function ProviderSeparationNote({ onNavigate }: { readonly onNavigate: (path: st
         fontSize: 'var(--fs-12)',
       }}
     >
-      <span>Operator identity & workspace access — manage LLM Provider keys in</span>
+      <span>운영자 계정과 워크스페이스 접근을 관리해요. LLM Provider 키는</span>
       <button
         type="button"
         onClick=${() => onNavigate(ROUTE.runtimeQuotas)}
@@ -65,6 +65,7 @@ function ProviderSeparationNote({ onNavigate }: { readonly onNavigate: (path: st
       >
         Runtime → Quotas
       </button>
+      <span>에서 관리해요.</span>
     </p>
   `
 }
@@ -118,9 +119,9 @@ function SignInGate({
       <header className="ap-card-head">
         <div>
           <span className="ap-eyebrow">OPERATOR SIGN IN</span>
-          <h2 className="ap-card-title">Sign in to MASC</h2>
+          <h2 className="ap-card-title">MASC 로그인</h2>
           <p className="ap-card-sub">
-            Sign in to watch and steer the Keepers of this workspace.
+            이 워크스페이스의 Keeper 를 보고 다루려면 로그인해 주세요.
           </p>
         </div>
       </header>
@@ -134,21 +135,21 @@ function SignInGate({
             data-oauth-providers=${[google ? 'google' : '', github ? 'github' : ''].filter(Boolean).join(',')}
           >
             ${google && github
-              ? 'Continue to Sign-In (Google / GitHub)'
+              ? '로그인하러 가기 (Google / GitHub)'
               : google
-                ? 'Continue to Google OIDC Sign-In'
-                : 'Continue to GitHub OAuth Sign-In'}
+                ? 'Google OIDC 로 로그인하러 가기'
+                : 'GitHub OAuth 로 로그인하러 가기'}
           </a>
           <p className="ap-muted">
-            Redirects to the server sign-in page (<code>/</code>) where OAuth form submission is permitted by strict CSP, then returns to <code>/dashboard#account</code>.
+            서버 로그인 페이지(<code>/</code>)로 이동해요. 엄격한 CSP 때문에 OAuth 폼은 그 페이지에서만 보낼 수 있고, 로그인하면 <code>/dashboard#account</code> 로 돌아와요.
           </p>
         `}
 
         ${localOperator && html`
           <p className="ap-muted" data-testid="local-operator-login-hint">
-            On the computer that runs this server, run <code>masc dashboard</code> in a terminal:
-            it opens this page signed in. Or paste the contents of the workspace's
-            <code>.masc/auth/local-operator.key</code> file below.
+            이 서버를 돌리는 컴퓨터의 터미널에서 <code>masc dashboard</code> 를 실행하면
+            로그인된 채로 이 화면이 열려요. 아니면 워크스페이스의
+            <code>.masc/auth/local-operator.key</code> 파일 내용을 아래에 붙여 넣어요.
           </p>
           <form
             className="ap-form-row"
@@ -156,12 +157,12 @@ function SignInGate({
             onSubmit=${(e: SyntheticEvent) => { void handleLocalLogin(e) }}
           >
             <label className="ap-field ap-field--grow">
-              <span>Local operator key</span>
+              <span>로컬 오퍼레이터 키</span>
               <input
                 type="password"
                 className="ap-input mono"
                 autoComplete="current-password"
-                placeholder="Contents of .masc/auth/local-operator.key"
+                placeholder=".masc/auth/local-operator.key 파일 내용"
                 value=${operatorKey}
                 disabled=${submitting}
                 onInput=${(e: SyntheticEvent) => {
@@ -171,7 +172,7 @@ function SignInGate({
               />
             </label>
             <button type="submit" className="btn-primary" disabled=${submitting}>
-              ${submitting ? 'Signing in…' : 'Local Operator Sign-In'}
+              ${submitting ? '로그인하는 중…' : '로컬 오퍼레이터로 로그인'}
             </button>
           </form>
           ${loginError && html`
@@ -183,7 +184,7 @@ function SignInGate({
 
         ${noneAvailable && html`
           <div className="ap-inline-alert ap-inline-alert--warn" role="alert">
-            No sign-in method (Google OIDC, GitHub OAuth, or Local Operator) is enabled on this server&apos;s <code>/health</code> capabilities.
+            이 서버의 <code>/health</code> capabilities 에 켜진 로그인 방법(Google OIDC, GitHub OAuth, Local Operator)이 없어요.
           </div>
         `}
       </div>
@@ -201,7 +202,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
     <div className="ap-workspace ap-account-workspace" data-testid="account-workspace">
       <header className="ap-workspace-head">
         <span className="ap-eyebrow">SYSTEM · OPERATOR IDENTITY</span>
-        <h1 className="ap-workspace-title">Account & Workspace Access</h1>
+        <h1 className="ap-workspace-title">계정과 워크스페이스 접근</h1>
         <${ProviderSeparationNote} onNavigate=${props.onNavigate} />
       </header>
 
@@ -213,14 +214,14 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
 
       ${session.kind === 'unavailable' && html`
         <section className="ap-card" role="alert" data-testid="account-unavailable">
-          <h2 className="ap-card-title">Server Unavailable</h2>
+          <h2 className="ap-card-title">서버에 연결할 수 없어요</h2>
           <p className="ap-muted">${session.reason}</p>
           <button
             type="button"
             className="btn-primary"
             onClick=${() => { void bootstrapAuthSession().then(() => startObserverStream()) }}
           >
-            Retry Connection
+            다시 연결
           </button>
         </section>
       `}
@@ -253,7 +254,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
         const isAdminTab = ADMIN_TABS.has(activeTab)
         return html`
           ${mobile && html`
-            <div className="ap-acct-tabs" role="tablist" aria-label="Account sections">
+            <div className="ap-acct-tabs" role="tablist" aria-label="계정 섹션">
               ${([
                 { id: 'profile', label: 'Profile & Sessions', requires: 'public' as const },
                 { id: 'pats', label: 'Personal Access Tokens', requires: 'member' as const },

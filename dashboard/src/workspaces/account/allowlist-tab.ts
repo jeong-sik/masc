@@ -14,6 +14,8 @@ import {
 } from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
+import { shortIdentifier } from '../../lib/short-id'
+import { allowlistStatusWords } from './words'
 import {
   GOOGLE_SUB_RE,
   formatIdentity,
@@ -23,10 +25,6 @@ import {
   type AllowlistEntry,
   type RegistrableIdentity,
 } from './wire'
-
-function formatStatus(status: AllowlistEntry['status']): string {
-  return status.kind === 'consumed' ? `consumed (${status.joined})` : status.kind
-}
 
 export function AllowlistTab(): ReactElement {
   const epoch = sessionEpoch.value
@@ -80,13 +78,13 @@ export function AllowlistTab(): ReactElement {
     if (provider === 'github') {
       const parsed = Number(trimmed)
       if (!Number.isSafeInteger(parsed) || parsed <= 0 || String(parsed) !== trimmed) {
-        setError('GitHub user_id는 양의 정수여야 합니다.')
+        setError('GitHub user_id 는 양의 정수여야 해요.')
         return
       }
       identity = { provider: 'github', userId: parsed }
     } else {
       if (!GOOGLE_SUB_RE.test(trimmed)) {
-        setError('Google sub는 공백 없는 1~255자 ASCII 문자열이어야 합니다.')
+        setError('Google sub 는 공백 없는 1~255자 ASCII 문자열이어야 해요.')
         return
       }
       identity = { provider: 'google', sub: trimmed }
@@ -125,7 +123,7 @@ export function AllowlistTab(): ReactElement {
         setError(res.error.message)
         return
       }
-      pushShellToast(`허용 목록 항목 제거 (${id})`, 'info')
+      pushShellToast(`허용 목록 항목을 제거했어요 (${id})`, 'info')
       await reload()
     } finally {
       if (mountedRef.current) setRemovingId(null)
@@ -137,16 +135,16 @@ export function AllowlistTab(): ReactElement {
       <section className="ap-card">
         <header className="ap-card-head">
           <div>
-            <h2 className="ap-card-title">Register Sign-In Allowlist Entry</h2>
+            <h2 className="ap-card-title">로그인 허용 목록에 추가</h2>
             <p className="ap-card-sub">
-              Pre-authorize a Google subject or GitHub numeric user ID to sign in directly as a Member.
+              Google subject 나 GitHub 숫자 user ID 를 미리 허용하면, 그 사람이 구성원으로 바로 로그인해요.
             </p>
           </div>
         </header>
 
         <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleRegister(e) }}>
           <label className="ap-field">
-            <span>Identity Provider</span>
+            <span>로그인 제공자</span>
             <select
               className="ap-input"
               value=${provider}
@@ -162,7 +160,7 @@ export function AllowlistTab(): ReactElement {
           </label>
 
           <label className="ap-field ap-field--grow">
-            <span>${provider === 'google' ? 'Google sub' : 'GitHub numeric user_id'}</span>
+            <span>${provider === 'google' ? 'Google sub' : 'GitHub 숫자 user_id'}</span>
             <input
               type="text"
               className="ap-input mono"
@@ -174,22 +172,22 @@ export function AllowlistTab(): ReactElement {
           </label>
 
           <button type="submit" className="btn-primary" disabled=${submitting}>
-            ${submitting ? 'Registering…' : 'Register'}
+            ${submitting ? '추가하는 중…' : '추가'}
           </button>
         </form>
       </section>
 
       <section className="ap-card">
         <header className="ap-card-head">
-          <h2 className="ap-card-title">Allowlist Registrations (${entries.length})</h2>
-          <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>Refresh</button>
+          <h2 className="ap-card-title">허용 목록 (${entries.length})</h2>
+          <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
         </header>
 
         ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
         ${loading
           ? html`<p className="ap-muted">허용 목록을 불러오는 중…</p>`
           : entries.length === 0
-            ? (error || !loadedOnce ? null : html`<p className="ap-muted">등록된 허용 목록 항목이 없습니다.</p>`)
+            ? (error || !loadedOnce ? null : html`<p className="ap-muted">등록한 허용 목록 항목이 아직 없어요.</p>`)
             : html`
                 <ul className="ap-acct-list">
                   ${entries.map((entry) => {
@@ -200,11 +198,11 @@ export function AllowlistTab(): ReactElement {
                           <div className="ap-acct-row-top">
                             <strong>${formatIdentity(entry.identity)}</strong>
                             <span className=${`ap-badge ap-badge--${entry.status.kind === 'open' ? 'ok' : entry.status.kind === 'removal_pending' ? 'warn' : 'muted'}`}>
-                              ${formatStatus(entry.status)}
+                              ${allowlistStatusWords(entry.status, shortIdentifier)}
                             </span>
                           </div>
                           <div className="ap-muted mono">
-                            id=${entry.id} · registrar=${entry.registrar}
+                            id=${entry.id} · 등록자=${entry.registrar}
                           </div>
                         </div>
                         ${canRemove && html`
@@ -214,7 +212,7 @@ export function AllowlistTab(): ReactElement {
                             disabled=${removingId === entry.id}
                             onClick=${() => { void handleRemove(entry.id) }}
                           >
-                            ${removingId === entry.id ? 'Removing…' : 'Remove'}
+                            ${removingId === entry.id ? '제거하는 중…' : '제거'}
                           </button>
                         `}
                       </li>

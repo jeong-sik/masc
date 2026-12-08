@@ -24,6 +24,7 @@ import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/au
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
 import { MemberAccessPanel } from './member-access'
+import { ROLE_WORDS } from './words'
 import {
   REVOKE_ADMIN_CAUSES,
   attachMemberPermissionSet,
@@ -37,7 +38,6 @@ import {
   listPermissionSets,
   revokeAdminMember,
   type MemberRecord,
-  type MemberRole,
   type MemberStatus,
   type PermissionSetRecord,
   type RevokeAdminCause,
@@ -46,13 +46,6 @@ import {
 const CAUSE_LABELS: Readonly<Record<RevokeAdminCause, string>> = Object.freeze({
   security_incident: '보안 사고 대응',
   operational: '운영 권한 조정',
-})
-
-const ROLE_WORDS: Readonly<Record<MemberRole, string>> = Object.freeze({
-  admin: '관리자',
-  member: '구성원',
-  player: '플레이어',
-  unrecognised: '알 수 없는 역할',
 })
 
 const STATUS_WORDS: Readonly<Record<MemberStatus, string>> = Object.freeze({

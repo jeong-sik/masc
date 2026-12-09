@@ -51,10 +51,13 @@ val emit_auto_start_side_effects :
   task_id:string ->
   from_status:Masc_domain.task_status ->
   to_status:Masc_domain.task_status ->
+  unit ->
   unit
-(** Emit post-commit side effects (broadcast, activity, transition observer,
-    hook push, and transition log event) for an atomic [Claimed -> InProgress]
-    auto-start transition. *)
+(** Emit post-commit side effects (broadcast, activity, hook push, and
+    transition log event) for an atomic [Claimed -> InProgress] auto-start
+    transition, and return the call that tells the transition observers. The
+    caller makes that call once the backlog lock is released: an observer can
+    take the Keeper intake lock, which is never taken under the backlog lock. *)
 
 val claim_broadcast_content : task_id:string -> string
 (** Canonical [System_record] broadcast message emitted when a task is claimed. *)
@@ -71,7 +74,11 @@ val emit_claim_side_effects :
   activity_payload:Yojson.Safe.t ->
   log_label:string ->
   log_payload:Yojson.Safe.t ->
+  unit ->
   unit
-(** Emit the full post-commit side-effect sequence for a newly claimed task:
-    local agent state update, [System_record] claim broadcast, activity event,
-    audit log event, transition observer, and optional [auto_start] side effects. *)
+(** Emit the post-commit side-effect sequence for a newly claimed task: local
+    agent state update, [System_record] claim broadcast, activity event, audit
+    log event, and optional [auto_start] side effects. The returned call tells
+    the transition observers about the claim and the start; the caller makes it
+    once the backlog lock is released, as {!emit_auto_start_side_effects}
+    says. *)

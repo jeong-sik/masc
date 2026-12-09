@@ -281,7 +281,13 @@ type GoalMeasurementReported {
 }
 
 type GoalMeasurementUnavailable {
-  reason: String!
+  reason: GoalMeasurementUnavailableReason!
+  detail: String!
+}
+
+enum GoalMeasurementUnavailableReason {
+  SOURCE_UNAVAILABLE
+  EVIDENCE_UNRESOLVABLE
 }
 
 enum GoalMirrorStatusKind {

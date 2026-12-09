@@ -492,6 +492,20 @@ type verification_run_unavailable_reason = Vru_absent [@@deriving enumerate]
 let verification_run_unavailable_reason_name = function
   | Vru_absent -> "ABSENT"
 
+type goal_measurement_unavailable_reason =
+  | Gmur_source_unavailable
+  | Gmur_evidence_unresolvable
+[@@deriving enumerate]
+
+let goal_measurement_unavailable_reason_name = function
+  | Gmur_source_unavailable -> "SOURCE_UNAVAILABLE"
+  | Gmur_evidence_unresolvable -> "EVIDENCE_UNRESOLVABLE"
+
+type goal_measurement_unavailable_view = {
+  reason : goal_measurement_unavailable_reason;
+  detail : string;
+}
+
 type harness_verdict_decision =
   | Hvd_approve
   | Hvd_reject
@@ -2095,27 +2109,46 @@ let measurement_as_not_recorded =
                criterion_revision)
          ])
 
+let goal_measurement_unavailable_reason_typ =
+  Schema.enum "GoalMeasurementUnavailableReason"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (goal_measurement_unavailable_reason_name v)
+             ~value:v)
+         all_of_goal_measurement_unavailable_reason)
+
 let measurement_as_unavailable =
   Schema.add_type goal_measurement_typ
     (Schema.obj "GoalMeasurementUnavailable"
        ~fields:
          [ Schema.field "reason"
+             ~typ:(Schema.non_null goal_measurement_unavailable_reason_typ)
+             ~args:Arg.[]
+             ~resolve:(fun _ (u : goal_measurement_unavailable_view) ->
+               u.reason)
+         ; Schema.field "detail"
              ~typ:(Schema.non_null Schema.string)
              ~args:Arg.[]
-             ~resolve:(fun _ (reason : string) -> reason)
+             ~resolve:(fun _ (u : goal_measurement_unavailable_view) ->
+               u.detail)
          ])
 
 (* The latest measurement under the Goal's current criterion revision. *)
 let goal_measurement_of lookup (g : Goal_store.goal) =
   match Goal_measurement.latest_for_goal lookup g with
-  | Error reason -> measurement_as_unavailable reason
+  | Error detail ->
+      measurement_as_unavailable
+        { reason = Gmur_source_unavailable; detail }
   | Ok None -> measurement_as_not_recorded g.criterion_revision
   | Ok (Some measurement) -> (
       match classify_evidence_reference measurement.Goal_measurement.evidence with
       | Ok evidence ->
           measurement_as_reported
             { rm_measurement = measurement; rm_evidence = evidence }
-      | Error reason -> measurement_as_unavailable reason)
+      | Error detail ->
+          measurement_as_unavailable
+            { reason = Gmur_evidence_unresolvable; detail })
 
 (* ------------------------------------------------------------------------- *)
 (* Relay Cursor Connections (https://relay.dev/graphql/connections.htm)      *)

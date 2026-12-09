@@ -174,6 +174,8 @@ let test_enum_exhaustiveness () =
       , [ "APPROVED"; "REJECTED" ] )
     ; ( "GoalMeasureDirection"
       , [ "AT_LEAST"; "AT_MOST" ] )
+    ; ( "GoalMeasurementUnavailableReason"
+      , [ "SOURCE_UNAVAILABLE"; "EVIDENCE_UNRESOLVABLE" ] )
     ; ( "GoalMirrorStatusKind"
       , [ "MIRROR_ABSENT"
         ; "MIRROR_UNREADABLE"
@@ -998,7 +1000,7 @@ let goal_measurements config =
                     }
                   }
                   ... on GoalMeasurementNotRecorded { criterionRevision }
-                  ... on GoalMeasurementUnavailable { reason }
+                  ... on GoalMeasurementUnavailable { reason detail }
                 }
               }
             }
@@ -1116,15 +1118,17 @@ let test_goal_measurement_unreadable_store () =
     nlen = 0 || loop 0
   in
   let open Yojson.Safe.Util in
-  let unavailable label =
+  let unavailable label expected_reason =
     let measurement = measurement_of (goal_measurements config) goal.id in
     Alcotest.(check string) (label ^ " typename") "GoalMeasurementUnavailable"
       (measurement |> member "__typename" |> to_string);
-    measurement |> member "reason" |> to_string
+    Alcotest.(check string) (label ^ " reason kind") expected_reason
+      (measurement |> member "reason" |> to_string);
+    measurement |> member "detail" |> to_string
   in
   write_raw (Goal_measurement.path config) "not JSON";
   Alcotest.(check bool) "not JSON names the parse failure" true
-    (contains_substr ~needle:"invalid JSON" (unavailable "not JSON"));
+    (contains_substr ~needle:"invalid JSON" (unavailable "not JSON" "SOURCE_UNAVAILABLE"));
   write_raw (Goal_measurement.path config)
     (Yojson.Safe.to_string
        (`Assoc
@@ -1144,7 +1148,7 @@ let test_goal_measurement_unreadable_store () =
           ]));
   Alcotest.(check bool) "unresolvable evidence names the accepted forms" true
     (contains_substr ~needle:"evidence must be one of"
-       (unavailable "unresolvable evidence"))
+       (unavailable "unresolvable evidence" "SOURCE_UNAVAILABLE"))
 
 (* 11. Multi-account RBAC: Player is denied on Query.goals while Worker is allowed. *)
 let test_goals_player_denied_worker_allowed () =

@@ -139,7 +139,7 @@ describe('Goals tab: the latest measurement and its evidence', () => {
 
   it('says the measurement record could not be read, with the reason', async () => {
     const { measurement } = await openGoal(
-      [goal('g', { measurement: { __typename: 'GoalMeasurementUnavailable', reason: 'invalid JSON' } })],
+      [goal('g', { measurement: { __typename: 'GoalMeasurementUnavailable', reason: 'SOURCE_UNAVAILABLE', detail: 'invalid JSON' } })],
       'g',
     )
     expect(measurement.getAttribute('role')).toBe('alert')

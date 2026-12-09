@@ -15,18 +15,23 @@ type group_inbox_item = {
   wake : Patchbay_first_class.wake_mode;
   exclude_actor : string option;
   cable_id : string;
+  from_jack : Patchbay_first_class.out_jack;
+}
+
+type keeper_wake = {
+  keeper_name : string;
+  wake : Patchbay_first_class.wake_mode;
+  envelope : Patchbay_signal.trigger_envelope;
+  patch_id : string;
+  cable_id : string;
+  from_jack : Patchbay_first_class.out_jack;
 }
 
 type act_authority =
   | Operator_declared
 
 type dispatched_effect =
-  | Wake_keeper of {
-      keeper_name : string;
-      wake : Patchbay_first_class.wake_mode;
-      envelope : Patchbay_signal.trigger_envelope;
-      cable_id : string;
-    }
+  | Wake_keeper of keeper_wake
   | Enqueued_group_inbox of group_inbox_item
   | Emit_derived_trigger of Patchbay_signal.trigger_envelope
   | Quorum_understaffed of {
@@ -283,23 +288,18 @@ let wake_urgency = function
   | Patchbay_first_class.Wake_carry -> 0
 
 let merge_wake_effects (effects : dispatched_effect list) =
-  let best_by_key :
-      ( string * string,
-        Patchbay_first_class.wake_mode
-        * Patchbay_signal.trigger_envelope
-        * string )
-      Hashtbl.t =
+  let best_by_key : (string * string, keeper_wake) Hashtbl.t =
     Hashtbl.create (List.length effects + 1)
   in
   List.iter
     (function
-      | Wake_keeper { keeper_name; wake; envelope; cable_id } -> (
-          let key = (keeper_name, envelope.event_id) in
+      | Wake_keeper wake -> (
+          let key = (wake.keeper_name, wake.envelope.event_id) in
           match Hashtbl.find_opt best_by_key key with
-          | None -> Hashtbl.replace best_by_key key (wake, envelope, cable_id)
-          | Some (prev_wake, _, _) ->
-              if wake_urgency wake > wake_urgency prev_wake then
-                Hashtbl.replace best_by_key key (wake, envelope, cable_id))
+          | None -> Hashtbl.replace best_by_key key wake
+          | Some prev ->
+              if wake_urgency wake.wake > wake_urgency prev.wake then
+                Hashtbl.replace best_by_key key wake)
       | Enqueued_group_inbox _
       | Emit_derived_trigger _
       | Quorum_understaffed _
@@ -313,16 +313,15 @@ let merge_wake_effects (effects : dispatched_effect list) =
   in
   List.filter_map
     (function
-      | Wake_keeper { keeper_name; wake = _; envelope; cable_id = _ } ->
-          let key = (keeper_name, envelope.event_id) in
+      | Wake_keeper wake ->
+          let key = (wake.keeper_name, wake.envelope.event_id) in
           if Hashtbl.mem emitted key then
             None
           else (
             Hashtbl.replace emitted key ();
-            match Hashtbl.find_opt best_by_key key with
-            | Some (wake, env, cable_id) ->
-                Some (Wake_keeper { keeper_name; wake; envelope = env; cable_id })
-            | None -> None)
+            Option.map
+              (fun best -> Wake_keeper best)
+              (Hashtbl.find_opt best_by_key key))
       | ( Enqueued_group_inbox _
         | Emit_derived_trigger _
         | Quorum_understaffed _
@@ -409,7 +408,9 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
             keeper_name = chosen;
             wake = cable.wake;
             envelope = env;
+            patch_id;
             cable_id = cable.id;
+            from_jack = cable.from_jack;
           },
         Patchbay_wake_guard.Awaiting_turn { keeper = chosen; others = [] } )
   | [] ->
@@ -425,6 +426,7 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
           wake = cable.wake;
           exclude_actor = (if cable.exclude_actor then env.actor else None);
           cable_id = cable.id;
+          from_jack = cable.from_jack;
         }
       in
       let prev = group_inbox st1 ~group_id:gid in
@@ -549,7 +551,9 @@ let take_waiting_item ~fired_at st ~group_id ~keeper_name =
             keeper_name;
             wake = item.wake;
             envelope = item.envelope;
+            patch_id = item.patch_id;
             cable_id = item.cable_id;
+            from_jack = item.from_jack;
           }
       in
       (st2, Some fx)
@@ -635,11 +639,18 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
       ~target_progress:
         (Patchbay_progress.group_digest st.progress ~members:(group_members gid))
   in
-  let wake_effects (cable : Patchbay_signal.cable) env keepers =
+  let wake_effects ~patch_id (cable : Patchbay_signal.cable) env keepers =
     List.map
       (fun keeper_name ->
         Wake_keeper
-          { keeper_name; wake = cable.wake; envelope = env; cable_id = cable.id })
+          {
+            keeper_name;
+            wake = cable.wake;
+            envelope = env;
+            patch_id;
+            cable_id = cable.id;
+            from_jack = cable.from_jack;
+          })
       keepers
   in
   let rec route_envelope ~allow_stall_route ~stalled_only st
@@ -815,7 +826,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                 (Into_turns
                    (fun s ->
                      ( s,
-                       wake_effects cable env [ keeper_name ],
+                       wake_effects ~patch_id:patch.id cable env [ keeper_name ],
                        turn_of keeper_name )))
         | Patchbay_first_class.In_group_dispatch_one
         | Patchbay_first_class.In_group_route_owner
@@ -865,7 +876,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                   | Some owner
                     when List.exists (fun (m, _) -> String.equal m owner) eligible
                     ->
-                      (s, wake_effects cable env [ owner ], turn_of owner)
+                      (s, wake_effects ~patch_id:patch.id cable env [ owner ], turn_of owner)
                   | Some _ | None -> dispatch_one s)
           | Patchbay_first_class.In_group_broadcast -> (
               match List.map fst eligible with
@@ -873,7 +884,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
               | first :: rest as names ->
                   deliver_to_group st (fun s ->
                       ( s,
-                        wake_effects cable env names,
+                        wake_effects ~patch_id:patch.id cable env names,
                         Patchbay_wake_guard.Awaiting_turn
                           { keeper = first; others = rest } )))
           | Patchbay_first_class.In_group_quorum k -> (
@@ -909,7 +920,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                         }
                       in
                       ( s1,
-                        wake_effects cable env chosen,
+                        wake_effects ~patch_id:patch.id cable env chosen,
                         Patchbay_wake_guard.Awaiting_turn
                           { keeper = first; others = rest } ))
               | _ :: _ | [] ->
@@ -1465,7 +1476,20 @@ let inbox_item_to_yojson (item : group_inbox_item) : Yojson.Safe.t =
         | None -> `Null
         | Some a -> `String a );
       ("cable_id", `String item.cable_id);
+      ("from_jack", `String (Patchbay_first_class.out_jack_to_string item.from_jack));
     ]
+
+(* A jack as the engine writes it: parsed and rendered back to the same text,
+   so a hand-edited spelling of the same jack is refused like any other
+   change. *)
+let out_jack_of_string ~ctx raw =
+  match Patchbay_first_class.parse_out_jack raw with
+  | Ok jack when String.equal (Patchbay_first_class.out_jack_to_string jack) raw
+    ->
+      Ok jack
+  | Ok _ ->
+      Error (Printf.sprintf "%s: '%s' is not a jack as the engine writes it" ctx raw)
+  | Error detail -> Error (Printf.sprintf "%s: '%s': %s" ctx raw detail)
 
 let inbox_item_of_yojson ~ctx ~expected_group_id j =
   let* fields = expect_assoc ~ctx j in
@@ -1480,6 +1504,7 @@ let inbox_item_of_yojson ~ctx ~expected_group_id j =
           "wake";
           "exclude_actor";
           "cable_id";
+          "from_jack";
         ]
       fields
   in
@@ -1505,8 +1530,19 @@ let inbox_item_of_yojson ~ctx ~expected_group_id j =
     | None -> Error (Printf.sprintf "%s.wake: unknown wake '%s'" ctx wake_raw)
   in
   let* exclude_actor = require_non_blank_string_opt ~ctx fields "exclude_actor" in
-  let+ cable_id = require_non_blank_string ~ctx fields "cable_id" in
-  { item_id; patch_id; group_id; envelope; wake; exclude_actor; cable_id }
+  let* cable_id = require_non_blank_string ~ctx fields "cable_id" in
+  let* from_jack_raw = require_non_blank_string ~ctx fields "from_jack" in
+  let+ from_jack = out_jack_of_string ~ctx:(ctx ^ ".from_jack") from_jack_raw in
+  {
+    item_id;
+    patch_id;
+    group_id;
+    envelope;
+    wake;
+    exclude_actor;
+    cable_id;
+    from_jack;
+  }
 
 let check_unique_slots ~ctx (arrivals : join_arrival list) =
   let rec loop seen = function

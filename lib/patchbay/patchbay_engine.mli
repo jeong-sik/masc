@@ -26,18 +26,29 @@ type group_inbox_item = {
   wake : Patchbay_first_class.wake_mode;
   exclude_actor : string option;
   cable_id : string;
+  from_jack : Patchbay_first_class.out_jack;
+      (** The jack the cable that queued the item leaves. *)
+}
+
+(** A wake for one Keeper and where it came from. *)
+type keeper_wake = {
+  keeper_name : string;
+  wake : Patchbay_first_class.wake_mode;
+  envelope : Patchbay_signal.trigger_envelope;
+  patch_id : string;
+  cable_id : string;
+  from_jack : Patchbay_first_class.out_jack;
+      (** The jack [cable_id] leaves. It names the module the cable listens
+          to, which can differ from [envelope.source]: a cable from
+          [group:builders.out.task_submitted] carries a member Keeper's
+          submission. *)
 }
 
 type act_authority =
   | Operator_declared
 
 type dispatched_effect =
-  | Wake_keeper of {
-      keeper_name : string;
-      wake : Patchbay_first_class.wake_mode;
-      envelope : Patchbay_signal.trigger_envelope;
-      cable_id : string;
-    }
+  | Wake_keeper of keeper_wake
   | Enqueued_group_inbox of group_inbox_item
   | Emit_derived_trigger of Patchbay_signal.trigger_envelope
   | Quorum_understaffed of {

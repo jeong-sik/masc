@@ -3579,7 +3579,8 @@ let test_patchbay_query_and_state_error () =
                 "wake": "now",
                 "exclude_actor": "builder-a",
                 "patch_id": "review-loop",
-                "cable_id": "c1"
+                "cable_id": "c1",
+                "from_jack": "domain:tasks.out.task_submitted"
               }
             ]
           }

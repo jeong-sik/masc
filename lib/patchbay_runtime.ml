@@ -990,7 +990,8 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
     ~(emit : Patchbay_addon_host.emit)
     (effect_ : Patchbay_engine.dispatched_effect) =
   match effect_ with
-  | Patchbay_engine.Wake_keeper { keeper_name; wake; envelope; cable_id } -> (
+  | Patchbay_engine.Wake_keeper
+      { keeper_name; wake; envelope; cable_id; patch_id = _; from_jack = _ } -> (
       match wake with
       | Patchbay_first_class.Wake_now ->
           enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name ~cable_id

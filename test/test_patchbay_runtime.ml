@@ -827,7 +827,8 @@ let test_on_keeper_idle_drains_group_inbox () =
                 "wake": "now",
                 "exclude_actor": "author-b",
                 "patch_id": "review-loop",
-                "cable_id": "c-rev"
+                "cable_id": "c-rev",
+                "from_jack": "domain:tasks.out.task_submitted"
               }
             ]
           }
@@ -1262,7 +1263,8 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
                 "wake": "now",
                 "exclude_actor": "rev-a",
                 "patch_id": "idle-watch",
-                "cable_id": "c-rev"
+                "cable_id": "c-rev",
+                "from_jack": "domain:tasks.out.task_submitted"
               }
             ]
           }

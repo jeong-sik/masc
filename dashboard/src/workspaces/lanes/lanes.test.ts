@@ -2153,6 +2153,40 @@ describe('a kind picked on a card stays with its lane', () => {
     expect(pickOn(pickedAway, launch)).toEqual({ archetype: 'goal', cover: 'music-studio' })
   })
 
+  it('keeps a Goal lane\'s pick when another Keeper takes over its next Task, or its last old member leaves', () => {
+    const goalsBoth = [makeGoal('g-1', 'Launch'), makeGoal('g-2', 'Guide')]
+    const before = lanesOf(
+      [makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'), makeTask('t-2', 'Docs', 'InProgress', 'k-b', 'g-2')],
+      goalsBoth,
+      ['k-a', 'k-b'],
+    )
+    let overrides = withLaneHeadPick({}, laneOf(before, 'k-a'), { archetype: 'goal', cover: 'music-studio' })
+    overrides = withLaneHeadPick(overrides, laneOf(before, 'k-b'), { archetype: 'watch', cover: 'it-studio' })
+    // k-a finishes, and k-b takes the Goal's next Task: one Goal against one Keeper, and the Goal decides.
+    const handedOver = lanesOf(
+      [
+        makeTask('t-1', 'Ship', 'Done', 'k-a', 'g-1'),
+        makeTask('t-2', 'Docs', 'Done', 'k-b', 'g-2'),
+        makeTask('t-3', 'Ship again', 'InProgress', 'k-b', 'g-1'),
+      ],
+      goalsBoth,
+      ['k-a', 'k-b'],
+    )
+    expect(laneOf(handedOver, 'k-b').goals.map((goal) => goal.id)).toEqual(['g-1'])
+    expect(pickOn(overrides, laneOf(handedOver, 'k-b'))).toEqual({ archetype: 'goal', cover: 'music-studio' })
+
+    // A pick made on k-b's own lane while it worked apart does not take over when k-a later leaves.
+    let picks = withLaneHeadPick({}, joined(), { archetype: 'watch' })
+    picks = withLaneHeadPick(picks, laneOf(apart(), 'k-b'), { archetype: 'solo' })
+    const withoutKa = laneOf(lanesOf(
+      [makeTask('t-1', 'Ship', 'Done', 'k-a', 'g-1'), makeTask('t-2', 'Docs', 'InProgress', 'k-b', 'g-1')],
+      goals,
+      ['k-a', 'k-b'],
+    ), 'k-b')
+    expect(withoutKa.keepers.map((k) => k.name)).toEqual(['k-b'])
+    expect(kindOf(picks, withoutKa)).toBe('watch')
+  })
+
   it('keeps a cover picked on one lane when the kind is picked on the lane it joins', () => {
     let overrides = withLaneHeadPick({}, laneOf(apart(), 'k-b'), { cover: 'music-studio' })
     overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-a'), { archetype: 'goal' })

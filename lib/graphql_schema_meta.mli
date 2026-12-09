@@ -10,8 +10,9 @@ val max_query_depth : int
     fragment spreads are transparent and do not count toward it. *)
 
 val max_selection_visits : int
-(** Maximum selection visits per document validation pass ([1024]), bounding
-    DAG fragment-spread expansion. *)
+(** Maximum selection visits per document validation pass ([2048]), bounding
+    DAG fragment-spread expansion. The executor expands a fragment again at
+    every spread, and this count follows the same expansion. *)
 
 type t
 (** Immutable indexed schema metadata (including built-in scalars and

@@ -4,7 +4,7 @@ module StringSet = Set.Make (String)
 let ( let* ) = Result.bind
 
 let max_query_depth = 16
-let max_selection_visits = 1024
+let max_selection_visits = 2048
 
 let min_int32 = -2147483648
 let max_int32 = 2147483647

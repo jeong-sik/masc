@@ -18,8 +18,8 @@ let parse = Event.parse
 
 let validate_source ~run_id (post : Board.post) =
   match post.origin with
-  | Some {source=Some "fusion"; fusion_run_id=Some actual; fusion_producer=Some producer; _}
-    when actual=run_id && String.trim producer <> "" -> Ok post
+  | Some {source=Some "fusion"; fusion_run_id=Some actual; fusion_producer=Some _producer; _}
+    when actual=run_id -> Ok post
   | _ -> Error (Rejected "source is not exact Fusion evidence")
 
 let source_in_workspace ~run_id =
@@ -29,7 +29,8 @@ let source_in_workspace ~run_id =
 
 let source_owned_by ~keeper (post : Board.post) =
   match post.origin with
-  | Some {fusion_producer=Some producer; _} -> String.equal producer keeper
+  | Some {fusion_producer=Some producer; _} ->
+    String.equal (Board.Agent_id.to_string producer) keeper
   | Some {fusion_producer=None; _} | None -> false
 
 let source ~keeper ~run_id =

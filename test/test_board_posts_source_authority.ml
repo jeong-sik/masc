@@ -916,7 +916,7 @@ let create_fusion_once store run_id =
     { turn_ref = Some (Ids.Turn_ref.make ~trace_id:run_id ~absolute_turn:1)
     ; source = Some "fusion"
     ; fusion_run_id = Some run_id
-    ; fusion_producer = Some "source-writer" } in
+    ; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "source-writer")) } in
   Board.create_post_once_by_fusion_run_id store ~lookup:Recipient_lookup.none_declared
     ~fusion_run_id:run_id ~author:"source-writer" ~content:("exact fusion request " ^ run_id)
     ~post_kind:Board.Human_post ~visibility:Board.Internal ~ttl_hours:0 ~origin ()

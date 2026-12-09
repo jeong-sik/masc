@@ -710,7 +710,7 @@ let test_native_fusion_report_is_readable_after_detach () =
           consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];
           blind_spots=[];resolved_answer=body;decision=Fusion_types.Answer "Alternative A"} in
         let origin : Board.post_origin = {turn_ref=None; source=Some "fusion";
-          fusion_run_id=Some run_id; fusion_producer=Some "fixture-producer"} in
+          fusion_run_id=Some run_id; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "fixture-producer"))} in
         ignore (unwrap (Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:run_id
           ~author:"fixture-producer" ~content:"Fusion deliberation: Alternative A"
           ~meta_json:(`Assoc ["judge",Fusion_sink.judge_meta (Ok synthesis)])

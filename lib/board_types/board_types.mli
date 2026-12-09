@@ -147,7 +147,7 @@ type post_origin = {
   turn_ref : Ids.Turn_ref.t option;
   source : string option;
   fusion_run_id : string option;
-  fusion_producer : string option;
+  fusion_producer : Agent_id.t option;
   (** Actual Fusion caller, immutable with the origin even when post.author changes. *)
 }
 
@@ -268,9 +268,20 @@ type reaction_target_type =
   | Reaction_post
   | Reaction_comment
 
+type reaction_target =
+  | Reaction_post_target of Post_id.t
+  | Reaction_comment_target of Comment_id.t
+
+val reaction_target_type_of_target : reaction_target -> reaction_target_type
+val reaction_target_id_to_string : reaction_target -> string
+val reaction_target_equal : reaction_target -> reaction_target -> bool
+val reaction_target_of_string :
+  reaction_target_type -> string -> (reaction_target, board_error) result
+(** Decode a boundary [(target_type, target_id)] pair once, validating the
+    id with the module its type names. *)
+
 type reaction = {
-  target_type : reaction_target_type;
-  target_id : string;
+  target : reaction_target;
   user_id : Agent_id.t;
   emoji : string;
   created_at : float;
@@ -280,14 +291,13 @@ type reaction_summary = {
   emoji : string;
   count : int;
   reacted : bool;
-  recent_user_ids : string list;
+  recent_user_ids : Agent_id.t list;
 }
 
 type reaction_toggle_result = {
   post_id : Post_id.t; (** Canonical parent admitted for this exact write. *)
-  target_type : reaction_target_type;
-  target_id : string;
-  user_id : string;
+  target : reaction_target;
+  user_id : Agent_id.t;
   emoji : string;
   reacted : bool;
   summary : reaction_summary list;

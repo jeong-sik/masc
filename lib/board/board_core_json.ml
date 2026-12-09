@@ -32,20 +32,34 @@ let reaction_target_type_of_string_opt raw =
   | _ -> None
 ;;
 
-let valid_reaction_target_type_strings = [ "post"; "comment" ]
+let reaction_target_type_of_string_exact = function
+  | "post" -> Some Reaction_post
+  | "comment" -> Some Reaction_comment
+  | _ -> None
+;;
+
+let valid_reaction_target_type_strings =
+  List.map reaction_target_type_to_string [ Reaction_post; Reaction_comment ]
 
 let board_reaction_emojis = [ "👍"; "❤️"; "🎉"; "🚀"; "👀"; "😕"; "👏"; "🔥" ]
 
-let reaction_key ~target_type ~target_id ~user_id ~emoji =
+let reaction_key ~(target : reaction_target) ~user_id ~emoji =
   String.concat
     ":"
-    [ reaction_target_type_to_string target_type; target_id; user_id; emoji ]
+    [ reaction_target_type_to_string (reaction_target_type_of_target target)
+    ; reaction_target_id_to_string target
+    ; user_id
+    ; emoji
+    ]
 ;;
 
 let reaction_to_yojson (r : reaction) : Yojson.Safe.t =
   `Assoc
-    [ "target_type", `String (reaction_target_type_to_string r.target_type)
-    ; "target_id", `String r.target_id
+    [ ( "target_type"
+        , `String
+            (reaction_target_type_to_string
+               (reaction_target_type_of_target r.target)) )
+    ; "target_id", `String (reaction_target_id_to_string r.target)
     ; "user_id", `String (Agent_id.to_string r.user_id)
     ; "emoji", `String r.emoji
     ; "created_at", `Float r.created_at
@@ -58,15 +72,21 @@ let reaction_summary_to_yojson (summary : reaction_summary) : Yojson.Safe.t =
     ; "count", `Int summary.count
     ; "reacted", `Bool summary.reacted
     ; ( "recent_user_ids"
-      , `List (List.map (fun user_id -> `String user_id) summary.recent_user_ids) )
+      , `List
+          (List.map
+             (fun user_id -> `String (Agent_id.to_string user_id))
+             summary.recent_user_ids) )
     ]
 ;;
 
 let reaction_toggle_result_to_yojson (result : reaction_toggle_result) : Yojson.Safe.t =
   `Assoc
-    [ "target_type", `String (reaction_target_type_to_string result.target_type)
-    ; "target_id", `String result.target_id
-    ; "user_id", `String result.user_id
+    [ ( "target_type"
+        , `String
+            (reaction_target_type_to_string
+               (reaction_target_type_of_target result.target)) )
+    ; "target_id", `String (reaction_target_id_to_string result.target)
+    ; "user_id", `String (Agent_id.to_string result.user_id)
     ; "emoji", `String result.emoji
     ; "reacted", `Bool result.reacted
     ; "summary", `List (List.map reaction_summary_to_yojson result.summary)
@@ -101,24 +121,21 @@ let reaction_of_yojson (json : Yojson.Safe.t) : reaction option =
          , Some (`Float created_at) )
          when Float.is_finite created_at && Float.compare created_at 0.0 > 0 ->
          let target =
-           match target_type_raw with
-           | "post" ->
-             (match Post_id.of_string target_id_raw with
-              | Ok id when String.equal target_id_raw (Post_id.to_string id) ->
-                Some (Reaction_post, Post_id.to_string id)
-              | Ok _ | Error _ -> None)
-           | "comment" ->
-             (match Comment_id.of_string target_id_raw with
-              | Ok id when String.equal target_id_raw (Comment_id.to_string id) ->
-                Some (Reaction_comment, Comment_id.to_string id)
-              | Ok _ | Error _ -> None)
-           | _ -> None
+           match reaction_target_type_of_string_exact target_type_raw with
+           | None -> None
+           | Some target_type -> (
+               match reaction_target_of_string target_type target_id_raw with
+               | Ok target
+                 when String.equal target_id_raw
+                        (reaction_target_id_to_string target) ->
+                   Some target
+               | Ok _ | Error _ -> None)
          in
          (match target, Agent_id.of_string user_id_raw with
-          | Some (target_type, target_id), Ok user_id
+          | Some target, Ok user_id
             when String.equal user_id_raw (Agent_id.to_string user_id)
                  && List.exists (String.equal emoji) board_reaction_emojis ->
-            Some { target_type; target_id; user_id; emoji; created_at }
+            Some { target; user_id; emoji; created_at }
           | Some _, Ok _ | Some _, Error _ | None, _ -> None)
        | _ -> None)
   | _ -> None

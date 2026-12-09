@@ -801,11 +801,12 @@ let test_on_keeper_idle_drains_group_inbox () =
   let state_path = Patchbay_runtime.state_file_path ~config_root in
   write_raw state_path
     {|{
-        "version": 2,
+        "version": 3,
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],
-        "turn_feedback_digests": [],
+        "pending_wakes": [],
+        "progress": { "keepers": [], "contents": [] },
         "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [
@@ -1067,6 +1068,10 @@ let test_tool_dispatch_async_under_root_switch () =
      operator_authority = false\n\n\
      [[cables]]\nid = \"c-async-tool\"\nfrom = \"tool:async_tool.out.succeeded\"\n\
      to = \"keeper:asyncwatch.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-async-tool-b\"\n\
+     from = \"tool:async_tool_b.out.succeeded\"\n\
+     to = \"keeper:asyncwatch.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
      exclude_actor = false\n";
   let carry_path =
     match
@@ -1111,11 +1116,13 @@ let test_tool_dispatch_async_under_root_switch () =
       Alcotest.(check int)
         "background drainer persisted first carry receipt" 1
         (List.length (read_carry_items carry_path));
-      (* A subsequent root switch spawns a fresh drainer cleanly. *)
+      (* A subsequent root switch spawns a fresh drainer cleanly. The second
+         call is another tool: the same tool again, with nothing new left
+         in between, is an empty loop the cable blocks. *)
       Eio.Switch.run (fun sw2 ->
           Eio_context.set_switch sw2;
           let ok_res2 =
-            Tool_result.make_ok ~tool_name:"async_tool"
+            Tool_result.make_ok ~tool_name:"async_tool_b"
               ~start_time:(Tool_timing.start ()) ()
           in
           Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled
@@ -1229,11 +1236,12 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
   let state_path = Patchbay_runtime.state_file_path ~config_root in
   write_raw state_path
     {|{
-        "version": 2,
+        "version": 3,
         "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],
-        "turn_feedback_digests": [],
+        "pending_wakes": [],
+        "progress": { "keepers": [], "contents": [] },
         "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [

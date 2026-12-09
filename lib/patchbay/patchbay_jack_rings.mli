@@ -14,8 +14,13 @@
       runs that announces the output or takes actions. Inside a patch an
       action completes only when a cable asks for it.
 
-    The answer may say a jack rings when it never does. It does not say a
-    jack is silent when the engine rings it.
+    The answer may say a jack rings when it never does. Except for the
+    completion of an action already in flight, it does not say a jack is
+    silent when the engine rings it. An action sent before its [in.act]
+    cable was removed, or before the patch that asked for it was turned off,
+    still completes once, and so does a completion re-emitted after a
+    restart ([Patchbay_addon_chain.Reemit_action_completed]). The answer
+    reads the cables as they stand and calls that completion silent.
 
     A jack the cable grammar refuses does not ring. *)
 

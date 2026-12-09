@@ -411,8 +411,8 @@ let test_an_unknown_caller_writes_no_goal () = with_workspace (fun config ->
 (* Each recorded measurement adds one measured row, and the call that
    recorded it moves the row to the ledger. The rows keep every observation
    in the order it was recorded and stay with their own Goal, while the
-   store keeps only the latest one per Goal. Neither the Goal row nor a
-   refused measurement changes the Goal state. *)
+   store keeps only the latest one per Goal. A measurement leaves the Goal
+   row as it was, and a refused one writes nothing to goals.json. *)
 let test_each_measurement_adds_one_measured_row_in_order () = with_workspace (fun config ->
   let goal_id = create config (Person_client "planner") "Measured three times" in
   let other_id = create config (Person_client "planner") "Measured once" in
@@ -446,7 +446,10 @@ let test_each_measurement_adds_one_measured_row_in_order () = with_workspace (fu
            ~name:"masc_goal_measure"
            ~args:(`Assoc [ "goal_id", `String goal_id; "criterion_revision", `String "a-stale-revision"
                          ; "observed_value", `String "4 of 3"; "evidence", `String "note:stale" ]) with
-   | Some result -> check bool "a stale criterion is refused" false (Tool_result.is_success result)
+   | Some result ->
+     check bool "a stale criterion is refused" false (Tool_result.is_success result);
+     check string "as a criterion conflict" (Tool_args.error_code_to_string Tool_args.Conflict)
+       (Yojson.Safe.from_string (Tool_result.message result) |> text "error_code")
    | None -> fail "unhandled tool masc_goal_measure");
   check string "the refusal writes no Goal state" goals_bytes
     (Fs_compat.load_file (Goal_store.goals_path config));

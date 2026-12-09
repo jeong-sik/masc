@@ -44,13 +44,13 @@ export const LANE_ARCHETYPES: readonly LaneArchetypeMeta[] = [
     id: 'goal',
     label: '목표 캠페인',
     shortLabel: '목표',
-    description: '목표 달성을 중심으로 팀·작업을 묶는 흐름',
+    description: '목표 달성을 중심으로 그룹·작업을 묶는 흐름',
   },
   {
     id: 'pipeline',
-    label: '팀 파이프라인',
+    label: '그룹 파이프라인',
     shortLabel: '파이프라인',
-    description: '여러 팀·모듈을 거쳐 전달·검수하는 흐름',
+    description: '여러 그룹·모듈을 거쳐 전달·검수하는 흐름',
   },
   {
     id: 'watch',

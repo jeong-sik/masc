@@ -838,7 +838,7 @@ function deriveLaneTitle(
     }
   }
   if (groups.length === 1 && keepers.length > 1) {
-    return { title: `${groups[0]} 팀 흐름`, titleSource: 'team_fallback' }
+    return { title: `${groups[0]} 그룹 흐름`, titleSource: 'team_fallback' }
   }
   const titledSchedule = schedules.find(
     (s) => s.definition?.kind === 'keeper' && s.definition.title !== null && s.definition.title.trim() !== '',
@@ -1449,7 +1449,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   // Step 4.5 skips ungrouped components containing any hub participant so return or
   // adjacent 1:1 edges cannot pull a hub coordinator/worker into another card. Step 5
   // computes same-group star collisions (`step5HubIsolatedRoots`) separately so a sole
-  // team liaison talking to an external hub still stays inside its `<group> 팀 흐름`.
+  // team liaison talking to an external hub still stays inside its `<group> 그룹 흐름`.
   const hubParticipantKeepers = new Set<string>()
   for (const { requester, wakeTarget } of crossKeeperDirectives) {
     const isFanOut = (distinctTargetsByRequester.get(requester)?.size ?? 0) > 1
@@ -1540,7 +1540,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   // distinct Add-on run_ids, fan-out/fan-in directive stars with >=2 distinct components
   // in the same group, or transitively snowballing across different team groups. Non-hub
   // teammates (including 1:1 same-group directives and sole team liaisons interacting with
-  // external hubs) still merge into `<group> 팀 흐름`.
+  // external hubs) still merge into `<group> 그룹 흐름`.
   const step5Meta = inspectComponents()
   const step5HubIsolatedRoots = new Set<string>()
   const markStarIntraGroupCollisions = (participants: readonly string[]) => {

@@ -447,7 +447,6 @@ let timeout_phase_is_local_admission = function
       | Http_client.Stream_body
       | Http_client.Stream_idle _
       | Http_client.Provider_step
-      | Http_client.Cli_stdout_idle
       | Http_client.Unknown_timeout )
   | None -> false
 ;;

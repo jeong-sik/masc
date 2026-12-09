@@ -58,7 +58,6 @@ let expected_of_api_error (api : Llm_provider.Retry.api_error)
               | Llm_provider.Http_client.Stream_body
               | Llm_provider.Http_client.Stream_idle _
               | Llm_provider.Http_client.Provider_step
-              | Llm_provider.Http_client.Cli_stdout_idle
               | Llm_provider.Http_client.Unknown_timeout ) )
       ; message = _ } ->
     Llm_provider.Candidate_fault.Binding Llm_provider.Candidate_fault.Deadline

@@ -55,7 +55,7 @@ let artifact_manifest_from_metadata metadata =
      | Some json ->
        (match Tool_output.normalized_artifact_ref_of_json json with
         | Tool_output.Decoded_normalized_artifact_ref reference
-          when String.equal reference.mime Tool_output.artifact_manifest_mime ->
+          when Tool_output.is_artifact_manifest_ref reference ->
           let projection =
             match List.assoc_opt artifact_projection_metadata_key fields with
             | None -> Ok Tool_output.Reference_only

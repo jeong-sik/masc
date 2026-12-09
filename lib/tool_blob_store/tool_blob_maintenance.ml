@@ -33,6 +33,11 @@ type mode =
 
 let finder_metadata_name = ".DS_Store"
 
+let is_skippable_scan_name basename =
+  Fs_compat.is_unpublished_write_name basename
+  || Fs_compat.is_lock_name basename
+  || String.equal basename finder_metadata_name
+
 type error =
   | Durable_source_stat_failed of
       { path : string
@@ -490,20 +495,23 @@ let captured_tool_payload_fields fields =
 let history_tool_payload_fields fields =
   let decode fields =
     Agent_core_base.History.content_block_of_json (`Assoc fields) in
-  let decoded = match string_field "type" fields with
-    | Some "tool_use" -> Some (decode fields)
+  (* The Keeper history codec keeps the ToolResult's arbitrary JSON in a
+     companion field outside the History codec. Strip only that field; the
+     typed decode below is the dispatch, not a string pre-filter. *)
+  let stripped =
+    match string_field "type" fields with
     | Some "tool_result" when unique_fields fields ->
-      (* The Keeper history codec keeps the ToolResult's arbitrary JSON in a
-         companion field outside the History codec. Strip only that field. *)
-      Some (decode (List.remove_assoc "tool_result_json" fields))
-    | Some _ | None -> None in
-  match decoded with
-  | Some (Ok (Agent_core_base.Types.ToolUse _)) -> ["input"]
-  | Some (Ok (Agent_core_base.Types.ToolResult _)) -> ["tool_result_json"]
-  | Some (Ok (Agent_core_base.Types.ToolReference _)) -> []
-  | Some (Ok (Agent_core_base.Types.Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _
-       | Image _ | Document _ | Audio _))
-  | Some (Error _) | None -> []
+      List.remove_assoc "tool_result_json" fields
+    | _ -> fields
+  in
+  match decode stripped with
+  | Ok (Agent_core_base.Types.ToolUse _) -> ["input"]
+  | Ok (Agent_core_base.Types.ToolResult _) -> ["tool_result_json"]
+  | Ok
+      (Agent_core_base.Types.ToolReference _ | Text _ | Thinking _ | ReasoningDetails _
+      | RedactedThinking _ | Image _ | Document _ | Audio _) ->
+    []
+  | Error _ -> []
 ;;
 
 let tool_receipt_payload_fields ~record_kind_is_receipt fields =
@@ -1452,11 +1460,7 @@ let scan_tree_references ~mode ~base_path ~root =
       | Unix.S_DIR -> scan_directory read_file path references
       | Unix.S_REG ->
         let basename = Filename.basename path in
-        if Fs_compat.is_unpublished_write_name basename
-        then Ok references
-        else if Fs_compat.is_lock_name basename
-        then Ok references
-        else if String.equal basename finder_metadata_name
+        if is_skippable_scan_name basename
         then Ok references
         else if Common.is_tool_call_read_index_file basename
         then Ok references
@@ -1565,15 +1569,10 @@ let scan_live_references ~mode ~base_path ~scope =
            Leftover [.atomic_*.tmp] staging bytes are unpublished, rather
            than authoritative durable-source rows; an incomplete payload
            must not fail their JSONL scan. This skip does not synchronize
-           online writers or rescan a target renamed after [read_directory]. *)
-        if Fs_compat.is_unpublished_write_name basename
-        then Ok references
-        (* A lock holds no record. A private JSONL lock holds one ready
-           marker byte, which no row codec decodes. *)
-        else if Fs_compat.is_lock_name basename
-        then Ok references
-        (* The Finder writes it in any directory it opens below a store. *)
-        else if String.equal basename finder_metadata_name
+           online writers or rescan a target renamed after [read_directory].
+           A lock holds no record, and the Finder writes its metadata file
+           in any directory it opens below a store. *)
+        if is_skippable_scan_name basename
         then Ok references
         else if Common.is_tool_call_read_index_file basename
         then Ok references
@@ -1689,11 +1688,7 @@ let expand_artifact_manifests
   =
   let rec expand expanded references = function
     | [] -> Ok (expanded, references)
-    | reference :: rest
-      when not
-             (String.equal
-                reference.Tool_output.mime
-                Tool_output.artifact_manifest_mime) ->
+    | reference :: rest when not (Tool_output.is_artifact_manifest_ref reference) ->
       expand expanded references rest
     | reference :: rest
       when String_set.mem reference.Tool_output.sha256 expanded ->

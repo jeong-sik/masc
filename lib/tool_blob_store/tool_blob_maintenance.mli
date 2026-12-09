@@ -58,6 +58,10 @@ type mode =
   | Delete_previous_candidates
 
 val finder_metadata_name : string
+
+val is_skippable_scan_name : string -> bool
+(** Unpublished writes, lock files, and Finder metadata: names no durable
+    scan below a store should read as source rows. *)
 (** [.DS_Store], the name the macOS Finder writes in any directory it opens.
     No MASC module writes it. A scope excludes it by this name
     ([Finder_metadata]), and a scan does not read a file of this name below a

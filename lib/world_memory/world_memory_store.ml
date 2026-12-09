@@ -2184,7 +2184,7 @@ let compile_digest_content ~facts ~entries =
       (fun ctx (f : world_fact) ->
          Agent_core_sha256.feed_string ctx
            (Printf.sprintf "F|%s|%s|%s|%s|%d\n"
-              f.fact_id (lifecycle_to_string f.lifecycle) f.scope f.claim f.revision))
+              f.fact_id (lifecycle_to_string f.lifecycle) (scope_to_string f.scope) f.claim f.revision))
       hash_ctx
       sorted_facts
   in

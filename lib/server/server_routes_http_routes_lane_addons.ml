@@ -577,7 +577,7 @@ let get_live = (fun state request reqd ->
         respond_json_value_with_cors ~status request reqd (error_json detail)
     | Ok fields ->
     match decode_live_query fields with
-    | Error detail -> respond request reqd (Error detail)
+    | Error detail -> respond request reqd (Error (Runtime.Request_rejected detail))
     | Ok (source, since) ->
         (match live_read ~config:(Mcp_server.workspace_config state) source ~since with
          | Ok (Live_no_screen json | Live_unchanged json) -> Http.Response.json_value_on_cpu ~compress:true ~request
@@ -623,7 +623,7 @@ let get_live_screen = (fun state request reqd ->
         respond_json_value_with_cors ~status request reqd (error_json detail)
     | Ok fields ->
     match decode_live_screen_query fields with
-    | Error detail -> respond request reqd (Error detail)
+    | Error detail -> respond request reqd (Error (Runtime.Request_rejected detail))
     | Ok source ->
         (match live_read ~config source ~since:None with
          | Ok (Live_full { picture; max_bytes; _ }) ->
@@ -649,7 +649,10 @@ let post ~operation state caller request reqd =
     let keeper_caller = http_keeper_caller () in
     Http.Request.read_body_async reqd (fun body ->
         let result =
-          let* args = decode_body body in
+          let* args =
+            Result.map_error (fun detail -> Runtime.Request_rejected detail)
+              (decode_body body)
+          in
           dispatch ~caller ~access ~keeper_caller state operation args
         in
         respond request reqd result)
@@ -848,7 +851,7 @@ let handle_asks state request reqd =
   | Error (status, detail) -> respond_json_value_with_cors ~status request reqd (error_json detail)
   | Ok fields ->
     match decode_asks_query fields with
-    | Error detail -> respond request reqd (Error detail)
+    | Error detail -> respond request reqd (Error (Runtime.Request_rejected detail))
     | Ok include_resolved ->
       match asks_payload ~config ~include_resolved with
       | Ok json -> respond_json_value_with_cors request reqd json
@@ -901,7 +904,7 @@ let ask_answer_recorded_json ~declaration_id ~ask_id ~answer_count =
 let handle_ask_answer ~actor state request reqd =
   Http.Request.read_body_async reqd (fun body ->
     match decode_ask_answer body with
-    | Error detail -> respond request reqd (Error detail)
+    | Error detail -> respond request reqd (Error (Runtime.Request_rejected detail))
     | Ok (declaration_id, ask_id, submissions, session_id) ->
       let responder =
         { Keeper_ask.surface = Surface_ref.Dashboard { session_id }
@@ -959,7 +962,7 @@ let add_routes ~sw ~clock router =
        (fun state caller request reqd ->
          match broadcast_principal caller with
          | Ok principal -> respond request reqd (Ok (`Assoc ["principal",`String principal]))
-         | Error (Bad_request_detail detail) -> respond request reqd (Error detail))
+         | Error (Bad_request_detail detail) -> respond request reqd (Error (Runtime.Request_rejected detail)))
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/package-catalog" get_package_catalog
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/package-preview" get_package_preview
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_updates" }) "/api/v1/lane-addons/subscriptions"
@@ -970,7 +973,13 @@ let add_routes ~sw ~clock router =
              let result = let* args=decode_body body in
                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                  Lane_addon_subscription.handle ~access ~keeper_caller ~config:(Mcp_server.workspace_config state) ~caller args) in
-             respond request reqd result))
+             respond request reqd
+               (Result.map_error
+                  (fun detail ->
+                     if Auth_gate.is_keeper_policy_message detail
+                     then Runtime.Policy_rejected detail
+                     else Runtime.Request_rejected detail)
+                  result)))
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" read_declaration
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" save_declaration
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration/edit" edit_declaration

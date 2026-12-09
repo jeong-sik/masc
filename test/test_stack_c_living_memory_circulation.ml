@@ -1215,10 +1215,13 @@ let test_world_digest_lists_recent_facts_first () =
   Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
   with_temp_dir @@ fun root ->
   let scope = "workspace" in
+  let scope_v =
+    match WM_types.scope_of_string scope with Ok s -> s | Error e -> fail e
+  in
   let first_claim = "Digest order fixture claim one" and second_claim = "Digest order fixture claim two" in
   let earlier, later =
-    if String.compare (WM_types.fact_id_of_claim ~scope ~claim:first_claim)
-         (WM_types.fact_id_of_claim ~scope ~claim:second_claim) < 0
+    if String.compare (WM_types.fact_id_of_claim ~scope:scope_v ~claim:first_claim)
+         (WM_types.fact_id_of_claim ~scope:scope_v ~claim:second_claim) < 0
     then first_claim, second_claim
     else second_claim, first_claim
   in
@@ -1295,11 +1298,11 @@ let test_world_promotions_join_their_ledger_claim () =
   (* gamma promotes before the ledger classified its source: a text fact.
      zeta holds alpha's exact text, and the ledger never classifies it. *)
   promote ~now:100.0 gamma;
-  let text_id = WM_types.fact_id_of_claim ~scope ~claim:gamma.claim in
+  let text_id = WM_types.fact_id_of_claim ~scope:scope_v ~claim:gamma.claim in
   check string "an unclassified promotion keeps its text identity" "working"
     (WM_types.lifecycle_to_string (get text_id).lifecycle);
   promote ~now:110.0 zeta;
-  let zeta_text_id = WM_types.fact_id_of_claim ~scope ~claim:zeta.claim in
+  let zeta_text_id = WM_types.fact_id_of_claim ~scope:scope_v ~claim:zeta.claim in
   let ledger =
     match
       Ledger.apply Ledger.empty ~selected:[ alpha; beta; gamma; solo; echo ]
@@ -1333,7 +1336,7 @@ let test_world_promotions_join_their_ledger_claim () =
     [ "keeper-alpha"; "keeper-beta"; "keeper-gamma"; "keeper-zeta" ] (List.sort String.compare (keepers joined));
   (* delta's source is never classified, but its text is the claim's text. *)
   promote ~now:350.0 delta;
-  (match WM_store.get_fact ~base_path:root ~fact_id:(WM_types.fact_id_of_claim ~scope ~claim:delta.claim) with
+  (match WM_store.get_fact ~base_path:root ~fact_id:(WM_types.fact_id_of_claim ~scope:scope_v ~claim:delta.claim) with
    | Ok None -> ()
    | Ok (Some _) -> fail "an unclassified promotion of the claim's text made a second fact"
    | Error err -> fail (WM_store.error_to_string err));
@@ -1400,8 +1403,8 @@ let test_world_facts_fold_when_the_ledger_classifies () =
   (* gamma and beta promote before the ledger classified their sources. *)
   promote ~now:100.0 gamma;
   promote ~now:110.0 beta;
-  let gamma_text = WM_types.fact_id_of_claim ~scope ~claim:gamma.claim
-  and beta_text = WM_types.fact_id_of_claim ~scope ~claim:beta.claim in
+  let gamma_text = WM_types.fact_id_of_claim ~scope:scope_v ~claim:gamma.claim
+  and beta_text = WM_types.fact_id_of_claim ~scope:scope_v ~claim:beta.claim in
   let ledger =
     apply Ledger.empty ~selected:[ gamma; beta; solo ]
       [ { Ledger.fact = gamma.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }

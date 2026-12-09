@@ -1,5 +1,5 @@
 [patch]
-name = "입문 · 팀 바통 터치"
+name = "입문 · 그룹 바통 터치"
 description = "Task submitted -> builders -> reviewers handoff with exclude_actor"
 enabled = false
 operator_authority = false

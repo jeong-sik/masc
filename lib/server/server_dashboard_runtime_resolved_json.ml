@@ -190,8 +190,18 @@ let runtime_resolution_json ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
   (* The provider refused this runtime's credential and no call on it has
      been answered since. It is not a rest: nothing waits on it. It stays
      until a call on the same credential is answered, so a replaced
-     credential that nothing has called yet still shows. *)
-  let credential_refused_at = Runtime_credential_refusal.refused_at ~scope:quota_scope in
+     credential that nothing has called yet still shows. The other refusals
+     of the scope are not a refused credential; the standing of the Quotas
+     RFC shows them (A1), so this field leaves them out. *)
+  let credential_refused_at =
+    match Runtime_credential_refusal.refused ~scope:quota_scope with
+    | Some (Runtime_credential_refusal.Credential_rejected, at) -> Some at
+    | Some
+        ( ( Runtime_credential_refusal.Refused_without_reason
+          | Runtime_credential_refusal.Every_request_refused )
+        , (_ : float) )
+    | None -> None
+  in
   (* A rate limit is a separate fact from the quota window: it is this
      process's own observation of a 429 on this runtime. The provider's stated
      Retry-After deadline or a successful answer clears it. A limit without a

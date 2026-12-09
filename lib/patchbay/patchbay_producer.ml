@@ -296,6 +296,7 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
             event_id = "w-task";
             task_id = "task-1";
             move;
+            revision_digest = "w-task-revision";
             actor = Some keeper_name;
           })
       task_moves

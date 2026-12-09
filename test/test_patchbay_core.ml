@@ -4502,6 +4502,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
            event_id = "e-sub-a";
            task_id = "t-1";
            move = Patchbay_producer.Submitted;
+           revision_digest = "rev-sub-a";
            actor = Some "alice";
          })
   in
@@ -4516,6 +4517,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
            event_id = "e-sub-s";
            task_id = "t-2";
            move = Patchbay_producer.Submitted;
+           revision_digest = "rev-sub-s";
            actor = Some "solo";
          })
   in
@@ -4531,6 +4533,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
            task_id = "t-1";
            move =
              Patchbay_producer.Transitioned Patchbay_signal.Task_done;
+           revision_digest = "rev-done";
            actor = Some "alice";
          })
   in

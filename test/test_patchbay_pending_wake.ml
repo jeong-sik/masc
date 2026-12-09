@@ -95,8 +95,8 @@ let turn_closed ~n ~keeper =
     (Patchbay_producer.Keeper_turn_closed
        { event_id = Printf.sprintf "closed-%d" n; keeper_name = keeper })
 
-(* Submit number [n] of [task]. A Task pointer's revision is the event id,
-   so each submit is a new value and only submit [n] read again repeats one. *)
+(* Submit number [n] of [task], with content of its own, so each submit is a
+   new value and only submit [n] read again repeats one. *)
 let task_submitted ~n ~task =
   produced
     (Patchbay_producer.Task_moved
@@ -104,6 +104,7 @@ let task_submitted ~n ~task =
          event_id = Printf.sprintf "submit-%d" n;
          task_id = task;
          move = Patchbay_producer.Submitted;
+         revision_digest = Printf.sprintf "content-%d" n;
          actor = Some "author";
        })
 
@@ -653,6 +654,7 @@ let submitted_by ~n ~task ~actor =
          event_id = Printf.sprintf "submit-%d" n;
          task_id = task;
          move = Patchbay_producer.Submitted;
+         revision_digest = Printf.sprintf "content-%d" n;
          actor = Some actor;
        })
 

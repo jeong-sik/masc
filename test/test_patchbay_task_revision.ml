@@ -5,7 +5,7 @@
     not fire. The digest held only the two statuses and the notes, so both
     submissions left the same Sample & Hold value.
 
-    The first two tests drive the real transition path into an installed
+    The first three tests drive the real transition path into an installed
     patchbay runtime. A [wake = "carry"] cable leaves one receipt per delivery
     and none when Sample & Hold holds the event back, so the receipt count
     says which transitions passed. The last one reads the details themselves,
@@ -227,6 +227,39 @@ let test_resubmission_digest_follows_result_evidence_and_notes () =
     "every delivered submission carries its own revision digest" 4
     (List.length (List.sort_uniq String.compare digests))
 
+(* The digest leaves out where the Task came from. A Keeper that sends the
+   same submission again while the first still waits for a verdict moves the
+   Task from [AwaitingVerification] instead of [InProgress], and has said
+   nothing new. *)
+let test_a_waiting_submission_sent_again_unchanged_is_held_back () =
+  with_installed_runtime @@ fun ~config_root ~config ->
+  let task_id = add_task config in
+  check_ok "claim" (transition config ~agent_name:producer ~task_id ~action:D.Claim ());
+  check_ok "start" (transition config ~agent_name:producer ~task_id ~action:D.Start ());
+  let submit label ~updated_at =
+    check_ok label
+      (transition config ~agent_name:producer ~task_id
+         ~action:D.Submit_for_verification
+         ~handoff_context:
+           (submission ~result:"Parser accepts an empty file"
+              ~evidence_refs:[ first_run ] ~updated_at)
+         ())
+  in
+  let delivered () =
+    List.length (receipts ~config_root ~keeper_name:"watcher")
+  in
+  submit "first submission" ~updated_at:"2026-12-09T01:00:00Z";
+  Alcotest.(check int) "the first submission reaches the cable" 1 (delivered ());
+  let waiting_id = pending_verification_id config ~task_id in
+  submit "the same submission while the first waits"
+    ~updated_at:"2026-12-09T02:00:00Z";
+  Alcotest.(check bool)
+    "the second submission replaces the waiting verification" false
+    (String.equal waiting_id (pending_verification_id config ~task_id));
+  Alcotest.(check int)
+    "the same submission sent again while the first waits is held back" 1
+    (delivered ())
+
 let test_claim_digest_follows_who_claimed () =
   with_installed_runtime @@ fun ~config_root ~config ->
   let task_id = add_task config in
@@ -317,6 +350,9 @@ let () =
           Alcotest.test_case
             "a resubmission is new when its result, evidence or notes change"
             `Quick test_resubmission_digest_follows_result_evidence_and_notes;
+          Alcotest.test_case
+            "a waiting submission sent again unchanged is held back" `Quick
+            test_a_waiting_submission_sent_again_unchanged_is_held_back;
           Alcotest.test_case "a claim is new when another Keeper claims" `Quick
             test_claim_digest_follows_who_claimed;
           Alcotest.test_case "the details name the handoff by its digest"

@@ -33,6 +33,7 @@ let producers : P.t list =
         event_id = "ev-task";
         task_id = "task-1";
         move;
+        revision_digest = "rev-1";
         actor = Some "k";
       }
   in
@@ -321,7 +322,13 @@ let test_a_blank_actor_is_refused_not_read_as_nobody () =
   in
   refused "a Task move"
     (P.Task_moved
-       { event_id = "ev-1"; task_id = "task-1"; move = P.Submitted; actor = Some " " });
+       {
+         event_id = "ev-1";
+         task_id = "task-1";
+         move = P.Submitted;
+         revision_digest = "rev-1";
+         actor = Some " ";
+       });
   refused "a verdict"
     (P.Verdict_given
        {

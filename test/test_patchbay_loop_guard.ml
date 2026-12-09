@@ -285,8 +285,8 @@ wake = "now"
   let _, fx4 = step st4 (turn_closed ~n:4 ~keeper:"c") in
   Alcotest.check names "progress releases the pair into c again" [ "c" ] (woke fx4)
 
-(* Submit number [n] of [task]. Its Task pointer's revision is the event
-   id: only submit [n] read again repeats a value. *)
+(* Submit number [n] of [task], with content of its own: only submit [n]
+   read again repeats a value. *)
 let task_submitted ~n ~task =
   produced
     (Patchbay_producer.Task_moved
@@ -294,6 +294,7 @@ let task_submitted ~n ~task =
          event_id = Printf.sprintf "submit-%d" n;
          task_id = task;
          move = Patchbay_producer.Submitted;
+         revision_digest = Printf.sprintf "content-%d" n;
          actor = Some "author";
        })
 
@@ -843,7 +844,13 @@ wake = "now"
   let submitted ~event_id ~task =
     produced
       (Patchbay_producer.Task_moved
-         { event_id; task_id = task; move = Patchbay_producer.Submitted; actor = Some "author" })
+         {
+           event_id;
+           task_id = task;
+           move = Patchbay_producer.Submitted;
+           revision_digest = "content-" ^ event_id;
+           actor = Some "author";
+         })
   in
   let approved ~event_id ~task =
     produced
@@ -960,7 +967,13 @@ wake = "now"
   let submitted ~event_id ~task =
     produced
       (Patchbay_producer.Task_moved
-         { event_id; task_id = task; move = Patchbay_producer.Submitted; actor = Some "author" })
+         {
+           event_id;
+           task_id = task;
+           move = Patchbay_producer.Submitted;
+           revision_digest = "content-" ^ event_id;
+           actor = Some "author";
+         })
   in
   let all_idle n =
     produced
@@ -1026,6 +1039,7 @@ wake = "now"
               event_id = "submit-1";
               task_id = "task-1";
               move = Patchbay_producer.Submitted;
+              revision_digest = "content-submit-1";
               actor = Some "author";
             }))
   in

@@ -2094,6 +2094,35 @@ describe('a kind picked on a card stays with its lane', () => {
     expect(kindOf(overrides, joined())).toBe('pipeline')
   })
 
+  it('keeps a lane\'s own pick when a Keeper moves in from another lane, and keeps the other lane\'s pick on what stays', () => {
+    const before = lanesOf(
+      [
+        makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'),
+        makeTask('t-2', 'Docs', 'InProgress', 'k-b', 'g-2'),
+        makeTask('t-3', 'Index', 'InProgress', 'k-c', 'g-2'),
+      ],
+      [makeGoal('g-1', 'Launch'), makeGoal('g-2', 'Guide')],
+      ['k-a', 'k-b', 'k-c'],
+    )
+    let overrides = withLaneHeadPick({}, laneOf(before, 'k-a'), { archetype: 'goal', cover: 'music-studio' })
+    // The other lane is picked later, so its decisions are the newer ones.
+    overrides = withLaneHeadPick(overrides, laneOf(before, 'k-b'), { archetype: 'watch', cover: 'it-studio' })
+
+    // k-b takes a Task of g-1 now.
+    const after = lanesOf(
+      [
+        makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'),
+        makeTask('t-2', 'Docs', 'InProgress', 'k-b', 'g-1'),
+        makeTask('t-3', 'Index', 'InProgress', 'k-c', 'g-2'),
+      ],
+      [makeGoal('g-1', 'Launch'), makeGoal('g-2', 'Guide')],
+      ['k-a', 'k-b', 'k-c'],
+    )
+    expect(laneOf(after, 'k-b').keepers.map((k) => k.name)).toEqual(['k-a', 'k-b'])
+    expect(pickOn(overrides, laneOf(after, 'k-b'))).toEqual({ archetype: 'goal', cover: 'music-studio' })
+    expect(pickOn(overrides, laneOf(after, 'k-c'))).toEqual({ archetype: 'watch', cover: 'it-studio' })
+  })
+
   it('keeps a cover picked on one lane when the kind is picked on the lane it joins', () => {
     let overrides = withLaneHeadPick({}, laneOf(apart(), 'k-b'), { cover: 'music-studio' })
     overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-a'), { archetype: 'goal' })
@@ -2104,6 +2133,11 @@ describe('a kind picked on a card stays with its lane', () => {
     // Going back to the automatic head clears both on every member.
     overrides = withLaneHeadPick(overrides, joined(), { archetype: null, cover: null })
     expect(pickOn(overrides, laneOf(apart(), 'k-b'))).toEqual({ archetype: null, cover: null })
+  })
+
+  it('saves a pick under the modules of a lane too', () => {
+    const lane = buildWorkflowLanes({ rack: makeRack([{ id: 'r-mod', run: 'run-42', outputs: ['out'] }]), subscriptions: null, schedules: [], keepers: [], goals: [], tasks: [] }).lanes[0]!
+    expect(laneMemberKeys(lane)).toEqual(['run:run-42', 'mod:r-mod'])
   })
 
   it('saves a pick under the schedules of a lane too, so a lane made of a schedule has a member to keep it', () => {
@@ -2118,15 +2152,23 @@ describe('a kind picked on a card stays with its lane', () => {
 
   it('stores a pick across a reload, reads none saved in the earlier layout, and none saved under a group', () => {
     const lane = laneOf(lanesOf([makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1')], goals, ['k-a']), 'k-a')
-    saveLaneHeadOverrides('default', withLaneHeadPick({}, lane, { archetype: 'watch', cover: null }))
+    // A cleared field is a decision too, and it survives the reload that a dropped one would not.
+    const saved = withLaneHeadPick(withLaneHeadPick({}, lane, { cover: 'it-studio' }), lane, { archetype: 'watch', cover: null })
+    saveLaneHeadOverrides('default', saved)
+    expect(loadLaneHeadOverrides('default')).toEqual(saved)
     expect(pickOn(loadLaneHeadOverrides('default'), lane)).toEqual({ archetype: 'watch', cover: null })
-    // Picks saved before picks were ordered are not read; picking again saves them anew.
+
+    // Picks stored in another layout are not read, even when each entry would parse; picking again saves anew.
     window.localStorage.setItem(
       LANE_HEAD_OVERRIDES_STORAGE_KEY,
-      JSON.stringify({ v: 1, workspaces: { default: { 'keeper:k-a': { archetype: 'watch' } } } }),
+      JSON.stringify({ v: 1, workspaces: { default: { 'keeper:k-a': { archetype: { value: 'watch', seq: 1 } } } } }),
     )
     expect(loadLaneHeadOverrides('default')).toEqual({})
     window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+    // The key the earlier build wrote is not read either.
+    window.localStorage.setItem('masc.lanes.headOverrides.v1', JSON.stringify({ v: 1, workspaces: { default: { 'keeper:k-a': { archetype: 'watch' } } } }))
+    expect(loadLaneHeadOverrides('default')).toEqual({})
+    window.localStorage.removeItem('masc.lanes.headOverrides.v1')
 
     // Two lanes can share a group, so a group key would show one lane's pick on another.
     const grouped = buildWorkflowLanes({

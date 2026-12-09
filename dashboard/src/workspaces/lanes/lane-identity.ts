@@ -624,7 +624,11 @@ export function classifyPatchScaleTier(
 
 /* ── Picks Saved Under a Lane's Members, per Workspace in localStorage ── */
 
-export const LANE_HEAD_OVERRIDES_STORAGE_KEY = 'masc.lanes.headOverrides.v1'
+/**
+ * Where this device keeps the picks. A tab still running the build before ordered picks writes its own
+ * layout under the key that build used, so it cannot overwrite these.
+ */
+export const LANE_HEAD_OVERRIDES_STORAGE_KEY = 'masc.lanes.headPicks.v2'
 
 /** The layout of the stored picks. Picks stored in another layout are not read: picking again saves them anew. */
 const LANE_HEAD_PICKS_LAYOUT = 2
@@ -675,24 +679,52 @@ export function laneMemberKeys(card: WorkflowLaneCard): readonly string[] {
   return keys.length > 0 ? keys : [card.id]
 }
 
-function laterDecision<T>(kept: LaneHeadDecision<T> | undefined, next: LaneHeadDecision<T> | undefined) {
-  if (next === undefined) return kept
+function laterDecision<T>(kept: LaneHeadDecision<T> | undefined, next: LaneHeadDecision<T>) {
   return kept === undefined || next.seq > kept.seq ? next : kept
 }
 
 /**
- * The kind and cover this card shows: for each field, the latest decision any of its members holds. A
- * pick cleared or changed while a member was in another lane wins over the older pick that member brings
- * back, and when lanes join, the latest pick of any part shows.
+ * The value one field shows on a card whose member keys are `members`. A decision every holder of which
+ * is in this card was made on this lane, or on part of it, and the latest such decision wins: a pick
+ * cleared or changed while a member was in another lane beats the older one it brings back, and when
+ * whole lanes join, the latest pick of any of them shows. A decision whose other holders are in another
+ * lane came along with a member that moved, so it shows only when nothing made on this lane does: a
+ * Keeper that moves into a picked lane does not bring its old lane's pick, and the part of a lane that
+ * a member left keeps the lane's pick.
  */
-export function laneHeadPickOf(overrides: LaneHeadOverrideMap, card: WorkflowLaneCard): LaneHeadPick {
-  let archetype: LaneHeadDecision<LaneArchetype> | undefined
-  let cover: LaneHeadDecision<string> | undefined
-  for (const key of laneMemberKeys(card)) {
-    archetype = laterDecision(archetype, overrides[key]?.archetype)
-    cover = laterDecision(cover, overrides[key]?.cover)
+function fieldPick<T>(
+  overrides: LaneHeadOverrideMap,
+  members: readonly string[],
+  field: (entry: LaneHeadOverride) => LaneHeadDecision<T> | undefined,
+): T | null {
+  const holders = new Map<number, string[]>()
+  for (const [key, entry] of Object.entries(overrides)) {
+    const decision = field(entry)
+    if (decision !== undefined) holders.set(decision.seq, [...(holders.get(decision.seq) ?? []), key])
   }
-  return { archetype: archetype?.value ?? null, cover: cover?.value ?? null }
+  const inCard = new Set(members)
+  let madeHere: LaneHeadDecision<T> | undefined
+  let brought: LaneHeadDecision<T> | undefined
+  for (const key of members) {
+    const entry = overrides[key]
+    const decision = entry === undefined ? undefined : field(entry)
+    if (decision === undefined) continue
+    if ((holders.get(decision.seq) ?? []).every((holder) => inCard.has(holder))) {
+      madeHere = laterDecision(madeHere, decision)
+    } else {
+      brought = laterDecision(brought, decision)
+    }
+  }
+  return (madeHere ?? brought)?.value ?? null
+}
+
+/** The kind and cover this card shows; see `fieldPick` for which decision each field takes. */
+export function laneHeadPickOf(overrides: LaneHeadOverrideMap, card: WorkflowLaneCard): LaneHeadPick {
+  const members = laneMemberKeys(card)
+  return {
+    archetype: fieldPick(overrides, members, (entry) => entry.archetype),
+    cover: fieldPick(overrides, members, (entry) => entry.cover),
+  }
 }
 
 function lastPickSeq(overrides: LaneHeadOverrideMap): number {

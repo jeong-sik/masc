@@ -1,4 +1,4 @@
-(* Tests for Dashboard_tla_specs: specs directory enumeration + JSON shape. *)
+(* Tests for Dashboard_tla_specs: specs directory enumeration. *)
 
 open Alcotest
 
@@ -97,35 +97,17 @@ let test_missing_dir () =
   with_specs_dir "/does/not/exist/masc-specs-xyz" (fun () ->
     let entries = Dashboard_tla_specs.list_specs () in
     check int "empty list when dir missing" 0 (List.length entries);
-    let json = Dashboard_tla_specs.specs_json () in
-    match json with
-    | `Assoc fields ->
-      (match List.assoc "specs_dir" fields with
-       | `Null -> ()
-       | _ -> fail "specs_dir should be null when dir missing");
-      (match List.assoc "count" fields with
-       | `Int 0 -> ()
-       | _ -> fail "count should be 0 when dir missing")
-    | _ -> fail "expected assoc")
+    check (option string) "no specs_dir when dir missing" None
+      (Dashboard_tla_specs.specs_snapshot ()).specs_dir)
 
-let test_json_shape () =
+let test_snapshot_shape () =
   let root = make_fixture_dir () in
   Fun.protect ~finally:(fun () -> cleanup root) (fun () ->
     with_specs_dir root (fun () ->
-      let json = Dashboard_tla_specs.specs_json () in
-      match json with
-      | `Assoc fields ->
-        check bool "has updated_at" true (List.mem_assoc "updated_at" fields);
-        check bool "has specs_dir" true (List.mem_assoc "specs_dir" fields);
-        check bool "has count" true (List.mem_assoc "count" fields);
-        check bool "has entries" true (List.mem_assoc "entries" fields);
-        (match List.assoc "count" fields with
-         | `Int 3 -> ()
-         | _ -> fail "count should be 3");
-        (match List.assoc "entries" fields with
-         | `List xs -> check int "entries length" 3 (List.length xs)
-         | _ -> fail "entries should be list")
-      | _ -> fail "expected assoc"))
+      let snapshot = Dashboard_tla_specs.specs_snapshot () in
+      check bool "names the specs directory" true
+        (Option.is_some snapshot.specs_dir);
+      check int "entries length" 3 (List.length snapshot.entries)))
 
 let test_tlc_results_from_logs () =
   let specs_root = make_fixture_dir () in
@@ -257,7 +239,7 @@ let () =
         test_case "kernel source inventory uses reader authority" `Quick test_observation_inventory_uses_reader_paths;
       ];
       "json", [
-        test_case "shape" `Quick test_json_shape;
+        test_case "shape" `Quick test_snapshot_shape;
       ];
       "tlc_results", [
         test_case "reads latest logs" `Quick test_tlc_results_from_logs;

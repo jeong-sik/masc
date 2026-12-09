@@ -59,6 +59,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "goals", Masc_domain.CanReadState)
   ; ("Query", "keeperGroups", Masc_domain.CanReadState)
   ; ("Query", "verificationRuns", Masc_domain.CanReadState)
+  ; ("Query", "verificationSpecs", Masc_domain.CanReadState)
   ; ("Query", "verificationTlcResults", Masc_domain.CanReadState)
   ; ("Query", "goalVerificationRuns", Masc_domain.CanReadState)
   ; ("Query", "runtimeObservables", Masc_domain.CanReadState)
@@ -4438,6 +4439,66 @@ let verification_tlc_status_name = function
   | Vts_error -> "ERROR"
   | Vts_not_run -> "NOT_RUN"
 
+type verification_specs_snapshot = {
+  vsp_generated_at : string;
+  vsp_specs_dir : string option;
+  vsp_entries : Dashboard_tla_specs.spec_entry list;
+}
+
+let verification_spec_typ =
+  Schema.obj "VerificationSpec"
+    ~fields:
+      [ Schema.field "name"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) -> e.name)
+      ; Schema.field "path"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) -> e.path)
+      ; Schema.field "category"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) -> e.category)
+      ; Schema.field "hasCleanCfg"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) ->
+            e.has_clean_cfg)
+      ; Schema.field "hasBuggyCfg"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) ->
+            e.has_buggy_cfg)
+      ; Schema.field "mtime"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) ->
+            Masc_domain.iso8601_of_unix_seconds e.mtime)
+      ]
+
+let verification_specs_snapshot_typ =
+  Schema.obj "VerificationSpecsSnapshot"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_specs_snapshot) ->
+            s.vsp_generated_at)
+      ; Schema.field "specsDir"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_specs_snapshot) ->
+            s.vsp_specs_dir)
+      ; Schema.field "entries"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null verification_spec_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_specs_snapshot) ->
+            s.vsp_entries)
+      ]
+
 type verification_tlc_results_snapshot = {
   vtr_generated_at : string;
   vtr_results_dir : string option;
@@ -8686,6 +8747,25 @@ let schema : ctx Schema.schema =
                | Ok snapshot -> Ok (verification_runs_as_snapshot snapshot)
                | Error detail ->
                    Ok (verification_runs_as_unavailable detail)))
+    ; Schema.io_field "verificationSpecs"
+        ~typ:(Schema.non_null verification_specs_snapshot_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"verificationSpecs"
+          with
+          | Error msg -> Error msg
+          | Ok _live ->
+              (* Scans the specs directory. *)
+              Ok
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     let snapshot = Dashboard_tla_specs.specs_snapshot () in
+                     {
+                       vsp_generated_at = Masc_domain.now_iso ();
+                       vsp_specs_dir = snapshot.specs_dir;
+                       vsp_entries = snapshot.entries;
+                     })))
     ; Schema.io_field "verificationTlcResults"
         ~typ:(Schema.non_null verification_tlc_results_snapshot_typ)
         ~args:Arg.[]

@@ -131,6 +131,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiVerificationTlcResultsQuery",
         description="verification TLC results",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/verification_specs_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/verification_specs_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/verification_specs_graphql_query.ml",
+        operation_name="TuiVerificationSpecsQuery",
+        description="verification specs",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

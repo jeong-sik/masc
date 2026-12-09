@@ -7722,9 +7722,14 @@ let test_wave3_live_wire_codecs () =
   let vspecs =
     expect_ok "decode_verification_specs"
       (Wire_work.decode_verification_specs
-         (parse_json {|{ "updated_at": "2026-11-23T08:00:00Z", "specs_dir": "specs", "entries": [{ "name": "KeeperFSM.tla", "path": "specs/KeeperFSM.tla", "category": "keeper", "has_clean_cfg": true, "has_buggy_cfg": true, "mtime_iso": "2026-11-23T07:00:00Z" }] }|}))
+         (parse_json {|{ "data": { "verificationSpecs": { "generatedAt": "2026-11-23T08:00:00Z", "specsDir": "specs", "entries": [{ "name": "KeeperFSM.tla", "path": "specs/KeeperFSM.tla", "category": "keeper", "hasCleanCfg": true, "hasBuggyCfg": false, "mtime": "2026-11-23T07:00:00Z" }] } } }|}))
   in
   Alcotest.(check int) "1 TLA spec" 1 (List.length vspecs.entries);
+  Alcotest.(check (list (pair bool bool))) "TLA spec cfg coverage"
+    [ (true, false) ]
+    (List.map
+       (fun (e : Wire_work.tla_spec_entry) -> (e.has_clean_cfg, e.has_buggy_cfg))
+       vspecs.entries);
   let vtlc =
     expect_ok "decode_verification_tlc_results"
       (Wire_work.decode_verification_tlc_results

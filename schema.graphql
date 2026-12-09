@@ -1687,6 +1687,7 @@ type Query {
   goals: GoalsResult!
   keeperGroups: KeeperGroupsResult!
   verificationRuns: VerificationRunsResult!
+  verificationSpecs: VerificationSpecsSnapshot!
   verificationTlcResults: VerificationTlcResultsSnapshot!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
   runtimeObservables: RuntimeObservablesSnapshot!
@@ -2184,6 +2185,21 @@ type VerificationRunsSnapshot {
 
 type VerificationRunsUnavailable {
   detail: String!
+}
+
+type VerificationSpec {
+  name: String!
+  path: String!
+  category: String!
+  hasCleanCfg: Boolean!
+  hasBuggyCfg: Boolean!
+  mtime: String!
+}
+
+type VerificationSpecsSnapshot {
+  generatedAt: String!
+  specsDir: String
+  entries: [VerificationSpec!]!
 }
 
 type VerificationTlcResult {

@@ -79,7 +79,7 @@ val record :
   criterion_revision:string ->
   observed_value:string ->
   evidence:string ->
-  actor:string ->
+  actor:Goal_event_row.caller ->
   (receipt, error) result
 (** Bind an explicit value and evidence to the exact current criterion under
     the Goal lock. The value is displayed verbatim; no numeric comparison or
@@ -87,16 +87,24 @@ val record :
     Evidence Reference is [Invalid_request]. The Goal phase is not consulted:
     a Completed or Dropped Goal still takes an observation, since recording
     one never moves the phase. The receipt names that unchanged Goal from
-    the transaction that recorded the observation. *)
+    the transaction that recorded the observation.
+
+    The store keeps the latest observation under [actor]'s name. The same
+    Goal write queues a [measured] row naming [actor] in the goals.json
+    outbox, without changing the Goal row, and this call moves it to the
+    ledger; a move that fails waits for the maintenance pass. A Goal write
+    that fails after the store write answers [Store_error] and says the
+    observation was stored without its row (stages RFC section 7.11). *)
 
 val remove_goal : Workspace_utils.config -> goal_id:string -> (unit, string) result
 (** Drop the observation of a deleted Goal, so the snapshot stays bounded by
     the Goals that exist. [Ok ()] without a write when the Goal has none. *)
 
 val record_json :
-  Workspace_utils.config -> actor:string -> Yojson.Safe.t -> (receipt, error) result
-(** Strict four-field request decoder shared by the operator and Keeper HTTP
-    routes. The authenticated actor is supplied by the route. *)
+  Workspace_utils.config -> actor:Goal_event_row.caller -> Yojson.Safe.t ->
+  (receipt, error) result
+(** Strict four-field request decoder for the [masc_goal_measure] tool. The
+    tool's entry point supplies the actor its credential acts for. *)
 
 val filename : string
-(** The measurement ledger below [<base>/.masc]. *)
+(** The measurement snapshot below [<base>/.masc]. *)

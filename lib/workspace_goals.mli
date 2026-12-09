@@ -54,9 +54,11 @@ val refuse_unresolved_actor
   -> Tool_result.result
 
 (** Record an explicit Goal measurement with evidence for the current
-    success-criterion revision. This does not certify completion. *)
+    success-criterion revision. This does not certify completion. The
+    ledger's [measured] row names [actor]. *)
 val handle_goal_measure
-  :  tool_name:string
+  :  actor:Goal_event_row.caller
+  -> tool_name:string
   -> start_time:Tool_timing.started
   -> Workspace_types.context
   -> Yojson.Safe.t

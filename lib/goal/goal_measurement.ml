@@ -219,8 +219,10 @@ let remove_goal config ~goal_id =
 
 let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
   let blank value = String.trim value = "" in
+  let actor_name = match actor with
+    | Goal_event_row.Person name | Keeper name | Service name -> name in
   if blank goal_id || blank criterion_revision || blank observed_value
-     || blank evidence || blank actor
+     || blank evidence || blank actor_name
   then Error (Invalid_request "goal_measurement: all fields are required")
   else
     match evidence_reference evidence with
@@ -230,9 +232,26 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
        so recording one on a Completed or Dropped Goal changes no lifecycle
        truth: it says the metric was seen again after the Goal closed, and a
        Reopen (Completed/Dropped -> Executing, same criterion revision) shows
-       that latest value instead of an older one. *)
+       that latest value instead of an older one.
+
+       The latest value is written first; the same Goal write then queues
+       the measured row, so the ledger keeps every observation in commit
+       order. A crash between the two keeps the value without its row
+       (stages RFC section 7.11). *)
+    let effects _goal = function
+      | Ok (item : t) ->
+          [ Goal_event_row.Measured
+              { measurement_id = item.id
+              ; criterion_revision = item.criterion_revision
+              ; observed_value = item.observed_value
+              ; evidence = item.evidence
+              ; by = actor
+              ; recorded_at = item.recorded_at
+              } ]
+      | Error (_ : error) -> []
+    in
     match
-      Goal_store.transact_goal config ~goal_id (fun goal ->
+      Goal_store.transact_goal ~effects config ~goal_id (fun goal ->
         if not (String.equal goal.criterion_revision criterion_revision) then
           Ok (goal, Error (Conflict "goal_measurement: success criterion changed"))
         else
@@ -245,7 +264,7 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
                     ; criterion_revision
                     ; observed_value
                     ; evidence
-                    ; actor
+                    ; actor = actor_name
                     ; recorded_at = Masc_domain.now_iso ()
                     }
                   in
@@ -261,16 +280,26 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
                 Ok (goal, Result.map_error (fun detail -> Store_error detail) recorded)))
     with
     | Ok (goal_at_recording, Ok measurement) ->
+        (* The recording call moves the row to the ledger; the maintenance
+           pass retries a move that failed. *)
+        (match Goal_store.flush_pending_events config with
+         | Ok () -> ()
+         | Error detail ->
+             Log.Misc.warn "goal_measurement: measured row retained for retry goal_id=%s detail=%s"
+               goal_id detail);
         Ok { measurement; goal_at_recording }
     | Ok (_, Error error) -> Error error
     | Error (Goal_store.Goal_not_found _) ->
         Error (Invalid_request "goal_measurement: Goal not found")
-    | Error
-        (( Goal_store.Store_unavailable _
-         | Goal_store.Goal_identity_ambiguous _
-         | Goal_store.Rejected _
-         | Goal_store.Persist_failed _ ) as error) ->
+    | Error ((Goal_store.Store_unavailable _ | Goal_store.Goal_identity_ambiguous _) as error) ->
         Error (Store_error (Goal_store.write_error_to_string error))
+    | Error ((Goal_store.Rejected _ | Goal_store.Persist_failed _) as error) ->
+        (* The callback never refuses, so these come from the Goal write
+           after it: the observation is stored and its measured row is not. *)
+        Error
+          (Store_error
+             ("goal_measurement: the observation was stored without its measured row: "
+              ^ Goal_store.write_error_to_string error))
 
 let record_json config ~actor json =
   let decode =

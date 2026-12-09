@@ -552,9 +552,9 @@ let handle_goal_upsert ~actor ~tool_name ~start_time (ctx : context) args =
   | Error error -> expected_workspace_refusal ~tool_name ~start_time error
 ;;
 
-let handle_goal_measure ~tool_name ~start_time (ctx : context) args
+let handle_goal_measure ~actor ~tool_name ~start_time (ctx : context) args
     : Tool_result.result =
-  match Goal_measurement.record_json ctx.config ~actor:ctx.agent_name args with
+  match Goal_measurement.record_json ctx.config ~actor args with
   | Ok receipt ->
       ok_result ~tool_name ~start_time
         (Goal_measurement.receipt_fields receipt)

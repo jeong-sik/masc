@@ -97,10 +97,7 @@ let get_mono_clock_opt () =
 
 (* [false] once [sw] is stopping or finished, when [Eio.Fiber.fork ~sw] no
    longer starts a fiber. *)
-let takes_fibers sw =
-  match Eio.Switch.check sw with
-  | () -> true
-  | exception _ -> false  (* cancel-guard-ok: reports on [sw], not on the caller's fiber; check raises Cancelled for a stopping switch and Invalid_argument for a finished one, and both mean it takes no fiber *)
+let takes_fibers sw = Option.is_none (Eio.Switch.get_error sw)
 
 let set_switch sw =
   let owner_domain = Domain.self () in

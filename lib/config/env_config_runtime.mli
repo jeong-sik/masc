@@ -109,6 +109,20 @@ module Transport : sig
       Any other value that is not a port in [\[1, 65535\]] raises
       {!Env_config_core.Config_error}. *)
 
+  val h1_read_buffer_size_name : string
+  (** The registry name of {!h1_read_buffer_size}. The setting is read from
+      runtime.toml only. *)
+
+  val h1_read_buffer_size_toml_key : string
+  (** ["transport.h1_read_buffer_size"]. *)
+
+  val h1_read_buffer_size : unit -> int
+  (** Bytes an HTTP/1.1 connection reads a request into. A request line and
+      its headers must fit in it, or the request is refused before any route
+      runs. TOML [transport.h1_read_buffer_size], else the value of the
+      runtime.toml this build carries. A value that is not a positive integer
+      raises {!Env_config_core.Config_error}. *)
+
   val tls_cert_file : unit -> string option
   (** [MASC_TLS_CERT_FILE] or TOML [transport.tls_cert_file]: a PEM
       certificate chain for the HTTPS listener. Set together with

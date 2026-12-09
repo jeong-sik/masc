@@ -835,6 +835,15 @@ let all =
       ~consumers:["Server_bootstrap_http H2, Auto and HTTPS listeners"]
       ~category:Transport
       "Flow-control window each H2 stream starts with, in bytes"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ~max:max_int ())
+      ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.h1_read_buffer_size ())))
+      ~env_name:Env_config_runtime.Transport.h1_read_buffer_size_name
+      ~toml_key:Env_config_runtime.Transport.h1_read_buffer_size_toml_key
+      ~value_kind:Integer
+      ~consumers:["Server_bootstrap_http HTTP/1.1 connections on the H1, Auto and HTTPS listeners"]
+      ~category:Transport
+      "Bytes an HTTP/1.1 connection reads a request into; a request line and its headers must fit"
   ; shipped_setting
       ~range:(int_range ~min:0 ~max:65535 ())
       ~effective:

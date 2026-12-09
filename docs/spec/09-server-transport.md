@@ -562,6 +562,8 @@ TLS 리스너(8938, `transport.https_port`, 0 이면 끔): TLS 1.3 handshake 의
 
 H2 연결 설정은 `Server_bootstrap_http.h2_config` 하나가 만들고 cleartext·TLS 가 같이 쓴다: server push 끔(RFC 9113 §8.4), `transport.h2_max_concurrent_streams`(100), `transport.h2_initial_window_size`(기본 134217728 = 2^27, h2 라이브러리 기본). 최대 프레임 크기는 라이브러리 기본 16384 로 고정이고 키는 두지 않는다(#49940).
 
+HTTP/1.1 연결 설정은 `Server_bootstrap_http.h1_config` 가 만들고 cleartext·Auto·TLS 가 같이 쓴다. httpun 은 요청 줄과 헤더를 읽기 버퍼 안에서 해석하고, 버퍼보다 큰 요청 머리는 경로에 닿기 전에 거절한다. 버퍼 크기는 `transport.h1_read_buffer_size`(기본 16384)다. 대시보드는 URL 이 7,500자 이하인 GraphQL 읽기를 GET 으로 보내므로(`dashboard/src/core/relay-environment.ts` 의 `GRAPHQL_GET_URL_LIMIT`), 이 값은 그 URL 과 브라우저 헤더를 함께 담아야 한다. httpun 기본값 4096 은 4,498자 Goals 쿼리를 400 으로 거절했다.
+
 HTTP/1.1 과 다른 점: 한 연결에 SSE 스트림을 여럿 둘 수 있다(브라우저의 origin 당 6연결 상한 밖). WebSocket 업그레이드 경로(`/api/v1/ide/lsp`)는 426 이다(h2 에 RFC 8441 extended CONNECT 가 없다). `subscriptions/listen` 의 막힌 구독자는 HTTP/1.1 과 같은 규칙으로 내려간다(stall 또는 reset). 스트림·연결 하나의 예외는 그 H2 연결 안에서만 처리되고 리스너나 다른 세션을 멈추지 않는다.
 
 ### 8.3 Cloudflare Tunnel

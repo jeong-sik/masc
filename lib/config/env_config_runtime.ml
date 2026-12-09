@@ -211,6 +211,27 @@ module Transport = struct
               "malformed env MASC_HTTPS_PORT=%S (expected 0 or TCP port in [1, 65535])"
               (Config_boot_overrides.typed_value_to_string v)))
 
+  (* httpun parses a request head inside this buffer, so a request line and
+     its headers larger than it are refused before any route runs. *)
+  let h1_read_buffer_size_name = "MASC_H1_READ_BUFFER_SIZE"
+  let h1_read_buffer_size_toml_key = "transport.h1_read_buffer_size"
+
+  let h1_read_buffer_size () =
+    let malformed shown =
+      Env_config_core.Config_error
+        (Printf.sprintf "%s=%s (expected a positive integer)" h1_read_buffer_size_toml_key shown)
+    in
+    let positive size = if size > 0 then size else raise (malformed (string_of_int size)) in
+    match resolve_value h1_read_buffer_size_name with
+    | Unset -> positive (Shipped_runtime_toml.int h1_read_buffer_size_toml_key)
+    | From_toml (Config_boot_overrides.Int size) -> positive size
+    | From_toml (Config_boot_overrides.String raw) | From_env raw ->
+      (match Safe_ops.int_of_string_safe (String.trim raw) with
+       | Some size -> positive size
+       | None -> raise (malformed (Printf.sprintf "%S" raw)))
+    | From_toml ((Config_boot_overrides.Bool _ | Config_boot_overrides.Float _) as v) ->
+      raise (malformed (Config_boot_overrides.typed_value_to_string v))
+
   (** PEM files for the HTTPS listener. Both set: the listener serves that
       chain and key. Neither set: a self-signed pair under
       [<base-path>/.masc/tls/] is used and generated when missing or near

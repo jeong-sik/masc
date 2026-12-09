@@ -99,7 +99,7 @@ type carry_presentation
     and the receipts stay pending (stages RFC §7.7). *)
 
 val no_carry : carry_presentation
-(** Names no receipt. Its text is empty. *)
+(** Names no receipt. *)
 
 val present_carry :
   config:Workspace.config -> keeper_name:string -> carry_presentation
@@ -109,8 +109,8 @@ val present_carry :
     pending. A carry file that cannot be read logs a warning and gives
     {!no_carry}. Carry never reserves a wake. *)
 
-val carry_text : carry_presentation -> string
-(** The pointer block, or [""] when nothing is pending. *)
+val carry_block : carry_presentation -> string option
+(** The pointer block, or [None] when the presentation names no receipt. *)
 
 val settle_carry :
   config:Workspace.config ->
@@ -126,14 +126,18 @@ val settle_carry :
     is not finite. *)
 
 val on_keeper_turn_finished :
-  base_path:string ->
+  config:Workspace.config ->
   keeper_name:string ->
   outcome:Keeper_transition_audit.completed_turn_outcome option ->
   carry:carry_presentation ->
   unit
-(** Non-blocking turn-completion notification called after
-    {!Keeper_registry.mark_turn_finished}, with the turn's outcome and the
-    carry its prompt named ({!no_carry} when it built none). When {!install}
-    has run and an Eio root switch is live, forks a child fiber that yields,
-    settles [carry] with {!settle_carry}, emits [Turn_closed], and calls
-    {!on_keeper_idle}. Safe no-op if uninstalled or shutting down. *)
+(** Called by the finishing turn after {!Keeper_registry.mark_turn_finished},
+    with its config, its outcome and the carry its prompt named ({!no_carry}
+    when it built none). Settles [carry] with {!settle_carry} on the calling
+    fiber, so the Keeper's next turn reads the carry file after the settle.
+    A failed settle is logged and leaves the receipts pending.
+    [Eio.Cancel.Cancelled] propagates. Then, when {!install} has run and an
+    Eio root switch is live, forks a fiber that yields, emits [Turn_closed]
+    and calls {!on_keeper_idle} with the registered config of [config]'s
+    workspace. That part is skipped when uninstalled, shutting down, or the
+    workspace is not the registered one. *)

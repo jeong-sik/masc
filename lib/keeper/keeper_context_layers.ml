@@ -269,8 +269,8 @@ let source_of_name name =
    [Dynamic_context] block has ({!Prompt_block_id.resent_when_held}).
    [Patchbay_carry] lists receipts that stay pending until a turn consumes
    them. A session counts a section as held only once the turn that sent it
-   settled ([held_context_for_resume] in the session store), so unchanged
-   lines are already in that session. *)
+   settled ([held_context_for_resume] in the session store), so an unchanged
+   section is already in that session. *)
 let resend_on_resume = function
   | Layer
       ( Active_goals | Direct_input_source | Goal_observations | Current_task | Approval_authority | Connected_surfaces

@@ -693,11 +693,16 @@ let equal_carry_key a b =
   String.equal a.carried_cable_id b.carried_cable_id
   && String.equal a.carried_event_id b.carried_event_id
 
-type carry_presentation = { carried : carry_key list; pointer_block : string }
+(* [present_carry] builds [Carried] only with at least one receipt. *)
+type carry_presentation =
+  | No_carry
+  | Carried of { carried : carry_key list; pointer_block : string }
 
-let no_carry = { carried = []; pointer_block = "" }
+let no_carry = No_carry
 
-let carry_text presentation = presentation.pointer_block
+let carry_block = function
+  | No_carry -> None
+  | Carried { pointer_block; carried = _ } -> Some pointer_block
 
 let carry_entry_key entry =
   match
@@ -756,14 +761,15 @@ let present_carry ~(config : Workspace.config) ~keeper_name =
                   keeper=%s"
                  unreadable keeper_name);
           match pointers with
-          | [] -> no_carry
+          | [] -> No_carry
           | _ :: _ ->
-              {
-                carried = List.map fst pointers;
-                pointer_block =
-                  "--- Patchbay carry ---\n"
-                  ^ String.concat "\n" (List.map snd pointers);
-              }))
+              Carried
+                {
+                  carried = List.map fst pointers;
+                  pointer_block =
+                    "--- Patchbay carry ---\n"
+                    ^ String.concat "\n" (List.map snd pointers);
+                }))
 
 (* Only a turn that did its work consumes what it carried. A rested, deferred
    or failed turn, and a turn with no outcome, hand the receipts to the next
@@ -780,9 +786,9 @@ let carry_consumed_by
 
 let settle_carry ~(config : Workspace.config) ~keeper_name ~outcome
     ~(carry : carry_presentation) ~now =
-  match (carry.carried, carry_consumed_by outcome) with
-  | [], (true | false) | _ :: _, false -> Ok ()
-  | (_ :: _ as carried), true -> (
+  match (carry, carry_consumed_by outcome) with
+  | No_carry, (true | false) | Carried _, false -> Ok ()
+  | Carried { carried; pointer_block = _ }, true -> (
       let config_root = config_root_of config in
       match carry_file_path ~config_root ~keeper_name with
       | Error _ as err -> err
@@ -1432,40 +1438,38 @@ let install () =
       on_addon_observation_committed
   end
 
-let on_keeper_turn_finished ~base_path ~keeper_name ~outcome ~carry =
+let on_keeper_turn_finished ~(config : Workspace.config) ~keeper_name ~outcome
+    ~carry =
+  (* Settle on the turn's own fiber, with the config its prompt read the
+     carry file with. The Keeper's next turn starts only after this one
+     returns, so it reads the file with these receipts marked. A settle cut
+     off by cancellation leaves them pending, as a restart does. *)
+  (match
+     Cancel_safe.protect
+       ~on_exn:(fun exn -> Error (Printexc.to_string exn))
+       (fun () ->
+         settle_carry ~config ~keeper_name ~outcome ~carry
+           ~now:(Time_compat.now ()))
+   with
+  | Ok () -> ()
+  | Error detail ->
+      Log.Keeper.warn "patchbay_runtime: carry settle failed keeper=%s: %s"
+        keeper_name detail);
   if Atomic.get installed then
-    match (active_config_for ~base_path, Eio_context.get_root_switch_opt ()) with
-    | Some config, Some sw -> (
+    match
+      ( active_config_for ~base_path:config.base_path,
+        Eio_context.get_root_switch_opt () )
+    with
+    | Some active, Some sw -> (
         try
           Eio.Switch.check sw;
           Eio.Fiber.fork ~sw (fun () ->
               Eio.Fiber.yield ();
-              (* Settle first. The Keeper's next turn may start as soon as
-                 this one gives up its slot and reads the carry file then,
-                 while routing [Turn_closed] can wait on the state lock. A
-                 receipt that routing records is not in [carry], so the
-                 settle leaves it pending either way. *)
-              (try
-                 match
-                   settle_carry ~config ~keeper_name ~outcome ~carry
-                     ~now:(Time_compat.now ())
-                 with
-                 | Ok () -> ()
-                 | Error detail ->
-                     Log.Keeper.warn
-                       "patchbay_runtime: carry settle failed keeper=%s: %s"
-                       keeper_name detail
-               with
-              | Eio.Cancel.Cancelled _ as exn -> raise exn
-              | exn ->
-                  Log.Keeper.warn
-                    "patchbay_runtime: carry settle raised keeper=%s: %s"
-                    keeper_name (Printexc.to_string exn));
               Patchbay_producer.Keeper_turn_closed
                 { event_id = next_event_id ~prefix:"turn"; keeper_name }
               |> Patchbay_producer.envelope
-              |> emit_best_effort ~label:"turn_closed" ~config;
-              try on_keeper_idle ~config ~keeper_name () with
+              |> emit_best_effort ~label:"turn_closed" ~config:active;
+              try on_keeper_idle ~config:active ~keeper_name () with
               | Eio.Cancel.Cancelled _ as exn -> raise exn
               | exn ->
                   Log.Keeper.warn

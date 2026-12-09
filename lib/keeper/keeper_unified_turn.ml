@@ -308,9 +308,8 @@ let run_keeper_cycle
          Keeper_metrics.(to_string TurnCleanupFailures)
          ~labels:[ "keeper", meta.name; "site", Keeper_turn_cleanup_failure_site.(to_label Mark_turn_finished) ]
          ());
-    Patchbay_runtime.on_keeper_turn_finished
-      ~base_path:config.base_path ~keeper_name:meta.name ~outcome
-      ~carry:!carried
+    Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:meta.name
+      ~outcome ~carry:!carried
   in
   let main_path (turn_state : Keeper_unified_turn_execution.turn_state)
     : (turn_success, Agent_core.Error.t) result
@@ -638,24 +637,24 @@ let run_keeper_cycle
                      ~keeper_name:meta.name
                  in
                  carried := carry;
-                 let carry_text = Patchbay_runtime.carry_text carry in
+                 let carry_block = Patchbay_runtime.carry_block carry in
                  (* The first request of a turn sends the projection whenever
                     there is one, so the carry rides there too. *)
                  let with_carry world =
-                   match carry_text with
-                   | "" -> world
-                   | text ->
+                   match carry_block with
+                   | None -> world
+                   | Some block ->
                      let separator =
                        if Keeper_context_layers.text world = "" then "" else "\n\n"
                      in
                      Keeper_context_layers.append_unattributed world Patchbay_carry
-                       (separator ^ text)
+                       (separator ^ block)
                  in
                  { dynamic_context =
                      String.concat "\n\n"
                        (List.filter
                           (fun text -> text <> "")
-                          [ world_state; carry_text ])
+                          (world_state :: Option.to_list carry_block))
                  ; dynamic_context_for_tools =
                      Option.map
                        (fun project access -> with_carry (project access))

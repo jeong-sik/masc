@@ -780,7 +780,10 @@ let run_keeper_invocation_turn_admitted_inner
                       ~keeper_name:meta.name)
               in
               on_carry_presented carry;
-              let carry_text = Patchbay_runtime.carry_text carry in
+              (* [prepare] leaves out blank fragments. *)
+              let carry_text =
+                Option.value (Patchbay_runtime.carry_block carry) ~default:""
+              in
               let prepared_context =
                 Keeper_direct_turn_context.prepare
                   ~direct_input_source
@@ -1343,7 +1346,7 @@ let run_keeper_invocation_turn_admitted
      with
      | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
        Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn);
-    Patchbay_runtime.on_keeper_turn_finished ~base_path ~keeper_name:name
+    Patchbay_runtime.on_keeper_turn_finished ~config:ctx.config ~keeper_name:name
       ~outcome:(Some outcome) ~carry:!carried
   in
   match

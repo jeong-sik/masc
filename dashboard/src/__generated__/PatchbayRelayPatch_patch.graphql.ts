@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<900189f00536c2151b6bbdef840956b0>>
+ * @generated SignedSource<<bdf0ca52ac7b8b90262a62cb0ef6422f>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,9 @@
 // @ts-nocheck
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
+export type PatchbayCableGeometry = "FEEDBACK" | "FORWARD" | "INTRA_BAY" | "%future added value";
 export type PatchbayLaneArchetype = "GOAL" | "PIPELINE" | "SOLO" | "WATCH" | "%future added value";
+export type PatchbayModuleKind = "ADDON" | "ARTIFACTS" | "BOARD" | "CANDLE" | "CONNECTOR" | "FUSION" | "GOAL" | "GROUP" | "KEEPER" | "SCHEDULE" | "TASKS" | "TOOL" | "UTILITY" | "VERIFIER" | "%future added value";
 export type PatchbayUtilityKind = "GATE" | "JOIN" | "SWITCH" | "%future added value";
 export type PatchbayWakeMode = "AT_TICK" | "CARRY" | "NOW" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
@@ -42,6 +44,27 @@ export type PatchbayRelayPatch_patch$data = {
     readonly point: string;
     readonly targetScope: string;
   }>;
+  readonly layout: {
+    readonly bays: ReadonlyArray<{
+      readonly bayId: string;
+      readonly index: number;
+      readonly modules: ReadonlyArray<{
+        readonly address: string;
+        readonly kind: PatchbayModuleKind;
+        readonly slotIndex: number;
+      }>;
+      readonly pinned: boolean;
+      readonly title: string;
+    }>;
+    readonly cables: ReadonlyArray<{
+      readonly cableId: string;
+      readonly fromBay: number;
+      readonly fromSlot: number;
+      readonly geometry: PatchbayCableGeometry;
+      readonly toBay: number;
+      readonly toSlot: number;
+    }>;
+  } | null | undefined;
   readonly mounted: ReadonlyArray<string>;
   readonly name: string;
   readonly operatorAuthority: boolean;
@@ -74,6 +97,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayPatch_patch"
 };
 
-(node as any).hash = "418571198962c3db07036ac0dfb34df9";
+(node as any).hash = "1596dd44f251c9b6c54b183159bc4f13";
 
 export default node;

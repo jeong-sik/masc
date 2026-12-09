@@ -54,13 +54,15 @@ val make_fields :
       string )
     result) ->
   authorize_draft:('ctx -> (Workspace_utils.config, string) result) ->
+  authorize_reseat:('ctx -> (Workspace_utils.config, string) result) ->
   ('ctx, unit) Graphql.Schema.field list * ('ctx, unit) Graphql.Schema.field list
 (** Construct the [Query] fields ([patchbay], [patchbayDock],
-    [patchbayDockTargets], [patchbayDraft]) and the six [Mutation] fields
-    ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
-    [setKeeperGroup], [generateLaneCover]). The two dock fields store nothing;
-    see {!Graphql_patchbay_dock}. [patchbayDraft] reads the editor's unsaved
-    document as a patch, with the stages and cable routes a stored patch gets,
-    and stores nothing either.
+    [patchbayDockTargets], [patchbayDraft], [patchbayReseat]) and the six
+    [Mutation] fields ([savePatch], [deletePatch], [saveKeeperGroup],
+    [deleteKeeperGroup], [setKeeperGroup], [generateLaneCover]). The two dock
+    fields store nothing; see {!Graphql_patchbay_dock}. [patchbayDraft] reads
+    the editor's unsaved document as a patch, with the stages and cable routes
+    a stored patch gets, and [patchbayReseat] reads it with another module in
+    a seat it names ({!Patchbay_reseat}); neither stores anything.
     Must be invoked exactly once at top level when constructing the schema so
     every [Graphql.Schema.add_type] union registration executes once. *)

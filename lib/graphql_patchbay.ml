@@ -2130,6 +2130,25 @@ let view_draft ~(config : Workspace_utils.config)
         ~state_index:(index_engine_state state) doc)
     (draft_among_stored ~config_root draft)
 
+(* The draft with [occupant] in the seat [seat] names, drawn like
+   {!view_draft} draws a draft. Both are module addresses. Nothing is
+   stored. *)
+let reseat_draft ~(config : Workspace_utils.config) ~seat ~occupant
+    (draft : Graphql_patchbay_dock.draft) : (patch_view, string) result =
+  let ( let* ) = Result.bind in
+  let config_root = config_root_of config in
+  let* seat = Patchbay_first_class.parse_module_addr seat in
+  let* occupant = Patchbay_first_class.parse_module_addr occupant in
+  let* doc, others = draft_among_stored ~config_root draft in
+  let* reseated =
+    Result.map_error Patchbay_reseat.refusal_to_string
+      (Patchbay_reseat.reseat ~seat ~occupant doc)
+  in
+  let state, _ = load_engine_state ~config_root in
+  Ok
+    (project_patch ~all_patches:(reseated :: others) ~state
+       ~state_index:(index_engine_state state) reseated)
+
 let enabled_patches (patches : Patchbay_toml.patch_doc list) =
   List.filter (fun (patch : Patchbay_toml.patch_doc) -> patch.enabled) patches
 
@@ -2484,7 +2503,8 @@ let make_fields (type ctx)
        ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
          string )
        result)
-    ~(authorize_draft : ctx -> (Workspace_utils.config, string) result) :
+    ~(authorize_draft : ctx -> (Workspace_utils.config, string) result)
+    ~(authorize_reseat : ctx -> (Workspace_utils.config, string) result) :
     (ctx, unit) Schema.field list * (ctx, unit) Schema.field list =
   let member_status_typ =
     Schema.enum "PatchbayMemberStatus"
@@ -3530,6 +3550,33 @@ let make_fields (type ctx)
                    | Ok patch -> draft_as_view patch
                    | Error reason -> draft_as_validation_failure reason)))
   in
+  let reseat_field =
+    Schema.io_field "patchbayReseat"
+      ~doc:
+        "The editor's unsaved patch document with another module in a seat it \
+         names: every cable end, mounted entry, bay pin, gate and filter that \
+         named the seat names the occupant. Both are module addresses, such \
+         as keeper:coordinator. Nothing is stored."
+      ~typ:(Schema.non_null draft_result_typ)
+      ~args:
+        Arg.
+          [ arg "patchId" ~typ:(non_null string)
+          ; arg "toml" ~typ:(non_null string)
+          ; arg "seat" ~typ:(non_null string)
+          ; arg "occupant" ~typ:(non_null string)
+          ]
+      ~resolve:(fun info () patch_id toml seat occupant ->
+        match authorize_reseat info.ctx with
+        | Error msg -> Error msg
+        | Ok config ->
+            Ok
+              (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                   match
+                     reseat_draft ~config ~seat ~occupant { patch_id; toml }
+                   with
+                   | Ok patch -> draft_as_view patch
+                   | Error reason -> draft_as_validation_failure reason)))
+  in
   let mutation_fields =
     [ Schema.io_field "savePatch"
         ~typ:(Schema.non_null save_patch_result_typ)
@@ -3687,4 +3734,4 @@ let make_fields (type ctx)
                     generate_cover_as_validation_failure reason))
     ]
   in
-  ((query_field :: dock_fields) @ [ draft_field ], mutation_fields)
+  ((query_field :: dock_fields) @ [ draft_field; reseat_field ], mutation_fields)

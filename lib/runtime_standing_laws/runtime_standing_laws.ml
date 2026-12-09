@@ -110,13 +110,15 @@ let scope_rest_cause_cause = function
 
 type account_facts = { af_key_missing : bool; af_credential_refused : 
                        bool; af_payment_refused_undated : bool;
-                       af_quota_refused_undated : bool }
+                       af_quota_refused_undated : bool;
+                       af_every_request_refused : bool }
 
 (** val no_account_facts : account_facts **)
 
 let no_account_facts =
   { af_key_missing = false; af_credential_refused = false;
-    af_payment_refused_undated = false; af_quota_refused_undated = false }
+    af_payment_refused_undated = false; af_quota_refused_undated = false;
+    af_every_request_refused = false }
 
 (** val account_cause : account_facts -> cause option **)
 
@@ -129,7 +131,9 @@ let account_cause a =
             then Some Cause_payment
             else if a.af_quota_refused_undated
                  then Some Cause_window
-                 else None
+                 else if a.af_every_request_refused
+                      then Some Cause_request
+                      else None
 
 type 'time rate_limit = { rl_noted_at : 'time; rl_retry_ends : 'time option }
 

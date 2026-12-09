@@ -63,7 +63,8 @@ val scope_rest_cause_cause : scope_rest_cause -> cause
 
 type account_facts = { af_key_missing : bool; af_credential_refused : 
                        bool; af_payment_refused_undated : bool;
-                       af_quota_refused_undated : bool }
+                       af_quota_refused_undated : bool;
+                       af_every_request_refused : bool }
 
 val no_account_facts : account_facts
 

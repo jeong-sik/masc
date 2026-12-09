@@ -202,7 +202,7 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f  
 
 | 순서 | 상태 | 조건 | 화면 |
 |---|---|---|---|
-| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), `credential_refused_at` 이 있다(인증 거절, quota scope 단위, `server_dashboard_runtime_resolved_json.ml:194`), 또는 날짜 없는 결제·창 소진이 남아 있다. 거절로 왔든 usage-read 로 왔든 같다. 그 scope 의 답이 오거나 날짜 있는 창이 적히면 지워진다 | 원인(키 없음·인증·결제·사용 창)과 시각, 「다시 확인 HH:MM」(쉼이 남았을 때), 계정 설정 링크 |
+| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), `credential_refused_at` 이 있다(인증 거절, quota scope 단위, `server_dashboard_runtime_resolved_json.ml:194`), 날짜 없는 결제·창 소진이 남아 있다(거절로 왔든 usage-read 로 왔든 같다), 또는 최소 요청까지 이유 없이 거절됐다(`Every_request_refused`, Q1). 그 scope 의 답이 오거나 날짜 있는 창이 적히면 지워진다 | 원인(키 없음·인증·결제·사용 창·모든 요청 거절)과 시각, 「다시 확인 HH:MM」(쉼이 남았을 때), 계정 설정 링크 |
 | 2 | 미룸 | 디스패처의 부류가 `Told_to_rest` 다. 제공사가 날짜를 밝힌 scope 의 쉼(사용 창·결제)이나 런타임의 429 쉼이 지금 남아 있다(`runtime_candidate_standing.ml:62-68`) | 원인 갈래, 「HH:MM 까지 다른 후보 먼저」, 그 시각을 누가 정했는지 |
 | 3 | 막힘 | 디스패처의 부류가 `Failed_without_rest` 다. 걸음이 남긴 실패 표시가 그대로 있다(아래 표의 「막힘」 원인) | 원인과 그 시각 |
 | 4 | 확인됨 | 마지막 성공이 있다 | 그 시각 |
@@ -243,7 +243,8 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f  
 - 서버 필드(A1):
   - `/api/v1/runtime/resolved` 의 런타임에 `standing` 을 더한다. `{ "state", "cause", "until", "until_by" }` 이다.
     - `state` 는 닫힌 합 `blocked_account | deferred | blocked | verified | unverified` 다. 위 표의 순서 1~5 다.
-    - `cause` 는 막힘·미룸의 원인이다. 다른 상태에서는 `null` 이다. 값은 아래 원인 일곱에 `key_missing`(키 없음)을 더한 닫힌 합이다. 계정 사실이 여럿이면 키 없음 > 인증 > 결제 > 사용 창 순서로 하나를 고른다.
+    - `cause` 는 막힘·미룸의 원인이다. 다른 상태에서는 `null` 이다. 값은 아래 원인 일곱에 `key_missing`(키 없음)을 더한 닫힌 합이다. 계정 사실이 여럿이면 키 없음 > 인증 > 결제 > 사용 창 > 모든 요청 거절 순서로 하나를 고른다. 제공사가 밝힌 원인을 MASC 가 미루어 안 원인보다 먼저 보인다.
+    - 모든 요청 거절의 원인은 `request` 다. 제공사가 이유를 대지 않았으니 인증이나 결제로 바꿔 적지 않는다. 다른 상태의 `request` 는 덧붙이는 말이지만, 막힘(계정)의 `request` 는 「모든 요청 거절」로 적는다.
     - `until`·`until_by` 는 남은 쉼 가운데 가장 늦게 끝나는 것의 시각과 그 시각을 정한 쪽(`provider | masc`)이다. 미룸과 막힘(계정)에서만 값이 있고, 쉼이 없으면 `null` 이다. 디스패처도 쉼이 모두 끝나야 그 후보를 미루지 않는다.
   - `/api/v1/runtime/accounts` 의 계정 줄에도 같은 함수로 정한 `standing` 을 더한다. 계정 상태는 같은 읽기 안에서 정한 런타임 상태로 정한다. 두 응답은 따로 읽으므로 `now` 가 다를 수 있다.
   - 근거도 더한다. `last_success`(`null` 또는 `{ "started_at", "at" }`)와 `last_failure`(`null` 또는 `{ "cause", "started_at", "at" }`)다. `last_failure` 는 원인과 상관없는 마지막 실패이고, 줄 끝에 덧붙이는 말에만 쓴다. 상태 3 은 이것이 아니라 실패 표시를 읽는다.
@@ -503,7 +504,9 @@ stack 2 — 지금 탭(stack 1 병합 뒤 `main` 에서):
    - OCaml 쪽 칸 전이·부류 함수와 뽑은 것이 같은 입력에 같은 칸과 부류를 내는지 시험으로 견준다(L1).
    - Exact lane 의 답과 lane add-on 표본이 scope 거절 표를 지우게 한다.
    - ACP 주간 한도와 JSON-RPC 안의 429 원인을 찾는다.
-2. B3 지금 탭(D2·D3·D4·D8). 상태는 서버의 `standing` 을 그리고, 대시보드에서 쓸 수 있음을 스스로 정하는 함수(D4 「판정의 증명」 끝)에서 그 부분을 지운다. admission 슬롯 표시와 서버 필드를 지우고, 옛 RFC 의 D3 와 그 참조(`server_dashboard_admission_pools.mli:2`, `test/test_provider_usage_windows.ml:173`)를 같이 지운다.
+2. B3 지금 탭(D2·D3·D4·D8). A1 이 병합된 뒤 `main` 에서 둘로 연다. native stack 은 맨 위 PR 로만 병합하므로(헌법 `<merge>`), 화면 작업이 A1 의 병합을 붙잡지 않게 한다.
+   - B3a 쓸 수 있음(D4, D8 의 상태별 묶음, D2 의 「확인된 계정 없음」). 상태는 서버의 `standing` 을 그리고, 대시보드에서 쓸 수 있음을 스스로 정하는 함수(D4 「판정의 증명」 끝)에서 그 부분을 지운다. 지금 탭 밖의 호출처(Lanes, 계정 서랍, 한도 탭, Pulse)도 같은 층에서 `standing` 을 읽는다. 「Keeper N/M 가동」(`computeFleetReadiness`)과 쉬는 런타임 묶음(`groupRestingRuntimes`)이 지울 함수를 부르므로, 그 자리를 채우는 D2·D8 의 두 부분도 이 층에 둔다. 옮긴 뒤 다음 층에서 지우는 일을 하지 않는다.
+   - B3b 일함(D2 의 턴 수, D3). admission 슬롯 표시와 서버 필드를 지우고, 옛 RFC 의 D3 와 그 참조(`server_dashboard_admission_pools.mli:2`, `test/test_provider_usage_windows.ml:173`)를 같이 지운다.
 3. T1 TUI 가 `standing` 을 읽고, 쓸 수 있음을 스스로 정하는 곳 셋(`standing_block_reason`·`account_usability`·`standing_override_for`)에서 그 부분을 지운다.
 4. B6 Pulse 요약 한 줄(D10). 런타임 카드와 그 카드가 쓰던 사용량 기록 읽기를 지운다.
 

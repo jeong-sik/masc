@@ -106,27 +106,35 @@ Definition scope_rest_cause_cause (c : scope_rest_cause) : cause :=
   end.
 
 (** The facts about an account that block every runtime on it. The caller
-    reads them from the credential state and the scope refusal table. *)
+    reads them from the credential state and the scope refusal table.
+    [af_every_request_refused]: the smallest request MASC composes was
+    refused with no reason, as the request before it was. The provider named
+    no cause, so it is shown as a refused request, not as a credential or a
+    payment. *)
 Record account_facts := {
   af_key_missing : bool;
   af_credential_refused : bool;
   af_payment_refused_undated : bool;
-  af_quota_refused_undated : bool
+  af_quota_refused_undated : bool;
+  af_every_request_refused : bool
 }.
 
 Definition no_account_facts : account_facts :=
   {| af_key_missing := false
    ; af_credential_refused := false
    ; af_payment_refused_undated := false
-   ; af_quota_refused_undated := false |}.
+   ; af_quota_refused_undated := false
+   ; af_every_request_refused := false |}.
 
 (** When several facts hold, one is shown: key missing, then credential,
-    then payment, then usage window. *)
+    then payment, then usage window, then every request refused. A cause the
+    provider stated comes before the one MASC infers. *)
 Definition account_cause (a : account_facts) : option cause :=
   if af_key_missing a then Some Cause_key_missing
   else if af_credential_refused a then Some Cause_credential
   else if af_payment_refused_undated a then Some Cause_payment
   else if af_quota_refused_undated a then Some Cause_window
+  else if af_every_request_refused a then Some Cause_request
   else None.
 
 Section Standing.

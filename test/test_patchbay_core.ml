@@ -1392,7 +1392,9 @@ let test_patchbay_two_tier_authority () =
    with
   | Ok () -> ()
   | Error e ->
-      Alcotest.failf "operator should save protected insert patch: %s"
+      Alcotest.failf
+        "authorize_write lets the operator write a protected insert patch \
+         (save_atomic still refuses its [[inserts]], #58026): %s"
         (Patchbay_toml.auth_error_to_string e));
   (match
      Patchbay_toml.authorize_write ~caller:keeper
@@ -4232,15 +4234,44 @@ let test_save_atomic_refuses_inserts_until_they_run () =
     }
   in
   let path config_root = Patchbay_toml.patch_file_path ~config_root ~id:"hooked" in
+  let names needle msg =
+    let nl = String.length needle and ml = String.length msg in
+    let rec loop i =
+      i + nl <= ml && (String.equal (String.sub msg i nl) needle || loop (i + 1))
+    in
+    loop 0
+  in
+  let refused_for_inserts ~label result =
+    match result with
+    | Error (Patchbay_toml.Save_rejected msg) ->
+        Alcotest.(check bool)
+          (Printf.sprintf "%s: the refusal names [[inserts]]: %s" label msg)
+          true
+          (names "[[inserts]] do not run yet" msg)
+    | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
+        Alcotest.failf "%s: [[inserts]] came back as a storage failure: %s" label
+          msg
+    | Ok () -> Alcotest.failf "%s: a patch that declares [[inserts]] was saved" label
+  in
   with_temp_dir (fun config_root ->
+      (* The authority check runs first: a Keeper hears that the patch needs
+         the Operator, not that its hooks do not run. *)
       (match
-         Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
-           ~existing:None hooked
+         Patchbay_toml.save_atomic ~config_root
+           ~caller:(Patchbay_toml.Keeper "alice") ~existing:None hooked
        with
-      | Ok () -> Alcotest.fail "an Operator saved a patch that declares [[inserts]]"
-      | Error (Patchbay_toml.Save_rejected _) -> ()
+      | Error (Patchbay_toml.Save_rejected msg) ->
+          Alcotest.(check bool)
+            (Printf.sprintf "a Keeper is refused for authority first: %s" msg)
+            true
+            (names "requires Operator" msg
+            && not (names "[[inserts]] do not run yet" msg))
       | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
-          Alcotest.failf "[[inserts]] came back as a storage failure: %s" msg);
+          Alcotest.failf "a Keeper's refusal came back as a storage failure: %s" msg
+      | Ok () -> Alcotest.fail "a Keeper saved a patch that declares [[inserts]]");
+      refused_for_inserts ~label:"Operator, new patch"
+        (Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+           ~existing:None hooked);
       Alcotest.(check bool)
         "hooked.toml is not written" false (Sys.file_exists (path config_root));
       (match
@@ -4257,11 +4288,38 @@ let test_save_atomic_refuses_inserts_until_they_run () =
        with
       | Ok () -> ()
       | Error msg -> Alcotest.failf "offline write failed: %s" msg);
-      Alcotest.(check (list (pair string int)))
-        "scan_dir still loads a file that holds [[inserts]]" [ ("hooked", 1) ]
-        (List.map
-           (fun (d : Patchbay_toml.patch_doc) -> (d.id, List.length d.inserts))
-           (Patchbay_toml.scan_dir ~config_root).active_patches))
+      let on_disk =
+        match (Patchbay_toml.scan_dir ~config_root).active_patches with
+        | [ ({ id = "hooked"; _ } as d) ] -> d
+        | docs ->
+            Alcotest.failf "scan_dir should load the one hooked file, got %d"
+              (List.length docs)
+      in
+      Alcotest.(check int)
+        "scan_dir still loads a file that holds [[inserts]]" 1
+        (List.length on_disk.inserts);
+      (* Switching the stored patch off while it keeps its hooks is refused too,
+         and the file is left as it was. Saving it without the hooks works. *)
+      let before = In_channel.with_open_bin (path config_root) In_channel.input_all in
+      refused_for_inserts ~label:"Operator, disabling a stored patch with hooks"
+        (Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+           ~existing:(Some on_disk) { on_disk with enabled = false });
+      Alcotest.(check string)
+        "the stored file is unchanged" before
+        (In_channel.with_open_bin (path config_root) In_channel.input_all);
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+           ~existing:(Some on_disk)
+           { on_disk with enabled = false; inserts = [] }
+       with
+      | Ok () -> ()
+      | Error err ->
+          Alcotest.failf "the stored patch without [[inserts]] should save: %s"
+            (save_error_text err));
+      Alcotest.(check bool)
+        "the saved file declares no [[inserts]]" false
+        (names "[[inserts]]"
+           (In_channel.with_open_bin (path config_root) In_channel.input_all)))
 
 let () =
   Alcotest.run "patchbay_core"

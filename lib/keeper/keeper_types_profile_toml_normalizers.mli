@@ -30,12 +30,6 @@ type network_mode =
 val to_tla_symbol : network_mode -> string
 val all_symbols : string list
 val all_states : network_mode list
-val terminal_symbols : string list
-val active_symbols : string list
-val idle_symbols : string list
-val is_terminal : network_mode -> bool
-val is_active : network_mode -> bool
-val is_idle : network_mode -> bool
 val sandbox_profile_to_string : sandbox_profile -> string
 val sandbox_profile_of_string : string -> sandbox_profile option
 val all_sandbox_profiles : sandbox_profile list

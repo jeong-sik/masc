@@ -128,7 +128,7 @@ let cached_keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~lim
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~limit ()) in
   let status, body =
-    match cursor with
+    (match cursor with
     | Some _ -> read ()
     | None ->
       let key = keeper_runtime_trace_cache_key config name ?trace_id ?turn_id ~limit () in
@@ -151,6 +151,8 @@ let cached_keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~lim
            | _ -> `Internal_server_error in
          status, cached_assoc_body_or_self cached fields
        | other -> `Internal_server_error, other)
+     : [> `OK | `Not_found | `Conflict | `Bad_request | `Internal_server_error ]
+         * Yojson.Safe.t)
   in
   (match status with
    | `Conflict -> invalidate_keeper_runtime_traces ~base_path:config.Workspace.base_path ~name

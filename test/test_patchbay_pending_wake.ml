@@ -1156,6 +1156,99 @@ wake = "carry"
     (wakes_with_cables fx2);
   Alcotest.check names "the item left" [] (inbox_ids st2 g)
 
+(* A Keeper name may hold '.' (Keeper_id). An item the state keeps names its
+   envelope's source, the Keeper whose turn closed, and the state reads back
+   as written: the source is written by its parts, not as a jack string. *)
+let test_a_dotted_keeper_name_reads_back () =
+  let g = slug "g" in
+  let h = slug "h" in
+  let patch =
+    parse_patch ~id:"dotted"
+      {|
+[patch]
+name = "Dotted"
+
+[[cables]]
+id = "g-to-h"
+from = "group:g.out.turn_closed"
+to = "group:h.in.dispatch_one"
+wake = "now"
+|}
+  in
+  let world = wake_world () in
+  let rosters = [ roster g [ idle_member "a.b" ]; roster h [ busy_member "c" ] ] in
+  let st1, _ =
+    stepper ~world ~rosters patch Patchbay_engine.empty_state
+      (turn_closed ~n:1 ~keeper:"a.b")
+  in
+  Alcotest.check names "a.b's turn_closed waits in h" [ "closed-1" ]
+    (inbox_ids st1 h);
+  let st1 = read_back st1 in
+  let _, by_c = drain ~world ~group_id:h ~keeper_name:"c" st1 in
+  Alcotest.check names "c takes it after the read" [ "c<closed-1>/now" ]
+    (wakes_with_modes by_c)
+
+let approved_by ~event_id ~task ~actor =
+  produced
+    (Patchbay_producer.Verdict_given
+       {
+         event_id;
+         task_id = task;
+         verification_id = "v-" ^ event_id;
+         verdict = Patchbay_signal.Verdict_approved;
+         producer = Some "author";
+         actor = Some actor;
+       })
+
+(* A Join's release takes its id from the arrivals it releases and its actor
+   from the one that completes it. The same arrivals sent again in the other
+   order complete it through the other sender. While the first release still
+   waits in a busy group, the second must leave a state that reads back. *)
+let test_a_join_released_again_in_the_other_order_reads_back () =
+  let g = slug "g" in
+  let patch =
+    parse_patch ~id:"join-resend"
+      {|
+[patch]
+name = "Join resend"
+
+[[utilities]]
+id = "pair"
+kind = "join"
+slots = ["a", "b"]
+
+[[cables]]
+id = "submit-a"
+from = "domain:tasks.out.task_submitted"
+to = "utility:pair.in.slot:a"
+
+[[cables]]
+id = "approve-b"
+from = "domain:verifier.out.verdict_approved"
+to = "utility:pair.in.slot:b"
+
+[[cables]]
+id = "pair-to-g"
+from = "utility:pair.out.fire"
+to = "group:g.in.dispatch_one"
+wake = "now"
+|}
+  in
+  let world = wake_world () in
+  let busy = stepper ~world ~rosters:[ roster g [ busy_member "m" ] ] patch in
+  let submit = submitted_by ~n:1 ~task:"task-1" ~actor:"author" in
+  let approve = approved_by ~event_id:"verdict-1" ~task:"task-1" ~actor:"verifier" in
+  let st1, _ = busy Patchbay_engine.empty_state submit in
+  let st2, _ = busy st1 approve in
+  let first = inbox_ids st2 g in
+  Alcotest.(check int) "the release waits in g" 1 (List.length first);
+  let st2 = read_back st2 in
+  let st3, _ = busy st2 approve in
+  let st4, _ = busy st3 submit in
+  Alcotest.(check int) "the second release waits as its own item" 2
+    (List.length (inbox_ids st4 g));
+  ignore (read_back st4 : Patchbay_engine.state)
+
 let () =
   Alcotest.run "patchbay_pending_wake"
     [
@@ -1199,6 +1292,11 @@ let () =
             `Quick test_a_member_whose_turn_took_the_envelope_takes_its_item_in;
           Alcotest.test_case "an item two patches queued reads back" `Quick
             test_an_item_two_patches_queued_reads_back;
+          Alcotest.test_case "a dotted Keeper name reads back" `Quick
+            test_a_dotted_keeper_name_reads_back;
+          Alcotest.test_case
+            "a Join released again in the other order reads back" `Quick
+            test_a_join_released_again_in_the_other_order_reads_back;
           Alcotest.test_case "an idle member handed a carry item takes the next"
             `Quick test_an_idle_member_handed_a_carry_item_takes_the_next;
           Alcotest.test_case

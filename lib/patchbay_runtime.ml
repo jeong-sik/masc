@@ -175,15 +175,27 @@ let save_state_unlocked ~config_root (state_json : Yojson.Safe.t) :
       let body = Yojson.Safe.pretty_to_string state_json ^ "\n" in
       Fs_compat.save_file_atomic_strict path body
 
-(* Change the engine state under the state lock without routing anything. A
-   state [f] hands back unchanged is not written, so an absent file stays
-   absent. *)
 (* Writes [next_state] unless it is the state read as [prev_wire]. Says
-   whether it wrote. *)
+   whether it wrote. A state the decoder would refuse is not written: the
+   pass fails and the file keeps the last state that reads, instead of every
+   later pass failing on it. *)
 let save_if_changed ~config_root ~prev_wire next_state =
   let next_json = Patchbay_engine.state_to_yojson next_state in
   if String.equal prev_wire (Yojson.Safe.to_string next_json) then Ok false
-  else Result.map (fun () -> true) (save_state_unlocked ~config_root next_json)
+  else
+    match Patchbay_engine.state_of_yojson next_json with
+    | Error detail ->
+        Error
+          (Printf.sprintf
+             "the pass made a state the decoder refuses, so it was not \
+              written: %s"
+             detail)
+    | Ok (_ : Patchbay_engine.state) ->
+        Result.map (fun () -> true) (save_state_unlocked ~config_root next_json)
+
+(* Change the engine state under the state lock without routing anything. A
+   state [f] hands back unchanged is not written, so an absent file stays
+   absent. *)
 
 let update_state ~config_root
     (f : Patchbay_engine.state -> (Patchbay_engine.state * 'a, string) result)

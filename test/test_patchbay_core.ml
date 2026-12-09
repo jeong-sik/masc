@@ -3830,7 +3830,7 @@ wake = "now"
           `Assoc
             [
               ("event_id", `String "ev-r1");
-              ("source", `String "domain:tasks");
+              ("source", `Assoc [ ("kind", `String "tasks") ]);
               ("subject_key", `String "task-1");
               ("fact", `Assoc [ ("kind", `String "task_submitted") ]);
               ("refs", `List []);

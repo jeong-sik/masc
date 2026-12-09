@@ -733,6 +733,9 @@ cursor:
 ### 7.8 엔진 상태 v3
 
 - `patchbay-state.json` 은 v3 이다.
+- 상태는 다시 읽히는 것만 쓴다.
+  - 모듈 주소는 부분으로 적는다. 예: `{"kind":"keeper","id":"a.b"}`. 패치의 잭 문자열은 `.` 로 포트를 나누므로 id 에 `.` 를 받지 않는다. 그런데 서버가 만든 봉투의 Keeper 이름에는 `.` 가 들어갈 수 있다.
+  - 쓰기 전에 디코더로 한 번 읽는다. 읽히지 않는 상태는 쓰지 않고 그 패스를 실패로 끝낸다. 파일은 마지막으로 읽히던 상태로 남는다.
 - 더하는 칸:
   - Keeper 진척과, `(Keeper, 종류, ref id)` 마다 마지막 내용 digest(§7.5). 종류는 줄의 `kind` 칸이다. 종류를 더해도 버전을 올리지 않는다. Board 글은 두지 않고, Task 줄은 Task 가 끝나면 지운다.
   - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2). 항목의 열쇠는 `(patch_id, cable_id, subject_key, actor)` 다. `actor` 는 봉투를 만든 Keeper 이고, 없으면 `null` 이다.
@@ -745,6 +748,7 @@ cursor:
   - `all_idle` 글은 봉투가 실은 Task·Goal 을 적는다(§7.7). 예: `Every Keeper in group reviewers is idle. They were woken for Task task-2, Goal g-1. Check whether there is work for you.` 그래서 심판 Keeper 는 패치를 몰라도 패널이 어느 일을 봤는지 안다.
 - 깨움 효과(`Wake_keeper`)는 그 깨움을 만든 케이블 모두(패치, 케이블, 출발 잭)를 싣는다(사용자 결정 2026-12-09). 한 번의 라우팅이 같은 Keeper 를 같은 봉투로 여러 케이블에서 깨우면 효과 하나로 합친다. 출발 잭은 봉투의 `source` 와 다를 수 있다. `group:builders.out.task_submitted` 케이블은 `domain:tasks` 가 낸 구성원의 제출을 싣는다.
 - 엔진이 만드는 id(그룹 inbox 항목, Join 해제, 막힘 알림)는 번호를 세지 않고 내용에서 읽는다. 그래서 상태 파일을 지워도 번호가 처음부터 다시 돌지 않고, 새 사건은 새 id 를 받는다. 같은 사건 id 로 다시 오는 사건은 앞서와 같은 id 를 받는다. 재시작 뒤 다시 보낸 Add-on 신호가 그렇다(§7.6). 막힘 알림 id 는 그 막힘을 일으킨 사건마다 다르다.
+  - Join 해제 id 는 해제한 도착들과 해제를 마친 보낸 쪽(`actor`)에서 읽는다. 같은 도착이 다른 순서로 다시 와서 다른 보낸 쪽이 해제를 마치면 다른 해제다. 그래서 한 사건 id 는 늘 한 주제와 한 보낸 쪽을 싣는다. 디코더는 그룹 줄의 기다림을 이 약속으로 확인한다.
 - 한 Keeper 는 한 봉투를 살아 있는 깨움 하나로만 들고 있다. 그 봉투가 어느 케이블에서 왔든, 그룹 inbox 에서 넘겨받았든 같다.
   - 들고 있다는 것은 그 Keeper 가 그 봉투로 받은 깨움 가운데 하나가 기다리거나, 턴이 가져갔다는 뜻이다(§7.14). 케이블의 깨움은 사건 id 로, 넘겨받은 깨움은 항목 id 로 찾는다. 이번 라우팅에서 보낸 깨움은 기다린다.
   - 봉투를 들고 있는 Keeper 에게 가는 케이블은 새 깨움을 내지 않는다. 케이블의 기다림을 그 깨움으로 옮긴다. 이번 라우팅에서 보낸 깨움이면 그 효과에 케이블을 더한다. 앞서 보낸 깨움이면 효과를 내지 않는다. 이미 보낸 깨움의 글은 바꾸지 않는다.

@@ -1382,6 +1382,10 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
                             Scoped_map.remove key st_act.join_arrivals;
                         }
                       in
+                      (* The id names the sender too: the same arrivals
+                         completed by another sender are another release,
+                         and one event id always carries one subject and one
+                         sender. *)
                       let derived : Patchbay_signal.trigger_envelope =
                         {
                           event_id =
@@ -1389,6 +1393,9 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
                               (patch.id
                               :: Patchbay_first_class.slug_to_string uid
                               :: env.subject_key
+                              :: (match env.actor with
+                                 | Some actor -> "actor:" ^ actor
+                                 | None -> "no-actor")
                               :: List.concat_map
                                    (fun (a : join_arrival) ->
                                      [ a.slot; a.envelope.event_id ])
@@ -1579,14 +1586,96 @@ let payload_ref_of_yojson ~ctx j =
   in
   { Patchbay_first_class.kind; id; revision_digest }
 
-let module_addr_to_yojson (a : Patchbay_first_class.module_addr) : Yojson.Safe.t =
-  `String (Patchbay_first_class.module_addr_to_string a)
+(* A module address is written by its parts, not as the [kind:id] string a
+   patch spells it with. A patch's jack string ends in [.out.<port>], so the
+   string form refuses '.' in an id. An envelope's source comes from the
+   server, and a Keeper name may hold '.' ([Keeper_id]): written by its parts
+   it reads back as written. *)
+let module_addr_to_yojson (a : Patchbay_first_class.module_addr) : Yojson.Safe.t
+    =
+  let kind k fields = `Assoc (("kind", `String k) :: fields) in
+  let id v = [ ("id", `String v) ] in
+  let slug s = id (Patchbay_first_class.slug_to_string s) in
+  match a with
+  | Patchbay_first_class.Mod_keeper name -> kind "keeper" (id name)
+  | Patchbay_first_class.Mod_group g -> kind "group" (slug g)
+  | Patchbay_first_class.Mod_goal Patchbay_first_class.All_goals ->
+      kind "goals" []
+  | Patchbay_first_class.Mod_goal (Patchbay_first_class.Specific_goal g) ->
+      kind "goal" (id g)
+  | Patchbay_first_class.Mod_tasks -> kind "tasks" []
+  | Patchbay_first_class.Mod_verifier -> kind "verifier" []
+  | Patchbay_first_class.Mod_fusion f -> kind "fusion" (slug f)
+  | Patchbay_first_class.Mod_board Patchbay_first_class.All_boards ->
+      kind "boards" []
+  | Patchbay_first_class.Mod_board (Patchbay_first_class.Sub_board b) ->
+      kind "board" (slug b)
+  | Patchbay_first_class.Mod_schedule sid -> kind "schedule" (id sid)
+  | Patchbay_first_class.Mod_connector c ->
+      kind "connector"
+        (id (Patchbay_first_class.connector_kind_to_string c))
+  | Patchbay_first_class.Mod_addon { run_id; installation_id } ->
+      kind "addon"
+        [
+          ("run_id", `String run_id);
+          ("installation_id", `String installation_id);
+        ]
+  | Patchbay_first_class.Mod_tool name -> kind "tool" (id name)
+  | Patchbay_first_class.Mod_artifacts -> kind "artifacts" []
+  | Patchbay_first_class.Mod_candle -> kind "candle" []
+  | Patchbay_first_class.Mod_utility u -> kind "utility" (slug u)
 
 let module_addr_of_yojson ~ctx j =
-  let* raw = expect_string ~ctx j in
-  match Patchbay_first_class.parse_module_addr raw with
-  | Ok addr -> Ok addr
-  | Error msg -> Error (Printf.sprintf "%s: %s" ctx msg)
+  let* fields = expect_assoc ~ctx j in
+  let* kind = require_string ~ctx fields "kind" in
+  let only allowed = check_allowed_fields ~ctx ~allowed:("kind" :: allowed) fields in
+  let bare addr =
+    let+ () = only [] in
+    addr
+  in
+  let with_id make =
+    let* () = only [ "id" ] in
+    let+ v = require_non_blank_string ~ctx fields "id" in
+    make v
+  in
+  let with_slug make =
+    let* () = only [ "id" ] in
+    let+ s = require_slug ~ctx fields "id" in
+    make s
+  in
+  match kind with
+  | "keeper" -> with_id (fun n -> Patchbay_first_class.Mod_keeper n)
+  | "group" -> with_slug (fun g -> Patchbay_first_class.Mod_group g)
+  | "goals" -> bare (Patchbay_first_class.Mod_goal Patchbay_first_class.All_goals)
+  | "goal" ->
+      with_id (fun g ->
+          Patchbay_first_class.Mod_goal (Patchbay_first_class.Specific_goal g))
+  | "tasks" -> bare Patchbay_first_class.Mod_tasks
+  | "verifier" -> bare Patchbay_first_class.Mod_verifier
+  | "fusion" -> with_slug (fun f -> Patchbay_first_class.Mod_fusion f)
+  | "boards" -> bare (Patchbay_first_class.Mod_board Patchbay_first_class.All_boards)
+  | "board" ->
+      with_slug (fun b ->
+          Patchbay_first_class.Mod_board (Patchbay_first_class.Sub_board b))
+  | "schedule" -> with_id (fun sid -> Patchbay_first_class.Mod_schedule sid)
+  | "connector" -> (
+      let* () = only [ "id" ] in
+      let* raw = require_string ~ctx fields "id" in
+      match Patchbay_first_class.connector_kind_of_string raw with
+      | Some c -> Ok (Patchbay_first_class.Mod_connector c)
+      | None -> Error (Printf.sprintf "%s.id: unknown connector kind '%s'" ctx raw))
+  | "addon" ->
+      let* () = only [ "run_id"; "installation_id" ] in
+      let* run_id = require_non_blank_string ~ctx fields "run_id" in
+      let+ installation_id =
+        require_non_blank_string ~ctx fields "installation_id"
+      in
+      Patchbay_first_class.Mod_addon { run_id; installation_id }
+  | "tool" -> with_id (fun name -> Patchbay_first_class.Mod_tool name)
+  | "artifacts" -> bare Patchbay_first_class.Mod_artifacts
+  | "candle" -> bare Patchbay_first_class.Mod_candle
+  | "utility" -> with_slug (fun u -> Patchbay_first_class.Mod_utility u)
+  | other -> Error (Printf.sprintf "%s.kind: unknown module kind '%s'" ctx other)
 
 let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
   match f with

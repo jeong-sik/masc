@@ -253,7 +253,8 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f  
     - 날짜 있는 창이 적히면 `Quota_refused_undated` 를 지운다. 사용 창 칸도 이때 관측을 날짜 있는 창으로 바꾼다(`runtime_quota_window.ml:64-78`).
     - 답은 시작 시각과 상관없이 지운다. 지금 규칙이다(`runtime_candidate_standing.ml:163-165`). 거절 전에 시작한 긴 호출이 답해도 지워지고, 다음 거절에서 다시 선다.
     - 지금 Exact lane 의 답(`exact_lane_slots.ml:296-297`)과 lane add-on 표본(`server_lane_addon_sampling.ml:49-51`)은 인증 거절을 지우지 않는다. A1 은 이 둘도 이 표를 지우게 한다. 디스패처가 읽는 사용 창 칸은 건드리지 않는다.
-    - A5(Q1 의 (라))가 이 표의 이유를 먼저 닫힌 합 `Credential_rejected | Every_request_refused` 로 바꾼다. A1 은 같은 합에 `Payment_refused | Quota_refused_undated` 를 더한다. 「순서를 바꾸지 않는다」는 `Every_request_refused` 하나만 예외다(§5).
+    - A5(Q1 의 (라))가 이 표의 이유를 먼저 닫힌 합 `Credential_rejected | Refused_without_reason | Every_request_refused` 로 바꾼다. A1 은 같은 합에 `Payment_refused | Quota_refused_undated` 를 더한다. 「순서를 바꾸지 않는다」의 예외는 (라) 하나다(§5).
+    - `Refused_without_reason` 은 계정 사실이 아니다. 화면의 막힘에 넣지 않고, 다음 시도가 최소 요청을 먼저 보내게만 한다.
   - 걸음 밖 호출(Fusion, vision 도구, `observe_http_error`, `runtime_exact_lane_backpressure.ml`, `exact_lane_slots.ml:291-297`, `server_lane_addon_sampling.ml:49-58`)은 `route` 가 아니라 `Runtime_candidate_standing.observation` 으로 같은 칸에 쓴다. A1 은 그 네 생성자(`Answered`, `Rate_limited`, `Hard_quota`, `Credential_refused`)도 같은 원인으로 옮긴다.
   - 자리는 런타임마다 이미 있는 관측 칸(`Runtime_candidate_backpressure.candidate`)이다. 이 칸은 지금도 429·실패 시도를 쥐고, 응답이 오면 지운다. 새 저장소를 만들지 않는다. Keeper 걸음은 공식 클라이언트에도 같은 곳에서 관측을 남긴다(`keeper_turn_driver.ml:1022-1032`).
   - 기존 기록에서 끌어내지 않는 이유: 런타임 metrics 장부는 턴의 결과를 그 턴에 답한 런타임(`executed_runtime_id`)에만 붙인다(`lib/model_inference_metrics/model_inference_metrics_entry.mli:177-210`). 걸음 중간에 거절된 런타임의 실패는 장부에 없다. 턴 receipt 는 시도마다 남지만 Keeper 마다 따로 있어, 읽을 때마다 전부 훑어야 한다.
@@ -432,15 +433,18 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f
     - (가) 문서가 정한 메시지 머리를 경계에서 typed 값으로 바꾼다. **받지 않는다.** API reference 는 오류 `message` 에 「문구가 바뀔 수 있으니 맞춰 보지 말라」고 적는다(§2 출처 2). 머리도 셋(조직·workspace·크레딧 부족)이고, 다시 쓸 수 있는 시각도 문장에서 읽어야 한다. 이 저장소는 Z.AI(`backend_glm.ml:208-235`)와 Anthropic 429(`provider_wire_boundary.ml:256-273`) 모두 구조 필드만 읽는다.
     - (나) 설정만 고친다(#49686 의 선택). 관측을 버리는 결함이 남고, 다시 일어나도 아무도 모른다.
     - (다) Admin API 로 한도와 지출을 미리 읽는다. 설정한 한도는 `GET /v1/organizations/spend_limits` 가 주지만 early access 이고 Admin 키가 필요하다. 이달 지출은 Enterprise 조직만 읽는다. 크레딧 잔액 endpoint 는 찾지 못했다. 미리 견주면 숫자 gate 가 되므로, 쓴다면 거절 뒤 화면에 날짜를 붙이는 데까지다.
-    - (라) **권하는 안.** 근거를 응답 문장이 아니라 두 요청의 관계에서 얻는다. 본문 요청과 경계 재전송이 모두 code 없는 400 이면, 같은 binding·자격 증명으로 MASC 가 정한 최소 요청(user 문장 하나, 이름 붙인 `max_tokens` 상수, tools·system 없음)을 한 번 보낸다.
+    - (라) **권하는 안.** 근거를 응답 문장이 아니라 두 요청의 관계에서 얻는다. 본문 요청과 경계 재전송이 모두 code 없는 400 이면, 같은 binding·자격 증명으로 MASC 가 정한 최소 요청(user 문장 하나, tools·system 없음)을 한 번 보낸다.
       - 최소 요청이 답하면 요청 내용 문제다. 지금처럼 다음 후보로 넘어간다.
       - 최소 요청도 같은 400 이면 typed 사실 `Every_request_refused` 를 그 scope 에 남긴다. 「잘못될 수 없는 요청도 거절됐다」는 사실이라 횟수 비교가 아니다.
       - 표시된 scope 에는 걸음이 본문 대신 최소 요청으로만 다가간다. 답하면 표시를 지우고 본문을 보낸다. 시계·cap·횟수가 없다.
       - 화면은 `Runtime_credential_refusal` 을 scope 거절 표로 넓혀 `Credential_rejected | Every_request_refused` 로 보인다. D4 의 순서 1(계정 막힘)에 든다. 제공사 문장과 request id 는 보이기만 한다.
       - 확인하지 못한 것: 거절된 400 이 과금되지 않는지, 없는 모델이 400 으로 오는지(그러면 최소 요청이 오판한다), 크레딧 부족 거절의 status. 세 가지 모두 공식 문서(§2 출처 1·2)에 없다(12-09 확인). 오류 표의 404 `not_found_error` 는 요청 URL 의 자원을 말하고, 크레딧과 가까운 항목은 402 `billing_error` 다.
   - **정함(12-09, 운영자): (라).** (라)는 디스패처 동작을 바꾸고 `Runtime_credential_refusal` 의 「순서를 바꾸지 않는다」 계약을 고친다. 구현은 A5 다(§7).
-    - 최소 요청을 보내는 때는 시도의 마지막 오류가 이유 없는 거절(`Candidate_fault.Unattributed`)일 때다. 경계 재전송이 있었다면 그 거절까지 지난 뒤다.
+    - 시도의 마지막 오류가 이유 없는 거절(`InvalidRequest` 의 `Unknown_invalid_request`)이면, 그 시도는 scope 에 `Refused_without_reason` 만 적고 오류를 그대로 돌려준다. 경계 재전송이 있었다면 그 거절까지 지난 뒤다.
+    - 최소 요청은 그 scope 의 다음 시도가 본문 앞에 보낸다. 실패한 시도에 왕복을 더하지 않으니 걸음은 바로 다음 후보로 간다. 취소가 그 시도의 실패 보고를 지우는 창도 생기지 않는다. 막힌 계정에 가는 요청 수는 같은 시도에서 보낼 때와 같다(첫 턴 본문 하나, 다음 턴부터 최소 요청 하나).
     - 없는 모델이 400 으로 오는 제공사에서는 같은 자격 증명의 다른 모델이 최소 요청에 답할 때 표시가 지워지고, 그 모델의 다음 시도에서 다시 선다. 이 왕복은 시도마다 최소 요청 하나다.
+    - 최소 요청은 binding 의 출력 한도를 그대로 쓴다. 한도를 줄이면 thinking 설정과 부딪혀 거절될 수 있다. 그 거절도 이유 없는 400 으로 읽혀, 멀쩡한 scope 가 막힌다. 한 문장짜리 답은 한도보다 훨씬 먼저 끝난다.
+    - 턴이 따로 정하는 thinking 설정은 최소 요청에 넣지 않는다. thinking 설정 때문에 거절된 턴은 요청 문제다. 최소 요청이 답하면 그렇게 판정된다.
   - A5 는 서버의 표와 디스패처만 바꾼다. 화면은 A1 의 `standing` 이 이 이유를 순서 1 로 읽을 때 보인다. 그 전까지 `credential_refused_at` 은 `Credential_rejected` 만 싣는다.
 - **Q2 RunPod 잔액 API 와 키 scope.** 공식 문서(§2 출처 3)는 `GET /v2/billing/balance` 를 GraphQL `clientBalance` 의 대체로 적는다. RunPod docs 저장소의 이슈 #810 은 v2 에 잔액이 없다고 적어 엇갈린다(신뢰도 Medium). A4 를 시작하기 전에 운영자 키로 GET 한 번을 보내 응답 모양과 scope 를 확인한다. 이 GET 은 운영자 승인 뒤에 한다. 권한이 없으면 잔액 자리는 `✕` 와 「권한 없음」이다.
 - **Q3 문장으로만 오는 다른 거절.** A1 에서 ACP 주간 한도나 JSON-RPC 안의 429 가 문장으로만 온다고 확인되면 여기에 적고, Q1 과 같은 방식으로 정한다.

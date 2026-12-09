@@ -47,11 +47,11 @@ let test_emits_for_awaiting_verification () =
   in
   let counts = WQ.orphan_counts_by_status_class [ (awaiting, "dead-keeper") ] in
   Alcotest.(check int) "awaiting_verification orphan counted" 1
-    (count_of "awaiting_verification" counts);
+    (count_of MD.Task_status_tag.Awaiting_verification counts);
   Alcotest.(check int) "claimed class reports 0 (not absent)" 0
-    (count_of "claimed" counts);
+    (count_of MD.Task_status_tag.Claimed counts);
   Alcotest.(check int) "in_progress class reports 0 (not absent)" 0
-    (count_of "in_progress" counts)
+    (count_of MD.Task_status_tag.In_progress counts)
 
 (* Mixed input: counts are per-class and the result always covers every class. *)
 let test_counts_per_class () =
@@ -71,11 +71,12 @@ let test_counts_per_class () =
     WQ.orphan_counts_by_status_class
       [ (claimed1, "a"); (claimed2, "b"); (inprog, "c") ]
   in
-  Alcotest.(check int) "two claimed orphans" 2 (count_of "claimed" counts);
+  Alcotest.(check int) "two claimed orphans" 2
+    (count_of MD.Task_status_tag.Claimed counts);
   Alcotest.(check int) "one in_progress orphan" 1
-    (count_of "in_progress" counts);
+    (count_of MD.Task_status_tag.In_progress counts);
   Alcotest.(check int) "no awaiting_verification" 0
-    (count_of "awaiting_verification" counts);
+    (count_of MD.Task_status_tag.Awaiting_verification counts);
   Alcotest.(check int) "every class present in result"
     (List.length WQ.orphan_status_classes) (List.length counts)
 
@@ -85,7 +86,7 @@ let test_empty_is_all_zero () =
   List.iter
     (fun cls ->
       Alcotest.(check int)
-        (Printf.sprintf "%s is 0 on empty audit" cls)
+        (Printf.sprintf "%s is 0 on empty audit" (MD.Task_status_tag.to_string cls))
         0 (count_of cls counts))
     WQ.orphan_status_classes
 
@@ -107,7 +108,8 @@ let test_class_labels_match_task_status_to_string () =
   in
   Alcotest.(check (list string))
     "orphan_status_classes mirror task_status_to_string (drift guard)"
-    expected WQ.orphan_status_classes
+    expected
+    (List.map MD.Task_status_tag.to_string WQ.orphan_status_classes)
 
 (* The typed classifier is the membership SSOT: every orphan-eligible status maps
    to its Some-label, every non-orphan status maps to None, and the Some-range
@@ -119,25 +121,31 @@ let test_classifier_is_membership_ssot () =
   let some label = Some label in
   Alcotest.(check (option string)) "claimed -> Some claimed"
     (some "claimed")
-    (WQ.orphan_status_class_of_status (MD.Claimed { assignee = "x"; claimed_at = "t" }));
+    (Option.map MD.Task_status_tag.to_string
+       (WQ.orphan_status_class_of_status (MD.Claimed { assignee = "x"; claimed_at = "t" })));
   Alcotest.(check (option string)) "in_progress -> Some in_progress"
     (some "in_progress")
-    (WQ.orphan_status_class_of_status (MD.InProgress { assignee = "x"; started_at = "t" }));
+    (Option.map MD.Task_status_tag.to_string
+       (WQ.orphan_status_class_of_status (MD.InProgress { assignee = "x"; started_at = "t" })));
   Alcotest.(check (option string)) "awaiting -> Some awaiting_verification"
     (some "awaiting_verification")
-    (WQ.orphan_status_class_of_status
-       (MD.AwaitingVerification
-          { assignee = "x"
-          ; started_at = "2024-01-01T00:00:00Z"
-          ; submitted_at = "t"
-          ; verification_id = "v"
-          }));
+    (Option.map MD.Task_status_tag.to_string
+       (WQ.orphan_status_class_of_status
+          (MD.AwaitingVerification
+             { assignee = "x"
+             ; started_at = "2024-01-01T00:00:00Z"
+             ; submitted_at = "t"
+             ; verification_id = "v"
+             })));
   Alcotest.(check (option string)) "todo -> None" None
-    (WQ.orphan_status_class_of_status MD.Todo);
+    (Option.map MD.Task_status_tag.to_string
+       (WQ.orphan_status_class_of_status MD.Todo));
   Alcotest.(check (option string)) "done -> None" None
-    (WQ.orphan_status_class_of_status (MD.Done { assignee = "x"; completed_at = "t"; notes = None }));
+    (Option.map MD.Task_status_tag.to_string
+       (WQ.orphan_status_class_of_status (MD.Done { assignee = "x"; completed_at = "t"; notes = None })));
   Alcotest.(check (option string)) "cancelled -> None" None
-    (WQ.orphan_status_class_of_status (MD.Cancelled { cancelled_at = "t"; cancelled_by = "x"; reason = None }));
+    (Option.map MD.Task_status_tag.to_string
+       (WQ.orphan_status_class_of_status (MD.Cancelled { cancelled_at = "t"; cancelled_by = "x"; reason = None })));
   (* Some-range over every constructor equals the reported class set. *)
   let some_range =
     List.filter_map WQ.orphan_status_class_of_status
@@ -156,7 +164,8 @@ let test_classifier_is_membership_ssot () =
   in
   Alcotest.(check (list string))
     "classifier Some-range == orphan_status_classes"
-    WQ.orphan_status_classes some_range
+    (List.map MD.Task_status_tag.to_string WQ.orphan_status_classes)
+    (List.map MD.Task_status_tag.to_string some_range)
 
 let () =
   Alcotest.run "orphan_surfacer"

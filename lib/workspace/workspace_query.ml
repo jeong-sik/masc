@@ -552,22 +552,28 @@ let audit_orphan_tasks config : (Masc_domain.task * string) list =
    ([@warning "-4"] absent on purpose): adding a new constructor forces a
    classification decision here at compile time, so a future orphan-eligible
    status can never be silently dropped from the gauge — the exact failure the
-   old [String.equal (task_status_to_string …)] round-trip allowed. The label
-   strings are the [Masc_domain.task_status_to_string] values for the active
-   statuses, kept here so the metric vocabulary has one owner. Must stay aligned
+   old [String.equal (task_status_to_string …)] round-trip allowed. Classes
+   are [Masc_domain.Task_status_tag] values, rendered with
+   [Task_status_tag.to_string] only at the metric emitter. Must stay aligned
    with the orphan-eligibility match in [audit_orphan_tasks] above (both select
    Claimed / InProgress / AwaitingVerification); the surfacer test pins both the
    Some-labels and the None-set so a divergence fails the test. *)
-let orphan_status_class_of_status : Masc_domain.task_status -> string option = function
-  | Masc_domain.Claimed _ -> Some "claimed"
-  | Masc_domain.InProgress _ -> Some "in_progress"
-  | Masc_domain.AwaitingVerification _ -> Some "awaiting_verification"
+let orphan_status_class_of_status :
+    Masc_domain.task_status -> Masc_domain.Task_status_tag.t option = function
+  | Masc_domain.Claimed _ -> Some Masc_domain.Task_status_tag.Claimed
+  | Masc_domain.InProgress _ -> Some Masc_domain.Task_status_tag.In_progress
+  | Masc_domain.AwaitingVerification _ ->
+    Some Masc_domain.Task_status_tag.Awaiting_verification
   | Masc_domain.Todo | Masc_domain.Done _ | Masc_domain.Cancelled _ -> None
 
 (* The fixed class set the gauge reports (0 when a class is empty, so a cleared
    class resets rather than going stale). Exactly the Some-range of
    [orphan_status_class_of_status]; the drift-guard test pins that equality. *)
-let orphan_status_classes = [ "claimed"; "in_progress"; "awaiting_verification" ]
+let orphan_status_classes =
+  [ Masc_domain.Task_status_tag.Claimed
+  ; Masc_domain.Task_status_tag.In_progress
+  ; Masc_domain.Task_status_tag.Awaiting_verification
+  ]
 
 (* Pure: count orphan-audit results per status class over the fixed class set.
    Membership is decided by the typed [orphan_status_class_of_status], not a
@@ -576,7 +582,7 @@ let orphan_status_classes = [ "claimed"; "in_progress"; "awaiting_verification" 
    the orchestrator pulse, which owns the Otel dependency) so the grouping is
    unit-testable without workspace or metric-store side effects. *)
 let orphan_counts_by_status_class (orphans : (Masc_domain.task * string) list)
-  : (string * int) list =
+  : (Masc_domain.Task_status_tag.t * int) list =
   List.map
     (fun status_class ->
        let count =
@@ -584,7 +590,7 @@ let orphan_counts_by_status_class (orphans : (Masc_domain.task * string) list)
            (List.filter
               (fun ((task : Masc_domain.task), _assignee) ->
                  match orphan_status_class_of_status task.task_status with
-                 | Some c -> String.equal c status_class
+                 | Some c -> Masc_domain.Task_status_tag.equal c status_class
                  | None -> false)
               orphans)
        in

@@ -8,7 +8,8 @@ let surface_orphan_tasks_gauge workspace_config =
   List.iter
     (fun (status_class, count) ->
        Otel_metric_store.set_gauge Otel_metric_store.metric_orphan_tasks
-         ~labels:[ "status_class", status_class ]
+         ~labels:
+           [ "status_class", Masc_domain.Task_status_tag.to_string status_class ]
          (Float.of_int count))
     counts
 

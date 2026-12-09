@@ -4171,13 +4171,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     role="menuitem"
                     className="pb-pop-item"
                     data-testid="pb-add-hook"
-                    disabled=${!props.isAdmin || draft === null || inWalkthrough}
+                    disabled
                     onClick=${openHookBuilder}
                   >
-                    <span className="pb-pop-title">
-                      중간 훅 ${!props.isAdmin ? '(운영자 전용)' : inWalkthrough ? '(연습 후 사용)' : ''}
-                    </span>
-                    <span className="pb-pop-desc">도구·턴 실행 전후 검사 연결</span>
+                    <span className="pb-pop-title">중간 훅 (아직 실행 안 됨)</span>
+                    <span className="pb-pop-desc">훅을 실행하는 단계(RFC Stage 3) 전까지 서버가 저장하지 않음</span>
                   </button>
                   ${props.isAdmin && !inWalkthrough && html`
                     <button

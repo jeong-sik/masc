@@ -1234,86 +1234,18 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(0)
 
-    // Add intermediate hook via `+ 추가 ▾ -> 중간 훅` 1-line Korean builder -> promotes operator_authority = true!
+    // The server refuses to save [[inserts]] until RFC-a-patch-cable Stage 3 runs them (#58026),
+    // so the `+ 추가 ▾ -> 중간 훅` item is off even for an admin and opens no builder.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-add-menu-btn"]') as HTMLButtonElement)
     })
+    const addHook = container.querySelector('[data-testid="pb-add-hook"]') as HTMLButtonElement
+    expect(addHook.disabled).toBe(true)
+    expect(addHook.textContent).toContain('아직 실행 안 됨')
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-add-hook"]') as HTMLButtonElement)
+      fireEvent.click(addHook)
     })
-    expect(container.querySelector('[data-testid="patchbay-hook-builder"]')).not.toBeNull()
-    expect((container.querySelector('[data-testid="pb-hook-tool"]') as HTMLSelectElement).value).toBe('*')
-    expect((container.querySelector('[data-testid="pb-hook-addon"]') as HTMLSelectElement).value).toBe('')
-    // The server reads an insert scope as all | group:<id> | keeper:<name> and refuses `tool:<name>`;
-    // a tool is chosen through the point (`before_tool:<tool>`), so the scope list never offers one.
-    const scopeSelect = container.querySelector('[data-testid="pb-hook-scope"]') as HTMLSelectElement
-    // The builder opens aimed at the first group, with the approval gate already chosen.
-    expect(scopeSelect.value).toBe('group:builders')
-    expect((container.querySelector('[data-testid="pb-hook-gate-kind"]') as HTMLSelectElement).value).toBe('approval_clear')
-    expect(Array.from(scopeSelect.options).map((option) => option.value)).toEqual([
-      'all',
-      'group:builders',
-      'group:reviewers',
-    ])
-    // `after_turn` is not an insert point the server accepts.
-    const pointSelect = container.querySelector('[data-testid="pb-hook-point"]') as HTMLSelectElement
-    expect(Array.from(pointSelect.options).map((option) => option.value)).toEqual([
-      'before_tool',
-      'after_tool',
-      'before_turn',
-      'before_transition',
-    ])
-    // Clearing gate while addon is also empty must fail closed instead of producing invalid TOML.
-    await act(async () => {
-      fireEvent.change(container.querySelector('[data-testid="pb-hook-gate-kind"]') as HTMLSelectElement, {
-        target: { value: 'always_open' },
-      })
-    })
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-hook-submit"]') as HTMLButtonElement)
-    })
-    expect(container.querySelector('[data-testid="pb-hook-pill-hook-1"]')).toBeNull()
-    expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain('하나 이상')
-    // Restore approval_clear gate, aim the hook at one group, and submit cleanly.
-    await act(async () => {
-      fireEvent.change(container.querySelector('[data-testid="pb-hook-gate-kind"]') as HTMLSelectElement, {
-        target: { value: 'approval_clear' },
-      })
-    })
-    await act(async () => {
-      fireEvent.change(scopeSelect, { target: { value: 'group:reviewers' } })
-    })
-    expect(scopeSelect.value).toBe('group:reviewers')
-    // The tool and plugin lists share the builder's draft; changing them in turn must not throw either.
-    for (const testId of ['pb-hook-tool', 'pb-hook-addon']) {
-      const select = container.querySelector(`[data-testid="${testId}"]`) as HTMLSelectElement
-      const initial = select.value
-      const other = Array.from(select.options).map((option) => option.value).find((value) => value !== initial)!
-      await act(async () => {
-        fireEvent.change(select, { target: { value: other } })
-      })
-      expect(select.value).toBe(other)
-      await act(async () => {
-        fireEvent.change(select, { target: { value: initial } })
-      })
-      expect(select.value).toBe(initial)
-    }
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-hook-submit"]') as HTMLButtonElement)
-    })
-    expect(container.querySelector('[data-testid="pb-hook-pill-hook-1"]')).not.toBeNull()
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
-    })
-    await waitFor(() => {
-      expect(savedCalls).toHaveLength(1)
-    })
-    expect(savedCalls[0]!.toml).toContain('operator_authority = true')
-    expect(savedCalls[0]!.toml).toContain('[[inserts]]')
-    expect(savedCalls[0]!.toml).toContain('scope = "group:reviewers"')
-    expect(savedCalls[0]!.toml).toContain('point = "before_tool"')
-    expect(savedCalls[0]!.toml).not.toContain('before_tool:*')
-    expect(savedCalls[0]!.toml).toContain('gate = "approval_clear"')
+    expect(container.querySelector('[data-testid="patchbay-hook-builder"]')).toBeNull()
   })
 
   it('renders wired secondary .out.all / group / keeper ports without dropping cables and displays honest 0 patchedGroupCount', async () => {

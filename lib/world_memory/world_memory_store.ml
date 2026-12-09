@@ -2204,7 +2204,7 @@ let compile_digest_content ~facts ~entries =
       (fun (f : world_fact) ->
          Printf.sprintf "- [%s|%s|%s] (%s) %s"
            (lifecycle_to_string f.lifecycle)
-           f.scope
+           (scope_to_string f.scope)
            (Types.category_to_string f.category)
            f.fact_id
            (sanitize_inline_text f.claim))

@@ -1264,6 +1264,9 @@ let test_world_promotions_join_their_ledger_claim () =
   with_temp_dir @@ fun root ->
   let module Ledger = Masc.Workspace_memory_ledger in
   let scope = "workspace" in
+  let scope_v =
+    match WM_types.scope_of_string scope with Ok s -> s | Error e -> fail e
+  in
   let memory_id = Types.memory_id_of_claim in
   let digest claim =
     let id = memory_id claim in
@@ -1360,6 +1363,9 @@ let test_world_facts_fold_when_the_ledger_classifies () =
   with_temp_dir @@ fun root ->
   let module Ledger = Masc.Workspace_memory_ledger in
   let scope = "workspace" in
+  let scope_v =
+    match WM_types.scope_of_string scope with Ok s -> s | Error e -> fail e
+  in
   let memory_id = Types.memory_id_of_claim in
   let digest claim =
     let id = memory_id claim in

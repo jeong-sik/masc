@@ -1535,7 +1535,10 @@ let test_world_fact_reply_evidence () =
   store 1 calls result;
   store 2 ~bound:false calls result;
   store 3 [ tool_call ~name:"keeper_memory_search" input ] result;
-  let mismatched_id = World.fact_id_of_claim ~scope ~claim:"a different fact" in
+  let mismatched_id =
+    World.fact_id_of_claim
+      ~scope:(match World.scope_of_string scope with Ok s -> s | Error e -> fail e)
+      ~claim:"a different fact" in
   store 4 [ tool_call (`Assoc [ "id", `String mismatched_id ]) ] result;
   let mirror =
     let open Yojson.Safe.Util in

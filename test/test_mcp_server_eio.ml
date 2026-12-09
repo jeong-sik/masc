@@ -4706,7 +4706,12 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
        ~lifecycle:Canonical
      |> Result.get_ok);
   let private_claim = "Alpha private working note" in
-  let private_id = WM_types.fact_id_of_claim ~scope:"keeper:keeper-alpha" ~claim:private_claim in
+  let private_id =
+    WM_types.fact_id_of_claim
+      ~scope:(match WM_types.scope_of_string "keeper:keeper-alpha" with
+              | Ok s -> s
+              | Error e -> fail e)
+      ~claim:private_claim in
   ignore
     (WM_store.upsert_fact ~base_path ~now:11.0 ~actor:"librarian:keeper-alpha"
        ~fact_id:private_id ~claim:private_claim ~category:Masc.Keeper_memory_os_types.Fact

@@ -227,7 +227,7 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
     List.sort String.compare (List.map (fun (unready:Lane_addon_unready.t) -> unready.instance_id) reading.unready) in
   let rec attempt ~replacing =
   let* opened=R.open_ego_space ~replacing ~config ~access ~name ~profile |> Result.map_error (function
-    | R.Ego_space_not_started (R.Request_rejected detail) -> Space_refused detail
+    | R.Ego_space_not_started (R.Request_rejected detail | R.Policy_rejected detail) -> Space_refused detail
     | R.Ego_space_not_started (R.Runtime_failed detail) -> Space_unavailable detail
     | R.Ego_space_start_failed detail -> Space_failed detail) in
   (* What this call attached is removed when it cannot be answered. An
@@ -239,7 +239,7 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
       match R.abandon_ego_space ~config opened with
       | Ok true -> ". The installation a caller opened for it was removed"
       | Ok false -> ""
-      | Error (R.Request_rejected reason|R.Runtime_failed reason) ->
+      | Error (R.Request_rejected reason|R.Policy_rejected reason|R.Runtime_failed reason) ->
           ". The installation a caller opened for it was not removed: " ^ reason in
     Error (Space_failed (Printf.sprintf "ego Space %s is not usable: %s%s" (quoted name) detail removal)) in
   let rec confirm () =

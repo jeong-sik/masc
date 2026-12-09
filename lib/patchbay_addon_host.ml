@@ -27,7 +27,8 @@ let lane ~(config : Workspace.config) : AD.lane =
       (fun body ->
         match call Lane_addon_runtime.Act body with
         | Ok json -> Ok json
-        | Error (Lane_addon_runtime.Request_rejected detail) ->
+        | Error (Lane_addon_runtime.Request_rejected detail)
+        | Error (Lane_addon_runtime.Policy_rejected detail) ->
             Error (AD.Act_refused detail)
         | Error (Lane_addon_runtime.Runtime_failed detail) ->
             Error (AD.Act_failed detail))

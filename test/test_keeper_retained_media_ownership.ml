@@ -31,7 +31,7 @@ let fixture_scope : Maintenance.scope =
   ; derived = []
   ; record_kind_is_receipt =
       (fun name ->
-         Option.is_some (Keeper_tool_call_log.record_kind_of_string name))
+         Option.is_some (Masc.Keeper_tool_call_log.record_kind_of_string name))
   }
 ;;
 

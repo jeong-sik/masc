@@ -5036,7 +5036,8 @@ let scheduled_act ~config ~access ~requester ~declaration_id ~request_id ~action
                 let args = [ "instance_id", `String e.instance_id; "expected_incarnation", `String e.instance_id
                            ; "request_id", `String request_id; "action", action ] in
                 match enqueue_action ~caller:requester m args with
-                | Error (Request_rejected detail) -> refused (Action_refused detail)
+                | Error (Request_rejected detail) | Error (Policy_rejected detail) ->
+                    refused (Action_refused detail)
                 | Error (Runtime_failed detail) -> Error (Scheduled_act_failed detail)
                 | Ok json ->
                   Lane_addon_action.of_json json

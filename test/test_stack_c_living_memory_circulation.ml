@@ -522,7 +522,7 @@ let test_full_living_memory_circulation () =
 
   (* Terminal non-resurrection check: superseded fact cannot be mutated or resurrected. *)
   let dead_claim = "Obsolete lock strategy replaced by WAL" in
-  let dead_id = WM_types.fact_id_of_claim ~scope:"workspace" ~claim:dead_claim in
+  let dead_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:dead_claim in
   (match
      WM_store.upsert_fact ~base_path:root ~now:206.0 ~actor:"keeper-alpha"
        ~fact_id:dead_id ~claim:dead_claim ~category:Types.Fact

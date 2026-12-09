@@ -1705,8 +1705,19 @@ let promotion_writer_on_db db ~can_read_source ~coordinates =
       WHERE fact_id = ?1 AND seq = ?2|}
     coordinates
     (fun stmt ->
-       let scope = Sqlite3.column_text stmt 0 in
-       let* previous_scope = optional_history_text stmt 1 in
+       let* scope =
+         scope_of_string (Sqlite3.column_text stmt 0)
+         |> Result.map_error (fun e -> Invalid_state e)
+       in
+       let* previous_scope_raw = optional_history_text stmt 1 in
+       let* previous_scope =
+         match previous_scope_raw with
+         | None -> Ok None
+         | Some raw ->
+             (match scope_of_string raw with
+              | Ok decoded -> Ok (Some decoded)
+              | Error e -> Error (Invalid_state e))
+       in
        let* writer = optional_history_text stmt 2 in
        match writer with
        | Some keeper_id

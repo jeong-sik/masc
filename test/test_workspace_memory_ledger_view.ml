@@ -101,7 +101,12 @@ let test_curator_ledger_reads_its_own_generation_in_an_mvcc_workspace () =
     Ledger.save ~base_path current |> require;
     let claim = "Independent World Memory claim" in
     let scope = "workspace" in
-    let fact_id = Masc.World_memory_types.fact_id_of_claim ~scope ~claim in
+    let fact_id =
+      Masc.World_memory_types.fact_id_of_claim
+        ~scope:(match Masc.World_memory_types.scope_of_string scope with
+                | Ok s -> s
+                | Error e -> Alcotest.fail e)
+        ~claim in
     (match
        Masc.World_memory_store.upsert_fact ~base_path ~now:100. ~actor:"writer"
          ~fact_id ~claim ~scope ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]

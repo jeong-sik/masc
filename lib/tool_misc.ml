@@ -300,7 +300,7 @@ let dispatch ?ask_source_turn_ref ?(lane_access = Lane_addon_sources.Unauthentic
       Some (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
         Lane_addon_subscription.handle ~access:lane_access ?keeper_caller ~config:ctx.config ~caller:lane_caller args) with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
-        | Error message when is_keeper_policy_message message ->
+        | Error message when Auth_gate.is_keeper_policy_message message ->
             Tool_result.make_err ~tool_name:name ~start_time:start
               ~class_:Tool_result.Policy_rejection
               ~effect_disposition:Tool_result.Proven_pre_effect

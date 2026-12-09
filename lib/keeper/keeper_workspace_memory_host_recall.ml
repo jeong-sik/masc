@@ -69,7 +69,7 @@ let world_recall_record (fact : World_memory_types.world_fact) =
   in
   [ "id", `String fact.fact_id
   ; "text", `String fact.claim
-  ; "scope", `String fact.scope
+  ; "scope", `String (World_memory_types.scope_to_string fact.scope)
   ; "revision", `Int fact.revision
   ; "updated_seq", `Int fact.updated_seq
   ; "members", `List members

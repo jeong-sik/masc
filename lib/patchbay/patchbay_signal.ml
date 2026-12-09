@@ -277,35 +277,60 @@ let keeper_and_group_addrs ~groups_of_keeper raw_keeper =
       []
 
 let heard_at ~groups_of_keeper (env : trigger_envelope) =
-  match (env.source, env.fact) with
-  | FC.Mod_goal (FC.Specific_goal _), _ ->
+  match env.source with
+  | FC.Mod_goal (FC.Specific_goal _) ->
       dedup_addrs [ env.source; FC.Mod_goal FC.All_goals ]
-  | FC.Mod_board (FC.Sub_board _), _ ->
+  | FC.Mod_goal FC.All_goals -> [ env.source ]
+  | FC.Mod_board (FC.Sub_board _) ->
       dedup_addrs [ env.source; FC.Mod_board FC.All_boards ]
-  | FC.Mod_tasks, Task_submitted ->
-      let extra =
-        match env.actor with
-        | Some k -> keeper_and_group_addrs ~groups_of_keeper k
-        | None -> []
-      in
-      dedup_addrs (FC.Mod_tasks :: extra)
-  | FC.Mod_verifier, Verification_verdict { verdict = _; producer } ->
-      let extra =
-        match producer with
-        | Some p -> keeper_and_group_addrs ~groups_of_keeper p
-        | None -> []
-      in
-      dedup_addrs (FC.Mod_verifier :: extra)
-  | FC.Mod_keeper keeper_name, (Turn_closed | Patch_stalled) ->
-      dedup_addrs
-        (env.source
-        :: List.map (fun gid -> FC.Mod_group gid) (groups_of_keeper keeper_name))
-  | ( ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal FC.All_goals
-      | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _
-      | FC.Mod_board FC.All_boards | FC.Mod_schedule _ | FC.Mod_connector _
-      | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
-      | FC.Mod_utility _ ),
-      _ ) ->
+  | FC.Mod_board FC.All_boards -> [ env.source ]
+  | FC.Mod_tasks -> (
+      match env.fact with
+      | Task_submitted ->
+          let extra =
+            match env.actor with
+            | Some k -> keeper_and_group_addrs ~groups_of_keeper k
+            | None -> []
+          in
+          dedup_addrs (FC.Mod_tasks :: extra)
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_transitioned _ | Goal_phase_changed _
+      | Verification_verdict _ | Artifact_published | Addon_output_committed _
+      | Addon_action_completed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          [ env.source ])
+  | FC.Mod_verifier -> (
+      match env.fact with
+      | Verification_verdict { verdict = _; producer } ->
+          let extra =
+            match producer with
+            | Some p -> keeper_and_group_addrs ~groups_of_keeper p
+            | None -> []
+          in
+          dedup_addrs (FC.Mod_verifier :: extra)
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Artifact_published | Addon_output_committed _
+      | Addon_action_completed _ | Group_all_idle | Patch_stalled
+      | Barrier_released | Quorum_settled ->
+          [ env.source ])
+  | FC.Mod_keeper keeper_name -> (
+      match env.fact with
+      | Turn_closed | Patch_stalled ->
+          dedup_addrs
+            (env.source
+            :: List.map
+                 (fun gid -> FC.Mod_group gid)
+                 (groups_of_keeper keeper_name))
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Task_submitted | Task_transitioned _ | Goal_phase_changed _
+      | Verification_verdict _ | Artifact_published | Addon_output_committed _
+      | Addon_action_completed _ | Group_all_idle | Barrier_released
+      | Quorum_settled ->
+          [ env.source ])
+  | FC.Mod_group _ | FC.Mod_fusion _ | FC.Mod_schedule _ | FC.Mod_connector _
+  | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
+  | FC.Mod_utility _ ->
       [ env.source ]
 
 let filter_matches_envelope filter (env : trigger_envelope) =

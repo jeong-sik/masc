@@ -77,6 +77,40 @@ type row_bearing =
           whose time has not come. Nothing waits on it yet, so its [since] is
           [None] and no wait age counts it. *)
 
+type next_action =
+  | Inspect_queue_snapshot
+  | Inspect_keeper_owner
+  | Keeper_owner_start_fifo_head
+  | Keeper_owner_settle_operation
+  | Restart_keeper_owner
+  | Inspect_keeper_shutdown_record
+  | Operator_resolve_hitl
+  | Repair_external_attention_store
+  | Await_fusion_completion
+  | Operator_confirm_action
+  | Repair_schedule_ledger
+  | Repair_operator_pending_confirms
+  | Repair_keeper_meta_store
+  | Assign_a_route_with_open_quota
+  | Reset_runtime_state
+  | Wait_for_keeper_shutdown
+  | Inspect_keeper_shutdown_reconciliation
+  | Inspect_blocked_keeper_shutdown
+  | Retry_keeper_shutdown_completion
+  | Inspect_keeper_shutdown_completion
+  | Inspect_keeper_shutdown_fence
+  | Wait_until_due
+  | Schedule_runner_dispatch
+  | Await_schedule_completion
+  | Keeper_drain_event_queue
+  | Operator_start_keeper
+  | Wait_for_observation_recovery
+  | Switch_to_workspace
+  | Repair_workspace_path
+  | No_next_action
+
+val next_action_to_string : next_action -> string
+
 type waiting_row =
   { keeper_name : string option
   ; source : waiting_source
@@ -86,7 +120,7 @@ type waiting_row =
   ; wake_producer : wake_producer
   ; since : float option
   ; due_at : float option
-  ; next_action : string
+  ; next_action : next_action
   ; detail : Yojson.Safe.t
   }
 
@@ -120,7 +154,7 @@ module For_testing : sig
   val rows_for_queue_snapshot :
     keeper_name:string ->
     source:waiting_source ->
-    next_action:string ->
+    next_action:next_action ->
     Keeper_event_queue_state.pending_selection list ->
     waiting_row list
 

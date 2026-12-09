@@ -5730,6 +5730,152 @@ let test_patchbay_draft () =
          && perm = Masc_domain.CanReadState)
        Graphql_api.field_permissions)
 
+let test_patchbay_reseat () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let query =
+    {|query($patchId: String!, $toml: String!, $seat: String!, $occupant: String!) {
+        patchbayReseat(patchId: $patchId, toml: $toml, seat: $seat, occupant: $occupant) {
+          __typename
+          ... on PatchbayDraftView {
+            patch {
+              id
+              toml
+              cables { fromJack toJack gate }
+              layout { bays { modules { address } } }
+            }
+          }
+          ... on PatchValidationFailure { reason }
+        }
+      }|}
+  in
+  (* The shape of a shipped template: role seats, and a gate that names one. *)
+  let draft =
+    "[patch]\nname = \"Seats\"\ndescription = \"\"\nenabled = false\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"approved\"\nfrom = \"group:workers.out.verdict_approved\"\n\
+     to = \"keeper:coordinator.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\ngate = \"group_has_idle:workers\"\n"
+  in
+  let reseat ?(caller = worker) ?(toml = draft) seat occupant =
+    exec_ok ~config ~caller
+      ~variables_json:
+        (`Assoc
+           [ ("patchId", `String "seats")
+           ; ("toml", `String toml)
+           ; ("seat", `String seat)
+           ; ("occupant", `String occupant)
+           ])
+      query
+    |> gql_member "data" |> gql_member "patchbayReseat"
+  in
+  let typename reply = gql_string (gql_member "__typename" reply) in
+  let cables reply =
+    List.map
+      (fun cable ->
+        ( gql_string (gql_member "fromJack" cable),
+          gql_string (gql_member "toJack" cable),
+          gql_string_opt (gql_member "gate" cable) ))
+      (gql_list (gql_member "cables" (gql_member "patch" reply)))
+  in
+  let cards reply =
+    List.concat_map
+      (fun bay ->
+        List.map
+          (fun card -> gql_string (gql_member "address" card))
+          (gql_list (gql_member "modules" bay)))
+      (gql_list
+         (gql_member "bays" (gql_member "layout" (gql_member "patch" reply))))
+  in
+  (* A Keeper takes the coordinator's seat: the cable end and the card follow. *)
+  let with_alice = reseat "keeper:coordinator" "keeper:alice" in
+  Alcotest.(check string)
+    "the reseated document comes back as a patch" "PatchbayDraftView"
+    (typename with_alice);
+  Alcotest.(check (list (triple string string (option string))))
+    "the cable ends at the occupant"
+    [ ( "group:workers.out.verdict_approved",
+        "keeper:alice.in.inbox",
+        Some "group_has_idle:workers" ) ]
+    (cables with_alice);
+  Alcotest.(check (list string))
+    "the card on the stage is the occupant's"
+    [ "group:workers"; "keeper:alice" ]
+    (List.sort String.compare (cards with_alice));
+  (* A group takes the workers' seat: the gate that named the seat follows. *)
+  let with_builders = reseat "group:workers" "group:builders" in
+  Alcotest.(check (list (triple string string (option string))))
+    "the cable start and the gate name the occupant"
+    [ ( "group:builders.out.verdict_approved",
+        "keeper:coordinator.in.inbox",
+        Some "group_has_idle:builders" ) ]
+    (cables with_builders);
+  (* The answer is a document: sent back, the next seat is filled on top of it. *)
+  let both =
+    reseat
+      ~toml:(gql_string (gql_member "toml" (gql_member "patch" with_builders)))
+      "keeper:coordinator" "keeper:alice"
+  in
+  Alcotest.(check (list (triple string string (option string))))
+    "two seats filled one after the other"
+    [ ( "group:builders.out.verdict_approved",
+        "keeper:alice.in.inbox",
+        Some "group_has_idle:builders" ) ]
+    (cables both);
+  let stored =
+    exec_ok ~config ~caller:worker "{ patchbay { patches { id } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches"
+    |> gql_list
+  in
+  Alcotest.(check int) "nothing is stored" 0 (List.length stored);
+  (* What cannot be done is said, with the reason. *)
+  let reason reply =
+    Alcotest.(check string)
+      "refused as a validation failure" "PatchValidationFailure" (typename reply);
+    gql_string (gql_member "reason" reply)
+  in
+  Alcotest.(check string)
+    "a seat the patch does not name"
+    "nothing in this patch names keeper:nobody"
+    (reason (reseat "keeper:nobody" "keeper:alice"));
+  Alcotest.(check bool)
+    "a group in a Keeper's seat has no in.inbox" true
+    (String.length (reason (reseat "keeper:coordinator" "group:builders")) > 0);
+  Alcotest.(check bool)
+    "an occupant that is not a module address" true
+    (String.length (reason (reseat "keeper:coordinator" "alice")) > 0);
+  Alcotest.(check bool)
+    "a draft that does not parse" true
+    (String.length (reason (reseat ~toml:"[patch" "keeper:coordinator" "keeper:alice")) > 0);
+  (* Reading a reseated draft needs no more than reading the patchbay does. *)
+  let ps_id =
+    id_or_fail "ps_id"
+      (Authz_types.Permission_set_id.of_string "ps-read-only-reseat")
+  in
+  let read_only =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           {
+             permission_set_id = ps_id;
+             name = "read-only";
+             permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanReadState ];
+           })
+      ()
+  in
+  Alcotest.(check string)
+    "a read-only caller reads a reseated draft" "PatchbayDraftView"
+    (typename (reseat ~caller:read_only "keeper:coordinator" "keeper:alice"));
+  Alcotest.(check bool)
+    "field_permissions declares the reseat query as a read" true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query" && field = "patchbayReseat"
+         && perm = Masc_domain.CanReadState)
+       Graphql_api.field_permissions)
+
 let test_patchbay_ai_cover_generation () =
   with_workspace @@ fun ~base_path ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -6117,6 +6263,8 @@ let () =
             `Quick test_patchbay_dock
         ; test_case "patchbayDraft draws an unsaved document as a patch"
             `Quick test_patchbay_draft
+        ; test_case "patchbayReseat puts a module in a seat an unsaved document names"
+            `Quick test_patchbay_reseat
         ; test_case "aiCoverAvailable and generateLaneCover RBAC, validation, stubbed gen, quota fallback"
             `Quick test_patchbay_ai_cover_generation
         ; test_case "PatchbayOutJack produced flags and cable fromJackProduced"

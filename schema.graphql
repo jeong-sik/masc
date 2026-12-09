@@ -1147,6 +1147,7 @@ type Query {
   patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!
   patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
   patchbayDraft(patchId: String!, toml: String!): PatchbayDraftResult!
+  patchbayReseat(occupant: String!, patchId: String!, seat: String!, toml: String!): PatchbayDraftResult!
 }
 
 type RuntimeConsoleSinkMetrics {

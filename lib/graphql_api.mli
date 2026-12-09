@@ -73,7 +73,7 @@ type cache_stats_snapshot = Cache_stats_types.cache_stats_snapshot = {
 val field_permissions : (string * string * Masc_domain.permission) list
 (** Declarative field- and node-type-level authorization table:
     [(parent_or_interface_name, field_or_member_name, required_permission)].
-    Enforced via {!Auth_gate.holds} whenever a multi-account caller is bound,
+    Enforced via {!Auth_gate.holds} on the caller every request names,
     inheriting role permissions, RFC #57350 permission-set narrowing, and PAT
     effect-scope narrowing. *)
 
@@ -163,7 +163,7 @@ val with_lane_cover_generator_for_test :
 
 val handle_query :
   config:Workspace.config ->
-  ?caller:Auth_gate.authenticated ->
+  caller:Auth_gate.authenticated ->
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?allow_mutations:bool ->
   ?variables_json:Yojson.Safe.t ->
@@ -174,12 +174,14 @@ val handle_query :
 (** Execute a single GraphQL operation given already-extracted parameters (used
     by [GET /graphql?query=...] with [~allow_mutations:false] and by
     {!handle_request}). Never raises on malformed input or invalid queries.
+    [caller] is the caller the auth gate admitted. Every field permission
+    and every Patchbay read and write is judged against it.
     When [read_cache_stats] is omitted, queries selecting [Query.cacheStats]
     fail closed with a GraphQL error. *)
 
 val handle_request :
   config:Workspace.config ->
-  ?caller:Auth_gate.authenticated ->
+  caller:Auth_gate.authenticated ->
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   string ->
   response

@@ -648,9 +648,17 @@ let handle_get_graphql_playground _request reqd =
   let body = graphql_playground_html ~nonce in
   Http.Response.html ~headers body reqd
 
-let current_graphql_caller () =
-  Server_auth_context.current ()
-  |> Option.map (fun (ctx : Server_auth_context.caller_context) -> ctx.caller)
+(* The route is {!Server_route.Ready_read_signed_in}. Its gate refuses a
+   request without a credential and binds the admitted caller on the request
+   fiber before the handler runs, so the caller is always there. If it is not,
+   the request is refused as a missing credential (401), and GraphQL does not
+   run without a caller. *)
+let with_graphql_caller reqd f =
+  match Server_auth_context.current () with
+  | Some (ctx : Server_auth_context.caller_context) -> f ctx.caller
+  | None ->
+      Server_auth_context.respond reqd
+        (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
 
 let graphql_response_has_errors body =
   match Safe_ops.parse_json_safe ~context:"graphql_response" body with
@@ -729,7 +737,7 @@ let handle_get_graphql state request reqd =
           `Bad_request body
       else handle_get_graphql_playground request reqd
   | Some query ->
-      let caller = current_graphql_caller () in
+      with_graphql_caller reqd @@ fun caller ->
       let operation_name =
         match Server_utils.query_param request "operationName" with
         | None | Some "" -> None
@@ -758,7 +766,7 @@ let handle_get_graphql state request reqd =
            let response =
              Graphql_api.handle_query
                ~config:(Mcp_server.workspace_config state)
-               ?caller
+               ~caller
                ~read_cache_stats:Dashboard_cache.stats_snapshot
                ~allow_mutations:false
                ?variables_json
@@ -791,11 +799,11 @@ let handle_get_graphql state request reqd =
 
 let handle_post_graphql state request reqd =
   let prefers_graphql_response = prefers_graphql_response_json request in
-  let caller = current_graphql_caller () in
+  with_graphql_caller reqd @@ fun caller ->
   let config = Mcp_server.workspace_config state in
   Http.Request.read_body_async reqd (fun body_str ->
     let response =
-      Graphql_api.handle_request ~config ?caller
+      Graphql_api.handle_request ~config ~caller
         ~read_cache_stats:Dashboard_cache.stats_snapshot body_str
     in
     let status =

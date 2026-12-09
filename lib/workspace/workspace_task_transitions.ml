@@ -1131,9 +1131,11 @@ let commit_verdict_r
                    ~task_id
                    ~status:new_status
                    ~module_name:"commit_verdict_r");
-             (* Only an approval moves the Task as work. The move is told
-                under the producer — never the authority, which is not an
-                agent and owns no task; the authority rides along. *)
+             (* Only an approval is a Task move for the observer; the
+                patchbay hears a rejection as a verdict
+                ([verification_notify_verdict_fn]). The move is told under
+                the producer — never the authority, which is not an agent and
+                owns no task; the authority rides along. *)
              let moves =
                match new_status with
                | Masc_domain.Done { assignee; _ } ->

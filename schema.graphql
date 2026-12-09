@@ -849,6 +849,8 @@ type PatchbayCable {
   fromJack: String!
   fromJackProduced: Boolean!
   toJack: String!
+  from: PatchbayOutJackParts!
+  to: PatchbayInJackParts!
   wake: PatchbayWakeMode!
   whenFilter: String!
   excludeActor: Boolean!
@@ -1057,6 +1059,26 @@ type PatchbayGroupMember {
   status: PatchbayMemberStatus!
 }
 
+type PatchbayInJackParts {
+  module: PatchbayModuleAddr!
+  port: PatchbayInPort!
+  argument: String
+  quorum: Int
+}
+
+enum PatchbayInPort {
+  KEEPER_INBOX
+  GROUP_DISPATCH_ONE
+  GROUP_ROUTE_OWNER
+  GROUP_BROADCAST
+  GROUP_QUORUM
+  FUSION_DELIBERATE
+  ADDON_REFRESH
+  ADDON_ACT
+  UTILITY_SLOT
+  UTILITY_TRIGGER
+}
+
 type PatchbayInboxItem {
   itemId: String!
   eventId: String!
@@ -1096,6 +1118,14 @@ enum PatchbayMemberStatus {
   BUSY
 }
 
+type PatchbayModuleAddr {
+  kind: PatchbayModuleKind!
+  address: String!
+  name: String
+  runId: String
+  installationId: String
+}
+
 enum PatchbayModuleKind {
   KEEPER
   GROUP
@@ -1131,6 +1161,56 @@ enum PatchbayModuleTemplate {
 type PatchbayOutJack {
   jack: String!
   produced: Boolean!
+  parts: PatchbayOutJackParts!
+}
+
+type PatchbayOutJackParts {
+  module: PatchbayModuleAddr!
+  port: PatchbayOutPort!
+  argument: String
+}
+
+enum PatchbayOutPort {
+  ALL
+  TURN_CLOSED
+  TASK_SUBMITTED
+  TASK_CREATED
+  TASK_CLAIMED
+  TASK_STARTED
+  TASK_DONE
+  TASK_CANCELLED
+  VERDICT_APPROVED
+  VERDICT_REJECTED
+  ARTIFACT_PUBLISHED
+  GROUP_ALL_IDLE
+  STALLED
+  GOAL_PHASE_CHANGED
+  GOAL_EXECUTING
+  GOAL_VERIFYING
+  GOAL_AWAITING_CONFIRMATION
+  GOAL_COMPLETED
+  GOAL_BLOCKED
+  GOAL_PAUSED
+  GOAL_DROPPED
+  GOAL_CRITERION_REVIEWED
+  FUSION_SETTLED
+  FUSION_DEGRADED
+  BOARD_POST_PUBLISHED
+  BOARD_COMMENT_PUBLISHED
+  BOARD_UPVOTED
+  SCHEDULE_TICK
+  SCHEDULE_COMPLETED
+  SCHEDULE_FAILED
+  CONNECTOR_MESSAGE_RECEIVED
+  CONNECTOR_MENTION_RECEIVED
+  ADDON_OUTPUT
+  ADDON_ACTION_COMPLETED
+  TOOL_CALLED
+  TOOL_SUCCEEDED
+  TOOL_FAILED
+  CANDLE_PAYOUT_RECORDED
+  UTILITY_FIRE
+  SWITCH_BRANCH
 }
 
 type PatchbayPatch {

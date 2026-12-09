@@ -415,6 +415,12 @@ modules = ["keeper:na"]
         - 엔진은 `operator_authority` 가 있는 패치에서만 동작을 시키고, 완료는 켜진 패치 모두가 듣는다.
       - 패치 밖에 내놓은 잭은 동작 도구만 있으면 울린다.
   - 패치의 utility 마다 `outJacks` 를 내린다. utility 잭은 그 패치가 선언한 utility 와 Switch 갈래만 울린다.
+- 케이블의 두 끝(`from`·`to`)과 잭 목록의 잭(`parts`)은 서버 문법이 파싱한 부품으로도 내린다.
+  - 모듈은 종류·주소·이름이다. Add-on 은 이름 대신 `runId`·`installationId` 를 쓴다.
+  - 포트는 닫힌 enum(`PatchbayOutPort`·`PatchbayInPort`)이다. 출력 id·동작 id·Switch 갈래·Join 슬롯은 `argument` 에, 정족수는 `quorum` 에 담는다.
+  - 같은 `out.completed` 라도 Goal 이면 `GOAL_COMPLETED`, 일정이면 `SCHEDULE_COMPLETED` 다. 화면은 `fromJack`·`toJack` 을 다시 가르지 않는다.
+  - 모듈 이름 필드는 `id` 가 아니라 `name` 이다. Node 가 아닌 타입에 `id` 를 두지 않는다(§7.9 의 id 권고).
+  - 문자열 `fromJack`·`toJack` 은 대시보드가 부품으로 옮긴 뒤 지운다.
 
 ### 7.3 Goal 잭과 Goal 원장 생산자
 

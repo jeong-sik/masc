@@ -5885,6 +5885,39 @@ describe('WorkflowsTab DOM integration', () => {
     expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
   })
 
+  it('reads the patch list at once when the event stream resyncs, without waiting out the ten seconds', async () => {
+    const resyncListeners: observer.ResyncListener[] = []
+    vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
+      resyncListeners.push(listener)
+      return () => {
+        const idx = resyncListeners.indexOf(listener)
+        if (idx >= 0) resyncListeners.splice(idx, 1)
+      }
+    })
+    let fired = false
+    stubSingleKeeperLaneServer({
+      patches: () => [
+        relayPatch('solo-wake', {
+          cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox', fired ? { lastFiredAt: 1_797_000_000, lastSubjectKey: 't-1' } : {}]],
+        }),
+      ],
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const lastFire = () => container.querySelector('[data-testid="lane-cable-lane:keeper:k-solo-solo-wake/c-0"] .ln-cable-last')
+    await waitFor(() => expect(lastFire()?.textContent?.trim()).toBe('아직 울린 적 없어요'))
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(1)
+
+    // The stream was cut and a cable fired meanwhile. The first read began a moment ago.
+    fired = true
+    await act(async () => {
+      for (const listener of resyncListeners) listener('stream-gap')
+    })
+    await waitFor(() => expect(lastFire()?.textContent).toContain('울림 · t-1'))
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
+  })
+
   it('waits for a lane only cables wire while the first read of the patch list failed, and finds it once a read answers', async () => {
     let readable = false
     stubSingleKeeperLaneServer({

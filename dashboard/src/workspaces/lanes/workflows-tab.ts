@@ -1397,9 +1397,17 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         pendingFullResync = false
         if (!isEpochCurrent(epoch)) return
         void loadAll(resync ? 'manual' : 'sse', resync ? 'manual' : null)
+        if (!resync) {
+          rereadPatchList()
+          return
+        }
         // A stream that was cut may have missed any number of firings, so a resync reads the patches at once.
-        if (resync) setKnownPatchbayLoaded(false)
-        else rereadPatchList()
+        // That read takes the place of one still waiting for its time.
+        if (patchRereadTimer !== null) {
+          clearTimeout(patchRereadTimer)
+          patchRereadTimer = null
+        }
+        setKnownPatchbayLoaded(false)
       }, 250)
     }
 

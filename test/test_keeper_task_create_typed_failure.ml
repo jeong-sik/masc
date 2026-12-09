@@ -115,7 +115,7 @@ let test_task_create_failure_route_splits_workflow_from_runtime () =
     ; "Unknown_predecessor", Workspace_task.Unknown_predecessor "task-999"
     ; ( "Predecessor_not_terminal"
       , Workspace_task.Predecessor_not_terminal
-          { predecessor_task_id = "task-001"; status = "todo" } )
+          { predecessor_task_id = "task-001"; status = Masc_domain.Task_status_tag.Todo } )
     ]
   in
   let runtime_failure_cases =

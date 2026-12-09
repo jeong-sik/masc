@@ -38,7 +38,7 @@ type add_task_error =
   | Backlog_write_failed of string
   | Unexpected_error of string
   | Unknown_predecessor of string
-  | Predecessor_not_terminal of { predecessor_task_id : string; status : string }
+  | Predecessor_not_terminal of { predecessor_task_id : string; status : Task_status_tag.t }
 
 type batch_add_tasks_success =
   { task_ids : string list
@@ -87,7 +87,7 @@ let add_task_error_to_string = function
       "predecessor_task_id '%s' is %s — a re-run link requires a terminal \
        (done/cancelled) predecessor"
       predecessor_task_id
-      status
+      (Task_status_tag.to_string status)
 ;;
 
 let batch_add_tasks_error_to_string = function
@@ -187,7 +187,7 @@ let add_task_with_result
                     Error
                       (Predecessor_not_terminal
                          { predecessor_task_id = pid
-                         ; status = task_status_to_string p.task_status
+                         ; status = task_status_tag p.task_status
                          }))
            with
            | Error e -> Error e

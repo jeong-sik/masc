@@ -2999,7 +2999,7 @@ let test_predecessor_non_terminal_rejected () =
     with
     | Error
         (Workspace.Predecessor_not_terminal
-           { predecessor_task_id = "task-001"; status = "todo" }) -> ()
+           { predecessor_task_id = "task-001"; status = Masc_domain.Task_status_tag.Todo }) -> ()
     | Error e ->
       Alcotest.fail
         ("unexpected error: " ^ Workspace.add_task_error_to_string e)

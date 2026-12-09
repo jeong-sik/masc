@@ -40,7 +40,7 @@ type add_task_error =
   | Unexpected_error of string
   | Unknown_predecessor of string
       (** [predecessor_task_id] does not exist in the backlog *)
-  | Predecessor_not_terminal of { predecessor_task_id : string; status : string }
+  | Predecessor_not_terminal of { predecessor_task_id : string; status : Masc_domain.Task_status_tag.t }
       (** A re-run link requires a terminal (Done/Cancelled)
           predecessor *)
 

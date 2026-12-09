@@ -1270,25 +1270,32 @@ let task_move_of_action = function
   | Masc_domain.Release ->
       Patchbay_producer.Transitioned Patchbay_signal.Task_released
 
-let observe_task_transition config ~agent_name ~task_id ~transition ~details =
-  let action_tag = Masc_domain.task_action_to_string transition in
-  let event_id = next_event_id ~prefix:"task" in
-  let revision_digest =
-    task_transition_revision_digest ~task_id ~action_tag ~details
-  in
-  let actor =
-    if String.equal (String.trim agent_name) "" then None else Some agent_name
-  in
-  Patchbay_producer.Task_moved
-    {
-      event_id;
-      task_id;
-      move = task_move_of_action transition;
-      revision_digest;
-      actor;
-    }
-  |> Patchbay_producer.envelope
-  |> emit_best_effort ~label:"task_transition" ~config
+let observe_task_transition config
+    (observation : Workspace_hooks.task_observation) =
+  match observation with
+  | Workspace_hooks.Task_moved { task_id; agent_name; action; _ } ->
+      let action_tag = Masc_domain.task_action_to_string action in
+      let event_id = next_event_id ~prefix:"task" in
+      (* Held revisions are digests of this JSON; changing its shape makes
+         every held revision stale. *)
+      let revision_digest =
+        task_transition_revision_digest ~task_id ~action_tag
+          ~details:(Workspace_task_observation.details_json observation)
+      in
+      let actor =
+        if String.equal (String.trim agent_name) "" then None
+        else Some agent_name
+      in
+      Patchbay_producer.Task_moved
+        {
+          event_id;
+          task_id;
+          move = task_move_of_action action;
+          revision_digest;
+          actor;
+        }
+      |> Patchbay_producer.envelope
+      |> emit_best_effort ~label:"task_transition" ~config
 
 (* The revision tag of a Task's creation. No task action is named this
    ([Masc_domain.task_action_to_string]), so a creation's revision never
@@ -1562,10 +1569,9 @@ let on_addon_observation_committed ~base_path ~run_id ~installation_id
 let recover_addon_acts ~(config : Workspace.config) =
   Patchbay_addon_host.recover ~config ~emit:(emit_for_addon_host ~config)
 
-let chain_task_transition prev config ~agent_name ~task_id ~transition
-    ~details =
-  prev config ~agent_name ~task_id ~transition ~details;
-  observe_task_transition config ~agent_name ~task_id ~transition ~details
+let chain_task_transition prev config observation =
+  prev config observation;
+  observe_task_transition config observation
 
 let chain_task_created prev config ~created_by ~task_id ~goal_id =
   prev config ~created_by ~task_id ~goal_id;
@@ -1579,8 +1585,7 @@ let chain_verification_verdict prev config ~task_id ~producer ~authority
 
 let install () =
   if Atomic.compare_and_set installed false true then begin
-    chain_atomic_hook Workspace_hooks.observe_task_transition_fn
-      chain_task_transition;
+    chain_atomic_hook Workspace_hooks.observe_task_fn chain_task_transition;
     chain_atomic_hook Workspace_hooks.observe_task_created_fn chain_task_created;
     chain_atomic_hook Workspace_hooks.verification_notify_verdict_fn
       chain_verification_verdict;

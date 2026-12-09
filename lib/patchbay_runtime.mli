@@ -76,20 +76,12 @@ val on_keeper_idle :
     Non-fatal on error (logs a warning). *)
 
 val chain_task_transition :
-  (Workspace.config ->
-  agent_name:string ->
-  task_id:string ->
-  transition:Masc_domain.task_action ->
-  details:Yojson.Safe.t ->
-  unit) ->
+  (Workspace.config -> Workspace_hooks.task_observation -> unit) ->
   Workspace.config ->
-  agent_name:string ->
-  task_id:string ->
-  transition:Masc_domain.task_action ->
-  details:Yojson.Safe.t ->
+  Workspace_hooks.task_observation ->
   unit
-(** [chain_task_transition prev] is the task-transition hook {!install} puts
-    in place of [prev]: it runs [prev], then routes the transition. *)
+(** [chain_task_transition prev] is the Task observer {!install} puts in
+    place of [prev]: it runs [prev], then routes the move. *)
 
 val chain_task_created :
   (Workspace.config ->
@@ -107,7 +99,7 @@ val chain_task_created :
 
 val install : unit -> unit
 (** Idempotently chain workspace lifecycle hooks
-    ({!Workspace_hooks.observe_task_transition_fn} with
+    ({!Workspace_hooks.observe_task_fn} with
     {!chain_task_transition}, {!Workspace_hooks.observe_task_created_fn} with
     {!chain_task_created},
     {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously

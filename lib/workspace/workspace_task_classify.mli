@@ -104,41 +104,6 @@ val task_started_at_unix : Masc_domain.task_status -> float option
     range. An equal start and end produce [Some 0]. *)
 val task_duration_ms_since : now:float -> Masc_domain.task_status -> int option
 
-(** What a Task transition says, for the transition observers. The log
-    writes it, and the patchbay hashes it into the Task's revision digest.
-
-    It holds the statuses on both sides and the performer each one names
-    ({!Masc_domain.task_performer_of_status}), the notes and reason, and
-    [handoff_digest] when [handoff] is [Some h]. A caller passes the handoff
-    this transition wrote, or [None] when it wrote none. [handoff_digest] is
-    a sha256 of the handoff's summary, reason, next step, failure mode and
-    evidence refs, sorted and without repeats. The handoff text itself is not
-    included.
-
-    Times other than [duration_ms] and the verification id are not included.
-    Two submissions from the same status with the same notes, reason and
-    handoff content therefore give the same details, and a change to any of
-    them gives different details. The from-status is included too, so a
-    submission that replaces a pending one gives different details from a
-    resubmission after a rejection even with the same content. *)
-val task_transition_details
-  :  from_status:Masc_domain.task_status
-  -> to_status:Masc_domain.task_status
-  -> ?notes:string
-  -> ?reason:string
-  -> handoff:Masc_domain.task_handoff_context option
-  -> ?duration_ms:int
-  -> unit
-  -> Yojson.Safe.t
-
-val observe_task_transition
-  :  config
-  -> agent_name:string
-  -> task_id:string
-  -> transition:Masc_domain.task_action
-  -> details:Yojson.Safe.t
-  -> unit
-
 (** {1 Transition log event} *)
 
 val transition_log_event

@@ -33,7 +33,7 @@
   box-sizing: border-box;
   width: max-content;
   min-width: 100%;
-  padding: 14px calc(var(--pb-stage-gutter) + 8px) var(--pb-stage-floor);
+  padding: 14px calc(var(--pb-stage-gutter) + 16px) var(--pb-stage-floor);
 }
 
 .pb-stage[data-behind="true"] .pb-stage-content {
@@ -41,6 +41,7 @@
 }
 
 .pb-stage-bay {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -202,12 +203,15 @@
 }
 
 /* A cable drawn from one card to another, and the questions a drop raises. */
+/* The row keeps the height of its buttons when it has none, so that a card
+ * does not change height when something is picked up or put down. */
 .pb-stage-card-actions {
   grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  min-height: 20px;
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--pb-hairline);
@@ -314,4 +318,111 @@
 .pb-dockq-actions {
   display: flex;
   gap: 6px;
+}
+
+/* The card a drop just put on the rack or moved. */
+.pb-stage-card[data-arrived="true"] {
+  box-shadow: 0 0 0 2px var(--pb-green);
+}
+
+/* 「+ 모듈 꽂기」 and the list of modules it opens. The row is as tall as the
+ * strip that takes its place while something is carried, and the list lies
+ * over the stages: neither moves the stages when a thing is picked up. */
+.pb-stage-tools {
+  position: relative;
+  padding: 8px 14px;
+  border-bottom: 1px solid transparent;
+}
+
+.pb-stage-drawer {
+  position: absolute;
+  z-index: 4;
+  top: 100%;
+  left: 14px;
+  right: 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 6px;
+  background: var(--pb-surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.28);
+}
+
+.pb-stage-drawer-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--pb-hairline);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--pb-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pb-stage-drawer-item:hover,
+.pb-stage-drawer-item:focus-visible {
+  background: var(--pb-surface-hover);
+}
+
+.pb-stage-drawer-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pb-stage-drawer-note {
+  font-size: 11px;
+  color: var(--pb-muted);
+}
+
+/* Places a carried module can be dropped. A new stage is offered in the
+ * gutter beside a stage, so the stages do not shift while something is carried. */
+.pb-stage-gap,
+.pb-stage-slot,
+.pb-stage-first {
+  border: 1px dashed var(--pb-green);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--pb-green);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pb-stage-gap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--pb-stage-gutter) * -1 - 11px);
+  width: 22px;
+  padding: 0;
+}
+
+.pb-stage-gap--after {
+  left: auto;
+  right: calc(var(--pb-stage-gutter) * -1 - 11px);
+}
+
+.pb-stage-slot {
+  padding: 4px 8px;
+}
+
+.pb-stage-first {
+  min-width: 200px;
+  padding: 18px 12px;
+}
+
+.pb-stage-gap:disabled,
+.pb-stage-slot:disabled,
+.pb-stage-first:disabled {
+  border-color: var(--pb-hairline-strong);
+  color: var(--pb-muted);
+  cursor: not-allowed;
+}
+
+/* While something is carried a press chooses a place, not the cable drawn over it. */
+.pb-stage[data-carrying="true"] .pb-stage-wire-hit {
+  pointer-events: none;
 }

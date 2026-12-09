@@ -5149,14 +5149,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
               : inWalkthrough
                 ? '따라해보기에서는 선반에서 이어요.'
                 : null)}
-          onDocked=${(patch: PatchbayPatch, from: string, to: string) => {
+          onDocked=${(patch: PatchbayPatch, what: string) => {
             const next = clonePatch(patch)
             laidOutDraftRef.current = next
             setDraft(next)
             setDirty(true)
             setSelectedCableId(null)
             setOpError(null)
-            pushShellToast(`${from} 에서 ${to} 로 이었습니다. 저장 버튼으로 반영할 수 있습니다.`, 'success')
+            pushShellToast(`${what}. 저장 버튼으로 반영할 수 있습니다.`, 'success')
           }}
           onSelectCable=${(id: string) => {
             setOpenPopover(null)

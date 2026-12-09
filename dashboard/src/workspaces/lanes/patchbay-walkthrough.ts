@@ -126,7 +126,7 @@ const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
     {
       id: 'wire-builders',
       title: '구현 그룹에 연결',
-      instruction: '하단「구현 그룹」카드의 빈 담당 1명 입력(↓) 잭에 놓아 첫 신호선을 꽂으세요. 집은 잭이 있으면 그 잭을 눌러도 됩니다.',
+      instruction: '하단「구현 그룹」카드의 빈 담당 1명 입력(↓) 잭에 놓아 첫 신호선을 꽂으세요. 출력 잭을 집어 두었으면 이 입력 잭을 눌러도 됩니다.',
       rationale: 'dispatch_one은 쉬고 있는 키퍼 1명만 깨워 중복 작업을 막습니다.',
     },
     {
@@ -226,7 +226,7 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
   cover: 'it-studio',
   patchId: 'walkthrough-logic-join',
   patchName: '연습 · 합류 대기(JOIN)',
-  patchDescription: 'Join task_submitted and verdict_approved before waking release-group',
+  patchDescription: 'Join the builders\' task_submitted and verdict_approved before waking release-group',
   groups: [
     {
       id: 'builders',
@@ -256,7 +256,7 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
     {
       id: 'wire-join-slots',
       title: '두 입력 슬롯 연결',
-      instruction: '「구현 그룹」작업 제출(↑) → 첫째 슬롯(↓), 「기본 이벤트」승인(↑) → 둘째 슬롯(↓)으로 각각 끌어 꽂으세요.',
+      instruction: '「구현 그룹」작업 제출(↑) → 첫째 슬롯(↓), 「구현 그룹」검증 승인(↑) → 둘째 슬롯(↓)으로 각각 끌어 꽂으세요.',
       rationale: '어느 쪽이 먼저 끝나더라도 나머지 한쪽이 도착하기 전에는 배포 그룹이 조기 기동되지 않습니다.',
     },
     {
@@ -446,6 +446,12 @@ function appendCable(
 
 /** The builders' task submission: course 3's first JOIN slot. */
 const BUILDERS_SUBMITTED = 'group:builders.out.task_submitted'
+/**
+ * The approval of a builders' Task: course 3's second slot. A verdict is heard at the groups of the
+ * Keeper that submitted the Task, so this slot hears the same Tasks as the first. The verifier's own
+ * jack would bring every approval in the workspace, and a JOIN keeps a half it never completes.
+ */
+const BUILDERS_APPROVED = 'group:builders.out.verdict_approved'
 
 function findJoinUtility(utilities: readonly PatchbayUtility[]): PatchbayUtility | undefined {
   return utilities.find((u) => u.kind === 'JOIN' && u.slots.length >= 2)
@@ -462,7 +468,7 @@ function findWiredJoinSlotCables(
 } {
   const slot0 = util.slots[0]!
   const slot1 = util.slots[1]!
-  const approvedFrom = 'domain:verifier.out.verdict_approved'
+  const approvedFrom = BUILDERS_APPROVED
   const slotPrefix = `utility:${util.id}.in.slot:`
   const submittedCable = cables.find(
     (c) => c.fromJack === BUILDERS_SUBMITTED && c.toJack.startsWith(slotPrefix),
@@ -594,7 +600,7 @@ export function evaluateWalkthroughProgress(
       if (activeStepIndex === 0) {
         targetTestId = input.openPopover === 'add' ? 'pb-add-join' : 'pb-add-menu-btn'
       } else if (activeStepIndex === 1 && joinUtil && slotInfo) {
-        const approvedFrom = 'domain:verifier.out.verdict_approved'
+        const approvedFrom = BUILDERS_APPROVED
         const targetSlotForSubmitted = `utility:${joinUtil.id}.in.slot:${slotInfo.slot0}`
         const takenSlot = slotInfo.submittedCable?.toJack
         const fallbackSlot =
@@ -778,7 +784,7 @@ export function applyWalkthroughStepAutofill(
         if (refreshed.approvedCable === undefined) {
           const target = refreshed.submittedCable?.toJack === s0 ? s1 : s0
           const res = appendCable(cur, {
-            fromJack: 'domain:verifier.out.verdict_approved',
+            fromJack: BUILDERS_APPROVED,
             toJack: target,
             wake: 'NOW',
             excludeActor: false,

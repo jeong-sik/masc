@@ -4630,6 +4630,155 @@ run_id = "gql-patchbay-scope-bob"
         (has_substr ~needle:base_path msg)
   | None -> Alcotest.fail "expected sanitized stateError for mallory")
 
+(* Whether a jack can ring, as the rack reads it. A Gate rings its out.fire,
+   so the count-to-5 patch's [utility:still-counting.out.fire] is produced on
+   the utility and on the cable that starts from it. An add-on's output rings
+   only for an add-on the server runs: present, enabled, and declaring it. *)
+let test_patchbay_produced_counts_utility_outputs_and_installed_addons () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let patches_dir = Filename.concat config_root "patches" in
+  let addons_dir = Filename.concat config_root "lane-addons" in
+  mkdir_p patches_dir;
+  Fs_compat.mkdir_p addons_dir;
+  let manifest_path = Filename.concat base_path "package.toml" in
+  write_raw manifest_path
+    {|id = "produced-pkg"
+revision = "1"
+title = "Produced Fixture"
+contributions = ["observe"]
+image = "fixture/image"
+command = ["fixture"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+[world.outputs.report]
+all_lanes = true
+|};
+  let declare ~id ~enabled =
+    write_raw
+      (Filename.concat addons_dir (id ^ ".toml"))
+      (Printf.sprintf
+         {|id = %S
+enabled = %b
+run_id = "r1"
+manifest_path = %S
+[binding]
+sources = []
+|}
+         id enabled manifest_path)
+  in
+  declare ~id:"reports" ~enabled:true;
+  declare ~id:"paused" ~enabled:false;
+  let cable ~id ~from ~to_ =
+    Printf.sprintf
+      "[[cables]]\nid = %S\nfrom = %S\nto = %S\nwake = \"now\"\n\
+       when = \"any\"\nexclude_actor = false\n\n"
+      id from to_
+  in
+  let patch_head name =
+    Printf.sprintf
+      "[patch]\nname = %S\ndescription = \"\"\nenabled = true\n\
+       operator_authority = false\n\n"
+      name
+  in
+  write_raw
+    (Filename.concat patches_dir "count-to-5.toml")
+    (patch_head "Count to 5"
+    ^ "[[utilities]]\nid = \"still-counting\"\nkind = \"gate\"\ngate = \"true\"\n\n"
+    ^ cable ~id:"turn-to-gate" ~from:"keeper:c.out.turn_closed"
+        ~to_:"utility:still-counting.in.trigger"
+    ^ cable ~id:"gate-to-c" ~from:"utility:still-counting.out.fire"
+        ~to_:"keeper:c.in.inbox");
+  write_raw
+    (Filename.concat patches_dir "addon-outputs.toml")
+    (patch_head "Add-on outputs"
+    ^ cable ~id:"runs" ~from:"addon:r1/reports.out.report"
+        ~to_:"keeper:c.in.inbox"
+    ^ cable ~id:"disabled" ~from:"addon:r1/paused.out.report"
+        ~to_:"keeper:c.in.inbox"
+    ^ cable ~id:"not-installed" ~from:"addon:r1/missing.out.report"
+        ~to_:"keeper:c.in.inbox");
+  let snap =
+    exec_ok ~config
+      "{ patchbay { patches { id utilities { id outJacks { jack produced } } \
+       cables { id fromJack fromJackProduced } } \
+       availableAddons { installationId outJacks { jack produced } } } }"
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  let patch id =
+    match
+      List.find_opt
+        (fun row -> String.equal (gql_string (gql_member "id" row)) id)
+        (gql_list (gql_member "patches" snap))
+    with
+    | Some row -> row
+    | None -> Alcotest.failf "patch %s is not in the snapshot" id
+  in
+  let jacks rows =
+    List.map
+      (fun row ->
+        (gql_string (gql_member "jack" row), gql_bool (gql_member "produced" row)))
+      rows
+  in
+  let cable_produced patch_id cable_id =
+    match
+      List.find_opt
+        (fun row -> String.equal (gql_string (gql_member "id" row)) cable_id)
+        (gql_list (gql_member "cables" (patch patch_id)))
+    with
+    | Some row -> gql_bool (gql_member "fromJackProduced" row)
+    | None -> Alcotest.failf "cable %s is not in patch %s" cable_id patch_id
+  in
+  let still_counting =
+    match gql_list (gql_member "utilities" (patch "count-to-5")) with
+    | [ utility ] -> utility
+    | utilities ->
+        Alcotest.failf "count-to-5 has %d utilities" (List.length utilities)
+  in
+  Alcotest.(check (list (pair string bool)))
+    "the Gate offers its out.fire as produced"
+    [ ("utility:still-counting.out.fire", true) ]
+    (jacks (gql_list (gql_member "outJacks" still_counting)));
+  Alcotest.(check bool)
+    "a cable from the Gate's out.fire is produced" true
+    (cable_produced "count-to-5" "gate-to-c");
+  Alcotest.(check bool)
+    "a cable from a Keeper's turn_closed is produced" true
+    (cable_produced "count-to-5" "turn-to-gate");
+  Alcotest.(check bool)
+    "an output of an add-on the server runs is produced" true
+    (cable_produced "addon-outputs" "runs");
+  Alcotest.(check bool)
+    "an output of a disabled add-on is not produced" false
+    (cable_produced "addon-outputs" "disabled");
+  Alcotest.(check bool)
+    "an output of an add-on nobody installed is not produced" false
+    (cable_produced "addon-outputs" "not-installed");
+  let offered installation_id =
+    match
+      List.find_opt
+        (fun row ->
+          String.equal (gql_string (gql_member "installationId" row))
+            installation_id)
+        (gql_list (gql_member "availableAddons" snap))
+    with
+    | Some row -> jacks (gql_list (gql_member "outJacks" row))
+    | None -> Alcotest.failf "add-on %s is not offered" installation_id
+  in
+  Alcotest.(check (list (pair string bool)))
+    "the add-on the server runs offers its jacks as produced"
+    [ ("addon:r1/reports.out.report", true); ("addon:r1/reports.out.all", true) ]
+    (offered "reports");
+  Alcotest.(check (list (pair string bool)))
+    "a disabled add-on offers its jacks as not produced"
+    [ ("addon:r1/paused.out.report", false); ("addon:r1/paused.out.all", false) ]
+    (offered "paused")
+
 let test_patchbay_cross_patch_cycle_enforcement () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root =
@@ -6546,6 +6695,9 @@ let () =
             test_patchbay_query_reads_inserts_from_a_file
         ; test_case "Query.patchbay availableAddons visibility and path sanitization"
             `Quick test_patchbay_available_addons_visibility_and_path_sanitization
+        ; test_case
+            "Query.patchbay produced counts utility outputs and installed add-ons"
+            `Quick test_patchbay_produced_counts_utility_outputs_and_installed_addons
         ; test_case "cross-patch turnless cycle refusal and offline quarantine"
             `Quick test_patchbay_cross_patch_cycle_enforcement
         ; test_case "saveKeeperGroup and deleteKeeperGroup CanAdmin and GroupHasMembers"

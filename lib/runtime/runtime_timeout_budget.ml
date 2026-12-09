@@ -1,12 +1,10 @@
-(** Timeout budget defaults: one owner for admission vs turn timeouts.
+(** Admission timeout defaults: one owner for each official-client adapter.
 
-    This module is the single owner for the per-adapter defaults; each
-    adapter aliases the budget rather than redeclaring a literal, and
-    [Runtime_toml_providers] reads through it. ACP has no entry: none of
-    its requests has a silence deadline. *)
+    Each adapter aliases the budget rather than redeclaring a literal. An
+    official-client turn has no window after admission: it ends on the
+    client's answer, its exit, the owner's cancel or a protocol error. ACP has
+    no entry: none of its requests has a silence deadline. *)
 
-let claude_default_turn_timeout_s = 300.0
 let claude_default_admission_timeout_s = 300.0
 
-let codex_default_turn_timeout_s = 300.0
 let codex_default_admission_timeout_s = 300.0

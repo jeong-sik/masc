@@ -45,18 +45,13 @@ type config =
   ; system_prompt : string option
   ; admission_timeout_s : float
   ; native : Runtime_native_tools.posture
-  ; timeout_s : float option
   ; output_schema : Yojson.Safe.t option
   ; autocompact_window : autocompact_window option
   ; git_author_environment : (string * string) list
   }
 
-let default_timeout_s = Runtime_timeout_budget.claude_default_turn_timeout_s
 let default_admission_timeout_s = Runtime_timeout_budget.claude_default_admission_timeout_s
 
-(* [None] installs no deadline. The vendor client owns when its own turn ends;
-   a declared bound is the operator's optional liveness guard over a silent
-   client, not a limit on how long legitimate work may take. *)
 let stderr_chunk_bytes = 4096
 let stderr_tail_bytes = 4096
 let max_wire_line_bytes = 8 * 1024 * 1024
@@ -69,7 +64,6 @@ let default_config ~cwd =
   ; system_prompt = None
   ; native = Runtime_native_tools.claude_code_default
   ; admission_timeout_s = default_admission_timeout_s
-  ; timeout_s = Some default_timeout_s
   ; output_schema = None
   ; autocompact_window = None
   ; git_author_environment = []
@@ -142,9 +136,12 @@ let key_refused (account : authorized_account) ~api_error_status =
   | Some _, (Some _ | None) | None, (Some _ | None) -> false
 ;;
 
-let timeout_s_for_phase config ~turn_admitted =
+(* Only admission has a window. Once the user message is written the turn
+   ends on the client's terminal result, its exit, the owner's cancel or a
+   protocol error: the client owns its provider stream and its retries. *)
+let window_for_phase config ~turn_admitted =
   if turn_admitted
-  then config.timeout_s
+  then None
   else Some config.admission_timeout_s
 ;;
 
@@ -557,7 +554,7 @@ let error_to_string = function
       turn_admitted detail
   | Unhandled_exception detail -> "Claude Code runtime raised: " ^ detail
   | Timeout { seconds; _ } ->
-    Printf.sprintf "Claude Code stream was idle for %.3fs" seconds
+    Printf.sprintf "Claude Code did not finish an admission step within %.3fs" seconds
 ;;
 
 let error_kind = function
@@ -1130,7 +1127,7 @@ let handle_control_request
          in a control_request that carries a [request_id] and blocks until that
          id is answered. Returning without sending anything therefore parks the
          client forever: it waits for the control_response, MASC waits for the
-         next message, and the stream-idle timeout eventually fires.
+         next message, and the turn ends only when its owner cancels it.
 
          Measured against the real client (2.1.226): with the notification
          unanswered the turn stops after `notifications/initialized` and never
@@ -3477,18 +3474,18 @@ let run_spawned ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
       drain_stderr stderr_r stderr_tail;
       `Stop_daemon);
     let reader = Eio.Buf_read.of_flow ~max_size:max_wire_line_bytes stdout_r in
-    let current_timeout_s () =
-      timeout_s_for_phase config ~turn_admitted:!turn_admitted
+    let current_window () =
+      window_for_phase config ~turn_admitted:!turn_admitted
     in
     let send json =
-      with_optional_idle_timeout clock (current_timeout_s ()) (fun () ->
+      with_optional_idle_timeout clock (current_window ()) (fun () ->
         Eio.Flow.copy_string (Yojson.Safe.to_string json) stdin_w;
         Eio.Flow.copy_string "\n" stdin_w)
     in
-    (* Encoding shares the write's timeout and runs off the scheduler
+    (* Encoding shares the write's window and runs off the scheduler
        domain: a message with images is megabytes of base64. *)
     let send_context json =
-      with_optional_idle_timeout clock (current_timeout_s ()) (fun () ->
+      with_optional_idle_timeout clock (current_window ()) (fun () ->
         let payload =
           Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
             Yojson.Safe.to_string json)
@@ -3497,9 +3494,9 @@ let run_spawned ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
         Eio.Flow.copy_string "\n" stdin_w)
     in
     let receive () =
-      let timeout_s = current_timeout_s () in
+      let window = current_window () in
       try
-        with_optional_idle_timeout clock timeout_s (fun () ->
+        with_optional_idle_timeout clock window (fun () ->
           Eio.Buf_read.line reader)
         |> parse_wire_line
       with
@@ -3559,11 +3556,6 @@ let validate_process_config config =
     not (Float.is_finite config.admission_timeout_s)
     || config.admission_timeout_s <= 0.0
   then Error (Invalid_config "admission_timeout_s must be positive and finite")
-  else if
-    (match config.timeout_s with
-     | None -> false
-     | Some seconds -> not (Float.is_finite seconds) || seconds <= 0.0)
-  then Error (Invalid_config "a declared timeout_s must be positive and finite")
   else Ok ()
 ;;
 
@@ -3612,15 +3604,6 @@ let validate_turn ?(dynamic_tools = []) ?(session_mode = Start) config ~prompt ~
     |> Result.map_error (fun detail -> Invalid_config detail)
   in
   validate_dynamic_tools dynamic_tools
-;;
-
-let bounded_subscription_probe_config
-      ~fallback_timeout_s
-      (turn_config : config)
-  =
-  match turn_config.timeout_s with
-  | Some _ -> turn_config
-  | None -> { turn_config with timeout_s = Some fallback_timeout_s }
 ;;
 
 let probe_subscription ~mgr ~clock ~cwd ~account config =
@@ -3765,13 +3748,7 @@ let run_turn ?(dynamic_tools = []) ?reasoning_effort ?(session_mode = Start)
     let* subscription =
       match admitted_subscription with
       | Some subscription -> Ok subscription
-      | None ->
-        let probe_config =
-          bounded_subscription_probe_config
-            ~fallback_timeout_s:default_timeout_s
-            config
-        in
-        probe_subscription ~mgr ~clock ~cwd ~account probe_config
+      | None -> probe_subscription ~mgr ~clock ~cwd ~account config
     in
     let session_id =
       match session_mode with

@@ -46,22 +46,10 @@ type config =
         config. *)
   ; admission_timeout_s : float
     (** Finite bound for post-spawn subscription/account checks, thread
-        creation, history injection, and the complete [turn/start] write. *)
-  ; timeout_s : float option
-    (** Maximum silence between app-server protocol messages while the model
-        turn is running. Each received message resets the deadline; a
-        progressing turn has no wall limit. It is not armed while the model is
-        waiting on an item the app-server started (a [commandExecution],
-        [fileChange], [mcpToolCall] or [sleep] item between its [item/started]
-        and its [item/completed]): the app-server may write nothing while such
-        an item runs, so that silence has no idle timer. An item of the model stream or a
-        message delta arms it again even while a tool item stays open, as a
-        background command's item does under unified exec.
-        [None] removes the deadline after the complete [turn/start] dispatch —
-        the spawned client decides when its own turn ends, which is the posture
-        of running the CLI directly. Setup and dispatch remain bounded by
-        [admission_timeout_s]. Declared as [turn-timeout-s] in runtime config,
-        where [0] selects [None]. *)
+        creation, history injection, the complete [turn/start] write, and
+        every later stdin write. No read after the [turn/start] write waits
+        under a window: the turn ends on [turn/completed], the client's exit,
+        the owner's cancel or a protocol error. *)
   ; output_schema : Yojson.Safe.t option
     (** JSON Schema for the turn's final assistant message, sent as
         [outputSchema] on the v2 [turn/start] request. The flag documented for
@@ -86,7 +74,7 @@ type config =
         app-server the HOME of the server. *)
   }
 
-val default_timeout_s : float
+val default_admission_timeout_s : float
 val default_config : unit -> config
 
 val mark_shutting_down : unit -> unit
@@ -435,12 +423,13 @@ type error =
           accepted, which means no turn was submitted and another candidate may
           still be tried. *)
   | Timeout of Runtime_timeout_payload.t
-      (** Shared payload; Codex producers set [turn_accepted = Some] so the
-          keeper fence branch stays exact: [Some true] when [turn/start] was
-          accepted before the protocol went silent (the upstream turn may
-          still be executing server-side, so the outcome is ambiguous and
-          must not trigger lane rotation), [Some false] when nothing was
-          started upstream and retrying elsewhere is safe. *)
+      (** An admission-bounded step did not finish within
+          [admission_timeout_s]. Codex producers set [turn_accepted = Some] so
+          the keeper fence branch stays exact: [Some true] when the step was a
+          stdin write or a callback after the complete [turn/start] write (the
+          upstream turn may still be executing server-side, so the outcome is
+          ambiguous and must not trigger lane rotation), [Some false] when
+          nothing was started upstream and retrying elsewhere is safe. *)
 
 val prompt_char_count : string -> (int, string) result
 (** Count Unicode scalar values in the exact submitted prompt, matching Codex's
@@ -590,9 +579,8 @@ val run_turn :
   images:image_input list ->
   (turn_result, error) result
 (** [config.admission_timeout_s] finitely bounds initialization, account
-    admission, thread preparation, and the complete [turn/start] write. The
-    model's [config.timeout_s] takes authority only after that dispatch
-    succeeds.
+    admission, thread preparation, and the complete [turn/start] write. After
+    that write no read waits under a window.
 
     Registered dynamic-tool workers settle before the turn returns, including
     refusal at an already-closed terminal gate. Only handlers that crossed

@@ -3455,17 +3455,20 @@ module For_testing = struct
   type snapshot =
     { loaded_state : loaded_state
     ; person_side_table : person_side_table_snapshot
+    ; credential_refusals : Runtime_credential_refusal.For_testing.snapshot
     }
   (* TEL-OK: this module only exposes pure state and validation test helpers. *)
 
   let snapshot () =
     { loaded_state = runtime_state ()
     ; person_side_table = snapshot_person_side_table ()
+    ; credential_refusals = Runtime_credential_refusal.For_testing.snapshot ()
     }
   ;;
 
   let restore snapshot =
     restore_person_side_table snapshot.person_side_table;
+    Runtime_credential_refusal.For_testing.restore snapshot.credential_refusals;
     publish_loaded_state snapshot.loaded_state
   ;;
   let with_config_lock_observed_with_release_failure ~release_failure ~runtime_config_path action =

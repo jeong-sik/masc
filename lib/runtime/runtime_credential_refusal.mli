@@ -23,3 +23,14 @@ val note_answered : scope:Runtime_quota_window.scope -> unit
 
 val refused_at : scope:Runtime_quota_window.scope -> float option
 (** When [scope]'s credential was last refused with no answer since. *)
+
+module For_testing : sig
+  type snapshot
+
+  val snapshot : unit -> snapshot
+  val restore : snapshot -> unit
+  (** Every scope's entry, and exactly those entries put back. Read only by
+      {!Runtime.For_testing}: test cases that share one fixture credential
+      share its scope, so a refusal one case notes would change what the next
+      case sends. *)
+end

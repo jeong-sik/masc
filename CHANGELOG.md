@@ -198,6 +198,7 @@
   `lib/patchbay/patchbay_wake_laws.{ml,mli}` for the engine layer to call, and the
   RFCs key the pending-wake mark by `(patch_id, cable_id, subject_key)` (#58068).
 - The Goal id rule moves to the `goal_id_rule` library, and `Goal_store` re-exports it under the same names and constructors, so a library below Goal can check goal ids without depending on the Goal library (#58075).
+- The patchbay Join barrier's release decision and the slot-existence decision of `upsert_slot` are delegated to `join_decide` and `upsert_decide`, functions extracted from the Rocq suite `proofs/patchbay_join` into `lib/patchbay_join_laws/`; the engine's two call sites keep their previous outcomes (#58109).
 
 ## [0.83.55] - 2026-12-09
 

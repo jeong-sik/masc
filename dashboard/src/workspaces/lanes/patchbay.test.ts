@@ -2356,6 +2356,68 @@ describe('PatchbayRack DOM integration', () => {
     expect(onRack('pb-stage')).toBeNull()
   })
 
+  it('takes the patch after a cable drawn on the stages as the edited patch, without laying it out twice', async () => {
+    const base = blankRackSnapshot()
+    const stages = (cabled: boolean) => ({
+      bays: [
+        { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'domain:tasks', kind: 'TASKS' as const, slotIndex: 0 }] },
+        { index: 1, bayId: 'stage-2', title: '2단', pinned: false, modules: [{ address: 'group:builders', kind: 'GROUP' as const, slotIndex: 0 }] },
+      ],
+      cables: cabled ? [{ cableId: 'c1', geometry: 'FORWARD' as const, fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 }] : [],
+    })
+    const stored: PatchbayPatch = { ...base.patches[0]!, mounted: ['domain:tasks', 'group:builders'], layout: stages(false) }
+    const afterDrop: PatchbayPatch = {
+      ...stored,
+      cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, lastDigest: null }],
+      layout: stages(true),
+    }
+    const laidOutAgain: Array<{ id: string }> = []
+    const drops: Array<{ subject: unknown; target: unknown }> = []
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const transport: PatchbayTransport = {
+      ...makeMockTransport(savedCalls),
+      viewDraft: vi.fn(async (id: string) => {
+        laidOutAgain.push({ id })
+        return ok({ kind: 'viewed' as const, patch: afterDrop })
+      }),
+      dockTargets: vi.fn(async () => ok({ kind: 'checked' as const, checks: [{ takes: false as const, code: 'OUTPUT_ONLY_TARGET' as const, detail: '내보내기만 합니다' }, { takes: true as const }] })),
+      dock: vi.fn(async (_draft, subject, target) => {
+        drops.push({ subject, target })
+        return ok({ kind: 'docked' as const, patch: afterDrop, focusModule: 'group:builders' })
+      }),
+    }
+    await mountRack({ ...base, patches: [stored] }, { transport })
+    const onRack = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
+    const press = async (testId: string) => {
+      await act(async () => {
+        fireEvent.click(onRack(testId)!)
+      })
+    }
+
+    await press('pb-view-stage')
+    expect(onRack('pb-stage-wire-c1')).toBeNull()
+    await press('pb-stage-link-domain:tasks')
+    await waitFor(() => {
+      expect(onRack('pb-stage-drop-group:builders')).not.toBeNull()
+    })
+    await press('pb-stage-drop-group:builders')
+    await waitFor(() => {
+      expect(onRack('pb-stage-wire-c1')).not.toBeNull()
+    })
+    expect(drops).toEqual([
+      { subject: { kind: 'cable_from_card', address: 'domain:tasks' }, target: { kind: 'in_card', address: 'group:builders' } },
+    ])
+    // The server sent the layout with the patch after the drop: it is not asked for again.
+    expect(laidOutAgain).toEqual([])
+    // The drop is an unsaved edit of the patch on the rack.
+    expect((onRack('patchbay-save-btn') as HTMLButtonElement).disabled).toBe(false)
+    await press('patchbay-save-btn')
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.toml).toContain(`from = "${OUT_JACK}"`)
+  })
+
   /* ── An unsaved patch outlives the rack ─────────────────────────── */
 
   const leaveRack = async () => {

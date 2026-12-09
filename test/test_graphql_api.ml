@@ -4299,6 +4299,9 @@ let test_patchbay_keeper_group_mutations () =
   with_workspace @@ fun ~base_path ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  (* A group names only goals the Goal store holds (#58025). *)
+  ignore (measurement_goal config ~id:"goal-1" ~condition:"First goal");
+  ignore (measurement_goal config ~id:"goal-2" ~condition:"Second goal");
   let save_group_mut =
     {|mutation SaveGroup(
         $id: String!,
@@ -4431,11 +4434,11 @@ let test_patchbay_save_keeper_group_refuses_unknown_goal () =
         }
       }|}
   in
-  let save goals =
+  let save ?(id = "builders") goals =
     exec_ok ~config ~caller:admin
       ~variables_json:
         (`Assoc
-          [ ("id", `String "builders")
+          [ ("id", `String id)
           ; ("name", `String "Builders")
           ; ("description", `String "")
           ; ("instructions", `String "")
@@ -4462,7 +4465,20 @@ let test_patchbay_save_keeper_group_refuses_unknown_goal () =
   in
   Alcotest.(check (list string))
     "the refused save leaves the stored goals unchanged" [ known.id ]
-    stored_goals
+    stored_goals;
+  (* A Goal store that cannot be read refuses the save, because nothing then
+     shows the ids exist. A save that names no goal does not read it. *)
+  write_raw (Goal_store.goals_path config) "{not valid json";
+  let unverifiable = save [ known.id ] in
+  Alcotest.(check string)
+    "an unreadable Goal store refuses a save that names a goal"
+    "KeeperGroupValidationFailure"
+    (gql_string (gql_member "__typename" unverifiable));
+  let empty = save ~id:"empty-team" [] in
+  Alcotest.(check string)
+    "a save that names no goal does not read the Goal store"
+    "SaveKeeperGroupSuccess"
+    (gql_string (gql_member "__typename" empty))
 
 (* 17. Patchbay field_permissions, RBAC narrowing, and GET mutation rejection. *)
 let test_patchbay_rbac_and_get_mutation_rejection () =

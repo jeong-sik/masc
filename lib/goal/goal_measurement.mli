@@ -14,6 +14,8 @@ type t = private {
           {!Workspace_verification_store.valid_producer_relative_path}. A row
           is built only after that check, on record and on load. *)
   actor : string;
+      (** The id of the {!Goal_event_row.caller} the recording credential
+          acted for; the ledger's [measured] row names it with its kind. *)
   recorded_at : string;
 }
 

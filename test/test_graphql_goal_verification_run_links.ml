@@ -43,10 +43,12 @@ let ok_or_fail label = function
   | Ok v -> v
   | Error msg -> Alcotest.failf "%s: %s" label msg
 
-(* A GET-style read: no mutations, HTTP 200, and no GraphQL errors. *)
+(* A GET-style read by the operator: no mutations, HTTP 200, and no GraphQL
+   errors. *)
 let exec_ok ~config query =
   let response =
-    Graphql_api.handle_query ~config ~allow_mutations:false ~query ()
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~allow_mutations:false ~query ()
   in
   (match response.status with
    | `OK -> ()

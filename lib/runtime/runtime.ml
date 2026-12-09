@@ -3639,11 +3639,13 @@ let keeper_endpoint_removal_to_string = function
   | Keeper_endpoint_removed endpoint -> Printf.sprintf "removed endpoint %s" endpoint
   | Keeper_endpoint_kept { endpoint; reason } ->
     Printf.sprintf "kept endpoint %s: %s" endpoint (own_endpoint_kept_to_string reason)
+  | Keeper_endpoint_not_released { endpoint; detail } ->
+    Printf.sprintf "kept endpoint %s: what only it used was not released: %s" endpoint detail
 ;;
 
 (* The registry is read from the text the assignment and egress edits left,
    so the endpoint's table is located in the same bytes it is removed from. *)
-let remove_own_endpoint ~path content = function
+let remove_own_endpoint ~path ~release_endpoint content = function
   | None -> Ok (content, Keeper_endpoint_not_named)
   | Some endpoint ->
     let* config =
@@ -3658,12 +3660,18 @@ let remove_own_endpoint ~path content = function
       remove_own_exec_ssh_endpoint_text content config ~endpoint_name:endpoint |> closed_edit
     in
     (match edit with
-     | Own_endpoint_removed next -> Ok (next, Keeper_endpoint_removed endpoint)
      | Own_endpoint_undeclared -> Ok (content, Keeper_endpoint_undeclared endpoint)
-     | Own_endpoint_kept reason -> Ok (content, Keeper_endpoint_kept { endpoint; reason }))
+     | Own_endpoint_kept reason -> Ok (content, Keeper_endpoint_kept { endpoint; reason })
+     | Own_endpoint_removed { text; endpoint = leaving; remaining } ->
+       (* Validated before anything is let go: the commit validates the
+          same text, and a refusal there would come after the release. *)
+       let* _ = validate_save_text ~config_path:path text in
+       (match release_endpoint leaving ~remaining with
+        | Ok () -> Ok (text, Keeper_endpoint_removed endpoint)
+        | Error detail -> Ok (content, Keeper_endpoint_not_released { endpoint; detail })))
 ;;
 
-let commit_keeper_removal ~own_endpoint transaction =
+let commit_keeper_removal ~own_endpoint ~release_endpoint transaction =
   match transaction with
   | Missing_runtime_config _ ->
     let endpoint_removal =
@@ -3681,7 +3689,7 @@ let commit_keeper_removal ~own_endpoint transaction =
       remove_egress_allow_text unassigned ~keeper_name:transaction.keeper_name |> closed_edit
     in
     let* next, endpoint_removal =
-      remove_own_endpoint ~path:transaction.path without_egress own_endpoint
+      remove_own_endpoint ~path:transaction.path ~release_endpoint without_egress own_endpoint
     in
     if String.equal next transaction.source_text
     then

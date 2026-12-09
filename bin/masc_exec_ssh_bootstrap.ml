@@ -310,7 +310,7 @@ let remote_target (endpoint : Exec_ssh_endpoint.t) =
 let pinned_ssh ssh command = replace_remote_command ssh command
 
 let ensure_keypair endpoint identity_file =
-  let public_file = identity_file ^ ".pub" in
+  let public_file = Exec_ssh_endpoint.public_key_file identity_file in
   let private_exists = path_exists identity_file in
   let public_exists = path_exists public_file in
   if private_exists <> public_exists

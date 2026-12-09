@@ -294,7 +294,11 @@ type own_endpoint_kept =
   | Endpoint_without_table_header
 
 type own_endpoint_edit =
-  | Own_endpoint_removed of string
+  | Own_endpoint_removed of
+      { text : string
+      ; endpoint : Exec_ssh_endpoint.t
+      ; remaining : Exec_ssh_endpoint.t list
+      }
   | Own_endpoint_undeclared
   | Own_endpoint_kept of own_endpoint_kept
 
@@ -315,13 +319,12 @@ let remove_own_exec_ssh_endpoint_text content (config : Runtime_schema.config) ~
   | Some endpoint when not endpoint.private_home ->
     Ok (Own_endpoint_kept Endpoint_account_shared)
   | Some endpoint ->
-    let named_again =
-      List.find_opt
-        (fun (other : Exec_ssh_endpoint.t) ->
-          (not (String.equal other.name endpoint.name))
-          && Exec_ssh_endpoint.same_account other endpoint)
+    let remaining =
+      List.filter
+        (fun (other : Exec_ssh_endpoint.t) -> not (String.equal other.name endpoint.name))
         config.exec_ssh_endpoints
     in
+    let named_again = List.find_opt (Exec_ssh_endpoint.same_account endpoint) remaining in
     (match named_again with
      | Some other -> Ok (Own_endpoint_kept (Endpoint_account_named_again other.name))
      | None ->
@@ -330,7 +333,8 @@ let remove_own_exec_ssh_endpoint_text content (config : Runtime_schema.config) ~
             content
             ~path:(table_path_under exec_ssh_endpoints_table endpoint.name)
         with
-        | Toml_line_editor.Table_removed next -> Ok (Own_endpoint_removed next)
+        | Toml_line_editor.Table_removed text ->
+          Ok (Own_endpoint_removed { text; endpoint; remaining })
         | Toml_line_editor.Table_absent ->
           Ok (Own_endpoint_kept Endpoint_without_table_header)
         | Toml_line_editor.Table_removal_refused refusal -> Error refusal))

@@ -63,7 +63,11 @@ type own_endpoint_kept =
           only a table that has its own header. *)
 
 type own_endpoint_edit =
-  | Own_endpoint_removed of string  (** The text without the endpoint's table. *)
+  | Own_endpoint_removed of
+      { text : string  (** The text without the endpoint's table. *)
+      ; endpoint : Exec_ssh_endpoint.t  (** The entry that left. *)
+      ; remaining : Exec_ssh_endpoint.t list  (** The entries [text] declares. *)
+      }
   | Own_endpoint_undeclared  (** [\[exec.ssh.endpoints\]] has no such name. *)
   | Own_endpoint_kept of own_endpoint_kept
 

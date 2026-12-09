@@ -61,6 +61,41 @@ val own_endpoint_claim : base_path:string -> keeper_name:string -> own_endpoint_
     under another base path that reads the same runtime.toml is not seen,
     and whether runtime.toml declares the name is not answered here. *)
 
+(** Why a credential file of an entry that leaves the registry stays. *)
+type credential_kept =
+  | Credential_read_by of string  (** An entry that stays reads the same file. *)
+  | Credential_outside_credentials_dir
+      (** It is not under the workspace's {!Exec_ssh_endpoint.credentials_dir}:
+          a key the operator keeps elsewhere is the operator's. *)
+
+type credential_file =
+  | Credential_dedicated of string
+      (** Only this entry reads it and it is under the credentials folder.
+          The path is where the file is: its folder with symlinks and [..]
+          resolved as the kernel does, then the file's own name. That one
+          string was judged and is the one to unlink. *)
+  | Credential_kept of
+      { path : string
+      ; reason : credential_kept
+      }
+
+val credential_kept_to_string : credential_kept -> string
+
+val endpoint_credential_files :
+  base_path:string ->
+  Exec_ssh_endpoint.t ->
+  remaining:Exec_ssh_endpoint.t list ->
+  (credential_file list, string) result
+(** The files bootstrap writes for one entry, in the order private key,
+    public key, pinned host keys, each judged against [remaining], the
+    entries that stay in the registry. A file whose folder is not there is
+    left out: it cannot be there. A file that is missing from a folder that
+    is there is judged like one that is present. An entry that stays reads
+    a file when one of its paths is the same place or leads to the same
+    file through a link. [Error] when a folder cannot be resolved for a
+    reason other than not being there: then where a file is, and who reads
+    it, is not known. Nothing is removed here. *)
+
 type call_endpoint_error =
   | Endpoint_unavailable of string
       (** runtime.toml or the Keeper's own manifest could not be read, or a

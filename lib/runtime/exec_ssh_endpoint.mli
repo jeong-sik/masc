@@ -7,6 +7,10 @@
     task 6) resolves a keeper TOML [remote_endpoint] name against it and an
     unknown name is a config-load error. *)
 
+val credentials_dir : string
+(** [.masc/ssh] — relative to the workspace base path. The folder the two
+    defaults below live in, and where bootstrap makes an endpoint's own key. *)
+
 val default_identity_file : name:string -> string
 (** [.masc/ssh/<name>.key] — relative to the workspace base path.
     [Runtime_toml] is base-agnostic, so the default is stored in this
@@ -15,6 +19,9 @@ val default_identity_file : name:string -> string
 val default_known_hosts_file : name:string -> string
 (** [.masc/ssh/known_hosts.d/<name>] — relative to the workspace base path,
     same convention as {!default_identity_file}. *)
+
+val public_key_file : string -> string
+(** The public half bootstrap writes beside a private key: [<identity>.pub]. *)
 
 val default_port : int
 (** [22]. *)

@@ -237,6 +237,29 @@ let declared_endpoint_names base_path =
   | Error _ -> fail "the purge left a runtime.toml that does not parse"
 ;;
 
+(* The key pair and pinned host keys bootstrap writes for an entry, at the
+   paths an entry that names none gets. *)
+let credential_paths base_path name =
+  let identity_file = Exec_ssh_endpoint.default_identity_file ~name in
+  List.map
+    (Filename.concat base_path)
+    [ identity_file
+    ; Exec_ssh_endpoint.public_key_file identity_file
+    ; Exec_ssh_endpoint.default_known_hosts_file ~name
+    ]
+;;
+
+let write_credentials base_path name =
+  List.iter
+    (fun path ->
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun channel ->
+        Out_channel.output_string channel "fixture\n"))
+    (credential_paths base_path name)
+;;
+
+let credentials_there base_path name = List.map Sys.file_exists (credential_paths base_path name)
+
 let test_purge_takes_the_endpoint_only_the_purged_keeper_names () =
   List.iter
     (fun (label, neighbour, remove_configuration, expected) ->
@@ -251,6 +274,8 @@ let test_purge_takes_the_endpoint_only_the_purged_keeper_names () =
          ^ private_endpoint_table "solo-neighbour");
       write_remote_keeper base_path keeper_name ~endpoint:"solo-purged";
       neighbour base_path;
+      write_credentials base_path "solo-purged";
+      write_credentials base_path "solo-neighbour";
       (match
          Server_dashboard_http_delete_actions.For_testing.purge_keeper_artifacts
            config
@@ -261,6 +286,12 @@ let test_purge_takes_the_endpoint_only_the_purged_keeper_names () =
        | Ok () -> ()
        | Error detail -> failf "%s: artifact purge: %s" label detail);
       check (list string) label expected (declared_endpoint_names base_path);
+      (* An entry's key pair and pinned host keys go with it and stay with it. *)
+      let stays = List.mem "solo-purged" expected in
+      check (list bool) (label ^ ": its key files") [ stays; stays; stays ]
+        (credentials_there base_path "solo-purged");
+      check (list bool) (label ^ ": the neighbour's key files") [ true; true; true ]
+        (credentials_there base_path "solo-neighbour");
       (* The declaration is read before the purge removes it. *)
       check bool (label ^ ": the declaration") (not remove_configuration)
         (Sys.file_exists
@@ -287,6 +318,47 @@ let test_purge_takes_the_endpoint_only_the_purged_keeper_names () =
     ]
 ;;
 
+(* A key file that cannot be unlinked keeps the entry and does not hold the
+   Keeper's removal back. A folder at the key's path stands in for a file the
+   server may not remove. While the declaration is still there, a repeated
+   purge meets the entry again and finishes. *)
+let test_purge_that_cannot_release_a_key_keeps_the_entry () =
+  with_base_path @@ fun config base_path ->
+  let oauth_source = Filename.concat base_path "operator-oauth.json" in
+  let account_home = Filename.concat base_path "unused-account" in
+  write_runtime_toml
+    base_path
+    (runtime_toml ~oauth_source ~account_home
+       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "agy.gemini")
+     ^ private_endpoint_table "solo-purged");
+  write_remote_keeper base_path keeper_name ~endpoint:"solo-purged";
+  write_credentials base_path "solo-purged";
+  let key = List.hd (credential_paths base_path "solo-purged") in
+  Sys.remove key;
+  Fs_compat.mkdir_p key;
+  let attempt label =
+    match
+      Server_dashboard_http_delete_actions.For_testing.purge_keeper_artifacts
+        config
+        ~keeper_name
+        ~remove_configuration:false
+        { Shutdown.requested_name = keeper_name }
+    with
+    | Ok () -> ()
+    | Error detail -> failf "%s: %s" label detail
+  in
+  attempt "a purge that cannot release a key";
+  check (list string) "the entry is still declared" [ "solo-purged" ]
+    (declared_endpoint_names base_path);
+  check (list bool) "the files it did not reach are still there" [ true; true; true ]
+    (credentials_there base_path "solo-purged");
+  Sys.rmdir key;
+  attempt "the repeated purge";
+  check (list string) "the repeated purge removes the entry" [] (declared_endpoint_names base_path);
+  check (list bool) "and its key files" [ false; false; false ]
+    (credentials_there base_path "solo-purged")
+;;
+
 (* The purge runs in the server, the process that writes the stores and
    keeps their facts in memory. *)
 let () =
@@ -305,6 +377,8 @@ let () =
     ; ( "runtime configuration"
       , [ test_case "purge takes the endpoint only the purged Keeper names" `Quick
             test_purge_takes_the_endpoint_only_the_purged_keeper_names
+        ; test_case "purge that cannot release a key keeps the entry" `Quick
+            test_purge_that_cannot_release_a_key_keeps_the_entry
         ] )
     ]
 ;;

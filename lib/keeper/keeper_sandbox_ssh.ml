@@ -164,6 +164,109 @@ let own_endpoint_claim ~base_path ~keeper_name =
         | None -> Endpoint_named_alone endpoint))
 ;;
 
+type credential_kept =
+  | Credential_read_by of string
+  | Credential_outside_credentials_dir
+
+type credential_file =
+  | Credential_dedicated of string
+  | Credential_kept of
+      { path : string
+      ; reason : credential_kept
+      }
+
+let credential_kept_to_string = function
+  | Credential_read_by endpoint -> Printf.sprintf "endpoint %s reads it" endpoint
+  | Credential_outside_credentials_dir ->
+    Printf.sprintf "it is outside %s" Exec_ssh_endpoint.credentials_dir
+;;
+
+(* What bootstrap writes for one entry: the key pair and the pinned host keys. *)
+let endpoint_credential_paths ~base_path (endpoint : Exec_ssh_endpoint.t) =
+  let identity_file = resolve_path ~base_path endpoint.identity_file in
+  [ identity_file
+  ; Exec_ssh_endpoint.public_key_file identity_file
+  ; resolve_path ~base_path endpoint.known_hosts_file
+  ]
+;;
+
+(* Where a spelled path is: its folder as the kernel resolves it, symlinks and
+   [..] included, then the file's own name. The last component is not
+   followed, so a link in the folder is the link. This one string is both
+   judged and unlinked: a spelling like [link/../key], read differently by
+   a lexical cleanup and by the kernel, cannot be judged in one place and
+   removed in another. [Ok None] when the folder is not there; then neither
+   is the file. Any other failure says nothing about where the file is, so
+   it is an error and not a file left out. *)
+let physical_path path =
+  let folder = Filename.dirname path in
+  match Fs_compat.realpath folder with
+  | resolved -> Ok (Some (Filename.concat resolved (Filename.basename path)))
+  | exception Unix.Unix_error (code, _, _) ->
+    if code = Unix.ENOENT || code = Unix.ENOTDIR
+    then Ok None
+    else Error (Printf.sprintf "%s: %s" folder (Unix.error_message code))
+;;
+
+(* What a spelled path names once every link is followed, when it is there.
+   Two entries can reach one file through a link or, on a volume that folds
+   case, through another spelling of its name. *)
+let followed_path path =
+  match Fs_compat.realpath path with
+  | followed -> Some followed
+  | exception Unix.Unix_error _ -> None
+;;
+
+let places path =
+  let* physical = physical_path path in
+  Ok (Option.to_list physical @ Option.to_list (followed_path path))
+;;
+
+let endpoint_credential_files ~base_path (endpoint : Exec_ssh_endpoint.t) ~remaining =
+  let credentials_dir =
+    followed_path (resolve_path ~base_path Exec_ssh_endpoint.credentials_dir)
+  in
+  let* read_by_remaining =
+    List.concat_map
+      (fun (other : Exec_ssh_endpoint.t) ->
+        List.map (fun path -> path, other.name) (endpoint_credential_paths ~base_path other))
+      remaining
+    |> List.fold_left
+         (fun readers (path, reader) ->
+           let* readers = readers in
+           let* places = places path in
+           Ok (readers @ List.map (fun place -> place, reader) places))
+         (Ok [])
+  in
+  let judge spelled =
+    let* physical = physical_path spelled in
+    match physical with
+    | None -> Ok None
+    | Some path ->
+      let reader =
+        List.find_map
+          (fun place -> List.assoc_opt place read_by_remaining)
+          (path :: Option.to_list (followed_path spelled))
+      in
+      Ok
+        (Some
+           (match reader, credentials_dir with
+            | Some reader, _ -> Credential_kept { path; reason = Credential_read_by reader }
+            | None, Some dir
+              when (not (String.equal path dir)) && Exec_policy_paths.is_within_dir ~dir path ->
+              Credential_dedicated path
+            | None, (Some _ | None) ->
+              Credential_kept { path; reason = Credential_outside_credentials_dir }))
+  in
+  List.fold_left
+    (fun files spelled ->
+      let* files = files in
+      let* file = judge spelled in
+      Ok (files @ Option.to_list file))
+    (Ok [])
+    (endpoint_credential_paths ~base_path endpoint)
+;;
+
 type call_endpoint_error =
   | Endpoint_unavailable of string
   | Endpoint_refused of string

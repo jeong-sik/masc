@@ -1075,6 +1075,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     navigate(patchId === null ? lanesViewPath('patchbay') : patchbayPatchPath(patchId), { replace: true })
   }, [rackShown])
   const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
+  const sessionResetRanRef = useRef(false)
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   const [savingWake, setSavingWake] = useState(false)
   const [composerInit, setComposerInit] = useState<{ keeper?: string; goalId?: string } | null>(null)
@@ -1359,6 +1360,10 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setOpenHeadEditorId(null)
     setKnownPatchbay(NO_KNOWN_PATCHBAY)
     setKnownPatchbayLoaded(false)
+    // An open rack still holds the patches it read before this reset. It reads again and hands them
+    // over; until then the tab knows no wiring and the rack names no lane.
+    if (sessionResetRanRef.current) setPatchbayRefreshToken((token) => token + 1)
+    sessionResetRanRef.current = true
     setFocusedLaneId(null)
     setSettledLoad(null)
     pendingScrollLaneRef.current = null

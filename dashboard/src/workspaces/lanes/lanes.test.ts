@@ -5885,6 +5885,64 @@ describe('WorkflowsTab DOM integration', () => {
     expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
   })
 
+  it('waits for a lane only cables wire while the first read of the patch list failed, and finds it once a read answers', async () => {
+    let readable = false
+    stubSingleKeeperLaneServer({
+      idleKeepers: [{ name: 'k-wired' }],
+      patches: () => readable
+        ? [relayPatch('hand-off', { cables: [['domain:tasks.out.task_created', 'keeper:k-wired.in.inbox']] })]
+        : 'unreadable',
+    })
+    const laneId = 'lane:keeper:k-wired'
+    navigate(`${ROUTE.lanes}?lane=${encodeURIComponent(laneId)}`)
+    const mark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+    const missingSaid = () => shellToasts.peek().some((t) => t.id > mark && t.message === '고른 레인이 지금 목록에 없어요.')
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-patch-list-gap"]')?.getAttribute('data-gap')).toBe('unread')
+      expect(container.querySelector('[data-testid="lane-head-btn-lane:keeper:k-solo"]')).not.toBeNull()
+    })
+    // The note says the cable-wired lanes are not drawn, so the list does not say the lane is missing.
+    await new Promise((r) => setTimeout(r, 300))
+    expect(missingSaid()).toBe(false)
+
+    readable = true
+    await act(async () => {
+      fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      const card = [...container.querySelectorAll('[data-testid="lane-workflow-card"]')]
+        .find((el) => el.querySelector(`[data-testid="lane-head-btn-${laneId}"]`) !== null)
+      expect(card?.getAttribute('data-focused')).toBe('true')
+    })
+    expect(missingSaid()).toBe(false)
+  })
+
+  it('has the open rack read again when the session changes, so it names the lanes of the new session', async () => {
+    forgetUnsavedPatch()
+    stubSingleKeeperLaneServer({
+      patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+    })
+    navigate(`${ROUTE.lanes}?view=patchbay`)
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const laneNamed = () => container.querySelector('[data-testid="pb-lane-reach-lane:keeper:k-solo"]') !== null
+    await waitFor(() => expect(laneNamed()).toBe(true))
+    const rackReads = graphqlReads('PatchbayRelayQuery')
+
+    await act(async () => {
+      sessionEpoch.value += 1
+      authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-next-session' })
+    })
+    // The tab forgot the wiring of the session before; the rack reads again and the lane is named again.
+    await waitFor(() => expect(graphqlReads('PatchbayRelayQuery')).toBeGreaterThan(rackReads))
+    await waitFor(() => expect(laneNamed()).toBe(true))
+    forgetUnsavedPatch()
+  })
+
   it('keeps a lane the address names waiting while a source did not answer, and says it is missing once every source did', async () => {
     let scheduleAnswers = false
     stubSingleKeeperLaneServer({ scheduleAnswers: () => scheduleAnswers })

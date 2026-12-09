@@ -81,6 +81,33 @@ let outcome_label = function
   | Review_cancelled _ -> "review_cancelled"
 ;;
 
+type outcome_tag =
+  | Out_reviewed
+  | Out_committed
+  | Out_superseded
+  | Out_deferred
+  | Out_raised
+  | Out_review_cancelled
+
+let outcome_tag_witnesses =
+  [ Reviewed, Out_reviewed
+  ; Committed, Out_committed
+  ; Superseded { detail = "" }, Out_superseded
+  ; Deferred { detail = "" }, Out_deferred
+  ; Raised { detail = "" }, Out_raised
+  ; Review_cancelled { detail = "" }, Out_review_cancelled
+  ]
+
+let outcome_tag_of_label label =
+  match
+    List.find_opt
+      (fun (outcome, _tag) -> String.equal (outcome_label outcome) label)
+      outcome_tag_witnesses
+  with
+  | Some (_outcome, tag) -> Ok tag
+  | None -> Error (Printf.sprintf "unknown Goal review outcome %S" label)
+;;
+
 module Payload = struct
   type review =
     { goal_id : string
@@ -240,17 +267,13 @@ module Payload = struct
   let review_completion_of_yojson json fields =
     let open Result.Syntax in
     let* outcome_label = Run_registry_core.Json.string_field "outcome" fields in
+    let* outcome_tag = outcome_tag_of_label outcome_label in
     let detail_fields =
-      match outcome_label with
-      | "reviewed" -> Ok []
-      | "committed" -> Ok []
-      | "superseded" -> Ok [ "detail" ]
-      | "deferred" -> Ok [ "detail" ]
-      | "raised" -> Ok [ "detail" ]
-      | "review_cancelled" -> Ok [ "detail" ]
-      | label -> Error (Printf.sprintf "unknown Goal review outcome %S" label)
+      match outcome_tag with
+      | Out_reviewed | Out_committed -> []
+      | Out_superseded | Out_deferred | Out_raised | Out_review_cancelled ->
+        [ "detail" ]
     in
-    let* detail_fields = detail_fields in
     let* () =
       Run_registry_core.Json.exact_fields
         ~required:
@@ -277,22 +300,21 @@ module Payload = struct
     in
     let* tools = parse_tools [] tools_json in
     let* outcome =
-      match outcome_label with
-      | "reviewed" -> Ok Reviewed
-      | "committed" -> Ok Committed
-      | "superseded" ->
+      match outcome_tag with
+      | Out_reviewed -> Ok Reviewed
+      | Out_committed -> Ok Committed
+      | Out_superseded ->
         let* detail = Run_registry_core.Json.string_field "detail" fields in
         Ok (Superseded { detail })
-      | "deferred" ->
+      | Out_deferred ->
         let* detail = Run_registry_core.Json.string_field "detail" fields in
         Ok (Deferred { detail })
-      | "raised" ->
+      | Out_raised ->
         let* detail = Run_registry_core.Json.string_field "detail" fields in
         Ok (Raised { detail })
-      | "review_cancelled" ->
+      | Out_review_cancelled ->
         let* detail = Run_registry_core.Json.string_field "detail" fields in
         Ok (Review_cancelled { detail })
-      | label -> Error (Printf.sprintf "unknown Goal review outcome %S" label)
     in
     let* () = match outcome, evaluated_verdict with
       | (Reviewed | Committed), None -> Error "reviewed or committed run requires an evaluated verdict"

@@ -120,6 +120,15 @@ let reason_to_string = function
     "the scope of the PAT does not allow " ^ Effect.to_string Effect.Manage_own_keeper
 ;;
 
+(* The two Keeper-access refusal texts, in one place. Typed channels carry
+   [Lane_addon_runtime.Policy_rejected] instead; this predicate remains
+   for the string-typed operator-control channel, whose HTTP route must
+   answer 403 for exactly these refusals and nothing else. *)
+let is_keeper_policy_message message =
+  String.equal message "caller is not authorized for this Keeper"
+  || String.equal message (reason_to_string Pat_scope_lacks_own_keeper)
+;;
+
 type request =
   { credentials : Presentation.request
   ; method_ : Authz_browser_request.method_

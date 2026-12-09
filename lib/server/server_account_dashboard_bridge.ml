@@ -79,21 +79,15 @@ let non_empty_string_field name = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
+(* Judged by the one decoder ([Sse.event_visibility]) the hub replay path
+   uses, so an observer here can never read a payload the hub would deny
+   (or the reverse) over a duplicated, laxer reading of the same fields. *)
 let lane_addons_visibility_permitted ~state caller payload =
-  match payload with
-  | `Assoc fields ->
-    (match List.assoc_opt "visibility" fields with
-     | Some (`Assoc _ as vis) ->
-       (match non_empty_string_field "kind" vis with
-        | Some "shared" -> true
-        | Some "operator" -> is_admin caller
-        | Some "keeper" ->
-          (match non_empty_string_field "keeper" vis with
-           | Some keeper -> can_read_keeper_private ~state caller ~keeper
-           | None -> false)
-        | Some _ | None -> false)
-     | Some _ | None -> false)
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+  match Sse.event_visibility payload with
+  | Sse.Shared -> true
+  | Sse.Operator_only -> is_admin caller
+  | Sse.Keeper_only keeper -> can_read_keeper_private ~state caller ~keeper
+  | Sse.Unrestricted | Sse.Invalid_visibility -> false
 ;;
 
 let board_event_type_is_board = function
@@ -156,14 +150,16 @@ let observer_event_visible_to ~state caller ~about payload =
       Server_keeper_event_readers.reads ~state caller about
     | Sse.About.Workspace ->
       (match non_empty_string_field "type" payload with
-       | Some "workspace_dataset_changed"
-         when Option.equal String.equal (non_empty_string_field "dataset" payload)
-                (Some "lane_addons") ->
-         lane_addons_visibility_permitted ~state caller payload
-       | Some
-           ( "workspace_dataset_changed"
-           | "tui_v2_dataset_changed"
-           | "workspace_message_delivery_changed" ) -> true
+       | Some "workspace_dataset_changed" ->
+           (match non_empty_string_field "dataset" payload with
+            | Some dataset ->
+                (match Sse_event.Workspace_dataset.kind_of_wire dataset with
+                 | Some kind when kind = `Lane_addons ->
+                     lane_addons_visibility_permitted ~state caller payload
+                 | Some _ -> true
+                 | None -> false)
+            | None -> false)
+       | Some ("tui_v2_dataset_changed" | "workspace_message_delivery_changed") -> true
        | Some _ | None -> false))
 ;;
 

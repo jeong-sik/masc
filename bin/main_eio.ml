@@ -3430,7 +3430,17 @@ let sandbox_install_docker_verified_cmd =
 let docker_account_access_cmd =
   let action = Arg.(value & opt (some string) None & info ["execute"] ~docv:"ACTION") in
   Cmd.v (Cmd.info "docker-account-access" ~doc:"Select ordinary-account Docker access or continue saved setup in a group session.")
-    Term.(const (fun action base_path port -> Masc_cli_docker_session.run ~action ~base_path ~port) $ action $ run_base_path $ port)
+    Term.(
+      const
+        (fun action base_path port ->
+          match action with
+          | None -> Masc_cli_docker_session.run ~action:None ~base_path ~port
+          | Some raw ->
+            (match Masc_cli_docker_session.action_of_id raw with
+             | Some action ->
+               Masc_cli_docker_session.run ~action:(Some action) ~base_path ~port
+             | None -> Masc_cli_docker_session.fail_invalid_action ()))
+        $ action $ run_base_path $ port)
 
 let docker_session_resume_cmd =
   let base = base_path in

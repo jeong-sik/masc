@@ -30,7 +30,9 @@ type config = Workspace_utils.config
     continue to encode [error_kind] as the stable string label. *)
 type error_kind = private Error_kind of string
 
-val error_kind_of_string : string -> error_kind
+val error_kind_of_string : string -> error_kind option
+(** [None] for a blank label; the trimmed label otherwise. *)
+
 val error_kind_to_string : error_kind -> string
 
 type event =

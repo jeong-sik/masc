@@ -810,7 +810,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
      [Error_occurred] event for the previously-dead ADT variant. *)
   let telemetry_error_kind =
     match failure_observation with
-    | Some _ -> Some (Telemetry_eio.error_kind_of_string "tool_failure")
+    | Some _ -> Telemetry_eio.error_kind_of_string "tool_failure"
     | None -> None
   in
   let telemetry_failure_class =
@@ -877,7 +877,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
    | Some aid ->
        let error_kind =
          if not success then
-           Some (Tool_assignment_telemetry.error_kind_of_string "tool_failure")
+           Tool_assignment_telemetry.error_kind_of_string "tool_failure"
          else None
        in
        Tool_assignment_telemetry.emit_completed

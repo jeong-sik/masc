@@ -70,11 +70,12 @@ end
     [dashboard_observation]. [Workspace_dataset_event] writes a frame's name
     with [kind_to_wire] and reads it back with [kind_of_wire], and the TUI
     decoder ([Wire_observer]) reads it the same way, so those readers have a
-    constructor to answer for every name the server can write. These readers
-    do not use this type and spell names by hand: the two visibility gates for
-    [lane_addons] ([Sse.event_visibility] and
-    [Server_account_dashboard_bridge]) and the dashboard. A name changed here
-    has to be changed in each of them. The two names of the
+    constructor to answer for every name the server can write. The two
+    visibility gates for [lane_addons] decode through [kind_of_wire] (via
+    [Sse.event_visibility], which the dashboard bridge shares), so an
+    unknown dataset name is denied there rather than spelled around; the
+    dashboard still spells names by hand. A name changed here has to be
+    changed in the dashboard. The two names of the
     [tui_v2_dataset_changed] frame are not in this type; the server and the
     TUI decoder each spell them. *)
 module Workspace_dataset : sig

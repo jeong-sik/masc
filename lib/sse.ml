@@ -338,17 +338,27 @@ type event_visibility =
 
 let event_visibility = function
   | `Assoc fields ->
-      (match List.assoc_opt "type" fields, List.assoc_opt "dataset" fields with
-       | Some (`String "workspace_dataset_changed"), Some (`String "lane_addons") ->
-           (match List.filter (fun (key, _) -> String.equal key "visibility") fields with
-            | [ _, `Assoc visibility ] ->
-                (match List.sort (fun (left, _) (right, _) -> String.compare left right) visibility with
-                 | [ "kind", `String "shared" ] -> Shared
-                 | [ "kind", `String "operator" ] -> Operator_only
-                 | [ "keeper", `String keeper; "kind", `String "keeper" ]
-                   when String.trim keeper <> "" -> Keeper_only keeper
-                 | _ -> Invalid_visibility)
-            | [] | _ :: _ :: _ | [ _, _ ] -> Invalid_visibility)
+      (match List.assoc_opt "type" fields with
+       | Some (`String "workspace_dataset_changed") ->
+           (match List.assoc_opt "dataset" fields with
+            | Some (`String dataset) ->
+                (match Sse_event.Workspace_dataset.kind_of_wire dataset with
+                 | Some kind when kind = `Lane_addons ->
+                     (match List.filter (fun (key, _) -> String.equal key "visibility") fields with
+                      | [ _, `Assoc visibility ] ->
+                          (match List.sort (fun (left, _) (right, _) -> String.compare left right) visibility with
+                           | [ "kind", `String "shared" ] -> Shared
+                           | [ "kind", `String "operator" ] -> Operator_only
+                           | [ "keeper", `String keeper; "kind", `String "keeper" ]
+                             when String.trim keeper <> "" -> Keeper_only keeper
+                           | _ -> Invalid_visibility)
+                      | [] | _ :: _ :: _ | [ _, _ ] -> Invalid_visibility)
+                 | Some _ -> Unrestricted
+                 (* A dataset name this build does not know may be a future
+                    private dataset: deny instead of delivering it as
+                    unrestricted. *)
+                 | None -> Invalid_visibility)
+            | Some _ | None -> Invalid_visibility)
        | _ -> Unrestricted)
   | _ -> Unrestricted
 

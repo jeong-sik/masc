@@ -379,11 +379,13 @@ let not_prepared ~listener_tag client_addr what =
 let sent_nothing = "sent nothing"
 
 let serve ~sw ~clock ~socket ~addr_label ~request_handler =
-  let mode = "h1" in
+  let mode = Transport_metrics.Mode_h1 in
   (* Stable listener identity: the [h1 host:port] tag lets error log lines
      name *which* listener emitted them when a process runs multiple HTTP
      servers. *)
-  let listener_tag = Printf.sprintf "%s %s" mode addr_label in
+  let listener_tag =
+    Printf.sprintf "%s %s" (Transport_metrics.listener_mode_to_string mode) addr_label
+  in
   let mark_stopped = register_listener_lifecycle ~sw ~mode in
   run_accept_loop
     ~sw
@@ -480,8 +482,10 @@ let serve_h2_connection
 
 let serve_h2 ~sw ~clock ~socket ~addr_label ~h2_request_handler ~h2_error_handler =
   let resources = shared_h2_resources () in
-  let mode = "h2" in
-  let listener_tag = Printf.sprintf "%s %s" mode addr_label in
+  let mode = Transport_metrics.Mode_h2 in
+  let listener_tag =
+    Printf.sprintf "%s %s" (Transport_metrics.listener_mode_to_string mode) addr_label
+  in
   let mark_stopped = register_listener_lifecycle ~sw ~mode in
   Log.Server.info "[%s] h2c mode activated (MASC_USE_H2=1)" listener_tag;
   run_accept_loop
@@ -516,8 +520,10 @@ let serve_h2 ~sw ~clock ~socket ~addr_label ~h2_request_handler ~h2_error_handle
     socket replays the inspected prefix to httpun-eio or h2-eio. *)
 let serve_auto ~sw ~clock ~socket ~addr_label ~request_handler ~h2_request_handler ~h2_error_handler =
   let resources = shared_h2_resources () in
-  let mode = "auto" in
-  let listener_tag = Printf.sprintf "%s %s" mode addr_label in
+  let mode = Transport_metrics.Mode_auto in
+  let listener_tag =
+    Printf.sprintf "%s %s" (Transport_metrics.listener_mode_to_string mode) addr_label
+  in
   let mark_stopped = register_listener_lifecycle ~sw ~mode in
   Log.Server.info "[%s] HTTP auto-detect mode: HTTP/1.1 + HTTP/2 h2c on same port"
     listener_tag;
@@ -697,7 +703,7 @@ let serve_tls ~sw ~clock ~socket ~addr_label ~tls ~request_handler ~h2_request_h
     ~listener_tag
     ~record_accept:(fun latency_s ->
       Https_listener_metrics.record_accept ();
-      Transport_metrics.record_http_accept_latency ~mode:"tls" latency_s)
+      Transport_metrics.record_http_accept_latency ~mode:Transport_metrics.Mode_tls latency_s)
     ~record_accept_error:(fun error -> Https_listener_metrics.record_accept_error ~error)
     ~record_closed:Https_listener_metrics.record_connection_closed
     ~on_stop:Https_listener_metrics.record_stopped

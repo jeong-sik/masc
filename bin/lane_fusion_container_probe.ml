@@ -37,14 +37,32 @@ let owned_instances snapshot = list "instances" snapshot |> List.map (text "inst
 let package root id = Lane_addon_manifest.load ~path:(Filename.concat root ("addons/" ^ id ^ "/lane.toml"))
   |> Result.map_error Lane_addon_manifest.error_to_string |> require
 let model_value row = List.assoc_opt "computation" row.T.fields
+type computation_status = Answered | Failed_status
+
+let computation_status_of_string = function
+  | "answered" -> Some Answered
+  | "host_error" | "outcome_unknown" | "invalid_response" -> Some Failed_status
+  | _ -> None
+
 let answered row = match model_value row with
   | Some (`Assoc fields) -> (match List.assoc_opt "status" fields with
-      | Some (`String "answered") -> true
-      | Some (`String ("host_error" | "outcome_unknown" | "invalid_response")) -> false
+      | Some (`String s) -> (match computation_status_of_string s with
+          | Some Answered -> true
+          | Some Failed_status -> false
+          | None -> failwith "invalid computation status in retained output")
       | Some _ | None -> failwith "invalid computation status in retained output")
   | Some _ | None -> false
 
 type provider = Panel_a | Panel_b | Judge
+
+type probe_role = Panel | Judge
+
+let probe_role_to_string = function Panel -> "panel" | Judge -> "judge"
+
+let probe_role_of_string = function
+  | "panel" -> Some Panel
+  | "judge" -> Some Judge
+  | _ -> None
 let installation_id = function Panel_a -> "panel-a" | Panel_b -> "panel-b" | Judge -> "judge"
 let actual_model = function Panel_a -> "synthetic-panel-a-model" | Panel_b -> "synthetic-panel-b-model" | Judge -> "synthetic-judge-model"
 let answer_text = function
@@ -283,15 +301,16 @@ let run ~repo_root ~output_dir ~head_sha =
               name (Filename.concat repo_root ("addons/" ^ manifest ^ "/lane.toml")) binding); path in
           let compute role name sources = Printf.sprintf
             "analysis_id=\"container-analysis\"\nrole=%S\nprompt=\"Compare the retained inputs\"\ninstructions=%S\nmax_tokens=%d\ntemperature=0.25\nmodel_route=%S\nsources=%s"
-            role ("Qualification " ^ name ^ "; preserve the original evidence")
-            (if role="judge" then 51 else 37) name sources in
+            (probe_role_to_string role)
+            ("Qualification " ^ name ^ "; preserve the original evidence")
+            (match role with Judge -> 51 | Panel -> 37) name sources in
           let edge source installation output = Printf.sprintf
             "{source_id=%S,kind=\"lane_output\",installation_id=%S,output_id=%S,selection=\"latest_completed\"}"
             source installation output in
           let paths = [
-            declare "panel-a" "fusion-compute" (compute "panel" "panel-a" (Printf.sprintf "[{source_id=\"project\",kind=\"snapshot_file\",path=%S}]" source_path));
-            declare "panel-b" "fusion-compute" (compute "panel" "panel-b" (Printf.sprintf "[{source_id=\"project\",kind=\"snapshot_file\",path=%S}]" source_path));
-            declare "judge" "fusion-compute" (compute "judge" "judge" ("[" ^ edge "panel-a" "panel-a" "result" ^ "," ^ edge "panel-b" "panel-b" "result" ^ "]"));
+            declare "panel-a" "fusion-compute" (compute Panel "panel-a" (Printf.sprintf "[{source_id=\"project\",kind=\"snapshot_file\",path=%S}]" source_path));
+            declare "panel-b" "fusion-compute" (compute Panel "panel-b" (Printf.sprintf "[{source_id=\"project\",kind=\"snapshot_file\",path=%S}]" source_path));
+            declare "judge" "fusion-compute" (compute Judge "judge" ("[" ^ edge "panel-a" "panel-a" "result" ^ "," ^ edge "panel-b" "panel-b" "result" ^ "]"));
             declare "report" "fusion-report" ("sources=[" ^ edge "judge" "judge" "result" ^ "]")] in
           ignore (require (R.reconcile_configuration ~config ~directory));
           let await f = let rec loop () = match f (snapshot ()) with
@@ -306,7 +325,7 @@ let run ~repo_root ~output_dir ~head_sha =
           ensure !released "two panel HTTP calls did not overlap at the barrier";
           ensure (List.length !http_receipts=3) "qualification expected two panel calls and one Judge call";
           let report_fields = `Assoc row.fields in
-          ensure ((member "computation" report_fields |> text "role")="judge") "report is not the Judge result";
+          ensure (probe_role_of_string (member "computation" report_fields |> text "role") = Some Judge) "report is not the Judge result";
           ensure ((member "computation" report_fields |> text "model")=actual_model Judge) "report lost the responding Judge model";
           ensure (String_util.contains_substring (text "body" report_fields) (answer_text Judge)) "report lost the Judge free text";
           let current = snapshot () in
@@ -367,7 +386,7 @@ let run ~repo_root ~output_dir ~head_sha =
               let record = Yojson.Safe.from_string bytes in
               ensure (text "kind" record="model_" ^ kind) "model evidence has a different kind";
               ensure (text "instance_id" record=id) "model evidence belongs to another worker";
-              if kind="outcome" then ensure (text "status" record="answered"
+              if kind="outcome" then ensure (computation_status_of_string (text "status" record) = Some Answered
                 && (member "response" record |> text "model")=actual_model provider) "model outcome lost the actual provider response";
               installation_id provider ^ "/" ^ kind,reference,bytes) ["request";"outcome"]) [Panel_a;Panel_b;Judge] in
           let snapshot_bytes = In_channel.with_open_bin source_path In_channel.input_all in

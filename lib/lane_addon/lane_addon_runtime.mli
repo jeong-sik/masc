@@ -8,7 +8,14 @@ type operation = Attach | Inspect | Observe | Detach | Retain | Slice | Evidence
     (files for the Keeper an earlier cleanup moved stay in the store's
     [kept-files]), and its declaration may start a new instance. Any other caller, state or
     authority is refused without a change. *)
-type error = Request_rejected of string | Runtime_failed of string
+type error =
+  | Request_rejected of string
+  | Policy_rejected of string
+      (** A Keeper-access refusal ([Keeper_access] denied or PAT lacks the
+          keeper). Carried as its own constructor so classifiers never
+          re-derive policy from the rendered message: tool results map it
+          to [Policy_rejection] and HTTP to 403 exactly here. *)
+  | Runtime_failed of string
 val error_to_string : error -> string
 val register_delivery_handler :
   (config:Workspace.config -> caller:string -> keeper_caller:Keeper_access.caller ->

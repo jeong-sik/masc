@@ -1267,10 +1267,10 @@ let test_verification_runs_query () =
     }
   in
   Vrr.register_running reg ~verification_id:"gql-vr-running"
-    ~task_id:"task-r" ~producer:"keeper-a" ~authority_kind:"system_llm_agent"
+    ~task_id:"task-r" ~producer:"keeper-a" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:"verifier-1" ~started_at:1700000001.0;
   Vrr.register_running reg ~verification_id:"gql-vr-infra-prep"
-    ~task_id:"task-p" ~producer:"keeper-b" ~authority_kind:"system_llm_agent"
+    ~task_id:"task-p" ~producer:"keeper-b" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:"verifier-2" ~started_at:1700000002.0;
   Vrr.mark_completed reg ~verification_id:"gql-vr-infra-prep"
     ~outcome:
@@ -1283,7 +1283,7 @@ let test_verification_runs_query () =
       ]
     ~evaluator_runtime:"codex:gpt-5" ~elapsed_s:3.25 ();
   Vrr.register_running reg ~verification_id:"gql-vr-infra-lookup"
-    ~task_id:"task-l" ~producer:"keeper-c" ~authority_kind:"system_llm_agent"
+    ~task_id:"task-l" ~producer:"keeper-c" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:"verifier-3" ~started_at:1700000003.0;
   Vrr.mark_completed reg ~verification_id:"gql-vr-infra-lookup"
     ~outcome:
@@ -2868,7 +2868,7 @@ let test_node_resolves_task_verification_run_keeper_group_and_auth () =
   let module Vrr = Masc.Verification_run_registry in
   let reg = Vrr.global () in
   Vrr.register_running reg ~verification_id:"node-vr-1" ~task_id:"node-task-1"
-    ~producer:"keeper-a" ~authority_kind:"system_llm_agent"
+    ~producer:"keeper-a" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:"verifier-1" ~started_at:1700000100.0;
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   mkdir_p keepers_dir;
@@ -3028,10 +3028,10 @@ let test_cross_entity_edges_and_per_request_memoization () =
   let module Vrr = Masc.Verification_run_registry in
   let vreg = Vrr.global () in
   Vrr.register_running vreg ~verification_id:"eg-vr-1" ~task_id:"eg-task-1"
-    ~producer:"eg-keeper" ~authority_kind:"system_llm_agent"
+    ~producer:"eg-keeper" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:"verifier-1" ~started_at:1700001001.0;
   Vrr.register_running vreg ~verification_id:"eg-vr-2" ~task_id:"eg-task-2"
-    ~producer:"eg-keeper" ~authority_kind:"system_llm_agent"
+    ~producer:"eg-keeper" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:"verifier-2" ~started_at:1700001002.0;
   let module Gvrr = Masc.Goal_verification_run_registry in
   let gvreg = Gvrr.global () in

@@ -7,12 +7,18 @@ type config = Workspace_utils.config
 (** Tool-call error classification labels. *)
 type error_kind = Error_kind of string
 
-let error_kind_of_string value = Error_kind value
+let error_kind_of_string value =
+  let trimmed = String.trim value in
+  if String.equal trimmed "" then None else Some (Error_kind trimmed)
+
 let error_kind_to_string (Error_kind value) = value
 let error_kind_to_yojson kind = `String (error_kind_to_string kind)
 
 let error_kind_of_yojson = function
-  | `String value -> Ok (error_kind_of_string value)
+  | `String value ->
+      (match error_kind_of_string value with
+       | Some kind -> Ok kind
+       | None -> Error "Telemetry_eio.error_kind: blank label")
   | json ->
       Error
         (Printf.sprintf "Telemetry_eio.error_kind: expected string, got %s"
@@ -348,11 +354,8 @@ let nonempty_opt value =
       if trimmed = "" then None else Some trimmed
   | None -> None
 
-let nonempty_error_kind_opt value =
-  match value with
-  | Some kind ->
-      let trimmed = String.trim (error_kind_to_string kind) in
-      if trimmed = "" then None else Some (error_kind_of_string trimmed)
+let nonempty_error_kind_opt = function
+  | Some kind -> error_kind_of_string (error_kind_to_string kind)
   | None -> None
 
 let track_tool_called ?fs config ~tool_name ~success ~duration_ms ?agent_id

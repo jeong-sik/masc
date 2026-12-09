@@ -300,6 +300,26 @@ type external_event = {
           reader function admits it; a publication input gets every topic. *)
 }
 
+type event_visibility =
+  | Unrestricted
+  | Shared
+  | Operator_only
+  | Keeper_only of string
+  | Invalid_visibility
+(** The visibility a payload itself declares. [Invalid_visibility] is a
+    deny: the payload claimed a restriction this build cannot read. *)
+
+val event_visibility : Yojson.Safe.t -> event_visibility
+(** Decode a payload's declared visibility. A [workspace_dataset_changed]
+    frame naming the [lane_addons] dataset must carry exactly one
+    well-formed visibility object, judged strictly (extra or missing
+    fields are [Invalid_visibility]). A frame naming a dataset this build
+    does not know is also [Invalid_visibility]: it may be a future private
+    dataset, and delivering it as unrestricted would leak it. Every other
+    payload is [Unrestricted]. This is the one decoder both delivery
+    paths (hub replay and the account-dashboard observer bridge) judge
+    by, so the two can never disagree about a payload. *)
+
 val subscribe_publication_inputs :
   ?observer_instance_id:string ->
   (external_event -> unit) -> (unit -> unit)

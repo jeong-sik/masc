@@ -159,10 +159,10 @@ val set_turn_context :
   ?turn:int ->
   ?keeper_turn_id:int ->
   ?task_id:string ->
-  ?sandbox_profile:string ->
+  ?sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile ->
   ?sandbox_root:string ->
   ?sandbox_roots:string list ->
-  ?network_mode:string ->
+  ?network_mode:Keeper_types_profile_sandbox.network_mode ->
   ?runtime_profile:string ->
   ?answer_source_ids:string list ->
   unit ->

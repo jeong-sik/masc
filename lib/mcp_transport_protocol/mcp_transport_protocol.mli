@@ -275,6 +275,60 @@ val request_supports_form_elicitation : Yojson.Safe.t option -> bool
 (** A declared [elicitation.form] object or the protocol's empty shorthand
     supports the form mode. URL-only or malformed declarations do not. *)
 
+module Method : sig
+  (** The closed vocabulary of JSON-RPC method names this server admits,
+      dispatches or gates on, decoded once from the wire string. A name
+      outside the vocabulary is [Unknown] carrying the raw word; the
+      permission predicates below answer [false] for it, so a method this
+      build does not know is never admitted by a set it was not named in.
+      Adding a method here is a compile error at every predicate until
+      each one judges it. *)
+
+  type t =
+    | Initialize
+    | Notifications_cancelled
+    | Notifications_initialized
+    | Ping
+    | Server_discover
+    | Subscriptions_listen
+    | Tools_call
+    | Tools_list
+    | Resources_list
+    | Resources_read
+    | Resources_subscribe
+    | Resources_unsubscribe
+    | Prompts_get
+    | Prompts_list
+    | Logging_set_level
+    | Tasks_cancel
+    | Tasks_get
+    | Tasks_list
+    | Tasks_result
+    | Skills_get
+    | Skills_list
+    | Unknown of string
+
+  val of_string : string -> t
+  val to_string : t -> string
+  val removed_from_stateless_protocol : t -> bool
+  (** Methods the stateless revision removed (initialize, the initialized
+      notification, ping, resource subscriptions, setLevel). *)
+
+  type continuation_kind =
+    | Tools_call_continuation
+    | Other_continuation
+    | Not_continuation
+  (** Whether a method may carry a resumable continuation at all. *)
+
+  val continuation_kind : t -> continuation_kind
+  val is_async_request : t -> bool
+  (** Methods the stdio loop serves through its async request path. *)
+  val is_seat_allowed : t -> bool
+  (** Methods reachable through the seat door. *)
+  val is_modern_only : t -> bool
+  (** Methods that require stateless protocol metadata of themselves. *)
+end
+
 val classify_request_protocol :
   require_stateless:bool -> method_:string -> params:Yojson.Safe.t option ->
   (request_protocol, request_protocol_error) result

@@ -16,7 +16,15 @@ let test_rank_contract () =
 let test_max_string_canonicalizes_through_ssot () =
   check string "stronger right" "timeout" (Health_status.max_string "warning" "timeout");
   check string "tie keeps left canonical" "blocked" (Health_status.max_string "blocked" "error");
-  check string "unknown beats ok" "unknown" (Health_status.max_string "ok" "new_status")
+  (* An undeclared word is not the explicit "unknown": it is preserved
+     verbatim as [Unrecognized] at the worst rank, so a future grade reads
+     as itself and outranks ok instead of folding to "unknown". *)
+  check string "unrecognized word beats ok and keeps its spelling" "new_status"
+    (Health_status.max_string "ok" "new_status");
+  check string "explicit unknown stays unknown" "unknown"
+    (Health_status.max_string "ok" "unknown");
+  check int "unrecognized ranks with the worst rung" 3
+    (Health_status.rank (Health_status.of_string "brand_new_word"))
 
 (* Every status word the producers in #27560 emit. `of_string_opt` answering
    [None] means that module speaks a vocabulary this type never declared, so

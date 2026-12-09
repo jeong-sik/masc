@@ -737,7 +737,7 @@ let test_binary_lookup_failures_survive_observation_replay () =
   let registry = Registry.create ~path:journal () in
   let verification_id = "vrf-binary-lookups" in
   Registry.register_running registry ~verification_id ~task_id:"task-binary"
-    ~producer:producer_name ~authority_kind:"system_llm_agent"
+    ~producer:producer_name ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:"verifier_exact" ~started_at:1.0;
   let fixtures =
     [ "unsupported.bin", "\000\255\147\140" ]

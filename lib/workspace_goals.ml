@@ -170,10 +170,19 @@ let parse_expected_verification args =
     let open Result.Syntax in
     let* () = Json_util.reject_unknown_fields ~surface:"expected_verification"
         ~allowed:["phase"; "criterion_revision"; "request_id"] fields in
-    let* phase = match List.assoc_opt "phase" fields with
-      | Some (`String "executing") -> Ok Expect_executing
-      | Some (`String "verifying") -> Ok Expect_verifying
-      | None | Some _ -> Error "expected_verification.phase must be executing or verifying" in
+    let* phase =
+      match List.assoc_opt "phase" fields with
+      | Some (`String raw) ->
+        (match Goal_phase.parse raw with
+         | Some Goal_phase.Executing -> Ok Expect_executing
+         | Some Goal_phase.Verifying -> Ok Expect_verifying
+         | Some
+             (Goal_phase.Awaiting_confirmation | Goal_phase.Completed
+             | Goal_phase.Dropped | Goal_phase.Paused _ | Goal_phase.Blocked _)
+           | None ->
+           Error "expected_verification.phase must be executing or verifying")
+      | None | Some _ -> Error "expected_verification.phase must be executing or verifying"
+    in
     let* criterion_revision = Json_util.require_field_string
         ~surface:"expected_verification" "criterion_revision" fields in
     let* request_id = match List.assoc_opt "request_id" fields with

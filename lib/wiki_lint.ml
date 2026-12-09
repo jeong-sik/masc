@@ -55,39 +55,74 @@ type finding =
       ; missing : int
       }
 
-let kind = function
-  | Broken_link _ -> "broken_link"
-  | Unsupported_link _ -> "unsupported_link"
-  | Broken_media_embed _ -> "broken_media_embed"
-  | Broken_wiki_embed _ -> "broken_wiki_embed"
-  | Broken_artifact_embed _ -> "broken_artifact_embed"
-  | Invalid_embed _ -> "invalid_embed"
-  | Unsupported_embed _ -> "unsupported_embed"
-  | Orphan _ -> "orphan"
-  | Orphan_unconfirmed _ -> "orphan_unconfirmed"
-  | Missing_sources _ -> "missing_sources"
-  | Hearsay_only _ -> "hearsay_only"
-  | Unreadable_page _ -> "unreadable_page"
-  | Revision_log_gap _ -> "revision_log_gap"
-  | Revision_log_hole _ -> "revision_log_hole"
+type kind =
+  | Broken_link_kind
+  | Unsupported_link_kind
+  | Broken_media_embed_kind
+  | Broken_wiki_embed_kind
+  | Broken_artifact_embed_kind
+  | Invalid_embed_kind
+  | Unsupported_embed_kind
+  | Orphan_kind
+  | Orphan_unconfirmed_kind
+  | Missing_sources_kind
+  | Hearsay_only_kind
+  | Unreadable_page_kind
+  | Revision_log_gap_kind
+  | Revision_log_hole_kind
+
+let kind_of_finding = function
+  | Broken_link _ -> Broken_link_kind
+  | Unsupported_link _ -> Unsupported_link_kind
+  | Broken_media_embed _ -> Broken_media_embed_kind
+  | Broken_wiki_embed _ -> Broken_wiki_embed_kind
+  | Broken_artifact_embed _ -> Broken_artifact_embed_kind
+  | Invalid_embed _ -> Invalid_embed_kind
+  | Unsupported_embed _ -> Unsupported_embed_kind
+  | Orphan _ -> Orphan_kind
+  | Orphan_unconfirmed _ -> Orphan_unconfirmed_kind
+  | Missing_sources _ -> Missing_sources_kind
+  | Hearsay_only _ -> Hearsay_only_kind
+  | Unreadable_page _ -> Unreadable_page_kind
+  | Revision_log_gap _ -> Revision_log_gap_kind
+  | Revision_log_hole _ -> Revision_log_hole_kind
+
+let kind_to_string = function
+  | Broken_link_kind -> "broken_link"
+  | Unsupported_link_kind -> "unsupported_link"
+  | Broken_media_embed_kind -> "broken_media_embed"
+  | Broken_wiki_embed_kind -> "broken_wiki_embed"
+  | Broken_artifact_embed_kind -> "broken_artifact_embed"
+  | Invalid_embed_kind -> "invalid_embed"
+  | Unsupported_embed_kind -> "unsupported_embed"
+  | Orphan_kind -> "orphan"
+  | Orphan_unconfirmed_kind -> "orphan_unconfirmed"
+  | Missing_sources_kind -> "missing_sources"
+  | Hearsay_only_kind -> "hearsay_only"
+  | Unreadable_page_kind -> "unreadable_page"
+  | Revision_log_gap_kind -> "revision_log_gap"
+  | Revision_log_hole_kind -> "revision_log_hole"
 ;;
 
 let all_kinds =
-  [ "broken_link"
-  ; "unsupported_link"
-  ; "broken_media_embed"
-  ; "broken_wiki_embed"
-  ; "broken_artifact_embed"
-  ; "invalid_embed"
-  ; "unsupported_embed"
-  ; "orphan"
-  ; "orphan_unconfirmed"
-  ; "missing_sources"
-  ; "hearsay_only"
-  ; "unreadable_page"
-  ; "revision_log_gap"
-  ; "revision_log_hole"
+  [ Broken_link_kind
+  ; Unsupported_link_kind
+  ; Broken_media_embed_kind
+  ; Broken_wiki_embed_kind
+  ; Broken_artifact_embed_kind
+  ; Invalid_embed_kind
+  ; Unsupported_embed_kind
+  ; Orphan_kind
+  ; Orphan_unconfirmed_kind
+  ; Missing_sources_kind
+  ; Hearsay_only_kind
+  ; Unreadable_page_kind
+  ; Revision_log_gap_kind
+  ; Revision_log_hole_kind
   ]
+
+let kind_of_string label =
+  List.find_opt (fun k -> String.equal (kind_to_string k) label) all_kinds
 ;;
 
 let subject = function
@@ -169,7 +204,10 @@ let compare_finding_payload left right =
       | Unreadable_page _
       | Revision_log_gap _
       | Revision_log_hole _ )
-    , _ ) -> String.compare (kind left) (kind right)
+    , _ ) ->
+      String.compare
+        (kind_to_string (kind_of_finding left))
+        (kind_to_string (kind_of_finding right))
 ;;
 
 let compare_findings left right =
@@ -177,7 +215,11 @@ let compare_findings left right =
   | 0 ->
     (match Int.compare (line_of left) (line_of right) with
      | 0 ->
-       (match String.compare (kind left) (kind right) with
+       (match
+          String.compare
+            (kind_to_string (kind_of_finding left))
+            (kind_to_string (kind_of_finding right))
+        with
         | 0 -> compare_finding_payload left right
         | order -> order)
      | order -> order)
@@ -353,7 +395,9 @@ let run ?media_exists ?artifact_exists graph ~log =
 
 let counts findings =
   List.map
-    (fun name ->
-       name, List.length (List.filter (fun finding -> String.equal (kind finding) name) findings))
+    (fun kind ->
+       ( kind
+       , List.length
+           (List.filter (fun finding -> kind_of_finding finding = kind) findings) ))
     all_kinds
 ;;

@@ -47,7 +47,7 @@ let register t ~verification_id ~started_at =
     ~verification_id
     ~task_id:"task-concurrent"
     ~producer:"keeper-beta-agent"
-    ~authority_kind:"system_llm_agent"
+    ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:("system-llm-agent-" ^ verification_id)
     ~started_at
 ;;

@@ -931,7 +931,7 @@ let test_lane_run_statuses_roundtrip () =
       verification_id;
       task_id = "task-9";
       producer = "keeper-test";
-      authority_kind = "system_llm";
+      authority_kind = Verification.System_llm_agent_kind;
       authority_actor = "verifier";
       started_at;
       status;

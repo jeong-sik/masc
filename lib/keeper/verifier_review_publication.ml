@@ -49,7 +49,7 @@ let validate_execution_fields ~original ~result (row:R.run) =
   let* () = if row.verification_id=V.verification_id original
       && row.task_id=request.AR.task_id && row.producer=request.agent_name
       && row.authority_actor=Masc_domain.completion_authority_actor authority
-      && row.authority_kind=Masc_domain.completion_authority_kind authority
+      && row.authority_kind=R.authority_kind_of_completion_authority authority
     then Ok () else Error "review observer registration differs from its original" in
   match row.status with
   | R.Completed {outcome; evaluator_runtime; _}

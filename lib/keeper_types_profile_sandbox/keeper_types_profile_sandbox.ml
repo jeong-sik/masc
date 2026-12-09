@@ -49,21 +49,6 @@ module Sandbox_profile_tla = struct
 
   let all_states = List.map profile_of_laws Laws.all_sandbox_profiles
   let all_symbols = List.map to_tla_symbol all_states
-  let terminal_symbols = []
-  let active_symbols = []
-  let idle_symbols = []
-
-  let is_terminal = function
-    | Docker | Micro_vm | Remote_ssh -> false
-  ;;
-
-  let is_active = function
-    | Docker | Micro_vm | Remote_ssh -> false
-  ;;
-
-  let is_idle = function
-    | Docker | Micro_vm | Remote_ssh -> false
-  ;;
 end
 (** Dispatch symbols for {!sandbox_profile}. Kept in a submodule so the
     [to_tla_symbol] / [all_symbols] / [all_states] names cannot be shadowed
@@ -106,21 +91,6 @@ let to_tla_symbol = function
 
 let all_states = List.map network_mode_of_laws Laws.all_network_modes
 let all_symbols = List.map to_tla_symbol all_states
-let terminal_symbols = []
-let active_symbols = []
-let idle_symbols = []
-
-let is_terminal = function
-  | Network_none | Network_inherit | Network_policy -> false
-;;
-
-let is_active = function
-  | Network_none | Network_inherit | Network_policy -> false
-;;
-
-let is_idle = function
-  | Network_none | Network_inherit | Network_policy -> false
-;;
 
 let sandbox_profile_to_string = Keeper_sandbox_config.sandbox_profile_to_string
 

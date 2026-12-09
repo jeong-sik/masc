@@ -421,10 +421,17 @@ type reference_scan_context =
   { route : route_scan_context
   ; history_media : bool
   ; official : official_scan_context
+  ; record_kind_is_receipt : string -> bool
   }
 
+(* The default context recognizes no receipt kinds: receipt payload fields
+   stay scanned (their blobs stay live) unless a scope injects the keeper
+   layer's recognizer. Fail-closed by construction. *)
 let durable_context =
-  { route = Durable_value; history_media = true; official = Other_value }
+  { route = Durable_value
+  ; history_media = true
+  ; official = Other_value
+  ; record_kind_is_receipt = (fun _ -> false) }
 ;;
 
 let exact_fields names fields =
@@ -499,7 +506,7 @@ let history_tool_payload_fields fields =
   | Some (Error _) | None -> []
 ;;
 
-let tool_receipt_payload_fields fields =
+let tool_receipt_payload_fields ~record_kind_is_receipt fields =
   (* Keeper_tool_call_log.log_call writes this input/output projection beside
      typed outcomes and evidence. Its arbitrary input, execution_evidence, and
      route_evidence status projections own no history media, regardless of the
@@ -519,8 +526,8 @@ let tool_receipt_payload_fields fields =
      && List.mem_assoc "input" fields && List.mem_assoc "runtime_contract" fields
      && output_valid
      && (match string_field "record_kind" fields with
-         | Some ("tool_call" | "composition_run" | "lifecycle_event") -> true
-         | Some _ | None -> false)
+         | Some kind -> record_kind_is_receipt kind
+         | None -> false)
   then ["input"; "execution_evidence"; "route_evidence"] else []
 ;;
 
@@ -587,6 +594,7 @@ let child_reference_scan_context context fields payload_fields key =
   { route = child_route_scan_context context.route key
   ; history_media = context.history_media && not (List.mem key payload_fields)
   ; official
+  ; record_kind_is_receipt = context.record_kind_is_receipt
   }
 ;;
 
@@ -718,7 +726,8 @@ let rec references_in_json
        let payload_fields =
          if not context.history_media then []
          else history_tool_payload_fields fields @ captured_tool_payload_fields fields
-              @ tool_receipt_payload_fields fields
+              @ tool_receipt_payload_fields
+                  ~record_kind_is_receipt:context.record_kind_is_receipt fields
               @ tool_result_payload_fields ~tool_result_source json
               @ (match context.official with
                  | Official_blocks when official_tool_result fields -> ["structured_content"]
@@ -739,7 +748,7 @@ let rec references_in_json
     Ok references
 ;;
 
-let references_in_file ~mode ~ownership_root path =
+let references_in_file ?context ~mode ~ownership_root path =
   match Fs_compat.load_owned_regular_file ~ownership_root path with
   | Error error ->
     Error
@@ -759,6 +768,7 @@ let references_in_file ~mode ~ownership_root path =
           ~base_path:ownership_root ~path in
       references_in_json
         ~mode
+        ?context
         ?tool_result_source
         ~path
         ~line:1
@@ -776,6 +786,7 @@ let references_in_file ~mode ~ownership_root path =
                   else try
                     references_in_json
                       ~mode
+                      ?context
                       ~path
                       ~line:line_number
                       references
@@ -1095,6 +1106,7 @@ type scope =
   ; config_keepers_dir : base_path:string -> string
   ; config_keepers : entry list
   ; derived : derived_name list
+  ; record_kind_is_receipt : string -> bool
   }
 
 (* Where blob references live, as data. Every durable consumer writes under
@@ -1481,7 +1493,7 @@ let scan_tree_references ~mode ~base_path ~root =
                 scan_entry read_file (Filename.concat path name) current))
            (Ok references)
   in
-  scan_directory (references_in_file ~mode) root Live_reference_set.empty
+  scan_directory (references_in_file ~mode ~context:durable_context) root Live_reference_set.empty
 ;;
 
 let live_sha256s_in_tree ~base_path ~root =
@@ -1642,8 +1654,11 @@ let scan_live_references ~mode ~base_path ~scope =
                 scan_entry read_file (Filename.concat path name) current))
            (Ok references)
   in
+  let context =
+    { durable_context with record_kind_is_receipt = scope.record_kind_is_receipt }
+  in
   let scan_source references = function
-    | Tree_source root -> scan_directory (references_in_file ~mode) root references
+    | Tree_source root -> scan_directory (references_in_file ~mode ~context) root references
     | Payload_tree_source root -> scan_directory (references_in_payload_file ~mode) root references
     | Request_records_source root -> scan_directory references_in_request_record root references
     | Optional_file path ->
@@ -1651,7 +1666,7 @@ let scan_live_references ~mode ~base_path ~scope =
        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok references
        | exception Unix.Unix_error (code, fn, arg) ->
          Error (Durable_source_stat_failed { path; reason = unix_reason fn arg code })
-       | _ -> scan_entry (references_in_file ~mode) path references)
+       | _ -> scan_entry (references_in_file ~mode ~context) path references)
   in
   let open Result.Syntax in
   let* workspace =

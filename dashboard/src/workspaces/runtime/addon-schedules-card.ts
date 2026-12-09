@@ -16,7 +16,7 @@ import { pushShellToast } from '../../shell/shell-state'
 import { scheduleCancelFailure } from '../work/schedule-cancel-failure'
 import {
   decodeSchedulesResponse,
-  isTerminalSchedule,
+  isActiveScheduleStatus,
   laneSchedulePagePath,
   runStatus,
   scheduleKey,
@@ -847,7 +847,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                 const lastRun = row.lastWake === null ? null : runStatus(row.lastWake, row.queueStatus)
                 const actionSummary = formatActionSummary(row)
                 const editable = canEditLaneSchedule(row)
-                const cancellable = !isTerminalSchedule(row.status)
+                const cancellable = isActiveScheduleStatus(row.status)
                 const running = row.status === 'running'
                 return html`
                   <div

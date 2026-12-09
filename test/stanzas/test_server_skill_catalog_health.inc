@@ -6,6 +6,7 @@
  (libraries
   alcotest
   masc_server
+  masc.masc_types
   masc.skill_snapshot
   masc.skill_config
   masc.string_util

@@ -36,8 +36,8 @@ type fact_history =
 
 type retained_fact_event =
   { target : string
-  ; scope : string
-  ; previous_scope : string option
+  ; scope : scope
+  ; previous_scope : scope option
   ; event : fact_history_event
   }
 
@@ -176,8 +176,10 @@ let insert_fact_history_row db { target; scope; previous_scope; event } =
             ; INT (Int64.of_int event.seq)
             ; INT (Int64.of_int event.revision)
             ; TEXT event.claim
-            ; TEXT scope
-            ; text_opt previous_scope
+            ; TEXT (scope_to_string scope)
+            ; Option.fold ~none:Sqlite3.Data.NULL
+                ~some:(fun value -> Sqlite3.Data.TEXT (scope_to_string value))
+                previous_scope
             ; TEXT (lifecycle_to_string event.lifecycle)
             ; TEXT (history_action_to_string event.action)
             ; TEXT event.actor
@@ -208,7 +210,7 @@ let retained_fact_history_row stmt =
        let consistent = match kind, previous with
          | Fact_upserted, _ -> true
          | Fact_lifecycle_changed, Some prior ->
-           String.equal prior.version_scope current.version_scope
+           prior.version_scope = current.version_scope
            && String.equal prior.version_text current.version_text
            && Result.is_ok (transition_lifecycle ~from:prior.version_lifecycle ~to_:current.version_lifecycle)
          | Fact_lifecycle_changed, None | (Edge_added | Index_upserted | Digest_committed), _ -> false
@@ -599,12 +601,15 @@ let decode_fact_row stmt =
   let claim = Sqlite3.column_text stmt 1 in
   let cat_raw = Sqlite3.column_text stmt 2 in
   let facets_raw = Sqlite3.column_text stmt 3 in
-  let scope = Sqlite3.column_text stmt 4 in
+  let scope_raw = Sqlite3.column_text stmt 4 in
   let prov_raw = Sqlite3.column_text stmt 5 in
   let life_raw = Sqlite3.column_text stmt 6 in
   let revision = Sqlite3.column_int stmt 7 in
   let created_seq = Sqlite3.column_int stmt 8 in
   let updated_seq = Sqlite3.column_int stmt 9 in
+  let* scope =
+    scope_of_string scope_raw |> Result.map_error (fun e -> Invalid_state e)
+  in
   let* category =
     match Types.category_of_string cat_raw with
     | Some c -> Ok c
@@ -920,7 +925,15 @@ let search_fts ~base_path ~query ~limit =
             min max_sql_scan_candidates (max 200 (limit * 20))
           in
           let is_hidden_private_fts_row ~entry_type ~title =
-            String.equal entry_type "world_fact" && is_private_scope title
+            (* The FTS title of a world_fact row is its stored scope string.
+               Decode it the same way rows are decoded; a title that does
+               not decode hides the row fail-closed rather than leaking an
+               unreadable private scope into search results. *)
+            String.equal entry_type "world_fact"
+            &&
+            match scope_of_string title with
+            | Ok scope -> is_private_scope scope
+            | Error _ -> true
           in
           match trigram_terms, short_terms with
           | [], [] -> Ok []
@@ -1560,8 +1573,19 @@ let archived_fact_history_rows db ~has_sources (capture : captured_fact_version)
     Sqlite3.Data.[TEXT capture.fact_id; INT (Int64.of_int capture.updated_seq);
                   INT (Int64.of_int nearby_fact_history_rows)]
     (fun stmt ->
-      let scope = Sqlite3.column_text stmt 3 in
-      let* previous_scope = optional_history_text stmt 4 in
+      let scope_raw = Sqlite3.column_text stmt 3 in
+      let* scope =
+        scope_of_string scope_raw |> Result.map_error (fun e -> Invalid_state e)
+      in
+      let* previous_scope_raw = optional_history_text stmt 4 in
+      let* previous_scope =
+        match previous_scope_raw with
+        | None -> Ok None
+        | Some raw ->
+            (match scope_of_string raw with
+             | Ok decoded -> Ok (Some decoded)
+             | Error e -> Error (Invalid_state e))
+      in
       if not (event_is_public ~scope ~previous_scope) then Ok None
       else
         let seq = Sqlite3.column_int stmt 0 in
@@ -1681,8 +1705,19 @@ let promotion_writer_on_db db ~can_read_source ~coordinates =
       WHERE fact_id = ?1 AND seq = ?2|}
     coordinates
     (fun stmt ->
-       let scope = Sqlite3.column_text stmt 0 in
-       let* previous_scope = optional_history_text stmt 1 in
+       let* scope =
+         scope_of_string (Sqlite3.column_text stmt 0)
+         |> Result.map_error (fun e -> Invalid_state e)
+       in
+       let* previous_scope_raw = optional_history_text stmt 1 in
+       let* previous_scope =
+         match previous_scope_raw with
+         | None -> Ok None
+         | Some raw ->
+             (match scope_of_string raw with
+              | Ok decoded -> Ok (Some decoded)
+              | Error e -> Error (Invalid_state e))
+       in
        let* writer = optional_history_text stmt 2 in
        match writer with
        | Some keeper_id
@@ -1748,13 +1783,13 @@ let fact_matches_incoming
   String.equal prev.claim claim
   && String.equal (Types.category_to_string prev.category) (Types.category_to_string category)
   && List.equal String.equal (List.sort_uniq String.compare prev.facets) sorted_facets
-  && String.equal prev.scope scope
+  && prev.scope = scope
   && String.equal (Yojson.Safe.to_string (provenance_to_json prev.provenance)) prov_json
   && prev.lifecycle = lifecycle
 ;;
 
 let validate_upsert_fields ~scope ~claim ~facets =
-  let* scope = validate_scope scope |> Result.map_error (fun e -> Invalid_state e) in
+  let* scope = scope_of_string scope |> Result.map_error (fun e -> Invalid_state e) in
   let* sorted_facets = validate_facets facets |> Result.map_error (fun e -> Invalid_state e) in
   let redacted_claim = Keeper_secret_redaction.redact_text Keeper_secret_redaction.empty claim in
   let* claim = validate_claim redacted_claim |> Result.map_error (fun e -> Invalid_state e) in
@@ -1831,7 +1866,7 @@ let upsert_fact_in_tx
                (Sqlite3.bind stmt 3 (Sqlite3.Data.TEXT (Types.category_to_string category)))
            in
            let* () = check db "bind facets" (Sqlite3.bind stmt 4 (Sqlite3.Data.TEXT facets_json)) in
-           let* () = check db "bind scope" (Sqlite3.bind stmt 5 (Sqlite3.Data.TEXT scope)) in
+           let* () = check db "bind scope" (Sqlite3.bind stmt 5 (Sqlite3.Data.TEXT (scope_to_string scope))) in
            let* () = check db "bind prov" (Sqlite3.bind stmt 6 (Sqlite3.Data.TEXT prov_json)) in
            let* () =
              check db "bind life"
@@ -1853,7 +1888,7 @@ let upsert_fact_in_tx
       if is_active_lifecycle lifecycle && not (is_private_scope scope)
       then
         replace_fts_in_tx db ~entry_type:"world_fact" ~target_id:fact_id
-          ~title:(scope ^ ":" ^ Types.category_to_string category) ~body:claim
+          ~title:(scope_to_string scope ^ ":" ^ Types.category_to_string category) ~body:claim
           ~facets:sorted_facets
       else delete_fts_in_tx db ~entry_type:"world_fact" ~target_id:fact_id
     in
@@ -1874,7 +1909,7 @@ let upsert_fact_in_tx
       record_fact_change_in_tx ?promotion db ~kind:Fact_upserted ~previous:existing ~fact
         ~summary:
           (Printf.sprintf "[%s] rev=%d scope=%s (%dB)"
-             (lifecycle_to_string lifecycle) revision scope (String.length claim))
+             (lifecycle_to_string lifecycle) revision (scope_to_string scope) (String.length claim))
         ~actor ~now
     in
     Ok fact
@@ -2149,7 +2184,7 @@ let compile_digest_content ~facts ~entries =
       (fun ctx (f : world_fact) ->
          Agent_core_sha256.feed_string ctx
            (Printf.sprintf "F|%s|%s|%s|%s|%d\n"
-              f.fact_id (lifecycle_to_string f.lifecycle) f.scope f.claim f.revision))
+              f.fact_id (lifecycle_to_string f.lifecycle) (scope_to_string f.scope) f.claim f.revision))
       hash_ctx
       sorted_facts
   in
@@ -2169,7 +2204,7 @@ let compile_digest_content ~facts ~entries =
       (fun (f : world_fact) ->
          Printf.sprintf "- [%s|%s|%s] (%s) %s"
            (lifecycle_to_string f.lifecycle)
-           f.scope
+           (scope_to_string f.scope)
            (Types.category_to_string f.category)
            f.fact_id
            (sanitize_inline_text f.claim))
@@ -2505,7 +2540,7 @@ let join_same_text_in_tx db ~now ~keeper_id ~receipt ~(target : world_fact) ~fac
   upsert_fact_in_tx ~promotion:(keeper_id, receipt) db ~now ~actor:("librarian:" ^ keeper_id)
     ~fact_id:target.fact_id ~claim:target.claim ~category:target.category
     ~facets:(union_facets_preserving_existing ~existing:target.facets ~incoming:facets)
-    ~scope:target.scope ~provenance ~lifecycle
+    ~scope:(scope_to_string target.scope) ~provenance ~lifecycle
 ;;
 
 (* Text facts and a promotion whose sources the shared ledger classified into
@@ -2535,7 +2570,7 @@ let join_shared_claim_in_tx ?promotion db ~now ~actor ~scope ~claim ~facets ~cat
       List.filter
         (fun (f : world_fact) ->
            (not (String.equal f.fact_id fact_id))
-           && String.equal f.scope scope
+           && f.scope = scope
            && is_text_fact f
            &&
            let named = List.filter_map Fun.id (names_shared_claims ~shared_claim f) in
@@ -2579,8 +2614,8 @@ let join_shared_claim_in_tx ?promotion db ~now ~actor ~scope ~claim ~facets ~cat
          | None -> category
        in
        let* fact =
-         upsert_fact_in_tx ?promotion db ~now ~actor ~fact_id ~claim ~category ~facets ~scope
-           ~provenance ~lifecycle
+         upsert_fact_in_tx ?promotion db ~now ~actor ~fact_id ~claim ~category ~facets
+           ~scope:(scope_to_string scope) ~provenance ~lifecycle
        in
        let reason = "joined shared ledger claim " ^ shared.claim_id in
        let rec fold edges = function
@@ -2628,15 +2663,19 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
               | [] -> Ok (List.rev acc, List.rev joined_edges)
               | (promo : Librarian_lifecycle.world_promotion) :: rest ->
                 let* scope =
-                  validate_scope promo.scope |> Result.map_error (fun e -> Invalid_state e)
+                  scope_of_string promo.scope |> Result.map_error (fun e -> Invalid_state e)
                 in
                 let* () =
                   match private_scope_owner scope with
-                  | Some owner when not (owner <> "" && String.equal owner keeper_id) ->
+                  | Some owner
+                    when not
+                           (String.equal
+                              (Keeper_id.Keeper_name.to_string owner)
+                              keeper_id) ->
                     Error
                       (Invalid_state
                          (Printf.sprintf "keeper %s cannot promote into private scope %s"
-                            keeper_id scope))
+                            keeper_id (scope_to_string scope)))
                   | Some _ | None -> Ok ()
                 in
                 let* promo_facets =
@@ -2671,7 +2710,7 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                 (match
                    List.find_opt
                      (fun (f : world_fact) ->
-                        String.equal f.scope scope && String.equal f.claim claim && not (is_text_fact f))
+                        f.scope = scope && String.equal f.claim claim && not (is_text_fact f))
                      active
                  with
                  | Some target ->
@@ -2689,7 +2728,7 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                       resurrected on re-promotion. *)
                    apply_promos acc joined_edges rest
                  | Some prev
-                   when (not (String.equal prev.scope scope))
+                   when prev.scope <> scope
                         || not (String.equal prev.claim claim) ->
                    Error
                      (Invalid_state
@@ -2728,7 +2767,8 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                    let* upserted =
                      upsert_fact_in_tx ~promotion:(keeper_id, promotion_receipt promo) db
                        ~now ~actor:("librarian:" ^ keeper_id)
-                       ~fact_id ~claim ~category ~facets ~scope ~provenance ~lifecycle
+                       ~fact_id ~claim ~category ~facets ~scope:(scope_to_string scope)
+                       ~provenance ~lifecycle
                    in
                    apply_promos (upserted :: acc) joined_edges rest))
             in
@@ -2830,7 +2870,10 @@ let fold_shared_claims ~base_path ~now ~shared_claim =
             active;
           let claims =
             Hashtbl.fold (fun key entry acc -> (key, entry) :: acc) latest []
-            |> List.sort (fun (a, _) (b, _) -> compare (a : string * string) b)
+            |> List.sort (fun (a, _) (b, _) ->
+                 compare
+                   (scope_to_string (fst a), snd a)
+                   (scope_to_string (fst b), snd b))
           in
           let rec fold_claims edges = function
             | [] -> Ok (List.rev edges)

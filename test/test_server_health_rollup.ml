@@ -29,7 +29,9 @@ let summary ?sections ?runtime_startup_degradation ?keeper_config_schema_status
       ?keeper_config_schema_blocking ?keeper_config_schema_terminal_reason
       ?keeper_config_operator_action_required ()
   in
-  (r.R.overall_status, r.R.operator_action_required, r.R.operator_action_reasons)
+  ( Health_status.to_string r.R.overall_status
+  , r.R.operator_action_required
+  , r.R.operator_action_reasons )
 
 let status_lines ?sections ?runtime_startup_degradation ?keeper_config_schema_status
     ?keeper_config_schema_blocking ?keeper_config_schema_terminal_reason

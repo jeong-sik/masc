@@ -18,7 +18,7 @@ let assertion_kind_to_string = function
   | Current_task_set -> "current_task_set"
 ;;
 
-let all_assertion_kinds = [ Task_claimed; Current_task_set ]
+let all_assertion_kinds = all_of_assertion_kind
 
 let valid_assertion_strings = List.map assertion_kind_to_string all_assertion_kinds
 
@@ -56,7 +56,9 @@ let check_assertion st assertion =
 let handle_check ~(inspect_state : context -> agent_state) ~tool_name ~start_time ctx args
   =
   let st = inspect_state ctx in
-  let default_assertions = [ "task_claimed"; "current_task_set" ] in
+  let default_assertions =
+    List.map assertion_kind_to_string all_assertion_kinds
+  in
   let assertions =
     match Json_util.assoc_member_opt "assertions" args with
     | Some (`List items) ->

@@ -26,6 +26,14 @@ describe('keeper chat stream notices', () => {
     expect(acceptedReplyState('Succeeded')).toEqual({ delivery: 'Delivered', detail: null })
   })
 
+  it('does not call an unrecognized operation state delivered', () => {
+    expect(acceptedReplyState('FutureState')).toEqual({
+      delivery: 'Failed',
+      detail: '알 수 없는 상태예요: FutureState',
+    })
+    expect(acceptedReplyState('').delivery).toBe('Failed')
+  })
+
   it('reads a provider retry through the stream contract', () => {
     const onProviderRetry = vi.fn()
     dispatchContractNotice('masc.KEEPER_PROVIDER_RETRY', custom('masc.KEEPER_PROVIDER_RETRY', retryValue), { onProviderRetry })

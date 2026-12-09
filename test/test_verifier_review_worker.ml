@@ -95,7 +95,7 @@ let execution_observer ~clock ~started_at ~before ~original result =
   let request=V.review_request original in
   let expected : R.run = {
     verification_id=V.verification_id original;task_id=request.task_id;producer=request.agent_name;
-    authority_kind=Masc_domain.completion_authority_kind Publication.authority;
+    authority_kind=Masc.Verification_run_registry.authority_kind_of_completion_authority Publication.authority;
     authority_actor=Masc_domain.completion_authority_actor Publication.authority;
     started_at;status=R.Completed {outcome;evaluator_runtime=Some result.evaluator_runtime;
       elapsed_s=Eio.Time.now clock -. started_at;tools=[]}} in
@@ -966,7 +966,7 @@ let test_atomic_judgment_observation_unconfirmed () = with_observed_host
     let path=Filename.concat (Workspace_core.masc_dir config) "unconfirmed-runs.jsonl" in
     let registry=R.replay path in
     R.register_running registry ~verification_id ~task_id ~producer
-      ~authority_kind:(Masc_domain.completion_authority_kind Publication.authority)
+      ~authority_kind:(Masc.Verification_run_registry.authority_kind_of_completion_authority Publication.authority)
       ~authority_actor:(Masc_domain.completion_authority_actor Publication.authority) ~started_at;
     let before=Fs_compat.load_file path in
     let writes=ref 0 in
@@ -1092,7 +1092,7 @@ let test_atomic_observation_cancel_then_actual_host () = with_observed_host
     let path=Filename.concat (Workspace_core.masc_dir config) "atomic-cancel-runs.jsonl" in
     let registry=R.replay path in
     R.register_running registry ~verification_id ~task_id ~producer
-      ~authority_kind:(Masc_domain.completion_authority_kind Publication.authority)
+      ~authority_kind:(Masc.Verification_run_registry.authority_kind_of_completion_authority Publication.authority)
       ~authority_actor:(Masc_domain.completion_authority_actor Publication.authority) ~started_at;
     let before=Fs_compat.load_file path in
     (try ignore (W.run_attempt ~prepare_notes:domain_notes

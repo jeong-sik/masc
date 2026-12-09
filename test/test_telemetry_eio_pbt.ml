@@ -82,7 +82,7 @@ let gen_event : Telemetry_eio.event QCheck.Gen.t =
              operation_id;
              worker_run_id;
              execution_id;
-             error_kind = Option.map Telemetry_eio.error_kind_of_string error_kind;
+             error_kind = Option.bind error_kind Telemetry_eio.error_kind_of_string;
              error_message;
              exit_code;
              stderr_excerpt;
@@ -149,7 +149,7 @@ let saturated_tool_called : Telemetry_eio.event_record =
           operation_id = Some "op-1";
           worker_run_id = Some "wr-1";
           execution_id = Some "exec-1";
-          error_kind = Some (Telemetry_eio.error_kind_of_string "failure");
+          error_kind = Telemetry_eio.error_kind_of_string "failure";
           error_message = Some "boom";
           exit_code = Some 1;
           stderr_excerpt = Some "...";

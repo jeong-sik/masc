@@ -176,12 +176,20 @@ let provenance_of_json = function
   | _ -> Error "provenance must be a JSON object"
 ;;
 
+type scope =
+  | Private of Keeper_id.Keeper_name.t
+  | Shared of string
+
+let scope_to_string = function
+  | Private keeper_name -> "keeper:" ^ Keeper_id.Keeper_name.to_string keeper_name
+  | Shared scope -> scope
+
 type world_fact =
   { fact_id : string
   ; claim : string
   ; category : category
   ; facets : string list
-  ; scope : string
+  ; scope : scope
   ; provenance : provenance
   ; lifecycle : lifecycle
   ; revision : int
@@ -223,7 +231,12 @@ let has_disallowed_claim_control_char s =
   loop 0
 ;;
 
-let validate_scope raw =
+(* The one scope decoder. A [keeper:]/[private:] prefix (case-insensitive,
+   after trimming) names a Keeper-private scope and the remainder must be
+   a valid Keeper name -- anything else is refused rather than judged by
+   prefix spellings at each reader. Every other non-empty bounded scope
+   is workspace-shared. *)
+let scope_of_string raw =
   if has_any_control_char raw
   then Error "world memory scope must not contain control characters or newlines"
   else (
@@ -235,22 +248,28 @@ let validate_scope raw =
       Error
         (Printf.sprintf "world memory scope exceeds %d-byte limit (%d bytes)"
            max_scope_bytes (String.length trimmed))
-    else Ok trimmed)
+    else (
+      let lower = String.lowercase_ascii trimmed in
+      let owner_of_prefix prefix =
+        let plen = String.length prefix in
+        if String.starts_with ~prefix lower
+        then Some (String.trim (String.sub trimmed plen (String.length trimmed - plen)))
+        else None
+      in
+      match (match owner_of_prefix "keeper:" with
+             | Some _ as owner -> owner
+             | None -> owner_of_prefix "private:") with
+      | None -> Ok (Shared trimmed)
+      | Some owner ->
+          (match Keeper_id.Keeper_name.of_string owner with
+           | Ok keeper_name -> Ok (Private keeper_name)
+           | Error _ ->
+               Error (Printf.sprintf "world memory scope names an invalid keeper: %S" trimmed))))
 ;;
 
-let private_scope_owner scope =
-  let trimmed = String.trim scope in
-  let lower = String.lowercase_ascii trimmed in
-  let extract prefix =
-    let plen = String.length prefix in
-    if String.starts_with ~prefix lower
-    then Some (String.trim (String.sub trimmed plen (String.length trimmed - plen)))
-    else None
-  in
-  match extract "keeper:" with
-  | Some _ as owner -> owner
-  | None -> extract "private:"
-;;
+let private_scope_owner = function
+  | Private keeper_name -> Some keeper_name
+  | Shared _ -> None
 
 let is_private_scope scope = Option.is_some (private_scope_owner scope)
 
@@ -317,7 +336,7 @@ let validate_claim raw =
 
 let fact_id_of_claim ~scope ~claim =
   let payload =
-    Yojson.Safe.to_string (`List [ `String (String.trim scope); `String (String.trim claim) ])
+    Yojson.Safe.to_string (`List [ `String (scope_to_string scope); `String (String.trim claim) ])
   in
   let hex = Agent_core_sha256.(digest_string payload |> to_hex) in
   "wf-" ^ String.sub hex 0 24
@@ -329,7 +348,7 @@ let fact_id_of_claim ~scope ~claim =
    their texts say. *)
 let fact_id_of_shared_claim ~scope ~claim_id =
   let payload =
-    Yojson.Safe.to_string (`List [ `String "shared_claim"; `String (String.trim scope); `String claim_id ])
+    Yojson.Safe.to_string (`List [ `String "shared_claim"; `String (scope_to_string scope); `String claim_id ])
   in
   let hex = Agent_core_sha256.(digest_string payload |> to_hex) in
   "wf-" ^ String.sub hex 0 24
@@ -346,7 +365,7 @@ let world_fact_to_json (f : world_fact) =
     ; "claim", `String f.claim
     ; "category", `String (category_to_string f.category)
     ; "facets", `List (List.map (fun s -> `String s) f.facets)
-    ; "scope", `String f.scope
+    ; "scope", `String (scope_to_string f.scope)
     ; "provenance", provenance_to_json f.provenance
     ; "lifecycle", `String (lifecycle_to_string f.lifecycle)
     ; "revision", `Int f.revision
@@ -464,7 +483,7 @@ let change_event_kind_of_string = function
 ;;
 
 type fact_version =
-  { version_scope : string
+  { version_scope : scope
   ; version_text : string
   ; version_lifecycle : lifecycle
   ; version_revision : int
@@ -474,9 +493,9 @@ type change_evidence =
   | Fact_written of { previous : fact_version option; current : fact_version }
   | Edge_written of
       { from_fact_id : string
-      ; from_scope : string
+      ; from_scope : scope
       ; to_fact_id : string
-      ; to_scope : string
+      ; to_scope : scope
       }
 
 let fact_version (fact : world_fact) =
@@ -489,7 +508,7 @@ let fact_version (fact : world_fact) =
 
 let fact_version_to_json (fact : fact_version) =
   `Assoc
-    [ "scope", `String fact.version_scope
+    [ "scope", `String (scope_to_string fact.version_scope)
     ; "claim", `String fact.version_text
     ; "lifecycle", `String (lifecycle_to_string fact.version_lifecycle)
     ; "revision", `Int fact.version_revision
@@ -507,9 +526,9 @@ let change_evidence_to_json = function
     `Assoc
       [ "kind", `String "edge"
       ; "from_fact_id", `String from_fact_id
-      ; "from_scope", `String from_scope
+      ; "from_scope", `String (scope_to_string from_scope)
       ; "to_fact_id", `String to_fact_id
-      ; "to_scope", `String to_scope
+      ; "to_scope", `String (scope_to_string to_scope)
       ]
 ;;
 
@@ -517,7 +536,7 @@ let change_evidence_of_json (json : Yojson.Safe.t) =
   let open Result.Syntax in
   let open Yojson.Safe.Util in
   let fact_version json =
-    let* scope = json |> member "scope" |> to_string |> validate_scope in
+    let* scope = json |> member "scope" |> to_string |> scope_of_string in
     let claim = json |> member "claim" |> to_string in
     let revision = json |> member "revision" |> to_int in
     match json |> member "lifecycle" |> to_string |> lifecycle_of_string with
@@ -540,9 +559,9 @@ let change_evidence_of_json (json : Yojson.Safe.t) =
     | "edge" ->
       let text key = json |> member key |> to_string in
       let from_fact_id = text "from_fact_id" in
-      let* from_scope = text "from_scope" |> validate_scope in
+      let* from_scope = text "from_scope" |> scope_of_string in
       let to_fact_id = text "to_fact_id" in
-      let* to_scope = text "to_scope" |> validate_scope in
+      let* to_scope = text "to_scope" |> scope_of_string in
       Ok (Edge_written { from_fact_id; from_scope; to_fact_id; to_scope })
     | _ -> Error "unknown world change evidence kind"
   with Yojson.Safe.Util.Type_error _ -> Error "invalid world change evidence"

@@ -746,6 +746,8 @@ let test_request_refusals_preserve_runtime_failure_distinction () =
       ~access:Lane_addon_sources.Operator_configuration ~config ~operation (`Assoc fields) in
     let rejected label = function
       | Error (Lane_addon_runtime.Request_rejected _) -> ()
+      | Error (Lane_addon_runtime.Policy_rejected detail) ->
+          failf "%s became policy rejection: %s" label detail
       | Error (Runtime_failed detail) -> failf "%s became runtime failure: %s" label detail
       | Ok _ -> failf "%s was accepted" label in
     rejected "missing active instance" (dispatch Runtime.Observe ["instance_id", `String "absent"]);
@@ -771,6 +773,8 @@ let test_request_refusals_preserve_runtime_failure_distinction () =
     write (Filename.concat root "bindings") "a file cannot be a binding directory";
     let runtime_failed = function
       | Error (Lane_addon_runtime.Runtime_failed _) -> ()
+      | Error (Lane_addon_runtime.Policy_rejected detail) ->
+          failf "unreadable store became policy rejection: %s" detail
       | Error (Request_rejected detail) -> failf "unreadable store became input refusal: %s" detail
       | Ok _ -> fail "unreadable store was accepted" in
     runtime_failed (dispatch Runtime.Detach ["instance_id", `String "absent"]);
@@ -858,6 +862,8 @@ binding_schema = '''{"type":"object","properties":{"sources":{"type":"array","it
     List.iter (fun binding ->
       (match attach_binding binding with
        | Error (Lane_addon_runtime.Request_rejected _) -> ()
+       | Error (Lane_addon_runtime.Policy_rejected detail) ->
+           failf "invalid binding became policy rejection: %s" detail
        | Error (Runtime_failed detail) -> failf "invalid binding became runtime failure: %s" detail
        | Ok _ -> fail "direct attach bypassed the package binding schema");
       check Alcotest.int "invalid binding starts no worker" 0 (Hashtbl.length state.modes);
@@ -883,6 +889,8 @@ let test_direct_attach_looks_for_the_image_first () =
                "run_id", `String "world"; "binding", `Assoc ["sources", `List []]]) in
     (match attach_missing () with
      | Error (Lane_addon_runtime.Runtime_failed _) -> ()
+     | Error (Lane_addon_runtime.Policy_rejected detail) ->
+         failf "a missing image is not a policy rejection: %s" detail
      | Error (Request_rejected detail) -> failf "a missing image is not a rejected request: %s" detail
      | Ok _ -> fail "direct attach created an instance although the image is missing");
     check Alcotest.int "a missing image starts no worker" 0 (Hashtbl.length state.modes);
@@ -1240,6 +1248,8 @@ let test_fusion_status_hint_wakes_only_its_bound_run () =
       | Error (Runtime.Request_rejected detail) ->
           check string "private instance is denied before read or mutation"
             "Lane instance is unavailable to this caller" detail
+      | Error (Runtime.Policy_rejected detail) ->
+          failf "access denial became policy rejection: %s" detail
       | Error (Runtime_failed detail) -> failf "access denial became runtime failure: %s" detail
       | Ok _ -> fail "another Keeper read or mutated private evidence" in
     List.iter (fun (operation,fields) -> denied operation fields)

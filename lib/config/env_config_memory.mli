@@ -1,12 +1,13 @@
 (** Shared env parsing helpers for memory-related keeper knobs.
 
-    These helpers preserve the repository convention that blank env values are
-    treated as unset while keeping invalid-value handling visible in logs. *)
-
-type invalid_bool_policy =
-  | Default
-  | Fail_closed
+    Blank env values are treated as unset. A present but unrecognized value
+    raises [Env_config_core.Config_error]: silently substituting the
+    default would run the knob at a value the operator never chose. *)
 
 val parse_bool_token : string -> bool option
+(** [None] when the token is in neither accepted vocabulary. *)
 
-val get_bool_logged : ?invalid:invalid_bool_policy -> string -> default:bool -> bool
+val get_bool_logged : string -> default:bool -> bool
+(** Resolve [name] through env/TOML. Unset and blank take [default]; a
+    present token outside the accepted vocabularies raises
+    [Env_config_core.Config_error]. *)

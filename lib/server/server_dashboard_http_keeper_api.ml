@@ -128,8 +128,15 @@ let cached_keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~lim
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~limit ()) in
   let status, body =
-    match cursor with
-    | Some _ -> read ()
+    (match cursor with
+    | Some _ ->
+        let status, body = read () in
+        ( (match status with
+           | `OK -> `OK
+           | `Not_found -> `Not_found
+           | `Conflict -> `Conflict
+           | `Bad_request -> `Bad_request)
+        , body )
     | None ->
       let key = keeper_runtime_trace_cache_key config name ?trace_id ?turn_id ~limit () in
       let cached = Dashboard_cache.get_or_compute key ~ttl:Limits.keeper_hot_path_cache_ttl_s @@
@@ -142,14 +149,21 @@ let cached_keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~lim
       (match cached with
        | `Assoc fields ->
          let status = match List.assoc_opt "status" fields with
+           | Some (`String "ok") -> `OK
            | Some (`String "not_found") -> `Not_found | Some (`String "conflict") -> `Conflict
-           | Some (`String "bad_request") -> `Bad_request | _ -> `OK in
+           | Some (`String "bad_request") -> `Bad_request
+           (* A cached status this build cannot name is not a 200: decoding
+              it as `OK would mask not_found/conflict and skip the conflict
+              invalidation below. Surface it as a server error instead. *)
+           | _ -> `Internal_server_error in
          status, cached_assoc_body_or_self cached fields
-       | other -> `OK, other)
+       | other -> `Internal_server_error, other)
+     : [> `OK | `Not_found | `Conflict | `Bad_request | `Internal_server_error ]
+         * Yojson.Safe.t)
   in
   (match status with
    | `Conflict -> invalidate_keeper_runtime_traces ~base_path:config.Workspace.base_path ~name
-   | `OK | `Not_found | `Bad_request -> ());
+   | `OK | `Not_found | `Bad_request | `Internal_server_error -> ());
   status, body
 ;;
 
@@ -420,7 +434,8 @@ let handle_keeper_get_subroutes state req request reqd =
           ?trace_id ?turn_id ?cursor ~limit () in
     let status : Httpun.Status.t =
       match st with
-      | `OK -> `OK | `Not_found -> `Not_found | `Bad_request -> `Bad_request | `Conflict -> `Conflict in
+      | `OK -> `OK | `Not_found -> `Not_found | `Bad_request -> `Bad_request | `Conflict -> `Conflict
+      | `Internal_server_error -> `Internal_server_error in
     Http.Response.json_value ~status ~compress:true ~request:req json reqd)
   | Some Route.(Keeper (Config, name)) -> (
     let config = (Mcp_server.workspace_config state) in

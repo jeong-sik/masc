@@ -842,11 +842,7 @@ let add_routes ~sw ~clock router =
                  respond_json_value_with_cors request reqd json
              | Error message ->
                  let status =
-                   if
-                     String.equal message "caller is not authorized for this Keeper"
-                     || String.equal
-                          message
-                          (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
+                   if Auth_gate.is_keeper_policy_message message
                    then `Forbidden
                    else `Bad_request
                  in

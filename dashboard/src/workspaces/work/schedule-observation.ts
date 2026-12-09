@@ -1,5 +1,6 @@
 import {
-  parseQueueStatus, parseReactionStatus, type QueueStatus, type ReactionStatus, type UnknownStatus,
+  parseQueueStatus, parseReactionStatus, parseScheduleStatus, type QueueStatus, type ReactionStatus,
+  type ScheduleStatus, type UnknownStatus,
 } from './schedule-status'
 import { asNonEmptyString, asSafeInt, asStringArray, isRecord, type ScheduleFailureItem } from './types'
 
@@ -69,7 +70,7 @@ interface ScheduleReaction {
 
 export interface ScheduleRun {
   readonly attemptId: string | null
-  readonly status: string | null
+  readonly status: ScheduleStatus | UnknownStatus | null
   readonly settlement: string | null
   readonly dueAt: string | null
   readonly dispatchStartedAt: string | null
@@ -108,7 +109,7 @@ function parseActorKind(raw: unknown): ScheduleActorKind | null {
 export interface ScheduleRow {
   readonly scheduleId: string
   readonly scheduleInstanceId: string | null
-  readonly status: string | null
+  readonly status: ScheduleStatus | UnknownStatus | null
   readonly dueAt: string | null
   readonly nextDueAt: string | null
   readonly nextDueUnix: number | null
@@ -234,10 +235,15 @@ function readReaction(raw: unknown): ScheduleReaction | null {
   }
 }
 
+function readScheduleStatus(raw: unknown): ScheduleStatus | UnknownStatus | null {
+  const text = asNonEmptyString(raw)
+  return text === null ? null : parseScheduleStatus(text)
+}
+
 function readRun(raw: Record<string, unknown>, reaction: unknown, receipt: unknown): ScheduleRun {
   return {
     attemptId: asNonEmptyString(raw.attempt_id),
-    status: asNonEmptyString(raw.status),
+    status: readScheduleStatus(raw.status),
     settlement: asNonEmptyString(raw.settlement_kind),
     dueAt: timestamp(raw.due_at_iso, raw.due_at),
     dispatchStartedAt: timestamp(raw.started_at_iso, raw.started_at),
@@ -262,7 +268,7 @@ function readSchedule(r: unknown): ScheduleRow | null {
   return {
     scheduleId,
     scheduleInstanceId: asNonEmptyString(r.schedule_instance_id),
-    status: asNonEmptyString(r.status),
+    status: readScheduleStatus(r.status),
     dueAt: timestamp(r.due_at_iso, r.due_at),
     nextDueAt: timestamp(r.next_due_at_iso, r.next_due_at),
     nextDueUnix: unixInstant(r.next_due_at),
@@ -366,8 +372,14 @@ export function decodeScheduleDetail(raw: unknown, scheduleId: string, instanceI
 type Tone = 'idle' | 'info' | 'ok' | 'warn' | 'err'
 export type ScheduleLabel = readonly [text: string, tone: Tone]
 
-export function isTerminalSchedule(status: string | null): boolean {
+export function isTerminalSchedule(status: ScheduleStatus | UnknownStatus | null): boolean {
   return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'expired'
+}
+
+/** Known-live statuses only. An unrecognized status is not active work:
+ *  action gates (cancel, active lists) must not offer it as live. */
+export function isActiveScheduleStatus(status: ScheduleStatus | UnknownStatus | null): boolean {
+  return status === 'scheduled' || status === 'due' || status === 'running'
 }
 
 export function observedKeeperReaction(run: ScheduleRun): ScheduleReaction | null {
@@ -415,7 +427,7 @@ export function latestScheduleObservation(run: ScheduleRun): string | null {
     .reduce<string | null>((latest, at) => at && (latest === null || at > latest) ? at : latest, null)
 }
 
-export function scheduleStatus(status: string | null): ScheduleLabel {
+export function scheduleStatus(status: ScheduleStatus | UnknownStatus | null): ScheduleLabel {
   switch (status) {
     case 'scheduled': return ['예정', 'idle']
     case 'due': return ['예정 시각 도달', 'warn']

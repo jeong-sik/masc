@@ -366,10 +366,15 @@ let test_host_binds_mvcc_candidates_details_and_publication () =
      | Ok () -> ()
      | Error detail -> Alcotest.fail detail);
     let upsert ~scope ~keeper_id claim =
+      let scope =
+        match Masc.World_memory_types.scope_of_string scope with
+        | Ok scope -> scope
+        | Error e -> Alcotest.fail e
+      in
       let fact_id = Masc.World_memory_types.fact_id_of_claim ~scope ~claim in
       match
         Masc.World_memory_store.upsert_fact ~base_path ~now:100. ~actor:keeper_id
-          ~fact_id ~claim ~scope ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
+          ~fact_id ~claim ~scope:(Masc.World_memory_types.scope_to_string scope) ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
           ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] })
           ~lifecycle:Working
       with

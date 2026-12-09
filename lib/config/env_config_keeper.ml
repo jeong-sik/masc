@@ -396,11 +396,8 @@ module KeeperMemoryOs = struct
       ~default:(Shipped_runtime_toml.int facts_max_bytes_toml_key)
   ;;
 
-  let get_bool_logged ?(invalid = Env_config_memory.Default) name ~default =
-    Env_config_memory.get_bool_logged
-      ~invalid
-      name
-      ~default
+  let get_bool_logged name ~default =
+    Env_config_memory.get_bool_logged name ~default
   ;;
 
   (* The default is in the runtime.toml this build carries, under
@@ -428,15 +425,14 @@ module KeeperMemoryOs = struct
   ;;
 
   (** Memory OS recall prompt injection kill switch. Its default is in the
-      runtime.toml this build carries; invalid values fail closed to false so
-      malformed operator input cannot leave the kill switch accidentally
-      enabled.
+      runtime.toml this build carries; an invalid value raises
+      [Env_config_core.Config_error] so malformed operator input is refused
+      outright instead of silently leaving the kill switch at a value
+      nobody chose.
       @category Policies
       @ops_class operator *)
   let recall_enabled () =
-    get_bool_logged
-      ~invalid:Env_config_memory.Fail_closed
-      recall_env_key
+    get_bool_logged recall_env_key
       ~default:(Shipped_runtime_toml.bool recall_toml_key)
   ;;
 end

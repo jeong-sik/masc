@@ -325,5 +325,8 @@ let scope =
       ; M.Suffix Common.sqlite_journal_suffix
       ; M.Parsed Keeper_memory_os_current.rejected_base
       ]
+  ; record_kind_is_receipt =
+      (fun name ->
+         Option.is_some (Keeper_tool_call_log.record_kind_of_string name))
   }
 ;;

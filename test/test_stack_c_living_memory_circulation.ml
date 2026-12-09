@@ -489,7 +489,12 @@ let test_full_living_memory_circulation () =
   check int "3 Keepers on 1 shared facet make 3 separate facts" 3 (List.length world_facts_after_3);
   (* Idempotent re-promotion check: re-promoting an identical batch from the same
      keeper skips UPDATE/FTS/revision++ and leaves digest_changed = false! *)
-  let gamma_id = WM_types.fact_id_of_claim ~scope:gamma_promo.scope ~claim:gamma_promo.claim in
+  let gamma_id =
+    WM_types.fact_id_of_claim
+      ~scope:(match WM_types.scope_of_string gamma_promo.scope with
+              | Ok s -> s
+              | Error e -> fail e)
+      ~claim:gamma_promo.claim in
   let gamma_rev_before =
     match WM_store.get_fact ~base_path:root ~fact_id:gamma_id with
     | Ok (Some f) -> f.revision
@@ -517,7 +522,7 @@ let test_full_living_memory_circulation () =
 
   (* Terminal non-resurrection check: superseded fact cannot be mutated or resurrected. *)
   let dead_claim = "Obsolete lock strategy replaced by WAL" in
-  let dead_id = WM_types.fact_id_of_claim ~scope:"workspace" ~claim:dead_claim in
+  let dead_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:dead_claim in
   (match
      WM_store.upsert_fact ~base_path:root ~now:206.0 ~actor:"keeper-alpha"
        ~fact_id:dead_id ~claim:dead_claim ~category:Types.Fact
@@ -607,7 +612,7 @@ let test_full_living_memory_circulation () =
     ; (fun () ->
         match
           WM_store.upsert_fact ~base_path:root ~now:210.0 ~actor:"keeper-gamma"
-            ~fact_id:(WM_types.fact_id_of_claim ~scope:"workspace" ~claim:"Concurrent write during active MVCC reads")
+            ~fact_id:(WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:"Concurrent write during active MVCC reads")
             ~claim:"Concurrent write during active MVCC reads"
             ~category:Types.Fact
             ~facets:[ "mvcc"; "stress" ]
@@ -842,8 +847,8 @@ let test_world_memory_red_team_security_hardening () =
   Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
   with_temp_dir @@ fun root ->
   (* 1. P0-4: fact_id_of_claim must be immune to newline delimiter collisions. *)
-  let id_a = WM_types.fact_id_of_claim ~scope:"prod" ~claim:"db\npolicy" in
-  let id_b = WM_types.fact_id_of_claim ~scope:"prod\ndb" ~claim:"policy" in
+  let id_a = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "prod") ~claim:"db\npolicy" in
+  let id_b = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "prod\ndb") ~claim:"policy" in
   check bool "fact_id_of_claim separates (\"prod\",\"db\\npolicy\") from (\"prod\\ndb\",\"policy\")"
     true (not (String.equal id_a id_b));
 
@@ -851,7 +856,7 @@ let test_world_memory_red_team_security_hardening () =
   List.iter
     (fun bad_scope ->
        check bool ("reject bad scope: " ^ String.escaped bad_scope) true
-         (Result.is_error (WM_types.validate_scope bad_scope)))
+         (Result.is_error (WM_types.scope_of_string bad_scope)))
     [ ""; "   "; "prod\ndb"; "prod\rdb"; "prod\000db"; "prod\tdb"
     ; String.make (WM_types.max_scope_bytes + 1) 's'
     ];
@@ -1210,10 +1215,13 @@ let test_world_digest_lists_recent_facts_first () =
   Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
   with_temp_dir @@ fun root ->
   let scope = "workspace" in
+  let scope_v =
+    match WM_types.scope_of_string scope with Ok s -> s | Error e -> fail e
+  in
   let first_claim = "Digest order fixture claim one" and second_claim = "Digest order fixture claim two" in
   let earlier, later =
-    if String.compare (WM_types.fact_id_of_claim ~scope ~claim:first_claim)
-         (WM_types.fact_id_of_claim ~scope ~claim:second_claim) < 0
+    if String.compare (WM_types.fact_id_of_claim ~scope:scope_v ~claim:first_claim)
+         (WM_types.fact_id_of_claim ~scope:scope_v ~claim:second_claim) < 0
     then first_claim, second_claim
     else second_claim, first_claim
   in
@@ -1256,6 +1264,9 @@ let test_world_promotions_join_their_ledger_claim () =
   with_temp_dir @@ fun root ->
   let module Ledger = Masc.Workspace_memory_ledger in
   let scope = "workspace" in
+  let scope_v =
+    match WM_types.scope_of_string scope with Ok s -> s | Error e -> fail e
+  in
   let memory_id = Types.memory_id_of_claim in
   let digest claim =
     let id = memory_id claim in
@@ -1290,11 +1301,11 @@ let test_world_promotions_join_their_ledger_claim () =
   (* gamma promotes before the ledger classified its source: a text fact.
      zeta holds alpha's exact text, and the ledger never classifies it. *)
   promote ~now:100.0 gamma;
-  let text_id = WM_types.fact_id_of_claim ~scope ~claim:gamma.claim in
+  let text_id = WM_types.fact_id_of_claim ~scope:scope_v ~claim:gamma.claim in
   check string "an unclassified promotion keeps its text identity" "working"
     (WM_types.lifecycle_to_string (get text_id).lifecycle);
   promote ~now:110.0 zeta;
-  let zeta_text_id = WM_types.fact_id_of_claim ~scope ~claim:zeta.claim in
+  let zeta_text_id = WM_types.fact_id_of_claim ~scope:scope_v ~claim:zeta.claim in
   let ledger =
     match
       Ledger.apply Ledger.empty ~selected:[ alpha; beta; gamma; solo; echo ]
@@ -1313,7 +1324,7 @@ let test_world_promotions_join_their_ledger_claim () =
     | Some (id, _) -> id
     | None -> failf "no ledger claim %s" text
   in
-  let nightly = WM_types.fact_id_of_shared_claim ~scope ~claim_id:(claim_id "The nightly job runs at 03:00 KST") in
+  let nightly = WM_types.fact_id_of_shared_claim ~scope:scope_v ~claim_id:(claim_id "The nightly job runs at 03:00 KST") in
   promote ~now:200.0 alpha;
   check string "the claim's fact gathers alpha and the folded gamma: Canonical" "canonical"
     (WM_types.lifecycle_to_string (get nightly).lifecycle);
@@ -1328,14 +1339,14 @@ let test_world_promotions_join_their_ledger_claim () =
     [ "keeper-alpha"; "keeper-beta"; "keeper-gamma"; "keeper-zeta" ] (List.sort String.compare (keepers joined));
   (* delta's source is never classified, but its text is the claim's text. *)
   promote ~now:350.0 delta;
-  (match WM_store.get_fact ~base_path:root ~fact_id:(WM_types.fact_id_of_claim ~scope ~claim:delta.claim) with
+  (match WM_store.get_fact ~base_path:root ~fact_id:(WM_types.fact_id_of_claim ~scope:scope_v ~claim:delta.claim) with
    | Ok None -> ()
    | Ok (Some _) -> fail "an unclassified promotion of the claim's text made a second fact"
    | Error err -> fail (WM_store.error_to_string err));
   check bool "an unclassified promotion of the claim's text joins the claim's fact" true
     (List.mem "keeper-delta" (keepers (get nightly)));
   promote ~now:400.0 solo;
-  let reviews = WM_types.fact_id_of_shared_claim ~scope ~claim_id:(claim_id "Reviews name the head they read") in
+  let reviews = WM_types.fact_id_of_shared_claim ~scope:scope_v ~claim_id:(claim_id "Reviews name the head they read") in
   check string "a corroborated claim one Keeper proposed is Consolidated" "consolidated"
     (WM_types.lifecycle_to_string (get reviews).lifecycle)
 
@@ -1352,6 +1363,9 @@ let test_world_facts_fold_when_the_ledger_classifies () =
   with_temp_dir @@ fun root ->
   let module Ledger = Masc.Workspace_memory_ledger in
   let scope = "workspace" in
+  let scope_v =
+    match WM_types.scope_of_string scope with Ok s -> s | Error e -> fail e
+  in
   let memory_id = Types.memory_id_of_claim in
   let digest claim =
     let id = memory_id claim in
@@ -1395,8 +1409,8 @@ let test_world_facts_fold_when_the_ledger_classifies () =
   (* gamma and beta promote before the ledger classified their sources. *)
   promote ~now:100.0 gamma;
   promote ~now:110.0 beta;
-  let gamma_text = WM_types.fact_id_of_claim ~scope ~claim:gamma.claim
-  and beta_text = WM_types.fact_id_of_claim ~scope ~claim:beta.claim in
+  let gamma_text = WM_types.fact_id_of_claim ~scope:scope_v ~claim:gamma.claim
+  and beta_text = WM_types.fact_id_of_claim ~scope:scope_v ~claim:beta.claim in
   let ledger =
     apply Ledger.empty ~selected:[ gamma; beta; solo ]
       [ { Ledger.fact = gamma.fact; decision = Ledger.Create_claim "The nightly job runs at 03:00 KST" }
@@ -1409,9 +1423,9 @@ let test_world_facts_fold_when_the_ledger_classifies () =
     | Some (id, _) -> id
     | None -> failf "no ledger claim %s" text
   in
-  let nightly = WM_types.fact_id_of_shared_claim ~scope ~claim_id:(claim_id "The nightly job runs at 03:00 KST") in
+  let nightly = WM_types.fact_id_of_shared_claim ~scope:scope_v ~claim_id:(claim_id "The nightly job runs at 03:00 KST") in
   let reviews_claim = claim_id "Reviews name the head they read" in
-  let reviews = WM_types.fact_id_of_shared_claim ~scope ~claim_id:reviews_claim in
+  let reviews = WM_types.fact_id_of_shared_claim ~scope:scope_v ~claim_id:reviews_claim in
   promote ~now:150.0 solo;
   check string "a claim one Keeper supports starts Working" "working"
     (WM_types.lifecycle_to_string (get reviews).lifecycle);

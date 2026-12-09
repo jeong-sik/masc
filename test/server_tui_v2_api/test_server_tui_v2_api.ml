@@ -276,7 +276,8 @@ let test_workspace_guard_headers () =
 let test_tui_reads_every_wiki_lint_kind () =
   let module Wire = Masc_tui_protocol.Wire_knowledge in
   List.iter
-    (fun kind ->
+    (fun kind_value ->
+       let kind = Wiki_lint.kind_to_string kind_value in
        let report =
          `Assoc
            [ "pages_total", `Int 1
@@ -4162,8 +4163,13 @@ let test_memory_os_world_mvcc_and_keeper_internals () =
     (* 1. Real World_memory_store (world_memory.db) with 1 public + 1 private fact *)
     let public_claim = "Shared workspace architecture uses OCaml 5.5 Eio" in
     let private_claim = "PRIVATE_SECRET_DO_NOT_LEAK_ALPHA_NOTE" in
-    let pub_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim:public_claim in
-    let priv_id = World_memory_types.fact_id_of_claim ~scope:"keeper:alpha" ~claim:private_claim in
+    let pub_id = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim:public_claim in
+    let priv_id =
+      World_memory_types.fact_id_of_claim
+        ~scope:(match World_memory_types.scope_of_string "keeper:alpha" with
+                | Ok s -> s
+                | Error e -> Alcotest.fail e)
+        ~claim:private_claim in
     (match
        World_memory_store.upsert_fact ~base_path ~now:(now -. 60.0) ~actor:"alpha"
          ~fact_id:pub_id ~claim:public_claim ~category:Keeper_memory_os_types.Fact
@@ -4224,7 +4230,7 @@ let test_memory_os_world_mvcc_and_keeper_internals () =
     (* Add a second public fact two Keepers proposed + a public->public Refines
        edge and verify /api/v1/memory/world serializes it while keeping private
        edges & Keeper-local IDs hidden. *)
-    let pub_id_2 = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim:"Public architecture claim two Keepers proposed" in
+    let pub_id_2 = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim:"Public architecture claim two Keepers proposed" in
     let private_local_source_id = "sha256:private_keeper_local_source_secret" in
     (match
        World_memory_store.upsert_fact ~base_path ~now:(now -. 15.0) ~actor:"beta"
@@ -4277,7 +4283,7 @@ let test_memory_os_world_mvcc_and_keeper_internals () =
        and Range_revs with high from_rev returns recent rows instead of empty *)
     for i = 1 to 210 do
       let claim = Printf.sprintf "Bulk public architecture fact #%03d" i in
-      let fid = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim in
+      let fid = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim in
       match
         World_memory_store.upsert_fact ~base_path ~now:(now -. 10.0 +. (float_of_int i *. 0.01))
           ~actor:"alpha" ~fact_id:fid ~claim ~category:Keeper_memory_os_types.Fact

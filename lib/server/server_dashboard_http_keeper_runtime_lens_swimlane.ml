@@ -257,10 +257,13 @@ let completeness_of_owed_events scan ~mandatory ~terminal =
 
 (* A lane whose declared events are all unowed by this turn has nothing to
    prove. That is its own verdict: neither complete (nothing was proven) nor
-   incomplete (nothing is missing). *)
+   incomplete (nothing is missing). A lane with no declared policy at all
+   (tool_runtime today) is the same verdict: nothing was declared, so
+   nothing can be proven present -- judging it complete would report a
+   proof nobody made. *)
 let runtime_lens_swimlane_completeness_typed ~checkpoint_owner scan lane =
   match lane_policy_for_lane lane with
-  | None -> Completeness_complete
+  | None -> Completeness_not_applicable
   | Some policy ->
     let mandatory = owed_events ~checkpoint_owner policy.mandatory_events in
     let terminal = owed_events ~checkpoint_owner policy.terminal_events in

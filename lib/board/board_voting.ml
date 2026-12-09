@@ -5,7 +5,7 @@ open Result.Syntax
 let vote_direction_to_string = Board_vote_row.direction_to_string
 
 (* Variant witness used to derive the schema enum from the canonical encoder. *)
-let all_vote_directions = [ Up; Down ]
+let all_vote_directions = Board_vote_row.all_vote_directions
 let valid_vote_direction_strings =
   List.map vote_direction_to_string all_vote_directions
 
@@ -13,10 +13,8 @@ let valid_vote_direction_strings =
    rejects empty input. Missing direction defaults belong at the tool
    boundary, not in the wire-value parser. *)
 let vote_direction_of_string_opt raw =
-  match String.trim (String.lowercase_ascii raw) with
-  | "up" -> Some Up
-  | "down" -> Some Down
-  | _ -> None
+  Board_vote_row.direction_of_string_opt
+    (String.trim (String.lowercase_ascii raw))
 
 let vote_log_path store = Board_paths.store_file_path store Board_paths.Votes
 

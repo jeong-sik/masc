@@ -17,13 +17,17 @@ let take_items limit items =
   in
   loop limit [] items
 
-let task_status_badge = function
-  | Masc_domain.Todo -> ("📋", "todo")
-  | Masc_domain.Claimed _ -> ("🟡", "claimed")
-  | Masc_domain.InProgress _ -> ("🟢", "in_progress")
-  | Masc_domain.AwaitingVerification _ -> ("🔍", "awaiting_verification")
-  | Masc_domain.Done _ -> ("✅", "done")
-  | Masc_domain.Cancelled _ -> ("🚫", "cancelled")
+let task_status_badge status =
+  let icon =
+    match status with
+    | Masc_domain.Todo -> "📋"
+    | Masc_domain.Claimed _ -> "🟡"
+    | Masc_domain.InProgress _ -> "🟢"
+    | Masc_domain.AwaitingVerification _ -> "🔍"
+    | Masc_domain.Done _ -> "✅"
+    | Masc_domain.Cancelled _ -> "🚫"
+  in
+  (icon, Masc_domain.task_status_to_string status)
 
 (* Total render of the actor, not an assignee accessor: the old name claimed
    a cancelled Task's canceller was its assignee. [task_display_assignee] is

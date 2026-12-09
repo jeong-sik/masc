@@ -1488,7 +1488,10 @@ let test_world_fact_reply_evidence () =
   let module Store = World_memory_store in
   let config = Workspace.default_config base_path in
   let scope = "workspace" and claim = "publish the new service at noon" in
-  let fact_id = World.fact_id_of_claim ~scope ~claim in
+  let fact_id =
+    World.fact_id_of_claim
+      ~scope:(match World.scope_of_string scope with Ok s -> s | Error e -> fail e)
+      ~claim in
   let fact =
     require_ok Store.error_to_string
       (Store.upsert_fact ~base_path ~now:100. ~actor:keeper_name ~fact_id ~claim ~scope
@@ -1532,7 +1535,10 @@ let test_world_fact_reply_evidence () =
   store 1 calls result;
   store 2 ~bound:false calls result;
   store 3 [ tool_call ~name:"keeper_memory_search" input ] result;
-  let mismatched_id = World.fact_id_of_claim ~scope ~claim:"a different fact" in
+  let mismatched_id =
+    World.fact_id_of_claim
+      ~scope:(match World.scope_of_string scope with Ok s -> s | Error e -> fail e)
+      ~claim:"a different fact" in
   store 4 [ tool_call (`Assoc [ "id", `String mismatched_id ]) ] result;
   let mirror =
     let open Yojson.Safe.Util in
@@ -1651,7 +1657,7 @@ let test_automatic_world_recall () =
   let trace_id = "automatic-world-recall-fixture" in
   let claim = "Retained rotor tolerance is 8397 microseconds" in
   let fact : Keeper_workspace_memory_host_recall.delivered_fact =
-    { fact_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim
+    { fact_id = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim
     ; claim; revision = 2; updated_seq = 3
     ; selection_use = Some Keeper_workspace_memory_selection.For_current_decision } in
   let system_text = "Host state with the captured selection. " ^ claim in
@@ -1703,7 +1709,7 @@ let test_automatic_world_recall () =
   check bool "the endpoint omits unavailable selection use" true
     (Yojson.Safe.equal (expected_capture 6 None) (json_body raw));
   let history turn id = endpoint turn ^ "&view=history&fact_id=" ^ id in
-  let other_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim:"other" in
+  let other_id = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim:"other" in
   check_status "history rejects another fact in this captured carrier" admin (history 7 other_id) 404;
   let status, raw = get ~router ~headers:admin (history 7 fact.fact_id) in
   check int "captured anchor remains stable with the ledger absent" 200 status;

@@ -3676,7 +3676,8 @@ let entity_graph : entity_graph_types =
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
                 ~resolve:(fun _ (r : Verification_run_registry.run) ->
-                  r.authority_kind)
+                  Verification_run_registry.authority_kind_to_string
+                    r.authority_kind)
             ; Schema.field "authorityActor"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]

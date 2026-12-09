@@ -81,14 +81,35 @@ type finding =
           taken to start at the lowest revision the log records for the page,
           not at [r1], so a page with no create line is not reported forever. *)
 
-val kind : finding -> string
+type kind =
+  | Broken_link_kind
+  | Unsupported_link_kind
+  | Broken_media_embed_kind
+  | Broken_wiki_embed_kind
+  | Broken_artifact_embed_kind
+  | Invalid_embed_kind
+  | Unsupported_embed_kind
+  | Orphan_kind
+  | Orphan_unconfirmed_kind
+  | Missing_sources_kind
+  | Hearsay_only_kind
+  | Unreadable_page_kind
+  | Revision_log_gap_kind
+  | Revision_log_hole_kind
+
+val kind_of_finding : finding -> kind
+
+val kind_to_string : kind -> string
 (** The wire name: ["broken_link"], ["unsupported_link"],
     ["broken_media_embed"], ["broken_wiki_embed"], ["broken_artifact_embed"],
     ["invalid_embed"], ["unsupported_embed"], ["orphan"],
     ["orphan_unconfirmed"], ["missing_sources"], ["hearsay_only"],
     ["unreadable_page"], ["revision_log_gap"], ["revision_log_hole"]. *)
 
-val all_kinds : string list
+val kind_of_string : string -> kind option
+(** Strict decoder over [kind_to_string]; [None] for an unknown wire name. *)
+
+val all_kinds : kind list
 (** Every {!kind}, in the order a report lists them. *)
 
 val subject : finding -> string
@@ -119,5 +140,5 @@ val log_hole_suppressed : Wiki_log.t -> bool
     same answer; [log.md] is append-only, so once a dropped line is in it the
     check stays off until the file is fixed by hand. *)
 
-val counts : finding list -> (string * int) list
+val counts : finding list -> (kind * int) list
 (** One entry per {!all_kinds}, zero included, in that order. *)

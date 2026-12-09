@@ -22,6 +22,13 @@ let outcome_status_string = function
   | Success -> "success"
   | Failure _ -> "failure"
 
+let outcome_status_of_string status =
+  if String.equal status (outcome_status_string Success) then Some `Success
+  else if String.equal status (outcome_status_string (Failure "")) then
+    Some `Failure
+  else None
+;;
+
 type gate_audit_decision =
   | Gate_allow
   | Gate_require_confirmation
@@ -183,23 +190,31 @@ let entry_of_json_r (json : Yojson.Safe.t) : (audit_entry, string) result =
       | Some v -> v
       | None -> `Null
     in
-    let outcome =
+    let outcome_r =
       match Json_util.get_object json "outcome" with
+      | None -> Error "missing outcome"
       | Some o ->
         (match Json_util.get_string o "status" with
-         | Some status when String.equal status (outcome_status_string Success) ->
-           Success
-         | Some _ | None ->
-           let reason = Safe_ops.json_string ~default:"unknown" "reason" o in
-           Failure reason)
-      | None -> Failure "missing outcome"
+         | None -> Error "missing outcome status"
+         | Some status ->
+           (match outcome_status_of_string status with
+            | Some `Success -> Ok Success
+            | Some `Failure ->
+              Ok
+                (Failure
+                   (Safe_ops.json_string ~default:"unknown" "reason" o))
+            | None ->
+              Error (Printf.sprintf "unknown outcome status %S" status)))
     in
     let trace_id = Safe_ops.json_string_opt "trace_id" json in
-    match timestamp, agent_id, action_raw with
-    | Some timestamp, Some agent_id, Some action_raw ->
-      let action = string_to_action action_raw in
-      Ok { timestamp; agent_id; action; details; outcome; trace_id }
-    | _ -> Error "missing required fields (timestamp, agent_id, action)"
+    match outcome_r with
+    | Error error -> Error error
+    | Ok outcome ->
+      (match timestamp, agent_id, action_raw with
+       | Some timestamp, Some agent_id, Some action_raw ->
+         let action = string_to_action action_raw in
+         Ok { timestamp; agent_id; action; details; outcome; trace_id }
+       | _ -> Error "missing required fields (timestamp, agent_id, action)")
   with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
     (* Redact details field to prevent sensitive content leaking into logs *)
     let redacted = match json with
@@ -1102,9 +1117,12 @@ let audit_severity ~action ~outcome =
      | GateDecision d ->
        (match d with
         | Gate_deny | Gate_unauthorized -> "warn"
-        | Gate_allow | Gate_require_confirmation | Gate_confirm | Gate_expired
-        | Gate_other _ ->
-          "info")
+        | Gate_allow | Gate_require_confirmation | Gate_confirm | Gate_expired ->
+          "info"
+        (* A gate decision this build does not know is not a routine allow:
+            severity is the key a filtered audit scan reads, so an unknown
+            decision stays visible at "warn" instead of hiding at "info". *)
+        | Gate_other _ -> "warn")
      | CircuitClose -> "warn"
      (* A successful runtime.toml write rewrites global keeper routing
         (the highest-risk surface). Surface it above

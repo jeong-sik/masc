@@ -15,8 +15,16 @@ export const QUEUE_STATUSES = [
   'transfer_projection_pending', 'evidence_invalid', 'read_error', 'unrecognized_receipt',
 ] as const
 
+// A wake row's own lifecycle status (`scheduleStatus`), spelled by the
+// server's schedule contract. Outside this list the row keeps its raw word
+// as `unknown` instead of reading as live work.
+export const SCHEDULE_STATUSES = [
+  'scheduled', 'due', 'running', 'succeeded', 'failed', 'cancelled', 'expired',
+] as const
+
 export type ReactionStatus = typeof REACTION_STATUSES[number]
 export type QueueStatus = typeof QUEUE_STATUSES[number]
+export type ScheduleStatus = typeof SCHEDULE_STATUSES[number]
 // `raw` is null when the evidence object carries no status text.
 export interface UnknownStatus { readonly kind: 'unknown'; readonly raw: string | null }
 
@@ -32,4 +40,8 @@ export function parseReactionStatus(raw: unknown): ReactionStatus | UnknownStatu
 
 export function parseQueueStatus(raw: unknown): QueueStatus | UnknownStatus {
   return parseStatus(QUEUE_STATUSES, raw)
+}
+
+export function parseScheduleStatus(raw: unknown): ScheduleStatus | UnknownStatus {
+  return parseStatus(SCHEDULE_STATUSES, raw)
 }

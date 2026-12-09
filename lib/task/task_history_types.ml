@@ -5,7 +5,8 @@ type availability = Observed | Not_created
 let sources = [Activity; Audit]
 let store = function Activity -> Dated_jsonl.Store.Root.Activity_events | Audit -> Events
 let source_name source = Dated_jsonl.Store.Root.relative_path (store source)
-let source_of_name = function "activity-events" -> Some Activity | "events" -> Some Audit | _ -> None
+let source_of_name name =
+  List.find_opt (fun source -> String.equal (source_name source) name) sources
 type position = { file : string; device : int; inode : int; before : int; anchor : string }
 type ceiling = { file : string; size : int }
 type cursor = { task : string; workspace : string; ceilings : ceiling list; inventory : string; position : position }

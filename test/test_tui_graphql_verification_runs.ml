@@ -87,16 +87,16 @@ let test_live_verification_runs_roundtrip () =
   let module Vrr = Masc.Verification_run_registry in
   let reg = Vrr.global () in
   Vrr.register_running reg ~verification_id:"tui-vr-running"
-    ~task_id:"task-run" ~producer:"keeper-a" ~authority_kind:"system_llm_agent"
+    ~task_id:"task-run" ~producer:"keeper-a" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:"verifier-bot" ~started_at:1700001000.0;
   Vrr.register_running reg ~verification_id:"tui-vr-approved"
-    ~task_id:"task-ok" ~producer:"keeper-a" ~authority_kind:"system_llm_agent"
+    ~task_id:"task-ok" ~producer:"keeper-a" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:"verifier-bot" ~started_at:1700001001.0;
   Vrr.mark_completed reg ~verification_id:"tui-vr-approved"
     ~outcome:(Vrr.Approved { reason = "all checks green" })
     ~tools:[] ~evaluator_runtime:"codex:gpt-5" ~elapsed_s:2.5 ();
   Vrr.register_running reg ~verification_id:"tui-vr-superseded"
-    ~task_id:"task-sup" ~producer:"keeper-a" ~authority_kind:"system_llm_agent"
+    ~task_id:"task-sup" ~producer:"keeper-a" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:"verifier-bot" ~started_at:1700001002.0;
   Vrr.mark_completed reg ~verification_id:"tui-vr-superseded"
     ~outcome:(Vrr.Superseded_by { authority = "human-operator" })

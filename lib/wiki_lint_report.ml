@@ -16,7 +16,7 @@ let problem_to_string = function
     Printf.sprintf
       "kind %S is not one of: %s"
       kind
-      (String.concat ", " Wiki_lint.all_kinds)
+      (String.concat ", " (List.map Wiki_lint.kind_to_string Wiki_lint.all_kinds))
   | Bad_limit -> "limit must be a whole number from 1"
   | Bad_cursor cursor ->
     Printf.sprintf "cursor %S is not a cursor this tool returned" cursor
@@ -32,7 +32,9 @@ let max_limit = 200
 let byte_budget = 12_000
 
 let finding_to_json (finding : Wiki_lint.finding) : Yojson.Safe.t =
-  let kind = `String (Wiki_lint.kind finding) in
+  let kind =
+    `String (Wiki_lint.kind_to_string (Wiki_lint.kind_of_finding finding))
+  in
   match finding with
   | Wiki_lint.Broken_link { page; line; target } ->
     `Assoc [ "kind", kind; "page", `String page; "line", `Int line; "target", `String target ]
@@ -143,13 +145,13 @@ let rec take_within_budget ~limit ~budget acc = function
 
 let render ~pages_total ~pages_unreadable ~log ~findings request =
   let open Result.Syntax in
-  let* () =
+  let* requested_kind =
     match request.kind with
-    | None -> Ok ()
-    | Some kind ->
-      if List.exists (String.equal kind) Wiki_lint.all_kinds
-      then Ok ()
-      else Error (Unknown_kind kind)
+    | None -> Ok None
+    | Some raw ->
+      (match Wiki_lint.kind_of_string raw with
+       | Some kind -> Ok (Some kind)
+       | None -> Error (Unknown_kind raw))
   in
   let* limit =
     match request.limit with
@@ -160,9 +162,9 @@ let render ~pages_total ~pages_unreadable ~log ~findings request =
   let selected =
     findings
     |> List.filter (fun finding ->
-      match request.kind with
+      match requested_kind with
       | None -> true
-      | Some kind -> String.equal (Wiki_lint.kind finding) kind)
+      | Some kind -> Wiki_lint.kind_of_finding finding = kind)
     |> List.filter (fun finding ->
       match request.page with
       | None -> true
@@ -186,7 +188,9 @@ let render ~pages_total ~pages_unreadable ~log ~findings request =
         ; "pages_unreadable", `Int pages_unreadable
         ; ( "counts"
           , `Assoc
-              (List.map (fun (kind, count) -> kind, `Int count) (Wiki_lint.counts findings)) )
+              (List.map
+                 (fun (kind, count) -> Wiki_lint.kind_to_string kind, `Int count)
+                 (Wiki_lint.counts findings)) )
         (* The log's own unread parts, counted so that a line the parser could
            not read is not the same answer as a log with nothing wrong (§7). *)
         ; "log_unknown_action", `Int log.Wiki_log.unknown_action

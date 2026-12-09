@@ -749,7 +749,8 @@ let make_health_fields ?(listener = default_listener) ?section_timings_ref
   sections
   @ [
       ("capabilities", Server_health_public.capabilities_json);
-      ("overall_status", `String rollup.Server_health_rollup.overall_status);
+      ( "overall_status"
+      , `String (Health_status.to_string rollup.Server_health_rollup.overall_status) );
       ( "operator_action_required",
         `Bool rollup.Server_health_rollup.operator_action_required );
       ( "operator_action_reasons",

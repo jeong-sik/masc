@@ -240,6 +240,19 @@ let http_protocol_version = function
   | H2 -> "2"
 ;;
 
+type listener_mode =
+  | Mode_h1
+  | Mode_h2
+  | Mode_auto
+  | Mode_tls
+
+let listener_mode_to_string = function
+  | Mode_h1 -> "h1"
+  | Mode_h2 -> "h2"
+  | Mode_auto -> "auto"
+  | Mode_tls -> "tls"
+;;
+
 let http_rate_limit_scope_to_string = function
   | Client_ip -> "client_ip"
   | Agent -> "agent"
@@ -289,6 +302,7 @@ let set_http_connection_gauge value =
 ;;
 
 let record_http_listener_started ~mode =
+  let mode = listener_mode_to_string mode in
   with_source_change (fun () ->
     Atomic.set http_listener_mode_runtime mode;
     Atomic.set http_listener_status "listening";
@@ -296,6 +310,7 @@ let record_http_listener_started ~mode =
 ;;
 
 let record_http_listener_stopped ~mode =
+  let mode = listener_mode_to_string mode in
   with_source_change (fun () ->
     Atomic.set http_listener_mode_runtime mode;
     Atomic.set http_listener_status "stopped";
@@ -303,6 +318,7 @@ let record_http_listener_stopped ~mode =
 ;;
 
 let record_http_accept ~mode =
+  let mode = listener_mode_to_string mode in
   let mode_moved = cell_moved http_listener_mode_runtime mode in
   let status_moved = cell_moved http_listener_status "listening" in
   let error_cleared = cell_moved http_last_accept_error None in
@@ -322,6 +338,7 @@ let rec dec_http_active_connections () =
 ;;
 
 let record_http_connection_closed ~mode =
+  let mode = listener_mode_to_string mode in
   let mode_moved = cell_moved http_listener_mode_runtime mode in
   let active = dec_http_active_connections () in
   set_http_connection_gauge active;
@@ -329,6 +346,7 @@ let record_http_connection_closed ~mode =
 ;;
 
 let record_http_accept_error ~mode ~error =
+  let mode = listener_mode_to_string mode in
   let mode_moved = cell_moved http_listener_mode_runtime mode in
   let status_moved = cell_moved http_listener_status "accept_error" in
   let error_moved = cell_moved http_last_accept_error (Some error) in
@@ -355,6 +373,7 @@ let ensure_accept_latency_registered () =
 ;;
 
 let record_http_accept_latency ~mode latency_s =
+  let mode = listener_mode_to_string mode in
   ensure_accept_latency_registered ();
   Otel_metric_store.observe_histogram accept_latency_metric ~labels:[ "mode", mode ] latency_s
 ;;

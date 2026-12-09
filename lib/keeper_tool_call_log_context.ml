@@ -17,10 +17,10 @@ type turn_context =
   ; turn : int option
   ; keeper_turn_id : int option
   ; task_id : string option
-  ; sandbox_profile : string option
+  ; sandbox_profile : Keeper_types_profile_sandbox.sandbox_profile option
   ; sandbox_root : string option
   ; sandbox_roots : string list option
-  ; network_mode : string option
+  ; network_mode : Keeper_types_profile_sandbox.network_mode option
   ; runtime_profile : string option
   ; answer_source_ids : string list
   }
@@ -115,8 +115,10 @@ let get_turn_context ~cell () =
   , ctx.turn
   , ctx.keeper_turn_id
   , ctx.task_id
-  , ctx.sandbox_profile
-  , ctx.network_mode )
+  , Option.map Keeper_types_profile_sandbox.sandbox_profile_to_string
+      ctx.sandbox_profile
+  , Option.map Keeper_types_profile_sandbox.network_mode_to_string
+      ctx.network_mode )
 ;;
 
 let runtime_observability_contract_json_for_call ~keeper_name ~cell () =
@@ -127,10 +129,14 @@ let runtime_observability_contract_json_for_call ~keeper_name ~cell () =
     ?session_id:ctx.session_id
     ?keeper_turn_id:ctx.keeper_turn_id
     ?task_id:ctx.task_id
-    ?sandbox_profile:ctx.sandbox_profile
+    ?sandbox_profile:
+      (Option.map Keeper_types_profile_sandbox.sandbox_profile_to_string
+         ctx.sandbox_profile)
     ?sandbox_root:ctx.sandbox_root
     ?sandbox_roots:ctx.sandbox_roots
-    ?network_mode:ctx.network_mode
+    ?network_mode:
+      (Option.map Keeper_types_profile_sandbox.network_mode_to_string
+         ctx.network_mode)
     ?runtime_profile:ctx.runtime_profile
     ()
 ;;
@@ -150,7 +156,9 @@ let action_radius_json_for_call
     ~input
     ~duration_ms
     ?error
-    ?sandbox_target:ctx.sandbox_profile
+    ?sandbox_target:
+      (Option.map Keeper_types_profile_sandbox.sandbox_profile_to_string
+         ctx.sandbox_profile)
     ?endpoint
     ()
 ;;

@@ -10,10 +10,13 @@ let to_yojson (vote, direction, ts) =
     ; "ts", `Float ts
     ]
 
-let persisted_vote_direction_of_string_opt = function
-  | "up" -> Some Up
-  | "down" -> Some Down
-  | _ -> None
+let all_vote_directions = [ Up; Down ]
+
+let direction_of_string_opt raw =
+  List.find_opt
+    (fun direction -> String.equal (direction_to_string direction) raw)
+    all_vote_directions
+;;
 
 let of_yojson = function
   | `Assoc fields ->
@@ -44,7 +47,7 @@ let of_yojson = function
          when Float.is_finite ts && Float.compare ts 0.0 > 0 ->
          (match
             Board_vote_key.of_string target,
-            persisted_vote_direction_of_string_opt direction_raw
+            direction_of_string_opt direction_raw
           with
           | Some vote, Some direction
             when String.equal voter (Agent_id.to_string (Board_vote_key.voter vote)) ->

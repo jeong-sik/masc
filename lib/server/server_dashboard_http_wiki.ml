@@ -238,7 +238,7 @@ let artifact_exists_in ~base_path id =
 
 let finding_to_json finding =
   let base =
-    [ "kind", `String (Wiki_lint.kind finding)
+    [ "kind", `String (Wiki_lint.kind_to_string (Wiki_lint.kind_of_finding finding))
     ; "subject", `String (Wiki_lint.subject finding)
     ]
   in
@@ -589,7 +589,9 @@ let list_json ?now ?tag ?source ?(sort = Sort_title) ~base_path () =
                  ; ( "counts"
                    , `Assoc
                        (( "duplicate_title_candidates", `Int (List.length duplicates) )
-                        :: List.map (fun (k, v) -> k, `Int v) lint_counts) )
+                        :: List.map
+                            (fun (k, v) -> Wiki_lint.kind_to_string k, `Int v)
+                            lint_counts) )
                  ; "log_hole_suppressed", `Bool (Wiki_lint.log_hole_suppressed log)
                  ; "orphans", `List orphans
                  ; ( "duplicate_title_candidates"
@@ -877,7 +879,9 @@ let lint_json ?now ?page ~base_path () =
           in
           let counts =
             ("duplicate_title_candidates", `Int (List.length duplicates))
-            :: List.map (fun (k, v) -> k, `Int v) (Wiki_lint.counts findings)
+            :: List.map
+                 (fun (k, v) -> Wiki_lint.kind_to_string k, `Int v)
+                 (Wiki_lint.counts findings)
           in
           let data =
             `Assoc

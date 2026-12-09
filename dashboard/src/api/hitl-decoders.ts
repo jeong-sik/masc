@@ -174,7 +174,8 @@ export function decodeKeeperAsksWire(raw: unknown): DecodedKeeperAsksResult {
       const qid = asNonEmptyString(q.question_id)
       const prompt = asNonEmptyString(q.prompt)
       if (!qid || !prompt) continue
-      const mode = q.mode === 'multi' ? 'multi' : 'single'
+      const mode = q.mode === 'multi' ? 'multi' : q.mode === 'single' ? 'single' : null
+      if (mode === null) continue
       const ft = isRecord(q.free_text) ? q.free_text : null
       const choices: DecodedKeeperAskChoiceWire[] = []
       if (Array.isArray(q.choices)) {

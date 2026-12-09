@@ -101,7 +101,12 @@ let test_curator_ledger_reads_its_own_generation_in_an_mvcc_workspace () =
     Ledger.save ~base_path current |> require;
     let claim = "Independent World Memory claim" in
     let scope = "workspace" in
-    let fact_id = Masc.World_memory_types.fact_id_of_claim ~scope ~claim in
+    let fact_id =
+      Masc.World_memory_types.fact_id_of_claim
+        ~scope:(match Masc.World_memory_types.scope_of_string scope with
+                | Ok s -> s
+                | Error e -> Alcotest.fail e)
+        ~claim in
     (match
        Masc.World_memory_store.upsert_fact ~base_path ~now:100. ~actor:"writer"
          ~fact_id ~claim ~scope ~category:Masc.Keeper_memory_os_types.Fact ~facets:[]
@@ -270,7 +275,12 @@ let change_history_fixture ~base_path sql =
 let test_world_exact_history_migrates_and_outlives_feed () = with_base (fun base_path ->
   let scope = "workspace" in
   let create ~now claim =
-    let fact_id = World.fact_id_of_claim ~scope ~claim in
+    let fact_id =
+      World.fact_id_of_claim
+        ~scope:(match World.scope_of_string scope with
+                | Ok s -> s
+                | Error e -> Alcotest.fail e)
+        ~claim in
     world_write ~base_path ~fact_id ~scope ~now ~actor:"librarian:opaque" claim
   in
   let legacy = create ~now:20. "first known release rule" in
@@ -317,7 +327,12 @@ let test_world_exact_history_migrates_and_outlives_feed () = with_base (fun base
 
 let test_world_exact_history_uses_public_visibility_at_write_and_read () = with_base (fun base_path ->
   let scope = "workspace" and claim = "published observation" in
-  let fact_id = World.fact_id_of_claim ~scope ~claim in
+  let fact_id =
+    World.fact_id_of_claim
+      ~scope:(match World.scope_of_string scope with
+              | Ok s -> s
+              | Error e -> Alcotest.fail e)
+      ~claim in
   let write ~scope now = world_write ~base_path ~fact_id ~scope ~now ~actor:"writer" in
   let first = write ~scope 1. claim in
   change_history_fixture ~base_path
@@ -340,7 +355,12 @@ let test_world_exact_history_uses_public_visibility_at_write_and_read () = with_
 
 let test_world_update_and_history_share_one_transaction () = with_base (fun base_path ->
   let scope = "workspace" and claim = "committed observation" in
-  let fact_id = World.fact_id_of_claim ~scope ~claim in
+  let fact_id =
+    World.fact_id_of_claim
+      ~scope:(match World.scope_of_string scope with
+              | Ok s -> s
+              | Error e -> Alcotest.fail e)
+      ~claim in
   let first = world_write ~base_path ~fact_id ~scope ~now:1. ~actor:"writer" claim in
   change_history_fixture ~base_path
     {|CREATE TRIGGER unavailable_archive BEFORE INSERT ON world_fact_history

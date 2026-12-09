@@ -1136,7 +1136,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
     ~verification_id
     ~task_id:task.id
     ~producer:assignee
-    ~authority_kind:(Masc_domain.completion_authority_kind authority)
+    ~authority_kind:(Verification_run_registry.authority_kind_of_completion_authority authority)
     ~authority_actor:(Masc_domain.completion_authority_actor authority)
     ~started_at;
     match
@@ -1248,7 +1248,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                     | None -> Error "observer registration requires a retained verdict" in
                   let expected : Verification_run_registry.run = {
                     verification_id;task_id=task.id;producer=assignee;
-                    authority_kind=Masc_domain.completion_authority_kind authority;
+                    authority_kind=Verification_run_registry.authority_kind_of_completion_authority authority;
                     authority_actor=Masc_domain.completion_authority_actor authority;
                     started_at;status=Verification_run_registry.Completed {outcome;
                       evaluator_runtime=Some result.evaluator_runtime;tools=List.rev !tools;

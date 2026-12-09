@@ -2,7 +2,7 @@
    it cannot. *)
 
 type t =
-  { overall_status : string
+  { overall_status : Health_status.t
   ; operator_action_required : bool
   ; operator_action_reasons : string list
   ; operator_actions : Operator_action_reason.t list
@@ -75,7 +75,7 @@ let operator_summary ~sections ~runtime_startup_degradation
     ~keeper_config_schema_status ~keeper_config_schema_blocking
     ~keeper_config_schema_terminal_reason ~keeper_config_operator_action_required
   =
-  let status = ref "ok" in
+  let status = ref Health_status.Ok in
   let reasons = ref [] in
   let status_lines = ref [] in
   let prefixed component component_reasons =
@@ -103,7 +103,7 @@ let operator_summary ~sections ~runtime_startup_degradation
       (match Health_status.of_string_opt component_status with
        | None -> ()
        | Some parsed_component_status ->
-         status := Health_status.max_string !status component_status;
+         status := Health_status.max !status parsed_component_status;
          (* A section that moved the grade off Ok says so here whether or not
             its gate opens. It used to say so only through the gate, and the
             gate is rank >= 3 plus Unknown -- so a section at Degraded, Stale,
@@ -165,8 +165,11 @@ let operator_summary ~sections ~runtime_startup_degradation
     sections;
   (* Rolled up from its own argument: see the .mli. *)
   note_status "runtime_startup_degradation" runtime_startup_degradation;
-  status := Health_status.max_string !status keeper_config_schema_status;
-  if Health_status.rank (Health_status.of_string keeper_config_schema_status) > 0
+  let keeper_config_schema_grade =
+    Health_status.of_string keeper_config_schema_status
+  in
+  status := Health_status.max !status keeper_config_schema_grade;
+  if Health_status.rank keeper_config_schema_grade > 0
   then
     status_lines :=
       Printf.sprintf "keeper_config_schema:%s" keeper_config_schema_status

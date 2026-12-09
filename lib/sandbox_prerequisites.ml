@@ -20,7 +20,13 @@ type action_effect = Open_official_installer of { url : string; argv : string li
   | Start_existing_searxng of { container_id : string }
 type apple_builder = Builder_unchecked | Needs_missing_rosetta of { user_config : string option }
                    | Needs_default_kernel
-type action = { id : string; label : string; detail : string;
+type action_kind =
+  | Presentation_parser_install
+  | Presentation_renderer_install
+  | Poppler_install
+  | Catalog_action
+
+type action = { id : string; kind : action_kind; label : string; detail : string;
   source_url : string; requires_admin : bool; action_effect : action_effect;
   writes : string option }
 type outcome = External_step_pending | Commands_completed_recheck_required
@@ -191,18 +197,18 @@ let searxng_run ~config_dir ~address =
 let searxng_run_steps ~config_dir ~address = [searxng_pull; searxng_run ~config_dir ~address]
 let searxng_start_steps ~container_id = [["docker"; "start"; container_id]]
 
-let open_action ~host ~id ~label ~detail ~source_url url =
+let open_action ?(kind = Catalog_action) ~host ~id ~label ~detail ~source_url url =
   let argv = match host with
     | Sandbox_readiness.Macos _ -> ["open"; url]
     | Linux _ -> ["xdg-open"; url]
     | Unsupported -> [] in
-  {id; label; detail; source_url; requires_admin=false;
+  {id; kind; label; detail; source_url; requires_admin=false;
    action_effect=Open_official_installer {url; argv}; writes=None}
-let commands ?writes ~id ~label ~detail ~source_url ~requires_admin argv =
-  {id; label; detail; source_url; requires_admin; action_effect=Run_commands argv; writes}
+let commands ?writes ?(kind = Catalog_action) ~id ~label ~detail ~source_url ~requires_admin argv =
+  {id; kind; label; detail; source_url; requires_admin; action_effect=Run_commands argv; writes}
 let install_cli client =
   let name = Runtime_official_cli_install.name client in
-  {id=name ^ "_native_install"; label="Install " ^ name ^ " using its official installer";
+  {id=name ^ "_native_install"; kind=Catalog_action; label="Install " ^ name ^ " using its official installer";
    detail="Download and run the vendor's native installer for this account. It may manage its own client files and shell integration. No sudo or Homebrew is requested. Sign-in and model verification follow separately.";
    source_url=Runtime_official_cli_install.source_url client; requires_admin=false;
    action_effect=Install_official_cli client; writes=None}
@@ -210,7 +216,7 @@ let rosetta_choices ~user_config =
   let without = match user_config with
     | None -> []
     | Some user_config ->
-      [{id="apple_container_build_without_rosetta"; label="Build images without Rosetta";
+      [{id="apple_container_build_without_rosetta"; kind=Catalog_action; label="Build images without Rosetta";
         detail="Writes rosetta = false under [build] in " ^ user_config ^ ", then restarts the Apple Container service. Containers running in Apple Container stop during the restart. Builds then make arm64 images only, which is what MASC's sandbox image is; remove the line to build amd64 images again.";
         source_url=apple_build_config_source; requires_admin=false;
         action_effect=Build_without_rosetta {user_config}; writes=Some user_config}] in
@@ -335,16 +341,16 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
         (Runtime_official_cli_install.source_url Kimi_code)]
   | (Presentation_tools { base_path }, (Macos _ | Linux (Sandbox_readiness.Arm64)))
   | (Presentation_tools { base_path }, Linux (Sandbox_readiness.X64)) ->
-    let parser = commands ~id:"presentation_parser_install" ~label:"Install the presentation parser for this workspace"
+    let parser = commands ~kind:Presentation_parser_install ~id:"presentation_parser_install" ~label:"Install the presentation parser for this workspace"
       ~detail:"Create a Python virtual environment under this workspace's .masc/runtime-tools/presentation and install python-pptx from PyPI. Uses the current host python3; it must support venv and pip. System Python, immutable release files, and producer containers are not modified."
       ~source_url:"https://python-pptx.readthedocs.io/en/latest/user/install.html" ~requires_admin:false
       (Presentation_runtime_dependencies.parser_install_commands ~base_path) in
     let renderer = match host,distribution with
-      | Macos _, _ -> [commands ~id:"presentation_renderer_install" ~label:"Install LibreOffice with Homebrew"
+      | Macos _, _ -> [commands ~kind:Presentation_renderer_install ~id:"presentation_renderer_install" ~label:"Install LibreOffice with Homebrew"
           ~detail:"Use existing Homebrew to install the LibreOffice cask and its soffice command. MASC does not install Homebrew or developer tools. This is a host application install, separate from the workspace parser."
           ~source_url:"https://formulae.brew.sh/cask/libreoffice" ~requires_admin:false
           [["brew";"install";"--cask";"libreoffice"]]]
-      | Linux _, (Debian | Ubuntu) -> [commands ~id:"presentation_renderer_install" ~label:"Install LibreOffice Impress from distribution repositories"
+      | Linux _, (Debian | Ubuntu) -> [commands ~kind:Presentation_renderer_install ~id:"presentation_renderer_install" ~label:"Install LibreOffice Impress from distribution repositories"
           ~detail:"Use sudo to refresh signed distribution package indexes and install LibreOffice Impress and Python venv support. Parser installation remains a separate workspace action."
           ~source_url:"https://www.libreoffice.org/installation-instructions/" ~requires_admin:true
           [["sudo";"apt-get";"update"];["sudo";"apt-get";"install";"-y";"libreoffice-impress";"python3-venv"]]]
@@ -372,13 +378,13 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
     (match Option.bind url searxng_address_of_url, searxng_container with
      | Some address, Searxng_stopped {container_id; bindings}
        when searxng_can_start address bindings ->
-       [{id = "searxng_docker_start_existing"; label = "Start the SearXNG container";
+       [{id = "searxng_docker_start_existing"; kind = Catalog_action; label = "Start the SearXNG container";
          detail = Printf.sprintf "Starts the existing %s container as Docker created it: the address it is published on, the directory it mounts and the image it runs are the ones it already has, and nothing is written. Docker must be running." searxng_container_name;
          source_url = searxng_docker_source; requires_admin = false;
          action_effect = Start_existing_searxng {container_id};
          writes = None}]
      | Some address, Searxng_absent ->
-       [{id = "searxng_docker_run"; label = "Run SearXNG in a Docker container";
+       [{id = "searxng_docker_run"; kind = Catalog_action; label = "Run SearXNG in a Docker container";
          detail = Printf.sprintf "Writes %s if it is not there (JSON output on, a generated secret key, no request limiter), then pulls %s and starts a container named %s that Docker restarts whenever it starts, until it is stopped (--restart unless-stopped). The port is published on %s:%d only, and the settings directory is mounted read-only. The image also declares a cache volume, which Docker creates anonymously. Docker must be running."
                     (searxng_settings_path config_dir) searxng_image searxng_container_name
                     (Ipaddr.V4.to_string address.host) address.port;
@@ -390,7 +396,7 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
      | Some _, (Searxng_stopped _ | Searxng_running _ | Searxng_paused
                | Searxng_restarting | Searxng_unusable _) -> [])
   | Pdf_tools, Macos _ ->
-    [commands ~id:"poppler_install" ~label:"Install PDF inspection tools with Homebrew"
+    [commands ~kind:Poppler_install ~id:"poppler_install" ~label:"Install PDF inspection tools with Homebrew"
        ~detail:"Install Poppler through the existing Homebrew package manager. Homebrew must already be installed; MASC does not install Homebrew or developer tools. Both PDF commands are checked after installation."
        ~source_url:"https://formulae.brew.sh/formula/poppler" ~requires_admin:false
        [[homebrew;"install";"poppler"]]]
@@ -401,7 +407,7 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
          | Debian -> "https://packages.debian.org/stable/poppler-utils"
          | Ubuntu -> "https://packages.ubuntu.com/noble/poppler-utils"
          | Other -> "https://poppler.freedesktop.org/" in
-       [commands ~id:"poppler_install" ~label:"Install PDF inspection tools from distribution repositories"
+       [commands ~kind:Poppler_install ~id:"poppler_install" ~label:"Install PDF inspection tools from distribution repositories"
           ~detail:"Use sudo to refresh signed package indexes and install poppler-utils. Both PDF commands are checked after installation."
           ~source_url ~requires_admin:true
           [["sudo";"apt-get";"update"];["sudo";"apt-get";"install";"-y";"poppler-utils"]]]

@@ -20,6 +20,32 @@ type outcome =
   | Review_cancelled of { detail : string }
   | Superseded_by of { authority : string }
 
+type authority_kind =
+  | Human_operator_kind
+  | System_llm_agent_kind
+
+let authority_kind_to_string = function
+  | Human_operator_kind ->
+    Masc_domain.completion_authority_kind (Human_operator { operator_id = "" })
+  | System_llm_agent_kind ->
+    Masc_domain.completion_authority_kind
+      (System_llm_agent { agent_run_id = "" })
+
+let authority_kind_of_string label =
+  let witnesses = [ Human_operator_kind; System_llm_agent_kind ] in
+  match
+    List.find_opt
+      (fun kind -> String.equal (authority_kind_to_string kind) label)
+      witnesses
+  with
+  | Some kind -> Ok kind
+  | None -> Error (Printf.sprintf "unknown authority kind %S" label)
+
+let authority_kind_of_completion_authority = function
+  | Masc_domain.Human_operator _ -> Human_operator_kind
+  | Masc_domain.System_llm_agent _ -> System_llm_agent_kind
+;;
+
 type tool_observation =
   { tool_name : string
   ; input : Yojson.Safe.t
@@ -43,7 +69,7 @@ type run =
   { verification_id : string
   ; task_id : string
   ; producer : string
-  ; authority_kind : string
+  ; authority_kind : authority_kind
   ; authority_actor : string
   ; started_at : float
   ; status : run_status
@@ -137,7 +163,7 @@ module Payload = struct
   type registration =
     { task_id : string
     ; producer : string
-    ; authority_kind : string
+    ; authority_kind : authority_kind
     ; authority_actor : string
     }
 
@@ -163,7 +189,7 @@ module Payload = struct
     `Assoc
       [ "task_id", `String registration.task_id
       ; "producer", `String registration.producer
-      ; "authority_kind", `String registration.authority_kind
+      ; "authority_kind", `String (authority_kind_to_string registration.authority_kind)
       ; "authority_actor", `String registration.authority_actor
       ]
   ;;
@@ -180,9 +206,10 @@ module Payload = struct
     in
     let* task_id = Run_registry_core.Json.string_field "task_id" fields in
     let* producer = Run_registry_core.Json.string_field "producer" fields in
-    let* authority_kind =
+    let* authority_kind_raw =
       Run_registry_core.Json.string_field "authority_kind" fields
     in
+    let* authority_kind = authority_kind_of_string authority_kind_raw in
     let* authority_actor =
       Run_registry_core.Json.string_field "authority_actor" fields
     in
@@ -525,7 +552,7 @@ let run_to_yojson run =
     [ "verification_id", `String run.verification_id
     ; "task_id", `String run.task_id
     ; "producer", `String run.producer
-    ; "authority_kind", `String run.authority_kind
+    ; "authority_kind", `String (authority_kind_to_string run.authority_kind)
     ; "authority_actor", `String run.authority_actor
     ; "started_at", `Float run.started_at
     ; "status", `String (status_label run.status)

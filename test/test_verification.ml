@@ -2164,7 +2164,7 @@ let test_judgements_share_fixed_authority_actor () =
       ~verification_id
       ~task_id:(Printf.sprintf "task-fixed-actor-%d" i)
       ~producer:"keeper-producer-agent"
-      ~authority_kind:(Masc_domain.completion_authority_kind authority)
+      ~authority_kind:(Masc.Verification_run_registry.authority_kind_of_completion_authority authority)
       ~authority_actor:(Masc_domain.completion_authority_actor authority)
       ~started_at:(100.0 +. Float.of_int i);
     R.mark_completed

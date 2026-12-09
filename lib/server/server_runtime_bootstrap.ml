@@ -137,19 +137,6 @@ let require_explicit_mandatory_exact_output_lanes ~config_path lanes =
              |> String.concat "; ")))
 ;;
 
-(* Retracted (2026-08-28, hours after #31445): the classifier reuses
-   Exact_output.admit_target_ref, whose authority is exact-output LANE
-   admission. Keeper turn assignments resolve through a different path —
-   the [runtime] provider/model bindings — and keepers flagged by the
-   catalog predicate (codex_subscription.gpt-5.6-luna, ollama_cloud
-   targets, …) were measured running on exactly their assigned runtimes
-   the same day. The boot ERROR named ten false positives before it was
-   pulled. A correct assignment-liveness check must read the binding
-   resolver, not the frozen catalog. *)
-
-let warn_catalog_absent_keeper_assignments _resolver_snapshot = ()
-;;
-
 (* The lanes runtime.toml declares, refused when a mandatory one is unusable,
    and the catalog the loaded runtimes give them. Boot publishes from these;
    the deployment preflight only asks whether it could. *)
@@ -213,7 +200,6 @@ let publish_exact_output_catalog (lanes, catalog, runtimes) =
       ~runtimes
       ~gaps:catalog.Runtime.catalog_exact_slots.Runtime_config_error.gaps
       registry;
-    warn_catalog_absent_keeper_assignments resolver_snapshot;
     Log.Misc.info
       "exact_output: immutable resolver-and-lane registry published%s"
       catalog.Runtime.catalog_description

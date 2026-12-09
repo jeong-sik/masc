@@ -274,12 +274,15 @@ let operator_retain () = with_fixture (fun clock root config ->
   Unix.rename allocation moved; Unix.mkdir allocation 0o700;
   Fun.protect ~finally:(fun () -> remove allocation; remove moved) (fun () ->
     check bool "a replaced allocation directory refuses the retain" true
-      (match retain third with Error (R.Request_rejected _) -> true | Ok _ | Error (R.Runtime_failed _) -> false);
+      (match retain third with
+       | Error (R.Request_rejected _) -> true
+       | Ok _ | Error (R.Runtime_failed _) | Error (R.Policy_rejected _) -> false);
     check bool "the refused retain kept the failed record" true (still_failed third);
     check bool "the refused retain left no cleanup in progress" true
       (match R.dispatch ~caller:"retain-tester" ~access:Lane_addon_sources.Operator_configuration ~config
           ~operation:R.Detach (`Assoc ["instance_id",`String third]) with
-       | Error (R.Runtime_failed _) -> true | Ok _ | Error (R.Request_rejected _) -> false));
+       | Error (R.Runtime_failed _) -> true
+       | Ok _ | Error (R.Request_rejected _) | Error (R.Policy_rejected _) -> false));
   (* With only a download its browser left for the Keeper, recovery moves the
      file to the store's kept files and releases the allocation: no operator
      retain is needed. *)

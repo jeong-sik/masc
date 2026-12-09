@@ -36,7 +36,13 @@ type t = {
 
 (** {1 Channel Utilities} *)
 
+val channel_of_string_opt : string -> channel option
+(** [None] for a blank label; otherwise [Api]/[Internal]/[External] over the
+    trimmed, lowercased label. *)
+
 val channel_of_string : string -> channel
+(** Total wrapper over [channel_of_string_opt] for contexts where a channel
+    is provably present: a blank label becomes [External "unknown"]. *)
 val string_of_channel : channel -> string
 
 (** {1 Identity Creation} *)

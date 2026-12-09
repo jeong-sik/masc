@@ -1685,7 +1685,7 @@ let runtime_schema_json ~now ~base_path =
          Option.iter (fun k -> Hashtbl.replace known_keys k ()) (Registry.toml_key_opt row))
       Registry.all;
     let cache_retention_kind =
-      Config_field_kind.enum_of_choices
+      Config_field_kind.enum_of_choices_or_invalid "cache_retention"
         (List.map Runtime_schema.cache_retention_to_string Runtime_schema.all_of_cache_retention)
     in
     List.iter
@@ -2047,7 +2047,9 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
            , `String
                "Assigned runtime or failover lane stored in runtime.toml [runtime.assignments]" )
          ]
-         @ Config_field_kind.(wire_members (enum_of_choices runtime_choices))) )
+         @ (match Config_field_kind.enum_of_choices runtime_choices with
+           | Some kind -> Config_field_kind.wire_members kind
+           | None -> Config_field_kind.wire_members Config_field_kind.Line) ) )
   in
   [ field
       ~cat:Cat_keepers_autonomy
@@ -2076,7 +2078,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_keepers_autonomy
       ~table:"keeper"
       ~key:"activation_mode"
-      ~kind:(Config_field_kind.enum_of_choices activation_enums)
+      ~kind:(Config_field_kind.enum_of_choices_or_invalid "activation_mode" activation_enums)
       ~default_json:(`String (Keeper_activation_mode.to_string Keeper_activation_mode.default))
       ~reload:Next_turn
       ~secret:false
@@ -2126,7 +2128,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper"
       ~key:"sandbox_profile"
-      ~kind:(Config_field_kind.enum_of_choices sandbox_enums)
+      ~kind:(Config_field_kind.enum_of_choices_or_invalid "sandbox_profile" sandbox_enums)
       ~default_json:(`String (Sandbox_profile.sandbox_profile_to_string Sandbox_profile.Docker))
       ~reload:Next_turn
       ~secret:false
@@ -2136,7 +2138,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper"
       ~key:"network_mode"
-      ~kind:(Config_field_kind.enum_of_choices network_enums)
+      ~kind:(Config_field_kind.enum_of_choices_or_invalid "network_mode" network_enums)
       ~default_json:(`String (Sandbox_profile.network_mode_to_string Sandbox_profile.Network_none))
       ~reload:Next_turn
       ~secret:false
@@ -2156,7 +2158,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper"
       ~key:"microvm_backend"
-      ~kind:(Config_field_kind.enum_of_choices microvm_enums)
+      ~kind:(Config_field_kind.enum_of_choices_or_invalid "microvm_backend" microvm_enums)
       ~default_json:`Null
       ~reload:Next_turn
       ~secret:false
@@ -2176,7 +2178,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~cat:Cat_sandbox_infra
       ~table:"keeper.tools"
       ~key:"native"
-      ~kind:(Config_field_kind.enum_of_choices Runtime_native_tools.valid_posture_strings)
+      ~kind:(Config_field_kind.enum_of_choices_or_invalid "keeper.tools.native" Runtime_native_tools.valid_posture_strings)
       ~default_json:`Null
       ~reload:Next_turn
       ~secret:false

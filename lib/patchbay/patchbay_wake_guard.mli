@@ -7,21 +7,25 @@
     {!Patchbay_wake_laws.hold_update_of} and
     {!Patchbay_wake_laws.pending_after}. It decides nothing itself. *)
 
-(** One Sample & Hold entry: a cable and the subject it carried. *)
+(** One Sample & Hold entry: a cable and the subject it carried. A pending
+    wake has the same key, so a cable carrying several subjects (Tasks into
+    [dispatch_one]) still wakes for each of them. *)
 type key = {
   patch_id : string;
   cable_id : string;
   subject_key : string;
 }
 
-(** Who a delivered wake waits on. The pending wake of a cable clears when it
-    turns into a turn. *)
+(** Who a delivered wake waits on. *)
 type awaiting =
   | Awaiting_turn of {
       keeper : string;
       others : string list;
     }
-      (** A turn of [keeper] or of one of [others] clears it. *)
+      (** The first turn to start among [keeper] and [others] clears it. A
+          cable that woke several Keepers (broadcast, quorum) waits on none
+          of them longer than that: the Keeper whose turn started first
+          already reads what arrives after. *)
   | Awaiting_inbox of {
       group_id : Patchbay_first_class.slug;
       item_id : string;
@@ -87,23 +91,24 @@ val settle :
   Patchbay_wake_laws.decision ->
   delivered:awaiting option ->
   t
-(** Store what [decision] says about the hold of [key] and the cable's
-    pending wake. [delivered] names who a delivered wake waits on; a pending
-    wake turned on with nothing to wait on is not kept. *)
+(** Store what [decision] says about the hold of [key] and its pending wake,
+    both in the one returned value. [delivered] names who a delivered wake
+    waits on; a pending wake turned on with nothing to wait on is not
+    kept. *)
 
-val discharge_turn : t -> keeper_name:string -> t
-(** A turn of [keeper_name] started: every pending wake waiting on that
-    Keeper clears. *)
+val release_keeper : t -> keeper_name:string -> t
+(** Clear every pending wake that waits on a turn of [keeper_name]. *)
 
-val inbox_drained :
-  t ->
-  patch_id:string ->
-  cable_id:string ->
-  item_id:string ->
-  keeper_name:string ->
-  t
-(** The group inbox item [item_id] went to [keeper_name]: the cable's pending
-    wake, if it waited on that item, now waits on that Keeper's turn. *)
+val inbox_drained : t -> key -> item_id:string -> keeper_name:string -> t
+(** The group inbox item [item_id] went to [keeper_name]: the pending wake of
+    [key], if it waited on that item, now waits on that Keeper's turn. *)
+
+val inbox_discarded : t -> group_id:Patchbay_first_class.slug -> t
+(** The inbox of [group_id] was thrown away: every pending wake that waited
+    on one of its items clears. *)
+
+val release_all : t -> t
+(** Clear every pending wake and keep every hold. *)
 
 val held_value : t -> key -> string option
 (** The value last delivered on [key]. *)

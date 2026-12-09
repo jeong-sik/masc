@@ -118,11 +118,26 @@ val record_progress :
 (** Count what [keeper_name] left behind ({!Patchbay_progress.record}). Only
     the progress part of the state changes: nothing is routed. *)
 
-val keeper_turn_started : state -> keeper_name:string -> state
-(** A turn of [keeper_name] started. Every cable whose delivered wake waits on
-    that Keeper may wake again. Any turn counts, whatever started it: a wake
-    released early costs one more wake, while a wake that never releases
-    would silence its cable. *)
+val forget_task_progress : state -> task_id:string -> state
+(** The Task ended or is gone: drop the content kept for it, so the kept
+    content stays bounded by the open Tasks. *)
+
+val release_keeper_wakes : state -> keeper_name:string -> state
+(** Clear every pending wake that waits on a turn of [keeper_name], so those
+    cables may wake again. Call it when a turn of that Keeper starts,
+    whatever started it, and when a wake to it is lost: its schedule could
+    not be made, or the Keeper is gone. A wake released early costs at most
+    one more wake, or one stall notice before the woken turn ran; a wake that
+    is never released silences its cable for good. *)
+
+val release_all_wakes : state -> state
+(** Clear every pending wake. At boot no pending mark can be trusted to have a
+    wake still on its way. *)
+
+val discard_group_inbox :
+  state -> group_id:Patchbay_first_class.slug -> state
+(** Throw away the inbox of [group_id] and clear the pending wakes that
+    waited on its items. *)
 
 val cable_last_activity :
   state ->
@@ -169,8 +184,8 @@ val step_trigger :
     - into an Add-on or a Fusion it compares the envelope's revision digest; a
       blocked cable emits [Patch_stalled] from the envelope's source;
     - a cable announces a stall once per held value, a [carry] cable never;
-    - a Keeper or Group cable whose delivered wake has not turned into a turn
-      yet sends nothing ({!keeper_turn_started}).
+    - a Keeper or Group cable whose delivered wake on the same subject has
+      not turned into a turn yet sends nothing ({!release_keeper_wakes}).
 
     Incoming or re-injected [Patch_stalled] envelopes are routed strictly with
     [stalled_only = true] and [allow_stall_route = false], so they match only

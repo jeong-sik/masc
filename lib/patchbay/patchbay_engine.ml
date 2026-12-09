@@ -176,8 +176,21 @@ let record_progress st ~keeper_name ~kind ~ref_id ~content_digest =
     (Patchbay_progress.record st.progress ~keeper_name ~kind ~ref_id
        ~content_digest)
 
-let keeper_turn_started st ~keeper_name =
-  { st with guard = Patchbay_wake_guard.discharge_turn st.guard ~keeper_name }
+let forget_task_progress st ~task_id =
+  { st with progress = Patchbay_progress.forget_task st.progress ~task_id }
+
+let release_keeper_wakes st ~keeper_name =
+  { st with guard = Patchbay_wake_guard.release_keeper st.guard ~keeper_name }
+
+let release_all_wakes st =
+  { st with guard = Patchbay_wake_guard.release_all st.guard }
+
+let discard_group_inbox st ~group_id =
+  {
+    st with
+    group_inboxes = Group_map.remove group_id st.group_inboxes;
+    guard = Patchbay_wake_guard.inbox_discarded st.guard ~group_id;
+  }
 
 let cable_last_activity st ~patch_id ~cable_id =
   match Cable_map.find_opt (patch_id, cable_id) st.cable_activity with
@@ -1087,8 +1100,13 @@ let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
         | _ :: _ -> Group_map.add group_id remaining st.group_inboxes
       in
       let guard =
-        Patchbay_wake_guard.inbox_drained st.guard ~patch_id:item.patch_id
-          ~cable_id:item.cable_id ~item_id:item.item_id ~keeper_name
+        Patchbay_wake_guard.inbox_drained st.guard
+          {
+            patch_id = item.patch_id;
+            cable_id = item.cable_id;
+            subject_key = item.envelope.subject_key;
+          }
+          ~item_id:item.item_id ~keeper_name
       in
       let st1 = { st with group_inboxes; guard } in
       let st2 =

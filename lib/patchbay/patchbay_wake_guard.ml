@@ -33,23 +33,15 @@ module Key_map = Map.Make (struct
       if c <> 0 then c else String.compare a.subject_key b.subject_key
 end)
 
-(* RFC §6.2-2 and §7.8: one pending wake per cable, whatever subject it
-   carried. *)
-module Cable_map = Map.Make (struct
-  type t = string * string
-
-  let compare (p1, c1) (p2, c2) =
-    let c = String.compare p1 p2 in
-    if c <> 0 then c else String.compare c1 c2
-end)
-
+(* A pending wake has the hold's key: a cable that carries several subjects
+   (Tasks into dispatch_one) still wakes for each subject, while a loop,
+   whose subject never changes, waits on its one wake. *)
 type t = {
   holds : held Key_map.t;
-  pending : awaiting Cable_map.t;
+  pending : awaiting Key_map.t;
 }
 
-let empty = { holds = Key_map.empty; pending = Cable_map.empty }
-let cable_of_key k = (k.patch_id, k.cable_id)
+let empty = { holds = Key_map.empty; pending = Key_map.empty }
 
 (* --- Compared values --- *)
 
@@ -132,7 +124,7 @@ let hold_of t key ~value =
       else
         Patchbay_wake_laws.Held_other
 
-let has_pending t key = Cable_map.mem (cable_of_key key) t.pending
+let has_pending t key = Key_map.mem key t.pending
 
 let judge t key ~wake ~target ~value =
   Patchbay_wake_laws.decide (wake_mode wake) target (has_pending t key)
@@ -149,8 +141,7 @@ let settle t key ~wake ~target ~value decision ~delivered =
           (Option.map (fun held -> { held with announced = true }))
           t.holds
   in
-  let cable = cable_of_key key in
-  let was_pending = Cable_map.mem cable t.pending in
+  let was_pending = Key_map.mem key t.pending in
   let now_pending =
     Patchbay_wake_laws.pending_after (wake_mode wake) target decision
       was_pending
@@ -158,10 +149,10 @@ let settle t key ~wake ~target ~value decision ~delivered =
   let pending =
     match (was_pending, now_pending) with
     | true, true -> t.pending
-    | (true | false), false -> Cable_map.remove cable t.pending
+    | (true | false), false -> Key_map.remove key t.pending
     | false, true -> (
         match delivered with
-        | Some awaiting -> Cable_map.add cable awaiting t.pending
+        | Some awaiting -> Key_map.add key awaiting t.pending
         | None -> t.pending)
   in
   { holds; pending }
@@ -173,28 +164,42 @@ let awaits_keeper awaiting ~keeper_name =
       || List.exists (String.equal keeper_name) others
   | Awaiting_inbox _ -> false
 
-let discharge_turn t ~keeper_name =
+let release_keeper t ~keeper_name =
   {
     t with
     pending =
-      Cable_map.filter
+      Key_map.filter
         (fun _ awaiting -> not (awaits_keeper awaiting ~keeper_name))
         t.pending;
   }
 
-let inbox_drained t ~patch_id ~cable_id ~item_id ~keeper_name =
-  let cable = (patch_id, cable_id) in
-  match Cable_map.find_opt cable t.pending with
+let inbox_drained t key ~item_id ~keeper_name =
+  match Key_map.find_opt key t.pending with
   | Some (Awaiting_inbox { group_id = _; item_id = waiting_on })
     when String.equal waiting_on item_id ->
       {
         t with
         pending =
-          Cable_map.add cable
+          Key_map.add key
             (Awaiting_turn { keeper = keeper_name; others = [] })
             t.pending;
       }
   | Some (Awaiting_inbox _ | Awaiting_turn _) | None -> t
+
+let inbox_discarded t ~group_id =
+  {
+    t with
+    pending =
+      Key_map.filter
+        (fun _ awaiting ->
+          match awaiting with
+          | Awaiting_inbox { group_id = waiting_group; item_id = _ } ->
+              not (Patchbay_first_class.equal_slug waiting_group group_id)
+          | Awaiting_turn _ -> true)
+        t.pending;
+  }
+
+let release_all t = { t with pending = Key_map.empty }
 
 let held_value t key =
   Option.map (fun held -> held.value) (Key_map.find_opt key t.holds)
@@ -236,12 +241,13 @@ let to_fields t =
              ])
   in
   let pending =
-    Cable_map.bindings t.pending
-    |> List.map (fun ((patch_id, cable_id), awaiting) ->
+    Key_map.bindings t.pending
+    |> List.map (fun (k, awaiting) ->
            `Assoc
              [
-               ("patch_id", `String patch_id);
-               ("cable_id", `String cable_id);
+               ("patch_id", `String k.patch_id);
+               ("cable_id", `String k.cable_id);
+               ("subject_key", `String k.subject_key);
                ("awaiting", awaiting_to_yojson awaiting);
              ])
   in
@@ -303,14 +309,16 @@ let decode_pending_row i row =
   let ctx = Printf.sprintf "%s[%d]" pending_field i in
   let* fields = expect_assoc ~ctx row in
   let* () =
-    check_allowed_fields ~ctx ~allowed:[ "patch_id"; "cable_id"; "awaiting" ]
+    check_allowed_fields ~ctx
+      ~allowed:[ "patch_id"; "cable_id"; "subject_key"; "awaiting" ]
       fields
   in
   let* patch_id = require_patch_id ~ctx fields "patch_id" in
   let* cable_id = require_non_blank_string ~ctx fields "cable_id" in
+  let* subject_key = require_non_blank_string ~ctx fields "subject_key" in
   let* awaiting_json = require_field ~ctx fields "awaiting" in
   let+ awaiting = decode_awaiting ~ctx:(ctx ^ ".awaiting") awaiting_json in
-  ((patch_id, cable_id), awaiting)
+  ({ patch_id; cable_id; subject_key }, awaiting)
 
 let of_fields fields =
   let ctx = "patchbay_state" in
@@ -332,14 +340,14 @@ let of_fields fields =
   in
   let+ pending =
     List.fold_left
-      (fun acc (((patch_id, cable_id) as cable), awaiting) ->
+      (fun acc (k, awaiting) ->
         let* map = acc in
-        if Cable_map.mem cable map then
+        if Key_map.mem k map then
           Error
-            (Printf.sprintf "%s: duplicate key (%s, %s)" pending_field patch_id
-               cable_id)
+            (Printf.sprintf "%s: duplicate key (%s, %s, %s)" pending_field
+               k.patch_id k.cable_id k.subject_key)
         else
-          Ok (Cable_map.add cable awaiting map))
-      (Ok Cable_map.empty) pending_entries
+          Ok (Key_map.add k awaiting map))
+      (Ok Key_map.empty) pending_entries
   in
   { holds; pending }

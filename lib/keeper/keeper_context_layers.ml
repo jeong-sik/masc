@@ -122,6 +122,7 @@ let author_of_layer = function
 
 type unattributed =
   | World_frame | Host_workspace_recall | Connector_personal_memory | Direct_turn | Unprojected_input
+  | Patchbay_carry
 type source = Layer of layer_id | Unattributed of unattributed
 type resend_on_resume = Sent_when_changed | Sent_every_resume | Sent_with_other_sections
 type section_rows =
@@ -165,7 +166,7 @@ let partition_layer layer = partition_source (Layer layer)
 let author_of_source = function
   | Layer layer -> author_of_layer layer
   | Unattributed (World_frame | Host_workspace_recall) -> Host_state
-  | Unattributed (Connector_personal_memory | Direct_turn | Unprojected_input) -> Outside_text
+  | Unattributed (Connector_personal_memory | Direct_turn | Unprojected_input | Patchbay_carry) -> Outside_text
 let partition_by_author rendered =
   let host_spans, outside_spans =
     List.partition
@@ -239,13 +240,15 @@ let unattributed_name = function
   | Connector_personal_memory -> "connector_personal_memory"
   | Direct_turn -> "direct_turn"
   | Unprojected_input -> "unprojected_input"
+  | Patchbay_carry -> "patchbay_carry"
 
 let source_name = function
   | Layer layer -> layer_name layer
   | Unattributed reason -> unattributed_name reason
 
 let all_unattributed =
-  [ World_frame; Host_workspace_recall; Connector_personal_memory; Direct_turn; Unprojected_input ]
+  [ World_frame; Host_workspace_recall; Connector_personal_memory; Direct_turn; Unprojected_input
+  ; Patchbay_carry ]
 
 let source_of_name name =
   List.map (fun layer -> Layer layer) ordered
@@ -263,13 +266,17 @@ let source_of_name name =
    Every other layer projects state that holds until it changes. A whole
    dynamic context the renderer did not partition into layers
    ([Direct_turn], [Unprojected_input]) keeps the class the whole
-   [Dynamic_context] block has ({!Prompt_block_id.resent_when_held}). *)
+   [Dynamic_context] block has ({!Prompt_block_id.resent_when_held}).
+   [Patchbay_carry] lists receipts that stay pending until a turn consumes
+   them. A session counts a section as held only once the turn that sent it
+   settled ([held_context_for_resume] in the session store), so unchanged
+   lines are already in that session. *)
 let resend_on_resume = function
   | Layer
       ( Active_goals | Direct_input_source | Goal_observations | Current_task | Approval_authority | Connected_surfaces
       | Namespace_state | Workspace_memory | Wiki | Lane_updates
       | Pending_mentions | Own_board_posts | Own_recent_actions | Recent_work | Fleet_messages )
-  | Unattributed (Host_workspace_recall | Direct_turn | Unprojected_input) ->
+  | Unattributed (Host_workspace_recall | Direct_turn | Unprojected_input | Patchbay_carry) ->
     Sent_when_changed
   | Layer
       ( Goals_awaiting_proof | Autonomous_trigger | Scheduled_automation | Completion_authority

@@ -75,6 +75,9 @@ val author_of_layer : layer_id -> author
 
 type unattributed =
   | World_frame | Host_workspace_recall | Connector_personal_memory | Direct_turn | Unprojected_input
+  | Patchbay_carry
+      (** Pointers to the patchbay carry receipts this turn carries. Cable ids
+          come from patch files people write, so it is {!Outside_text}. *)
 
 (** What one span of a rendered world state came from: a typed layer, or text
     the renderer adds around the layers. *)

@@ -277,10 +277,16 @@ let carry_lines = function
       | "--- Patchbay carry ---" :: lines -> lines
       | _ -> Alcotest.failf "carry block without its header: %S" block)
 
+(* The ref of a turn of [keeper_name]: the Keeper's trace and the turn's
+   number, as the turn paths build it. *)
+let turn_ref keeper_name =
+  Ids.Turn_ref.make ~trace_id:("trace-" ^ keeper_name) ~absolute_turn:1
+
 (* A turn of [keeper_name] starting: what it carries, and its pointer lines. *)
 let start ~config keeper_name =
   let started, block =
     Patchbay_runtime.on_keeper_turn_started ~config ~keeper_name
+      ~turn:(turn_ref keeper_name)
   in
   (started, carry_lines block)
 
@@ -295,6 +301,32 @@ let check_lines label expected lines =
   Alcotest.(check (list string)) label expected lines
 
 let schedule_count config = List.length (read_schedules config)
+
+(* Runs [f] with the runtime installed for [config] and an Eio root switch, so
+   a finished turn's routing runs, and returns once that routing finished.
+   Puts the hooks and the Eio context back. *)
+let with_installed_runtime ~config f =
+  let eio_snap = Eio_context.snapshot_state () in
+  let saved_task = ref None in
+  let saved_verdict = ref None in
+  Fun.protect
+    ~finally:(fun () ->
+      Eio_context.restore_state eio_snap;
+      Option.iter
+        (Atomic.set Workspace_hooks.observe_task_transition_fn)
+        !saved_task;
+      Option.iter
+        (Atomic.set Workspace_hooks.verification_notify_verdict_fn)
+        !saved_verdict)
+    (fun () ->
+      Patchbay_runtime.register_active_config config;
+      Patchbay_runtime.install ();
+      saved_task := Some (Atomic.get Workspace_hooks.observe_task_transition_fn);
+      saved_verdict :=
+        Some (Atomic.get Workspace_hooks.verification_notify_verdict_fn);
+      Eio.Switch.run (fun sw ->
+          Eio_context.set_switch sw;
+          f ()))
 
 (* Recorded-at times for these tests. *)
 let t0 = 1_700_000_100.0
@@ -403,34 +435,32 @@ let test_carry_turn_closed_to_self_makes_no_turn () =
     ];
   emit ~config ~now:t0 (task_submitted ~event_id:"ev-1" ~task_id:"task-1");
   let turn, _ = start ~config "gamma" in
-  let eio_snap = Eio_context.snapshot_state () in
-  let saved_task = ref None in
-  let saved_verdict = ref None in
-  Fun.protect
-    ~finally:(fun () ->
-      Eio_context.restore_state eio_snap;
-      Option.iter
-        (Atomic.set Workspace_hooks.observe_task_transition_fn)
-        !saved_task;
-      Option.iter
-        (Atomic.set Workspace_hooks.verification_notify_verdict_fn)
-        !saved_verdict)
-    (fun () ->
-      Patchbay_runtime.register_active_config config;
-      Patchbay_runtime.install ();
-      saved_task := Some (Atomic.get Workspace_hooks.observe_task_transition_fn);
-      saved_verdict :=
-        Some (Atomic.get Workspace_hooks.verification_notify_verdict_fn);
-      (* The settle runs before [on_keeper_turn_finished] returns, and
-         [Switch.run] returns once the forked routing finished. *)
-      Eio.Switch.run (fun sw ->
-          Eio_context.set_switch sw;
-          finish ~config "gamma" (Some Audit.Turn_substantive) turn));
+  (* The settle runs before [on_keeper_turn_finished] returns. *)
+  with_installed_runtime ~config (fun () ->
+      finish ~config "gamma" (Some Audit.Turn_substantive) turn);
   Alcotest.(check int) "finishing the turn makes no schedule" 0
     (schedule_count config);
-  (* The turn_closed event's id is minted at boot, so only its prefix is
-     known here. *)
-  let turn_closed_line =
+  (* The turn_closed event is named by the turn's ref. *)
+  check_lines "only the turn_closed receipt waits for the next turn"
+    [
+      "cable=c-self fact=turn_closed source=keeper:gamma actor=gamma \
+       event=trace-gamma#1";
+    ]
+    (pending_lines ~config "gamma")
+
+(* A turn that ended before it built its first request passed no ref, so its
+   turn_closed event gets a minted id. *)
+let test_turn_closed_before_the_first_request_gets_a_minted_id () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  write_carry_patch ~config_root ~name:"self"
+    [
+      carry_cable ~id:"c-self" ~from:"keeper:gamma.out.turn_closed"
+        ~to_:"keeper:gamma.in.inbox";
+    ];
+  with_installed_runtime ~config (fun () ->
+      Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:"gamma"
+        ~started:None ~outcome:None);
+  let minted =
     Printf.sprintf
       "cable=c-self fact=turn_closed source=keeper:gamma actor=gamma \
        event=pb-%s-turn-"
@@ -438,12 +468,33 @@ let test_carry_turn_closed_to_self_makes_no_turn () =
   in
   match pending_lines ~config "gamma" with
   | [ line ] ->
-      Alcotest.(check bool)
-        "only the turn_closed receipt waits for the next turn" true
-        (String.starts_with ~prefix:turn_closed_line line)
+      Alcotest.(check bool) "the turn_closed event has a minted id" true
+        (String.starts_with ~prefix:minted line)
   | lines ->
       Alcotest.failf "expected only the turn_closed receipt, got %s"
         (String.concat " | " lines)
+
+(* A verification is answered once, so the verdict event is named by the
+   verification's id. *)
+let test_verdict_event_is_named_by_its_verification () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  write_carry_patch ~config_root ~name:"verdict"
+    [
+      carry_cable ~id:"c-verdict" ~from:"domain:verifier.out.verdict_approved"
+        ~to_:"keeper:lead.in.inbox";
+    ];
+  with_installed_runtime ~config (fun () ->
+      (Atomic.get Workspace_hooks.verification_notify_verdict_fn)
+        config ~task_id:"task-v1" ~producer:"builder-a"
+        ~authority:(Masc_domain.System_llm_agent { agent_run_id = "judge-9" })
+        ~verification_id:"vrf-1" ~decision:(`Approve "shipped"));
+  check_lines "the verdict's receipt names the verification"
+    [
+      "cable=c-verdict fact=verification_verdict:approved \
+       source=domain:verifier actor=judge-9 event=vrf-1 \
+       refs=[task:task-v1@vrf-1; verification:vrf-1@approved]";
+    ]
+    (pending_lines ~config "lead")
 
 (* A carry cable into a group's broadcast jack gives each member a receipt of
    its own. Each member's next turn carries it, and one member's turn
@@ -1063,6 +1114,11 @@ let () =
             `Quick test_carry_unsettled_turn_leaves_the_receipt
         ; Alcotest.test_case "carry: turn_closed to the same Keeper makes no turn"
             `Quick test_carry_turn_closed_to_self_makes_no_turn
+        ; Alcotest.test_case
+            "a turn closed before its first request gets a minted id" `Quick
+            test_turn_closed_before_the_first_request_gets_a_minted_id
+        ; Alcotest.test_case "a verdict event is named by its verification"
+            `Quick test_verdict_event_is_named_by_its_verification
         ; Alcotest.test_case "carry: a group broadcast rides each member" `Quick
             test_carry_group_broadcast_rides_each_member
         ; Alcotest.test_case "carry: a receipt arriving mid-turn waits" `Quick

@@ -101,20 +101,24 @@ val register_active_config : Workspace.config -> unit
     decided here. *)
 
 type started_turn
-(** One Keeper turn as the patchbay saw it start: the [Wake_carry] receipts
-    its first request names, none when nothing was pending. Only that turn
-    holds it, so a restart drops it and the receipts stay pending (stages RFC
-    §7.7). *)
+(** One Keeper turn as the patchbay saw it start: the turn's ref and the
+    [Wake_carry] receipts its first request names, none when nothing was
+    pending. Only that turn holds it, so a restart drops it and the receipts
+    stay pending (stages RFC §7.7). *)
 
 val on_keeper_turn_started :
-  config:Workspace.config -> keeper_name:string -> started_turn * string option
-(** Called once per turn, while it builds its first request. Returns the
-    carry block for that request: the Keeper's pending receipts in recorded
-    order, one pointer line each with the cable id, the event's name, the
-    module it left, who caused it when known, the event's id and the ref
-    pointers. The referenced text is never included. [None] when
-    nothing is pending: the Keeper has no carry file, or the file cannot be
-    read, which is logged. Carry never reserves a wake. *)
+  config:Workspace.config ->
+  keeper_name:string ->
+  turn:Ids.Turn_ref.t ->
+  started_turn * string option
+(** Called once per turn, while it builds its first request. [turn] is the
+    turn's ref, the join key its turn record carries. Returns the carry block
+    for that request: the Keeper's pending receipts in recorded order, one
+    pointer line each with the cable id, the event's name, the module it
+    left, who caused it when known, the event's id and the ref pointers. The
+    referenced text is never included. [None] when nothing is pending: the
+    Keeper has no carry file, or the file cannot be read, which is logged.
+    Carry never reserves a wake. *)
 
 val on_keeper_turn_finished :
   config:Workspace.config ->
@@ -128,7 +132,9 @@ val on_keeper_turn_finished :
 
     When {!install} has run and an Eio root switch is live, first forks a
     fiber that yields, emits [Turn_closed] and calls {!on_keeper_idle} with
-    the registered config of [config]'s workspace. That part is skipped when
+    the registered config of [config]'s workspace. The [Turn_closed] event's
+    id is the turn's ref when [started] is [Some], and a minted one
+    otherwise. That part is skipped when
     uninstalled, shutting down, or the workspace is not the registered one.
 
     Then, on the calling fiber, marks the receipts [started] names consumed

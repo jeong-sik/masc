@@ -635,6 +635,7 @@ let run_keeper_cycle
                    Patchbay_runtime.on_keeper_turn_started
                      ~config
                      ~keeper_name:meta.name
+                     ~turn:preparation_turn_ref
                  in
                  patchbay_turn := Some turn_started;
                  (* The first request of a turn sends the projection whenever

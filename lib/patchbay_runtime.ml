@@ -693,9 +693,9 @@ let equal_carry_key a b =
   String.equal a.carried_cable_id b.carried_cable_id
   && String.equal a.carried_event_id b.carried_event_id
 
-(* What the patchbay saw of one Keeper turn's start: the receipts its first
-   request names, none when nothing was pending. *)
-type started_turn = { carried : carry_key list }
+(* What the patchbay saw of one Keeper turn's start: the turn's ref and the
+   receipts its first request names, none when nothing was pending. *)
+type started_turn = { turn : Ids.Turn_ref.t; carried : carry_key list }
 
 let carry_entry_key entry =
   match
@@ -764,7 +764,7 @@ let pending_carry ~(config : Workspace.config) ~keeper_name =
                  unreadable keeper_name);
           pointers)
 
-let on_keeper_turn_started ~(config : Workspace.config) ~keeper_name =
+let on_keeper_turn_started ~(config : Workspace.config) ~keeper_name ~turn =
   let pointers =
     Cancel_safe.protect
       ~on_exn:(fun exn ->
@@ -774,9 +774,9 @@ let on_keeper_turn_started ~(config : Workspace.config) ~keeper_name =
       (fun () -> pending_carry ~config ~keeper_name)
   in
   match pointers with
-  | [] -> ({ carried = [] }, None)
+  | [] -> ({ turn; carried = [] }, None)
   | _ :: _ ->
-      ( { carried = List.map fst pointers },
+      ( { turn; carried = List.map fst pointers },
         Some
           ("--- Patchbay carry ---\n" ^ String.concat "\n" (List.map snd pointers))
       )
@@ -1196,9 +1196,12 @@ let observe_verification_verdict config ~task_id ~producer ~authority
     | Masc_domain.System_llm_agent { agent_run_id } -> Some agent_run_id
     | Masc_domain.Human_operator { operator_id } -> Some operator_id
   in
+  (* A verification is answered at most once: a verdict is admitted only while
+     the task awaits that verification, and a resubmission opens a new one. So
+     its id names this event. *)
   Patchbay_producer.Verdict_given
     {
-      event_id = next_event_id ~prefix:"verdict";
+      event_id = verification_id;
       task_id;
       verification_id;
       verdict;
@@ -1466,8 +1469,15 @@ let on_keeper_turn_finished ~(config : Workspace.config) ~keeper_name ~started
            Eio.Switch.check sw;
            Eio.Fiber.fork ~sw (fun () ->
                Eio.Fiber.yield ();
-               Patchbay_producer.Keeper_turn_closed
-                 { event_id = next_event_id ~prefix:"turn"; keeper_name }
+               (* A turn that built its first request is named by its ref,
+                  the join key its turn record carries. One that ended before
+                  then passed no ref and gets a minted id. *)
+               let event_id =
+                 match started with
+                 | Some { turn; carried = _ } -> Ids.Turn_ref.to_string turn
+                 | None -> next_event_id ~prefix:"turn"
+               in
+               Patchbay_producer.Keeper_turn_closed { event_id; keeper_name }
                |> Patchbay_producer.envelope
                |> emit_best_effort ~label:"turn_closed" ~config:active;
                try on_keeper_idle ~config:active ~keeper_name () with
@@ -1484,7 +1494,7 @@ let on_keeper_turn_finished ~(config : Workspace.config) ~keeper_name ~started
      off by cancellation leaves them pending, as a restart does. *)
   match started with
   | None -> ()
-  | Some { carried } -> (
+  | Some { carried; turn = _ } -> (
       match
         Cancel_safe.protect
           ~on_exn:(fun exn -> Error (Printexc.to_string exn))

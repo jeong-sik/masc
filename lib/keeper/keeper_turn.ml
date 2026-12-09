@@ -771,6 +771,7 @@ let run_keeper_invocation_turn_admitted_inner
                 Patchbay_runtime.on_keeper_turn_started
                   ~config:ctx.config
                   ~keeper_name:meta.name
+                  ~turn:turn_ref
               in
               on_patchbay_turn_started turn_started;
               (* [prepare] leaves out blank fragments. *)

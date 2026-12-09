@@ -628,12 +628,23 @@ wake = "now"
   let step = stepper ~world patch in
   let st1, fx1 = step Patchbay_engine.empty_state (turn_closed ~n:0 ~keeper:"c") in
   Alcotest.check names "the first close wakes c" [ "c" ] (woke fx1);
+  (* c records a Goal measurement each round, as the measurement tool counts
+     it: the Goal is the ref, the observed value and evidence the content. *)
+  let measured st ~value =
+    match
+      Patchbay_engine.record_progress st ~keeper_name:"c"
+        ~kind:Patchbay_progress.Measurement ~ref_id:"goal-count"
+        ~content_digest:
+          (Patchbay_progress.digest_parts [ value; "artifact://count.log" ])
+    with
+    | Ok (st, _) -> st
+    | Error detail -> Alcotest.failf "the measurement was not counted: %s" detail
+  in
   let rec count st n =
     if n > 5 then st
     else
       let st_measured =
-        counted (started world st "c") ~keeper:"c" ~task:"count"
-          ~content:(Printf.sprintf "measured-%d" n)
+        measured (started world st "c") ~value:(string_of_int n)
       in
       let st', fx = step st_measured (turn_closed ~n ~keeper:"c") in
       Alcotest.check names (Printf.sprintf "round %d wakes c" n) [ "c" ] (woke fx);
@@ -641,9 +652,11 @@ wake = "now"
       count st' (n + 1)
   in
   let st6 = count st1 1 in
-  let st7, fx7 = step (started world st6 "c") (turn_closed ~n:6 ~keeper:"c") in
-  Alcotest.check names "a round without a measurement stalls once" [ "keeper:c" ]
-    (stalls fx7);
+  let st7, fx7 =
+    step (measured (started world st6 "c") ~value:"5") (turn_closed ~n:6 ~keeper:"c")
+  in
+  Alcotest.check names "the same measurement again is no progress: it stalls once"
+    [ "keeper:c" ] (stalls fx7);
   Alcotest.check names "ops hears the stall" [ "ops" ] (woke fx7);
   let _, fx8 = step (started world st7 "c") (turn_closed ~n:7 ~keeper:"c") in
   Alcotest.check names "no second notice" [] (stalls fx8);

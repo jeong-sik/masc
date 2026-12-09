@@ -259,6 +259,7 @@ let progress_failures ~config_root =
 let progress_kind_label = function
   | Patchbay_progress.Task -> "Task"
   | Patchbay_progress.Board_post -> "Board post"
+  | Patchbay_progress.Measurement -> "Goal measurement"
 
 let record_progress ~config_root ~keeper_name ~kind ~ref_id ~content_digest
     ~forget_task =
@@ -2262,6 +2263,28 @@ let chain_task_transition prev config observation =
   prev config observation;
   observe_task_transition config observation
 
+(* A Goal measurement a Keeper recorded is its progress (RFC §7.5), counted
+   by the call that recorded it, so the turn_closed of that turn already
+   compares with it. The content is the observed value and the evidence. With
+   no enabled patch nothing reads progress. *)
+let observe_goal_measurement (config : Workspace.config) ~keeper_name ~goal_id
+    ~observed_value ~evidence =
+  let config_root = config_root_of config in
+  match enabled_patches ~config_root with
+  | [] -> ()
+  | _ :: _ ->
+      record_progress ~config_root ~keeper_name
+        ~kind:Patchbay_progress.Measurement ~ref_id:goal_id
+        ~content_digest:
+          (Patchbay_progress.digest_parts [ observed_value; evidence ])
+        ~forget_task:None
+
+let chain_goal_measurement prev config ~keeper_name ~goal_id ~observed_value
+    ~evidence =
+  prev config ~keeper_name ~goal_id ~observed_value ~evidence;
+  observe_goal_measurement config ~keeper_name ~goal_id ~observed_value
+    ~evidence
+
 let chain_task_created prev config ~created_by ~task_id ~goal_id =
   prev config ~created_by ~task_id ~goal_id;
   observe_task_created config ~created_by ~task_id ~goal_id
@@ -2278,6 +2301,8 @@ let install () =
     chain_atomic_hook Workspace_hooks.observe_task_created_fn chain_task_created;
     chain_atomic_hook Workspace_hooks.verification_notify_verdict_fn
       chain_verification_verdict;
+    chain_atomic_hook Goal_measurement.observe_recorded_fn
+      chain_goal_measurement;
     Tool_dispatch.register_dispatch_observer observe_tool_dispatch;
     Lane_addon_runtime.install_action_settled_observer on_addon_action_settled;
     Lane_addon_runtime.install_observation_committed_observer

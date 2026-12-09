@@ -24,6 +24,11 @@ type kind =
   | Board_post
       (** A Board post the Keeper wrote. The content is the sha256 of the post
           row. The ref id is the post id. *)
+  | Measurement
+      (** A Goal measurement the Keeper recorded. The ref id is the Goal id
+          and the content the digest of the observed value and the evidence.
+          The last content per Goal is kept, so the same measurement recorded
+          again does not count. *)
 
 type t
 

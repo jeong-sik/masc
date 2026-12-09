@@ -3,27 +3,31 @@ open Patchbay_strict_json
 type kind =
   | Task
   | Board_post
+  | Measurement
 
 let kind_to_string = function
   | Task -> "task"
   | Board_post -> "board_post"
+  | Measurement -> "measurement"
 
-let kind_of_string = function
-  | "task" -> Some Task
-  | "board_post" -> Some Board_post
-  | _ -> None
+(* Every kind once: a row's tag is read back by the kind that writes it. *)
+let kinds = [ Task; Board_post; Measurement ]
+
+let kind_of_string tag =
+  List.find_opt (fun kind -> String.equal (kind_to_string kind) tag) kinds
 
 let compare_kind a b =
   let rank = function
     | Task -> 0
     | Board_post -> 1
+    | Measurement -> 2
   in
   Int.compare (rank a) (rank b)
 
 (* Whether the last content of a kind is kept. A Board post id is new every
    time, so its content can never come again. *)
 let keeps_content = function
-  | Task -> true
+  | Task | Measurement -> true
   | Board_post -> false
 
 module String_map = Map.Make (String)
@@ -132,7 +136,7 @@ let forget_task t ~task_id =
         (fun (_, kind, ref_id) _ ->
           match kind with
           | Task -> not (String.equal ref_id task_id)
-          | Board_post -> true)
+          | Board_post | Measurement -> true)
         t.contents;
   }
 

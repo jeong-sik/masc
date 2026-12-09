@@ -102,6 +102,19 @@ val remove_goal : Workspace_utils.config -> goal_id:string -> (unit, string) res
 (** Drop the observation of a deleted Goal, so the snapshot stays bounded by
     the Goals that exist. [Ok ()] without a write when the Goal has none. *)
 
+val observe_recorded_fn :
+  (Workspace_utils.config ->
+   keeper_name:string ->
+   goal_id:string ->
+   observed_value:string ->
+   evidence:string ->
+   unit)
+  Atomic.t
+(** Called once for each measurement a Keeper records, after the Goal write
+    and before {!record} returns. The Patchbay runtime installs it to count
+    the measurement as the Keeper's progress; the Goal side does not know
+    the Patchbay. *)
+
 val record_json :
   Workspace_utils.config -> actor:Goal_event_row.caller -> Yojson.Safe.t ->
   (receipt, error) result

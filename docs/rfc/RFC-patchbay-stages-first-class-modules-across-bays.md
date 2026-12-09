@@ -486,9 +486,9 @@ cursor:
        - 그래서 반려 뒤 똑같이 다시 낸 제출도, 판정을 기다리던 제출을 같은 내용으로 바꿔 낸 것도 세지 않는다.
        - 맡기(claim)의 값은 맡은 Keeper(performer)를 묶는다.
      - 완료의 값은 판정 메모와 판정한 주체를 묶는다.
-  2. `K` 가 기록한 Goal 측정. 내용은 측정값과 증거다. 넣는 곳이 생길 때 종류를 더한다. 진척 줄의 종류가 JSON 태그라서 상태 버전은 그대로다(§7.8).
+  2. `K` 가 기록한 Goal 측정. 줄의 종류는 `measurement`, ref id 는 Goal id, 내용은 측정값과 증거의 digest 다. Goal 마다 마지막 내용을 두므로 같은 측정을 다시 기록하면 세지 않는다. 측정 기록(`Goal_measurement.record`)이 Patchbay 런타임이 설치한 콜백(`observe_recorded_fn`)을 부른다. Goal 쪽은 Patchbay 를 모른다. 사람이나 서비스가 기록한 측정은 Keeper 진척이 아니다.
   3. `K` 가 쓴 Board 글. 내용은 글 행의 `sha256` 이다.
-  4. `K` 의 `request_complete`. 그 Goal 에 대한 `K` 의 바로 앞 요청과 증거가 다를 때만 센다. 2와 같이 넣는 곳이 생길 때 더한다.
+  4. `K` 의 `request_complete`. 그 Goal 에 대한 `K` 의 바로 앞 요청과 증거가 다를 때만 센다. 넣는 곳이 생길 때 종류를 더한다. 진척 줄의 종류가 JSON 태그라서 상태 버전은 그대로다(§7.8).
 - Task 만들기(`task_created`), Board 댓글, 도구 호출, 턴 시작·끝, 그 밖의 Goal 단계 전이는 진척이 아니다.
   - Task 를 만든 것은 일을 맡긴 것이지 결과를 남긴 것이 아니다. 결과는 그 Task 의 제출·완료로 센다.
 - 그룹 `G` 의 진척은 구성원 진척을 Keeper 이름순으로 묶은 digest 다.
@@ -496,7 +496,7 @@ cursor:
 
 진척을 넣는 때:
 
-- 진척은 그것을 커밋한 호출 안에서 엔진에 바로 넣는다. Task 전이, Board 글, `transact_goal` 안의 측정, Goal 전이 안의 `request_complete` 가 그렇다. 그래서 그 턴의 `turn_closed` 를 라우팅할 때 진척은 이미 들어와 있다.
+- 진척은 그것을 커밋한 호출 안에서 엔진에 바로 넣는다. Task 전이, Board 글, 측정(Goal 쓰기가 끝난 뒤, 기록 호출이 돌아가기 전), Goal 전이 안의 `request_complete` 가 그렇다. 그래서 그 턴의 `turn_closed` 를 라우팅할 때 진척은 이미 들어와 있다.
 - 진척 넣기는 엔진 상태의 진척 칸만 쓴다. 봉투를 라우팅하지 않고 Goal 저장소를 읽지 않는다. 잠금 순서는 Goal 잠금 → 엔진 잠금이다. 엔진은 Goal 잠금을 잡지 않는다.
 - 진척 넣기가 실패해도 삼키지 않는다. 커밋은 그대로 두고, 실패를 `Query.patchbay.progressFailures` 로 보인다. 세지 못한 Keeper 진척(`PatchbayProgressNotCounted`)은 그 Keeper 의 다음 진척이 세어질 때 빠진다. 끝난 Task 의 내용을 지우지 못한 것(`PatchbayTaskProgressNotDropped`)은 남는다. 서버 메모리에만 두므로 재시작하면 사라진다.
 

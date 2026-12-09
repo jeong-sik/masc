@@ -217,6 +217,16 @@ let remove_goal config ~goal_id =
     if List.length remaining = List.length previous then Ok ()
     else write config remaining)
 
+let observe_recorded_fn
+    : (Workspace_utils.config ->
+       keeper_name:string ->
+       goal_id:string ->
+       observed_value:string ->
+       evidence:string ->
+       unit)
+      Atomic.t =
+  Atomic.make (fun _ ~keeper_name:_ ~goal_id:_ ~observed_value:_ ~evidence:_ -> ())
+
 let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
   let blank value = String.trim value = "" in
   let actor_name = match actor with
@@ -287,6 +297,15 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
          | Error detail ->
              Log.Misc.warn "goal_measurement: measured row retained for retry goal_id=%s detail=%s"
                goal_id detail);
+        (* A Keeper's measurement is its progress, counted before this call
+           returns, so the turn that recorded it already has it when it
+           closes. *)
+        (match actor with
+         | Goal_event_row.Keeper keeper_name ->
+             (Atomic.get observe_recorded_fn) config ~keeper_name ~goal_id
+               ~observed_value:measurement.observed_value
+               ~evidence:measurement.evidence
+         | Goal_event_row.Person _ | Goal_event_row.Service _ -> ());
         Ok { measurement; goal_at_recording }
     | Ok (_, Error error) -> Error error
     | Error (Goal_store.Goal_not_found _) ->

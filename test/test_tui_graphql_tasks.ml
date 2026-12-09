@@ -236,8 +236,8 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
        ~goal_id:"goal-tui-1" ~task_id:"t-todo");
   let run_query () =
     let resp =
-      Graphql_api.handle_query ~config ~allow_mutations:false
-        ~query:Tasks_query.compact_query ()
+      Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+        ~allow_mutations:false ~query:Tasks_query.compact_query ()
     in
     (match resp.status with
      | `OK -> ()

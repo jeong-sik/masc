@@ -2577,7 +2577,10 @@ let test_a_verification_ledger_write_reaches_the_goal_observer () =
       check bool "the ledger write reached the observer" true (!observed >= 1))
 
 let run_graphql_ok ~config query =
-  let resp = Lib.Graphql_api.handle_query ~config ~allow_mutations:false ~query () in
+  let resp =
+    Lib.Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~allow_mutations:false ~query ()
+  in
   (match resp.status with
    | `OK -> ()
    | `Bad_request -> fail ("GraphQL query failed: " ^ resp.body));

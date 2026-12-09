@@ -14,6 +14,12 @@ val max_selection_visits : int
 (** Maximum selection visits per document validation pass ([1024]), bounding
     DAG fragment-spread expansion. *)
 
+val max_merge_visits : int
+(** Maximum visits of the field merge check (§5.3.2) per operation (four times
+    {!max_selection_visits}). A selection set the check already collected and a
+    pair of fields it already compared are not charged again, but each pair of
+    composite fields is charged when it is asked for. *)
+
 type t
 (** Immutable indexed schema metadata (including built-in scalars and
     introspection meta-types [__Schema], [__Type], [__Field], [__InputValue],

@@ -6,6 +6,12 @@
     [... on Union] and in one fragment per component is judged by how deep its
     response nests. Fragment nesting is bounded by the selection visit budget.
 
+    The field merge check (§5.3.2) has a budget of its own. It remembers the
+    selection sets it collected and the field pairs it compared, so a fragment
+    that many fragments share is worked through once. Each pair of composite
+    fields is still charged when it is asked for, so a document that repeats
+    one response key in many distinct fragments is refused.
+
     The last case reads the operation artifacts Relay generated under
     [dashboard/src/__generated__] and validates each one. A query the server
     refuses is a screen that cannot load, and no other test sends these
@@ -59,6 +65,36 @@ let spread_chain n =
   in
   Printf.sprintf "{ ...F%d } %s" (n - 1) (String.concat " " definitions)
 
+(* [n] fragments on [__Schema] each select [types { ...Row }], and [Row] is one
+   fragment on [__Type] that selects several composite fields. Every pair of the
+   [n] [types] fields reaches the same [Row]. Counted with the validator's own
+   rules, the merge check made about 8700 visits for 24 of them against its
+   budget of 4096 before it remembered what it had compared, and about 1900
+   after; the main walk makes about 400 against 1024. *)
+let shared_fragment_document n =
+  let spreads = String.concat " " (List.init n (Printf.sprintf "...P%d")) in
+  let row =
+    "fragment Row on __Type { name kind fields { name args { name } } \
+     interfaces { name } possibleTypes { name } enumValues { name } \
+     inputFields { name } }"
+  in
+  let carriers =
+    List.init n (fun i ->
+        Printf.sprintf "fragment P%d on __Schema { types { ...Row } }" i)
+  in
+  String.concat "\n"
+    (Printf.sprintf "{ __schema { %s } }" spreads :: row :: carriers)
+
+(* [n] distinct fragments each select [types { name }]: nothing is shared, so
+   every one of the [n] * ([n] - 1) / 2 pairs is new work. *)
+let repeated_key_document n =
+  let spreads = String.concat " " (List.init n (Printf.sprintf "...P%d")) in
+  let carriers =
+    List.init n (fun i ->
+        Printf.sprintf "fragment P%d on __Schema { types { name } }" i)
+  in
+  String.concat "\n" (Printf.sprintf "{ __schema { %s } }" spreads :: carriers)
+
 let test_depth_counts_the_levels_fields_open () =
   let deepest_allowed = Graphql_api.max_query_depth - levels_above_of_type in
   accepted "field nesting at the limit"
@@ -77,6 +113,32 @@ let test_fragment_nesting_is_bounded_by_the_visit_budget () =
   refused_with "inline fragments nested past the visit budget" visits_error
     (validate ~label:"inline fragments"
        (inline_fragment_chain (Graphql_schema_meta.max_selection_visits + 1)))
+
+let test_a_shared_fragment_is_compared_once () =
+  accepted "24 fragments that share one fragment"
+    (validate ~label:"shared fragment" (shared_fragment_document 24))
+
+let test_a_repeated_key_in_distinct_fragments_meets_the_budget () =
+  refused_with "100 distinct fragments that select the same key"
+    (Printf.sprintf "Query selection count exceeds maximum (%d)"
+       Graphql_schema_meta.max_merge_visits)
+    (validate ~label:"repeated key" (repeated_key_document 100))
+
+let test_a_conflict_between_compared_fields_is_still_refused () =
+  (* [...A] twice, and [B] once: the first pair compares [A.types] with
+     [B.types], and the children [x: name] and [x: description] share a
+     response key and name different fields. *)
+  match
+    validate ~label:"conflict"
+      "{ __schema { ...A ...B ...A } } fragment A on __Schema { types { x: \
+       name } } fragment B on __Schema { types { x: description } }"
+  with
+  | Ok () -> Alcotest.fail "a field conflict below a compared pair was accepted"
+  | Error msg ->
+      Alcotest.(check bool)
+        ("refused as a conflict on x, got: " ^ msg)
+        true
+        (String.starts_with ~prefix:"Field conflict on response key \"x\"" msg)
 
 let test_a_fragment_that_spreads_itself_is_refused () =
   match validate ~label:"self spread" "{ ...A } fragment A on Query { ...A }" with
@@ -165,6 +227,16 @@ let () =
             `Quick test_fragment_nesting_is_bounded_by_the_visit_budget
         ; Alcotest.test_case "a fragment that spreads itself is refused"
             `Quick test_a_fragment_that_spreads_itself_is_refused
+        ] )
+    ; ( "field merge"
+      , [ Alcotest.test_case "a shared fragment is compared once" `Quick
+            test_a_shared_fragment_is_compared_once
+        ; Alcotest.test_case
+            "a repeated key in distinct fragments meets the budget" `Quick
+            test_a_repeated_key_in_distinct_fragments_meets_the_budget
+        ; Alcotest.test_case
+            "a conflict between compared fields is still refused" `Quick
+            test_a_conflict_between_compared_fields_is_still_refused
         ] )
     ; ( "dashboard"
       , [ Alcotest.test_case "every committed operation passes validation"

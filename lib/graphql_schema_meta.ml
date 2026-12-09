@@ -6,6 +6,10 @@ let ( let* ) = Result.bind
 let max_query_depth = 16
 let max_selection_visits = 1024
 
+(* The field merge check (§5.3.2) charges its own collecting and comparing, and
+   it repeats work the main walk does once, so it has a larger budget. *)
+let max_merge_visits = max_selection_visits * 4
+
 let min_int32 = -2147483648
 let max_int32 = 2147483647
 
@@ -989,17 +993,35 @@ let add_grouped key item map =
   in
   StringMap.add key (item :: existing) map
 
+(* Keyed by the identity of a parsed selection set, never by its contents: two
+   sets that read the same are still two places in the document. [Hashtbl.hash]
+   only chooses the bucket. *)
+module Selection_set_tbl = Hashtbl.Make (struct
+  type t = Graphql_parser.selection list
+
+  let equal = ( == )
+  let hash = Hashtbl.hash
+end)
+
+module Field_pair_tbl = Hashtbl.Make (struct
+  type t = Graphql_parser.field * Graphql_parser.field * bool
+
+  let equal (a1, b1, f1) (a2, b2, f2) =
+    a1 == a2 && b1 == b2 && Bool.equal f1 f2
+
+  let hash = Hashtbl.hash
+end)
+
 let validate_fields_can_merge ~(schema : t)
     ~(frag_map : Graphql_parser.fragment StringMap.t) ~(parent : type_meta)
     (selections : Graphql_parser.selection list) =
-  let max_merge_visits = max_selection_visits * 4 in
   let visits = ref 0 in
   let consume () =
     incr visits;
     if !visits > max_merge_visits then
       Error
         (Printf.sprintf "Query selection count exceeds maximum (%d)"
-           max_selection_visits)
+           max_merge_visits)
     else Ok ()
   in
   let rec collect ~visiting ~(parent : type_meta)
@@ -1053,9 +1075,35 @@ let validate_fields_can_merge ~(schema : t)
     | Some tm when is_composite tm.type_kind -> Some tm
     | Some _ | None -> None
   in
+  (* A fragment spread in ten places reaches the same parsed selection set ten
+     times, and every pair of fields that share a response key reaches it again.
+     [collected] keeps what [collect] found for a set, and [compared] the pairs
+     that already passed, so the work follows the distinct sets and pairs of
+     the document and not how often a fragment is spread. Only a cache miss is
+     charged for its selections, but each pair of composite fields is charged
+     when it is asked for, so a document that repeats one response key many
+     times still meets the budget. A pair that failed ended the validation, so
+     a pair on record has passed. *)
+  let collected :
+      (string * collected_field list StringMap.t) Selection_set_tbl.t =
+    Selection_set_tbl.create 64
+  in
+  let compared : unit Field_pair_tbl.t = Field_pair_tbl.create 64 in
+  let collect_root ~(parent : type_meta) sels =
+    match Selection_set_tbl.find_opt collected sels with
+    | Some (parent_name, grouped) when String.equal parent_name parent.type_name
+      ->
+        Ok grouped
+    | Some _ | None ->
+        let* grouped =
+          collect ~visiting:StringSet.empty ~parent sels StringMap.empty
+        in
+        Selection_set_tbl.replace collected sels (parent.type_name, grouped);
+        Ok grouped
+  in
   let rec check_selection_set ~(parent : type_meta)
       (sels : Graphql_parser.selection list) =
-    let* grouped = collect ~visiting:StringSet.empty ~parent sels StringMap.empty in
+    let* grouped = collect_root ~parent sels in
     StringMap.fold
       (fun key rev_entries acc ->
         let* () = acc in
@@ -1115,31 +1163,41 @@ let validate_fields_can_merge ~(schema : t)
       in
       match target_composite a, target_composite b with
       | Some target_a, Some target_b ->
-          let* grouped_a =
-            collect ~visiting:StringSet.empty ~parent:target_a
-              a.cf_field.selection_set StringMap.empty
-          in
-          let* grouped_b =
-            collect ~visiting:StringSet.empty ~parent:target_b
-              b.cf_field.selection_set StringMap.empty
-          in
-          StringMap.fold
-            (fun child_key entries_a acc ->
-              let* () = acc in
-              match StringMap.find_opt child_key grouped_b with
-              | None -> Ok ()
-              | Some entries_b ->
-                  List.fold_left
-                    (fun acc ca ->
-                      let* () = acc in
+          let* () = consume () in
+          let key = (a.cf_field, b.cf_field, pair_overlaps) in
+          let mirrored = (b.cf_field, a.cf_field, pair_overlaps) in
+          if
+            Field_pair_tbl.mem compared key
+            || Field_pair_tbl.mem compared mirrored
+          then Ok ()
+          else
+            let* grouped_a =
+              collect_root ~parent:target_a a.cf_field.selection_set
+            in
+            let* grouped_b =
+              collect_root ~parent:target_b b.cf_field.selection_set
+            in
+            let* () =
+              StringMap.fold
+                (fun child_key entries_a acc ->
+                  let* () = acc in
+                  match StringMap.find_opt child_key grouped_b with
+                  | None -> Ok ()
+                  | Some entries_b ->
                       List.fold_left
-                        (fun acc cb ->
+                        (fun acc ca ->
                           let* () = acc in
-                          check_pair ~require_same_name_and_args:pair_overlaps
-                            child_key ca cb)
-                        (Ok ()) entries_b)
-                    (Ok ()) entries_a)
-            grouped_a (Ok ())
+                          List.fold_left
+                            (fun acc cb ->
+                              let* () = acc in
+                              check_pair ~require_same_name_and_args:pair_overlaps
+                                child_key ca cb)
+                            (Ok ()) entries_b)
+                        (Ok ()) entries_a)
+                grouped_a (Ok ())
+            in
+            Field_pair_tbl.replace compared key ();
+            Ok ()
       | Some _, None | None, Some _ | None, None -> Ok ()
   in
   check_selection_set ~parent selections

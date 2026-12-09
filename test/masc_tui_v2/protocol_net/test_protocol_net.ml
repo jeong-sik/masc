@@ -905,15 +905,15 @@ let test_wire_work () =
   in
   Alcotest.(check string) "ask answer name" "wkbl-growth"
     (expect_ok "name" (Wire_common.required_nonblank_string ask_ans "name"));
-  (* Tool approvals GET uses "pending", POST uses name + tool_call_id + approval_id + decision *)
+  (* Tool approvals GET reads the GraphQL answer, POST uses name + tool_call_id + approval_id + decision *)
   let approvals =
     expect_ok "tool approvals"
       (Wire_work.decode_tool_approvals
          (parse_json
             {|{
-              "pending": [
-                { "keeper": "k1", "tool_call_id": "tc-1", "approval_id": "ap-1", "tool": "bash", "args": "{}", "question": "ok?", "because": "shell", "asked_at": 1795252000.0, "timeout_sec": 60.0 }
-              ]
+              "data": { "keeperToolApprovals": [
+                { "keeper": "k1", "toolCallId": "tc-1", "approvalId": "ap-1", "tool": "bash", "args": "{}", "question": "ok?", "because": "shell", "askedAt": 1795252000.0, "timeoutSec": 60.0 }
+              ] }
             }|}))
   in
   Alcotest.(check int) "1 pending approval" 1 (List.length approvals);

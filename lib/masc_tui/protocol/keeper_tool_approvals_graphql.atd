@@ -1,0 +1,22 @@
+(* TUI read model for GraphQL [Query.keeperToolApprovals].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_tool_approvals_graphql_query.ml] and
+   [keeper_tool_approvals_graphql_query.mli]. *)
+
+type keeper_tool_approval = {
+  approval_id <json name="approvalId"> : string;
+  tool_call_id <json name="toolCallId"> : string;
+  keeper : string;
+  tool : string;
+  args : string;
+  question : string;
+  because : string;
+  asked_at <json name="askedAt"> : float;
+  timeout_sec <json name="timeoutSec"> : float;
+}
+
+type query_root = {
+  keeper_tool_approvals <json name="keeperToolApprovals"> : keeper_tool_approval list;
+}

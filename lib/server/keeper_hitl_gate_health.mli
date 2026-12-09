@@ -1,7 +1,7 @@
 (* The keeper_hitl_gate section of /health?full=1 (task-1665, design D1).
 
    One operator-facing projection over the same two sources the product
-   already reads: the live waits behind GET /api/v1/keepers/tool-approvals
+   already reads: the live waits behind Query.keeperToolApprovals
    (in-memory registry) and the durable asks behind the workspace approval
    queue. The aggregation is pure and closed over the queue's typed states —
    no status string is ever matched — so the server route and the tests read
@@ -36,10 +36,11 @@ val aggregate :
   Yojson.Safe.t
 (** The section for a readable queue.
 
-    [waits] is the registry listing exactly as the tool-approvals route
-    serves it; [entries] is the durable queue read for the asking
-    workspace. [answered_total]/[timed_out_total] are the registry's
-    process-lifetime outcome counters (design D3's measurement source).
+    [waits] is the registry's open waits as
+    [Keeper_tool_approval_registry.pending] lists them; [entries] is the
+    durable queue read for the asking workspace.
+    [answered_total]/[timed_out_total] are the registry's process-lifetime
+    outcome counters (design D3's measurement source).
     [late_uncertain] counts the asking workspace's consume-without-deliver
     records in the late-approval journal (design D2). The outcome of those
     calls is unknown, so a non-zero count is an operator-attention reason:

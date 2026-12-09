@@ -5107,10 +5107,9 @@ let keeper_tool_approval_as_node =
   Schema.add_type node_typ keeper_tool_approval_typ
 
 (* The open waits the caller may read, oldest first. Each row is judged by the
-   caller's per-Keeper read right, the same judgement the REST list applied.
-   An entry point that supplied no judge fails the read: listing every
-   Keeper's waits because nobody could judge them would show a person
-   another person's Keeper. *)
+   caller's per-Keeper read right. An entry point that supplied no judge fails
+   the read: listing every Keeper's waits because nobody could judge them would
+   show a person another person's Keeper. *)
 let visible_keeper_tool_approvals (live : live_ctx) =
   match live.reads_keeper with
   | None -> Error "Keeper read judge is not configured"

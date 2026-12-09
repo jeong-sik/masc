@@ -318,12 +318,6 @@ let add_routes ~sw ~clock router =
           (fun state actor request reqd ->
              Server_routes_http_keeper_asks.handle_keeper_ask_answer ~actor state request reqd))
 
-  (* Lists the tool calls keepers are holding, so a wait whose owning stream
-     watcher is gone can still be answered instead of only timing out
-     (masc#30034). *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/tool-approvals" (fun state request reqd ->
-         Server_routes_http_keeper_control.handle_keeper_tool_approvals_list state request reqd)
-
   (* Which keepers are mid-turn right now. *)
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/turns" (fun state request reqd ->
          Server_routes_http_keeper_control.handle_keeper_turns_list state request reqd)

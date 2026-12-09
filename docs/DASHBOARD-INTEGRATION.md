@@ -36,8 +36,8 @@ status: reference
   - goal navigator runtime status
 - `GET /api/v1/dashboard/telemetry/summary`, `GET /api/v1/dashboard/telemetry?source=tool_call_io`
   - Tool Monitor evidence-log lens and source freshness metadata
-- `GET /api/v1/gate/keepers`, `POST /api/v1/keepers/chat/stream`, `GET /api/v1/keepers/asks`, `GET /api/v1/keepers/tool-approvals`
-  - Keeper fleet inventory, live chat stream, pending asks, and held tool approvals
+- `GET /api/v1/gate/keepers`, `POST /api/v1/keepers/chat/stream`, `GET /api/v1/keepers/asks`
+  - Keeper fleet inventory, live chat stream, and pending asks
 - `GET /api/v1/keepers/<name>/prompt-captures`, `GET /api/v1/keepers/<name>/prompt-capture`, `GET /api/v1/keepers/<name>/prompt-diff`
   - Admin-protected (`CanAdmin`) multi-turn prompt capture index (`?limit=...`), hydrated turn capture (`?turn_ref=...`), and structural/line-level turn diff (`?from=...&to=...`); replaces the retired `/last-prompt` route
 - `GET /api/v1/models/metrics`, `GET /api/v1/dashboard/keeper-costs`
@@ -66,6 +66,8 @@ status: reference
   - workspace wiki pages, published artifacts, and typed workspace attachments; 9-format documents (`pdf`, `hwp`, `hwpx`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`) render through the isolated `masc-document-renderer:latest` container (`masc document-renderer-setup`) with cached page PNGs, normalized PDF, and extracted Markdown text (`builtin.document_text` Keeper reader; PDF text uses the builtin PDF reader)
 - `GET /api/v1/memory/world`, `GET /api/v1/memory/diff`, `GET /api/v1/keepers/<name>/memory-facts`, `GET /api/v1/dashboard/keeper-memory-health`
   - world memory graph/claims (with typed `edges` and Pele compound clusters), temporal memory diffs, per-Keeper facts (`merged_from` provenance, `CanAdmin`), and per-Keeper memory health
+- `GET /graphql?query=...` (`Query.keeperToolApprovals`)
+  - held tool approvals in Shell, Pulse and Inbox, and the TUI approvals screen
 - `GET /graphql?query=...` (`Query.planning`, `Query.goals`), `GET /api/v1/candle/ledger`
   - planning + goals GraphQL reads and fleet Candle ledger
 - `GET /api/v1/repositories`, `GET /api/v1/ide/repository-activity`

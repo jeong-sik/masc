@@ -106,45 +106,6 @@ let handle_keeper_tool_approval ~actor state request reqd =
              ]))))
 ;;
 
-(* The waits live only in the registry while their turns are parked, so this
-   is a projection of live state, not a store read. Listing them is what lets
-   an operator answer a turn whose owning stream watcher is gone — without
-   this, such a call could only time out (masc#30034). [asked_at] is the
-   registry clock's epoch reading; the consumer derives display age against
-   its own clock rather than trusting one computed here. *)
-let handle_keeper_tool_approvals_list state request reqd =
-  let base_path = (Mcp_server.workspace_config state).base_path in
-  let held =
-    Keeper_tool_approval_registry.pending
-      ~base_path
-      (Keeper_tool_approval_registry.shared ())
-    |> List.filter (fun (p : Keeper_tool_approval_registry.pending) ->
-      match Server_auth_context.current () with
-      | None -> true
-      | Some { Server_auth_context.caller; state = authz_state } ->
-        Server_auth_context.can_read_keeper_private ~state:authz_state caller ~keeper:p.keeper_name)
-  in
-  respond_json_value_with_cors ~status:`OK request reqd
-    (`Assoc
-       [ ( "pending"
-         , `List
-             (List.map
-                (fun (p : Keeper_tool_approval_registry.pending) ->
-                  `Assoc
-                    [ ("keeper", `String p.keeper_name)
-                    ; ("tool_call_id", `String p.tool_call_id)
-                    ; ("approval_id", `String p.approval_id)
-                    ; ("tool", `String p.tool_name)
-                    ; ("args", `String p.args)
-                    ; ("question", `String p.question)
-                    ; ("because", `String p.because)
-                    ; ("asked_at", `Float p.asked_at)
-                    ; ("timeout_sec", `Float p.timeout_sec)
-                    ])
-                held) )
-       ])
-;;
-
 type waiting_inventory = ((string * Yojson.Safe.t) list, Yojson.Safe.t list) result
 
 type waiting_inventory_outcome =

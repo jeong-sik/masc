@@ -2836,8 +2836,8 @@ wake = "now"
 
 (* #58023: a disk the server cannot use is a storage failure, not a fault in
    the patch. A regular file sits where the patches directory belongs: the
-   enabled save reads that directory for cross-patch cycles, the disabled save
-   only creates it, and neither can go on. *)
+   enabled save fails reading that directory for cross-patch cycles, the
+   disabled save fails creating it, and each failure names its own step. *)
 let test_save_atomic_storage_failure_is_not_a_rejection () =
   with_temp_dir (fun config_root ->
       (match
@@ -2863,14 +2863,22 @@ let test_save_atomic_storage_failure_is_not_a_rejection () =
           inserts = [];
         }
       in
+      let step_name = function
+        | Patchbay_toml.Read_patches_dir -> "Read_patches_dir"
+        | Patchbay_toml.Make_patches_dir -> "Make_patches_dir"
+        | Patchbay_toml.Write_patch_file -> "Write_patch_file"
+      in
       List.iter
-        (fun enabled ->
+        (fun (enabled, expected) ->
           match
             Patchbay_toml.save_atomic ~config_root
               ~caller:Patchbay_toml.Operator ~existing:None
               { doc with enabled }
           with
-          | Error (Patchbay_toml.Save_storage_failed _) -> ()
+          | Error (Patchbay_toml.Save_storage_failed { step; detail = _ }) ->
+              Alcotest.(check string)
+                (Printf.sprintf "enabled=%b names the failed step" enabled)
+                (step_name expected) (step_name step)
           | Error (Patchbay_toml.Save_rejected msg) ->
               Alcotest.failf
                 "enabled=%b: a disk failure came back as a rejection: %s"
@@ -2878,7 +2886,10 @@ let test_save_atomic_storage_failure_is_not_a_rejection () =
           | Ok () ->
               Alcotest.failf "enabled=%b: a save over a patches file succeeded"
                 enabled)
-        [ true; false ])
+        [
+          (true, Patchbay_toml.Read_patches_dir);
+          (false, Patchbay_toml.Make_patches_dir);
+        ])
 
 (* #58023: the write step itself fails. A directory sits where
    patches/<id>.toml belongs, so the atomic rename cannot replace it. The

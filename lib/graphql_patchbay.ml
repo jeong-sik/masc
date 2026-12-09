@@ -1267,6 +1267,15 @@ let storage_step_to_string = function
   | Save_step Patchbay_toml.Write_patch_file -> "could not write the patch file"
   | Remove_patch_file -> "could not remove the patch file"
 
+(* A Keeper's refusal over a stored patch that does not parse. The parse
+   error quotes the file's values (a cover path, an address), which can name
+   host paths, so the sentence holds only the patch id. The operator is not
+   refused here and reads the parse error from Query.patchbay. *)
+let unparsable_stored_patch_reason ~id ~action =
+  Printf.sprintf
+    "stored patch '%s' does not parse, so only the Operator may %s it" id
+    action
+
 (* The answer a writer reads. A writer who is not the operator reads a
    sentence built from the step and the patch id only. The detail goes to
    the operator and to the server log once. *)
@@ -1902,7 +1911,7 @@ let save_patch ~(config : Workspace_utils.config)
                       else Ok (Some existing)
                   | Error (Patch_io_error detail) ->
                       Error (`Storage (storage Read_patch_file detail))
-                  | Error (Patch_parse_error err) -> (
+                  | Error (Patch_parse_error _) -> (
                       if create_only then Error `Already_exists
                       else
                         match caller with
@@ -1910,11 +1919,8 @@ let save_patch ~(config : Workspace_utils.config)
                         | Patchbay_toml.Keeper _ ->
                             Error
                               (`Authority
-                                (Printf.sprintf
-                                   "cannot overwrite unreadable existing \
-                                    patch '%s' without operator authority: %s"
-                                   valid_id
-                                   (Patchbay_toml.parse_error_to_string err))))
+                                (unparsable_stored_patch_reason ~id:valid_id
+                                   ~action:"overwrite")))
                 in
                 match existing_res with
                 | Error `Already_exists ->
@@ -2184,17 +2190,14 @@ let delete_patch ~(config : Workspace_utils.config)
                 match load_patch_one ~config_root ~id:valid_id with
                 | Ok None -> Delete_patch_not_found valid_id
                 | Error (Patch_io_error detail) -> storage Read_patch_file detail
-                | Error (Patch_parse_error err) -> (
+                | Error (Patch_parse_error _) -> (
                     match caller with
                     | Patchbay_toml.Operator ->
                         unlink_patch_file ~config_root ~id:valid_id
                     | Patchbay_toml.Keeper _ ->
                         Delete_patch_authority_denied
-                          (Printf.sprintf
-                             "cannot delete unreadable patch '%s' without \
-                              operator authority: %s"
-                             valid_id
-                             (Patchbay_toml.parse_error_to_string err)))
+                          (unparsable_stored_patch_reason ~id:valid_id
+                             ~action:"delete"))
                 | Ok (Some existing) -> (
                     match Patchbay_toml.authorize_delete ~caller ~existing with
                     | Error auth_err ->

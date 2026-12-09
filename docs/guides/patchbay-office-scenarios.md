@@ -4,102 +4,125 @@
 패치 세 개는 `test/fixtures/patchbay_scenarios/` 에 있고, 서버 시험이 매번 읽는다.
 사용법은 [patchbay-walkthrough.md](patchbay-walkthrough.md), 예제 여섯 개는 `docs/examples/patches/` 에 있다.
 
-## 1. 흐름은 같고 내용물만 다르다
+## 1. 이 서버에서 잭과 케이블이 뜻하는 것
 
-세 시나리오는 같은 다섯 동작으로 짜인다. 바뀌는 것은 그룹 이름과 그 그룹에 앉힐 Keeper 뿐이다.
+시나리오를 쓰다가 틀린 뜻이 둘 있었다. 코드에서 읽은 뜻은 아래와 같다.
+
+| 잭·케이블 | 뜻 | 근거 |
+|---|---|---|
+| `group:G.out.task_submitted` | G 의 Keeper 가 일을 제출해 검증을 요청했다. task 를 만든 것이 아니다. | `patchbay_runtime.ml` `task_move_of_action` |
+| `group:G.out.verdict_approved` `verdict_rejected` | G 의 Keeper 가 제출한 task 에 판정 권한이 판정을 냈다. 판정을 낸 쪽이 아니라 제출한 쪽의 그룹에서 울린다. | `workspace_task_lifecycle_laws.ml` `vd_producer = assignee` |
+| `group:G.out.stalled` | G 에서 시작한 케이블이 같은 건에 같은 내용(revision digest)으로 다시 도착했다. 시간이 지나도 움직이지 않는 것은 잡지 않는다. | `patchbay_engine.ml` `check_sample_hold`, `emit_stalled_for_cable` |
+| `…in.dispatch_one` | 쉬는 구성원 한 명을 돌아가며 깨운다. 모두 바쁘면 그룹 inbox 에 쌓았다가 쉬는 구성원이 생기면 꺼낸다. | `dispatch_one_in_group` |
+| `…in.route_owner` | 그 건의 담당자가 그룹에 있으면 담당자를 깨운다. 없으면 `dispatch_one` 처럼 한다. | `patchbay_engine.ml` |
+| `wake = "now"` `"at_tick"` `"carry"` | 즉시 깨운다. 다음 틱에 모아서 깨운다. 깨우지 않고 다음 턴에 동봉한다. | walkthrough |
+| `join` | 슬롯이 모두 차면 한 번 열린다. 묶는 단위는 task 하나다. | `patchbay_engine.ml` `join_arrivals` |
+| `gate` | 지금 조건이 맞을 때만 통과시킨다. 닫혀 있으면 그 신호는 사라진다. | `patchbay_engine.ml` 게이트 분기 |
+
+판정 권한은 시스템 LLM 에이전트나 사람 운영자(`SYSTEM_LLM_AGENT`, `HUMAN_OPERATOR`)다. 패치 안의 그룹이 아니다.
+검토자·결재권자·통제 담당의 승인은 그룹이 아니라 이 판정으로 들어온다. 그룹의 Keeper 는 제출만 한다.
+판정이 승인이면 task 는 끝나고, 반려면 같은 담당자의 진행 중으로 돌아간다. 한 task 에 승인 판정은 한 번만 내릴 수 있다.
+
+## 2. 흐름은 같고 내용물만 다르다
+
+세 시나리오는 같은 네 동작으로 짜인다. 바뀌는 것은 그룹 이름과 그 그룹에 앉힐 Keeper 뿐이다.
 
 | 동작 | 케이블 | 민원 처리 | 결재 문서 | 월말 결산 |
 |---|---|---|---|---|
-| 접수 | `group:<입구>.out.task_submitted` | `complaint-inbox` | `drafters` | `finance-office` |
-| 배정 | `….in.dispatch_one` | 접수 창구 → 부서 담당 | 기안자 → 팀장 | 결산 담당 → 수집 셋 |
-| 합류 | `join` 슬롯 | 없음 | 재무·법무 둘 다 승인 | 매출·원가·재고 셋 다 제출 |
-| 반려 | `verdict_rejected` → `wake = "carry"` | 담당 부서로 | 기안자에게 | 대사 담당에게 |
-| 정체 | `out.stalled` → 상급 그룹 | `duty-leads` | `executives` | `cfo-office` |
+| 인계 | `out.task_submitted` → `in.dispatch_one` | 접수 → 창구 → 부서 담당 | 기안 → 팀장 → 재무·법무 → 결재권자 | 결산 담당 → 수집 셋 → 대사 |
+| 승인 | `out.verdict_approved` → `in.dispatch_one` | 회신 창구 | 기록물 담당(시행) | 보고 담당 |
+| 반려 | `out.verdict_rejected` → `in.route_owner`, `now` | 부서 담당 | 결재권자 | 대사 담당 |
+| 정체 | `out.stalled` → `in.dispatch_one` | `duty-leads` | `executives` | `cfo-office` |
 
-반려를 `carry` 로 보내는 이유: 반려는 지금 하던 일을 끊을 일이 아니라 받는 쪽이 다음 턴에 읽을 내용이다.
-접수와 승인은 `now` 로 보낸다. 기다리면 그만큼 일이 늦어진다.
+반려는 `now` 로 담당자를 바로 깨운다. `carry` 는 받는 Keeper 를 깨우지 않아서, 담당자에게 다시 일할 계기가 생기지 않는다.
 
-## 2. 시나리오
+## 3. 시나리오
 
-### 2.1 민원 처리 (`01-civil-complaint.toml`)
+### 3.1 민원 처리 (`01-civil-complaint.toml`)
 
 ```mermaid
 flowchart LR
-  inbox["complaint-inbox"] --> intake["intake-desk"]
-  intake --> dept["dept-handlers"]
-  dept --> reviewers["reply-reviewers"]
-  reviewers -->|승인| reply["reply-desk"]
-  reviewers -.->|반려, carry| dept
-  dept -.->|정체| leads["duty-leads"]
+  inbox["complaint-inbox"] -->|제출| intake["intake-desk"]
+  intake -->|제출| dept["dept-handlers"]
+  dept -->|판정 승인| reply["reply-desk"]
+  dept -.->|판정 반려, 담당자를 깨움| dept
+  dept -.->|같은 내용 반복| leads["duty-leads"]
 ```
 
-접수 창구가 분류하고, 부서 담당이 답변 초안을 쓰고, 검토자가 승인하면 회신 창구가 보낸다.
-부서가 멈추면 당직 책임자 그룹이 받는다.
+접수 그룹이 제출하면 창구가 분류하고, 부서 담당이 답변을 쓴다. 답변 task 가 승인되면 회신 창구가 보낸다.
 
-### 2.2 결재 문서 (`02-approval-document.toml`)
+### 3.2 결재 문서 (`02-approval-document.toml`)
 
 ```mermaid
 flowchart LR
-  drafters --> leads["team-leads"]
-  leads -->|승인| fin["finance-desk"]
-  leads -->|승인| legal["legal-desk"]
-  fin --> join{{"co-sign (join)"}}
-  legal --> join
-  join --> approvers
-  approvers -->|승인| records["records-office"]
-  approvers -.->|정체| exec["executives"]
+  drafters -->|제출| leads["team-leads"]
+  leads -->|제출| fin["finance-desk"]
+  leads -->|제출| legal["legal-desk"]
+  fin -->|제출| approvers
+  legal -->|제출| approvers
+  approvers -->|판정 승인| records["records-office"]
+  approvers -.->|판정 반려, 담당자를 깨움| approvers
+  approvers -.->|같은 내용 반복| exec["executives"]
 ```
 
-재무와 법무는 같은 승인에서 동시에 갈라진다. 둘 다 승인해야 `join` 이 열리고, 그때 결재권자 그룹이 깨어난다.
-반려는 네 곳(팀장, 재무, 법무, 결재권자) 모두 기안자에게 `carry` 로 돌아간다.
+팀장이 제출하면 재무와 법무가 동시에 일한다. 두 곳이 각자 제출하면 결재권자 그룹이 깨어난다.
+결재권자의 task 가 승인되면 기록물 담당이 시행한다.
 
-### 2.3 월말 결산 (`03-month-end-close.toml`)
+### 3.3 월말 결산 (`03-month-end-close.toml`)
 
 ```mermaid
 flowchart LR
-  office["finance-office"] --> leads["close-leads"]
-  leads --> s["sales-collectors"]
-  leads --> c["cost-collectors"]
-  leads --> k["stock-collectors"]
-  s --> join{{"close-join"}}
-  c --> join
-  k --> join
-  join --> rec["reconcilers"]
-  rec --> ctl["controllers"]
-  ctl -->|승인| rep["reporters"]
-  ctl -.->|반려, carry| rec
-  rec -.->|정체| cfo["cfo-office"]
+  office["finance-office"] -->|제출| leads["close-leads"]
+  leads -->|제출| s["sales-collectors"]
+  leads -->|제출| c["cost-collectors"]
+  leads -->|제출| k["stock-collectors"]
+  s -->|제출, at_tick| rec["reconcilers"]
+  c -->|제출, at_tick| rec
+  k -->|제출, at_tick| rec
+  rec -->|판정 승인| rep["reporters"]
+  rec -.->|판정 반려, 담당자를 깨움| rec
+  rec -.->|같은 내용 반복| cfo["cfo-office"]
 ```
 
-수집 세 곳이 모두 제출해야 대사가 시작한다. 대사를 마치면 통제 담당에게 간다.
+수집 세 곳의 제출은 `at_tick` 으로 대사 그룹에 모인다. 틱마다 그때까지 도착한 것만 가지고 한 번 깨어난다. 셋이 모두 왔는지는 보지 않는다.
 
-## 3. 시험이 확인하는 것
+## 4. 시험이 확인하는 것
 
-`test/test_patchbay_example_patches.ml` 이 `docs/examples/patches/` 와 이 디렉터리에 같은 검사를 건다.
+`test/test_patchbay_example_patches.ml` 이 `docs/examples/patches/` 와 이 디렉터리에 같은 다섯 검사를 건다.
 
-- 서버 파서(`Patchbay_toml.parse_toml`)가 읽는다. 그래프 검증(없는 슬롯, 없는 분기, 잘못된 잭)도 여기서 걸린다.
+- 디렉터리가 비어 있지 않다.
+- 서버 파서(`Patchbay_toml.parse_toml`)가 읽는다. 없는 잭이나 없는 슬롯도 여기서 걸린다.
 - 쓴 뒤 다시 읽으면 같은 패치다.
-- 모든 케이블이 시작하는 잭을 울리는 사건이 서버에 있다(`Patchbay_producer.produces`, 또는 엔진이 직접 올리는 `stalled`·유틸리티).
-- 시나리오마다 시작 그룹과 끝 그룹을 시험 안에 적어 두고, 시작에서 케이블을 따라가면 끝에 닿는지, 어느 케이블도 시작에서 끊겨 있지 않은지 본다.
+- 모든 케이블이 시작하는 잭을 울리는 사건이 서버에 있다(`Patchbay_producer.produces`, 또는 엔진이 올리는 `stalled` 와 유틸리티).
+- 모든 `join` 슬롯에 케이블이 꽂혀 있다.
 
-검사가 실제로 실패하는지 확인하려고 픽스처를 다섯 가지로 일부러 깨 봤다. 다섯 모두 시험이 실패했다.
+시나리오에는 검사가 하나 더 걸린다. 시험 안에 시나리오마다 시작 그룹과 끝 그룹을 적어 두고, 시작에서 앞으로 가는 케이블만 따라가면 끝에 닿는지 본다.
+반려(`verdict_rejected`), `carry`, `stalled` 케이블은 앞으로 가는 길로 세지 않는다. 다만 이 케이블들도 시작에서 닿는 모듈에서 출발해야 한다.
+
+검사가 실제로 실패하는지 확인하려고 픽스처를 일부러 깨 봤다. ocamlfind 로 컴파일한 바이트코드 시험에서 아래 경우 모두 실패했다. 이 표의 마지막 세 줄을 뺀 앞 네 줄은 시나리오를 현재 모양으로 고치기 전 픽스처에서 쟀다.
 
 | 깬 방법 | 실패한 검사 |
 |---|---|
 | 케이블 시작을 아무도 먹이지 않는 그룹으로 바꿈 | 시작에서 끝에 닿는지 |
 | 마지막 케이블의 도착을 없는 그룹으로 바꿈 | 시작에서 끝에 닿는지 |
 | 케이블 시작을 `schedule:daily.out.tick` 으로 바꿈 | 잭을 울리는 사건이 있는지 |
-| `join` 에 없는 슬롯으로 꽂음 | 서버 파서 |
 | `wake` 에 없는 낱말을 씀 | 서버 파서 |
+| 끝으로 가는 승인 케이블을 `stalled` 에서 시작하게 바꿈 | 시작에서 끝에 닿는지 |
+| 끝으로 가는 승인 케이블을 `carry` 로 바꿈 | 시작에서 끝에 닿는지 |
+| 예제 05 에서 `join` 슬롯 하나의 케이블을 지움 | `join` 슬롯에 케이블이 있는지 |
 
-## 4. 지금 패치가 할 수 없는 일
+시험은 패치의 모양과 잭의 이름만 본다. 엔진을 돌리지는 않는다. 엔진에서 어떻게 도는지는 6절에 적었다.
 
-세 시나리오는 모두 `group:<입구>.out.task_submitted` 에서 시작한다. 현실의 시작점은 다르다.
+## 5. 지금 패치가 할 수 없는 일
+
+### 5.1 시작점
+
+세 시나리오는 모두 그룹의 `task_submitted` 에서 시작한다. 현실의 시작점은 다르다.
 민원은 메신저로 들어오고, 결산은 달이 바뀔 때 시작하고, 결재 문서는 문서가 올라올 때 시작한다.
 이 시작점들은 서버에서 잭을 울리는 사건이 없다.
 
-잰 방법: 잭 하나씩 케이블 시작에 놓고 `Patchbay_producer.produces` 와 `rung_by_the_engine` 으로 물었다.
-시험과 같은 함수다. 기준은 `origin/main` `407d92c4dc9` 에 이 브랜치를 얹은 상태다.
+잰 방법: 잭 하나씩 케이블 시작에 놓고 `Patchbay_producer.produces` 와 시험의 `rung_by_the_engine` 으로 물었다. 시험과 같은 함수다.
+기준은 `origin/main` `407d92c4dc9` 에 이 브랜치를 얹은 상태다.
 
 | 울린다 | 울리지 않는다 |
 |---|---|
@@ -110,33 +133,33 @@ flowchart LR
 | `tool:<이름>.out.succeeded` | `fusion:<id>.out.settled` |
 | `group:<id>.out.stalled`(엔진이 올림) | `domain:artifacts.out.artifact_published`, `domain:candle.out.payout_recorded` |
 
-결과:
-
-- 메신저로 받은 민원은 사람이나 Keeper 가 먼저 task 로 만들어야 패치가 움직인다.
-- 매달 자동으로 시작하는 결산은 만들 수 없다. 누가 `finance-office` 에서 task 를 올려야 한다.
+- 메신저로 받은 민원은 그룹의 Keeper 가 먼저 일을 제출해야 패치가 움직인다.
+- 매달 자동으로 시작하는 결산은 만들 수 없다. 누가 `finance-office` 에서 제출해야 한다.
 - `docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md` 의 2026-12-08 개정은 생산자 없는 `Schedule`·`Connector`·`Artifact`·`Candle` 을 계약에서 지웠다. 위 표는 같은 사실을 시험으로 다시 잰 것이고, `board`·`goals`·`fusion` 의 잭도 울리지 않는다고 나왔다.
 
-### 시나리오가 게이트를 쓰지 않는 이유
+### 5.2 표현하지 못하는 흐름
 
-`gate` 는 조건이 닫혀 있으면 그 신호를 다음 케이블로 보내지 않는다. 닫힌 경우 분기는 `(st, [])` 로 끝나고(`patchbay_engine.ml`), 보류하거나 다시 시도하는 곳은 `eval_gate` 호출처 세 곳에서 찾지 못했다(읽은 바, 시험으로 확인 전).
-결재 문서와 결산은 신호가 사라지면 일이 아무에게도 가지 않고 멈춘다. 그래서 세 시나리오는 게이트를 쓰지 않는다.
+코드에서 읽은 것이다. 엔진을 돌려 확인하지는 않았다.
 
-- `group_has_idle:<그룹>` 은 구성원 중 하나라도 쉬는 중이면 열린다(`patchbay_runtime.ml` 의 `make_eval_gate`).
+- **둘 다 끝나야 다음으로 가는 흐름.** `join` 은 task 하나 안에서만 묶는다. 서로 다른 Keeper 가 제출한 task 는 task 번호가 달라 같은 슬롯 묶음에 들어가지 않는다. 같은 task 에는 승인 판정이 한 번뿐이라 재무와 법무가 같은 문서에 따로 승인할 수도 없다. 그래서 결재 시나리오의 결재권자 그룹은 재무와 법무가 각각 제출할 때마다 한 번씩, 두 번 깨어난다. 결산 시나리오는 `join` 대신 `at_tick` 으로 모은다.
+- **단계마다 반려해 앞 단계로 되돌리는 흐름.** 반려는 판정 권한이 task 에 내리는 것뿐이다. 팀장이나 재무가 이 기안은 안 된다고 보내는 신호는 없다.
+- **기다렸다가 통과하는 흐름.** `gate` 는 조건이 닫혀 있으면 그 신호를 다음 케이블로 보내지 않는다. 닫힌 경우 분기는 `(st, [])` 로 끝나고(`patchbay_engine.ml`), 보류하거나 다시 시도하는 곳은 `eval_gate` 호출처 세 곳에 없다. 결재 문서와 결산은 신호가 사라지면 일이 아무에게도 가지 않아서 세 시나리오는 게이트를 쓰지 않는다. 모두 바쁠 때 기다려야 하면 게이트 대신 `dispatch_one` 을 쓴다. 바쁜 동안 그룹 inbox 가 항목을 들고 있다.
+- **시간이 지나도 움직이지 않는 일을 잡는 흐름.** `stalled` 는 같은 내용이 되풀이될 때만 오른다.
+
+`gate` 의 조건 둘은 이렇게 읽힌다.
+
+- `group_has_idle:<그룹>` 은 구성원 중 하나라도 쉬는 중이면 열린다(`patchbay_runtime.ml` `make_eval_gate`).
 - `approval_clear` 는 이 서버에 운영자 승인을 기다리는 Keeper 도구 호출이 하나도 없을 때만 열린다. 승인 목록을 읽다 실패해도 닫힌 것으로 본다(`preload_approvals_clear`). 한 문서나 한 결산의 승인이 아니다.
 
-게이트는 닫힌 때 신호가 사라져도 되는 곳에만 쓴다. 예제 `02`(`rescue-gate`)와 `05`(`release-gate`)가 게이트를 쓴다.
+## 6. 읽은 바, 시험으로 확인 전
 
-## 5. 읽은 바, 시험으로 확인 전
+- 같은 그룹 Keeper 가 일을 제출해야 그 그룹의 `out.task_submitted` 가 울린다(`patchbay_signal.ml` 의 `heard_at`, `patchbay_heard_at_laws.ml`). 제출자가 그 그룹 구성원이 아니면 울리지 않는다.
+- 서버는 레지스트리에 없는 Keeper(멈춘 Keeper)를 쉬는 중으로 읽는다(`patchbay_runtime.ml` `keeper_status`). 그룹 구성원이 모두 멈춰 있어도 `dispatch_one` 후보에 들고 `group_has_idle` 이 열린다.
+- `route_owner` 는 담당자를 그 건의 task 에서 찾는다. 반려된 task 는 같은 담당자의 진행 중으로 돌아가므로 이 길로 담당자가 깨어난다.
+- `at_tick` 으로 모은 신호가 한 틱에 한 번만 깨우는지는 확인하지 못했다. 틱 길이는 `runtime.toml` 의 `heartbeat.turn_tick_sec` 가 정한다.
+- `carry` 는 walkthrough 에 다음 턴에 넣는 동작이 서버에 없다고 적혀 있다. `keeper_turn.ml` 과 `keeper_unified_turn.ml` 은 `Patchbay_runtime.carry_context_text` 를 부른다. 두 쪽이 맞지 않아 확인이 필요하다.
 
-코드를 읽고 쓴 내용이다. 서버가 실제로 이렇게 도는지는 Keeper 를 흉내 내는 시험이 있어야 확인된다.
+## 7. 다음 확인
 
-- 같은 그룹 Keeper 가 task 를 올리면 그 그룹의 `out.task_submitted` 가 울린다(`patchbay_signal.ml` 의 `heard_at`, `patchbay_heard_at_laws.ml`).
-- 검토 결과가 검토자 그룹의 `out.verdict_*` 로 오는 것은 판정을 낸 Keeper 가 그 그룹 구성원일 때뿐이다.
-- `join` 은 슬롯이 모두 채워진 뒤에 한 번 열린다. 서로 다른 민원이나 문서의 신호가 같은 슬롯에서 섞이는지는 읽지 못했다. 확인 필요: 문서 두 건을 동시에 올려 슬롯이 건별로 갈리는지.
-- 서버는 레지스트리에 없는 Keeper(멈춘 Keeper)를 쉬는 중으로 읽는다(`patchbay_runtime.ml` `keeper_status`). 그룹 구성원이 모두 멈춰 있어도 `group_has_idle` 이 열리고, 배정 후보에도 들어갈 수 있다.
-- `carry` 로 보낸 반려는 받는 Keeper 의 다음 턴에 붙는다. 다음 턴이 오지 않는 Keeper 에게는 쌓이기만 한다.
-
-## 6. 다음 확인
-
-엔진 v3 가 병합되면 Keeper 를 흉내 내는 하네스로 세 시나리오를 실제로 돌려 5절을 하나씩 닫는다.
-그 전까지 이 문서의 5절 항목은 확인된 사실로 쓰지 않는다.
+엔진 v3 가 병합되면 Keeper 를 흉내 내는 하네스로 세 시나리오를 실제로 돌려 6절을 하나씩 닫는다.
+그 전까지 6절 항목은 확인된 사실로 쓰지 않는다.

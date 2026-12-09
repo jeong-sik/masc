@@ -1,15 +1,10 @@
 [patch]
 name = "결재 문서 · 기안에서 시행까지"
-description = "A draft goes to the team leads, then to finance and legal at the same time; the approvers are asked only when both have approved, and an approved document is executed by the records office"
+description = "A draft goes to the team leads, then to finance and legal at the same time; each desk hands its own task to the approvers, the records office executes only when the verdict on the approvers' task is approved, a rejected one wakes the approver who owns the task, and a delivery that repeats unchanged reaches the executives"
 enabled = false
 operator_authority = false
 archetype = "pipeline"
 cover = "security-vault"
-
-[[utilities]]
-id = "co-sign"
-kind = "join"
-slots = ["finance", "legal"]
 
 [[cables]]
 id = "c-draft"
@@ -21,7 +16,7 @@ exclude_actor = false
 
 [[cables]]
 id = "c-ask-finance"
-from = "group:team-leads.out.verdict_approved"
+from = "group:team-leads.out.task_submitted"
 to = "group:finance-desk.in.dispatch_one"
 wake = "now"
 when = "any"
@@ -29,31 +24,23 @@ exclude_actor = false
 
 [[cables]]
 id = "c-ask-legal"
-from = "group:team-leads.out.verdict_approved"
+from = "group:team-leads.out.task_submitted"
 to = "group:legal-desk.in.dispatch_one"
 wake = "now"
 when = "any"
 exclude_actor = false
 
 [[cables]]
-id = "c-finance-signs"
-from = "group:finance-desk.out.verdict_approved"
-to = "utility:co-sign.in.slot:finance"
+id = "c-finance-done"
+from = "group:finance-desk.out.task_submitted"
+to = "group:approvers.in.dispatch_one"
 wake = "now"
 when = "any"
 exclude_actor = false
 
 [[cables]]
-id = "c-legal-signs"
-from = "group:legal-desk.out.verdict_approved"
-to = "utility:co-sign.in.slot:legal"
-wake = "now"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "c-both-signed"
-from = "utility:co-sign.out.fire"
+id = "c-legal-done"
+from = "group:legal-desk.out.task_submitted"
 to = "group:approvers.in.dispatch_one"
 wake = "now"
 when = "any"
@@ -68,39 +55,15 @@ when = "any"
 exclude_actor = false
 
 [[cables]]
-id = "c-returned-by-leads"
-from = "group:team-leads.out.verdict_rejected"
-to = "group:drafters.in.dispatch_one"
-wake = "carry"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "c-returned-by-finance"
-from = "group:finance-desk.out.verdict_rejected"
-to = "group:drafters.in.dispatch_one"
-wake = "carry"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "c-returned-by-legal"
-from = "group:legal-desk.out.verdict_rejected"
-to = "group:drafters.in.dispatch_one"
-wake = "carry"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "c-returned-by-approvers"
+id = "c-approvers-returned"
 from = "group:approvers.out.verdict_rejected"
-to = "group:drafters.in.dispatch_one"
-wake = "carry"
+to = "group:approvers.in.route_owner"
+wake = "now"
 when = "any"
 exclude_actor = false
 
 [[cables]]
-id = "c-approval-stalled"
+id = "c-repeat-escalates"
 from = "group:approvers.out.stalled"
 to = "group:executives.in.dispatch_one"
 wake = "now"

@@ -116,15 +116,26 @@ let test_every_scenario_has_its_start_and_end_named () =
     (patch_names scenarios_dir)
     (List.sort String.compare (List.map (fun (file, _, _) -> file) scenarios))
 
-(* Modules the work can reach from [start], following each cable from the
-   module that rings to the module it plugs into. A utility is one module for
-   its inputs and its outputs, so a join or a gate is passed through. *)
+(* A rework cable (a rejected verdict, or carry) and an escalation (stalled)
+   do not carry the work toward its end, so they are left out when asking
+   whether the end is reached. Every cable, those included, still has to start
+   at a module the work reaches. *)
+let moves_the_work_on (cable : Patchbay_signal.cable) =
+  (not (FC.equal_wake_mode cable.wake FC.Wake_carry))
+  && (not (FC.equal_out_port cable.from_jack.FC.port FC.Out_stalled))
+  && not (FC.equal_out_port cable.from_jack.FC.port FC.Out_verdict_rejected)
+
+(* Modules the work can reach from [start], following each forward cable from
+   the module that rings to the module it plugs into. *)
 let reached_from start (doc : Toml.patch_doc) =
   let edges =
-    List.map
+    List.filter_map
       (fun (cable : Patchbay_signal.cable) ->
-        ( FC.module_addr_to_string cable.from_jack.FC.owner
-        , FC.module_addr_to_string cable.to_jack.FC.target ))
+        if moves_the_work_on cable then
+          Some
+            ( FC.module_addr_to_string cable.from_jack.FC.owner
+            , FC.module_addr_to_string cable.to_jack.FC.target )
+        else None)
       doc.Toml.cables
   in
   let rec grow reached =
@@ -154,12 +165,52 @@ let test_the_work_reaches_its_end_and_no_cable_is_cut_off () =
           (fun (cable : Patchbay_signal.cable) ->
             let source = FC.module_addr_to_string cable.from_jack.FC.owner in
             if List.mem source reached then None
-            else Some (Printf.sprintf "%s: cable %s starts at %s" file cable.id source))
+            else
+              Some
+                (Printf.sprintf "%s: cable %s starts at %s" file cable.id
+                   source))
           doc.Toml.cables
       in
       Alcotest.(check (list string))
         (file ^ ": cables that nothing reaches") [] cut_off)
     scenarios
+
+(* A join opens when every slot has been fed. The parser accepts a join whose
+   slot no cable plugs into, and such a join never opens. *)
+let test_every_join_slot_has_a_cable dir () =
+  let unfed =
+    List.concat_map
+      (fun name ->
+        let doc = parse_patch dir name in
+        List.concat_map
+          (fun (utility_id, spec) ->
+            match spec with
+            | `Join slots ->
+                List.filter_map
+                  (fun slot ->
+                    let fed =
+                      List.exists
+                        (fun (cable : Patchbay_signal.cable) ->
+                          FC.equal_in_port cable.to_jack.FC.port
+                            (FC.In_utility_slot slot)
+                          && String.equal
+                               (FC.module_addr_to_string
+                                  cable.to_jack.FC.target)
+                               ("utility:" ^ FC.slug_to_string utility_id))
+                        doc.Toml.cables
+                    in
+                    if fed then None
+                    else
+                      Some
+                        (Printf.sprintf "%s: join %s slot %s has no cable" name
+                           (FC.slug_to_string utility_id)
+                           slot))
+                  slots
+            | `Gate _ | `Switch _ -> [])
+          doc.Toml.utilities)
+      (patch_names dir)
+  in
+  Alcotest.(check (list string)) "join slots nothing plugs into" [] unfed
 
 let suite_for label dir =
   ( label
@@ -173,6 +224,8 @@ let suite_for label dir =
     ; Alcotest.test_case "every cable starts from a jack something rings"
         `Quick
         (test_every_cable_starts_from_a_jack_something_rings dir)
+    ; Alcotest.test_case "every join slot has a cable" `Quick
+        (test_every_join_slot_has_a_cable dir)
     ] )
 
 let () =

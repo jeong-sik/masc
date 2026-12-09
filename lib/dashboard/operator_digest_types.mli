@@ -11,11 +11,19 @@ val operator_severity_to_string : operator_severity -> string
 
 (** {1 Attention item} *)
 
+type attention_kind =
+  | Pending_confirm_waiting
+  | Keeper_connector_attention_pending
+  | Keeper_reason of Keeper_attention_reason.t
+
+val attention_kind_to_string : attention_kind -> string
+(** The wire word of an attention kind; the only encoding site. *)
+
 type attention_item = {
-  kind : string;
+  kind : attention_kind;
   severity : operator_severity;
   summary : string;
-  target_type : string;
+  target_type : Operator_action_constants.target_type;
   target_id : string option;
   actor : string option;
   evidence : Yojson.Safe.t;

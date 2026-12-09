@@ -222,10 +222,11 @@ let unreadable_continuity_row ~name ~reason : continuity_context =
 
 let task_operation_status (task : Masc_domain.task) =
   match task.task_status with
-  | Masc_domain.Todo | Masc_domain.Claimed _ | Masc_domain.InProgress _ -> Some "active"
+  | Masc_domain.Todo | Masc_domain.Claimed _ | Masc_domain.InProgress _ ->
+    Some Op_active
   (* Awaiting verification is the normal completion lane,
      not a pause — it is waiting for an out-of-band authority verdict. *)
-  | Masc_domain.AwaitingVerification _ -> Some "active"
+  | Masc_domain.AwaitingVerification _ -> Some Op_active
   | Masc_domain.Done _ | Masc_domain.Cancelled _ -> None
 
 let task_operation_severity (task : Masc_domain.task) =
@@ -267,13 +268,14 @@ let build_operation_contexts ~(tasks : Masc_domain.task list) =
            Some
              {
                operation_id;
+               status;
                severity;
                last_seen_ts;
                json =
                  `Assoc
                    [
                      ("operation_id", `String operation_id);
-                     ("status", `String status);
+                     ("status", `String (operation_status_to_string status));
                      ("task_status", `String (Masc_domain.task_status_to_string task.task_status));
                      ("objective", `String task.title);
                      ("updated_at", `String updated_at);

@@ -26,8 +26,15 @@ type tone = Dashboard_utils.tone =
 
 (** {1 Per-entity context records} *)
 
+type operation_status =
+  | Op_active
+  | Op_paused
+
+val operation_status_to_string : operation_status -> string
+
 type operation_context = {
   operation_id : string;
+  status : operation_status;
   severity : tone;
   last_seen_ts : float;
   json : Yojson.Safe.t;

@@ -52,7 +52,7 @@ let add_routes router =
            (Runtime.agent_card_json ~request_authority req)
            reqd)
   |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/ag-ui/events" handle_ag_ui_events
-  |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/events/presence" handle_presence_events
+  |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) Server_auth.presence_events_path handle_presence_events
   |> Server_route.get Server_route.Ready_read_anyone "/favicon.ico" (fun _state req reqd ->
          serve_favicon req reqd
        )
@@ -117,7 +117,7 @@ let add_routes router =
        (serve_playground_asset "static/css/middleware.css")
   |> Server_route.get Server_route.Always_public "/static/js/middleware.js"
        (serve_playground_asset "static/js/middleware.js")
-  |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/mcp" (fun request reqd ->
+  |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) Server_auth.mcp_path (fun request reqd ->
        match Server_auth.mcp_stream_kind request with
        | Ok sse_kind -> handle_get_mcp ~sse_kind request reqd
        | Error () ->
@@ -125,7 +125,7 @@ let add_routes router =
              (json_rpc_error Mcp_error_code.Invalid_request "Unknown sse_kind") reqd)
   |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/mcp/operator"
        (handle_get_mcp ~profile:Server_mcp_transport_http.Operator_remote)
-  |> Server_route.post (Server_route.Self_authenticated Route_access.Mcp_transport) "/mcp" handle_post_mcp
+  |> Server_route.post (Server_route.Self_authenticated Route_access.Mcp_transport) Server_auth.mcp_path handle_post_mcp
   |> Server_route.post (Server_route.Self_authenticated Route_access.Mcp_transport) "/mcp/managed"
        (handle_post_mcp ~profile:Server_mcp_transport_http.Managed_agent)
   |> Server_route.post (Server_route.Self_authenticated Route_access.Mcp_transport) "/mcp/operator"
@@ -135,7 +135,7 @@ let add_routes router =
      "this endpoint offers no SSE stream". *)
   |> Server_route.post (Server_route.Self_authenticated Route_access.Mcp_transport) "/mcp/play"
        (handle_post_mcp ~profile:Server_mcp_transport_http.Seat)
-  |> Server_route.add (Server_route.Self_authenticated Route_access.Mcp_transport) ~path:"/mcp" ~methods:[`DELETE]
+  |> Server_route.add (Server_route.Self_authenticated Route_access.Mcp_transport) ~path:Server_auth.mcp_path ~methods:[`DELETE]
        handle_delete_mcp
   |> Server_route.add (Server_route.Self_authenticated Route_access.Mcp_transport) ~path:"/mcp/managed" ~methods:[`DELETE]
        (handle_delete_mcp ~profile:Server_mcp_transport_http.Managed_agent)

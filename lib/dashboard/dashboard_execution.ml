@@ -829,8 +829,8 @@ let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
     let active_ops =
       List.filter
         (fun (op : operation_context) ->
-           let status = Json_util.assoc_string_opt "status" op.json in
-           status = Some "active" || status = Some "paused")
+           match op.status with
+           | Op_active | Op_paused -> true)
         operation_contexts
     in
     let limited_ops = take 20 active_ops in

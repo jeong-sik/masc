@@ -350,7 +350,7 @@ let test_tool_runtime_zero_event_lane_is_not_observed () =
       scan
       []
       ~checkpoint_owner:None
-      ~lane:"tool_runtime"
+      ~lane:Runtime_lens_swimlane.Lane_tool_runtime
       ~label:"Tool Runtime"
       ~events:[]
       ~terminal_status:"not_observed"
@@ -463,7 +463,7 @@ let test_runtime_lane_asserts_dispatch_closure () =
     "mandatory_present"
     (Runtime_lens_swimlane.runtime_lens_swimlane_completeness ~checkpoint_owner:None
        routed_only
-       "masc_policy_runtime");
+       Runtime_lens_swimlane.Lane_masc_policy_runtime);
   let closed = scan_of_events [ Runtime_routed; Runtime_completed ] in
   check
     string
@@ -471,7 +471,7 @@ let test_runtime_lane_asserts_dispatch_closure () =
     "complete"
     (Runtime_lens_swimlane.runtime_lens_swimlane_completeness ~checkpoint_owner:None
        closed
-       "masc_policy_runtime");
+       Runtime_lens_swimlane.Lane_masc_policy_runtime);
   let failed = scan_of_events [ Runtime_routed; Runtime_failed ] in
   check
     string
@@ -479,7 +479,7 @@ let test_runtime_lane_asserts_dispatch_closure () =
     "complete"
     (Runtime_lens_swimlane.runtime_lens_swimlane_completeness ~checkpoint_owner:None
        failed
-       "masc_policy_runtime")
+       Runtime_lens_swimlane.Lane_masc_policy_runtime)
 ;;
 
 let test_no_lane_policy_names_a_retired_provider_lane () =
@@ -488,7 +488,8 @@ let test_no_lane_policy_names_a_retired_provider_lane () =
     "lane policies"
     [ "keeper"; "masc_policy_runtime"; "agent_core_agent"; "memory_context" ]
     (List.map
-       (fun policy -> policy.Runtime_lens_swimlane.lane)
+       (fun policy ->
+          Runtime_lens_swimlane.lane_to_string policy.Runtime_lens_swimlane.lane)
        Runtime_lens_swimlane.lane_policies)
 ;;
 
@@ -569,9 +570,9 @@ let test_agent_core_turn_without_checkpoint_saved_still_warns () =
     missing_save_on_both_lanes
     (terminal_incomplete_detail ~checkpoint_owner scan);
   check string "agent core lane" "incomplete"
-    (lane_verdict ~checkpoint_owner scan "agent_core_agent");
+    (lane_verdict ~checkpoint_owner scan Runtime_lens_swimlane.Lane_agent_core_agent);
   check string "memory lane" "incomplete"
-    (lane_verdict ~checkpoint_owner scan "memory_context")
+    (lane_verdict ~checkpoint_owner scan Runtime_lens_swimlane.Lane_memory_context)
 ;;
 
 let test_official_client_turn_does_not_owe_checkpoint_saved () =
@@ -583,14 +584,14 @@ let test_official_client_turn_does_not_owe_checkpoint_saved () =
     None
     (terminal_incomplete_detail ~checkpoint_owner scan);
   check string "agent core lane is not applicable" "not_applicable"
-    (lane_verdict ~checkpoint_owner scan "agent_core_agent");
+    (lane_verdict ~checkpoint_owner scan Runtime_lens_swimlane.Lane_agent_core_agent);
   check string "the rendered agent core lane is not applicable" "not_applicable"
     (string_member
        "completeness"
        (Runtime_lens_swimlane.runtime_lens_agent_core_swimlane_json scan []
           ~checkpoint_owner));
   check string "memory lane holds the context and the load it owes" "complete"
-    (lane_verdict ~checkpoint_owner scan "memory_context");
+    (lane_verdict ~checkpoint_owner scan Runtime_lens_swimlane.Lane_memory_context);
   let without_load =
     finished_turn_scan
       ~runtime_id:official_client_runtime_id
@@ -610,7 +611,7 @@ let test_official_client_turn_does_not_owe_checkpoint_saved () =
     (Some (Some "memory_context: checkpoint_loaded"))
     (terminal_incomplete_detail ~checkpoint_owner without_load);
   check string "memory lane without the load" "incomplete"
-    (lane_verdict ~checkpoint_owner without_load "memory_context")
+    (lane_verdict ~checkpoint_owner without_load Runtime_lens_swimlane.Lane_memory_context)
 ;;
 
 let test_unknown_turn_owner_keeps_checkpoint_saved_owed () =
@@ -621,7 +622,7 @@ let test_unknown_turn_owner_keeps_checkpoint_saved_owed () =
     missing_save_on_both_lanes
     (terminal_incomplete_detail ~checkpoint_owner:None scan);
   check string "agent core lane" "incomplete"
-    (lane_verdict ~checkpoint_owner:None scan "agent_core_agent")
+    (lane_verdict ~checkpoint_owner:None scan Runtime_lens_swimlane.Lane_agent_core_agent)
 ;;
 
 let test_agent_core_turn_with_checkpoint_saved_is_complete () =
@@ -637,9 +638,9 @@ let test_agent_core_turn_with_checkpoint_saved_is_complete () =
     None
     (terminal_incomplete_detail ~checkpoint_owner scan);
   check string "agent core lane" "complete"
-    (lane_verdict ~checkpoint_owner scan "agent_core_agent");
+    (lane_verdict ~checkpoint_owner scan Runtime_lens_swimlane.Lane_agent_core_agent);
   check string "memory lane" "complete"
-    (lane_verdict ~checkpoint_owner scan "memory_context")
+    (lane_verdict ~checkpoint_owner scan Runtime_lens_swimlane.Lane_memory_context)
 ;;
 
 let checkpoint_owner_testable =
@@ -736,7 +737,7 @@ let test_a_window_of_both_owners_keeps_checkpoint_saved_owed () =
          missing_save_on_both_lanes
          (terminal_incomplete_detail ~checkpoint_owner scan);
        check string (order ^ ": agent core lane") "incomplete"
-         (lane_verdict ~checkpoint_owner scan "agent_core_agent"))
+         (lane_verdict ~checkpoint_owner scan Runtime_lens_swimlane.Lane_agent_core_agent))
     [ "agent core turn first", [ agent_core_without_save; official_client ]
     ; "official-client turn first", [ official_client; agent_core_without_save ]
     ];

@@ -173,7 +173,7 @@ type group_view = {
 
 type refused_file_view = {
   id_or_file : string;
-  reason : string;
+  reason : Patchbay_toml.refused_reason;
   detail : string;
 }
 
@@ -496,9 +496,9 @@ let addon_tool_ref_to_string (ref_ : Patchbay_signal.addon_tool_ref) =
   Printf.sprintf "%s/%s:%s" ref_.run_id ref_.installation_id ref_.tool_name
 
 let group_read_error_reason = function
-  | Keeper_group_config.Io_error _ -> "io_error"
-  | Keeper_group_config.Invalid_toml _ -> "invalid_toml"
-  | Keeper_group_config.Invalid_schema _ -> "invalid_schema"
+  | Keeper_group_config.Io_error _ -> Patchbay_toml.Refused_io_error
+  | Keeper_group_config.Invalid_toml _ -> Patchbay_toml.Refused_invalid_toml
+  | Keeper_group_config.Invalid_schema _ -> Patchbay_toml.Refused_invalid_schema
 
 (* ------------------------------------------------------------------------- *)
 (* Exhaustive Yojson.Safe.t readers (no open Yojson.Safe.Util)               *)
@@ -740,7 +740,7 @@ let refused_file_of_patch (r : Patchbay_toml.refused_patch) : refused_file_view
     =
   {
     id_or_file = r.id_or_file;
-    reason = Patchbay_toml.refused_reason_to_string r.reason;
+    reason = r.reason;
     detail = r.detail;
   }
 
@@ -1388,8 +1388,14 @@ let sanitize_refused ~base_path ~config_root ~access ~dir_label
   if is_operator_access access then item
   else
     let id_or_file =
-      if String.equal item.reason "dir_error" then dir_label
-      else sanitize_host_paths ~base_path ~config_root ~access item.id_or_file
+      match item.reason with
+      | Patchbay_toml.Refused_dir_error -> dir_label
+      | Refused_invalid_filename
+      | Refused_io_error
+      | Refused_invalid_toml
+      | Refused_invalid_schema
+      | Refused_invalid_graph ->
+        sanitize_host_paths ~base_path ~config_root ~access item.id_or_file
     in
     {
       item with
@@ -1568,13 +1574,13 @@ let load_snapshot ~(config : Workspace_utils.config)
         [
           {
             id_or_file = Keeper_group_config.groups_dir ~config_root;
-            reason = "dir_error";
+            reason = Patchbay_toml.Refused_dir_error;
             detail;
           };
         ])
     @ List.map
         (fun (filename, detail) ->
-          { id_or_file = filename; reason = "invalid_filename"; detail })
+          { id_or_file = filename; reason = Patchbay_toml.Refused_invalid_filename; detail })
         group_scan.invalid_files
     @ List.rev group_errors
   in
@@ -2740,7 +2746,8 @@ let make_fields (type ctx)
         ; Schema.field "reason"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (r : refused_file_view) -> r.reason)
+            ~resolve:(fun _ (r : refused_file_view) ->
+              Patchbay_toml.refused_reason_to_string r.reason)
         ; Schema.field "detail"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

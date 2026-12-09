@@ -2,11 +2,13 @@ type operator_severity = Sev_critical | Sev_bad | Sev_warn | Sev_info
 
 val operator_severity_to_string : operator_severity -> string
 
+type attention_kind = Operator_digest_types.attention_kind
+
 type attention_item = {
-  kind : string;
+  kind : attention_kind;
   severity : operator_severity;
   summary : string;
-  target_type : string;
+  target_type : Operator_action_constants.target_type;
   target_id : string option;
   actor : string option;
   evidence : Yojson.Safe.t;

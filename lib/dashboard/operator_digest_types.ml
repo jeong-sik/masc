@@ -8,11 +8,21 @@ let operator_severity_to_string = function
   | Sev_warn -> "warn"
   | Sev_info -> "info"
 
+type attention_kind =
+  | Pending_confirm_waiting
+  | Keeper_connector_attention_pending
+  | Keeper_reason of Keeper_attention_reason.t
+
+let attention_kind_to_string = function
+  | Pending_confirm_waiting -> "pending_confirm_waiting"
+  | Keeper_connector_attention_pending -> "keeper_connector_attention_pending"
+  | Keeper_reason reason -> "keeper_" ^ Keeper_attention_reason.to_wire reason
+
 type attention_item = {
-  kind : string;
+  kind : attention_kind;
   severity : operator_severity;
   summary : string;
-  target_type : string;
+  target_type : Operator_action_constants.target_type;
   target_id : string option;
   actor : string option;
   evidence : Yojson.Safe.t;
@@ -43,10 +53,10 @@ let compare_attention (a : attention_item) (b : attention_item) =
     match (a.target_id, b.target_id) with
     | Some x, Some y ->
         let by_target = String.compare x y in
-        if by_target <> 0 then by_target else String.compare a.kind b.kind
+        if by_target <> 0 then by_target else String.compare (attention_kind_to_string a.kind) (attention_kind_to_string b.kind)
     | Some _, None -> -1
     | None, Some _ -> 1
-    | None, None -> String.compare a.kind b.kind
+    | None, None -> String.compare (attention_kind_to_string a.kind) (attention_kind_to_string b.kind)
 
 (* By wire name, the order the string field gave. *)
 let compare_recommended_action_name (a : recommended_action) (b : recommended_action) =
@@ -70,10 +80,10 @@ let compare_recommendation (a : recommended_action) (b : recommended_action) =
 let attention_item_to_yojson (item : attention_item) =
   `Assoc
     [
-      ("kind", `String item.kind);
+      ("kind", `String (attention_kind_to_string item.kind));
       ("severity", `String (operator_severity_to_string item.severity));
       ("summary", `String item.summary);
-      ("target_type", `String item.target_type);
+      ("target_type", `String (Operator_action_constants.target_type_to_string item.target_type));
       ("target_id", Json_util.string_opt_to_json item.target_id);
       ("actor", Json_util.string_opt_to_json item.actor);
       ("evidence", item.evidence);

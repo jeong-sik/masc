@@ -244,14 +244,14 @@ let runtime_lens_clock_group_gaps scan =
   |> (fun gaps ->
        match
          clock_group_open_gap ~code:"clock_checkpoint_group_open" ~severity:"warn"
-           ~lane:"agent_core_agent" ~label:"checkpoint" (groups_of_type "checkpoint")
+           ~lane:Lane_agent_core_agent ~label:"checkpoint" (groups_of_type "checkpoint")
        with
        | Some gap -> gap :: gaps
        | None -> gaps)
   |> (fun gaps ->
        match
          clock_group_open_gap ~code:"clock_memory_injection_unflushed"
-           ~severity:"warn" ~lane:"memory_context" ~label:"memory_injection"
+           ~severity:"warn" ~lane:Lane_memory_context ~label:"memory_injection"
            (groups_of_type "memory_injection")
        with
        | Some gap -> gap :: gaps
@@ -262,7 +262,7 @@ let runtime_lens_clock_group_gaps scan =
        | _ ->
          { code = "clock_parent_edge_missing"
          ; severity = "warn"
-         ; lane = "keeper"
+         ; lane = Lane_keeper
          ; detail =
              Some
                (Printf.sprintf "parent_event_id references missing edges: %s"
@@ -284,7 +284,7 @@ let runtime_lens_clock_gaps scan =
   |> (fun gaps ->
        if scan.total_rows > returned_row_count then
          add ~code:"clock_edges_window_truncated" ~severity:"info"
-           ~lane:"keeper"
+           ~lane:Lane_keeper
            ~detail:
              (Printf.sprintf
                 "clock_edges contains only the latest %d manifest rows; \
@@ -296,7 +296,7 @@ let runtime_lens_clock_gaps scan =
        if scan.has_terminal && scan.context_injected_count = 0
        then
          add ~code:"clock_context_injection_missing" ~severity:"warn"
-           ~lane:"memory_context"
+           ~lane:Lane_memory_context
            ~detail:"turn finished without a context_injected clock edge"
            gaps
        else gaps)
@@ -306,14 +306,14 @@ let runtime_lens_clock_gaps scan =
           && scan.event_bus_run_ids = []
        then
          add ~code:"clock_event_bus_uncorrelated" ~severity:"warn"
-           ~lane:"memory_context"
+           ~lane:Lane_memory_context
            ~detail:"event_bus_correlated rows have no correlation_id or run_id"
            gaps
        else gaps)
   |> (fun gaps ->
        if checkpoint_saved_count > 0 && scan.context_injected_count = 0 then
          add ~code:"clock_checkpoint_without_context" ~severity:"warn"
-           ~lane:"agent_core_agent"
+           ~lane:Lane_agent_core_agent
            ~detail:
              "checkpoint_saved exists without a context_injected clock edge"
            gaps

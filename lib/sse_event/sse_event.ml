@@ -80,6 +80,47 @@ module Internal_agent_runs = struct
   ;;
 end
 
+module Board_event = struct
+  type kind =
+    | Board_changed
+    | Post_created
+    | Comment_added
+    | Post_voted
+    | Comment_voted
+    | Reaction_changed
+    | Post_changed
+
+  let kind_to_string = function
+    | Board_changed -> "board_changed"
+    | Post_created -> "post_created"
+    | Comment_added -> "comment_added"
+    | Post_voted -> "post_voted"
+    | Comment_voted -> "comment_voted"
+    | Reaction_changed -> "reaction_changed"
+    | Post_changed -> "post_changed"
+  ;;
+
+  let all_kinds =
+    [ Board_changed
+    ; Post_created
+    ; Comment_added
+    ; Post_voted
+    ; Comment_voted
+    ; Reaction_changed
+    ; Post_changed
+    ]
+  ;;
+
+  let kind_of_string name =
+    List.find_map
+      (fun kind ->
+         if String.equal name (kind_to_string kind) then Some kind else None)
+      all_kinds
+  ;;
+
+  let is_board_kind name = Option.is_some (kind_of_string name)
+end
+
 module Workspace_dataset = struct
   let event_type = "workspace_dataset_changed"
 

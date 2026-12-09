@@ -443,6 +443,18 @@ let git_upstream_status path =
           else Option.join (Upstream_status_cache.cached_any dir)))
 ;;
 
+type deployment_status =
+  | Deployment_diverged
+  | Deployment_unproven
+  | Deployment_current
+  | Deployment_unknown
+
+let deployment_status_to_string = function
+  | Deployment_diverged -> "diverged"
+  | Deployment_unproven -> "unproven"
+  | Deployment_current -> "current"
+  | Deployment_unknown -> "unknown"
+
 let deployment_state_json
       ~(build : Build_identity.t)
       ~server_repo_commit
@@ -486,19 +498,24 @@ let deployment_state_json
   in
   let status =
     if source_mismatch || deployment_diverged
-    then "diverged"
+    then Deployment_diverged
     else if not binary_commit_known
-    then "unproven"
+    then Deployment_unproven
     else (
       match built_matches_runtime_repo with
-      | Some true -> "current"
-      | Some false -> "diverged"
-      | None -> "unknown")
+      | Some true -> Deployment_current
+      | Some false -> Deployment_diverged
+      | None -> Deployment_unknown)
+  in
+  let operator_action_required =
+    match status with
+    | Deployment_diverged -> true
+    | Deployment_unproven | Deployment_current | Deployment_unknown -> false
   in
   `Assoc
     [ "schema", `String "masc.runtime_deployment_state.v1"
-    ; "status", `String status
-    ; "operator_action_required", `Bool (String.equal status "diverged")
+    ; "status", `String (deployment_status_to_string status)
+    ; "operator_action_required", `Bool operator_action_required
     ; "binary_commit_known", `Bool binary_commit_known
     ; ( "upstream"
       , `Assoc

@@ -57,10 +57,10 @@ let with_test_env f =
    at "warning" for eleven days over three Discord asides nobody was going to
    answer. *)
 let attention_row severity =
-  { Operator_digest.kind = "fixture"
+  { Operator_digest.kind = Operator_digest_types.Pending_confirm_waiting
   ; severity
   ; summary = "fixture row"
-  ; target_type = Lib.Operator_action_constants.workspace_target_type
+  ; target_type = Lib.Operator_action_constants.Workspace
   ; target_id = None
   ; actor = None
   ; evidence = `Assoc []

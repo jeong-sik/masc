@@ -696,6 +696,21 @@ let test_carry_unreadable_receipt_is_left_out () =
     [ ("c-every", "ev-0") ]
     (pending_receipt_ids ~config_root "gamma")
 
+(* A server always installs the patchbay. With no patch written, a Keeper
+   turn's start and finish carry nothing, route nothing and write no
+   patchbay file. *)
+let test_installed_runtime_without_patches_writes_nothing () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  with_installed_runtime ~config (fun () ->
+      let turn, lines = start ~config "gamma" in
+      check_lines "the turn carries nothing" [] lines;
+      finish ~config "gamma" (Some Audit.Turn_substantive) turn);
+  Alcotest.(check bool) "no patchbay state is written" false
+    (Sys.file_exists (Patchbay_runtime.state_file_path ~config_root));
+  Alcotest.(check bool) "no carry directory is made" false
+    (Sys.file_exists (Filename.concat config_root "patchbay-carry"));
+  Alcotest.(check int) "no wake is scheduled" 0 (schedule_count config)
+
 (* A carry cable into a group's broadcast jack gives each member a receipt of
    its own. Each member's next turn carries it, and one member's turn
    consumes only that member's receipt. *)
@@ -1310,6 +1325,9 @@ let () =
         ; Alcotest.test_case
             "carry: a receipt that does not read back is left out and waits"
             `Quick test_carry_unreadable_receipt_is_left_out
+        ; Alcotest.test_case
+            "carry: an installed runtime with no patch writes nothing"
+            `Quick test_installed_runtime_without_patches_writes_nothing
         ; Alcotest.test_case "carry: a group broadcast rides each member" `Quick
             test_carry_group_broadcast_rides_each_member
         ; Alcotest.test_case "carry: a receipt arriving mid-turn waits" `Quick

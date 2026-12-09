@@ -1287,6 +1287,102 @@ let test_checkpointless_reads_cross_unified_owner_cycles () =
               run_unified_autonomous_read_cycles ~base_path ~cli_path)))
 ;;
 
+(* An autonomous turn on an official client sends what its projection renders,
+   not the plain dynamic context. A pending patchbay carry receipt must reach
+   the CLI with the turn's first request (stages RFC §7.7). The receipt is the
+   document [Patchbay_runtime] writes when a [wake = "carry"] cable fires. *)
+let carry_receipt_document ~keeper_name =
+  `Assoc
+    [ "version", `Int 1
+    ; "keeper_name", `String keeper_name
+    ; ( "items"
+      , `List
+          [ `Assoc
+              [ "cable_id", `String "c-carry"
+              ; "event_id", `String "ev-carry-1"
+              ; "source", `String "domain:tasks"
+              ; "subject_key", `String "task-42"
+              ; "fact", `String "task_submitted"
+              ; "revision_digest", `String "task:7:task-42@5:rev-1"
+              ; ( "refs"
+                , `List
+                    [ `Assoc
+                        [ "kind", `String "task"
+                        ; "id", `String "task-42"
+                        ; "revision_digest", `String "rev-1"
+                        ]
+                    ] )
+              ; "actor", `String "submitter"
+              ; "recorded_at", `Float 1_700_000_100.0
+              ]
+          ] )
+    ]
+;;
+
+let test_autonomous_turn_sends_patchbay_carry () =
+  let base_path = temp_workspace () in
+  let system_path = Filename.temp_file "masc-carry-system-" ".txt" in
+  let prompt_path = Filename.temp_file "masc-carry-prompt-" ".txt" in
+  let lines =
+    [ Emit_and_read mcp_initialize
+    ; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_list
+    ; Emit (assistant ~turn_id:"carry-turn-1" "CARRY_SEEN")
+    ; Emit (result ~turn_id:"carry-turn-1" "CARRY_SEEN")
+    ]
+  in
+  Masc_test_deps.with_process_env
+    "MASC_KEEPER_AUTONOMOUS_ENABLED"
+    (Some "true")
+    (fun () ->
+       Fun.protect
+         ~finally:(fun () ->
+           cleanup_tree base_path;
+           List.iter
+             (fun path -> if Sys.file_exists path then Sys.remove path)
+             [ system_path; prompt_path ])
+         (fun () ->
+            with_fixture ~system_marker:system_path ~prompt_marker:prompt_path lines
+              (fun cli_path ->
+                 with_unified_autonomous_cycle ~base_path ~cli_path
+                   (fun ~config ~keeper_name ~meta ~trace_id:_ ~checkpoint_path:_
+                        ~shared_context:_ ~run ->
+                      let config_root =
+                        Config_dir_resolver.config_root_path_for_base_path
+                          ~base_path:config.Workspace.base_path
+                      in
+                      let carry_path =
+                        match Patchbay_runtime.carry_file_path ~config_root ~keeper_name with
+                        | Ok path -> path
+                        | Error detail -> fail detail
+                      in
+                      Fs_compat.mkdir_p (Filename.dirname carry_path);
+                      Fs_compat.save_file carry_path
+                        (Yojson.Safe.to_string (carry_receipt_document ~keeper_name));
+                      (match run meta with
+                       | Ok (Keeper_unified_turn.Turn_completed _) -> ()
+                       | Ok
+                           ( Keeper_unified_turn.Turn_checkpointed _
+                           | Keeper_unified_turn.Turn_rolled_over _
+                           | Keeper_unified_turn.Turn_input_required _
+                           | Keeper_unified_turn.Turn_cancelled _
+                           | Keeper_unified_turn.Turn_skipped _
+                           | Keeper_unified_turn.Turn_rested _ ) ->
+                         fail "the autonomous cycle did not complete"
+                       | Error failure ->
+                         fail (Agent_core.Error.to_string failure.Keeper_unified_turn.error));
+                      let sent =
+                        String.concat "\n"
+                          (List.map Fs_compat.load_file [ system_path; prompt_path ])
+                      in
+                      check bool "the first request carries the carry block" true
+                        (String_util.contains_substring sent "--- Patchbay carry ---");
+                      check bool "it names the cable, the module and the event" true
+                        (String_util.contains_substring sent
+                           "cable c-carry from domain:tasks event task_submitted \
+                            refs:[task:task-42@rev-1]")))))
+;;
+
 (* WP1 completion trigger (native tool provenance): each official-client
    runtime fixture must emit a native tool event that is distinguishable from
    a MASC/MCP dynamic-tool event by a typed record_type, not by a string
@@ -8146,6 +8242,10 @@ let () =
             "checkpointless repeated reads cross Owner autonomous cycles"
             `Quick
             test_checkpointless_reads_cross_unified_owner_cycles
+        ; test_case
+            "an autonomous turn sends the patchbay carry"
+            `Quick
+            test_autonomous_turn_sends_patchbay_carry
         ; test_case
             "distinguishes native and MASC tool provenance"
             `Quick

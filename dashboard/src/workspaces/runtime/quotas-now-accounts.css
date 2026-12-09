@@ -23,9 +23,28 @@
 .qo-keeper-line-note:focus-visible { text-decoration: underline; }
 
 .qo-now-group { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-.qo-now-group + .qo-now-group { padding-top: var(--sp-1); border-top: 1px solid var(--line-1); }
-.qo-now-group-head { margin: 0; font-size: var(--fs-11); font-weight: 600; color: var(--fg-3); }
+.qo-now-group + .qo-now-group { padding-top: var(--sp-2); border-top: 1px solid var(--line-1); }
+/* The group's state in its colour, as a dot before its word: the word says
+   it, the dot lets the eye find the group. */
+.qo-now-group-head { margin: 0; font-size: var(--fs-12); font-weight: 600; color: var(--fg-1); }
+.qo-now-group-head::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: var(--sp-1);
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--qo-now-tone);
+}
+.qo-now-group-head[data-tone="ok"] { --qo-now-tone: var(--ok-fg); }
+.qo-now-group-head[data-tone="bad"] { --qo-now-tone: var(--err-fg); }
+.qo-now-group-head[data-tone="warn"] { --qo-now-tone: var(--warn-fg); }
+.qo-now-group-head[data-tone="idle"] { --qo-now-tone: var(--idle-fg); }
 summary.qo-now-group-head { cursor: pointer; }
+@media (forced-colors: active) {
+  .qo-now-group-head::before { background: CanvasText; }
+}
 .qo-now-note { margin: 0; font-size: var(--fs-11); color: var(--fg-3); }
 
 .qo-now-acct { display: flex; align-items: flex-start; gap: var(--sp-2); min-width: 0; }
@@ -44,7 +63,9 @@ summary.qo-now-group-head { cursor: pointer; }
 .qo-now-acct-line::-webkit-details-marker { display: none; }
 .qo-now-acct-line::before { content: '▸'; color: var(--fg-3); }
 details[open] > .qo-now-acct-line::before { content: '▾'; }
-.qo-now-acct-name { color: var(--fg-1); overflow-wrap: anywhere; }
+.qo-now-acct-name { color: var(--fg-1); font-weight: 500; overflow-wrap: anywhere; }
 .qo-now-acct-standing { color: var(--fg-2); }
+.qo-now-acct-standing[data-tone="bad"] { color: var(--err-fg); }
+.qo-now-acct-standing[data-tone="warn"] { color: var(--warn-fg); }
 .qo-now-acct .qo-now-acct-runtimes { padding: var(--sp-1) 0 var(--sp-1) var(--sp-4); }
 .qo-now-acct-settings { padding: var(--sp-0) var(--sp-2); font-size: var(--fs-11); white-space: nowrap; }

@@ -24,6 +24,7 @@ import {
   latestFailureAt,
   latestSuccessAt,
   NO_RUNTIME_LABEL,
+  standingBadge,
   standingDetail,
   standingSentence,
   standingStateLabel,
@@ -165,7 +166,11 @@ function AccountRow(props: {
       <details className="qo-now-acct-body">
         <summary className="qo-now-acct-line">
           <span className="qo-now-acct-name">${props.title}</span>
-          <span className="qo-now-acct-standing" data-testid="qo-now-account-standing">
+          <span
+            className="qo-now-acct-standing"
+            data-tone=${item.scope.standing === null ? undefined : standingBadge(item.scope.standing)?.tone}
+            data-testid="qo-now-account-standing"
+          >
             ${accountLine(item.scope.standing, runtimes, nowUnix)}
           </span>
         </summary>
@@ -255,26 +260,30 @@ export function NowAccountStandings(props: NowStandingsProps) {
           : html`
               ${groups.verified.length > 0 && html`
                 <div className="qo-now-group" data-testid="qo-now-verified">
-                  <h5 className="qo-now-group-head">${standingStateLabel('verified')}</h5>
+                  <h5 className="qo-now-group-head" data-tone="ok">
+                    ${standingStateLabel('verified')} <span className="tnum">${groups.verified.length}</span>
+                  </h5>
                   ${groups.verified.map(row)}
                 </div>
               `}
               ${groups.blocked.length > 0 && html`
                 <div className="qo-now-group" data-testid="qo-now-blocked">
-                  <h5 className="qo-now-group-head">${standingStateLabel('blocked')}</h5>
+                  <h5 className="qo-now-group-head" data-tone="bad">
+                    ${standingStateLabel('blocked')} <span className="tnum">${groups.blocked.length}</span>
+                  </h5>
                   ${groups.blocked.map(row)}
                 </div>
               `}
               ${groups.deferred.length > 0 && html`
                 <details className="qo-now-group" data-testid="qo-now-deferred">
-                  <summary className="qo-now-group-head">${deferredHead}</summary>
+                  <summary className="qo-now-group-head" data-tone="warn">${deferredHead}</summary>
                   <p className="qo-now-note">lane 에 다른 후보가 없으면 이 시각 전에도 불러요.</p>
                   ${groups.deferred.map(row)}
                 </details>
               `}
               ${quietHead !== '' && html`
                 <details className="qo-now-group" data-testid="qo-now-quiet">
-                  <summary className="qo-now-group-head">${quietHead}</summary>
+                  <summary className="qo-now-group-head" data-tone="idle">${quietHead}</summary>
                   ${groups.unverified.map(row)}
                   ${groups.noLane.map(row)}
                 </details>

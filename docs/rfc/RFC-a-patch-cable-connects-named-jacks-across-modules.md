@@ -349,10 +349,8 @@ type insert_decision =
    - 턴 있는 대상으로 가는 `wake = "carry"` 케이블은 막혀도 `Patch_stalled` 를 내지 않는다. carry 는 깨우지 않아서 고리를 돌리지 않는다. 턴 없는 대상은 `wake` 를 보지 않고 3을 따른다.
    - 같은 저장 칸으로 보낸 앞 깨우기가 아직 턴으로 돌지 않았으면 새 깨우기는 보내지 않는다. 예: `at_tick` 대기, 그룹 `dispatch_one` 대기열. 앞 깨우기가 돌 때 지금 상태를 읽기 때문이다. 이것은 막힘이 아니라서 `Patch_stalled` 를 내지 않고 저장 값도 그대로 둔다.
      - 이 표시(`pending`)의 열쇠는 Sample & Hold 와 같다. 다른 Task 나 다른 보낸 쪽의 도착이 합쳐져 묻히지 않게 한다. 예: Task 제출 → 리뷰 그룹 `dispatch_one`. `a` 를 깨우려는 `b` 의 호출이, `a` 가 `b` 에게 보낸 깨우기 뒤에 합쳐지지 않는다.
-     - 표시는 아래 때 지운다.
-       - 깨운 Keeper 가운데 누구든 턴이 시작될 때. 까닭은 묻지 않는다.
-       - 깨우기를 만들지 못했을 때, 깨우기가 버려졌을 때, 부팅할 때.
-     - 일찍 지워져도 깨우기를 잃지 않는다. 시작한 턴도 앞 깨우기도 지금 상태를 읽는다. 손해는 많아야 깨우기 하나가 더 가는 것이다.
+     - 앞 깨우기가 아직 기다리는지는 저장하지 않고 서버에서 읽는다. 그 깨우기를 batch 에 실은 턴이 가져가거나, 턴 없이 사라지면(실패·취소·만료) 기다림이 끝난다. 다른 턴이나 재시작은 기다림을 끝내지 않는다. 자세한 규칙은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.14 에 있다.
+     - 일찍 끝난 것으로 읽어도 깨우기를 잃지 않는다. 시작한 턴도 앞 깨우기도 지금 상태를 읽는다. 손해는 많아야 깨우기 하나가 더 가는 것이다.
 3. **턴 없는 대상(`Mod_addon`, `Mod_fusion`)**: 비교 값은 `envelope_revision_digest` 다. 같은 값이 이미 그 케이블로 전해졌으면 막고 봉투 출처에서 `Patch_stalled` 를 낸다. 같은 리비전으로 Add-on 갱신·액션이나 심의를 두 번 돌리지 않는다.
 4. **`Patch_stalled` 격리 (`out.all` 제외)**: `Patch_stalled` 는 `out.stalled` 에만 매칭되고 `out.all` 에는 매칭되지 않는다. 다시 들어온 `Patch_stalled` 봉투는 `stalled_only = true`, `allow_stall_route = false` 로 라우팅한다. 그래서 stall 봉투가 재발화 순환의 동력이 되지 않는다.
 5. 예:

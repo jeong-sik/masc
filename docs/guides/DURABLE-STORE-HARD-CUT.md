@@ -325,8 +325,12 @@ and World facts fill again as Librarians promote.
 ### Patchbay state
 
 The patchbay engine keeps its routing state in
-`<config_root>/patchbay-state.json`: Sample & Hold values, pending wakes,
-Keeper progress, group inboxes and half-filled Join arrivals.
+`<config_root>/patchbay-state.json`: Sample & Hold values, the wake each slot
+last sent, Keeper progress, group inboxes with every cable that queued an
+item, what each group's members were woken for since its last `all_idle`, and
+half-filled Join arrivals. Ids are read from content, so the file keeps no
+counter. Whether a sent wake still waits is not stored: the runtime reads it
+from the schedule ledger, the Keeper queue and the running turn.
 `validate-stores` decodes the file with the build's reader and refuses a file
 of another `version`, naming both versions. An absent file passes. The state
 is not migrated: with the server stopped, delete `patchbay-state.json` and

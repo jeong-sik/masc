@@ -18,7 +18,7 @@ replaced.
 | --- | --- |
 | `decide w t pending hold` | The decision for one envelope reaching one cable. `t` is `Turn_bearing` for `Mod_keeper`/`Mod_group` and `Turnless` for `Mod_addon`/`Mod_fusion`. |
 | `Deliver` | Send the envelope and store its comparison value. |
-| `Coalesce` | A wake was delivered from this slot and no turn of a woken Keeper has started since. Send no new wake, announce nothing, keep the stored value. |
+| `Coalesce` | A wake delivered from this slot still waits: no woken Keeper's turn has taken it. Send no new wake, announce nothing, keep the stored value. |
 | `Block_announce` | Blocked. Emit `Patch_stalled` once for this stored value. |
 | `Block_quiet` | Blocked. Emit nothing. |
 | `hold_update_of d` | `Store_new_value` (stored := this value, announced := false), `Mark_announced`, or `Keep_hold`. |
@@ -42,11 +42,11 @@ this and removes the wake path that #58061 added.
 | `cable_state` | The Sample & Hold slot of one `(patch_id, cable_id, subject_key, actor)` in engine state v3 (stages RFC §7.8). `actor` is the envelope's sender, the Keeper whose act made it, or none. |
 | `stored` | The stored comparison value; `None` before the first delivery. |
 | `announced` | The v3 "stall already announced for this stored value" mark. |
-| `pending` | The v3 mark that a wake was delivered from this slot and no turn of a woken Keeper has started since. Its key is the slot's `(patch_id, cable_id, subject_key, actor)` (stages RFC §7.8). |
+| `pending` | Not stored. The v3 state keeps the wake each slot last sent (`sent_wakes`: the woken Keepers and the envelope's event id, or the group inbox item the wake waits in), under the slot's `(patch_id, cable_id, subject_key, actor)` (stages RFC §7.8). `Patchbay_wake_guard.pending` reads it at each arrival: it holds while no woken Keeper's wake has been taken and at least one still waits, or while the inbox item is still queued. |
 | `Arrive v` | An envelope whose comparison value is `v` reaches the cable: sha256 of the origin digest and the target progress digest for a turn-bearing target, `envelope_revision_digest` for a turnless one. |
-| `Turn_started` | Any of these: a turn of a woken Keeper starts, whatever started it; the wake could not be created; the wake was dropped; the server boots. Each clears `pending`. It may appear anywhere in a trace. |
+| `Turn_started` | The sent wake stops waiting: a turn of a woken Keeper whose batch holds the wake's schedule takes it, the wake leaves the Keeper queue after its schedule succeeded, or it ends without a turn (its schedule failed, was cancelled or expired, or there is no schedule row and the runtime is not still sending it). A restart is not one. It may appear anywhere in a trace. |
 | `hold_of` | The comparison the engine performs before calling `decide`. |
-| `step` | One arrival or turn start. The slot and `pending` change together, as one engine state write. |
+| `step` | One arrival or turn start. The slot and its sent wake change together, as one engine state write. |
 
 Comparison values are natural numbers in the model. If the engine builds `hold`
 by equality alone (the first duty below), the finitely many sha256 digests of a
@@ -63,9 +63,9 @@ correspondence review, even when `bash proofs/verify.sh` still passes.
 | Duty | Why the proof needs it |
 | --- | --- |
 | Build `hold` exactly as `hold_of`: `No_hold` with no stored value, `Held_same announced` when equal, `Held_other` otherwise. | Every theorem reads the comparison through `hold_of`. |
-| Apply `hold_update_of` and store `pending_after` in the same state write as the decision. | `step` changes the slot and `pending` together. A crash between two writes can repeat a wake or lose the pending mark. |
+| Apply `hold_update_of`, and keep or drop the slot's sent wake as `pending_after` says, in the same state write as the decision. | `step` changes the slot and `pending` together. A crash between two writes can repeat a wake or lose the wake a later arrival waits on. |
 | Key the hold and `pending` by `(patch_id, cable_id, subject_key, actor)`: one model slot per cable, subject and sender (user decision 2026-12-09). | The model keeps `stored`, `announced` and `pending` in one slot, so the theorems transfer only under that key. The empty-loop theorem needs each slot to see the values of one sender: two Keepers that wake each other through one cable send two origins, and a slot shared by both sees a new value at every arrival and never blocks. A mark shared by the subjects or senders of a cable buries another arrival: `In_group_route_owner` wakes the owner of each task (that branch of `deliver_cable` in `lib/patchbay/patchbay_engine.ml`), and a task-2 arrival coalesced behind task-1's wake never wakes task-2's owner; with `exclude_actor`, b's call coalesced behind a's wake waits for a turn only b would run. The cost: without progress a cable delivers once per sender before it stops, and a fixed-target cable carrying several subjects can wake the same Keeper several times before its first turn. |
-| Clear `pending` when a turn of any woken Keeper starts, whatever started it (`broadcast` and quorum included); when the wake could not be created; when it was dropped; and at boot. | The model reads each as `Turn_started`, so every theorem still holds. Clearing early loses no wake: the turn that started and the earlier wake both read the current state. Each early clear lets at most one extra wake out, because the next delivery sets `pending` again and arrivals never clear it (`step_state_laws`, `decide_coalesce_iff`). Clearing late lets a Keeper that already started miss a coalesced arrival. A mark that is never cleared leaves every later arrival coalesced, with no stall announcement. |
+| Read `pending` from where the sent wake is: the schedule ledger row (`Scheduled`, `Due` or `Running` waits; `Succeeded` means the wake reached the Keeper queue; `Failed`, `Cancelled` or `Expired` is gone), the running turn's batch (holding the wake's schedule takes it), and the Keeper queue (a succeeded wake still in it waits, one no longer in it was taken). A wake with no ledger row is gone unless the runtime is still sending it. An unreadable ledger or queue reads as waiting, with a warning. Of several woken Keepers (`broadcast`, quorum), one taking the wake ends the wait. | The model reads each end of a wait as `Turn_started`, so every theorem still holds. A wake gone without a turn must read as gone: otherwise every later arrival coalesces, with no stall announcement. Reading a wake as taken early loses no wake, because the turn and the earlier wake both read the current state; each early end lets at most one extra wake out, because the next delivery sets `pending` again and arrivals never clear it (`step_state_laws`, `decide_coalesce_iff`). Reading it as taken late lets a Keeper that already started miss a coalesced arrival. A restart ends no wait: a wake that still waits keeps its cable coalescing. |
 | Compare new progress content with the last content digest kept for `(Keeper, kind, ref id)` and count it with `progress_of`. The engine keeps that digest for a Task while it is open and drops it when the Task ends or is deleted. A Board post id is new every time, so a post is counted without a kept digest and must be reported once, when it is created. | Same content must not change the progress digest, or an empty loop gets a new comparison value. The cost of dropping an ended Task's digest: the same Task content reported again after that counts once more, and lets an empty loop run one more round. |
 
 Where the engine meets them:
@@ -75,27 +75,29 @@ Where the engine meets them:
 - `Patchbay_wake_guard.judge` builds the hold from the stored value and its
   announced mark, by equality alone.
 - `Patchbay_wake_guard.settle_delivered` and `settle_withheld` return the new
-  slot and the new pending mark as one value, and
+  slot and the slot's sent wake as one value, and
   `Patchbay_runtime.emit_trigger` writes the state file once per trigger.
-- `Patchbay_engine.release_keeper_wakes` clears the marks that wait on one
-  Keeper: for a turn start, a wake schedule that could not be created, or a
-  deleted Keeper. `discard_group_inbox` clears the marks of a thrown-away group
-  inbox, and `release_all_wakes` clears all of them, for a boot.
+- `Patchbay_wake_guard.pending` reads a slot's sent wake through the fates the
+  caller passes (`wake_fates`). `Patchbay_engine.step_trigger` reads a wake it
+  sent earlier in the same step as waiting.
+- `Patchbay_wake_fate.fate` turns what the server reads into a fate, and
+  `Patchbay_runtime.read_wake_fates` reads the schedule ledger once per pass,
+  inside the state lock. A wake is marked as on its way from the state write
+  that records it until its schedule call has run, so a pass in between never
+  reads it as gone.
+- `Patchbay_wake_fate.schedule_id` reads a wake's schedule id from the Keeper
+  and the envelope's event id, so the runtime finds the schedule of any wake
+  it sent without keeping the id.
 
 No theorem assumes that a delivered wake starts a turn; the theorems count
 decisions over finite traces.
 
-Because any turn of a woken Keeper clears `pending`, a stall can be announced
-early. With `Wake_at_tick`, `[Arrive 7; Turn_started; Arrive 7]` from an empty
-slot decides `Deliver`, `Block_announce`: a chat turn without progress started
-before the tick, and `out.stalled` rings once before the at_tick wake has run.
-That wake still runs once as scheduled. The announcement is right in that neither
-side has anything new since the last delivery, but it can come before one full
-empty round. Matching the exact turn would need the cable id on the schedule, and
-a schedule cancelled or dropped from the queue would then stop the cable for good;
-an early announcement does less harm. The same early clear can let one extra wake
-out: `[Arrive 7; Turn_started; Arrive 8; Arrive 9]` decides `Deliver`, `Deliver`,
-`Coalesce`.
+A chat turn does not end a wait: only a turn whose batch holds the wake takes
+it. So `out.stalled` does not ring before an `at_tick` wake has run because some
+other turn of the Keeper started first. A wake that leaves the Keeper queue
+without a turn reading it, as when an operator cancels or moves it, still reads
+as taken. That is an early end: `[Arrive 7; Turn_started; Arrive 8; Arrive 9]`
+decides `Deliver`, `Deliver`, `Coalesce`, so at most one extra wake goes out.
 
 `Coalesce` keeps the stored value (patch cable RFC §6.2-2), so a coalesced
 value is never stored. If that value arrives again after a woken Keeper's turn
@@ -123,6 +125,8 @@ the first, so every block announces.
   sha256.
 - Goal ledger and `patchbay-state.json` I/O, restart, locking and crash
   durability.
+- Reading a wake's fate from the schedule ledger, the Keeper queue and the
+  running turn's batch (`Patchbay_wake_fate`).
 - Wake transport and turn execution, including `at_tick` scheduling and group
   inboxes.
 - `Patch_stalled` routing (patch cable RFC §6.2-4), the module that announces a

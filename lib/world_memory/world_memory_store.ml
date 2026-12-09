@@ -2870,7 +2870,10 @@ let fold_shared_claims ~base_path ~now ~shared_claim =
             active;
           let claims =
             Hashtbl.fold (fun key entry acc -> (key, entry) :: acc) latest []
-            |> List.sort (fun (a, _) (b, _) -> compare (a : string * string) b)
+            |> List.sort (fun (a, _) (b, _) ->
+                 compare
+                   (scope_to_string (fst a), snd a)
+                   (scope_to_string (fst b), snd b))
           in
           let rec fold_claims edges = function
             | [] -> Ok (List.rev edges)

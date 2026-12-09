@@ -38,7 +38,6 @@ module Float_knob : sig
     | Sse_reconnect_min_interval_s
     | Sse_connect_window_s
     | Full_health_refresh_timeout_sec
-    | Repo_sync_interval_sec
   [@@deriving enumerate]
 
   val env_name : t -> string

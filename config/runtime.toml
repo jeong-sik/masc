@@ -235,6 +235,10 @@ jsonl_retention_days = 30
 # a goal or completion obligation that cannot settle yet is retried one pulse
 # later.
 pulse_interval_sec = 60.0
+# Seconds between two syncs of the repositories with auto_sync on, at least 1.
+# A sync fetches each one and fast-forwards a clean checkout of its default
+# branch. Read when the server starts.
+repo_sync_interval_sec = 300.0
 
 # Operator snapshot cache.
 [operator]

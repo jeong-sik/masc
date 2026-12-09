@@ -58,6 +58,21 @@ module Timeouts = struct
       (get_float
          ~default:(Shipped_runtime_toml.float maintenance_pulse_interval_toml_key)
          maintenance_pulse_interval_env)
+
+  let repo_sync_interval_env = "MASC_REPO_SYNC_INTERVAL_SEC"
+  let repo_sync_interval_toml_key = "maintenance.repo_sync_interval_sec"
+
+  (* A smaller value would turn the sync loop into a busy loop of fetches.
+     The registry row's range repeats it, so the load refuses a smaller value
+     before this floor is ever reached. *)
+  let repo_sync_interval_min_sec = 1.0
+
+  let repo_sync_interval_sec () =
+    Float.max
+      repo_sync_interval_min_sec
+      (get_float
+         ~default:(Shipped_runtime_toml.float repo_sync_interval_toml_key)
+         repo_sync_interval_env)
 end
 
 (** {1 Maintenance} *)

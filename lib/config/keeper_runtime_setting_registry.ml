@@ -1056,6 +1056,20 @@ let all =
       ~category:Maintenance
       "Seconds between maintenance pulses"
   ; shipped_file_setting
+      ~range:
+        (float_range ~min:Env_config_runtime_services.Timeouts.repo_sync_interval_min_sec ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime_services.Timeouts.repo_sync_interval_sec ())))
+      ~env_name:Env_config_runtime_services.Timeouts.repo_sync_interval_env
+      ~toml_key:Env_config_runtime_services.Timeouts.repo_sync_interval_toml_key
+      ~value_kind:Float
+      ~consumers:[ "Server_bootstrap_maintenance repo_sync" ]
+      ~category:Maintenance
+      "Seconds between two syncs of the repositories with auto_sync on"
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:
         (Reader

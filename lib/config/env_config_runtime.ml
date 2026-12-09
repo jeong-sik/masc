@@ -689,15 +689,6 @@ module InternalTimers = struct
 
   (** SSE buffer TTL (seconds, 5 min). *)
   let sse_buffer_ttl_sec = 300.0
-
-  (** Repository auto-sync interval (seconds). The repo_sync fiber in
-      [server_bootstrap_loops] wakes at this cadence to fetch repositories
-      with [auto_sync = true]. Default: 300 (5 min). *)
-  let repo_sync_interval_sec =
-    let value = Env_setting.Float_knob.get Repo_sync_interval_sec in
-    if value > 0.0
-    then value
-    else Env_setting.Float_knob.default Repo_sync_interval_sec
 end
 
 (** {1 Lane add-on process control} *)

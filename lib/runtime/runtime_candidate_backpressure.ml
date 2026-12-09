@@ -42,12 +42,26 @@ type candidate_binding =
   | Http_binding_unavailable of string
   | Official_client_binding
 
-type candidate =
-  { binding : candidate_binding
-  ; backpressure : candidate_backpressure Atomic.t
+type answered =
+  { started_at : float option
+  ; at : float
   }
 
-let create_candidate ~binding = { binding; backpressure = Atomic.make State.empty }
+(* The evidence the walks read and the last answer, in one value: an answer
+   clears older evidence and is recorded in the same compare-and-set, so a
+   reader never sees the answer without the clearing or the other way round. *)
+type observation =
+  { backpressure : candidate_backpressure
+  ; answered : answered option
+  }
+
+type candidate =
+  { binding : candidate_binding
+  ; observation : observation Atomic.t
+  }
+
+let create_candidate ~binding =
+  { binding; observation = Atomic.make { backpressure = State.empty; answered = None } }
 
 let same_candidate_binding left right =
   match left.binding, right.binding with
@@ -60,10 +74,25 @@ let same_candidate_binding left right =
   | Official_client_binding, (Resolved_http_binding _ | Http_binding_unavailable _) -> false
 
 let rec update_candidate candidate transition =
-  let current = Atomic.get candidate.backpressure in
+  let current = Atomic.get candidate.observation in
   let next = transition current in
-  if Atomic.compare_and_set candidate.backpressure current next then next
+  if Atomic.compare_and_set candidate.observation current next then next
   else update_candidate candidate transition
+
+(* A transition that changes nothing returns its input, so the cell keeps the
+   same value and a read does not replace it under a concurrent writer. *)
+let update_backpressure candidate transition =
+  update_candidate candidate (fun observation ->
+    let backpressure = transition observation.backpressure in
+    if backpressure == observation.backpressure then observation
+    else { observation with backpressure })
+
+(* The latest answer is kept: a held one that answered strictly later stays,
+   as the held evidence does in [State]. *)
+let keep_latest_answer answer observation =
+  match observation.answered with
+  | Some held when Float.compare answer.at held.at < 0 -> observation
+  | Some _ | None -> { observation with answered = Some answer }
 
 let rest_observer : (unit -> unit) Atomic.t = Atomic.make ignore
 let install_rest_observer observer_fn = Atomic.set rest_observer observer_fn
@@ -72,21 +101,38 @@ let notify_rest_recorded () = (Atomic.get rest_observer) ()
 let note_rate_limit ~candidate ~retry_after =
   let noted_at = now () in
   (* See update_candidate: CAS publishes the observation; discard its read-back value, not an error. *)
-  ignore (update_candidate candidate (State.note_rate_limit ~noted_at ~retry_after));
+  ignore (update_backpressure candidate (State.note_rate_limit ~noted_at ~retry_after));
   notify_rest_recorded ()
 
 let note_failed_attempt ~candidate ~failure ~recorded_by =
   let noted_at = now () in
   (* See update_candidate: CAS publishes the observation; discard its read-back value, not an error. *)
-  ignore (update_candidate candidate (State.note_failed_attempt ~noted_at ~failure ~recorded_by));
+  ignore (update_backpressure candidate (State.note_failed_attempt ~noted_at ~failure ~recorded_by));
   notify_rest_recorded ()
 
 let mark_attempt_started = now
 
 let note_candidate_success ~candidate ~started_at =
-  ignore (update_candidate candidate (State.clear_before_answered_attempt ~started_at));
+  let answer = { started_at = Some started_at; at = now () } in
+  ignore
+    (update_candidate candidate (fun observation ->
+       keep_latest_answer answer
+         { observation with
+           backpressure = State.clear_before_answered_attempt ~started_at observation.backpressure
+         }));
   notify_rest_recorded ()
 
+let note_unstarted_answer ~candidate =
+  let answer = { started_at = None; at = now () } in
+  ignore (update_candidate candidate (keep_latest_answer answer));
+  notify_rest_recorded ()
+
+let observe_at ~now ~candidate = update_backpressure candidate (State.observe ~now)
+
 let candidate_backpressure ~now ~candidate =
-  let observed = update_candidate candidate (State.observe ~now) in
+  let observed = (observe_at ~now ~candidate).backpressure in
   if State.is_empty observed then None else Some observed
+
+let standing_evidence ~now ~candidate =
+  let { backpressure; answered } = observe_at ~now ~candidate in
+  backpressure, answered

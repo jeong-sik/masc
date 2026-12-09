@@ -10,16 +10,26 @@ type refusal =
 let refusals : (Runtime_quota_window.scope, refusal * float) Hashtbl.t = Hashtbl.create 4
 let mu = Stdlib.Mutex.create ()
 
+(* A refusal can decide the runtime standing the Quotas view is told about,
+   so a note reports to the rest observer as the other standing stores do. *)
 let note_refused ~scope ~at refusal =
   Stdlib.Mutex.protect mu (fun () ->
     match refusal, Hashtbl.find_opt refusals scope with
     | Refused_without_reason, Some (Every_request_refused, (_ : float)) -> ()
     | Refused_without_reason, (Some ((Credential_rejected | Refused_without_reason), (_ : float)) | None)
     | (Credential_rejected | Every_request_refused), (Some (_ : refusal * float) | None) ->
-      Hashtbl.replace refusals scope (refusal, at))
+      Hashtbl.replace refusals scope (refusal, at));
+  Runtime_candidate_backpressure.notify_rest_recorded ()
 
+(* Answers are frequent; only one that removed a refusal reports. *)
 let note_answered ~scope =
-  Stdlib.Mutex.protect mu (fun () -> Hashtbl.remove refusals scope)
+  let removed =
+    Stdlib.Mutex.protect mu (fun () ->
+      let held = Hashtbl.mem refusals scope in
+      if held then Hashtbl.remove refusals scope;
+      held)
+  in
+  if removed then Runtime_candidate_backpressure.notify_rest_recorded ()
 
 let refused ~scope =
   Stdlib.Mutex.protect mu (fun () -> Hashtbl.find_opt refusals scope)

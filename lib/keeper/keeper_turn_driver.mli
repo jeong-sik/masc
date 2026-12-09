@@ -283,6 +283,13 @@ type assignment_refusal =
       (** The configured identity has no capability catalog entry. *)
 
 val assignment_refusal_to_string : assignment_refusal -> string
+
+val rate_limit_rest_sec : retry_after:float option -> float
+(** How long a rate observation holds its path back in a Keeper walk: the
+    provider's usable wait, or the throttle floor. The Quotas standing reads
+    the same rule, so the time it shows is the moment the walk stops holding
+    the runtime back. *)
+
 val assignment_walk_order :
   now:float -> walk:walk_start -> string -> (walk_order, assignment_refusal) result
 

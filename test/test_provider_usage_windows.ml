@@ -293,7 +293,11 @@ let test_rate_limit_lifecycle_reaches_the_tui () =
     check (option (float 0.)) (label ^ " provider deadline") resets
       (row |> member "rate_limit_resets_at" |> to_number_option)
   in
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  (* An attempt that started after every note so far: its answer clears them.
+     A real start time, because the answer is shown and the document must
+     still read as JSON. *)
+  let after_every_note () = Unix.gettimeofday () +. 1. in
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:(after_every_note ()) ~candidate;
   assert_state "clear" false None (project ~now:0.);
   Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 60.);
   let deadline =
@@ -311,10 +315,10 @@ let test_rate_limit_lifecycle_reaches_the_tui () =
   assert_state "at deadline without another answer" false None (project ~now:deadline);
   Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:None;
   assert_state "no stated wait remains observed" true None (project ~now:1e12);
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:(after_every_note ()) ~candidate;
   assert_state "success clears unknown wait" false None (project ~now:1e12);
   Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 60.);
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+  Runtime_candidate_backpressure.note_candidate_success ~started_at:(after_every_note ()) ~candidate;
   assert_state "success clears a stated wait before expiry" false None (project ~now:0.)
 ;;
 

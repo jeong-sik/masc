@@ -83,7 +83,18 @@ val mark_attempt_started : unit -> float
 
 val note_candidate_success : candidate:candidate -> started_at:float -> unit
 (** Clear rate-limit and failed-attempt evidence that predates the answering
-    attempt. An in-flight answer leaves newer and same-time evidence intact. *)
+    attempt. An in-flight answer leaves newer and same-time evidence intact.
+    The answer is kept as the candidate's last answer in the same update,
+    unless the cell holds one that answered later. *)
+
+val note_unstarted_answer : candidate:candidate -> unit
+(** Keep an answer whose attempt start is unknown as the last answer. It
+    clears no evidence: nothing says the evidence predates it. *)
+
+type answered =
+  { started_at : float option
+  ; at : float  (** when the answer was recorded *)
+  }
 
 val candidate_backpressure : now:float -> candidate:candidate -> candidate_backpressure option
 (** The evidence the walks read, [None] when the cell holds none. A Keeper
@@ -92,9 +103,16 @@ val candidate_backpressure : now:float -> candidate:candidate -> candidate_backp
     Retry-After is retained when usable; no-hint rate limits and failed
     attempts have no invented deadline and are cleared by success. *)
 
+val standing_evidence :
+  now:float -> candidate:candidate -> candidate_backpressure * answered option
+(** {!candidate_backpressure} and the last answer, read in one step. The
+    Quotas standing reads it; the walks do not. Process memory only: after a
+    restart there is no last answer. *)
+
 val install_rest_observer : (unit -> unit) -> unit
-(** Install a process-local callback notified whenever candidate backpressure
-    or quota-window rest state is recorded or cleared. *)
+(** Install a process-local callback notified whenever candidate backpressure,
+    the last answer, quota-window rest state or a credential refusal is
+    recorded or cleared. *)
 
 val notify_rest_recorded : unit -> unit
 (** Invoke the currently installed rest observer, if any. *)

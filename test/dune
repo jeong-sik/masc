@@ -5633,3 +5633,4 @@
  (deps ../scripts/tests/test_mcp_http_wire.py ../scripts/lib/mcp_http_wire.py)
  (action (run python3 -I %{dep:../scripts/tests/test_mcp_http_wire.py})))
 (include stanzas/test_runtime_standing_laws.inc)
+(include stanzas/test_runtime_standing_projection.inc)

@@ -11,7 +11,9 @@
 val build_at : now:float -> generated_at_iso:string -> config:Workspace.config -> Yojson.Safe.t
 (** Render every runtime's quota and rate-limit state at the same observation
     time, including the provider-declared Retry-After boundary. Admission
-    observations use the same set of resolved runtimes. *)
+    observations use the same set of resolved runtimes. Each runtime carries
+    its [standing] ({!Runtime_standing.to_json}) and [last_success]
+    ({!Runtime_standing.answered_to_json}). *)
 
 val build : generated_at_iso:string -> config:Workspace.config -> Yojson.Safe.t
 (** [build ~generated_at_iso ~config] renders the resolved document from the
@@ -24,14 +26,19 @@ val build_accounts : generated_at_iso:string -> Yojson.Safe.t
     operator-quota-under-accounts §4.2): one row per quota scope with the
     provider-reported usage windows, where its credential lives
     ([credential_source], a reference and never the secret) and the ids of the
-    runtimes that use it. [/api/v1/runtime/resolved] carries none of this. *)
+    runtimes that use it. [/api/v1/runtime/resolved] carries none of this.
+    Each row's [standing] is the account's, from its runtimes' standings in
+    the same read; [null] for a scope with no runtime. The account lacks a key
+    only when none of its runtimes has one: a scope several providers share
+    takes their best credential state. *)
 
 val standing : now:float -> config:Workspace.config -> Yojson.Safe.t
-(** Project comparable standing, excluding read timestamps and admission
-    counters. *)
+(** Project comparable standing, excluding read timestamps, admission
+    counters and the last answer's time. *)
 
 val next_standing_change_at : now:float -> float option
-(** The earliest future time a runtime's quota rest (a stated window, or an
-    observation without a reset at its fallback cap) or provider-stated rate
-    limit ends, when its standing in {!standing} changes with no write. *)
+(** The earliest future time a runtime's standing in {!standing} can change
+    with no write: the end of its quota rest (a stated window, or an
+    observation without a reset at its fallback cap) or of its rate limit's
+    rest (the provider's wait, or the throttle floor without one). *)
 

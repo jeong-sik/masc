@@ -10,8 +10,10 @@
 type scan_result = {
   templates : Patchbay_toml.patch_doc list;  (** Sorted by id. *)
   refused : Patchbay_toml.refused_patch list;
-      (** In file path order, with the reason a saved patch would get. A
-          broken template is reported here, never dropped. *)
+      (** In file path order. A [.toml] file directly in the directory gets
+          the reason a saved patch would get. Any other file, which a patch
+          scan would skip, is refused as [Refused_invalid_filename]. A broken
+          template is reported here, never dropped. *)
 }
 
 val scan : files:string list -> read:(string -> string option) -> scan_result

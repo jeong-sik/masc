@@ -1,15 +1,16 @@
 (** The patch templates this masc build ships
     ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.9).
 
-    Every template reads and saves as a patch does, every cable starts from a
-    jack that rings, masc reads templates from the binary instead of seeding
-    them into a workspace, and Query.patchbay offers them. [make-and-review]
-    is walked through the routing engine with the envelopes its producers
-    ring. *)
+    Every template reads and saves as a patch does, ships turned off, and
+    starts every cable from a jack a producer rings. masc reads templates from
+    the binary instead of seeding them into a workspace, and Query.patchbay
+    offers them. [make-and-review] is walked through the routing engine with
+    the envelopes its producers ring. *)
 
 module FC = Patchbay_first_class
 module S = Patchbay_signal
 module P = Patchbay_producer
+module Patchbay_templates = Masc.Patchbay_templates
 
 let shipped = Patchbay_templates.shipped ()
 
@@ -64,130 +65,31 @@ let test_every_template_saves_as_a_patch () =
                  (List.map Patchbay_toml.to_toml_string scan.active_patches))))
     shipped.templates
 
-(* Whether a cable from [jack] can ring in [patch]. A producer rings most
-   jacks. A utility's output rings from the cables into it, as the engine
-   routes them: a gate or a switch branch from a trigger that rings, a join
-   once each slot it declares has a cable that rings. Nothing else passes. A
-   stall notice needs a walk of its own before a template starts a cable from
-   it, and a port added later rings only through a producer. *)
-let rec rings ?(seen = []) (patch : Patchbay_toml.patch_doc)
-    (jack : FC.out_jack) =
-  P.produces jack
-  ||
-  match jack.owner with
-  | FC.Mod_utility id when not (List.exists (FC.equal_slug id) seen) -> (
-      let fed port =
-        List.exists
-          (fun (cable : S.cable) ->
-            FC.equal_module_addr cable.to_jack.target jack.owner
-            && FC.equal_in_port cable.to_jack.port port
-            && rings ~seen:(id :: seen) patch cable.from_jack)
-          patch.cables
-      in
-      match (List.assoc_opt id patch.utilities, jack.port) with
-      | Some (`Join slots), FC.Out_utility_fire ->
-          slots <> []
-          && List.for_all (fun slot -> fed (FC.In_utility_slot slot)) slots
-      | Some (`Gate _), FC.Out_utility_fire
-      | Some (`Switch _), FC.Out_switch_branch _ ->
-          fed FC.In_utility_trigger
-      | _ -> false)
-  | _ -> false
-
+(* Every cable starts from a jack a producer rings. The engine rings a
+   utility's output and a stall notice itself, and whether they ring depends
+   on the subjects, filters and progress it matches at run time. A template
+   that starts a cable from one needs an engine walk of its own, like
+   make-and-review's below, and an exception here that names that walk. *)
 let test_every_cable_starts_from_a_ringing_jack () =
   List.iter
     (fun (template : Patchbay_toml.patch_doc) ->
       List.iter
         (fun (cable : S.cable) ->
           Alcotest.(check bool)
-            (Printf.sprintf "%s cable %s starts from %s, which rings"
+            (Printf.sprintf "%s cable %s starts from %s, which a producer rings"
                template.id cable.id
                (FC.out_jack_to_string cable.from_jack))
             true
-            (rings template cable.from_jack))
+            (P.produces cable.from_jack))
         template.cables)
     shipped.templates
 
-let parse_probe raw =
-  match Patchbay_toml.parse_toml ~id:"probe" raw with
-  | Ok doc -> doc
-  | Error err -> Alcotest.fail (Patchbay_toml.parse_error_to_string err)
-
-let out_jack raw =
-  match FC.parse_out_jack raw with
-  | Ok jack -> jack
-  | Error reason -> Alcotest.fail reason
-
-(* [half] waits on a slot fed only by a stall notice, so neither it nor the
-   gate behind it rings. *)
-let test_the_ringing_check_follows_utilities () =
-  let probe =
-    parse_probe
-      {|
-[patch]
-name = "probe"
-
-[[utilities]]
-id = "both"
-kind = "join"
-slots = ["a", "b"]
-
-[[utilities]]
-id = "half"
-kind = "join"
-slots = ["a", "b"]
-
-[[utilities]]
-id = "after-both"
-kind = "gate"
-gate = "approval_clear"
-
-[[utilities]]
-id = "after-half"
-kind = "gate"
-gate = "approval_clear"
-
-[[cables]]
-id = "both-a"
-from = "keeper:x.out.turn_closed"
-to = "utility:both.in.slot:a"
-
-[[cables]]
-id = "both-b"
-from = "keeper:y.out.turn_closed"
-to = "utility:both.in.slot:b"
-
-[[cables]]
-id = "half-a"
-from = "keeper:x.out.turn_closed"
-to = "utility:half.in.slot:a"
-
-[[cables]]
-id = "half-b"
-from = "keeper:y.out.stalled"
-to = "utility:half.in.slot:b"
-
-[[cables]]
-id = "both-on"
-from = "utility:both.out.fire"
-to = "utility:after-both.in.trigger"
-
-[[cables]]
-id = "half-on"
-from = "utility:half.out.fire"
-to = "utility:after-half.in.trigger"
-|}
-  in
+(* A template names roles, not the modules of a workspace. *)
+let test_every_template_ships_turned_off () =
   List.iter
-    (fun (raw, expected) ->
-      Alcotest.(check bool) raw expected (rings probe (out_jack raw)))
-    [
-      ("utility:both.out.fire", true);
-      ("utility:after-both.out.fire", true);
-      ("utility:half.out.fire", false);
-      ("utility:after-half.out.fire", false);
-      ("keeper:y.out.stalled", false);
-    ]
+    (fun (template : Patchbay_toml.patch_doc) ->
+      Alcotest.(check bool) (template.id ^ " is enabled") false template.enabled)
+    shipped.templates
 
 (* A copy seeded into a workspace's config root would sit where nothing reads
    it. *)
@@ -426,10 +328,10 @@ let () =
             test_every_template_reads;
           Alcotest.test_case "every template saves as a patch" `Quick
             test_every_template_saves_as_a_patch;
-          Alcotest.test_case "every cable starts from a jack that rings" `Quick
-            test_every_cable_starts_from_a_ringing_jack;
-          Alcotest.test_case "the ringing check follows utilities" `Quick
-            test_the_ringing_check_follows_utilities;
+          Alcotest.test_case "every cable starts from a jack a producer rings"
+            `Quick test_every_cable_starts_from_a_ringing_jack;
+          Alcotest.test_case "every template ships turned off" `Quick
+            test_every_template_ships_turned_off;
           Alcotest.test_case "templates are read in place" `Quick
             test_templates_are_read_in_place;
         ] );

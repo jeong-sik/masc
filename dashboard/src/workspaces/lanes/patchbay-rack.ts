@@ -3723,11 +3723,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 className="pb-lane-head"
                 data-testid="pb-lane-head-btn"
                 data-tier=${patchIdentity.tier}
-                data-archetype=${patchIdentity.archetype}
+                data-archetype=${patchIdentity.archetype ?? undefined}
                 aria-haspopup="dialog"
                 aria-expanded=${openPopover === 'head'}
                 aria-label="패치 종류 · 대표 헤드 설정"
-                title=${`${LANE_ARCHETYPE_META[patchIdentity.archetype].label} · ${LANE_TIER_LABELS[patchIdentity.tier]} (클릭하여 변경)`}
+                title=${`${patchIdentity.archetype !== null ? `${LANE_ARCHETYPE_META[patchIdentity.archetype].label} · ` : ''}${LANE_TIER_LABELS[patchIdentity.tier]} (클릭하여 변경)`}
                 onClick=${() => setOpenPopover((p) => (p === 'head' ? null : 'head'))}
               >
                 <${LaneHeadTile}
@@ -3743,9 +3743,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   alt=""
                 />
                 <span className="pb-lane-head-meta">
-                  <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
-                    ${LANE_ARCHETYPE_META[patchIdentity.archetype].shortLabel}
-                  </span>
+                  ${patchIdentity.archetype !== null && html`
+                    <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
+                      ${LANE_ARCHETYPE_META[patchIdentity.archetype].label}
+                    </span>
+                  `}
                   <span className="pb-lane-head-tier">
                     ${LANE_TIER_LABELS[patchIdentity.tier]}${isHeadManualOverride ? ' · 수동' : ''}
                   </span>
@@ -3754,9 +3756,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               ${openPopover === 'head' && html`
                 <${LaneHeadPopover}
                   testId="pb-lane-head-popover"
-                  autoArchetype=${patchIdentity.autoArchetype}
                   currentArchetype=${patchIdentity.archetype}
-                  explicitArchetype=${patchIdentity.isArchetypeOverridden ? patchIdentity.archetype : null}
                   currentCover=${patchIdentity.cover}
                   autoTheme=${patchIdentity.autoTheme}
                   topic=${patchIdentity.topic}

@@ -1,10 +1,10 @@
 [patch]
-name = "목표 캠페인 · 합류(JOIN) + 승인 게이트"
+name = "합류(JOIN) + 승인 게이트 · 배포 관문"
 description = "Wait for both artifact_published and verdict_approved before passing approval_clear gate"
 enabled = false
 operator_authority = false
-archetype = "goal"
-cover = "goal-campaign"
+archetype = "pipeline"
+cover = "it-studio"
 
 [[utilities]]
 id = "milestone-join"

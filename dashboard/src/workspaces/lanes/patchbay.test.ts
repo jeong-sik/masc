@@ -27,20 +27,22 @@ import {
 import {
   assignAutoLaneHeads,
   BUILT_IN_COVER_SLUGS,
-  classifyPatchArchetype,
   classifyPatchScaleTier,
-  classifyWorkflowLaneArchetype,
   classifyWorkflowLaneScaleTier,
   detectLaneCoverTheme,
   detectLaneTopicDomain,
   isPosterCoverSlug,
+  isQuietLane,
   isValidLaneCover,
   LANE_HEAD_OVERRIDES_STORAGE_KEY,
   laneAnchorKey,
   loadLaneHeadOverrides,
   nextPosterCoverSlug,
   normalizeLaneCover,
+  LANE_ARCHETYPE_META,
+  LANE_ARCHETYPES,
   parseLaneArchetype,
+  resolvePatchIdentity,
   resolveWorkflowLaneIdentity,
   saveLaneHeadOverrides,
 } from './lane-identity'
@@ -87,6 +89,7 @@ import {
 import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
 import { PatchbayRack } from './patchbay-rack'
 import {
+  PATCHBAY_PRESET_CATEGORIES,
   PATCHBAY_PRESETS,
   buildPresetPreviewGroups,
   findPatchbayPreset,
@@ -2237,15 +2240,15 @@ describe('PatchbayRack DOM integration', () => {
 })
 
 describe('patchbay-presets cartridge invariants', () => {
-  it('validates all 10 categorized presets across all 4 archetypes: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
+  it('validates all 10 categorized presets: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
     expect(PATCHBAY_PRESETS.map((p) => [p.code, p.id, p.category, p.shortLabel])).toEqual([
       ['01', 'preset-starter-handoff', 'starter', '입문 · 그룹 바통 터치'],
       ['02', 'preset-solo-workbench', 'starter', '단독 · 개인 작업대'],
       ['03', 'preset-tool-tapout-rescue', 'tools_addons', '도구 감지 · 실패 구조'],
       ['04', 'preset-tool-safety-audit', 'tools_addons', '도구 감사 · 승인 게이트'],
       ['05', 'preset-addon-bidirectional', 'tools_addons', '플러그인 · 양방향 관측'],
-      ['06', 'preset-goal-campaign', 'operations', '목표 캠페인 · 합류 달성'],
-      ['07', 'preset-watch-radar', 'operations', '정기 관측 · 유휴 순찰'],
+      ['06', 'preset-goal-campaign', 'operations', '합류 보고 · 산출물+검증'],
+      ['07', 'preset-watch-radar', 'operations', '보드 순찰 · 유휴 갱신'],
       ['08', 'preset-it-studio', 'pipeline', 'IT 개발·배포'],
       ['09', 'preset-publishing-house', 'pipeline', '출판·교열'],
       ['10', 'preset-music-studio', 'pipeline', '음악 제작'],
@@ -2295,7 +2298,8 @@ describe('patchbay-presets cartridge invariants', () => {
       expect(wave.hops.length).toBeGreaterThanOrEqual(1)
     }
 
-    expect(seenArchetypes).toEqual(new Set(['solo', 'goal', 'watch', 'pipeline']))
+    // A preset cannot name a workspace Goal, so none carries the goal kind.
+    expect(seenArchetypes).toEqual(new Set(['solo', 'watch', 'pipeline']))
     expect(seenCovers.size).toBe(10)
   })
 })
@@ -2899,8 +2903,8 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       ['preset-tool-tapout-rescue', 'watch', 'incident-rescue'],
       ['preset-tool-safety-audit', 'watch', 'security-vault'],
       ['preset-addon-bidirectional', 'watch', 'data-prism'],
-      ['preset-goal-campaign', 'goal', 'goal-campaign'],
-      ['preset-watch-radar', 'watch', 'radar-telemetry'],
+      ['preset-goal-campaign', 'pipeline', 'schedule-chronos'],
+      ['preset-watch-radar', 'pipeline', 'radar-telemetry'],
       ['preset-it-studio', 'pipeline', 'it-studio'],
       ['preset-publishing-house', 'pipeline', 'publishing-house'],
       ['preset-music-studio', 'pipeline', 'music-studio'],
@@ -2998,7 +3002,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(renderPatchToml(next)).not.toContain('utility:hold"')
   })
 
-  it('classifies 4 archetypes, 5 topic domains, and 3-tier scale with urgent-never-collapsed guard', () => {
+  it('sizes lanes by what they are doing, 5 topic domains, and the urgent-never-collapsed guard', () => {
     // Topic domains (Korean + English + deterministic fallback)
     expect(detectLaneTopicDomain('s1', ['IT 제품 개발·배포'])).toBe('code')
     expect(detectLaneTopicDomain('s2', ['출판 원고 교열·조판'])).toBe('editorial')
@@ -3007,67 +3011,50 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(detectLaneTopicDomain('s5', ['wkbl 경기 데이터 분석'])).toBe('research')
     expect(detectLaneTopicDomain('same-seed', ['xyz'])).toBe(detectLaneTopicDomain('same-seed', ['xyz']))
 
-    // Solo idle keeper with huge stale todo backlog stays slim (never flagship!)
-    const staleBacklogSolo = makeLaneCardStub({
+    // A quiet lane folds into one row, however large its stale todo backlog.
+    const staleBacklog = makeLaneCardStub({
       taskCounts: { total: 40, todo: 40, inProgress: 0, awaitingVerification: 0, done: 0 },
     })
-    expect(classifyWorkflowLaneArchetype(staleBacklogSolo)).toBe('solo')
-    expect(classifyWorkflowLaneScaleTier(staleBacklogSolo, 'solo')).toBe('slim')
+    expect(classifyWorkflowLaneScaleTier(staleBacklog)).toBe('slim')
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, flowPulse: 'dormant' })).toBe('slim')
 
-    // Urgent / error / focused solo lanes MUST NOT collapse to slim
-    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, flowPulse: 'running' }, 'solo')).toBe('standard')
-    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, flowPulse: 'blocked' }, 'solo')).toBe('standard')
-    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, flowPulse: 'attention' }, 'solo')).toBe('standard')
-    expect(classifyWorkflowLaneScaleTier({ ...staleBacklogSolo, hasBlocker: true }, 'solo')).toBe('standard')
+    // Urgent / error / focused lanes never fold
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, flowPulse: 'running' })).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, flowPulse: 'blocked' })).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, flowPulse: 'attention' })).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier({ ...staleBacklog, hasBlocker: true })).toBe('standard')
     expect(
-      classifyWorkflowLaneScaleTier(
-        { ...staleBacklogSolo, keepers: [makeKeeperStub({ name: 'solo-1', waitingUnavailable: { reason: 'timeout' } })] },
-        'solo',
-      ),
+      classifyWorkflowLaneScaleTier({
+        ...staleBacklog,
+        keepers: [makeKeeperStub({ name: 'solo-1', waitingUnavailable: { reason: 'timeout' } })],
+      }),
     ).toBe('standard')
-    expect(classifyWorkflowLaneScaleTier(staleBacklogSolo, 'solo', staleBacklogSolo.id)).toBe('standard')
+    expect(classifyWorkflowLaneScaleTier(staleBacklog, staleBacklog.id)).toBe('standard')
+    // Focus opens the card but the lane is still quiet, so it stays in the quiet zone.
+    expect(isQuietLane(staleBacklog)).toBe(true)
+    expect(isQuietLane({ ...staleBacklog, flowPulse: 'attention' })).toBe(false)
 
-    // Goal campaign with team/module promotes to flagship; multi-team pipeline promotes to flagship
-    const goalCampaign = makeLaneCardStub({
-      id: 'lane:goal:g-1',
-      groups: ['builders'],
-      goals: [{
-        id: 'g-1',
-        title: '릴리스 완료',
-        phase: 'Executing',
-        resumePhase: null,
-        priority: 1,
-        measure: null,
-        measureText: '',
-        procedure: '',
-        dueDate: null,
-        criterionRevision: null,
-        criterionVerdict: { kind: 'pending', state: 'pending', detail: null },
-        lastReviewNote: null,
-        verification: null,
-        linkedTaskCount: { kind: 'value', data: 4, stale: false, updatedAt: 0 },
-        linkedTasks: [],
-        pendingApprovalCount: null,
-        activity: { kind: 'unknown' },
-        createdAt: null,
-        updatedAt: null,
-      }],
-    })
-    expect(classifyWorkflowLaneArchetype(goalCampaign)).toBe('goal')
-    expect(classifyWorkflowLaneScaleTier(goalCampaign, 'goal')).toBe('flagship')
-
+    // A moving multi-group lane is a flagship; quiet, it folds like any other lane.
     const multiTeam = makeLaneCardStub({
       id: 'lane:pipe:1',
+      flowPulse: 'attention',
       groups: ['builders', 'reviewers'],
       keepers: [makeKeeperStub({ name: 'k1' }), makeKeeperStub({ name: 'k2' })],
     })
-    expect(classifyWorkflowLaneArchetype(multiTeam)).toBe('pipeline')
-    expect(classifyWorkflowLaneScaleTier(multiTeam, 'pipeline')).toBe('flagship')
+    expect(classifyWorkflowLaneScaleTier(multiTeam)).toBe('flagship')
+    expect(classifyWorkflowLaneScaleTier({ ...multiTeam, flowPulse: 'standby' })).toBe('slim')
 
-    // Patch auto archetype & scale
+    // The kind picked for a card does not change its size.
+    const picked = resolveWorkflowLaneIdentity(staleBacklog, {
+      overrides: { [laneAnchorKey(staleBacklog)]: { archetype: 'goal' } },
+    })
+    expect(picked.archetype).toBe('goal')
+    expect(picked.tier).toBe('slim')
+
+    // Patch scale reads the kind its TOML holds
     const tinyWatch: PatchbayPatch = {
       id: 'watch-1',
-      name: '관측',
+      name: 'Signal',
       description: '',
       enabled: true,
       operatorAuthority: false,
@@ -3085,14 +3072,13 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       }],
       inserts: [],
     }
-    expect(classifyPatchArchetype(tinyWatch, [])).toBe('watch')
-    expect(classifyPatchScaleTier(tinyWatch, [])).toBe('slim')
+    expect(classifyPatchScaleTier(tinyWatch, [], 'watch')).toBe('slim')
+    expect(classifyPatchScaleTier(tinyWatch, [], null)).toBe('standard')
   })
 
   // `solo` means one owner working alone (LANE_ARCHETYPES, walkthrough). A patch
-  // that hands work from one Keeper to another has two owners, and the list
-  // classifier already calls two Keepers a `pipeline` (#58028).
-  it('does not call a patch that hands work from one Keeper to another a solo lane', () => {
+  // that hands work from one Keeper to another has two owners (#58028).
+  it('keeps the head of a patch that hands work from one Keeper to another out of slim', () => {
     const handoff: PatchbayPatch = {
       id: 'keeper-handoff',
       name: '작성 → 검토',
@@ -3113,18 +3099,82 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       }],
       inserts: [],
     }
-    const sameKeepersInList = makeLaneCardStub({
-      id: 'lane:keeper:reviewer',
-      keepers: [makeKeeperStub({ name: 'writer' }), makeKeeperStub({ name: 'reviewer' })],
-    })
-    expect(classifyWorkflowLaneArchetype(sameKeepersInList)).toBe('pipeline')
-    expect(classifyPatchArchetype(handoff, [])).toBe('pipeline')
-    // `slim` is for a quiet one-owner lane; the same count keeps a hand-off out of it.
-    expect(classifyPatchScaleTier(handoff, [])).toBe('standard')
+    // `slim` is for a quiet one-owner lane; the count of owners keeps a hand-off out of it.
+    expect(classifyPatchScaleTier(handoff, [], null)).toBe('standard')
     expect(classifyPatchScaleTier(handoff, [], 'watch')).toBe('standard')
+    expect(classifyPatchScaleTier(handoff, [], 'solo')).toBe('standard')
   })
 
-  it('persists workspace-scoped overrides in localStorage, avoids sibling keeper collisions, and resolves override > patch > auto', () => {
+  it('leaves the kind empty until a person picks it: no card or patch gets one from its contents', () => {
+    const twoTeams = makeLaneCardStub({
+      id: 'lane:keeper:k1',
+      groups: ['builders', 'reviewers'],
+      keepers: [makeKeeperStub({ name: 'k1' }), makeKeeperStub({ name: 'k2' })],
+    })
+    const card = resolveWorkflowLaneIdentity(twoTeams)
+    expect(card.archetype).toBeNull()
+    expect(card.cover).toBeNull()
+    expect(card.hasOverride).toBe(false)
+
+    const cabled: PatchbayPatch = {
+      id: 'signals',
+      name: 'Signals',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      toml: '',
+      utilities: [{ id: 'hold', kind: 'GATE', slots: [], gate: 'goal_phase:g-9=executing', branches: [], joinProgress: [] }],
+      cables: [
+        { id: 'a', fromJack: 'addon:run1/wkbl.out.summary', toJack: 'group:builders.in.dispatch_one', wake: 'NOW', whenFilter: 'goal:g-9', excludeActor: false, gate: null, lastDigest: null },
+        { id: 'b', fromJack: 'tool:masc_transition.out.failed', toJack: 'group:reviewers.in.dispatch_one', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
+      ],
+      inserts: [],
+    }
+    expect(resolvePatchIdentity(cabled, []).archetype).toBeNull()
+    expect(resolvePatchIdentity(cabled, []).hasOverride).toBe(false)
+    expect(resolvePatchIdentity({ ...cabled, archetype: 'watch' }, []).archetype).toBe('watch')
+
+    // The picked value is the only one shown, and it shows under its one name.
+    const picked = resolveWorkflowLaneIdentity(twoTeams, {
+      overrides: { [laneAnchorKey(twoTeams)]: { archetype: 'solo' } },
+    })
+    expect(picked.archetype).toBe('solo')
+    // Four kinds, four names, no cover shares one, and a preset category named after a kind uses that kind's name.
+    const names = LANE_ARCHETYPES.map((meta) => meta.label)
+    expect(new Set(names).size).toBe(names.length)
+    expect(BUILT_IN_LANE_COVERS.filter((cover) => names.includes(cover.label))).toEqual([])
+    expect(PATCHBAY_PRESET_CATEGORIES.find((cat) => cat.id === 'pipeline')?.label.startsWith(LANE_ARCHETYPE_META.pipeline.label)).toBe(true)
+  })
+
+  it('shows a patch kind only when its TOML holds one, under the name the list uses', async () => {
+    const snap = makeFixtureSnapshot()
+    expect(snap.patches[0]!.archetype ?? null).toBeNull()
+    await act(async () => {
+      render(h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: snap }), { container })
+    })
+    const headBtn = container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement
+    expect(headBtn.hasAttribute('data-archetype')).toBe(false)
+    expect(headBtn.querySelector('.pb-lane-head-arch')).toBeNull()
+
+    await act(async () => {
+      fireEvent.click(headBtn)
+    })
+    const popover = container.querySelector('[data-testid="pb-lane-head-popover"]') as HTMLElement
+    expect(popover.querySelector('[data-testid="pb-lane-head-popover-arch-none"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(popover.querySelector('[data-testid="pb-lane-head-popover-arch-note"]')).not.toBeNull()
+    // A patch keeps the kind in its TOML, not on this device.
+    expect(popover.querySelector('[data-testid="pb-lane-head-popover-device-note"]')).toBeNull()
+
+    await act(async () => {
+      fireEvent.click(popover.querySelector('[data-testid="pb-lane-head-popover-arch-watch"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="pb-lane-head-btn"] .pb-lane-head-arch')?.textContent?.trim())
+      .toBe(LANE_ARCHETYPE_META.watch.label)
+    expect(container.querySelector('[data-testid="pb-lane-head-popover-arch-watch"]')?.textContent?.trim())
+      .toBe(LANE_ARCHETYPE_META.watch.label)
+  })
+
+  it('persists workspace-scoped overrides in localStorage, avoids sibling keeper collisions, and shows only what was picked', () => {
     const qa1 = makeLaneCardStub({ id: 'lane:keeper:qa-1', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-1' })] })
     const qa2 = makeLaneCardStub({ id: 'lane:keeper:qa-2', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-2' })] })
     expect(laneAnchorKey(qa1)).toBe('keeper:qa-1')
@@ -3135,51 +3185,17 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(loadLaneHeadOverrides('ws-alpha')).toEqual({ 'keeper:qa-1': { archetype: 'goal', cover: 'goal-campaign' } })
     expect(loadLaneHeadOverrides('ws-beta')).toEqual({ 'keeper:qa-1': { archetype: 'watch', cover: 'music-studio' } })
 
-    const inheritedPatch: PatchbayPatch = {
-      id: 'qa-pipe',
-      name: 'QA 파이프라인',
-      description: '',
-      enabled: true,
-      operatorAuthority: false,
-      archetype: 'pipeline',
-      cover: 'it-studio',
-      toml: '',
-      utilities: [],
-      cables: [{
-        id: 'c1',
-        fromJack: 'domain:tasks.out.task_submitted',
-        toJack: 'group:qa.in.dispatch_one',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-        lastDigest: null,
-      }],
-      inserts: [],
-    }
+    // qa-2 has no pick on this device -> no kind and the automatic head, whatever patch names its team.
+    const unpicked = resolveWorkflowLaneIdentity(qa2, { overrides: loadLaneHeadOverrides('ws-alpha') })
+    expect(unpicked.archetype).toBeNull()
+    expect(unpicked.cover).toBeNull()
+    expect(unpicked.hasOverride).toBe(false)
 
-    // qa-2 has no localStorage override -> inherits active patch's archetype & cover
-    const fromPatch = resolveWorkflowLaneIdentity(qa2, {
-      overrides: loadLaneHeadOverrides('ws-alpha'),
-      patches: [inheritedPatch],
-      patchGroups: [],
-    })
-    expect(fromPatch.archetype).toBe('pipeline')
-    expect(fromPatch.archetypeSource).toBe('patch')
-    expect(fromPatch.cover).toBe('it-studio')
-    expect(fromPatch.coverSource).toBe('patch')
-    expect(fromPatch.hasOverride).toBe(false)
-
-    // qa-1 has explicit localStorage override -> overrides inherited patch
-    const fromOverride = resolveWorkflowLaneIdentity(qa1, {
-      overrides: loadLaneHeadOverrides('ws-alpha'),
-      patches: [inheritedPatch],
-      patchGroups: [],
-    })
-    expect(fromOverride.archetype).toBe('goal')
-    expect(fromOverride.archetypeSource).toBe('override')
-    expect(fromOverride.cover).toBe('goal-campaign')
-    expect(fromOverride.hasOverride).toBe(true)
+    // qa-1 was picked on this device
+    const picked = resolveWorkflowLaneIdentity(qa1, { overrides: loadLaneHeadOverrides('ws-alpha') })
+    expect(picked.archetype).toBe('goal')
+    expect(picked.cover).toBe('goal-campaign')
+    expect(picked.hasOverride).toBe(true)
 
     // Corrupted JSON fails closed cleanly
     window.localStorage.setItem(LANE_HEAD_OVERRIDES_STORAGE_KEY, '{not-json')
@@ -3275,7 +3291,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(savedCalls[0]!.toml).toContain('cover = "goal-campaign"')
     expect(savedCalls[0]!.toml).toContain('operator_authority = false')
 
-    // Reset back to auto-classification (zero-config displays auto-matched curated `.webp` cover, omitting explicit `cover =` in TOML)
+    // Reset to the defaults: no kind, and the automatic head with no `cover =` in the TOML
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
     })

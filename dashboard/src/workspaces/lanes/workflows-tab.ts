@@ -115,6 +115,7 @@ import {
   LANE_ARCHETYPES,
   LANE_TIER_LABELS,
   LANE_TOPIC_LABELS,
+  isQuietLane,
   loadLaneHeadOverrides,
   resolveWorkflowLaneIdentity,
   saveLaneHeadOverrides,
@@ -124,7 +125,7 @@ import {
   type ResolvedLaneIdentity,
 } from './lane-identity'
 import { LanesComposer } from './lanes-composer'
-import type { PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
+import type { PatchbaySnapshot } from './patchbay-model'
 import { PatchbayRack } from './patchbay-rack'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import {
@@ -307,8 +308,6 @@ interface WorkflowsTabBoardState {
     updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null,
   ) => void
   readonly knownPatchbay: {
-    readonly patches: readonly PatchbayPatch[]
-    readonly groups: readonly PatchbayGroup[]
     readonly aiCoverAvailable: boolean
   }
   readonly aiQuotaExhausted: boolean
@@ -907,10 +906,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [openHeadEditorId, setOpenHeadEditorId] = useState<string | null>(null)
   const [headOverrides, setHeadOverrides] = useState<LaneHeadOverrideMap>(() => loadLaneHeadOverrides(workspaceId))
   const [knownPatchbay, setKnownPatchbay] = useState<{
-    readonly patches: readonly PatchbayPatch[]
-    readonly groups: readonly PatchbayGroup[]
     readonly aiCoverAvailable: boolean
-  }>({ patches: [], groups: [], aiCoverAvailable: false })
+  }>({ aiCoverAvailable: false })
   const [knownPatchbayLoaded, setKnownPatchbayLoaded] = useState(false)
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiGeneratingLaneId, setAiGeneratingLaneId] = useState<string | null>(null)
@@ -941,11 +938,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         const res = await patchbayTransport.loadSnapshot(controller.signal)
         if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
         if (res.ok) {
-          setKnownPatchbay({
-            patches: res.value.patches,
-            groups: res.value.groups,
-            aiCoverAvailable: Boolean(res.value.aiCoverAvailable),
-          })
+          setKnownPatchbay({ aiCoverAvailable: Boolean(res.value.aiCoverAvailable) })
           setAiQuotaExhausted(isAiCoverQuotaExhausted())
         }
         setKnownPatchbayLoaded(true)
@@ -964,7 +957,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       setHeadOverrides((prev) => {
         const nextEntry = updater(prev[anchorKey])
         const nextMap: Record<string, LaneHeadOverride> = { ...prev }
-        if (nextEntry === null || (nextEntry.archetype === undefined && !('cover' in nextEntry))) {
+        if (nextEntry === null || (nextEntry.archetype === undefined && nextEntry.cover === undefined)) {
           delete nextMap[anchorKey]
         } else {
           nextMap[anchorKey] = nextEntry
@@ -977,11 +970,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   )
 
   const handlePatchbaySnapshotChange = useCallback((snap: PatchbaySnapshot) => {
-    setKnownPatchbay({
-      patches: snap.patches,
-      groups: snap.groups,
-      aiCoverAvailable: Boolean(snap.aiCoverAvailable),
-    })
+    setKnownPatchbay({ aiCoverAvailable: Boolean(snap.aiCoverAvailable) })
     setKnownPatchbayLoaded(true)
     setAiQuotaExhausted(isAiCoverQuotaExhausted())
   }, [])
@@ -1173,7 +1162,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setExpandedTaskBuckets({})
     setExpandedSlimLanes({})
     setOpenHeadEditorId(null)
-    setKnownPatchbay({ patches: [], groups: [], aiCoverAvailable: false })
+    setKnownPatchbay({ aiCoverAvailable: false })
     setKnownPatchbayLoaded(false)
     setFocusedLaneId(null)
     setSettledLoad(null)
@@ -1681,12 +1670,10 @@ function WorkflowsTabBoard(
         card,
         identity: resolveWorkflowLaneIdentity(card, {
           overrides: headOverrides,
-          patches: knownPatchbay.patches,
-          patchGroups: knownPatchbay.groups,
           focusedLaneId,
         }),
       })),
-    [snapshot.lanes, headOverrides, knownPatchbay.patches, knownPatchbay.groups, focusedLaneId],
+    [snapshot.lanes, headOverrides, focusedLaneId],
   )
 
   const visibleLaneEntries = useMemo(() => {
@@ -1700,14 +1687,23 @@ function WorkflowsTabBoard(
     )
   }, [resolvedAllLanes, autoShowingAll, lens, activeTeamFilter, archetypeFilter, searchQuery])
 
+  // The zones split lanes by what they do. Focus or an unreadable waiting queue only keeps a quiet lane's card open.
   const primaryLaneEntries = useMemo(
-    () => visibleLaneEntries.filter((entry) => entry.identity.tier !== 'slim'),
+    () => visibleLaneEntries.filter((entry) => !isQuietLane(entry.card)),
     [visibleLaneEntries],
   )
 
-  const compactLaneEntries = useMemo(
-    () => visibleLaneEntries.filter((entry) => entry.identity.tier === 'slim'),
+  const quietLaneEntries = useMemo(
+    () => visibleLaneEntries.filter((entry) => isQuietLane(entry.card)),
     [visibleLaneEntries],
+  )
+  const quietOpenEntries = useMemo(
+    () => quietLaneEntries.filter((entry) => entry.identity.tier !== 'slim'),
+    [quietLaneEntries],
+  )
+  const quietFoldedEntries = useMemo(
+    () => quietLaneEntries.filter((entry) => entry.identity.tier === 'slim'),
+    [quietLaneEntries],
   )
 
   const autoHeadAssignments = useMemo(
@@ -2504,15 +2500,10 @@ function WorkflowsTabBoard(
     tone: 'info' | 'bad' | 'warn' | 'idle',
   ) => {
     const isOpen = openHeadEditorId === card.id
-    const stored = headOverrides[identity.anchorKey]
     const headAssignment = autoHeadAssignments.get(card.id)
     const displayCover = headAssignment ? headAssignment.displayCover : (identity.cover ?? identity.autoTheme)
     const displayTheme = headAssignment ? headAssignment.theme : identity.autoTheme
     const displaySeed = headAssignment ? headAssignment.posterSeed : `${card.id}::${card.title}`
-    const inheritedNote =
-      !identity.hasOverride && identity.inheritedPatchId !== null
-        ? `활성 패치 '${identity.inheritedPatchId}'의 설정을 상속 중입니다.`
-        : null
     return html`
       <div
         className="ln-head-anchor"
@@ -2544,15 +2535,13 @@ function WorkflowsTabBoard(
         ${isOpen && html`
           <${LaneHeadPopover}
             testId=${`lane-head-popover-${card.id}`}
-            autoArchetype=${identity.autoArchetype}
             currentArchetype=${identity.archetype}
-            explicitArchetype=${stored?.archetype ?? null}
             currentCover=${identity.cover}
             autoTheme=${identity.autoTheme}
             topic=${identity.topic}
             seed=${`${card.id}::${card.title}`}
             hasOverride=${identity.hasOverride}
-            inheritedNote=${inheritedNote}
+            savedOnThisDeviceOnly=${true}
             isAdmin=${isAdmin}
             aiCoverAvailable=${knownPatchbay.aiCoverAvailable}
             aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
@@ -2563,18 +2552,16 @@ function WorkflowsTabBoard(
               : undefined}
             onSelectArchetype=${(nextArch: LaneArchetype | null) =>
               updateLaneHeadOverride(identity.anchorKey, (prev) => {
-                const next: { archetype?: LaneArchetype; cover?: string | null } = {}
-                if (prev && 'cover' in prev) next.cover = prev.cover
+                const next: { archetype?: LaneArchetype; cover?: string } = {}
+                if (prev?.cover !== undefined) next.cover = prev.cover
                 if (nextArch !== null) next.archetype = nextArch
                 return Object.keys(next).length > 0 ? next : null
               })}
             onSelectCover=${(nextCover: string | null) =>
               updateLaneHeadOverride(identity.anchorKey, (prev) => {
-                const next: { archetype?: LaneArchetype; cover?: string | null } = {}
+                const next: { archetype?: LaneArchetype; cover?: string } = {}
                 if (prev?.archetype !== undefined) next.archetype = prev.archetype
-                if (nextCover === null && identity.inheritedPatchId === null) {
-                  return Object.keys(next).length > 0 ? next : null
-                }
+                if (nextCover === null) return Object.keys(next).length > 0 ? next : null
                 next.cover = nextCover
                 return next
               })}
@@ -2592,7 +2579,6 @@ function WorkflowsTabBoard(
     donePct: number,
     pulse: { readonly label: string; readonly tone: 'info' | 'bad' | 'warn' | 'idle' },
   ) => {
-    const archMeta = LANE_ARCHETYPE_META[identity.archetype]
     const tierLabel = LANE_TIER_LABELS[identity.tier]
     const isFlagship = identity.tier === 'flagship'
     return html`
@@ -2602,8 +2588,8 @@ function WorkflowsTabBoard(
         aria-label="레인 요약 표"
       >
         <div className="ln-spec-cell">
-          <dt>종류</dt>
-          <dd>${archMeta.label} · ${tierLabel}</dd>
+          <dt>종류 · 크기</dt>
+          <dd>${identity.archetype !== null ? `${LANE_ARCHETYPE_META[identity.archetype].label} · ${tierLabel}` : tierLabel}</dd>
         </div>
         <div className="ln-spec-cell">
           <dt>담당 · 그룹</dt>
@@ -2836,7 +2822,7 @@ function WorkflowsTabBoard(
     const donePct = card.taskCounts.total > 0
       ? Math.round((card.taskCounts.done / card.taskCounts.total) * 100)
       : 0
-    const archMeta = LANE_ARCHETYPE_META[identity.archetype]
+    const archMeta = identity.archetype !== null ? LANE_ARCHETYPE_META[identity.archetype] : null
     const isFlagship = identity.tier === 'flagship'
 
     return html`
@@ -2849,7 +2835,7 @@ function WorkflowsTabBoard(
         className=${`ln-card ln-card--${identity.tier}`}
         data-testid="lane-workflow-card"
         data-tier=${identity.tier}
-        data-archetype=${identity.archetype}
+        data-archetype=${identity.archetype ?? undefined}
         data-pulse=${card.flowPulse}
         data-live=${isLive ? 'true' : 'false'}
         data-focused=${focusedLaneId === card.id ? 'true' : 'false'}
@@ -2859,9 +2845,11 @@ function WorkflowsTabBoard(
             ${renderHeadControl(card, identity, isFlagship ? 'flagship' : 'standard', isLive, pulse.tone)}
             <div className="ln-card-head-copy">
               <div className="ln-card-title-row">
-                <span className="ln-pill ln-arch-pill" data-archetype=${identity.archetype}>
-                  ${isFlagship ? `${archMeta.label} · 대형` : archMeta.label}
-                </span>
+                ${archMeta !== null && html`
+                  <span className="ln-pill ln-arch-pill" data-archetype=${archMeta.id}>
+                    ${isFlagship ? `${archMeta.label} · 대형` : archMeta.label}
+                  </span>
+                `}
                 ${identity.hasOverride && html`
                   <span className="ln-pill ln-override-pill" title="사용자가 직접 지정한 레인 종류/헤드">수동 지정</span>
                 `}
@@ -2916,7 +2904,7 @@ function WorkflowsTabBoard(
     const donePct = card.taskCounts.total > 0
       ? Math.round((card.taskCounts.done / card.taskCounts.total) * 100)
       : 0
-    const archMeta = LANE_ARCHETYPE_META[identity.archetype]
+    const archMeta = identity.archetype !== null ? LANE_ARCHETYPE_META[identity.archetype] : null
     const hasSearch = searchQuery.trim() !== ''
     const isSlimExpanded = Boolean(expandedSlimLanes[card.id]) || hasSearch
     const primarySchedule = card.laneSchedules[0] ?? card.schedules[0] ?? null
@@ -2936,7 +2924,7 @@ function WorkflowsTabBoard(
         className="ln-card ln-card--slim"
         data-testid="lane-workflow-card"
         data-tier="slim"
-        data-archetype=${identity.archetype}
+        data-archetype=${identity.archetype ?? undefined}
         data-pulse=${card.flowPulse}
         data-live=${isLive ? 'true' : 'false'}
         data-focused="false"
@@ -2948,7 +2936,9 @@ function WorkflowsTabBoard(
             <h2 className="ln-card-title ln-card-title--slim" title=${card.title}>${card.title}</h2>
           </div>
           <div className="ln-slim-cell ln-slim-cell--arch">
-            <span className="ln-pill ln-arch-pill" data-archetype=${identity.archetype}>${archMeta.label}</span>
+            ${archMeta !== null && html`
+              <span className="ln-pill ln-arch-pill" data-archetype=${archMeta.id}>${archMeta.label}</span>
+            `}
             ${identity.hasOverride && html`
               <span className="ln-pill ln-override-pill" title="수동 지정됨">수동</span>
             `}
@@ -3418,10 +3408,10 @@ function WorkflowsTabBoard(
                   <section
                     className="ln-zone ln-zone--primary"
                     data-testid="lanes-zone-primary"
-                    aria-label="주요 캠페인 · 그룹 파이프라인 구획"
+                    aria-label="움직이는 레인"
                   >
                     <header className="ln-zone-head">
-                      <span className="ln-zone-name">주요 캠페인 · 그룹 파이프라인 구획</span>
+                      <span className="ln-zone-name">움직이는 레인</span>
                       <span className="ln-zone-count tnum">${primaryLaneEntries.length}개 흐름</span>
                     </header>
                     <div className="ln-zone-list">
@@ -3429,27 +3419,34 @@ function WorkflowsTabBoard(
                     </div>
                   </section>
                 `}
-                ${compactLaneEntries.length > 0 && html`
+                ${quietLaneEntries.length > 0 && html`
                   <section
                     className="ln-zone ln-zone--compact"
                     data-testid="lanes-zone-compact"
-                    aria-label="상시 관측 · 단독 흐름 구획"
+                    aria-label="조용한 레인"
                   >
                     <header className="ln-zone-head">
-                      <span className="ln-zone-name">상시 관측 · 단독 흐름 구획</span>
-                      <span className="ln-zone-count tnum">${compactLaneEntries.length}개 흐름</span>
+                      <span className="ln-zone-name">조용한 레인</span>
+                      <span className="ln-zone-count tnum">${quietLaneEntries.length}개 흐름</span>
                     </header>
-                    <div className="ln-slim-table" role="region" aria-label="상시 관측 · 단독 흐름 표">
-                      <div className="ln-slim-table-head" aria-hidden="true">
-                        <span>대표 헤드 · 레인</span>
-                        <span>종류</span>
-                        <span>담당 · 대상</span>
-                        <span>주기 · 상태</span>
-                        <span>작업</span>
-                        <span>상세</span>
+                    ${quietOpenEntries.length > 0 && html`
+                      <div className="ln-zone-list">
+                        ${quietOpenEntries.map(renderPrimaryLaneCard)}
                       </div>
-                      ${compactLaneEntries.map(renderSlimLaneRow)}
-                    </div>
+                    `}
+                    ${quietFoldedEntries.length > 0 && html`
+                      <div className="ln-slim-table" role="region" aria-label="조용한 레인 표">
+                        <div className="ln-slim-table-head" aria-hidden="true">
+                          <span>대표 헤드 · 레인</span>
+                          <span>종류</span>
+                          <span>담당 · 대상</span>
+                          <span>주기 · 상태</span>
+                          <span>작업</span>
+                          <span>상세</span>
+                        </div>
+                        ${quietFoldedEntries.map(renderSlimLaneRow)}
+                      </div>
+                    `}
                   </section>
                 `}
               `}

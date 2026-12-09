@@ -53,7 +53,7 @@ export const BUILT_IN_LANE_COVERS: readonly BuiltInCoverOption[] = [
   { slug: 'it-studio', label: '개발·배포', subtitle: '코드·리뷰·릴리스', src: coverItStudio },
   { slug: 'publishing-house', label: '출판·교열', subtitle: '원고·교정·조판', src: coverPublishingHouse },
   { slug: 'music-studio', label: '음악 제작', subtitle: '스템·믹싱·마스터', src: coverMusicStudio },
-  { slug: 'goal-campaign', label: '목표 캠페인', subtitle: '목표·마일스톤', src: coverGoalCampaign },
+  { slug: 'goal-campaign', label: '마일스톤', subtitle: '목표 단계·달성', src: coverGoalCampaign },
   { slug: 'security-vault', label: '보안·감사', subtitle: '인증·권한·시크릿', src: coverSecurityVault },
   { slug: 'radar-telemetry', label: '인프라·관측', subtitle: '순찰·헬스·로그', src: coverRadarTelemetry },
   { slug: 'data-prism', label: '데이터·분석', subtitle: '통계·지표·벤치', src: coverDataPrism },
@@ -99,7 +99,8 @@ export type LaneHeadSize =
   | 'gallery'
 
 export interface LaneHeadTileProps {
-  readonly archetype: LaneArchetype
+  /** The kind a person chose; null draws the neutral accent and names no kind. */
+  readonly archetype: LaneArchetype | null
   readonly topic: LaneTopicDomain
   readonly seed: string
   readonly theme?: BuiltInCoverSlug
@@ -163,7 +164,7 @@ export function LaneHeadTile(props: LaneHeadTileProps) {
     || props.size === 'pb-flagship'
     || props.size === 'thumb'
     || props.size === 'gallery'
-  const archMeta = LANE_ARCHETYPE_META[props.archetype]
+  const archLabel = props.archetype !== null ? LANE_ARCHETYPE_META[props.archetype].label : null
   const topicLabel = LANE_TOPIC_LABELS[props.topic]
   const resolvedTheme: BuiltInCoverSlug =
     props.theme
@@ -177,7 +178,7 @@ export function LaneHeadTile(props: LaneHeadTileProps) {
   return html`
     <span
       className=${`lh-tile lh-tile--${props.size}${props.className ? ` ${props.className}` : ''}`}
-      data-archetype=${props.archetype}
+      data-archetype=${props.archetype ?? undefined}
       data-topic=${props.topic}
       data-theme-slug=${resolvedTheme}
       data-auto-mode=${props.autoMode ?? (showCover ? 'curated' : 'poster')}
@@ -191,7 +192,7 @@ export function LaneHeadTile(props: LaneHeadTileProps) {
             <img
               className="lh-cover-img"
               src=${effectiveImgSrc}
-              alt=${props.alt ?? `${archMeta.label} · ${topicLabel} 커버`}
+              alt=${props.alt ?? (archLabel !== null ? `${archLabel} · ${topicLabel} 커버` : `${topicLabel} 커버`)}
               loading="lazy"
               decoding="async"
               onError=${() => setFailedSrc(coverSrc)}
@@ -215,16 +216,16 @@ export function LaneHeadTile(props: LaneHeadTileProps) {
 
 export interface LaneHeadPopoverProps {
   readonly testId: string
-  readonly autoArchetype: LaneArchetype
-  readonly currentArchetype: LaneArchetype
-  readonly explicitArchetype: LaneArchetype | null
+  /** The kind chosen so far; null when none is. */
+  readonly currentArchetype: LaneArchetype | null
   readonly currentCover: string | null
   readonly autoTheme?: BuiltInCoverSlug
   readonly topic: LaneTopicDomain
   readonly seed: string
   readonly hasOverride: boolean
   readonly disabled?: boolean
-  readonly inheritedNote?: string | null
+  /** A card keeps its choice in this browser's storage; a patch keeps it in its TOML. */
+  readonly savedOnThisDeviceOnly?: boolean
   readonly isAdmin?: boolean
   readonly aiCoverAvailable?: boolean
   readonly aiQuotaExhausted?: boolean
@@ -239,7 +240,6 @@ export interface LaneHeadPopoverProps {
 
 export function LaneHeadPopover(props: LaneHeadPopoverProps) {
   const disabled = Boolean(props.disabled)
-  const autoLabel = LANE_ARCHETYPE_META[props.autoArchetype].label
   const activeTheme = props.autoTheme ?? defaultCoverThemeForArchetype(props.currentArchetype)
   const isPosterPinned = isPosterCoverSlug(props.currentCover)
   const previewPosterSeed = isPosterPinned ? `${props.currentCover}::${props.seed}` : props.seed
@@ -269,22 +269,24 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
         </button>
       </div>
 
-      ${props.inheritedNote && html`
-        <p className="lh-pop-note">${props.inheritedNote}</p>
-      `}
-
       <div className="lh-pop-section">
         <span className="lh-pop-label">레인 종류</span>
+        <p className="lh-pop-note" data-testid=${`${props.testId}-arch-note`}>
+          종류는 표시·분류용이에요. 신호 흐름은 바뀌지 않아요.
+        </p>
+        ${props.savedOnThisDeviceOnly && html`
+          <p className="lh-pop-note" data-testid=${`${props.testId}-device-note`}>이 기기에만 저장돼요.</p>
+        `}
         <div className="lh-arch-grid">
           <button
             type="button"
-            className="lh-arch-btn lh-arch-btn--auto"
-            data-testid=${`${props.testId}-arch-auto`}
-            aria-pressed=${props.explicitArchetype === null}
+            className="lh-arch-btn lh-arch-btn--none"
+            data-testid=${`${props.testId}-arch-none`}
+            aria-pressed=${props.currentArchetype === null}
             disabled=${disabled}
             onClick=${() => props.onSelectArchetype(null)}
           >
-            자동 분류 (${autoLabel})
+            고르지 않음
           </button>
           ${LANE_ARCHETYPES.map((meta) => html`
             <button
@@ -292,7 +294,7 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
               type="button"
               className="lh-arch-btn"
               data-testid=${`${props.testId}-arch-${meta.id}`}
-              aria-pressed=${props.explicitArchetype === meta.id}
+              aria-pressed=${props.currentArchetype === meta.id}
               disabled=${disabled}
               title=${meta.description}
               onClick=${() => props.onSelectArchetype(meta.id)}
@@ -426,7 +428,7 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
           disabled=${disabled || !props.hasOverride}
           onClick=${props.onResetAuto}
         >
-          자동 분류로 복원
+          기본값으로 되돌리기
         </button>
       </div>
     </div>

@@ -30,12 +30,14 @@ export type BuiltInCoverSlug =
   | 'schedule-chronos'
   | 'solo-workbench'
 
-export type LaneIdentitySource = 'override' | 'patch' | 'auto'
-
+/**
+ * A lane's kind is a label a person chose: on a card it is the value picked on this device, on a patch the
+ * `archetype` its TOML holds. Nothing guesses it, and the signal flow never reads it. One name per value is used
+ * on every screen.
+ */
 export interface LaneArchetypeMeta {
   readonly id: LaneArchetype
   readonly label: string
-  readonly shortLabel: string
   readonly description: string
 }
 
@@ -43,25 +45,21 @@ export const LANE_ARCHETYPES: readonly LaneArchetypeMeta[] = [
   {
     id: 'goal',
     label: '목표 캠페인',
-    shortLabel: '목표',
     description: '목표 달성을 중심으로 그룹·작업을 묶는 흐름',
   },
   {
     id: 'pipeline',
     label: '그룹 파이프라인',
-    shortLabel: '파이프라인',
     description: '여러 그룹·모듈을 거쳐 전달·검수하는 흐름',
   },
   {
     id: 'watch',
-    label: '정기 관측',
-    shortLabel: '관측',
-    description: '예약·플러그인 신호를 주기적으로 감시하는 흐름',
+    label: '신호 반응',
+    description: 'Add-on·도구 신호를 받아 움직이는 흐름',
   },
   {
     id: 'solo',
     label: '단독 작업',
-    shortLabel: '단독',
     description: '단일 담당자가 자율적으로 처리하는 흐름',
   },
 ] as const
@@ -255,11 +253,13 @@ const COVER_THEME_KEYWORDS: readonly {
   },
 ]
 
-export function defaultCoverThemeForArchetype(archetype: LaneArchetype): BuiltInCoverSlug {
+/** The theme a head falls back to when no keyword matches; a lane nobody gave a kind gets the development studio. */
+export function defaultCoverThemeForArchetype(archetype: LaneArchetype | null): BuiltInCoverSlug {
   switch (archetype) {
     case 'goal':
       return 'goal-campaign'
     case 'pipeline':
+    case null:
       return 'it-studio'
     case 'watch':
       return 'radar-telemetry'
@@ -270,10 +270,10 @@ export function defaultCoverThemeForArchetype(archetype: LaneArchetype): BuiltIn
 
 /**
  * Classifies the strongest matching curated cover theme (`1 of 12`) from plain
- * Korean/English text fields, falling back cleanly to the archetype's default theme.
+ * Korean/English text fields, falling back cleanly to the chosen kind's default theme.
  */
 export function detectLaneCoverTheme(
-  archetype: LaneArchetype,
+  archetype: LaneArchetype | null,
   texts: readonly (string | null | undefined)[],
 ): BuiltInCoverSlug {
   const joined = texts
@@ -432,7 +432,7 @@ export function detectWorkflowLaneTopic(card: WorkflowLaneCard): LaneTopicDomain
 
 export function detectWorkflowLaneCoverTheme(
   card: WorkflowLaneCard,
-  archetype: LaneArchetype,
+  archetype: LaneArchetype | null,
 ): BuiltInCoverSlug {
   const texts = collectWorkflowLaneTexts(card)
   const detected = detectLaneCoverTheme(archetype, texts)
@@ -471,7 +471,7 @@ export function detectPatchTopic(patch: PatchbayPatch, groups: readonly Patchbay
 export function detectPatchCoverTheme(
   patch: PatchbayPatch,
   groups: readonly PatchbayGroup[],
-  archetype: LaneArchetype,
+  archetype: LaneArchetype | null,
 ): BuiltInCoverSlug {
   if (typeof patch.cover === 'string' && isBuiltInCoverSlug(patch.cover)) {
     return patch.cover
@@ -517,21 +517,6 @@ function collectPatchKeeperNames(patch: PatchbayPatch): ReadonlySet<string> {
   return names
 }
 
-function collectPatchAddonRunIds(patch: PatchbayPatch): ReadonlySet<string> {
-  const runs = new Set<string>()
-  const extract = (addr: string) => {
-    if (!addr.startsWith('addon:')) return
-    const rest = addr.slice('addon:'.length)
-    const slash = rest.indexOf('/')
-    if (slash > 0) runs.add(rest.slice(0, slash).trim())
-  }
-  for (const c of patch.cables) {
-    extract(c.fromJack)
-    extract(c.toJack)
-  }
-  return runs
-}
-
 function collectPatchGoalIds(patch: PatchbayPatch, groups: readonly PatchbayGroup[]): ReadonlySet<string> {
   const goals = new Set<string>()
   const refGroups = collectPatchGroupIds(patch)
@@ -574,119 +559,60 @@ function patchHasDirectGoalSignal(patch: PatchbayPatch): boolean {
   return false
 }
 
-/** Automatic 4-archetype classifier for a `Lanes -> 목록` workflow card. */
-export function classifyWorkflowLaneArchetype(card: WorkflowLaneCard): LaneArchetype {
-  if (card.goals.length > 0) return 'goal'
-  if (
-    card.groups.length >= 2
-    || card.keepers.length >= 2
-    || card.moduleEdges.length > 0
-    || card.keepers.some((k) => k.outboundDirectives.length > 0)
-  ) {
-    return 'pipeline'
-  }
-  if (
-    card.modules.length > 0
-    || card.laneSchedules.length > 0
-    || card.schedules.length > 0
-    || card.keepers.some((k) => k.subscriptions.length > 0 || k.inboundSchedules.length > 0)
-  ) {
-    return 'watch'
-  }
-  return 'solo'
-}
-
 /**
- * How many teams and Keepers a patch names. Two or more hand work from one owner
- * to another, so the patch is not a `solo` lane (one owner working alone).
+ * How many groups and Keepers a patch names. Two or more hand work from one owner to
+ * another, so the head of such a patch never folds to `slim` (one owner working alone).
  */
 function countPatchParticipants(patch: PatchbayPatch): number {
   return collectPatchGroupIds(patch).size + collectPatchKeeperNames(patch).size
 }
 
-/** Automatic 4-archetype classifier for a `Lanes -> 패치베이` patch. */
-export function classifyPatchArchetype(
-  patch: PatchbayPatch,
-  groups: readonly PatchbayGroup[],
-): LaneArchetype {
-  const goalIds = collectPatchGoalIds(patch, groups)
-  if (patchHasDirectGoalSignal(patch) || (goalIds.size > 0 && patch.cables.length >= 2)) {
-    return 'goal'
-  }
-  if (countPatchParticipants(patch) >= 2 || patch.utilities.length >= 1 || patch.cables.length >= 3) {
-    return 'pipeline'
-  }
-  const touchesObservation = patch.cables.some(
-    (c) =>
-      c.fromJack.startsWith('addon:')
-      || c.toJack.startsWith('addon:')
-      || c.fromJack.startsWith('tool:')
-      || c.fromJack.startsWith('domain:'),
-  )
-  if (touchesObservation) return 'watch'
-  return 'solo'
+/** A lane that is only waiting (`standby`) or idle (`dormant`): the list draws it under the quiet lanes. */
+export function isQuietLane(card: Pick<WorkflowLaneCard, 'flowPulse'>): boolean {
+  return card.flowPulse === 'standby' || card.flowPulse === 'dormant'
 }
 
 /**
- * 3-tier scale hierarchy for `Lanes -> 목록` workflow cards:
- * - `flagship` (대형): goal campaign with meaningful collaborative/active footprint,
- *   or multi-team / >=3 keeper pipeline (never promoted just for stale `todo` backlog!).
- * - `slim` (슬림): quiet `watch` or `solo` lane with zero blockers, zero
- *   `waitingUnavailable` errors, and not currently focused.
- * - `standard` (표준): everything else — urgent/running/blocked/attention/focused items
- *   are NEVER collapsed to `slim`.
+ * 3-tier scale hierarchy for `Lanes -> 목록` workflow cards, read from what the lane is doing
+ * and never from its kind:
+ * - `slim` (슬림): a quiet lane (`standby` or `dormant` pulse) with zero blockers, zero
+ *   `waitingUnavailable` errors, and not currently focused folds into one row.
+ * - `flagship` (대형): a lane that moves with three or more Keepers or two or more groups.
+ * - `standard` (표준): every other moving lane — urgent/running/blocked/attention/focused
+ *   lanes are never folded.
  */
 export function classifyWorkflowLaneScaleTier(
   card: WorkflowLaneCard,
-  archetype: LaneArchetype,
   focusedLaneId: string | null = null,
 ): LaneScaleTier {
-  const activeWorkCount = card.taskCounts.inProgress + card.taskCounts.awaitingVerification
-  const isFlagshipGoal =
-    archetype === 'goal'
-    && (
-      card.keepers.length >= 2
-      || card.groups.length >= 1
-      || card.modules.length >= 1
-      || card.goals.length >= 2
-      || activeWorkCount >= 2
-    )
-  const isFlagshipPipeline = card.keepers.length >= 3 || card.groups.length >= 2
-  if (isFlagshipGoal || isFlagshipPipeline) return 'flagship'
-
-  const isQuietPulse = card.flowPulse === 'standby' || card.flowPulse === 'dormant'
   const allWaitingAvailable = card.keepers.every((k) => k.waitingUnavailable === null)
-  if (
-    (archetype === 'watch' || archetype === 'solo')
-    && isQuietPulse
-    && !card.hasBlocker
-    && allWaitingAvailable
-    && focusedLaneId !== card.id
-  ) {
+  if (isQuietLane(card) && !card.hasBlocker && allWaitingAvailable && focusedLaneId !== card.id) {
     return 'slim'
   }
-
+  if (card.keepers.length >= 3 || card.groups.length >= 2) return 'flagship'
   return 'standard'
 }
 
-/** 3-tier scale hierarchy for a `Lanes -> 패치베이` patch. */
+/**
+ * 3-tier scale hierarchy for a `Lanes -> 패치베이` patch, read with the kind its TOML holds
+ * (or a preset declares). A patch with no kind meets no kind clause.
+ */
 export function classifyPatchScaleTier(
   patch: PatchbayPatch,
   groups: readonly PatchbayGroup[],
-  archetypeOverride?: LaneArchetype,
+  archetype: LaneArchetype | null,
 ): LaneScaleTier {
-  const resolvedArchetype = archetypeOverride ?? patch.archetype ?? classifyPatchArchetype(patch, groups)
   const refGroupIds = collectPatchGroupIds(patch)
   const hasGoalLink = patchHasDirectGoalSignal(patch) || collectPatchGoalIds(patch, groups).size > 0
   if (
     refGroupIds.size >= 2
-    || (resolvedArchetype === 'goal' && patch.cables.length >= 2)
+    || (archetype === 'goal' && patch.cables.length >= 2)
     || (hasGoalLink && patch.cables.length >= 3)
   ) {
     return 'flagship'
   }
   if (
-    (resolvedArchetype === 'watch' || resolvedArchetype === 'solo')
+    (archetype === 'watch' || archetype === 'solo')
     && countPatchParticipants(patch) <= 1
     && patch.utilities.length === 0
     && patch.cables.length <= 2
@@ -702,7 +628,7 @@ export const LANE_HEAD_OVERRIDES_STORAGE_KEY = 'masc.lanes.headOverrides.v1'
 
 export interface LaneHeadOverride {
   readonly archetype?: LaneArchetype
-  readonly cover?: string | null
+  readonly cover?: string
 }
 
 export type LaneHeadOverrideMap = Readonly<Record<string, LaneHeadOverride>>
@@ -737,18 +663,16 @@ function isPlainRecord(raw: unknown): raw is Record<string, unknown> {
 
 function decodeOverrideEntry(raw: unknown): LaneHeadOverride | null {
   if (!isPlainRecord(raw)) return null
-  const out: { archetype?: LaneArchetype; cover?: string | null } = {}
+  const out: { archetype?: LaneArchetype; cover?: string } = {}
   if (typeof raw.archetype === 'string') {
     const parsed = parseLaneArchetype(raw.archetype)
     if (parsed !== null) out.archetype = parsed
   }
-  if (raw.cover === null) {
-    out.cover = null
-  } else if (typeof raw.cover === 'string') {
+  if (typeof raw.cover === 'string') {
     const normalized = normalizeLaneCover(raw.cover)
     if (normalized !== null) out.cover = normalized
   }
-  if (out.archetype === undefined && !('cover' in out)) return null
+  if (out.archetype === undefined && out.cover === undefined) return null
   return out
 }
 
@@ -811,58 +735,13 @@ export function saveLaneHeadOverrides(workspaceId: string, overrides: LaneHeadOv
   }
 }
 
-/* ── Cross-View Inheritance (목록 inherits active Patchbay patch head) ── */
-
-export function findMatchingPatchForLane(
-  card: WorkflowLaneCard,
-  patches: readonly PatchbayPatch[],
-  groups: readonly PatchbayGroup[],
-): PatchbayPatch | null {
-  if (patches.length === 0) return null
-  const cardGoals = new Set(card.goals.map((g) => g.id))
-  const cardGroups = new Set(card.groups)
-  const cardRuns = new Set(card.runIds)
-  const cardKeepers = new Set(card.keepers.map((k) => k.name))
-
-  let best: PatchbayPatch | null = null
-  let bestScore = 0
-  for (const patch of patches) {
-    if (!patch.enabled) continue
-    const explicitArch = parseLaneArchetype(patch.archetype ?? null)
-    const explicitCover = normalizeLaneCover(patch.cover ?? null)
-    if (explicitArch === null && explicitCover === null) continue
-
-    let score = 0
-    for (const gid of collectPatchGoalIds(patch, groups)) {
-      if (cardGoals.has(gid)) score += 4
-    }
-    for (const grp of collectPatchGroupIds(patch)) {
-      if (cardGroups.has(grp)) score += 3
-    }
-    for (const runId of collectPatchAddonRunIds(patch)) {
-      if (cardRuns.has(runId)) score += 2
-    }
-    for (const kName of collectPatchKeeperNames(patch)) {
-      if (cardKeepers.has(kName)) score += 1
-    }
-    if (score === 0) continue
-    if (score > bestScore || (score === bestScore && best !== null && patch.id.localeCompare(best.id) < 0)) {
-      bestScore = score
-      best = patch
-    }
-  }
-  return best
-}
-
 export interface ResolvedLaneIdentity {
   readonly anchorKey: string
-  readonly autoArchetype: LaneArchetype
-  readonly archetype: LaneArchetype
-  readonly archetypeSource: LaneIdentitySource
+  /** The kind picked for this card on this device; null when nobody picked one. */
+  readonly archetype: LaneArchetype | null
+  /** The cover picked for this card on this device; null shows the automatic head. */
   readonly cover: string | null
-  readonly coverSource: LaneIdentitySource
   readonly autoTheme: BuiltInCoverSlug
-  readonly inheritedPatchId: string | null
   readonly topic: LaneTopicDomain
   readonly tier: LaneScaleTier
   readonly hasOverride: boolean
@@ -872,58 +751,22 @@ export function resolveWorkflowLaneIdentity(
   card: WorkflowLaneCard,
   opts: {
     readonly overrides?: LaneHeadOverrideMap
-    readonly patches?: readonly PatchbayPatch[]
-    readonly patchGroups?: readonly PatchbayGroup[]
     readonly focusedLaneId?: string | null
   } = {},
 ): ResolvedLaneIdentity {
   const anchorKey = laneAnchorKey(card)
   const override = opts.overrides?.[anchorKey]
-  const autoArchetype = classifyWorkflowLaneArchetype(card)
-  const matchedPatch =
-    opts.patches && opts.patches.length > 0
-      ? findMatchingPatchForLane(card, opts.patches, opts.patchGroups ?? [])
-      : null
-  const patchArchetype = matchedPatch ? parseLaneArchetype(matchedPatch.archetype ?? null) : null
-  const patchCover = matchedPatch ? normalizeLaneCover(matchedPatch.cover ?? null) : null
-
-  let archetype: LaneArchetype = autoArchetype
-  let archetypeSource: LaneIdentitySource = 'auto'
-  if (override?.archetype !== undefined) {
-    archetype = override.archetype
-    archetypeSource = 'override'
-  } else if (patchArchetype !== null) {
-    archetype = patchArchetype
-    archetypeSource = 'patch'
-  }
-
-  let cover: string | null = null
-  let coverSource: LaneIdentitySource = 'auto'
-  if (override !== undefined && 'cover' in override) {
-    cover = override.cover ?? null
-    coverSource = 'override'
-  } else if (patchCover !== null) {
-    cover = patchCover
-    coverSource = 'patch'
-  }
-
-  const tier = classifyWorkflowLaneScaleTier(card, archetype, opts.focusedLaneId ?? null)
-  const topic = detectWorkflowLaneTopic(card)
-  const autoTheme = detectWorkflowLaneCoverTheme(card, archetype)
-  const hasOverride =
-    override !== undefined && (override.archetype !== undefined || 'cover' in override)
+  const archetype = override?.archetype ?? null
+  const cover = override?.cover ?? null
+  const hasOverride = archetype !== null || cover !== null
 
   return {
     anchorKey,
-    autoArchetype,
     archetype,
-    archetypeSource,
     cover,
-    coverSource,
-    autoTheme,
-    inheritedPatchId: matchedPatch?.id ?? null,
-    topic,
-    tier,
+    autoTheme: detectWorkflowLaneCoverTheme(card, archetype),
+    topic: detectWorkflowLaneTopic(card),
+    tier: classifyWorkflowLaneScaleTier(card, opts.focusedLaneId ?? null),
     hasOverride,
   }
 }
@@ -943,7 +786,7 @@ export interface AutoLaneHeadAssignment {
 /**
  * Assigns zero-config representative artwork across visible lanes without duplicating
  * curated `.webp` covers on sibling lanes:
- * - Explicitly pinned lanes (user override or inherited patch cover) keep their cover
+ * - Explicitly pinned lanes (a cover picked on this device) keep their cover
  *   and reserve any built-in `.webp` slug they use.
  * - The first auto lane claiming a theme receives the curated `.webp` cover (`curated`).
  * - Any subsequent auto lane sharing that theme automatically receives a unique
@@ -1003,9 +846,8 @@ export function assignAutoLaneHeads(
 }
 
 export interface ResolvedPatchIdentity {
-  readonly autoArchetype: LaneArchetype
-  readonly archetype: LaneArchetype
-  readonly isArchetypeOverridden: boolean
+  /** The kind the patch TOML holds; null when it holds none. */
+  readonly archetype: LaneArchetype | null
   readonly cover: string | null
   readonly autoTheme: BuiltInCoverSlug
   readonly topic: LaneTopicDomain
@@ -1017,21 +859,14 @@ export function resolvePatchIdentity(
   patch: PatchbayPatch,
   groups: readonly PatchbayGroup[],
 ): ResolvedPatchIdentity {
-  const autoArchetype = classifyPatchArchetype(patch, groups)
-  const explicitArch = parseLaneArchetype(patch.archetype ?? null)
-  const archetype = explicitArch ?? autoArchetype
+  const archetype = parseLaneArchetype(patch.archetype ?? null)
   const cover = normalizeLaneCover(patch.cover ?? null)
-  const topic = detectPatchTopic(patch, groups)
-  const autoTheme = detectPatchCoverTheme(patch, groups, archetype)
-  const tier = classifyPatchScaleTier(patch, groups, archetype)
   return {
-    autoArchetype,
     archetype,
-    isArchetypeOverridden: explicitArch !== null,
     cover,
-    autoTheme,
-    topic,
-    tier,
-    hasOverride: explicitArch !== null || cover !== null,
+    autoTheme: detectPatchCoverTheme(patch, groups, archetype),
+    topic: detectPatchTopic(patch, groups),
+    tier: classifyPatchScaleTier(patch, groups, archetype),
+    hasOverride: archetype !== null || cover !== null,
   }
 }

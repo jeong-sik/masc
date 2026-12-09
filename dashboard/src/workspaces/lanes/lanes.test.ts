@@ -37,6 +37,7 @@ import {
 import { preloadLanesSubroute } from './index'
 import { addonAct, keeperFaultLight, scheduleUntilText, subscriptionLamp } from './module-lamps'
 import { resetAiCoverSessionForTest } from './lane-head-tile'
+import { LANE_ARCHETYPE_META, LANE_HEAD_OVERRIDES_STORAGE_KEY } from './lane-identity'
 import { WorkflowsTab } from './workflows-tab'
 import {
   WORKFLOWS_GRAPHQL_KEY,
@@ -239,6 +240,65 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json' },
+  })
+}
+
+/** A server with one Keeper `k-solo` working one Task: the list draws a single lane for it. */
+function stubSingleKeeperLaneServer(): void {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url.startsWith('/graphql')) {
+      const bodyText = typeof init?.body === 'string' ? init.body : ''
+      if (`${url} ${bodyText}`.includes('PatchbayRelayQuery')) {
+        return jsonResponse({
+          data: {
+            patchbay: {
+              groups: [],
+              refusedGroups: [],
+              unresolvedKeepers: [],
+              patches: [],
+              refusedPatches: [],
+              availableTools: [],
+              availableAddons: [],
+              goalThroughput: {
+                activeGoalCount: 0,
+                patchedGroupCount: 0,
+                idleVoiceCount: 0,
+                busyVoiceCount: 0,
+                queuedInboxCount: 0,
+                stalledDigestCount: 0,
+                activeCableCount: 0,
+                linkedGoalIds: [],
+              },
+              stateError: null,
+              configuredKeeperNames: [],
+              aiCoverAvailable: false,
+            },
+          },
+        })
+      }
+      return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+    }
+    if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
+    if (url === '/api/v1/lane-addons') {
+      return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+    }
+    if (url === SUBSCRIPTIONS_PATH) {
+      return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+    }
+    if (url.startsWith('/api/v1/dashboard/execution')) {
+      return jsonResponse({ tasks: [{ id: 't-1', title: 'Ship', priority: 1, status: 'in_progress', assignee: 'k-solo', goal_id: null }] })
+    }
+    if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+      return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+    }
+    if (url.startsWith('/api/v1/gate/keepers')) {
+      return jsonResponse({
+        keepers: [{ name: 'k-solo', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' }],
+      })
+    }
+    if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+    return jsonResponse({})
   })
 }
 
@@ -4880,6 +4940,93 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       expect(generateLaneCoverCalls).toBe(1)
     })
+  })
+
+  it('shows a lane kind only after a person picks it, under one name in the pill, the filter and the popover', async () => {
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+    stubSingleKeeperLaneServer()
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const headBtn = await waitFor(() => {
+      const btn = container.querySelector('[data-testid^="lane-head-btn-"]') as HTMLButtonElement | null
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    // Nobody picked a kind: the card names none and no filter matches it.
+    expect(container.querySelector('.ln-arch-pill')).toBeNull()
+    expect(container.querySelector('[data-testid="lane-workflow-card"]')?.hasAttribute('data-archetype')).toBe(false)
+
+    await act(async () => {
+      fireEvent.click(headBtn)
+    })
+    const popover = container.querySelector('[data-testid^="lane-head-popover-"]') as HTMLElement
+    expect(popover.querySelector('[data-testid$="-arch-none"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(popover.querySelector('[data-testid$="-arch-note"]')).not.toBeNull()
+    expect(popover.querySelector('[data-testid$="-device-note"]')).not.toBeNull()
+
+    await act(async () => {
+      fireEvent.click(popover.querySelector('[data-testid$="-arch-watch"]') as HTMLButtonElement)
+    })
+    const name = LANE_ARCHETYPE_META.watch.label
+    expect(container.querySelector('.ln-arch-pill')?.textContent?.trim()).toBe(name)
+    expect(container.querySelector('[data-testid="lanes-arch-watch"]')?.textContent?.trim()).toBe(name)
+    expect(container.querySelector('[data-testid^="lane-head-popover-"] [data-testid$="-arch-watch"]')?.textContent?.trim()).toBe(name)
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+  })
+
+  it('folds a quiet lane into a row and keeps a moving lane as a card, whatever kind anyone picked', async () => {
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/graphql')) return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({
+          tasks: [
+            { id: 't-moving', title: 'Ship', priority: 1, status: 'in_progress', assignee: 'k-moving', goal_id: null },
+            { id: 't-waiting', title: 'Later', priority: 2, status: 'todo', assignee: 'k-quiet', goal_id: null },
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: ['k-moving', 'k-quiet'].map((name) => ({
+            name, status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1',
+          })),
+        })
+      }
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    // The list opens on moving lanes; the quiet one shows under all lanes.
+    await act(async () => {
+      fireEvent.click(await waitFor(() => {
+        const btn = container.querySelector('[data-testid="lanes-lens-all"]') as HTMLButtonElement | null
+        expect(btn).not.toBeNull()
+        return btn!
+      }))
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-zone-compact"] .ln-card--slim')).not.toBeNull()
+    })
+    const slimRow = container.querySelector('[data-testid="lanes-zone-compact"] .ln-card--slim')!
+    expect(slimRow.querySelector('[data-testid="lane-head-btn-lane:keeper:k-quiet"]')).not.toBeNull()
+    const movingCard = container.querySelector('[data-testid="lanes-zone-primary"] [data-testid="lane-workflow-card"]')!
+    expect(movingCard.querySelector('[data-testid="lane-head-btn-lane:keeper:k-moving"]')).not.toBeNull()
+    expect(movingCard.getAttribute('data-tier')).toBe('standard')
   })
 
   it('keeps the Patchbay editor mounted across awaiting_answer -> answered and hands it the goals each later read brings', async () => {

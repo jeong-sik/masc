@@ -223,6 +223,15 @@ export interface PatchbayRackProps {
 type PortTone = 'orange' | 'blue' | 'ochre' | 'green' | 'stalled'
 type OpenPopover = 'head' | 'preset' | 'walkthrough' | 'add' | 'filter' | null
 
+const REFRESH_KEPT_EDITS_NOTICE = '목록을 다시 읽었습니다. 저장하지 않은 변경은 그대로 두었습니다.'
+
+/** A step that would replace the edited patch on the rack. It waits until the
+ *  reader says what happens to the edits. */
+type PendingMove =
+  | { readonly kind: 'open'; readonly patchId: string }
+  | { readonly kind: 'new'; readonly patch: PatchbayPatch }
+  | { readonly kind: 'revert' }
+
 interface BayPort {
   readonly jack: string
   readonly label: string
@@ -670,6 +679,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [opError, setOpError] = useState<string | null>(null)
   const blockedToastRef = useRef<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [pendingMove, setPendingMove] = useState<PendingMove | null>(null)
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null)
   const [aiGenerating, setAiGenerating] = useState(false)
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
@@ -767,11 +777,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setCreatingPatch(false)
     setCreatingGroup(false)
     setCreatingHook(false)
+    setPendingMove(null)
   }, [])
 
   // The load that follows a mount fills in the rack around a restored patch; it
-  // does not replace it. A refresh after that reads the saved patches again.
+  // does not replace it. A refresh after that reads the saved patches again,
+  // and leaves a patch with unsaved edits as the reader has it.
   const restoredAwaitsFirstLoadRef = useRef(restored !== undefined && props.initialSnapshot === undefined)
+  const editsOnRackRef = useRef(false)
   const syncFromSnapshot = useCallback((next: PatchbaySnapshot, preferredPatchId?: string | null) => {
     const asked = askedPatchIdRef.current
     askedPatchIdRef.current = null
@@ -779,6 +792,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
       restoredAwaitsFirstLoadRef.current = false
       setSnapshot(next)
       setLoadError(null)
+      return
+    }
+    if (editsOnRackRef.current) {
+      setSnapshot(next)
+      setLoadError(null)
+      pushShellToast(REFRESH_KEPT_EDITS_NOTICE, 'info')
       return
     }
     if (asked !== null && !next.patches.some((p) => p.id === asked)) {
@@ -803,6 +822,18 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setPresetProgress(null)
     setSnapshot(next)
     setLoadError(null)
+    const setAside = priorBeforePreset ?? priorBeforeWalkthrough
+    if ((preferredPatchId ?? null) === null && setAside !== null && setAside.dirty && setAside.draft !== null) {
+      // The refresh ends the preview. The edited patch it set aside comes back as it was.
+      setSelectedPatchId(setAside.patchId)
+      setDraft(setAside.draft)
+      setIsNewPatch(setAside.isNew)
+      setDirty(true)
+      setConfirmDelete(false)
+      clearBar2Modes()
+      pushShellToast(REFRESH_KEPT_EDITS_NOTICE, 'info')
+      return
+    }
     const targetId =
       preferredPatchId ?? priorBeforePreset?.patchId ?? priorBeforeWalkthrough?.patchId ?? selectedPatchId
     const matched = (targetId !== null ? next.patches.find((p) => p.id === targetId) : undefined)
@@ -852,7 +883,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const asked = askedPatchIdRef.current
     pushShellToast(
       asked !== null && asked !== restored.patch.id
-        ? `저장하지 않은 패치 ${restored.patch.name || restored.patch.id} 을 다시 열었습니다. 고른 패치는 열지 않았습니다. 초안을 저장하거나, 버려도 되면 패치 선택에서 직접 고르세요.`
+        ? `저장하지 않은 패치 ${restored.patch.name || restored.patch.id} 을 다시 열었습니다. 고른 패치는 열지 않았습니다. 패치 선택에서 고르면 저장할지 버릴지 묻습니다.`
         : `저장하지 않은 패치 ${restored.patch.name || restored.patch.id} 을 다시 열었습니다. 저장 버튼으로 반영할 수 있습니다.`,
       'info',
     )
@@ -983,6 +1014,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     [activeWalkthroughId],
   )
   const inWalkthrough = activeWalkthrough !== null
+  // Edits that a step to another patch would drop. A preset preview and a
+  // walkthrough are sandboxes: the patch they set aside comes back on the way out.
+  const editsOnRack = dirty && draft !== null && activePreset === null && !inWalkthrough
+  editsOnRackRef.current = editsOnRack
   const liveGroups = snapshot?.groups ?? []
   const presetPreview = useMemo(
     () => (activePreset !== null ? buildPresetPreviewGroups(activePreset, liveGroups) : null),
@@ -1728,7 +1763,26 @@ export function PatchbayRack(props: PatchbayRackProps) {
     pushShellToast(`프리셋 적용됨: ${activePreset.shortLabel}`, 'success')
   }
 
+  /** Asks first when opening another patch would drop edits on this one. */
   const handleSelectPatch = (patchId: string) => {
+    const setAside = savedBeforePresetRef.current ?? savedBeforeWalkthroughRef.current
+    if (setAside !== null && setAside.dirty && setAside.draft !== null) {
+      // Leaving the preview or the walkthrough puts the edited patch back on
+      // the rack. Choosing that patch asks for no more; another one is asked about.
+      const backOnRack = setAside.draft.id
+      if (activePresetId !== null) exitPresetPreview()
+      if (activeWalkthroughId !== null) exitWalkthrough()
+      if (patchId !== backOnRack) setPendingMove({ kind: 'open', patchId })
+      return
+    }
+    if (editsOnRack && patchId !== draft?.id) {
+      setPendingMove({ kind: 'open', patchId })
+      return
+    }
+    openStoredPatch(patchId)
+  }
+
+  const openStoredPatch = (patchId: string) => {
     const found = patches.find((p) => p.id === patchId)
     if (!found) return
     savedBeforePresetRef.current = null
@@ -1775,25 +1829,65 @@ export function PatchbayRack(props: PatchbayRackProps) {
       setOpError(`이미 존재하는 패치: ${slug}`)
       return
     }
-    startNewPatch(createEmptyPatch(slug, slug))
+    const patch = createEmptyPatch(slug, slug)
+    if (editsOnRack) {
+      setCreatingPatch(false)
+      setPendingMove({ kind: 'new', patch })
+      return
+    }
+    startNewPatch(patch)
   }
 
-  const handleSavePatch = async () => {
-    if (draft === null || isReadOnly || inWalkthrough || saving) return
+  /** Carries out a step the reader was asked about. The edits on the rack are
+   *  gone after it: saved first by the caller, or dropped. */
+  const performMove = (move: PendingMove) => {
+    setPendingMove(null)
+    switch (move.kind) {
+      case 'open':
+        openStoredPatch(move.patchId)
+        return
+      case 'new':
+        startNewPatch(move.patch)
+        return
+      case 'revert': {
+        const stored = patches.find((p) => p.id === draft?.id)
+        if (stored === undefined) {
+          setOpError('저장된 패치를 목록에서 찾지 못해 되돌리지 못했습니다. 새로고침한 뒤 다시 해 주세요.')
+          return
+        }
+        setDraft(clonePatch(stored))
+        setDirty(false)
+        setConfirmDelete(false)
+        setOpError(null)
+        clearBar2Modes()
+        return
+      }
+    }
+  }
+
+  const handleSaveThenMove = async (move: PendingMove) => {
+    if (await handleSavePatch()) performMove(move)
+  }
+
+  /** Resolves to true when the patch on the rack was written. A preset
+   *  preview does not get here: its save button is off, and 「이 프리셋 적용」
+   *  writes it together with the groups it needs. */
+  const handleSavePatch = async (): Promise<boolean> => {
+    if (draft === null || isReadOnly || inWalkthrough || saving) return false
     if (hooksBlockSave) {
       setOpError(hooksBlockSaveMessage)
-      return
+      return false
     }
     setSaving(true)
     setOpError(null)
     const toml = renderPatchToml(draft)
     const res = await transport.savePatch(draft.id, toml, isNewPatch)
-    if (!mountedRef.current) return
+    if (!mountedRef.current) return false
     setSaving(false)
     if (!res.ok) {
       setOpError(res.error.message)
       pushShellToast(`저장 오류: ${res.error.message}`, 'error')
-      return
+      return false
     }
     switch (res.value.kind) {
       case 'already_exists': {
@@ -1803,7 +1897,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         const takenId = res.value.id
         setSaving(true)
         const listed = await transport.loadSnapshot(new AbortController().signal)
-        if (!mountedRef.current) return
+        if (!mountedRef.current) return false
         setSaving(false)
         const usedIds = listed.ok
           ? [...listed.value.patches.map((p) => p.id), ...listed.value.refusedPatches.map((f) => f.idOrFile)]
@@ -1819,7 +1913,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         const notice = `${takenId} 은 이미 저장돼 있어 덮어쓰지 않았습니다. 초안 ID 를 ${freeId} 로 바꿨습니다. 저장을 다시 눌러 주세요.`
         setOpError(notice)
         pushShellToast(notice, 'error')
-        return
+        return false
       }
       case 'saved': {
         const saved = res.value.patch
@@ -1838,26 +1932,25 @@ export function PatchbayRack(props: PatchbayRackProps) {
             goalThroughput: { ...prev.goalThroughput, activeCableCount },
           }
         })
-        savedBeforePresetRef.current = null
-        setActivePresetId(null)
         setDraft(clonePatch(saved))
         setSelectedPatchId(saved.id)
         setIsNewPatch(false)
         setDirty(false)
         setConfirmDelete(false)
+        setPendingMove(null)
         pushShellToast(`저장됨: ${saved.name || saved.id}`, 'success')
-        return
+        return true
       }
       case 'validation_failure':
       case 'authority_denied':
         setOpError(res.value.reason)
         pushShellToast(res.value.reason, 'error')
-        return
+        return false
       case 'storage_failure': {
         const message = storageFailureMessage(res.value.reason)
         setOpError(message)
         pushShellToast(message, 'error')
-        return
+        return false
       }
       default: {
         const unhandled: never = res.value
@@ -4309,14 +4402,28 @@ export function PatchbayRack(props: PatchbayRackProps) {
           </div>
 
           ${draft !== null && html`
+            ${editsOnRack && !isNewPatch && !isReadOnly && html`
+              <button
+                type="button"
+                className="pb-btn pb-btn--quiet"
+                data-testid="patchbay-revert-btn"
+                disabled=${saving}
+                title="저장된 패치로 되돌립니다"
+                onClick=${() => setPendingMove({ kind: 'revert' })}
+              >
+                변경 버리기
+              </button>
+            `}
             <button
               type="button"
               className=${`pb-btn ${dirty ? 'pb-btn--primary' : ''}`}
               data-testid="patchbay-save-btn"
-              disabled=${inWalkthrough || isReadOnly || saving || hooksBlockSave || (!dirty && !isNewPatch)}
+              disabled=${inWalkthrough || activePreset !== null || isReadOnly || saving || hooksBlockSave || (!dirty && !isNewPatch)}
               title=${inWalkthrough
                 ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.'
-                : hooksBlockSave ? hooksBlockSaveMessage : undefined}
+                : activePreset !== null
+                  ? '미리보기는 「이 프리셋 적용」으로 저장합니다. 필요한 그룹을 같이 만듭니다.'
+                  : hooksBlockSave ? hooksBlockSaveMessage : undefined}
               onClick=${() => void handleSavePatch()}
             >
               ${saving ? '저장 중…' : dirty ? '저장 *' : '저장'}
@@ -4437,6 +4544,47 @@ export function PatchbayRack(props: PatchbayRackProps) {
       </header>
 
       ${renderBar2()}
+
+      ${pendingMove !== null && editsOnRack && draft !== null && html`
+        <div className="pb-bar2 pb-bar2--active" role="group" aria-label="저장하지 않은 변경" data-testid="patchbay-unsaved-ask">
+          <span className="pb-bar-label">저장하지 않은 변경</span>
+          <span className="pb-route-text">
+            ${pendingMove.kind === 'revert'
+              ? `${draft.name || draft.id} 의 변경을 버리고 저장된 패치로 되돌릴까요?`
+              : `${draft.name || draft.id} 에 저장하지 않은 변경이 있습니다. ${pendingMove.kind === 'open' ? '다른 패치를 열기' : '새 패치를 만들기'} 전에 어떻게 할까요?`}
+          </span>
+          <div className="pb-bar2-right">
+          ${pendingMove.kind !== 'revert' && !isReadOnly && html`
+            <button
+              type="button"
+              className="pb-btn pb-btn--sm pb-btn--primary"
+              data-testid="patchbay-unsaved-save"
+              disabled=${saving}
+              onClick=${() => void handleSaveThenMove(pendingMove)}
+            >
+              ${saving ? '저장 중…' : '저장하고 계속'}
+            </button>
+          `}
+          <button
+            type="button"
+            className="pb-btn pb-btn--sm pb-btn--danger"
+            data-testid="patchbay-unsaved-discard"
+            disabled=${saving}
+            onClick=${() => performMove(pendingMove)}
+          >
+            ${pendingMove.kind === 'revert' ? '버리기' : '버리고 계속'}
+          </button>
+          <button
+            type="button"
+            className="pb-btn pb-btn--sm pb-btn--quiet"
+            data-testid="patchbay-unsaved-cancel"
+            onClick=${() => setPendingMove(null)}
+          >
+            취소
+          </button>
+          </div>
+        </div>
+      `}
 
       ${(loadError !== null || opError !== null) && !presetSheetOpen && html`
         <div className="pb-alert" role="alert" data-testid="patchbay-error">

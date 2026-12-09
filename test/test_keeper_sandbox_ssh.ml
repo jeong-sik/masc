@@ -790,6 +790,83 @@ let test_the_endpoint_a_keeper_alone_names () =
     (claim ~keeper_name:"keeper-d")
 ;;
 
+(* The files bootstrap writes for an entry go with the entry only when they
+   are that entry's own: under the workspace's credentials folder, and read
+   by no entry that stays. A file is judged where it is: its folder as the
+   kernel resolves it, then its name. So a spelling that climbs out through
+   a link is judged, and would be unlinked, at the place the kernel reaches. *)
+let test_the_credential_files_an_endpoint_alone_reads () =
+  let base_path = Unix.realpath (temp_dir ()) in
+  let under rel = Filename.concat base_path rel in
+  Fs_compat.mkdir_p (under ".masc/ssh/known_hosts.d");
+  Fs_compat.mkdir_p (under "outside");
+  let fate = function
+    | Keeper_sandbox_ssh.Credential_dedicated path -> "dedicated " ^ path
+    | Keeper_sandbox_ssh.Credential_kept { path; reason } ->
+      Printf.sprintf "kept %s: %s" path (Keeper_sandbox_ssh.credential_kept_to_string reason)
+  in
+  let files ~remaining candidate =
+    match Keeper_sandbox_ssh.endpoint_credential_files ~base_path candidate ~remaining with
+    | Ok files -> List.map fate files
+    | Error detail -> [ "not judged: " ^ detail ]
+  in
+  let solo =
+    { endpoint with
+      name = "solo-box"
+    ; identity_file = Exec_ssh_endpoint.default_identity_file ~name:"solo-box"
+    ; known_hosts_file = Exec_ssh_endpoint.default_known_hosts_file ~name:"solo-box"
+    }
+  in
+  let pinned = "dedicated " ^ under ".masc/ssh/known_hosts.d/solo-box" in
+  let outside path =
+    [ Printf.sprintf "kept %s: it is outside .masc/ssh" path
+    ; Printf.sprintf "kept %s.pub: it is outside .masc/ssh" path
+    ; pinned
+    ]
+  in
+  check (list string) "an entry's own files"
+    [ "dedicated " ^ under ".masc/ssh/solo-box.key"
+    ; "dedicated " ^ under ".masc/ssh/solo-box.key.pub"
+    ; pinned
+    ]
+    (files ~remaining:[ endpoint ] solo);
+  let reader =
+    { endpoint with
+      name = "shared-box"
+    ; identity_file = under ".masc/ssh/solo-box.key"
+    ; known_hosts_file = under ".masc/ssh/known_hosts.d/../known_hosts.d/solo-box"
+    }
+  in
+  check (list string) "files an entry that stays reads under another spelling"
+    [ "kept " ^ under ".masc/ssh/solo-box.key" ^ ": endpoint shared-box reads it"
+    ; "kept " ^ under ".masc/ssh/solo-box.key.pub" ^ ": endpoint shared-box reads it"
+    ; "kept " ^ under ".masc/ssh/known_hosts.d/solo-box" ^ ": endpoint shared-box reads it"
+    ]
+    (files ~remaining:[ endpoint; reader ] solo);
+  check (list string) "a key the operator keeps elsewhere"
+    (outside (under "outside/operator.key"))
+    (files ~remaining:[] { solo with identity_file = under "outside/operator.key" });
+  check (list string) "a path that climbs out of the credentials folder"
+    (outside (under "outside.key"))
+    (files ~remaining:[] { solo with identity_file = ".masc/ssh/../../outside.key" });
+  (* [link/..] is the folder above where the link points, not the folder the
+     link sits in. *)
+  Unix.symlink (under "outside") (under ".masc/ssh/link");
+  check (list string) "a path that climbs out through a link"
+    (outside (under "victim.key"))
+    (files ~remaining:[] { solo with identity_file = ".masc/ssh/link/../victim.key" });
+  check (list string) "a file whose folder is not there is left out"
+    [ pinned ]
+    (files ~remaining:[] { solo with identity_file = ".masc/ssh/nowhere/solo-box.key" });
+  (* An entry that stays reaches the key through a link in the folder. *)
+  save (under ".masc/ssh/solo-box.key") "fixture";
+  Unix.symlink (under ".masc/ssh/solo-box.key") (under ".masc/ssh/alias.key");
+  let through_link = { reader with name = "link-box"; identity_file = ".masc/ssh/alias.key" } in
+  check (option string) "a key an entry that stays reads through a link"
+    (Some ("kept " ^ under ".masc/ssh/solo-box.key" ^ ": endpoint link-box reads it"))
+    (List.nth_opt (files ~remaining:[ through_link ] solo) 0)
+;;
+
 (* The list a Keeper reads is its own endpoint and the endpoints a call of
    its may name, in the order the registry declares them, each with the note
    the operator wrote. A name the call rule refuses is not listed, so the
@@ -1114,6 +1191,8 @@ let () =
               test_a_call_cannot_name_an_unknown_or_private_endpoint
           ; test_case "a private account stays private under another name" `Quick
               test_a_private_account_stays_private_under_another_name
+          ; test_case "the credential files an endpoint alone reads" `Quick
+              test_the_credential_files_an_endpoint_alone_reads
           ; test_case "the endpoint a Keeper alone names" `Quick
               test_the_endpoint_a_keeper_alone_names
           ; test_case "a named endpoint refuses delegated tools before preflight" `Quick

@@ -1,0 +1,19 @@
+(** ExtrOcamlBasic maps bool, list, and option to OCaml's own types with the
+    same constructors. Disabling Extraction Optimize preserves explicit
+    constructor branches so the extracted module compiles without fragile-match
+    warnings under MASC's [-w +4+32+69 -warn-error +a] policy. *)
+
+From Coq Require Import ExtrOcamlBasic.
+From MascEventQueueTransition Require Import EventQueueTransitionLaws.
+
+Unset Extraction Optimize.
+Set Extraction Output Directory ".".
+Extraction Language OCaml.
+Extraction "keeper_event_queue_transition_laws.ml"
+  all_transition_kinds
+  all_prior_disposition_kinds
+  replay_decide
+  all_count_classes
+  stimuli_decide
+  selection_decide
+  validate_decide.

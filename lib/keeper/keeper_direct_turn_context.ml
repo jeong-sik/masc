@@ -28,7 +28,7 @@ let direct_turn_task_context
 let prepare ~direct_input_source ~active_goal_summaries ~current_task
     ~workspace_memory ~wiki_contents ~lane_updates ~approval_authority_text
     ~recent_direct_conversation_text ~worktree_text ~telemetry_feedback_text
-    ~turn_instructions_text () =
+    ~turn_instructions_text ~carry_text () =
   let direct_input_source = Option.map
       (fun source -> Keeper_direct_input_source.render source ^ "\n\n") direct_input_source in
   let goal_context = Keeper_unified_prompt.format_active_goal_summaries active_goal_summaries in
@@ -41,7 +41,7 @@ let prepare ~direct_input_source ~active_goal_summaries ~current_task
   let remaining_context = prepare_common
       (Option.to_list (Lane_addon_subscription.render lane_updates)
        @ [approval_authority_text; recent_direct_conversation_text; worktree_text;
-          telemetry_feedback_text; turn_instructions_text]) in
+          telemetry_feedback_text; turn_instructions_text; carry_text]) in
   { direct_input_source; goal_context; goal_observations; goals_awaiting_proof; task_context; remaining_context
   ; workspace_memory; wiki_contents }
 

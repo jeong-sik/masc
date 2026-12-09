@@ -802,7 +802,7 @@ let render_direct_context ~current_task
     Direct_context.prepare ~direct_input_source:None ~active_goal_summaries:(Ok [])
       ~current_task ~workspace_memory ~wiki_contents ~lane_updates
       ~approval_authority_text ~recent_direct_conversation_text ~worktree_text
-      ~telemetry_feedback_text ~turn_instructions_text () in
+      ~telemetry_feedback_text ~turn_instructions_text ~carry_text:"" () in
   Direct_context.project prepared ~workspace_memory_access
 
 let test_direct_turn_reuses_current_task_context () =
@@ -863,7 +863,7 @@ let test_direct_turn_has_no_synthetic_task_context () =
       ~recent_direct_conversation_text:"recent owner message"
       ~worktree_text:""
       ~telemetry_feedback_text:""
-      ~turn_instructions_text:"" ()
+      ~turn_instructions_text:"" ~carry_text:"" ()
   in
   let module Layers = Masc.Keeper_context_layers in
   let partition = Direct_context.project_partition prepared ~workspace_memory_access:None in
@@ -1689,7 +1689,7 @@ let test_prepared_direct_context_keeps_original_work_and_request_routes () =
         ~recent_direct_conversation_text:conversation
         ~worktree_text:"ORIGINAL_WORKTREE\n"
         ~telemetry_feedback_text:"ORIGINAL_TELEMETRY\n"
-        ~turn_instructions_text:"  ORIGINAL_INSTRUCTIONS  " () in
+        ~turn_instructions_text:"  ORIGINAL_INSTRUCTIONS  " ~carry_text:"" () in
     let conversation = "  원래 질문의 답변 🐾\n원래 작업을 계속  " in
     let prepared = prepare ~task_id:"direct-original-task" ~conversation
         ~workspace_memory:memory ~wiki_contents:one_wiki_page in

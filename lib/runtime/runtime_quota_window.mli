@@ -216,7 +216,7 @@ val scope_of_credential :
 val scope_of_claude_code_home : string option -> scope
 val scope_of_codex_home : string option -> scope
 
-val scope_of_acp_driver : driver:string -> scope
+val scope_of_acp_driver : driver:Runtime_acp_client.driver -> scope
 (** Deterministic non-secret quota scope for an ACP official client whose
     credentials live in the host OS keyring (e.g. Mistral Vibe [vibe-acp])
     rather than an explicit credential file or isolated account home. *)
@@ -226,6 +226,10 @@ val scope_of_acp_driver : driver:string -> scope
     Without an explicit home, the process's CLI home environment is sampled
     at materialization, or the client's default directory under HOME is used.
     A missing or non-absolute home is rejected before execution. *)
+
+val scope_of_provider_row : provider_id:string -> scope
+(** Fallback quota scope for an ACP provider row with no declared driver: the
+    row id, never a driver name that happens to collide with one. *)
 
 val reset_for_testing : unit -> unit
 (** Drop every remembered window.  Test-only. *)

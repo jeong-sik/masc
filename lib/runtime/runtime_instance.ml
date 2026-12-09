@@ -146,8 +146,7 @@ let quota_scope_of_materialized
        Ok (Runtime_quota_window.scope_of_credential ~provider_id:provider.id provider.credentials)
      | Some (Runtime_schema.Inline _) | None ->
        Ok
-         (Runtime_quota_window.scope_of_acp_driver
-            ~driver:(Runtime_acp_client.driver_to_string acp.driver)))
+         (Runtime_quota_window.scope_of_acp_driver ~driver:acp.driver))
 ;;
 
 (* Why a binding did not become a runtime, as a closed vocabulary rather than a

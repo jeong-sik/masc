@@ -82,7 +82,7 @@ let workspace_ctx ?(agent_name = "planner") config : Tool_workspace.context =
 ;;
 
 let dispatch ctx ~name args =
-  match Tool_workspace.dispatch ctx ~name ~args:(`Assoc args) with
+  match Masc_test_deps.dispatch_workspace_as_person ctx ~name ~args:(`Assoc args) with
   | Some result -> result
   | None -> fail (name ^ " not handled")
 ;;

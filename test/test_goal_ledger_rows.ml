@@ -38,7 +38,7 @@ let call config entry name fields =
     | Keeper_credential keeper ->
       Tool_workspace.dispatch_for_credential ~caller:(fun () -> Ok (Goal_event_row.Keeper keeper)),
       "mcp-session"
-    | Person_client name -> Tool_workspace.dispatch, name in
+    | Person_client name -> Masc_test_deps.dispatch_workspace_as_person, name in
   match dispatch { Tool_workspace.config; agent_name } ~name ~args:(`Assoc fields) with
   | Some result when Tool_result.is_success result -> Yojson.Safe.from_string (Tool_result.message result)
   | Some result -> fail (name ^ ": " ^ Tool_result.message result)

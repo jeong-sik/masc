@@ -201,7 +201,7 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f  
 
 | 순서 | 상태 | 조건 | 화면 |
 |---|---|---|---|
-| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), 또는 `credential_refused_at` 이 있다(인증 거절, quota scope 단위, `server_dashboard_runtime_resolved_json.ml:194`) | 원인(키 없음·인증)과 시각, 계정 설정 링크 |
+| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), `credential_refused_at` 이 있다(인증 거절, quota scope 단위, `server_dashboard_runtime_resolved_json.ml:194`), 또는 날짜 없는 결제·창 거절이 그 scope 의 다음 성공 전까지 남아 있다 | 원인(키 없음·인증·결제·사용 창)과 시각, 「다시 확인 HH:MM」(cap 이 남았을 때), 계정 설정 링크 |
 | 2 | 미룸 | 서버가 다른 후보를 먼저 부른다. 끝나는 시각이 앞에 있다 | 원인 갈래, 「HH:MM 까지 다른 후보 먼저」, 그 시각을 누가 정했는지 |
 | 3 | 막힘 | 마지막 실패가 마지막 성공보다 뒤이고, 그 원인이 「막힘」 원인이다(아래 표) | 원인과 그 시각 |
 | 4 | 확인됨 | 마지막 성공이 있다 | 그 시각 |
@@ -209,6 +209,7 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f  
 
 - 「뒤」는 이미 있는 관측 칸의 규칙을 그대로 쓴다. 실패의 시각(끝난 때)이 성공 시도의 시작 시각보다 앞이면 그 성공이 실패를 덮는다(`runtime_candidate_backpressure_state.ml:55-65`, `note_candidate_success`). 그래서 응답 하나 안에서 미룸 증거와 「확인됨」이 어긋나지 않는다.
 - 상태 3·4·5 가 아닌 실패는 줄 끝에 덧붙이는 말로만 보인다. 「지난 429 HH:MM」, 「요청 거절 HH:MM」. 상태를 바꾸지 않는다.
+- 미룸의 원인 갈래는 scope 의 쉼 원인(`quota_rest.cause`)을 먼저 읽고, 없으면 `last_failure.cause` 를 읽는다. 날짜 없는 429 뒤 usage-read 가 창 소진을 밝히면 원인은 사용 창이다.
 - 미룸의 끝나는 시각은 둘로 나눈다. 둘은 뜻이 다르다.
   - 제공사가 밝힌 시각: `Runtime_candidate_standing.stated_until`. Retry-After, 제공사가 밝힌 리셋이다. 서버는 다른 후보가 있는 동안 이 시각 전에 부르지 않는다.
   - MASC 가 정한 시각: 날짜 없는 hard quota 의 관측 시각 + cap, Retry-After 없는 429 의 관측 시각 + 60s floor. `stated_until` 은 이것에 일부러 `None` 을 준다(`runtime_candidate_standing.mli:37-48`). 서버는 이 동안 뒤로 미룰 뿐이다.
@@ -219,12 +220,12 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f  
 | route | 원인 | 상태에 주는 영향 |
 |---|---|---|
 | `Rate_limited` | 분당·동시성 | 미룸 동안만 미룸. 끝나면 「지난 429」 |
-| `Hard_quota Provider_quota_refused` | 사용 창 | 쉬는 동안 미룸, 그 뒤 막힘 |
-| `Hard_quota Payment_refused` | 결제 | 쉬는 동안 미룸, 그 뒤 막힘 |
+| `Hard_quota Provider_quota_refused`, `Hard_quota Payment_refused` (제공사가 리셋을 밝힘) | 사용 창 · 결제 | 리셋까지 미룸. 리셋이 지나면 서버도 창을 지우므로(`runtime_quota_window.mli`) 「지난 창 소진 HH:MM」만 덧붙인다 |
+| 같은 둘 (날짜 없음) | 사용 창 · 결제 | 계정 막힘(순서 1). scope 단위 사실이라 런타임 하나에 붙이지 않는다. 그 scope 의 호출이 답할 때까지 남는다 |
 | `Provider_capacity`, `Server_error`, `Provider_timeout`, `Server_error_not_transient` | 제공사 오류 | 막힘 |
 | `Network_transient` | 연결 | 막힘 |
 | `Auth_failed` | 인증 | 계정 막힘(순서 1, `credential_refused_at`) |
-| `Request_refused`, `Authorization_refused`, `Model_unavailable` | 요청 거절 | 덧붙이는 말만. 403 은 usage-read 가 창 소진을 밝히면 `Hard_quota` 로 바뀌어 사용 창 행을 따른다. 드라이버도 이 실패를 나중 턴의 근거로 보지 않는다(`keeper_turn_driver.ml:1203-1224`) |
+| `Request_refused`, `Authorization_refused`, `Model_unavailable` | 요청 거절 | 덧붙이는 말만. 드라이버도 이 실패를 나중 턴의 근거로 보지 않는다(`keeper_turn_driver.ml:1203-1224`). 403 은 드라이버가 usage-read 를 부르고(`:1190-1192`), 창 소진이 밝혀지면 `Hard_quota` 로 바뀌어 사용 창 행을 따른다 |
 | `Empty_completion` | — | 제공사가 답했다. 성공으로 남긴다(드라이버와 같다) |
 | `Connection_not_opened`, `Local_admission_timeout`, `Context_window_exceeded`, `Candidates_filtered`, `Resumable_cli_session`, `Runtime_exhausted`, `No_progress_*`, `Refusal_body_not_received`, `Admission`, `Provider_reported_failure`, `Provider_wire_defect`, `Exhausted_visible_alive _` | — | 남기지 않는다. 그 런타임이 다음 요청에 답할지에 대해 아무것도 말하지 않는다 |
 
@@ -238,6 +239,8 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f  
 - 서버 필드(A1):
   - `/api/v1/runtime/resolved` 의 런타임에 `last_success`(`null` 또는 `{ "started_at", "at" }`)와 `last_failure`(`null` 또는 `{ "cause", "started_at", "at" }`)를 더한다.
   - `cause` 는 닫힌 합이다. `rate | window | payment | credential | provider | connection | request`. 위 표의 원인 일곱이다.
+  - 날짜 없는 결제·창 거절은 scope 에 둔다. `Runtime_credential_refusal` 의 표를 scope 거절 표로 넓히고 이유를 닫힌 합 `Credential_rejected | Payment_refused | Quota_refused_undated` 로 둔다. 지금 계약처럼 같은 자격 증명의 호출이 답하면 지우고, 순서는 바꾸지 않는다(보이기만 한다). Q1 의 (라)가 들어오면 이 합에 `Every_request_refused` 를 더한다.
+  - 걸음 밖 호출(Fusion, vision 도구, `observe_http_error`)은 `route` 가 아니라 `Runtime_candidate_standing.observation` 으로 같은 칸에 쓴다. A1 은 그 네 생성자(`Answered`, `Rate_limited`, `Hard_quota`, `Credential_refused`)도 같은 원인으로 옮긴다.
   - 자리는 런타임마다 이미 있는 관측 칸(`Runtime_candidate_backpressure.candidate`)이다. 이 칸은 지금도 429·실패 시도를 쥐고, 응답이 오면 지운다. 새 저장소를 만들지 않는다. Keeper 걸음은 공식 클라이언트에도 같은 곳에서 관측을 남긴다(`keeper_turn_driver.ml:1022-1032`).
   - 기존 기록에서 끌어내지 않는 이유: 런타임 metrics 장부는 턴의 결과를 그 턴에 답한 런타임(`executed_runtime_id`)에만 붙인다(`lib/model_inference_metrics/model_inference_metrics_entry.mli:177-210`). 걸음 중간에 거절된 런타임의 실패는 장부에 없다. 턴 receipt 는 시도마다 남지만 Keeper 마다 따로 있어, 읽을 때마다 전부 훑어야 한다.
   - 프로세스 메모리에 둔다. 재시작 뒤에는 둘 다 `null` 이고 화면은 「미확인」이다. 지난 프로세스의 결과를 지금 결과로 보이지 않는다.
@@ -265,13 +268,13 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f  
 
 ```
 <제공사 (계정)>      확인됨 HH:MM   사용 창 5시간  p% 남음    리셋 HH:MM (n시간 뒤)    관측 HH:MM
-<제공사 (계정)>      확인됨 HH:MM   요청 거절 HH:MM                                     관측 HH:MM
+<제공사 (계정)>      확인됨 HH:MM   사용 창 7일  p% 남음      리셋 HH:MM (n일 뒤)      관측 HH:MM · 요청 거절 HH:MM
 <제공사 (계정)>      미룸           분당 · HH:MM (m분 뒤) 까지 다른 후보 먼저           관측 HH:MM
 RunPod Serverless   미확인         결제 잔액 $x              worker 대기 i · 실행 r   선언됨 · lane 없음
 ```
 
 - 줄에는 한도 하나, 그 시각, 관측 시각을 둔다. 한도 하나는 이 순서로 고른다.
-  1. 지금 일을 막는 한도. D4 의 막힘·미룸 원인이 분당·동시성, 사용 창, 결제 가운데 하나일 때다. Codex 처럼 거절이 어느 창인지 밝히지 않으면 「사용 창 (어느 창인지 밝히지 않음)」으로 적는다. 원인이 인증·제공사 오류·연결·요청 거절이면 한도가 아니므로 한도 대신 원인 이름을 적는다.
+  1. 지금 일을 막는 한도. D4 의 막힘·미룸 원인이 분당·동시성, 사용 창, 결제 가운데 하나일 때다. Codex 처럼 거절이 어느 창인지 밝히지 않으면 「사용 창 (어느 창인지 밝히지 않음)」으로 적는다. 원인이 키 없음·인증·제공사 오류·연결이면 한도가 아니므로 한도 대신 원인 이름을 적는다. 덧붙이는 말(지난 429, 요청 거절, 지난 창 소진)은 줄 끝에 둔다.
   2. 아니면 호출을 막는 사용 창(`role = Gates_model_calls`) 가운데 사용률이 가장 높은 창. 같으면 리셋이 먼저인 창이다. 호출을 막지 않는 창(`Counts_other_use`, `runtime_provider_usage_types.mli:40-43`)은 비교하지 않는다.
   3. 아니면 결제 갈래의 값(잔액·크레딧). 분모가 없는 잔액은 견주지 않고 그대로 보인다.
 - 분당 갈래(Anthropic 응답 헤더 `source` 의 창과 429)는 1번일 때만 줄에 나온다. 분당 창과 5시간·7일 창은 % 를 나란히 견주지 않는다. 리셋까지의 길이가 달라서 같은 % 가 같은 뜻이 아니다.
@@ -288,7 +291,7 @@ RunPod Serverless   미확인         결제 잔액 $x              worker 대�
 - 새로 넣는 것: 계정·창별 사용률 선(A3·B5).
   - 계정마다 창 하나에 선 하나를 그린다. 서로 다른 창을 평균 내지 않는다.
   - 서버의 사용량 기록 조회는 하루 마지막 한 점 대신 1시간 버킷마다 창별 마지막 값과 최고값을 준다. 조회 창은 기록이 받는 1·7·14일이다(`server_provider_usage_history.mli:37`). 상단 시간 창 선택은 이 셋에 맞춘다.
-  - 바뀌는 응답을 읽는 곳 넷을 A3 에서 같이 고친다. Pulse(`pulse-data.ts:718`)와 TUI(`lib/masc_tui/protocol/wire_runtime.mli:242-270`)는 새 응답에 맞춘다. Quotas 와 Efficiency 탭(`efficiency-tab.ts:658`)의 평균 차트와 `buildUsageHistoryChartData` 는 A3 에서 지운다. 새 응답에 맞춰 고친 뒤 다음 층에서 지우는 일을 하지 않는다.
+  - 바뀌는 응답을 읽는 곳은 넷이다. Pulse(`pulse-data.ts:718`)의 기록 읽기는 B6 이 런타임 카드와 함께 지운다. 요약 한 줄은 기록을 읽지 않는다. TUI(`lib/masc_tui/protocol/wire_runtime.mli:242-270`)는 A3 에서 새 응답에 맞춘다. Quotas 와 Efficiency 탭(`efficiency-tab.ts:658`)의 평균 차트와 `buildUsageHistoryChartData` 는 A3 에서 지운다. 새 응답에 맞춰 고친 뒤 다음 층에서 지우는 일을 하지 않는다.
   - 하루 투영 모듈은 재시작 복원도 맡는다(`server_provider_usage_history_projection.mli:59`). 복원은 두고 조회 투영만 바꾼다.
 - 창마다 한 줄 예측을 붙인다. 계산식은 하나다.
   - 창 시작 = `resets_at` − 창 길이. 지금 속도 = 사용률 ÷ (관측 시각 − 창 시작).
@@ -397,8 +400,8 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f
 
 이 RFC 가 위 답에서 끌어낸 것(운영자 검토 대상):
 - 「쉬는 중」을 「미룸」으로 부른다. 서버는 쉬는 런타임을 빼지 않고 뒤로 미룰 뿐이라, 「쉬는 중」은 사실과 다르다.
-- 계정 단위 사실(키 없음·인증 거절)은 런타임의 마지막 결과보다 먼저 막힘으로 판정한다.
-- 429 와 요청 거절은 상태를 「막힘」으로 바꾸지 않는다. 429 는 미룸이 끝나면 「지난 429」로, 요청 거절은 덧붙이는 말로만 보인다. 서버도 둘을 나중 턴의 근거로 쓰지 않는다.
+- 계정 단위 사실(키 없음·인증 거절·날짜 없는 결제·창 거절)은 런타임의 마지막 결과보다 먼저 막힘으로 판정한다.
+- 429·요청 거절·리셋이 지난 창 소진은 상태를 「막힘」으로 바꾸지 않는다. 미룸이 끝나면 덧붙이는 말로만 보인다. 미룸이 끝난 뒤에는 서버도 이것들을 나중 턴의 근거로 쓰지 않는다.
 - admission 슬롯 표시와 서버 필드는 지운다. 런타임 일함을 턴 미리보기로 세기로 한 1차 답의 결과다.
 - RunPod 시간당 지출은 넣지 않는다.
 
@@ -414,20 +417,20 @@ stack 1 — 서버 필드가 필요 없는 화면(`main` 에서):
 stack 2 — 지금 탭(stack 1 병합 뒤 `main` 에서):
 1. A1 `last_success`, `last_failure`, `provider_stated_until`, `masc_demoted_until` 을 resolved 응답에 더하고 옛 필드를 옮긴다(D4·D5-4). ACP 주간 한도와 JSON-RPC 안의 429 원인을 찾는다.
 2. B3 지금 탭(D2·D3·D4·D8). admission 슬롯 표시와 서버 필드를 지우고, 옛 RFC 의 D3 와 그 참조(`server_dashboard_admission_pools.mli:2`, `test/test_provider_usage_windows.ml:173`)를 같이 지운다.
-3. B6 Pulse 요약 한 줄(D10).
+3. B6 Pulse 요약 한 줄(D10). 런타임 카드와 그 카드가 쓰던 사용량 기록 읽기를 지운다.
 
 stack 3 — 한도 탭(A1 병합 뒤 `main` 에서. B4 가 A1 의 필드를 읽는다):
 1. A2 Anthropic 응답 헤더를 분당 갈래로 잇는다(D5-1).
 2. A4 `usage-read` 모양 `runpod-balance` 와 healthcheck worker 수(D9). Q2 확인 뒤.
 3. B4 한도 탭(D5-3·D6·D9 화면).
 
-stack 4 — 사용량 탭(stack 1 병합 뒤 `main` 에서):
-1. A3 사용량 기록 조회가 1시간 버킷을 준다. 읽는 곳 넷을 같은 층에서 고치고 평균 차트를 지운다(D7).
+stack 4 — 사용량 탭(stack 2 병합 뒤 `main` 에서. B6 이 Pulse 의 「한도 소진」 카드를 먼저 지운다):
+1. A3 사용량 기록 조회가 1시간 버킷을 준다. TUI 를 같은 층에서 고치고 Quotas·Efficiency 의 평균 차트를 지운다(D7).
 2. B5 사용량 탭과 Efficiency 탭의 계정·창별 선(D7). 추정 카드와 capacity model 을 지운다.
 
 - A5 사용자 spend limit 400(D5-2)은 Q1 이 정해진 뒤 따로 쌓는다.
 - 화면 층은 자기가 읽는 서버 필드를 만드는 층 위에만 쌓는다. 필드가 없는 응답은 decode 실패로 다룬다. 없는 필드를 「미확인」으로 읽는 호환 코드는 만들지 않는다.
-- 옛 RFC 를 지우는 일은 B3 병합 뒤 따로 한다. 지금 지우지 않는 이유는 둘이다. 옛 D3(admission 슬롯)가 아직 코드에 있고 B3 이 지운다. 그리고 옛 RFC 를 가리키는 주석이 코드 여덟 곳에 있다(`dashboard/src/workspaces/infra/` 넷, `quotas-tokens-model.ts`, `server_dashboard_admission_pools.mli`, `test/test_provider_usage_windows.ml`, RFC a-lane-call-is-sized-by-its-price-step-and-its-spend-is-kept). 지울 때 이 주석을 같이 고치고, 옛 RFC §7 「남은 것」을 이슈로 옮길지 운영자에게 묻는다.
+- 옛 RFC 를 지우는 일은 B3 병합 뒤 따로 한다. 지금 지우지 않는 이유는 둘이다. 옛 D3(admission 슬롯)가 아직 코드에 있고 B3 이 지운다. 그리고 옛 RFC 를 가리키는 곳이 여덟 곳 있다. 둘(`server_dashboard_admission_pools.mli`, `test/test_provider_usage_windows.ml`)은 B3 이 지운다. 남는 여섯(`dashboard/src/workspaces/infra/` 넷, `quotas-tokens-model.ts`, RFC a-lane-call-is-sized-by-its-price-step-and-its-spend-is-kept)을 옛 RFC 를 지울 때 같이 고치고, 옛 RFC §7 「남은 것」을 이슈로 옮길지 운영자에게 묻는다.
 
 검증:
 - OCaml: PR 의 `type-check` 가 타입을 본다. 바뀐 시험 suite 는 `test.yml` 을 dispatch 해 돌린다.

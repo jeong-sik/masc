@@ -134,6 +134,9 @@ let connector_post_replay_of_gate_input input =
   | `Assoc fields ->
     let open Result.Syntax in
     let* connector = required_string "connector" fields in
+    let connector_kind =
+      Keeper_continuation_channel.kind_of_channel_word connector
+    in
     let* channel_id = required_string "channel_id" fields in
     let* content = required_string "content" fields in
     (* [connector_post_gate_input] always writes the list (empty when there
@@ -150,17 +153,29 @@ let connector_post_replay_of_gate_input input =
         Error
           "approved connector_post mention_user_ids must be sorted and unique"
     in
-    if String.equal connector "telegram" || String.equal connector "imessage" then (
+    if
+      (match connector_kind with
+       | Keeper_continuation_channel.Kind_telegram
+       | Keeper_continuation_channel.Kind_imessage ->
+         true
+       | Kind_dashboard
+       | Kind_discord
+       | Kind_slack
+       | Kind_keeper
+       | Kind_gate_label _
+       | Kind_blank ->
+         false)
+    then (
       let* () = reject_unknown
         ~allowed:["connector";"channel_id";"content";"mention_user_ids";"native_route"] fields in
       let* route = match List.filter (fun (name,_) -> name="native_route") fields with
         | [(_,value)] -> Keeper_native_origin_reply.of_yojson value
         | [] | _::_ -> Error "approved native post requires one exact native_route" in
-      if connector <> Keeper_native_origin_reply.connector route
+      if connector_kind <> Keeper_continuation_channel.kind_of_channel_word (Keeper_native_origin_reply.connector route)
          || channel_id <> Keeper_native_origin_reply.channel_id route then
         Error "approved native post connector/channel differs from its route"
       else Ok (Replay_native_post {input;route;content}))
-    else if String.equal connector Keeper_surface_post.discord_label
+    else if connector_kind = Keeper_continuation_channel.Kind_discord
     then (
       let* () =
         reject_unknown
@@ -189,7 +204,7 @@ let connector_post_replay_of_gate_input input =
       Ok
         (Replay_discord_post
            { input; channel_id; content; mention_user_ids; files; reply_to_message_id }))
-    else if String.equal connector Keeper_surface_post.slack_label
+    else if connector_kind = Keeper_continuation_channel.Kind_slack
     then (
       let* () =
         reject_unknown

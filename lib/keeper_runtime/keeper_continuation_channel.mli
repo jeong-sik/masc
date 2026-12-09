@@ -121,6 +121,31 @@ val unrouted : string -> t
     concrete reply destination. *)
 val is_routable : t -> bool
 
+(** The connector named by a stored channel word, decoded once. [kind_label]
+    above names a full route [t]; this names only the connector word, for
+    the places that carried that word as a bare string beside a typed route
+    and re-compared spellings at every use site. *)
+type kind =
+  | Kind_dashboard
+  | Kind_discord
+  | Kind_slack
+  | Kind_telegram
+  | Kind_imessage
+  | Kind_keeper
+  | Kind_gate_label of string
+  | Kind_blank
+
+val kind_of_channel_word : string -> kind
+(** Trim then match case-insensitively: the known connector words decode to
+    their constructor, any other non-blank word is a gate label carried
+    verbatim (trimmed), and blank is [Kind_blank]. Total so a gate label
+    needs no error arm; match exhaustively instead of comparing spellings. *)
+
+val channel_word_of_kind : kind -> string
+(** The stored spelling of a [kind]: the connector word, the gate label
+    itself, or [""] for [Kind_blank]. Inverse of {!kind_of_channel_word}
+    on every word the producers emit. *)
+
 (** [kind_label t] is a stable lowercase tag for metrics / observability:
     ["dashboard"] | ["discord"] | ["slack"] | ["telegram"] | ["imessage"] | ["gate"] | ["keeper"] | ["unrouted"]. *)
 val kind_label : t -> string

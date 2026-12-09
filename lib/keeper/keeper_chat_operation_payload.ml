@@ -96,6 +96,11 @@ let validate_source_route ~thread_id ~continuation_channel ~surface ~channel
   if String.trim thread_id = ""
   then Error "Keeper chat operation source thread_id must not be blank"
   else
+    (* The stored channel word is decoded once; every arm below matches the
+       connector kind instead of re-spelling (and re-casing) its word. *)
+    let channel_kind =
+      Keeper_continuation_channel.kind_of_channel_word channel
+    in
     match continuation_channel, surface with
     | Keeper_continuation_channel.Dashboard _,
       ( Surface_ref.Dashboard _ | Surface_ref.Gate _ | Surface_ref.Agent
@@ -118,7 +123,7 @@ let validate_source_route ~thread_id ~continuation_channel ~surface ~channel
           ; parent_channel_id = surface_parent
           ; thread_id = surface_thread
           } ) ->
-      if not (String.equal (String.lowercase_ascii channel) "discord")
+      if channel_kind <> Keeper_continuation_channel.Kind_discord
       then Error "Discord Keeper chat operation channel must be discord"
       else if not (String.equal channel_user_id user_id)
       then Error "Discord Keeper chat operation speaker does not match continuation"
@@ -140,7 +145,7 @@ let validate_source_route ~thread_id ~continuation_channel ~surface ~channel
           ; channel_id = surface_channel
           ; thread_ts = surface_thread
           } ) ->
-      if not (String.equal (String.lowercase_ascii channel) "slack")
+      if channel_kind <> Keeper_continuation_channel.Kind_slack
       then Error "Slack Keeper chat operation channel must be slack"
       else if not (String.equal channel_user_id user_id)
       then Error "Slack Keeper chat operation speaker does not match continuation"
@@ -163,7 +168,7 @@ let validate_source_route ~thread_id ~continuation_channel ~surface ~channel
        look like the Discord and Slack arms above without being one. *)
     | ( Keeper_continuation_channel.Telegram {bot_user_id;chat_id;message_thread_id;direct_messages_topic_id;reply_to_message_id;user_id}
       , (Surface_ref.Gate _ as actual_surface) ) ->
-      if channel<>"telegram" || channel_user_id<>Int64.to_string user_id
+      if channel_kind <> Keeper_continuation_channel.Kind_telegram || channel_user_id<>Int64.to_string user_id
         || channel_workspace_id<>"" || workspace_id<>None
       then Error "Telegram Keeper operation speaker/channel/workspace differs from route"
       else if not (Keeper_telegram_coordinates.matches_surface
@@ -172,9 +177,11 @@ let validate_source_route ~thread_id ~continuation_channel ~surface ~channel
       else Ok ()
     | ( Keeper_continuation_channel.Imessage { user_id; _ }
       , Surface_ref.Gate { label = surface_label; _ } ) ->
-      if not (String.equal (String.lowercase_ascii channel) "imessage")
+      if channel_kind <> Keeper_continuation_channel.Kind_imessage
       then Error "iMessage Keeper chat operation channel must be imessage"
-      else if not (String.equal surface_label "imessage")
+      else if
+        Keeper_continuation_channel.kind_of_channel_word surface_label
+        <> Keeper_continuation_channel.Kind_imessage
       then Error "iMessage Keeper chat operation surface does not match continuation"
       else if not (String.equal channel_user_id user_id)
       then Error "iMessage Keeper chat operation speaker does not match continuation"
@@ -187,9 +194,16 @@ let validate_source_route ~thread_id ~continuation_channel ~surface ~channel
           }
       , Surface_ref.Gate { label = surface_label; _ } ) ->
       let expected_label =
-        match String.trim channel with
-        | "" -> "gate"
-        | trimmed -> trimmed
+        match channel_kind with
+        | Keeper_continuation_channel.Kind_blank -> "gate"
+        | Keeper_continuation_channel.Kind_dashboard
+        | Kind_discord
+        | Kind_slack
+        | Kind_telegram
+        | Kind_imessage
+        | Kind_keeper ->
+          Keeper_continuation_channel.channel_word_of_kind channel_kind
+        | Keeper_continuation_channel.Kind_gate_label label -> label
       in
       if not (String.equal route_channel expected_label)
       then Error "Gate Keeper chat operation channel does not match continuation"

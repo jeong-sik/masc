@@ -50,7 +50,10 @@ let resolve_connector_location ?base_dir = function
       in
       { server_name; channel_name }
   | Surface_ref.Gate { label; address } ->
-      if String.equal label "telegram" then
+      if
+        Keeper_continuation_channel.kind_of_channel_word label
+        = Keeper_continuation_channel.Kind_telegram
+      then
         let server_name =
           Option.bind (List.assoc_opt "chat_id" address) (fun chat_id ->
             first_some

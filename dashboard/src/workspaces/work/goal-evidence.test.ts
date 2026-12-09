@@ -162,7 +162,7 @@ describe('Goals tab: the latest measurement and its evidence', () => {
           __typename: 'GoalHumanConfirmed',
           operatorId: 'operator-kim',
           confirmedAt: '2026-12-08T02:00:00Z',
-          timing: { stage: 'CONFIRMED', creationToProofSeconds: 60, proofToConfirmationSeconds: 1800, provenAt: null },
+          timing: { __typename: 'GoalConfirmationCompletedTiming', creationToProofSeconds: 60, proofToConfirmationSeconds: 1800 },
           verdict: verdict('g-done', 'All rows counted'),
         },
       },
@@ -184,7 +184,7 @@ describe('Goals tab: the latest measurement and its evidence', () => {
         goalId: 'g-wait',
         completion: {
           __typename: 'GoalProofProven',
-          timing: { stage: 'AWAITING_OPERATOR', creationToProofSeconds: 60, proofToConfirmationSeconds: null, provenAt: '2026-12-08T01:30:00Z' },
+          timing: { __typename: 'GoalConfirmationAwaitingTiming', creationToProofSeconds: 60, provenAt: '2026-12-08T01:30:00Z' },
           verdict: verdict('g-wait', 'Rows counted by the verifier'),
         },
       },

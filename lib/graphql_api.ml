@@ -265,15 +265,6 @@ let authority_kind_of_stored_string = function
   | "human_operator" -> Ok Ak_human_operator
   | other -> Error (Printf.sprintf "unknown stored authority_kind: %s" other)
 
-type confirmation_stage =
-  | Cs_awaiting_operator
-  | Cs_confirmed
-[@@deriving enumerate]
-
-let confirmation_stage_name = function
-  | Cs_awaiting_operator -> "AWAITING_OPERATOR"
-  | Cs_confirmed -> "CONFIRMED"
-
 let goal_phase_kind_name = function
   | Goal_phase.Kind.Executing -> "EXECUTING"
   | Goal_phase.Kind.Verifying -> "VERIFYING"
@@ -547,12 +538,19 @@ type criterion_review_view = {
   detail : string option;
 }
 
-type confirmation_timing_view = {
-  stage : confirmation_stage;
+type awaiting_timing_view = {
   creation_to_proof_seconds : float option;
-  proof_to_confirmation_seconds : float option;
   proven_at : string option;
 }
+
+type confirmed_timing_view = {
+  creation_to_proof_seconds : float option;
+  proof_to_confirmation_seconds : float option;
+}
+
+type confirmation_timing_view =
+  | Timing_awaiting_operator of awaiting_timing_view
+  | Timing_confirmed of confirmed_timing_view
 
 type proof_pending_view = {
   request_id : string;
@@ -1456,12 +1454,11 @@ let timing_for_proven ~(goal : Goal_store.goal)
              | None, None | Some _, None -> None
            in
            Some
-             {
-               stage = Cs_awaiting_operator;
-               creation_to_proof_seconds = ordered_seconds created proven;
-               proof_to_confirmation_seconds = None;
-               proven_at;
-             }
+             (Timing_awaiting_operator
+                {
+                  creation_to_proof_seconds = ordered_seconds created proven;
+                  proven_at;
+                })
        | Goal_phase.Executing
        | Goal_phase.Verifying
        | Goal_phase.Completed
@@ -1481,13 +1478,12 @@ let timing_for_confirmed ~(goal : Goal_store.goal)
              Goal_verification.confirmed_intervals ~goal verdict confirmation
            in
            Some
-             {
-               stage = Cs_confirmed;
-               creation_to_proof_seconds = times.creation_to_proof_seconds;
-               proof_to_confirmation_seconds =
-                 times.proof_to_confirmation_seconds;
-               proven_at = None;
-             }
+             (Timing_confirmed
+                {
+                  creation_to_proof_seconds = times.creation_to_proof_seconds;
+                  proof_to_confirmation_seconds =
+                    times.proof_to_confirmation_seconds;
+                })
        | Goal_phase.Executing
        | Goal_phase.Verifying
        | Goal_phase.Awaiting_confirmation
@@ -1698,35 +1694,51 @@ let harness_evaluation_gate_typ =
          (fun v -> Schema.enum_value (harness_evaluation_gate_name v) ~value:v)
          all_of_harness_evaluation_gate)
 
-let goal_confirmation_stage_typ =
-  Schema.enum "GoalConfirmationStage"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (confirmation_stage_name v) ~value:v)
-         all_of_confirmation_stage)
+let goal_confirmation_timing_typ :
+    (ctx, [ `GoalConfirmationTiming ]) Schema.abstract_typ =
+  Schema.union "GoalConfirmationTiming"
 
-let goal_confirmation_timing_typ =
-  Schema.obj "GoalConfirmationTiming"
+let goal_confirmation_awaiting_timing_typ =
+  Schema.obj "GoalConfirmationAwaitingTiming"
     ~fields:
-      [ Schema.field "stage"
-          ~typ:(Schema.non_null goal_confirmation_stage_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : confirmation_timing_view) -> t.stage)
-      ; Schema.field "creationToProofSeconds"
+      [ Schema.field "creationToProofSeconds"
           ~typ:Schema.float
           ~args:Arg.[]
-          ~resolve:(fun _ (t : confirmation_timing_view) ->
+          ~resolve:(fun _ (t : awaiting_timing_view) ->
+            t.creation_to_proof_seconds)
+      ; Schema.field "provenAt"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : awaiting_timing_view) -> t.proven_at)
+      ]
+
+let goal_confirmation_awaiting_timing_as_timing =
+  Schema.add_type goal_confirmation_timing_typ
+    goal_confirmation_awaiting_timing_typ
+
+let goal_confirmation_completed_timing_typ =
+  Schema.obj "GoalConfirmationCompletedTiming"
+    ~fields:
+      [ Schema.field "creationToProofSeconds"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : confirmed_timing_view) ->
             t.creation_to_proof_seconds)
       ; Schema.field "proofToConfirmationSeconds"
           ~typ:Schema.float
           ~args:Arg.[]
-          ~resolve:(fun _ (t : confirmation_timing_view) ->
+          ~resolve:(fun _ (t : confirmed_timing_view) ->
             t.proof_to_confirmation_seconds)
-      ; Schema.field "provenAt"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : confirmation_timing_view) -> t.proven_at)
       ]
+
+let goal_confirmation_completed_timing_as_timing =
+  Schema.add_type goal_confirmation_timing_typ
+    goal_confirmation_completed_timing_typ
+
+let timing_as_goal_confirmation_timing = function
+  | Timing_awaiting_operator t ->
+      goal_confirmation_awaiting_timing_as_timing t
+  | Timing_confirmed t -> goal_confirmation_completed_timing_as_timing t
 
 let goal_completion_idle_typ =
   Schema.obj "GoalCompletionIdle"
@@ -3313,7 +3325,8 @@ let entity_graph : entity_graph_types =
             ; Schema.field "timing"
                 ~typ:goal_confirmation_timing_typ
                 ~args:Arg.[]
-                ~resolve:(fun _ (p : proof_proven_view) -> p.timing)
+                ~resolve:(fun _ (p : proof_proven_view) ->
+              Option.map timing_as_goal_confirmation_timing p.timing)
             ]
       in
       let goal_proof_refuted_typ =
@@ -3347,7 +3360,8 @@ let entity_graph : entity_graph_types =
             ; Schema.field "timing"
                 ~typ:goal_confirmation_timing_typ
                 ~args:Arg.[]
-                ~resolve:(fun _ (p : human_confirmed_view) -> p.timing)
+                ~resolve:(fun _ (p : human_confirmed_view) ->
+              Option.map timing_as_goal_confirmation_timing p.timing)
             ]
       in
       let goal_historical_proof_proven_typ =

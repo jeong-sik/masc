@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b446c93c7840b964744fc5388a0419b0>>
+ * @generated SignedSource<<3c46836c85ff5cf944417d5922f6564a>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,6 @@
 // @ts-nocheck
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
-export type GoalConfirmationStage = "AWAITING_OPERATOR" | "CONFIRMED" | "%future added value";
 export type GoalCriterionReviewState = "DEFERRED" | "DISPATCHING" | "EXECUTION_UNKNOWN" | "JUDGMENT_PENDING" | "NEEDS_REVISION" | "PENDING" | "SUPERSEDED" | "UNAVAILABLE" | "UNCHECKED" | "VIABLE" | "%future added value";
 export type GoalMeasureDirection = "AT_LEAST" | "AT_MOST" | "%future added value";
 export type GoalPhaseKind = "AWAITING_CONFIRMATION" | "BLOCKED" | "COMPLETED" | "DROPPED" | "EXECUTING" | "PAUSED" | "VERIFYING" | "%future added value";
@@ -63,10 +62,17 @@ export type GoalsTabCoreGoal_goal$data = {
       readonly confirmedAt: string;
       readonly operatorId: string;
       readonly timing: {
+        readonly __typename: "GoalConfirmationAwaitingTiming";
+        readonly creationToProofSeconds: number | null | undefined;
+        readonly provenAt: string | null | undefined;
+      } | {
+        readonly __typename: "GoalConfirmationCompletedTiming";
         readonly creationToProofSeconds: number | null | undefined;
         readonly proofToConfirmationSeconds: number | null | undefined;
-        readonly provenAt: string | null | undefined;
-        readonly stage: GoalConfirmationStage;
+      } | {
+        // This will never be '%other', but we need some
+        // value in case none of the concrete values match.
+        readonly __typename: "%other";
       } | null | undefined;
       readonly verdict: {
         readonly actor: string;
@@ -148,10 +154,17 @@ export type GoalsTabCoreGoal_goal$data = {
     } | {
       readonly __typename: "GoalProofProven";
       readonly timing: {
+        readonly __typename: "GoalConfirmationAwaitingTiming";
+        readonly creationToProofSeconds: number | null | undefined;
+        readonly provenAt: string | null | undefined;
+      } | {
+        readonly __typename: "GoalConfirmationCompletedTiming";
         readonly creationToProofSeconds: number | null | undefined;
         readonly proofToConfirmationSeconds: number | null | undefined;
-        readonly provenAt: string | null | undefined;
-        readonly stage: GoalConfirmationStage;
+      } | {
+        // This will never be '%other', but we need some
+        // value in case none of the concrete values match.
+        readonly __typename: "%other";
       } | null | undefined;
       readonly verdict: {
         readonly actor: string;
@@ -475,6 +488,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabCoreGoal_goal"
 };
 
-(node as any).hash = "04f01199bcd93c375523f2e0e36a8b6b";
+(node as any).hash = "068d810ae48d78ff3e0c55f2201d6e7b";
 
 export default node;

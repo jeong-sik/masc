@@ -220,12 +220,18 @@ function mapRelayCriterion(raw: RelayCriterionShape): GoalProofCriterion {
   }
 }
 
-export interface RelayTimingShape {
-  readonly stage: string
-  readonly creationToProofSeconds: number | null | undefined
-  readonly proofToConfirmationSeconds: number | null | undefined
-  readonly provenAt: string | null | undefined
-}
+export type RelayTimingShape =
+  | {
+      readonly __typename: 'GoalConfirmationAwaitingTiming'
+      readonly creationToProofSeconds: number | null | undefined
+      readonly provenAt: string | null | undefined
+    }
+  | {
+      readonly __typename: 'GoalConfirmationCompletedTiming'
+      readonly creationToProofSeconds: number | null | undefined
+      readonly proofToConfirmationSeconds: number | null | undefined
+    }
+  | { readonly __typename: string }
 
 function checkedDuration(value: number | null | undefined, field: string): number | null {
   if (value == null) return null
@@ -240,20 +246,31 @@ function mapRelayTiming(
   expectedStage: 'AWAITING_OPERATOR' | 'CONFIRMED',
 ): GoalConfirmationTiming | undefined {
   if (!raw) return undefined
-  if (raw.stage !== expectedStage) {
-    throw new Error(`timing.stage(${raw.stage})가 완료 상태(${expectedStage})와 일치하지 않습니다.`)
-  }
-  if (raw.stage === 'AWAITING_OPERATOR') {
-    return {
-      stage: 'awaiting_operator',
-      creationToProofSeconds: checkedDuration(raw.creationToProofSeconds, 'creationToProofSeconds'),
-      provenAt: raw.provenAt ?? null,
+  switch (raw.__typename) {
+    case 'GoalConfirmationAwaitingTiming': {
+      const awaiting = raw as Extract<RelayTimingShape, { readonly __typename: 'GoalConfirmationAwaitingTiming' }>
+      if (expectedStage !== 'AWAITING_OPERATOR') {
+        throw new Error(`timing 타입 ${raw.__typename}이(가) 완료 상태(${expectedStage})와 일치하지 않습니다.`)
+      }
+      return {
+        stage: 'awaiting_operator',
+        creationToProofSeconds: checkedDuration(awaiting.creationToProofSeconds, 'creationToProofSeconds'),
+        provenAt: awaiting.provenAt ?? null,
+      }
     }
-  }
-  return {
-    stage: 'confirmed',
-    creationToProofSeconds: checkedDuration(raw.creationToProofSeconds, 'creationToProofSeconds'),
-    proofToConfirmationSeconds: checkedDuration(raw.proofToConfirmationSeconds, 'proofToConfirmationSeconds'),
+    case 'GoalConfirmationCompletedTiming': {
+      const completed = raw as Extract<RelayTimingShape, { readonly __typename: 'GoalConfirmationCompletedTiming' }>
+      if (expectedStage !== 'CONFIRMED') {
+        throw new Error(`timing 타입 ${raw.__typename}이(가) 완료 상태(${expectedStage})와 일치하지 않습니다.`)
+      }
+      return {
+        stage: 'confirmed',
+        creationToProofSeconds: checkedDuration(completed.creationToProofSeconds, 'creationToProofSeconds'),
+        proofToConfirmationSeconds: checkedDuration(completed.proofToConfirmationSeconds, 'proofToConfirmationSeconds'),
+      }
+    }
+    default:
+      throw new Error(`알 수 없는 timing 타입: ${raw.__typename}`)
   }
 }
 

@@ -3092,10 +3092,9 @@ describe('workspaces/work', () => {
                 operatorId: 'operator',
                 confirmedAt: '2026-11-26T06:02:00Z',
                 timing: {
-                  stage: 'CONFIRMED',
+                  __typename: 'GoalConfirmationCompletedTiming',
                   creationToProofSeconds: 1800,
                   proofToConfirmationSeconds: 120,
-                  provenAt: null,
                 },
                 verdict: makeVerdict({
                   revision: 'crev-1',
@@ -3163,9 +3162,8 @@ describe('workspaces/work', () => {
               completion: {
                 __typename: 'GoalProofProven',
                 timing: {
-                  stage: 'AWAITING_OPERATOR',
+                  __typename: 'GoalConfirmationAwaitingTiming',
                   creationToProofSeconds: 0,
-                  proofToConfirmationSeconds: null,
                   provenAt: '2026-11-26T06:00:00Z',
                 },
                 verdict: makeVerdict({

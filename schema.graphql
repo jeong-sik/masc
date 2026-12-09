@@ -170,17 +170,17 @@ type GoalCompletionIdle {
 
 union GoalCompletionState = GoalCompletionIdle | GoalHumanConfirmed | GoalProofPending | GoalProofProven | GoalProofRefuted | GoalStaleCriterion
 
-enum GoalConfirmationStage {
-  AWAITING_OPERATOR
-  CONFIRMED
-}
-
-type GoalConfirmationTiming {
-  stage: GoalConfirmationStage!
+type GoalConfirmationAwaitingTiming {
   creationToProofSeconds: Float
-  proofToConfirmationSeconds: Float
   provenAt: String
 }
+
+type GoalConfirmationCompletedTiming {
+  creationToProofSeconds: Float
+  proofToConfirmationSeconds: Float
+}
+
+union GoalConfirmationTiming = GoalConfirmationAwaitingTiming | GoalConfirmationCompletedTiming
 
 type GoalCountMeasure {
   noun: String!

@@ -158,8 +158,6 @@ let test_enum_exhaustiveness () =
       , [ "FRESH"; "STALE"; "EXPIRED" ] )
     ; ( "GoalActivitySource"
       , [ "TASK"; "APPROVAL"; "RUNTIME"; "GOAL_METADATA"; "MULTIPLE" ] )
-    ; ( "GoalConfirmationStage"
-      , [ "AWAITING_OPERATOR"; "CONFIRMED" ] )
     ; ( "GoalCriterionReviewState"
       , [ "UNCHECKED"
         ; "PENDING"

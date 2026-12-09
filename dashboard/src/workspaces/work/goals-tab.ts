@@ -239,10 +239,15 @@ const goalsTabCoreGoalFragment = graphql`
               }
             }
             timing {
-              stage
-              creationToProofSeconds
-              proofToConfirmationSeconds
-              provenAt
+              __typename
+              ... on GoalConfirmationAwaitingTiming {
+                creationToProofSeconds
+                provenAt
+              }
+              ... on GoalConfirmationCompletedTiming {
+                creationToProofSeconds
+                proofToConfirmationSeconds
+              }
             }
           }
           ... on GoalProofRefuted {
@@ -304,10 +309,15 @@ const goalsTabCoreGoalFragment = graphql`
               }
             }
             timing {
-              stage
-              creationToProofSeconds
-              proofToConfirmationSeconds
-              provenAt
+              __typename
+              ... on GoalConfirmationAwaitingTiming {
+                creationToProofSeconds
+                provenAt
+              }
+              ... on GoalConfirmationCompletedTiming {
+                creationToProofSeconds
+                proofToConfirmationSeconds
+              }
             }
           }
           ... on GoalStaleCriterion {

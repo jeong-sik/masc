@@ -18,7 +18,7 @@ import type { KeeperActiveTurn, KeeperActiveTurnPreview, KeeperRosterItem } from
 
 const preview = (revision: number | null, statusText = `at ${revision}`): KeeperActiveTurnPreview => ({
   status_text: statusText, activity: 'tool', preparation: null, work_context: null, open_activities: null, text_tail: '', last_tool: null,
-  last_failure: null, updated_at_unix: 100, revision,
+  last_failure: null, runtime_id: null, updated_at_unix: 100, revision,
 })
 const received = (ownerKey: string, revision: number | null): ReceivedTurnPreview => ({
   ownerKey, preview: preview(revision), receivedAt: 0, live: true,

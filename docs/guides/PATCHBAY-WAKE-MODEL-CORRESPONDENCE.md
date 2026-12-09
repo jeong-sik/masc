@@ -31,8 +31,11 @@ never read `cable.wake`, so the patch cable RFC §6.2-2 rule that carry never
 announces a stall applies to turn-bearing targets only.
 
 `Wake_carry` on a turn-bearing target never coalesces or announces and sets no
-`pending`. Carry opens no turn: the envelope goes into the Keeper's event queue
-without a wake, and the next turn that reads the queue takes it (stages RFC §7.7).
+`pending`. Carry opens no turn. Today the runtime writes the envelope to the
+Keeper's carry receipt file, and the next turn's first request carries it
+(stages RFC §7.7.1). The planned path puts it in the Keeper's event queue
+without a wake instead, for the next turn that reads the queue (stages RFC
+§7.7.2).
 
 ## State interpretation
 
@@ -83,8 +86,9 @@ slot decides `Deliver`, `Block_announce`: a chat turn without progress started
 before the tick, and `out.stalled` rings once before the at_tick wake has run.
 That wake still runs once as scheduled. The announcement is right in that neither
 side has anything new since the last delivery, but it can come before one full
-empty round. Matching the exact turn would need the cable id on the queue row, and
-a row cancelled or dropped from the queue would then stop the cable for good;
+empty round. Matching the exact turn would need the cable id on the wake (its
+schedule today, its queue row once stages RFC §7.7.2 lands), and a wake
+cancelled or dropped from the queue would then stop the cable for good;
 an early announcement does less harm. The same early clear can let one extra wake
 out: `[Arrive 7; Turn_started; Arrive 8; Arrive 9]` decides `Deliver`, `Deliver`,
 `Coalesce`.

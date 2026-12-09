@@ -899,8 +899,10 @@ describe('quota-scope-view', () => {
       nowUnix: NOW,
     })
     expect(orphan?.displayName).toBe('키 파일 /srv/keys/old')
-    // No runtime uses it, so the server gives it no standing and nothing holds it back.
-    expect(orphan?.usability).toEqual({ kind: 'usable_api_unreported' })
+    // No runtime uses it, so the server gives it no standing: no Keeper can call it,
+    // and it is not counted as usable whatever its records say.
+    expect(orphan?.usability).toEqual({ kind: 'no_runtime' })
+    expect(orphan?.isUsable).toBe(false)
   })
 
   it('retains runtime totals once after an account rebind, including retired runtimes', () => {

@@ -73,7 +73,7 @@ export function standingCauseLabel(cause: StandingCause, state: StandingState): 
 
 /** Who set the time a deferral ends: the provider's stated reset or
  *  Retry-After, or MASC's own wait after a 429 that stated none. */
-export function untilByLabel(untilBy: 'provider' | 'masc'): string {
+function untilByLabel(untilBy: 'provider' | 'masc'): string {
   switch (untilBy) {
     case 'provider':
       return '제공사가 밝힌 시각'
@@ -118,6 +118,21 @@ export function standingBadge(standing: RuntimeStanding): StandingBadge | null {
     case 'unverified':
       return null
   }
+}
+
+/** An account no runtime uses: the server sends it no standing (D4). */
+export const NO_RUNTIME_LABEL = '런타임 없음'
+
+/** The latest failed attempt among runtimes, or null when none is noted. */
+export function latestFailureAt(
+  runtimes: readonly { readonly failed_attempt?: { readonly noted_at: number } | null }[],
+): number | null {
+  let latest: number | null = null
+  for (const rt of runtimes) {
+    const at = rt.failed_attempt?.noted_at
+    if (at !== undefined && (latest === null || at > latest)) latest = at
+  }
+  return latest
 }
 
 /** The latest answer among runtimes, or null when none answered. */

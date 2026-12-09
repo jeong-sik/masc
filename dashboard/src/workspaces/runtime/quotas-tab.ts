@@ -406,8 +406,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       ${view === 'now' && html`
         <${QuotasNowView}
           overview=${overview}
-          canManageProviders=${canManageProviders}
-          credentialsHref=${credentialsHref}
+          canManageHost=${!adminLocked}
           onNavigate=${props.onNavigate}
         />
       `}

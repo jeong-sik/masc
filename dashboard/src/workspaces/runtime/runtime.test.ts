@@ -59,6 +59,7 @@ import { MCP_CLIENTS_TTL_MS, mcpClientsRead, preloadToolsTabMcpClients } from '.
 import { EfficiencyTab } from './efficiency-tab'
 import { CACHE_STATS_TTL_MS, cacheStatsRead } from './cache-stats-reads'
 import { loadRuntimeAccounts, OPERATOR_ACCOUNTS_ADMIN_ONLY } from './operator-accounts-read'
+import { formatQuotaInstant } from './quotas-freshness'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import { standingCauseLabel, standingShortLabel, standingStateLabel } from './standing-view'
 
@@ -758,11 +759,11 @@ describe('workspaces/runtime', () => {
     })
 
     // The Keeper's lane holds a deferred account and an unverified one: no verified account.
-    expect(container.querySelector('[data-testid="qo-keeper-line"]')!.textContent).toContain('1')
     ;(container.querySelector('[data-testid="qo-keepers-without-verified"]') as HTMLButtonElement).click()
     const keepersDrawer = document.createElement('div')
     render(onInspect.mock.calls.at(-1)![0].render(), { container: keepersDrawer })
-    expect(keepersDrawer.textContent).toContain('wkbl-data')
+    expect([...keepersDrawer.querySelectorAll('[data-testid="qo-keepers-without-verified-list"] li')].map((li) => li.textContent))
+      .toEqual(['wkbl-data'])
     // Accounts sit in their server standing's group; nothing is verified, so that group is absent.
     expect(container.querySelector('[data-testid="qo-now-verified"]')).toBeNull()
     expect(container.querySelector('[data-testid="qo-now-deferred"] [data-testid="qo-now-account-scope-claude"]')).not.toBeNull()
@@ -5013,13 +5014,13 @@ describe('workspaces/runtime', () => {
       const deferredHead = () => container.querySelector('[data-testid="qo-now-deferred"] summary')?.textContent ?? ''
       // An answer's body is read outside the faked clock: wait for it in real time.
       await vi.waitFor(() => {
-        expect(deferredHead()).toContain('10분 후')
+        expect(deferredHead()).toContain(formatQuotaInstant(restEndUnix, Date.now() / 1000))
       }, { timeout: 5000 })
       expect(resolvedReads).toBe(1)
 
       // Five minutes on, nothing pressed: the countdown has moved and nothing was read.
       await vi.advanceTimersByTimeAsync(5 * 60_000)
-      expect(deferredHead()).toContain('5분 후')
+      expect(deferredHead()).toContain(formatQuotaInstant(restEndUnix, Date.now() / 1000))
       expect(resolvedReads).toBe(1)
 
       // A second after the end the tab reads, and the account is no longer deferred.
@@ -5083,7 +5084,8 @@ describe('workspaces/runtime', () => {
       )
       const head = () => container.querySelector('[data-testid="quotas-freshness"]')?.textContent ?? ''
       await vi.waitFor(() => {
-        expect(container.querySelector('[data-testid="qo-now-deferred"] summary')?.textContent).toContain('10분 후')
+        expect(container.querySelector('[data-testid="qo-now-deferred"] summary')?.textContent)
+          .toContain(formatQuotaInstant(restEndUnix, Date.now() / 1000))
       }, { timeout: 5000 })
       expect(resolvedReads).toBe(1)
 

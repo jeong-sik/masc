@@ -21,7 +21,7 @@ import {
   type WorkspaceInspectPayload,
 } from './types'
 import { ROUTE } from '../../routes/paths'
-import { latestSuccessAt, standingSentence, standingShortLabel } from './standing-view'
+import { latestFailureAt, latestSuccessAt, NO_RUNTIME_LABEL, standingSentence, standingShortLabel } from './standing-view'
 import { formatPastClock, formatPastInstant, formatQuotaClock, formatQuotaInstant } from './quotas-freshness'
 
 function scopeBadgeSpec(item: EnrichedQuotaScope): {
@@ -38,6 +38,12 @@ function scopeBadgeSpec(item: EnrichedQuotaScope): {
         ? { background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-fg)' }
         : { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' }
     return { label: standingShortLabel(held), style }
+  }
+  if (item.usability.kind === 'no_runtime') {
+    return {
+      label: NO_RUNTIME_LABEL,
+      style: { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' },
+    }
   }
   switch (item.classification.kind) {
     case 'amount':
@@ -120,7 +126,11 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
   // has none.
   const accountStanding = scope.standing === null
     ? null
-    : standingSentence(scope.standing, { lastSuccessAt: latestSuccessAt(scopeRuntimes), failedAt: null }, nowUnix)
+    : standingSentence(
+      scope.standing,
+      { lastSuccessAt: latestSuccessAt(scopeRuntimes), failedAt: latestFailureAt(scopeRuntimes) },
+      nowUnix,
+    )
   const capabilities = scopeRuntimes.map(resolveRuntimeMediaCapabilities)
   const scopeVision = capabilities.some((caps) => caps.visionInput)
   const scopeImageGen = capabilities.some((caps) => caps.imageOutput)

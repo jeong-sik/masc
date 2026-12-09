@@ -9,9 +9,9 @@ import { QuotasNowOverview, type QuotasOverviewProps } from './quotas-overview'
 
 export interface QuotasNowViewProps {
   readonly overview: QuotasOverviewProps
-  readonly canManageProviders: boolean
-  /** Where this session manages provider credentials. */
-  readonly credentialsHref: string
+  /** This session edits the host's provider config: a block on a missing or
+   *  refused key links to that account's key (D1). */
+  readonly canManageHost: boolean
   readonly onNavigate: (path: string) => void
 }
 
@@ -20,8 +20,7 @@ export function QuotasNowView(props: QuotasNowViewProps) {
     <div style=${{ display: 'contents' }} data-testid="quotas-view-now">
       <${QuotasNowOverview}
         ...${props.overview}
-        canManageProviders=${props.canManageProviders}
-        credentialsHref=${props.credentialsHref}
+        canManageHost=${props.canManageHost}
         onNavigate=${props.onNavigate}
       />
     </div>

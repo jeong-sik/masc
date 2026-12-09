@@ -40,6 +40,9 @@ export type ScopeUsability =
   /** The server's standing blocks the account or defers it (D4): its
    *  calls go after other candidates' or fail. */
   | { readonly kind: 'held_back'; readonly standing: RuntimeStanding }
+  /** No runtime of the runtime document uses the account: the server sends
+   *  no standing (D4), and no Keeper can call it. Only its records remain. */
+  | { readonly kind: 'no_runtime' }
 
 export interface ScopeCreditBalance {
   readonly remaining: number
@@ -54,7 +57,16 @@ export interface CurrencyBalanceTotal {
 }
 
 export function isScopeUsable(usability: ScopeUsability): boolean {
-  return usability.kind !== 'held_back'
+  switch (usability.kind) {
+    case 'usable_credit':
+    case 'usable_overage':
+    case 'usable_subscription':
+    case 'usable_api_unreported':
+      return true
+    case 'held_back':
+    case 'no_runtime':
+      return false
+  }
 }
 
 export function apiUnreportedBadgeLabel(kind: ApiUnreportedKind): string {
@@ -573,7 +585,8 @@ function computeScopeUsability(params: {
   readonly classification: ReturnType<typeof classifyQuotaScope>
 }): ScopeUsability {
   const { standing, classification } = params
-  if (standing !== null && holdsCallsBack(standing)) {
+  if (standing === null) return { kind: 'no_runtime' }
+  if (holdsCallsBack(standing)) {
     return { kind: 'held_back', standing }
   }
   // A spent window or balance is a limit the limits tab draws; only the
@@ -618,6 +631,7 @@ function usabilityToGroup(usability: ScopeUsability): QuotaGroupKey {
     case 'usable_api_unreported':
       return 'api_ready'
     case 'held_back':
+    case 'no_runtime':
       return 'unusable'
   }
 }

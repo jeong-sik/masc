@@ -12,6 +12,7 @@
 
 import { html } from '../../lib/html'
 import { useMemo } from 'react'
+import { ROUTE } from '../../routes/paths'
 import type { WorkspaceInspectPayload } from '../types'
 import type { EnrichedQuotaScope } from './quota-scope-view'
 import { formatQuotaInstant } from './quotas-freshness'
@@ -20,7 +21,9 @@ import { readNotice, type OverviewRead } from './quotas-overview-parts'
 import {
   groupAccountsByStanding,
   keepersWithoutVerifiedAccount,
+  latestFailureAt,
   latestSuccessAt,
+  NO_RUNTIME_LABEL,
   standingDetail,
   standingSentence,
   standingStateLabel,
@@ -33,9 +36,9 @@ export interface NowStandingsProps {
   readonly accounts: OverviewRead<readonly EnrichedQuotaScope[]>
   readonly accountEmails: ReadonlyMap<string, SetupAccountEmail>
   readonly nowUnix: number
-  readonly canManageProviders: boolean
-  /** Where this session manages provider credentials. */
-  readonly credentialsHref: string
+  /** This session edits the host's provider config: a block on a missing or
+   *  refused key links to that account's key (D1). */
+  readonly canManageHost: boolean
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onNavigate: (path: string) => void
 }
@@ -110,8 +113,12 @@ function heldRuntimesNote(runtimes: readonly RuntimeResolution[]): string | null
 
 function accountLine(standing: RuntimeStanding | null, runtimes: readonly RuntimeResolution[], nowUnix: number): string {
   // An account no runtime uses has no standing: the server has nothing to judge.
-  if (standing === null) return '런타임 없음'
-  const detail = standingDetail(standing, { lastSuccessAt: latestSuccessAt(runtimes), failedAt: null }, nowUnix)
+  if (standing === null) return NO_RUNTIME_LABEL
+  const detail = standingDetail(
+    standing,
+    { lastSuccessAt: latestSuccessAt(runtimes), failedAt: latestFailureAt(runtimes) },
+    nowUnix,
+  )
   switch (standing.state) {
     case 'verified': {
       const note = heldRuntimesNote(runtimes)
@@ -201,13 +208,19 @@ export function NowAccountStandings(props: NowStandingsProps) {
     () => (items === null ? new Map<string, string>() : accountTitlesByScopeId(items, accountEmails)),
     [items, accountEmails],
   )
+  // Every lane of the runtime document, those a Keeper's assignment makes on
+  // its own included: the Keeper line reads the same lanes.
+  const laneRuntimeIds = useMemo(
+    () => new Set(props.resolved.kind === 'ready' ? props.resolved.data.lanes.flatMap((lane) => lane.runtime_ids) : []),
+    [props.resolved],
+  )
   const groups = useMemo(
     () =>
       groupAccountsByStanding(items ?? [], (item) => ({
         standing: item.scope.standing,
-        inLane: item.impact.laneIds.length > 0,
+        inLane: item.scope.runtime_ids.some((id) => laneRuntimeIds.has(id)),
       })),
-    [items],
+    [items, laneRuntimeIds],
   )
   // A member reads no accounts and sees only the Keeper line (D1).
   if (accounts.kind === 'admin_only') return null
@@ -218,7 +231,9 @@ export function NowAccountStandings(props: NowStandingsProps) {
       item=${item}
       title=${titles.get(item.key) ?? item.displayName}
       nowUnix=${nowUnix}
-      settingsHref=${props.canManageProviders && needsAccountSettings(item.scope.standing) ? props.credentialsHref : null}
+      settingsHref=${props.canManageHost && needsAccountSettings(item.scope.standing)
+        ? `${ROUTE.settings}?key=providers.${encodeURIComponent(item.primaryProviderId)}`
+        : null}
       onNavigate=${props.onNavigate}
     />
   `

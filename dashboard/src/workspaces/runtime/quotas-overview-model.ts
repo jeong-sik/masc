@@ -16,7 +16,7 @@ import {
   windowDurationSec,
   type EnrichedQuotaScope,
 } from './quota-scope-view'
-import { standingShortLabel } from './standing-view'
+import { NO_RUNTIME_LABEL, standingShortLabel } from './standing-view'
 import {
   formatCreditBalance,
   formatUsd,
@@ -569,6 +569,11 @@ function buildAccountRow(
       statusLabel = standingShortLabel(held)
       summaryText = statusLabel
     }
+  } else if (item.usability.kind === 'no_runtime') {
+    status = 'unusable'
+    statusLabel = NO_RUNTIME_LABEL
+    effectiveRemainingPct = null
+    summaryText = NO_RUNTIME_LABEL
   } else if (bottleneckChip !== null) {
     status = 'usable'
     statusLabel = '가용'

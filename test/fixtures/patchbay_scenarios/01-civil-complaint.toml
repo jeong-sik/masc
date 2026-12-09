@@ -1,6 +1,6 @@
 [patch]
 name = "민원 처리 · 접수에서 회신까지"
-description = "A complaint is filed by the inbox group, sorted by the intake desk, and answered by the department handlers; the reply goes out only when the verdict on the handlers' task is approved, and a delivery that repeats unchanged reaches the duty leads"
+description = "A complaint is filed by the inbox group, sorted by the intake desk, and answered by the department handlers; the reply goes out only when the verdict on the handlers' task is approved, and a complaint the intake desk hands over a second time, unchanged, reaches the duty leads instead of the department again"
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -32,7 +32,7 @@ exclude_actor = false
 
 [[cables]]
 id = "c-repeat-escalates"
-from = "group:dept-handlers.out.stalled"
+from = "group:intake-desk.out.stalled"
 to = "group:duty-leads.in.dispatch_one"
 wake = "now"
 when = "any"

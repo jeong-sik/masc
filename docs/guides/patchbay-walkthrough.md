@@ -118,8 +118,8 @@
 | 02 | [`02-tool-failure-tapout-and-carry.toml`](../examples/patches/02-tool-failure-tapout-and-carry.toml) | `watch` | 일반 (`false`) | `tool:*` 실패 → `GATE(group_has_idle)` → 구조 그룹(그룹이 모두 바쁘면 게이트가 닫혀 신호를 버림) + 성공은 `carry` 로 다음 턴에 동봉 |
 | 03 | [`03-operator-before-tool-hook.toml`](../examples/patches/03-operator-before-tool-hook.toml) | `watch` | 운영자 (`true`) | `[[inserts]]` 전역 `scope = "all"` · `point = "before_tool"` 및 그룹별 `before_tool:<tool>` 훅 선언 (읽어서 보여 주기만 함, 서버는 저장하지 않음) |
 | 04 | [`04-addon-bidirectional-loop.toml`](../examples/patches/04-addon-bidirectional-loop.toml) | `watch` | 일반 (`false`) | 플러그인 이상 감지 → 분석 그룹 → `SWITCH` 판정 분기 → `in.refresh` / `route_owner` |
-| 05 | [`05-goal-campaign-join-and-gate.toml`](../examples/patches/05-goal-campaign-join-and-gate.toml) | `pipeline` | 일반 (`false`) | `JOIN(["impl", "verify"])` + `GATE("approval_clear")` 합류 뒤 배포 관문 |
-| 06 | [`06-watch-radar-idle-and-stall.toml`](../examples/patches/06-watch-radar-idle-and-stall.toml) | `pipeline` | 일반 (`false`) | `domain:board.out.all` 을 `at_tick` 으로 다음 틱에 전달 + `all_idle` 갱신 + `stalled` 즉시 에스컬레이션 |
+| 05 | [`05-goal-campaign-join-and-gate.toml`](../examples/patches/05-goal-campaign-join-and-gate.toml) | `pipeline` | 일반 (`false`) | `group:builders.out.task_submitted`(impl)와 `domain:verifier.out.verdict_approved`(verify)를 `JOIN(["impl", "verify"])` 으로 기다린 뒤 `GATE("approval_clear")` 배포 관문. verify 슬롯은 모든 Task 의 승인을 들어서, 구현 그룹이 내지 않은 Task 의 승인은 짝 없이 남습니다 |
+| 06 | [`06-watch-radar-idle-and-stall.toml`](../examples/patches/06-watch-radar-idle-and-stall.toml) | `pipeline` | 일반 (`false`) | 작업 제출(`domain:tasks.out.task_submitted`)을 `at_tick` 으로 순찰 그룹에 전달(작성자 본인 제외) + 그룹이 모두 쉬면(`all_idle`) Add-on 갱신 + `stalled` 즉시 에스컬레이션 |
 
 ### 훅(`[[inserts]]`) 작성 시 자주 실수하는 4가지
 

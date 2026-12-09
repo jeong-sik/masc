@@ -3446,6 +3446,28 @@ let make_admin_caller ~narrowing () : Auth_gate.authenticated =
 
 (* 14. Query.patchbay snapshot: groups, refused files, unresolved keepers,
        patches, availableTools, goalThroughput, and patchbay-state.json errors. *)
+(* The [cable_definitions] rows of a state file for the cables of the patch
+   file [toml], as the engine keeps them: a cable shows its records only
+   under the definition they were made under. *)
+let cable_definitions_json ~patch_id toml =
+  match Patchbay_toml.parse_toml ~id:patch_id toml with
+  | Error e ->
+      Alcotest.failf "patch %s did not parse: %s" patch_id
+        (Patchbay_toml.parse_error_to_string e)
+  | Ok (doc : Patchbay_toml.patch_doc) ->
+      Yojson.Safe.to_string
+        (`List
+           (List.map
+              (fun (cable : Patchbay_signal.cable) ->
+                `Assoc
+                  [
+                    ("patch_id", `String patch_id);
+                    ("cable_id", `String cable.id);
+                    ( "digest",
+                      `String (Patchbay_engine.cable_definition_digest cable) );
+                  ])
+              doc.cables))
+
 let test_patchbay_query_and_state_error () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root =
@@ -3531,13 +3553,15 @@ let test_patchbay_query_and_state_error () =
     "[keeper]\nname = \"k-invalid\"\ngroup = \"Not A Slug\"\ninstructions = \"hi\"\n";
   write_raw (Filename.concat keepers_dir "k-unreadable.toml")
     "[keeper]\nname = \"k-unreadable\"\ngroup = \"broken\"\ninstructions = \"hi\"\n";
-  write_raw (Filename.concat patches_dir "review-loop.toml")
+  let review_loop_toml =
     "[patch]\nname = \"Review Loop\"\ndescription = \"Route tasks\"\n\
      enabled = true\noperator_authority = false\n\n\
      [[utilities]]\nid = \"j1\"\nkind = \"join\"\nslots = [\"build\", \"lint\"]\n\n\
      [[cables]]\nid = \"c1\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
      to = \"group:reviewers.in.dispatch_one\"\nwake = \"now\"\n\
-     when = \"goal:goal-alpha\"\nexclude_actor = true\n";
+     when = \"goal:goal-alpha\"\nexclude_actor = true\n"
+  in
+  write_raw (Filename.concat patches_dir "review-loop.toml") review_loop_toml;
   write_raw (Filename.concat patches_dir "bad-patch.toml")
     "[patch]\nname = \"Bad\"\nunknown_key = true\n";
   let state_path = Filename.concat config_root "patchbay-state.json" in
@@ -3585,6 +3609,9 @@ let test_patchbay_query_and_state_error () =
         "sent_wakes": [],
         "progress": { "keepers": [], "last_contents": [] },
         "cable_activity": [],
+        "cable_definitions": |}
+    ^ cable_definitions_json ~patch_id:"review-loop" review_loop_toml
+    ^ {|,
         "group_rr_cursor": [],
         "group_inboxes": [
           {
@@ -5101,7 +5128,7 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
   let keeper_path = Filename.concat keepers_dir "dev-one.toml" in
   write_raw keeper_path
     "[keeper]\nname = \"dev-one\"\ninstructions = \"Build cleanly\"\n";
-  write_raw (Filename.concat patches_dir "live-flow.toml")
+  let live_flow_toml =
     "[patch]\nname = \"Live Flow\"\ndescription = \"\"\nenabled = true\n\
      operator_authority = false\n\n\
      [[cables]]\nid = \"c-live\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
@@ -5109,9 +5136,11 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
      exclude_actor = false\n\n\
      [[cables]]\nid = \"c-idle\"\nfrom = \"domain:verifier.out.verdict_approved\"\n\
      to = \"keeper:dev-one.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
-     exclude_actor = false\n";
+     exclude_actor = false\n"
+  in
+  write_raw (Filename.concat patches_dir "live-flow.toml") live_flow_toml;
   write_raw (Filename.concat config_root "patchbay-state.json")
-    {|{
+    ({|{
         "version": 3,
         "join_arrivals": [],
         "sample_hold_digests": [],
@@ -5126,10 +5155,13 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
             "fired_at": 1700001234.5
           }
         ],
+        "cable_definitions": |}
+    ^ cable_definitions_json ~patch_id:"live-flow" live_flow_toml
+    ^ {|,
         "group_rr_cursor": [],
         "group_inboxes": [],
         "group_woken_refs": []
-      }|};
+      }|});
   let read_q =
     {|{
         patchbay {

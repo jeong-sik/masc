@@ -91,6 +91,9 @@ type t
 
 val empty : t
 
+val forget_cables : t -> keep:(patch_id:string -> cable_id:string -> bool) -> t
+(** Drop the compared values and sent wakes of every cable [keep] refuses. *)
+
 (** {1 Compared values} *)
 
 val origin :

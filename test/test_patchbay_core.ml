@@ -2988,6 +2988,7 @@ wake = "now"
         ("sent_wakes", `List []);
         ("progress", empty_progress_json);
         ("cable_activity", `List []);
+        ("cable_definitions", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
         ("group_woken_refs", `List []);
@@ -3017,6 +3018,7 @@ wake = "now"
         ("sent_wakes", `List []);
         ("progress", empty_progress_json);
         ("cable_activity", `List []);
+        ("cable_definitions", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
         ("group_woken_refs", `List []);
@@ -3575,8 +3577,11 @@ wake = "now"
     (Patchbay_engine.cable_last_activity st2 ~patch_id:"act-beta"
        ~cable_id:"c-direct");
   (* 3. Sample-hold suppression on act-alpha/c-direct at later time does NOT overwrite timestamp *)
+  (* patch-b is passed switched off for a step: it takes no envelope, and
+     as it is still passed its cables keep their records. *)
+  let only_a () = [ patch_a; { patch_b with Patchbay_toml.enabled = false } ] in
   let st3, _ =
-    step_no_turns ~patches:[ patch_a ]
+    step_no_turns ~patches:(only_a ())
       ~eval_gate:(fun _ -> true) ~rosters:rosters_busy ~owner_of_subject
       ~now_unix:1700000999.0 st2 { env2 with event_id = "act-e3" }
   in
@@ -3609,7 +3614,7 @@ wake = "now"
   in
   let d2 = Patchbay_signal.envelope_revision_digest env_t2 in
   let st5, _ =
-    step_no_turns ~patches:[ patch_a ]
+    step_no_turns ~patches:(only_a ())
       ~eval_gate:(fun _ -> false) ~rosters:rosters_busy ~owner_of_subject
       ~now_unix:1700000300.0 st4 env_t2
   in
@@ -3653,6 +3658,7 @@ wake = "now"
         ("sample_hold_digests", `List []);
         ("sent_wakes", `List []);
         ("progress", empty_progress_json);
+        ("cable_definitions", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
         ("group_woken_refs", `List []);
@@ -3671,6 +3677,7 @@ wake = "now"
         ("sent_wakes", `List []);
         ("progress", empty_progress_json);
         ("cable_activity", `List rows);
+        ("cable_definitions", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
         ("group_woken_refs", `List []);
@@ -3776,8 +3783,11 @@ wake = "now"
   let env_r2 =
     { env_r1 with event_id = "ev-r2"; refs = [ task_ref "task-1" "r2" ] }
   in
+  (* patch-b is passed switched off for a step: it takes no envelope, and
+     as it is still passed its cables keep their records. *)
+  let only_a () = [ patch_a; { patch_b with Patchbay_toml.enabled = false } ] in
   let st2, _ =
-    step_no_turns ~patches:[ patch_a ] ~eval_gate
+    step_no_turns ~patches:(only_a ()) ~eval_gate
       ~rosters:rosters_busy ~owner_of_subject ~now_unix:1700001100.0 st1 env_r2
   in
   Alcotest.(check int)
@@ -3849,6 +3859,7 @@ wake = "now"
         ("sent_wakes", `List []);
         ("progress", empty_progress_json);
         ("cable_activity", `List []);
+        ("cable_definitions", `List []);
         ("group_rr_cursor", `List []);
         ( "group_inboxes",
           `List

@@ -80,6 +80,10 @@ type t = {
 
 let empty = { holds = Key_map.empty; sent = Key_map.empty }
 
+let forget_cables t ~keep =
+  let kept (k : key) _ = keep ~patch_id:k.patch_id ~cable_id:k.cable_id in
+  { holds = Key_map.filter kept t.holds; sent = Key_map.filter kept t.sent }
+
 (* --- Compared values --- *)
 
 (* A group's all_idle compares the group's progress, whatever refs it

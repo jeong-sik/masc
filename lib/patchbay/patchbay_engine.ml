@@ -123,6 +123,9 @@ type state = {
   guard : Patchbay_wake_guard.t;
   progress : Patchbay_progress.t;
   cable_activity : cable_activity_entry Cable_map.t;
+  cable_definitions : string Cable_map.t;
+      (** Per cable, the digest of the definition its records were made
+          under ({!cable_definition_digest}). *)
   group_rr_cursor : int Group_map.t;
   group_inboxes : group_inbox_item list Group_map.t;
   group_woken : Patchbay_first_class.payload_ref list Group_map.t;
@@ -137,6 +140,7 @@ let empty_state =
     guard = Patchbay_wake_guard.empty;
     progress = Patchbay_progress.empty;
     cable_activity = Cable_map.empty;
+    cable_definitions = Cable_map.empty;
     group_rr_cursor = Group_map.empty;
     group_inboxes = Group_map.empty;
     group_woken = Group_map.empty;
@@ -237,6 +241,64 @@ let cable_last_activity st ~patch_id ~cable_id =
   match Cable_map.find_opt (patch_id, cable_id) st.cable_activity with
   | None -> None
   | Some entry -> Some (entry.subject_key, entry.digest, entry.fired_at)
+
+(* A cable's definition, every field in a fixed order. The dashboard can give
+   a new cable the id of one it deleted: the definition tells them apart. *)
+let cable_definition_digest (cable : Patchbay_signal.cable) =
+  Patchbay_progress.digest_parts
+    [
+      "patchbay-cable-definition";
+      cable.id;
+      Patchbay_first_class.out_jack_to_string cable.from_jack;
+      Patchbay_first_class.in_jack_to_string cable.to_jack;
+      Patchbay_first_class.wake_mode_to_string cable.wake;
+      Patchbay_toml.filter_to_string cable.filter;
+      (if cable.exclude_actor then "exclude-actor" else "keep-actor");
+      (match cable.gate with
+      | None -> "no-gate"
+      | Some gate -> "gate:" ^ Patchbay_toml.gate_to_string gate);
+    ]
+
+(* Each cable of [patches] by patch and cable id. Two patch files with the
+   same patch id can hold one cable id twice: if the two definitions differ,
+   the pair names no one cable, so it is left out. *)
+let cable_definitions_of (patches : Patchbay_toml.patch_doc list) =
+  List.fold_left
+    (fun acc (patch : Patchbay_toml.patch_doc) ->
+      List.fold_left
+        (fun acc (cable : Patchbay_signal.cable) ->
+          let digest = cable_definition_digest cable in
+          Cable_map.update (patch.id, cable.id)
+            (function
+              | None -> Some (Some digest)
+              | Some (Some known) ->
+                  if String.equal known digest then Some (Some known)
+                  else Some None
+              | Some None -> Some None)
+            acc)
+        acc patch.cables)
+    Cable_map.empty patches
+  |> Cable_map.filter_map (fun _ digest -> digest)
+
+let forget_changed_cables ~patches st =
+  let current = cable_definitions_of patches in
+  let unchanged ~patch_id ~cable_id =
+    match
+      ( Cable_map.find_opt (patch_id, cable_id) st.cable_definitions,
+        Cable_map.find_opt (patch_id, cable_id) current )
+    with
+    | Some made_under, Some now -> String.equal made_under now
+    | Some _, None | None, Some _ | None, None -> false
+  in
+  {
+    st with
+    cable_activity =
+      Cable_map.filter
+        (fun (patch_id, cable_id) _ -> unchanged ~patch_id ~cable_id)
+        st.cable_activity;
+    guard = Patchbay_wake_guard.forget_cables st.guard ~keep:unchanged;
+    cable_definitions = current;
+  }
 
 (* Every id the engine makes is read from what it names, never counted: a
    reset state cannot hand out an id it handed out before, and reading the
@@ -735,6 +797,7 @@ let take_waiting_item ~(wakes : Patchbay_wake_guard.wake_fates) ~sent_now
 let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
     ~(wakes : Patchbay_wake_guard.wake_fates) ?now_unix initial_state
     (initial_env : Patchbay_signal.trigger_envelope) =
+  let initial_state = forget_changed_cables ~patches initial_state in
   let fired_at = sanitize_now_unix now_unix in
   (* Wakes this step sends, by Keeper and wake id. The caller schedules them
      after the step, so the caller cannot show them yet: to the rest of the
@@ -2022,6 +2085,18 @@ let decode_cable_activity_row i row =
   let+ fired_at = require_float_opt ~ctx:rctx rf "fired_at" in
   ((patch_id, cable_id), { subject_key; digest; fired_at })
 
+let decode_cable_definition_row i row =
+  let rctx = Printf.sprintf "cable_definitions[%d]" i in
+  let* rf = expect_assoc ~ctx:rctx row in
+  let* () =
+    check_allowed_fields ~ctx:rctx ~allowed:[ "patch_id"; "cable_id"; "digest" ]
+      rf
+  in
+  let* patch_id = require_patch_id ~ctx:rctx rf "patch_id" in
+  let* cable_id = require_non_blank_string ~ctx:rctx rf "cable_id" in
+  let+ digest = require_sha256_hex ~ctx:rctx rf "digest" in
+  ((patch_id, cable_id), digest)
+
 let decode_cursor_row i row =
   let rctx = Printf.sprintf "group_rr_cursor[%d]" i in
   let* rf = expect_assoc ~ctx:rctx row in
@@ -2158,7 +2233,8 @@ let check_inbox_waits ~guard ~group_inboxes =
    remembers which Keepers its last wake went to, a group inbox item holds
    one envelope and every cable that queued it with the jack each leaves, a
    Join arrival keeps its origin digest, a group keeps what its members were
-   woken for since its last all_idle, and the state carries Keeper progress.
+   woken for since its last all_idle, the state carries Keeper progress, and
+   each cable's records name the definition they were made under.
    Ids are read from content, so there is no counter. Turn feedback digests
    are gone. *)
 let state_version = 3
@@ -2201,6 +2277,16 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
                  | Some ts -> `Float ts );
              ])
   in
+  let definitions =
+    Cable_map.bindings st.cable_definitions
+    |> List.map (fun ((patch_id, cable_id), digest) ->
+           `Assoc
+             [
+               ("patch_id", `String patch_id);
+               ("cable_id", `String cable_id);
+               ("digest", `String digest);
+             ])
+  in
   let cursors =
     Group_map.bindings st.group_rr_cursor
     |> List.map (fun (gid, cursor) ->
@@ -2237,6 +2323,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
     @ [
         ("progress", Patchbay_progress.to_yojson st.progress);
         ("cable_activity", `List activity);
+        ("cable_definitions", `List definitions);
         ("group_rr_cursor", `List cursors);
         ("group_inboxes", `List inboxes);
         ("group_woken_refs", `List woken);
@@ -2264,6 +2351,7 @@ let state_of_yojson j =
            "join_arrivals";
            "progress";
            "cable_activity";
+           "cable_definitions";
            "group_rr_cursor";
            "group_inboxes";
            "group_woken_refs";
@@ -2280,6 +2368,10 @@ let state_of_yojson j =
   let* activity_entries =
     map_result_indexed decode_cable_activity_row activity_rows
   in
+  let* definition_rows = require_list ~ctx fields "cable_definitions" in
+  let* definition_entries =
+    map_result_indexed decode_cable_definition_row definition_rows
+  in
   let* cursor_rows = require_list ~ctx fields "group_rr_cursor" in
   let* cursors = map_result_indexed decode_cursor_row cursor_rows in
   let* inbox_rows = require_list ~ctx fields "group_inboxes" in
@@ -2291,6 +2383,9 @@ let state_of_yojson j =
   in
   let* cable_activity =
     build_unique_cable_map ~section:"cable_activity" activity_entries
+  in
+  let* cable_definitions =
+    build_unique_cable_map ~section:"cable_definitions" definition_entries
   in
   let* group_rr_cursor =
     build_unique_group_map ~section:"group_rr_cursor"
@@ -2313,6 +2408,7 @@ let state_of_yojson j =
     guard;
     progress;
     cable_activity;
+    cable_definitions;
     group_rr_cursor;
     group_inboxes;
     group_woken;

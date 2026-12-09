@@ -1557,6 +1557,15 @@ let load_snapshot ~(config : Workspace_utils.config)
   let base_path = config.base_path in
   let config_root = config_root_of config in
   let state, state_load = load_engine_state ~config_root in
+  let patch_docs, refused_patches = scan_patches_dir ~config_root in
+  (* A cable shows only the records made under its definition now, as
+     routing with the enabled patches keeps them: a new cable that got a
+     deleted cable's id shows none of that cable's. *)
+  let state =
+    Patchbay_engine.forget_changed_cables
+      ~patches:(List.filter (fun (p : Patchbay_toml.patch_doc) -> p.enabled) patch_docs)
+      state
+  in
   let state_index = index_engine_state state in
   let group_scan = Keeper_group_config.scan_dir ~config_root in
   let group_table = Hashtbl.create (max 4 (List.length group_scan.groups)) in
@@ -1674,7 +1683,6 @@ let load_snapshot ~(config : Workspace_utils.config)
         String.compare a.keeper_name b.keeper_name)
       unresolved_rev
   in
-  let patch_docs, refused_patches = scan_patches_dir ~config_root in
   let patches =
     List.map
       (project_patch ~all_patches:patch_docs ~state ~state_index)
@@ -2107,8 +2115,6 @@ let save_patch ~(config : Workspace_utils.config)
                   name = String.trim candidate.name;
                 }
               in
-              let state, _ = load_engine_state ~config_root in
-              let state_index = index_engine_state state in
               let active_patches, _ = scan_patches_dir ~config_root in
               let all_patches =
                 if
@@ -2119,6 +2125,16 @@ let save_patch ~(config : Workspace_utils.config)
                 then active_patches
                 else normalized :: active_patches
               in
+              let state, _ = load_engine_state ~config_root in
+              let state =
+                Patchbay_engine.forget_changed_cables
+                  ~patches:
+                    (List.filter
+                       (fun (p : Patchbay_toml.patch_doc) -> p.enabled)
+                       all_patches)
+                  state
+              in
+              let state_index = index_engine_state state in
               let view =
                 project_patch ~all_patches ~state ~state_index normalized
               in

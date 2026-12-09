@@ -1249,6 +1249,48 @@ wake = "now"
     (List.length (inbox_ids st4 g));
   ignore (read_back st4 : Patchbay_engine.state)
 
+(* A cable is its patch, its id and its definition. The dashboard can give
+   a new cable the id of one it deleted: the new cable starts with no record,
+   so the old cable's held value does not block it. A cable whose definition
+   stays keeps its record, and a deleted cable's rows leave the state. *)
+let test_a_cable_redefined_under_the_same_id_starts_with_no_record () =
+  let world = wake_world () in
+  let now_patch = tool_loop_patch ~wake:"now" in
+  let step patch = stepper ~world patch in
+  let st1, _ = step now_patch Patchbay_engine.empty_state (tool_succeeded ~n:1) in
+  let st2, fx2 =
+    step (tool_loop_patch ~wake:"now") (started world st1 "k") (tool_succeeded ~n:2)
+  in
+  Alcotest.check names "the same definition keeps its record: the value stalls"
+    [ "keeper:k" ] (stalls fx2);
+  let st3, fx3 =
+    step (tool_loop_patch ~wake:"at_tick") st2 (tool_succeeded ~n:3)
+  in
+  Alcotest.check names "the same id with another wake mode has no record: k is woken"
+    [ "k" ] (woke fx3);
+  Alcotest.check names "and nothing stalls" [] (stalls fx3);
+  let without =
+    parse_patch ~id:"tool-loop"
+      {|
+[patch]
+name = "Tool loop"
+
+[[cables]]
+id = "k-stalled"
+from = "keeper:k.out.stalled"
+to = "keeper:ops.in.inbox"
+wake = "now"
+|}
+  in
+  let st4, _ = step without st3 (tool_succeeded ~n:4) in
+  let st4 = read_back st4 in
+  Alcotest.check names "a deleted cable holds no value" [] (held_keys st4);
+  Alcotest.check names "and waits on no wake" [] (sent_keys st4);
+  Alcotest.(check bool) "and has no last activity" true
+    (Option.is_none
+       (Patchbay_engine.cable_last_activity st4 ~patch_id:"tool-loop"
+          ~cable_id:"tool-to-k"))
+
 let () =
   Alcotest.run "patchbay_pending_wake"
     [
@@ -1261,6 +1303,9 @@ let () =
             (test_any_woken_member_turn_clears_a_fan_out "broadcast");
           Alcotest.test_case "any woken member's turn clears a quorum" `Quick
             (test_any_woken_member_turn_clears_a_fan_out "quorum:2");
+          Alcotest.test_case
+            "a cable redefined under the same id starts with no record" `Quick
+            test_a_cable_redefined_under_the_same_id_starts_with_no_record;
           Alcotest.test_case "the hold and the sent wake are one write"
             `Quick test_the_hold_and_the_sent_wake_are_one_write;
           Alcotest.test_case "a turn before the tick does not take the wake"

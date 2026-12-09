@@ -179,6 +179,22 @@ val cable_last_activity :
     dispatched (blocked, filtered-out, excluded, understaffed, or Sample & Hold
     suppressed attempts are not recorded). *)
 
+val cable_definition_digest : Patchbay_signal.cable -> string
+(** The sha256 of every field of [cable] in a fixed order: id, jacks, wake
+    mode, filter, [exclude_actor] and gate. Records of a cable are kept
+    under it in the state's [cable_definitions]. *)
+
+val forget_changed_cables :
+  patches:Patchbay_toml.patch_doc list -> state -> state
+(** [st] with every record of a cable that [patches] no longer hold as it
+    was dropped: its last activity, its Sample & Hold values and its sent
+    wakes. A cable is its patch id, its cable id and the digest of its
+    definition (every field in a fixed order), so a cable that keeps its id
+    but changes a field starts with no record, as does a patch and cable id
+    pair that two patch files define differently. The result names the
+    definitions of [patches]. {!step_trigger} does this first; a reader of a
+    saved state does it before it shows a cable's records. *)
+
 val heard_at :
   rosters:group_roster list ->
   Patchbay_signal.trigger_envelope ->

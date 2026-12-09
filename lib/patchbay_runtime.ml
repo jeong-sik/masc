@@ -1140,7 +1140,6 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
   | [] -> Ok []
   | _ :: _ -> (
       let now = match now with Some t -> t | None -> Time_compat.now () in
-      let state_path = state_file_path ~config_root in
       (* Preload all external workspace reads strictly outside the durable
          patchbay-state lock to avoid nested I/O or lock-order inversion. *)
       let rosters = load_rosters ~base_path:config.base_path ~config_root in

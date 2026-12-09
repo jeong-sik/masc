@@ -174,6 +174,10 @@ val is_text_value : string -> bool
     [criterion_revision]: it is not blank. {!ledger_row_of_line} reads text
     fields by it. *)
 
+val is_row_id : string -> bool
+(** The rule {!ledger_row_of_line} holds a row's [event_id] and [goal_id]
+    to. *)
+
 val ledger_row_of_line : string -> (ledger_row, string) result
 (** One complete line, without its line break. [Error] says why the line is
     not a ledger row: not JSON, not a Goal event envelope, or a phase or

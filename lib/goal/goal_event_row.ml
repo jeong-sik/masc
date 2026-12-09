@@ -294,6 +294,8 @@ let outcome_field payload =
   | Some outcome -> Ok outcome
   | None -> Error ("unknown review verdict " ^ verdict)
 
+let is_row_id = Goal_document.is_pending_event_id
+
 let ledger_row_of_line line =
   let open Result.Syntax in
   let* json =

@@ -140,7 +140,7 @@ let nullable_of of_yojson : Yojson.Safe.t -> ('a option, string) result = functi
   | `Null -> Ok None
   | json -> Result.map Option.some (of_yojson json)
 
-let event_id_of ~what = ledger_string ~what ~valid:Goal_document.is_pending_event_id
+let event_id_of ~what = ledger_string ~what ~valid:Goal_event_row.is_row_id
 
 let last_review_of_yojson json =
   object_with ~what:Field.last_review
@@ -179,7 +179,7 @@ let goals_of_yojson : Yojson.Safe.t -> (Source.memory StringMap.t, string) resul
       List.fold_left
         (fun acc (goal_id, json) ->
           let* goals = acc in
-          if not (Goal_document.is_pending_event_id goal_id) then
+          if not (Goal_event_row.is_row_id goal_id) then
             Error (Printf.sprintf "%s holds an id the Goal ledger does not write" Field.goals)
           else if StringMap.mem goal_id goals then
             Error (Printf.sprintf "%s holds %S twice" Field.goals goal_id)

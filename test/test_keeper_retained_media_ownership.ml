@@ -32,6 +32,8 @@ let fixture_scope : Maintenance.scope =
   ; record_kind_is_receipt =
       (fun name ->
          Option.is_some (Masc.Keeper_tool_call_log.record_kind_of_string name))
+  ; official_envelope_recognizer = (fun _ -> false)
+  ; submitted_evidence_blob_of_yojson = (fun _ -> None)
   }
 ;;
 

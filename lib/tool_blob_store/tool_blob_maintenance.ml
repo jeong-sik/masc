@@ -427,16 +427,23 @@ type reference_scan_context =
   ; history_media : bool
   ; official : official_scan_context
   ; record_kind_is_receipt : string -> bool
+  ; official_envelope_recognizer : (string * Yojson.Safe.t) list -> bool
+  ; submitted_evidence_blob_of_yojson :
+      Yojson.Safe.t -> Tool_output.artifact_ref option
   }
 
-(* The default context recognizes no receipt kinds: receipt payload fields
-   stay scanned (their blobs stay live) unless a scope injects the keeper
-   layer's recognizer. Fail-closed by construction. *)
+(* The default context recognizes no receipt kinds, no official envelopes,
+   and no submitted-evidence items: receipt payload fields stay scanned
+   (their blobs stay live) unless a scope injects the keeper layer's
+   recognizers. Fail-closed by construction. *)
 let durable_context =
   { route = Durable_value
   ; history_media = true
   ; official = Other_value
-  ; record_kind_is_receipt = (fun _ -> false) }
+  ; record_kind_is_receipt = (fun _ -> false)
+  ; official_envelope_recognizer = (fun _ -> false)
+  ; submitted_evidence_blob_of_yojson = (fun _ -> None)
+  }
 ;;
 
 let exact_fields names fields =
@@ -539,15 +546,6 @@ let tool_receipt_payload_fields ~record_kind_is_receipt fields =
   then ["input"; "execution_evidence"; "route_evidence"] else []
 ;;
 
-(* The schema Keeper_official_client_context_codec writes. This library sits
-   below keeper and cannot read that module's [schema]; the official-envelope
-   cases in test_tool_blob_store encode through the codec, so a schema the two
-   disagree on fails there. *)
-let official_envelope fields =
-  exact_fields ["schema";"message"] fields
-  && string_field "schema" fields = Some "masc.official-client-context-message.v5"
-;;
-
 let official_message fields =
   let optional_text name = match List.assoc_opt name fields with
     | Some (`Null | `String _) -> true | _ -> false in
@@ -595,7 +593,7 @@ let official_tool_result fields =
 
 let child_reference_scan_context context fields payload_fields key =
   let official = match context.official, key with
-    | Other_value, "message" when official_envelope fields -> Official_message
+    | Other_value, "message" when context.official_envelope_recognizer fields -> Official_message
     | Official_message, "content_blocks" when official_message fields -> Official_blocks
     | Official_blocks, "content" when official_tool_result fields -> Official_blocks
     | (Other_value | Official_message | Official_blocks), _ -> Other_value in
@@ -603,6 +601,8 @@ let child_reference_scan_context context fields payload_fields key =
   ; history_media = context.history_media && not (List.mem key payload_fields)
   ; official
   ; record_kind_is_receipt = context.record_kind_is_receipt
+  ; official_envelope_recognizer = context.official_envelope_recognizer
+  ; submitted_evidence_blob_of_yojson = context.submitted_evidence_blob_of_yojson
   }
 ;;
 
@@ -880,7 +880,7 @@ let sqlite_companions_absent path =
    submission stored whole, so only that is read. A string elsewhere in the
    record that begins like a marker is text, and a reference-shaped object
    elsewhere in the record names nothing. *)
-let request_record_bodies json =
+let request_record_bodies ~submitted_evidence_blob_of_yojson json =
   match json with
   | `Assoc fields ->
     (match List.assoc_opt "output" fields with
@@ -889,27 +889,17 @@ let request_record_bodies json =
        (match List.assoc_opt "submitted_evidence" output with
         | None -> Ok []
         | Some (`List items) ->
-          List.fold_left
-            (fun bodies item ->
-               Result.bind bodies (fun bodies ->
-                   match item with
-                   | `Assoc item_fields
-                     when List.assoc_opt "kind" item_fields = Some (`String "artifact_body") ->
-                     (match List.assoc_opt "blob" item_fields with
-                      | Some blob -> Ok (blob :: bodies)
-                      | None -> Error "a stored body item holds no reference")
-                   | `Assoc _ | `List _ | `Null | `Bool _ | `Int _ | `Intlit _
-                   | `Float _ | `String _ ->
-                     Ok bodies))
-            (Ok []) items
-          |> Result.map List.rev
+          Ok
+            (List.filter_map
+               (fun item -> submitted_evidence_blob_of_yojson item)
+               items)
         | Some _ -> Error "submitted_evidence is not a list")
      | Some _ -> Error "output is not an object")
   | `List _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ ->
     Error "request record is not an object"
 ;;
 
-let references_in_request_record ~ownership_root path =
+let references_in_request_record ~context ~ownership_root path =
   match Fs_compat.load_owned_regular_file ~ownership_root path with
   | Error error ->
     Error
@@ -926,27 +916,20 @@ let references_in_request_record ~ownership_root path =
       try Ok (Yojson.Safe.from_string payload)
       with Yojson.Json_error detail ->
         Error (Durable_source_parse_failed { path; line = 1; detail }) in
-    Result.bind
-      (Result.bind parsed (fun json ->
-           match request_record_bodies json with
-           | Ok bodies -> Ok bodies
-           | Error detail -> Error (Durable_source_parse_failed { path; line = 1; detail })))
-      (List.fold_left
-         (fun references blob ->
-            Result.bind references (fun references ->
-                match Tool_output.normalized_artifact_ref_of_json blob with
-                | Tool_output.Decoded_normalized_artifact_ref reference ->
-                  Ok (Live_reference_set.add (Artifact reference) references)
-                | Tool_output.Invalid_normalized_artifact_ref { detail } ->
-                  Error (Malformed_structured_artifact_reference { path; line = 1; detail })
-                | Tool_output.Not_normalized_artifact_ref ->
-                  Error
-                    (Malformed_structured_artifact_reference
-                       { path
-                       ; line = 1
-                       ; detail = "a stored body item does not hold a blob reference"
-                       })))
-         (Ok Live_reference_set.empty))
+    Result.bind parsed (fun json ->
+      match
+        request_record_bodies
+          ~submitted_evidence_blob_of_yojson:context.submitted_evidence_blob_of_yojson
+          json
+      with
+      | Ok bodies ->
+        Ok
+          (List.fold_left
+             (fun references reference ->
+                Live_reference_set.add (Artifact reference) references)
+             Live_reference_set.empty
+             bodies)
+      | Error detail -> Error (Durable_source_parse_failed { path; line = 1; detail }))
 ;;
 
 let references_in_chat_operation_store ~mode ~ownership_root path =
@@ -1115,6 +1098,9 @@ type scope =
   ; config_keepers : entry list
   ; derived : derived_name list
   ; record_kind_is_receipt : string -> bool
+  ; official_envelope_recognizer : (string * Yojson.Safe.t) list -> bool
+  ; submitted_evidence_blob_of_yojson :
+      Yojson.Safe.t -> Tool_output.artifact_ref option
   }
 
 (* Where blob references live, as data. Every durable consumer writes under
@@ -1654,12 +1640,17 @@ let scan_live_references ~mode ~base_path ~scope =
            (Ok references)
   in
   let context =
-    { durable_context with record_kind_is_receipt = scope.record_kind_is_receipt }
+    { durable_context with
+      record_kind_is_receipt = scope.record_kind_is_receipt
+    ; official_envelope_recognizer = scope.official_envelope_recognizer
+    ; submitted_evidence_blob_of_yojson = scope.submitted_evidence_blob_of_yojson
+    }
   in
   let scan_source references = function
     | Tree_source root -> scan_directory (references_in_file ~mode ~context) root references
     | Payload_tree_source root -> scan_directory (references_in_payload_file ~mode) root references
-    | Request_records_source root -> scan_directory references_in_request_record root references
+    | Request_records_source root ->
+      scan_directory (references_in_request_record ~context) root references
     | Optional_file path ->
       (match Unix.lstat path with
        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok references

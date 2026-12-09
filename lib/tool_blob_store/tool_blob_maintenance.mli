@@ -245,6 +245,17 @@ type scope =
           excluded from the reference scan only for kinds this recognizes;
           an unrecognized kind keeps its payloads scanned (fail-closed:
           blobs stay live). *)
+  ; official_envelope_recognizer : (string * Yojson.Safe.t) list -> bool
+      (** Recognizes official-client context envelopes, injected by the
+          keeper layer that owns the codec schema because this library sits
+          below it. An unrecognized envelope keeps the generic scan. *)
+  ; submitted_evidence_blob_of_yojson :
+      Yojson.Safe.t -> Tool_output.artifact_ref option
+      (** Typed submitted-evidence decoder injected by the layer that owns
+          the snapshot vocabulary. It yields the stored-whole body reference
+          of an artifact-body item and [None] for every other item. [None]
+          pins nothing (fail-open only for records the typed decoder cannot
+          read, which its encoder never produces). *)
   }
 
 val dirname : string

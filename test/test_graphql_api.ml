@@ -4630,11 +4630,13 @@ run_id = "gql-patchbay-scope-bob"
         (has_substr ~needle:base_path msg)
   | None -> Alcotest.fail "expected sanitized stateError for mallory")
 
-(* Whether a jack can ring, as the rack reads it. A Gate rings its out.fire,
-   so the count-to-5 patch's [utility:still-counting.out.fire] is produced on
-   the utility and on the cable that starts from it. An add-on's output rings
-   only for an add-on the server runs: present, enabled, announcing it, and
-   one the reader may see. *)
+(* Whether a jack can ring, as the rack reads it. A Gate a ringing cable
+   triggers rings its out.fire, so the count-to-5 patch's
+   [utility:still-counting.out.fire] is produced on the utility and on the
+   cable that starts from it. An add-on's jack rings only for an add-on the
+   server runs: present under its own run id, enabled, one the reader may
+   see, and announcing the output or taking actions. Inside a patch an
+   action completes only when a cable of that patch asks for it. *)
 let test_patchbay_produced_counts_utility_outputs_and_installed_addons () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root =
@@ -4644,12 +4646,16 @@ let test_patchbay_produced_counts_utility_outputs_and_installed_addons () =
   let addons_dir = Filename.concat config_root "lane-addons" in
   mkdir_p patches_dir;
   Fs_compat.mkdir_p addons_dir;
-  let manifest_path = Filename.concat base_path "package.toml" in
-  write_raw manifest_path
-    {|id = "produced-pkg"
+  (* [acting] announces [report], keeps the exact output [grade] to itself,
+     names the action tool [lane_act] and exports [lookup]. [exporting]
+     announces [report] and exports [lookup] with no action tool, so every
+     act it is asked for is refused. *)
+  let package ~id ~contributions ~world =
+    Printf.sprintf
+      {|id = %S
 revision = "1"
 title = "Produced Fixture"
-contributions = ["observe"]
+contributions = [%s]
 image = "fixture/image"
 command = ["fixture"]
 [resources]
@@ -4657,9 +4663,38 @@ cpus = 0.5
 memory_bytes = 67108864
 pids = 16
 max_reply_bytes = 4096
+%s|}
+      id contributions world
+  in
+  write_raw
+    (Filename.concat base_path "grade.json")
+    {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}|};
+  let acting = Filename.concat base_path "acting.toml" in
+  write_raw acting
+    (package ~id:"acting-pkg" ~contributions:{|"observe", "act"|}
+       ~world:
+         (Printf.sprintf
+            {|[world]
+exact_protocol = %d
 [world.outputs.report]
 all_lanes = true
-|};
+[world.exact_outputs.grade]
+schema = "grade.json"
+[world.actions]
+tool = "lane_act"
+[world.tools]
+export = ["lookup"]
+|}
+            Lane_addon_types.exact_protocol));
+  let exporting = Filename.concat base_path "exporting.toml" in
+  write_raw exporting
+    (package ~id:"exporting-pkg" ~contributions:{|"observe"|}
+       ~world:
+         {|[world.outputs.report]
+all_lanes = true
+[world.tools]
+export = ["lookup"]
+|});
   (* Who may read a declaration follows its binding: one that reads two
      Keepers' Fusion runs reads as the operator's alone
      ([Lane_addon_runtime.declaration_desired_visibility]), and the runtime
@@ -4672,7 +4707,9 @@ all_lanes = true
   in
   register "gql-produced-guard-alice" "alice";
   register "gql-produced-guard-bob" "bob";
-  let declare ?(operator_only = false) ~id ~enabled () =
+  (* Each declaration runs under its own run id. *)
+  let declare ?(operator_only = false) ?(manifest_path = acting) ~id ~enabled ()
+      =
     let binding =
       if operator_only then
         {|[binding]
@@ -4693,25 +4730,26 @@ run_id = "gql-produced-guard-bob"
          {|id = %S
 enabled = %b
 operator_authority = %b
-run_id = "r1"
+run_id = %S
 manifest_path = %S
 %s|}
-         id enabled operator_only manifest_path binding)
+         id enabled operator_only ("run-" ^ id) manifest_path binding)
   in
   declare ~id:"reports" ~enabled:true ();
   declare ~id:"paused" ~enabled:false ();
   declare ~id:"guarded" ~enabled:true ~operator_only:true ();
+  declare ~id:"exporter" ~enabled:true ~manifest_path:exporting ();
   let cable ~id ~from ~to_ =
     Printf.sprintf
       "[[cables]]\nid = %S\nfrom = %S\nto = %S\nwake = \"now\"\n\
        when = \"any\"\nexclude_actor = false\n\n"
       id from to_
   in
-  let patch_head name =
+  let patch_head ?(operator_authority = false) name =
     Printf.sprintf
       "[patch]\nname = %S\ndescription = \"\"\nenabled = true\n\
-       operator_authority = false\n\n"
-      name
+       operator_authority = %b\n\n"
+      name operator_authority
   in
   write_raw
     (Filename.concat patches_dir "count-to-5.toml")
@@ -4724,13 +4762,34 @@ manifest_path = %S
   write_raw
     (Filename.concat patches_dir "addon-outputs.toml")
     (patch_head "Add-on outputs"
-    ^ cable ~id:"runs" ~from:"addon:r1/reports.out.report"
+    ^ cable ~id:"runs" ~from:"addon:run-reports/reports.out.report"
         ~to_:"keeper:c.in.inbox"
-    ^ cable ~id:"disabled" ~from:"addon:r1/paused.out.report"
+    ^ cable ~id:"exact" ~from:"addon:run-reports/reports.out.grade"
         ~to_:"keeper:c.in.inbox"
-    ^ cable ~id:"not-installed" ~from:"addon:r1/missing.out.report"
+    ^ cable ~id:"other-run" ~from:"addon:run-paused/reports.out.report"
         ~to_:"keeper:c.in.inbox"
-    ^ cable ~id:"operator-only" ~from:"addon:r1/guarded.out.report"
+    ^ cable ~id:"disabled" ~from:"addon:run-paused/paused.out.report"
+        ~to_:"keeper:c.in.inbox"
+    ^ cable ~id:"not-installed" ~from:"addon:run-missing/missing.out.report"
+        ~to_:"keeper:c.in.inbox"
+    ^ cable ~id:"operator-only" ~from:"addon:run-guarded/guarded.out.report"
+        ~to_:"keeper:c.in.inbox");
+  (* An in.act cable needs operator authority. [asker] never hears anything
+     here, so no cable closes a loop. *)
+  write_raw
+    (Filename.concat patches_dir "addon-actions.toml")
+    (patch_head ~operator_authority:true "Add-on actions"
+    ^ cable ~id:"ask-reports" ~from:"keeper:asker.out.turn_closed"
+        ~to_:"addon:run-reports/reports.in.act:publish"
+    ^ cable ~id:"completed" ~from:"addon:run-reports/reports.out.action_completed:publish"
+        ~to_:"keeper:c.in.inbox"
+    ^ cable ~id:"completed-unasked"
+        ~from:"addon:run-reports/reports.out.action_completed:archive"
+        ~to_:"keeper:c.in.inbox"
+    ^ cable ~id:"ask-exporter" ~from:"keeper:asker.out.turn_closed"
+        ~to_:"addon:run-exporter/exporter.in.act:lookup"
+    ^ cable ~id:"exporter-completed"
+        ~from:"addon:run-exporter/exporter.out.action_completed:lookup"
         ~to_:"keeper:c.in.inbox");
   let snapshot_for caller =
     exec_ok ~config ~caller
@@ -4739,7 +4798,9 @@ manifest_path = %S
        availableAddons { installationId outJacks { jack produced } } } }"
     |> gql_member "data" |> gql_member "patchbay"
   in
-  let snap = snapshot_for (make_admin_caller ~narrowing:Auth.Unnarrowed ()) in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let snap = snapshot_for admin in
   let patch_in snap id =
     match
       List.find_opt
@@ -4756,16 +4817,16 @@ manifest_path = %S
         (gql_string (gql_member "jack" row), gql_bool (gql_member "produced" row)))
       rows
   in
-  let cable_produced_in snap patch_id cable_id =
+  let cable_produced_in patch_row cable_id =
     match
       List.find_opt
         (fun row -> String.equal (gql_string (gql_member "id" row)) cable_id)
-        (gql_list (gql_member "cables" (patch_in snap patch_id)))
+        (gql_list (gql_member "cables" patch_row))
     with
     | Some row -> gql_bool (gql_member "fromJackProduced" row)
-    | None -> Alcotest.failf "cable %s is not in patch %s" cable_id patch_id
+    | None -> Alcotest.failf "cable %s is not in the patch" cable_id
   in
-  let cable_produced = cable_produced_in snap in
+  let cable_produced patch_id = cable_produced_in (patch patch_id) in
   let still_counting =
     match gql_list (gql_member "utilities" (patch "count-to-5")) with
     | [ utility ] -> utility
@@ -4782,28 +4843,34 @@ manifest_path = %S
   Alcotest.(check bool)
     "a cable from a Keeper's turn_closed is produced" true
     (cable_produced "count-to-5" "turn-to-gate");
-  Alcotest.(check bool)
-    "an output of an add-on the server runs is produced" true
-    (cable_produced "addon-outputs" "runs");
-  Alcotest.(check bool)
-    "an output of a disabled add-on is not produced" false
-    (cable_produced "addon-outputs" "disabled");
-  Alcotest.(check bool)
-    "an output of an add-on nobody installed is not produced" false
-    (cable_produced "addon-outputs" "not-installed");
-  Alcotest.(check bool)
-    "the operator sees an operator-only add-on's output as produced" true
-    (cable_produced "addon-outputs" "operator-only");
-  let worker_snap =
-    snapshot_for (make_worker_caller ~narrowing:Auth.Unnarrowed ())
-  in
+  List.iter
+    (fun (label, patch_id, cable_id, want) ->
+      Alcotest.(check bool) label want (cable_produced patch_id cable_id))
+    [
+      ("an output of an add-on the server runs is produced", "addon-outputs", "runs", true);
+      ("an exact output is not announced, so not produced", "addon-outputs", "exact", false);
+      ( "an installation named under another run id is not produced",
+        "addon-outputs", "other-run", false );
+      ("an output of a disabled add-on is not produced", "addon-outputs", "disabled", false);
+      ( "an output of an add-on nobody installed is not produced",
+        "addon-outputs", "not-installed", false );
+      ( "the operator sees an operator-only add-on's output as produced",
+        "addon-outputs", "operator-only", true );
+      ( "an action a cable asks of an add-on with an action tool completes",
+        "addon-actions", "completed", true );
+      ( "an action no cable of the patch asks for does not complete",
+        "addon-actions", "completed-unasked", false );
+      ( "an add-on with no action tool completes no action",
+        "addon-actions", "exporter-completed", false );
+    ];
+  let worker_snap = snapshot_for worker in
   Alcotest.(check bool)
     "a worker who cannot see that add-on reads its output as not produced"
     false
-    (cable_produced_in worker_snap "addon-outputs" "operator-only");
+    (cable_produced_in (patch_in worker_snap "addon-outputs") "operator-only");
   Alcotest.(check bool)
     "the worker still reads an add-on everyone sees as produced" true
-    (cable_produced_in worker_snap "addon-outputs" "runs");
+    (cable_produced_in (patch_in worker_snap "addon-outputs") "runs");
   let offered installation_id =
     match
       List.find_opt
@@ -4815,14 +4882,67 @@ manifest_path = %S
     | Some row -> jacks (gql_list (gql_member "outJacks" row))
     | None -> Alcotest.failf "add-on %s is not offered" installation_id
   in
+  (* Outside a patch no cable asks for an action yet, so any action of an
+     add-on with an action tool is offered as one that can complete. *)
   Alcotest.(check (list (pair string bool)))
-    "the add-on the server runs offers its jacks as produced"
-    [ ("addon:r1/reports.out.report", true); ("addon:r1/reports.out.all", true) ]
+    "the add-on the server runs offers its jacks as it announces and acts"
+    [
+      ("addon:run-reports/reports.out.grade", false);
+      ("addon:run-reports/reports.out.report", true);
+      ("addon:run-reports/reports.out.action_completed:lane_act", true);
+      ("addon:run-reports/reports.out.action_completed:lookup", true);
+      ("addon:run-reports/reports.out.all", true);
+    ]
     (offered "reports");
   Alcotest.(check (list (pair string bool)))
+    "an add-on that only exports tools offers no action as completing"
+    [
+      ("addon:run-exporter/exporter.out.report", true);
+      ("addon:run-exporter/exporter.out.action_completed:lookup", false);
+      ("addon:run-exporter/exporter.out.all", true);
+    ]
+    (offered "exporter");
+  Alcotest.(check (list (pair string bool)))
     "a disabled add-on offers its jacks as not produced"
-    [ ("addon:r1/paused.out.report", false); ("addon:r1/paused.out.all", false) ]
-    (offered "paused")
+    [
+      ("addon:run-paused/paused.out.grade", false);
+      ("addon:run-paused/paused.out.report", false);
+      ("addon:run-paused/paused.out.action_completed:lane_act", false);
+      ("addon:run-paused/paused.out.action_completed:lookup", false);
+      ("addon:run-paused/paused.out.all", false);
+    ]
+    (offered "paused");
+  (* An unsaved draft answers from the same narrowed declarations as the
+     snapshot, so the worker cannot learn through a draft that an add-on it
+     cannot see is installed. *)
+  let draft_produced caller =
+    exec_ok ~config ~caller
+      ~variables_json:
+        (`Assoc
+           [
+             ("patchId", `String "draft");
+             ( "toml",
+               `String
+                 (patch_head "Draft"
+                 ^ cable ~id:"guarded" ~from:"addon:run-guarded/guarded.out.report"
+                     ~to_:"keeper:c.in.inbox") );
+           ])
+      {|query($patchId: String!, $toml: String!) {
+          patchbayDraft(patchId: $patchId, toml: $toml) {
+            __typename
+            ... on PatchbayDraftView { patch { id cables { id fromJack fromJackProduced } } }
+            ... on PatchValidationFailure { reason }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "patchbayDraft" |> gql_member "patch"
+    |> fun patch_row -> cable_produced_in patch_row "guarded"
+  in
+  Alcotest.(check bool)
+    "the operator's draft reads the operator-only add-on's output as produced"
+    true (draft_produced admin);
+  Alcotest.(check bool)
+    "the worker's draft reads the same output as not produced" false
+    (draft_produced worker)
 
 let test_patchbay_cross_patch_cycle_enforcement () =
   with_workspace @@ fun ~base_path ~config ->

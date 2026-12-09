@@ -1510,7 +1510,7 @@ let woke_keepers effects =
     effects
 
 let empty_progress_json : Yojson.Safe.t =
-  `Assoc [ ("keepers", `List []); ("tasks", `List []) ]
+  `Assoc [ ("keepers", `List []); ("last_contents", `List []) ]
 
 let test_engine_dispatch_one_exclude_actor_and_work_stealing () =
   let builders = must_id "builders" in

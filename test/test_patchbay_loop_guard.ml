@@ -274,10 +274,12 @@ wake = "now"
   Alcotest.check names "a new revision approved again wakes lead" [ "lead" ]
     (woke fx4)
 
-let kept_task_rows st =
+let kept_rows st =
   Yojson.Safe.Util.(
     Patchbay_engine.state_to_yojson st
-    |> member "progress" |> member "tasks" |> to_list |> List.length)
+    |> member "progress" |> member "last_contents" |> to_list)
+
+let kept_task_rows st = List.length (kept_rows st)
 
 (* RFC-patchbay-stages §7.5 compares content per (Keeper, kind, ref id). A
    Board post id is new every time, so its content is counted and not kept;
@@ -298,6 +300,13 @@ let test_board_posts_always_count_and_ended_tasks_are_forgotten () =
   Alcotest.(check int) "Board posts keep no content row" 0 (kept_task_rows st2);
   let st3 = counted st2 ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
   Alcotest.(check int) "an open Task keeps its content row" 1 (kept_task_rows st3);
+  Alcotest.(check (list string)) "the row names its kind and ref id"
+    [ "task:task-1" ]
+    (List.map
+       (fun row ->
+         Yojson.Safe.Util.(
+           (member "kind" row |> to_string) ^ ":" ^ (member "ref_id" row |> to_string)))
+       (kept_rows st3));
   let st4 = Patchbay_engine.forget_task_progress st3 ~task_id:"task-1" in
   Alcotest.(check int) "an ended Task drops it" 0 (kept_task_rows st4);
   Alcotest.(check string) "forgetting keeps k's progress digest"
@@ -685,6 +694,42 @@ let test_the_decoder_refuses_waits_nothing_can_end () =
   refused "the same item queued twice" ~fragment:"duplicate item_id"
     (with_field "group_inboxes" queued_twice)
 
+(* A kept row carries its kind as a tag, so a kind added later reads without
+   a new state version. A kind whose content is never kept has no row. *)
+let test_a_kept_row_names_a_kind_that_keeps_content () =
+  let keeper_row =
+    `Assoc
+      [
+        ("keeper_name", `String "k");
+        ("digest", `String Patchbay_progress.empty_digest);
+      ]
+  in
+  let progress rows =
+    `Assoc [ ("keepers", `List [ keeper_row ]); ("last_contents", `List rows) ]
+  in
+  let row kind =
+    `Assoc
+      [
+        ("keeper_name", `String "k");
+        ("kind", `String kind);
+        ("ref_id", `String "x-1");
+        ("digest", `String "c1");
+      ]
+  in
+  (match Patchbay_progress.of_yojson (progress [ row "task" ]) with
+  | Ok _ -> ()
+  | Error msg -> Alcotest.failf "a task row was refused: %s" msg);
+  let refused label ~fragment json =
+    match Patchbay_progress.of_yojson json with
+    | Ok _ -> Alcotest.failf "%s: the row was accepted" label
+    | Error msg ->
+        if not (mentions ~fragment msg) then
+          Alcotest.failf "%s: refused for another reason: %s" label msg
+  in
+  refused "a Board post row" ~fragment:"never kept" (progress [ row "board_post" ]);
+  refused "an unknown kind" ~fragment:"unknown kind"
+    (progress [ row "goal_measurement" ])
+
 let test_state_v3_round_trip_and_v2_refusal () =
   let step = stepper tool_loop_patch in
   let st1, _ = step Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
@@ -753,5 +798,7 @@ let () =
             `Quick test_a_queued_wake_waits_on_the_member_who_takes_it;
           Alcotest.test_case "state v3 round trip, v2 refused" `Quick
             test_state_v3_round_trip_and_v2_refusal;
+          Alcotest.test_case "a kept row names a kind that keeps content"
+            `Quick test_a_kept_row_names_a_kind_that_keeps_content;
         ] );
     ]

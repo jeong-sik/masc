@@ -6,12 +6,13 @@
     not left before:
     [progress K := sha256 (progress K, kind, ref id, content digest)].
 
-    The content last counted is kept for each [(Keeper, Task id)], so the
-    same Task content sent again is not counted twice
+    The content last counted is kept for each [(Keeper, kind, ref id)], so
+    the same Task content sent again is not counted twice
     ({!Patchbay_wake_laws.progress_of}). A Board post is always counted and
     never kept: its id is new every time. A Task's entries go when the Task
     ends ({!forget_task}), so what is kept stays bounded by the Tasks still
-    open. *)
+    open. In the state file the kind is a tag in each kept row, so a kind
+    added later needs no new state version. *)
 
 (** What a Keeper left. *)
 type kind =
@@ -61,4 +62,5 @@ val to_yojson : t -> Yojson.Safe.t
 
 val of_yojson : Yojson.Safe.t -> (t, string) result
 (** Refuses unknown fields, duplicate keys, a digest that is not sha256 hex,
-    and a kept Task content whose Keeper has no digest. *)
+    an unknown kind, a kept content of a kind that is never kept (a Board
+    post), and a kept content whose Keeper has no digest. *)

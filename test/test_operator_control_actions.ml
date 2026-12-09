@@ -473,8 +473,9 @@ let test_operator_task_recovery_tool_is_strict_and_executes_exact_cas () =
     (Tool_result.is_success valid);
   Alcotest.(check string) "tool reports todo" "todo"
     Yojson.Safe.Util.(Tool_result.data valid |> member "status" |> to_string);
-  Alcotest.(check bool) "all projections observed" true
-    Yojson.Safe.Util.(Tool_result.data valid |> member "fully_observed" |> to_bool);
+  Alcotest.(check int) "no post-commit errors" 0
+    Yojson.Safe.Util.
+      (Tool_result.data valid |> member "post_commit_errors" |> to_list |> List.length);
   Alcotest.(check bool) "operator recovery audit recorded" true
     Yojson.Safe.Util.
       (Tool_result.data valid |> member "audit" |> member "recorded" |> to_bool);

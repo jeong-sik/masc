@@ -11,7 +11,7 @@
     for [running_count]); this module is the one place that knows both. *)
 
 type error =
-  | Not_measured of { status : string }
+  | Not_measured
       (** The snapshot holds a warming placeholder with no reading yet. *)
   | Scan_failed of Fleet_stream.degraded_reason
       (** The fleet section itself failed or timed out. *)

@@ -163,7 +163,6 @@ api-name = "claude-sonnet-5"
 max-context = 1000000
 tools-support = true
 streaming = true
-turn-timeout-s = 0
 
 [claude-selected."claude-sonnet-5"]
 

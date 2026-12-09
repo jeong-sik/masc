@@ -411,7 +411,6 @@ api-name = "claude-sonnet-5"
 max-context = 1000000
 tools-support = true
 streaming = true
-turn-timeout-s = 0
 
 [claude_code."claude-sonnet-5"]
 max-concurrent = 4
@@ -421,7 +420,6 @@ api-name = "claude-opus-5-5"
 max-context = 1000000
 tools-support = true
 streaming = true
-turn-timeout-s = 0
 
 [claude_code."claude-opus-5-5"]
 max-concurrent = 4

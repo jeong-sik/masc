@@ -61,7 +61,6 @@ api-name = "claude-sonnet-5"
 max-context = 200000
 tools-support = true
 streaming = true
-turn-timeout-s = 0
 [openrouter.fast]
 %s
 [openrouter.wide]

@@ -386,10 +386,12 @@ let history_unlocked path =
       | Some copies -> Some (c :: copies)) events in
   let id_counts = ref None in
   let* old, versions, opaque, complete_end, after_seq, folded =
-    Private_jsonl_scan.fold cold ~rows_per_read:128 ~init:([], By_seq.empty, live_opaque, 0, 0, None)
-      ~f:(fun (old, versions, opaque, _, after_seq, folded) ~at raw ->
+    Private_jsonl_scan.fold_decoded cold ~rows_per_read:128
+      ~decode:(fun ~at raw -> at, raw, cold_row raw)
+      ~init:([], By_seq.empty, live_opaque, 0, 0, None)
+      ~f:(fun (old, versions, opaque, _, after_seq, folded) (at, raw, row) ->
         let next = at + String.length raw + 1 in
-        match cold_row raw with
+        match row with
         | Invalid -> old, versions, remember_raw ~origin:Cold_archive ~at ~after_seq raw opaque, next, after_seq, folded
         | Opaque marker -> old, versions, Opaque_rows.add marker opaque, next, after_seq, folded
         | Detail c -> old, add_change versions c, opaque, next, max after_seq c.seq, folded

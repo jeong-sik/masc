@@ -96,8 +96,10 @@ type scanned =
 let scan_window_rows = 64
 
 let fold_with_raw path ~init ~f =
-  Private_jsonl_scan.fold path ~rows_per_read:scan_window_rows ~init ~f:(fun acc ~at row ->
-    f acc { at; line = decode row } row)
+  Private_jsonl_scan.fold_decoded path ~rows_per_read:scan_window_rows
+    ~decode:(fun ~at row -> { at; line = decode row }, row)
+    ~init
+    ~f:(fun acc (scanned, row) -> f acc scanned row)
 ;;
 
 let fold path ~init ~f =

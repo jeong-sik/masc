@@ -14,7 +14,8 @@ val script : answer_units:int -> string
     the entries of its answer within [answer_units] UTF-16 units of JSON. *)
 
 type kind = Console | Javascript
-type entry = { kind : kind; level : string; text : string; text_cut : bool; timestamp : int }
+type level = Lvl_log | Lvl_info | Lvl_warning | Lvl_error | Lvl_debug
+type entry = { kind : kind; level : level; text : string; text_cut : bool; timestamp : int }
 type hiding = Restored of { off_ms : int } | Left_off of { off_ms : int; error : string }
 type read = { entries : entry list; dropped : int; malformed : int; last_malformed : string option; hiding : hiding }
 

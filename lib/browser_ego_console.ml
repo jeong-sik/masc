@@ -121,7 +121,8 @@ let script ~answer_units =
   String.concat "\n" ["const mascConsoleRules = " ^ Yojson.Safe.to_string (rules ~answer_units) ^ ";"; read_source]
 
 type kind = Console | Javascript
-type entry = { kind : kind; level : string; text : string; text_cut : bool; timestamp : int }
+type level = Lvl_log | Lvl_info | Lvl_warning | Lvl_error | Lvl_debug
+type entry = { kind : kind; level : level; text : string; text_cut : bool; timestamp : int }
 type hiding = Restored of { off_ms : int } | Left_off of { off_ms : int; error : string }
 type read = { entries : entry list; dropped : int; malformed : int; last_malformed : string option; hiding : hiding }
 
@@ -133,16 +134,35 @@ let fields_are expected fields =
 
 let kind_to_wire = function Console -> "console" | Javascript -> "javascript"
 
+let level_to_wire = function
+  | Lvl_log -> "log"
+  | Lvl_info -> "info"
+  | Lvl_warning -> "warning"
+  | Lvl_error -> "error"
+  | Lvl_debug -> "debug"
+
+let level_of_wire = function
+  | "log" -> Some Lvl_log
+  | "info" -> Some Lvl_info
+  | "warning" -> Some Lvl_warning
+  | "error" -> Some Lvl_error
+  | "debug" -> Some Lvl_debug
+  | _ -> None
+
 let entry_of = function
   | `Assoc fields when fields_are ["type";"level";"text";"textCut";"timestamp"] fields ->
     (match List.assoc "type" fields, List.assoc "level" fields, List.assoc "text" fields,
            List.assoc "textCut" fields, List.assoc "timestamp" fields with
-     | `String kind, `String level, `String text, `Bool text_cut, `Int timestamp
-       when level <> "" && timestamp >= 0 && String.length text <= text_bytes_limit && String.is_valid_utf_8 text ->
-       (match kind, level with
-        | "console", _ -> Ok {kind = Console; level; text; text_cut; timestamp}
-        | "javascript", "error" -> Ok {kind = Javascript; level; text; text_cut; timestamp}
-        | _ -> shape "a console entry kind")
+     | `String kind, `String level_raw, `String text, `Bool text_cut, `Int timestamp
+       when timestamp >= 0 && String.length text <= text_bytes_limit && String.is_valid_utf_8 text ->
+       (match level_of_wire level_raw with
+        | None -> shape "a console entry kind"
+        | Some level ->
+          if String.equal kind "console" then
+            Ok {kind = Console; level; text; text_cut; timestamp}
+          else if String.equal kind "javascript" && level = Lvl_error then
+            Ok {kind = Javascript; level; text; text_cut; timestamp}
+          else shape "a console entry kind")
      | _ -> shape "a console entry")
   | _ -> shape "a console entry"
 
@@ -180,7 +200,7 @@ let left_off_note =
    it comes back with the next console read or when the ego SDK process ends (sdkProcessStartedAt changes)"
 
 let entry_json {kind; level; text; text_cut; timestamp} =
-  `Assoc ["type",`String (kind_to_wire kind);"level",`String level;"text",`String text;
+  `Assoc ["type",`String (kind_to_wire kind);"level",`String (level_to_wire level);"text",`String text;
           "textCut",`Bool text_cut;"timestamp",`Int timestamp]
 
 let hiding_json = function

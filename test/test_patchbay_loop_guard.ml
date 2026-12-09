@@ -141,6 +141,8 @@ let test_progress_before_the_event_keeps_looping () =
   let _, fx6 = step st6 (tool_succeeded ~n:4 ~keeper:"k") in
   Alcotest.check names "changed content wakes k" [ "k" ] (woke fx6)
 
+(* The Join loop of cable RFC §6.2-5, as written there: both slots carry
+   c's turn_closed (subject c), one of them through the Gate check. *)
 let test_two_turn_closed_branches_join_into_the_same_keeper () =
   let patch =
     parse_patch ~id:"join-loop"
@@ -153,14 +155,24 @@ id = "pair"
 kind = "join"
 slots = ["a", "b"]
 
+[[utilities]]
+id = "check"
+kind = "gate"
+gate = "approval_clear"
+
 [[cables]]
 id = "closed-a"
 from = "keeper:c.out.turn_closed"
 to = "utility:pair.in.slot:a"
 
 [[cables]]
-id = "closed-b"
+id = "closed-check"
 from = "keeper:c.out.turn_closed"
+to = "utility:check.in.trigger"
+
+[[cables]]
+id = "check-b"
+from = "utility:check.out.fire"
 to = "utility:pair.in.slot:b"
 
 [[cables]]
@@ -182,6 +194,119 @@ wake = "now"
   let st4 = counted (started st3 "c") ~keeper:"c" ~task:"task-9" ~content:"rev-1" in
   let _, fx4 = step st4 (turn_closed ~n:4 ~keeper:"c") in
   Alcotest.check names "progress releases the pair into c again" [ "c" ] (woke fx4)
+
+let task_submitted ~n ~task ~rev =
+  Patchbay_producer.envelope
+    (Patchbay_producer.Task_moved
+       {
+         event_id = Printf.sprintf "submit-%d" n;
+         task_id = task;
+         move = Patchbay_producer.Submitted;
+         revision_digest = rev;
+         actor = Some "author";
+       })
+
+let approved ~n ~task ~verification =
+  Patchbay_producer.envelope
+    (Patchbay_producer.Verdict_given
+       {
+         event_id = Printf.sprintf "verdict-%d" n;
+         task_id = task;
+         verification_id = verification;
+         verdict = Patchbay_signal.Verdict_approved;
+         producer = Some "author";
+         actor = Some "verifier";
+       })
+
+(* Cable RFC §6.2-5: a Join that several events meet in is built from events
+   with one subject, such as one Task's task_submitted and verdict_approved. *)
+let test_a_join_of_one_tasks_submit_and_approval () =
+  let patch =
+    parse_patch ~id:"submit-approve"
+      {|
+[patch]
+name = "Submit and approve"
+
+[[utilities]]
+id = "pair"
+kind = "join"
+slots = ["submitted", "approved"]
+
+[[cables]]
+id = "submitted-in"
+from = "domain:tasks.out.task_submitted"
+to = "utility:pair.in.slot:submitted"
+
+[[cables]]
+id = "approved-in"
+from = "domain:verifier.out.verdict_approved"
+to = "utility:pair.in.slot:approved"
+
+[[cables]]
+id = "pair-to-lead"
+from = "utility:pair.out.fire"
+to = "keeper:lead.in.inbox"
+wake = "now"
+|}
+  in
+  let step = stepper patch in
+  let pair st ~n ~task ~rev ~verification =
+    let st, fx1 = step st (task_submitted ~n ~task ~rev) in
+    let st, fx2 = step st (approved ~n ~task ~verification) in
+    (st, fx1 @ fx2)
+  in
+  let st1, fx1 =
+    pair Patchbay_engine.empty_state ~n:1 ~task:"task-1" ~rev:"r1"
+      ~verification:"v1"
+  in
+  Alcotest.check names "task-1 submitted and approved wakes lead" [ "lead" ]
+    (woke fx1);
+  let st2, fx2 = pair st1 ~n:2 ~task:"task-2" ~rev:"r1" ~verification:"v2" in
+  Alcotest.check names "task-2 wakes lead too: another subject, another hold"
+    [ "lead" ] (woke fx2);
+  let st3, fx3 =
+    pair (started st2 "lead") ~n:3 ~task:"task-1" ~rev:"r1" ~verification:"v1"
+  in
+  Alcotest.check names "the same pair again stalls at keeper:lead"
+    [ "keeper:lead" ] (stalls fx3);
+  Alcotest.check names "and wakes nobody" [] (woke fx3);
+  let _, fx4 = pair st3 ~n:4 ~task:"task-1" ~rev:"r2" ~verification:"v3" in
+  Alcotest.check names "a new revision approved again wakes lead" [ "lead" ]
+    (woke fx4)
+
+let kept_task_rows st =
+  Yojson.Safe.Util.(
+    Patchbay_engine.state_to_yojson st
+    |> member "progress" |> member "tasks" |> to_list |> List.length)
+
+(* RFC-patchbay-stages §7.5 compares content per (Keeper, kind, ref id). A
+   Board post id is new every time, so its content is counted and not kept;
+   a Task's content is kept until the Task ends. *)
+let test_board_posts_always_count_and_ended_tasks_are_forgotten () =
+  let post st ~id ~content =
+    match
+      Patchbay_engine.record_progress st ~keeper_name:"k"
+        ~kind:Patchbay_progress.Board_post ~ref_id:id ~content_digest:content
+    with
+    | Ok (st', Patchbay_wake_laws.Count_progress) -> st'
+    | Ok (_, Patchbay_wake_laws.Skip_progress) ->
+        Alcotest.failf "post %s was not counted" id
+    | Error msg -> Alcotest.failf "record_progress failed: %s" msg
+  in
+  let st1 = post Patchbay_engine.empty_state ~id:"post-1" ~content:"c1" in
+  let st2 = post st1 ~id:"post-1" ~content:"c1" in
+  Alcotest.(check int) "Board posts keep no content row" 0 (kept_task_rows st2);
+  let st3 = counted st2 ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
+  Alcotest.(check int) "an open Task keeps its content row" 1 (kept_task_rows st3);
+  let st4 = Patchbay_engine.forget_task_progress st3 ~task_id:"task-1" in
+  Alcotest.(check int) "an ended Task drops it" 0 (kept_task_rows st4);
+  Alcotest.(check string) "forgetting keeps k's progress digest"
+    (Yojson.Safe.to_string
+       (Yojson.Safe.Util.member "progress" (Patchbay_engine.state_to_yojson st3)
+       |> Yojson.Safe.Util.member "keepers"))
+    (Yojson.Safe.to_string
+       (Yojson.Safe.Util.member "progress" (Patchbay_engine.state_to_yojson st4)
+       |> Yojson.Safe.Util.member "keepers"))
 
 let test_count_to_five_through_a_gate () =
   let patch =
@@ -449,6 +574,10 @@ let () =
             test_progress_before_the_event_keeps_looping;
           Alcotest.test_case "two turn_closed branches join into one Keeper" `Quick
             test_two_turn_closed_branches_join_into_the_same_keeper;
+          Alcotest.test_case "a Join of one Task's submit and approval" `Quick
+            test_a_join_of_one_tasks_submit_and_approval;
+          Alcotest.test_case "Board posts count, ended Tasks are forgotten"
+            `Quick test_board_posts_always_count_and_ended_tasks_are_forgotten;
           Alcotest.test_case "count to five through a gate" `Quick
             test_count_to_five_through_a_gate;
           Alcotest.test_case "a pending wake coalesces" `Quick

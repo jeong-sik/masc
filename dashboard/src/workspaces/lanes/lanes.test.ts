@@ -41,6 +41,8 @@ import { resetAiCoverSessionForTest } from './lane-head-tile'
 import {
   LANE_ARCHETYPE_META,
   LANE_HEAD_OVERRIDES_STORAGE_KEY,
+  laneMemberKeys,
+  loadLaneHeadOverrides,
   resolveWorkflowLaneIdentity,
   withLaneHeadPick,
   type LaneHeadOverrideMap,
@@ -2011,25 +2013,46 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
 
 describe('a kind picked on a card stays with its lane', () => {
   // Lanes drawn from Keepers' Tasks and the Goals they serve, as the list draws them.
-  const lanesOf = (tasks: readonly TaskItem[], goals: readonly GoalItem[], keepers: readonly string[]) =>
+  const lanesOf = (
+    tasks: readonly TaskItem[],
+    goals: readonly GoalItem[],
+    keepers: readonly string[],
+    schedules: readonly ScheduleRow[] = [],
+  ) =>
     buildWorkflowLanes({
       rack: null,
       subscriptions: null,
-      schedules: [],
+      schedules,
       keepers: keepers.map((name) => makeKeeper(name)),
       goals,
       tasks,
     }).lanes
-  const laneOf = (lanes: ReturnType<typeof lanesOf>, keeper: string) =>
+  type Lane = ReturnType<typeof lanesOf>[number]
+  const laneOf = (lanes: readonly Lane[], keeper: string) =>
     lanes.find((lane) => lane.keepers.some((k) => k.name === keeper))!
-  const kindOf = (overrides: LaneHeadOverrideMap, lane: ReturnType<typeof laneOf>) =>
-    resolveWorkflowLaneIdentity(lane, { overrides }).archetype
+  const pickOn = (overrides: LaneHeadOverrideMap, lane: Lane) => {
+    const identity = resolveWorkflowLaneIdentity(lane, { overrides })
+    return { archetype: identity.archetype, cover: identity.cover }
+  }
+  const kindOf = (overrides: LaneHeadOverrideMap, lane: Lane) => pickOn(overrides, lane).archetype
+  const goals = [makeGoal('g-1', 'Launch')]
+  // k-a serves g-1 and k-b works alone, or both serve g-1 as one lane.
+  const apart = () => lanesOf(
+    [makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'), makeTask('t-2', 'Docs', 'InProgress', 'k-b', null)],
+    goals,
+    ['k-a', 'k-b'],
+  )
+  const joined = () => laneOf(lanesOf(
+    [makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'), makeTask('t-2', 'Docs', 'InProgress', 'k-b', 'g-1')],
+    goals,
+    ['k-a', 'k-b'],
+  ), 'k-a')
 
   it('keeps a pick when a Goal joins the lane or the order of its Goals changes, though the lane id moves', () => {
     const alone = laneOf(lanesOf([makeTask('t-1', 'Ship', 'InProgress', 'k-a', null)], [], ['k-a']), 'k-a')
-    const picked = withLaneHeadPick({}, alone, () => ({ archetype: 'watch' }))
+    const picked = withLaneHeadPick({}, alone, { archetype: 'watch' })
 
-    const withGoal = laneOf(lanesOf([makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1')], [makeGoal('g-1', 'Launch')], ['k-a']), 'k-a')
+    const withGoal = laneOf(lanesOf([makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1')], goals, ['k-a']), 'k-a')
     expect([alone.id, withGoal.id]).toEqual(['lane:keeper:k-a', 'lane:goal:g-1'])
     expect(kindOf(picked, withGoal)).toBe('watch')
 
@@ -2042,42 +2065,62 @@ describe('a kind picked on a card stays with its lane', () => {
     const before = laneOf(twoGoals('g-1'), 'k-a')
     const after = laneOf(twoGoals('g-2'), 'k-a')
     expect([before.id, after.id]).toEqual(['lane:goal:g-1', 'lane:goal:g-2'])
-    expect(kindOf(withLaneHeadPick({}, before, () => ({ archetype: 'pipeline' })), after)).toBe('pipeline')
+    expect(kindOf(withLaneHeadPick({}, before, { archetype: 'pipeline' }), after)).toBe('pipeline')
   })
 
-  it('shows the first member\'s pick when lanes join, keeps a new pick on both after they part, and clears it from every member', () => {
-    const goals = [makeGoal('g-1', 'Launch')]
-    const apart = lanesOf(
-      [makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'), makeTask('t-2', 'Docs', 'InProgress', 'k-b', null)],
-      goals,
-      ['k-a', 'k-b'],
-    )
-    let overrides = withLaneHeadPick({}, laneOf(apart, 'k-a'), () => ({ archetype: 'goal' }))
-    overrides = withLaneHeadPick(overrides, laneOf(apart, 'k-b'), () => ({ archetype: 'watch' }))
+  it('shows the latest pick when lanes join and keeps a pick made on the joined lane on both parts', () => {
+    let overrides = withLaneHeadPick({}, laneOf(apart(), 'k-a'), { archetype: 'goal' })
+    overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-b'), { archetype: 'watch' })
+    expect(joined().keepers.map((k) => k.name)).toEqual(['k-a', 'k-b'])
+    expect(kindOf(overrides, joined())).toBe('watch')
 
-    // k-b takes a Task of the same Goal: one lane, and its first member (the Goal) decides.
-    const joined = laneOf(lanesOf(
-      [makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'), makeTask('t-2', 'Docs', 'InProgress', 'k-b', 'g-1')],
-      goals,
-      ['k-a', 'k-b'],
-    ), 'k-a')
-    expect(joined.keepers.map((k) => k.name)).toEqual(['k-a', 'k-b'])
-    expect(kindOf(overrides, joined)).toBe('goal')
-
-    // A pick on the joined lane is saved on every member, so each part keeps it after they part.
-    overrides = withLaneHeadPick(overrides, joined, () => ({ archetype: 'solo' }))
-    expect(kindOf(overrides, laneOf(apart, 'k-a'))).toBe('solo')
-    expect(kindOf(overrides, laneOf(apart, 'k-b'))).toBe('solo')
-
-    // Picking nothing clears every member, so no part brings an older pick back.
-    overrides = withLaneHeadPick(overrides, joined, () => null)
-    expect(overrides).toEqual({})
-    expect(kindOf(overrides, laneOf(apart, 'k-b'))).toBeNull()
+    overrides = withLaneHeadPick(overrides, joined(), { archetype: 'solo' })
+    expect(kindOf(overrides, laneOf(apart(), 'k-a'))).toBe('solo')
+    expect(kindOf(overrides, laneOf(apart(), 'k-b'))).toBe('solo')
   })
 
-  it('reads a pick saved under one member before this change, and never one saved under a group', () => {
-    const lane = laneOf(lanesOf([makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1')], [makeGoal('g-1', 'Launch')], ['k-a']), 'k-a')
+  it('does not bring back a pick that was cleared or replaced while a member was away', () => {
+    // Picked on the joined lane; k-b works apart for a while and the person clears the kind on its lane.
+    // Back in the joined lane, the Goal and k-a still hold the older pick: the later clearing wins.
+    let overrides = withLaneHeadPick({}, joined(), { archetype: 'watch' })
+    overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-b'), { archetype: null })
+    expect(kindOf(overrides, laneOf(apart(), 'k-b'))).toBeNull()
+    expect(kindOf(overrides, joined())).toBeNull()
+
+    // The same when another kind is picked on k-b's lane while it works apart.
+    overrides = withLaneHeadPick(overrides, joined(), { archetype: 'watch' })
+    overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-b'), { archetype: 'pipeline' })
+    expect(kindOf(overrides, joined())).toBe('pipeline')
+  })
+
+  it('keeps a cover picked on one lane when the kind is picked on the lane it joins', () => {
+    let overrides = withLaneHeadPick({}, laneOf(apart(), 'k-b'), { cover: 'music-studio' })
+    overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-a'), { archetype: 'goal' })
+    expect(pickOn(overrides, joined())).toEqual({ archetype: 'goal', cover: 'music-studio' })
+
+    overrides = withLaneHeadPick(overrides, joined(), { archetype: 'pipeline' })
+    expect(pickOn(overrides, joined())).toEqual({ archetype: 'pipeline', cover: 'music-studio' })
+    // Going back to the automatic head clears both on every member.
+    overrides = withLaneHeadPick(overrides, joined(), { archetype: null, cover: null })
+    expect(pickOn(overrides, laneOf(apart(), 'k-b'))).toEqual({ archetype: null, cover: null })
+  })
+
+  it('saves a pick under the schedules of a lane too, so a lane made of a schedule has a member to keep it', () => {
+    const ping = makeSchedule('s-ping', { kind: 'keeper', keeper: 'k-late', message: 'ping', title: '아침 점검', urgency: null, delivery: null, watch: null })
+    expect(laneMemberKeys(laneOf(lanesOf([], [], [], [ping]), 'k-late'))).toEqual(['keeper:k-late', 'sched:s-ping'])
+    const sweep = makeSchedule('s-sweep', { kind: 'lane', installation: 'observer', action: {} }, 'running')
+    const scheduleOnly = lanesOf([], [], [], [sweep])[0]!
+    expect(scheduleOnly.keepers).toEqual([])
+    expect(laneMemberKeys(scheduleOnly)).toEqual(['sched:s-sweep'])
+    expect(Object.keys(withLaneHeadPick({}, scheduleOnly, { archetype: 'watch' }))).toEqual(['sched:s-sweep'])
+  })
+
+  it('reads picks saved before this change under a member or the card id, and never one saved under a group', () => {
+    const lane = laneOf(lanesOf([makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1')], goals, ['k-a']), 'k-a')
     expect(kindOf({ 'keeper:k-a': { archetype: 'watch' } }, lane)).toBe('watch')
+    expect(kindOf({ [lane.id]: { archetype: 'solo' } }, lane)).toBe('solo')
+    // A pick made now beats one saved before picks were ordered.
+    expect(kindOf(withLaneHeadPick({ 'keeper:k-a': { archetype: 'watch' } }, lane, { archetype: 'goal' }), lane)).toBe('goal')
     // Two lanes can share a group, so a group key would show one lane's pick on another.
     const grouped = buildWorkflowLanes({
       rack: null,
@@ -5012,6 +5055,7 @@ describe('WorkflowsTab DOM integration', () => {
 
   it('never triggers Mutation.generateLaneCover automatically when opening Lanes or returning from Patchbay with aiCoverAvailable', async () => {
     resetAiCoverSessionForTest()
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-ai-cover' })
     const attUrl = `/api/v1/attachments/att_${'c'.repeat(64)}`
     let patchbayQueryCalls = 0
@@ -5149,6 +5193,14 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       expect(generateLaneCoverCalls).toBe(1)
     })
+    // The cover is saved under every member of the card, so it stays when one of them leaves the lane.
+    await waitFor(() => {
+      expect(loadLaneHeadOverrides('default')).toMatchObject({
+        'goal:g-flag': { cover: attUrl },
+        'keeper:k-fast': { cover: attUrl },
+      })
+    })
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
   })
 
   it('shows a lane kind only after a person picks it, under one name in the pill, the filter and the popover', async () => {

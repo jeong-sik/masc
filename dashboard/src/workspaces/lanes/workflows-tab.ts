@@ -122,7 +122,7 @@ import {
   saveLaneHeadOverrides,
   withLaneHeadPick,
   type LaneArchetype,
-  type LaneHeadOverride,
+  type LaneHeadPickChange,
   type LaneHeadOverrideMap,
   type ResolvedLaneIdentity,
 } from './lane-identity'
@@ -311,10 +311,7 @@ interface WorkflowsTabBoardState {
   readonly openHeadEditorId: string | null
   readonly setOpenHeadEditorId: Dispatch<SetStateAction<string | null>>
   readonly headOverrides: LaneHeadOverrideMap
-  readonly updateLaneHeadPick: (
-    card: WorkflowLaneCard,
-    updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null,
-  ) => void
+  readonly updateLaneHeadPick: (card: WorkflowLaneCard, change: LaneHeadPickChange) => void
   readonly knownPatchbay: {
     readonly patches: readonly LanePatchLink[]
     readonly aiCoverAvailable: boolean
@@ -1075,9 +1072,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   }, [viewMode, isMember, knownPatchbayLoaded, epoch])
 
   const updateLaneHeadPick = useCallback(
-    (card: WorkflowLaneCard, updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null) => {
+    (card: WorkflowLaneCard, change: LaneHeadPickChange) => {
       setHeadOverrides((prev) => {
-        const nextMap = withLaneHeadPick(prev, card, updater)
+        const nextMap = withLaneHeadPick(prev, card, change)
         saveLaneHeadOverrides(workspaceId, nextMap)
         return nextMap
       })
@@ -1124,10 +1121,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       if (res.ok && res.value.kind === 'generated') {
         const url = res.value.coverUrl
         // The cover goes to the members the card had when the person asked for it.
-        const nextMap = withLaneHeadPick(loadLaneHeadOverrides(targetWorkspaceId), card, (prev) => ({
-          ...(prev?.archetype !== undefined ? { archetype: prev.archetype } : {}),
-          cover: url,
-        }))
+        const nextMap = withLaneHeadPick(loadLaneHeadOverrides(targetWorkspaceId), card, { cover: url })
         saveLaneHeadOverrides(targetWorkspaceId, nextMap)
         if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
         setAiGeneratingLaneId(null)
@@ -2801,22 +2795,9 @@ function WorkflowsTabBoard(
             onGenerateAiCover=${patchbayTransport.generateLaneCover !== undefined
               ? () => { void handleGenerateLaneAiCover(card, identity) }
               : undefined}
-            onSelectArchetype=${(nextArch: LaneArchetype | null) =>
-              updateLaneHeadPick(card, (prev) => {
-                const next: { archetype?: LaneArchetype; cover?: string } = {}
-                if (prev?.cover !== undefined) next.cover = prev.cover
-                if (nextArch !== null) next.archetype = nextArch
-                return Object.keys(next).length > 0 ? next : null
-              })}
-            onSelectCover=${(nextCover: string | null) =>
-              updateLaneHeadPick(card, (prev) => {
-                const next: { archetype?: LaneArchetype; cover?: string } = {}
-                if (prev?.archetype !== undefined) next.archetype = prev.archetype
-                if (nextCover === null) return Object.keys(next).length > 0 ? next : null
-                next.cover = nextCover
-                return next
-              })}
-            onResetAuto=${() => updateLaneHeadPick(card, () => null)}
+            onSelectArchetype=${(nextArch: LaneArchetype | null) => updateLaneHeadPick(card, { archetype: nextArch })}
+            onSelectCover=${(nextCover: string | null) => updateLaneHeadPick(card, { cover: nextCover })}
+            onResetAuto=${() => updateLaneHeadPick(card, { archetype: null, cover: null })}
             onClose=${() => setOpenHeadEditorId(null)}
           />
         `}

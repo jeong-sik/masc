@@ -3437,7 +3437,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
 
     // The kind picked for a card does not change its size.
     const picked = resolveWorkflowLaneIdentity(staleBacklog, {
-      overrides: withLaneHeadPick({}, staleBacklog, () => ({ archetype: 'goal' })),
+      overrides: withLaneHeadPick({}, staleBacklog, { archetype: 'goal' }),
     })
     expect(picked.archetype).toBe('goal')
     expect(picked.tier).toBe('slim')
@@ -3527,7 +3527,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
 
     // The picked value is the only one shown, and it shows under its one name.
     const picked = resolveWorkflowLaneIdentity(twoTeams, {
-      overrides: withLaneHeadPick({}, twoTeams, () => ({ archetype: 'solo' })),
+      overrides: withLaneHeadPick({}, twoTeams, { archetype: 'solo' }),
     })
     expect(picked.archetype).toBe('solo')
     // Four kinds, four names, no cover shares one, and a preset category named after a kind uses that kind's name.
@@ -4116,7 +4116,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       {
         card: laneB,
         identity: resolveWorkflowLaneIdentity(laneB, {
-          overrides: withLaneHeadPick({}, laneB, () => ({ cover: 'it-studio' })),
+          overrides: withLaneHeadPick({}, laneB, { cover: 'it-studio' }),
         }),
       },
     ]

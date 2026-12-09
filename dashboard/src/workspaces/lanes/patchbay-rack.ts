@@ -147,6 +147,7 @@ import {
   type SignalWave,
 } from './patchbay-signal-flow'
 import type { StageRoster } from './patchbay-stage-keepers'
+import type { SeatOccupant } from './patchbay-stage-reseat'
 import { PatchbayStageView } from './patchbay-stage-view'
 import './patchbay.css'
 
@@ -3250,6 +3251,27 @@ export function PatchbayRack(props: PatchbayRackProps) {
     onOpenLane: props.onOpenLane,
   }
 
+  // Who can take a seat on the stages: the Keepers the server has a profile
+  // for, and the groups, under the names their cards carry. Undefined while
+  // the snapshot does not say which Keepers there are: no card is then called
+  // an empty seat.
+  const groupLabel = (group: PatchbayGroup): string => {
+    const name = groupNameById.get(group.id) ?? group.id
+    // Two groups of one name are told apart by their ids.
+    return groups.some((other) => other.id !== group.id && groupNameById.get(other.id) === name) ? `${name} (${group.id})` : name
+  }
+  const seatOccupants: readonly SeatOccupant[] | undefined =
+    keepersWithProfile === null
+      ? undefined
+      : [
+          ...[...keepersWithProfile].map((name) => ({
+            address: moduleAddrKey({ kind: 'keeper', name }),
+            label: name,
+            kind: 'keeper' as const,
+          })),
+          ...groups.map((g) => ({ address: groupAddressOf(g), label: groupLabel(g), kind: 'group' as const })),
+        ]
+
   const renderGroupStrip = (group: PatchbayGroup) => {
     const key = `group:${group.id}`
     const isExpanded = expandedStrips.has(key)
@@ -5254,6 +5276,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
           dock=${transport.dock}
           dockTargets=${transport.dockTargets}
           roster=${stageRoster}
+          reseat=${transport.reseat}
+          seatOccupants=${seatOccupants}
           connectBlockedReason=${editBlockedReason
             ?? (activePreset !== null
               ? '프리셋 미리보기에서는 선반에서 이어요.'

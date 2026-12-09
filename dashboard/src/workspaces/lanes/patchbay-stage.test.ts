@@ -740,6 +740,21 @@ describe('PatchbayStageView', () => {
     expect(container.querySelector('button[data-testid^="pb-stage-drop-"]')).toBeNull()
     await dockCalls[0]!.answer(ok({ kind: 'docked', patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), focusModule: null }))
     expect(onDocked).not.toHaveBeenCalled()
+
+    // The first document comes back as the same object, as when a preview
+    // ends: what was held over it is not held again, and its drop is not taken.
+    const first = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)
+    await view.rerender({ patch: first, ...docking })
+    await click('pb-stage-link-keeper:a')
+    await targetCalls[1]!.answer(ok({ kind: 'checked', checks: [TAKES, TAKES, TAKES, TAKES] }))
+    await click('pb-stage-drop-keeper:b')
+    await view.rerender({ patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), ...docking })
+    await view.rerender({ patch: first, ...docking })
+    expect(q('pb-stage-held')).toBeNull()
+    expect(container.querySelectorAll('[data-testid^="pb-stage-link-"]')).toHaveLength(4)
+    expect(dockCalls[1]!.signal.aborted).toBe(true)
+    await dockCalls[1]!.answer(ok({ kind: 'docked', patch: first, focusModule: null }))
+    expect(onDocked).not.toHaveBeenCalled()
   })
 
   /* ── Putting a module on the rack, and moving a card ─────────────── */

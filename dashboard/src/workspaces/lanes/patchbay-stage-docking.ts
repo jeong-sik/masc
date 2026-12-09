@@ -135,7 +135,17 @@ export function useStageDocking(args: StageDockingArgs): StageDocking {
   const [askedDrop, setAsked] = useState<AskedDrop | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const requestRef = useRef<AbortController | null>(null)
-  useEffect(() => () => requestRef.current?.abort(), [])
+  // What is carried belongs to one patch. When the patch changes, and when
+  // the stages leave the screen, it is put down and the answer on its way is
+  // not taken: the same patch coming back does not bring it back.
+  useEffect(
+    () => () => {
+      requestRef.current?.abort()
+      setHeld(null)
+      setAsked(null)
+    },
+    [patch],
+  )
   const latestPatchRef = useRef(patch)
   latestPatchRef.current = patch
 

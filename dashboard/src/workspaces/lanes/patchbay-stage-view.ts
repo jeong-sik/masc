@@ -7,7 +7,7 @@
  * from the answer, so this file holds no copy of the layout rules.
  */
 
-import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { html } from '../../lib/html'
 import { shortJackLabel, shortPortLabel, type PatchbayPatch } from './patchbay-model'
 import type { DockAnswer, DockTemplate } from './patchbay-dock'
@@ -31,6 +31,7 @@ import {
 } from './patchbay-stage-keepers'
 import { STAGE_FLOOR_ROOM_PX, STAGE_ROW_GAP_PX, useStageGeometry } from './patchbay-stage-geometry'
 import type { PatchbayTransport } from './patchbay-relay'
+import { StageCardReseat, useStageReseat, type SeatOccupant } from './patchbay-stage-reseat'
 import { useStageReading } from './patchbay-stage-reading'
 import {
   buildStageModel,
@@ -64,6 +65,12 @@ export interface PatchbayStageViewProps {
   readonly onDocked?: (patch: PatchbayPatch, what: string) => void
   /** With it absent the cards name their modules and show no Keeper. */
   readonly roster?: StageRoster
+  /** Asks the server to put another module in a card's seat. */
+  readonly reseat?: PatchbayTransport['reseat']
+  /** The Keepers and groups the rack knows: who can take a Keeper's or a
+   *  group's seat. A Keeper or group card that is none of them is an empty
+   *  seat. With it absent no seat is offered. */
+  readonly seatOccupants?: readonly SeatOccupant[]
 }
 
 /** The modules a reader can put on the rack, in the order the drawer lists
@@ -229,10 +236,32 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     )
     card?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [arrived, content, signature])
+  // ── Another module in a card's seat ─────────────────────────────
+  const reseating = useStageReseat({
+    patch: props.patch,
+    enabled: canConnect,
+    reseat: props.reseat,
+    onReseated:
+      onDocked === undefined
+        ? undefined
+        : (patch, seat, occupant) => {
+            setArrived({ patchId: patch.id, address: occupant.address })
+            onDocked(patch, `자리를 바꿨습니다: ${cardTitle(seat)} → ${occupant.label}`)
+          },
+  })
+  const seatOccupants = props.seatOccupants
+  // Closing the form by hand puts the focus back on the button that opened it.
+  const reseatButtons = useRef(new Map<string, HTMLButtonElement>())
+  const closeReseat = () => {
+    const seat = reseating.open?.seat
+    reseating.cancel()
+    if (seat !== undefined) reseatButtons.current.get(seat)?.focus()
+  }
   const pickUp = (carried: Carried) => {
     if (!canConnect || model === null) return
     setDrawerOpen(false)
     setArrived(null)
+    reseating.cancel()
     docking.pickUp(carried, carried.kind === 'cable' ? cablePlaces(model) : modulePlaces(model))
   }
   // A press that moves carries the thing to where the pointer is let go.
@@ -289,6 +318,11 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     const group = roster?.groups.get(card.address) ?? null
     const seated = roster?.keepers.get(card.address) ?? null
     const openHere = roster === undefined ? null : openMemberOn(roster, group, seated, ownCardOpen)
+    // A Keeper's or a group's seat takes one of the Keepers and groups the rack knows.
+    const takesSeat = seatOccupants !== undefined && (card.kind === 'KEEPER' || card.kind === 'GROUP')
+    const emptySeat = takesSeat && !seatOccupants.some((occupant) => occupant.address === card.address)
+    const others = takesSeat ? seatOccupants.filter((occupant) => occupant.address !== card.address) : []
+    const reseatHere = reseating.open !== null && reseating.open.seat === card.address ? reseating.open : null
     return html`
       <article
         key=${card.address}
@@ -322,6 +356,17 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               : name.title}
           </h3>
           ${name.sub !== null && html`<p className="pb-stage-sub mono">${name.sub}</p>`}
+          ${emptySeat && html`
+            <span
+              className="pb-stage-seat-note"
+              data-testid=${`pb-stage-seat-${card.address}`}
+              title=${reseating.available && others.length > 0
+                ? '읽어 온 Keeper·그룹 가운데 이 이름이 없습니다. 「바꾸기」로 실제 Keeper·그룹을 앉히세요'
+                : '읽어 온 Keeper·그룹 가운데 이 이름이 없습니다'}
+            >
+              빈 자리
+            </span>
+          `}
         </div>
         ${card.outSockets.length > 0 && html`
           <ul className="pb-stage-sockets pb-stage-sockets--out" aria-label="내보내는 포트">
@@ -355,6 +400,22 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               >
                 옮기기
               </button>
+              ${reseating.available && others.length > 0 && html`
+                <button
+                  type="button"
+                  className="pb-stage-link"
+                  data-testid=${`pb-stage-reseat-btn-${card.address}`}
+                  ref=${(el: HTMLButtonElement | null) => {
+                    if (el === null) reseatButtons.current.delete(card.address)
+                    else reseatButtons.current.set(card.address, el)
+                  }}
+                  aria-expanded=${reseatHere !== null}
+                  title="이 카드의 모듈을 다른 Keeper·그룹으로 바꿉니다. 케이블과 조건이 함께 따라갑니다"
+                  onClick=${() => (reseatHere !== null ? reseating.cancel() : reseating.begin(card.address))}
+                >
+                  바꾸기
+                </button>
+              `}
             `}
             ${held !== null && held.checks === null && carriedFrom && html`
               <span className="pb-stage-held-note">놓을 수 있는 자리를 읽는 중…</span>
@@ -374,6 +435,17 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               ${!takes.takes && html`<span className="pb-stage-held-note" data-testid=${`pb-stage-refusal-${card.address}`}>${takes.detail}</span>`}
             `}
           </div>
+        `}
+        ${asked === null && held === null && reseatHere !== null && html`
+          <${StageCardReseat}
+            seat=${card.address}
+            seatTitle=${name.title}
+            occupants=${others}
+            busy=${reseatHere.busy}
+            refusal=${reseatHere.refusal}
+            onSubmit=${reseating.submit}
+            onCancel=${closeReseat}
+          />
         `}
       </article>
     `

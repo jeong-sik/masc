@@ -129,7 +129,14 @@ let cached_keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~lim
       keeper_runtime_trace_json config name ?trace_id ?turn_id ?cursor ~limit ()) in
   let status, body =
     (match cursor with
-    | Some _ -> read ()
+    | Some _ ->
+        let status, body = read () in
+        ( (match status with
+           | `OK -> `OK
+           | `Not_found -> `Not_found
+           | `Conflict -> `Conflict
+           | `Bad_request -> `Bad_request)
+        , body )
     | None ->
       let key = keeper_runtime_trace_cache_key config name ?trace_id ?turn_id ~limit () in
       let cached = Dashboard_cache.get_or_compute key ~ttl:Limits.keeper_hot_path_cache_ttl_s @@

@@ -3953,13 +3953,15 @@ wake = "now"
   Alcotest.(check (list string))
     "stalled keeper cable escalates via group:builders.out.stalled to arch"
     [ "arch" ] (woke_keepers fx2);
-  (* Verdict with producer=alice fires group:builders.out.verdict_approved -> lead *)
+  (* The verdict is heard at group:builders (producer=alice), so both the
+     group out.all cable (-> watcher) and out.verdict_approved (-> lead) ring. *)
   let _, fx3 =
     Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
       ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) st2 verdict_env
   in
   Alcotest.(check (list string))
-    "verdict producer fires group:builders.out.verdict_approved" [ "lead" ]
+    "verdict producer fires group:builders.out.verdict_approved"
+    [ "watcher"; "lead" ]
     (woke_keepers fx3);
   (* JSON round-trip with producer on queued verdict envelope *)
   let busy_rosters : Patchbay_engine.group_roster list =

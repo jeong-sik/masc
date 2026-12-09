@@ -343,9 +343,14 @@ wake = "now"
   in
   let world = wake_world () in
   let step = stepper ~world patch in
-  let pair st ~n ~task ~verification =
-    let st, fx1 = step st (task_submitted ~n ~task) in
-    let st, fx2 = step st (approved ~n ~task ~verification) in
+  (* [again] gives the events new ids with the same content: the same ids
+     would be a replay, held back quietly. *)
+  let pair ?(again = "") st ~n ~task ~verification =
+    let under_new_id (env : Patchbay_signal.trigger_envelope) =
+      { env with event_id = env.event_id ^ again }
+    in
+    let st, fx1 = step st (under_new_id (task_submitted ~n ~task)) in
+    let st, fx2 = step st (under_new_id (approved ~n ~task ~verification)) in
     (st, fx1 @ fx2)
   in
   let st1, fx1 =
@@ -357,9 +362,10 @@ wake = "now"
   Alcotest.check names "task-2 wakes lead too: another subject, another hold"
     [ "lead" ] (woke fx2);
   let st3, fx3 =
-    pair (started world st2 "lead") ~n:1 ~task:"task-1" ~verification:"v1"
+    pair ~again:"-again" (started world st2 "lead") ~n:1 ~task:"task-1"
+      ~verification:"v1"
   in
-  Alcotest.check names "the same pair read again stalls at keeper:lead"
+  Alcotest.check names "the same pair sent again stalls at keeper:lead"
     [ "keeper:lead" ] (stalls fx3);
   Alcotest.check names "and wakes nobody" [] (woke fx3);
   let _, fx4 = pair st3 ~n:4 ~task:"task-1" ~verification:"v3" in

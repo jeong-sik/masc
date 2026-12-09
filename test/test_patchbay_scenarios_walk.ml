@@ -239,22 +239,28 @@ let test_complaint_a_submission_from_outside_the_group_rings_nothing () =
   in
   Alcotest.(check (list string)) "rings" [] effects
 
-(* The second delivery of a verdict is the same delivery again, so the reply
-   desk is not woken twice. The stall rises where the delivery was held back,
-   at the reply desk, which has no stalled cable. *)
+(* The reply desk is woken once for one approval. The same event replayed
+   is held back quietly. The same approval under a new event is the same
+   value again: the stall rises where the delivery was held back, at the
+   reply desk, which has no stalled cable. *)
 let test_complaint_an_approval_delivered_twice_wakes_the_reply_desk_once () =
   let doc = load complaint in
-  let approval =
+  let approval () =
     verdict ~producer:"dh1" ~task:"c-1-reply" ~verification:"vrf-1" S.Verdict_approved
   in
+  let first_event = approval () in
   let world, first =
-    effects_of doc ~rosters:complaint_rosters start approval
+    effects_of doc ~rosters:complaint_rosters start first_event
   in
-  let _, second = effects_of doc ~rosters:complaint_rosters world approval in
+  let world, replayed =
+    effects_of doc ~rosters:complaint_rosters world first_event
+  in
+  let _, again = effects_of doc ~rosters:complaint_rosters world (approval ()) in
   Alcotest.(check (list string))
     "first" [ "wake rp1 via c-reply-approved (now)" ] first;
+  Alcotest.(check (list string)) "replayed" [] replayed;
   Alcotest.(check (list string))
-    "second" [ "stall from group:reply-desk" ] second
+    "again" [ "stall from group:reply-desk" ] again
 
 (* A rejection already goes back to the Keeper that submitted, through
    lib/completion_authority_wakeup.mli. The patch has no cable for it. *)
@@ -413,17 +419,22 @@ let test_approval_walk () =
 
 let test_approval_an_approval_delivered_twice_wakes_the_records_office_once () =
   let doc = load approval in
-  let judged =
+  let judged () =
     verdict ~producer:"ap1" ~task:"doc-1-approve" ~verification:"vrf-1" S.Verdict_approved
   in
+  let first_event = judged () in
   let world, first =
-    effects_of doc ~rosters:approval_rosters start judged
+    effects_of doc ~rosters:approval_rosters start first_event
   in
-  let _, second = effects_of doc ~rosters:approval_rosters world judged in
+  let world, replayed =
+    effects_of doc ~rosters:approval_rosters world first_event
+  in
+  let _, again = effects_of doc ~rosters:approval_rosters world (judged ()) in
   Alcotest.(check (list string))
     "first" [ "wake ro1 via c-execute (now)" ] first;
+  Alcotest.(check (list string)) "replayed" [] replayed;
   Alcotest.(check (list string))
-    "second" [ "stall from group:records-office" ] second
+    "again" [ "stall from group:records-office" ] again
 
 (* Nothing waits for both desks: no join sits between them and the approvers. *)
 let test_approval_one_desk_alone_wakes_the_approvers () =
@@ -489,14 +500,19 @@ let test_close_walk () =
 
 let test_close_an_approval_delivered_twice_wakes_the_reporters_once () =
   let doc = load close in
-  let judged =
+  let judged () =
     verdict ~producer:"rc1" ~task:"close-1-reconcile" ~verification:"vrf-1" S.Verdict_approved
   in
-  let world, first = effects_of doc ~rosters:close_rosters start judged in
-  let _, second = effects_of doc ~rosters:close_rosters world judged in
+  let first_event = judged () in
+  let world, first = effects_of doc ~rosters:close_rosters start first_event in
+  let world, replayed =
+    effects_of doc ~rosters:close_rosters world first_event
+  in
+  let _, again = effects_of doc ~rosters:close_rosters world (judged ()) in
   Alcotest.(check (list string)) "first" [ "wake rp1 via c-report (now)" ] first;
+  Alcotest.(check (list string)) "replayed" [] replayed;
   Alcotest.(check (list string))
-    "second" [ "stall from group:reporters" ] second
+    "again" [ "stall from group:reporters" ] again
 
 (* The engine hands the host one wake for each collector's handoff. It does not
    hold the first two back until the third arrives. *)

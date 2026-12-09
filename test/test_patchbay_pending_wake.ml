@@ -96,12 +96,16 @@ let turn_closed ~n ~keeper =
        { event_id = Printf.sprintf "closed-%d" n; keeper_name = keeper })
 
 (* Submit number [n] of [task], with content of its own, so each submit is a
-   new value and only submit [n] read again repeats one. *)
-let task_submitted ~n ~task =
+   new value and only submit [n] made again repeats one. [sent] counts the
+   times that content is submitted, each under an event id of its own: the
+   same event id again would be a replay, held back quietly. *)
+let task_submitted ?(sent = 1) ~n ~task () =
   produced
     (Patchbay_producer.Task_moved
        {
-         event_id = Printf.sprintf "submit-%d" n;
+         event_id =
+           (if sent = 1 then Printf.sprintf "submit-%d" n
+            else Printf.sprintf "submit-%d-sent-%d" n sent);
          task_id = task;
          move = Patchbay_producer.Submitted;
          revision_digest = Printf.sprintf "content-%d" n;
@@ -245,7 +249,7 @@ wake = "now"
 
 (* §7.14: with one pending wake per cable, task-2 would wait on the turn
    task-1 woke, and its owner y would never wake. Each subject waits on its
-   own wake, and a submit read again after its wake was taken stalls. *)
+   own wake, and a submit made again after its wake was taken stalls. *)
 let test_two_tasks_on_one_cable_each_wake_their_owner () =
   let builders = slug "builders" in
   let patch =
@@ -278,28 +282,28 @@ wake = "now"
     stepper ~world ~rosters:[ idle_roster builders [ "x"; "y" ] ] ~owner patch
   in
   let st1, fx1 =
-    step Patchbay_engine.empty_state (task_submitted ~n:1 ~task:"task-1")
+    step Patchbay_engine.empty_state (task_submitted ~n:1 ~task:"task-1" ())
   in
   Alcotest.check names "task-1 wakes its owner x" [ "x" ] (woke fx1);
-  let st2, fx2 = step st1 (task_submitted ~n:2 ~task:"task-2") in
+  let st2, fx2 = step st1 (task_submitted ~n:2 ~task:"task-2" ()) in
   Alcotest.check names "task-2 wakes y while x's wake is pending" [ "y" ]
     (woke fx2);
   Alcotest.check names "two subjects, two sent wakes"
     [ "owners/submit-to-owner/task-1"; "owners/submit-to-owner/task-2" ]
     (sent_keys st2);
   let st3, fx3 =
-    step (started world st2 "x") (task_submitted ~n:1 ~task:"task-1")
+    step (started world st2 "x") (task_submitted ~sent:2 ~n:1 ~task:"task-1" ())
   in
-  Alcotest.check names "submit-1 read again after x's turn stalls at group:builders"
+  Alcotest.check names "submit-1 made again after x's turn stalls at group:builders"
     [ "group:builders" ] (stalls fx3);
   Alcotest.check names "only the stall listener wakes" [ "ops" ] (woke fx3);
-  let st4, fx4 = step st3 (task_submitted ~n:2 ~task:"task-2") in
-  Alcotest.check names "submit-2 read again still waits on y's turn" []
+  let st4, fx4 = step st3 (task_submitted ~sent:2 ~n:2 ~task:"task-2" ()) in
+  Alcotest.check names "submit-2 made again still waits on y's turn" []
     (woke fx4 @ stalls fx4);
-  let st5, fx5 = step st4 (task_submitted ~n:1 ~task:"task-1") in
+  let st5, fx5 = step st4 (task_submitted ~sent:3 ~n:1 ~task:"task-1" ()) in
   Alcotest.check names "the stall of task-1 is announced once" []
     (woke fx5 @ stalls fx5);
-  let _, fx6 = step st5 (task_submitted ~n:6 ~task:"task-1") in
+  let _, fx6 = step st5 (task_submitted ~n:6 ~task:"task-1" ()) in
   Alcotest.check names "a new submit of task-1 wakes x again" [ "x" ] (woke fx6)
 
 (* §7.14: broadcast and quorum wake several Keepers; the first turn among
@@ -485,16 +489,16 @@ let test_routing_hands_a_waiting_item_to_an_idle_member () =
   let busy = stepper ~world ~rosters:[ busy_roster g [ "a"; "b" ] ] patch in
   let idle = stepper ~world ~rosters:[ idle_roster g [ "a"; "b" ] ] patch in
   let st1, fx1 =
-    busy Patchbay_engine.empty_state (task_submitted ~n:1 ~task:"task-1")
+    busy Patchbay_engine.empty_state (task_submitted ~n:1 ~task:"task-1" ())
   in
   Alcotest.check names "everyone busy: the submit waits" [] (woke fx1);
-  let st2, fx2 = idle st1 (task_submitted ~n:2 ~task:"task-1") in
+  let st2, fx2 = idle st1 (task_submitted ~n:2 ~task:"task-1" ()) in
   Alcotest.check names "a takes the waiting submit; submit-2 waits on a's turn"
     [ "a<submit-1>" ] (woke_with fx2);
   Alcotest.(check int) "the inbox is empty" 0
     (List.length (Patchbay_engine.group_inbox st2 ~group_id:g));
   let _, fx3 =
-    idle (started world st2 "a") (task_submitted ~n:3 ~task:"task-1")
+    idle (started world st2 "a") (task_submitted ~n:3 ~task:"task-1" ())
   in
   Alcotest.(check int) "after a's turn starts a new submit wakes a member" 1
     (List.length (woke fx3))
@@ -504,7 +508,7 @@ let test_routing_hands_a_waiting_item_to_an_idle_member () =
    does not exist, and no pending wake holds the cable. *)
 let test_a_group_nobody_can_take_from_holds_nothing () =
   let g = slug "g" in
-  let submit n = task_submitted ~n ~task:"task-1" in
+  let submit n = task_submitted ~n ~task:"task-1" () in
   let check label ~exclude_actor rosters =
     let step = stepper ~world:(wake_world ()) ~rosters (review_patch ~exclude_actor) in
     let st1, fx1 = step Patchbay_engine.empty_state (submit 1) in
@@ -737,7 +741,7 @@ wake = "now"
   let world = wake_world () in
   let busy = stepper ~world ~rosters:[ roster g [ busy_member "a" ] ] patch in
   let idle = stepper ~world ~rosters:[ roster g [ idle_member "a" ] ] patch in
-  let st1, fx1 = busy Patchbay_engine.empty_state (task_submitted ~n:1 ~task:"task-1") in
+  let st1, fx1 = busy Patchbay_engine.empty_state (task_submitted ~n:1 ~task:"task-1" ()) in
   Alcotest.check names "one wake for a, with both cables"
     [ "a<submit-1>[submit-to-a,submit-to-g]" ] (wakes_with_cables fx1);
   Alcotest.check names "nothing is queued" [] (inbox_ids st1 g);
@@ -750,7 +754,7 @@ wake = "now"
       (counted (started world st1 "a") ~keeper:"a" ~task:"task-a" ~content:"a-1")
       ~keeper:"author" ~task:"task-w" ~content:"w-1"
   in
-  let st3, fx3 = idle st2 (task_submitted ~n:2 ~task:"task-1") in
+  let st3, fx3 = idle st2 (task_submitted ~n:2 ~task:"task-1" ()) in
   Alcotest.check names "progress lets both cables deliver again, in one wake"
     [ "a<submit-2>[submit-to-a,submit-to-g]" ] (wakes_with_cables fx3);
   Alcotest.check names "and nothing waits in the inbox" [] (inbox_ids st3 g)
@@ -952,7 +956,7 @@ wake = "now"
   in
   let world = wake_world () in
   let busy = stepper ~world ~rosters:[ roster g [ busy_member "a" ] ] patch in
-  let st1, fx1 = busy Patchbay_engine.empty_state (task_submitted ~n:1 ~task:"task-1") in
+  let st1, fx1 = busy Patchbay_engine.empty_state (task_submitted ~n:1 ~task:"task-1" ()) in
   Alcotest.check names "the item is queued, then a is woken directly"
     [ "a<submit-1>[submit-to-a]" ] (wakes_with_cables fx1);
   Alcotest.check names "the item waits" [ "submit-1" ] (inbox_ids st1 g);

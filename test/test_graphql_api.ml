@@ -3559,7 +3559,7 @@ let test_patchbay_query_and_state_error () =
                 "slot": "build",
                 "envelope": {
                   "event_id": "ev-1",
-                  "source": "domain:tasks",
+                  "source": { "kind": "tasks" },
                   "subject_key": "task-1",
                   "fact": { "kind": "task_submitted" },
                   "refs": [
@@ -3593,7 +3593,7 @@ let test_patchbay_query_and_state_error () =
               {
                 "envelope": {
                   "event_id": "ev-2",
-                  "source": "tool:masc_transition",
+                  "source": { "kind": "tool", "id": "masc_transition" },
                   "subject_key": "task-1",
                   "fact": { "kind": "tool_succeeded", "tool_name": "masc_transition" },
                   "refs": [],

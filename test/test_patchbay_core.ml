@@ -4980,13 +4980,17 @@ let test_every_fact_constructor_has_a_sample () =
     (List.sort_uniq Int.compare (List.map fact_constructor_rank fact_samples))
 
 (* Every fact survives the state file: each sample waits in a busy group's
-   inbox, and the state written and read back holds the same envelopes. *)
+   inbox, and the state written and read back holds the same envelopes. The
+   cables are ones a patch file can say: a stall rises at a Keeper or group,
+   as domain:tasks has no [out.stalled] jack, so the stall sample comes from
+   keeper:k. *)
 let test_every_queued_fact_survives_the_state_file () =
   let workers = must_id "workers" in
-  let cable id port : Patchbay_signal.cable =
+  let stall_owner = Patchbay_first_class.Mod_keeper "k" in
+  let cable id owner port : Patchbay_signal.cable =
     {
       id;
-      from_jack = { owner = Patchbay_first_class.Mod_tasks; port };
+      from_jack = { owner; port };
       to_jack =
         {
           target = Patchbay_first_class.Mod_group workers;
@@ -5012,8 +5016,8 @@ let test_every_queued_fact_survives_the_state_file () =
       utilities = [];
       cables =
         [
-          cable "c-all" Patchbay_first_class.Out_all;
-          cable "c-stalled" Patchbay_first_class.Out_stalled;
+          cable "c-all" Patchbay_first_class.Mod_tasks Patchbay_first_class.Out_all;
+          cable "c-stalled" stall_owner Patchbay_first_class.Out_stalled;
         ];
       inserts = [];
     }
@@ -5024,10 +5028,17 @@ let test_every_queued_fact_survives_the_state_file () =
   let state, _ =
     List.fold_left
       (fun (state, index) fact ->
+        let source =
+          if
+            Int.equal (fact_constructor_rank fact)
+              (fact_constructor_rank Patchbay_signal.Patch_stalled)
+          then stall_owner
+          else Patchbay_first_class.Mod_tasks
+        in
         let env : Patchbay_signal.trigger_envelope =
           {
             event_id = Printf.sprintf "e%d" index;
-            source = Patchbay_first_class.Mod_tasks;
+            source;
             subject_key = Printf.sprintf "s%d" index;
             fact;
             refs = [];

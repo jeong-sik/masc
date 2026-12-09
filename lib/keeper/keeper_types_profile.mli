@@ -120,9 +120,9 @@ val load_keeper_declaration_for_base_path :
 (** One projection's immutable declaration reads. Capture a new snapshot for
     each projection so edits, additions, removals, and parse/instruction errors
     are observed without a freshness interval. A capture lists the keepers
-    directory and reads each listed file once. When the ordered paths and exact
-    bytes equal the previous capture's for the same base path and keepers
-    directory, that capture is returned without parsing. Otherwise the captured
+    directory and reads each listed file once. When the listing's outcome, the
+    ordered paths and exact bytes equal the previous capture's for the same
+    base path and keepers directory, that capture is returned without parsing. Otherwise the captured
     bytes are inspected without reopening the files. Successful per-file parses
     can be reused for the same path and complete captured content. Read failures
     are returned but not held; errors determined by readable bytes are held. Same-size edits,

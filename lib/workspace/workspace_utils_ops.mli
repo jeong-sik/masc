@@ -182,11 +182,11 @@ val with_file_lock : config -> string -> (unit -> 'a) -> 'a
 val with_file_lock_r :
   config -> string -> (unit -> 'a) -> ('a, masc_error) result
 
-val lock_name : config -> string -> (string, string) result
-(** The name of the lock {!with_file_lock_r} takes on [path]. Two configs
-    that spell one backend root differently, through a link or [..], get one
-    name. [Error] when the root cannot be resolved, as the lock itself
-    refuses then. *)
+val with_named_file_lock_r :
+  config -> string -> (lock_name:string -> 'a) -> ('a, masc_error) result
+(** {!with_file_lock_r}, telling [f] the name the lock it holds is known by in
+    this process. Two configs that spell one backend root differently,
+    through a link or [..], hold one lock and get one name. *)
 
 type 'a try_file_lock = Lock_acquired of 'a | Lock_contended | Lock_unavailable of string
 

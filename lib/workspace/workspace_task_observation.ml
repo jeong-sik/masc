@@ -11,7 +11,7 @@ type queue =
   }
 
 (* One queue per backlog lock and Task id, the lock named as
-   [Workspace_utils_ops.lock_name] names it. A queue stays in the table while
+   [Workspace_utils_ops.with_named_file_lock_r] names it. A queue stays in the table while
    it holds observations or a fiber is emptying it; the fiber that finds it
    empty removes it, and a later move of the Task starts a new one. Every read
    and write of the table and of a queue holds [queues_mutex], and nothing
@@ -218,44 +218,44 @@ let first_appearances keys =
 
 let with_backlog_lock config commit =
   let lock_path = Workspace_backlog.backlog_lock_path config in
-  match Workspace_utils_ops.lock_name config lock_path with
-  | Error detail -> Error (Masc_domain.System (Masc_domain.System_error.IoError detail))
-  | Ok lock_name ->
-    let recorded = ref [] in
-    let record observation =
-      let key = lock_name, task_id observation in
-      let settled, settle = Eio.Promise.create () in
-      enqueue key { config; observation; settle };
-      recorded := (key, settled) :: !recorded
-    in
-    (* Hands off the queues this commit starts emptying. [~wait] waits until
-       each move this commit recorded in them is settled; moves queued after
-       them are not waited for. *)
-    let observe_recorded ~wait =
-      let recorded = List.rev !recorded in
-      match List.filter_map start_emptying (first_appearances (List.map fst recorded)) with
-      | [] -> ()
-      | started ->
-        let emptied = hand_off started in
-        if wait
-        then (
-          match emptied with
-          | Cut_off cancellation -> raise cancellation
-          | Emptied ->
-            List.iter
-              (fun (key, settled) ->
-                 if List.exists (fun (started_key, _) -> key_equal key started_key) started
-                 then Eio.Promise.await settled)
-              recorded)
-    in
-    (match Workspace_utils_ops.with_file_lock_r config lock_path (fun () -> commit ~record) with
-     | committed ->
-       observe_recorded ~wait:true;
-       Result.join committed
-     | exception raised ->
-       let backtrace = Printexc.get_raw_backtrace () in
-       observe_recorded ~wait:false;
-       Printexc.raise_with_backtrace raised backtrace)
+  let recorded = ref [] in
+  let record ~lock_name observation =
+    let key = lock_name, task_id observation in
+    let settled, settle = Eio.Promise.create () in
+    enqueue key { config; observation; settle };
+    recorded := (key, settled) :: !recorded
+  in
+  (* Hands off the queues this commit starts emptying. [~wait] waits until
+     each move this commit recorded in them is settled; moves queued after
+     them are not waited for. *)
+  let observe_recorded ~wait =
+    let recorded = List.rev !recorded in
+    match List.filter_map start_emptying (first_appearances (List.map fst recorded)) with
+    | [] -> ()
+    | started ->
+      let emptied = hand_off started in
+      if wait
+      then (
+        match emptied with
+        | Cut_off cancellation -> raise cancellation
+        | Emptied ->
+          List.iter
+            (fun (key, settled) ->
+               if List.exists (fun (started_key, _) -> key_equal key started_key) started
+               then Eio.Promise.await settled)
+            recorded)
+  in
+  match
+    Workspace_utils_ops.with_named_file_lock_r config lock_path (fun ~lock_name ->
+      commit ~record:(record ~lock_name))
+  with
+  | committed ->
+    observe_recorded ~wait:true;
+    Result.join committed
+  | exception raised ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    observe_recorded ~wait:false;
+    Printexc.raise_with_backtrace raised backtrace
 ;;
 
 (* What a handoff says, as one sha256 hex. [updated_at] and [updated_by] are

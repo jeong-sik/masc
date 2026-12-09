@@ -375,8 +375,7 @@ let lock_file_path path = path ^ lock_suffix
     OS-level flock on [path].lock. The flock uses non-blocking F_TLOCK
     retries; sleep/yield stays scheduler-friendly whether or not a clock
     is provided. Max 200 attempts (~2s with sleeps). *)
-let with_lock ?clock path f =
-  let canonical = canonical_table_key path in
+let with_lock_canonical ?clock canonical f =
   let run_with_flock () =
     let lock_path = lock_file_path canonical in
     let dir = Filename.dirname lock_path in
@@ -388,6 +387,8 @@ let with_lock ?clock path f =
       f
   in
   with_mutex_canonical canonical (fun () -> run_with_flock ())
+
+let with_lock ?clock path f = with_lock_canonical ?clock (canonical_table_key path) f
 
 let unix_failure (error, operation, argument) =
   { error; operation; argument }

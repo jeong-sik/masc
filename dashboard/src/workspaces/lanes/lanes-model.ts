@@ -1200,7 +1200,8 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   const allModules = input.rack ? modulesOf(input.rack) : []
   // Require rack visibility metadata before interpreting operator-read subscription states
   // so operator-only modules are never falsely flagged as unread for a Keeper.
-  const patches = input.rack && input.subscriptions
+  // Each Add-on subscription beside the module it reads; a Patchbay patch is a different record.
+  const subscriptionLinks = input.rack && input.subscriptions
     ? subscriptionPatches(input.rack, input.subscriptions)
     : []
   const liveTasks = input.tasks.filter((task) => task.status !== 'Cancelled')
@@ -1224,8 +1225,8 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
       keptModuleIds.add(mod.id)
     }
   }
-  for (const patch of patches) {
-    if (patch.moduleId !== null) keptModuleIds.add(patch.moduleId)
+  for (const link of subscriptionLinks) {
+    if (link.moduleId !== null) keptModuleIds.add(link.moduleId)
   }
   for (const row of activeSchedules) {
     if (row.definition?.kind !== 'lane') continue
@@ -1315,14 +1316,14 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   }
 
   // 2. Keeper subscriptions (Addon output -> Keeper).
-  for (const patch of patches) {
-    const sub = patch.subscription
+  for (const link of subscriptionLinks) {
+    const sub = link.subscription
     const keeperKey = kKeeper(sub.keeperName)
     participatingKeepers.add(sub.keeperName)
     keeperTargetNames.add(sub.keeperName)
     ds.add(keeperKey)
-    if (patch.moduleId !== null) {
-      ds.union(keeperKey, kModule(patch.moduleId))
+    if (link.moduleId !== null) {
+      ds.union(keeperKey, kModule(link.moduleId))
     } else {
       // Stray subscription targeting a run where this installation does not live:
       // group by its declared run only, avoiding cross-run merging via kInstall.
@@ -1602,11 +1603,11 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     }
   }
 
-  const patchesByKeeper = new Map<string, SubscriptionPatch[]>()
-  for (const patch of patches) {
-    const list = patchesByKeeper.get(patch.subscription.keeperName) ?? []
-    list.push(patch)
-    patchesByKeeper.set(patch.subscription.keeperName, list)
+  const subscriptionLinksByKeeper = new Map<string, SubscriptionPatch[]>()
+  for (const link of subscriptionLinks) {
+    const list = subscriptionLinksByKeeper.get(link.subscription.keeperName) ?? []
+    list.push(link)
+    subscriptionLinksByKeeper.set(link.subscription.keeperName, list)
   }
 
   const readyToolModules = modules.filter(
@@ -1724,7 +1725,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
         waitingHeads: [],
         waitingUnavailable: null,
       }
-      const subs = patchesByKeeper.get(name) ?? []
+      const subs = subscriptionLinksByKeeper.get(name) ?? []
       const owned = tasks.filter((t) => t.assignee?.trim() === name)
       const assignedTasks = owned.filter((t) => t.status !== 'Done').sort(compareOpenTasks)
       const activeTaskCount = owned.filter((t) => t.status === 'Claimed' || t.status === 'InProgress').length
@@ -1919,22 +1920,22 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
       hasUnavailable: boolean
     }
   >()
-  for (const patch of patches) {
-    if (patch.moduleId === null) continue
-    const summary = subSummaryByModuleId.get(patch.moduleId) ?? {
+  for (const link of subscriptionLinks) {
+    if (link.moduleId === null) continue
+    const summary = subSummaryByModuleId.get(link.moduleId) ?? {
       readable: new Set<string>(),
       unreadable: new Set<string>(),
       runUnknown: false,
       hasUnavailable: false,
     }
-    if (patch.keeperMayRead === false) {
-      summary.unreadable.add(patch.subscription.keeperName)
+    if (link.keeperMayRead === false) {
+      summary.unreadable.add(link.subscription.keeperName)
     } else {
-      summary.readable.add(patch.subscription.keeperName)
-      if (patch.runUnknown) summary.runUnknown = true
-      if (subscriptionState(patch) === 'unavailable') summary.hasUnavailable = true
+      summary.readable.add(link.subscription.keeperName)
+      if (link.runUnknown) summary.runUnknown = true
+      if (subscriptionState(link) === 'unavailable') summary.hasUnavailable = true
     }
-    subSummaryByModuleId.set(patch.moduleId, summary)
+    subSummaryByModuleId.set(link.moduleId, summary)
   }
   const addonServices: LaneAddonServiceItem[] = modules
     .map((mod): LaneAddonServiceItem => {
@@ -2001,7 +2002,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   const runningKeeperCount = uniqueKeepers.filter((k) => k.active_turn !== null).length
   const pendingSignalCount =
     uniqueActiveSchedules.filter(isScheduleActiveNow).length
-    + patches.filter((p) => subscriptionState(p) === 'unread').length
+    + subscriptionLinks.filter((link) => subscriptionState(link) === 'unread').length
     + modules.reduce((acc, m) => acc + m.openAsks, 0)
   const attentionGoalCount = uniqueGoals.filter(isGoalNeedsAttention).length
   const activeFlowCount = lanes.filter((card) => matchesLaneLens(card, 'active')).length

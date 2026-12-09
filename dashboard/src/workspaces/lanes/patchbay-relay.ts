@@ -728,7 +728,7 @@ let cachedPatchbayEnv: Environment | null = null
  * and `PatchbayGroup` carry local slug `id: String!` fields that may legitimately
  * repeat across patches or between a patch and a group.
  */
-function getPatchbayEnvironment(): Environment {
+export function getPatchbayEnvironment(): Environment {
   const base = getRelayEnvironment()
   if (cachedPatchbayEnv !== null && cachedBaseEnv === base) {
     return cachedPatchbayEnv

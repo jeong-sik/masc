@@ -49,7 +49,7 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { entityPath, keeperPath, ROUTE } from '../../routes/paths'
-import { currentRoute } from '../../routes/router'
+import { currentRoute, routeAddress } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   NO_FLEET_TURN_PREVIEWS,
@@ -124,7 +124,9 @@ import {
   type LaneHeadOverrideMap,
   type ResolvedLaneIdentity,
 } from './lane-identity'
+import { laneReachOf, patchesTouchingLane, sameLaneReaches, type LaneReach } from './lane-patch-reach'
 import { LanesComposer } from './lanes-composer'
+import { readLanePatchLinks, type LanePatchLink } from './lanes-patch-links'
 import type { PatchbaySnapshot } from './patchbay-model'
 import { PatchbayRack } from './patchbay-rack'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
@@ -165,6 +167,7 @@ import {
 } from './workflows-tab-reads'
 import { AddonLamps, GateLed, keeperFaultLight, ModuleLamps, ScheduleLed, ScheduleUntil, subscriptionLamp } from './module-lamps'
 import './lanes.css'
+import './lane-links.css'
 
 const SCHEDULES_CACHE_KEY = 'lanes:schedules'
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
@@ -308,8 +311,15 @@ interface WorkflowsTabBoardState {
     updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null,
   ) => void
   readonly knownPatchbay: {
+    readonly patches: readonly LanePatchLink[]
     readonly aiCoverAvailable: boolean
+    /** Why the last read of the patch list failed; null when it was read. */
+    readonly readError: string | null
   }
+  /** The card the page address asks for (`#/lanes?lane=<id>`); null when it asks for none. */
+  readonly requestedLaneId: string | null
+  /** Hands the lanes the board drew to the patchbay; null while the board is still reading them. */
+  readonly publishLaneReaches: (lanes: readonly LaneReach[] | null) => void
   readonly aiQuotaExhausted: boolean
   readonly aiGeneratingLaneId: string | null
   readonly aiNoteByLaneId: Readonly<Record<string, string>>
@@ -831,6 +841,9 @@ function WorkflowsTabPatchbayHost(props: {
   readonly relayStoreRev: number
   readonly refreshToken: number
   readonly transport: PatchbayTransport
+  readonly requestedPatchId: string | null
+  readonly lanes: readonly LaneReach[] | null
+  readonly onOpenLane: (laneId: string) => void
   readonly onSnapshotChange: (snapshot: PatchbaySnapshot) => void
 }) {
   const keeperNames = useKeeperNamesBesideBoard()
@@ -844,6 +857,9 @@ function WorkflowsTabPatchbayHost(props: {
       keeperNames=${keeperNames}
       refreshToken=${props.refreshToken}
       transport=${props.transport}
+      requestedPatchId=${props.requestedPatchId}
+      lanes=${props.lanes}
+      onOpenLane=${props.onOpenLane}
       onSnapshotChange=${props.onSnapshotChange}
     />
   `
@@ -851,14 +867,31 @@ function WorkflowsTabPatchbayHost(props: {
 
 // The view is part of the page's address, `#/lanes?view=patchbay`: a reload, a shared link and the browser's
 // back button all land on the view that was open. Any other value of the query is the list.
+// `patch=<id>` opens one patch on the rack, and `lane=<id>` brings one card of the list into view.
 const LANES_VIEW_QUERY = 'view'
+const LANES_PATCH_QUERY = 'patch'
+const LANES_LANE_QUERY = 'lane'
 
 function lanesViewOfQuery(query: Readonly<Record<string, string>>): LanesViewMode {
   return query[LANES_VIEW_QUERY] === 'patchbay' ? 'patchbay' : 'flows'
 }
 
 function lanesViewPath(view: LanesViewMode): string {
-  return view === 'patchbay' ? `${ROUTE.lanes}?${LANES_VIEW_QUERY}=patchbay` : ROUTE.lanes
+  return routeAddress({ path: ROUTE.lanes, query: view === 'patchbay' ? { [LANES_VIEW_QUERY]: 'patchbay' } : {} })
+}
+
+/** `?patch=` with nothing after it asks for no patch. */
+function nonEmptyQueryValue(query: Readonly<Record<string, string>>, key: string): string | null {
+  const value = query[key]
+  return value === undefined || value === '' ? null : value
+}
+
+function patchbayPatchPath(patchId: string): string {
+  return routeAddress({ path: ROUTE.lanes, query: { [LANES_VIEW_QUERY]: 'patchbay', [LANES_PATCH_QUERY]: patchId } })
+}
+
+function laneCardPath(laneId: string): string {
+  return routeAddress({ path: ROUTE.lanes, query: { [LANES_LANE_QUERY]: laneId } })
 }
 
 export interface WorkflowsTabProps extends WorkspaceViewProps {
@@ -890,7 +923,10 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [missingRecovery, setMissingRecovery] = useState<MissingRecoveryState | null>(null)
   const [relayStoreRev, setRelayStoreRev] = useState(0)
   const workspaceId = session.kind === 'signed_in' ? session.workspaceId : 'default'
-  const viewMode = lanesViewOfQuery(currentRoute.value.query)
+  const routeQuery = currentRoute.value.query
+  const viewMode = lanesViewOfQuery(routeQuery)
+  const requestedPatchId = viewMode === 'patchbay' ? nonEmptyQueryValue(routeQuery, LANES_PATCH_QUERY) : null
+  const requestedLaneId = viewMode === 'flows' ? nonEmptyQueryValue(routeQuery, LANES_LANE_QUERY) : null
   const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   const [savingWake, setSavingWake] = useState(false)
@@ -906,9 +942,15 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [openHeadEditorId, setOpenHeadEditorId] = useState<string | null>(null)
   const [headOverrides, setHeadOverrides] = useState<LaneHeadOverrideMap>(() => loadLaneHeadOverrides(workspaceId))
   const [knownPatchbay, setKnownPatchbay] = useState<{
+    readonly patches: readonly LanePatchLink[]
     readonly aiCoverAvailable: boolean
-  }>({ aiCoverAvailable: false })
+    readonly readError: string | null
+  }>({ patches: [], aiCoverAvailable: false, readError: null })
   const [knownPatchbayLoaded, setKnownPatchbayLoaded] = useState(false)
+  const [laneReaches, setLaneReaches] = useState<readonly LaneReach[] | null>(null)
+  const publishLaneReaches = useCallback((next: readonly LaneReach[] | null) => {
+    setLaneReaches((prev) => (sameLaneReaches(prev, next) ? prev : next))
+  }, [])
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiGeneratingLaneId, setAiGeneratingLaneId] = useState<string | null>(null)
   const [aiNoteByLaneId, setAiNoteByLaneId] = useState<Readonly<Record<string, string>>>({})
@@ -929,28 +971,36 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [openHeadEditorId])
 
+  // The list reads the patch list once per visit so each card can name the patches that touch it.
   useEffect(() => {
-    if (openHeadEditorId === null || !isAdmin || knownPatchbayLoaded) return undefined
+    if (viewMode !== 'flows' || !isMember || knownPatchbayLoaded) return undefined
     const controller = new AbortController()
     const startEpoch = epoch
     void (async () => {
       try {
-        const res = await patchbayTransport.loadSnapshot(controller.signal)
+        const res = await readLanePatchLinks(controller.signal)
         if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
         if (res.ok) {
-          setKnownPatchbay({ aiCoverAvailable: Boolean(res.value.aiCoverAvailable) })
+          setKnownPatchbay({ patches: res.value.patches, aiCoverAvailable: res.value.aiCoverAvailable, readError: null })
           setAiQuotaExhausted(isAiCoverQuotaExhausted())
+        } else {
+          // A failed read draws no chip at all, and the note says so: a card must not keep the chips
+          // of an older read, nor read as touched by no patch.
+          const readError = res.error.message
+          setKnownPatchbay((prev) => ({ ...prev, patches: [], readError }))
         }
         setKnownPatchbayLoaded(true)
-      } catch {
+      } catch (cause) {
         if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
+        const readError = cause instanceof Error ? cause.message : String(cause)
+        setKnownPatchbay((prev) => ({ ...prev, patches: [], readError }))
         setKnownPatchbayLoaded(true)
       }
     })()
     return () => {
       controller.abort()
     }
-  }, [openHeadEditorId, isAdmin, knownPatchbayLoaded, epoch, patchbayTransport])
+  }, [viewMode, isMember, knownPatchbayLoaded, epoch])
 
   const updateLaneHeadOverride = useCallback(
     (anchorKey: string, updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null) => {
@@ -970,7 +1020,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   )
 
   const handlePatchbaySnapshotChange = useCallback((snap: PatchbaySnapshot) => {
-    setKnownPatchbay({ aiCoverAvailable: Boolean(snap.aiCoverAvailable) })
+    setKnownPatchbay({ patches: snap.patches, aiCoverAvailable: Boolean(snap.aiCoverAvailable), readError: null })
     setKnownPatchbayLoaded(true)
     setAiQuotaExhausted(isAiCoverQuotaExhausted())
   }, [])
@@ -1162,8 +1212,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setExpandedTaskBuckets({})
     setExpandedSlimLanes({})
     setOpenHeadEditorId(null)
-    setKnownPatchbay({ aiCoverAvailable: false })
+    setKnownPatchbay({ patches: [], aiCoverAvailable: false, readError: null })
     setKnownPatchbayLoaded(false)
+    setLaneReaches(null)
     setFocusedLaneId(null)
     setSettledLoad(null)
     pendingScrollLaneRef.current = null
@@ -1256,6 +1307,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       headOverrides,
       updateLaneHeadOverride,
       knownPatchbay,
+      requestedLaneId,
+      publishLaneReaches,
       aiQuotaExhausted,
       aiGeneratingLaneId,
       aiNoteByLaneId,
@@ -1281,6 +1334,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       headOverrides,
       updateLaneHeadOverride,
       knownPatchbay,
+      requestedLaneId,
+      publishLaneReaches,
       aiQuotaExhausted,
       aiGeneratingLaneId,
       aiNoteByLaneId,
@@ -1359,6 +1414,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 목록
               </button>
             </div>
+            <p className="ln-view-role" data-testid="lanes-view-role">
+              ${isPatchbayView ? '패치베이는 무엇이 일어나면 누구를 깨울지 정해요.' : '목록은 지금 도는 일을 보여 줘요.'}
+            </p>
           </div>
           <div className="ln-hero-actions">
             ${canWrite && html`
@@ -1377,6 +1435,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             <${RefreshButton}
               onRefresh=${() => {
                 if (isPatchbayView) setPatchbayRefreshToken((n) => n + 1)
+                else setKnownPatchbayLoaded(false)
                 return loadAll('manual')
               }}
             />
@@ -1391,6 +1450,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             relayStoreRev=${relayStoreRev}
             refreshToken=${patchbayRefreshToken}
             transport=${patchbayTransport}
+            requestedPatchId=${requestedPatchId}
+            lanes=${laneReaches}
+            onOpenLane=${(laneId: string) => props.onNavigate(laneCardPath(laneId))}
             onSnapshotChange=${handlePatchbaySnapshotChange}
           />
         `}
@@ -1476,6 +1538,8 @@ function WorkflowsTabBoard(
     headOverrides,
     updateLaneHeadOverride,
     knownPatchbay,
+    requestedLaneId,
+    publishLaneReaches,
     aiQuotaExhausted,
     aiGeneratingLaneId,
     aiNoteByLaneId,
@@ -1621,6 +1685,29 @@ function WorkflowsTabBoard(
       }),
     [schedules, rack, subConfig, mergedKeepers, rosterKnown, goalsKnown, activeAgentNames, goals, tasks, turnView],
   )
+
+  // This mount's first load ran to its end: a value drawn before it may come from a cache the reset
+  // that starts the load throws away with the focus.
+  const firstLoadSettled = settledLoad !== null && settledLoad.epoch === epoch
+  const sourcesReadable = sourceWarnings.length === 0
+
+  // The rack names the lanes a patch touches from the lanes this board draws. Until the lanes are read
+  // whole it gets null, so it says nothing rather than "no lane".
+  useEffect(() => {
+    publishLaneReaches(
+      firstLoadSettled && !anyInitialLoading && sourcesReadable ? snapshot.lanes.map(laneReachOf) : null,
+    )
+  }, [firstLoadSettled, anyInitialLoading, sourcesReadable, snapshot.lanes, publishLaneReaches])
+
+  const patchesByLane = useMemo(() => {
+    const map = new Map<string, readonly LanePatchLink[]>()
+    if (knownPatchbay.patches.length === 0) return map
+    for (const card of snapshot.lanes) {
+      const touching = patchesTouchingLane(knownPatchbay.patches, laneReachOf(card))
+      if (touching.length > 0) map.set(card.id, touching)
+    }
+    return map
+  }, [snapshot.lanes, knownPatchbay.patches])
 
   // Invariant: `buildWorkflowLanes` partitions Keepers via a single DisjointSet key (`keeper:<name>`),
   // guaranteeing each participating Keeper belongs to at most one `WorkflowLaneCard` (single-valued many-to-one lookup).
@@ -1811,6 +1898,20 @@ function WorkflowsTabBoard(
       laneCardElsRef,
     ],
   )
+
+  // `#/lanes?lane=<id>` brings that card into view once per request, after this mount's first load:
+  // the board stays mounted when the rack sends the request, so an address change has to reach it here.
+  const appliedLaneRequestRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (requestedLaneId === null) {
+      appliedLaneRequestRef.current = null
+      return
+    }
+    if (appliedLaneRequestRef.current === requestedLaneId || !firstLoadSettled || anyInitialLoading) return
+    appliedLaneRequestRef.current = requestedLaneId
+    if (snapshot.lanes.some((c) => c.id === requestedLaneId)) jumpToLane(requestedLaneId)
+    else pushShellToast('고른 레인이 지금 목록에 없어요.', 'info')
+  }, [requestedLaneId, firstLoadSettled, anyInitialLoading, snapshot.lanes, jumpToLane])
 
   const toggleTaskBucket = useCallback(
     (bucketKey: string) => {
@@ -2457,6 +2558,39 @@ function WorkflowsTabBoard(
     `
   }
 
+  const renderPatchChips = (card: WorkflowLaneCard) => {
+    const touching = patchesByLane.get(card.id)
+    if (touching === undefined) return null
+    return html`
+      <span className="ln-patch-links" role="group" aria-label="걸린 패치" data-testid=${`lane-patches-${card.id}`}>
+        <span className="ln-patch-links-label" aria-hidden="true">걸린 패치</span>
+        ${touching.map((patch) => {
+          const kind = patch.archetype ?? null
+          const name = patch.name || patch.id
+          const state = patch.enabled ? '켜짐' : '꺼짐'
+          return html`
+            <button
+              key=${patch.id}
+              type="button"
+              className="ln-patch-chip"
+              data-testid=${`lane-patch-chip-${card.id}-${patch.id}`}
+              data-enabled=${patch.enabled ? 'true' : 'false'}
+              aria-label=${[name, state, ...(kind !== null ? [LANE_ARCHETYPE_META[kind].label] : []), '패치베이에서 열기'].join(' · ')}
+              title="패치베이에서 이 패치 열기"
+              onClick=${() => props.onNavigate(patchbayPatchPath(patch.id))}
+            >
+              <span className="ln-patch-chip-name">${name}</span>
+              <span className="ln-patch-chip-state">${state}</span>
+              ${kind !== null && html`
+                <span className="ln-patch-chip-kind" data-archetype=${kind}>${LANE_ARCHETYPE_META[kind].label}</span>
+              `}
+            </button>
+          `
+        })}
+      </span>
+    `
+  }
+
   const renderGroupChips = (card: WorkflowLaneCard) =>
     card.groups.map((g) => {
       const groupCardCount = laneCountByGroup.get(g) ?? 1
@@ -2869,6 +3003,7 @@ function WorkflowsTabBoard(
               <div className="ln-card-meta">
                 ${renderGroupChips(card)}
                 ${card.runIds.map((r) => html`<span key=${r} className="ln-pill mono">run:${r}</span>`)}
+                ${renderPatchChips(card)}
                 ${card.stageActivity.addonActive && html`<span className="ln-pill" data-tone="warn">새 관측 대기</span>`}
                 ${card.stageActivity.goalAttention && html`<span className="ln-pill" data-tone="warn">검증 · 확인 필요</span>`}
               </div>
@@ -2945,6 +3080,7 @@ function WorkflowsTabBoard(
           </div>
           <div className="ln-slim-cell ln-slim-cell--who">
             ${renderGroupChips(card)}
+            ${renderPatchChips(card)}
             ${card.keepers.map((k) => html`
               <span
                 key=${k.name}
@@ -3036,6 +3172,12 @@ function WorkflowsTabBoard(
       ${retainedSources.length > 0 && html`
         <div className="ap-error sev-warn" role="status" data-testid="lanes-source-retained">
           ${RETAINED_VALUE_NOTE}: ${retainedSources.join(' · ')}
+        </div>
+      `}
+
+      ${knownPatchbay.readError !== null && html`
+        <div className="ap-error sev-warn" role="status" data-testid="lanes-patch-list-unread">
+          패치 목록을 읽지 못해 카드에 걸린 패치를 표시하지 않았어요: ${knownPatchbay.readError}
         </div>
       `}
 

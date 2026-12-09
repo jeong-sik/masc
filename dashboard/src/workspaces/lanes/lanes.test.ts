@@ -38,6 +38,7 @@ import { preloadLanesSubroute } from './index'
 import { addonAct, keeperFaultLight, scheduleUntilText, subscriptionLamp } from './module-lamps'
 import { resetAiCoverSessionForTest } from './lane-head-tile'
 import { LANE_ARCHETYPE_META, LANE_HEAD_OVERRIDES_STORAGE_KEY } from './lane-identity'
+import { laneReachOf, patchTouchesLane } from './lane-patch-reach'
 import { WorkflowsTab } from './workflows-tab'
 import {
   WORKFLOWS_GRAPHQL_KEY,
@@ -243,20 +244,63 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+/** A patch as `PatchbayRelayPatch_patch` reads it, with one cable per pair. */
+function relayPatch(
+  id: string,
+  over: {
+    readonly enabled?: boolean
+    readonly archetype?: 'GOAL' | 'PIPELINE' | 'WATCH' | 'SOLO' | null
+    readonly cables: ReadonlyArray<readonly [string, string]>
+  },
+) {
+  return {
+    id,
+    name: `패치 ${id}`,
+    description: '',
+    enabled: over.enabled ?? true,
+    operatorAuthority: false,
+    archetype: over.archetype ?? null,
+    cover: null,
+    mounted: [],
+    bays: [],
+    toml: `[patch]\nname = "패치 ${id}"\n`,
+    utilities: [],
+    cables: over.cables.map(([fromJack, toJack], i) => ({
+      id: `c-${i}`,
+      fromJack,
+      toJack,
+      wake: 'NOW',
+      whenFilter: 'any',
+      excludeActor: false,
+      gate: null,
+      lastDigest: null,
+      lastSubjectKey: null,
+      lastFiredAt: null,
+    })),
+    inserts: [],
+  }
+}
+
 /** A server with one Keeper `k-solo` working one Task: the list draws a single lane for it. */
-function stubSingleKeeperLaneServer(): void {
+function stubSingleKeeperLaneServer(patches: readonly ReturnType<typeof relayPatch>[] | 'unreadable' = []): void {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (url.startsWith('/graphql')) {
       const bodyText = typeof init?.body === 'string' ? init.body : ''
-      if (`${url} ${bodyText}`.includes('PatchbayRelayQuery')) {
+      const asked = `${url} ${bodyText}`
+      if (asked.includes('LanesPatchLinksQuery')) {
+        if (patches === 'unreadable') return jsonResponse({ error: 'patch store unavailable' }, 503)
+        return jsonResponse({ data: { patchbay: { aiCoverAvailable: false, patches } } })
+      }
+      if (asked.includes('PatchbayRelayQuery')) {
+        if (patches === 'unreadable') return jsonResponse({ error: 'patch store unavailable' }, 503)
         return jsonResponse({
           data: {
             patchbay: {
               groups: [],
               refusedGroups: [],
               unresolvedKeepers: [],
-              patches: [],
+              patches,
               refusedPatches: [],
               availableTools: [],
               availableAddons: [],
@@ -1914,6 +1958,37 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(guardSnap.addonServices.find((s) => s.moduleId === 'op-obs')?.role).toBe('operator_observation')
     expect(guardSnap.addonServices.find((s) => s.moduleId === 'unresolved-tools')?.role).toBe('unknown_scope_tools')
     expect(guardSnap.addonServices.find((s) => s.moduleId === 'unresolved-obs')?.role).toBe('unknown_observation')
+  })
+})
+
+describe('laneReachOf: a lane offers the patchbay the modules it draws', () => {
+  it('names a Keeper-only Add-on of the card, which is not among its runIds', () => {
+    const rack = rackOf(
+      {
+        configuration: {
+          directory: '/cfg',
+          complete: true,
+          issues: [],
+          declarations: [
+            { id: 'priv-a', source_path: '/cfg/priv-a.toml', enabled: true, instance_id: 'w-pa', source_revision: 's', desired_revision: 'r', application: { kind: 'applied', instance_id: 'w-pa' }, title: 'Priv A', ui_category: null },
+          ],
+        },
+        instances: [
+          { instance_id: 'w-pa', addon_id: 'pa', title: 'Priv A', revision: '1', incarnation: '1', run_id: 'rpa', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 1, action_schema: null, configuration: { id: 'priv-a', source_path: '/cfg/priv-a.toml', revision: 'r' }, binding: { sources: [] }, visibility: { kind: 'keeper', keeper: 'mate-a' }, package: { outputs: {}, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' } },
+        ],
+        rows: [],
+        coverage: [],
+      },
+      [],
+    )
+    const snap = buildWorkflowLanes({ rack, subscriptions: null, schedules: [], keepers: [makeKeeper('mate-a')], goals: [], tasks: [] })
+    const card = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'mate-a'))!
+    // A Keeper-only module belongs to the Keeper's card but names no shared run.
+    expect(card.runIds).toEqual([])
+    const reach = laneReachOf(card)
+    expect(reach.addonModules).toEqual([{ runId: 'rpa', installationId: 'priv-a' }])
+    expect(patchTouchesLane({ cables: [], mounted: ['addon:rpa/priv-a'] }, reach)).toBe(true)
+    expect(patchTouchesLane({ cables: [{ fromJack: 'addon:rpa/priv-a.out.summary', toJack: 'group:ops.in.dispatch_one' }] }, reach)).toBe(true)
   })
 })
 
@@ -4903,16 +4978,19 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-testid^="lane-head-btn-"]')).not.toBeNull()
     })
-    expect(patchbayQueryCalls).toBe(0)
+    // The list reads the patch list once, for the patches its cards name.
+    await waitFor(() => {
+      expect(patchbayQueryCalls).toBe(1)
+    })
     expect(generateLaneCoverCalls).toBe(0)
 
-    // Switch to Patchbay so `PatchbayRelayQuery` sets `knownPatchbay.aiCoverAvailable = true`,
+    // Switch to Patchbay so the rack reads `PatchbayRelayQuery` too,
     // then return to Flows: still zero automatic generateLaneCover calls.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="lanes-view-patchbay"]') as HTMLButtonElement)
     })
     await waitFor(() => {
-      expect(patchbayQueryCalls).toBeGreaterThanOrEqual(1)
+      expect(patchbayQueryCalls).toBeGreaterThanOrEqual(2)
     })
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="lanes-view-flows"]') as HTMLButtonElement)
@@ -5027,6 +5105,115 @@ describe('WorkflowsTab DOM integration', () => {
     const movingCard = container.querySelector('[data-testid="lanes-zone-primary"] [data-testid="lane-workflow-card"]')!
     expect(movingCard.querySelector('[data-testid="lane-head-btn-lane:keeper:k-moving"]')).not.toBeNull()
     expect(movingCard.getAttribute('data-tier')).toBe('standard')
+  })
+
+  it('names the patches that touch a lane on its card and opens one on the rack from its chip', async () => {
+    forgetUnsavedPatch()
+    stubSingleKeeperLaneServer([
+      relayPatch('elsewhere', { enabled: false, cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo-2.in.inbox']] }),
+      relayPatch('solo-wake', { archetype: 'PIPELINE', cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] }),
+    ])
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const chip = await waitFor(() => {
+      const el = container.querySelector('.ln-patch-chip[data-testid$="-solo-wake"]') as HTMLButtonElement | null
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect(chip.getAttribute('data-enabled')).toBe('true')
+    expect(chip.querySelector('.ln-patch-chip-kind')?.textContent?.trim()).toBe(LANE_ARCHETYPE_META.pipeline.label)
+    // `keeper:k-solo-2` is another Keeper, not a longer spelling of `k-solo`.
+    expect(container.querySelector('.ln-patch-chip[data-testid$="-elsewhere"]')).toBeNull()
+
+    await act(async () => {
+      fireEvent.click(chip)
+    })
+    expect(currentRoute.value.query).toEqual({ view: 'patchbay', patch: 'solo-wake' })
+    await waitFor(() => {
+      expect((container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement | null)?.value).toBe('solo-wake')
+    })
+    forgetUnsavedPatch()
+  })
+
+  it('warns when the patch list cannot be read, so a card without chips does not read as touched by no patch', async () => {
+    stubSingleKeeperLaneServer('unreadable')
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid^="lane-head-btn-"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="lanes-patch-list-unread"]')).not.toBeNull()
+    })
+    expect(container.querySelector('.ln-patch-chip')).toBeNull()
+  })
+
+  it('names the lanes a patch touches on the rack head and brings that card into view in the list', async () => {
+    forgetUnsavedPatch()
+    stubSingleKeeperLaneServer([
+      relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] }),
+    ])
+    navigate(`${ROUTE.lanes}?view=patchbay`)
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const laneBtn = await waitFor(() => {
+      const el = container.querySelector('[data-testid="pb-lane-reach"] button') as HTMLButtonElement | null
+      expect(el).not.toBeNull()
+      return el!
+    })
+    const laneId = laneBtn.getAttribute('data-testid')!.slice('pb-lane-reach-'.length)
+
+    await act(async () => {
+      fireEvent.click(laneBtn)
+    })
+    expect(currentRoute.value.query).toEqual({ lane: laneId })
+    await waitFor(() => {
+      const card = [...container.querySelectorAll('[data-testid="lane-workflow-card"]')]
+        .find((el) => el.querySelector(`[data-testid="lane-head-btn-${laneId}"]`) !== null)
+      expect(card?.getAttribute('data-focused')).toBe('true')
+    })
+    forgetUnsavedPatch()
+  })
+
+  it('brings the card back into view when the list reopens from the address with every source cached', async () => {
+    forgetUnsavedPatch()
+    stubSingleKeeperLaneServer([
+      relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] }),
+    ])
+    const tab = () => h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() })
+    const focusedCard = (laneId: string) =>
+      [...container.querySelectorAll('[data-testid="lane-workflow-card"]')]
+        .find((el) => el.querySelector(`[data-testid="lane-head-btn-${laneId}"]`) !== null)
+        ?.getAttribute('data-focused')
+
+    // Rack -> lane: the list opens with the card in view.
+    navigate(`${ROUTE.lanes}?view=patchbay`)
+    await act(async () => {
+      render(tab(), { container })
+    })
+    const laneBtn = await waitFor(() => {
+      const el = container.querySelector('[data-testid="pb-lane-reach"] button') as HTMLButtonElement | null
+      expect(el).not.toBeNull()
+      return el!
+    })
+    const laneId = laneBtn.getAttribute('data-testid')!.slice('pb-lane-reach-'.length)
+    await act(async () => {
+      fireEvent.click(laneBtn)
+    })
+    await waitFor(() => expect(focusedCard(laneId)).toBe('true'))
+
+    // Another screen, then back: the sources answer from the cache on the first render of the new mount.
+    await act(async () => {
+      render(h('div', null), { container })
+    })
+    navigate(ROUTE.workGoals)
+    navigate(`${ROUTE.lanes}?lane=${encodeURIComponent(laneId)}`)
+    await act(async () => {
+      render(tab(), { container })
+    })
+    await waitFor(() => expect(focusedCard(laneId)).toBe('true'))
+    forgetUnsavedPatch()
   })
 
   it('keeps the Patchbay editor mounted across awaiting_answer -> answered and hands it the goals each later read brings', async () => {

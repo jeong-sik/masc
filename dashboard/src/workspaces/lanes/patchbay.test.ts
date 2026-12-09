@@ -87,6 +87,7 @@ import {
   walkthroughKeepBlockedCopy,
 } from './patchbay-walkthrough'
 import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
+import { forgetUnsavedPatch, keepUnsavedPatch } from './patchbay-drafts'
 import { PatchbayRack } from './patchbay-rack'
 import {
   PATCHBAY_PRESET_CATEGORIES,
@@ -3146,6 +3147,66 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(PATCHBAY_PRESET_CATEGORIES.find((cat) => cat.id === 'pipeline')?.label.startsWith(LANE_ARCHETYPE_META.pipeline.label)).toBe(true)
   })
 
+  it('opens the patch the address names when it mounts, keeps a restored draft, and says when the patch is missing', async () => {
+    const base = makeFixtureSnapshot()
+    const snap: PatchbaySnapshot = {
+      ...base,
+      patches: [base.patches[0]!, { ...base.patches[0]!, id: 'second', name: 'Second' }],
+    }
+    const transport: PatchbayTransport = {
+      loadSnapshot: async () => ok(snap),
+      savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...snap.patches[0]!, id, toml } }),
+      deletePatch: async (id) => ok({ kind: 'deleted', id }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [] } }),
+      deleteGroup: async (id) => ok({ kind: 'deleted', id }),
+    }
+    const lastToastId = () => Math.max(0, ...shellToasts.peek().map((t) => t.id))
+    const tonesAfter = (mark: number) => shellToasts.peek().filter((t) => t.id > mark).map((t) => t.tone)
+    // Each view switch mounts a new rack, so each case renders into a new host.
+    const mount = (requestedPatchId: string) => {
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const rendered = render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport, requestedPatchId }), { container: host })
+      return {
+        select: () => (host.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement | null)?.value,
+        loaded: () => host.querySelectorAll('[data-testid="patchbay-patch-select"] option').length === 2,
+        enabled: () => host.querySelector('[data-testid="patchbay-toggle-enabled"]')?.getAttribute('data-active'),
+        unmount: () => {
+          rendered.unmount()
+          host.remove()
+        },
+      }
+    }
+
+    // The address names the second patch: the rack opens it.
+    forgetUnsavedPatch()
+    let mark = lastToastId()
+    const opened = mount('second')
+    await waitFor(() => expect(opened.loaded()).toBe(true))
+    expect(opened.select()).toBe('second')
+    expect(tonesAfter(mark)).toEqual([])
+    opened.unmount()
+
+    // A draft not saved yet holds the rack: it stays, and the notice says the named patch did not open.
+    keepUnsavedPatch({ ...snap.patches[0]!, enabled: false }, false)
+    mark = lastToastId()
+    const held = mount('second')
+    await waitFor(() => expect(held.loaded()).toBe(true))
+    expect(held.select()).toBe(base.patches[0]!.id)
+    expect(held.enabled()).toBe('false')
+    expect(tonesAfter(mark)).toEqual(['info'])
+    held.unmount()
+    forgetUnsavedPatch()
+
+    // A patch the list does not hold: the first patch opens, and an error says why.
+    mark = lastToastId()
+    const missing = mount('missing')
+    await waitFor(() => expect(missing.loaded()).toBe(true))
+    expect(missing.select()).toBe(base.patches[0]!.id)
+    expect(tonesAfter(mark)).toEqual(['error'])
+    missing.unmount()
+  })
+
   it('shows a patch kind only when its TOML holds one, under the name the list uses', async () => {
     const snap = makeFixtureSnapshot()
     expect(snap.patches[0]!.archetype ?? null).toBeNull()
@@ -4005,7 +4066,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     }
   })
 
-  it('defers patchbay snapshot discovery until head editor opens, retries transient errors without tripping quota, and persists generated AI cover across unmount', async () => {
+  it('reads the patch list once when the list opens, retries transient errors without tripping quota, and persists generated AI cover across unmount', async () => {
     const wsId = 'ws-ai-unmount'
     const attUrl = `/api/v1/attachments/att_${'d'.repeat(64)}`
     authSession.value = makeSignedInSession({
@@ -4020,6 +4081,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     const base = makeFixtureSnapshot()
     const snap: PatchbaySnapshot = { ...base, patches: [], groups: [], aiCoverAvailable: true }
     let loadSnapshotCalls = 0
+    let patchLinkReads = 0
     let generateCalls = 0
     let resolveDeferred!: (value: Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>) => void
     const deferredGen = new Promise<Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>>((resolve) => {
@@ -4054,6 +4116,10 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.startsWith('/graphql')) {
+        if (url.includes('LanesPatchLinksQuery')) {
+          patchLinkReads += 1
+          return jsonResp({ data: { patchbay: { aiCoverAvailable: true, patches: [] } } })
+        }
         return jsonResp({ data: { planning: { __typename: 'PlanningSnapshotUnavailable', reason: 'stub' } } })
       }
       if (url === '/api/v1/agents') return jsonResp({ ok: true, data: { agents: [{ name: 'k-solo' }] } })
@@ -4101,11 +4167,14 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
         expect(btn).not.toBeNull()
         return btn!
       })
-      // Zero unsolicited background patchbay fetch or AI cover mutation on initial mount.
+      // The list reads only the chips' fields of the patch list, once, and never generates a cover by itself.
+      await waitFor(() => {
+        expect(patchLinkReads).toBe(1)
+      })
       expect(loadSnapshotCalls).toBe(0)
       expect(generateCalls).toBe(0)
 
-      // Opening the head editor lazily discovers aiCoverAvailable once without generating a cover.
+      // Opening the head editor reads nothing more and generates no cover.
       await act(async () => {
         fireEvent.click(headBtn)
       })
@@ -4114,7 +4183,8 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
         expect(btn).not.toBeNull()
         return btn!
       })
-      expect(loadSnapshotCalls).toBe(1)
+      expect(patchLinkReads).toBe(1)
+      expect(loadSnapshotCalls).toBe(0)
       expect(generateCalls).toBe(0)
 
       // First explicit click returns transient !res.ok -> shows fallback error note without tripping circuit breaker.

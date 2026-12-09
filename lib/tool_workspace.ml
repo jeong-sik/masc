@@ -541,14 +541,6 @@ let dispatch_for_credential ~caller ctx ~name ~args =
     ~args
 ;;
 
-let dispatch ctx ~name ~args =
-  dispatch_for_credential
-    ~caller:(fun () -> Ok (Goal_event_row.Person ctx.agent_name))
-    ctx
-    ~name
-    ~args
-;;
-
 let dispatch_for_keeper ctx ~name ~args =
   dispatch_with_task_list_projection
     Tool_capability_projection.Keeper_tasks_list

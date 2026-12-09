@@ -21,5 +21,6 @@ Print Assumptions progress_reopens_the_cable.
 Print Assumptions progress_rounds_deliver_every_round.
 Print Assumptions pending_iff_unstarted_delivered_wake.
 Print Assumptions coalesce_waits_on_an_unstarted_delivered_wake.
+Print Assumptions decisions_depend_only_on_value_equality.
 Print Assumptions bug_event_id_compare_delivers_every_empty_round.
 Print Assumptions bug_announce_every_block_repeats_stall.

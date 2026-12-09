@@ -20,6 +20,8 @@
       announcement, progress reopening the cable, unbounded rounds while there
       is progress, and coalesced arrivals waiting on a delivered wake whose
       turn has not started.
+    - Decisions are unchanged by any injective renaming of comparison values,
+      which is why [nat] stands in for sha256 digests.
     - Refutation of the rule the engine used before state v3: comparing a
       ref-less envelope by its fresh event id, with no pending wake and a stall
       announcement on every block.
@@ -887,6 +889,52 @@ Proof.
   destruct (proj1 (pending_iff_unstarted_delivered_wake w t s0 pre Hp0) Hp)
     as [pre1 [u [pre2 [Heq [Hd [_ [_ Hnin]]]]]]].
   exists pre1, u, pre2; split; [ exact Heq | split; [ exact Hd | exact Hnin ] ].
+Qed.
+
+(** ** Comparison values matter only through equality *)
+
+Definition rename_state (f : nat -> nat) (s : cable_state) : cable_state :=
+  mk_cable_state (option_map f (stored s)) (announced s) (pending s).
+
+Definition rename_event (f : nat -> nat) (e : event) : event :=
+  match e with
+  | Arrive v => Arrive (f v)
+  | Turn_started => Turn_started
+  end.
+
+Lemma hold_of_rename :
+  forall f s v,
+    (forall a b, f a = f b -> a = b) ->
+    hold_of (rename_state f s) (f v) = hold_of s v.
+Proof.
+  intros f [st an pe] v Hinj; unfold hold_of, rename_state; simpl.
+  destruct st as [ u | ]; simpl; [ | reflexivity ].
+  destruct (Nat.eqb u v) eqn:E.
+  - apply Nat.eqb_eq in E; subst u; rewrite Nat.eqb_refl; reflexivity.
+  - destruct (Nat.eqb (f u) (f v)) eqn:F; [ | reflexivity ].
+    apply Nat.eqb_eq, Hinj in F; subst u; rewrite Nat.eqb_refl in E; discriminate.
+Qed.
+
+(** Renaming comparison values injectively does not change any decision. A
+    trace over sha256 digests mentions finitely many values, so it has an
+    injective encoding into [nat] with the same decisions. *)
+Theorem decisions_depend_only_on_value_equality :
+  forall f w t es s,
+    (forall a b, f a = f b -> a = b) ->
+    run_decisions w t (rename_state f s) (map (rename_event f) es) =
+    run_decisions w t s es.
+Proof.
+  intros f w t es; induction es as [ | e es IH ]; intros s Hinj; [ reflexivity | ].
+  destruct e as [ v | ]; cbn [map rename_event run_decisions].
+  - assert (Hd : arrive_decision w t (rename_state f s) (f v) =
+                 arrive_decision w t s v).
+    { unfold arrive_decision; rewrite (hold_of_rename f s v Hinj); reflexivity. }
+    assert (Hs : arrive_state w t (rename_state f s) (f v) =
+                 rename_state f (arrive_state w t s v)).
+    { unfold arrive_state; rewrite Hd.
+      destruct (hold_update_of (arrive_decision w t s v)); reflexivity. }
+    rewrite Hd, Hs, (IH _ Hinj); reflexivity.
+  - exact (IH (turn_started_state s) Hinj).
 Qed.
 
 (** * 5. The rule before engine state v3, refuted *)

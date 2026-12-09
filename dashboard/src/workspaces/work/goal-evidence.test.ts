@@ -35,6 +35,7 @@ function goal(id: string, parts: { readonly measurement: Fixture; readonly phase
     pendingApprovalCount: 0,
     activity: { __typename: 'GoalActivityUnavailable', unavailable: true },
     measurement: parts.measurement,
+    verificationRuns: { totalCount: 0, edges: [], pageInfo: { endCursor: null, hasNextPage: false } },
   }
 }
 
@@ -55,6 +56,7 @@ function verdict(goalId: string, evidence: string): Fixture {
   return {
     requestId: `vr-${goalId}`,
     verificationRunId: `vrun-${goalId}`,
+    verificationRun: null,
     actor: 'verifier-a',
     evidence,
     recordedAt: '2026-12-08T01:30:00Z',

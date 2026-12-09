@@ -30,12 +30,11 @@ import type { GoalsTabCoreGoal_goal$key } from '../../__generated__/GoalsTabCore
 import type { GoalsTabWorkGoal_goal$key } from '../../__generated__/GoalsTabWorkGoal_goal.graphql'
 import type { GoalsTabGoalsQuery } from '../../__generated__/GoalsTabGoalsQuery.graphql'
 import type { GoalEvidenceMeasurement_goal$key } from '../../__generated__/GoalEvidenceMeasurement_goal.graphql'
+import type { GoalVerificationRunsList_goal$key } from '../../__generated__/GoalVerificationRunsList_goal.graphql'
+import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
 import { GoalLatestMeasurement } from './goal-evidence'
+import { GoalProofRun, GoalVerificationRunList } from './goal-verification-runs'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem } from './planning-relay'
-import {
-  fetchGoalVerificationRuns,
-  type GoalVerificationRunRecord,
-} from '../../api/dashboard-goal-verification-runs'
 import {
   activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent,
   canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly,
@@ -103,9 +102,14 @@ interface GoalListRead {
   readonly goals: readonly GoalItem[]
   readonly rejectedCount: number
   readonly incompleteTaskLinks: ReadonlySet<string>
-  /** Each Goal's reference for its latest measurement, by Goal id. */
-  readonly measurementRefs: ReadonlyMap<string, GoalEvidenceMeasurement_goal$key>
+  /** Each Goal's reference for the detail parts that read their own fragment, by Goal id. */
+  readonly detailRefs: ReadonlyMap<string, GoalDetailRef>
 }
+
+/** A Goal as its measurement, its verifier runs and its verdict's run read it. */
+type GoalDetailRef = GoalEvidenceMeasurement_goal$key
+  & GoalVerificationRunsList_goal$key
+  & GoalVerificationRunsProof_goal$key
 
 type ConfirmationRead = {
   readonly epoch: number
@@ -406,12 +410,16 @@ const goalsTabGoalsQuery = graphql`
           ...GoalsTabCoreGoal_goal
           ...GoalsTabWorkGoal_goal
           ...GoalEvidenceMeasurement_goal
+          ...GoalVerificationRunsList_goal
+          ...GoalVerificationRunsProof_goal
         }
       }
       ... on GoalTaskLinksUnavailable {
         goals {
           ...GoalsTabCoreGoal_goal
           ...GoalEvidenceMeasurement_goal
+          ...GoalVerificationRunsList_goal
+          ...GoalVerificationRunsProof_goal
         }
       }
       ... on GoalStoreUnavailable {
@@ -432,9 +440,9 @@ const goalsTabGoalsQuery = graphql`
   }
 `
 
-function measurementRefsOf(
-  rows: readonly { readonly goal: GoalItem; readonly ref: GoalEvidenceMeasurement_goal$key }[],
-): ReadonlyMap<string, GoalEvidenceMeasurement_goal$key> {
+function detailRefsOf(
+  rows: readonly { readonly goal: GoalItem; readonly ref: GoalDetailRef }[],
+): ReadonlyMap<string, GoalDetailRef> {
   return new Map(rows.map((row) => [row.goal.id, row.ref] as const))
 }
 
@@ -455,7 +463,7 @@ function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError>
           goals,
           rejectedCount: 0,
           incompleteTaskLinks: new Set(goals.map((goal) => goal.id)),
-          measurementRefs: measurementRefsOf(rows),
+          detailRefs: detailRefsOf(rows),
         })
       }
       case 'GoalsSnapshot': {
@@ -470,7 +478,7 @@ function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError>
             .filter((g) => g.linkedTaskCount.kind !== 'value' || g.linkedTaskCount.data !== g.linkedTasks.length)
             .map((g) => g.id),
         )
-        return ok({ goals, rejectedCount: 0, incompleteTaskLinks, measurementRefs: measurementRefsOf(rows) })
+        return ok({ goals, rejectedCount: 0, incompleteTaskLinks, detailRefs: detailRefsOf(rows) })
       }
     }
   } catch (cause) {
@@ -713,56 +721,6 @@ export function GoalsTab(props: GoalsTabProps) {
 
   // Transition & Confirmation state
   const [transitionNote, setTransitionNote] = useState('')
-  const [goalRunsOpen, setGoalRunsOpen] = useState(false)
-  const [goalRunsLoading, setGoalRunsLoading] = useState(false)
-  const [goalRunsError, setGoalRunsError] = useState<string | null>(null)
-  const [goalRunsOwner, setGoalRunsOwner] = useState<{ readonly goalId: string; readonly epoch: number } | null>(null)
-  const [goalRuns, setGoalRuns] = useState<readonly GoalVerificationRunRecord[]>([])
-  const goalRunsAbortRef = useRef<AbortController | null>(null)
-  const mountedRef = useRef(true)
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      goalRunsAbortRef.current?.abort()
-    }
-  }, [])
-
-  useEffect(() => {
-    goalRunsAbortRef.current?.abort()
-    goalRunsAbortRef.current = null
-    setGoalRunsOpen(false)
-    setGoalRunsLoading(false)
-    setGoalRunsError(null)
-    setGoalRunsOwner(null)
-    setGoalRuns([])
-    return () => {
-      goalRunsAbortRef.current?.abort()
-    }
-  }, [selectedGoalId, epoch])
-
-  const handleLoadGoalVerificationRuns = async (goalId: string) => {
-    goalRunsAbortRef.current?.abort()
-    const controller = new AbortController()
-    goalRunsAbortRef.current = controller
-    setGoalRunsOpen(true)
-    setGoalRunsLoading(true)
-    setGoalRunsError(null)
-    try {
-      const res = await fetchGoalVerificationRuns({ signal: controller.signal })
-      if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(epoch) || selectedGoalRef.current !== goalId) return
-      setGoalRuns(res.runs.filter((run) => run.goalId === goalId))
-      setGoalRunsOwner({ goalId, epoch })
-    } catch (err) {
-      if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(epoch) || selectedGoalRef.current !== goalId) return
-      setGoalRunsError(err instanceof Error ? err.message : '목표 검증기 실행 기록 조회 실패')
-    } finally {
-      if (!controller.signal.aborted && mountedRef.current && goalRunsAbortRef.current === controller) {
-        setGoalRunsLoading(false)
-      }
-    }
-  }
   const [actionBusy, setActionBusy] = useState<string | null>(null)
   const [actionFeedback, setActionFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
 
@@ -855,7 +813,7 @@ export function GoalsTab(props: GoalsTabProps) {
   const currentCompletion = verification?.state === 'current' ? verification.completion : null
   const confirmation = selectedGoal?.phase === 'Completed' && currentCompletion?.state === 'proven'
     ? currentCompletion.confirmation ?? null : null
-  const selectedMeasurementRef = selectedGoal ? goalRead?.measurementRefs.get(selectedGoal.id) ?? null : null
+  const selectedDetailRef = selectedGoal ? goalRead?.detailRefs.get(selectedGoal.id) ?? null : null
   // While a Goal awaits confirmation, an admin reads the evidence from the
   // confirmation read below, which the confirm action is locked to. Everyone
   // else reads the same verdict here.
@@ -1483,8 +1441,8 @@ export function GoalsTab(props: GoalsTabProps) {
             ${selectedGoal.lastReviewNote && html`
               <div className="wk-notice">최근 전환 메모<${MarkdownContent} text=${selectedGoal.lastReviewNote} /></div>
             `}
-            ${selectedMeasurementRef && html`
-              <${GoalLatestMeasurement} goal=${selectedMeasurementRef} onNavigate=${props.onNavigate} />
+            ${selectedDetailRef && html`
+              <${GoalLatestMeasurement} goal=${selectedDetailRef} onNavigate=${props.onNavigate} />
             `}
           </section>
 
@@ -1613,6 +1571,7 @@ export function GoalsTab(props: GoalsTabProps) {
                     증거 복사
                   </button>
                 </div>
+                ${canReadVerificationList && selectedDetailRef && html`<${GoalProofRun} goal=${selectedDetailRef} />`}
                 <${MarkdownContent} class="wk-prose" text=${proof.evidence} />
                 ${proof.state === 'refuted' && html`<${MarkdownContent} class="wk-notice" text=${proof.reason} />`}
               </div>
@@ -1740,40 +1699,8 @@ export function GoalsTab(props: GoalsTabProps) {
                     </div>
                   `})}
                 `}
-            ${canReadVerificationList && html`
-              <div className="wk-mt-1" data-testid="goal-verification-runs">
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  disabled=${goalRunsLoading}
-                  onClick=${() => void handleLoadGoalVerificationRuns(selectedGoal.id)}
-                >
-                  ${goalRunsLoading ? '실행 기록 불러오는 중…' : (goalRunsOpen ? '목표 검증기 실행 기록 새로고침' : '목표 검증기 실행 기록 조회')}
-                </button>
-                ${goalRunsError !== null && html`<div className="wk-notice wk-notice--err wk-mt-1" role="alert">${goalRunsError}</div>`}
-                ${goalRunsOpen && !goalRunsLoading && goalRunsError === null && goalRunsOwner?.goalId === selectedGoal.id && goalRunsOwner.epoch === epoch && (
-                  goalRuns.length === 0
-                    ? html`<p className="wk-muted-sm wk-mt-1">기록된 목표 검증기 실행이 없습니다.</p>`
-                    : html`
-                        <div className="wk-stack-1 wk-mt-1">
-                          ${goalRuns.map((run) => html`
-                            <div key=${run.runId} className="wk-kv">
-                              <div className="wk-row-top">
-                                <span className="mono wk-sub-id">${run.runId}</span>
-                                <span className="wk-badge">${run.status}</span>
-                              </div>
-                              <div className="wk-muted-sm">
-                                ${run.authorityActor}${run.evaluatorRuntime ? ` · ${run.evaluatorRuntime}` : ''}${run.evaluatedVerdict ? ` · ${run.evaluatedVerdict.decision}` : ''}
-                              </div>
-                              ${(run.detail || run.evaluatedVerdict?.reason) && html`
-                                <div className="wk-body-pre">${run.detail ?? run.evaluatedVerdict?.reason}</div>
-                              `}
-                            </div>
-                          `)}
-                        </div>
-                      `
-                )}
-              </div>
+            ${canReadVerificationList && selectedDetailRef && html`
+              <${GoalVerificationRunList} key=${selectedGoal.id} goal=${selectedDetailRef} />
             `}
           </section>
         </div>

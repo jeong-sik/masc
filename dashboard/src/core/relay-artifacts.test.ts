@@ -378,16 +378,6 @@ describe('Relay schema, artifacts, and transport contract', () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         fetched.push({ url, method: init?.method ?? 'GET' })
-        if (url.startsWith('/graphql') && url.includes('DashboardGoalVerificationRunsQuery')) {
-          return jsonResponse({
-            data: {
-              goalVerificationRuns: {
-                generatedAt: '2026-12-07T07:00:00Z',
-                rows: [],
-              },
-            },
-          })
-        }
         if (url.startsWith('/graphql')) {
           return jsonResponse({
             data: {
@@ -415,6 +405,11 @@ describe('Relay schema, artifacts, and transport contract', () => {
                       completion: { __typename: 'GoalCompletionIdle', idle: true },
                     },
                     measurement: { __typename: 'GoalMeasurementNotRecorded', criterionRevision: 'rev-deg-1' },
+                    verificationRuns: {
+                      totalCount: 0,
+                      edges: [],
+                      pageInfo: { endCursor: null, hasNextPage: false },
+                    },
                   },
                 ],
               },

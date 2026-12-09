@@ -3,7 +3,6 @@ export type { ExactLaneUsage } from './exact-lane-wire'
 import { isRecord } from '../components/common/normalize'
 import { get, type AbortableRequestOptions } from './core'
 import { parseSlotObservations, type SlotObservationState } from './exact-slot-observations'
-import type { GoalVerificationRunStatus } from './dashboard-goal-verification-runs'
 import type { VerificationRunStatusLabel } from './dashboard-verification-runs'
 
 export const EXACT_LANE_IDS = [
@@ -110,6 +109,16 @@ export interface TaskVerificationLaneRunSummary extends VerifierLaneRunFields {
   runKind: 'task_verification'
   status: VerificationRunStatusLabel
 }
+
+// The statuses the Goal verifier's standalone lane reports for a run.
+export type GoalVerificationRunStatus =
+  | 'running'
+  | 'reviewed'
+  | 'committed'
+  | 'deferred'
+  | 'raised'
+  | 'superseded'
+  | 'review_cancelled'
 
 export interface GoalVerificationLaneRunSummary extends VerifierLaneRunFields {
   runKind: 'goal_verification'

@@ -157,7 +157,7 @@
   before any route ran. HTTP/1.1 connections on the cleartext and HTTPS
   listeners now read into `[transport] h1_read_buffer_size` bytes (#58048).
 - Keeper activation mode can now be changed from the dashboard header, and switching a stopped Keeper to on_demand boots it without a server restart (#58050).
-- A pending carry receipt is shown as context of the Keeper's next direct turn. A carry cable does not wake the Keeper (#58069).
+- A pending carry receipt is shown as context of the Keeper's next direct turn. As before, a carry cable does not wake the Keeper (#58069).
 - Patchbay `savePatch` and `deletePatch` answer a server disk failure (the configuration or patches directory, its lock, or a patch file cannot be read, created, written or removed) with the new `PatchStorageFailure` member of `SavePatchResult` and `DeletePatchResult`. Before, it came back as `PatchValidationFailure`, so the editor told the writer their patch was wrong (#58072).
 - A writer who is not the operator reads a disk failure as the step that failed and the patch id, with no host path in any form. The operator reads the system error, and the server logs it once as a warning. Before, the reason carried the server's absolute config path to every writer (#58072).
 - A Keeper whose `savePatch` or `deletePatch` is refused because the stored patch does not parse reads only the patch id. Before, the reason quoted the parse error, which repeats values from the file such as a cover path (#58072).

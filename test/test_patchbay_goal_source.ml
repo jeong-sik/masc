@@ -315,65 +315,89 @@ let fact (routed : Source.routed) =
   | Source.Phase_moved phase -> "phase_moved:" ^ Patchbay_signal.goal_phase_to_string phase
   | Source.Criterion_reviewed -> "criterion_reviewed"
 
+let remembered (routed : Source.routed) =
+  match routed.memory with
+  | Source.Remember memory -> memory
+  | Source.Forget -> fail "expected the Goal to be remembered"
+
+let outside event_id = { Source.no_memory with outside_move = Some event_id }
+
+let review_row ?(goal_id = "goal-1") event_id ~revision outcome =
+  { Row.event_id; goal_id
+  ; recorded = Row.Criterion_reviewed_recorded
+        { phase = Goal_phase.Executing; criterion_revision = revision; outcome } }
+
+let digest ~revision ~outside_move ~review =
+  Source.revision_digest ~goal_id:"goal-1" ~phase:Goal_phase.Executing ~criterion_revision:revision
+    ~outside_move ~review
+
 (* A Keeper's move rings with the Keeper as its actor and leaves the last
    outside move as it was. *)
 let test_a_keeper_move_names_the_keeper () =
-  let routed = Source.route ~outside_move:(Some "outside-0")
+  let routed = Source.route ~memory:(outside "outside-0")
       (phase_row "e1" Goal_phase.Verifying ~revision:"r1" (Row.Keeper_actor, "keeper-a")) in
   check string "the row's event id" "e1" (signal_of routed).event_id;
   check string "the fact" "phase_moved:verifying" (fact routed);
   check (option string) "the Keeper is the actor" (Some "keeper-a") (signal_of routed).actor;
-  check (option string) "the outside move stays" (Some "outside-0") routed.outside_move
+  check (option string) "the outside move stays" (Some "outside-0") (remembered routed).outside_move
 
 (* A person or a service moves the Goal from outside the loop. The row names
    no actor, so a cable that excludes its actor never holds back a Keeper
    whose name the person shares. *)
 let test_an_outside_move_names_no_actor () =
   List.iter (fun (kind, label) ->
-      let routed = Source.route ~outside_move:None
+      let routed = Source.route ~memory:Source.no_memory
           (phase_row "e2" Goal_phase.Executing ~revision:"r1" (kind, "keeper-a")) in
       check (option string) (label ^ " names no actor") None (signal_of routed).actor;
-      check (option string) (label ^ " is the last outside move") (Some "e2") routed.outside_move;
+      check (option string) (label ^ " is the last outside move") (Some "e2")
+        (remembered routed).outside_move;
       check string (label ^ " rings executing") "phase_moved:executing" (fact routed))
     [ Row.Person_actor, "a person named like a Keeper"; Row.Service_actor, "a service" ];
   List.iter (fun (kind, label) ->
-      let routed = Source.route ~outside_move:(Some "outside-0")
+      let routed = Source.route ~memory:(outside "outside-0")
           (phase_row "e3" Goal_phase.Executing ~revision:"r1" (kind, "run-1")) in
       check (option string) (label ^ " names no actor") None (signal_of routed).actor;
-      check (option string) (label ^ " is inside the loop") (Some "outside-0") routed.outside_move)
+      check (option string) (label ^ " is inside the loop") (Some "outside-0")
+        (remembered routed).outside_move)
     [ Row.Verification_run_actor, "a verification run"; Row.Criterion_review_actor, "a criterion review" ]
 
 (* A criterion review rings out.criterion_reviewed with the revision of the
-   Goal it left; it names no actor and is no outside move. *)
+   Goal it left; it names no actor, is no outside move, and is the Goal's
+   last review. *)
 let test_a_criterion_review_rings_with_its_goal_revision () =
-  let routed = Source.route ~outside_move:(Some "outside-0")
-      { Row.event_id = "review"; goal_id = "goal-1"
-      ; recorded = Row.Criterion_reviewed_recorded
-            { phase = Goal_phase.Executing; criterion_revision = "r1"; outcome = Row.Review_needs_revision } } in
+  let routed = Source.route ~memory:(outside "outside-0")
+      (review_row "review" ~revision:"r1" Row.Review_needs_revision) in
   check string "the fact" "criterion_reviewed" (fact routed);
   check (option string) "no actor" None (signal_of routed).actor;
-  check (option string) "the outside move stays" (Some "outside-0") routed.outside_move;
+  check (option string) "the outside move stays" (Some "outside-0") (remembered routed).outside_move;
+  check (option string) "the last review"
+    (Some ("r1 " ^ Source.review_verdict_to_string Source.Verdict_needs_revision))
+    (Option.map
+       (fun (last : Source.last_review) ->
+         last.criterion_revision ^ " " ^ Source.review_verdict_to_string last.verdict)
+       (remembered routed).last_review);
   check string "the Goal's revision"
-    (Source.revision_digest ~goal_id:"goal-1" ~phase:Goal_phase.Executing ~criterion_revision:"r1"
-       ~outside_move:(Some "outside-0"))
+    (digest ~revision:"r1" ~outside_move:(Some "outside-0")
+       ~review:(Source.Reviewed Source.Verdict_needs_revision))
     (signal_of routed).revision_digest
 
 (* Creation, update, edit, proof reopen and measurement rows ring nothing;
    the producer reads past them. *)
 let test_rows_the_producer_reads_past () =
   List.iter (fun (recorded, label) ->
-      let routed = Source.route ~outside_move:(Some "outside-0")
+      let routed = Source.route ~memory:(outside "outside-0")
           { Row.event_id = label; goal_id = "goal-1"; recorded } in
       check bool (label ^ " rings nothing") true (Option.is_none routed.signal);
-      check (option string) (label ^ " keeps the outside move") (Some "outside-0") routed.outside_move)
+      check (option string) (label ^ " keeps the outside move") (Some "outside-0")
+        (remembered routed).outside_move)
     [ Row.Created_recorded, "created"; Row.Updated_recorded, "updated"; Row.Edited_recorded, "edited"
     ; Row.Proof_reopened_recorded, "proof_reopened"; Row.Measured_recorded, "measured" ]
 
 (* Moves inside the loop that come back to a phase give it the digest it had;
    an outside resume and a new criterion revision give it a new one. *)
 let test_the_goal_revision_moves_only_from_outside () =
-  let step (previous : Source.routed) row = Source.route ~outside_move:previous.outside_move row in
-  let started = Source.route ~outside_move:None
+  let step (previous : Source.routed) row = Source.route ~memory:(remembered previous) row in
+  let started = Source.route ~memory:Source.no_memory
       (phase_row "e0" Goal_phase.Executing ~revision:"r1" (Row.Person_actor, "operator")) in
   let executing = (signal_of started).revision_digest in
   let requested = step started (phase_row "e1" Goal_phase.Verifying ~revision:"r1" (Row.Keeper_actor, "keeper-a")) in
@@ -389,18 +413,73 @@ let test_the_goal_revision_moves_only_from_outside () =
     (String.equal executing (signal_of resumed).revision_digest);
   check bool "a new criterion revision gives a new digest" false
     (String.equal (signal_of resumed).revision_digest
-       (Source.revision_digest ~goal_id:"goal-1" ~phase:Goal_phase.Executing ~criterion_revision:"r2"
-          ~outside_move:resumed.outside_move))
+       (digest ~revision:"r2" ~outside_move:(remembered resumed).outside_move ~review:Source.Not_reviewed))
+
+(* A review that ends another way gives the Goal a new revision, so a cable
+   rings again; the same ending gives the same one. A move after the review
+   carries it while the criterion is the one it judged. *)
+let test_a_review_ending_is_part_of_the_revision () =
+  let step (previous : Source.routed) row = Source.route ~memory:(remembered previous) row in
+  let deferred = Source.route ~memory:Source.no_memory (review_row "v1" ~revision:"r1" Row.Review_deferred) in
+  let deferred_again = step deferred (review_row "v2" ~revision:"r1" Row.Review_deferred) in
+  check string "the same ending keeps the revision" (signal_of deferred).revision_digest
+    (signal_of deferred_again).revision_digest;
+  let viable = step deferred_again (review_row "v3" ~revision:"r1" Row.Review_viable) in
+  check bool "another ending changes it" false
+    (String.equal (signal_of deferred).revision_digest (signal_of viable).revision_digest);
+  let moved = step viable (phase_row "e1" Goal_phase.Executing ~revision:"r1" (Row.Keeper_actor, "keeper-a")) in
+  check string "a move under the judged criterion carries the review"
+    (digest ~revision:"r1" ~outside_move:None ~review:(Source.Reviewed Source.Verdict_viable))
+    (signal_of moved).revision_digest;
+  let edited = step moved (phase_row "e2" Goal_phase.Executing ~revision:"r2" (Row.Person_actor, "operator")) in
+  check string "a new criterion has no review yet"
+    (digest ~revision:"r2" ~outside_move:(Some "e2") ~review:Source.Not_reviewed)
+    (signal_of edited).revision_digest;
+  let reviewed = step edited (review_row "v4" ~revision:"r2" Row.Review_needs_revision) in
+  check bool "its review changes the revision the edit gave" false
+    (String.equal (signal_of edited).revision_digest (signal_of reviewed).revision_digest)
+
+(* Completed and Dropped leave the Goal's memory behind; the other phases
+   keep it. *)
+let test_a_completed_or_dropped_goal_is_forgotten () =
+  List.iter (fun (phase, label, forgets) ->
+      let routed = Source.route ~memory:(outside "outside-0")
+          (phase_row "e1" phase ~revision:"r1" (Row.Keeper_actor, "keeper-a")) in
+      let forgot = match routed.memory with Source.Forget -> true | Source.Remember _ -> false in
+      check bool (label ^ " rings") true (Option.is_some routed.signal);
+      check bool (label ^ " forgets the Goal") forgets forgot)
+    [ Goal_phase.Completed, "completed", true
+    ; Goal_phase.Dropped, "dropped", true
+    ; Goal_phase.Executing, "executing", false
+    ; Goal_phase.Verifying, "verifying", false
+    ; Goal_phase.Awaiting_confirmation, "awaiting confirmation", false
+    ; Goal_phase.Paused Goal_phase.Resume_executing, "paused", false
+    ; Goal_phase.Blocked Goal_phase.Resume_executing, "blocked", false
+    ]
 
 (* A superseded review judged a criterion the Goal no longer has; the review
    of the new criterion is the one that rings. *)
 let test_a_superseded_review_rings_nothing () =
-  let routed = Source.route ~outside_move:(Some "outside-0")
-      { Row.event_id = "review"; goal_id = "goal-1"
-      ; recorded = Row.Criterion_reviewed_recorded
-            { phase = Goal_phase.Executing; criterion_revision = "r0"; outcome = Row.Review_superseded } } in
+  let routed = Source.route ~memory:(outside "outside-0")
+      (review_row "review" ~revision:"r0" Row.Review_superseded) in
   check bool "it rings nothing" true (Option.is_none routed.signal);
-  check (option string) "the outside move stays" (Some "outside-0") routed.outside_move
+  check (option string) "the outside move stays" (Some "outside-0") (remembered routed).outside_move;
+  check bool "it is no last review" true (Option.is_none (remembered routed).last_review)
+
+(* Every verdict keeps its ledger spelling both ways. *)
+let test_a_review_verdict_keeps_its_spelling () =
+  List.iter (fun (verdict, outcome) ->
+      let spelled = Source.review_verdict_to_string verdict in
+      check string "the ledger's spelling" (Row.review_outcome_to_string outcome) spelled;
+      check bool (spelled ^ " reads back") true
+        (match Source.review_verdict_of_string spelled with
+         | Some read -> String.equal (Source.review_verdict_to_string read) spelled
+         | None -> false))
+    [ Source.Verdict_viable, Row.Review_viable
+    ; Source.Verdict_needs_revision, Row.Review_needs_revision
+    ; Source.Verdict_deferred, Row.Review_deferred ];
+  check bool "superseded is no verdict" true
+    (Option.is_none (Source.review_verdict_of_string (Row.review_outcome_to_string Row.Review_superseded)))
 
 (* {1 Cursor} *)
 
@@ -475,6 +554,12 @@ let () =
         ; test_case "the goal revision moves only from outside" `Quick
             test_the_goal_revision_moves_only_from_outside
         ; test_case "a superseded review rings nothing" `Quick test_a_superseded_review_rings_nothing
+        ; test_case "a review ending is part of the revision" `Quick
+            test_a_review_ending_is_part_of_the_revision
+        ; test_case "a completed or dropped goal is forgotten" `Quick
+            test_a_completed_or_dropped_goal_is_forgotten
+        ; test_case "a review verdict keeps its spelling" `Quick
+            test_a_review_verdict_keeps_its_spelling
         ] )
     ; ( "cursor",
         [ test_case "a cursor keeps its shape through JSON" `Quick

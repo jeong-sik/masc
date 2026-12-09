@@ -114,12 +114,12 @@ type step =
 let start (window : window_reader) =
   let* first = window ~from:0 ~with_previous:false in
   match first with
-  | No_ledger | Window { rows_end = 0; _ } -> Ok (End { cursor = Cursor.Start_of_file })
+  | No_ledger | Window { rows_end = 0; _ } -> Ok Cursor.Start_of_file
   | Window { rows_end; _ } ->
       let* last = window ~from:rows_end ~with_previous:true in
       (match last with
        | Window { starts_row = true; previous_row = Some ((_ : int), line); _ } ->
-           Ok (End { cursor = Cursor.after_line ~position:rows_end line })
+           Ok (Cursor.after_line ~position:rows_end line)
        | No_ledger | Window { previous_row = None | Some _; _ } ->
            Error (Ledger_moved { position = rows_end }))
 
@@ -166,12 +166,50 @@ let step (window : window_reader) cursor =
        | Some _ | None -> Error (Cursor_off_row { cursor; found = "another line before it" }))
 
 let read window = function
-  | None -> start window
+  | None -> Result.map (fun cursor -> End { cursor }) (start window)
   | Some cursor -> step window cursor
 
 type goal_fact = Patchbay_producer.goal_move =
   | Phase_moved of Patchbay_signal.goal_phase
   | Criterion_reviewed
+
+type review_verdict = Verdict_viable | Verdict_needs_revision | Verdict_deferred
+[@@deriving enumerate]
+
+let review_outcome_of_verdict : review_verdict -> Goal_event_row.review_outcome = function
+  | Verdict_viable -> Goal_event_row.Review_viable
+  | Verdict_needs_revision -> Goal_event_row.Review_needs_revision
+  | Verdict_deferred -> Goal_event_row.Review_deferred
+
+let review_verdict_to_string verdict =
+  Goal_event_row.review_outcome_to_string (review_outcome_of_verdict verdict)
+
+let review_verdict_of_string raw =
+  List.find_opt
+    (fun verdict -> String.equal (review_verdict_to_string verdict) raw)
+    all_of_review_verdict
+
+type review_standing =
+  | Not_reviewed
+  | Reviewed of review_verdict
+
+type last_review = {
+  criterion_revision : string;
+  verdict : review_verdict;
+}
+
+type memory = {
+  outside_move : string option;
+  last_review : last_review option;
+}
+
+let no_memory = { outside_move = None; last_review = None }
+
+let review_standing memory ~criterion_revision =
+  match memory.last_review with
+  | Some last when String.equal last.criterion_revision criterion_revision ->
+      Reviewed last.verdict
+  | Some _ | None -> Not_reviewed
 
 type signal = {
   event_id : string;
@@ -181,9 +219,13 @@ type signal = {
   actor : string option;
 }
 
+type next_memory =
+  | Remember of memory
+  | Forget
+
 type routed = {
   signal : signal option;
-  outside_move : string option;
+  memory : next_memory;
 }
 
 let signal_phase : Goal_phase.Kind.t -> Patchbay_signal.goal_phase = function
@@ -214,57 +256,79 @@ let keeper_actor (kind : Goal_event_row.actor_kind) id =
   | Goal_event_row.Verification_run_actor | Goal_event_row.Criterion_review_actor ->
       None
 
-let revision_digest ~goal_id ~phase ~criterion_revision ~outside_move =
+let revision_digest ~goal_id ~phase ~criterion_revision ~outside_move ~review =
   let field value = Printf.sprintf "%d:%s" (String.length value) value in
   let outside = match outside_move with None -> "-" | Some event_id -> "+" ^ field event_id in
+  let reviewed =
+    match review with
+    | Not_reviewed -> "-"
+    | Reviewed verdict -> "+" ^ field (review_verdict_to_string verdict)
+  in
   String.concat ""
     [ field goal_id
     ; field (Yojson.Safe.to_string (Goal_phase.to_yojson phase))
     ; field criterion_revision
     ; outside
+    ; reviewed
     ]
   |> Agent_core_sha256.digest_string
   |> Agent_core_sha256.to_hex
 
-let route ~outside_move (row : Goal_event_row.ledger_row) =
+(* A Completed or Dropped Goal is forgotten: what it held would only grow the
+   producer's file. A reopen by a person is an outside move again, and a
+   reopen by a Keeper starts from a Goal that never moved from outside. *)
+let after_phase phase memory =
+  match Goal_phase.kind phase with
+  | Goal_phase.Kind.Completed | Goal_phase.Kind.Dropped -> Forget
+  | Goal_phase.Kind.Executing | Goal_phase.Kind.Verifying
+  | Goal_phase.Kind.Awaiting_confirmation | Goal_phase.Kind.Paused
+  | Goal_phase.Kind.Blocked ->
+      Remember memory
+
+let rings (row : Goal_event_row.ledger_row) ~fact ~phase ~criterion_revision ~actor memory =
+  { event_id = row.event_id
+  ; goal_id = row.goal_id
+  ; fact
+  ; revision_digest =
+      revision_digest ~goal_id:row.goal_id ~phase ~criterion_revision
+        ~outside_move:memory.outside_move
+        ~review:(review_standing memory ~criterion_revision)
+  ; actor
+  }
+
+let verdict_of_outcome : Goal_event_row.review_outcome -> review_verdict option = function
+  | Goal_event_row.Review_viable -> Some Verdict_viable
+  | Goal_event_row.Review_needs_revision -> Some Verdict_needs_revision
+  | Goal_event_row.Review_deferred -> Some Verdict_deferred
+  | Goal_event_row.Review_superseded -> None
+
+let route ~memory (row : Goal_event_row.ledger_row) =
   match row.recorded with
   | Goal_event_row.Phase_recorded { phase; criterion_revision; actor_kind; actor_id } ->
-      let outside_move = if outside_the_loop actor_kind then Some row.event_id else outside_move in
+      let memory =
+        if outside_the_loop actor_kind then { memory with outside_move = Some row.event_id }
+        else memory
+      in
       { signal =
           Some
-            { event_id = row.event_id
-            ; goal_id = row.goal_id
-            ; fact = Phase_moved (signal_phase (Goal_phase.kind phase))
-            ; revision_digest =
-                revision_digest ~goal_id:row.goal_id ~phase ~criterion_revision ~outside_move
-            ; actor = keeper_actor actor_kind actor_id
-            }
-      ; outside_move
+            (rings row
+               ~fact:(Phase_moved (signal_phase (Goal_phase.kind phase)))
+               ~phase ~criterion_revision ~actor:(keeper_actor actor_kind actor_id) memory)
+      ; memory = after_phase phase memory
       }
-  (* A superseded review judged a criterion the Goal no longer has: its row
-     names that old criterion, so it cannot name the Goal's revision, and the
-     review of the new criterion is the one that rings. *)
-  | Goal_event_row.Criterion_reviewed_recorded { outcome = Goal_event_row.Review_superseded; _ } ->
-      { signal = None; outside_move }
-  | Goal_event_row.Criterion_reviewed_recorded
-      { phase
-      ; criterion_revision
-      ; outcome =
-          Goal_event_row.Review_viable | Goal_event_row.Review_needs_revision
-          | Goal_event_row.Review_deferred
-      } ->
-      { signal =
-          Some
-            { event_id = row.event_id
-            ; goal_id = row.goal_id
-            ; fact = Criterion_reviewed
-            ; revision_digest =
-                revision_digest ~goal_id:row.goal_id ~phase ~criterion_revision ~outside_move
-            ; actor = None
-            }
-      ; outside_move
-      }
+  | Goal_event_row.Criterion_reviewed_recorded { phase; criterion_revision; outcome } -> (
+      match verdict_of_outcome outcome with
+      (* A superseded review judged a criterion the Goal no longer has: its
+         row names that old criterion, so it cannot name the Goal's revision,
+         and the review of the new criterion is the one that rings. *)
+      | None -> { signal = None; memory = Remember memory }
+      | Some verdict ->
+          let memory = { memory with last_review = Some { criterion_revision; verdict } } in
+          { signal =
+              Some (rings row ~fact:Criterion_reviewed ~phase ~criterion_revision ~actor:None memory)
+          ; memory = after_phase phase memory
+          })
   | Goal_event_row.Created_recorded | Goal_event_row.Updated_recorded
   | Goal_event_row.Edited_recorded | Goal_event_row.Proof_reopened_recorded
   | Goal_event_row.Measured_recorded ->
-      { signal = None; outside_move }
+      { signal = None; memory = Remember memory }

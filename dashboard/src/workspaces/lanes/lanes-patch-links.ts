@@ -1,6 +1,7 @@
 /**
- * The patches `Lanes -> 목록` names on its lane cards, read with only the fields a chip and the touch
- * test need (`lane-patch-reach.ts`), plus the flag that offers AI covers in the head picker.
+ * The patches `Lanes -> 목록` names on its lane cards, read with only the fields a chip, the touch
+ * test and a card's cable rows need (`lane-patch-reach.ts`), plus the flag that offers AI covers in the
+ * head picker.
  *
  * `Query.patchbay` builds its whole snapshot on the server whatever a query selects; asking for less
  * shortens the answer, not the server's work.
@@ -12,12 +13,29 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type { LaneArchetype } from './lane-identity'
-import type { PatchReachFields } from './lane-patch-reach'
-import type { PatchbayPatch, PatchbayRefusedFile } from './patchbay-model'
+import type { PatchbayCable, PatchbayPatch, PatchbayRefusedFile, PatchbayWakeMode } from './patchbay-model'
 import { getPatchbayEnvironment } from './patchbay-relay'
 
-/** A patch as a lane card names it. A whole `PatchbayPatch` from the rack is one too. */
-export type LanePatchLink = Pick<PatchbayPatch, 'id' | 'name' | 'enabled' | 'archetype'> & PatchReachFields
+/** A cable as a lane card draws it. A whole `PatchbayCable` from the rack is one too. */
+export type LaneCableFields = Pick<
+  PatchbayCable,
+  'id' | 'fromJack' | 'toJack' | 'wake' | 'lastFiredAt' | 'lastSubjectKey'
+> & {
+  /**
+   * The server's hint that the cable may ring: false when it finds nothing that can ring it now, while a
+   * cable it answers true for may still stay silent. Absent on a cable the rack handed over, whose read
+   * does not ask.
+   */
+  readonly fromJackProduced?: boolean
+}
+
+/**
+ * A patch as a lane card names it: what a chip shows, and what the touch test reads (`PatchReachFields`).
+ * A whole `PatchbayPatch` from the rack is one too.
+ */
+export type LanePatchLink = Pick<PatchbayPatch, 'id' | 'name' | 'enabled' | 'archetype' | 'mounted'> & {
+  readonly cables: readonly LaneCableFields[]
+}
 
 export interface LanePatchLinks {
   readonly patches: readonly LanePatchLink[]
@@ -41,8 +59,13 @@ const lanesPatchLinksQuery = graphql`
         archetype
         mounted
         cables {
+          id
           fromJack
+          fromJackProduced
           toJack
+          wake
+          lastSubjectKey
+          lastFiredAt
         }
       }
     }
@@ -69,17 +92,44 @@ function decodeArchetype(raw: WireArchetype): Result<LaneArchetype | null, strin
   }
 }
 
+type WireWake = LanesPatchLinksQuery['response']['patchbay']['patches'][number]['cables'][number]['wake']
+
+function decodeWake(raw: WireWake): Result<PatchbayWakeMode, string> {
+  switch (raw) {
+    case 'NOW':
+    case 'AT_TICK':
+    case 'CARRY':
+      return ok(raw)
+    default:
+      return err(`Unknown PatchbayWakeMode: ${raw}`)
+  }
+}
+
 export async function readLanePatchLinks(signal: AbortSignal): Promise<Result<LanePatchLinks, ApiError>> {
   const res = await fetchRelayQuery<LanesPatchLinksQuery>(lanesPatchLinksQuery, {}, {
     signal,
     environment: getPatchbayEnvironment(),
   })
   if (!res.ok) return res
+  const decodeFailed = (message: string): Result<LanePatchLinks, ApiError> =>
+    err({ kind: 'decode', status: 200, code: 'decode_failed', message, retryable: false })
   const patches: LanePatchLink[] = []
   for (const patch of res.value.patchbay.patches) {
     const archetype = decodeArchetype(patch.archetype)
-    if (!archetype.ok) {
-      return err({ kind: 'decode', status: 200, code: 'decode_failed', message: archetype.error, retryable: false })
+    if (!archetype.ok) return decodeFailed(archetype.error)
+    const cables: LaneCableFields[] = []
+    for (const cable of patch.cables) {
+      const wake = decodeWake(cable.wake)
+      if (!wake.ok) return decodeFailed(wake.error)
+      cables.push({
+        id: cable.id,
+        fromJack: cable.fromJack,
+        fromJackProduced: cable.fromJackProduced,
+        toJack: cable.toJack,
+        wake: wake.value,
+        lastSubjectKey: cable.lastSubjectKey ?? null,
+        lastFiredAt: cable.lastFiredAt ?? null,
+      })
     }
     patches.push({
       id: patch.id,
@@ -87,7 +137,7 @@ export async function readLanePatchLinks(signal: AbortSignal): Promise<Result<La
       enabled: patch.enabled,
       archetype: archetype.value,
       mounted: [...patch.mounted],
-      cables: patch.cables.map((cable) => ({ fromJack: cable.fromJack, toJack: cable.toJack })),
+      cables,
     })
   }
   const refused = res.value.patchbay.refusedPatches.map((file) => ({ idOrFile: file.idOrFile, reason: file.reason }))

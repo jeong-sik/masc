@@ -6,9 +6,15 @@
  * `keeper:<k>` for a Keeper of the card, `group:<g>` for a group of the card, or `addon:<run>/<inst>`
  * for an Add-on module the card draws (its run and its installation). Addresses are compared after the
  * patchbay parsers read them, so no part of a name ever matches another name.
+ *
+ * A cable reaches a lane by its two ends: it comes in when only its sink is a module of the lane, goes
+ * out when only its source is, and stays within when both are.
+ *
+ * The other way round, the patches that are switched on tell the list who stands by for an event
+ * (`patchWiringOf`): the list draws those Keepers as flows.
  */
 
-import type { WorkflowLaneCard } from './lanes-model'
+import type { PatchWiring, WorkflowLaneCard } from './lanes-model'
 import {
   parseInJack,
   parseModuleAddr,
@@ -74,25 +80,28 @@ function patchModuleAddresses(patch: PatchReachFields): readonly ParsedModuleAdd
   return out
 }
 
-export function patchTouchesLane(patch: PatchReachFields, lane: Omit<LaneReach, 'laneId' | 'title'>): boolean {
-  const keepers = new Set(lane.keeperNames)
-  const groups = new Set(lane.groups)
-  return patchModuleAddresses(patch).some((addr) => {
-    switch (addr.kind) {
-      case 'keeper':
-        return keepers.has(addr.name)
-      case 'group':
-        return groups.has(addr.id)
-      case 'addon':
-        return lane.addonModules.some(
-          (module) => module.runId === addr.runId && module.installationId === addr.installationId,
-        )
-      case 'domain':
-      case 'utility':
-      case 'tool':
-        return false
-    }
-  })
+type LaneModules = Omit<LaneReach, 'laneId' | 'title'>
+
+/** Whether the address is exactly a module of the lane. A domain, a tool or a utility belongs to no lane. */
+function laneHasModule(lane: LaneModules, addr: ParsedModuleAddr): boolean {
+  switch (addr.kind) {
+    case 'keeper':
+      return lane.keeperNames.includes(addr.name)
+    case 'group':
+      return lane.groups.includes(addr.id)
+    case 'addon':
+      return lane.addonModules.some(
+        (module) => module.runId === addr.runId && module.installationId === addr.installationId,
+      )
+    case 'domain':
+    case 'utility':
+    case 'tool':
+      return false
+  }
+}
+
+export function patchTouchesLane(patch: PatchReachFields, lane: LaneModules): boolean {
+  return patchModuleAddresses(patch).some((addr) => laneHasModule(lane, addr))
 }
 
 /** The patches that touch the lane, in the order the patch list holds them. */
@@ -106,4 +115,95 @@ export function patchesTouchingLane<P extends PatchReachFields>(
 /** The lanes the patch touches, in the order the list draws them. */
 export function lanesTouchedByPatch(patch: PatchReachFields, lanes: readonly LaneReach[]): readonly LaneReach[] {
   return lanes.filter((lane) => patchTouchesLane(patch, lane))
+}
+
+/** Where a cable runs as one lane sees it. */
+/**
+ * What the patches that are switched on wire: every Keeper and group at either end of one of their
+ * cables. A patch that is switched off wakes no one, so it wires nothing. An end the patchbay parsers
+ * cannot read names no one.
+ */
+export function patchWiringOf(
+  patches: readonly {
+    readonly enabled: boolean
+    readonly cables: readonly Pick<PatchbayCable, 'fromJack' | 'toJack'>[]
+  }[],
+): PatchWiring {
+  const keepers = new Set<string>()
+  const groups = new Set<string>()
+  const note = (addr: ParsedModuleAddr | null): void => {
+    if (addr === null) return
+    if (addr.kind === 'keeper') keepers.add(addr.name)
+    if (addr.kind === 'group') groups.add(addr.id)
+  }
+  for (const patch of patches) {
+    if (!patch.enabled) continue
+    for (const cable of patch.cables) {
+      note(parseOutJack(cable.fromJack)?.owner ?? null)
+      note(parseInJack(cable.toJack)?.target ?? null)
+    }
+  }
+  return { keepers, groups }
+}
+
+export type LaneCableDirection = 'in' | 'out' | 'within'
+
+/** A cable that reaches a lane, with the patch that holds it. */
+export interface LaneCableLink<P, C> {
+  readonly patch: P
+  readonly cable: C
+  readonly direction: LaneCableDirection
+  /**
+   * The far end when it is a Keeper or a group: the source of a cable that comes in, the sink of one
+   * that goes out. Null for a cable within the lane, and when the far end is a domain, a tool, a
+   * utility or an Add-on module.
+   */
+  readonly peer: KeeperOrGroupAddr | null
+  /**
+   * Whom of the lane the cable wakes: its sink when the cable comes in or stays within and that sink is
+   * a Keeper or a group. Null for a cable that goes out, and when the sink is an Add-on module.
+   */
+  readonly wakes: KeeperOrGroupAddr | null
+}
+
+type KeeperOrGroupAddr = Extract<ParsedModuleAddr, { readonly kind: 'keeper' | 'group' }>
+
+function keeperOrGroupOf(addr: ParsedModuleAddr | null): KeeperOrGroupAddr | null {
+  return addr !== null && (addr.kind === 'keeper' || addr.kind === 'group') ? addr : null
+}
+
+/** Whether the cable wakes this Keeper: by its own name, or through the group it belongs to. */
+export function cableWakesKeeper(
+  link: Pick<LaneCableLink<unknown, unknown>, 'wakes'>,
+  keeper: { readonly name: string; readonly group: string | null },
+): boolean {
+  if (link.wakes === null) return false
+  return link.wakes.kind === 'keeper' ? link.wakes.name === keeper.name : link.wakes.id === keeper.group
+}
+
+/**
+ * The cables that reach the lane, in the order the patches hold them. A cable whose two ends are both
+ * outside the lane is left out, as is an end the patchbay parsers cannot read.
+ */
+export function cablesReachingLane<
+  P extends { readonly cables: readonly Pick<PatchbayCable, 'fromJack' | 'toJack'>[] },
+>(patches: readonly P[], lane: LaneModules): readonly LaneCableLink<P, P['cables'][number]>[] {
+  const out: LaneCableLink<P, P['cables'][number]>[] = []
+  for (const patch of patches) {
+    const cables: readonly P['cables'][number][] = patch.cables
+    for (const cable of cables) {
+      const source = parseOutJack(cable.fromJack)?.owner ?? null
+      const sink = parseInJack(cable.toJack)?.target ?? null
+      const fromLane = source !== null && laneHasModule(lane, source)
+      const toLane = sink !== null && laneHasModule(lane, sink)
+      if (fromLane && toLane) {
+        out.push({ patch, cable, direction: 'within', peer: null, wakes: keeperOrGroupOf(sink) })
+      } else if (toLane) {
+        out.push({ patch, cable, direction: 'in', peer: keeperOrGroupOf(source), wakes: keeperOrGroupOf(sink) })
+      } else if (fromLane) {
+        out.push({ patch, cable, direction: 'out', peer: keeperOrGroupOf(sink), wakes: null })
+      }
+    }
+  }
+  return out
 }

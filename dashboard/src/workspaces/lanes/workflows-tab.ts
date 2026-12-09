@@ -126,7 +126,14 @@ import {
   type LaneHeadOverrideMap,
   type ResolvedLaneIdentity,
 } from './lane-identity'
-import { laneReachOf, patchesTouchingLane } from './lane-patch-reach'
+import { LaneCableBand, LaneCableSummary, type LaneCableRow } from './lane-cable-band'
+import {
+  cableWakesKeeper,
+  cablesReachingLane,
+  laneReachOf,
+  patchWiringOf,
+  patchesTouchingLane,
+} from './lane-patch-reach'
 import { keeperNowIndex } from './patchbay-keeper-card'
 import { LanesComposer } from './lanes-composer'
 import { readLanePatchLinks, type LanePatchLink } from './lanes-patch-links'
@@ -154,6 +161,7 @@ import {
   type LaneModuleEdge,
   type SpotlightActor,
   type TaskDrive,
+  type PatchWiring,
   type WorkflowLaneCard,
 } from './lanes-model'
 import {
@@ -317,7 +325,11 @@ interface WorkflowsTabBoardState {
     readonly aiCoverAvailable: boolean
     /** What the last read of the patch list missed; null when it read every patch. */
     readonly gap: PatchListGap | null
+    /** Whether `patches` comes from a read that ran to its end; false before the first read and after one that failed. */
+    readonly read: boolean
   }
+  /** What the patches in `knownPatchbay` wire; null while they are not read. */
+  readonly patchWiring: PatchWiring | null
   /** The card the page address asks for (`#/lanes?lane=<id>`); null when it asks for none. */
   readonly requestedLaneId: string | null
   readonly aiQuotaExhausted: boolean
@@ -863,11 +875,14 @@ function WorkflowsTabPatchbayHost(props: {
   readonly firstLoadSettled: boolean
   readonly onOpenLane: (laneId: string) => void
   readonly onSnapshotChange: (snapshot: PatchbaySnapshot) => void
+  /** What the patches the rack last handed over wire; null until it hands over a read. */
+  readonly patchWiring: PatchWiring | null
 }) {
   const keeperNames = useKeeperNamesBesideBoard()
   const goals = useGoalsBesideBoard(props.isAnswered, props.relayStoreRev)
   const graphql = useWorkflowsGraphqlBesideBoard(props.isAnswered, props.relayStoreRev)
-  const laneData = useWorkflowLaneData(props.isAdmin, props.turnPreviews, graphql)
+  // The rack names the lanes the list draws, so it builds them from the same wiring.
+  const laneData = useWorkflowLaneData(props.isAdmin, props.turnPreviews, graphql, props.patchWiring)
   // The rack names the lanes a patch touches. Until the list's lanes are read whole it gets null, so it
   // says nothing rather than "no lane".
   const lanesReadWhole =
@@ -1013,7 +1028,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     readonly patches: readonly LanePatchLink[]
     readonly aiCoverAvailable: boolean
     readonly gap: PatchListGap | null
-  }>({ patches: [], aiCoverAvailable: false, gap: null })
+    readonly read: boolean
+  }>({ patches: [], aiCoverAvailable: false, gap: null, read: false })
   const [knownPatchbayLoaded, setKnownPatchbayLoaded] = useState(false)
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiGeneratingLaneId, setAiGeneratingLaneId] = useState<string | null>(null)
@@ -1050,19 +1066,20 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             patches: res.value.patches,
             aiCoverAvailable: res.value.aiCoverAvailable,
             gap: patchListGapOf(res.value.refused),
+            read: true,
           })
           setAiQuotaExhausted(isAiCoverQuotaExhausted())
         } else {
           // A failed read draws no chip at all, and the note says so: a card must not keep the chips
           // of an older read, nor read as touched by no patch.
           const gap: PatchListGap = { kind: 'unread', message: res.error.message }
-          setKnownPatchbay((prev) => ({ ...prev, patches: [], gap }))
+          setKnownPatchbay((prev) => ({ ...prev, patches: [], gap, read: false }))
         }
         setKnownPatchbayLoaded(true)
       } catch (cause) {
         if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
         const gap: PatchListGap = { kind: 'unread', message: cause instanceof Error ? cause.message : String(cause) }
-        setKnownPatchbay((prev) => ({ ...prev, patches: [], gap }))
+        setKnownPatchbay((prev) => ({ ...prev, patches: [], gap, read: false }))
         setKnownPatchbayLoaded(true)
       }
     })()
@@ -1082,11 +1099,17 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     [workspaceId],
   )
 
+  // Until the patch list is read to its end the tab does not know who stands by for a cable.
+  const patchWiring = useMemo(
+    () => (knownPatchbay.read ? patchWiringOf(knownPatchbay.patches) : null),
+    [knownPatchbay.read, knownPatchbay.patches],
+  )
   const handlePatchbaySnapshotChange = useCallback((snap: PatchbaySnapshot) => {
     setKnownPatchbay({
       patches: snap.patches,
       aiCoverAvailable: Boolean(snap.aiCoverAvailable),
       gap: patchListGapOf(snap.refusedPatches),
+      read: true,
     })
     setKnownPatchbayLoaded(true)
     setAiQuotaExhausted(isAiCoverQuotaExhausted())
@@ -1271,7 +1294,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setExpandedTaskBuckets({})
     setExpandedSlimLanes({})
     setOpenHeadEditorId(null)
-    setKnownPatchbay({ patches: [], aiCoverAvailable: false, gap: null })
+    setKnownPatchbay({ patches: [], aiCoverAvailable: false, gap: null, read: false })
     setKnownPatchbayLoaded(false)
     setFocusedLaneId(null)
     setSettledLoad(null)
@@ -1367,6 +1390,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       headOverrides,
       updateLaneHeadPick,
       knownPatchbay,
+      patchWiring,
       requestedLaneId,
       aiQuotaExhausted,
       aiGeneratingLaneId,
@@ -1393,6 +1417,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       headOverrides,
       updateLaneHeadPick,
       knownPatchbay,
+      patchWiring,
       requestedLaneId,
       aiQuotaExhausted,
       aiGeneratingLaneId,
@@ -1516,6 +1541,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             firstLoadSettled=${settledLoad !== null && settledLoad.epoch === epoch}
             onOpenLane=${(laneId: string) => props.onNavigate(laneCardPath(laneId))}
             onSnapshotChange=${handlePatchbaySnapshotChange}
+            patchWiring=${patchWiring}
           />
         `}
         ${isAnswered
@@ -1562,6 +1588,7 @@ function useWorkflowLaneData(
   isAdmin: boolean,
   turnPreviews: FleetTurnPreviews,
   graphql: ResolvedWorkflowsGraphql,
+  patchWiring: PatchWiring | null,
 ) {
   // A refresh that fails for a reason that may pass (the server restarting, a
   // gateway in front of it) leaves the lanes the tab drew: each of the five REST
@@ -1658,8 +1685,21 @@ function useWorkflowLaneData(
         goals,
         tasks,
         turns: turnView,
+        patchWiring,
       }),
-    [schedules, rack, subConfig, mergedKeepers, rosterKnown, goalsKnown, activeAgentNames, goals, tasks, turnView],
+    [
+      schedules,
+      rack,
+      subConfig,
+      mergedKeepers,
+      rosterKnown,
+      goalsKnown,
+      activeAgentNames,
+      goals,
+      tasks,
+      turnView,
+      patchWiring,
+    ],
   )
 
   return {
@@ -1726,6 +1766,7 @@ function WorkflowsTabBoard(
     headOverrides,
     updateLaneHeadPick,
     knownPatchbay,
+    patchWiring,
     requestedLaneId,
     aiQuotaExhausted,
     aiGeneratingLaneId,
@@ -1765,7 +1806,7 @@ function WorkflowsTabBoard(
     retainedSources,
     rosterKnown,
     snapshot,
-  } = useWorkflowLaneData(isAdmin, turnPreviews, graphql)
+  } = useWorkflowLaneData(isAdmin, turnPreviews, graphql, patchWiring)
   const sourceWarningCount = sourceWarnings.length
   // A save starts from what the last read of the configuration answered; a kept value is drawn only.
   const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
@@ -1826,6 +1867,34 @@ function WorkflowsTabBoard(
     }
     return map
   }, [snapshot.lanes])
+
+  // The cables that reach each lane. A lane the map does not hold is reached by none of the patches read.
+  const cablesByLane = useMemo(() => {
+    const map = new Map<string, readonly LaneCableRow[]>()
+    if (knownPatchbay.patches.length === 0) return map
+    for (const card of snapshot.lanes) {
+      const rows = cablesReachingLane(knownPatchbay.patches, laneReachOf(card))
+      if (rows.length > 0) map.set(card.id, rows)
+    }
+    return map
+  }, [snapshot.lanes, knownPatchbay.patches])
+
+  // A group several lanes share names no single lane, so a cable to it offers no jump.
+  const soleLaneIdByGroup = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const card of snapshot.lanes) {
+      for (const g of card.groups) {
+        if (laneCountByGroup.get(g) === 1) map.set(g, card.id)
+      }
+    }
+    return map
+  }, [snapshot.lanes, laneCountByGroup])
+
+  const laneTitleById = useMemo(
+    () => new Map(snapshot.lanes.map((card) => [card.id, card.title])),
+    [snapshot.lanes],
+  )
+
 
   const activeGroupFilter =
     groupFilter !== null && (laneCountByGroup.get(groupFilter) ?? 0) > 0 ? groupFilter : null
@@ -2311,6 +2380,10 @@ function WorkflowsTabBoard(
       k.waitingUnavailable !== null || k.queuedHoldingCount > 0 || k.waitingHeads.length > 0
     const hasAnyInput =
       k.inboundSchedules.length > 0 || k.subscriptions.length > 0 || hasQueueDisplay
+    // The cables that wake this Keeper are its triggers too; the band at the top of the card lists them.
+    const wakingCableCount = (cablesByLane.get(card.id) ?? []).filter(
+      (row) => row.patch.enabled && cableWakesKeeper(row, k),
+    ).length
     const emptyInputLabel =
       k.actorKind === 'external_agent'
         ? k.externalConnection === 'disconnected'
@@ -2318,7 +2391,9 @@ function WorkflowsTabBoard(
           : '외부 도구 세션'
         : k.actorKind === 'unknown'
           ? 'Keeper 확인 중'
-          : '직접 지시 · 자율'
+          : wakingCableCount > 0
+            ? `케이블 ${wakingCableCount}개가 깨워요`
+            : '직접 지시 · 자율'
 
     return html`
       <div
@@ -2702,6 +2777,32 @@ function WorkflowsTabBoard(
     `
   }
 
+  const renderCableBand = (card: WorkflowLaneCard) => {
+    // The band draws only on a read of the patch list that ran to its end: a card must not say that no
+    // cable reaches it before the list has read the patches, or after a read that failed.
+    if (!knownPatchbay.read) return null
+    return html`
+      <${LaneCableBand}
+        laneId=${card.id}
+        laneTitle=${card.title}
+        rows=${cablesByLane.get(card.id) ?? []}
+        patchesPartlyRead=${knownPatchbay.gap?.kind === 'refused'}
+        peerLaneOf=${(row: LaneCableRow) => {
+          if (row.peer === null) return null
+          const peerLaneId = row.peer.kind === 'keeper'
+            ? laneIdByKeeper.get(row.peer.name)
+            : soleLaneIdByGroup.get(row.peer.id)
+          if (peerLaneId === undefined || peerLaneId === card.id) return null
+          const title = laneTitleById.get(peerLaneId)
+          return title === undefined ? null : { id: peerLaneId, title }
+        }}
+        onOpenPatch=${(patchId: string) => props.onNavigate(patchbayPatchPath(patchId))}
+        onOpenPatchbay=${() => props.onNavigate(lanesViewPath('patchbay'))}
+        onJumpToLane=${(laneId: string) => jumpToLane(laneId)}
+      />
+    `
+  }
+
   const renderGroupChips = (card: WorkflowLaneCard) =>
     card.groups.map((g) => {
       const groupCardCount = laneCountByGroup.get(g) ?? 1
@@ -2912,6 +3013,8 @@ function WorkflowsTabBoard(
     const hiddenUnassigned = card.unassignedTasks.length - visibleUnassigned.length
 
     return html`
+      ${renderCableBand(card)}
+
       ${(card.modules.length > 0 || card.laneSchedules.length > 0) && renderModulePipeline(card)}
 
       ${card.keepers.length > 0
@@ -3141,11 +3244,15 @@ function WorkflowsTabBoard(
     const hasSearch = searchQuery.trim() !== ''
     const isSlimExpanded = Boolean(expandedSlimLanes[card.id]) || hasSearch
     const primarySchedule = card.laneSchedules[0] ?? card.schedules[0] ?? null
+    const cableRows = cablesByLane.get(card.id) ?? []
+    // A lane a cable reaches is not left to itself: the cable line says what moves it.
     const cadenceLabel = primarySchedule !== null
       ? scheduleRepeatText(primarySchedule)
       : card.modules.length > 0
         ? `플러그인 ${card.modules.length}`
-        : '자율'
+        : cableRows.length > 0
+          ? null
+          : '자율'
 
     return html`
       <article
@@ -3207,7 +3314,8 @@ function WorkflowsTabBoard(
           </div>
           <div className="ln-slim-cell ln-slim-cell--status">
             <span className="ln-pill" data-tone=${pulse.tone}>${pulse.label}</span>
-            <span className="ln-slim-muted tnum">${cadenceLabel}</span>
+            ${cadenceLabel !== null && html`<span className="ln-slim-muted tnum">${cadenceLabel}</span>`}
+            <${LaneCableSummary} laneId=${card.id} rows=${cableRows} />
           </div>
           <div className="ln-slim-cell ln-slim-cell--tasks">
             <span className="ln-slim-task-count tnum">

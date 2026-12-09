@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<415befae6f466362613fe06b92592a9a>>
+ * @generated SignedSource<<2559f459fc0ff7d01eee5281c3d22516>>
  * @lightSyntaxTransform
  */
 
@@ -9,6 +9,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PatchbayLaneArchetype = "GOAL" | "PIPELINE" | "SOLO" | "WATCH" | "%future added value";
+export type PatchbayWakeMode = "AT_TICK" | "CARRY" | "NOW" | "%future added value";
 export type LanesPatchLinksQuery$variables = Record<PropertyKey, never>;
 export type LanesPatchLinksQuery$data = {
   readonly patchbay: {
@@ -17,7 +18,12 @@ export type LanesPatchLinksQuery$data = {
       readonly archetype: PatchbayLaneArchetype | null | undefined;
       readonly cables: ReadonlyArray<{
         readonly fromJack: string;
+        readonly fromJackProduced: boolean;
+        readonly id: string;
+        readonly lastFiredAt: number | null | undefined;
+        readonly lastSubjectKey: string | null | undefined;
         readonly toJack: string;
+        readonly wake: PatchbayWakeMode;
       }>;
       readonly enabled: boolean;
       readonly id: string;
@@ -36,7 +42,14 @@ export type LanesPatchLinksQuery = {
 };
 
 const node: ConcreteRequest = (function(){
-var v0 = [
+var v0 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "id",
+  "storageKey": null
+},
+v1 = [
   {
     "alias": null,
     "args": null,
@@ -85,13 +98,7 @@ var v0 = [
         "name": "patches",
         "plural": true,
         "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "id",
-            "storageKey": null
-          },
+          (v0/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -128,6 +135,7 @@ var v0 = [
             "name": "cables",
             "plural": true,
             "selections": [
+              (v0/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -139,7 +147,35 @@ var v0 = [
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
+                "name": "fromJackProduced",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
                 "name": "toJack",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "wake",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "lastSubjectKey",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "lastFiredAt",
                 "storageKey": null
               }
             ],
@@ -158,7 +194,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "LanesPatchLinksQuery",
-    "selections": (v0/*:: as any*/),
+    "selections": (v1/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -167,19 +203,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "LanesPatchLinksQuery",
-    "selections": (v0/*:: as any*/)
+    "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "f0b50299014f27e4dda355ccdba97498",
+    "cacheID": "1b5649e1f46171503678d11c289ad94f",
     "id": null,
     "metadata": {},
     "name": "LanesPatchLinksQuery",
     "operationKind": "query",
-    "text": "query LanesPatchLinksQuery {\n  patchbay {\n    aiCoverAvailable\n    refusedPatches {\n      idOrFile\n      reason\n    }\n    patches {\n      id\n      name\n      enabled\n      archetype\n      mounted\n      cables {\n        fromJack\n        toJack\n      }\n    }\n  }\n}\n"
+    "text": "query LanesPatchLinksQuery {\n  patchbay {\n    aiCoverAvailable\n    refusedPatches {\n      idOrFile\n      reason\n    }\n    patches {\n      id\n      name\n      enabled\n      archetype\n      mounted\n      cables {\n        id\n        fromJack\n        fromJackProduced\n        toJack\n        wake\n        lastSubjectKey\n        lastFiredAt\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "5b623fdeb25d50235d24f51f6d36080f";
+(node as any).hash = "600eaf0b78039213f7aa604db8c499ca";
 
 export default node;

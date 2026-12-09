@@ -48,7 +48,7 @@ import {
   withLaneHeadPick,
   type LaneHeadOverrideMap,
 } from './lane-identity'
-import { laneReachOf, patchTouchesLane } from './lane-patch-reach'
+import { laneReachOf, patchTouchesLane, patchWiringOf } from './lane-patch-reach'
 import { WorkflowsTab } from './workflows-tab'
 import {
   WORKFLOWS_GRAPHQL_KEY,
@@ -6184,5 +6184,55 @@ describe('foldSchedules: a long schedule list folds without hiding what runs now
     expect(foldSchedules(rows, true, 4).visible).toHaveLength(8)
     expect(foldSchedules(rows.slice(0, 3), false, 4)).toMatchObject({ hidden: 0 })
     expect(foldSchedules([], false, 4)).toEqual({ ordered: [], visible: [], hidden: 0 })
+  })
+})
+
+describe('buildWorkflowLanes: the patchbay wires Keepers into flows', () => {
+  function patchCable(fromJack: string, toJack: string) {
+    return { fromJack, toJack }
+  }
+  const empty = { rack: makeRack([]), subscriptions: null, schedules: [], tasks: [] }
+  const keepers = [
+    makeKeeper('lead', { group: 'leads' }),
+    makeKeeper('maker', { group: 'makers' }),
+    makeKeeper('bystander', { group: 'ops' }),
+  ]
+  const cycle = {
+    enabled: true,
+    cables: [
+      patchCable('goal:g-cycle.out.executing', 'group:leads.in.dispatch_one'),
+      patchCable('domain:tasks.out.task_created', 'keeper:maker.in.inbox'),
+    ],
+  }
+
+  it('draws a Keeper a cable names as a flow that stands by, and leaves the others idle', () => {
+    const snap = buildWorkflowLanes({ ...empty, keepers, goals: [], patchWiring: patchWiringOf([cycle]) })
+    expect(snap.lanes.map((lane) => [lane.keepers.map((k) => k.name), lane.flowPulse])).toEqual([
+      [['lead'], 'standby'],
+      [['maker'], 'standby'],
+    ])
+    expect(snap.idleKeepers.map((k) => k.name)).toEqual(['bystander'])
+  })
+
+  it('keeps a wired Keeper in the flow its work already put it in, with that flow\'s activity', () => {
+    const snap = buildWorkflowLanes({
+      ...empty,
+      keepers,
+      goals: [],
+      tasks: [makeTask('t-1', '화면 고치기', 'InProgress', 'maker', null)],
+      patchWiring: patchWiringOf([cycle]),
+    })
+    const makerLane = snap.lanes.find((lane) => lane.keepers.some((k) => k.name === 'maker'))
+    expect(makerLane?.tasks.map((t) => t.id)).toEqual(['t-1'])
+    expect(makerLane?.flowPulse).not.toBe('standby')
+    expect(snap.lanes).toHaveLength(2)
+  })
+
+  it('draws no flow from cables while the patch list is not read, or when the patch is switched off', () => {
+    for (const patchWiring of [null, patchWiringOf([{ ...cycle, enabled: false }])]) {
+      const snap = buildWorkflowLanes({ ...empty, keepers, goals: [], patchWiring })
+      expect(snap.lanes).toEqual([])
+      expect(snap.idleKeepers.map((k) => k.name)).toEqual(['bystander', 'lead', 'maker'])
+    }
   })
 })

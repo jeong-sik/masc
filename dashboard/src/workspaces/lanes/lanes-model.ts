@@ -191,6 +191,16 @@ export interface WorkflowLaneCard {
 }
 
 /**
+ * The Keepers and groups the patchbay wires: every Keeper or group at either end of a cable of a patch
+ * that is switched on (`lane-patch-reach.ts`). Such a Keeper stands by for the event its cable listens
+ * to, so it belongs to a flow even while it holds no Task, schedule or turn.
+ */
+export interface PatchWiring {
+  readonly keepers: ReadonlySet<string>
+  readonly groups: ReadonlySet<string>
+}
+
+/**
  * Whether the turns behind the Keepers are read and current.
  *   live   — a turns read is held and no refresh failed after it.
  *   unseen — there is no read (loading, failed, absent) or the last refresh failed, so the value may be out of
@@ -439,6 +449,8 @@ export interface BuildWorkflowLanesInput {
   readonly tasks: readonly TaskItem[]
   /** Whether the turns behind `keepers` are current; `live` when omitted. */
   readonly turns?: TurnView
+  /** What the enabled patches wire; null or omitted while the patch list is not read. */
+  readonly patchWiring?: PatchWiring | null
 }
 
 class DisjointSet {
@@ -925,6 +937,7 @@ function deriveFlowPulse(
   tasks: readonly TaskItem[],
   schedules: readonly ScheduleRow[],
   modules: readonly RackModule[],
+  cableWired: boolean,
 ): LaneFlowPulse {
   if (stageActivity.keeperActive) return 'running'
   if (hasBlocker) return 'blocked'
@@ -938,6 +951,7 @@ function deriveFlowPulse(
   }
   if (
     schedules.length > 0
+    || cableWired
     || modules.some((m) => m.live)
     || goals.some(isGoalOpen)
     || tasks.some((t) => t.status === 'Todo')
@@ -1446,6 +1460,23 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     }
   }
 
+  // A Keeper an enabled patch cable names, by its own name or by its group, stands by for that cable's
+  // event: it is part of a flow, not an idle Keeper waiting to be placed.
+  const patchWiring = input.patchWiring ?? null
+  const isCableWired = (name: string): boolean => {
+    if (patchWiring === null) return false
+    if (patchWiring.keepers.has(name)) return true
+    const roster = rosterByName.get(name)
+    const grp = roster ? keeperGroupName(roster.group) : null
+    return grp !== null && patchWiring.groups.has(grp)
+  }
+  for (const keeper of rosterByName.values()) {
+    if (!participatingKeepers.has(keeper.name) && isCableWired(keeper.name)) {
+      participatingKeepers.add(keeper.name)
+      ds.add(kKeeper(keeper.name))
+    }
+  }
+
   // Structural fan-out / fan-in directive hub participants (`out > 1` or `in > 1`).
   // Step 4.5 skips ungrouped components containing any hub participant so return or
   // adjacent 1:1 edges cannot pull a hub coordinator/worker into another card. Step 5
@@ -1808,7 +1839,17 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
       || tasks.some((t) => t.status === 'AwaitingVerification')
     const stageActivity: LaneStageActivity = { triggerActive, addonActive, keeperActive, goalAttention }
     const hasBlocker = hasLaneBlocker(keeperNodes, goals, tasks)
-    const flowPulse = deriveFlowPulse(stageActivity, hasBlocker, keeperNodes, goals, tasks, schedules, groupModules)
+    const cableWired = sortedKeeperNames.some(isCableWired)
+    const flowPulse = deriveFlowPulse(
+      stageActivity,
+      hasBlocker,
+      keeperNodes,
+      goals,
+      tasks,
+      schedules,
+      groupModules,
+      cableWired,
+    )
 
     const { title, titleSource } = deriveLaneTitle(
       goals,

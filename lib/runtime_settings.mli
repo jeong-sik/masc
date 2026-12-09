@@ -29,6 +29,12 @@ val keeper_keepalive_interval_sec : int Runtime_params.param
 (** Heartbeat interval (seconds). Any positive value is accepted without an
     implicit upper bound. *)
 
+val keeper_turn_tick_sec : Env_config_keeper.KeeperKeepalive.turn_tick Runtime_params.param
+(** When an at_tick input wakes its Keeper: [Off] at once, or [Every seconds]
+    at that Keeper's next tick boundary. The JSON value is the same text as
+    the runtime.toml value under [heartbeat.turn_tick_sec], "off" or a
+    positive number of seconds, or that number as a JSON number. *)
+
 (** {1 Keeper diagnostics} *)
 
 val keeper_snapshot_sec : int Runtime_params.param

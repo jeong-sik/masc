@@ -516,9 +516,11 @@ let () =
     match keeper_surface with
     | None -> Alcotest.fail "keeper_lifecycle surface not found"
     | Some s ->
-        Alcotest.(check int) "param count" 2 (List.length s.param_keys);
+        Alcotest.(check int) "param count" 3 (List.length s.param_keys);
         Alcotest.(check bool) "has supervisor_sweep_sec"
-          true (List.mem "keeper.supervisor_sweep_sec" s.param_keys)
+          true (List.mem "keeper.supervisor_sweep_sec" s.param_keys);
+        Alcotest.(check bool) "has turn_tick_sec"
+          true (List.mem "keeper.turn_tick_sec" s.param_keys)
   in
 
   let test_keeper_diagnostics_surface () =
@@ -648,6 +650,64 @@ let () =
        Sys.rmdir masc_dir;
        Sys.rmdir tmp_dir
      with Sys_error _ -> ())
+  in
+
+  (* The tick length is typed. The store holds off or a positive number of
+     seconds, and the wire text is the runtime.toml text. *)
+  let test_turn_tick_holds_off_or_a_positive_length () =
+    Runtime_settings.ensure_init ();
+    let param = Runtime_settings.keeper_turn_tick_sec in
+    let key = Runtime_params.key param in
+    let get () = Runtime_params.get param in
+    Alcotest.(check string) "the wake RFC names the key" "keeper.turn_tick_sec" key;
+    let default =
+      match Env_config_keeper.KeeperKeepalive.turn_tick_sec () with
+      | Ok tick -> tick
+      | Error detail -> Alcotest.fail detail
+    in
+    Alcotest.(check bool) "the default is what the file reader returns" true
+      (get () = default);
+    (match Runtime_params.set_by_key key (`String "off") with
+     | Ok () -> ()
+     | Error msg -> Alcotest.fail msg);
+    Alcotest.(check bool) "off is read back as off" true
+      (get () = Env_config_keeper.KeeperKeepalive.Off);
+    (match Runtime_params.set_by_key key (`String "60") with
+     | Ok () -> ()
+     | Error msg -> Alcotest.fail msg);
+    Alcotest.(check bool) "60 is read back as sixty seconds" true
+      (get () = Env_config_keeper.KeeperKeepalive.Every 60.0);
+    (* The TUI reads a bare argument as JSON first, so a typed number arrives
+       as a JSON number. It is the same seconds. *)
+    (match Runtime_params.set_by_key key (`Int 45) with
+     | Ok () -> ()
+     | Error msg -> Alcotest.fail msg);
+    Alcotest.(check bool) "a JSON integer is read back as seconds" true
+      (get () = Env_config_keeper.KeeperKeepalive.Every 45.0);
+    (match Runtime_params.set_by_key key (`Float 30.) with
+     | Ok () -> ()
+     | Error msg -> Alcotest.fail msg);
+    Alcotest.(check bool) "a JSON float is read back as seconds" true
+      (get () = Env_config_keeper.KeeperKeepalive.Every 30.0);
+    List.iteri
+      (fun index json ->
+         match Runtime_params.set_by_key key json with
+         | Ok () -> Alcotest.failf "candidate %d was accepted" index
+         | Error _ ->
+           Alcotest.(check bool) "a refused set leaves thirty seconds" true
+             (get () = Env_config_keeper.KeeperKeepalive.Every 30.0))
+      [ `String "0"; `String "-5"; `String "nan"; `String "soon"; `String ""
+      ; `String "0x10"; `String "1_000"
+      ; `Float nan; `Float (-1.5); `Bool true
+      ];
+    (* A JSON float keeps every digit on its way in. *)
+    (match Runtime_params.set_by_key key (`Float (0.1 +. 0.2)) with
+     | Ok () -> ()
+     | Error msg -> Alcotest.fail msg);
+    Alcotest.(check bool) "a JSON float keeps every digit" true
+      (get () = Env_config_keeper.KeeperKeepalive.Every (0.1 +. 0.2));
+    Runtime_params.clear param;
+    Alcotest.(check bool) "clearing puts the default back" true (get () = default)
   in
 
   (* ── crash persistence ───────────────────────────────────── *)
@@ -928,6 +988,8 @@ let () =
             test_surface_params_declare_their_contract;
           Alcotest.test_case "keeper param override persist/restore" `Quick
             test_keeper_param_override_persist_restore;
+          Alcotest.test_case "turn tick holds off or a positive length" `Quick
+            test_turn_tick_holds_off_or_a_positive_length;
           Alcotest.test_case "keeper_diagnostics surface" `Quick
             test_keeper_diagnostics_surface;
           Alcotest.test_case "schedule retention default and bounds" `Quick

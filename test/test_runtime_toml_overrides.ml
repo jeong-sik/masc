@@ -773,6 +773,94 @@ let test_provider_call_deadline_invalid_toml_returns_error () =
            "turn.provider_call_deadline_sec: value is outside the declared range [30, 3600]"
          (Keeper_runtime_config.load_failure_to_string failure))
 
+let test_turn_tick_is_read_from_the_file () =
+  let open Env_config_keeper.KeeperKeepalive in
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  write_toml base_path "[heartbeat]\nturn_tick_sec = \"60\"\n";
+  (match Keeper_runtime_config.load_and_apply ~base_path with
+   | Error msg -> failf "unexpected error: %s" (Keeper_runtime_config.load_failure_to_string msg)
+   | Ok _ -> ());
+  check bool "the file's tick length" true (turn_tick_sec () = Ok (Every 60.0))
+;;
+
+let test_turn_tick_off_is_its_own_shape () =
+  let open Env_config_keeper.KeeperKeepalive in
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  write_toml base_path "[heartbeat]\nturn_tick_sec = \"off\"\n";
+  (match Keeper_runtime_config.load_and_apply ~base_path with
+   | Error msg -> failf "unexpected error: %s" (Keeper_runtime_config.load_failure_to_string msg)
+   | Ok _ -> ());
+  check bool "off is read as off, not as a number" true (turn_tick_sec () = Ok Off)
+;;
+
+(* The operator set the shipped tick to 300 seconds. *)
+let test_turn_tick_with_nothing_set_is_the_build_value () =
+  let open Env_config_keeper.KeeperKeepalive in
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  (match Keeper_runtime_config.load_and_apply ~base_path with
+   | Error msg -> failf "unexpected error: %s" (Keeper_runtime_config.load_failure_to_string msg)
+   | Ok _ -> ());
+  check bool "the build's tick length is 300 seconds" true
+    (turn_tick_sec () = Ok (Every 300.0))
+;;
+
+(* A typed length and its text are the same value, however many digits it
+   takes to write. *)
+let test_turn_tick_text_reads_back_to_the_same_number () =
+  let open Env_config_keeper.KeeperKeepalive in
+  List.iter
+    (fun seconds ->
+       check bool
+         (Printf.sprintf "%g reads back through its text" seconds)
+         true
+         (turn_tick_of_string (turn_tick_to_string (Every seconds)) = Ok (Every seconds)))
+    [ 300.0; 0.5; 0.1 +. 0.2; 1234567.0; 1.7976931348623157e308 ];
+  check string "the shipped length is written as the shipped text" "300"
+    (turn_tick_to_string (Every 300.0));
+  check string "off is written as off" "off" (turn_tick_to_string Off)
+;;
+
+(* The tick has two shapes and nothing else is one of them. The load refuses
+   the rest where the file's text is judged, and the message names the
+   runtime.toml key. A bare number is a TOML integer and the row takes text.
+   Hexadecimal digits and underscores are not decimal seconds either. *)
+let turn_tick_refused_sources =
+  [ "[heartbeat]\nturn_tick_sec = \"0\"\n"
+  ; "[heartbeat]\nturn_tick_sec = \"-5\"\n"
+  ; "[heartbeat]\nturn_tick_sec = \"nan\"\n"
+  ; "[heartbeat]\nturn_tick_sec = \"inf\"\n"
+  ; "[heartbeat]\nturn_tick_sec = \"soon\"\n"
+  ; "[heartbeat]\nturn_tick_sec = \"0x10\"\n"
+  ; "[heartbeat]\nturn_tick_sec = \"1_000\"\n"
+  ; "[heartbeat]\nturn_tick_sec = 300\n"
+  ]
+;;
+
+let test_a_turn_tick_outside_its_two_shapes_is_refused () =
+  let open Env_config_keeper.KeeperKeepalive in
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  List.iter
+    (fun source ->
+       Config_boot_overrides.reset_for_tests ();
+       write_toml base_path source;
+       match Keeper_runtime_config.load_and_apply ~base_path with
+       | Ok _ -> failf "%S was applied" source
+       | Error failure ->
+         check bool "classified as a validate failure" true
+           (failure.Keeper_runtime_config.kind = Keeper_runtime_config.Validate);
+         check bool "the message names the runtime.toml key" true
+           (String_util.contains_substring
+              (Keeper_runtime_config.load_failure_to_string failure)
+              turn_tick_sec_toml_key);
+         check bool "the refused value is not stored" true
+           (Config_boot_overrides.get_opt turn_tick_sec_env = None))
+    turn_tick_refused_sources
+;;
+
 let test_resolved_provider_call_deadline_uses_toml () =
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
@@ -1562,6 +1650,16 @@ let () =
             test_applies_provider_call_deadline_override
         ; test_case "invalid provider call deadline TOML returns Error" `Quick
             test_provider_call_deadline_invalid_toml_returns_error
+        ; test_case "turn tick is read from the file" `Quick
+            test_turn_tick_is_read_from_the_file
+        ; test_case "turn tick off is its own shape" `Quick
+            test_turn_tick_off_is_its_own_shape
+        ; test_case "turn tick with nothing set is the build value" `Quick
+            test_turn_tick_with_nothing_set_is_the_build_value
+        ; test_case "turn tick text reads back to the same number" `Quick
+            test_turn_tick_text_reads_back_to_the_same_number
+        ; test_case "turn tick outside its two shapes is refused" `Quick
+            test_a_turn_tick_outside_its_two_shapes_is_refused
         ; test_case "resolved provider call deadline uses toml" `Quick
             test_resolved_provider_call_deadline_uses_toml
         ; test_case "resolved provider call deadline ignores env" `Quick

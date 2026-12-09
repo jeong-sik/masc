@@ -216,6 +216,59 @@ let keeper_keepalive_interval_sec =
       }
     ()
 
+(* The wire form, the runtime.toml form and the picker label are one
+   vocabulary. The Keeper wake RFC names the setting keeper.turn_tick_sec and
+   runtime.toml holds it under heartbeat.turn_tick_sec with the same text.
+   The domain is only partly closed: the picker offers [off], and the tick
+   length is typed. *)
+let keeper_turn_tick_sec =
+  let parse text =
+    Result.map_error
+      (fun detail -> "keeper.turn_tick_sec: " ^ detail)
+      (Env_config_keeper.KeeperKeepalive.turn_tick_of_string text)
+  in
+  Runtime_params.register
+    ~key:"keeper.turn_tick_sec"
+    ~default:(fun () ->
+      match Env_config_keeper.KeeperKeepalive.turn_tick_sec () with
+      | Ok tick -> tick
+      | Error detail -> raise (Env_config_core.Config_error detail))
+    (* The reader's parser is the judge. A value that does not read back is
+       not one this param holds, whatever handed it over. *)
+    ~validate:(fun tick ->
+      match
+        Env_config_keeper.KeeperKeepalive.turn_tick_of_string
+          (Env_config_keeper.KeeperKeepalive.turn_tick_to_string tick)
+      with
+      | Ok (_ : Env_config_keeper.KeeperKeepalive.turn_tick) -> Ok ()
+      | Error detail -> Error ("keeper.turn_tick_sec: " ^ detail))
+    ~serialize:(fun tick ->
+      `String (Env_config_keeper.KeeperKeepalive.turn_tick_to_string tick))
+    (* The TUI reads a bare argument as JSON first, so a typed [60] arrives as
+       an [Int]. It is the same seconds. *)
+    ~deserialize:(function
+      | `String text -> parse text
+      | `Int seconds -> parse (string_of_int seconds)
+      | `Float seconds ->
+          (* The spelling that reads back to the same number. *)
+          parse
+            (Config_boot_overrides.typed_value_to_string
+               (Config_boot_overrides.Float seconds))
+      | other ->
+          Error
+            (Printf.sprintf
+               "keeper.turn_tick_sec: expected the text off or a number of seconds, got %s"
+               (Json_util.kind_name other)))
+    ~meta:
+      { description =
+          "at_tick 입력이 Keeper 를 깨우는 간격(초). off 면 바로 깨우고, 숫자면 그 Keeper 의 다음 틱 경계에 깨운다"
+      ; value_type = "enum"
+      ; min_value = None
+      ; max_value = None
+      ; choices = [ "off" ]
+      }
+    ()
+
 (* ── keeper_diagnostics surface ───────────────────────────────── *)
 
 let keeper_snapshot_sec =
@@ -460,6 +513,7 @@ let surfaces =
       param_keys = [
         "keeper.supervisor_sweep_sec";
         "keeper.keepalive_interval_sec";
+        "keeper.turn_tick_sec";
       ];
     };
     {

@@ -358,6 +358,33 @@ let all =
       ~category:Heartbeat
       "Fallback cap for provider rests without usable reset hints, in seconds; provider hints are preserved"
   ; shipped_file_setting
+      (* Blank is unset, as the reader reads it: the text check and the reader
+         must agree on what the file may hold. *)
+      ~meaning:
+        (fun text ->
+          if String.trim text = "" then Ok ()
+          else
+            Result.map
+              (fun (_ : Env_config_keeper.KeeperKeepalive.turn_tick) -> ())
+              (Env_config_keeper.KeeperKeepalive.turn_tick_of_string text))
+      ~effective:
+        (Reader
+           (fun () ->
+              (match Env_config_keeper.KeeperKeepalive.turn_tick_sec () with
+              | Ok tick -> Env_config_keeper.KeeperKeepalive.turn_tick_to_string tick
+              | Error detail -> raise (Env_config_core.Config_error detail))))
+      ~env_name:Env_config_keeper.KeeperKeepalive.turn_tick_sec_env
+      ~toml_key:Env_config_keeper.KeeperKeepalive.turn_tick_sec_toml_key
+      ~value_kind:String
+      ~consumers:
+        [ "Runtime_settings.keeper_turn_tick_sec"
+        ; "Keeper_heartbeat_loop"
+        ; "Keeper_keepalive_signal"
+        ; "Patchbay_runtime"
+        ]
+      ~category:Heartbeat
+      "Keeper tick length in seconds, or off: an at_tick wake waits for that Keeper's next tick boundary, and off wakes at once"
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperWireCapture.enabled ())))
       ~env_name:Env_config_keeper.KeeperWireCapture.enabled_env
       ~toml_key:Env_config_keeper.KeeperWireCapture.enabled_toml_key

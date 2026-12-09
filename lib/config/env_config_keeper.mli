@@ -446,6 +446,35 @@ module KeeperKeepalive : sig
 
       Setting: runtime.toml [turn.provider_call_deadline_sec]. *)
 
+  type turn_tick =
+    | Off
+    | Every of float
+  (** When an [At_tick] input wakes its Keeper: at once, or at that Keeper's
+      next tick boundary [n * seconds + offset(keeper)]. [Off] is its own
+      shape and is not written as 0 or as a blank value. *)
+
+  val turn_tick_of_string : string -> (turn_tick, string) result
+  (** [off] or a finite positive number of seconds in decimal spelling. Hex
+      digits, underscores, [nan] and [inf] are refused. Anything else is an
+      [Error]; the text names what was expected and leaves the key to the
+      reader. *)
+
+  val turn_tick_to_string : turn_tick -> string
+  (** The text [turn_tick_of_string] reads back to the same value. *)
+
+  val turn_tick_sec_env : string
+  (** The boot store's name for the setting. The process environment is not
+      read for it. *)
+
+  val turn_tick_sec_toml_key : string
+
+  val turn_tick_sec : unit -> (turn_tick, string) result
+  (** The workspace's runtime.toml, else the runtime.toml this build carries.
+      Only the boot store is read. Blank is unset. A value that is neither
+      shape is an [Error] naming the key, never the build's value.
+
+      Setting: runtime.toml [heartbeat.turn_tick_sec]. Shipped: [300]. *)
+
 end
 
 (** {1 Proactive generation} *)

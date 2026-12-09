@@ -3526,7 +3526,6 @@ let test_patchbay_query_and_state_error () =
     | Error err -> Alcotest.fail err
   in
   let valid_state_json =
-    Printf.sprintf
     {|{
         "version": 3,
         "join_arrivals": [
@@ -3571,8 +3570,6 @@ let test_patchbay_query_and_state_error () =
             "group_id": "reviewers",
             "items": [
               {
-                "item_id": "%s",
-                "group_id": "reviewers",
                 "envelope": {
                   "event_id": "ev-2",
                   "source": "tool:masc_transition",
@@ -3596,7 +3593,6 @@ let test_patchbay_query_and_state_error () =
         ],
         "group_woken_refs": []
       }|}
-      reviewers_item_id
   in
   write_raw state_path valid_state_json;
   let valid_snap =
@@ -3619,6 +3615,9 @@ let test_patchbay_query_and_state_error () =
   Alcotest.(check string)
     "inbox item patchId surfaces owning patch" "review-loop"
     (gql_string (gql_member "patchId" inbox_item));
+  Alcotest.(check string)
+    "inbox item id is read from its group and envelope" reviewers_item_id
+    (gql_string (gql_member "itemId" inbox_item));
   let valid_patch = List.hd (gql_list (gql_member "patches" valid_snap)) in
   let j_util = List.hd (gql_list (gql_member "utilities" valid_patch)) in
   let jp = List.hd (gql_list (gql_member "joinProgress" j_util)) in

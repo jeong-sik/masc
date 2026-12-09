@@ -724,7 +724,9 @@ let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
     inbox_item_view =
   let first, _ = item.sources in
   {
-    item_id = item.item_id;
+    item_id =
+      Patchbay_engine.inbox_item_id ~group_id:item.group_id
+        ~event_id:item.envelope.event_id;
     event_id = item.envelope.event_id;
     source = Patchbay_first_class.module_addr_to_string item.envelope.source;
     subject_key = item.envelope.subject_key;

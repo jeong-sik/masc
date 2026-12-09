@@ -392,16 +392,17 @@ let row_awaiting st row =
         Some (member "event_id" awaiting |> to_string) )
   | "inbox" -> (
       let group = member "group_id" awaiting |> to_string in
-      let item_id = member "item_id" awaiting |> to_string in
+      let event_id = member "event_id" awaiting |> to_string in
       match
         queued_item st ~group
           ~matches:(fun (item : Patchbay_engine.group_inbox_item) ->
-            String.equal item.item_id item_id)
+            String.equal item.envelope.event_id event_id)
       with
       | Some item -> (Inbox (group, item.envelope.event_id), None)
       | None ->
-          Alcotest.failf "a sent wake waits on %s item %s, which is not queued"
-            group item_id)
+          Alcotest.failf
+            "a sent wake waits on %s's item for %s, which is not queued" group
+            event_id)
   | other -> Alcotest.failf "unknown awaiting kind %s" other
 
 (* The engine's slots, versioned against [digests], the digest each slot held

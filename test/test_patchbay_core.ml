@@ -3783,8 +3783,6 @@ wake = "now"
     in
     let item_fields =
       [
-        ("item_id", `String "ginbox-1");
-        ("group_id", `String "reviewers");
         ( "envelope",
           `Assoc
             [

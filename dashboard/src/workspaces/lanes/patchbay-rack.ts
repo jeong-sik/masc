@@ -48,6 +48,13 @@ import {
   type JackShelf,
   type Point2D,
 } from './patchbay-cables-svg'
+import {
+  KeeperNowCard,
+  keeperCardFacts,
+  wakeModeText,
+  type InboundCables,
+  type KeeperNowIndex,
+} from './patchbay-keeper-card'
 import { ShelfMoreCue } from './patchbay-shelf-cue'
 import { lanesTouchedByPatch, type LaneReach } from './lane-patch-reach'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
@@ -209,6 +216,8 @@ export interface PatchbayRackProps {
   readonly lanes?: readonly LaneReach[] | null
   /** Opens a lane's card in `목록`. */
   readonly onOpenLane?: (laneId: string) => void
+  /** What the list says each Keeper is doing, by name; null while the list has not read its lanes whole. */
+  readonly keeperNow?: KeeperNowIndex | null
 }
 
 type PortTone = 'orange' | 'blue' | 'ochre' | 'green' | 'stalled'
@@ -607,6 +616,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [creatingGroup, setCreatingGroup] = useState(false)
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
   const [fullscreen, setFullscreen] = useState(false)
+  // The member whose status card is open, as `<group id>:<member name>`; one card at a time.
+  const [openKeeperKey, setOpenKeeperKey] = useState<string | null>(null)
   const [newGroupId, setNewGroupId] = useState('')
   const [newGroupName, setNewGroupName] = useState('')
   const [newGroupGoals, setNewGroupGoals] = useState('')
@@ -854,6 +865,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
         setPointer(null)
       } else if (confirmDelete) {
         setConfirmDelete(false)
+      } else if (openKeeperKey !== null) {
+        setOpenKeeperKey(null)
       } else if (selectedInsertId !== null) {
         setSelectedInsertId(null)
       } else if (creatingHook) {
@@ -891,6 +904,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     exitPresetPreview,
     activeWalkthroughId,
     exitWalkthrough,
+    openKeeperKey,
     fullscreen,
   ])
 
@@ -925,6 +939,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
         ? walkthroughPreview.groups
         : liveGroups
   const roleByGroupId = presetPreview?.roleByGroupId ?? walkthroughPreview?.roleByGroupId ?? null
+  // A card stays open only while its member is on the rack. When a refresh or a preview drops the member the
+  // key is cleared here, so the card does not reopen if the same name comes back and Esc has no unseen state.
+  if (
+    openKeeperKey !== null
+    && !groups.some((g) => g.members.some((m) => `${g.id}:${m.name}` === openKeeperKey))
+  ) {
+    setOpenKeeperKey(null)
+  }
   const templateKeeperKeys =
     presetPreview?.templateKeeperKeys ?? walkthroughPreview?.templateKeeperKeys ?? null
   const patches = snapshot?.patches ?? []
@@ -2886,6 +2908,22 @@ export function PatchbayRack(props: PatchbayRackProps) {
       ? group.inboxItems.map((it) => `${it.subjectKey} (${it.cableId})`).join('\n')
       : '대기 중인 작업 없음'
     const attachedHooks = insertsByOwner.byGroup.get(group.id) ?? []
+    const openMember = group.members.find((m) => `${group.id}:${m.name}` === openKeeperKey) ?? null
+    const inboundCables = (groupKey: string): InboundCables =>
+      draft === null
+        ? { kind: 'no_patch' }
+        : {
+            kind: 'patch',
+            enabled: draft.enabled,
+            lines: draft.cables
+              .filter((c) => c.toJack.startsWith(`${groupKey}.in.`))
+              .map((c) => ({
+                id: c.id,
+                flowText: describeCableFlow(c, groupNameById, utilById),
+                wakeText: wakeModeText(c.wake),
+                activityText: formatLastActivityKo(c, nowSec),
+              })),
+          }
 
     const allIn: BayPort[] = [
       { jack: `${key}.in.dispatch_one`, label: '빈 담당 1명', tone: 'orange', wired: wiredJacks.has(`${key}.in.dispatch_one`), dir: 'in' },
@@ -2974,21 +3012,47 @@ export function PatchbayRack(props: PatchbayRackProps) {
               ? html`<span className="pb-empty-note">배정된 담당자 없음</span>`
               : group.members.map((member) => {
                   const isTpl = templateKeeperKeys?.has(`${group.id}:${member.name}`) ?? false
+                  const memberKey = `${group.id}:${member.name}`
                   return html`
-                    <span
+                    <button
+                      type="button"
                       key=${member.name}
                       className="pb-member"
                       data-status=${member.status.toLowerCase()}
                       data-template=${isTpl ? 'true' : 'false'}
-                      title=${isTpl ? `${member.name} · 예시 구성원` : `${member.name} · ${member.status === 'BUSY' ? '작업 중' : '대기 중'}`}
+                      data-testid=${`pb-member-${memberKey}`}
+                      aria-expanded=${openKeeperKey === memberKey}
+                      title=${isTpl ? `${member.name} · 예시 구성원` : `${member.name} · ${member.status === 'BUSY' ? '작업 중' : '대기 중'} · 눌러서 자세히 봐요`}
+                      onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+                        // A press on a member is not a press on empty rack: the chassis would drop an armed
+                        // out jack and the selection. A popover is still an outside click for it, so close it.
+                        e.stopPropagation()
+                        if (openPopover !== null) setOpenPopover(null)
+                        setOpenKeeperKey((open) => (open === memberKey ? null : memberKey))
+                      }}
                     >
                       <span className="pb-dot" data-state=${member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>
                       <span className="pb-member-name">${member.name}</span>
                       ${isTpl && html`<span className="pb-tpl-note">예시</span>`}
-                    </span>
+                    </button>
                   `
                 })}
           </div>
+
+          ${openMember !== null && html`
+            <${KeeperNowCard}
+              name=${openMember.name}
+              facts=${keeperCardFacts(
+                openMember.name,
+                templateKeeperKeys?.has(`${group.id}:${openMember.name}`) ?? false,
+                props.keeperNow,
+              )}
+              turn=${openMember.status}
+              inbound=${inboundCables(key)}
+              onOpenLane=${props.onOpenLane}
+              onClose=${() => setOpenKeeperKey(null)}
+            />
+          `}
 
           ${renderHookPills(attachedHooks)}
 

@@ -1,0 +1,219 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render } from '@testing-library/react'
+import { h } from '../../lib/html'
+import type { SpotlightActor } from './lanes-model'
+import {
+  KEEPER_CARD_TEXT,
+  KeeperNowCard,
+  keeperCardFacts,
+  keeperNowIndex,
+  turnText,
+  wakeModeText,
+} from './patchbay-keeper-card'
+
+function actor(overrides: Partial<SpotlightActor> & Pick<SpotlightActor, 'name' | 'laneId'>): SpotlightActor {
+  return {
+    key: `${overrides.laneId}::${overrides.name}`,
+    actorKind: 'keeper',
+    laneTitle: `레인 ${overrides.laneId}`,
+    group: null,
+    statusKind: 'running',
+    faultState: 'none',
+    statusLabel: '턴 진행 중',
+    tone: 'ok',
+    activity: 'turning',
+    startedAtMs: null,
+    whereText: '로컬',
+    whatText: '리뷰 요청을 읽는 중',
+    taskSummaryText: null,
+    whyText: null,
+    activeTaskCount: 0,
+    awaitingVerificationCount: 0,
+    queuedHoldingCount: 0,
+    ...overrides,
+  }
+}
+
+describe('keeperNowIndex', () => {
+  it('groups rows by Keeper name and keeps the list order', () => {
+    const index = keeperNowIndex([
+      actor({ name: 'ada', laneId: 'l1', whatText: 'a-1' }),
+      actor({ name: 'bob', laneId: 'l1', whatText: 'b-1' }),
+      actor({ name: 'ada', laneId: 'l2', whatText: 'a-2' }),
+    ])
+    expect(index.get('ada')?.map((row) => row.whatText)).toEqual(['a-1', 'a-2'])
+    expect(index.get('bob')?.map((row) => row.whatText)).toEqual(['b-1'])
+    expect(index.get('cy')).toBeUndefined()
+  })
+})
+
+describe('keeperCardFacts', () => {
+  const index = keeperNowIndex([actor({ name: 'ada', laneId: 'l1' })])
+
+  it('says an example member is not a Keeper, even when the list holds the same name', () => {
+    expect(keeperCardFacts('ada', true, index)).toEqual({ kind: 'template' })
+  })
+
+  it('says it cannot tell while the list is not read whole', () => {
+    expect(keeperCardFacts('ada', false, null)).toEqual({ kind: 'unread' })
+    expect(keeperCardFacts('ada', false, undefined)).toEqual({ kind: 'unread' })
+  })
+
+  it('says the Keeper has no work when the list was read and holds no row for it', () => {
+    expect(keeperCardFacts('cy', false, index)).toEqual({ kind: 'quiet' })
+  })
+
+  it('hands over the rows of a Keeper the list does hold', () => {
+    const facts = keeperCardFacts('ada', false, index)
+    expect(facts.kind).toBe('rows')
+  })
+})
+
+describe('KeeperNowCard', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  const renderCard = (props: Partial<Parameters<typeof KeeperNowCard>[0]> = {}) => {
+    const rows = keeperNowIndex([
+      actor({
+        name: 'ada',
+        laneId: 'l1',
+        whatText: 'T-12 · 로그인 오류 고치기',
+        whyText: 'Patchbay: review-loop',
+        whereText: 'mac-studio · reviewers',
+        statusLabel: '턴 진행 중',
+      }),
+    ]).get('ada')!
+    return render(
+      h(KeeperNowCard, {
+        name: 'ada',
+        facts: { kind: 'rows', rows },
+        turn: 'IDLE',
+        inbound: { kind: 'patch', enabled: true, lines: [] },
+        onClose: () => undefined,
+        ...props,
+      }),
+    )
+  }
+
+  it('answers what, why and where from the list row', () => {
+    const { container } = renderCard()
+    const text = container.textContent ?? ''
+    expect(text).toContain('T-12 · 로그인 오류 고치기')
+    expect(text).toContain('Patchbay: review-loop')
+    expect(text).not.toContain('깨운 이유')
+    expect(text).toContain('mac-studio · reviewers')
+    expect(text).toContain('턴 진행 중')
+  })
+
+  it('says no reason is recorded instead of leaving the line empty', () => {
+    const rows = keeperNowIndex([actor({ name: 'ada', laneId: 'l1', whyText: null })]).get('ada')!
+    const { container } = renderCard({ facts: { kind: 'rows', rows } })
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noContext)
+  })
+
+  it('names each cable that ends at the group with how it wakes and when it last passed a signal', () => {
+    const { container } = renderCard({
+      inbound: {
+        kind: 'patch',
+        enabled: true,
+        lines: [
+          { id: 'c1', flowText: '구현 그룹 제출 → 검토 그룹', wakeText: wakeModeText('NOW'), activityText: '마지막 통과: T-9 · 3분 전' },
+          { id: 'c2', flowText: '게이트 통과 → 검토 그룹', wakeText: wakeModeText('CARRY'), activityText: null },
+        ],
+      },
+    })
+    const text = container.textContent ?? ''
+    expect(text).toContain('구현 그룹 제출 → 검토 그룹')
+    expect(text).toContain('즉시 깨움 · 마지막 통과: T-9 · 3분 전')
+    // A carry cable rides along with the next turn; the card must not call it a waker.
+    expect(text).toContain(`다음 턴에 동봉 · ${KEEPER_CARD_TEXT.neverPassed}`)
+    expect(text).not.toContain('깨우는 신호선')
+  })
+
+  it('says the group has no inbound cable in the open patch', () => {
+    const { container } = renderCard()
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noInbound)
+  })
+
+  it('says there is no patch instead of claiming the patch has no cable', () => {
+    const { container } = renderCard({ inbound: { kind: 'no_patch' } })
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.noPatch)
+    expect(container.textContent).not.toContain(KEEPER_CARD_TEXT.noInbound)
+  })
+
+  it('says a disabled patch passes no signal', () => {
+    const { container } = renderCard({
+      inbound: {
+        kind: 'patch',
+        enabled: false,
+        lines: [{ id: 'c1', flowText: 'a → b', wakeText: wakeModeText('NOW'), activityText: null }],
+      },
+    })
+    expect(container.textContent).toContain(KEEPER_CARD_TEXT.patchOff)
+  })
+
+  it('shows the chip status as its own line, so a task on the list with no turn running is not a contradiction', () => {
+    const idle = renderCard({ turn: 'IDLE' })
+    // The list row says the Keeper is working a task; the chip says no turn is running. Both are shown.
+    expect(idle.container.textContent).toContain('T-12 · 로그인 오류 고치기')
+    expect(idle.container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(
+      turnText('IDLE'),
+    )
+    idle.unmount()
+    const busy = renderCard({ turn: 'BUSY' })
+    expect(busy.container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(
+      turnText('BUSY'),
+    )
+  })
+
+  it('shows the chip status when the list has no row or is not read, and not for an example member', () => {
+    for (const facts of [{ kind: 'quiet' }, { kind: 'unread' }] as const) {
+      const { container, unmount } = renderCard({ facts, turn: 'BUSY' })
+      expect(container.textContent).toContain(turnText('BUSY'))
+      unmount()
+    }
+    const { container } = renderCard({ facts: { kind: 'template' }, turn: 'BUSY' })
+    expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')).toBeNull()
+    expect(container.textContent).not.toContain('모델 턴')
+  })
+
+  it('has a word for every member status', () => {
+    expect([turnText('BUSY'), turnText('IDLE')]).toEqual(['턴이 진행 중이에요', '진행 중인 턴이 없어요'])
+  })
+
+  it('has a word for every wake mode', () => {
+    expect([wakeModeText('NOW'), wakeModeText('AT_TICK'), wakeModeText('CARRY')]).toEqual([
+      '즉시 깨움',
+      '주기마다 모아서',
+      '다음 턴에 동봉',
+    ])
+  })
+
+  it.each([
+    ['template', KEEPER_CARD_TEXT.template],
+    ['unread', KEEPER_CARD_TEXT.unread],
+    ['quiet', KEEPER_CARD_TEXT.quiet],
+  ] as const)('says the %s case in words', (kind, text) => {
+    const { container } = renderCard({ facts: { kind } })
+    expect(container.textContent).toContain(text)
+  })
+
+  it('opens the lane in the list and closes itself', () => {
+    const onOpenLane = vi.fn()
+    const onClose = vi.fn()
+    const { container } = renderCard({ onOpenLane, onClose })
+    fireEvent.click(container.querySelector('[data-testid="pb-keeper-card-open-l1"]') as HTMLButtonElement)
+    expect(onOpenLane).toHaveBeenCalledWith('l1')
+    fireEvent.click(container.querySelector('[aria-label="ada 상태 닫기"]') as HTMLButtonElement)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers no lane button when the page gave no way to open one', () => {
+    const { container } = renderCard()
+    expect(container.querySelector('[data-testid="pb-keeper-card-open-l1"]')).toBeNull()
+  })
+})

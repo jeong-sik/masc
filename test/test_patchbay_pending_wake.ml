@@ -1435,6 +1435,64 @@ wake = "now"
   Alcotest.check names "one notice from r" [ "keeper:r" ] (stalls fx2);
   Alcotest.check names "the add-on is refreshed once" [ "r-stalled" ] refreshes
 
+(* §7.8: a Keeper holds an envelope through one wake. y took the submit
+   from g's inbox, then moved to h, where the same submit also waits. The
+   wake g handed y still holds it, so h's item joins that wake: y is not woken
+   a second time for it. *)
+let test_a_keeper_that_moved_groups_still_holds_its_wake () =
+  let g = slug "g" and h = slug "h" in
+  let patch =
+    parse_patch ~id:"two-desks"
+      {|
+[patch]
+name = "two desks"
+
+[[cables]]
+id = "x-to-g"
+from = "keeper:x.out.task_submitted"
+to = "group:g.in.dispatch_one"
+wake = "now"
+
+[[cables]]
+id = "x-to-h"
+from = "keeper:x.out.task_submitted"
+to = "group:h.in.dispatch_one"
+wake = "now"
+|}
+  in
+  let world = wake_world () in
+  let busy =
+    [
+      roster g [ ("y", Patchbay_engine.Member_busy) ];
+      roster h [ ("z", Patchbay_engine.Member_busy) ];
+    ]
+  in
+  let st1, _ =
+    stepper ~world ~rosters:busy patch Patchbay_engine.empty_state
+      (submitted_by ~n:1 ~task:"task-1" ~actor:"x")
+  in
+  let st2, fx2 =
+    drain ~world
+      ~rosters:
+        [
+          roster g [ ("y", Patchbay_engine.Member_idle) ];
+          roster h [ ("z", Patchbay_engine.Member_busy) ];
+        ]
+      ~group_id:g ~keeper_name:"y" st1
+  in
+  Alcotest.check names "y takes the submit from g" [ "y" ] (woke fx2);
+  let _, fx3 =
+    drain ~world
+      ~rosters:
+        [
+          roster g [ ("w", Patchbay_engine.Member_busy) ];
+          roster h
+            [ ("y", Patchbay_engine.Member_idle); ("z", Patchbay_engine.Member_busy) ];
+        ]
+      ~group_id:h ~keeper_name:"y" st2
+  in
+  Alcotest.check names "in h, y is not woken again for it" [] (woke fx3)
+
 let () =
   Alcotest.run "patchbay_pending_wake"
     [
@@ -1450,6 +1508,9 @@ let () =
           Alcotest.test_case
             "two cables blocked together refresh a stall listener once" `Quick
             test_two_cables_blocked_together_refresh_a_stall_listener_once;
+          Alcotest.test_case
+            "a Keeper that moved groups still holds its wake" `Quick
+            test_a_keeper_that_moved_groups_still_holds_its_wake;
           Alcotest.test_case "a replayed event is not a repeat" `Quick
             test_a_replayed_event_is_not_a_repeat;
           Alcotest.test_case

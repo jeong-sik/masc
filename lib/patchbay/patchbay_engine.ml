@@ -451,6 +451,17 @@ let held_wake ~(wakes : Patchbay_wake_guard.wake_fates) ~groups ~keeper_name
       else None)
     (wake_ids ~groups ~event_id)
 
+(* The groups a wake of a Keeper can have been handed from: every group, not
+   only the Keeper's own now. A Keeper that moved from g to h still holds the
+   wake g handed it. *)
+let wake_groups ~rosters st =
+  List.fold_left
+    (fun acc (r : group_roster) ->
+      if List.exists (Patchbay_first_class.equal_slug r.group_id) acc then acc
+      else r.group_id :: acc)
+    (List.map fst (Group_map.bindings st.group_inboxes))
+    rosters
+
 let heard_at ~rosters (envelope : Patchbay_signal.trigger_envelope) =
   Patchbay_signal.heard_at
     ~groups_of_keeper:(groups_of_keeper rosters)
@@ -876,7 +887,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
       wakes ~keeper_name ~wake_id
   in
   let held ~keeper_name ~event_id =
-    held_wake ~wakes ~groups:(groups_of_keeper rosters keeper_name) ~keeper_name
+    held_wake ~wakes ~groups:(wake_groups ~rosters initial_state) ~keeper_name
       ~event_id
   in
   let status_now (name, status) =
@@ -944,7 +955,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
               take_waiting_item ~wakes
                 ~sent_now:(fun (w : Patchbay_wake_guard.wake) ->
                   Hashtbl.mem sent_now (w.keeper, w.wake_id))
-                ~groups:(groups_of_keeper rosters name) ~fired_at st
+                ~groups:(wake_groups ~rosters st) ~fired_at st
                 ~group_id:gid ~keeper_name:name
             in
             note_sent taken;
@@ -1673,7 +1684,7 @@ let drain_group_on_member_idle ~group_id ~keeper_name ~rosters ~wakes ?now_unix
     st =
   take_waiting_item ~wakes
     ~sent_now:(fun (_ : Patchbay_wake_guard.wake) -> false)
-    ~groups:(groups_of_keeper rosters keeper_name)
+    ~groups:(wake_groups ~rosters st)
     ~fired_at:(sanitize_now_unix now_unix) st ~group_id ~keeper_name
 
 (* --- Strict Yojson 3.x serialization (zero Yojson.Safe.Util opens) --- *)

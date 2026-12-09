@@ -4227,157 +4227,74 @@ let test_first_class_modules_parse_route_and_persist () =
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "an older state version must be refused"
 
-let test_wake_decision_table_matches_extraction () =
-  let module FC = Patchbay_first_class in
-  let module W = Patchbay_wake_laws in
-  (* The engine keeps no announced/pending marks yet (state v3 is task-4537),
-     so every call site passes announced=false and pending=false. This table
-     enumerates the whole cross product anyway and names the cells no call site
-     can build, so a future port change cannot quietly drop a stall. *)
-  let wake_of = function
-    | W.Wake_now -> FC.Wake_now
-    | W.Wake_at_tick -> FC.Wake_at_tick
-    | W.Wake_carry -> FC.Wake_carry
-  in
-  let kind_of_target target = Patchbay_engine.wake_target_kind target in
-  let hold_of = function
-    | W.No_hold -> `No_hold
-    | W.Held_same _ -> `Held_same
-    | W.Held_other -> `Held_other
-  in
-  let label_hold = function
-    | W.No_hold -> "no_hold"
-    | W.Held_same false -> "held_same(announced=false)"
-    | W.Held_same true -> "held_same(announced=true)"
-    | W.Held_other -> "held_other"
-  in
-  let label_kind = function
-    | W.Turn_bearing -> "turn_bearing"
-    | W.Turnless -> "turnless"
-  in
-  let label_wake = function
-    | W.Wake_now -> "now"
-    | W.Wake_at_tick -> "at_tick"
-    | W.Wake_carry -> "carry"
-  in
-  (* Which (wake, kind, hold) cells the engine's 8 sample-hold call sites can
-     actually construct today. keeper/group inboxes are turn bearing; addon
-     refresh, addon act and fusion deliberate are turnless. Every port can be
-     reached with any of the three wake modes, and the digest comparison yields
-     the three holds. The "already announced" hold is not reachable yet: the
-     engine keeps no announced mark, so it always passes announced=false. *)
-  let constructible _wake kind hold =
-    match (kind, hold) with
-    | ( W.Turn_bearing,
-        (W.No_hold | W.Held_same false | W.Held_other) )
-    | ( W.Turnless,
-        (W.No_hold | W.Held_same false | W.Held_other) ) ->
-        true
-    | _, W.Held_same true -> false
-  in
-  let verdict_of_decision = function
-    | W.Deliver | W.Coalesce -> "deliver"
-    | W.Block_announce -> "stalled"
-    | W.Block_quiet -> "quiet"
-  in
-  (* What the engine did before the extraction was wired: any repeat of the
-     same digest stalled, and carry did not get its own quiet verdict. *)
-  let verdict_before = function
-    | W.No_hold | W.Held_other -> "deliver"
-    | W.Held_same _ -> "stalled"
-  in
-  let rows = ref [] in
-  let diffs = ref [] in
-  List.iter
-    (fun wake ->
-      List.iter
-        (fun kind ->
-          List.iter
-            (fun hold ->
-              let decision = W.decide wake kind false hold in
-              let now = verdict_of_decision decision in
-              let before = verdict_before hold in
-              let cell =
-                Printf.sprintf "%s/%s/%s" (label_wake wake)
-                  (label_kind kind) (label_hold hold)
-              in
-              let note =
-                if not (constructible wake kind hold) then
-                  " (no call site builds this)" else ""
-              in
-              rows := Printf.sprintf "%s -> %s%s" cell now note :: !rows;
-              if constructible wake kind hold && not (String.equal now before)
-              then
-                diffs :=
-                  Printf.sprintf "%s: was %s, now %s" cell before now :: !diffs)
-            W.all_holds)
-        W.all_target_kinds)
-    W.all_wake_modes;
-  (* Guard the two mappings the engine relies on. *)
-  List.iter
-    (fun wake ->
-      Alcotest.(check bool)
-        (Printf.sprintf "wake %s maps to the same constructor" (label_wake wake))
-        true
-        (match (wake_of wake, wake) with
-        | FC.Wake_now, W.Wake_now -> true
-        | FC.Wake_at_tick, W.Wake_at_tick -> true
-        | FC.Wake_carry, W.Wake_carry -> true
-        | _ -> false))
-    W.all_wake_modes;
-  Alcotest.(check int)
-    "every wake x kind x hold cell is listed" 24 (List.length !rows);
-  Alcotest.(check (list string))
-    "the only behavior change is carry on a turn-bearing target, which now \
-     blocks quietly instead of announcing a stall"
-    [ "carry/turn_bearing/held_same(announced=false): was stalled, now quiet" ]
-    (List.rev !diffs);
-  (* Spot-check the three verdicts the call sites branch on. *)
-  Alcotest.(check string)
-    "turn bearing norepeat delivers" "deliver"
-    (verdict_of_decision (W.decide W.Wake_now W.Turn_bearing false W.No_hold));
-  Alcotest.(check string)
-    "turn bearing now repeat announces" "stalled"
-    (verdict_of_decision
-       (W.decide W.Wake_now W.Turn_bearing false (W.Held_same false)));
-  Alcotest.(check string)
-    "turn bearing carry repeat is quiet"
-    "quiet"
-    (verdict_of_decision
-       (W.decide W.Wake_carry W.Turn_bearing false (W.Held_same false)));
-  Alcotest.(check string)
-    "turnless repeat announces" "stalled"
-    (verdict_of_decision
-       (W.decide W.Wake_now W.Turnless false (W.Held_same false)));
-  (* The classifier the engine passes must agree with the RFC's four targets. *)
-  Alcotest.(check bool)
-    "keeper is turn bearing" true
-    (match kind_of_target (FC.Mod_keeper "k") with
-    | W.Turn_bearing -> true
-    | W.Turnless -> false);
-  Alcotest.(check bool)
-    "group is turn bearing" true
-    (match kind_of_target (FC.Mod_group (must_id "g")) with
-    | W.Turn_bearing -> true
-    | W.Turnless -> false);
-  Alcotest.(check bool)
-    "addon is turnless" true
-    (match
-       kind_of_target
-         (FC.Mod_addon { run_id = "r"; installation_id = "i" })
-     with
-    | W.Turnless -> true
-    | W.Turn_bearing -> false);
-  Alcotest.(check bool)
-    "fusion is turnless" true
-    (match kind_of_target (FC.Mod_fusion (must_id "f")) with
-    | W.Turnless -> true
-    | W.Turn_bearing -> false);
-  ignore hold_of
+(* The engine gives [Patchbay_wake_laws.decide] the target kind its delivery
+   names: a Keeper or group inbox opens a turn, an add-on does not. A carry
+   cable into a turn-bearing target never announces (RFC-a-patch-cable
+   section 6.2-2). A turnless target reads neither [wake] nor [pending], so a
+   repeated revision into an add-on announces a stall whatever the cable's
+   wake mode. A stall into an add-on rises at the module the cable starts
+   from, not at the add-on. *)
+let test_engine_target_kind_comes_from_the_delivery () =
+  let patch =
+    must_parse_patch ~id:"target-kinds"
+      {|
+[patch]
+name = "target kinds"
+operator_authority = true
 
-(* The one behaviour change, seen from the engine rather than the table: a
-   repeated revision on a turn-bearing target's [wake = "carry"] cable used to
-   emit [Patch_stalled]; now it emits nothing at all and records no dispatch. *)
+[[cables]]
+id = "to-bob"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:bob.in.inbox"
+wake = "carry"
+exclude_actor = false
+
+[[cables]]
+id = "to-addon"
+from = "domain:tasks.out.task_submitted"
+to = "addon:run1/wkbl.in.refresh"
+wake = "carry"
+exclude_actor = false
+|}
+  in
+  let env event_id : Patchbay_signal.trigger_envelope =
+    {
+      event_id;
+      source = Patchbay_first_class.Mod_tasks;
+      subject_key = "t-kind";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "t-kind" "d1" ];
+      actor = Some "carol";
+    }
+  in
+  let refreshed fx =
+    List.exists
+      (function
+        | Patchbay_engine.Trigger_addon_refresh { cable_id = "to-addon"; _ } ->
+            true
+        | _ -> false)
+      fx
+  in
+  let step st event_id =
+    step_no_turns ~patches:[ patch ] ~eval_gate:(fun _ -> true) ~rosters:[]
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      st (env event_id)
+  in
+  let st1, fx1 = step Patchbay_engine.empty_state "kind-1" in
+  Alcotest.(check (list string)) "the first revision reaches bob" [ "bob" ]
+    (woke_keepers fx1);
+  Alcotest.(check bool) "and the add-on" true (refreshed fx1);
+  let _, fx2 = step st1 "kind-2" in
+  Alcotest.(check bool) "the repeat does not refresh the add-on" false
+    (refreshed fx2);
+  Alcotest.(check (list string))
+    "the add-on cable stalls, at the module it starts from; the carry cable \
+     into keeper:bob does not"
+    [ "domain:tasks" ] (stalled_sources fx2)
+
+(* A repeated revision on a [wake = "carry"] cable into a turn-bearing target
+   wakes nobody and raises no stall, so the receiving group's [out.stalled]
+   escalation stays silent. The held value stays the first revision's. *)
 let test_engine_carry_repeat_is_quiet () =
   let patch =
     must_parse_patch ~id:"carry-quiet"
@@ -4394,7 +4311,7 @@ exclude_actor = false
 
 [[cables]]
 id = "stalled-esc"
-from = "group:builders.out.stalled"
+from = "keeper:bob.out.stalled"
 to = "keeper:arch.in.inbox"
 wake = "now"
 exclude_actor = false
@@ -4410,43 +4327,27 @@ exclude_actor = false
       actor = Some "carol";
     }
   in
-  let st1, fx1 =
-    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
-      ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None)
-      Patchbay_engine.empty_state env
+  let step st env =
+    step_no_turns ~patches:[ patch ] ~eval_gate:(fun _ -> true) ~rosters:[]
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      st env
   in
-  Alcotest.(check (list string))
-    "a carry cable still delivers the first revision" [ "bob" ] (woke_keepers fx1);
-  let st2, fx2 =
-    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
-      ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None) st1
-      { env with event_id = "carry-2" }
+  let held st =
+    Patchbay_engine.last_sample_hold_digest st ~patch_id:"carry-quiet"
+      ~cable_id:"carry-inbox" ~subject_key:"t-carry" ~actor:(Some "carol")
   in
+  let st1, fx1 = step Patchbay_engine.empty_state env in
   Alcotest.(check (list string))
-    "a repeated revision on the carry cable wakes nobody" [] (woke_keepers fx2);
-  Alcotest.(check bool)
-    "a repeated revision on the carry cable emits no Patch_stalled" false
-    (List.exists
-       (function
-         | Patchbay_engine.Emit_derived_trigger
-             { fact = Patchbay_signal.Patch_stalled; _ } ->
-             true
-         | _ -> false)
-       fx2);
+    "a carry cable still delivers the first revision" [ "bob" ]
+    (woke_keepers fx1);
+  let st2, fx2 = step st1 { env with event_id = "carry-2" } in
   Alcotest.(check int)
-    "a repeated revision on the carry cable emits no effect at all" 0
+    "a repeated revision on the carry cable has no effect at all" 0
     (List.length fx2);
+  Alcotest.(check bool) "the first revision left a held value" true
+    (Option.is_some (held st1));
   Alcotest.(check (option string))
-    "the recorded Sample & Hold digest is unchanged by the quiet repeat"
-    (Patchbay_engine.last_sample_hold_digest st1 ~patch_id:"carry-quiet"
-       ~cable_id:"carry-inbox" ~subject_key:"t-carry")
-    (Patchbay_engine.last_sample_hold_digest st2 ~patch_id:"carry-quiet"
-       ~cable_id:"carry-inbox" ~subject_key:"t-carry");
-  Alcotest.(check bool)
-    "the first revision did record a Sample & Hold digest" true
-    (Option.is_some
-       (Patchbay_engine.last_sample_hold_digest st2 ~patch_id:"carry-quiet"
-          ~cable_id:"carry-inbox" ~subject_key:"t-carry"))
+    "the quiet repeat keeps the held value" (held st1) (held st2)
 
 let test_heard_at_address_sets_and_wake_deduplication () =
   let module FC = Patchbay_first_class in
@@ -5133,7 +5034,7 @@ let test_every_queued_fact_survives_the_state_file () =
           }
         in
         let state, (_ : Patchbay_engine.dispatched_effect list) =
-          Patchbay_engine.step_trigger ~patches:[ patch ]
+          step_no_turns ~patches:[ patch ]
             ~eval_gate:(fun (_ : Patchbay_signal.gate_condition) -> true)
             ~rosters
             ~owner_of_subject:(fun ~subject_key:_ -> None)
@@ -5502,8 +5403,8 @@ let () =
             "heard_at address sets, verdict producer, and (keeper, wake id) wake merge"
             `Quick test_heard_at_address_sets_and_wake_deduplication;
           Alcotest.test_case
-            "wake decision table is the extraction, not a copy in the engine"
-            `Quick test_wake_decision_table_matches_extraction;
+            "the target kind the engine decides with comes from the delivery"
+            `Quick test_engine_target_kind_comes_from_the_delivery;
           Alcotest.test_case
             "a repeated revision on a carry cable is quiet, not stalled"
             `Quick test_engine_carry_repeat_is_quiet;

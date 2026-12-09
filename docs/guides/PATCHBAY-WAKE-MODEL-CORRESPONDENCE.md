@@ -1,0 +1,146 @@
+# Patchbay wake decision model
+
+`proofs/patchbay_wake/PatchbayWakeLaws.v` proves the Sample & Hold wake decision
+of one patch cable in Rocq (Coq 8.20.1). The decision comes from
+[RFC-a-patch-cable-connects-named-jacks-across-modules.md](../rfc/RFC-a-patch-cable-connects-named-jacks-across-modules.md)
+§6.2; [RFC-patchbay-stages-first-class-modules-across-bays.md](../rfc/RFC-patchbay-stages-first-class-modules-across-bays.md)
+§7.14 records the proof and the engine's duties. The decision table is extracted to
+`lib/patchbay/patchbay_wake_laws.{ml,mli}`. The engine layer of stage P will call
+it from `lib/patchbay/patchbay_engine.ml` instead of keeping its own copy of the
+table. Until that layer lands, the engine runs the rule described in
+[The rule before state v3](#the-rule-before-state-v3).
+
+## Extracted decision
+
+| OCaml value | Meaning |
+| --- | --- |
+| `decide w t pending hold` | The decision for one envelope reaching one cable. `t` is `Turn_bearing` for `Mod_keeper`/`Mod_group` and `Turnless` for `Mod_addon`/`Mod_fusion`. |
+| `Deliver` | Send the envelope and store its comparison value. |
+| `Coalesce` | A wake was delivered from this slot and no turn of a woken Keeper has started since. Send no new wake, announce nothing, keep the stored value. |
+| `Block_announce` | Blocked. Emit `Patch_stalled` once for this stored value. |
+| `Block_quiet` | Blocked. Emit nothing. |
+| `hold_update_of d` | `Store_new_value` (stored := this value, announced := false), `Mark_announced`, or `Keep_hold`. |
+| `pending_after w t d pending` | The new pending flag. Only `Deliver` to a turn-bearing target with `Wake_now` or `Wake_at_tick` sets it; nothing in the table clears it. |
+| `progress_of c` | `Skip_progress` for `Content_same`, `Count_progress` otherwise (stages RFC §7.5). |
+
+A turnless target does not read `wake` or `pending`. At `ce019b5dcdd` the Add-on
+and Fusion branches of `deliver_cable` (`lib/patchbay/patchbay_engine.ml:963-1074`)
+never read `cable.wake`, so the patch cable RFC §6.2-2 rule that carry never
+announces a stall applies to turn-bearing targets only.
+
+`Wake_carry` on a turn-bearing target never coalesces or announces and sets no
+`pending`. Carry creates no turn: the envelope rides in the next turn's context
+(stages RFC §7.7). The engine stack's carry layer (E4) aligns the runtime with
+this and removes the wake path that #58061 added.
+
+## State interpretation
+
+| Model value | Engine meaning |
+| --- | --- |
+| `cable_state` | The Sample & Hold slot of one `(patch_id, cable_id, subject_key)` in engine state v3 (stages RFC §7.8). |
+| `stored` | The stored comparison value; `None` before the first delivery. |
+| `announced` | The v3 "stall already announced for this stored value" mark. |
+| `pending` | The v3 mark that a wake was delivered from this slot and no turn of a woken Keeper has started since. Its key is the slot's `(patch_id, cable_id, subject_key)` (stages RFC §7.8). |
+| `Arrive v` | An envelope whose comparison value is `v` reaches the cable: sha256 of the origin digest and the target progress digest for a turn-bearing target, `envelope_revision_digest` for a turnless one. |
+| `Turn_started` | Any of these: a turn of a woken Keeper starts, whatever started it; the wake could not be created; the wake was dropped; the server boots. Each clears `pending`. It may appear anywhere in a trace. |
+| `hold_of` | The comparison the engine performs before calling `decide`. |
+| `step` | One arrival or turn start. The slot and `pending` change together, as one engine state write. |
+
+Comparison values are natural numbers in the model. If the engine builds `hold`
+by equality alone (the first duty below), the finitely many sha256 digests of a
+trace can be numbered injectively and replayed in the model.
+`decisions_depend_only_on_value_equality` shows that the numbering chosen does not
+change a decision. The bridge from digests to numbers rests on that duty, not on a
+theorem. Hash collisions are outside the model.
+
+## Engine correspondence duties
+
+These duties are not checked by the proof. A change to any of them needs a new
+correspondence review, even when `bash proofs/verify.sh` still passes.
+
+| Duty | Why the proof needs it |
+| --- | --- |
+| Build `hold` exactly as `hold_of`: `No_hold` with no stored value, `Held_same announced` when equal, `Held_other` otherwise. | Every theorem reads the comparison through `hold_of`. |
+| Apply `hold_update_of` and store `pending_after` in the same state write as the decision. | `step` changes the slot and `pending` together. A crash between two writes can repeat a wake or lose the pending mark. |
+| Key `pending` like the hold: one mark per `(patch_id, cable_id, subject_key)`. | The model keeps `stored`, `announced` and `pending` in one slot, so the theorems transfer only under that key. A mark shared by the subjects of a cable buries another subject's arrival: `In_group_route_owner` wakes the owner of each task (`lib/patchbay/patchbay_engine.ml:667-691`), and a task-2 arrival coalesced behind task-1's wake never wakes task-2's owner. The cost: a fixed-target cable carrying several subjects can wake the same Keeper several times before its first turn. |
+| Clear `pending` when a turn of any woken Keeper starts, whatever started it (`broadcast` and quorum included); when the wake could not be created; when it was dropped; and at boot. | The model reads each as `Turn_started`, so every theorem still holds. Clearing early loses no wake: the turn that started and the earlier wake both read the current state. Each early clear lets at most one extra wake out, because the next delivery sets `pending` again and arrivals never clear it (`step_state_laws`, `decide_coalesce_iff`). Clearing late lets a Keeper that already started miss a coalesced arrival. A mark that is never cleared leaves every later arrival coalesced, with no stall announcement. |
+| Compare new progress content with the last content digest kept for `(Keeper, kind, ref id)` and count it with `progress_of`. | Same content must not change the progress digest, or an empty loop gets a new comparison value. |
+
+No theorem assumes that a delivered wake starts a turn; the theorems count
+decisions over finite traces.
+
+Because any turn of a woken Keeper clears `pending`, a stall can be announced
+early. With `Wake_at_tick`, `[Arrive 7; Turn_started; Arrive 7]` from an empty
+slot decides `Deliver`, `Block_announce`: a chat turn without progress started
+before the tick, and `out.stalled` rings once before the at_tick wake has run.
+That wake still runs once as scheduled. The announcement is right in that neither
+side has anything new since the last delivery, but it can come before one full
+empty round. Matching the exact turn would need the cable id on the schedule, and
+a schedule cancelled or dropped from the queue would then stop the cable for good;
+an early announcement does less harm. The same early clear can let one extra wake
+out: `[Arrive 7; Turn_started; Arrive 8; Arrive 9]` decides `Deliver`, `Deliver`,
+`Coalesce`.
+
+`Coalesce` keeps the stored value (patch cable RFC §6.2-2), so a coalesced
+value is never stored. If that value arrives again after a woken Keeper's turn
+started, the cable delivers it once more; its next arrival after the following
+turn start blocks.
+For example, `Wake_now` on `[Arrive 1; Arrive 2; Turn_started; Arrive 2;
+Turn_started; Arrive 2]` from an empty slot decides `Deliver`, `Coalesce`,
+`Deliver`, `Block_announce`.
+
+## The rule before state v3
+
+At `ce019b5dcdd`, `check_sample_hold` (`lib/patchbay/patchbay_engine.ml:397`)
+compares `envelope_revision_digest` alone. For an envelope without refs
+(`turn_closed`, tool events) that digest is `event:<len>:<event_id>`
+(`lib/patchbay/patchbay_signal.ml:371`), and the event id is new for every event.
+The rule has no pending mark, and `emit_stalled_for_cable` (`:549`) emits
+`Patch_stalled` on every block. `legacy_decide` and `legacy_run` model that rule.
+The two refutations feed it different inputs. Ref-less envelopes with fresh event
+ids never block, so every round delivers. A repeated key blocks every time after
+the first, so every block announces.
+
+## Not proved
+
+- Comparison value computation: progress digests, `envelope_revision_digest`,
+  sha256.
+- Goal ledger and `patchbay-state.json` I/O, restart, locking and crash
+  durability.
+- Wake transport and turn execution, including `at_tick` scheduling and group
+  inboxes.
+- `Patch_stalled` routing (patch cable RFC §6.2-4), the module that announces a
+  stall, Join, Gate and Switch utilities, and group member selection.
+- Whether `Patch_stalled` envelopes pass through the decision. At `ce019b5dcdd`
+  `check_sample_hold` delivers them without a Sample & Hold check.
+- Liveness: the proofs count decisions over finite traces. They do not prove that
+  a pending wake runs.
+
+## Verification
+
+[`proofs/verify.sh`](../../proofs/verify.sh) checks the `patchbay_wake` suite in
+the pinned `Coq 8.20.1` + `OCaml 5.3.0` container: no `Admitted` or axioms, every
+theorem `Closed under the global context`, no `Obj.magic`, a warning-free
+extraction, and byte parity with the committed `lib/patchbay` files.
+
+| Theorem | Proved property |
+| --- | --- |
+| `all_enumerations_complete_and_nodup` | The seven enumerations list every value once. |
+| `decide_deliver_iff`, `decide_coalesce_iff`, `decide_block_announce_iff`, `decide_block_quiet_iff` | The exact input condition for each decision. |
+| `turn_bearing_carry_never_coalesces_or_announces` | Turn-bearing carry never coalesces or announces and ignores `pending`. |
+| `turnless_never_coalesces_and_reads_only_the_hold` | A turnless target never coalesces; `wake` and `pending` do not change its decision. |
+| `hold_update_of_laws`, `pending_after_laws`, `progress_of_skips_only_same_content` | What the caller writes back after a decision, and that only content equal to the last digest is not progress. |
+| `step_state_laws` | Delivery stores the value and clears the mark; only `Block_announce` sets the mark; only a turn-bearing `now`/`at_tick` delivery sets `pending`; a turn start clears only `pending`. |
+| `empty_loop_delivers_at_most_once` | With one repeated comparison value, at most one delivery, and none when it is already stored. |
+| `empty_loop_announces_stall_at_most_once` | With one repeated comparison value, at most one stall announcement. |
+| `stall_announcement_is_not_missed` | After a delivery, unless the target is turn-bearing with `carry`, the first later arrival of the same value that is not coalesced announces. |
+| `progress_reopens_the_cable` | A new comparison value is delivered unless a turn-bearing `now`/`at_tick` wake is pending. |
+| `progress_rounds_deliver_every_round` | Starting with `pending` off, rounds of one arrival followed by its turn start all deliver when the value changes every round, for any number of rounds. |
+| `pending_iff_unstarted_delivered_wake`, `coalesce_waits_on_an_unstarted_delivered_wake` | Starting with `pending` off, `pending` holds exactly when a turn-bearing `now`/`at_tick` delivery has no later turn start, and every coalesced arrival has such a delivery before it. |
+| `decisions_depend_only_on_value_equality` | An injective renaming of comparison values changes no decision. |
+| `bug_event_id_compare_delivers_every_empty_round` | The event-id rule delivers every round of an empty loop, more than any bound; v3 delivers the same envelopes at most once. |
+| `bug_announce_every_block_repeats_stall` | Announcing on every block repeats `Patch_stalled` more than any bound; v3 announces the same trace at most once. |
+
+This is mechanized verification of the decision table and an abstract one-cable
+trace model, not an end-to-end proof of the engine, the state file or a live
+patch.

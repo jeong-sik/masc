@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for the patchbay heard-at address shape
+;; (proofs/patchbay_heard_at/PatchbayHeardAtLaws.v).
+
+(library
+ (name masc_patchbay_heard_at_laws)
+ (public_name masc.patchbay_heard_at_laws)
+ (wrapped false))

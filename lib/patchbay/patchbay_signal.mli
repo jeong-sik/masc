@@ -41,7 +41,7 @@ type goal_phase =
   | Goal_paused
   | Goal_blocked
 
-val all_goal_phases : goal_phase list
+val all_of_goal_phase : goal_phase list
 (** Every constructor once, in declaration order. *)
 
 val equal_goal_phase : goal_phase -> goal_phase -> bool

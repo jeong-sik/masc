@@ -50,23 +50,7 @@ type goal_phase =
   | Goal_dropped
   | Goal_paused
   | Goal_blocked
-
-(* Each phase names the one after it and [Goal_blocked] ends the list, so a
-   new constructor stops the build here until it takes its place. *)
-let all_goal_phases =
-  let rec from phase =
-    phase
-    ::
-    (match phase with
-    | Goal_executing -> from Goal_verifying
-    | Goal_verifying -> from Goal_awaiting_confirmation
-    | Goal_awaiting_confirmation -> from Goal_completed
-    | Goal_completed -> from Goal_dropped
-    | Goal_dropped -> from Goal_paused
-    | Goal_paused -> from Goal_blocked
-    | Goal_blocked -> [])
-  in
-  from Goal_executing
+[@@deriving enumerate]
 
 let goal_phase_to_string = function
   | Goal_executing -> "executing"
@@ -80,7 +64,7 @@ let goal_phase_to_string = function
 let goal_phase_of_string raw =
   List.find_opt
     (fun phase -> String.equal (goal_phase_to_string phase) raw)
-    all_goal_phases
+    all_of_goal_phase
 
 let equal_goal_phase a b =
   String.equal (goal_phase_to_string a) (goal_phase_to_string b)

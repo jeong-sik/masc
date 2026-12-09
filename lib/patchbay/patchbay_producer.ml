@@ -228,7 +228,7 @@ let task_moves =
 let verdicts = [ S.Verdict_approved; S.Verdict_rejected ]
 
 let goal_moves =
-  Criterion_reviewed :: List.map (fun phase -> Phase_moved phase) S.all_goal_phases
+  Criterion_reviewed :: List.map (fun phase -> Phase_moved phase) S.all_of_goal_phase
 
 let tool_outcomes = [ Succeeded; Failed ]
 

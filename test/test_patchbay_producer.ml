@@ -66,7 +66,7 @@ let producers : P.t list =
   @ List.map tool P.[ Succeeded; Failed ]
   @ List.map goal
       (P.Criterion_reviewed
-      :: List.map (fun phase -> P.Phase_moved phase) S.all_goal_phases)
+      :: List.map (fun phase -> P.Phase_moved phase) S.all_of_goal_phase)
   @ [
       P.Keeper_turn_closed { event_id = "ev-turn"; keeper_name = "k" };
       P.Addon_output_committed

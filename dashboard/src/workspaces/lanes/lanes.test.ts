@@ -44,6 +44,7 @@ import {
   laneMemberKeys,
   loadLaneHeadOverrides,
   resolveWorkflowLaneIdentity,
+  saveLaneHeadOverrides,
   withLaneHeadPick,
   type LaneHeadOverrideMap,
 } from './lane-identity'
@@ -2115,12 +2116,18 @@ describe('a kind picked on a card stays with its lane', () => {
     expect(Object.keys(withLaneHeadPick({}, scheduleOnly, { archetype: 'watch' }))).toEqual(['sched:s-sweep'])
   })
 
-  it('reads picks saved before this change under a member or the card id, and never one saved under a group', () => {
+  it('stores a pick across a reload, reads none saved in the earlier layout, and none saved under a group', () => {
     const lane = laneOf(lanesOf([makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1')], goals, ['k-a']), 'k-a')
-    expect(kindOf({ 'keeper:k-a': { archetype: 'watch' } }, lane)).toBe('watch')
-    expect(kindOf({ [lane.id]: { archetype: 'solo' } }, lane)).toBe('solo')
-    // A pick made now beats one saved before picks were ordered.
-    expect(kindOf(withLaneHeadPick({ 'keeper:k-a': { archetype: 'watch' } }, lane, { archetype: 'goal' }), lane)).toBe('goal')
+    saveLaneHeadOverrides('default', withLaneHeadPick({}, lane, { archetype: 'watch', cover: null }))
+    expect(pickOn(loadLaneHeadOverrides('default'), lane)).toEqual({ archetype: 'watch', cover: null })
+    // Picks saved before picks were ordered are not read; picking again saves them anew.
+    window.localStorage.setItem(
+      LANE_HEAD_OVERRIDES_STORAGE_KEY,
+      JSON.stringify({ v: 1, workspaces: { default: { 'keeper:k-a': { archetype: 'watch' } } } }),
+    )
+    expect(loadLaneHeadOverrides('default')).toEqual({})
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+
     // Two lanes can share a group, so a group key would show one lane's pick on another.
     const grouped = buildWorkflowLanes({
       rack: null,
@@ -2131,7 +2138,7 @@ describe('a kind picked on a card stays with its lane', () => {
       tasks: [makeTask('t-1', 'Ship', 'InProgress', 'k-a', null)],
     }).lanes[0]!
     expect(grouped.groups).toEqual(['alpha'])
-    expect(kindOf({ 'group:alpha': { archetype: 'goal' } }, grouped)).toBeNull()
+    expect(kindOf({ 'group:alpha': { archetype: { value: 'goal', seq: 1 } } }, grouped)).toBeNull()
   })
 })
 
@@ -5196,8 +5203,8 @@ describe('WorkflowsTab DOM integration', () => {
     // The cover is saved under every member of the card, so it stays when one of them leaves the lane.
     await waitFor(() => {
       expect(loadLaneHeadOverrides('default')).toMatchObject({
-        'goal:g-flag': { cover: attUrl },
-        'keeper:k-fast': { cover: attUrl },
+        'goal:g-flag': { cover: { value: attUrl } },
+        'keeper:k-fast': { cover: { value: attUrl } },
       })
     })
     window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)

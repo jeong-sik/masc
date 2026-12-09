@@ -3658,10 +3658,12 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(laneMemberKeys(qa1)).toEqual(['keeper:qa-1'])
     expect(laneMemberKeys(qa2)).toEqual(['keeper:qa-2'])
 
-    saveLaneHeadOverrides('ws-alpha', { 'keeper:qa-1': { archetype: 'goal', cover: 'goal-campaign' } })
-    saveLaneHeadOverrides('ws-beta', { 'keeper:qa-1': { archetype: 'watch', cover: 'music-studio' } })
-    expect(loadLaneHeadOverrides('ws-alpha')).toEqual({ 'keeper:qa-1': { archetype: 'goal', cover: 'goal-campaign' } })
-    expect(loadLaneHeadOverrides('ws-beta')).toEqual({ 'keeper:qa-1': { archetype: 'watch', cover: 'music-studio' } })
+    const alphaPick = withLaneHeadPick({}, qa1, { archetype: 'goal', cover: 'goal-campaign' })
+    const betaPick = withLaneHeadPick({}, qa1, { archetype: 'watch', cover: 'music-studio' })
+    saveLaneHeadOverrides('ws-alpha', alphaPick)
+    saveLaneHeadOverrides('ws-beta', betaPick)
+    expect(loadLaneHeadOverrides('ws-alpha')).toEqual(alphaPick)
+    expect(loadLaneHeadOverrides('ws-beta')).toEqual(betaPick)
 
     // qa-2 has no pick on this device -> no kind and the automatic head, whatever patch names its team.
     const unpicked = resolveWorkflowLaneIdentity(qa2, { overrides: loadLaneHeadOverrides('ws-alpha') })
@@ -4633,7 +4635,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
         await Promise.resolve()
       })
       const savedOverrides = loadLaneHeadOverrides(wsId)
-      expect(Object.values(savedOverrides).some((entry) => entry.cover === attUrl)).toBe(true)
+      expect(Object.values(savedOverrides).some((entry) => entry.cover?.value === attUrl)).toBe(true)
     } finally {
       wfContainer.remove()
     }

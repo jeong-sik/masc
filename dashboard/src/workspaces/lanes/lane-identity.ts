@@ -626,17 +626,19 @@ export function classifyPatchScaleTier(
 
 export const LANE_HEAD_OVERRIDES_STORAGE_KEY = 'masc.lanes.headOverrides.v1'
 
-/**
- * What one member of a lane holds: the last kind and cover picked on a card it was in. A field set to
- * null was cleared on purpose; a field left out was never picked there. `archetypeSeq` and `coverSeq`
- * order the picks made on this device. A pick saved before picks were ordered has none and counts as
- * older than any ordered one.
- */
+/** The layout of the stored picks. Picks stored in another layout are not read: picking again saves them anew. */
+const LANE_HEAD_PICKS_LAYOUT = 2
+
+/** One decision on one field: the value picked, null when cleared, and its place among the picks made on this device. */
+export interface LaneHeadDecision<T> {
+  readonly value: T | null
+  readonly seq: number
+}
+
+/** What one member of a lane holds: the last kind and cover decided on a card it was in. */
 export interface LaneHeadOverride {
-  readonly archetype?: LaneArchetype | null
-  readonly archetypeSeq?: number
-  readonly cover?: string | null
-  readonly coverSeq?: number
+  readonly archetype?: LaneHeadDecision<LaneArchetype>
+  readonly cover?: LaneHeadDecision<string>
 }
 
 export type LaneHeadOverrideMap = Readonly<Record<string, LaneHeadOverride>>
@@ -673,38 +675,22 @@ export function laneMemberKeys(card: WorkflowLaneCard): readonly string[] {
   return keys.length > 0 ? keys : [card.id]
 }
 
-interface PickDecision<T> {
-  readonly value: T | null
-  /** Null for a pick saved before picks were ordered. */
-  readonly seq: number | null
-}
-
-/** The later of two decisions on one field; an unordered one is older than any ordered one. */
-function laterDecision<T>(kept: PickDecision<T> | undefined, next: PickDecision<T>): PickDecision<T> {
-  if (kept === undefined) return next
-  if (next.seq === null) return kept
-  if (kept.seq === null) return next
-  return next.seq > kept.seq ? next : kept
+function laterDecision<T>(kept: LaneHeadDecision<T> | undefined, next: LaneHeadDecision<T> | undefined) {
+  if (next === undefined) return kept
+  return kept === undefined || next.seq > kept.seq ? next : kept
 }
 
 /**
- * The kind and cover this card shows: for each field, the latest pick any of its members holds, so a pick
- * cleared or changed while a member was away still wins when that member comes back. The card id is read
- * last, for picks saved under it before picks went to every member.
+ * The kind and cover this card shows: for each field, the latest decision any of its members holds. A
+ * pick cleared or changed while a member was in another lane wins over the older pick that member brings
+ * back, and when lanes join, the latest pick of any part shows.
  */
 export function laneHeadPickOf(overrides: LaneHeadOverrideMap, card: WorkflowLaneCard): LaneHeadPick {
-  let archetype: PickDecision<LaneArchetype> | undefined
-  let cover: PickDecision<string> | undefined
-  const members = laneMemberKeys(card)
-  for (const key of members.includes(card.id) ? members : [...members, card.id]) {
-    const entry = overrides[key]
-    if (entry === undefined) continue
-    if (entry.archetype !== undefined) {
-      archetype = laterDecision(archetype, { value: entry.archetype, seq: entry.archetypeSeq ?? null })
-    }
-    if (entry.cover !== undefined) {
-      cover = laterDecision(cover, { value: entry.cover, seq: entry.coverSeq ?? null })
-    }
+  let archetype: LaneHeadDecision<LaneArchetype> | undefined
+  let cover: LaneHeadDecision<string> | undefined
+  for (const key of laneMemberKeys(card)) {
+    archetype = laterDecision(archetype, overrides[key]?.archetype)
+    cover = laterDecision(cover, overrides[key]?.cover)
   }
   return { archetype: archetype?.value ?? null, cover: cover?.value ?? null }
 }
@@ -712,16 +698,15 @@ export function laneHeadPickOf(overrides: LaneHeadOverrideMap, card: WorkflowLan
 function lastPickSeq(overrides: LaneHeadOverrideMap): number {
   let last = 0
   for (const entry of Object.values(overrides)) {
-    if (entry.archetypeSeq !== undefined) last = Math.max(last, entry.archetypeSeq)
-    if (entry.coverSeq !== undefined) last = Math.max(last, entry.coverSeq)
+    last = Math.max(last, entry.archetype?.seq ?? 0, entry.cover?.seq ?? 0)
   }
   return last
 }
 
 /**
- * The overrides after a person picks on `card`: each field the change sets is saved, as the latest pick,
- * under every member the card has now. A cleared field is saved too, so an older pick a member kept while
- * it was away does not come back.
+ * The overrides after a person picks on `card`: each field the change sets is saved, as the latest
+ * decision, under every member the card has now. Clearing a field is saved the same way, so an older pick
+ * a member kept while it was in another lane does not come back.
  */
 export function withLaneHeadPick(
   overrides: LaneHeadOverrideMap,
@@ -733,8 +718,8 @@ export function withLaneHeadPick(
   for (const key of laneMemberKeys(card)) {
     out[key] = {
       ...out[key],
-      ...(change.archetype !== undefined ? { archetype: change.archetype, archetypeSeq: seq } : {}),
-      ...(change.cover !== undefined ? { cover: change.cover, coverSeq: seq } : {}),
+      ...(change.archetype !== undefined ? { archetype: { value: change.archetype, seq } } : {}),
+      ...(change.cover !== undefined ? { cover: { value: change.cover, seq } } : {}),
     }
   }
   return out
@@ -744,29 +729,26 @@ function isPlainRecord(raw: unknown): raw is Record<string, unknown> {
   return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
 }
 
-function isPickSeq(raw: unknown): raw is number {
-  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0
+/** A stored decision, when its order is a whole number above zero and its value parses; null clears. */
+function decodeDecision<T>(raw: unknown, parse: (value: string) => T | null): LaneHeadDecision<T> | undefined {
+  if (!isPlainRecord(raw)) return undefined
+  const seq = raw.seq
+  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1) return undefined
+  if (raw.value === null) return { value: null, seq }
+  if (typeof raw.value !== 'string') return undefined
+  const value = parse(raw.value)
+  return value === null ? undefined : { value, seq }
 }
 
 function decodeOverrideEntry(raw: unknown): LaneHeadOverride | null {
   if (!isPlainRecord(raw)) return null
-  const out: { archetype?: LaneArchetype | null; archetypeSeq?: number; cover?: string | null; coverSeq?: number } = {}
-  if (raw.archetype === null) {
-    out.archetype = null
-  } else if (typeof raw.archetype === 'string') {
-    const parsed = parseLaneArchetype(raw.archetype)
-    if (parsed !== null) out.archetype = parsed
+  const archetype = decodeDecision(raw.archetype, parseLaneArchetype)
+  const cover = decodeDecision(raw.cover, normalizeLaneCover)
+  if (archetype === undefined && cover === undefined) return null
+  return {
+    ...(archetype !== undefined ? { archetype } : {}),
+    ...(cover !== undefined ? { cover } : {}),
   }
-  if (out.archetype !== undefined && isPickSeq(raw.archetypeSeq)) out.archetypeSeq = raw.archetypeSeq
-  if (raw.cover === null) {
-    out.cover = null
-  } else if (typeof raw.cover === 'string') {
-    const normalized = normalizeLaneCover(raw.cover)
-    if (normalized !== null) out.cover = normalized
-  }
-  if (out.cover !== undefined && isPickSeq(raw.coverSeq)) out.coverSeq = raw.coverSeq
-  if (out.archetype === undefined && out.cover === undefined) return null
-  return out
 }
 
 function readAllWorkspaceOverrides(): Record<string, Record<string, LaneHeadOverride>> {
@@ -775,7 +757,7 @@ function readAllWorkspaceOverrides(): Record<string, Record<string, LaneHeadOver
     const raw = window.localStorage?.getItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
     if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
-    if (!isPlainRecord(parsed) || parsed.v !== 1 || !isPlainRecord(parsed.workspaces)) {
+    if (!isPlainRecord(parsed) || parsed.v !== LANE_HEAD_PICKS_LAYOUT || !isPlainRecord(parsed.workspaces)) {
       return {}
     }
     const result: Record<string, Record<string, LaneHeadOverride>> = {}
@@ -820,7 +802,7 @@ export function saveLaneHeadOverrides(workspaceId: string, overrides: LaneHeadOv
     } else {
       window.localStorage?.setItem(
         LANE_HEAD_OVERRIDES_STORAGE_KEY,
-        JSON.stringify({ v: 1, workspaces: all }),
+        JSON.stringify({ v: LANE_HEAD_PICKS_LAYOUT, workspaces: all }),
       )
     }
   } catch {

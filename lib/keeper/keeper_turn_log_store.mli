@@ -115,8 +115,9 @@ type scanned =
     at most. *)
 val scan_window_rows : int
 
-(** Every complete line from the first, in order ({!Private_jsonl_scan}).
-    No file is no line. *)
+(** Every complete line from the first, in order. No file is no line. The
+    lines decode as {!Private_jsonl_scan.fold_decoded} decodes rows; [f]
+    runs on the caller. *)
 val fold
   :  string
   -> init:'acc
@@ -124,8 +125,8 @@ val fold
   -> ('acc, Private_jsonl_scan.error) result
 
 (** The lines from the one that starts at [from], in order, until [f] stops
-    ({!Private_jsonl_scan.fold_from}). The lines before [from] are not read:
-    a reader that saved where it stopped reads on from there. *)
+    ({!Private_jsonl_scan.fold_from_decoded}). The lines before [from] are
+    not read: a reader that saved where it stopped reads on from there. *)
 val fold_from
   :  string
   -> from:int

@@ -312,6 +312,116 @@ let test_reads_only_as_far_as_it_must () =
     (tail_text path)
 ;;
 
+(* #57923: the scan under the turn log decodes rows in chunks, small ones
+   in place and larger ones in the CPU pool. *)
+module Scan = Masc.Private_jsonl_scan
+
+let rows_file lines =
+  let path = Filename.concat (Filename.temp_dir "private-jsonl-scan" "") "rows.jsonl" in
+  write_raw path (String.concat "" (List.map (fun line -> line ^ "\n") lines));
+  path
+;;
+
+(* [count] rows of [width] bytes each, before the line break. *)
+let wide_rows ~count ~width =
+  List.init count (fun index ->
+    let label = Printf.sprintf "row-%d-" index in
+    label ^ String.make (width - String.length label) 'x')
+;;
+
+(* Pool jobs whose name ends with [suffix], over every lane: [Pool_wait]
+   records a job when a worker takes it, so work run in place is not
+   counted. *)
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let json = Pool_wait.to_json () in
+  List.fold_left
+    (fun acc lane ->
+       match member lane json with
+       | `Null -> acc
+       | lane_json ->
+         List.fold_left
+           (fun acc entry ->
+              if String.ends_with ~suffix (to_string (member "name" entry))
+              then acc + to_int (member "count" entry)
+              else acc)
+           acc
+           (to_list (member "by_name" lane_json)))
+    0
+    [ "read"; "background" ]
+;;
+
+let test_decoded_rows_keep_their_offsets () =
+  let lines = [ "a"; "bb"; ""; "dddd"; "eeeee"; "f"; "gggggggg" ] in
+  let path = rows_file lines in
+  let expected =
+    List.rev
+      (snd
+         (List.fold_left
+            (fun (at, acc) line -> at + String.length line + 1, (at, line) :: acc)
+            (0, [])
+            lines))
+  in
+  match
+    Scan.fold_decoded path ~rows_per_read:3 ~decode:(fun ~at row -> at, row) ~init:[]
+      ~f:(fun acc row -> row :: acc)
+  with
+  | Ok acc ->
+    check (list (pair int string)) "every row at the offset it starts at" expected (List.rev acc)
+  | Error error -> failf "scan: %s" (Scan.error_to_string error)
+;;
+
+let test_a_stop_decodes_one_chunk () =
+  let width = 1000 in
+  let path = rows_file (wide_rows ~count:300 ~width) in
+  let decoded = Atomic.make 0 in
+  let result =
+    Scan.fold_from_decoded path ~from:0 ~rows_per_read:256
+      ~decode:(fun ~at:(_ : int) row ->
+        Atomic.incr decoded;
+        row)
+      ~init:0
+      ~f:(fun seen (_ : string) ->
+        if seen = 2 then Scan.Stop (seen + 1) else Scan.Continue (seen + 1))
+  in
+  (match result with
+   | Ok (Scan.Stopped seen) -> check int "the stop came at the third row" 3 seen
+   | Ok (Scan.Reached_end _) -> fail "the scan read past the row that stops it"
+   | Error (Scan.Scan_failed error) -> failf "scan: %s" (Scan.error_to_string error)
+   | Error (Scan.Not_a_row_start { from; length }) ->
+     failf "offset %d is not a row start in %d bytes" from length);
+  check int "only the first chunk was decoded"
+    (Scan.inline_chunk_bytes / (width + 1))
+    (Atomic.get decoded)
+;;
+
+let test_large_chunks_decode_in_the_pool () =
+  let width = 1000 in
+  let lines = wide_rows ~count:100 ~width in
+  let path = rows_file lines in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let before = pool_jobs_named "decode_chunk" in
+  let rows =
+    match
+      Scan.fold_decoded path ~rows_per_read:256 ~decode:(fun ~at:(_ : int) row -> row) ~init:[]
+        ~f:(fun acc row -> row :: acc)
+    with
+    | Ok acc -> List.rev acc
+    | Error error -> failf "scan: %s" (Scan.error_to_string error)
+  in
+  check (list string) "every row, in order" lines rows;
+  (* 16 rows fit the first chunk of 16 KiB and decode in place; the next 32
+     and then the last 52 are larger chunks, one pool job each. *)
+  check int "the two larger chunks were pool jobs" 2 (pool_jobs_named "decode_chunk" - before);
+  let numbered = List.mapi (fun index line -> index + 1, line) lines in
+  check (list (pair int string)) "decode_rows keeps the order through the pool" numbered
+    (Scan.decode_rows ~decode:(fun number line -> number, line) numbered)
+;;
+
 let () =
   run "keeper_turn_log_store"
     [ ( "tail"
@@ -322,6 +432,11 @@ let () =
         ; test_case "a tail that cannot be read" `Quick test_tail_that_cannot_be_read
         ; test_case "reads only as far as it must" `Quick test_reads_only_as_far_as_it_must
         ; test_case "the line that starts the log" `Quick test_start
+        ] )
+    ; ( "decoding"
+      , [ test_case "decoded rows keep their offsets" `Quick test_decoded_rows_keep_their_offsets
+        ; test_case "a stop decodes one chunk" `Quick test_a_stop_decodes_one_chunk
+        ; test_case "larger chunks decode in the pool" `Quick test_large_chunks_decode_in_the_pool
         ] )
     ; ( "append"
       , [ test_case "two lines in one append" `Quick test_two_lines_in_one_append

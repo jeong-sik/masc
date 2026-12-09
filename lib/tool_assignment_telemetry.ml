@@ -4,11 +4,11 @@
 
 type assignment_id = string
 
-type error_kind = Error_kind of string
+type error_kind = Telemetry_eio.error_kind
 
-let error_kind_of_string value = Error_kind value
+let error_kind_of_string = Telemetry_eio.error_kind_of_string
 
-let error_kind_to_string (Error_kind value) = value
+let error_kind_to_string = Telemetry_eio.error_kind_to_string
 
 type tool_event =
   | Assigned of {
@@ -109,8 +109,7 @@ let event_of_json json : (tool_event, string) Result.t =
              })
     | "Completed" ->
         let error_kind =
-          Json_util.get_string json "error_kind"
-          |> Option.map error_kind_of_string
+          Option.bind (Json_util.get_string json "error_kind") error_kind_of_string
         in
         Ok
           (Completed

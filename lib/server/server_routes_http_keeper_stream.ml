@@ -1065,7 +1065,7 @@ let execute_keeper_stream_tool_streaming
             (try
                let telemetry_error_kind =
                  if success then None
-                 else Some (Telemetry_eio.error_kind_of_string "tool_failure")
+                 else Telemetry_eio.error_kind_of_string "tool_failure"
                in
                let telemetry_failure_class =
                  match disposition with

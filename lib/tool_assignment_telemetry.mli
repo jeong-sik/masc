@@ -19,11 +19,13 @@
 
 type assignment_id = string
 
-type error_kind = private Error_kind of string
-(** Coarse tool completion error family. *)
+type error_kind = Telemetry_eio.error_kind
+(** Coarse tool completion error family, shared with [Telemetry_eio] so both
+    telemetry surfaces spell one error-kind vocabulary. *)
 
-val error_kind_of_string : string -> error_kind
-(** Convert a wire/log label into an internal error-kind value. *)
+val error_kind_of_string : string -> error_kind option
+(** Convert a wire/log label into an internal error-kind value; [None] for a
+    blank label. *)
 
 val error_kind_to_string : error_kind -> string
 (** Convert an internal error-kind value back to the public wire label. *)

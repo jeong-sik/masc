@@ -18,7 +18,10 @@ type caller =
       (** A Keeper's own turn, or a Worker credential whose owner a Keeper
           meta file names. *)
   | Service of string
-      (** A credential of a service principal that no Keeper owns. *)
+      (** A credential of a service principal that no Keeper owns. Only an
+          entry point that knows the authenticated principal can tell; an
+          MCP call whose transport passes no authenticated caller reads its
+          principal as a person. *)
 
 type proof_outcome =
   | Proven

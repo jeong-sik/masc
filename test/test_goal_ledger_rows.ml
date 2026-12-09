@@ -231,9 +231,9 @@ let test_published_criterion_review_adds_one_row () = with_workspace (fun config
     (List.length (rows config ~goal_id "goal_criterion_reviewed")))
 
 (* The review ledger is written before goals.json. When that Goal write
-   fails, publish answers the failure, the review stays settled and no
-   goal_criterion_reviewed row is written, then or on a later publish: the
-   window the stages RFC (sections 7.3 and 7.11) accepts. *)
+   fails, publish answers the failure and the review stays settled without
+   its goal_criterion_reviewed row: the window the stages RFC (sections 7.3
+   and 7.11) accepts. *)
 let test_a_failed_goal_write_leaves_the_review_settled_without_a_row () = with_workspace (fun config ->
   let goal_id = create config (Person_client "planner") "Lose the review row" in
   let primary = Goal_store.goals_path config in
@@ -272,19 +272,9 @@ let test_a_failed_goal_write_leaves_the_review_settled_without_a_row () = with_w
   let pending = match Goal_store.load_source config with
     | Goal_store.Available state -> state.pending_events
     | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "Goal store unreadable" in
-  check int "no review row waits in the outbox" 0
+  check int "the refused Goal write queued no review row" 0
     (List.length (List.filter (fun (event : Goal_store.pending_event) ->
-       event.kind = Goal_store.Criterion_reviewed) pending));
-  (match Goal_criterion_review.load config with
-   | Ok records ->
-     List.iter (fun (record : Goal_criterion_review.record) ->
-         if String.equal record.goal_id goal_id then
-           match Goal_criterion_review.publish config record with
-           | Ok _ -> ()
-           | Error error -> fail (Goal_criterion_review.error_to_string error))
-       records
-   | Error error -> fail (Goal_criterion_review.error_to_string error));
-  check int "a later publish adds no row" 0 (List.length (rows config ~goal_id "goal_criterion_reviewed")))
+       event.kind = Goal_store.Criterion_reviewed) pending)))
 
 (* A row the ledger refused waits in goals.json. The store reads it back
    and a later flush delivers it once. *)

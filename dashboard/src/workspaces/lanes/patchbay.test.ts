@@ -2291,6 +2291,7 @@ describe('PatchbayRack DOM integration', () => {
       render(null, { container })
     })
   }
+  const q = (testId: string) => container.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
   const saveButton = () => container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
   const patchSelect = () => container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement
   const connectByDrag = async () => {
@@ -2357,7 +2358,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(savedCalls[0]!.id).toBe('patch-1')
   })
 
-  it('keeps the unsaved patch through the load that follows reopening, and drops it on a refresh', async () => {
+  it('keeps the unsaved patch through the load that follows reopening and through a refresh, until the reader drops it', async () => {
     const transport: PatchbayTransport = {
       ...makeMockTransport([]),
       loadSnapshot: vi.fn(async () => ok(blankRackSnapshot())),
@@ -2382,13 +2383,219 @@ describe('PatchbayRack DOM integration', () => {
     // The rack around the patch is the one just loaded.
     expect(container.querySelector('[data-testid="pb-mod-group-builders"]')).not.toBeNull()
 
+    // A refresh reads the list again and leaves the edits where they are.
+    // Toasts expire and the shell keeps only the last few, so the check reads
+    // the ones pushed after this point by id.
+    const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
     await mountLoading(1)
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
+    expect(cableCount()).toBe(1)
+    expect(leavePage()).toBe(true)
+    expect(
+      shellToasts.peek().filter((t) => t.id > toastMark).map((t) => t.message).join(' '),
+    ).toContain('저장하지 않은 변경은 그대로')
+
+    // The reader drops them: the stored patch is back and nothing is held.
+    await act(async () => {
+      fireEvent.click(q('patchbay-revert-btn')!)
+    })
+    expect(q('patchbay-unsaved-save')).toBeNull()
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-discard')!)
+    })
     expect(cableCount()).toBe(0)
+    expect(q('patchbay-unsaved-ask')).toBeNull()
+    expect(q('patchbay-revert-btn')).toBeNull()
     expect(leavePage()).toBe(false)
     await leaveRack()
     await mountLoading(1)
     expect(cableCount()).toBe(0)
+  })
+
+  /* ── Edits are not dropped without a word ───────────────────────── */
+
+  const twoPatchSnapshot = (): PatchbaySnapshot => {
+    const base = blankRackSnapshot()
+    return { ...base, patches: [base.patches[0]!, { ...base.patches[0]!, id: 'other', name: 'other' }] }
+  }
+  const choosePatch = async (id: string) => {
+    await act(async () => {
+      fireEvent.change(patchSelect(), { target: { value: id } })
+    })
+  }
+
+  it('opens another patch at once when nothing is unsaved', async () => {
+    await mountRack(twoPatchSnapshot())
+    await choosePatch('other')
+    expect(q('patchbay-unsaved-ask')).toBeNull()
+    expect(patchSelect().value).toBe('other')
+  })
+
+  it('asks before another patch replaces unsaved edits, and drops them only when told to', async () => {
+    await mountRack(twoPatchSnapshot())
+    await connectByDrag()
+    expect(cableCount()).toBe(1)
+
+    await choosePatch('other')
+    expect(q('patchbay-unsaved-ask')?.textContent).toContain('blank-rack')
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-cancel')!)
+    })
+    expect(q('patchbay-unsaved-ask')).toBeNull()
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+    expect(leavePage()).toBe(true)
+
+    await choosePatch('other')
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-discard')!)
+    })
+    expect(q('patchbay-unsaved-ask')).toBeNull()
+    expect(patchSelect().value).toBe('other')
+    expect(cableCount()).toBe(0)
+    expect(leavePage()).toBe(false)
+  })
+
+  it('saves the edits and then opens the other patch', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack(twoPatchSnapshot(), { savedCalls })
+    await connectByDrag()
+    await choosePatch('other')
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-save')!)
+    })
+    await waitFor(() => {
+      expect(patchSelect().value).toBe('other')
+    })
+    expect(savedCalls).toHaveLength(1)
+    expect(savedCalls[0]!.id).toBe('blank-rack')
+    expect(savedCalls[0]!.toml).toContain(`from = "${OUT_JACK}"`)
+    expect(q('patchbay-unsaved-ask')).toBeNull()
+    expect(leavePage()).toBe(false)
+  })
+
+  it('stays on the edited patch when the save before the move is refused', async () => {
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      savePatch: vi.fn(async () => ok({ kind: 'validation_failure' as const, reason: 'cable c-1: unknown jack' })),
+    }
+    await mountRack(twoPatchSnapshot(), { transport })
+    await connectByDrag()
+    await choosePatch('other')
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-save')!)
+    })
+    await waitFor(() => {
+      expect(q('patchbay-error')?.textContent).toContain('unknown jack')
+    })
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+    expect(q('patchbay-unsaved-ask')).not.toBeNull()
+  })
+
+  it('asks before a new patch replaces unsaved edits', async () => {
+    await mountRack(twoPatchSnapshot())
+    await connectByDrag()
+    await act(async () => {
+      fireEvent.click(q('pb-add-menu-btn')!)
+    })
+    await act(async () => {
+      fireEvent.click(q('patchbay-new-patch-btn')!)
+    })
+    await act(async () => {
+      fireEvent.submit(q('patchbay-new-patch-input')!.closest('form')!)
+    })
+    expect(q('patchbay-unsaved-ask')?.textContent).toContain('새 패치')
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-discard')!)
+    })
+    expect(patchSelect().value).toBe('patch-1')
+    expect(cableCount()).toBe(0)
+  })
+
+  const previewPreset = async () => {
+    await act(async () => {
+      fireEvent.click(q('pb-preset-menu-btn')!)
+    })
+    await act(async () => {
+      fireEvent.click(q('pb-preset-preset-it-studio')!)
+    })
+    expect(q('pb-preset-exit')).not.toBeNull()
+  }
+
+  it('asks about the edited patch a preset preview set aside before another patch replaces it', async () => {
+    await mountRack(twoPatchSnapshot())
+    await connectByDrag()
+    await previewPreset()
+
+    // Another patch: the preview ends, the edited patch is back, and the question is about it.
+    await choosePatch('other')
+    expect(q('pb-preset-exit')).toBeNull()
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+    expect(q('patchbay-unsaved-ask')?.textContent).toContain('blank-rack')
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-cancel')!)
+    })
+
+    // The patch that was set aside: it comes back with its edits and nothing is asked.
+    await previewPreset()
+    await choosePatch('blank-rack')
+    expect(q('pb-preset-exit')).toBeNull()
+    expect(q('patchbay-unsaved-ask')).toBeNull()
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+    expect(leavePage()).toBe(true)
+  })
+
+  it('brings the edited patch back when a refresh ends the preview that set it aside', async () => {
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      loadSnapshot: vi.fn(async () => ok(blankRackSnapshot())),
+    }
+    const mountLoading = async (refreshToken: number) => {
+      await act(async () => {
+        render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport, refreshToken }), { container })
+      })
+      await waitFor(() => {
+        expect(chassisEl().getAttribute('data-loading')).toBe('false')
+      })
+    }
+    await mountLoading(0)
+    await connectByDrag()
+    await previewPreset()
+
+    await mountLoading(1)
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+    expect(q('pb-preset-exit')).toBeNull()
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+    expect(saveButton().disabled).toBe(false)
+    expect(leavePage()).toBe(true)
+  })
+
+  it('does not write a preset preview through the save button', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...makeFixtureSnapshot(), patches: [] }, { savedCalls })
+    await act(async () => {
+      fireEvent.click(q('pb-preset-menu-btn')!)
+    })
+    await act(async () => {
+      fireEvent.click(q('pb-preset-preset-it-studio')!)
+    })
+    expect(q('pb-preset-apply')).not.toBeNull()
+    expect(saveButton().disabled).toBe(true)
+    expect(saveButton().title).toContain('이 프리셋 적용')
+    await act(async () => {
+      fireEvent.click(saveButton())
+    })
+    expect(savedCalls).toEqual([])
   })
 
   it('keeps the patch that a preset preview set aside, not the preview', async () => {
@@ -4567,6 +4774,10 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     // (c2) Switching to another patch draft while generateLaneCover is in flight
     //      neither dirties the new draft nor fires the success toast.
     resetAiCoverSessionForTest()
+    // The scenarios above left an unsaved patch behind, and a rack that opens
+    // with one asks before another patch replaces it. This scenario is about a
+    // rack with nothing unsaved.
+    forgetUnsavedPatch()
     const switchContainer = document.createElement('div')
     document.body.appendChild(switchContainer)
     let resolveDeferred!: (value: Awaited<ReturnType<NonNullable<PatchbayTransport['generateLaneCover']>>>) => void

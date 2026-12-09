@@ -5223,6 +5223,40 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelector('.ln-patch-chip')).toBeNull()
   })
 
+  it('reads the patches for the list again after a refresh on the rack did not answer', async () => {
+    forgetUnsavedPatch()
+    let patchesReadable = true
+    stubSingleKeeperLaneServer({
+      patches: () =>
+        patchesReadable
+          ? [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })]
+          : 'unreadable',
+    })
+    navigate(`${ROUTE.lanes}?view=patchbay`)
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect((container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement | null)?.value).toBe('solo-wake')
+    })
+
+    // The rack's refresh fails, so it hands the list nothing newer than the patches it read before.
+    patchesReadable = false
+    await act(async () => {
+      fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
+    })
+    await waitFor(() => expect(graphqlReads('PatchbayRelayQuery')).toBe(2))
+    await act(async () => {
+      navigate(ROUTE.lanes)
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-patch-list-gap"]')?.getAttribute('data-gap')).toBe('unread')
+    })
+    expect(container.querySelector('.ln-patch-chip')).toBeNull()
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(1)
+    forgetUnsavedPatch()
+  })
+
   it('names the patch files the server refused while drawing the chips of the patches it read', async () => {
     stubSingleKeeperLaneServer({
       patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],

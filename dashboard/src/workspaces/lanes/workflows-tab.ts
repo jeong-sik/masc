@@ -1030,7 +1030,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [openHeadEditorId])
 
-  // The list reads the patch list once per visit so each card can name the patches that touch it.
+  // The list reads the patches while it holds no read of them, so each card can name the patches that
+  // touch it: on first showing and after a refresh. A read the rack made counts as the list's read.
   useEffect(() => {
     if (viewMode !== 'flows' || !isMember || knownPatchbayLoaded) return undefined
     const controller = new AbortController()
@@ -1500,8 +1501,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             </button>
             <${RefreshButton}
               onRefresh=${() => {
+                // The rack hands the list its new read; when that read fails, the list reads on its own.
                 if (isPatchbayView) setPatchbayRefreshToken((n) => n + 1)
-                else setKnownPatchbayLoaded(false)
+                setKnownPatchbayLoaded(false)
                 return loadAll('manual')
               }}
             />

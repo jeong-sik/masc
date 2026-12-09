@@ -1032,11 +1032,13 @@ let transition_kind_of = function
    path and the persist decode boundary. *)
 let validate_transition_for_stimuli transition stimuli =
   let source_matches =
-    match transition, stimuli with
-    | Cancel_accepted cancellation, [ source ] -> cancellation.source = source
-    | Transfer_accepted transfer, [ source ] -> transfer.source = source
-    | Ack_source_terminal source_terminal, [ source ] ->
-        source_terminal.source = source
+    match stimuli with
+    | [ source ] -> (
+        match transition with
+        | Cancel_accepted cancellation -> cancellation.source = source
+        | Transfer_accepted transfer -> transfer.source = source
+        | Ack_source_terminal source_terminal ->
+            source_terminal.source = source)
     | _ -> false
   in
   (match

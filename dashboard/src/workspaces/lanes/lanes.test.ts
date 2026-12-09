@@ -167,7 +167,7 @@ function makeTask(id: string, title: string, status: TaskItem['status'], assigne
   }
 }
 
-function makeSchedule(id: string, definition: ScheduleRow['definition'], status = 'scheduled'): ScheduleRow {
+function makeSchedule(id: string, definition: ScheduleRow['definition'], status: ScheduleRow['status'] = 'scheduled'): ScheduleRow {
   return {
     scheduleId: id,
     scheduleInstanceId: `${id}-i1`,
@@ -835,7 +835,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
       from: string,
       to: string,
       kind: ScheduleRow['requestedByKind'],
-      status = 'scheduled',
+      status: ScheduleRow['status'] = 'scheduled',
     ): ScheduleRow => ({
       ...makeSchedule(
         id,
@@ -5743,27 +5743,27 @@ describe('WorkflowsTab DOM integration', () => {
 })
 
 describe('scheduleDrive: whether a schedule row is moving now', () => {
-  const drive = (status: string | null, queueStatus: 'matched_pending' | null = null) => scheduleDrive({ status, queueStatus })
+  const drive = (status: ScheduleRow['status'], queueStatus: 'matched_pending' | null = null) => scheduleDrive({ status, queueStatus })
 
   it('splits a row that is due or delivering from one set for later and one already settled', () => {
     expect(drive('due')).toBe('live')
     expect(drive('running')).toBe('live')
     expect(drive('scheduled')).toBe('waiting')
-    for (const settled of ['succeeded', 'failed', 'cancelled', 'expired']) expect(drive(settled)).toBe('ended')
+    for (const settled of ['succeeded', 'failed', 'cancelled', 'expired'] as const) expect(drive(settled)).toBe('ended')
   })
 
   it('reads a wake waiting in the queue as live whatever the schedule status says', () => {
     expect(drive('scheduled', 'matched_pending')).toBe('live')
   })
 
-  it('reads the status without regard to case, as the flow-level live check always did', () => {
-    expect(drive('Due')).toBe('live')
-    expect(drive('RUNNING')).toBe('live')
+  it('does not guess for a status outside the closed set, whatever its case', () => {
+    expect(drive({ kind: 'unknown', raw: 'Due' })).toBe('unknown')
+    expect(drive({ kind: 'unknown', raw: 'RUNNING' })).toBe('unknown')
   })
 
   it('does not guess for a missing or unrecognized status', () => {
     expect(drive(null)).toBe('unknown')
-    expect(drive('paused-by-a-future-server')).toBe('unknown')
+    expect(drive({ kind: 'unknown', raw: 'paused-by-a-future-server' })).toBe('unknown')
   })
 })
 
@@ -5811,7 +5811,7 @@ describe('scheduleUntilText: the countdown on a waiting schedule', () => {
 })
 
 describe('foldSchedules: a long schedule list folds without hiding what runs now', () => {
-  const item = (id: string, status: string | null, queueStatus: 'matched_pending' | null = null) => ({ id, row: { status, queueStatus } })
+  const item = (id: string, status: ScheduleRow['status'], queueStatus: 'matched_pending' | null = null) => ({ id, row: { status, queueStatus } })
   const rows = [
     item('a', 'scheduled'), item('b', 'scheduled'), item('c', 'scheduled'), item('d', 'scheduled'),
     item('e', 'scheduled'), item('f', 'due'), item('g', 'scheduled', 'matched_pending'), item('h', 'succeeded'),

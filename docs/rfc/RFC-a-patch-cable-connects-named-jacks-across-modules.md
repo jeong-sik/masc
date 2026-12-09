@@ -22,7 +22,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
   1. **6종 통합 모듈 우주(6-Module Universe)**: `Keeper`, `Group`, `Addon`(Lane Plugin), `Tool`(MCP 도구), `Domain(Tasks/Goals/Verifier/Board)`, `Utility(Join/Gate/Switch)` 여섯 종류가 모두 이름 있는 잭을 가진 1급 모듈이다. `Tool`(`tool:<tool_name>`)은 권한 경계를 명시적으로 유지하기 위해 출력 전용 `Tap Out` 잭(`out.called`, `out.succeeded`, `out.failed`, `out.all`)만 노출하며, `Addon`(`addon:<run_id>/<installation_id>`)은 `Out`(`out.<output_id>`, `out.action_completed:<action_id>`, `out.all`)과 `In`(`in.refresh`, `in.act:<action_id>`)을 모두 갖는 양방향 비동기 모듈이다. Keeper 로 들어가는 자극은 별도 큐를 만들지 않고 기존 `Keeper_event_queue` 와 `Keeper_reaction_ledger` 위에 실린다.
   2. **3종 닫힌 신호 규격**: `Trigger`(펄스 사건), `Gate`(지속 불리언 조건), `Payload_ref`(원문 산문이 아닌 불변 ID + `revision_digest` 포인터). 모든 `Trigger Out` 은 모든 `Trigger In` 에 꽂을 수 있으며, 저장·부팅 시점에 필수 `payload_ref_kind` 호환성과 0-delay 조합 루프를 정적 검사한다.
   3. **중간 Hooks 의 이분화 (`Tap Out` vs `Insert / Send-Return`)**: MCP 도구 사건(`tool:<tool_name>.out.called | succeeded | failed | all`)과 Add-on 액션 완료(`out.action_completed:<action_id>`)를 포함한 비동기 1:N 팬아웃(`Tap Out`)과 턴 중간 동기 개입(`Insert`: `Before_turn`, `Before_tool`, `After_tool`, `Before_transition`)을 분리한다. 동기 `Insert` 는 **결정적 `Gate` 규칙과 유계 Add-on MCP 워커만** 허용하고, 다른 LLM Keeper 턴을 기다리며 파이버를 멈추는 배선은 금지한다.
-  4. **Group 1급 모듈과 폴리포닉 4종 In 잭**: 한 Keeper 는 최대 한 그룹에 속한다(`keeper.group` -> `<config_root>/groups/<id>.toml`). 여러 팀에 걸치는 흐름은 Y-분배 케이블로 짠다. 그룹 입력은 `in.dispatch_one`(영속 Group Work-stealing Inbox + `exclude_actor` 자기리뷰 방지), `in.route_owner`, `in.broadcast`, `in.quorum:<k>` 네 가지다.
+  4. **Group 1급 모듈과 폴리포닉 4종 In 잭**: 한 Keeper 는 최대 한 그룹에 속한다(`keeper.group` -> `<config_root>/groups/<id>.toml`). 여러 그룹에 걸치는 흐름은 Y-분배 케이블로 짠다. 그룹 입력은 `in.dispatch_one`(영속 Group Work-stealing Inbox + `exclude_actor` 자기리뷰 방지), `in.route_owner`, `in.broadcast`, `in.quorum:<k>` 네 가지다.
   5. **피드백 루프와 Sample & Hold 리비전 전진 법칙**: `Mod_keeper` 또는 `Mod_group` 턴 경계를 하나 이상 지나는 `Trigger` 케이블의 순환(`A -> B -> A`)은 **숫자 홉 상한 없이 허용**한다(`docs/constitution.xml:373-396` `magic_number` / `budget_gate` 준수). 반면 턴 보유 주체 없이 `Mod_utility`·`Mod_addon` 만으로 닫히는 순환은 `validate_graph` 가 저장 시 정적으로 거절한다(`Combinational_utility_cycle` / `Turnless_async_cycle`). 케이블이 Keeper·그룹을 깨울 때 출발 쪽 내용이나 깨울 대상의 진척이 바뀌었을 때만 전한다. 둘 다 그대로면 막고 대상에서 `out.stalled` (`out.all` 제외)를 낸다(§6.2).
   6. **내장 유틸 모듈 + 2단계 권한 TOML**: 짧은 속성(`wake`, `when`, `exclude_actor`)은 `[[cables]]` 에 두고, 상태가 있는 다중 배선(`Join`, `Gate`, `Switch`)은 `[[utilities]]` 모듈로 올려 관측 가능한 진행률(`Join [k/n]`)을 제공한다. 패치 파일 `<config_root>/patches/<id>.toml` 은 서버만 쓴다(`RFC-0482`). Keeper 는 일반 Trigger/Group/Utility 패치를 동적으로 저장할 수 있고, `[[inserts]]` 배선, `in.act:<action_id>` (`In_addon_act`) 케이블, `operator_authority = true` 패치의 작성·변경·삭제는 Operator(`CanAdmin`)만 가능하다.
   7. **레거시 구독 흡수 및 삭제**: `lane-subscriptions.toml` 과 `Lane_addon_subscription` 을 패치베이 케이블과 `Payload_ref` 전달 영수증으로 흡수·삭제해 이중 경로를 남기지 않는다(`docs/constitution.xml:417-424` `legacy_residue`).
@@ -51,8 +51,8 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
 ### 1.3 무분별한 깨우기 비용과 그룹 간 트리거 부재
 
 - `RFC-keeper-reaction-and-queue.md:14,19-20,67` 의 운영 실측(2026-11-21 11:00~24:00 KST, 13시간)에서 Keeper 17개가 **3,419번의 턴**을 열었고 Claude Code 문맥 토큰 **20.7억**을 소비했다(예약 43%, Board 31%, Keeper 채팅 15%, 주기 9%).
-- Board 브로드캐스트나 주기 폴링에 의존해 「빌더가 끝내면 리뷰어 중 한 명만 깨고, 거절되면 작성자에게만 되돌린다」 같은 팀 간 협업을 흉내 내면 관련 없는 Keeper 까지 깨어나거나(토큰 낭비), 다음 주기까지 방치된다(지연 증가).
-- 한편 `RFC-keeper-group-is-a-config-file-that-names-its-goals.md` 는 그룹을 `.masc/config/groups/<id>.toml` 로 올리는 D1~D6 을 정했지만 개정 전 D7(`:154-158`)과 §7(`:188-192`)에서 실행 순서·대기와 그룹 간 메시지 경로를 범위 밖으로 두었다(개정 후 D7 `:154-160`). 그 결과 팀(그룹)을 1급 모듈로 꽂아 쓰는 표준 경로가 비어 있다.
+- Board 브로드캐스트나 주기 폴링에 의존해 「빌더가 끝내면 리뷰어 중 한 명만 깨고, 거절되면 작성자에게만 되돌린다」 같은 그룹 간 협업을 흉내 내면 관련 없는 Keeper 까지 깨어나거나(토큰 낭비), 다음 주기까지 방치된다(지연 증가).
+- 한편 `RFC-keeper-group-is-a-config-file-that-names-its-goals.md` 는 그룹을 `.masc/config/groups/<id>.toml` 로 올리는 D1~D6 을 정했지만 개정 전 D7(`:154-158`)과 §7(`:188-192`)에서 실행 순서·대기와 그룹 간 메시지 경로를 범위 밖으로 두었다(개정 후 D7 `:154-160`). 그 결과 그룹을 1급 모듈로 꽂아 쓰는 표준 경로가 비어 있다.
 
 ## 2. 6종 모듈 우주 (6-Module Universe)
 
@@ -267,7 +267,7 @@ type insert_decision =
 ### 5.1 단일 그룹 소속 유지 (D1~D5 + D6 가드 보존, D6 전송·D7 개정)
 
 - 그룹 설정 파일은 `<config_root>/groups/<id>.toml` 이다(`id` 는 `[a-z0-9]+(-[a-z0-9]+)*`, 최대 64자, 파일 안에 `id` 키 금지).
-- **1 Keeper = 최대 1 Group** 원칙을 유지한다(`keeper.group` 단일 참조). 한 Keeper 가 여러 팀 일을 함께 받아야 할 때는 다중 소속을 만들지 않고 **Y-분배 패치 케이블(`Mult` / `Switch`)** 로 필요한 사건만 복제한다.
+- **1 Keeper = 최대 1 Group** 원칙을 유지한다(`keeper.group` 단일 참조). 한 Keeper 가 여러 그룹 일을 함께 받아야 할 때는 다중 소속을 만들지 않고 **Y-분배 패치 케이블(`Mult` / `Switch`)** 로 필요한 사건만 복제한다.
 - 소속 판정은 `No_group | Member of t | Missing_group of id | Invalid_group_reference of string | Unreadable_group of id * read_error` 닫힌 5-분기로 읽는다. 구성원이 참조 중인 그룹은 `Group_has_members` 오류로 삭제를 거절한다.
 - **그룹이 여전히 하지 않는 것**: 그룹 자체는 RBAC 실행 권한이나 도구 접근 권한을 부여하지 않는다. 권한은 Keeper·Operator·Lane 선언의 기존 경계를 따른다.
 
@@ -314,7 +314,7 @@ type insert_decision =
 
 ## 6. 피드백 루프와 Sample & Hold 리비전 전진 법칙
 
-`builders -> reviewers -> builders` 같은 검수-수정 루프는 팀 협업의 핵심이다. 동시에 무한 진동을 막겠다고 `max_hops = 5` 같은 숫자 상한을 넣으면 헌법의 `magic_number`(`docs/constitution.xml:373-381`)와 `budget_gate`(`:389-396`)를 정면으로 어긴다.
+`builders -> reviewers -> builders` 같은 검수-수정 루프는 그룹 협업의 핵심이다. 동시에 무한 진동을 막겠다고 `max_hops = 5` 같은 숫자 상한을 넣으면 헌법의 `magic_number`(`docs/constitution.xml:373-381`)와 `budget_gate`(`:389-396`)를 정면으로 어긴다.
 
 ### 6.1 허용 순환 vs 금지 순환
 

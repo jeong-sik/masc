@@ -3,7 +3,7 @@ rfc: "keeper-group-is-a-config-file-that-names-its-goals"
 title: "Keeper 그룹을 이름표에서 설정 파일로 올리고, 그룹 파일이 Goal 을 가리킨다"
 status: Draft
 created: 2026-11-28
-updated: 2026-12-07
+updated: 2026-12-09
 author: claude
 related: ["config-field-kind-is-a-closed-type", "a-patch-cable-connects-named-jacks-across-modules"]
 ---
@@ -57,7 +57,7 @@ related: ["config-field-kind-is-a-closed-type", "a-patch-cable-connects-named-ja
 - 헌법: 「Goal 은 workspace 가 공유하는 목표이며 개별 소유자를 두지 않는다」(`docs/constitution.xml:35-36`).
 - Goal 에는 주인·담당·그룹 필드가 없다(`lib/goal/goal_document.mli:3-16`).
 - 모든 Keeper 의 턴이 같은 Goal 목록을 싣는다(`lib/keeper/keeper_unified_prompt.ml:1270`). Keeper 마다 다른 점은, 그 Keeper 가 잡은 Task 가 이어진 Goal 에 붙는 「내 일」 표시 하나다(같은 파일 `:464-472`).
-- 헌법의 목표 시나리오는 「Keeper 가 팀을 이뤄 해내야 하는 케이스」다(`docs/constitution.xml:267`). 팀이라는 단위는 아직 어떤 타입에도 없다.
+- 헌법의 목표 시나리오는 「Keeper 가 팀을 이뤄 해내야 하는 케이스」다(`docs/constitution.xml:267`). 여기서 팀을 이룬다는 것은 그룹을 이루는 뜻이다(§8).
 
 ### 1.4 열린 PR #55334
 
@@ -79,7 +79,7 @@ related: ["config-field-kind-is-a-closed-type", "a-patch-cable-connects-named-ja
 ```toml
 # <base-path>/.masc/config/groups/review.toml   (id 는 파일 이름 review)
 [group]
-name = "리뷰 팀"
+name = "리뷰 그룹"
 description = "PR 을 읽고 판정을 남긴다"
 instructions = """
 리뷰 판정은 근거 줄 번호와 함께 남긴다.
@@ -97,7 +97,7 @@ goals = ["goal-0193...", "goal-0194..."]
 - 한 Keeper 는 그룹 하나에 속하거나 속하지 않는다. 소속의 근거는 `keeper.group` 하나다. 그룹 파일은 구성원 목록을 따로 갖지 않는다.
   - 장점: 소속을 두 곳에 적지 않는다. 두 파일이 서로 다른 말을 할 수 없다.
   - 단점: 「이 그룹의 구성원」은 Keeper 파일을 모두 읽어 구한다. Keeper 가 수십 개라 읽는 양은 작다.
-- `keeper.group` 값은 그룹 id 다. 없는 id 를 저장하려 하면 서버가 거절한다.
+- `keeper.group` 값은 그룹 id 다. 없는 id 를 저장하려 하면 서버가 거절한다. Keeper 탭은 그룹 파일이 없는 id 를 적으면 먼저 그룹을 만든다(§8).
 - 이미 저장된 파일이 없는 id 를 가리키면(그룹 파일을 손으로 지운 경우) Keeper 는 그대로 돈다. 소속은 닫힌 타입으로 읽는다.
 
   ```ocaml
@@ -188,6 +188,46 @@ goals = ["goal-0193...", "goal-0194..."]
 
 ## 7. 범위 밖
 
-- 한 Keeper 가 여러 그룹에 속하는 것 (다중 팀 전달은 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 의 Y-분배 케이블로 처리한다)
+- 한 Keeper 가 여러 그룹에 속하는 것 (여러 그룹에 걸친 전달은 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 의 Y-분배 케이블로 처리한다. 부족하면 Keeper 를 더 만든다. §8)
 - 그룹 단위 비용·한도
 - 그룹 설정 파일 안에 직접 배선 규칙을 넣는 것 (그룹 `In`/`Out` 잭과 그룹 간 트리거·work-stealing 분배는 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 의 `<config_root>/patches/<id>.toml` 이 맡는다)
+
+## 8. 그룹은 하나의 개념이다 (2026-12-09 운영자 결정)
+
+운영자가 2026-12-09 에 정했다. 팀이라는 개념은 없다. Keeper 의 소속 단위는 하나이고 이름은 그룹이다. 부족하면 Keeper 를 더 만든다.
+
+### 8.1 계기
+
+같은 것이 자리마다 다른 이름으로 불렸다. Keeper 탭은 「그룹」이라고 썼고, 패치베이 랙과 Lanes 탭과 서버 라벨은 「팀」이라고 썼다. 두 화면이 같은 값에 요구하는 것도 달랐다.
+
+| 자리 | 그룹 파일이 없는 이름을 적으면 |
+|---|---|
+| Keeper 탭 (`keeper-group-bar.ts`) | 그대로 저장된다. 목록 묶음 표제로만 쓰인다 |
+| 패치베이 랙 | `MISSING_GROUP` 으로 표시되고 그 Keeper 는 어느 그룹에도 들어가지 않는다 |
+
+- 2026-12-09 오전 운영에서 Keeper 14개가 그룹 파일 없는 이름을 가리켰다. 그래서 패치베이 그룹은 모두 구성원이 없었다.
+- 구성원 없는 그룹으로 보낸 패치 신호 3건이 `quorum understaffed` 경고 로그 한 줄로 끝났다.
+- D2 는 없는 id 의 저장을 거절하기로 했지만, Keeper 설정을 저장하는 길은 그 검사를 하지 않았다.
+
+### 8.2 정한 것
+
+| 조항 | 내용 | 지키는 곳 |
+|---|---|---|
+| 정의 | 그룹 파일 하나(`groups/<id>.toml`)가 그룹 하나다 | D1 |
+| 소속 | Keeper 설정의 `group = "<id>"` 한 줄이 정한다. Keeper 하나는 그룹 하나 이하다 | D2 |
+| 이름 | 「그룹」(영어 `group`)만 쓴다. 「팀」(team)은 쓰지 않는다 | 코드, 화면, 문서 |
+| 판정 | 소속은 `Keeper_group_config.resolve_membership` 하나로 판정한다 | D2, D3 |
+| 저장 | 저장된 `keeper.group` 은 그룹 파일이 있는 id 다. Keeper 탭은 그룹 파일이 없으면 먼저 그룹을 만든다 | D2 |
+| 패치베이 | 그룹은 `group:<id>` 모듈다. 그룹 파일과 Keeper 의 `group` 이 둘 다 있어야 구성원이다 | 케이블 RFC §5 |
+
+### 8.3 바꾸지 않는 것
+
+- 식별자는 그대로다. 그룹 id 와 프리셋 id (`incident-team` 처럼 `team` 이 들어간 것 포함), 내부 변수 이름은 동작에 영향이 없고, 이미 저장된 패치가 그 id 를 참조한다.
+- 저장된 그룹의 이름은 운영자 데이터다. 이 결정은 이름을 거슬러 고치지 않는다.
+- 헌법의 목표 시나리오 「Keeper 가 팀을 이뤄 해내야 하는 케이스」는 그대로다. 거기서 팀을 이룬다는 것은 그룹을 이루는 뜻이다.
+
+### 8.4 확인 방법
+
+- 이름: 대시보드 소스와 안내 문에서 Keeper 소속을 뜻하는 「팀」이 0건이다. 일반 명사로 쓴 곳(헌법 시나리오 인용, Telegram 용례)은 뺀다.
+- 저장: Keeper 탭에서 그룹 파일 없는 id 를 적으면 `groups/<id>.toml` 이 생기고 Keeper 의 `group` 이 그 id 다.
+- 패치베이: 운영 그룹 목록에 구성원이 보이고 설정 오류에 `MISSING_GROUP` 이 없다.

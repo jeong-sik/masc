@@ -1657,7 +1657,7 @@ let test_automatic_world_recall () =
   let trace_id = "automatic-world-recall-fixture" in
   let claim = "Retained rotor tolerance is 8397 microseconds" in
   let fact : Keeper_workspace_memory_host_recall.delivered_fact =
-    { fact_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim
+    { fact_id = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim
     ; claim; revision = 2; updated_seq = 3
     ; selection_use = Some Keeper_workspace_memory_selection.For_current_decision } in
   let system_text = "Host state with the captured selection. " ^ claim in

@@ -1783,7 +1783,7 @@ let fact_matches_incoming
   String.equal prev.claim claim
   && String.equal (Types.category_to_string prev.category) (Types.category_to_string category)
   && List.equal String.equal (List.sort_uniq String.compare prev.facets) sorted_facets
-  && String.equal prev.scope scope
+  && prev.scope = scope
   && String.equal (Yojson.Safe.to_string (provenance_to_json prev.provenance)) prov_json
   && prev.lifecycle = lifecycle
 ;;

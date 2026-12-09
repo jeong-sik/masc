@@ -275,7 +275,12 @@ let change_history_fixture ~base_path sql =
 let test_world_exact_history_migrates_and_outlives_feed () = with_base (fun base_path ->
   let scope = "workspace" in
   let create ~now claim =
-    let fact_id = World.fact_id_of_claim ~scope ~claim in
+    let fact_id =
+      World.fact_id_of_claim
+        ~scope:(match World.scope_of_string scope with
+                | Ok s -> s
+                | Error e -> Alcotest.fail e)
+        ~claim in
     world_write ~base_path ~fact_id ~scope ~now ~actor:"librarian:opaque" claim
   in
   let legacy = create ~now:20. "first known release rule" in

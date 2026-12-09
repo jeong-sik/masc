@@ -612,7 +612,7 @@ let test_full_living_memory_circulation () =
     ; (fun () ->
         match
           WM_store.upsert_fact ~base_path:root ~now:210.0 ~actor:"keeper-gamma"
-            ~fact_id:(WM_types.fact_id_of_claim ~scope:"workspace" ~claim:"Concurrent write during active MVCC reads")
+            ~fact_id:(WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:"Concurrent write during active MVCC reads")
             ~claim:"Concurrent write during active MVCC reads"
             ~category:Types.Fact
             ~facets:[ "mvcc"; "stress" ]

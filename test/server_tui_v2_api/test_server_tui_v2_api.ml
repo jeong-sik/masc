@@ -4090,7 +4090,7 @@ let test_memory_os_world_mvcc_and_keeper_internals () =
       World_memory_types.fact_id_of_claim
         ~scope:(match World_memory_types.scope_of_string "keeper:alpha" with
                 | Ok s -> s
-                | Error e -> fail e)
+                | Error e -> Alcotest.fail e)
         ~claim:private_claim in
     (match
        World_memory_store.upsert_fact ~base_path ~now:(now -. 60.0) ~actor:"alpha"

@@ -228,7 +228,9 @@ let get_package_catalog = (fun state request reqd ->
          (package_catalog_payload state (query_fields request))))
 
 let get_package_preview = (fun state request reqd ->
-    respond request reqd (package_preview_payload state (query_fields request)))
+    respond request reqd
+      (Result.map_error (fun detail -> Runtime.Request_rejected detail)
+         (package_preview_payload state (query_fields request))))
 
 let get_slice = (fun state request reqd ->
     let caller, access = read_context request in

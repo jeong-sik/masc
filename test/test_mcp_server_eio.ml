@@ -4710,7 +4710,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
     WM_types.fact_id_of_claim
       ~scope:(match WM_types.scope_of_string "keeper:keeper-alpha" with
               | Ok s -> s
-              | Error e -> fail e)
+              | Error e -> Alcotest.fail e)
       ~claim:private_claim in
   ignore
     (WM_store.upsert_fact ~base_path ~now:11.0 ~actor:"librarian:keeper-alpha"

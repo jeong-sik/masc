@@ -4321,6 +4321,201 @@ let test_save_atomic_refuses_inserts_until_they_run () =
         (names "[[inserts]]"
            (In_channel.with_open_bin (path config_root) In_channel.input_all)))
 
+(* --- #58027: values the parser accepts but no event can match --- *)
+
+(* A tool fact reaches a patch only from a [tool:<name>] cable, and that
+   address refuses '.' and whitespace. A tool filter holding either can never
+   match. A goal id may hold inner whitespace (Goal_store refuses only blank
+   and padded ids), so [g 1] stays valid while a padded id never matches. *)
+let test_parser_refuses_filter_and_gate_values_that_never_match () =
+  List.iter
+    (fun raw ->
+      Alcotest.(check bool)
+        (Printf.sprintf "filter %S is refused" raw)
+        true
+        (Result.is_error (Patchbay_toml.parse_filter raw)))
+    [ "tool:fs.read"; "tool: masc_tasks" ];
+  Alcotest.(check bool)
+    "filter tool:masc_tasks is accepted" true
+    (Result.is_ok (Patchbay_toml.parse_filter "tool:masc_tasks"));
+  Alcotest.(check bool)
+    "filter on a padded goal id is refused" true
+    (Result.is_error (Patchbay_toml.parse_filter "goal: g1"));
+  Alcotest.(check bool)
+    "filter on a goal id with inner whitespace is accepted" true
+    (Result.is_ok (Patchbay_toml.parse_filter "goal:g 1"));
+  Alcotest.(check bool)
+    "gate on a padded goal id is refused" true
+    (Result.is_error (Patchbay_toml.parse_gate "goal_phase: g1=executing"));
+  Alcotest.(check bool)
+    "gate on a goal id with inner whitespace is accepted" true
+    (Result.is_ok (Patchbay_toml.parse_gate "goal_phase:g 1=executing"))
+
+(* A gate string comes from savePatch (CanBroadcast) and is parsed again by
+   every scan of the patches directory. The same shape parsed at depth N and
+   at depth 2N tells the two growths apart without an absolute number: work
+   that grows with the input about doubles, work that grows with its square
+   about quadruples. The old parser copied the inner string at every level
+   and grew about 4 times (a copy of it allocated 25 GB in 5.7 s for 100,000
+   levels). The bound 3 sits between the two. The shape nests both [all(]
+   and [not(]. *)
+let test_parse_gate_work_grows_linearly_with_nesting () =
+  let nested depth =
+    String.concat "" (List.init depth (fun _ -> "all(true,not("))
+    ^ "approval_clear"
+    ^ String.concat "" (List.init depth (fun _ -> "))"))
+  in
+  let allocated depth =
+    let input = nested depth in
+    let before = Gc.allocated_bytes () in
+    let parsed = Patchbay_toml.parse_gate input in
+    let after = Gc.allocated_bytes () in
+    (match parsed with
+     | Ok _ -> ()
+     | Error msg -> Alcotest.failf "a depth %d gate should parse: %s" depth msg);
+    after -. before
+  in
+  let depth = 2_000 in
+  let single = allocated depth in
+  let double = allocated (2 * depth) in
+  Alcotest.(check bool)
+    (Printf.sprintf
+       "doubling the nesting multiplies parse_gate allocation by %.2f (< 3)"
+       (double /. single))
+    true
+    (double /. single < 3.0)
+
+(* save_atomic checks a new enabled patch against enabled peers. Peers that
+   scan_dir quarantined for an offline cycle are enabled on disk, so a patch
+   that closes a cycle with one of them is quarantined by the next scan. The
+   save has to refuse it instead of reporting success. *)
+let test_save_atomic_sees_enabled_peers_in_quarantine () =
+  let a = Patchbay_first_class.Mod_addon { run_id = "r"; installation_id = "a" } in
+  let b = Patchbay_first_class.Mod_addon { run_id = "r"; installation_id = "b" } in
+  let addon_patch ~id ~from_owner ~output ~to_target : Patchbay_toml.patch_doc =
+    {
+      id;
+      name = id;
+      description = "";
+      enabled = true;
+      operator_authority = false;
+      archetype = None;
+      cover = None;
+      mounted = [];
+      bays = [];
+      utilities = [];
+      cables =
+        [
+          make_cable ~id:(id ^ "-cable") ~from_owner
+            ~from_port:(Patchbay_first_class.Out_addon_output output)
+            ~to_target ~to_port:Patchbay_first_class.In_addon_refresh ();
+        ];
+      inserts = [];
+    }
+  in
+  let p1 = addon_patch ~id:"p1" ~from_owner:a ~output:"x" ~to_target:b in
+  let p2 = addon_patch ~id:"p2" ~from_owner:b ~output:"y" ~to_target:a in
+  let p4 = addon_patch ~id:"p4" ~from_owner:b ~output:"z" ~to_target:a in
+  with_temp_dir (fun config_root ->
+      Unix.mkdir (Patchbay_toml.patches_dir ~config_root) 0o755;
+      List.iter
+        (fun (doc : Patchbay_toml.patch_doc) ->
+          match
+            Fs_compat.save_file_atomic
+              (Patchbay_toml.patch_file_path ~config_root ~id:doc.id)
+              (Patchbay_toml.to_toml_string doc)
+          with
+          | Ok () -> ()
+          | Error msg -> Alcotest.failf "offline write %s failed: %s" doc.id msg)
+        [ p1; p2 ];
+      Alcotest.(check (list string))
+        "offline p1 and p2 are both quarantined" []
+        (List.map
+           (fun (d : Patchbay_toml.patch_doc) -> d.id)
+           (Patchbay_toml.scan_dir ~config_root).active_patches);
+      let names needle msg =
+        let nl = String.length needle and ml = String.length msg in
+        let rec loop i =
+          i + nl <= ml
+          && (String.equal (String.sub msg i nl) needle || loop (i + 1))
+        in
+        loop 0
+      in
+      (match
+         Patchbay_toml.save_atomic ~config_root
+           ~caller:(Patchbay_toml.Keeper "alice") ~existing:None p4
+       with
+      | Error (Patchbay_toml.Save_rejected msg) ->
+          Alcotest.(check bool)
+            (Printf.sprintf "the refusal names p1 and p4: %s" msg)
+            true
+            (names "'p1'" msg && names "'p4'" msg)
+      | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
+          Alcotest.failf "p4's cycle came back as a storage failure: %s" detail
+      | Ok () ->
+          Alcotest.fail
+            "save_atomic accepted p4, which closes a cycle with enabled p1");
+      Alcotest.(check bool)
+        "p4.toml is not written" false
+        (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:"p4"));
+      (* A cycle among peers alone stays the scan's to quarantine: an enabled
+         patch that is not on it still saves. *)
+      let p5 =
+        {
+          (addon_patch ~id:"p5" ~from_owner:a ~output:"w" ~to_target:b) with
+          cables =
+            [
+              make_cable ~id:"p5-cable"
+                ~from_owner:Patchbay_first_class.Mod_tasks
+                ~from_port:Patchbay_first_class.Out_task_submitted
+                ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+                ~to_port:Patchbay_first_class.In_keeper_inbox ();
+            ];
+        }
+      in
+      (match
+         Patchbay_toml.save_atomic ~config_root
+           ~caller:(Patchbay_toml.Keeper "alice") ~existing:None p5
+       with
+      | Ok () -> ()
+      | Error (Patchbay_toml.Save_rejected msg) ->
+          Alcotest.failf
+            "an enabled patch off the p1-p2 cycle was refused: %s" msg
+      | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
+          Alcotest.failf
+            "an enabled patch off the p1-p2 cycle hit a storage failure: %s"
+            detail);
+      Alcotest.(check bool)
+        "p5.toml is written" true
+        (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:"p5")))
+
+(* The one-pass parser builds the tree the recursive one built: a canonical
+   gate prints back to the same text, and spaces around tokens read the same.
+   Malformed gates stay refused. *)
+let test_parse_gate_keeps_shape_and_refuses_malformed () =
+  let prints_back ~label raw expected =
+    match Patchbay_toml.parse_gate raw with
+    | Ok gate ->
+        Alcotest.(check string) label expected (Patchbay_toml.gate_to_string gate)
+    | Error msg -> Alcotest.failf "%s: refused: %s" label msg
+  in
+  let canonical =
+    "all(true,not(all(group_has_idle:builders,not(all(goal_phase:g \
+     1=executing,approval_clear,false)))))"
+  in
+  prints_back ~label:"a canonical gate prints back" canonical canonical;
+  prints_back ~label:"spaces around tokens"
+    " not( all( true , false ) ) " "not(all(true,false))";
+  List.iter
+    (fun raw ->
+      Alcotest.(check bool)
+        (Printf.sprintf "gate %S is refused" raw)
+        true
+        (Result.is_error (Patchbay_toml.parse_gate raw)))
+    [ ""; " "; "all()"; "all( )"; "all(,true)"; "all(true,)"; "all(true";
+      "all(true))"; "not()"; "not(true)x"; "(true)"; "all((true))";
+      "true,false"; "not (true)"; "all(true),all(false)" ]
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -4403,5 +4598,16 @@ let () =
           Alcotest.test_case
             "heard_at address sets, verdict producer, and (keeper, event_id) wake merge"
             `Quick test_heard_at_address_sets_and_wake_deduplication;
+        ] );
+      ( "patchbay_toml_dead_values",
+        [
+          Alcotest.test_case "filter and gate values that never match" `Quick
+            test_parser_refuses_filter_and_gate_values_that_never_match;
+          Alcotest.test_case "parse_gate work grows linearly with nesting"
+            `Quick test_parse_gate_work_grows_linearly_with_nesting;
+          Alcotest.test_case "save_atomic sees enabled peers in quarantine"
+            `Quick test_save_atomic_sees_enabled_peers_in_quarantine;
+          Alcotest.test_case "parse_gate keeps shape and refuses malformed"
+            `Quick test_parse_gate_keeps_shape_and_refuses_malformed;
         ] );
     ]

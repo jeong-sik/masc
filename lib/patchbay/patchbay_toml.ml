@@ -121,6 +121,16 @@ let strip_prefix ~prefix s =
   else
     None
 
+(* A goal id in a patch follows the Goal store's rule: not blank and not
+   padded. The store refuses a padded id for every Goal it creates, so a
+   cable that waits on one waits on a Goal no one can make. *)
+let check_goal_id ~what goal_id =
+  Result.map_error
+    (fun error ->
+      Printf.sprintf "%s goal id %S: %s" what goal_id
+        (Goal_id_rule.error_to_string error))
+    (Goal_id_rule.validate goal_id)
+
 let parse_filter raw =
   let trimmed = String.trim raw in
   if String.equal trimmed "any" then
@@ -132,16 +142,27 @@ let parse_filter raw =
         match Patchbay_signal.verdict_of_string v_raw with
         | Some v -> Ok (Patchbay_signal.Filter_verdict v)
         | None -> Error (Printf.sprintf "unknown verdict '%s' in filter" v_raw))
-    | Some ("tool", name) ->
-        if is_blank name then
-          Error "filter tool name must not be blank"
-        else
-          Ok (Patchbay_signal.Filter_tool_name name)
+    | Some ("tool", name) -> (
+        (* A tool event reaches a patch only through a [tool:<name>] cable,
+           so a filter names a tool the way that address does. *)
+        match
+          Patchbay_first_class.validate_out_jack
+            {
+              Patchbay_first_class.owner = Patchbay_first_class.Mod_tool name;
+              port = Patchbay_first_class.Out_all;
+            }
+        with
+        | Ok () -> Ok (Patchbay_signal.Filter_tool_name name)
+        | Error errors ->
+            Error
+              (Printf.sprintf "invalid filter '%s': %s" raw
+                 (errors
+                 |> List.map Patchbay_first_class.jack_error_to_string
+                 |> String.concat "; ")))
     | Some ("goal", gid) ->
-        if is_blank gid then
-          Error "filter goal id must not be blank"
-        else
-          Ok (Patchbay_signal.Filter_goal_id gid)
+        Result.map
+          (fun () -> Patchbay_signal.Filter_goal_id gid)
+          (check_goal_id ~what:"filter" gid)
     | Some ("has_ref", kind_raw) -> (
         match Patchbay_first_class.payload_ref_kind_of_string kind_raw with
         | Some kind -> Ok (Patchbay_signal.Filter_has_ref kind)
@@ -159,106 +180,146 @@ let filter_to_string = function
   | Patchbay_signal.Filter_has_ref kind ->
       "has_ref:" ^ Patchbay_first_class.payload_ref_kind_to_string kind
 
-let split_top_level_commas s =
-  let len = String.length s in
-  let rec loop idx depth start acc =
-    if idx = len then
-      if depth <> 0 then
-        Error (Printf.sprintf "unbalanced parentheses in gate '%s'" s)
-      else
-        Ok (List.rev (String.sub s start (len - start) :: acc))
-    else
-      match s.[idx] with
-      | '(' -> loop (idx + 1) (depth + 1) start acc
-      | ')' ->
-          if depth = 0 then
-            Error (Printf.sprintf "unexpected ')' in gate '%s'" s)
-          else
-            loop (idx + 1) (depth - 1) start acc
-      | ',' when depth = 0 ->
-          let chunk = String.sub s start (idx - start) in
-          loop (idx + 1) 0 (idx + 1) (chunk :: acc)
-      | _ -> loop (idx + 1) depth start acc
-  in
-  loop 0 0 0 []
-
 let contains_gate_delimiter s =
   String.contains s ',' || String.contains s '(' || String.contains s ')'
 
-let rec parse_gate raw =
-  let s = String.trim raw in
-  let len = String.length s in
-  if String.equal s "true" then
+(* A condition with no brackets: everything up to the next ',' or ')',
+   trimmed. *)
+let parse_gate_leaf text =
+  if String.equal text "true" then
     Ok (Patchbay_signal.Gate_const true)
-  else if String.equal s "false" then
+  else if String.equal text "false" then
     Ok (Patchbay_signal.Gate_const false)
-  else if String.equal s "approval_clear" then
+  else if String.equal text "approval_clear" then
     Ok Patchbay_signal.Gate_approval_clear
-  else if has_prefix ~prefix:"not(" s && len >= 5 && s.[len - 1] = ')' then
-    let inner = String.sub s 4 (len - 5) in
-    Result.map (fun g -> Patchbay_signal.Gate_not g) (parse_gate inner)
-  else if has_prefix ~prefix:"all(" s && len >= 5 && s.[len - 1] = ')' then (
-    let inner = String.sub s 4 (len - 5) in
-    if is_blank inner then
-      Error "all() gate must contain at least one condition"
-    else
-      match split_top_level_commas inner with
-      | Error _ as err -> err
-      | Ok parts ->
-          let rec collect acc = function
-            | [] -> Ok (Patchbay_signal.Gate_all (List.rev acc))
-            | part :: rest -> (
-                match parse_gate part with
-                | Ok g -> collect (g :: acc) rest
-                | Error _ as err -> err)
-          in
-          collect [] parts)
   else
-    match strip_prefix ~prefix:"group_has_idle:" s with
+    match strip_prefix ~prefix:"group_has_idle:" text with
     | Some gid_raw -> (
         match Patchbay_first_class.validate_slug gid_raw with
         | Ok gid -> Ok (Patchbay_signal.Gate_group_has_idle gid)
         | Error msg -> Error ("invalid group_has_idle gate: " ^ msg))
     | None -> (
-        match strip_prefix ~prefix:"goal_phase:" s with
+        match strip_prefix ~prefix:"goal_phase:" text with
+        | None -> Error (Printf.sprintf "unknown gate condition '%s'" text)
         | Some rest -> (
             match split_once '=' rest with
             | None ->
                 Error
                   (Printf.sprintf
                      "goal_phase gate '%s' must use 'goal_phase:<goal_id>=<phase>'"
-                     s)
-            | Some (goal_id, phase) ->
-                if is_blank goal_id || contains_gate_delimiter goal_id then
-                  Error
-                    (Printf.sprintf
-                       "invalid goal_phase gate '%s'; goal id must be non-blank without ',', '(', ')'"
-                       s)
-                else (
-                  match Patchbay_signal.goal_phase_of_string phase with
-                  | Some phase ->
-                      Ok (Patchbay_signal.Gate_goal_phase_is { goal_id; phase })
-                  | None ->
-                      Error
-                        (Printf.sprintf "unknown goal phase '%s' in gate '%s'"
-                           phase s)))
-        | None -> Error (Printf.sprintf "unknown gate condition '%s'" raw))
+                     text)
+            | Some (goal_id, phase) -> (
+                match check_goal_id ~what:"goal_phase gate" goal_id with
+                | Error _ as err -> err
+                | Ok () when contains_gate_delimiter goal_id ->
+                    Error
+                      (Printf.sprintf
+                         "invalid goal_phase gate '%s'; goal id must not hold ',', '(', ')'"
+                         text)
+                | Ok () -> (
+                    match Patchbay_signal.goal_phase_of_string phase with
+                    | Some phase ->
+                        Ok (Patchbay_signal.Gate_goal_phase_is { goal_id; phase })
+                    | None ->
+                        Error
+                          (Printf.sprintf "unknown goal phase '%s' in gate '%s'"
+                             phase text)))))
 
-let rec gate_to_string = function
-  | Patchbay_signal.Gate_const true -> "true"
-  | Patchbay_signal.Gate_const false -> "false"
-  | Patchbay_signal.Gate_approval_clear -> "approval_clear"
-  | Patchbay_signal.Gate_group_has_idle gid ->
-      "group_has_idle:" ^ Patchbay_first_class.slug_to_string gid
-  | Patchbay_signal.Gate_goal_phase_is { goal_id; phase } ->
-      Printf.sprintf "goal_phase:%s=%s" goal_id
-        (Patchbay_signal.goal_phase_to_string phase)
-  | Patchbay_signal.Gate_not inner ->
-      Printf.sprintf "not(%s)" (gate_to_string inner)
-  | Patchbay_signal.Gate_all [] -> "true"
-  | Patchbay_signal.Gate_all items ->
-      Printf.sprintf "all(%s)"
-        (items |> List.map gate_to_string |> String.concat ",")
+(* An open bracket the gate parser is inside. [not(] waits for one
+   condition; [all(] holds the conditions read so far, newest first. *)
+type gate_frame =
+  | Inside_not
+  | Inside_all of Patchbay_signal.gate_condition list
+
+(* The characters [String.trim] removes. *)
+let is_gate_space = function
+  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+  | _ -> false
+
+(* Reads [raw] once from left to right. Open brackets go on a stack instead of
+   the call stack, and only a leaf's own text is copied, so the work and the
+   stack depth stay in step with the input whatever its nesting. *)
+let parse_gate raw =
+  let len = String.length raw in
+  let rec skip_space i =
+    if i < len && is_gate_space raw.[i] then skip_space (i + 1) else i
+  in
+  let opens_with i keyword =
+    let n = String.length keyword in
+    let rec same k = k = n || (raw.[i + k] = keyword.[k] && same (k + 1)) in
+    i + n <= len && same 0
+  in
+  let rec leaf_end i =
+    if i < len && raw.[i] <> ',' && raw.[i] <> ')' then leaf_end (i + 1) else i
+  in
+  let unexpected i =
+    if i >= len then
+      Error (Printf.sprintf "gate '%s' ends before a closing ')'" raw)
+    else
+      Error (Printf.sprintf "unexpected '%c' at %d in gate '%s'" raw.[i] i raw)
+  in
+  let rec condition i frames =
+    let i = skip_space i in
+    if opens_with i "not(" then condition (i + 4) (Inside_not :: frames)
+    else if opens_with i "all(" then
+      let first = skip_space (i + 4) in
+      if first < len && raw.[first] = ')' then
+        Error "all() gate must contain at least one condition"
+      else condition first (Inside_all [] :: frames)
+    else
+      let stop = leaf_end i in
+      match parse_gate_leaf (String.trim (String.sub raw i (stop - i))) with
+      | Error _ as err -> err
+      | Ok leaf -> close leaf stop frames
+  and close cond i frames =
+    let i = skip_space i in
+    match frames with
+    | [] -> if i = len then Ok cond else unexpected i
+    | Inside_not :: outer ->
+        if i < len && raw.[i] = ')' then
+          close (Patchbay_signal.Gate_not cond) (i + 1) outer
+        else unexpected i
+    | Inside_all read :: outer ->
+        if i < len && raw.[i] = ',' then
+          condition (i + 1) (Inside_all (cond :: read) :: outer)
+        else if i < len && raw.[i] = ')' then
+          close (Patchbay_signal.Gate_all (List.rev (cond :: read))) (i + 1) outer
+        else unexpected i
+  in
+  condition 0 []
+
+let gate_to_string gate =
+  let buf = Buffer.create 64 in
+  let rec add = function
+    | Patchbay_signal.Gate_const true -> Buffer.add_string buf "true"
+    | Patchbay_signal.Gate_const false -> Buffer.add_string buf "false"
+    | Patchbay_signal.Gate_approval_clear ->
+        Buffer.add_string buf "approval_clear"
+    | Patchbay_signal.Gate_group_has_idle gid ->
+        Buffer.add_string buf "group_has_idle:";
+        Buffer.add_string buf (Patchbay_first_class.slug_to_string gid)
+    | Patchbay_signal.Gate_goal_phase_is { goal_id; phase } ->
+        Buffer.add_string buf "goal_phase:";
+        Buffer.add_string buf goal_id;
+        Buffer.add_char buf '=';
+        Buffer.add_string buf (Patchbay_signal.goal_phase_to_string phase)
+    | Patchbay_signal.Gate_not inner ->
+        Buffer.add_string buf "not(";
+        add inner;
+        Buffer.add_char buf ')'
+    | Patchbay_signal.Gate_all [] -> Buffer.add_string buf "true"
+    | Patchbay_signal.Gate_all (first :: rest) ->
+        Buffer.add_string buf "all(";
+        add first;
+        List.iter
+          (fun item ->
+            Buffer.add_char buf ',';
+            add item)
+          rest;
+        Buffer.add_char buf ')'
+  in
+  add gate;
+  Buffer.contents buf
 
 type parse_error =
   | Invalid_toml of string
@@ -1455,34 +1516,30 @@ let strip_toml_suffix filename =
   else
     None
 
-let scan_dir ~config_root =
+(* Every [<id>.toml] in the patches directory read and parsed, before the
+   cross-patch cycle check. [Error] is a directory that cannot be read. *)
+type patch_dir_read = {
+  parsed : patch_doc list;  (* sorted by id *)
+  invalid_files : refused_patch list;
+  unreadable_ids : refused_patch list;
+}
+
+let read_patch_dir ~config_root : (patch_dir_read, refused_patch) result =
   let dir = patches_dir ~config_root in
+  let empty = { parsed = []; invalid_files = []; unreadable_ids = [] } in
   match Sys.readdir dir with
   | exception Unix.Unix_error (code, _, _) ->
-      if code = Unix.ENOENT then
-        { active_patches = []; refused_patches = [] }
+      if code = Unix.ENOENT then Ok empty
       else
-        {
-          active_patches = [];
-          refused_patches =
-            [
-              {
-                id_or_file = dir;
-                reason = Refused_dir_error;
-                detail =
-                  Printf.sprintf "readdir %s: %s" dir (Unix.error_message code);
-              };
-            ];
-        }
+        Error
+          {
+            id_or_file = dir;
+            reason = Refused_dir_error;
+            detail = Printf.sprintf "readdir %s: %s" dir (Unix.error_message code);
+          }
   | exception Sys_error msg ->
-      if is_enoent_path dir then
-        { active_patches = []; refused_patches = [] }
-      else
-        {
-          active_patches = [];
-          refused_patches =
-            [ { id_or_file = dir; reason = Refused_dir_error; detail = msg } ];
-        }
+      if is_enoent_path dir then Ok empty
+      else Error { id_or_file = dir; reason = Refused_dir_error; detail = msg }
   | entries ->
       let docs = ref [] in
       let invalid_files = ref [] in
@@ -1521,11 +1578,20 @@ let scan_dir ~config_root =
                             }
                             :: !refused_ids))))
         entries;
-      let sorted_docs =
-        List.sort
-          (fun (a : patch_doc) (b : patch_doc) -> String.compare a.id b.id)
-          !docs
-      in
+      Ok
+        {
+          parsed =
+            List.sort
+              (fun (a : patch_doc) (b : patch_doc) -> String.compare a.id b.id)
+              !docs;
+          invalid_files = !invalid_files;
+          unreadable_ids = !refused_ids;
+        }
+
+let scan_dir ~config_root =
+  match read_patch_dir ~config_root with
+  | Error dir_error -> { active_patches = []; refused_patches = [ dir_error ] }
+  | Ok { parsed = sorted_docs; invalid_files; unreadable_ids } ->
       let enabled_edges =
         sorted_docs
         |> List.filter (fun (d : patch_doc) -> d.enabled)
@@ -1560,8 +1626,8 @@ let scan_dir ~config_root =
       {
         active_patches;
         refused_patches =
-          sort_refused !invalid_files
-          @ sort_refused (cycle_refused @ !refused_ids);
+          sort_refused invalid_files
+          @ sort_refused (cycle_refused @ unreadable_ids);
       }
 
 (* Why a save did not write. [Save_rejected] is about the patch the caller
@@ -1615,30 +1681,25 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
                           if not normalized.enabled then
                             Ok ()
                           else
-                            let scan = scan_dir ~config_root in
-                            match
-                              List.find_opt
-                                (fun (r : refused_patch) ->
-                                  match r.reason with
-                                  | Refused_dir_error -> true
-                                  | Refused_invalid_filename | Refused_io_error
-                                  | Refused_invalid_toml
-                                  | Refused_invalid_schema
-                                  | Refused_invalid_graph ->
-                                      false)
-                                scan.refused_patches
-                            with
-                            | Some dir_err ->
+                            (* Every enabled peer on disk, quarantined ones
+                               too: a cycle with a quarantined peer would
+                               quarantine this patch at the next scan. Only a
+                               cycle through this patch refuses the save; a
+                               cycle among peers alone is the scan's to
+                               quarantine. *)
+                            match read_patch_dir ~config_root with
+                            | Error dir_err ->
                                 Error
                                   (Save_storage_failed
                                      { step = Read_patches_dir; detail = dir_err.detail })
-                            | None -> (
+                            | Ok { parsed; invalid_files = _; unreadable_ids = _ }
+                              -> (
                                 let peer_enabled =
                                   List.filter
                                     (fun (p : patch_doc) ->
                                       p.enabled
                                       && not (String.equal p.id valid_id))
-                                    scan.active_patches
+                                    parsed
                                 in
                                 let union_edges =
                                   Patchbay_signal.patch_edges
@@ -1650,11 +1711,15 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
                                        peer_enabled
                                 in
                                 match
-                                  Patchbay_first_class.validate_turnless_cycles union_edges
+                                  Patchbay_first_class.validate_turnless_cycles
+                                    union_edges
                                 with
                                 | Ok () -> Ok ()
-                                | Error cycles ->
-                                    Error (Save_rejected (cycles_to_string cycles)))
+                                | Error cycles -> (
+                                    match cycles_naming ~patch_id:valid_id cycles with
+                                    | [] -> Ok ()
+                                    | _ :: _ as own ->
+                                        Error (Save_rejected (cycles_to_string own))))
                         in
                         match union_check with
                         | Error _ as err -> err

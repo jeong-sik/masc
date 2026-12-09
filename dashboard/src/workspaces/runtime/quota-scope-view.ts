@@ -493,6 +493,9 @@ export function summarizeScopeHistory(
   const exhaustedDaySet = new Set<string>()
   let peakPct: number | null = null
   for (const pt of points) {
+    // The server keeps one report per UTC day and starts its window at UTC
+    // midnight, so days are counted in UTC: the browser's days would merge
+    // two of its days or split one (RFC D11).
     const dayKey = new Date(pt.observed_at * 1000).toISOString().slice(0, 10)
     observedDaySet.add(dayKey)
     if (isUtilizationSpent(pt.utilization) === true) {

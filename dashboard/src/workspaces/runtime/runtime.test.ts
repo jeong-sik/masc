@@ -782,6 +782,9 @@ describe('workspaces/runtime', () => {
     const drawerHost = document.createElement('div')
     render(inspectArg.render(), { container: drawerHost })
     expect(drawerHost.textContent).toContain('창 시작 후 1시간 42분 시점에 마지막 소진 관측')
+    // Times are in the browser zone with how far they are from now, not bare UTC (D11).
+    expect(drawerHost.textContent).toMatch(/마지막 관측 [^(]+ \(18분 전\)/)
+    expect(drawerHost.textContent).not.toMatch(/\d\d-\d\d \d\d:\d\d:\d\d/)
     expect(drawerHost.textContent).toContain('소진 일수 1일')
     expect(drawerHost.textContent).toContain('claude_sub.sonnet')
     expect(drawerHost.textContent).toContain('wkbl-data')
@@ -4885,6 +4888,11 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('할당량 요약 조회 실패')
     })
+    // Nothing was kept: the head marks the read with a cross and leaves the
+    // alert to the section, so the failure is announced once.
+    const quotasHead = container.querySelector('[data-testid="quotas-freshness"]')
+    expect(quotasHead?.textContent).toContain('읽기 실패 ✕ · runtime backend offline')
+    expect(quotasHead?.getAttribute('role')).toBeNull()
     render(null, { container })
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
@@ -5103,7 +5111,7 @@ describe('workspaces/runtime', () => {
     },
   )
 
-  it('keeps the last accounts read on Quotas through a passing error and says the refresh failed', async () => {
+  it('keeps the last accounts read on Quotas through a passing error and says in each tab head that the refresh failed', async () => {
     let accountsDown = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -5128,20 +5136,91 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="quotas" entityTab="limits" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const showTab = (tab: 'now' | 'limits') => render(
+      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    showTab('limits')
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="qo-account-scope-acme"]')).not.toBeNull()
     })
-    expect(container.querySelector('[data-testid="quota-accounts-refresh-failed"]')).toBeNull()
+    const head = () => container.querySelector('[data-testid="quotas-freshness"]')
+    expect(head()?.textContent).toContain('읽은 시각')
+    expect(head()?.getAttribute('role')).toBeNull()
 
     accountsDown = true
     const retained = await loadRuntimeAccounts('manual')
     expect(retained).toMatchObject({ kind: 'value', stale: true, refreshError: { status: 503 } })
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="quota-accounts-refresh-failed"]')?.textContent)
-        .toContain('accounts store restarting')
+      expect(head()?.textContent).toContain('읽기 실패 · 마지막 성공')
     })
+    expect(head()?.textContent).toContain('accounts store restarting')
+    expect(head()?.getAttribute('role')).toBe('alert')
     expect(container.querySelector('[data-testid="qo-account-scope-acme"]')).not.toBeNull()
+
+    // The now tab draws its pool line from the same accounts, so its head says so too.
+    showTab('now')
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="quotas-view-now"]')).not.toBeNull()
+    })
+    expect(head()?.textContent).toContain('accounts store restarting')
+  })
+
+  it('keeps the runtime document on Quotas through a passing refresh error that Lanes still sees as failed', async () => {
+    let resolvedDown = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/runtime/resolved')) {
+        if (resolvedDown) return jsonResponse({ error: 'runtime document busy' }, 503)
+        return jsonResponse({
+          config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
+          runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], assignments: [],
+        })
+      }
+      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody([]))
+      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
+      if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="qo-standing-all"]')?.textContent).toContain('1 / 1')
+    })
+
+    resolvedDown = true
+    const refresh = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('새로고침'))!
+    fireEvent.click(refresh)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="quotas-freshness"]')?.textContent).toContain('runtime document busy')
+    })
+    expect(container.querySelector('[data-testid="quotas-freshness"]')?.textContent).toContain('읽기 실패 · 마지막 성공')
+    // The last document still draws, and no failed-read alert replaces it.
+    expect(container.querySelector('[data-testid="qo-standing-all"]')?.textContent).toContain('1 / 1')
+    expect(container.textContent).not.toContain('할당량 요약 조회 실패')
+    // The entry itself still says failed for every other reader.
+    expect(resourceCache.observe('runtime:resolved').value.kind).toBe('failed')
+  })
+
+  it('marks the pool slot of the now tab with a cross when the accounts read failed', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/runtime/resolved')) {
+        return jsonResponse({
+          config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
+          runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], assignments: [],
+        })
+      }
+      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse({ error: 'accounts body did not parse' }, 400)
+      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
+      if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="qo-standings"]')?.textContent).toContain('제공사 풀 ✕ 읽기 실패')
+    })
   })
 
   it('keeps the last Keeper costs on Efficiency through a retryable refresh failure and says the refresh failed', async () => {
@@ -5306,6 +5385,62 @@ describe('workspaces/runtime', () => {
 
       // Nothing rests: the tab sets no further timer and reads no more.
       await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(resolvedReads).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reads once when a kept rest ends while the server is down, and not again every 30 seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-11-26T03:00:00Z'))
+      const restEndUnix = Date.now() / 1000 + 630
+      let resolvedReads = 0
+      let down = false
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.startsWith('/api/v1/runtime/resolved')) {
+          resolvedReads += 1
+          if (down) return jsonResponse({ error: 'runtime document busy' }, 503)
+          return jsonResponse({
+            config_path: 'runtime.toml',
+            default_route: 'default',
+            default_runtime: null,
+            runtimes: [runtimeRow('acme.coder', 'acme', {
+              quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: restEndUnix },
+            })],
+            lanes: [],
+            assignments: [],
+          })
+        }
+        if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
+          return jsonResponse({ state: 'unavailable', reason: 'no history' })
+        }
+        if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+        return jsonResponse({})
+      }) as typeof fetch
+
+      render(
+        html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        { container },
+      )
+      const head = () => container.querySelector('[data-testid="quotas-freshness"]')?.textContent ?? ''
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="paused-panel-toggle"]')?.textContent).toContain('가장 빠른 해제 10분 후')
+      }, { timeout: 5000 })
+      expect(resolvedReads).toBe(1)
+
+      // The server goes down while the rest runs. At its end the tab reads once.
+      down = true
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 32_000)
+      await vi.waitFor(() => {
+        expect(head()).toContain('runtime document busy')
+      }, { timeout: 5000 })
+      expect(resolvedReads).toBe(2)
+
+      // The kept document still holds the ended rest; it sets no clock.
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
       expect(resolvedReads).toBe(2)
     } finally {
       vi.useRealTimers()

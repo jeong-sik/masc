@@ -9,7 +9,9 @@
  * - 사용량 (quotas-usage-view.ts): tokens over 24 hours and the provider usage
  *   history over the time window.
  * - This file reads for all three and draws the tab bar, so a tab switch does
- *   not read again. Operator accounts (GET /api/v1/runtime/accounts), their
+ *   not read again. The header says when the tab's oldest read arrived, or
+ *   that a re-read failed and when the last one succeeded (D11,
+ *   quotas-freshness.ts). Operator accounts (GET /api/v1/runtime/accounts), their
  *   usage history (GET /api/v1/dashboard/provider-usage-history?days=1|7|14)
  *   and the metrics are Admin reads (operator-accounts-read.ts), so a member
  *   has the now tab alone.
@@ -30,7 +32,6 @@ import {
   isEpochCurrent,
   markViewSynced,
   resourceCache,
-  RETAINED_VALUE_NOTE,
   sessionEpoch,
   subscribeObserverFrames,
   subscribeObserverReconnect,
@@ -62,6 +63,7 @@ import type { OverviewRead } from './quotas-overview-parts'
 import { QuotasLimitsView } from './quotas-limits-view'
 import { QuotasNowView } from './quotas-now-view'
 import { QuotasUsageView } from './quotas-usage-view'
+import { freshnessText, tabFreshness } from './quotas-freshness'
 import {
   decodeKeeperCostsPayload,
   loadRuntimeResolved,
@@ -153,14 +155,18 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const adminLocked = !canManageHost
   const canManageProviders = canManagePersonal
 
-  const resolvedObs = resourceCache.observe<RuntimeResolvedPayload>('runtime:resolved').value
+  // Pulse reads the runtime document keeping its last value and Lanes does
+  // not, so whose re-read failed decides what the entry holds. Quotas keeps
+  // the last value in its own view either way: a re-read that fails and may
+  // pass still draws the last answer, and the tab's head says it failed (D11).
+  const resolvedObs = resourceCache.observeKeepingLastValue<RuntimeResolvedPayload>('runtime:resolved').value
   const accountsObs = readRuntimeAccounts()
   // Only a session that is not Admin sees who may read the accounts. A 403 to
   // an Admin session is a failed read; the role re-check it starts moves a
   // session that lost Admin to a new epoch, which lands here.
   const accountsAdminOnly = !canReadOperatorAccounts(session)
   const historyObs = readProviderUsageHistory(providerDays)
-  const runtimeMetricsObs = resourceCache.observe<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
+  const runtimeMetricsObs = resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
   const keeperCostsObs = resourceCache.observe<KeeperCostsPayload>('runtime:keeper-costs:24h').value
   const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
   const personIntegObs = resourceCache.observe<MultiAccountIntegrationsResponse>(INTEGRATIONS_KEY).value
@@ -288,9 +294,13 @@ export function QuotasTab(props: WorkspaceViewProps) {
   // it, while the tab reads on mount and on the button only. So while
   // something rests the tab also looks at the clock a second after the next
   // end, and reads again once a rest is over.
+  // A kept document whose re-read failed may hold a rest that has ended.
+  // It sets no clock: reading again every 30 seconds while the server is
+  // down helps no one. The button and the stream still read.
+  const freshResolvedData = resolvedObs.kind === 'value' && resolvedObs.refreshError === undefined ? resolvedObs.data : null
   const restEnds = useMemo(
-    () => (resolvedData?.runtimes ?? []).flatMap((rt) => (rt.quota_rest !== null ? [rt.quota_rest.until] : [])),
-    [resolvedData],
+    () => (freshResolvedData?.runtimes ?? []).flatMap((rt) => (rt.quota_rest !== null ? [rt.quota_rest.until] : [])),
+    [freshResolvedData],
   )
   const [clockLooks, setClockLooks] = useState(0)
   useEffect(() => {
@@ -366,13 +376,9 @@ export function QuotasTab(props: WorkspaceViewProps) {
     return names
   }, [accountsData, integrations, personIntegrations])
 
-  // The accounts read keeps its last answer through a passing error; the
-  // section says that answer is old and why.
-  const accountsRefreshError = accountsObs.kind === 'value' ? accountsObs.refreshError : undefined
   const overview: QuotasOverviewProps = {
     resolved: resolvedRead(resolvedObs),
     accounts: accountsRead(accountsObs, resolvedObs, enrichedScopes, accountsAdminOnly),
-    accountsRefreshNote: accountsRefreshError !== undefined ? `${RETAINED_VALUE_NOTE}: ${accountsRefreshError.message}` : null,
     accountEmails,
     history: historyData,
     metrics: metricsRead(runtimeMetricsObs, canManageHost),
@@ -388,6 +394,17 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const views: readonly QuotasView[] = canManageHost ? QUOTAS_VIEWS : ['now']
   const requestedView = parseQuotasView(props.entityTab)
   const view: QuotasView = views.includes(requestedView) ? requestedView : 'now'
+  // The reads each tab draws from. A member's accounts read is absent and
+  // gives no time.
+  const tabReads: Readonly<Record<QuotasView, readonly Observed<unknown>[]>> = {
+    now: [resolvedObs, accountsObs],
+    limits: [accountsObs, resolvedObs],
+    usage: [runtimeMetricsObs, keeperCostsObs, historyObs, accountsObs, resolvedObs],
+  }
+  const freshness = tabFreshness(tabReads[view])
+  // A section that failed with nothing kept says so in its own alert. A kept
+  // value hides its failure, so the head is the only place that says it.
+  const headIsAlert = freshness.kind === 'failed' && freshness.lastSuccessAtMs !== null
 
   return html`
     <div className="ov" data-testid="runtime-quotas-tab">
@@ -395,6 +412,13 @@ export function QuotasTab(props: WorkspaceViewProps) {
         <div>
           <span className="ov-eyebrow">5 RUNTIME · USAGE & BALANCES</span>
           <h1>런타임 사용량 및 한도</h1>
+          <p
+            className=${freshness.kind === 'failed' ? 'ov-sub qo-note-failed' : 'ov-sub'}
+            role=${headIsAlert ? 'alert' : undefined}
+            data-testid="quotas-freshness"
+          >
+            ${freshnessText(freshness, nowUnix)}
+          </p>
         </div>
         <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
           <${RefreshButton} onRefresh=${() => loadAll('manual')} />

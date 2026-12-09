@@ -309,8 +309,9 @@ val transact_goal :
     change is written only when [effects] names rows, and its row stays as it
     was. With neither a change nor a row nothing is written, so a replayed
     transaction whose [effects] answers [[]] adds no intent. A
-    [Phase_changed] row for a commit that kept the phase is {!Rejected} and
-    nothing is written. *)
+    [Phase_changed] row for a commit that kept the phase is {!Rejected}:
+    goals.json is not written, and what the callback already wrote to another
+    store stays. *)
 
 type delete_goal_outcome =
   | Deleted

@@ -57,6 +57,16 @@ type t = {
   mode_gate_error : string option;
 }
 
+val credential_caller :
+  config:Workspace_utils_backend_setup.config ->
+  credential_owner:string ->
+  agent_name:string ->
+  (Goal_event_row.caller, string) result
+(** Who a credential acts for, as a Goal ledger row names the caller: the
+    Keeper whose registry entry [credential_owner] names, or else the person
+    [agent_name]. [Error] when the Keeper registry cannot be read, so the
+    kind is unknown. *)
+
 val caller_agent_name_from_arguments : Yojson.Safe.t -> string option
 
 val without_caller_marker : Yojson.Safe.t -> Yojson.Safe.t

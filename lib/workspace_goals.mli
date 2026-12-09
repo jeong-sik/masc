@@ -43,6 +43,15 @@ val handle_goal_upsert
   -> Yojson.Safe.t
   -> Tool_result.result
 
+(** The answer to a Goal write whose entry point could not tell whether the
+    caller's credential belongs to a Keeper: an internal error naming why,
+    with nothing written. *)
+val refuse_unresolved_actor
+  :  tool_name:string
+  -> start_time:Tool_timing.started
+  -> string
+  -> Tool_result.result
+
 (** Record an explicit Goal measurement with evidence for the current
     success-criterion revision. This does not certify completion. *)
 val handle_goal_measure

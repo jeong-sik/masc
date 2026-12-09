@@ -417,6 +417,15 @@ let goal_upsert_due_date args =
   | Some _ -> Error "due_date must be a calendar date written YYYY-MM-DD or null"
 ;;
 
+(* A Goal write names its caller in the ledger. When the entry point could
+   not tell whether the credential belongs to a Keeper, the write is refused
+   rather than recorded under a guessed kind. *)
+let refuse_unresolved_actor ~tool_name ~start_time detail =
+  error_result_typed ~tool_name ~start_time ~code:Internal_error
+    ("the Keeper registry could not say who holds this credential, so no Goal row \
+      can name the caller: " ^ detail)
+;;
+
 let handle_goal_upsert_validated ~actor ~tool_name ~start_time (ctx : context) args : Tool_result.result =
   (* Lifecycle fields are rejected as soon as they are supplied, before any value
      validation. Validating the value first answered "in_progress" with the enum

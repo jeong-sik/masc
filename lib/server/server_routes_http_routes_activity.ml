@@ -585,15 +585,21 @@ let board_actor_write ~reader ~state ~agent_name ~tool_name ~actor_field ~succes
   Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client tool_name args
   |> tool_result_answer ~success_status
 
-(* The dashboard and the TUI send this route; a Keeper's turn reaches Goal
-   tools through its own dispatch. So the phase row names a person. *)
+(* [agent_name] is the credential's owner (or a token-less same-origin
+   request's attribution). A credential a Keeper owns names that Keeper in
+   the phase row, as an MCP call with it does. *)
 let goal_transition_write ~state ~agent_name args =
   let config = (Mcp_server.workspace_scope state).Mcp_server.config in
   Result.bind (validate_goal_workspace ~config args) (fun args ->
     let ctx = { Workspace_types.config; agent_name } in
     let start_time = Tool_timing.start () in
-    Workspace_goals.handle_goal_transition ~actor:(Goal_event_row.Person agent_name)
-      ~tool_name:"masc_goal_transition" ~start_time ctx args
+    let tool_name = "masc_goal_transition" in
+    (match
+       Mcp_server_eio_caller_identity.credential_caller ~config
+         ~credential_owner:agent_name ~agent_name
+     with
+     | Ok actor -> Workspace_goals.handle_goal_transition ~actor ~tool_name ~start_time ctx args
+     | Error detail -> Workspace_goals.refuse_unresolved_actor ~tool_name ~start_time detail)
     |> tool_result_answer ~success_status:`OK)
 
 let sub_board_owner_matches ~owner (sb : Board.sub_board) =

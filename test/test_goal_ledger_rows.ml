@@ -35,7 +35,8 @@ type entry = Keeper_turn of string | Keeper_credential of string | Person_client
 let call config entry name fields =
   let dispatch, agent_name = match entry with
     | Keeper_turn name -> Tool_workspace.dispatch_for_keeper, name
-    | Keeper_credential keeper -> Tool_workspace.dispatch_with_keeper_credential ~keeper, "mcp-session"
+    | Keeper_credential keeper ->
+      Tool_workspace.dispatch_as ~actor:(Goal_event_row.Keeper keeper), "mcp-session"
     | Person_client name -> Tool_workspace.dispatch, name in
   match dispatch { Tool_workspace.config; agent_name } ~name ~args:(`Assoc fields) with
   | Some result when Tool_result.is_success result -> Yojson.Safe.from_string (Tool_result.message result)
@@ -245,15 +246,63 @@ let test_a_retained_criterion_row_reloads_and_delivers_once () = with_workspace 
        (List.map (fun (event : Goal_store.pending_event) -> Goal_store.event_kind_to_string event.kind)
           state.pending_events)
    | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "the retained row made goals.json unreadable");
+  let retained = match Goal_store.load_source config with
+    | Goal_store.Available state -> state
+    | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "Goal store unreadable" in
   Unix.rmdir ledger_path;
   Fs_compat.save_file ledger_path history;
   (match Goal_store.flush_pending_events config with
    | Ok () -> () | Error detail -> fail detail);
+  (* An acknowledgement that did not commit leaves the delivered intent in
+     the outbox; the retry finds its event id in the ledger. *)
+  let delivered = match Goal_store.load_source config with
+    | Goal_store.Available state -> state
+    | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "Goal store unreadable" in
+  Goal_store.write_state config { delivered with pending_events = retained.pending_events };
   (match Goal_store.flush_pending_events config with
    | Ok () -> () | Error detail -> fail detail);
   match rows config ~goal_id "goal_criterion_reviewed" with
   | [ row ] -> check string "verdict" "needs_revision" (U.member "verdict" row |> U.to_string)
   | reviewed -> failf "expected the row once, got %d" (List.length reviewed))
+
+(* A credential a Keeper owns acts for that Keeper whatever name the request
+   gives; any other credential acts for the person. *)
+let test_a_credential_acts_for_its_owner () = with_workspace (fun config ->
+  let meta = match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "keeper-c" ]) with
+    | Ok meta -> meta | Error detail -> fail detail in
+  (match Keeper_fs.save_json_atomic (Keeper_types_profile.keeper_meta_path config "keeper-c")
+           (Keeper_meta_json.meta_to_json meta) with
+   | Ok () -> () | Error detail -> fail detail);
+  let caller owner =
+    match Mcp_server_eio_caller_identity.credential_caller ~config ~credential_owner:owner
+            ~agent_name:"session-name" with
+    | Ok (Goal_event_row.Keeper name) -> "keeper:" ^ name
+    | Ok (Goal_event_row.Person name) -> "person:" ^ name
+    | Error detail -> fail detail in
+  check string "a Keeper's credential" "keeper:keeper-c" (caller "keeper-c");
+  check string "a person's credential" "person:session-name" (caller "operator"))
+
+(* When the entry point cannot tell who holds the credential, a Goal write
+   is refused and nothing is written; a read still answers. *)
+let test_an_unknown_caller_writes_no_goal () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "Unknown caller" in
+  let path = Goal_store.goals_path config in
+  let bytes = Fs_compat.load_file path in
+  let ctx = { Tool_workspace.config; agent_name = "mcp-session" } in
+  let dispatch name fields =
+    match Tool_workspace.dispatch_without_caller ~detail:"registry unreadable" ctx ~name
+            ~args:(`Assoc fields) with
+    | Some result -> result
+    | None -> fail ("unhandled tool " ^ name) in
+  check bool "a transition is refused" false
+    (Tool_result.is_success
+       (dispatch "masc_goal_transition" [ "goal_id", `String goal_id; "action", `String "pause" ]));
+  check bool "an upsert is refused" false
+    (Tool_result.is_success
+       (dispatch "masc_goal_upsert" [ "id", `String goal_id; "priority", `Int 1 ]));
+  check string "nothing was written" bytes (Fs_compat.load_file path);
+  check bool "a read still answers" true
+    (Tool_result.is_success (dispatch "masc_goal_list" [ "goal_id", `String goal_id ])))
 
 (* A phase row records a move. A commit that keeps the phase cannot add one,
    and the refusal writes nothing. *)
@@ -282,4 +331,6 @@ let () =
         ; test_case "a retained criterion row reloads and delivers once" `Quick
             test_a_retained_criterion_row_reloads_and_delivers_once
         ; test_case "a phase row needs a phase move" `Quick test_a_phase_row_needs_a_phase_move
+        ; test_case "a credential acts for its owner" `Quick test_a_credential_acts_for_its_owner
+        ; test_case "an unknown caller writes no Goal" `Quick test_an_unknown_caller_writes_no_goal
         ] ) ]

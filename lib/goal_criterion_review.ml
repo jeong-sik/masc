@@ -320,18 +320,23 @@ let retain_reply config record receipt = update config record (function
 (* How the judgment a publish settled reads in the Goal ledger. Only the
    publish that moves a retained judgment adds a row; publishing a review
    that is already settled adds none. A reviewed receipt without a verdict
-   reads as deferred, as {!project_fields} shows it. *)
+   reads as deferred, as {!project_fields} shows it. The review ledger is
+   written first: when goals.json then fails, publish answers that error and
+   the row is never written, the window the stages RFC (section 7.11) also
+   takes for a measured row. *)
 let settled_verdict ~previous (record : record) =
-  match previous, record.phase with
-  | Judged _, Reviewed receipt ->
-    Some (match receipt.result.verdict with
-      | Some (AR.Approve reason) -> Goal_event_row.Viable {reason}
-      | Some (AR.Reject reason) -> Goal_event_row.Needs_revision {reason}
-      | None -> Goal_event_row.Deferred)
-  | Judged _, Deferred _ -> Some Goal_event_row.Deferred
-  | Judged _, Superseded _ -> Some Goal_event_row.Superseded
-  | Judged _, (Pending _ | Dispatching _ | Judged _ | Execution_unknown _)
-  | (Pending _ | Dispatching _ | Reviewed _ | Deferred _ | Execution_unknown _ | Superseded _), _ -> None
+  match previous with
+  | Pending _ | Dispatching _ | Reviewed _ | Deferred _ | Execution_unknown _ | Superseded _ -> None
+  | Judged _ ->
+    (match record.phase with
+     | Reviewed receipt ->
+       Some (match receipt.result.verdict with
+         | Some (AR.Approve reason) -> Goal_event_row.Viable {reason}
+         | Some (AR.Reject reason) -> Goal_event_row.Needs_revision {reason}
+         | None -> Goal_event_row.Deferred)
+     | Deferred _ -> Some Goal_event_row.Deferred
+     | Superseded _ -> Some Goal_event_row.Superseded
+     | Pending _ | Dispatching _ | Judged _ | Execution_unknown _ -> None)
 let publish config record =
   let effects _goal = function
     | Ok (_, Some row) -> [row]

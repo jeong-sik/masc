@@ -490,6 +490,14 @@ let handle_check ~tool_name ~start_time ctx args =
     Workspace_assertions.handle_check ~inspect_state:inspect ~tool_name ~start_time ctx args
 ;;
 
+(* A Goal write names its caller; [Error] says why the entry point could not
+   tell who holds the credential, and the write is refused. *)
+let with_goal_actor actor handle ~tool_name ~start_time ctx args =
+  match actor with
+  | Ok actor -> handle ~actor ~tool_name ~start_time ctx args
+  | Error detail -> Workspace_goals.refuse_unresolved_actor ~tool_name ~start_time detail
+;;
+
 (* Goal tools route on their closed type. The routing below reads
    Tool_name.Goal_name, so a constructor added there is a
    compile error in [goal_handler] rather than a tool that gets advertised and
@@ -498,14 +506,16 @@ let handle_check ~tool_name ~start_time ctx args =
 let goal_handler ~actor : Tool_name.Goal_name.t -> dispatch_handler = function
   | Tool_name.Goal_name.Goal_list -> Workspace_goals.handle_goal_list
   | Tool_name.Goal_name.Goal_measure -> Workspace_goals.handle_goal_measure
-  | Tool_name.Goal_name.Goal_upsert -> Workspace_goals.handle_goal_upsert ~actor
-  | Tool_name.Goal_name.Goal_transition -> Workspace_goals.handle_goal_transition ~actor
+  | Tool_name.Goal_name.Goal_upsert -> with_goal_actor actor Workspace_goals.handle_goal_upsert
+  | Tool_name.Goal_name.Goal_transition ->
+    with_goal_actor actor Workspace_goals.handle_goal_transition
 ;;
 
 (* Both families route on their closed type. [Status] takes the task-list
    projection the other two do not, which is why it kept a separate arm rather
-   than a shared handler table. [actor] is the caller a Goal row names; each
-   entry point below decides it from the path the call came through. *)
+   than a shared handler table. [actor] is the caller a Goal row names, or
+   why it is unknown; each entry point below decides it from the path the
+   call came through. *)
 let dispatch_with_task_list_projection task_list_projection ~actor ctx ~name ~args =
   let start_time = Tool_timing.start () in
   match Tool_schemas_workspace_core.operation_of_tool_name name with
@@ -521,19 +531,23 @@ let dispatch_with_task_list_projection task_list_projection ~actor ctx ~name ~ar
      | None -> None)
 ;;
 
-let dispatch ctx ~name ~args =
+let dispatch_as ~actor ctx ~name ~args =
   dispatch_with_task_list_projection
     Tool_capability_projection.External_masc_tasks
-    ~actor:(Goal_event_row.Person ctx.agent_name)
+    ~actor:(Ok actor)
     ctx
     ~name
     ~args
 ;;
 
-let dispatch_with_keeper_credential ~keeper ctx ~name ~args =
+let dispatch ctx ~name ~args =
+  dispatch_as ~actor:(Goal_event_row.Person ctx.agent_name) ctx ~name ~args
+;;
+
+let dispatch_without_caller ~detail ctx ~name ~args =
   dispatch_with_task_list_projection
     Tool_capability_projection.External_masc_tasks
-    ~actor:(Goal_event_row.Keeper keeper)
+    ~actor:(Error detail)
     ctx
     ~name
     ~args
@@ -542,7 +556,7 @@ let dispatch_with_keeper_credential ~keeper ctx ~name ~args =
 let dispatch_for_keeper ctx ~name ~args =
   dispatch_with_task_list_projection
     Tool_capability_projection.Keeper_tasks_list
-    ~actor:(Goal_event_row.Keeper ctx.agent_name)
+    ~actor:(Ok (Goal_event_row.Keeper ctx.agent_name))
     ctx
     ~name
     ~args

@@ -6,6 +6,8 @@ type caller =
   | Person of string
   | Keeper of string
 
+(* Who moved the Goal, as a row records it. A criterion review row names its
+   request as the verification run. *)
 type actor =
   | Caller of caller
   | Verification_run of string
@@ -116,7 +118,7 @@ let encode ~(previous : Goal_document.goal) (goal : Goal_document.goal) = functi
        | Some row -> Ok row
        | None ->
            Error
-             (Printf.sprintf "goal %s: a phase row needs a phase change (%s left it %s)"
+             (Printf.sprintf "goal %s: a phase row needs a phase move; %s kept it %s"
                 goal.id (cause_to_string cause) (Goal_phase.to_string goal.phase)))
   | Proof_reopened { by; previous_completion } ->
       Ok

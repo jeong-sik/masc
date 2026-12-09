@@ -17,20 +17,16 @@ type caller =
       (** A Keeper's own turn, or an MCP client holding a Keeper's
           credential. *)
 
-(** Who moved the Goal, as a row records it. *)
-type actor =
-  | Caller of caller
-  | Verification_run of string
-      (** The application verifier. A completion proof names its
-          verification run, a criterion review its request. *)
-
 type proof_outcome =
   | Proven
   | Refuted of { reason : string }
 
 (** Why the phase moved. Each cause names its own actor, so a verdict can
-    only come from a verification run and a confirmation only from a
-    person. *)
+    only come from a verification run (its id) and a confirmation only from
+    a person (the operator). A row writes the actor as
+    [{"kind": "person" | "keeper" | "verification_run", "id": …}] and the
+    cause as the action name ({!Goal_phase.action_to_string}) or
+    ["criterion_edit"]. *)
 type cause =
   | Public_action of { action : Goal_phase.Public_action.t; by : caller }
   | Criterion_edit of { by : caller }
@@ -68,15 +64,6 @@ type t =
       ; criterion_revision : string
       ; verdict : criterion_verdict
       }
-
-val actor : cause -> actor
-
-val actor_to_yojson : actor -> Yojson.Safe.t
-(** [{"kind": "person" | "keeper" | "verification_run", "id": …}]. *)
-
-val cause_to_string : cause -> string
-(** The action name ({!Goal_phase.action_to_string}) for a lifecycle action,
-    a verdict or a confirmation, and ["criterion_edit"] for an edit. *)
 
 val phase_changed :
   previous:Goal_document.goal -> Goal_document.goal -> cause ->

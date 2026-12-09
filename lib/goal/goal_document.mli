@@ -29,6 +29,7 @@ type event_kind =
   | Edited
   | Proof_reopened
   | Criterion_reviewed
+  | Measured
 
 type pending_event = {
   event_id : string;

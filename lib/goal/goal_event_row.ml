@@ -48,6 +48,14 @@ type t =
       ; criterion_revision : string
       ; verdict : criterion_verdict
       }
+  | Measured of
+      { measurement_id : string
+      ; criterion_revision : string
+      ; observed_value : string
+      ; evidence : string
+      ; by : caller
+      ; recorded_at : string
+      }
 
 let actor = function
   | Public_action { by; _ } | Criterion_edit { by } -> Caller by
@@ -141,6 +149,18 @@ let encode ~(previous : Goal_document.goal) (goal : Goal_document.goal) = functi
              ; "actor", actor_to_yojson (Criterion_review request_id)
              ]
              @ verdict_fields verdict) )
+  | Measured { measurement_id; criterion_revision; observed_value; evidence; by; recorded_at } ->
+      Ok
+        ( Goal_document.Measured
+        , `Assoc
+            [ "measurement_id", `String measurement_id
+            ; "goal_id", `String goal.id
+            ; "criterion_revision", `String criterion_revision
+            ; "observed_value", `String observed_value
+            ; "evidence", `String evidence
+            ; "actor", actor_to_yojson (Caller by)
+            ; "recorded_at", `String recorded_at
+            ] )
 
 (* A snapshot row: the Goal as committed, who wrote it and the store version
    the write took. *)

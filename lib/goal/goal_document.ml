@@ -78,6 +78,7 @@ type event_kind =
   | Edited
   | Proof_reopened
   | Criterion_reviewed
+  | Measured
 
 type pending_event = {
   event_id : string;
@@ -93,6 +94,7 @@ let event_kind_to_string = function
   | Phase -> "goal_phase" | Edited -> "goal_edited"
   | Proof_reopened -> "goal_proof_reopened"
   | Criterion_reviewed -> "goal_criterion_reviewed"
+  | Measured -> "measured"
 
 let pending_event_to_yojson event =
   `Assoc [ "event_id", `String event.event_id;
@@ -306,6 +308,7 @@ let pending_event_of_yojson = function
           | Some "goal_phase" -> Ok Phase | Some "goal_edited" -> Ok Edited
           | Some "goal_proof_reopened" -> Ok Proof_reopened
           | Some "goal_criterion_reviewed" -> Ok Criterion_reviewed
+          | Some "measured" -> Ok Measured
           | _ -> rejected ~field:"pending_events" "unknown pending event kind" in
         (match Json_util.get_string json "event_id", Json_util.get_string json "goal_id",
                Json_util.get_int json "store_revision", Json_util.get_string json "ts",

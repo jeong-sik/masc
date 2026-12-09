@@ -10,7 +10,7 @@ export interface StageGeometry {
   readonly width: number
   readonly height: number
   readonly sockets: ReadonlyMap<string, StagePoint>
-  readonly cards: ReadonlyMap<string, { readonly top: number; readonly bottom: number }>
+  readonly cards: ReadonlyMap<string, { readonly top: number; readonly bottom: number; readonly right: number }>
   readonly floorY: number
 }
 
@@ -44,14 +44,14 @@ export function useStageGeometry(content: HTMLDivElement | null, signature: stri
         if (r.width === 0 && r.height === 0) continue
         sockets.set(jack, { x: r.left - origin.left + r.width / 2, y: r.top - origin.top + r.height / 2 })
       }
-      const cards = new Map<string, { top: number; bottom: number }>()
+      const cards = new Map<string, { top: number; bottom: number; right: number }>()
       let lowest = 0
       for (const el of content.querySelectorAll<HTMLElement>('[data-pb-stage-card]')) {
         const address = el.dataset.pbStageCard
         if (!address) continue
         const r = el.getBoundingClientRect()
         const bottom = r.bottom - origin.top
-        cards.set(address, { top: r.top - origin.top, bottom })
+        cards.set(address, { top: r.top - origin.top, bottom, right: r.right - origin.left })
         lowest = Math.max(lowest, bottom)
       }
       setGeometry({

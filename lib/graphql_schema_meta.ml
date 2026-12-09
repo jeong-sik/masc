@@ -995,7 +995,9 @@ let add_grouped key item map =
 
 (* Keyed by the identity of a parsed selection set, never by its contents: two
    sets that read the same are still two places in the document. [Hashtbl.hash]
-   only chooses the bucket. *)
+   only chooses the bucket, so nodes that read the same share one. Each table
+   gets at most one entry per charged visit, which bounds the bucket scans by
+   [max_merge_visits]. *)
 module Selection_set_tbl = Hashtbl.Make (struct
   type t = Graphql_parser.selection list
 

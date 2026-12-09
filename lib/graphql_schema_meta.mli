@@ -16,9 +16,11 @@ val max_selection_visits : int
 
 val max_merge_visits : int
 (** Maximum visits of the field merge check (§5.3.2) per operation (four times
-    {!max_selection_visits}). A selection set the check already collected and a
-    pair of fields it already compared are not charged again, but each pair of
-    composite fields is charged when it is asked for. *)
+    {!max_selection_visits}). The check does not collect a selection set it
+    already collected, and does not walk below a pair of fields it already
+    compared. Each pair of composite fields is still charged one visit every
+    time it is asked for, so a document that repeats one response key in many
+    distinct fragments meets this limit. *)
 
 type t
 (** Immutable indexed schema metadata (including built-in scalars and

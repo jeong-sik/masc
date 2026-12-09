@@ -136,8 +136,8 @@ val invalidate_harness_health_cache : ?base_path:string -> unit -> unit
 val max_query_depth : int
 (** Maximum allowed field nesting depth ([16]): the number of selection sets
     that fields open on the way down. Inline fragments and fragment spreads
-    open no level; their nesting is bounded by the per-document selection
-    visit budget. *)
+    open no level; their nesting is bounded by the selection visit budget of
+    one validation pass. *)
 
 val sdl : unit -> string
 (** Canonical GraphQL Schema Definition Language generated from the live

@@ -10,7 +10,9 @@
     selection sets it collected and the field pairs it compared, so a fragment
     that many fragments share is worked through once. Each pair of composite
     fields is still charged when it is asked for, so a document that repeats
-    one response key in many distinct fragments is refused.
+    one response key in many distinct fragments is refused. A pair is
+    remembered with the overlap flag it was compared under, because a pair
+    that passed where its parents cannot overlap has not passed where they can.
 
     The last case reads the operation artifacts Relay generated under
     [dashboard/src/__generated__] and validates each one. A query the server
@@ -95,12 +97,149 @@ let repeated_key_document n =
   in
   String.concat "\n" (Printf.sprintf "{ __schema { %s } }" spreads :: carriers)
 
+(* The same [n] [ofType] levels as [of_type_chain], with each level moved into a
+   fragment definition, and with each level opened by an inline fragment. *)
+let spread_of_type_chain n =
+  let definitions =
+    List.init n (fun i ->
+        if i = n - 1 then
+          Printf.sprintf "fragment T%d on __Type { ofType { name } }" i
+        else
+          Printf.sprintf "fragment T%d on __Type { ofType { ...T%d } }" i
+            (i + 1))
+  in
+  "{ __schema { types { ...T0 } } } " ^ String.concat " " definitions
+
+let inline_of_type_chain n =
+  let rec level n =
+    if n = 0 then "name"
+    else "ofType { ... on __Type { " ^ level (n - 1) ^ " } }"
+  in
+  "{ __schema { types { " ^ level n ^ " } } }"
+
+(* Each [F_i] selects [ofType { ...F_(i+1) }] twice, so the pairs of one level
+   come back as four pairs on the next. Counted with the validator's own rules
+   for [depth] = 7, the main walk makes about 640 visits against 1024, and the
+   merge check about 240 against 4096. With only the collected sets remembered
+   it makes about 10800, and with nothing remembered about 60000. *)
+let doubled_fragment_chain depth =
+  let definition i =
+    if i = depth then Printf.sprintf "fragment F%d on __Type { name }" i
+    else
+      Printf.sprintf
+        "fragment F%d on __Type { ofType { ...F%d } ofType { ...F%d } }" i
+        (i + 1) (i + 1)
+  in
+  "{ __schema { types { ...F0 } } } "
+  ^ String.concat " " (List.init (depth + 1) definition)
+
+(* A schema small enough to read, for a pair the Dashboard schema has no
+   example of. [A] and [B] are distinct objects that implement [Node], so a
+   field of [A] and a field of [B] may differ in name; two fields of [Query] may
+   not. [Box.inner] is a [Node], which [H1] and [H2] each select as [p]. *)
+let overlap_schema =
+  let type_ref kind name =
+    `Assoc [ ("kind", `String kind); ("name", `String name) ]
+  in
+  let field name ~kind target =
+    `Assoc
+      [ ("name", `String name)
+      ; ("args", `List [])
+      ; ("type", type_ref kind target) ]
+  in
+  let definition kind name ~fields ~interfaces ~possible =
+    `Assoc
+      [ ("kind", `String kind)
+      ; ("name", `String name)
+      ; ("fields", `List fields)
+      ; ("interfaces", `List interfaces)
+      ; ("possibleTypes", `List possible)
+      ; ("enumValues", `List [])
+      ; ("inputFields", `List []) ]
+  in
+  let id_field name = field name ~kind:"SCALAR" "ID" in
+  let implements_node name =
+    definition "OBJECT" name
+      ~fields:[ id_field "id"; id_field "alt"; field "c" ~kind:"OBJECT" "Box" ]
+      ~interfaces:[ type_ref "INTERFACE" "Node" ] ~possible:[]
+  in
+  let types : Yojson.Basic.t list =
+    [ definition "OBJECT" "Query"
+        ~fields:
+          [ field "node" ~kind:"INTERFACE" "Node"
+          ; field "box" ~kind:"OBJECT" "Box" ]
+        ~interfaces:[] ~possible:[]
+    ; definition "INTERFACE" "Node"
+        ~fields:[ id_field "id"; id_field "alt" ]
+        ~interfaces:[]
+        ~possible:[ type_ref "OBJECT" "A"; type_ref "OBJECT" "B" ]
+    ; implements_node "A"
+    ; implements_node "B"
+    ; definition "OBJECT" "Box"
+        ~fields:[ field "inner" ~kind:"INTERFACE" "Node" ]
+        ~interfaces:[] ~possible:[]
+    ; definition "SCALAR" "ID" ~fields:[] ~interfaces:[] ~possible:[] ]
+  in
+  Graphql_schema_meta.of_introspection_response
+    (`Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "__schema"
+              , `Assoc
+                  [ ("queryType", `Assoc [ ("name", `String "Query") ])
+                  ; ("mutationType", `Null)
+                  ; ("subscriptionType", `Null)
+                  ; ("types", `List types) ] ) ] ) ])
+
+let validate_in_overlap_schema ~label text =
+  match Graphql_parser.parse text with
+  | Error err -> Alcotest.failf "%s does not parse: %s" label err
+  | Ok doc ->
+      Result.map ignore
+        (Graphql_schema_meta.validate_document overlap_schema doc)
+
+(* [m] compares [A.c] with [B.c], which may differ in name, so the pair [H1.p],
+   [H2.p] passes there. [z] then compares the same two fragments under [Query],
+   where [x: id] and [x: alt] name different fields. [second] is what [H2]
+   selects as [x]. *)
+let overlap_document ~second =
+  String.concat " "
+    [ "{ m: node { ... on A { c { ...H1 } } ... on B { c { ...H2 } } }"
+    ; "z: box { ...H1 } z: box { ...H2 } }"
+    ; "fragment H1 on Box { p: inner { x: id } }"
+    ; Printf.sprintf "fragment H2 on Box { p: inner { x: %s } }" second ]
+
+let refused_as_a_conflict_on_x label = function
+  | Ok () -> Alcotest.failf "%s: a field conflict was accepted" label
+  | Error msg ->
+      Alcotest.(check bool)
+        (label ^ ": refused as a conflict on x, got: " ^ msg)
+        true
+        (String.starts_with ~prefix:"Field conflict on response key \"x\"" msg)
+
 let test_depth_counts_the_levels_fields_open () =
   let deepest_allowed = Graphql_api.max_query_depth - levels_above_of_type in
   accepted "field nesting at the limit"
     (validate ~label:"at the limit" (of_type_chain deepest_allowed));
   refused_with "field nesting one level over the limit" depth_error
     (validate ~label:"over the limit" (of_type_chain (deepest_allowed + 1)))
+
+let test_fields_still_count_across_fragments () =
+  let deepest_allowed = Graphql_api.max_query_depth - levels_above_of_type in
+  accepted "field nesting at the limit, split into fragment definitions"
+    (validate ~label:"spreads at the limit"
+       (spread_of_type_chain deepest_allowed));
+  refused_with "field nesting one level over the limit, split into fragments"
+    depth_error
+    (validate ~label:"spreads over the limit"
+       (spread_of_type_chain (deepest_allowed + 1)));
+  accepted "field nesting at the limit, behind inline fragments"
+    (validate ~label:"inline at the limit"
+       (inline_of_type_chain deepest_allowed));
+  refused_with "field nesting one level over the limit, behind inline fragments"
+    depth_error
+    (validate ~label:"inline over the limit"
+       (inline_of_type_chain (deepest_allowed + 1)))
 
 let test_fragments_open_no_level () =
   let levels = 3 * Graphql_api.max_query_depth in
@@ -124,21 +263,26 @@ let test_a_repeated_key_in_distinct_fragments_meets_the_budget () =
        Graphql_schema_meta.max_merge_visits)
     (validate ~label:"repeated key" (repeated_key_document 100))
 
-let test_a_conflict_between_compared_fields_is_still_refused () =
-  (* [...A] twice, and [B] once: the first pair compares [A.types] with
-     [B.types], and the children [x: name] and [x: description] share a
-     response key and name different fields. *)
-  match
-    validate ~label:"conflict"
-      "{ __schema { ...A ...B ...A } } fragment A on __Schema { types { x: \
-       name } } fragment B on __Schema { types { x: description } }"
-  with
-  | Ok () -> Alcotest.fail "a field conflict below a compared pair was accepted"
-  | Error msg ->
-      Alcotest.(check bool)
-        ("refused as a conflict on x, got: " ^ msg)
-        true
-        (String.starts_with ~prefix:"Field conflict on response key \"x\"" msg)
+let test_a_chain_that_repeats_its_field_is_compared_once () =
+  accepted "a chain of 7 fragments that each repeat their field"
+    (validate ~label:"doubled chain" (doubled_fragment_chain 7))
+
+let test_a_conflict_inside_shared_fragments_is_refused () =
+  (* Two fragments that name different fields under one response key. The pair
+     fails on its first comparison, so this guards the grouping and the
+     recording, not a cache hit; the next test covers the hit. *)
+  refused_as_a_conflict_on_x "conflict inside fragments"
+    (validate ~label:"conflict"
+       "{ __schema { ...A ...B ...A } } fragment A on __Schema { types { x: \
+        name } } fragment B on __Schema { types { x: description } }")
+
+let test_a_pair_that_passed_where_it_may_differ_is_compared_again () =
+  accepted "the same document with matching names"
+    (validate_in_overlap_schema ~label:"control"
+       (overlap_document ~second:"id"));
+  refused_as_a_conflict_on_x "a pair first seen under distinct objects"
+    (validate_in_overlap_schema ~label:"overlap"
+       (overlap_document ~second:"alt"))
 
 let test_a_fragment_that_spreads_itself_is_refused () =
   match validate ~label:"self spread" "{ ...A } fragment A on Query { ...A }" with
@@ -221,6 +365,8 @@ let () =
     [ ( "depth"
       , [ Alcotest.test_case "counts the levels that fields open" `Quick
             test_depth_counts_the_levels_fields_open
+        ; Alcotest.test_case "fields still count across fragments" `Quick
+            test_fields_still_count_across_fragments
         ; Alcotest.test_case "inline fragments and spreads open no level"
             `Quick test_fragments_open_no_level
         ; Alcotest.test_case "fragment nesting is bounded by the visit budget"
@@ -235,8 +381,13 @@ let () =
             "a repeated key in distinct fragments meets the budget" `Quick
             test_a_repeated_key_in_distinct_fragments_meets_the_budget
         ; Alcotest.test_case
-            "a conflict between compared fields is still refused" `Quick
-            test_a_conflict_between_compared_fields_is_still_refused
+            "a chain that repeats its field is compared once" `Quick
+            test_a_chain_that_repeats_its_field_is_compared_once
+        ; Alcotest.test_case "a conflict inside shared fragments is refused"
+            `Quick test_a_conflict_inside_shared_fragments_is_refused
+        ; Alcotest.test_case
+            "a pair that passed where it may differ is compared again" `Quick
+            test_a_pair_that_passed_where_it_may_differ_is_compared_again
         ] )
     ; ( "dashboard"
       , [ Alcotest.test_case "every committed operation passes validation"

@@ -3,7 +3,7 @@ rfc: "keeper-reaction-and-queue"
 title: "Keeper 는 무엇에 깨고 언제 깨는가 — 바로·틱·실림"
 status: Draft
 created: 2026-11-22
-updated: 2026-12-04
+updated: 2026-12-09
 author: vincent
 related: ["a-keeper-takes-every-waiting-message-in-one-turn", "official-client-start-seed-window", "keeper-context-window-in-tokens"]
 ---
@@ -267,8 +267,8 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 - 그래서 경계 전에 `At_tick` 입력이 와 있으면, `Now` 입력이 연 턴에 같이 실릴 수 있다. 도착 시각으로 거르지 않는다.
 
 **설정.**
-- `keeper.turn_tick_sec` 를 `Runtime_params` 로 등록한다. 값은 `Off | Every of seconds` 처럼 타입으로 둔다. 0 같은 특별한 값으로 끄지 않는다.
-- 기본값은 `Off` 다. 켤 때 값은 300초다(§1.1-4). 켜는 것은 §8 의 순서를 따른다.
+- `keeper.turn_tick_sec` 를 `Runtime_params` 에 `Off | Every of seconds` 로 등록한다. runtime.toml 키는 `heartbeat.turn_tick_sec` 이고 값은 `"off"` 또는 초다. 0 같은 특별한 값으로 끄지 않는다.
+- 출하값은 300초다(§1.1-4, 2026-12-09 운영자 결정). 패치베이의 `at_tick` 케이블과 heartbeat loop 가 같은 설정을 읽는다.
 
 **구현 지점(스케치).**
 - 깨우는 쪽: 만드는 쪽이 `wakeup_keeper` 에 깨우기 종류를 넘긴다. `wakeup_keeper` 는 보낸 사람을 추론하지 않는다. `At_tick` 이면 wakeup atomic 대신 「다음 경계에 깨움」을 건다.
@@ -439,7 +439,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 3. 묶음 RFC §4.2·§4.3(봉투 묶음)을 구현한다.
 4. Librarian 컷을 설치하고 `librarian_memory` lane 을 켠다.
 5. §1.1-2 의 `Carry` 를 켠다.
-6. `keeper.turn_tick_sec` 를 300초로 켠다.
+6. `keeper.turn_tick_sec` 는 출하값 300초로 켜져 있다. 이 단계는 끝났다.
 7. 쉬는 간격을 켠다. 전체 기본값은 30분 → 2시간이다. Keeper 마다의 덮어쓰기는 이 단계에서 같이 넣는다. 이 단계는 §5.5-6 을 지킨다.
 
 **판정.** 켜기 전과 켠 뒤를 같은 길이 구간으로 잰다.

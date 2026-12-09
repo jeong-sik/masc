@@ -29,6 +29,18 @@ type completion_action =
   | Supervisor_cleaned
   | Dashboard_keeper_purged
 
+(** Per-Keeper stores outside the Keeper's runtime directory that a purge
+    removes by path alone. Each is keyed by the Keeper's name, so a same-name
+    successor would read what is left as its own. *)
+type keeper_path_store =
+  | Tool_usage_file  (** [keepers/tool_usage/<keeper>.json]; restored at launch. *)
+  | Memory_digest_file  (** [<keeper>.memory-digest.json]. *)
+  | Memory_search_index  (** [<keeper>.memory_fts.db] and its WAL files. *)
+  | Memory_archive_file  (** [<keeper>.memory-archive.jsonl], read by Keeper id. *)
+  | Compaction_store  (** [<keeper>.compaction.db] and its WAL files. *)
+  | Ask_log  (** [keeper_ask/<keeper>.jsonl]: asks and their answers. *)
+  | External_attention_log  (** [external_attention/<keeper>.jsonl]. *)
+
 type dashboard_purge_artifact =
   | Keeper_metrics_store_artifact
   | Keeper_root_logs_artifact
@@ -48,6 +60,10 @@ type dashboard_purge_artifact =
   | Keeper_chat_store_artifact
   | Keeper_board_attention_candidates_artifact
   | Keeper_board_attention_partitions_artifact
+  | Keeper_path_store_artifact of keeper_path_store
+  | Keeper_tool_approval_artifact
+      (** The Keeper's tool approval override: its row in the gate file and
+          its entry in the process registry that turns read. *)
   | Agent_artifact_bundle of string list
 
 type completion_receipt =

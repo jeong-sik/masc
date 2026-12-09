@@ -368,7 +368,7 @@ let keeper_artifact_path config keeper_name artifact =
       (Keeper_board_attention_partition.ledger_path
          ~base_path:config.Workspace.base_path
          ~keeper_name)
-  | Agent_artifact_bundle _ -> None
+  | Keeper_path_store_artifact _ | Keeper_tool_approval_artifact | Agent_artifact_bundle _ -> None
 ;;
 
 let keeper_playground_paths config keeper_name =
@@ -378,6 +378,79 @@ let keeper_playground_paths config keeper_name =
          config.Workspace.base_path
          (Keeper_sandbox.host_root_rel_of_profile profile keeper_name))
   |> List.sort_uniq String.compare
+;;
+
+(* A SQLite database in WAL mode keeps its log and its shared-memory index
+   beside it. *)
+let sqlite_store_paths db_path = [ db_path; db_path ^ "-wal"; db_path ^ "-shm" ]
+
+let keeper_path_store_paths config keeper_name store =
+  let base_path = config.Workspace.base_path in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let open Keeper_shutdown_types in
+  match store with
+  | Tool_usage_file ->
+    [ Keeper_registry_tool_usage_persistence.tool_usage_path ~base_path keeper_name ]
+  | Memory_digest_file ->
+    [ Keeper_memory_digest.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name ]
+  | Memory_search_index ->
+    sqlite_store_paths
+      (Keeper_memory_search_index.db_path ~keepers_dir ~keeper_id:keeper_name)
+  | Memory_archive_file ->
+    [ Librarian_log_store.archive_path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name ]
+  | Compaction_store ->
+    sqlite_store_paths (Keeper_compaction.db_path ~keepers_dir ~keeper_id:keeper_name)
+  | Ask_log -> [ Keeper_ask_store.log_path ~base_path ~keeper_name ]
+  | External_attention_log ->
+    [ Keeper_external_attention.attention_path ~base_path ~keeper_name ]
+;;
+
+(* Who the audit record of a revoked tool approval names when a purge revokes
+   it. *)
+let keeper_purge_actor = "keeper_purge"
+
+(* A Keeper moved off [Auto] has a row in the gate file and an entry in the
+   process registry, and turns read the registry. [set] takes both away and
+   writes an audit record, so it is called only for a Keeper that has either:
+   a purge that walks its list again writes no second record. A gate file
+   that cannot be read stops the purge, because a row in it would come back
+   at the next server start. *)
+let revoke_tool_approval_override config keeper_name =
+  let base_path = config.Workspace.base_path in
+  let registry = Keeper_tool_approval_mode.shared () in
+  let live =
+    match Keeper_tool_approval_mode.resolve registry ~keeper_name with
+    | Keeper_tool_approval_mode.Yolo -> true
+    | Keeper_tool_approval_mode.Auto -> false
+  in
+  let revoke () =
+    match
+      Keeper_tool_approval_mode.set
+        registry
+        ~base_path
+        ~actor:keeper_purge_actor
+        ~keeper_name
+        Keeper_tool_approval_mode.Auto
+    with
+    | Error detail -> Error detail
+    | Ok Keeper_tool_approval_mode.Applied -> Ok ()
+    | Ok (Keeper_tool_approval_mode.Applied_audit_failed detail) ->
+      Log.Keeper.warn
+        "dashboard Keeper purge revoked the tool approval override without an audit record: keeper=%s detail=%s"
+        keeper_name
+        detail;
+      Ok ()
+  in
+  match Keeper_tool_approval_mode.keeper_overrides ~base_path with
+  | Error _ -> revoke ()
+  | Ok rows ->
+    let stored =
+      List.exists
+        (fun (row : Keeper_tool_approval_mode.override_row) ->
+           String.equal row.keeper_name keeper_name)
+        rows
+    in
+    if stored || live then revoke () else Ok ()
 ;;
 
 let purge_keeper_root_logs config keeper_name =
@@ -594,6 +667,14 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
            ~base_path:config.Workspace.base_path ~keeper_name with
          | Error _ as error -> error
          | Ok () -> remove rest)
+      | Keeper_path_store_artifact store :: rest ->
+        (match remove_paths_strict (keeper_path_store_paths config keeper_name store) with
+         | Error _ as error -> error
+         | Ok () -> remove rest)
+      | Keeper_tool_approval_artifact :: rest ->
+        (match revoke_tool_approval_override config keeper_name with
+         | Error _ as error -> error
+         | Ok () -> remove rest)
       | (( Keeper_metrics_store_artifact
          | Keeper_runtime_directory_artifact
          | Keeper_memory_current_artifact
@@ -634,7 +715,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
             | Keeper_chat_store_artifact
             | Keeper_board_attention_candidates_artifact
             | Keeper_board_attention_partitions_artifact
-            | Agent_artifact_bundle _ -> ());
+            | Keeper_path_store_artifact _ | Keeper_tool_approval_artifact | Agent_artifact_bundle _ -> ());
            (match (match artifact with
              | Keeper_configuration_artifact ->
                Runtime.with_manifest_config_lock ~manifest_path:path
@@ -656,7 +737,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
              | Keeper_memory_events_artifact | Keeper_playground_bundles_artifact
              | Keeper_runtime_configuration_artifact
              | Keeper_board_attention_candidates_artifact
-             | Keeper_board_attention_partitions_artifact | Agent_artifact_bundle _ -> remove_path_strict path) with
+             | Keeper_board_attention_partitions_artifact | Keeper_path_store_artifact _ | Keeper_tool_approval_artifact | Agent_artifact_bundle _ -> remove_path_strict path) with
             | Error _ as error -> error
             | Ok outcome ->
               (match artifact with
@@ -682,7 +763,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                | Keeper_chat_store_artifact
                | Keeper_board_attention_candidates_artifact
                | Keeper_board_attention_partitions_artifact
-               | Agent_artifact_bundle _ -> ());
+               | Keeper_path_store_artifact _ | Keeper_tool_approval_artifact | Agent_artifact_bundle _ -> ());
               Log.Keeper.debug
                 "dashboard Keeper purge artifact: keeper=%s path=%s outcome=%s"
                 keeper_name

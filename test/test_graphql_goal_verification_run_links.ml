@@ -43,12 +43,11 @@ let ok_or_fail label = function
   | Ok v -> v
   | Error msg -> Alcotest.failf "%s: %s" label msg
 
-(* A GET-style read by the operator: no mutations, HTTP 200, and no GraphQL
-   errors. *)
-let exec_ok ~config query =
+(* A GET-style read: no mutations, HTTP 200, and no GraphQL errors. The
+   operator reads unless a case names another caller. *)
+let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ()) query =
   let response =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-      ~allow_mutations:false ~query ()
+    Graphql_api.handle_query ~config ~caller ~allow_mutations:false ~query ()
   in
   (match response.status with
    | `OK -> ()
@@ -505,6 +504,45 @@ let test_listed_row_is_the_row_get_rereads () =
       | rows ->
           Alcotest.failf "expected one listed row, got %d" (List.length rows))
 
+(* The operator's session with the Worker role. The operator passes every
+   permission row, so only a smaller role shows what the run paths ask for. *)
+let worker_caller () : Masc.Auth_gate.authenticated =
+  { (Masc_test_deps.operator_caller ()) with
+    Masc.Auth_gate.role = Masc_domain.Worker }
+
+(* A Worker holds CanReadState and no Admin permission. It reads the verdict's
+   run, the Goal's runs and node(id:) of the run. *)
+let test_worker_reads_every_run_path () =
+  with_workspace @@ fun ~config ->
+  let goal = make_goal "gvl-worker-goal" in
+  write_goals config [ goal ];
+  register_completed ~run_id:"gvl-worker-run" ~goal
+    ~started_at:(newer_runs_base +. 30.0);
+  record_proven config goal ~verification_run_id:"gvl-worker-run";
+  let caller = worker_caller () in
+  let open Yojson.Safe.Util in
+  let goal_json =
+    exec_ok ~config ~caller (verdict_query goal)
+    |> member "data" |> member "node"
+  in
+  Alcotest.(check string)
+    "a Worker reaches the verdict's run" "gvl-worker-run"
+    (goal_json |> member "verification" |> member "completion"
+     |> member "verdict" |> member "verificationRun" |> member "runId"
+     |> to_string);
+  Alcotest.(check (list string))
+    "a Worker reads the Goal's runs" [ "gvl-worker-run" ]
+    (edge_run_ids (goal_json |> member "verificationRuns"));
+  let node =
+    exec_ok ~config ~caller
+      (Printf.sprintf
+         {|{ node(id: "%s") { ... on GoalVerificationReviewRun { runId } } }|}
+         (run_gid "gvl-worker-run"))
+  in
+  Alcotest.(check string)
+    "a Worker reads the run through node(id:)" "gvl-worker-run"
+    (node |> member "data" |> member "node" |> member "runId" |> to_string)
+
 let () =
   Alcotest.run "graphql_goal_verification_run_links"
     [
@@ -520,5 +558,7 @@ let () =
             `Quick test_verdict_run_after_retention_is_null;
           Alcotest.test_case "the listed row is the row get re-reads" `Quick
             test_listed_row_is_the_row_get_rereads;
+          Alcotest.test_case "a Worker reads every run path" `Quick
+            test_worker_reads_every_run_path;
         ] );
     ]

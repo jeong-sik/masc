@@ -129,7 +129,7 @@ let test_orphan_is_confirmed_without_unreadable_pages () =
     ; "revision_log_gap", 0
     ; "revision_log_hole", 0
     ]
-    (Lint.counts findings)
+    (List.map (fun (k, n) -> Lint.kind_to_string k, n) (Lint.counts findings))
 ;;
 
 let test_clean_wiki_has_no_findings () =
@@ -340,7 +340,11 @@ let test_revision_log_gap_is_one_finding_per_page () =
     [ "revision_log_gap alpha log r4 page r3" ]
     (describe (Lint.run (G.of_nodes nodes) ~log));
   check (list (pair string int)) "counts" [ "revision_log_gap", 1 ]
-    (List.filter (fun (kind, _) -> kind = "revision_log_gap") (Lint.counts (Lint.run (G.of_nodes nodes) ~log)))
+    (List.map
+       (fun (k, n) -> Lint.kind_to_string k, n)
+       (List.filter
+          (fun (kind, _) -> kind = Lint.Revision_log_gap_kind)
+          (Lint.counts (Lint.run (G.of_nodes nodes) ~log))))
 ;;
 
 let test_revision_log_gap_is_silent_when_the_log_matches () =

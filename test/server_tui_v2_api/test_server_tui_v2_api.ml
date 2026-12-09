@@ -276,7 +276,8 @@ let test_workspace_guard_headers () =
 let test_tui_reads_every_wiki_lint_kind () =
   let module Wire = Masc_tui_protocol.Wire_knowledge in
   List.iter
-    (fun kind ->
+    (fun kind_value ->
+       let kind = Wiki_lint.kind_to_string kind_value in
        let report =
          `Assoc
            [ "pages_total", `Int 1

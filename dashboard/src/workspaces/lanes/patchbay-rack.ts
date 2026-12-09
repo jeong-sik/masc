@@ -58,6 +58,7 @@ import {
 import { ShelfMoreCue } from './patchbay-shelf-cue'
 import { lanesTouchedByPatch, type LaneReach } from './lane-patch-reach'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
+import { usePatchbayLiveReread } from './patchbay-live'
 import { useJackDrag } from './patchbay-jack-drag'
 import {
   buildFlowSummaryChips,
@@ -836,6 +837,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // and leaves a patch with unsaved edits as the reader has it.
   const restoredAwaitsFirstLoadRef = useRef(restored !== undefined && props.initialSnapshot === undefined)
   const editsOnRackRef = useRef(false)
+  /** A draft the stored copy must not replace: unsaved edits, a patch never
+   *  saved, a preset preview or a walkthrough. */
+  const draftHeldRef = useRef(false)
+  const selectedPatchIdRef = useRef(selectedPatchId)
+  selectedPatchIdRef.current = selectedPatchId
   const syncFromSnapshot = useCallback((next: PatchbaySnapshot, preferredPatchId?: string | null) => {
     const asked = askedPatchIdRef.current
     askedPatchIdRef.current = null
@@ -921,6 +927,37 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return () => controller.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional refresh trigger on token/transport change
   }, [props.refreshToken, transport])
+
+  // A change the server announces is read without a click. Unlike the
+  // button, it leaves the rack as the reader has it and says nothing: a draft
+  // the stored copy would replace stays, and so does what is selected. A saved
+  // patch on the rack takes the stored copy, so its cables show what the
+  // engine did last. A patch removed elsewhere gives way to the first one left.
+  const syncFromAnnouncedChange = useCallback((next: PatchbaySnapshot) => {
+    setSnapshot(next)
+    setLoadError(null)
+    if (restoredAwaitsFirstLoadRef.current || draftHeldRef.current) return
+    const shownId = selectedPatchIdRef.current
+    const stored = shownId !== null ? next.patches.find((p) => p.id === shownId) : undefined
+    if (stored !== undefined) {
+      setDraft(clonePatch(stored))
+      setDirty(false)
+      return
+    }
+    const first = next.patches[0] ?? null
+    setSelectedPatchId(first?.id ?? null)
+    setDraft(first ? clonePatch(first) : null)
+    setIsNewPatch(false)
+    setDirty(false)
+    setConfirmDelete(false)
+    clearBar2Modes()
+  }, [clearBar2Modes])
+
+  usePatchbayLiveReread(transport, (res) => {
+    if (!mountedRef.current) return
+    if (res.ok) syncFromAnnouncedChange(res.value)
+    else setLoadError(res.error.message)
+  })
 
   useEffect(() => {
     // A preset preview or a walkthrough shows a sandbox. The patch it set aside stays the one kept.
@@ -1072,6 +1109,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // walkthrough are sandboxes: the patch they set aside comes back on the way out.
   const editsOnRack = dirty && draft !== null && activePreset === null && !inWalkthrough
   editsOnRackRef.current = editsOnRack
+  draftHeldRef.current = editsOnRack || isNewPatch || activePreset !== null || inWalkthrough
   const liveGroups = snapshot?.groups ?? []
   const presetPreview = useMemo(
     () => (activePreset !== null ? buildPresetPreviewGroups(activePreset, liveGroups) : null),

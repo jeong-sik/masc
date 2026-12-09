@@ -1483,18 +1483,21 @@ let run_pass ~(config : Workspace.config) ~config_root ~now ~emit
           Ok (effects, extra))
 
 type drained = {
-  sent : Patchbay_engine.dispatched_effect option;  (** The wake handed. *)
+  sent : Patchbay_engine.dispatched_effect list;
+      (** The wakes handed: [carry] ones, then at most one that starts a
+          turn. *)
   inbox_empty : bool;  (** The group's inbox after the turn. *)
   changed : bool;  (** The state changed: an item left the inbox. *)
 }
 
-(* One member takes its turn at its group's inbox: at most one item handed,
-   and every item whose envelope it already holds taken in. *)
+(* One member takes its turn at its group's inbox: [carry] items handed until
+   one item hands it a turn, and every item whose envelope it already holds
+   taken in. *)
 let drain_group_once ~(config : Workspace.config) ~config_root ~now ~emit
     ~rosters ~group_id ~keeper_name =
   Result.map
     (fun (effects, (inbox_empty, changed)) ->
-      { sent = List.nth_opt effects 0; inbox_empty; changed })
+      { sent = effects; inbox_empty; changed })
     (run_pass ~config ~config_root ~now ~emit (fun () ->
          match load_state_unlocked ~config_root with
          | Error _ as err -> err
@@ -1503,13 +1506,13 @@ let drain_group_once ~(config : Workspace.config) ~config_root ~now ~emit
                Yojson.Safe.to_string (Patchbay_engine.state_to_yojson prev_state)
              in
              let wakes = read_wake_fates ~config ~config_root in
-             let next_state, effect_opt =
+             let next_state, handed =
                Patchbay_engine.drain_group_on_member_idle ~group_id ~keeper_name
                  ~rosters ~wakes ~now_unix:now prev_state
              in
              Result.map
                (fun changed ->
-                 ( Option.to_list effect_opt,
+                 ( handed,
                    (Patchbay_engine.group_inbox next_state ~group_id = [], changed)
                  ))
                (save_if_changed ~config_root ~prev_wire next_state)))
@@ -1747,18 +1750,20 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
               ~emit:(emit_for_addon_host ~config) ~rosters ~group_id:group.id
               ~keeper_name
           with
-          | Ok { sent = None; inbox_empty; changed } ->
-              if changed then broadcast_patchbay_updated ~effect_count:0;
+          | Ok { sent; inbox_empty; changed } ->
+              if changed then
+                broadcast_patchbay_updated ~effect_count:(List.length sent);
+              (* A [carry] wake starts no turn: a member handed only those
+                 is still idle. *)
               if
-                inbox_empty
+                StringSet.is_empty (woken_by sent)
+                && inbox_empty
                 && group_all_members_idle ~base_path ~config_root
                      ~group_id:group.id
               then
                 emit_produced ~label:"group_all_idle" ~config ~now
                   (Patchbay_producer.Group_all_idle
                      { event_id = next_event_id ~prefix:"idle"; group_id = group.id })
-          | Ok { sent = Some (_ : Patchbay_engine.dispatched_effect); _ } ->
-              broadcast_patchbay_updated ~effect_count:1
           | Error detail ->
               Log.Keeper.warn
                 "patchbay_runtime: on_keeper_idle failed keeper=%s: %s"

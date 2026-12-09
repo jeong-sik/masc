@@ -134,7 +134,7 @@ let drain ~world ?(rosters = []) ~group_id ~keeper_name st =
     Patchbay_engine.drain_group_on_member_idle ~wakes:(world_fates world)
       ~rosters ~group_id ~keeper_name st
   in
-  world_sent world (Option.to_list drained);
+  world_sent world drained;
   (st', drained)
 
 let tool_succeeded ~n ~keeper =
@@ -253,7 +253,7 @@ let test_a_queued_call_does_not_hold_back_the_other_sender () =
   Alcotest.check names "a's call waits in the inbox" [] (woke fx1);
   let st2, drained = drain ~world ~group_id:pair ~keeper_name:"a" st1 in
   Alcotest.check names "a cannot take its own call" []
-    (woke (Option.to_list drained));
+    (woke drained);
   let st3 = counted st2 ~keeper:"b" ~task:"task-b" ~content:"b-work" in
   let a_idle = stepper ~world ~rosters:(pair_rosters ~a:idle ~b:busy) patch in
   let _, fx4 = a_idle st3 (tool_succeeded ~n:2 ~keeper:"b") in

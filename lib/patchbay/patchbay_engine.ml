@@ -616,18 +616,25 @@ let addon_act_request_id ~patch_id ~cable_id ~subject_key ~revision_digest =
     [ patch_id; cable_id; subject_key; revision_digest ];
   "patchbay:" ^ Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
 
-(* [keeper_name]'s turn at [group_id]'s inbox, oldest item first. An item
-   whose envelope the Keeper already holds leaves the inbox into the wake it
-   holds it through, and the walk goes on: no second wake, and no item that
-   only such a Keeper could take is left behind. The first item it does not
-   hold is handed to it as a new wake whose id is the item's, so an earlier
-   wake of the same envelope that ended without a turn is no obstacle. The
-   sender passes over an item that leaves it out. Every wake that waited on
-   an item that left waits on the wake it left into from then on. The
+(* [keeper_name]'s turn at [group_id]'s inbox, oldest item first, until a
+   turn is coming for it.
+   - An item whose envelope the Keeper already holds leaves the inbox into
+     the wake it holds it through: no second wake, and no item that only such
+     a Keeper could take is left behind. When [sent_now] says this routing
+     sent that wake, the item and its cables join the wake's effect, so the
+     wake takes the item's urgency.
+   - Any other item is handed to it as a new wake whose id is the item's, so
+     an earlier wake of the same envelope that ended without a turn is no
+     obstacle.
+   - A [carry] wake starts no turn and leaves the Keeper idle, so the walk
+     goes on after one. It stops at the first [now] or [at_tick] item handed
+     or joined.
+   The sender passes over an item that leaves it out. Every wake that waited
+   on an item that left waits on the wake it left into from then on. The
    group's [all_idle] refs were noted when the item was queued, so taking it
    notes nothing. *)
-let take_waiting_item ~(wakes : Patchbay_wake_guard.wake_fates) ~groups
-    ~fired_at st ~group_id ~keeper_name =
+let take_waiting_item ~(wakes : Patchbay_wake_guard.wake_fates) ~sent_now
+    ~groups ~fired_at st ~group_id ~keeper_name =
   let groups =
     if List.exists (Patchbay_first_class.equal_slug group_id) groups then groups
     else group_id :: groups
@@ -672,27 +679,52 @@ let take_waiting_item ~(wakes : Patchbay_wake_guard.wake_fates) ~groups
           sources = item.sources;
         } )
   in
-  let rec walk st kept = function
-    | [] -> (st, List.rev kept, None)
-    | (item : group_inbox_item) :: rest -> (
+  let joined (item : group_inbox_item) (holding : Patchbay_wake_guard.wake) =
+    if sent_now holding then
+      [
+        Wake_keeper
+          {
+            keeper_name;
+            wake = item.wake;
+            envelope = item.envelope;
+            wake_id = holding.wake_id;
+            sources = item.sources;
+          };
+      ]
+    else []
+  in
+  let starts_turn = function
+    | Patchbay_first_class.Wake_now | Patchbay_first_class.Wake_at_tick -> true
+    | Patchbay_first_class.Wake_carry -> false
+  in
+  let rec walk st kept fx = function
+    | [] -> (st, List.rev kept, fx)
+    | (item : group_inbox_item) :: rest ->
         let excluded =
           match item.exclude_actor with
           | None -> false
           | Some excluded -> String.equal excluded keeper_name
         in
-        if excluded then
-          walk st (item :: kept) rest
+        if excluded then walk st (item :: kept) fx rest
         else
-          match
-            held_wake ~wakes ~groups ~keeper_name
-              ~event_id:item.envelope.event_id
-          with
-          | Some holding -> walk (left_into st item holding) kept rest
-          | None ->
-              let st', fx = handed st item in
-              (st', List.rev_append kept rest, Some fx))
+          let st', more =
+            match
+              held_wake ~wakes ~groups ~keeper_name
+                ~event_id:item.envelope.event_id
+            with
+            | Some holding -> (left_into st item holding, joined item holding)
+            | None ->
+                let st', wake = handed st item in
+                (st', [ wake ])
+          in
+          let turn_coming =
+            match more with [] -> false | _ :: _ -> starts_turn item.wake
+          in
+          let fx = fx @ more in
+          if turn_coming then (st', List.rev_append kept rest, fx)
+          else walk st' kept fx rest
   in
-  let st', remaining, fx = walk st [] (group_inbox st ~group_id) in
+  let st', remaining, fx = walk st [] [] (group_inbox st ~group_id) in
   let group_inboxes =
     match remaining with
     | [] -> Group_map.remove group_id st'.group_inboxes
@@ -806,14 +838,14 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
         | _, Member_busy -> (st, handed)
         | name, Member_idle -> (
             let st', taken =
-              take_waiting_item ~wakes ~groups:(groups_of_keeper rosters name)
-                ~fired_at st ~group_id:gid ~keeper_name:name
+              take_waiting_item ~wakes
+                ~sent_now:(fun (w : Patchbay_wake_guard.wake) ->
+                  Hashtbl.mem sent_now (w.keeper, w.wake_id))
+                ~groups:(groups_of_keeper rosters name) ~fired_at st
+                ~group_id:gid ~keeper_name:name
             in
-            match taken with
-            | Some wake ->
-                note_sent [ wake ];
-                (st', handed @ [ wake ])
-            | None -> (st', handed)))
+            note_sent taken;
+            (st', handed @ taken)))
       (st, []) (find_roster rosters gid)
   in
   let raw_enabled =
@@ -1513,6 +1545,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
 let drain_group_on_member_idle ~group_id ~keeper_name ~rosters ~wakes ?now_unix
     st =
   take_waiting_item ~wakes
+    ~sent_now:(fun (_ : Patchbay_wake_guard.wake) -> false)
     ~groups:(groups_of_keeper rosters keeper_name)
     ~fired_at:(sanitize_now_unix now_unix) st ~group_id ~keeper_name
 

@@ -136,7 +136,7 @@ let drain ~world ?(rosters = []) ~group_id ~keeper_name st =
     Patchbay_engine.drain_group_on_member_idle ~wakes:(world_fates world)
       ~rosters ~group_id ~keeper_name st
   in
-  world_sent world (Option.to_list drained);
+  world_sent world drained;
   (st', drained)
 
 let tool_succeeded ~n ~keeper =
@@ -906,7 +906,7 @@ wake = "now"
   let st4, fx4 = busy st3 (approved ~event_id:"ev-4" ~task:"task-3") in
   Alcotest.check names "a busy panel queues the approval" [] (woke fx4);
   let st5, drained = drain ~world ~group_id:panel ~keeper_name:"p1" st4 in
-  Alcotest.check names "p1 takes the approval" [ "p1" ] (woke (Option.to_list drained));
+  Alcotest.check names "p1 takes the approval" [ "p1" ] (woke drained);
   (* What the group was woken for survives a restart. *)
   let st5 =
     let json = Patchbay_engine.state_to_yojson st5 in
@@ -1062,7 +1062,7 @@ wake = "now"
       ~keeper_name:"p2" st2
   in
   Alcotest.check names "p2 takes the older submit" [ "p2" ]
-    (woke (Option.to_list by_p2));
+    (woke by_p2);
   let _, fx4 =
     idle st3
       (produced
@@ -1119,7 +1119,7 @@ wake = "now"
     (List.length (Patchbay_engine.group_inbox st3 ~group_id:reviewers));
   let st4, drained = drain ~world ~group_id:reviewers ~keeper_name:"r2" st3 in
   Alcotest.check names "r2 takes the item" [ "r2" ]
-    (woke (Option.to_list drained));
+    (woke drained);
   let st5, fx5 = busy (started world st4 "r1") (tool_succeeded ~n:3 ~keeper:"k") in
   Alcotest.check names "r1's turn does not release r2's wake" [] (woke fx5);
   Alcotest.(check int) "and queues nothing for it" 0
@@ -1196,10 +1196,10 @@ let test_one_item_carries_every_cable_that_queued_its_envelope () =
   | _ -> Alcotest.failf "expected one queued item, got %d effects" (List.length fx1));
   let st2, drained = drain ~world ~group_id:reviewers ~keeper_name:"r1" st1 in
   (match drained with
-  | Some (Patchbay_engine.Wake_keeper { keeper_name = "r1"; sources; _ }) ->
+  | [ Patchbay_engine.Wake_keeper { keeper_name = "r1"; sources; _ } ] ->
       Alcotest.check names "r1 is woken once, for both cables"
         [ "tick-to-reviewers"; "now-to-reviewers" ] (cable_ids sources)
-  | Some _ | None -> Alcotest.fail "r1 drains nothing");
+  | [] | _ :: _ -> Alcotest.fail "r1 drains nothing");
   Alcotest.(check int) "the inbox is empty" 0 (inbox st2);
   let st3 = counted st2 ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
   let st4, fx4 = busy st3 (tool_succeeded ~n:2 ~keeper:"k") in
@@ -1317,13 +1317,13 @@ let test_an_item_leaves_the_sender_out_when_any_cable_does () =
       match left_out with
       | Some _ ->
           Alcotest.check names (label ^ ": the sender leaves it") []
-            (woke (Option.to_list by_sender));
+            (woke by_sender);
           let _, by_other = drain ~world ~group_id:reviewers ~keeper_name:"r" st in
           Alcotest.check names (label ^ ": another member takes it") [ "r" ]
-            (woke (Option.to_list by_other))
+            (woke by_other)
       | None ->
           Alcotest.check names (label ^ ": the sender may take it") [ "k" ]
-            (woke (Option.to_list by_sender)))
+            (woke by_sender))
     [
       (true, false, Some "k");
       (false, true, Some "k");
@@ -1365,7 +1365,7 @@ let test_a_member_that_holds_the_envelope_takes_the_item_in () =
     ];
   let st2, by_r1 = drain ~world ~group_id:reviewers ~keeper_name:"r1" st1 in
   Alcotest.check names "r1, already woken with it, gets no second wake" []
-    (woke (Option.to_list by_r1));
+    (woke by_r1);
   Alcotest.(check int) "and the item left the inbox" 0
     (List.length (Patchbay_engine.group_inbox st2 ~group_id:reviewers));
   Alcotest.(check (list string)) "the cable waits on r1's wake"
@@ -1376,7 +1376,7 @@ let test_a_member_that_holds_the_envelope_takes_the_item_in () =
          Patchbay_engine.state_to_yojson st2 |> member "sent_wakes" |> to_list));
   let _, by_r2 = drain ~world ~group_id:reviewers ~keeper_name:"r2" st2 in
   Alcotest.check names "r2 has nothing left to take" []
-    (woke (Option.to_list by_r2))
+    (woke by_r2)
 
 let mentions ~fragment msg =
   let n = String.length fragment and m = String.length msg in

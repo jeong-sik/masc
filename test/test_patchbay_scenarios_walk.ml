@@ -361,7 +361,7 @@ let test_complaint_a_busy_group_keeps_the_work_until_a_member_is_idle () =
   Alcotest.(check (list string))
     "woken when dh2 turns idle"
     [ "wake dh2 via c-assign (now)" ]
-    (List.concat_map describe (Option.to_list woke));
+    (List.concat_map describe woke);
   Alcotest.(check int)
     "waiting after" 0
     (List.length (E.group_inbox state ~group_id:dept))

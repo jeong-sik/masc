@@ -641,7 +641,7 @@ let drain ~world ?(rosters = []) ~group_id ~keeper_name st =
     Patchbay_engine.drain_group_on_member_idle ~wakes:(world_fates world)
       ~rosters ~group_id ~keeper_name st
   in
-  world_sent world (Option.to_list drained);
+  world_sent world drained;
   (st', drained)
 
 let roster group members : Patchbay_engine.group_roster =
@@ -904,10 +904,10 @@ let test_an_item_queued_in_a_step_goes_to_one_member () =
   Alcotest.check names "submit-2 waits once" [ "submit-2" ] (inbox_ids st2 g);
   let st3, by_b = drain ~world ~group_id:g ~keeper_name:"b" st2 in
   Alcotest.check names "b takes submit-2 for both cables" [ "b<submit-2>[c1,c2]" ]
-    (wakes_with_cables (Option.to_list by_b));
+    (wakes_with_cables by_b);
   turn_starts world "a";
   let _, by_a = drain ~world ~group_id:g ~keeper_name:"a" st3 in
-  Alcotest.check names "a finds nothing left" [] (wakes_with_cables (Option.to_list by_a))
+  Alcotest.check names "a finds nothing left" [] (wakes_with_cables by_a)
 
 (* The same in a group of one: a takes tool-1 and the submit waits for a's
    next drain, where a takes it. No item is left that no member may take. *)
@@ -922,7 +922,7 @@ let test_a_one_member_group_strands_no_item () =
   turn_starts world "a";
   let st3, by_a = drain ~world ~group_id:g ~keeper_name:"a" st2 in
   Alcotest.check names "a's next drain takes submit-2" [ "a<submit-2>[c1,c2]" ]
-    (wakes_with_cables (Option.to_list by_a));
+    (wakes_with_cables by_a);
   Alcotest.check names "nothing waits for good" [] (inbox_ids st3 g)
 
 (* The group's cable queued the submit before the direct cable woke a with
@@ -959,7 +959,7 @@ wake = "now"
   turn_starts world "a";
   let st2, by_a = drain ~world ~group_id:g ~keeper_name:"a" st1 in
   Alcotest.check names "a's turn took the envelope: no second wake" []
-    (wakes_with_cables (Option.to_list by_a));
+    (wakes_with_cables by_a);
   Alcotest.check names "the item left the inbox" [] (inbox_ids st2 g);
   Alcotest.check names "the group's cable waits on the wake a took"
     [ {|{"kind":"turn","wakes":[{"keeper":"a","wake_id":"submit-1"}]}|} ]
@@ -1001,7 +1001,7 @@ exclude_actor = true
   let st1 = read_back st1 in
   let st2, by_b = drain ~world ~group_id:g ~keeper_name:"b" st1 in
   Alcotest.check names "b takes it for both patches" [ "b<submit-1>[same-id,same-id]" ]
-    (wakes_with_cables (Option.to_list by_b));
+    (wakes_with_cables by_b);
   Alcotest.(check (list string)) "each patch's cable waits on b's wake"
     [
       {|{"kind":"turn","wakes":[{"keeper":"b","wake_id":"|}
@@ -1010,6 +1010,151 @@ exclude_actor = true
     ]
     (List.sort_uniq String.compare (awaiting_of st2 ~cable:"same-id"));
   ignore (read_back st2 : Patchbay_engine.state)
+
+(* Every wake in [effects] as keeper<event>/mode. *)
+let wakes_with_modes effects =
+  List.filter_map
+    (function
+      | Patchbay_engine.Wake_keeper { keeper_name; envelope; wake; _ } ->
+          Some
+            (Printf.sprintf "%s<%s>/%s" keeper_name envelope.event_id
+               (Patchbay_first_class.wake_mode_to_string wake))
+      | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Announce_stall _
+      | Patchbay_engine.Emit_derived_trigger _
+      | Patchbay_engine.Quorum_understaffed _
+      | Patchbay_engine.Trigger_addon_refresh _
+      | Patchbay_engine.Trigger_addon_act _
+      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          None)
+    effects
+
+(* A [carry] wake starts no turn, so a member handed a carry item is still
+   idle and its drain goes on to the next item. It stops at the first item
+   that brings a turn: the carry item behind that one waits for the idle
+   drain after the turn (RFC stages §7.8). *)
+let test_an_idle_member_handed_a_carry_item_takes_the_next () =
+  let g = slug "g" in
+  let patch =
+    parse_patch ~id:"carry-first"
+      {|
+[patch]
+name = "Carry first"
+
+[[cables]]
+id = "x-to-g"
+from = "keeper:x.out.turn_closed"
+to = "group:g.in.dispatch_one"
+wake = "carry"
+
+[[cables]]
+id = "y-to-g"
+from = "keeper:y.out.turn_closed"
+to = "group:g.in.dispatch_one"
+wake = "now"
+
+[[cables]]
+id = "z-to-g"
+from = "keeper:z.out.turn_closed"
+to = "group:g.in.dispatch_one"
+wake = "carry"
+|}
+  in
+  let world = wake_world () in
+  let busy = stepper ~world ~rosters:[ roster g [ busy_member "a" ] ] patch in
+  let st1, _ = busy Patchbay_engine.empty_state (turn_closed ~n:1 ~keeper:"x") in
+  let st2, _ = busy st1 (turn_closed ~n:2 ~keeper:"y") in
+  let st3, _ = busy st2 (turn_closed ~n:3 ~keeper:"z") in
+  Alcotest.check names "three items wait" [ "closed-1"; "closed-2"; "closed-3" ]
+    (inbox_ids st3 g);
+  let st4, by_a = drain ~world ~group_id:g ~keeper_name:"a" st3 in
+  Alcotest.check names "a takes the carry item, then the now item"
+    [ "a<closed-1>/carry"; "a<closed-2>/now" ] (wakes_with_modes by_a);
+  Alcotest.check names "the carry item behind the now one waits for a's turn"
+    [ "closed-3" ] (inbox_ids st4 g);
+  turn_starts world "a";
+  let st5, by_a = drain ~world ~group_id:g ~keeper_name:"a" st4 in
+  Alcotest.check names "a's next drain takes it" [ "a<closed-3>/carry" ]
+    (wakes_with_modes by_a);
+  Alcotest.check names "nothing waits" [] (inbox_ids st5 g)
+
+let addon_card ~event_id =
+  produced
+    (Patchbay_producer.Addon_output_committed
+       {
+         event_id;
+         run_id = "run1";
+         installation_id = "pub";
+         output_id = "card";
+         output_ref =
+           {
+             Patchbay_first_class.kind = Patchbay_first_class.Addon_output_ref;
+             id = "run1/pub:card";
+             revision_digest = "rev-1";
+           };
+       })
+
+(* An add-on output sent again under its event id (§7.6) comes while its
+   group item still waits. A carry cable routed first sends the member a
+   carry wake with that envelope. The waiting [now] item then leaves into
+   that wake, which this routing sent, so it joins the wake's effect: the
+   member gets one wake, [now], for both cables. *)
+let test_an_item_joining_a_wake_of_this_routing_keeps_its_urgency () =
+  let g = slug "g" in
+  let group_patch =
+    parse_patch ~id:"to-group"
+      {|
+[patch]
+name = "To group"
+
+[[cables]]
+id = "card-to-g"
+from = "addon:run1/pub.out.card"
+to = "group:g.in.dispatch_one"
+wake = "now"
+|}
+  in
+  let carry_patch =
+    parse_patch ~id:"carry-k"
+      {|
+[patch]
+name = "Carry to k"
+
+[[cables]]
+id = "card-carry-k"
+from = "addon:run1/pub.out.card"
+to = "keeper:k.in.inbox"
+wake = "carry"
+|}
+  in
+  let world = wake_world () in
+  let step ~patches members st env =
+    let st', fx =
+      Patchbay_engine.step_trigger ~wakes:(world_fates world) ~patches
+        ~eval_gate:(fun _ -> true)
+        ~rosters:[ roster g members ]
+        ~owner_of_subject:(fun ~subject_key:_ -> None)
+        st env
+    in
+    world_sent world fx;
+    (st', fx)
+  in
+  let env = addon_card ~event_id:"addon-out-1" in
+  let st1, fx1 =
+    step ~patches:[ group_patch ] [ busy_member "k" ] Patchbay_engine.empty_state
+      env
+  in
+  Alcotest.check names "k is busy: nobody is woken" [] (wakes_with_modes fx1);
+  Alcotest.check names "the item waits" [ "addon-out-1" ] (inbox_ids st1 g);
+  let st2, fx2 =
+    step ~patches:[ carry_patch; group_patch ] [ idle_member "k" ] st1 env
+  in
+  Alcotest.check names "k is woken once, now" [ "k<addon-out-1>/now" ]
+    (wakes_with_modes fx2);
+  Alcotest.check names "for both cables"
+    [ "k<addon-out-1>[card-carry-k,card-to-g]" ]
+    (wakes_with_cables fx2);
+  Alcotest.check names "the item left" [] (inbox_ids st2 g)
 
 let () =
   Alcotest.run "patchbay_pending_wake"
@@ -1054,6 +1199,11 @@ let () =
             `Quick test_a_member_whose_turn_took_the_envelope_takes_its_item_in;
           Alcotest.test_case "an item two patches queued reads back" `Quick
             test_an_item_two_patches_queued_reads_back;
+          Alcotest.test_case "an idle member handed a carry item takes the next"
+            `Quick test_an_idle_member_handed_a_carry_item_takes_the_next;
+          Alcotest.test_case
+            "an item joining a wake of this routing keeps its urgency" `Quick
+            test_an_item_joining_a_wake_of_this_routing_keeps_its_urgency;
         ] );
       ( "server reads",
         [

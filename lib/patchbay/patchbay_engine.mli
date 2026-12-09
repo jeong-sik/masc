@@ -263,22 +263,27 @@ val drain_group_on_member_idle :
   wakes:Patchbay_wake_guard.wake_fates ->
   ?now_unix:float ->
   state ->
-  state * dispatched_effect option
+  state * dispatched_effect list
 (** [keeper_name] in [group_id] went idle: walk [group_id]'s inbox oldest
-    first, passing over items that leave [keeper_name] out.
+    first, passing over items that leave [keeper_name] out, until a turn is
+    coming for [keeper_name].
     - An item whose envelope [keeper_name] already holds (through a wake that
       waits or that a turn took, from a cable or from any inbox of its groups
       in [rosters]) leaves the inbox into that wake. No wake is sent, and the
       walk goes on.
-    - The first other item is handed to [keeper_name] as
-      [Some (Wake_keeper _)] whose [wake_id] is the item's
-      {!inbox_item_id}. A wake a cable sent with the same envelope that
-      ended without a turn does not stand in its way, as its id differs. An
-      earlier hand of the same item that ended without a turn does: the item
-      was queued again, and the runtime sends no second wake under an id
-      whose wake already ended.
+    - Any other item is handed to [keeper_name] as a [Wake_keeper] whose
+      [wake_id] is the item's {!inbox_item_id}. A wake a cable sent with the
+      same envelope that ended without a turn does not stand in its way, as
+      its id differs. An earlier hand of the same item that ended without a
+      turn does: the item was queued again, and the runtime sends no second
+      wake under an id whose wake already ended.
+    - A [carry] wake starts no turn, so [keeper_name] stays idle and the walk
+      goes on after handing one. The walk stops after the first [now] or
+      [at_tick] wake it hands. The result lists the wakes handed in order:
+      any number of [carry] wakes, then at most one that starts a turn.
 
-    So no item waits for a member that already has its envelope. Every cable
+    So no item waits for a member that already has its envelope, or for an
+    idle member that was handed only [carry] wakes. Every cable
     whose wake waited on an item that left now waits on the wake it left
     into. The group noted the item's refs when it was queued, so taking it
     notes nothing. When [?now_unix] is [Some ts], updates

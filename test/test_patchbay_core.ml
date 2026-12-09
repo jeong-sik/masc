@@ -1724,10 +1724,10 @@ wake = "now"
     Patchbay_engine.drain_group_on_member_idle ~wakes:no_wakes ~rosters:[] ~group_id:reviewers
       ~keeper_name:"r1" reloaded
   with
-  | _, Some wake ->
+  | _, [ wake ] ->
       check_wake "the drained wake, after a reload" ~keeper:"r1" ~cable:"c-review"
         wake
-  | _, None -> Alcotest.fail "r1 drains nothing"
+  | _, ([] | _ :: _) -> Alcotest.fail "r1 drains one wake"
 
 let test_engine_dispatch_one_exclude_actor_and_work_stealing () =
   let builders = must_id "builders" in
@@ -1850,14 +1850,14 @@ exclude_actor = true
     Patchbay_engine.drain_group_on_member_idle ~wakes:no_wakes ~rosters:[] ~group_id:reviewers
       ~keeper_name:"r1" st3
   in
-  Alcotest.(check bool) "author gets None" true (Option.is_none drained_author);
+  Alcotest.(check int) "author gets nothing" 0 (List.length drained_author);
   (* Eligible r3 finishing first steals task-3 *)
   let st4, drained_r3 =
     Patchbay_engine.drain_group_on_member_idle ~wakes:no_wakes ~rosters:[] ~group_id:reviewers
       ~keeper_name:"r3" st3b
   in
   (match drained_r3 with
-  | Some (Patchbay_engine.Wake_keeper { keeper_name = "r3"; sources; envelope; _ })
+  | [ Patchbay_engine.Wake_keeper { keeper_name = "r3"; sources; envelope; _ } ]
     ->
       Alcotest.(check string) "from submit-to-review" "submit-to-review"
         (only_source "drained" sources).cable_id;
@@ -3590,7 +3590,7 @@ wake = "now"
     Patchbay_engine.drain_group_on_member_idle ~wakes:no_wakes ~rosters:[] ~group_id:reviewers
       ~keeper_name:"rev-1" ~now_unix:1700000250.25 st3
   in
-  Alcotest.(check bool) "drained queued task-1" true (Option.is_some drained_opt);
+  Alcotest.(check int) "drained queued task-1" 1 (List.length drained_opt);
   Alcotest.check activity_testable
     "drain ~now_unix updates act-alpha/c-group fired_at"
     (Some ("task-1", d1, Some 1700000250.25))
@@ -3617,7 +3617,7 @@ wake = "now"
     Patchbay_engine.drain_group_on_member_idle ~wakes:no_wakes ~rosters:[] ~group_id:reviewers
       ~keeper_name:"rev-1" st5
   in
-  Alcotest.(check bool) "drained queued task-2" true (Option.is_some drained2);
+  Alcotest.(check int) "drained queued task-2" 1 (List.length drained2);
   Alcotest.check activity_testable
     "drain without ~now_unix preserves fired_at 1700000300.0"
     (Some ("task-2", d2, Some 1700000300.0))
@@ -3796,9 +3796,10 @@ wake = "now"
       ~keeper_name:"rev-1" ~now_unix:t_drain st2_restored
   in
   (match drained with
-  | Some
-      (Patchbay_engine.Wake_keeper
-        { envelope; sources = ({ patch_id = "patch-a"; cable_id = "c"; _ }, []); _ })
+  | [
+      Patchbay_engine.Wake_keeper
+        { envelope; sources = ({ patch_id = "patch-a"; cable_id = "c"; _ }, []); _ };
+    ]
     ->
       Alcotest.(check string) "popped r1 first" "ev-r1" envelope.event_id
   | _ -> Alcotest.fail "expected Wake_keeper for r1");

@@ -11,7 +11,8 @@ import {
   type PatchbayRackLayout,
   type PatchbayUtility,
 } from './patchbay-model'
-import type { DraftViewOutcome } from './patchbay-relay'
+import type { DockAnswer, DockOutcome, DockSubject, DockTarget, DockTargetsOutcome } from './patchbay-dock'
+import type { DraftViewOutcome, PatchbayDraftDocument } from './patchbay-relay'
 import { buildStageModel, stageCardName, stageWirePath } from './patchbay-stage-model'
 import { PatchbayStageView, type PatchbayStageViewProps } from './patchbay-stage-view'
 
@@ -398,6 +399,300 @@ describe('PatchbayStageView', () => {
 
     await view.rerender({ patch: patchOf('blank', [], { bays: [], cables: [] }), edited: false })
     expect(q('pb-stage-empty')?.textContent).toContain('꽂힌 모듈이 없습니다')
+  })
+
+  /* ── A cable from one card to another ──────────────────────────── */
+
+  type Dock = NonNullable<PatchbayStageViewProps['dock']>
+  type DockTargets = NonNullable<PatchbayStageViewProps['dockTargets']>
+
+  /** `dock` and `dockTargets` whose answers the test gives one at a time. */
+  function deferredDocking() {
+    const targetCalls: Array<{
+      draft: PatchbayDraftDocument
+      subject: DockSubject
+      targets: readonly DockTarget[]
+      signal: AbortSignal
+      answer: (res: Result<DockTargetsOutcome, ApiError>) => Promise<void>
+    }> = []
+    const dockCalls: Array<{
+      draft: PatchbayDraftDocument
+      subject: DockSubject
+      target: DockTarget
+      answers: readonly DockAnswer[]
+      signal: AbortSignal
+      answer: (res: Result<DockOutcome, ApiError>) => Promise<void>
+    }> = []
+    const dockTargets: DockTargets = (draft, subject, targets, signal) =>
+      new Promise((resolve) => {
+        targetCalls.push({ draft, subject, targets, signal, answer: async (res) => { await act(async () => { resolve(res) }) } })
+      })
+    const dock: Dock = (draft, subject, target, answers, signal) =>
+      new Promise((resolve) => {
+        dockCalls.push({ draft, subject, target, answers, signal, answer: async (res) => { await act(async () => { resolve(res) }) } })
+      })
+    return { targetCalls, dockCalls, dockTargets, dock }
+  }
+
+  const click = async (testId: string) => {
+    await act(async () => {
+      fireEvent.click(q(testId)!)
+    })
+  }
+  const TAKES = { takes: true } as const
+  /** The diamond's cards in the order the stages list them. */
+  const DIAMOND_CARDS = ['domain:tasks', 'keeper:a', 'keeper:b', 'keeper:na']
+
+  it('offers no cable when the server cannot be asked, or when the patch cannot be edited here', async () => {
+    const patch = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)
+    const view = await mount({ patch })
+    expect(container.querySelector('[data-testid^="pb-stage-link-"]')).toBeNull()
+
+    const { dock, dockTargets } = deferredDocking()
+    await view.rerender({ patch, dock, dockTargets, onDocked: () => {}, connectBlockedReason: '읽기 전용입니다.' })
+    expect(container.querySelector('[data-testid^="pb-stage-link-"]')).toBeNull()
+
+    await view.rerender({ patch, dock, dockTargets, onDocked: () => {}, connectBlockedReason: null })
+    expect(container.querySelectorAll('[data-testid^="pb-stage-link-"]')).toHaveLength(4)
+  })
+
+  it('offers no cable while the drawing is behind the patch', async () => {
+    const drawing = deferredViewDraft()
+    const { dock, dockTargets } = deferredDocking()
+    const docking = { dock, dockTargets, onDocked: () => {}, viewDraft: drawing.viewDraft, edited: true }
+    const view = await mount({ patch: patchOf('diamond', DIAMOND_CABLES), ...docking })
+    await drawing.calls[0]!.answer(ok({ kind: 'viewed', patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT) }))
+    expect(container.querySelectorAll('[data-testid^="pb-stage-link-"]')).toHaveLength(4)
+
+    // A newer edit is being read: the cards on screen are the older patch's.
+    await view.rerender({ patch: patchOf('diamond', DIAMOND_CABLES.slice(0, 5)), ...docking })
+    expect(q('pb-stage')?.getAttribute('data-behind')).toBe('true')
+    expect(container.querySelector('[data-testid^="pb-stage-link-"]')).toBeNull()
+  })
+
+  it('asks which cards take a cable drawn from a card, and marks them', async () => {
+    const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
+    const patch = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)
+    await mount({ patch, dock, dockTargets, onDocked: () => {} })
+
+    await click('pb-stage-link-keeper:a')
+    expect(targetCalls).toHaveLength(1)
+    expect(targetCalls[0]!.draft).toEqual({ id: 'diamond', toml: renderPatchToml(patch) })
+    expect(targetCalls[0]!.subject).toEqual({ kind: 'cable_from_card', address: 'keeper:a' })
+    expect(targetCalls[0]!.targets).toEqual(DIAMOND_CARDS.map((address) => ({ kind: 'in_card', address })))
+    // Until the answer comes the cable is held and nothing can be dropped on.
+    expect(q('pb-stage-held')?.textContent).toContain('a 에서 케이블을 꺼냈습니다')
+    expect(q('pb-stage-card-keeper:a')?.getAttribute('data-held')).toBe('true')
+    expect(container.querySelector('button[data-testid^="pb-stage-drop-"]')).toBeNull()
+    expect(container.querySelector('[data-testid^="pb-stage-link-"]')).toBeNull()
+
+    await targetCalls[0]!.answer(
+      ok({
+        kind: 'checked',
+        checks: [
+          { takes: false, code: 'OUTPUT_ONLY_TARGET', detail: '작업은 내보내기만 합니다' },
+          TAKES,
+          TAKES,
+          { takes: false, code: 'DUPLICATE_CABLE', detail: '이미 이어져 있습니다' },
+        ],
+      }),
+    )
+    expect(q('pb-stage-held')?.textContent).toContain('이을 카드를 고르세요')
+    expect(DIAMOND_CARDS.map((address) => q(`pb-stage-card-${address}`)?.getAttribute('data-takes'))).toEqual([
+      'false', 'true', 'true', 'false',
+    ])
+    expect((q('pb-stage-drop-domain:tasks') as HTMLButtonElement).disabled).toBe(true)
+    expect((q('pb-stage-drop-keeper:b') as HTMLButtonElement).disabled).toBe(false)
+    expect(q('pb-stage-refusal-domain:tasks')?.textContent).toBe('작업은 내보내기만 합니다')
+    expect(q('pb-stage-refusal-keeper:b')).toBeNull()
+
+    // A card that does not take the cable sends nothing.
+    await click('pb-stage-drop-domain:tasks')
+    expect(dockCalls).toEqual([])
+  })
+
+  it('drops the cable on a card that takes it and hands the patch after the drop to the rack', async () => {
+    const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
+    const onDocked = vi.fn()
+    const patch = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)
+    await mount({ patch, dock, dockTargets, onDocked, groupNameById: new Map() })
+    await click('pb-stage-link-keeper:a')
+    await targetCalls[0]!.answer(ok({ kind: 'checked', checks: [TAKES, TAKES, TAKES, TAKES] }))
+
+    await click('pb-stage-drop-keeper:b')
+    expect(dockCalls).toHaveLength(1)
+    expect(dockCalls[0]!.draft).toEqual({ id: 'diamond', toml: renderPatchToml(patch) })
+    expect(dockCalls[0]!.subject).toEqual({ kind: 'cable_from_card', address: 'keeper:a' })
+    expect(dockCalls[0]!.target).toEqual({ kind: 'in_card', address: 'keeper:b' })
+    expect(dockCalls[0]!.answers).toEqual([])
+
+    const after = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)
+    await dockCalls[0]!.answer(ok({ kind: 'docked', patch: after, focusModule: 'keeper:b' }))
+    expect(onDocked.mock.calls).toEqual([[after, 'a', 'b']])
+    expect(q('pb-stage-held')).toBeNull()
+    expect(container.querySelectorAll('[data-testid^="pb-stage-link-"]')).toHaveLength(4)
+  })
+
+  it('takes no second press while a drop is on its way, and takes one again when it did not arrive', async () => {
+    const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
+    const patch = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)
+    await mount({ patch, dock, dockTargets, onDocked: () => {}, groupNameById: new Map() })
+    await click('pb-stage-link-keeper:a')
+    await targetCalls[0]!.answer(ok({ kind: 'checked', checks: [TAKES, TAKES, TAKES, TAKES] }))
+    const drop = (address: string) => q(`pb-stage-drop-${address}`) as HTMLButtonElement
+    expect(drop('keeper:b').textContent?.trim()).toBe('여기에 잇기')
+
+    await click('pb-stage-drop-keeper:b')
+    // The pressed card says so, and no card takes a press until the answer comes.
+    expect(drop('keeper:b').textContent?.trim()).toBe('잇는 중…')
+    expect(drop('keeper:b').getAttribute('aria-busy')).toBe('true')
+    expect(drop('keeper:na').textContent?.trim()).toBe('여기에 잇기')
+    expect(drop('keeper:na').getAttribute('aria-busy')).toBe('false')
+    expect(DIAMOND_CARDS.map((address) => drop(address).disabled)).toEqual([true, true, true, true])
+    await click('pb-stage-drop-keeper:b')
+    await click('pb-stage-drop-keeper:na')
+    expect(dockCalls).toHaveLength(1)
+    // The cable can still be put down.
+    expect((q('pb-stage-held-cancel') as HTMLButtonElement).disabled).toBe(false)
+
+    await dockCalls[0]!.answer({ ok: false, error: { kind: 'network', status: null, code: null, message: 'offline', retryable: true } })
+    expect(q('pb-stage-drop-notice')?.textContent).toContain('offline')
+    expect(drop('keeper:b').textContent?.trim()).toBe('여기에 잇기')
+    expect(DIAMOND_CARDS.map((address) => drop(address).disabled)).toEqual([false, false, false, false])
+    await click('pb-stage-drop-keeper:na')
+    expect(dockCalls).toHaveLength(2)
+    expect(dockCalls[1]!.target).toEqual({ kind: 'in_card', address: 'keeper:na' })
+  })
+
+  it('shows the questions a drop raises and sends the answers with the same drop', async () => {
+    const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
+    const onDocked = vi.fn()
+    await mount({ patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), dock, dockTargets, onDocked })
+    await click('pb-stage-link-keeper:na')
+    await targetCalls[0]!.answer(ok({ kind: 'checked', checks: [TAKES, TAKES, TAKES, TAKES] }))
+    await click('pb-stage-drop-keeper:b')
+    await dockCalls[0]!.answer(
+      ok({
+        kind: 'needs_answers',
+        questions: [{ kind: 'flag', fieldId: 'exclude_actor', prompt: '보낸 쪽은 빼기', required: false, defaultFlag: true }],
+        rejected: null,
+      }),
+    )
+    const form = q('pb-dock-questions')!
+    expect(form.getAttribute('aria-label')).toBe('na 에서 b 로 잇기')
+    // Only the two cards of the drop stay marked.
+    expect(DIAMOND_CARDS.map((address) => q(`pb-stage-card-${address}`)?.getAttribute('data-held'))).toEqual([
+      'false', 'false', 'false', 'true',
+    ])
+    expect(DIAMOND_CARDS.map((address) => q(`pb-stage-card-${address}`)?.getAttribute('data-takes'))).toEqual([
+      null, null, 'true', null,
+    ])
+    // While the questions are open the cards offer nothing else.
+    expect(container.querySelector('button[data-testid^="pb-stage-drop-"]')).toBeNull()
+    expect(q('pb-stage-held')).toBeNull()
+
+    await act(async () => {
+      fireEvent.submit(form)
+    })
+    expect(dockCalls).toHaveLength(2)
+    expect(dockCalls[1]!.target).toEqual({ kind: 'in_card', address: 'keeper:b' })
+    expect(dockCalls[1]!.answers).toEqual([{ kind: 'flag', fieldId: 'exclude_actor', flag: true }])
+    expect((q('pb-dockq-submit') as HTMLButtonElement).disabled).toBe(true)
+
+    // Answers that are not enough come back with more to answer.
+    await dockCalls[1]!.answer(
+      ok({
+        kind: 'needs_answers',
+        questions: [
+          { kind: 'flag', fieldId: 'exclude_actor', prompt: '보낸 쪽은 빼기', required: false, defaultFlag: true },
+          { kind: 'select', fieldId: 'wake', prompt: '언제 깨울까요', required: true, options: [{ key: 'now', label: '바로' }], defaultKey: null },
+        ],
+        rejected: { fieldId: 'wake', refusal: null, detail: 'missing answer: wake' },
+      }),
+    )
+    expect(q('pb-dockq-wake')?.getAttribute('data-wrong')).toBe('true')
+    expect((q('pb-dockq-submit') as HTMLButtonElement).disabled).toBe(false)
+
+    await act(async () => {
+      fireEvent.submit(q('pb-dock-questions')!)
+    })
+    const after = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)
+    await dockCalls[2]!.answer(ok({ kind: 'docked', patch: after, focusModule: null }))
+    expect(onDocked.mock.calls).toEqual([[after, 'na', 'b']])
+    expect(q('pb-dock-questions')).toBeNull()
+  })
+
+  it('says why a drop did not go through, and lets the reader start again', async () => {
+    const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
+    const onDocked = vi.fn()
+    await mount({ patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), dock, dockTargets, onDocked })
+    const dropFromAToB = async () => {
+      await click('pb-stage-link-keeper:a')
+      await targetCalls.at(-1)!.answer(ok({ kind: 'checked', checks: [TAKES, TAKES, TAKES, TAKES] }))
+      await click('pb-stage-drop-keeper:b')
+    }
+
+    await dropFromAToB()
+    await dockCalls.at(-1)!.answer(ok({ kind: 'refused', code: 'TURNLESS_CYCLE', detail: 'Keeper 턴 없이 도는 고리입니다' }))
+    expect(q('pb-stage-drop-notice')?.getAttribute('role')).toBe('alert')
+    expect(q('pb-stage-drop-notice')?.textContent).toContain('Keeper 턴 없이 도는 고리')
+    expect(q('pb-stage-held')).toBeNull()
+
+    await dropFromAToB()
+    // Starting again clears what the last drop said.
+    expect(q('pb-stage-drop-notice')).toBeNull()
+    await dockCalls.at(-1)!.answer(ok({ kind: 'invalid_draft', reason: 'cable c-9: unknown jack' }))
+    expect(q('pb-stage-drop-notice')?.textContent).toContain('unknown jack')
+
+    await dropFromAToB()
+    await dockCalls.at(-1)!.answer(err({ kind: 'network', status: null, code: null, message: 'offline', retryable: true }))
+    expect(q('pb-stage-drop-notice')?.textContent).toContain('offline')
+
+    await click('pb-stage-held-cancel')
+    await click('pb-stage-link-keeper:a')
+    await targetCalls.at(-1)!.answer(ok({ kind: 'invalid_draft', reason: 'missing [patch]' }))
+    expect(q('pb-stage-drop-notice')?.textContent).toContain('missing [patch]')
+    expect(q('pb-stage-held')).toBeNull()
+
+    // An answer for another number of cards cannot be matched to the cards.
+    await click('pb-stage-link-keeper:a')
+    await targetCalls.at(-1)!.answer(ok({ kind: 'checked', checks: [TAKES, TAKES, TAKES] }))
+    expect(q('pb-stage-drop-notice')?.textContent).toContain('카드 수와 다른 답')
+    expect(q('pb-stage-held')).toBeNull()
+    expect(container.querySelector('button[data-testid^="pb-stage-drop-"]')).toBeNull()
+    expect(onDocked).not.toHaveBeenCalled()
+  })
+
+  it('puts the cable down, and takes no answer that comes after', async () => {
+    const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
+    const onDocked = vi.fn()
+    await mount({ patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), dock, dockTargets, onDocked })
+    await click('pb-stage-link-keeper:a')
+    await targetCalls[0]!.answer(ok({ kind: 'checked', checks: [TAKES, TAKES, TAKES, TAKES] }))
+    await click('pb-stage-drop-keeper:b')
+    await click('pb-stage-held-cancel')
+    expect(dockCalls[0]!.signal.aborted).toBe(true)
+    expect(q('pb-stage-held')).toBeNull()
+
+    await dockCalls[0]!.answer(ok({ kind: 'docked', patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), focusModule: null }))
+    expect(onDocked).not.toHaveBeenCalled()
+  })
+
+  it('lets go of a cable when the patch under it changes', async () => {
+    const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
+    const onDocked = vi.fn()
+    const docking = { dock, dockTargets, onDocked }
+    const view = await mount({ patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), ...docking })
+    await click('pb-stage-link-keeper:a')
+    await targetCalls[0]!.answer(ok({ kind: 'checked', checks: [TAKES, TAKES, TAKES, TAKES] }))
+    await click('pb-stage-drop-keeper:b')
+
+    // The same cables, another document object: the rack replaced its patch.
+    await view.rerender({ patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), ...docking })
+    expect(q('pb-stage-held')).toBeNull()
+    expect(container.querySelector('button[data-testid^="pb-stage-drop-"]')).toBeNull()
+    await dockCalls[0]!.answer(ok({ kind: 'docked', patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), focusModule: null }))
+    expect(onDocked).not.toHaveBeenCalled()
   })
 
   it('stops waiting for an answer when it is taken off the screen', async () => {

@@ -712,6 +712,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // 'shelf' is the editing surface. 'stage' draws the same patch on the
   // stages the server laid out.
   const [rackView, setRackView] = useState<'shelf' | 'stage'>('shelf')
+  // The draft the server sent after a drop on the stages. It carries the
+  // layout of that very document, so the stages draw it without asking again.
+  const laidOutDraftRef = useRef<PatchbayPatch | null>(null)
 
   const [creatingGroup, setCreatingGroup] = useState(false)
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
@@ -5134,10 +5137,27 @@ export function PatchbayRack(props: PatchbayRackProps) {
       ${rackView === 'stage' && html`
         <${PatchbayStageView}
           patch=${draft}
-          edited=${dirty}
+          edited=${dirty && draft !== laidOutDraftRef.current}
           viewDraft=${transport.viewDraft}
           groupNameById=${groupNameById}
           selectedCableId=${selectedCableId}
+          dock=${transport.dock}
+          dockTargets=${transport.dockTargets}
+          connectBlockedReason=${editBlockedReason
+            ?? (activePreset !== null
+              ? '프리셋 미리보기에서는 선반에서 이어요.'
+              : inWalkthrough
+                ? '따라해보기에서는 선반에서 이어요.'
+                : null)}
+          onDocked=${(patch: PatchbayPatch, from: string, to: string) => {
+            const next = clonePatch(patch)
+            laidOutDraftRef.current = next
+            setDraft(next)
+            setDirty(true)
+            setSelectedCableId(null)
+            setOpError(null)
+            pushShellToast(`${from} 에서 ${to} 로 이었습니다. 저장 버튼으로 반영할 수 있습니다.`, 'success')
+          }}
           onSelectCable=${(id: string) => {
             setOpenPopover(null)
             setSelectedInsertId(null)

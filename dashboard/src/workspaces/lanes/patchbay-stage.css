@@ -200,3 +200,118 @@
 .pb-stage-wire:focus-visible .pb-stage-wire-line {
   stroke-width: 4px;
 }
+
+/* A cable drawn from one card to another, and the questions a drop raises. */
+.pb-stage-card-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--pb-hairline);
+}
+
+.pb-stage-link {
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--pb-ink-soft);
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.pb-stage-link:hover:not(:disabled),
+.pb-stage-link:focus-visible {
+  color: var(--pb-ink);
+  border-color: var(--pb-ink-soft);
+}
+
+.pb-stage-link:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pb-stage-held-note {
+  font-size: 11px;
+  color: var(--pb-muted);
+  overflow-wrap: anywhere;
+}
+
+.pb-stage-card[data-takes="true"] {
+  border-color: var(--pb-green);
+}
+
+.pb-stage-card[data-takes="false"] {
+  opacity: 0.6;
+}
+
+/* The card the cable comes from keeps its mark when it also takes the cable. */
+.pb-stage-card[data-held="true"] {
+  border-color: var(--pb-orange);
+}
+
+.pb-stage-held {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: var(--pb-ink-soft);
+  border-bottom: 1px solid var(--pb-hairline);
+}
+
+.pb-dockq {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--pb-hairline);
+}
+
+.pb-dockq-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pb-ink);
+}
+
+.pb-dockq-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+}
+
+.pb-dockq-label {
+  min-width: 120px;
+  color: var(--pb-ink-soft);
+}
+
+.pb-dockq-optional {
+  color: var(--pb-muted);
+}
+
+.pb-dockq-note,
+.pb-dockq-wrong {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 11px;
+  color: var(--pb-muted);
+}
+
+.pb-dockq-wrong {
+  color: var(--pb-orange);
+}
+
+.pb-dockq-row[data-wrong="true"] .pb-dockq-label {
+  color: var(--pb-orange);
+}
+
+.pb-dockq-actions {
+  display: flex;
+  gap: 6px;
+}

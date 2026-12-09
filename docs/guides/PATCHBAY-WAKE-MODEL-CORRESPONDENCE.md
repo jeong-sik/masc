@@ -5,10 +5,12 @@ of one patch cable in Rocq (Coq 8.20.1). The decision comes from
 [RFC-a-patch-cable-connects-named-jacks-across-modules.md](../rfc/RFC-a-patch-cable-connects-named-jacks-across-modules.md)
 §6.2; [RFC-patchbay-stages-first-class-modules-across-bays.md](../rfc/RFC-patchbay-stages-first-class-modules-across-bays.md)
 §7.14 records the proof and the engine's duties. The decision table is extracted to
-`lib/patchbay/patchbay_wake_laws.{ml,mli}`. The engine layer of stage P will call
-it from `lib/patchbay/patchbay_engine.ml` instead of keeping its own copy of the
-table. Until that layer lands, the engine runs the rule described in
-[The rule before state v3](#the-rule-before-state-v3).
+`lib/patchbay/patchbay_wake_laws.{ml,mli}`. The engine's `check_sample_hold`
+calls `decide` from `lib/patchbay/patchbay_engine.ml` instead of keeping its own
+copy of the table. `hold_update_of`, `pending_after` and `progress_of` are not
+wired yet: they need the "already announced" and "wake not yet taken" marks
+that arrive with the state v3 layer, and until then the engine passes
+`announced=false` and `pending=false` and writes nothing back.
 
 ## Extracted decision
 
@@ -56,6 +58,13 @@ theorem. Hash collisions are outside the model.
 
 These duties are not checked by the proof. A change to any of them needs a new
 correspondence review, even when `bash proofs/verify.sh` still passes.
+
+Which of them the engine keeps today: `check_sample_hold` builds `hold` exactly
+as `hold_of` (duty 1) and passes the extracted `decide`. Duties 2, 3, 4 and 5
+are **not** kept yet, because the engine still passes `announced=false` and
+`pending=false` and writes no slot mark back; they arrive with the state v3
+layer. So the decision table is the extraction's, while the state the table
+reads and the marks it returns are not yet live.
 
 | Duty | Why the proof needs it |
 | --- | --- |

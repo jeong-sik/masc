@@ -2,7 +2,7 @@
  * Built-in domain workflow preset cartridges for the Eurorack Patchbay.
  *
  * Each cartridge bundles concrete Groups (with terse hardware `role` badges,
- * Keeper duty `instructions`, and template Keeper voice names), conditioning
+ * Keeper duty `instructions`), conditioning
  * Utilities, and 8 strictly valid `operator_authority = false` Patch Cables
  * ready for instant visual preview, `PULSE` simulation, and `APPLY` persistence.
  */
@@ -22,7 +22,6 @@ export interface PresetGroupSpec {
   readonly role: string
   readonly description: string
   readonly instructions: string
-  readonly templateKeepers: readonly string[]
 }
 
 export type PatchbayPresetCategory = 'starter' | 'tools_addons' | 'operations' | 'pipeline'
@@ -104,7 +103,6 @@ const STARTER_HANDOFF_PRESET: PatchbayPreset = {
       role: '작업 구현·제출',
       description: '작업 구현·제출',
       instructions: '자율적으로 도구를 선택해 작업을 구현하고 검증에 제출',
-      templateKeepers: ['dev-minji', 'dev-jun'],
     },
     {
       id: 'reviewers',
@@ -112,7 +110,6 @@ const STARTER_HANDOFF_PRESET: PatchbayPreset = {
       role: '교차 검토',
       description: '교차 검토',
       instructions: '작성자 본인을 제외하고 제출된 작업을 교차 검토',
-      templateKeepers: ['rev-sora'],
     },
   ],
   patch: buildPatch({
@@ -161,7 +158,6 @@ const SOLO_WORKBENCH_PRESET: PatchbayPreset = {
       role: '단독 처리',
       description: '단독 처리',
       instructions: '도메인 작업 제출과 검증 반려 신호를 순서대로 단독 처리',
-      templateKeepers: ['solo-han'],
     },
   ],
   patch: buildPatch({
@@ -210,7 +206,6 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
       role: '실패 즉시 대응',
       description: '실패 즉시 대응',
       instructions: 'masc_lane_act 실패 이벤트 수신 시 원인 점검 및 복구',
-      templateKeepers: ['sre-yuna', 'sre-taeho'],
     },
     {
       id: 'ops-chronicle',
@@ -218,7 +213,6 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
       role: '이력 동봉 기록',
       description: '이력 동봉 기록',
       instructions: '상태 전이 성공 신호를 요약 기록',
-      templateKeepers: ['ops-mina'],
     },
   ],
   patch: buildPatch({
@@ -284,7 +278,6 @@ const TOOL_SAFETY_AUDIT_PRESET: PatchbayPreset = {
       role: '주기 호출 검수',
       description: '주기 호출 검수',
       instructions: '게시 도구 호출 내역을 주기 단위로 검토하고 판정',
-      templateKeepers: ['sec-jihoon', 'sec-erin'],
     },
     {
       id: 'release-desk',
@@ -292,7 +285,6 @@ const TOOL_SAFETY_AUDIT_PRESET: PatchbayPreset = {
       role: '승인 후 후속',
       description: '승인 후 후속',
       instructions: '감사 승인 및 approval_clear 통과 건 후속 처리',
-      templateKeepers: ['rel-seo'],
     },
   ],
   patch: buildPatch({
@@ -358,7 +350,6 @@ const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
       role: '이상 원인 판정',
       description: '이상 원인 판정',
       instructions: 'metrics-probe 이상 출력 검토 후 승인/반려 판정',
-      templateKeepers: ['data-hyejin', 'data-woo'],
     },
   ],
   patch: buildPatch({
@@ -433,7 +424,6 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
       role: '목표 작업 수행',
       description: '목표 작업 수행',
       instructions: '목표 참조가 붙은 작업을 실행하고 산출물을 발행',
-      templateKeepers: ['goal-sujin', 'goal-hyun'],
     },
     {
       id: 'campaign-leads',
@@ -441,7 +431,6 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
       role: '마일스톤 확인',
       description: '마일스톤 확인',
       instructions: '구현+검증 합류 및 승인 통과 시 최종 목표 진행 확인',
-      templateKeepers: ['lead-dong'],
     },
   ],
   patch: buildPatch({
@@ -532,7 +521,6 @@ const WATCH_RADAR_PRESET: PatchbayPreset = {
       role: '주기 보드 순찰',
       description: '주기 보드 순찰',
       instructions: '새 보드 글을 주기마다 묶어 확인하고 이상 여부 판단',
-      templateKeepers: ['watch-ara', 'watch-bin'],
     },
     {
       id: 'duty-leads',
@@ -540,7 +528,6 @@ const WATCH_RADAR_PRESET: PatchbayPreset = {
       role: '정체 즉시 중재',
       description: '정체 즉시 중재',
       instructions: 'Sample & Hold 정체(stalled) 신호 수신 시 즉시 개입',
-      templateKeepers: ['duty-kang'],
     },
   ],
   patch: buildPatch({
@@ -598,7 +585,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
       role: '기능 구현·제출',
       description: '기능 구현·제출',
       instructions: '구현 및 태스크 제출',
-      templateKeepers: ['fe-sangsu', 'be-minji', 'qa-bot'],
     },
     {
       id: 'code-review',
@@ -606,7 +592,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
       role: '교차 검수',
       description: '교차 검수',
       instructions: '자기 PR 제외 work-stealing 리뷰 및 판정',
-      templateKeepers: ['rev-jiwon', 'rev-sora'],
     },
     {
       id: 'sre-release',
@@ -614,7 +599,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
       role: '릴리스·정체 대응',
       description: '릴리스·정체 대응',
       instructions: '릴리스 게이트 통과 후 배포 및 정체 에스컬레이션',
-      templateKeepers: ['rel-taeho'],
     },
   ],
   patch: buildPatch({
@@ -739,7 +723,6 @@ const PRESS_PRESET: PatchbayPreset = {
       role: '원고 집필·개정',
       description: '원고 집필·개정',
       instructions: '원고 초안 및 개정 집필',
-      templateKeepers: ['author-yoon', 'reporter-kim'],
     },
     {
       id: 'copy-edit',
@@ -747,7 +730,6 @@ const PRESS_PRESET: PatchbayPreset = {
       role: '팩트체크·교정',
       description: '팩트체크·교정',
       instructions: '팩트체크·교정·교열 work-stealing',
-      templateKeepers: ['editor-park', 'proof-choi'],
     },
     {
       id: 'art-layout',
@@ -755,7 +737,6 @@ const PRESS_PRESET: PatchbayPreset = {
       role: '표지·본문 조판',
       description: '표지·본문 조판',
       instructions: '표지·본문 조판 동시 진행',
-      templateKeepers: ['typeset-lee', 'cover-jung'],
     },
     {
       id: 'chief-press',
@@ -763,7 +744,6 @@ const PRESS_PRESET: PatchbayPreset = {
       role: '인쇄 승인·중재',
       description: '인쇄 승인·중재',
       instructions: '최종 인쇄 승인 및 원고 정체 중재',
-      templateKeepers: ['chief-han'],
     },
   ],
   patch: buildPatch({
@@ -881,7 +861,6 @@ const AUDIO_PRESET: PatchbayPreset = {
       role: '프레이즈·스템',
       description: '프레이즈·스템',
       instructions: '리듬·베이스·하모니 프레이즈 제작',
-      templateKeepers: ['beat-kai', 'bass-noah', 'lead-arin'],
     },
     {
       id: 'mix-bus',
@@ -889,7 +868,6 @@ const AUDIO_PRESET: PatchbayPreset = {
       role: '밸런스 믹스',
       description: '밸런스 믹스',
       instructions: '스템 밸런스 및 이펙트 체인 믹싱',
-      templateKeepers: ['mix-doyoon', 'fx-sera'],
     },
     {
       id: 'master-qc',
@@ -897,7 +875,6 @@ const AUDIO_PRESET: PatchbayPreset = {
       role: '2인 합동 검수',
       description: '2인 합동 검수',
       instructions: 'LUFS/헤드룸 2인 합동 마스터링 검수',
-      templateKeepers: ['master-jin', 'ears-lena'],
     },
   ],
   patch: buildPatch({
@@ -1017,10 +994,9 @@ export function findPatchbayPreset(id: string): PatchbayPreset | null {
 }
 
 /**
- * Merges a preset's group specs with live server groups for non-destructive preview.
- * When a group already exists on the server its live members are preserved; otherwise
- * clearly flagged template voice slots render so the topology and `PULSE` wave work
- * out of the box.
+ * Merges a preset's group specs with live server groups for a preview that writes nothing. A group the
+ * server has is shown as it is. A group it does not have yet is drawn empty and named in
+ * `previewOnlyGroupIds`: it has no members, so nothing here says who works in it or whether they are busy.
  */
 export function buildPresetPreviewGroups(
   preset: PatchbayPreset,
@@ -1028,34 +1004,28 @@ export function buildPresetPreviewGroups(
 ): {
   readonly groups: readonly PatchbayGroup[]
   readonly roleByGroupId: ReadonlyMap<string, string>
-  readonly templateKeeperKeys: ReadonlySet<string>
+  readonly previewOnlyGroupIds: ReadonlySet<string>
 } {
   const liveById = new Map(liveGroups.map((g) => [g.id, g]))
   const roleByGroupId = new Map<string, string>()
-  const templateKeeperKeys = new Set<string>()
+  const previewOnlyGroupIds = new Set<string>()
   const groups: PatchbayGroup[] = preset.groups.map((spec) => {
     roleByGroupId.set(spec.id, spec.role)
     const live = liveById.get(spec.id)
-    if (live !== undefined && live.members.length > 0) {
-      return {
-        ...live,
-        instructions: live.instructions || spec.instructions,
-      }
+    if (live !== undefined) {
+      return { ...live, instructions: live.instructions || spec.instructions }
     }
-    for (const k of spec.templateKeepers) templateKeeperKeys.add(`${spec.id}:${k}`)
+    previewOnlyGroupIds.add(spec.id)
     return {
       id: spec.id,
       name: spec.name,
       description: spec.description,
       instructions: spec.instructions,
-      goals: live?.goals ?? [],
-      members: spec.templateKeepers.map((name, idx) => ({
-        name,
-        status: idx === 0 && spec.templateKeepers.length > 1 ? 'BUSY' : 'IDLE',
-      })),
-      inboxDepth: live?.inboxDepth ?? 0,
-      inboxItems: live?.inboxItems ?? [],
+      goals: [],
+      members: [],
+      inboxDepth: 0,
+      inboxItems: [],
     }
   })
-  return { groups, roleByGroupId, templateKeeperKeys }
+  return { groups, roleByGroupId, previewOnlyGroupIds }
 }

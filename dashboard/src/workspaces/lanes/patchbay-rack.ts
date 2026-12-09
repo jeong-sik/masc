@@ -1099,8 +1099,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   ) {
     setOpenKeeperKey(null)
   }
-  const templateKeeperKeys =
-    presetPreview?.templateKeeperKeys ?? walkthroughPreview?.templateKeeperKeys ?? null
+  const templateKeeperKeys = walkthroughPreview?.templateKeeperKeys ?? null
   const patches = snapshot?.patches ?? []
   // A patch file that could not be read is not among `patches`, and still holds its id.
   const takenPatchIds = useMemo(
@@ -1224,9 +1223,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return [...set].sort()
   }, [activePreset, throughput.linkedGoalIds, groups, props.goals])
 
+  // A group a preset preview draws but the server does not have has no members, so "has an idle member" has
+  // no answer for it. Leaving it out of the context makes its gates read as unknown, not closed.
+  const previewOnlyGroupIds = presetPreview?.previewOnlyGroupIds
   const gateContext = useMemo<GateEvalContext>(
-    () => ({ groups, goalPhases }),
-    [groups, goalPhases],
+    () => ({
+      groups: previewOnlyGroupIds === undefined ? groups : groups.filter((g) => !previewOnlyGroupIds.has(g.id)),
+      goalPhases,
+    }),
+    [groups, goalPhases, previewOnlyGroupIds],
   )
 
   const goalScope = useMemo(
@@ -3387,7 +3392,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   `}
                 </select>
               `}
-              ${props.isAdmin && group.members.length === 0 && html`
+              ${props.isAdmin && group.members.length === 0 && activePreset === null && !inWalkthrough && html`
                 <button
                   type="button"
                   className="pb-icon-x"
@@ -3652,6 +3657,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const displayedStalled = activePreset !== null
     ? cables.filter((c) => c.fromJack.endsWith('.out.stalled') && (c.lastDigest !== null || c.lastFiredAt != null)).length
     : throughput.stalledDigestCount
+  // A preview group the server lacks has no members to count, so the tally is unknown there, not 0/0.
+  const voicesKnown = previewOnlyGroupIds === undefined || previewOnlyGroupIds.size === 0
   const idleVoices = activePreset !== null
     ? groups.reduce((acc, g) => acc + g.members.filter((m) => m.status === 'IDLE').length, 0)
     : (snapshot ? throughput.idleVoiceCount : 0)
@@ -4837,8 +4844,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
               <dd className="mono tnum">${displayedActiveCables}</dd>
               <dt>연결</dt>
             </div>
-            <div className="pb-metric" title="대기 / 작업 중 담당자">
-              <dd className="mono tnum">${idleVoices}/${busyVoices}</dd>
+            <div className="pb-metric" title=${voicesKnown ? '대기 / 작업 중 담당자' : '서버에 없는 그룹에는 담당자가 없어서 세지 않아요'}>
+              <dd className="mono tnum">${voicesKnown ? `${idleVoices}/${busyVoices}` : '—'}</dd>
               <dt>대기/작업</dt>
             </div>
             ${displayedStealQ > 0 && html`

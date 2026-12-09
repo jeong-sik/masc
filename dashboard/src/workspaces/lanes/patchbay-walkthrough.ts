@@ -24,6 +24,11 @@ import {
 } from './patchbay-model'
 import type { PresetGroupSpec } from './patchbay-presets'
 
+/** A practice group names example members, drawn in the sandbox until the real group has its own. */
+export interface WalkthroughGroupSpec extends PresetGroupSpec {
+  readonly templateKeepers: readonly string[]
+}
+
 export type WalkthroughTrackId =
   | 'track-basic-handoff'
   | 'track-tools-tapout'
@@ -48,7 +53,7 @@ export interface WalkthroughTrack {
   readonly patchId: string
   readonly patchName: string
   readonly patchDescription: string
-  readonly groups: readonly PresetGroupSpec[]
+  readonly groups: readonly WalkthroughGroupSpec[]
   readonly sandboxTools: readonly PatchbayToolPort[]
   readonly steps: readonly WalkthroughStep[]
 }

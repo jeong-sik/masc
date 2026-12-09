@@ -894,19 +894,10 @@ let new_goal ~now ~id ~criterion_revision ~title ~measure ~procedure ~due_date
     last_review_note = None; last_review_at = None;
     created_at = now; updated_at = now }
 
-type goal_id_error = Goal_id_blank | Goal_id_padded of string
+type goal_id_error = Goal_id_rule.error = Goal_id_blank | Goal_id_padded of string
 
-let goal_id_error_to_string = function
-  | Goal_id_blank -> "goal id cannot be blank"
-  | Goal_id_padded raw_id ->
-    Printf.sprintf "goal id %S must not have leading or trailing whitespace" raw_id
-
-let validate_goal_id raw_id =
-  let trimmed = String.trim raw_id in
-  if String.equal trimmed "" then Error Goal_id_blank
-  else if not (String.equal trimmed raw_id) then
-    Error (Goal_id_padded raw_id)
-  else Ok ()
+let goal_id_error_to_string = Goal_id_rule.error_to_string
+let validate_goal_id = Goal_id_rule.validate
 
 let resolve_goal_id = function
   | None -> Ok (gen_goal_id ())

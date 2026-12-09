@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; The rule a Goal id follows. Kept apart from masc_goal so the patchbay
+;; parser, which sits below the Goal library, checks the goal ids a patch
+;; names by the same rule without depending on the Goal store.
+
+(library
+ (name goal_id_rule)
+ (public_name masc.goal_id_rule))

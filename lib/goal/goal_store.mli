@@ -25,14 +25,13 @@
     records by literal, pattern-match on every constructor and read record
     fields directly. *)
 
-type goal_id_error = Goal_id_blank | Goal_id_padded of string
+type goal_id_error = Goal_id_rule.error = Goal_id_blank | Goal_id_padded of string
 
 val goal_id_error_to_string : goal_id_error -> string
 val validate_goal_id : string -> (unit, goal_id_error) result
-(** Require a nonblank Goal ID without leading or trailing space, tab, line
-    feed, carriage return or form feed (the [String.trim] characters). This
-    validates the supplied identifier only; it does not prove Goal membership
-    or that historical stored IDs follow this rule. *)
+(** {!Goal_id_rule.validate}: a nonblank Goal ID without leading or trailing
+    [String.trim] whitespace. It does not prove Goal membership or that
+    historical stored IDs follow this rule. *)
 
 (** {1 Goal record} *)
 

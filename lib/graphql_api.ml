@@ -551,7 +551,7 @@ type proof_proven_view = {
 
 type proof_refuted_view = {
   verdict : Goal_verification.verdict;
-  reason : string;
+  reason : string option;
 }
 
 type human_confirmed_view = {
@@ -600,7 +600,7 @@ type goal_activity_observed_view = {
 
 type goal_activity_view =
   | Activity_observed of goal_activity_observed_view
-  | Activity_unavailable
+  | Activity_unavailable of string
 
 type goal_task_links_unavailable_view = {
   detail : string;
@@ -1107,7 +1107,7 @@ let read_keeper_runtime_trust_safe ~config
 
 let project_goal_activity config goal_links_lookup =
   match Lazy.force goal_links_lookup with
-  | Error detail -> Error detail
+  | Error detail -> Ok (fun _goal -> Activity_unavailable detail)
   | Ok table ->
       let now_ts = Time_compat.now () in
       let keeper_metas_by_name =
@@ -1203,7 +1203,8 @@ let project_goal_activity config goal_links_lookup =
           |> List.sort (fun (l, _, _) (r, _, _) -> Float.compare r l)
         in
         match candidates with
-        | [] -> Activity_unavailable
+        | [] ->
+            Activity_unavailable "No timestamp candidate parsed for this goal"
         | (latest_ts, raw, src) :: rest ->
             let latest_sources =
               src
@@ -1836,7 +1837,11 @@ let goal_activity_unavailable_typ =
       [ Schema.field "unavailable"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ () -> true)
+          ~resolve:(fun _ _detail -> true)
+      ; Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ detail -> detail)
       ]
 
 let goal_activity_typ : (ctx, [ `GoalActivity ]) Schema.abstract_typ =
@@ -3217,7 +3222,7 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun _ (p : proof_refuted_view) -> p.verdict)
             ; Schema.field "reason"
-                ~typ:(Schema.non_null Schema.string)
+                ~typ:Schema.string
                 ~args:Arg.[]
                 ~resolve:(fun _ (p : proof_refuted_view) -> p.reason)
             ]
@@ -3261,8 +3266,8 @@ let entity_graph : entity_graph_types =
         | Goal_verification.Proof_refuted verdict ->
             let reason =
               match verdict.outcome with
-              | Goal_verification.Refuted { reason } -> reason
-              | Goal_verification.Proven -> ""
+              | Goal_verification.Refuted { reason } -> Some reason
+              | Goal_verification.Proven -> None
             in
             Some (hist_as_refuted { verdict; reason })
         | Goal_verification.Human_confirmed (verdict, confirmation) ->
@@ -3311,8 +3316,8 @@ let entity_graph : entity_graph_types =
              | Goal_verification.Proof_refuted verdict ->
                  let reason =
                    match verdict.outcome with
-                   | Goal_verification.Refuted { reason } -> reason
-                   | Goal_verification.Proven -> ""
+                   | Goal_verification.Refuted { reason } -> Some reason
+                   | Goal_verification.Proven -> None
                  in
                  comp_as_refuted { verdict; reason }
              | Goal_verification.Human_confirmed (verdict, confirmation) ->
@@ -3462,7 +3467,8 @@ let entity_graph : entity_graph_types =
                     (fun lookup ->
                       match lookup g with
                       | Activity_observed obs -> activity_as_observed obs
-                      | Activity_unavailable -> activity_as_unavailable ())
+                      | Activity_unavailable detail ->
+                          activity_as_unavailable detail)
                     (Lazy.force live.goal_activity_lookup))
             ; Schema.io_field "tasks"
                 ~typ:
@@ -5431,7 +5437,7 @@ type harness_calibration_stats = {
   hcs_labeled_count : int;
   hcs_false_positive_count : int;
   hcs_false_negative_count : int;
-  hcs_agreement_rate : float;
+  hcs_agreement_rate : float option;
   hcs_fallback_count : int;
   hcs_verdicts_with_generator_runtime : int;
   hcs_distinct_runtime_count : int;
@@ -5445,7 +5451,7 @@ type harness_health_overview = {
   hho_evaluator_status : harness_rail_status;
   hho_last_signal_at : float option;
   hho_stale_at : float option;
-  hho_fallback_ratio : float;
+  hho_fallback_ratio : float option;
 }
 
 type harness_verdict_row = {
@@ -5716,8 +5722,8 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
   in
   let labeled_total = false_pos + false_neg + agree in
   let agreement_rate =
-    if labeled_total = 0 then 0.0
-    else float_of_int agree /. float_of_int labeled_total
+    if labeled_total = 0 then None
+    else Some (float_of_int agree /. float_of_int labeled_total)
   in
   let distinct_runtime_rate =
     if verdicts_with_generator = 0 then None
@@ -5874,7 +5880,8 @@ let load_harness_health_snapshot ?since ?until ~base_path () :
         Option.map
           (fun ts -> ts +. harness_evaluator_stale_after_s)
           verdict_last;
-      hho_fallback_ratio = fallback_ratio;
+      hho_fallback_ratio =
+        (if calibration.hcs_total_verdicts = 0 then None else Some fallback_ratio);
     }
   in
   let recent_verdicts =
@@ -6035,7 +6042,7 @@ let harness_calibration_stats_typ =
           ~resolve:(fun _ (c : harness_calibration_stats) ->
             c.hcs_false_negative_count)
       ; Schema.field "agreementRate"
-          ~typ:(Schema.non_null Schema.float)
+          ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (c : harness_calibration_stats) ->
             c.hcs_agreement_rate)
@@ -6093,7 +6100,7 @@ let harness_health_overview_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (o : harness_health_overview) -> o.hho_stale_at)
       ; Schema.field "fallbackRatio"
-          ~typ:(Schema.non_null Schema.float)
+          ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (o : harness_health_overview) -> o.hho_fallback_ratio)
       ]

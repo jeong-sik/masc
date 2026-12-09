@@ -2507,7 +2507,7 @@ type harness_calibration = {
   labeled_count : int;
   false_positive_count : int;
   false_negative_count : int;
-  agreement_rate : float;
+  agreement_rate : float option;
   fallback_count : int;
   distinct_runtime_count : int;
   verdicts_with_generator_runtime : int;
@@ -2520,7 +2520,7 @@ type harness_health = {
   generated_at : float;
   scope_note : string;
   evaluator_status : string;
-  fallback_ratio : float;
+  fallback_ratio : float option;
   last_signal_at : float option;
   calibration : harness_calibration;
   recent_verdicts : harness_verdict_row list;
@@ -2624,14 +2624,14 @@ let decode_harness_health json =
   let* generated_at = require_finite_float "generatedAt" snap.generated_at in
   let ov = snap.overview in
   let* fallback_ratio =
-    require_finite_float "overview.fallbackRatio" ov.fallback_ratio
+    require_optional_finite_float "overview.fallbackRatio" ov.fallback_ratio
   in
   let* last_signal_at =
     require_optional_finite_float "overview.lastSignalAt" ov.last_signal_at
   in
   let cal = snap.calibration in
   let* agreement_rate =
-    require_finite_float "calibration.agreementRate" cal.agreement_rate
+    require_optional_finite_float "calibration.agreementRate" cal.agreement_rate
   in
   let* distinct_runtime_rate =
     require_optional_finite_float "calibration.distinctRuntimeRate"

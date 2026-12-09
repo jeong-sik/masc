@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c7cab0755c1c6c2e7ed82d7b99537045>>
+ * @generated SignedSource<<f78aba169d24c88cf6830babd47382ed>>
  * @lightSyntaxTransform
  */
 
@@ -18,6 +18,7 @@ export type GoalsTabWorkGoal_goal$data = {
     readonly stagnationSeconds: number;
   } | {
     readonly __typename: "GoalActivityUnavailable";
+    readonly detail: string;
     readonly unavailable: boolean;
   } | {
     // This will never be '%other', but we need some
@@ -63,6 +64,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabWorkGoal_goal"
 };
 
-(node as any).hash = "45f538477a70f62fdec118dde0fee954";
+(node as any).hash = "de9f9125287951e8dabf08897b26b1e2";
 
 export default node;

@@ -29,7 +29,7 @@ type harness_verdict_decision = [
 
 type harness_health_overview = {
   evaluator_status <json name="evaluatorStatus"> : harness_rail_status;
-  fallback_ratio <json name="fallbackRatio"> : float;
+  fallback_ratio <json name="fallbackRatio"> : float nullable;
   last_signal_at <json name="lastSignalAt"> : float nullable;
 }
 
@@ -40,7 +40,7 @@ type harness_calibration_stats = {
   labeled_count <json name="labeledCount"> : int;
   false_positive_count <json name="falsePositiveCount"> : int;
   false_negative_count <json name="falseNegativeCount"> : int;
-  agreement_rate <json name="agreementRate"> : float;
+  agreement_rate <json name="agreementRate"> : float nullable;
   fallback_count <json name="fallbackCount"> : int;
   distinct_runtime_count <json name="distinctRuntimeCount"> : int;
   verdicts_with_generator_runtime <json name="verdictsWithGeneratorRuntime"> : int;

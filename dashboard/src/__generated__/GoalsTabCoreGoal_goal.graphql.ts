@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c59f22ef7fc2602a008e8be54e78b476>>
+ * @generated SignedSource<<29478704af965e4525c9ecbac16170c9>>
  * @lightSyntaxTransform
  */
 
@@ -162,7 +162,7 @@ export type GoalsTabCoreGoal_goal$data = {
       };
     } | {
       readonly __typename: "GoalProofRefuted";
-      readonly reason: string;
+      readonly reason: string | null | undefined;
       readonly verdict: {
         readonly actor: string;
         readonly criterion: {
@@ -286,7 +286,7 @@ export type GoalsTabCoreGoal_goal$data = {
         };
       } | {
         readonly __typename: "GoalProofRefuted";
-        readonly reason: string;
+        readonly reason: string | null | undefined;
         readonly verdict: {
           readonly actor: string;
           readonly criterion: {

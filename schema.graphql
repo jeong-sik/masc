@@ -156,6 +156,7 @@ enum GoalActivitySource {
 
 type GoalActivityUnavailable {
   unavailable: Boolean!
+  detail: String!
 }
 
 type GoalCompletionIdle {
@@ -309,7 +310,7 @@ type GoalProofProven {
 
 type GoalProofRefuted {
   verdict: GoalProofVerdict!
-  reason: String!
+  reason: String
 }
 
 type GoalProofVerdict {
@@ -504,7 +505,7 @@ type HarnessCalibrationStats {
   labeledCount: Int!
   falsePositiveCount: Int!
   falseNegativeCount: Int!
-  agreementRate: Float!
+  agreementRate: Float
   fallbackCount: Int!
   verdictsWithGeneratorRuntime: Int!
   distinctRuntimeCount: Int!
@@ -529,7 +530,7 @@ type HarnessHealthOverview {
   evaluatorStatus: HarnessRailStatus!
   lastSignalAt: Float
   staleAt: Float
-  fallbackRatio: Float!
+  fallbackRatio: Float
 }
 
 type HarnessHealthSnapshot {

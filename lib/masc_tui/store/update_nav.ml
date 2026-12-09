@@ -6003,14 +6003,24 @@ let harness_verdict_detail_lines ~width (m : Model.t) : styled_line list =
   | Some hh ->
       let c = hh.calibration in
       push ~tone:Line_section "Evaluator Calibration";
+      let fallback_text =
+        match hh.fallback_ratio with
+        | Some ratio -> Printf.sprintf "%.1f%%" (ratio *. 100.0)
+        | None -> "n/a"
+      in
+      let agreement_text =
+        match c.agreement_rate with
+        | Some rate -> Printf.sprintf "%.1f%%" (rate *. 100.0)
+        | None -> "n/a"
+      in
       push
-        (Printf.sprintf "Evaluator at sample: %s · Fallback ratio: %.1f%%"
-           hh.evaluator_status (hh.fallback_ratio *. 100.0));
+        (Printf.sprintf "Evaluator at sample: %s · Fallback ratio: %s"
+           hh.evaluator_status fallback_text);
       push
         (Printf.sprintf
-           "Verdicts: %d (approve=%d reject=%d labeled=%d) · Agreement: %.1f%%"
+           "Verdicts: %d (approve=%d reject=%d labeled=%d) · Agreement: %s"
            c.total_verdicts c.approve_count c.reject_count c.labeled_count
-           (c.agreement_rate *. 100.0));
+           agreement_text);
       push
         (Printf.sprintf "FP=%d · FN=%d · Fallbacks=%d · Calibration unreadable=%d"
            c.false_positive_count c.false_negative_count c.fallback_count

@@ -39,7 +39,11 @@ function mapWorkGoal(overrides: Partial<RelayGoalWorkFieldsShape> = {}) {
     linkedTaskSummary: { total: 0 },
     tasks: [],
     pendingApprovalCount: 0,
-    activity: { __typename: 'GoalActivityUnavailable', unavailable: true },
+    activity: {
+      __typename: 'GoalActivityUnavailable',
+      unavailable: true,
+      detail: 'No timestamp candidate parsed for this goal',
+    },
     ...overrides,
   })
 }
@@ -113,8 +117,17 @@ describe('Work › Relay Goals fields', () => {
   })
 
   it('keeps a server that found no activity apart from core-only degraded goals', () => {
-    const none = mapWorkGoal({ activity: { __typename: 'GoalActivityUnavailable', unavailable: true } })
-    expect(none.activity).toEqual({ kind: 'unavailable' })
+    const none = mapWorkGoal({
+      activity: {
+        __typename: 'GoalActivityUnavailable',
+        unavailable: true,
+        detail: 'No timestamp candidate parsed for this goal',
+      },
+    })
+    expect(none.activity).toEqual({
+      kind: 'unavailable',
+      detail: 'No timestamp candidate parsed for this goal',
+    })
     const coreOnly = mapRelayGoalToItem(relayCoreGoal)
     expect(coreOnly.activity).toEqual({ kind: 'unknown' })
     expect(coreOnly.pendingApprovalCount).toBeNull()

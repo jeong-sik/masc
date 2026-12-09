@@ -151,7 +151,7 @@ function makeGoal(id: string, title: string, phase: GoalItem['phase'] = 'Executi
     linkedTaskCount: observedAbsent(),
     linkedTasks: [],
     pendingApprovalCount: null,
-    activity: { kind: 'unavailable' },
+    activity: { kind: 'unavailable', detail: null },
     createdAt: null,
     updatedAt: null,
   }

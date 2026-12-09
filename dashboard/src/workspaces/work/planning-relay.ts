@@ -281,7 +281,7 @@ export type RelayHistoricalCompletionShape =
   | {
       readonly __typename: 'GoalProofRefuted'
       readonly verdict: RelayVerdictShape
-      readonly reason: string
+      readonly reason: string | null | undefined
     }
   | {
       readonly __typename: 'GoalHumanConfirmed'
@@ -351,7 +351,7 @@ function mapHistoricalCompletion(
         actor: refuted.verdict.actor,
         evidence: refuted.verdict.evidence,
         recordedAt: refuted.verdict.recordedAt,
-        reason: refuted.reason,
+        reason: refuted.reason ?? null,
       }
     }
     default:
@@ -536,12 +536,17 @@ export type RelayGoalActivityShape =
       readonly lastActivityAt: string
       readonly stagnationSeconds: number
     }
-  | { readonly __typename: 'GoalActivityUnavailable'; readonly unavailable: boolean }
+  | {
+      readonly __typename: 'GoalActivityUnavailable'
+      readonly unavailable: boolean
+      readonly detail?: string | null | undefined
+    }
   | { readonly __typename: string }
 
 export function mapRelayGoalActivity(raw: RelayGoalActivityShape): GoalActivity {
   if (raw.__typename === 'GoalActivityUnavailable') {
-    return { kind: 'unavailable' }
+    const detail = (raw as { readonly detail?: string | null | undefined }).detail
+    return { kind: 'unavailable', detail: detail ?? null }
   }
   if (raw.__typename === 'GoalActivityObserved') {
     const obs = raw as {

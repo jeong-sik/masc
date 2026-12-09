@@ -99,10 +99,14 @@ function goal(id: string, parts: { readonly verification?: Fixture }): Fixture {
       goalId: id,
       completion: { __typename: 'GoalCompletionIdle', idle: true },
     },
-    linkedTaskCount: 0,
-    linkedTasks: [],
+    linkedTaskSummary: { total: 0 },
+    tasks: [],
     pendingApprovalCount: 0,
-    activity: { __typename: 'GoalActivityUnavailable', unavailable: true },
+    activity: {
+      __typename: 'GoalActivityUnavailable',
+      unavailable: true,
+      detail: 'No timestamp candidate parsed for this goal',
+    },
     measurement: { __typename: 'GoalMeasurementNotRecorded', criterionRevision: revision },
   }
 }

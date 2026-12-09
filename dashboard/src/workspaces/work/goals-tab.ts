@@ -411,6 +411,7 @@ const goalsTabWorkGoalFragment = graphql`
       }
       ... on GoalActivityUnavailable {
         unavailable
+        detail
       }
     }
   }
@@ -1588,7 +1589,7 @@ export function GoalsTab(props: GoalsTabProps) {
                 </div>
                 ${canReadVerificationList && selectedDetailRef && html`<${GoalProofRun} goal=${selectedDetailRef} />`}
                 <${MarkdownContent} class="wk-prose" text=${proof.evidence} />
-                ${proof.state === 'refuted' && html`<${MarkdownContent} class="wk-notice" text=${proof.reason} />`}
+                ${proof.state === 'refuted' && proof.reason && html`<${MarkdownContent} class="wk-notice" text=${proof.reason} />`}
               </div>
             </details>
           `}

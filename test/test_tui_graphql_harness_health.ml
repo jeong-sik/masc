@@ -193,8 +193,8 @@ let test_live_harness_health_roundtrip () =
           (Wire_work.decode_harness_health (Yojson.Safe.from_string resp.body))
       in
       Alcotest.(check string) "status healthy" "healthy" snap.evaluator_status;
-      Alcotest.(check (float 1e-6)) "fallback_ratio" (1.0 /. 3.0)
-        snap.fallback_ratio;
+      Alcotest.(check (option (float 1e-6))) "fallback_ratio"
+        (Some (1.0 /. 3.0)) snap.fallback_ratio;
       Alcotest.(check int) "total_verdicts" 3 snap.calibration.total_verdicts;
       Alcotest.(check int) "approve_count" 2 snap.calibration.approve_count;
       Alcotest.(check int) "reject_count" 1 snap.calibration.reject_count;

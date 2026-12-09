@@ -105,7 +105,11 @@ function gqlGoal(opts: {
     linkedTaskSummary: { total: linkedTasks.length },
     tasks: linkedTasks.map((t) => ({ id: btoa(`Task:${t.taskId}`), ...t })),
     pendingApprovalCount: opts.pendingApprovalCount ?? 0,
-    activity: opts.activity ?? { __typename: 'GoalActivityUnavailable', unavailable: true },
+    activity: opts.activity ?? {
+      __typename: 'GoalActivityUnavailable',
+      unavailable: true,
+      detail: 'No timestamp candidate parsed for this goal',
+    },
     measurement: opts.measurement ?? { __typename: 'GoalMeasurementNotRecorded', criterionRevision },
   }
 }

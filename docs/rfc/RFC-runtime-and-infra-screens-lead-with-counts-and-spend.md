@@ -42,7 +42,7 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
   - 토큰을 얼마나 쓰고 있나.
   - 지금 요청이 몇 개 돌고 있나.
   - Infra 가 손을 써야 하는 상태인가.
-- 토큰 숫자는 틀리다. 런타임별 기록은 Agent Core 턴의 마지막 요청만 센다(§1.2). 시간 버킷에는 토큰 합계가 없다(§1.3).
+- 토큰 숫자는 틀리다. 런타임별 기록은 Agent Core 턴의 마지막 요청만 센다(§1.1). 시간 버킷에는 토큰 합계가 없다(§1.2).
 - 이 RFC 는 네 가지를 정한다.
   1. **D1** 런타임별 기록은 attempt 행을 그 런타임으로 센다. 토큰과 캐시는 모든 읽기로 한 번씩 세고, 턴 수·성공·오류·지연·비용은 decision 으로 센다.
   2. **D2** 버킷에 입력·캐시 읽기·출력 토큰 합계를 싣는다. 런타임별 기록에 1시간 버킷을 붙인다.
@@ -51,7 +51,7 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
 
 ## 1. 지금 무엇이 틀리나
 
-### 1.2 런타임별 기록이 Agent Core 턴의 마지막 요청만 센다 (#57313)
+### 1.1 런타임별 기록이 Agent Core 턴의 마지막 요청만 센다 (#57313)
 
 장부에 쓰는 쪽:
 - 성공한 턴: `Keeper_turn_spend.resolve_turn`(`lib/keeper/keeper_turn_spend.ml:269`)이 마지막 시도의 마지막 읽기를 턴 읽기로 고른다.
@@ -83,7 +83,7 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
 
 모델별 기록(Efficiency 탭)은 같은 행을 이름이 가려진 `runtime` 칸 하나로 묶는다. attempt 행의 `model` 이 `runtime_lane_label` 이라서다(`lib/keeper/keeper_hooks_agent_core_response_metrics.ml:59`). 이 RFC 는 이것을 고치지 않는다(§7).
 
-### 1.3 시간 버킷에 토큰이 없다
+### 1.2 시간 버킷에 토큰이 없다
 
 - `bucket_metric`(`lib/model_inference_metrics/model_inference_metrics_entry.ml:56`)은 턴 수·성공·오류·지연·비용·캐시 비율을 싣는다. 토큰은 캐시를 함께 보고한 행의 입력·캐시 읽기 합(`b_cached_input`)뿐이다. 캐시를 보고하지 않은 행의 입력과 모든 출력은 버킷에 없다.
 - TUI 버킷 디코더는 이미 `input_tokens`·`output_tokens`·`cache_read_tokens` 를 읽는다(`lib/masc_tui/protocol/wire_runtime.ml:1208`). 서버가 이 필드를 보내지 않아 늘 비어 있다.
@@ -91,7 +91,7 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
 - Efficiency 의 「Token Velocity」 그래프는 이름과 달리 버킷당 요청 수를 그린다.
 - 그래서 시간당 토큰 소비를 어느 화면도 보일 수 없다.
 
-### 1.4 슬롯은 런타임마다 되풀이된다
+### 1.3 슬롯은 런타임마다 되풀이된다
 
 - `runtime_admission_json`(`lib/server/server_dashboard_http_runtime_info.ml:1589`)은 Agent Core 런타임마다 scheduler snapshot 을 싣는다. 같은 scheduler 를 쓰는 런타임은 같은 숫자를 되풀이한다.
 - 어느 런타임끼리 scheduler 를 함께 쓰는지는 싣지 않는다. 화면이 제공사 이름이나 같은 숫자로 묶으면 추측이 된다.
@@ -99,7 +99,7 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
   - `admission_account` 를 선언하면 URL 과 키에 상관없이 그 계정 이름이 풀을 정한다(`packages/agent_core/lib/llm_provider/provider_admission_state.ml:16`).
 - 대시보드가 받는 선언 `api_declaration`(`lib/runtime/runtime_account_access.ml:995`)은 키를 지운 사본이다. 이것으로 `Provider_admission.same_endpoint` 를 부르면 키가 다른 런타임도 같은 풀로 나온다.
 
-### 1.5 Infra 세 탭
+### 1.4 Infra 세 탭
 
 - Sandboxes:
   - 원시 코드(`observation_only`, `low_disk_space`, `apple_container · net:inherit`), 마운트 경로, epoch 초가 본 화면에 그대로 보인다.
@@ -117,10 +117,8 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
 
 ### 2.1 다른 제품
 
-- **한도:** Claude 앱과 Claude Code 는 창마다 막대 하나와 리셋 시각을 보인다(5시간 세션, 주간 한도) [1][2].
 - **사용량:**
   - OpenAI 사용량 대시보드는 막대와 선을 바꿔 가며 1일·1시간·1분 버킷으로 본다. 캐시 입력은 따로 된 계열이다 [3].
-  - Anthropic Console 은 분당 입력 토큰의 시간별 최댓값을 분당 한도와 같이 그린다 [4].
 - **캐시:** Claude 는 「입력의 몇 %가 캐시」를 한 줄 문장으로 보인다 [1][2].
 - **도넛:** Datadog 만 모델별 비중에 도넛을 쓴다 [5]. 한도나 캐시를 도넛으로 그린 제품은 찾지 못했다.
 
@@ -145,7 +143,7 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
   - `backend_openai_parse.ml` 은 캐시 필드 셋 중 하나만 읽는다.
   - Gemini 경로는 캐시를 더하지 않는다.
 - 히트율은 `캐시 읽기 ÷ 입력` 이고, 캐시를 함께 보고한 행끼리만 짝지어 계산한다(`cached_input_of_entries`).
-- 계산식은 맞다. 틀린 것은 대상이다(§1.2).
+- 계산식은 맞다. 틀린 것은 대상이다(§1.1).
 
 ### 2.4 버킷 단위
 
@@ -154,7 +152,7 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
   - 1시간: 최대 168개 = 7일
   - 1일: 최대 31개
 - 분당 속도는 분당 한도 옆에 둘 때 쓸모 있다. 구독 계정의 창은 % 만 알려 주니, 토큰 수로 「남은 양」을 만들 수 없다.
-- 그래서 24시간은 시간당 막대로 그리고, 분당 값은 툴팁의 평균으로만 둔다.
+- 그래서 서버 버킷은 1시간이다(D2). 분당 속도는 분당 한도를 선언한 런타임이 생긴 뒤에 쓴다(§7).
 
 ### 출처
 

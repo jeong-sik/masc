@@ -3690,13 +3690,12 @@ let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
      not end within 60 s" alone could not say whether [--version] or [purge]
      was the run that had not ended. *)
   let running = ref "--version" in
-  let began = ref 0.0 in
   let before = ref "" in
+  let began = Eio.Time.now clock in
   try
     with_idle_timeout clock timeout_s (fun () ->
-      began := Eio.Time.now clock;
       let printed = run [ cli_path; "--version" ] in
-      let version_took = Eio.Time.now clock -. !began in
+      let version_took = Eio.Time.now clock -. began in
       match cli_version printed with
       | None ->
         Project_not_purged
@@ -3731,7 +3730,11 @@ let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
     exn -> raise exn
   | Idle_timeout seconds ->
     Project_not_purged
-      (Printf.sprintf "claude %s did not end within %.0f s%s" !running seconds !before)
+      (Printf.sprintf
+         "claude %s did not end within the %.0f s budget%s"
+         !running
+         seconds
+         !before)
   | Eio.Exn.Io (Eio.Process.E (Eio.Process.Executable_not_found executable), _) ->
     Project_not_purged (Printf.sprintf "executable %S was not found" executable)
   | Eio.Exn.Io (Eio.Process.E (Eio.Process.Child_error status), _) ->

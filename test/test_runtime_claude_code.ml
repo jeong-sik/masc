@@ -1202,6 +1202,67 @@ let test_failed_purge_reports_only_purge_stderr () =
       check bool ("--version's stderr is not: " ^ detail) false (has "version-warning"))
 ;;
 
+(* The budget is one for [--version] and [purge] together, and the detail of a
+   run that outlived it names the run still going (#58132). Each stand-in ends
+   one run and outlives the budget on the other. [sleep] ends by itself, so a
+   stand-in that outlives the budget on purpose leaves nothing behind for
+   long. *)
+let purge_with_stand_in ~timeout_s ~script =
+  let path = Filename.temp_file "masc-claude-purge-timeout-" ".sh" in
+  Fun.protect
+    ~finally:(fun () -> Sys.remove path)
+    (fun () ->
+      Out_channel.with_open_bin path (fun output ->
+        output_string output "#!/bin/sh\n";
+        output_string output script);
+      Unix.chmod path 0o700;
+      Eio_main.run (fun env ->
+        Runtime_claude_code.purge_project
+          ~mgr:(Eio.Stdenv.process_mgr env)
+          ~clock:(Eio.Stdenv.clock env)
+          ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
+          ~account:(fixture_account ())
+          ~cli_path:path
+          ~timeout_s
+          ~project:"/tmp/masc-purge-fixture-project"))
+;;
+
+let test_purge_timeout_detail_names_a_version_run_that_did_not_end () =
+  match purge_with_stand_in ~timeout_s:2.0 ~script:"exec sleep 8\n" with
+  | Runtime_claude_code.Project_purged -> fail "a CLI that never ended was reported as purged"
+  | Runtime_claude_code.Project_not_purged detail ->
+    check string
+      "the run still going is named"
+      "claude --version did not end within the 2 s budget"
+      detail
+;;
+
+let test_purge_timeout_detail_names_a_purge_run_that_did_not_end () =
+  let script =
+    "case \"$1\" in --version) echo '2.1.322 (Claude Code)'; exit 0 ;; esac\nexec sleep 12\n"
+  in
+  match purge_with_stand_in ~timeout_s:4.0 ~script with
+  | Runtime_claude_code.Project_purged -> fail "a CLI that never ended was reported as purged"
+  | Runtime_claude_code.Project_not_purged detail ->
+    (* How long [--version] took is a measurement, so only its frame is
+       pinned. *)
+    let prefix =
+      "claude purge did not end within the 4 s budget (--version ended "
+    in
+    let suffix = " s in)" in
+    let between =
+      String.length detail - String.length prefix - String.length suffix
+    in
+    check bool
+      ("the run still going is named: " ^ detail)
+      true
+      (Astring.String.is_prefix ~affix:prefix detail);
+    check bool
+      ("the run before it is timed: " ^ detail)
+      true
+      (Astring.String.is_suffix ~affix:suffix detail && between > 0)
+;;
+
 let rate_limit_rejected =
   {|{"type":"rate_limit_event","session_id":"__SESSION__","uuid":"limit-1","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day","resetsAt":1786356000,"overageStatus":"rejected","overageDisabledReason":"org_level_disabled_until"}}|}
 ;;
@@ -5415,6 +5476,14 @@ let () =
             "a failed purge reports only purge's stderr"
             `Quick
             test_failed_purge_reports_only_purge_stderr
+        ; test_case
+            "a purge timeout names a version run that did not end"
+            `Quick
+            test_purge_timeout_detail_names_a_version_run_that_did_not_end
+        ; test_case
+            "a purge timeout names a purge run that did not end"
+            `Quick
+            test_purge_timeout_detail_names_a_purge_run_that_did_not_end
         ] )
     ; ( "terminal"
       , [ test_case

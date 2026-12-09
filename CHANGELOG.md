@@ -1,5 +1,204 @@
 ## [Unreleased]
 
+## [0.83.56] - 2026-12-09
+
+### Upgrade notes
+
+- A `[models.<id>]` row in runtime.toml that still has `turn-timeout-s` is refused at load as an unknown model key, so the runtime table does not load. Delete every `turn-timeout-s` line before restarting into this build. The previous build reads a row without the key as the 300 s adapter default, so the lines can be deleted before the upgrade (#58056).
+- The server no longer reads `MASC_REPO_SYNC_INTERVAL_SEC`. Set
+  `[maintenance] repo_sync_interval_sec` in the workspace runtime.toml instead
+  (#58093, #57307).
+- The old variable treated a value of 0 or below as 300 seconds. The
+  runtime.toml key refuses a value below 1 second instead, and the server does
+  not start, so check the value before moving it over (#58093).
+- A boolean environment variable for the memory-related Keeper knobs now fails with `Config_error` (`invalid bool for <name>: <value>`) when its value is not one of `1`, `true`, `yes`, `on`, `enabled`, `0`, `false`, `no`, `off` or `disabled` (case-insensitive) (#58094).
+
+### Fresh state required
+
+- One hard cut covers the Board-attention stack (RFC board-attention-failure-reaches-the-keeper D4), and no reader, converter or requeue path for the earlier rows of its three stored shapes remains. The Board-attention partition ledger moves to schema 8 (each walk's visits, #57774) and the candidate ledger to schema 9 (`judgment_failed`, the `consumed` resolutions and `author`, #57839, #57885); the deploy preflight refuses a candidate ledger that still holds an earlier row. A Board-attention event carries its `admission` (#57884), so every store that embeds the Keeper event-queue stimulus wire moves a generation: the queue state is `keeper.event_queue.state.v24` with the WAL `masc.keeper_event_queue.transition.v13` in `event-queue-transitions-v13.jsonl`, paused-work dispositions are `v9`, paused-work operator requests are `masc.keeper.paused-work.operator-request.v6`, and the reaction ledger is `v10`. Before installing, on the old build: list the quarantined candidate ids, requeue each once with `masc_operator_board_attention_quarantine_requeue` (this stack removes it, #57765), and read each id's last ledger line again against the list; wait until no partition is `Running`, stop the server, and confirm that no candidate's last line is `judged` and no partition's is `completed` (otherwise start the old build again and let it drain). With the server stopped, count what the cut discards and record the counts on issue #54497. For each Keeper, the candidates by their last row are `jq -s -r 'group_by(.candidate_id) | map(last.status.kind) | group_by(.) | map("\(.[0]) \(length)") | .[]' <base-path>/.masc/board_attention_candidates/<keeper>.jsonl`, where `quarantined` failed again and `pending`, `judged`, `requeue_requested` and `requeued` are not finished (both are discarded; `consumed` was judged); the partitions by their last row are the same command over `<base-path>/.masc/board_attention_partitions/<keeper>.jsonl` with `group_by(.partition_id) | map(last.state.kind)`, where `ready` and `running` are discarded before a judgment; and the queued events are `jq '.pending | length' <base-path>/.masc/keepers/<keeper>/event-queue-v19.json`, all discarded. Then move `<base-path>/.masc/board_attention_candidates/`, `<base-path>/.masc/board_attention_partitions/` and `<base-path>/.masc/paused-work-dispositions-v8/` aside, delete `<base-path>/.masc/keepers/*/event-queue-v19.json`, `<base-path>/.masc/keepers/*/event-queue-transitions-v12.jsonl` and `<base-path>/.masc/keepers/*/reaction-ledger/v9/`, and install (#57968).
+
+### Added
+
+- The operator sees each Keeper's Board-attention judging as counts, read only: roots waiting for their lane (`waiting`: count and the oldest root's `created_at`), judgment failures the candidate ledger still holds (`failed`: count and latest `failed_at`), and roots masc blocked on its own record, per reason (`held`). The operator snapshot carries it as `board_attention_status`, and `GET /api/v1/keepers/<name>/board-attention/status` returns one Keeper's row to a caller the Keeper access check lets read that Keeper's private state, as for the Keeper's other reads. A ledger that cannot be read, or holds rows that do not decode, appears under `errors` and makes the snapshot partial; such a Keeper is never shown as zero (#57964).
+- The TUI Keeper **Work & Sandbox** tab shows that Keeper's Board-attention judging as counts, read from `GET /api/v1/keepers/<name>/board-attention/status`: roots waiting for their lane with the oldest, judgment failures with the latest, and roots held on masc's own record failure per reason. A ledger the server could not read is shown as an error line, never as zero, and a request for the counts that failed is shown as a failed read; until the counts arrive the section says it is reading. The view is read only (#57965).
+- `[transport] h1_read_buffer_size` in `runtime.toml`, read from the file only,
+  in `[4096, 1048576]`; the runtime.toml this build carries sets 16384. The
+  request line, and each header line, must fit in it (#58048).
+- GraphQL: a Goal proof verdict links to the verifier review run that produced
+  it through `GoalProofVerdict.verificationRun`. The field is null once the
+  verification-run registry has dropped the run, and after a restart until
+  the verifier publishes a run that was still running. `Goal.verificationRuns`
+  pages through one Goal's review runs, newest first. `GoalVerificationReviewRun`
+  implements `Node`, so `node(id:)` reads a run again (#58070).
+- A Lanes card lists the Patchbay patches that touch it, with their on/off
+  state and kind, and opens one on the rack. The rack head lists the lanes the
+  open patch touches and opens their cards. A patch touches a lane when a cable
+  end or a mounted module is exactly a Keeper, a group or an Add-on module of
+  that card. The list reads only those patch fields, with
+  `LanesPatchLinksQuery`, and says so when it could not read the patch list or
+  the server refused patch files (#58079).
+- The Lanes address names the saved patch open on the rack
+  (`#/lanes?view=patchbay&patch=<id>`), so going back, reloading or sharing the
+  link opens that patch again (#58079).
+- Keeper: a Keeper that belongs to a group reads the group's instructions in
+  its System prompt, right behind its own role text. A Keeper in no group, or
+  in a group with blank instructions, gets the same System as before. A group
+  file that is missing or cannot be read leaves the block out and the turn
+  runs (#58091).
+- The Patchbay rack header has a 전체화면 button that shows the rack alone over
+  the whole window; the same button or Esc leaves it (#58104).
+- Pressing a member in a Patchbay group card opens a card with what that
+  Keeper is doing, the situation line the Lanes list gives for it, where it
+  runs, and the cables of the open patch that end at its group (#58106).
+
+### Changed
+
+- Board attention judges a candidate with one walk over its lane's slots, HTTP and CLI alike, and records each visit and move in the partition ledger (schema 8; the stack's `Fresh state required` entry covers the reset) (#57774).
+- A Board-attention walk that judged nothing takes one of three typed ways: every passed slot rested and the candidate waits `Ready`, a failure that can be about the input leaves the candidate `Judgment_failed` with its last visit and the root `Failed`, and masc's own record failure leaves the root `Blocked` with the candidate unchanged; quarantine and operator requeue are gone (candidate schema 9; the stack's `Fresh state required` entry covers the reset) (#57839).
+- A Board-attention event in the Keeper event queue carries its `admission`, `judged_relevant` or `judgment_failed`, and the event identity includes it (the stack's `Fresh state required` entry covers the reset) (#57884).
+- A Board-attention judgment that failed on a cause that can be about the input reaches its Keeper once as a fact: the event carries `admission = judgment_failed` at the urgency the heartbeat laws give an unaddressed Board event from the system, nothing wakes the owner for it, the candidate is consumed as `failure_enqueued_to_keeper_lane`, and the root settles. A Keeper-written event's failure is not forwarded (`keeper_authored_not_forwarded`) and a parent no Keeper may discover sends nothing (`parent_not_discoverable`); a queue that refuses the fact leaves the failure with its delivery evidence, a parent post that cannot be read leaves it untouched, and the next drain puts it in. When the drain that leaves it waiting otherwise ends idle, it logs `outcome=failure_delivery_waiting` and arms the worker's maintenance-pulse wake, so a quiet Board still brings the retry; a drain that ends deferred to the lane or retrying later logs that outcome and its own wake brings the next drain (candidate schema 9; the stack's `Fresh state required` entry covers the reset) (#57885).
+- A Board event records how it reached the Keeper: `Addressed` (a recipient, broadcast or thread participant, no judgment), `Judged_relevant` (the relevance judgment chose this Keeper), or `Unjudged` (the judgment failed and the event came without one). Only Board event kinds carry the mark. In the Keeper's context only an `Unjudged` Board Activity row shows it, as one extra fact, `relevance: judgment failed; delivered without one`, with no cause; `Addressed` and `Judged_relevant` rows read as before (#57967).
+- Every reader of a private JSONL scan (the turn log, the Librarian log, archive and unit content reads, the memory formation log-line read and the memory receipt lookup) hands the scan a decode for one row, so their rows decode in the same chunks, larger chunks in the CPU pool, and the scan that returned raw rows is gone (#58032).
+- The Patchbay jack connection prompts and two add-on chain presets say 그룹 (group) where they said 팀 (team) for the Keeper group, which is the name the code, the GraphQL schema and the Keepers tab already use (#58034).
+- The Lanes tab names the Keeper group a group: the group flow lane title, the group filter chips and the pipeline zone no longer use the word for team (#58035).
+- The Patchbay rack, its presets and its walkthrough say 그룹 (group) where they said 팀 (team) for the Keeper group. Buttons, zone and port labels follow the name the code and the Keepers tab already use, and the example groups a preset or the walkthrough creates are now named 구현 그룹, 리뷰 그룹 and so on. Group ids are unchanged, so a group that already exists keeps its stored name (#58036).
+- `Graphql_api.handle_query` and `handle_request` take a required `~caller`. A GraphQL context without a caller used to pass every field permission and Patchbay check as the operator; it can no longer be built. `/graphql` refuses a request that reaches it without a bound caller with the auth gate's 401 instead of running it (#58055).
+- A Fusion preset group's `timeout_s` (and a judge's) now bounds the whole official-client call, from spawn to answer, by cancelling it, as it already did on ACP and as `body_timeout_s` does on Agent Core. Before, on Claude Code and Codex it bounded only the silence between stream messages (#58056).
+- The HTTP personal Keeper turn bounds only the client's admission, by 120 s; its `silent` refusal (504) now says the client did not take the turn within that time (#58056).
+- The TUI waits for the answer of a personal Keeper turn with no window of its own. Before, it gave up after 130 s even when the turn was still running on the server (#58056).
+- The capability probe (`keeper_capability_probe_cli`) cancels an official-client probe turn after the runtime's admission bound (300 s for Claude Code and Codex) and reports `Provider_rejected`, instead of reading the model's turn timeout (#58056).
+- A Codex `Timeout` after the `turn/start` write now comes only from an admission-bounded stdin write or callback (#58056).
+- Key registration and CLI login leave Quotas: a member registers a provider key or starts a CLI login under Account, Provider accounts (`/account/providers`), and an Admin manages host provider keys in Settings above Providers & Models (#58057).
+- Re-auth is offered only for an account connected through a login; a key account is removed and connected anew instead (#58057).
+- Deleting a Keeper also removes the `[exec.ssh.endpoints.<name>]` entry its `remote_endpoint` names from `runtime.toml`, in the save that removes its runtime assignment, when no other Keeper's declaration names that entry, the entry declares `private_home = true`, and no other entry reaches the same account. Otherwise the entry stays and the deletion still completes; the server log line `Keeper runtime configuration cleanup: keeper=<name> ...` says which. The remote account, the Keeper's remote folder and the key files under `.masc/ssh/` are left as they are (#58059).
+- A `wake = "carry"` cable's receipt is now delivered at the target Keeper's next turn boundary instead of only accumulating in `patchbay-carry/<keeper>.json`: a completed turn marks the receipts it carried consumed and enqueues pending ones as keeper wakes carrying the pointer fields, and a failed turn leaves them for the next turn (#58061).
+- When deleting a Keeper removes its private `[exec.ssh.endpoints.<name>]` entry, the key pair and pinned `known_hosts` file bootstrap wrote for that entry are removed too. A file goes only when it is in the workspace's `.masc/ssh/` and no entry that stays reads it; a key kept elsewhere is left. If a file cannot be removed the entry stays declared, the deletion still completes, and the server log carries a warning naming the file. Creating a Keeper on the same account afterwards needs the entry declared and bootstrap run again (#58064).
+- Quotas splits into three tabs, Now, Limits and Usage, at `/observability/quotas/now`, `/observability/quotas/limits` and `/observability/quotas/usage`; a member who cannot manage the host sees Now only (#58071).
+- Patchbay no longer saves a patch that declares `[[inserts]]`. Nothing runs those hooks until RFC-a-patch-cable Stage 3, so a saved hook looked like a guard that never applied. An operator's `savePatch` answers `PatchValidationFailure` and names `[[inserts]]`; a Keeper is refused earlier for authority. Remove the inserts to save. Patch files already on disk that declare inserts still load, show their hooks, and keep their cables working. In the rack the hook menu is off, hooks say they do not run yet, and a patch with hooks cannot be saved until an operator removes them with 「훅 제거」 (#58074).
+- Lanes shows a lane kind only when a person chose it: a card shows the kind
+  picked for it on this device, and a Patchbay patch the `archetype` its TOML
+  holds. Nothing guesses a kind from goals, groups or cables any more, and a
+  card no longer takes the kind and cover of a matching patch (#58078).
+- A Lanes card's size follows what the lane does instead of its kind: a quiet
+  lane folds into one row under "quiet lanes", and a moving one stays a card
+  under "moving lanes". Focusing a quiet lane opens its card without moving it
+  out of the quiet lanes (#58078).
+- Each lane kind has one name on every Lanes screen. `watch` is named for a
+  flow moved by Add-on and tool signals, and `pipeline` for groups. The kind
+  picker says a kind only labels the lane and, on a card, that the pick stays
+  on this device. The `goal-campaign` cover is named Milestone (마일스톤), so
+  no cover shares a kind's name. Presets, walkthrough course 3 and example
+  patches 04 to 06 carry kinds that match what they do, and those that left
+  the goal kind use other covers (#58078).
+- Dashboard: each Quotas tab says under its title when it last read what it
+  draws. When a read fails, that line turns red and names the reason and the
+  last successful read, and the tab keeps drawing the values it last read. A
+  provider pool whose accounts could not be read shows ✕ instead of a count.
+  Times in the account drawer are in the browser's time zone instead of UTC;
+  observed days are still counted in UTC days, as the server samples them
+  (#58081).
+- Code names for the Keeper group say group where they said team. The add-on chain templates take `group_id` and name their last cable `addon-output-to-group` and `fusion-settled-to-group`. The Patchbay presets and walkthrough create the example groups `incident-group` and `release-group` (were `incident-team`, `release-team`). The Lanes tab filter is `groupFilter`. Patches and group files that already exist keep their ids (#58082).
+- The server stores `keeper.group` only when it is the id of a group file that exists and reads (`groups/<id>.toml`). `masc_keeper_up`, the dashboard Keeper create and edit, `POST /api/v1/config/patch` and a whole-declaration import now refuse any other value with `group '<id>' has no group file; create the group first`. A patch that does not write `keeper.group` is not refused for the group the file already holds. `setKeeperGroup` keeps its behaviour (#58083).
+- In the awaiting verification queue, a waited-on request file that exists but
+  cannot be read is reported in `unreadable` rather than `awaiting_unresolved`,
+  and `unreadable` lists only the files the queue opened. A request file whose
+  stored id differs from its file name is unreadable in both the queue and the
+  history (#58084).
+- Dashboard: a Goal's proof verdict shows the verifier run that produced it,
+  and says so when the server no longer holds that run. The Goals tab reads a
+  Goal's run list from the server when asked, five runs at a time through
+  `Goal.verificationRuns`, instead of reading every held run and keeping the
+  Goal's own in the browser. Pages already loaded stay when the Goal list is
+  read again (#58086).
+- Dashboard: in the Quotas now tab, a pool row's border says whether the pool
+  is running a request, waiting with a queue, resting or unread. Only running
+  rows move: a ring turns by the pool name and stripes flow over its meter. The
+  motion stops when the operating system or the dashboard asks for reduced
+  motion and while the window is not focused (#58089).
+- GraphQL: `Query.keeperToolApprovals` lists the open tool-approval waits the
+  caller may read, and `KeeperToolApproval` implements `Node`. Shell, Pulse and
+  Inbox in the dashboard read that list through GraphQL and Relay instead of
+  `GET /api/v1/keepers/tool-approvals`, which stays for the TUI (#58098).
+- The Add-on observation chain template starts at the Add-on output jack `addon:<run>/<inst>.out.<output_id>` and no longer names a `schedule:` module, which nothing rings (#58099).
+- Patchbay group cards and the keepers inbox card no longer grow to the width
+  of their contents, and each end of a rack shelf shows how many cards are cut
+  off and scrolls toward them (#58103).
+- After a provider refuses a Keeper request with HTTP 400 and no
+  machine-readable reason, the next attempt on that credential first sends a
+  one-sentence request. If that is refused the same way, the credential is
+  marked as refusing every request and the turn moves to the next candidate
+  without sending its own request; an answer clears the mark. This is how an
+  Anthropic account past its user-set spend limit is told apart from one
+  malformed request (#58118).
+
+### Removed
+
+- The operator can no longer requeue a quarantined Board-attention candidate: the
+  `masc_operator_board_attention_quarantine_requeue` tool, the Keeper routes
+  `GET .../board-attention/quarantines` and `POST .../board-attention/quarantines/<partition>/recovery`,
+  and the operator snapshot field `board_attention_quarantines` are gone (#57765).
+- The TUI no longer shows or requeues quarantined Board-attention candidates:
+  the Keeper Work & Sandbox quarantine view (`v`, `c`), the `/lane quarantines`
+  and `/lane recover` commands, and the quarantine count on the Runtime runs card
+  are gone (#57766).
+- The model key `turn-timeout-s` is gone, and with it every MASC-side silence deadline on an official-client turn. A Claude Code, Codex app-server or ACP turn now ends only on the client's answer, the client process exiting, a cancel of its owner or caller, or a protocol error. This holds for Keeper turns and for one-shot Fusion and exact-lane calls. The admission window (300 s by default) still bounds the steps before the turn starts, and on Codex every later stdin write (#58056).
+- The provider timeout phase `cli_stdout_idle`: only the removed Codex window produced it. A stored record that names it reads as a timeout of unknown phase (#58056).
+
+### Fixed
+
+- The Keepers tab assigns a Keeper to its group through the server's setKeeperGroup path instead of writing keeper.group as free text. A typed group id that has no group file is created first (name is the id, description, instructions and goals empty) and then assigned, so the Patchbay shows the Keeper as a member right away. An id that is not a slug is refused with the server reason and creates nothing; a blank input still removes the group (#58040).
+- The dashboard's Work page opens its Goals list again. The server read an
+  HTTP/1.1 request into httpun's default 4096-byte buffer, and the Goals
+  query's 4,498-character GET line no longer fit, so the server answered 400
+  before any route ran. HTTP/1.1 connections on the cleartext and HTTPS
+  listeners now read into `[transport] h1_read_buffer_size` bytes (#58048).
+- Keeper activation mode can now be changed from the dashboard header, and switching a stopped Keeper to on_demand boots it without a server restart (#58050).
+- A carry receipt is delivered as context of the Keeper's next turn instead of a scheduled one-shot `keeper_wake`: each unread receipt is placed into direct and unified turns and marked consumed only when that turn completes, so a failed turn presents it again (#58069).
+- Patchbay `savePatch` and `deletePatch` answer a server disk failure (the configuration or patches directory, its lock, or a patch file cannot be read, created, written or removed) with the new `PatchStorageFailure` member of `SavePatchResult` and `DeletePatchResult`. Before, it came back as `PatchValidationFailure`, so the editor told the writer their patch was wrong (#58072).
+- A writer who is not the operator reads a disk failure as the step that failed and the patch id, with no host path in any form. The operator reads the system error, and the server logs it once as a warning. Before, the reason carried the server's absolute config path to every writer (#58072).
+- A Keeper whose `savePatch` or `deletePatch` is refused because the stored patch does not parse reads only the patch id. Before, the reason quoted the parse error, which repeats values from the file such as a cover path (#58072).
+- The Patchbay rack shows a save, preset apply or delete that failed on the server's disk as a disk failure, with the reason after 「서버 디스크 오류로 바뀐 것이 없습니다」. Before, the same failure read as a patch validation error (#58073).
+- Patchbay refuses filter and gate values that no event can match: a `tool:` filter takes only a name the `tool:<name>` address takes, and a goal id in a `goal:` filter or a `goal_phase:` gate follows the Goal store's rule, so a padded id is refused. Such a patch was saved before and never fired. This is a hard cut on stored patches: a patch file that still holds such a value fails to load, and the next scan quarantines the whole patch as `invalid_schema`, so its other cables stop too. Only the Operator can overwrite an unreadable patch; fix or remove the value in the file. No converter reads the old values (#58076).
+- A gate expression is read in one left-to-right pass, so its parse time grows with its length at any nesting depth. Before, every nesting level copied the inner text, and a 500 KB gate took about 25 GB of allocation and 5.7 s on each save and scan (#58076).
+- Saving an enabled patch checks cross-patch cycles against every enabled patch on disk, quarantined ones included, and refuses only a cycle through the saved patch. Before, a patch that closed a cycle with a quarantined peer was saved and quarantined on the next scan (#58076).
+- Removing a verification request that is not there no longer tells the
+  dashboard the verification list changed, so the dashboard does not read
+  the list again for nothing (#58092).
+- Branches switched on strings now use closed variants and strict decoders, so a value the code does not know no longer reads as success or healthy: the health rollup keeps it as `Unrecognized` with the raw word, a schedule row whose status word is not one of `scheduled`, `due`, `running`, `succeeded`, `failed`, `cancelled` or `expired` is shown as unknown instead of as live work, and a lane addon policy rejection stays `Policy_rejected` (#58094).
+- Keeper: deleting a Keeper from the dashboard also removes the stores a
+  later Keeper with the same name would read as its own: tool usage counts,
+  the memory digest, the memory search index, the memory archive, the
+  compaction store, the ask log and the external attention log. The tool
+  approval override of that name returns to the default without a server
+  restart. When the tool approval store cannot be read the deletion stops at
+  that step and names the file (#58100).
+
+### Performance
+
+- The dashboard's awaiting verification queue opens only the request files its
+  waiting tasks name instead of walking the whole request store, so it no longer
+  parses every stored request after a start or stats every file on each refresh
+  (#58084).
+
+### Documentation
+
+- The group RFC records the operator decision of 2026-12-09 as section 8: the Keeper group is one concept, a Keeper belongs to at most one group, and every surface calls it a group. The cable RFC, the stage RFC, the Patchbay guide and one example patch say 그룹 where they said 팀 for it (#58037).
+- The Keeper manual (ko, en), the TUI guide and the README describe `keeper.group` as a group id, and the `group` argument of `masc_keeper_up` says the group file has to exist. The group RFC §8 names the one function that the read and the write paths use (#58083).
+
+### Internal
+
+- The event queue's replay classification, stimulus-count validation and pending selection now come from functions extracted from the Rocq suite `proofs/event_queue_transition`; the error strings are unchanged (#58065).
+- The Board attention lifecycle decisions (recording a judgment failure, consuming a failure and checking that a step partition makes progress) now come from functions extracted from the Rocq suite `proofs/board_attention`; the error strings are unchanged (#58066).
+- The shape of a `heard_at` address set is now decided by a function extracted from the Rocq suite `proofs/patchbay_heard_at`; `lib/patchbay/patchbay_signal.ml` changes no string and its `.mli` is untouched (#58067).
+- Prove the patch cable wake decision in Rocq (`proofs/patchbay_wake/`, 21 closed
+  theorems): the 48-cell deliver, coalesce, block-and-announce and block-quietly
+  table, the empty-loop brake (a repeated comparison value is delivered at most
+  once and announced as a stall at most once), and a refutation of the event-id
+  comparison used before engine state v3. The table is extracted to
+  `lib/patchbay/patchbay_wake_laws.{ml,mli}` for the engine layer to call, and the
+  RFCs key the pending-wake mark by `(patch_id, cable_id, subject_key)` (#58068).
+- The Goal id rule moves to the `goal_id_rule` library, and `Goal_store` re-exports it under the same names and constructors, so a library below Goal can check goal ids without depending on the Goal library (#58075).
+
 ## [0.83.55] - 2026-12-09
 
 ### Fresh state required

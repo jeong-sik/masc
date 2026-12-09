@@ -1453,11 +1453,15 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
         List.fold_left
           (fun acc sel ->
             let* () = acc in
-            let* () = consume_visit () in
             validate_selection ~visiting ~depth ~parent sel)
           (Ok ()) selections
     and validate_selection ~visiting ~depth ~(parent : type_meta) = function
       | Graphql_parser.Field f ->
+          (* Only field selections count toward the visit budget. Fragment
+             spreads and inline fragments are transparent markers, matching
+             the depth rule: Relay's generated union branches expand to many
+             marker selections but only one variant's fields run per row. *)
+          let* () = consume_visit () in
           let* () =
             validate_selection_directives ~index ~var_env ~used_vars f.directives
           in

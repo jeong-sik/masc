@@ -10,9 +10,10 @@ val max_query_depth : int
     fragment spreads are transparent and do not count toward it. *)
 
 val max_selection_visits : int
-(** Maximum selection visits per document validation pass ([2048]), bounding
-    DAG fragment-spread expansion. The executor expands a fragment again at
-    every spread, and this count follows the same expansion. *)
+(** Maximum field selection visits per document validation pass ([2048]).
+    Inline fragments and fragment spreads are transparent and do not count;
+    DAG fragment-spread expansion is bounded because every expanded leaf is
+    a counted field. *)
 
 val max_merge_visits : int
 (** Maximum visits of the field merge check (§5.3.2) per operation (four times

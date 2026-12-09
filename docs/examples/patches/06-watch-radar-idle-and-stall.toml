@@ -1,9 +1,9 @@
 [patch]
-name = "정기 관측 레이더 · 유휴 갱신 및 정체 에스컬레이션"
-description = "Periodic board watch with all_idle addon refresh and immediate stalled escalation"
+name = "보드 순찰 레이더 · 유휴 갱신 및 정체 에스컬레이션"
+description = "Board posts wake the patrol at the next tick, with all_idle addon refresh and immediate stalled escalation"
 enabled = false
 operator_authority = false
-archetype = "watch"
+archetype = "pipeline"
 cover = "radar-telemetry"
 
 [[cables]]

@@ -37,14 +37,11 @@
 - `group:*.out.stalled`는 그룹이 **실제 진전 없이 정체**된 경우에만 발화합니다. 같은 입력을 받아 다시 같은 그룹으로 되돌려 무한 루프가 나지 않도록 `stalled` 신호는 상위 대응 그룹(`duty-leads` 등)이나 별도 검토 그룹으로 보내세요.
 - 같은 그룹 또는 교차 리뷰로 넘길 때는 `exclude_actor = true`(UI: **작성자 본인 제외**)를 켜서 작업 작성자가 자기 결과를 다시 집는 루프를 막습니다.
 
-### 레인 아키타입 4종과 자동분류 기준
+### 레인 아키타입 4종
 
-`[patch].archetype`은 패치의 흐름 종류를 나타내는 선택값입니다. `goal`(목표 캠페인 · 목표 달성을 중심으로 그룹·작업을 묶는 흐름), `pipeline`(그룹 파이프라인 · 여러 그룹·모듈을 거쳐 전달·검수하는 흐름), `watch`(정기 관측 · 예약·플러그인 신호를 주기적으로 감시하는 흐름), `solo`(단독 작업 · 단일 담당자가 자율적으로 처리하는 흐름) 네 값만 허용하고 그 외는 서버가 거절합니다. 비워 두면 대시보드가 케이블·그룹·목표 연결을 보고 자동분류하며, 직접 적은 값이 자동분류보다 우선합니다. 아키타입은 신호 발화 조건을 바꾸지 않는 표시·분류용 메타데이터입니다.
+`[patch].archetype`은 사람이 고르는 흐름 종류입니다. `goal`(목표 캠페인 · 목표 달성을 중심으로 그룹·작업을 묶는 흐름), `pipeline`(그룹 파이프라인 · 여러 그룹·모듈을 거쳐 전달·검수하는 흐름), `watch`(신호 반응 · Add-on·도구 신호를 받아 움직이는 흐름), `solo`(단독 작업 · 단일 담당자가 자율적으로 처리하는 흐름) 네 값만 허용하고 그 외는 서버가 거절합니다. 아키타입은 신호 발화 조건을 바꾸지 않는 표시·분류용 값입니다.
 
-자동분류 기준은 두 화면에서 약간 다릅니다.
-
-- **Lanes → 목록** 카드: 연결된 목표(goal)가 있으면 `goal`입니다. 그룹이 2개 이상이거나 담당 키퍼가 2명 이상이거나 모듈 간 연결이 있으면 `pipeline`입니다. 모듈·예약·구독 신호가 있으면 `watch`입니다. 그 외는 `solo`입니다.
-- **Lanes → 패치베이** 패치: `domain:goals.*` 출력이나 `goal_phase:` gate, `goal:` 필터를 직접 닿거나, 그룹의 연결 목표로 패치에 케이블이 2개 이상 있으면 `goal`입니다. 참조하는 그룹과 키퍼를 합쳐 2개 이상이거나 유틸리티(`JOIN`·`GATE`·`SWITCH`)가 1개 이상이거나 케이블이 3개 이상이면 `pipeline`입니다. `addon:`·`tool:`·`domain:` 케이블에 닿으면 `watch`입니다. 그 외는 `solo`입니다.
+대시보드는 사람이 고른 값만 보여 줍니다. 패치베이는 패치 TOML 에 적힌 값을, 목록 카드는 그 브라우저에서 고른 값을 보여 줍니다. 고른 값이 없으면 종류를 표시하지 않습니다. 케이블·그룹·목표 연결을 보고 종류를 짐작하지 않습니다.
 
 ---
 
@@ -93,9 +90,9 @@
 | 01 | [`01-starter-team-handoff.toml`](../examples/patches/01-starter-team-handoff.toml) | `pipeline` | 일반 (`false`) | 도구 지정 없는 2선 기본 바통 터치 + `exclude_actor = true` |
 | 02 | [`02-tool-failure-tapout-and-carry.toml`](../examples/patches/02-tool-failure-tapout-and-carry.toml) | `watch` | 일반 (`false`) | `tool:*` 실패 → `GATE(group_has_idle)` 즉시 구조 + 성공 `carry` 기록 |
 | 03 | [`03-operator-before-tool-hook.toml`](../examples/patches/03-operator-before-tool-hook.toml) | `watch` | 운영자 (`true`) | `[[inserts]]` 전역 `scope = "all"` · `point = "before_tool"` 및 그룹별 `before_tool:<tool>` 훅 선언 (저장하고 보여 주기만 함) |
-| 04 | [`04-addon-bidirectional-loop.toml`](../examples/patches/04-addon-bidirectional-loop.toml) | `pipeline` | 일반 (`false`) | 플러그인 이상 감지 → 분석 그룹 → `SWITCH` 판정 분기 → `in.refresh` / `route_owner` |
-| 05 | [`05-goal-campaign-join-and-gate.toml`](../examples/patches/05-goal-campaign-join-and-gate.toml) | `goal` | 일반 (`false`) | `JOIN(["impl", "verify"])` + `GATE("approval_clear")` 목표 캠페인 배포 관문 |
-| 06 | [`06-watch-radar-idle-and-stall.toml`](../examples/patches/06-watch-radar-idle-and-stall.toml) | `watch` | 일반 (`false`) | `domain:board.out.all` `at_tick` 관측 + `all_idle` 갱신 + `stalled` 즉시 에스컬레이션 |
+| 04 | [`04-addon-bidirectional-loop.toml`](../examples/patches/04-addon-bidirectional-loop.toml) | `watch` | 일반 (`false`) | 플러그인 이상 감지 → 분석 그룹 → `SWITCH` 판정 분기 → `in.refresh` / `route_owner` |
+| 05 | [`05-goal-campaign-join-and-gate.toml`](../examples/patches/05-goal-campaign-join-and-gate.toml) | `pipeline` | 일반 (`false`) | `JOIN(["impl", "verify"])` + `GATE("approval_clear")` 합류 뒤 배포 관문 |
+| 06 | [`06-watch-radar-idle-and-stall.toml`](../examples/patches/06-watch-radar-idle-and-stall.toml) | `pipeline` | 일반 (`false`) | `domain:board.out.all` 을 `at_tick` 으로 다음 틱에 전달 + `all_idle` 갱신 + `stalled` 즉시 에스컬레이션 |
 
 ### 훅(`[[inserts]]`) 작성 시 자주 실수하는 4가지
 

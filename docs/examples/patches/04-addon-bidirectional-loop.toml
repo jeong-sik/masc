@@ -3,7 +3,7 @@ name = "플러그인 양방향 관측 루프"
 description = "Addon anomaly output -> triage analysts -> verdict switch -> refresh or owner recheck"
 enabled = false
 operator_authority = false
-archetype = "pipeline"
+archetype = "watch"
 cover = "data-prism"
 
 [[utilities]]

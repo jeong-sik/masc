@@ -7,7 +7,7 @@
  * ready for instant visual preview, `PULSE` simulation, and `APPLY` persistence.
  */
 
-import type { BuiltInCoverSlug, LaneArchetype } from './lane-identity'
+import { LANE_ARCHETYPE_META, type BuiltInCoverSlug, type LaneArchetype } from './lane-identity'
 import {
   renderPatchToml,
   type PatchbayCable,
@@ -35,8 +35,9 @@ export interface PatchbayPresetCategoryMeta {
 export const PATCHBAY_PRESET_CATEGORIES: readonly PatchbayPresetCategoryMeta[] = [
   { id: 'starter', label: '입문 · 1~2선 기본 흐름' },
   { id: 'tools_addons', label: '도구 감지 · 플러그인 패치' },
-  { id: 'operations', label: '목표 캠페인 · 정기 관측' },
-  { id: 'pipeline', label: '그룹 파이프라인 (심화 8선)' },
+  { id: 'operations', label: '운영 · 합류 보고 · 보드 순찰' },
+  // A category named after a kind uses that kind's one name.
+  { id: 'pipeline', label: `${LANE_ARCHETYPE_META.pipeline.label} (심화 8선)` },
 ] as const
 
 export interface PatchbayPreset {
@@ -427,10 +428,10 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
   id: 'preset-goal-campaign',
   code: '06',
   category: 'operations',
-  shortLabel: '목표 캠페인 · 합류 달성',
-  name: '목표 캠페인 · 산출물+검증 합류 보고',
+  shortLabel: '합류 보고 · 산출물+검증',
+  name: '합류 보고 · 산출물+검증 합류 뒤 리더 알림',
   summary: '목표 연결 작업의 산출물과 검증 승인이 모두 모이면 리더 그룹 전체에 마일스톤 도달을 알립니다.',
-  archetype: 'goal',
+  archetype: 'pipeline',
   cover: 'goal-campaign',
   groups: [
     {
@@ -452,9 +453,9 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
   ],
   patch: buildPatch({
     id: 'preset-goal-campaign',
-    name: '목표 캠페인 · 산출물+검증 합류 보고',
+    name: '합류 보고 · 산출물+검증 합류 뒤 리더 알림',
     description: 'Goal task -> squad artifact + verifier approval JOIN -> approval_clear GATE -> leads broadcast',
-    archetype: 'goal',
+    archetype: 'pipeline',
     cover: 'goal-campaign',
     utilities: [
       {
@@ -541,10 +542,10 @@ const WATCH_RADAR_PRESET: PatchbayPreset = {
   id: 'preset-watch-radar',
   code: '07',
   category: 'operations',
-  shortLabel: '정기 관측 · 유휴 순찰',
-  name: '정기 관측 · 보드 순찰 + 정체 에스컬레이션',
+  shortLabel: '보드 순찰 · 유휴 갱신',
+  name: '보드 순찰 · 유휴 갱신 + 정체 에스컬레이션',
   summary: '보드 글을 주기마다 모아서 순찰하고, 전원 대기 시 피드를 갱신하며 진전 정체 시 당직 리더를 즉시 깨웁니다.',
-  archetype: 'watch',
+  archetype: 'pipeline',
   cover: 'radar-telemetry',
   groups: [
     {
@@ -566,9 +567,9 @@ const WATCH_RADAR_PRESET: PatchbayPreset = {
   ],
   patch: buildPatch({
     id: 'preset-watch-radar',
-    name: '정기 관측 · 보드 순찰 + 정체 에스컬레이션',
+    name: '보드 순찰 · 유휴 갱신 + 정체 에스컬레이션',
     description: 'Board (at_tick) -> radar-patrol; all_idle -> feed refresh; stalled -> duty-leads (now)',
-    archetype: 'watch',
+    archetype: 'pipeline',
     cover: 'radar-telemetry',
     utilities: [],
     cables: [

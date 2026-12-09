@@ -4,7 +4,8 @@
  */
 
 .lh-tile {
-  --lh-accent: #e85a2a;
+  /* No kind chosen: a neutral ring; each chosen kind sets its own accent below. */
+  --lh-accent: #8b93a1;
   --lh-bg: #181c23;
   --lh-well: #13161c;
   --lh-ink: #e7e9ee;
@@ -228,7 +229,7 @@
   cursor: pointer;
 }
 
-.lh-arch-btn--auto {
+.lh-arch-btn--none {
   grid-column: 1 / -1;
 }
 

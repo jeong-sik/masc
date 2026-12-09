@@ -69,6 +69,11 @@ let default_keepers_dirname = "keepers-default"
    workspace's own file records a port that was chosen for it. *)
 let workspace_connection_file = "connection.toml"
 
+(* Patch templates the server offers. Read from the binary in place like the
+   shipped connection.toml: a seeded copy would sit in the config root where
+   nothing reads it. *)
+let patch_templates_dirname = "patch-templates"
+
 let first_path_segment rel =
   match String.index_opt rel '/' with
   | Some i -> String.sub rel 0 i
@@ -79,6 +84,7 @@ let seeds_into_fresh_config_root rel =
   (not (String.equal (Filename.basename rel) "dune"))
   && (not (String.equal (Filename.basename rel) "keeper.env"))
   && (not (String.equal rel workspace_connection_file))
+  && (not (String.equal first_segment patch_templates_dirname))
   && (not (String.equal first_segment keepers_runtime_dirname))
   && not (String.equal first_segment default_keepers_dirname)
 

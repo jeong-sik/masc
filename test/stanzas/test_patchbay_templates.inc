@@ -1,0 +1,9 @@
+; The patch templates this build ships read and save as patches do, ship
+; turned off, start every cable from a jack a producer rings, are read in
+; place rather than seeded into a workspace, and are offered on
+; Query.patchbay with the files they refuse. make-and-review is walked
+; through the routing engine.
+(test
+ (name test_patchbay_templates)
+ (modules test_patchbay_templates)
+ (libraries masc_test_deps masc.patchbay masc.patchbay_stage unix))

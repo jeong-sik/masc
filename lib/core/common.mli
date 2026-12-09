@@ -62,6 +62,11 @@ val workspace_connection_file : string
     the shipped copy in place when a workspace has no file of its own, and never
     seeds it: a workspace's own file records a port that was chosen for it. *)
 
+val patch_templates_dirname : string
+(** ["patch-templates"]: the directory of the embedded [config/] tree that
+    holds the patch templates the server offers. masc reads them from the
+    binary in place and never seeds them. *)
+
 val seeds_into_fresh_config_root : string -> bool
 (** Whether a distribution config asset may be written into a fresh runtime
     config root {b verbatim}. Takes an asset path relative to the embedded
@@ -75,8 +80,8 @@ val seeds_into_fresh_config_root : string -> bool
     routed through {!fresh_config_root_keeper_seed_target}, for [dune], a
     build input rather than runtime config, for [keeper.env], the retired
     deploy-time credential file, which must never seed fresh roots, and for the
-    top-level {!workspace_connection_file}, which is read from the binary in
-    place. *)
+    top-level {!workspace_connection_file} and {!patch_templates_dirname},
+    which are read from the binary in place. *)
 
 val fresh_config_root_keeper_seed_target : string -> string option
 (** Where a {!default_keepers_dirname} asset lands in a fresh config root:

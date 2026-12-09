@@ -121,6 +121,9 @@ type refused_reason =
 
 val refused_reason_to_string : refused_reason -> string
 
+val refused_reason_of_parse_error : parse_error -> refused_reason
+(** The reason {!scan_dir} gives a file that {!parse_toml} rejects. *)
+
 type refused_patch = {
   id_or_file : string;
   reason : refused_reason;

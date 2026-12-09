@@ -1049,6 +1049,8 @@ type PatchbaySnapshot {
   unresolvedKeepers: [PatchbayUnresolvedKeeper!]!
   patches: [PatchbayPatch!]!
   refusedPatches: [PatchbayRefusedFile!]!
+  templates: [PatchbayTemplate!]!
+  refusedTemplates: [PatchbayRefusedFile!]!
   availableTools: [PatchbayToolPort!]!
   availableAddons: [PatchbayAddonPort!]!
   outJacks: [PatchbayOutJack!]!
@@ -1069,6 +1071,11 @@ type PatchbayStageBay {
 type PatchbaySwitchBranch {
   branch: String!
   whenFilter: String!
+}
+
+type PatchbayTemplate {
+  templateId: String!
+  patch: PatchbayPatch!
 }
 
 type PatchbayToolPort {

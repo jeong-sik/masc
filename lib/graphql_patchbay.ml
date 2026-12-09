@@ -291,6 +291,11 @@ type patch_view = {
   layout : (rack_layout_view, string) result;
 }
 
+type template_view = {
+  template_id : string;
+  template_patch : patch_view;
+}
+
 type tool_port_view = {
   tool_name : string;
   category : string;
@@ -327,6 +332,8 @@ type snapshot_view = {
   unresolved_keepers : unresolved_keeper_view list;
   patches : patch_view list;
   refused_patches : refused_file_view list;
+  templates : template_view list;
+  refused_templates : refused_file_view list;
   available_tools : tool_port_view list;
   available_addons : addon_port_view list;
   out_jacks : out_jack_view list;
@@ -672,20 +679,18 @@ let load_patch_one ~config_root ~id :
       | Ok doc -> Ok (Some doc)
       | Error err -> Error (Patch_parse_error err))
 
+let refused_file_of_patch (r : Patchbay_toml.refused_patch) : refused_file_view
+    =
+  {
+    id_or_file = r.id_or_file;
+    reason = Patchbay_toml.refused_reason_to_string r.reason;
+    detail = r.detail;
+  }
+
 let scan_patches_dir ~config_root :
     Patchbay_toml.patch_doc list * refused_file_view list =
   let scan = Patchbay_toml.scan_dir ~config_root in
-  let refused =
-    List.map
-      (fun (r : Patchbay_toml.refused_patch) ->
-        {
-          id_or_file = r.id_or_file;
-          reason = Patchbay_toml.refused_reason_to_string r.reason;
-          detail = r.detail;
-        })
-      scan.refused_patches
-  in
-  (scan.active_patches, refused)
+  (scan.active_patches, List.map refused_file_of_patch scan.refused_patches)
 
 (* ------------------------------------------------------------------------- *)
 (* Projection builders                                                       *)
@@ -1040,6 +1045,27 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
         doc.bays;
     layout = project_layout doc;
   }
+
+(* A template is projected like a patch over an empty engine state, so its
+   cables have no last fire and its joins no progress: pass history belongs to
+   the engine state of a saved patch (RFC §7.9). *)
+let project_template (doc : Patchbay_toml.patch_doc) : template_view =
+  let state = Patchbay_engine.empty_state in
+  {
+    template_id = doc.id;
+    template_patch =
+      project_patch ~all_patches:[ doc ] ~state
+        ~state_index:(index_engine_state state) doc;
+  }
+
+(* The templates this binary ships, projected once at module init from the
+   constant embedded tree, so concurrent OCaml 5 domains never race
+   [Stdlib.Lazy.force]. Their refusals name embedded files, not host paths, so
+   they need no sanitizing. *)
+let shipped_template_views, shipped_template_refusals =
+  let shipped = Patchbay_templates.shipped () in
+  ( List.map project_template shipped.templates,
+    List.map refused_file_of_patch shipped.refused )
 
 let category_of_module_tag = function
   | Tool_dispatch.Mod_plan -> "plan"
@@ -1719,6 +1745,8 @@ let load_snapshot ~(config : Workspace_utils.config)
       List.map
         (sanitize_refused ~base_path ~config_root ~access ~dir_label:"patches")
         refused_patches;
+    templates = shipped_template_views;
+    refused_templates = shipped_template_refusals;
     available_tools;
     available_addons;
     out_jacks;
@@ -2974,6 +3002,19 @@ let make_fields (type ctx)
               Result.map Option.some p.layout)
         ]
   in
+  let template_typ =
+    Schema.obj "PatchbayTemplate"
+      ~fields:
+        [ Schema.field "templateId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : template_view) -> t.template_id)
+        ; Schema.field "patch"
+            ~typ:(Schema.non_null patch_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : template_view) -> t.template_patch)
+        ]
+  in
   let tool_port_typ =
     Schema.obj "PatchbayToolPort"
       ~fields:
@@ -3101,6 +3142,15 @@ let make_fields (type ctx)
               (Schema.non_null (Schema.list (Schema.non_null refused_file_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.refused_patches)
+        ; Schema.field "templates"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null template_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.templates)
+        ; Schema.field "refusedTemplates"
+            ~typ:
+              (Schema.non_null (Schema.list (Schema.non_null refused_file_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.refused_templates)
         ; Schema.field "availableTools"
             ~typ:
               (Schema.non_null (Schema.list (Schema.non_null tool_port_typ)))

@@ -19,7 +19,7 @@ let rec map_m f = function
 
 let run_status_of_string raw =
   match String.trim (String.lowercase_ascii raw) with
-  | "" | "ok" -> Run_ok
+  | "ok" -> Run_ok
   | "unsupported" -> Run_unsupported
   | "runtime_unreachable" -> Run_runtime_unreachable
   | other -> Run_other other
@@ -128,11 +128,8 @@ let benchmark_case_of_yojson json =
   let* forbidden_tools = string_list_field json "forbidden_tools" in
   let* forbidden_selectors = selector_list_field json "forbidden_selectors" in
   let* required_selectors = selector_list_field json "required_selectors" in
-  let* category =
-    Json_util.get_string json "category"
-    |> Option.value ~default:"tool_use"
-    |> case_category_of_string
-  in
+  let* category_raw = required_string_field json "category" in
+  let* category = case_category_of_string category_raw in
   let* arg_check_items = list_field json "arg_checks" in
   let* arg_checks = map_m parse_arg_check arg_check_items in
   let recovery_policy =
@@ -179,6 +176,7 @@ let evidence_run_of_yojson json =
   let* keeper_profile = required_string_field json "keeper_profile" in
   let* tool_call_items = list_field json "tool_calls" in
   let* tool_calls = map_m tool_call_of_yojson tool_call_items in
+  let* status_raw = required_string_field json "status" in
   Ok {
     case_id;
     provider;
@@ -194,9 +192,7 @@ let evidence_run_of_yojson json =
     input_tokens = Json_util.get_int json "input_tokens";
     output_tokens = Json_util.get_int json "output_tokens";
     cost_usd = Json_util.get_float json "cost_usd";
-    status =
-      Json_util.get_string json "status" |> Option.value ~default:"ok"
-      |> run_status_of_string;
+    status = run_status_of_string status_raw;
     tool_calls;
   }
 

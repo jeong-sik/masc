@@ -182,7 +182,7 @@ let test_unavailable_source_degrades_section_and_rollup () =
     [ "project"; "/fixture/skills"; "read source directory"; detail ];
   let summary = rollup [ "skill_catalog", json ] in
   check string "source failure reaches overall health" "degraded"
-    summary.Server_health_rollup.overall_status;
+    (Health_status.to_string summary.Server_health_rollup.overall_status);
   check bool "rollup requires operator action" true summary.operator_action_required
 ;;
 
@@ -220,7 +220,7 @@ let test_unreadable_document_degrades_section_and_rollup () =
    | reasons -> failf "expected one reason, got %d" (List.length reasons));
   let summary = rollup [ "skill_catalog", json ] in
   check string "the package failure reaches overall health" "degraded"
-    summary.Server_health_rollup.overall_status;
+    (Health_status.to_string summary.Server_health_rollup.overall_status);
   check bool "rollup requires operator action" true summary.operator_action_required
 ;;
 
@@ -260,7 +260,7 @@ let test_rollup_raises_operator_action_from_the_section () =
   let json = ready snapshot in
   let summary = rollup [ "skill_catalog", json ] in
   check string "the section moves overall_status" "degraded"
-    summary.Server_health_rollup.overall_status;
+    (Health_status.to_string summary.Server_health_rollup.overall_status);
   check bool "the section raises operator_action_required" true
     summary.operator_action_required;
   check (list string) "each reason arrives prefixed with the section"
@@ -275,7 +275,7 @@ let test_rollup_is_quiet_for_a_configured_catalog () =
   in
   let summary = rollup [ "skill_catalog", json ] in
   check string "a configured catalog leaves the status ok" "ok"
-    summary.Server_health_rollup.overall_status;
+    (Health_status.to_string summary.Server_health_rollup.overall_status);
   check bool "a configured catalog raises nothing" false
     summary.operator_action_required;
   check (list string) "a configured catalog leaves no line" []

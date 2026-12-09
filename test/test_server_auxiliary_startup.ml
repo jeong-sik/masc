@@ -264,7 +264,8 @@ let test_public_health_projection_and_rollup () =
     ~runtime_startup_degradation:(`Assoc []) ~keeper_config_schema_status:"ok"
     ~keeper_config_schema_blocking:false ~keeper_config_schema_terminal_reason:""
     ~keeper_config_operator_action_required:false in
-  Alcotest.(check string) "actual health rollup degrades" "degraded" summary.overall_status;
+  Alcotest.(check string) "actual health rollup degrades" "degraded"
+    (Health_status.to_string summary.overall_status);
   Alcotest.(check bool) "actual rollup retains repair requirement" true
     summary.operator_action_required;
   let base_path = Filename.temp_dir "aux-start-health-" "" in

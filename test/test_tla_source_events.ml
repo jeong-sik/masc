@@ -103,7 +103,8 @@ let test_failed_source_is_unavailable_then_recovers () = fixture (fun ~root:_ ~s
         ~runtime_startup_degradation:(`Assoc []) ~keeper_config_schema_status:"ok"
         ~keeper_config_schema_blocking:false ~keeper_config_schema_terminal_reason:""
         ~keeper_config_operator_action_required:false in
-    check string "the real worker failure reaches full-health rollup" "unavailable" rollup.overall_status;
+    check string "the real worker failure reaches full-health rollup" "unavailable"
+      (Health_status.to_string rollup.overall_status);
     check bool "the operator sees source observation failure" true rollup.operator_action_required;
     Unix.unlink specs;
     ignore (add_spec specs);

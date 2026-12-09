@@ -14,7 +14,7 @@ val operator_field_names : string list
     show them (RFC-0484 §3.3). *)
 
 type t =
-  { overall_status : string
+  { overall_status : Health_status.t
   ; operator_action_required : bool
   ; operator_action_reasons : string list
   ; operator_actions : Operator_action_reason.t list

@@ -1102,9 +1102,12 @@ let audit_severity ~action ~outcome =
      | GateDecision d ->
        (match d with
         | Gate_deny | Gate_unauthorized -> "warn"
-        | Gate_allow | Gate_require_confirmation | Gate_confirm | Gate_expired
-        | Gate_other _ ->
-          "info")
+        | Gate_allow | Gate_require_confirmation | Gate_confirm | Gate_expired ->
+          "info"
+        (* A gate decision this build does not know is not a routine allow:
+            severity is the key a filtered audit scan reads, so an unknown
+            decision stays visible at "warn" instead of hiding at "info". *)
+        | Gate_other _ -> "warn")
      | CircuitClose -> "warn"
      (* A successful runtime.toml write rewrites global keeper routing
         (the highest-risk surface). Surface it above

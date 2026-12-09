@@ -11,6 +11,7 @@ type t =
   | Blocked
   | Error
   | Timeout
+  | Unrecognized of string
 
 (* [failing] is what [Channel_gate_metrics.health_of_counts] emits when a
    channel had no successes at all, or an error rate at or above half. Before
@@ -57,13 +58,16 @@ let of_string_opt raw =
   | "unknown" -> Some Unknown
   | _ -> None
 
-(* Kept total for callers that only need a status to render. It cannot tell an
-   explicit "unknown" from a word this vocabulary never had — use
-   {!of_string_opt} where that difference decides anything. *)
+(* Kept total for callers that only need a status to render. An undeclared
+   word is preserved as [Unrecognized] instead of folding to [Unknown]:
+   folding made a new, possibly worse grade read as the explicit "unknown"
+   at rank 2, and the word itself vanished from every rendered status.
+   Use {!of_string_opt} where skipping undeclared words is the intent
+   (the health rollup does exactly that for state-name section statuses). *)
 let of_string raw =
   match of_string_opt raw with
   | Some status -> status
-  | None -> Unknown
+  | None -> Unrecognized raw
 
 let to_string = function
   | Ok -> "ok"
@@ -78,13 +82,14 @@ let to_string = function
   | Blocked -> "blocked"
   | Error -> "error"
   | Timeout -> "timeout"
+  | Unrecognized raw -> raw
 
 let equal left right = left = right
 
 let pp fmt status = Format.pp_print_string fmt (to_string status)
 
 let rank = function
-  | Blocked | Error | Timeout -> 3
+  | Blocked | Error | Timeout | Unrecognized _ -> 3
   | Degraded | Stale | Warning | Unavailable | Unknown -> 2
   | Warming | Snapshot_not_ready -> 1
   | Ok | Idle -> 0

@@ -1327,7 +1327,9 @@ let run_keeper_invocation_turn_admitted
       ~turn_completed:(
         match outcome with
         | Keeper_transition_audit.Turn_substantive -> true
-        | _ -> false)
+        | Keeper_transition_audit.Turn_deferred
+        | Keeper_transition_audit.Turn_rested
+        | Keeper_transition_audit.Turn_failed -> false)
   in
   match
     run_keeper_invocation_turn_admitted_inner

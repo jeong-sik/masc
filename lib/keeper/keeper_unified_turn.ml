@@ -310,7 +310,11 @@ let run_keeper_cycle
       ~turn_completed:(
         match outcome with
         | Some Keeper_transition_audit.Turn_substantive -> true
-        | _ -> false)
+        | Some
+            ( Keeper_transition_audit.Turn_deferred
+            | Keeper_transition_audit.Turn_rested
+            | Keeper_transition_audit.Turn_failed )
+        | None -> false)
   in
   let main_path (turn_state : Keeper_unified_turn_execution.turn_state)
     : (turn_success, Agent_core.Error.t) result

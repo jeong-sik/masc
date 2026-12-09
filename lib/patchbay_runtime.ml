@@ -818,7 +818,7 @@ let save_carry_items ~path ~keeper_name items =
 
 let deliver_carry_receipts ~(config : Workspace.config) ~keeper_name
     ~turn_completed ~now =
-  let config_root = config.config_root in
+  let config_root = config_root_of config in
   match carry_file_path ~config_root ~keeper_name with
   | Error _ -> ()
   | Ok path -> (

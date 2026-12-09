@@ -25,7 +25,7 @@ import {
   type SubscriptionConfig,
   type SubscriptionLink,
 } from '../runtime/addon-subscriptions'
-import { isTerminalSchedule, scheduleKey, type ScheduleRow } from '../work/schedule-observation'
+import { isActiveScheduleStatus, scheduleKey, type ScheduleRow } from '../work/schedule-observation'
 import type { GoalItem, TaskItem } from '../work/types'
 
 export type LaneActorKind = 'keeper' | 'external_agent' | 'unlisted_keeper' | 'unknown'
@@ -242,7 +242,7 @@ export type ScheduleDrive = 'live' | 'waiting' | 'ended' | 'unknown'
 
 export function scheduleDrive(row: Pick<ScheduleRow, 'status' | 'queueStatus'>): ScheduleDrive {
   if (row.queueStatus === 'matched_pending') return 'live'
-  switch (row.status?.toLowerCase()) {
+  switch (row.status) {
     case 'due':
     case 'running':
       return 'live'
@@ -1196,7 +1196,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   const goalsKnown = input.goalsKnown ?? true
   const turns = input.turns ?? 'live'
   const ds = new DisjointSet()
-  const activeSchedules = input.schedules.filter((row) => !isTerminalSchedule(row.status))
+  const activeSchedules = input.schedules.filter((row) => isActiveScheduleStatus(row.status))
   const allModules = input.rack ? modulesOf(input.rack) : []
   // Require rack visibility metadata before interpreting operator-read subscription states
   // so operator-only modules are never falsely flagged as unread for a Keeper.

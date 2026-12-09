@@ -14,19 +14,25 @@ import type {
 } from './types'
 
 /** The reply's delivery state once the server has accepted the operation.
- *  A terminal failure or cancellation is not a delivery. */
+ *  A terminal failure or cancellation is not a delivery. The server's
+ *  operation states are the closed set in `operation_state`
+ *  (keeper_chat_wire.atd): only `Succeeded` is a delivery. Any other word
+ *  -- a state this build does not know, or a missing one -- is reported as
+ *  a failure carrying the raw word instead of reading as delivered. */
 export function acceptedReplyState(state: string): { readonly delivery: ChatDeliveryState; readonly detail: string | null } {
   switch (state) {
     case 'Queued':
       return { delivery: 'Queued', detail: null }
     case 'Running':
       return { delivery: 'Pending_processing', detail: null }
+    case 'Succeeded':
+      return { delivery: 'Delivered', detail: null }
     case 'Failed':
       return { delivery: 'Failed', detail: '작업이 실패로 끝났어요.' }
     case 'Cancelled':
       return { delivery: 'Failed', detail: '작업이 취소됐어요.' }
     default:
-      return { delivery: 'Delivered', detail: null }
+      return { delivery: 'Failed', detail: `알 수 없는 상태예요: ${state}` }
   }
 }
 

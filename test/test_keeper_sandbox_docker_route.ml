@@ -2706,7 +2706,7 @@ let test_docker_mount_failure_structured_details () =
       ~keeper_name:"nu"
       ~image:"masc-keeper-sandbox:local"
       ~status_label:"exit=125"
-      ~container_kind:"turn"
+      ~container_kind:Masc.Keeper_sandbox_runtime_classify.Turn_container
       ~network_label:"none"
       ~output
       ()

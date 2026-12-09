@@ -1639,7 +1639,9 @@ let live_entry ~base_path ~keeper_name ~id =
     [ label Runtime.sandbox_component_label_key Runtime.sandbox_component_label_value
     ; label Runtime.sandbox_base_path_hash_label_key (Runtime.base_path_hash base_path)
     ; label Runtime.sandbox_keeper_label_key (Runtime.sanitize_label_value keeper_name)
-    ; label Runtime.sandbox_kind_label_key M.keeper_vm_container_kind
+    ; label Runtime.sandbox_kind_label_key
+        (Masc.Keeper_sandbox_runtime_classify.container_kind_to_string
+           M.keeper_vm_container_kind)
     ; label Runtime.sandbox_network_label_key "inherit"
     ; label Runtime.sandbox_owner_pid_label_key "42"
     ; label Runtime.sandbox_started_at_label_key "123.5"
@@ -1681,8 +1683,9 @@ let test_live_container_listing_is_scoped_to_the_keeper () =
     Alcotest.(check string) "Apple Container id" "lane-vm" container.id;
     Alcotest.(check string) "Apple Container image" "masc-keeper-sandbox:local" container.image;
     Alcotest.(check (option bool)) "Apple Container running" (Some true) container.running;
-    Alcotest.(check (option string)) "keeper-lifetime kind"
-      (Some M.keeper_vm_container_kind) container.container_kind;
+    Alcotest.(check string) "keeper-lifetime kind" "keeper-vm"
+      (Option.fold ~none:"" ~some:Masc.Keeper_sandbox_runtime_classify.container_kind_to_string
+         container.container_kind);
     Alcotest.(check (option int)) "actual CPU" (Some 4) container.cpus;
     Alcotest.(check (option int)) "actual memory"
       (Some 2_147_483_648) container.memory_bytes;

@@ -19,8 +19,8 @@ type stop_scope = Contract.stop_scope =
 
 let stop_scope_to_string = Contract.stop_scope_to_string
 let parse_stop_scope = Contract.parse_stop_scope
-let managed_kind = stop_scope_to_string Stop_managed
-let turn_kind = stop_scope_to_string Stop_turn
+let managed_kind = Keeper_sandbox_runtime_classify.managed_container_kind
+let turn_kind = Keeper_sandbox_runtime_classify.turn_container_kind
 
 let now_ms () =
   int_of_float (Unix.gettimeofday () *. 1000.0)
@@ -295,7 +295,7 @@ let start_managed_container
                            ("already_running", `Bool false);
                            ("container_id", `String (String.trim out));
                            ("container_name", `String container_name);
-                           ("container_kind", `String managed_kind);
+                           ("container_kind", `String (Keeper_sandbox_runtime_classify.container_kind_to_string managed_kind));
                            ("network_label", `String network_label);
                            ("ttl_sec", `Float ttl_sec);
                            ("image", `String image);
@@ -1435,8 +1435,11 @@ let live_status_json ?(include_preflight = true)
       ("effective_mode", Json_util.string_opt_to_json effective_mode);
       ( "managed_container_kind"
       , match meta.sandbox_profile with
-        | Docker -> `String managed_kind
-        | Micro_vm -> `String Keeper_sandbox_microvm.keeper_vm_container_kind
+        | Docker -> `String (Keeper_sandbox_runtime_classify.container_kind_to_string managed_kind)
+        | Micro_vm ->
+            `String
+              (Keeper_sandbox_runtime_classify.container_kind_to_string
+                 Keeper_sandbox_microvm.keeper_vm_container_kind)
         | Remote_ssh -> `Null );
       ("containers",
        `List (List.map Keeper_sandbox_runtime.live_container_to_yojson containers));

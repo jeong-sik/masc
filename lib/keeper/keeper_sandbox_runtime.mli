@@ -30,6 +30,8 @@ type classified_error = Keeper_sandbox_runtime_setup.classified_error =
   ; failure_class : Keeper_sandbox_runtime_classify.docker_failure_class
   }
 
+type container_kind = Keeper_sandbox_runtime_classify.container_kind
+
 type live_container =
   { id : string
   ; name : string
@@ -38,7 +40,7 @@ type live_container =
   ; running : bool option
   ; created_at : string option
   ; keeper_name : string option
-  ; container_kind : string option
+  ; container_kind : container_kind option
   ; network_label : string option
   ; owner_pid : int option
   ; started_at : float option
@@ -96,7 +98,7 @@ val docker_label_args
   :  ?ttl_sec:float
   -> base_path:string
   -> keeper_name:string
-  -> container_kind:string
+  -> container_kind:container_kind
   -> network_label:string
   -> unit
   -> string list
@@ -110,7 +112,7 @@ val sandbox_base_path_hash_label_key : string
 val sandbox_keeper_label_key : string
 val sandbox_kind_label_key : string
 
-val persistent_container_kind : string
+val persistent_container_kind : container_kind
 (** Value of the [masc.mcp.kind] label on a keeper-lifetime container:
     adopted across turns and server restarts, removed only when the keeper
     is. *)
@@ -155,7 +157,7 @@ val docker_mount_failure_context_suffix :
   ?keeper_name:string ->
   ?image:string ->
   ?status_label:string ->
-  ?container_kind:string ->
+  ?container_kind:container_kind ->
   ?network_label:string ->
   string ->
   string
@@ -165,7 +167,7 @@ val docker_mount_failure_context_suffix :
 val docker_mount_failure_details :
   ?image:string ->
   ?status_label:string ->
-  ?container_kind:string ->
+  ?container_kind:container_kind ->
   ?network_label:string ->
   base_path_hash:string ->
   keeper_name:string ->
@@ -272,7 +274,7 @@ val rewrite_host_root_to_container_root
     Optional filters are implemented via Docker labels, not name matching. *)
 val list_containers
   :  ?keeper_name:string
-  -> ?container_kind:string
+  -> ?container_kind:container_kind
   -> base_path:string
   -> timeout_sec:float
   -> unit
@@ -291,7 +293,7 @@ val remove_containers_by_ids
     labels.  This never targets containers lacking MASC keeper labels. *)
 val stop_containers
   :  ?keeper_name:string
-  -> ?container_kind:string
+  -> ?container_kind:container_kind
   -> base_path:string
   -> timeout_sec:float
   -> unit

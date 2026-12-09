@@ -91,7 +91,7 @@ let canonical_base_path base_path =
     | Sys_error detail -> Error (Base_path_io_failed detail))
 
 let component = "keeper-owned-job"
-let container_kind = "owned-job"
+let container_kind = Keeper_sandbox_runtime_classify.owned_job_container_kind
 let job_label = "masc.mcp.owned_job"
 let workspace_target = "/masc-job"
 let digest text = Agent_core_sha256.(to_hex (digest_string text))
@@ -261,7 +261,7 @@ let spec_of_json json =
 let csv value = "\"" ^ String.concat "\"\"" (String.split_on_char '"' value) ^ "\""
 let labels prepared =
   [Setup.sandbox_component_label_key, component;
-   Setup.sandbox_kind_label_key, container_kind;
+   Setup.sandbox_kind_label_key, Keeper_sandbox_runtime_classify.container_kind_to_string container_kind;
    Setup.sandbox_base_path_hash_label_key, Setup.base_path_hash prepared.spec.base_path;
    Setup.sandbox_keeper_label_key, prepared.spec.keeper_name;
    job_label, prepared.spec.job_id]
@@ -717,7 +717,7 @@ let shared_presence_inventory (route : Presence_route.t) =
   let operation = "owned job shared presence inventory" in
   let base_hash = Setup.base_path_hash route.base_path in
   let filters = List.concat_map (fun (key,value) -> ["--filter";"label=" ^ key ^ "=" ^ value])
-      [Setup.sandbox_component_label_key,component;Setup.sandbox_kind_label_key,container_kind;
+      [Setup.sandbox_component_label_key,component;Setup.sandbox_kind_label_key, Keeper_sandbox_runtime_classify.container_kind_to_string container_kind;
        Setup.sandbox_base_path_hash_label_key,base_hash] in
   let result,files = Process_output_capture.with_capture ~capture_dir (fun output_capture ->
     Process_eio.run_argv_with_status_split_streaming ~env:(cli_environment ()) ~output_capture
@@ -748,7 +748,7 @@ let shared_presence_inventory (route : Presence_route.t) =
     |> List.fold_left (fun owners line ->
       let row = exact ("container_id" :: List.map fst presence_columns) (Yojson.Safe.from_string line) in
       require (valid_container_id (string (field "container_id" row))) "invalid full container identity";
-      require (string (field "component" row)=component && string (field "kind" row)=container_kind
+      require (string (field "component" row)=component && string (field "kind" row)=Keeper_sandbox_runtime_classify.container_kind_to_string container_kind
         && string (field "base_path_hash" row)=base_hash) "shared inventory row has another ownership scope";
       let keeper_name = string (field "keeper_name" row) and job_id = string (field "job_id" row) in
       require (identity keeper_name && identity job_id) "shared inventory row lacks exact owner labels";

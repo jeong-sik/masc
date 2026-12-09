@@ -62,7 +62,9 @@ val sandbox_started_at_label_key : string
 val sandbox_network_label_key : string
 val sandbox_ttl_sec_label_key : string
 
-val persistent_container_kind : string
+type container_kind = Keeper_sandbox_runtime_classify.container_kind
+
+val persistent_container_kind : container_kind
 (** Value of the [masc.mcp.kind] label on a keeper-lifetime container:
     adopted across turns and server restarts, removed only when the keeper
     is. *)
@@ -84,13 +86,13 @@ val docker_mount_failure_context_suffix :
   ?keeper_name:string ->
   ?image:string ->
   ?status_label:string ->
-  ?container_kind:string -> ?network_label:string -> string -> string
+  ?container_kind:container_kind -> ?network_label:string -> string -> string
 val optional_json_string_field :
   'a -> string option -> ('a * [> `String of string ]) list
 val docker_mount_failure_details :
   ?image:string ->
   ?status_label:string ->
-  ?container_kind:string ->
+  ?container_kind:container_kind ->
   ?network_label:string ->
   base_path_hash:string ->
   keeper_name:string ->
@@ -100,9 +102,9 @@ val docker_label_args :
   ?ttl_sec:float ->
   base_path:string ->
   keeper_name:string ->
-  container_kind:string -> network_label:string -> unit -> string list
+  container_kind:container_kind -> network_label:string -> unit -> string list
 val stable_labels :
-  base_path:string -> keeper_name:string -> container_kind:string ->
+  base_path:string -> keeper_name:string -> container_kind:container_kind ->
   network_label:string -> (string * string) list
 val lifecycle_labels : unit -> (string * string) list
 val docker_network_args :

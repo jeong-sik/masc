@@ -1074,7 +1074,7 @@ val work_volume_mount_probe_of_result
 (** Decode only a successful probe's complete response. Transport failures,
     timeouts, and invalid responses leave the mount state unverified. *)
 
-val keeper_vm_container_kind : string
+val keeper_vm_container_kind : Keeper_sandbox_runtime_classify.container_kind
 
 val inspect_argv_for
   :  Keeper_microvm_backend.t

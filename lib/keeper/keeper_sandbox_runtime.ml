@@ -21,7 +21,7 @@ type live_container =
   ; running : bool option
   ; created_at : string option
   ; keeper_name : string option
-  ; container_kind : string option
+  ; container_kind : container_kind option
   ; network_label : string option
   ; owner_pid : int option
   ; started_at : float option
@@ -120,7 +120,9 @@ let parse_live_container_line line =
       ; running = bool_opt running
       ; created_at = string_opt created_at
       ; keeper_name = string_opt keeper_name
-      ; container_kind = string_opt container_kind
+      ; container_kind =
+        Option.bind (string_opt container_kind)
+          Keeper_sandbox_runtime_classify.container_kind_of_string
       ; network_label = string_opt network_label
       ; owner_pid = int_opt owner_pid
       ; started_at = float_opt started_at
@@ -248,9 +250,11 @@ let docker_filter_args ?keeper_name ?container_kind ?owner_pid ~base_path () =
        label_filter sandbox_keeper_label_key (sanitize_label_value name)
      | _ -> [])
   @ (match container_kind with
-     | Some kind when String.trim kind <> "" ->
-       label_filter sandbox_kind_label_key (sanitize_label_value kind)
-     | _ -> [])
+     | Some kind ->
+       label_filter sandbox_kind_label_key
+         (sanitize_label_value
+            (Keeper_sandbox_runtime_classify.container_kind_to_string kind))
+     | None -> [])
   @ (match owner_pid with
      | Some pid -> label_filter sandbox_owner_pid_label_key (string_of_int pid)
      | None -> [])
@@ -471,7 +475,9 @@ let live_container_to_yojson (c : live_container) =
     ; option_bool_field "running" c.running
     ; option_string_field "created_at" c.created_at
     ; option_string_field "keeper_name" c.keeper_name
-    ; option_string_field "container_kind" c.container_kind
+    ; option_string_field "container_kind"
+      (Option.map Keeper_sandbox_runtime_classify.container_kind_to_string
+         c.container_kind)
     ; option_string_field "network_label" c.network_label
     ; option_int_field "owner_pid" c.owner_pid
     ; option_float_field "started_at" c.started_at

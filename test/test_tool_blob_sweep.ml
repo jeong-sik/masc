@@ -811,8 +811,11 @@ let test_touch_ledger_overflow_blocks_reclaim_fail_closed () =
         recovered.deleted;
       Alcotest.(check bool) "dead blob removed from disk" false
         (Sys.file_exists (blob_path store dead_old));
-      (* Legacy 6-field candidates-v2 headers without eviction fields remain readable. *)
-      let dead_legacy = put store "blob recorded in legacy 6-field candidates-v2" in
+      (* A legacy candidates-v2 header without eviction marks is not decoded
+         with assumed-false marks: it is an invalid previous record, so this
+         scan deletes nothing and the two-scan gate restarts from the fresh
+         full header this scan writes. *)
+      let dead_legacy = put store "blob recorded in legacy candidates-v2" in
       set_mtime store dead_legacy (long_ago ());
       forget_marks ();
       let legacy_header =
@@ -830,10 +833,17 @@ let test_touch_ledger_overflow_blocks_reclaim_fail_closed () =
         (legacy_header ^ "\nc " ^ dead_legacy.sha256 ^ "\n");
       let from_legacy = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
       (match from_legacy.previous with
-       | S.Compared_with_previous _ -> ()
-       | S.No_previous_record | S.Previous_record_invalid _ ->
-         Alcotest.fail "legacy 6-field candidates-v2 header must remain parsable");
-      Alcotest.(check int) "legacy 6-field record allows gated reclaim" 1 from_legacy.deleted)
+       | S.Previous_record_invalid _ -> ()
+       | S.Compared_with_previous _ | S.No_previous_record ->
+         Alcotest.fail "legacy header without eviction marks must be invalid");
+      Alcotest.(check int) "legacy header scan deletes nothing" 0 from_legacy.deleted;
+      Alcotest.(check bool) "blob survives the legacy-header scan" true
+        (Sys.file_exists (blob_path store dead_legacy));
+      let after_legacy = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
+      Alcotest.(check int) "reclaim resumes after the fresh full header" 1
+        after_legacy.deleted;
+      Alcotest.(check bool) "legacy blob removed from disk" false
+        (Sys.file_exists (blob_path store dead_legacy)))
 
 let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_closed () =
   with_temp_dir (fun base_path ->

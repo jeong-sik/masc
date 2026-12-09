@@ -227,8 +227,8 @@ let unclassified_names names =
     names
 ;;
 
-(* Only the full header parses. The pre-eviction 7-field header used to
-   decode with both evicted marks assumed false, which let a record that
+(* Only the full header parses. The pre-eviction legacy header (eviction
+   marks absent) used to decode with both evicted marks assumed false, which let a record that
    may have carried eviction touches name deletable digests past the
    evicted-record guard in [parse_record]. It now fails as an invalid
    record (reported and replaced; deletion needs two consecutive scans,

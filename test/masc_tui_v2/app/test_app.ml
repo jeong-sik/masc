@@ -4334,7 +4334,7 @@ let test_harness_followup_preserves_undrained_sample () =
                 overview =
                   {
                     evaluator_status = HEALTHY;
-                    fallback_ratio = 0.0;
+                    fallback_ratio = Some 0.0;
                     last_signal_at = None;
                   };
                 calibration =
@@ -4345,7 +4345,7 @@ let test_harness_followup_preserves_undrained_sample () =
                     labeled_count = 0;
                     false_positive_count = 0;
                     false_negative_count = 0;
-                    agreement_rate = 0.0;
+                    agreement_rate = Some 0.0;
                     fallback_count = 0;
                     distinct_runtime_count = 0;
                     verdicts_with_generator_runtime = 0;

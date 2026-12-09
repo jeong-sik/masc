@@ -7590,7 +7590,7 @@ let test_wave3_live_wire_codecs () =
             overview =
               {
                 evaluator_status = HEALTHY;
-                fallback_ratio = 0.05;
+                fallback_ratio = Some 0.05;
                 last_signal_at = Some 1795253900.0;
               };
             calibration =
@@ -7601,7 +7601,7 @@ let test_wave3_live_wire_codecs () =
                 labeled_count = 10;
                 false_positive_count = 1;
                 false_negative_count = 0;
-                agreement_rate = 0.90;
+                agreement_rate = Some 0.90;
                 fallback_count = 1;
                 distinct_runtime_count = 2;
                 verdicts_with_generator_runtime = 18;

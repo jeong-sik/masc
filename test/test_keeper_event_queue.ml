@@ -483,7 +483,7 @@ let () =
   assert (String.equal (payload_kind_label (board_payload ())) "board_signal");
   assert (String.equal (payload_kind_label Bootstrap) "bootstrap");
 
-  let board_attention_payload ?(content = "c") candidate_id =
+  let board_attention_payload ?(content = "c") ?(admission = Judged_relevant) candidate_id =
     Board_attention
       { candidate_id
       ; signal =
@@ -495,30 +495,53 @@ let () =
           ; updated_at = None
       ; audience = Keeper_event_queue.Audience_discoverable
           }
+      ; admission
       }
   in
   assert (
     String.equal
       (payload_kind_label (board_attention_payload "candidate-1"))
       "board_attention");
-  (match
-     stimulus_of_yojson
-       (stimulus_to_yojson
-          { post_id = "post-attention"
-          ; urgency = Normal
-          ; arrived_at = 4.0
-          ; payload = board_attention_payload "candidate-1"
-          })
-   with
-   | Ok
-       { payload =
-           Board_attention
-             { candidate_id = "candidate-1"; signal = { content = "c"; _ } }
-       ; _
-       } ->
-     ()
-   | Ok _ -> Alcotest.fail "Board_attention round-trip changed opaque identity"
-   | Error detail -> Alcotest.fail ("Board_attention round-trip failed: " ^ detail));
+  (* Both admissions round-trip, and a row without one is not read. *)
+  let attention_stimulus admission : Keeper_event_queue.stimulus =
+    { post_id = "post-attention"
+    ; urgency = Normal
+    ; arrived_at = 4.0
+    ; payload = board_attention_payload ~admission "candidate-1"
+    }
+  in
+  List.iter
+    (fun admission ->
+       match stimulus_of_yojson (stimulus_to_yojson (attention_stimulus admission)) with
+       | Ok
+           { payload =
+               Board_attention
+                 { candidate_id = "candidate-1"
+                 ; signal = { content = "c"; _ }
+                 ; admission = decoded
+                 }
+           ; _
+           }
+         when decoded = admission -> ()
+       | Ok _ -> Alcotest.fail "Board_attention round-trip changed its identity or admission"
+       | Error detail -> Alcotest.fail ("Board_attention round-trip failed: " ^ detail))
+    [ Judged_relevant; Judgment_failed ];
+  (match stimulus_to_yojson (attention_stimulus Judgment_failed) with
+   | `Assoc fields ->
+     let without_admission =
+       `Assoc
+         (List.map
+            (fun (key, value) ->
+               match key, value with
+               | "payload", `Assoc payload ->
+                 key, `Assoc (List.filter (fun (name, _) -> name <> "admission") payload)
+               | _ -> key, value)
+            fields)
+     in
+     (match stimulus_of_yojson without_admission with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail "a Board_attention row without an admission was read")
+   | _ -> Alcotest.fail "a stimulus does not encode as an object");
 
   let reaction_payload () =
     Board_signal
@@ -709,6 +732,7 @@ let () =
       , Board_attention
           { candidate_id = "candidate-audience"
           ; signal = board_stimulus Post_created
+          ; admission = Judged_relevant
           } )
     ];
 
@@ -2638,6 +2662,11 @@ let () =
         }
       in
       let replay = { first with arrived_at = 11.0 } in
+      let other_admission =
+        { first with
+          payload = board_attention_payload ~admission:Judgment_failed "candidate-exact"
+        }
+      in
       let conflict =
         { first with
           payload = board_attention_payload ~content:"different" "candidate-exact"
@@ -2661,6 +2690,17 @@ let () =
        with
        | Masc.Keeper_registry_event_queue.Already_present -> ()
        | _ -> Alcotest.fail "exact Board-attention replay was not idempotent");
+      (* One candidate carries one admission: its failure fact never passes
+         for the judged event already queued. *)
+      (match
+         Masc.Keeper_registry_event_queue.enqueue_if_missing_durable_result
+           ~base_path
+           ~event_id:"candidate-exact"
+           keeper_name
+           other_admission
+       with
+       | Masc.Keeper_registry_event_queue.Identity_conflict _ -> ()
+       | _ -> Alcotest.fail "same candidate id with the other admission did not conflict");
       (match
          Masc.Keeper_registry_event_queue.enqueue_if_missing_durable_result
            ~base_path

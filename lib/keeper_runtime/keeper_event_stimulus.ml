@@ -140,7 +140,12 @@ and task_outcome = {
 and board_attention = {
   candidate_id : string;
   signal : board_stimulus;
+  admission : board_attention_admission;
 }
+
+and board_attention_admission =
+  | Judged_relevant
+  | Judgment_failed
 
 and fusion_completion = {
   run_id : string;

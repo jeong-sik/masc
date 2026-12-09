@@ -949,6 +949,7 @@ let board_attention_stimulus candidate =
             Board_signal.board_stimulus_of_signal_with_audience
               ~signal:candidate.signal
               ~audience:candidate.audience
+        ; admission = Keeper_event_queue.Judged_relevant
         }
   }
 ;;

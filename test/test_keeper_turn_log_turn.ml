@@ -300,7 +300,11 @@ let test_every_kind_of_queue_entry () =
       , {|{"kind":"board_routing_pending","post":"post-9","author":"alice","event":"post_created"}|}
       )
     ; ( queued ~post_id:"post-9"
-          (Board_attention { candidate_id = "candidate-1"; signal = signal Post_created })
+          (Board_attention
+             { candidate_id = "candidate-1"
+             ; signal = signal Post_created
+             ; admission = Keeper_event_queue.Judged_relevant
+             })
       , {|{"kind":"board_attention","candidate":"candidate-1","post":"post-9","author":"alice","event":"post_created"}|}
       )
     ; queued Bootstrap, {|{"kind":"bootstrap"}|}

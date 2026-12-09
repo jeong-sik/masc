@@ -513,7 +513,8 @@ let test_capture_rechecks_direct_readers_and_retained_context () = with_store @@
         parent_id = None}) "DIRECT_COMMENT_ONLY")) in
   let attention = event direct (Board_attention {candidate_id = "retained-direct-candidate";
       signal = board direct (Post_updated {content_updated_at = direct.created_at +. 1.})
-        "DIRECT_ATTENTION_BODY_ONLY"}) in
+        "DIRECT_ATTENTION_BODY_ONLY";
+      admission = Keeper_event_queue.Judged_relevant}) in
   let raw_pending = event pending_public (Board_routing_pending
       (board pending_public Post_created "PENDING_BODY_ONLY")) in
   let public_signal = event public (Board_signal (board public Post_created "PUBLIC_BODY_ONLY")) in

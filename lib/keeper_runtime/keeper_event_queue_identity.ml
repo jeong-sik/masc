@@ -24,9 +24,11 @@ let identity_payload = function
 type payload_identity =
   | Identity_board_post_created
   | Identity_board_comment_added of string
-  | Identity_board_attention_comment_added of string * string
+  | Identity_board_attention_comment_added of
+      string * board_attention_admission * string
   | Identity_board_post_updated of float
-  | Identity_board_attention_post_updated of string * float
+  | Identity_board_attention_post_updated of
+      string * board_attention_admission * float
   | Identity_fusion_completed of string * fusion_terminal * string
   | Identity_schedule_due
   | Identity_canonical_payload of stimulus_payload
@@ -43,16 +45,20 @@ let payload_identity_of_payload = function
   | Board_signal { kind = Comment_added comment; _ }
   | Board_routing_pending { kind = Comment_added comment; _ } ->
     Identity_board_comment_added comment.comment_id
+  (* One candidate carries one admission. The same candidate with the other
+     admission is another event, so a durable replay answers a conflict
+     instead of taking one for the other. *)
   | Board_attention
-      { candidate_id; signal = { kind = Comment_added comment; _ } } ->
-    Identity_board_attention_comment_added (candidate_id, comment.comment_id)
+      { candidate_id; signal = { kind = Comment_added comment; _ }; admission } ->
+    Identity_board_attention_comment_added
+      (candidate_id, admission, comment.comment_id)
   | Board_signal { kind = Post_updated update; _ }
   | Board_routing_pending { kind = Post_updated update; _ } ->
     Identity_board_post_updated update.content_updated_at
   | Board_attention
-      { candidate_id; signal = { kind = Post_updated update; _ } } ->
+      { candidate_id; signal = { kind = Post_updated update; _ }; admission } ->
     Identity_board_attention_post_updated
-      (candidate_id, update.content_updated_at)
+      (candidate_id, admission, update.content_updated_at)
   | Fusion_completed fusion ->
     (* The first durably committed row owns recipient authority. The channel is
        recipient metadata, not result identity: a replay sources it from the
@@ -102,6 +108,13 @@ let payload_identity_rank = function
   | Identity_fusion_completed _ -> 5
   | Identity_schedule_due -> 6
   | Identity_canonical_payload _ -> 7
+
+let compare_board_attention_admission left right =
+  let rank = function
+    | Judged_relevant -> 0
+    | Judgment_failed -> 1
+  in
+  Int.compare (rank left) (rank right)
 
 let fusion_terminal_rank = function
   | Fusion_succeeded _ -> 0
@@ -447,7 +460,10 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
   | Board_attention l, Board_attention r ->
     compare_chain
       (String.compare l.candidate_id r.candidate_id)
-      (fun () -> compare_board_stimulus l.signal r.signal)
+      (fun () ->
+         compare_chain
+           (compare_board_attention_admission l.admission r.admission)
+           (fun () -> compare_board_stimulus l.signal r.signal))
   | Bootstrap, Bootstrap -> 0
   | Tool_result_ready l, Tool_result_ready r ->
     compare_chain
@@ -603,16 +619,24 @@ let compare_payload_identity left right =
     0
   | Identity_board_comment_added l_cid, Identity_board_comment_added r_cid ->
     String.compare l_cid r_cid
-  | ( Identity_board_attention_comment_added (l_cand, l_cid)
-    , Identity_board_attention_comment_added (r_cand, r_cid) ) ->
+  | ( Identity_board_attention_comment_added (l_cand, l_adm, l_cid)
+    , Identity_board_attention_comment_added (r_cand, r_adm, r_cid) ) ->
     let cmp = String.compare l_cand r_cand in
-    if cmp <> 0 then cmp else String.compare l_cid r_cid
+    if cmp <> 0
+    then cmp
+    else (
+      let cmp = compare_board_attention_admission l_adm r_adm in
+      if cmp <> 0 then cmp else String.compare l_cid r_cid)
   | Identity_board_post_updated l_ts, Identity_board_post_updated r_ts ->
     Float.compare l_ts r_ts
-  | ( Identity_board_attention_post_updated (l_cand, l_ts)
-    , Identity_board_attention_post_updated (r_cand, r_ts) ) ->
+  | ( Identity_board_attention_post_updated (l_cand, l_adm, l_ts)
+    , Identity_board_attention_post_updated (r_cand, r_adm, r_ts) ) ->
     let cmp = String.compare l_cand r_cand in
-    if cmp <> 0 then cmp else Float.compare l_ts r_ts
+    if cmp <> 0
+    then cmp
+    else (
+      let cmp = compare_board_attention_admission l_adm r_adm in
+      if cmp <> 0 then cmp else Float.compare l_ts r_ts)
   | ( Identity_fusion_completed (l_run, l_term, l_post)
     , Identity_fusion_completed (r_run, r_term, r_post) ) ->
     let cmp = String.compare l_run r_run in

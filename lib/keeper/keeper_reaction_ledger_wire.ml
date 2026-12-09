@@ -32,7 +32,7 @@ module Turn_disposition = Shared_types.Turn_finished_disposition
 
 (* The storage namespace and row schema advance together. Readers inspect
    exactly this namespace, keeping exact evidence under one authority. *)
-let storage_generation = "v9"
+let storage_generation = "v10"
 let schema = "keeper.reaction_ledger." ^ storage_generation
 
 let stimulus_kind_to_string = function

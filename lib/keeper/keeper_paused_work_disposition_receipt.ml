@@ -50,7 +50,7 @@ open Result.Syntax
    passes it with the version unmoved, and because CI on this repo has started
    after the merge it was meant to gate (#27715). What catches a shape change
    today is the behavioural suite around it, which builds real receipts. *)
-let store_version = "v8"
+let store_version = "v9"
 let schema = "masc.keeper.paused-work-disposition." ^ store_version
 let store_dirname = "paused-work-dispositions-" ^ store_version
 

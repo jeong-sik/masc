@@ -114,9 +114,10 @@ type stimulus_payload =
           It shares event identity with [Board_signal], so retries and cursor
           replay retain the first durable occurrence. *)
   | Board_attention of board_attention
-      (** A Board signal admitted by the configured relevance judge. The
-          opaque [candidate_id] is the producer-owned durable event identity;
-          queue deduplication never derives it from post text or metadata. *)
+      (** A Board signal the configured relevance judge admitted, or one
+          whose judgment failed ([admission]). The opaque [candidate_id] is
+          the producer-owned durable event identity; queue deduplication
+          never derives it from post text or metadata. *)
   | Bootstrap
   | Tool_result_ready of tool_result_ready
       (** SHA256 pointer to a completed dynamic-tool receipt in the Keeper's
@@ -199,7 +200,17 @@ type stimulus_payload =
 and board_attention = {
   candidate_id : string;
   signal : board_stimulus;
+  admission : board_attention_admission;
 }
+
+(** Why the event crossed the owner lane. One candidate carries one of the
+    two, never both. *)
+and board_attention_admission =
+  | Judged_relevant
+      (** The relevance judge answered that the event concerns this Keeper. *)
+  | Judgment_failed
+      (** The judge could not answer for a reason that can be about the
+          input, and the event reaches the Keeper unjudged. *)
 
 and fusion_completion = {
   run_id : string;

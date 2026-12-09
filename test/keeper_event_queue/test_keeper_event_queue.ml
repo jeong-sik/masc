@@ -79,7 +79,8 @@ let test_durable_comment_identity () =
     let first = make_stim ~payload:(Board_signal (board "c-first" None)) "post" in
     let second = make_stim ~payload:(Board_signal (board "c-second" None)) "post" in
     let attention = make_stim ~payload:(Board_attention
-      {candidate_id = "candidate"; signal = board "c-third" (Some "c-first")}) "post" in
+      {candidate_id = "candidate"; signal = board "c-third" (Some "c-first");
+       admission = Judged_relevant}) "post" in
     assert (not (stimulus_identity_equal first second));
     let persist source =
       match Persistence.enqueue_stimulus_if_absent_result ~base_path ~keeper_name:"reader" source with
@@ -125,7 +126,7 @@ let test_durable_post_edit_identity () =
     let replay = make_stim ~payload:(Board_signal
       {(board 1.) with updated_at=Some 100.; title="later presentation"}) "post" in
     let attention time = make_stim ~payload:(Board_attention
-      {candidate_id="candidate"; signal=board time}) "post" in
+      {candidate_id="candidate"; signal=board time; admission=Judged_relevant}) "post" in
     let persist source = match Persistence.enqueue_stimulus_if_absent_result
       ~base_path ~keeper_name:"reader" source with
       | Ok result -> result | Error detail -> failwith detail in

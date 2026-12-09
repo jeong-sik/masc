@@ -239,6 +239,11 @@ interface HookDraft {
   readonly gate: string | null
 }
 
+/** A disk failure on the server is not a fault in the patch, so the rack says so before the reason. */
+export function storageFailureMessage(reason: string): string {
+  return `서버 디스크 오류로 바뀐 것이 없습니다: ${reason}`
+}
+
 function circledIndex(index: number): string {
   return CIRCLED_NUMS[index - 1] ?? `${index}.`
 }
@@ -1616,9 +1621,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
         return
       case 'validation_failure':
       case 'authority_denied':
-      case 'storage_failure':
         failPresetApply(presetSave.reason, '')
         return
+      case 'storage_failure':
+        failPresetApply(storageFailureMessage(presetSave.reason), '')
+        return
+      default: {
+        const unhandled: never = presetSave
+        return unhandled
+      }
     }
     setSaving(false)
     setPresetProgress(null)
@@ -1770,10 +1781,19 @@ export function PatchbayRack(props: PatchbayRackProps) {
       }
       case 'validation_failure':
       case 'authority_denied':
-      case 'storage_failure':
         setOpError(res.value.reason)
         pushShellToast(res.value.reason, 'error')
         return
+      case 'storage_failure': {
+        const message = storageFailureMessage(res.value.reason)
+        setOpError(message)
+        pushShellToast(message, 'error')
+        return
+      }
+      default: {
+        const unhandled: never = res.value
+        return unhandled
+      }
     }
   }
 
@@ -1832,9 +1852,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
         return
       case 'authority_denied':
       case 'validation_failure':
-      case 'storage_failure':
         setOpError(res.value.reason)
         return
+      case 'storage_failure':
+        setOpError(storageFailureMessage(res.value.reason))
+        return
+      default: {
+        const unhandled: never = res.value
+        return unhandled
+      }
     }
   }
 

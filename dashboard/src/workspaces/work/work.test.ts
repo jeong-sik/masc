@@ -3043,6 +3043,7 @@ describe('workspaces/work', () => {
     }) => ({
       requestId: `vr-${overrides.revision}`,
       verificationRunId: `vrun-${overrides.revision}`,
+      verificationRun: null,
       criterion: makeCriterion(overrides.revision, overrides.title),
       actor: overrides.actor,
       evidence: overrides.evidence,

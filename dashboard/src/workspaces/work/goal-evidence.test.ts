@@ -55,6 +55,7 @@ function verdict(goalId: string, evidence: string): Fixture {
   return {
     requestId: `vr-${goalId}`,
     verificationRunId: `vrun-${goalId}`,
+    verificationRun: null,
     actor: 'verifier-a',
     evidence,
     recordedAt: '2026-12-08T01:30:00Z',

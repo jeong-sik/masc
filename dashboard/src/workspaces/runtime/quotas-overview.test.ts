@@ -66,7 +66,6 @@ describe('Quotas overview tabs', () => {
       <${QuotasNowOverview}
         resolved=${resolved(pools)}
         accounts=${{ kind: 'loading' }}
-        accountsRefreshNote=${null}
         metrics=${{ kind: 'loading' }}
         nowUnix=${NOW}
         onInspect=${() => {}}
@@ -190,7 +189,6 @@ describe('Quotas overview tabs', () => {
           <${QuotasLimitsOverview}
             resolved=${resolved([], runtimes)}
             accounts=${{ kind: 'ready', data: enriched }}
-            accountsRefreshNote=${null}
             accountEmails=${emails}
             metrics=${{ kind: 'ready', data: metrics }}
             keeperCosts=${keeperCosts}
@@ -201,7 +199,6 @@ describe('Quotas overview tabs', () => {
           <${QuotasUsageOverview}
             resolved=${resolved([], runtimes)}
             accounts=${{ kind: 'ready', data: enriched }}
-            accountsRefreshNote=${null}
             accountEmails=${emails}
             metrics=${{ kind: 'ready', data: metrics }}
             keeperCosts=${keeperCosts}
@@ -297,7 +294,6 @@ describe('Quotas overview tabs', () => {
         <${QuotasUsageOverview}
           resolved=${resolved([], runtimes)}
           accounts=${{ kind: 'ready', data: enriched }}
-          accountsRefreshNote=${null}
           metrics=${{ kind: 'ready', data: metrics }}
           keeperCosts=${null}
           keeperCostsError="HTTP 503"

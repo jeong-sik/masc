@@ -31,19 +31,12 @@ let protocol_error ~id = function
       "Unsupported protocol version"
 ;;
 
-let removed_from_stateless_protocol = function
-  | "initialize"
-  | "notifications/initialized"
-  | "ping"
-  | "resources/subscribe"
-  | "resources/unsubscribe"
-  | "logging/setLevel" -> true
-  | _ -> false
+let removed_from_stateless_protocol method_ =
+  P.Method.removed_from_stateless_protocol (P.Method.of_string method_)
 ;;
 
-let takes_continuation = function
-  | "tools/call" | "resources/read" | "prompts/get" -> true
-  | _ -> false
+let continuation_kind method_ =
+  P.Method.continuation_kind (P.Method.of_string method_)
 ;;
 
 (* Only a destructive [tools/call] can have a pending this server minted.
@@ -59,11 +52,14 @@ let tools_call_name = function
 let is_unissued_continuation (request : P.jsonrpc_request) =
   let has_continuation = P.request_has_continuation_fields request.params in
   has_continuation
-  && takes_continuation request.method_
-  && (not (String.equal request.method_ "tools/call")
-      || (match tools_call_name request.params with
-          | Some name -> not (Mcp_elicitation.needs_confirmation name)
-          | None -> true))
+  &&
+  match continuation_kind request.method_ with
+  | P.Method.Tools_call_continuation ->
+      (match tools_call_name request.params with
+       | Some name -> not (Mcp_elicitation.needs_confirmation name)
+       | None -> true)
+  | P.Method.Other_continuation -> true
+  | P.Method.Not_continuation -> false
 ;;
 
 let admit_request ~method_allowed ~endpoint ~message (request : P.jsonrpc_request) =

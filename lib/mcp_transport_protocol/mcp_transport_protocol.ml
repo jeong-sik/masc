@@ -688,6 +688,207 @@ let request_supports_form_elicitation = function
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
   | None -> false
 
+module Method = struct
+  type t =
+    | Initialize
+    | Notifications_cancelled
+    | Notifications_initialized
+    | Ping
+    | Server_discover
+    | Subscriptions_listen
+    | Tools_call
+    | Tools_list
+    | Resources_list
+    | Resources_read
+    | Resources_subscribe
+    | Resources_unsubscribe
+    | Prompts_get
+    | Prompts_list
+    | Logging_set_level
+    | Tasks_cancel
+    | Tasks_get
+    | Tasks_list
+    | Tasks_result
+    | Skills_get
+    | Skills_list
+    | Unknown of string
+
+  let of_string = function
+    | "initialize" -> Initialize
+    | "notifications/cancelled" -> Notifications_cancelled
+    | "notifications/initialized" -> Notifications_initialized
+    | "ping" -> Ping
+    | "server/discover" -> Server_discover
+    | "subscriptions/listen" -> Subscriptions_listen
+    | "tools/call" -> Tools_call
+    | "tools/list" -> Tools_list
+    | "resources/list" -> Resources_list
+    | "resources/read" -> Resources_read
+    | "resources/subscribe" -> Resources_subscribe
+    | "resources/unsubscribe" -> Resources_unsubscribe
+    | "prompts/get" -> Prompts_get
+    | "prompts/list" -> Prompts_list
+    | "logging/setLevel" -> Logging_set_level
+    | "tasks/cancel" -> Tasks_cancel
+    | "tasks/get" -> Tasks_get
+    | "tasks/list" -> Tasks_list
+    | "tasks/result" -> Tasks_result
+    | "skills/get" -> Skills_get
+    | "skills/list" -> Skills_list
+    | name -> Unknown name
+  ;;
+
+  let to_string = function
+    | Initialize -> "initialize"
+    | Notifications_cancelled -> "notifications/cancelled"
+    | Notifications_initialized -> "notifications/initialized"
+    | Ping -> "ping"
+    | Server_discover -> "server/discover"
+    | Subscriptions_listen -> "subscriptions/listen"
+    | Tools_call -> "tools/call"
+    | Tools_list -> "tools/list"
+    | Resources_list -> "resources/list"
+    | Resources_read -> "resources/read"
+    | Resources_subscribe -> "resources/subscribe"
+    | Resources_unsubscribe -> "resources/unsubscribe"
+    | Prompts_get -> "prompts/get"
+    | Prompts_list -> "prompts/list"
+    | Logging_set_level -> "logging/setLevel"
+    | Tasks_cancel -> "tasks/cancel"
+    | Tasks_get -> "tasks/get"
+    | Tasks_list -> "tasks/list"
+    | Tasks_result -> "tasks/result"
+    | Skills_get -> "skills/get"
+    | Skills_list -> "skills/list"
+    | Unknown name -> name
+  ;;
+
+  let removed_from_stateless_protocol = function
+    | Initialize
+    | Notifications_initialized
+    | Ping
+    | Resources_subscribe
+    | Resources_unsubscribe
+    | Logging_set_level -> true
+    | Notifications_cancelled
+    | Server_discover
+    | Subscriptions_listen
+    | Tools_call
+    | Tools_list
+    | Resources_list
+    | Resources_read
+    | Prompts_get
+    | Prompts_list
+    | Tasks_cancel
+    | Tasks_get
+    | Tasks_list
+    | Tasks_result
+    | Skills_get
+    | Skills_list
+    | Unknown _ -> false
+  ;;
+
+  type continuation_kind =
+    | Tools_call_continuation
+    | Other_continuation
+    | Not_continuation
+
+  let continuation_kind = function
+    | Tools_call -> Tools_call_continuation
+    | Resources_read | Prompts_get -> Other_continuation
+    | Initialize
+    | Notifications_cancelled
+    | Notifications_initialized
+    | Ping
+    | Server_discover
+    | Subscriptions_listen
+    | Tools_list
+    | Resources_list
+    | Resources_subscribe
+    | Resources_unsubscribe
+    | Prompts_list
+    | Logging_set_level
+    | Tasks_cancel
+    | Tasks_get
+    | Tasks_list
+    | Tasks_result
+    | Skills_get
+    | Skills_list
+    | Unknown _ -> Not_continuation
+  ;;
+
+  let is_async_request = function
+    | Tools_call | Resources_read | Prompts_get | Tasks_result -> true
+    | Initialize
+    | Notifications_cancelled
+    | Notifications_initialized
+    | Ping
+    | Server_discover
+    | Subscriptions_listen
+    | Tools_list
+    | Resources_list
+    | Resources_subscribe
+    | Resources_unsubscribe
+    | Prompts_list
+    | Logging_set_level
+    | Tasks_cancel
+    | Tasks_get
+    | Tasks_list
+    | Skills_get
+    | Skills_list
+    | Unknown _ -> false
+  ;;
+
+  let is_seat_allowed = function
+    | Initialize
+    | Notifications_initialized
+    | Server_discover
+    | Ping
+    | Tools_list
+    | Tools_call -> true
+    | Notifications_cancelled
+    | Subscriptions_listen
+    | Resources_list
+    | Resources_read
+    | Resources_subscribe
+    | Resources_unsubscribe
+    | Prompts_get
+    | Prompts_list
+    | Logging_set_level
+    | Tasks_cancel
+    | Tasks_get
+    | Tasks_list
+    | Tasks_result
+    | Skills_get
+    | Skills_list
+    | Unknown _ -> false
+  ;;
+
+  let is_modern_only = function
+    | Server_discover | Subscriptions_listen -> true
+    | Initialize
+    | Notifications_cancelled
+    | Notifications_initialized
+    | Ping
+    | Tools_call
+    | Tools_list
+    | Resources_list
+    | Resources_read
+    | Resources_subscribe
+    | Resources_unsubscribe
+    | Prompts_get
+    | Prompts_list
+    | Logging_set_level
+    | Tasks_cancel
+    | Tasks_get
+    | Tasks_list
+    | Tasks_result
+    | Skills_get
+    | Skills_list
+    | Unknown _ -> false
+  ;;
+end
+
 let classify_request_protocol ~require_stateless ~method_ ~params =
   let values key fields =
     List.filter_map (fun (name, value) ->
@@ -710,10 +911,7 @@ let classify_request_protocol ~require_stateless ~method_ ~params =
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false)
       meta_values
   in
-  let modern_only =
-    String.equal method_ "server/discover"
-    || String.equal method_ "subscriptions/listen"
-  in
+  let modern_only = Method.is_modern_only (Method.of_string method_) in
   if not (require_stateless || modern_only || has_modern_field) then
     Ok Legacy_protocol
   else

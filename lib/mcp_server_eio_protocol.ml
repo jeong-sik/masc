@@ -25,6 +25,7 @@ let is_jsonrpc_response = Mcp_transport_protocol.is_jsonrpc_response
 let get_id = Mcp_transport_protocol.get_id
 let is_valid_request_id = Mcp_transport_protocol.is_valid_request_id
 let jsonrpc_request_of_yojson = Mcp_transport_protocol.jsonrpc_request_of_yojson
+module Method = Mcp_transport_protocol.Method
 
 let has_unique_jsonrpc_fields = Mcp_transport_protocol.has_unique_jsonrpc_fields
 
@@ -703,15 +704,7 @@ let otel_tool_request_context
 let method_allowed_in_profile profile method_ =
   match profile with
   | Full | Managed_agent | Operator_remote -> true
-  | Seat ->
-    (match method_ with
-     | "initialize"
-     | "notifications/initialized"
-     | "server/discover"
-     | "ping"
-     | "tools/list"
-     | "tools/call" -> true
-     | _ -> false)
+  | Seat -> Method.is_seat_allowed (Method.of_string method_)
 ;;
 
 let mcp_tool_call_log_details ?outcome ~phase ~profile ~tool_name ~id ?mcp_session_id () =
@@ -1705,13 +1698,13 @@ let run_stdio ~handle_request ~sw ~env state =
           (match request, !legacy_state with
            | Some req, Awaiting_initialized
              when Mcp_transport_protocol.is_notification req
-                  && String.equal req.method_ "notifications/initialized" ->
+                  && Method.of_string req.method_ = Method.Notifications_initialized ->
              legacy_state := Legacy_ready
            | (Some _ | None), (Awaiting_initialize | Awaiting_initialized | Legacy_ready) -> ());
           let cancelled =
             match request with
             | Some req when Mcp_transport_protocol.is_notification req
-                            && String.equal req.method_ "notifications/cancelled" ->
+                            && Method.of_string req.method_ = Method.Notifications_cancelled ->
               (match cancellation_target req.params with
                | Some id ->
                  let key = Yojson.Safe.to_string id in
@@ -1735,13 +1728,14 @@ let run_stdio ~handle_request ~sw ~env state =
                   let allow_legacy =
                     match !legacy_state with
                     | Legacy_ready -> true
-                    | Awaiting_initialized -> String.equal req.method_ "ping"
+                    | Awaiting_initialized -> Method.of_string req.method_ = Method.Ping
                     | Awaiting_initialize -> false
                   in
                   (match
                      Mcp_transport_protocol.classify_request_protocol
                        ~require_stateless:
-                         (not allow_legacy && not (String.equal req.method_ "initialize"))
+                         (not allow_legacy
+                          && not (Method.of_string req.method_ = Method.Initialize))
                        ~method_:req.method_ ~params:req.params
                    with
                    | Error error -> Some (request_protocol_error_response ~id error)
@@ -1766,13 +1760,7 @@ let run_stdio ~handle_request ~sw ~env state =
                | Some req
                  when not (Mcp_transport_protocol.is_notification req)
                       && is_valid_request_id (get_id req)
-                      && List.mem
-                           req.method_
-                           [ "tools/call"
-                           ; "resources/read"
-                           ; "prompts/get"
-                           ; "tasks/result"
-                           ] ->
+                      && Method.is_async_request (Method.of_string req.method_) ->
                  start_request ~request_sw ~mode ~mcp_session_id ~id:(get_id req) request_str
                | Some _ | None ->
               let response =
@@ -1785,7 +1773,7 @@ let run_stdio ~handle_request ~sw ~env state =
               in
               (match request, response with
                | Some req, `Assoc fields
-                 when String.equal req.method_ "subscriptions/listen"
+                 when Method.of_string req.method_ = Method.Subscriptions_listen
                       && not (Mcp_transport_protocol.is_notification req)
                       && is_valid_request_id (get_id req)
                       && List.mem_assoc "result" fields ->
@@ -1794,7 +1782,8 @@ let run_stdio ~handle_request ~sw ~env state =
                     transport stream, not the final response to the client. *)
                  serve_stdio_listen ~mode ~subscription_id:(get_id req)
                    ~params:req.params
-               | Some req, `Assoc fields when String.equal req.method_ "initialize" ->
+               | Some req, `Assoc fields
+                 when Method.of_string req.method_ = Method.Initialize ->
                  (match List.assoc_opt "result" fields with
                   | Some (`Assoc result) ->
                     (match List.assoc_opt "protocolVersion" result with

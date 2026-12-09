@@ -17,6 +17,7 @@ type keeper_route =
   | Tool_result
   | Tool_calls
   | Waiting_inventory
+  | Board_attention_status
   | Working_context
   | Memory_facts
   | Memory_journal
@@ -64,6 +65,7 @@ let suffix = function
   | Tool_result -> "/tool-result"
   | Tool_calls -> "/tool-calls"
   | Waiting_inventory -> "/waiting-inventory"
+  | Board_attention_status -> "/board-attention/status"
   | Working_context -> Types.keeper_suffix_working_context
   | Memory_facts -> "/memory-facts"
   | Memory_journal -> "/memory-journal"
@@ -168,6 +170,11 @@ let permission ?(include_thinking = false) =
      | Config
      | Tool_stats
      | Waiting_inventory
+     (* One Keeper's row of the counts the operator snapshot serves for the
+        fleet. Like every Keeper subpath GET it passes the Private_read
+        Keeper access check in [Server_routes_http_routes_keepers]; [None]
+        here adds no permission beyond that check. *)
+     | Board_attention_status
      | Operator_note
      | Turn_transcript
      | Transitions

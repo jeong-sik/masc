@@ -20,6 +20,7 @@ type keeper_route =
   | Tool_result
   | Tool_calls
   | Waiting_inventory
+  | Board_attention_status
   | Working_context
   | Memory_facts
   | Memory_journal

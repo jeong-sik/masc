@@ -720,6 +720,25 @@ let snapshot_read
     completeness := Dashboard_projection_read.combine_completeness !completeness
       (Dashboard_projection_read.keeper_completeness
         ~listing:Keeper_snapshot_unread.Listed ~unread:persistent_unread);
+  (* The Board-attention status reads per named Keeper. With no list it has
+     no name to read; the listing failure is reported once, in the [keepers]
+     section. A ledger it could not read, or read with rows left out, makes
+     the snapshot partial. *)
+  let board_attention_status =
+    timed "board_attention_status" (fun () ->
+      let status : Keeper_board_attention_status.t =
+        if initialized && include_keepers
+        then Keeper_board_attention_status.read ~base_path:config.base_path ~keeper_names
+        else { keepers = []; errors = [] }
+      in
+      List.iter
+        (fun error ->
+           completeness :=
+             Dashboard_projection_read.combine_completeness !completeness
+               (Partial (Keeper_board_attention_status.read_error_to_string error)))
+        status.errors;
+      Keeper_board_attention_status.to_yojson status)
+  in
   let workspace = workspace_observation config in
   completeness := Dashboard_projection_read.combine_completeness !completeness workspace.completeness;
   let result =
@@ -730,6 +749,7 @@ let snapshot_read
          ; "authoritative_judgment_available", `Bool false
          ; "inference_inflight", Inference_inflight_observation.snapshot_json ()
          ; "workspace", workspace.json
+         ; "board_attention_status", board_attention_status
          ]
          @ (let empty_section = `Assoc [ "count", `Int 0; "items", `List [] ] in
             let keepers_observation =

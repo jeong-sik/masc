@@ -22,7 +22,8 @@
 | **운영자 전용 패치** | `true` | `[[inserts]]` 중간 훅(`before_turn`, `before_transition`, `before_tool`, `after_tool`), `addon:*.in.act:<action>` 실행 케이블 또는 `fusion:*.in.deliberate` 케이블 | 운영자(`CanAdmin`) |
 
 - `[[inserts]]`를 1개 이상 선언하거나 `in.act:<action>` 또는 `in.deliberate` 케이블을 두면 `[patch].operator_authority = true`가 필수입니다.
-- 서버는 `[[inserts]]`를 문법대로 검사해 저장하고 패치베이 화면에 보여 줍니다. 지금은 도구 실행이나 턴 앞뒤에서 이 훅을 실행하지 않습니다.
+- 지금은 도구 실행이나 턴 앞뒤에서 `[[inserts]]` 훅을 실행하지 않습니다. 그래서 서버는 `[[inserts]]`를 적은 패치를 저장하지 않고 `PatchValidationFailure`로 돌려줍니다. 훅을 실행하는 단계(RFC Stage 3)가 생기면 저장을 다시 엽니다.
+- 이미 파일에 `[[inserts]]`가 있는 패치는 읽혀서 화면에 보이지만, 훅은 실행되지 않습니다. 그 패치를 고쳐 저장하려면 `[[inserts]]`를 지워야 합니다.
 - 중간 훅 빌더는 기본값으로 **모든 도구(`point = "before_tool"`, `:*` 없음)**, **플러그인 미지정**, **`gate = "approval_clear"`**를 사용하므로 특정 도구/플러그인을 강제 선택하지 않습니다. (단, 서버 계약상 `addon`과 `gate` 중 최소 하나는 반드시 지정해야 합니다.) 그룹이 있으면 대상은 첫 번째 그룹이 골라져 있으니, 모든 키퍼에 걸려면 「전체 워크스페이스」로 바꾸세요.
 
 ### 전달 시점(`wake`) 3가지
@@ -89,7 +90,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | 01 | [`01-starter-group-handoff.toml`](../examples/patches/01-starter-group-handoff.toml) | `pipeline` | 일반 (`false`) | 도구 지정 없는 2선 기본 바통 터치 + `exclude_actor = true` |
 | 02 | [`02-tool-failure-tapout-and-carry.toml`](../examples/patches/02-tool-failure-tapout-and-carry.toml) | `watch` | 일반 (`false`) | `tool:*` 실패 → `GATE(group_has_idle)` 즉시 구조 + 성공 `carry` 기록 |
-| 03 | [`03-operator-before-tool-hook.toml`](../examples/patches/03-operator-before-tool-hook.toml) | `watch` | 운영자 (`true`) | `[[inserts]]` 전역 `scope = "all"` · `point = "before_tool"` 및 그룹별 `before_tool:<tool>` 훅 선언 (저장하고 보여 주기만 함) |
+| 03 | [`03-operator-before-tool-hook.toml`](../examples/patches/03-operator-before-tool-hook.toml) | `watch` | 운영자 (`true`) | `[[inserts]]` 전역 `scope = "all"` · `point = "before_tool"` 및 그룹별 `before_tool:<tool>` 훅 선언 (읽어서 보여 주기만 함, 서버는 저장하지 않음) |
 | 04 | [`04-addon-bidirectional-loop.toml`](../examples/patches/04-addon-bidirectional-loop.toml) | `watch` | 일반 (`false`) | 플러그인 이상 감지 → 분석 그룹 → `SWITCH` 판정 분기 → `in.refresh` / `route_owner` |
 | 05 | [`05-goal-campaign-join-and-gate.toml`](../examples/patches/05-goal-campaign-join-and-gate.toml) | `pipeline` | 일반 (`false`) | `JOIN(["impl", "verify"])` + `GATE("approval_clear")` 합류 뒤 배포 관문 |
 | 06 | [`06-watch-radar-idle-and-stall.toml`](../examples/patches/06-watch-radar-idle-and-stall.toml) | `pipeline` | 일반 (`false`) | `domain:board.out.all` 을 `at_tick` 으로 다음 틱에 전달 + `all_idle` 갱신 + `stalled` 즉시 에스컬레이션 |

@@ -179,7 +179,7 @@ function AccountRow(props: {
                 `)}
               </ul>
             `
-          : html`<p className="qo-drawer-detail">이 계정을 쓰는 런타임이 없어요.</p>`}
+          : html`<p className="qo-now-note">이 계정을 쓰는 런타임이 없어요.</p>`}
       </details>
       ${settingsHref !== null && html`
         <button
@@ -236,7 +236,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
       ${accounts.kind !== 'ready'
         ? readNotice(accounts)
         : accounts.data.length === 0
-          ? html`<p className="qo-drawer-detail">읽은 계정이 없어요.</p>`
+          ? html`<p className="qo-now-note">읽은 계정이 없어요.</p>`
           : html`
               ${groups.verified.length > 0 && html`
                 <div className="qo-now-group" data-testid="qo-now-verified">
@@ -253,7 +253,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
               ${groups.deferred.length > 0 && html`
                 <details className="qo-now-group" data-testid="qo-now-deferred">
                   <summary className="qo-now-group-head">${deferredHead}</summary>
-                  <p className="qo-drawer-detail">lane 에 다른 후보가 없으면 이 시각 전에도 불러요.</p>
+                  <p className="qo-now-note">lane 에 다른 후보가 없으면 이 시각 전에도 불러요.</p>
                   ${groups.deferred.map(row)}
                 </details>
               `}

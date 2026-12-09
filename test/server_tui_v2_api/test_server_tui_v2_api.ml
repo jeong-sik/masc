@@ -2774,6 +2774,8 @@ let test_configured_keeper_groups_read_past_stale_shell () =
     let base_path = config.Workspace.base_path in
     let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
     write_file_raw (Filename.concat keepers_dir "unreadable.toml") "[keeper\n";
+    write_file_raw (Filename.concat base_path ".masc/config/groups/new.toml")
+      "[group]\nname = \"New\"\n";
     let read_groups () =
       let resp =
         Graphql_api.handle_query ~config ~caller:(operator_caller ())
@@ -2810,7 +2812,7 @@ let test_configured_keeper_groups_read_past_stale_shell () =
                    [ `Assoc
                        [ "op", `String "set_string"
                        ; "full_key", `String "keeper.group"
-                       ; "value", `String "New"
+                       ; "value", `String "new"
                        ] ] )
              ])
       in
@@ -2832,7 +2834,7 @@ let test_configured_keeper_groups_read_past_stale_shell () =
         | _ -> Alcotest.fail "expected group name or null"
       in
       Alcotest.(check (list (option string))) "new configured group is immediately visible"
-        [ Some "New" ]
+        [ Some "new" ]
         (List.map graphql_group_name_exn (json_list_exn "groups" current));
       Alcotest.(check (list string)) "unreadable Keeper is listed without a group"
         [ "new-keeper"; "unreadable" ]

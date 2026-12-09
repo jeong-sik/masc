@@ -196,13 +196,31 @@ let listing ~project () =
 
 let forget_listed path = List.iter (fun forget -> forget path) (Atomic.get listing_forgets)
 
+(* Whether a write may have changed the file. Only a writer that knows it left
+   the file as it was answers [Untouched]; a write that raises counts as
+   [Touched], since it may have stopped after changing the file. *)
+type write_effect =
+  | Touched
+  | Untouched
+
 (* A write that fails part way may already have replaced the file, so the
-   listings drop their entry for it however the write ends. *)
+   listings drop their entry for it however the write ends. Dashboard readers
+   are told after every write that may have changed the file, failed ones
+   included, and not after one that left it as it was. *)
 let forgetting_after ~base_path path write =
-  Fun.protect ~finally:(fun () ->
-    forget_listed path;
+  let notify () =
     Dashboard_observation_commit.written ~base_path
-      ~scope:`Workspace `Verification_requests) write
+      ~scope:`Workspace `Verification_requests
+  in
+  match Fun.protect ~finally:(fun () -> forget_listed path) write with
+  | result, Touched ->
+    notify ();
+    result
+  | result, Untouched -> result
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    notify ();
+    Printexc.raise_with_backtrace exn backtrace
 
 let save_request base_path req =
   try
@@ -213,7 +231,7 @@ let save_request base_path req =
     let path = request_path base_path req.id in
     let* () =
       forgetting_after ~base_path path (fun () ->
-        Fs_compat.save_file_atomic path (Yojson.Safe.pretty_to_string json))
+        (Fs_compat.save_file_atomic path (Yojson.Safe.pretty_to_string json), Touched))
     in
     Workspace_dataset_event.announce Workspace_dataset_event.Verification_requests;
     Ok req.id
@@ -237,9 +255,9 @@ let delete_request base_path req_id =
       forgetting_after ~base_path path (fun () ->
         try
           Unix.unlink path;
-          true
+          (true, Touched)
         with
-        | Unix.Unix_error (Unix.ENOENT, _, _) -> false)
+        | Unix.Unix_error (Unix.ENOENT, _, _) -> (false, Untouched))
     in
     if removed then Workspace_dataset_event.announce Workspace_dataset_event.Verification_requests;
     Ok ()

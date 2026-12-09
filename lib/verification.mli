@@ -62,7 +62,8 @@ val generate_id : unit -> string
     [req_id]. Compensation: undo a record write whose Task status commit did
     not land. A missing record is success (idempotent).
     Write/remove attempts drop the listing's exact file key before notifying
-    the typed Dashboard commit hook, including uncertain failed attempts. *)
+    the typed Dashboard commit hook, including uncertain failed attempts.
+    Removing a record that is not there changes nothing and notifies no one. *)
 val delete_request : string -> string -> (unit, string) result
 
 val load_request : string -> string -> (verification_request, string) result

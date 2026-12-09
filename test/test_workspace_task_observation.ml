@@ -333,10 +333,15 @@ let test_a_commit_made_as_the_root_switch_stops_is_observed_by_its_fiber () =
 ;;
 
 (* A systhread on the owner domain has no fiber to fork from, so it observes
-   its move itself. *)
+   its move itself. The workspace keeps its backlog in memory: a filesystem
+   lease needs an Eio fiber for its fence, so only the memory backend's lock
+   is taken off any fiber. *)
 let test_a_commit_off_any_fiber_is_observed_by_its_thread () =
   with_workspace
   @@ fun config ->
+  let config =
+    { config with Workspace_utils.backend = Workspace_utils.Memory (Backend.Memory.create ()) }
+  in
   let hear, heard = heard_on_domains () in
   with_observer (fun _config observation -> hear (name_of observation, true))
   @@ fun () ->

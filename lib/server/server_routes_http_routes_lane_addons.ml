@@ -250,7 +250,7 @@ let get_action = (fun state request reqd ->
           | ["instance_id", instance_id; "request_id", request_id]
               when String.trim instance_id <> "" && String.trim request_id <> "" ->
               Ok (`Assoc ["instance_id", `String instance_id; "request_id", `String request_id])
-          | _ -> Error "action status requires exactly instance_id and request_id" in
+          | _ -> Error (Runtime.Request_rejected "action status requires exactly instance_id and request_id") in
         dispatch
           ?caller
           ~access

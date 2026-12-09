@@ -4205,7 +4205,7 @@ let test_memory_os_world_mvcc_and_keeper_internals () =
        and Range_revs with high from_rev returns recent rows instead of empty *)
     for i = 1 to 210 do
       let claim = Printf.sprintf "Bulk public architecture fact #%03d" i in
-      let fid = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim in
+      let fid = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim in
       match
         World_memory_store.upsert_fact ~base_path ~now:(now -. 10.0 +. (float_of_int i *. 0.01))
           ~actor:"alpha" ~fact_id:fid ~claim ~category:Keeper_memory_os_types.Fact

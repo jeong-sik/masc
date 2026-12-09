@@ -355,7 +355,12 @@ let test_world_exact_history_uses_public_visibility_at_write_and_read () = with_
 
 let test_world_update_and_history_share_one_transaction () = with_base (fun base_path ->
   let scope = "workspace" and claim = "committed observation" in
-  let fact_id = World.fact_id_of_claim ~scope ~claim in
+  let fact_id =
+    World.fact_id_of_claim
+      ~scope:(match World.scope_of_string scope with
+              | Ok s -> s
+              | Error e -> Alcotest.fail e)
+      ~claim in
   let first = world_write ~base_path ~fact_id ~scope ~now:1. ~actor:"writer" claim in
   change_history_fixture ~base_path
     {|CREATE TRIGGER unavailable_archive BEFORE INSERT ON world_fact_history

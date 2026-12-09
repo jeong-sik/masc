@@ -1909,7 +1909,7 @@ let upsert_fact_in_tx
       record_fact_change_in_tx ?promotion db ~kind:Fact_upserted ~previous:existing ~fact
         ~summary:
           (Printf.sprintf "[%s] rev=%d scope=%s (%dB)"
-             (lifecycle_to_string lifecycle) revision scope (String.length claim))
+             (lifecycle_to_string lifecycle) revision (scope_to_string scope) (String.length claim))
         ~actor ~now
     in
     Ok fact
@@ -2570,7 +2570,7 @@ let join_shared_claim_in_tx ?promotion db ~now ~actor ~scope ~claim ~facets ~cat
       List.filter
         (fun (f : world_fact) ->
            (not (String.equal f.fact_id fact_id))
-           && String.equal f.scope scope
+           && f.scope = scope
            && is_text_fact f
            &&
            let named = List.filter_map Fun.id (names_shared_claims ~shared_claim f) in
@@ -2710,7 +2710,7 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                 (match
                    List.find_opt
                      (fun (f : world_fact) ->
-                        String.equal f.scope scope && String.equal f.claim claim && not (is_text_fact f))
+                        f.scope = scope && String.equal f.claim claim && not (is_text_fact f))
                      active
                  with
                  | Some target ->
@@ -2728,7 +2728,7 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                       resurrected on re-promotion. *)
                    apply_promos acc joined_edges rest
                  | Some prev
-                   when (not (String.equal prev.scope scope))
+                   when prev.scope <> scope
                         || not (String.equal prev.claim claim) ->
                    Error
                      (Invalid_state

@@ -4737,7 +4737,11 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
      |> Result.get_ok);
   let upper_private_claim = "Alpha UPPER private note" in
   let upper_private_id =
-    WM_types.fact_id_of_claim ~scope:"PRIVATE:keeper-alpha" ~claim:upper_private_claim
+    WM_types.fact_id_of_claim
+      ~scope:(match WM_types.scope_of_string "PRIVATE:keeper-alpha" with
+              | Ok s -> s
+              | Error e -> Alcotest.fail e)
+      ~claim:upper_private_claim
   in
   ignore
     (WM_store.upsert_fact ~base_path ~now:11.4 ~actor:"librarian:keeper-alpha"
@@ -4755,7 +4759,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
        ~kind:Refines ~reason:"private-peer-edge-reason"
      |> Result.get_ok);
   let obsolete_claim = "Obsolete claim to supersede" in
-  let obsolete_id = WM_types.fact_id_of_claim ~scope:"workspace" ~claim:obsolete_claim in
+  let obsolete_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:obsolete_claim in
   ignore
     (WM_store.upsert_fact ~base_path ~now:12.0 ~actor:"librarian:keeper-alpha"
        ~fact_id:obsolete_id ~claim:obsolete_claim ~category:Masc.Keeper_memory_os_types.Fact
@@ -4876,7 +4880,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   (* A fact two Keepers proposed keeps one proposal per Keeper: a reading
      Keeper sees its own proposal's source ids and none of the other's. *)
   let joint_claim = "Both Keepers read the same release checklist" in
-  let joint_id = WM_types.fact_id_of_claim ~scope:"workspace" ~claim:joint_claim in
+  let joint_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:joint_claim in
   ignore
     (WM_store.upsert_fact ~base_path ~now:13.5 ~actor:"world_curator"
        ~fact_id:joint_id ~claim:joint_claim ~category:Masc.Keeper_memory_os_types.Fact

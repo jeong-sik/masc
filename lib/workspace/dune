@@ -34,6 +34,7 @@
   workspace_task
   workspace_task_loop_event
   workspace_task_classify
+  workspace_task_observation
   workspace_task_cache_invariant
   task_cache_invariant
   workspace_task_cleanup

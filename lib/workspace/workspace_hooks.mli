@@ -79,12 +79,33 @@ val observe_agent_lifecycle_fn : (Workspace_utils_backend_setup.config ->
             agent_id:string ->
             event:agent_lifecycle_event -> details:Yojson.Safe.t -> unit)
            Atomic.t
-val observe_task_transition_fn : (Workspace_utils_backend_setup.config ->
-            agent_name:string ->
-            task_id:string ->
-            transition:Masc_domain.task_action ->
-            details:Yojson.Safe.t -> unit)
-           Atomic.t
+(** A Task change one backlog commit made. The commit returns it as a value;
+    {!Workspace_task_observation.with_backlog_lock} hands it to
+    {!observe_task_fn} after the backlog lock is released, in commit order for
+    each Task. *)
+type task_observation =
+  | Task_moved of
+      { task_id : string
+      ; agent_name : string
+          (** The agent the move is told under. A verdict's [Done] names the
+              producer; the authority that decided is [authority]. *)
+      ; action : Masc_domain.task_action
+      ; from_status : Masc_domain.task_status
+      ; to_status : Masc_domain.task_status
+      ; notes : string option
+      ; reason : string option
+      ; handoff : Masc_domain.task_handoff_context option
+          (** The handoff this move wrote, or [None] when it wrote none. *)
+      ; duration_ms : int option
+          (** Milliseconds since the work in [from_status] started, on a move
+              that completes or cancels the Task. *)
+      ; authority : Masc_domain.completion_authority option
+          (** Set only on a move a completion verdict made. *)
+      }
+
+(** Called once for each {!task_observation}, outside the backlog lock. *)
+val observe_task_fn :
+  (Workspace_utils_backend_setup.config -> task_observation -> unit) Atomic.t
 
 (** Called once for each Task a creation commits, after every lock the
     creation held is released: the backlog lock, and the Goal store's lock

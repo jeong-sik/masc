@@ -37,7 +37,7 @@ let rest_retry_after_s = 3600.0
 (* How long the test listens to show that a record moved nothing. *)
 let quiet_wait_s = 0.5
 
-let test_the_seven_writers_report_a_record () =
+let test_every_writer_reports_a_record () =
   let calls = ref 0 in
   let account_home = Unix.realpath (Filename.temp_dir "provider-rest-announce-account-" "") in
   Runtime_candidate_backpressure.install_rest_observer (fun () -> incr calls);
@@ -56,12 +56,15 @@ let test_the_seven_writers_report_a_record () =
       ~failure:Runtime_candidate_backpressure.Server_error
       ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha");
     Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
+    (* An answer with no known start moves no evidence, but it can verify a
+       runtime nothing had answered on. *)
+    Runtime_candidate_backpressure.note_unstarted_answer ~candidate;
     let scope = Runtime_quota_window.scope_of_claude_code_home (Some account_home) in
     Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope;
     Runtime_quota_window.note_read_without_reset ~scope;
     Runtime_quota_window.note_succeeded ~scope;
     Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope ~resets_at:(Unix.gettimeofday () +. rest_retry_after_s);
-    check int "each write reports once" 7 !calls)
+    check int "each write reports once" 8 !calls)
 ;;
 
 let test_moved_rests_announce_their_keepers () =
@@ -202,8 +205,8 @@ let test_an_observation_without_a_reset_names_its_end_as_the_next_change () =
 let () =
   run "provider_rest_announce"
     [ ( "records"
-      , [ test_case "the seven writers report a record" `Quick
-            test_the_seven_writers_report_a_record ] )
+      , [ test_case "every writer reports a record" `Quick
+            test_every_writer_reports_a_record ] )
     ; ( "rows"
       , [ test_case "moved rests announce their Keepers" `Quick
             test_moved_rests_announce_their_keepers ] )

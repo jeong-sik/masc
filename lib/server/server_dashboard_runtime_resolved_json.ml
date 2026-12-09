@@ -109,6 +109,23 @@ let best_credential_state (states : credential_state list) : credential_state =
     states
 ;;
 
+(* RFC quotas D4, order 1: no key, or no credential declared at all. *)
+let key_missing = function
+  | Credential_missing | Credential_unconfigured -> true
+  | Credential_configured
+  | Credential_not_required
+  | Credential_client_managed
+  | Credential_person_scoped -> false
+;;
+
+(* What a projection is for. A read carries everything a person reads; the
+   standing comparison that decides a broadcast leaves out what changes
+   without the standing changing: admission counters and the time of the
+   last answer (RFC quotas D4). *)
+type purpose =
+  | Read
+  | Standing_comparison
+
 (* The rate limit this process holds for a runtime, and the moment the
    provider's own Retry-After ends it when that is still ahead of [now]. *)
 let runtime_rate_limit ~now observed : bool * float option =
@@ -149,7 +166,7 @@ let runtime_failed_attempt_json observed : Yojson.Safe.t =
   | Some { Runtime_candidate_backpressure.failed_attempt = None; rate_limit = _ } | None -> `Null
 ;;
 
-let runtime_resolution_json ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
+let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
   let exact_slot_group =
     Runtime.exact_slot_list_key_of_api_format rt.provider.api_format
   in
@@ -211,6 +228,20 @@ let runtime_resolution_json ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
       ~candidate:rt.candidate_backpressure
   in
   let rate_limited, rate_limit_resets_at = runtime_rate_limit ~now observed in
+  (* The standing the Quotas now tab draws, decided by the proved function
+     over the same cell, window and refusal table the fields above read. *)
+  let standing, last_answered =
+    Runtime_standing.runtime ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
+      (Runtime_standing.read_scope ~now
+         ~key_missing:(key_missing (runtime_credential_state rt))
+         ~scope:quota_scope)
+      rt.candidate_backpressure
+  in
+  let evidence_fields =
+    match purpose with
+    | Read -> [ "last_success", Runtime_standing.answered_to_json last_answered ]
+    | Standing_comparison -> []
+  in
   let media_caps = Runtime_instance.effective_media_capabilities rt in
   let supports_image_input =
     Llm_provider.Capabilities.supports_image_input_of_media media_caps
@@ -231,7 +262,7 @@ let runtime_resolution_json ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
       ]
   in
   `Assoc
-    [ "id", `String rt.id
+    ([ "id", `String rt.id
     ; "provider", `String rt.provider.display_name
       (* The [providers.<id>] table this binding belongs to. The display name
          above is prose; an editor that opens the provider's table needs the
@@ -290,7 +321,9 @@ let runtime_resolution_json ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
     ; ( "rate_limit_resets_at"
       , match rate_limit_resets_at with Some t -> `Float t | None -> `Null )
     ; "failed_attempt", runtime_failed_attempt_json observed
+    ; "standing", Runtime_standing.to_json standing
     ]
+    @ evidence_fields)
 ;;
 
 (* Where a lane on this surface comes from. [Declared] is a
@@ -533,7 +566,8 @@ let credential_source_json (source : Runtime_quota_window.source) : Yojson.Safe.
     `Assoc [ "kind", `String "official_client_home"; "client", `String client; "home", `String home ]
 ;;
 
-let usage_scope_json ~label { scope; credential_source; providers; credential_states; runtime_ids }
+let usage_scope_json ~label ~standing
+    { scope; credential_source; providers; credential_states; runtime_ids }
   : Yojson.Safe.t
   =
   let state, windows, report_fields =
@@ -558,10 +592,40 @@ let usage_scope_json ~label { scope; credential_source; providers; credential_st
              providers) )
     ; "state", `String state
     ; "windows", `List windows
+    ; "standing", standing
     ] @ report_fields)
 ;;
 
-let build_projection ~include_provider_admission ~now ~generated_at_iso ~(config : Workspace.config) : Yojson.Safe.t =
+(* The account's standing from its runtimes' standings in this read, all
+   read against the same account facts and rest. A scope with no runtime
+   left (only recorded windows) has none. *)
+let account_standing_json ~now ~(runtimes : Runtime_instance.t list)
+    { scope; credential_source = _; providers = _; credential_states; runtime_ids }
+  : Yojson.Safe.t
+  =
+  let reading =
+    Runtime_standing.read_scope ~now
+      ~key_missing:(key_missing (best_credential_state credential_states))
+      ~scope
+  in
+  let standings =
+    List.filter_map
+      (fun id ->
+         Option.map
+           (fun (rt : Runtime_instance.t) ->
+              fst
+                (Runtime_standing.runtime ~now
+                   ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec reading
+                   rt.candidate_backpressure))
+           (List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes))
+      runtime_ids
+  in
+  match Runtime_standing.account ~now reading standings with
+  | Some standing -> Runtime_standing.to_json standing
+  | None -> `Null
+;;
+
+let build_projection ~purpose ~now ~generated_at_iso ~(config : Workspace.config) : Yojson.Safe.t =
   (* One read of the loaded state: a reload between two reads could pair a
      default runtime with a list that no longer holds it. *)
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
@@ -572,8 +636,8 @@ let build_projection ~include_provider_admission ~now ~generated_at_iso ~(config
      implies and the assignment rows then name the same fleet. *)
   let keeper_names = all_keeper_names ~snapshot ~config in
   let admission_fields =
-    if include_provider_admission
-    then
+    match purpose with
+    | Read ->
       let rows =
         List.filter_map
           (fun (rt : Runtime_instance.t) ->
@@ -586,7 +650,7 @@ let build_projection ~include_provider_admission ~now ~generated_at_iso ~(config
       [ "provider_admission", `List rows
       ; "provider_admission_pools", Server_dashboard_admission_pools.json runtimes
       ]
-    else []
+    | Standing_comparison -> []
   in
   `Assoc
     ([ "generated_at_iso", `String generated_at_iso
@@ -595,9 +659,9 @@ let build_projection ~include_provider_admission ~now ~generated_at_iso ~(config
     ; "default_route", string_opt_json default_route
     ; ( "default_runtime"
       , match default with
-        | Some rt -> runtime_resolution_json ~now rt
+        | Some rt -> runtime_resolution_json ~purpose ~now rt
         | None -> `Null )
-    ; "runtimes", `List (List.map (runtime_resolution_json ~now) runtimes)
+    ; "runtimes", `List (List.map (runtime_resolution_json ~purpose ~now) runtimes)
     ; ( "media"
       , `Assoc
           [ "vision_reader", string_opt_json snapshot.rs_media.vision_reader
@@ -612,10 +676,10 @@ let build_projection ~include_provider_admission ~now ~generated_at_iso ~(config
    default runtime is grouped too; [usage_scopes] adds a provider and a
    runtime id to a scope once, so neither is counted twice. *)
 let build_accounts ~generated_at_iso : Yojson.Safe.t =
+  let now = Time_compat.now () in
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
-  let scopes =
-    usage_scopes (Option.to_list snapshot.rs_default_runtime @ snapshot.rs_runtimes)
-  in
+  let runtimes = Option.to_list snapshot.rs_default_runtime @ snapshot.rs_runtimes in
+  let scopes = usage_scopes runtimes in
   `Assoc
     [ "generated_at_iso", `String generated_at_iso
     ; "source", `String "/api/v1/runtime/accounts"
@@ -624,40 +688,31 @@ let build_accounts ~generated_at_iso : Yojson.Safe.t =
       , `List
           (List.mapi
              (fun index scope ->
-                usage_scope_json ~label:(Printf.sprintf "account:%d" (index + 1)) scope)
+                usage_scope_json
+                  ~label:(Printf.sprintf "account:%d" (index + 1))
+                  ~standing:(account_standing_json ~now ~runtimes scope)
+                  scope)
              scopes) )
     ]
 ;;
 
 let build_at ~now ~generated_at_iso ~config =
-  build_projection ~include_provider_admission:true ~now ~generated_at_iso ~config
+  build_projection ~purpose:Read ~now ~generated_at_iso ~config
 
 let build ~generated_at_iso ~config =
   build_at ~now:(Time_compat.now ()) ~generated_at_iso ~config
 
-(* Sampled admission counters do not constitute a standing change. *)
+(* Sampled admission counters and a newer answer do not constitute a
+   standing change. *)
 let standing ~now ~config =
-  build_projection ~include_provider_admission:false ~now ~generated_at_iso:"" ~config
+  build_projection ~purpose:Standing_comparison ~now ~generated_at_iso:"" ~config
 
 let next_standing_change_at ~now =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   Option.to_list snapshot.rs_default_runtime @ snapshot.rs_runtimes
-  |> List.concat_map (fun (rt : Runtime_instance.t) ->
-       (* An observation without a reset stops counting as exhausted at its
-          fallback cap with no write, so its end wakes the loop like a stated
-          reset does. *)
-       let quota =
-         Option.map
-           (function
-             | Runtime_quota_window.Reset_stated ends_at
-             | Runtime_quota_window.Observed_until ends_at -> ends_at)
-           (Runtime_quota_window.rest ~scope:(Runtime_instance.quota_scope_of_runtime rt) ~now)
-       in
-       let observed =
-         Runtime_candidate_backpressure.candidate_backpressure ~now
-           ~candidate:rt.candidate_backpressure
-       in
-       let _, rate_limit = runtime_rate_limit ~now observed in
-       Option.to_list quota @ Option.to_list rate_limit)
+  |> List.filter_map (fun (rt : Runtime_instance.t) ->
+       Runtime_standing.next_change ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
+         ~scope:(Runtime_instance.quota_scope_of_runtime rt)
+         rt.candidate_backpressure)
   |> List.fold_left (fun earliest at -> Some (Option.fold earliest ~none:at ~some:(Float.min at))) None
 ;;

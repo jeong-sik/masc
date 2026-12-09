@@ -46,9 +46,13 @@ let route_candidates route =
   | Ok {order;_} -> Ok order
   | Error refusal -> Error (Keeper_turn_driver.assignment_refusal_to_string refusal)
 
+(* Recorded through the observation writer the walks share: an answer clears
+   the candidate's older evidence, an undated quota observation and a
+   credential refusal. *)
 let note_answered ~started_at (runtime : Runtime_instance.t option) = Option.iter (fun (runtime : Runtime_instance.t) ->
-  Runtime_candidate_backpressure.note_candidate_success ~candidate:runtime.candidate_backpressure ~started_at;
-  Runtime_quota_window.note_succeeded ~scope:(Runtime_instance.quota_scope_of_runtime runtime)) runtime
+  Runtime_candidate_standing.observe ~candidate:(Some runtime.candidate_backpressure)
+    ~quota_scope:(Some (Runtime_instance.quota_scope_of_runtime runtime))
+    (Runtime_candidate_standing.Answered { started_at = Some started_at })) runtime
 
 let note_provider_failure ~started_at runtime error =
   let module Route = Keeper_runtime_failure_route in

@@ -295,6 +295,11 @@ let visit_cli
            | Ok json ->
              Runtime_candidate_backpressure.note_candidate_success
                ~candidate:runtime.candidate_backpressure ~started_at;
+             (* The client answered, so its account accepted the credential
+                (RFC quotas D4). The usage window the walks read is left as
+                it was. *)
+             Runtime_credential_refusal.note_answered
+               ~scope:(Runtime_instance.quota_scope_of_runtime runtime);
              (match validate json with
               | Ok accepted ->
                 Exact_lane_slot_capture.cli_outcome ~slot_id:runtime_id Exact_lane_slot_observation.Accepted;

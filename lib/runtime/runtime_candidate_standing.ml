@@ -157,8 +157,9 @@ let observe ~candidate ~quota_scope = function
   | Answered { started_at } ->
     Option.iter
       (fun candidate ->
-         Option.iter (fun started_at -> Backpressure.note_candidate_success ~candidate ~started_at)
-           started_at)
+         match started_at with
+         | Some started_at -> Backpressure.note_candidate_success ~candidate ~started_at
+         | None -> Backpressure.note_unstarted_answer ~candidate)
       candidate;
     Option.iter (fun scope ->
       Runtime_quota_window.note_succeeded ~scope;

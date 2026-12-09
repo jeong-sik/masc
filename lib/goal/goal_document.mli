@@ -57,6 +57,11 @@ val criterion_of_yojson : Yojson.Safe.t -> (criterion, string) result
 val event_kind_to_string : event_kind -> string
 val pending_event_to_yojson : pending_event -> Yojson.Safe.t
 val pending_event_of_yojson : Yojson.Safe.t -> (pending_event, schema_rejection) result
+
+val is_pending_event_id : string -> bool
+(** Whether a string may stand as a pending event's [event_id] or [goal_id]:
+    it is not empty. {!pending_event_of_yojson} reads these ids by it, and a
+    reader that keeps them must take back every id it was given. *)
 val goal_fields : goal -> (string * Yojson.Safe.t) list
 (** The members of {!goal_to_yojson}, in order. *)
 

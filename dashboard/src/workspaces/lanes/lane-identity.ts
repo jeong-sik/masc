@@ -596,17 +596,24 @@ export function classifyWorkflowLaneArchetype(card: WorkflowLaneCard): LaneArche
   return 'solo'
 }
 
+/**
+ * How many teams and Keepers a patch names. Two or more hand work from one owner
+ * to another, so the patch is not a `solo` lane (one owner working alone).
+ */
+function countPatchParticipants(patch: PatchbayPatch): number {
+  return collectPatchGroupIds(patch).size + collectPatchKeeperNames(patch).size
+}
+
 /** Automatic 4-archetype classifier for a `Lanes -> 패치베이` patch. */
 export function classifyPatchArchetype(
   patch: PatchbayPatch,
   groups: readonly PatchbayGroup[],
 ): LaneArchetype {
-  const refGroupIds = collectPatchGroupIds(patch)
   const goalIds = collectPatchGoalIds(patch, groups)
   if (patchHasDirectGoalSignal(patch) || (goalIds.size > 0 && patch.cables.length >= 2)) {
     return 'goal'
   }
-  if (refGroupIds.size >= 2 || patch.utilities.length >= 1 || patch.cables.length >= 3) {
+  if (countPatchParticipants(patch) >= 2 || patch.utilities.length >= 1 || patch.cables.length >= 3) {
     return 'pipeline'
   }
   const touchesObservation = patch.cables.some(
@@ -680,7 +687,7 @@ export function classifyPatchScaleTier(
   }
   if (
     (resolvedArchetype === 'watch' || resolvedArchetype === 'solo')
-    && refGroupIds.size <= 1
+    && countPatchParticipants(patch) <= 1
     && patch.utilities.length === 0
     && patch.cables.length <= 2
   ) {

@@ -2972,6 +2972,9 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     })
     expect(classifyWorkflowLaneArchetype(sameKeepersInList)).toBe('pipeline')
     expect(classifyPatchArchetype(handoff, [])).toBe('pipeline')
+    // `slim` is for a quiet one-owner lane; the same count keeps a hand-off out of it.
+    expect(classifyPatchScaleTier(handoff, [])).toBe('standard')
+    expect(classifyPatchScaleTier(handoff, [], 'watch')).toBe('standard')
   })
 
   it('persists workspace-scoped overrides in localStorage, avoids sibling keeper collisions, and resolves override > patch > auto', () => {

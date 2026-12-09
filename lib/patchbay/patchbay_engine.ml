@@ -394,18 +394,64 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
       in
       (st2, Enqueued_group_inbox item)
 
+(* The wake decision table is the Rocq extraction
+   (proofs/patchbay_wake, extracted to patchbay_wake_laws). The engine does not
+   restate it; it supplies the inputs and maps the answer back to the two
+   verdicts its call sites already handle.
+
+   `announced` and `pending` are still false here: the engine keeps no
+   per-item "already announced" or "wake not yet taken" marks yet. Those marks
+   and progress_of belong to the state v3 layer (task-4537), so hold_update_of
+   and pending_after are not wired and nothing is written back. *)
+let wake_target_kind = function
+  | Patchbay_first_class.Mod_keeper _ | Patchbay_first_class.Mod_group _ ->
+      Patchbay_wake_laws.Turn_bearing
+  | Patchbay_first_class.Mod_addon _ | Patchbay_first_class.Mod_fusion _ ->
+      Patchbay_wake_laws.Turnless
+  | Patchbay_first_class.Mod_goal _
+  | Patchbay_first_class.Mod_tasks
+  | Patchbay_first_class.Mod_verifier
+  | Patchbay_first_class.Mod_board _
+  | Patchbay_first_class.Mod_schedule _
+  | Patchbay_first_class.Mod_connector _
+  | Patchbay_first_class.Mod_tool _
+  | Patchbay_first_class.Mod_artifacts
+  | Patchbay_first_class.Mod_candle
+  | Patchbay_first_class.Mod_utility _ ->
+      (* No sample-hold call site targets these today. answer as turn bearing
+         so a future port change stays quiet instead of dropping a stall. *)
+      Patchbay_wake_laws.Turn_bearing
+
+let wake_mode_of_cable (cable : Patchbay_signal.cable) =
+  match cable.wake with
+  | Patchbay_first_class.Wake_now -> Patchbay_wake_laws.Wake_now
+  | Patchbay_first_class.Wake_at_tick -> Patchbay_wake_laws.Wake_at_tick
+  | Patchbay_first_class.Wake_carry -> Patchbay_wake_laws.Wake_carry
+
 let check_sample_hold st ~patch_id ~(cable : Patchbay_signal.cable)
     ~(env : Patchbay_signal.trigger_envelope) =
   if is_patch_stalled_fact env.fact then
     `Deliver None
   else
     let digest = Patchbay_signal.envelope_revision_digest env in
-    match
-      Scoped_map.find_opt (patch_id, cable.id, env.subject_key)
-        st.sample_hold_digests
-    with
-    | Some prev when String.equal prev digest -> `Stalled
-    | Some _ | None -> `Deliver (Some digest)
+    let hold =
+      match
+        Scoped_map.find_opt (patch_id, cable.id, env.subject_key)
+          st.sample_hold_digests
+      with
+      | Some prev when String.equal prev digest ->
+          Patchbay_wake_laws.Held_same false
+      | Some _ -> Patchbay_wake_laws.Held_other
+      | None -> Patchbay_wake_laws.No_hold
+    in
+    let decision =
+      Patchbay_wake_laws.decide (wake_mode_of_cable cable) (wake_target_kind cable.to_jack.target) false hold
+    in
+    match decision with
+    | Patchbay_wake_laws.Deliver -> `Deliver (Some digest)
+    | Patchbay_wake_laws.Coalesce -> `Deliver (Some digest)
+    | Patchbay_wake_laws.Block_announce -> `Stalled
+    | Patchbay_wake_laws.Block_quiet -> `Quiet
 
 let record_sample_hold st ~(patch_id : string) ~(cable_id : string)
     ~(subject_key : string) = function
@@ -622,6 +668,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
               | `Stalled ->
                   emit_stalled_for_cable ~allow_stall_route ~stall_source
                     ~patch_id:patch.id st ~cable ~env
+              | `Quiet -> (st, [])
               | `Deliver digest_opt ->
                   let st' =
                     record_dispatch st ~patch_id:patch.id ~cable_id:cable.id
@@ -659,6 +706,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
             | `Stalled ->
                 emit_stalled_for_cable ~allow_stall_route ~stall_source
                   ~patch_id:patch.id st ~cable ~env
+            | `Quiet -> (st, [])
             | `Deliver digest_opt ->
                 let st1, fx =
                   dispatch_one_in_group st ~patch_id:patch.id ~gid ~eligible ~cable ~env
@@ -673,6 +721,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
             | `Stalled ->
                 emit_stalled_for_cable ~allow_stall_route ~stall_source
                   ~patch_id:patch.id st ~cable ~env
+            | `Quiet -> (st, [])
             | `Deliver digest_opt -> (
                 match owner_of_subject ~subject_key:env.subject_key with
                 | Some owner
@@ -710,6 +759,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                 | `Stalled ->
                     emit_stalled_for_cable ~allow_stall_route ~stall_source
                       ~patch_id:patch.id st ~cable ~env
+                | `Quiet -> (st, [])
                 | `Deliver digest_opt ->
                     let st1 =
                       record_dispatch st ~patch_id:patch.id ~cable_id:cable.id
@@ -746,6 +796,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
               | `Stalled ->
                   emit_stalled_for_cable ~allow_stall_route ~stall_source
                     ~patch_id:patch.id st ~cable ~env
+              | `Quiet -> (st, [])
               | `Deliver digest_opt ->
                   let cursor =
                     Option.value
@@ -976,6 +1027,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
             | `Stalled ->
                 emit_stalled_for_cable ~allow_stall_route ~stall_source
                   ~patch_id:patch.id st ~cable ~env
+            | `Quiet -> (st, [])
             | `Deliver digest_opt ->
                 let st' =
                   record_dispatch st ~patch_id:patch.id ~cable_id:cable.id ~env
@@ -999,6 +1051,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
               | `Stalled ->
                   emit_stalled_for_cable ~allow_stall_route ~stall_source
                     ~patch_id:patch.id st ~cable ~env
+              | `Quiet -> (st, [])
               | `Deliver digest_opt ->
                   let revision_digest =
                     match digest_opt with
@@ -1048,6 +1101,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
               | `Stalled ->
                   emit_stalled_for_cable ~allow_stall_route ~stall_source
                     ~patch_id:patch.id st ~cable ~env
+              | `Quiet -> (st, [])
               | `Deliver digest_opt ->
                   let revision_digest =
                     match digest_opt with

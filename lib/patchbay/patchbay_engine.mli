@@ -105,6 +105,18 @@ val last_sample_hold_digest :
   subject_key:string ->
   string option
 
+val wake_target_kind :
+  Patchbay_first_class.module_addr -> Patchbay_wake_laws.target_kind
+(** The [target_kind] the wake decision table needs for a cable's target:
+    [Turn_bearing] for [Mod_keeper]/[Mod_group], [Turnless] for
+    [Mod_addon]/[Mod_fusion]. Other targets have no Sample & Hold call site and
+    answer [Turn_bearing]. *)
+
+val wake_mode_of_cable :
+  Patchbay_signal.cable -> Patchbay_wake_laws.wake_mode
+(** The extracted [wake_mode] for a cable, so callers and tests compare the
+    engine's classifier with [Patchbay_wake_laws] instead of restating it. *)
+
 val last_turn_feedback_digest :
   state ->
   patch_id:string ->

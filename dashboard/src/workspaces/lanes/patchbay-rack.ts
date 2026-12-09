@@ -686,6 +686,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [aiStatusNote, setAiStatusNote] = useState<string | null>(null)
 
   const [creatingPatch, setCreatingPatch] = useState(false)
+  // The name and description being typed in the rename strip; null when it is closed.
+  const [renaming, setRenaming] = useState<{ readonly name: string; readonly description: string } | null>(null)
   const [newPatchSlug, setNewPatchSlug] = useState('')
   const [showToml, setShowToml] = useState(false)
 
@@ -778,6 +780,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setCreatingGroup(false)
     setCreatingHook(false)
     setPendingMove(null)
+    setRenaming(null)
   }, [])
 
   // The load that follows a mount fills in the rack around a restored patch; it
@@ -935,7 +938,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     savedBeforeWalkthroughRef.current = null
     setActiveWalkthroughId(null)
     setWalkthroughPulsed(false)
-    // The coach promises a switched-off draft, and the practice sandbox lets the 활성 toggle be pressed.
+    // The coach promises a switched-off draft, and the practice sandbox lets the 켜기 button be pressed.
     setDraft((prev) => {
       if (prev === null) return null
       const next = { ...prev, enabled: false }
@@ -971,6 +974,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
       } else if (selectedCableId !== null || pinnedFlowId !== null) {
         setSelectedCableId(null)
         setPinnedFlowId(null)
+      } else if (renaming !== null) {
+        setRenaming(null)
       } else if (creatingPatch) {
         setCreatingPatch(false)
       } else if (creatingGroup) {
@@ -995,6 +1000,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     creatingHook,
     selectedCableId,
     pinnedFlowId,
+    renaming,
     creatingPatch,
     creatingGroup,
     activePresetId,
@@ -1938,7 +1944,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
         setDirty(false)
         setConfirmDelete(false)
         setPendingMove(null)
-        pushShellToast(`저장됨: ${saved.name || saved.id}`, 'success')
+        pushShellToast(
+          saved.enabled
+            ? `저장됨: ${saved.name || saved.id}`
+            : `저장됨: ${saved.name || saved.id} · 꺼져 있습니다. 「켜기」를 누르고 저장하면 동작합니다.`,
+          'success',
+        )
         return true
       }
       case 'validation_failure':
@@ -2270,7 +2281,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (draft === null) {
       const slug = nextUniqueSlug('patch', takenPatchIds)
       startNewPatch({ ...createEmptyPatch(slug, slug), cables: [newCable] })
-      pushShellToast(`패치가 없어 새 초안 ${slug} 을 만들었습니다. 저장 버튼으로 반영할 수 있습니다.`, 'info')
+      pushShellToast(`패치가 없어 새 초안 ${slug} 을 꺼진 채로 만들었습니다. 「켜기」를 누르고 저장하면 동작합니다.`, 'info')
     } else {
       mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, newCable] }))
     }
@@ -3441,7 +3452,48 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const hookScopeOptions = useMemo(() => hookScopeOptionsFor(groups), [groups])
 
   /* ── Bar 2 (Swapping Context Bar: Flow Chips OR Active Inspector) ── */
+  const handleRename = (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (renaming === null) return
+    const name = renaming.name.trim()
+    if (name === '') {
+      setOpError('패치 이름을 적어 주세요')
+      return
+    }
+    const description = renaming.description.trim()
+    mutateDraft((prev) => ({ ...prev, name, description }))
+    setOpError(null)
+    setRenaming(null)
+  }
+
   const renderBar2 = () => {
+    if (renaming !== null && draft !== null) {
+      return html`
+        <form className="pb-bar2 pb-bar2--active" data-testid="patchbay-rename-form" onSubmit=${handleRename}>
+          <span className="pb-bar-label">패치 이름</span>
+          <input
+            type="text"
+            className="pb-quiet-input"
+            data-testid="patchbay-rename-name"
+            aria-label="패치 이름"
+            value=${renaming.name}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setRenaming({ ...renaming, name: e.currentTarget.value })}
+          />
+          <input
+            type="text"
+            className="pb-quiet-input"
+            data-testid="patchbay-rename-description"
+            aria-label="패치 설명"
+            placeholder="설명 (선택)"
+            value=${renaming.description}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => setRenaming({ ...renaming, description: e.currentTarget.value })}
+          />
+          <span className="pb-route-text mono" title="패치 ID 는 저장한 뒤 바꿀 수 없습니다">ID ${draft.id}</span>
+          <button type="submit" className="pb-btn pb-btn--primary">적용</button>
+          <button type="button" className="pb-btn" onClick=${() => setRenaming(null)}>취소</button>
+        </form>
+      `
+    }
     if (creatingPatch) {
       return html`
         <form className="pb-bar2 pb-bar2--active" onSubmit=${handleCreatePatch}>
@@ -4093,7 +4145,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <span
               className="pb-dot"
               data-state=${draft?.enabled ? 'idle' : 'off'}
-              title=${draft?.enabled ? '활성' : '꺼짐'}
+              title=${draft?.enabled ? '켜짐' : '꺼짐'}
               aria-hidden="true"
             ></span>
             <select
@@ -4113,25 +4165,47 @@ export function PatchbayRack(props: PatchbayRackProps) {
               ${patches.length === 0 && !isNewPatch && activePreset === null && html`
                 <option value="">패치 없음</option>
               `}
-              ${patches.map((p) => html`
-                <option key=${p.id} value=${p.id}>
-                  ${p.name || p.id}${patchRequiresOperatorAuthority(p) ? ' (운영자 전용)' : ''}
-                </option>
-              `)}
+              ${patches.map((p) => {
+                // The patch on the rack is listed under the name the reader gave it, saved or not.
+                const shown = draft !== null && activePreset === null && !isNewPatch && p.id === draft.id ? draft : p
+                return html`
+                  <option key=${p.id} value=${p.id}>
+                    ${shown.name || shown.id}${patchRequiresOperatorAuthority(p) ? ' (운영자 전용)' : ''}
+                  </option>
+                `
+              })}
             </select>
           </div>
 
           ${draft !== null && html`
+            <span className="pb-power-state" data-testid="patchbay-power-state" data-on=${draft.enabled ? 'true' : 'false'}>
+              ${draft.enabled ? '켜짐' : '꺼짐'}
+            </span>
             <button
               type="button"
               className="pb-btn"
               data-testid="patchbay-toggle-enabled"
               data-active=${draft.enabled ? 'true' : 'false'}
               disabled=${isReadOnly || saving}
-              aria-pressed=${draft.enabled}
+              title=${draft.enabled
+                ? '패치를 끕니다. 저장하면 이 패치의 연결이 신호를 보내지 않습니다.'
+                : '패치를 켭니다. 저장하면 이 패치의 연결이 신호를 보내기 시작합니다.'}
               onClick=${() => mutateDraft((p) => ({ ...p, enabled: !p.enabled }))}
             >
-              ${draft.enabled ? '활성' : '꺼짐'}
+              ${draft.enabled ? '끄기' : '켜기'}
+            </button>
+            <button
+              type="button"
+              className="pb-btn pb-btn--quiet"
+              data-testid="patchbay-rename-btn"
+              disabled=${isReadOnly || saving || activePreset !== null || inWalkthrough}
+              title="패치 이름과 설명을 바꿉니다"
+              onClick=${() => {
+                clearBar2Modes()
+                setRenaming({ name: draft.name, description: draft.description })
+              }}
+            >
+              이름
             </button>
           `}
 
@@ -4676,10 +4750,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     />
                     <span className="pb-conflict-copy">
                       <span className="pb-conflict-label">
-                        새 패치 ID로 비활성 사본 저장 (<code className="mono">${suggestedPresetId}</code>)
+                        새 패치 ID로 꺼진 사본 저장 (<code className="mono">${suggestedPresetId}</code>)
                       </span>
                       <span className="pb-conflict-hint">
-                        기존 패치와 신호가 중복 실행되지 않도록 비활성 상태로 저장됩니다. 확인 후 상단에서 활성화하세요.
+                        기존 패치와 신호가 겹쳐 돌지 않도록 꺼진 채로 저장됩니다. 확인한 뒤 위에서 「켜기」를 누르세요.
                       </span>
                     </span>
                   </label>
@@ -4887,7 +4961,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       ${props.canWrite
                         ? missingGroupIds.length > 0
                           ? walkthroughKeepBlockedCopy(missingGroupIds, props.isAdmin)
-                          : '「연습 패치 남기기」를 누르면 비활성(꺼짐) 초안으로 유지되며, 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
+                          : '「연습 패치 남기기」를 누르면 꺼진 채로 저장 전 초안에 남고, 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
                         : '「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다. 읽기 전용 세션에서는 저장 없이 실습만 진행됩니다.'}
                     </p>
                   `}

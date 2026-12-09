@@ -1666,7 +1666,9 @@ export function createEmptyPatch(id: string, name?: string): PatchbayPatch {
     id,
     name: name?.trim() || id,
     description: '',
-    enabled: true,
+    // A new patch starts switched off: saving it wires nothing up until the
+    // reader turns it on.
+    enabled: false,
     operatorAuthority: false,
     archetype: null,
     cover: null,

@@ -1154,7 +1154,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(alert?.textContent).toContain('operator_authority_required')
     })
     // Dirty draft toggle state is preserved after server refusal!
-    expect(container.querySelector('[data-testid="patchbay-toggle-enabled"]')?.textContent?.trim()).toBe('꺼짐')
+    expect(container.querySelector('[data-testid="patchbay-power-state"]')?.textContent?.trim()).toBe('꺼짐')
     expect(container.querySelector('[data-testid="patchbay-save-btn"]')?.textContent?.trim()).toBe('저장 *')
 
     // 2-click delete guard: first click asks confirmation, cancel aborts without calling deletePatch.
@@ -2437,6 +2437,162 @@ describe('PatchbayRack DOM integration', () => {
     expect(cableCount()).toBe(1)
     expect(saveButton().disabled).toBe(false)
     expect(leavePage()).toBe(true)
+  })
+
+  /* ── The patch head: on and off, and the name ───────────────────── */
+
+  const powerState = () => q('patchbay-power-state')?.textContent?.trim()
+  const powerButton = () => q('patchbay-toggle-enabled') as HTMLButtonElement
+  const toastsSince = (mark: number) =>
+    shellToasts.peek().filter((t) => t.id > mark).map((t) => t.message).join(' ')
+  const toastMarkNow = () => Math.max(0, ...shellToasts.peek().map((t) => t.id))
+  const makeNewPatch = async () => {
+    await act(async () => {
+      fireEvent.click(q('pb-add-menu-btn')!)
+    })
+    await act(async () => {
+      fireEvent.click(q('patchbay-new-patch-btn')!)
+    })
+    await act(async () => {
+      fireEvent.submit(q('patchbay-new-patch-input')!.closest('form')!)
+    })
+  }
+
+  it('starts a new patch switched off, says so when it is saved, and names the button by what it does', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const base = makeMockTransport(savedCalls)
+    // The stored patch comes back on or off as the document sent says.
+    const transport: PatchbayTransport = {
+      ...base,
+      savePatch: vi.fn(async (id: string, toml: string, createOnly: boolean) => {
+        const res = await base.savePatch(id, toml, createOnly)
+        return res.ok && res.value.kind === 'saved'
+          ? ok({ kind: 'saved' as const, patch: { ...res.value.patch, enabled: toml.includes('enabled = true') } })
+          : res
+      }),
+    }
+    await mountRack(blankRackSnapshot(), { transport })
+    // A stored patch that is on: the state reads 켜짐 and the button offers to turn it off.
+    expect(powerState()).toBe('켜짐')
+    expect(powerButton().textContent?.trim()).toBe('끄기')
+
+    await makeNewPatch()
+    expect(patchSelect().value).toBe('patch-1')
+    expect(powerState()).toBe('꺼짐')
+    expect(powerButton().textContent?.trim()).toBe('켜기')
+
+    let mark = toastMarkNow()
+    await act(async () => {
+      fireEvent.click(saveButton())
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.toml).toContain('enabled = false')
+    await waitFor(() => {
+      expect(toastsSince(mark)).toContain('꺼져 있습니다')
+    })
+
+    await act(async () => {
+      fireEvent.click(powerButton())
+    })
+    expect(powerState()).toBe('켜짐')
+    expect(powerButton().textContent?.trim()).toBe('끄기')
+    mark = toastMarkNow()
+    await act(async () => {
+      fireEvent.click(saveButton())
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(2)
+    })
+    expect(savedCalls[1]!.toml).toContain('enabled = true')
+    await waitFor(() => {
+      expect(toastsSince(mark)).toContain('저장됨')
+    })
+    expect(toastsSince(mark)).not.toContain('꺼져 있습니다')
+  })
+
+  it('makes the patch a first cable starts switched off, and says how to turn it on', async () => {
+    await mountRack({ ...makeFixtureSnapshot(), patches: [] })
+    const mark = toastMarkNow()
+    await connectByDrag()
+    expect(powerState()).toBe('꺼짐')
+    expect(toastsSince(mark)).toContain('꺼진 채로')
+  })
+
+  it('renames a patch and edits its description, and keeps its id', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack(blankRackSnapshot(), { savedCalls })
+    const nameInput = () => q('patchbay-rename-name') as HTMLInputElement
+    const descriptionInput = () => q('patchbay-rename-description') as HTMLInputElement
+    const submitRename = async () => {
+      await act(async () => {
+        fireEvent.submit(q('patchbay-rename-form')!)
+      })
+    }
+
+    expect(q('patchbay-rename-form')).toBeNull()
+    await act(async () => {
+      fireEvent.click(q('patchbay-rename-btn')!)
+    })
+    expect(nameInput().value).toBe('blank-rack')
+    expect(descriptionInput().value).toBe('')
+    expect(q('patchbay-rename-form')?.textContent).toContain('ID blank-rack')
+
+    // A name is needed: the strip stays open and nothing changes.
+    await act(async () => {
+      fireEvent.input(nameInput(), { target: { value: '   ' } })
+    })
+    await submitRename()
+    expect(q('patchbay-rename-form')).not.toBeNull()
+    expect(q('patchbay-error')?.textContent).toContain('패치 이름')
+    expect(saveButton().disabled).toBe(true)
+
+    await act(async () => {
+      fireEvent.input(nameInput(), { target: { value: '  릴리스 점검  ' } })
+      fireEvent.input(descriptionInput(), { target: { value: ' 배포 전에 도는 흐름 ' } })
+    })
+    await submitRename()
+    expect(q('patchbay-rename-form')).toBeNull()
+    expect(q('patchbay-error')).toBeNull()
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(patchSelect().selectedOptions[0]?.textContent).toContain('릴리스 점검')
+
+    await act(async () => {
+      fireEvent.click(saveButton())
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.id).toBe('blank-rack')
+    expect(savedCalls[0]!.toml).toContain('name = "릴리스 점검"')
+    expect(savedCalls[0]!.toml).toContain('description = "배포 전에 도는 흐름"')
+  })
+
+  it('closes the rename strip on Escape or 취소 without changing the patch', async () => {
+    await mountRack(blankRackSnapshot())
+    await act(async () => {
+      fireEvent.click(q('patchbay-rename-btn')!)
+    })
+    await act(async () => {
+      fireEvent.input(q('patchbay-rename-name')!, { target: { value: 'other name' } })
+    })
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape' })
+    })
+    expect(q('patchbay-rename-form')).toBeNull()
+    expect(saveButton().disabled).toBe(true)
+
+    await act(async () => {
+      fireEvent.click(q('patchbay-rename-btn')!)
+    })
+    // The strip opens with the patch's name again, not with what was typed before.
+    expect((q('patchbay-rename-name') as HTMLInputElement).value).toBe('blank-rack')
+    await act(async () => {
+      fireEvent.click([...q('patchbay-rename-form')!.querySelectorAll('button')].find((b) => b.textContent?.trim() === '취소')!)
+    })
+    expect(q('patchbay-rename-form')).toBeNull()
+    expect(patchSelect().selectedOptions[0]?.textContent).toContain('blank-rack')
   })
 
   it('does not write a preset preview through the save button', async () => {
@@ -5199,11 +5355,12 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
 
     // Mutate initial patch draft so `dirty === true` before entering walkthrough.
     const toggleBtn = container.querySelector('[data-testid="patchbay-toggle-enabled"]') as HTMLButtonElement
-    expect(toggleBtn.textContent?.trim()).toBe('활성')
+    expect(toggleBtn.textContent?.trim()).toBe('끄기')
+    expect(container.querySelector('[data-testid="patchbay-power-state"]')?.textContent?.trim()).toBe('켜짐')
     await act(async () => {
       fireEvent.click(toggleBtn)
     })
-    expect(toggleBtn.textContent?.trim()).toBe('꺼짐')
+    expect(toggleBtn.textContent?.trim()).toBe('켜기')
     const saveBtn = container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
     expect(saveBtn.textContent?.trim()).toBe('저장 *')
 
@@ -5288,7 +5445,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect((container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement).value).toBe(
       snap.patches[0]!.id,
     )
-    expect((container.querySelector('[data-testid="patchbay-toggle-enabled"]') as HTMLButtonElement).textContent?.trim()).toBe('꺼짐')
+    expect(container.querySelector('[data-testid="patchbay-power-state"]')?.textContent?.trim()).toBe('꺼짐')
     expect((container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement).textContent?.trim()).toBe('저장 *')
     expect(saved).toHaveLength(0)
   })
@@ -5401,14 +5558,14 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       expect(coach()?.textContent).toContain(`${step}/3`)
     }
     expect(coach()?.getAttribute('data-done')).toBe('true')
-    expect(enabledToggle().textContent?.trim()).toBe('활성')
+    expect(enabledToggle().textContent?.trim()).toBe('끄기')
 
     // Click `연습 패치 남기기` -> exits coach while preserving disabled unsaved draft.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-keep"]') as HTMLButtonElement)
     })
     expect(coach()).toBeNull()
-    expect((container.querySelector('[data-testid="patchbay-toggle-enabled"]') as HTMLButtonElement).textContent?.trim()).toBe('꺼짐')
+    expect(container.querySelector('[data-testid="patchbay-power-state"]')?.textContent?.trim()).toBe('꺼짐')
     const saveBtn = container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
     expect(saveBtn.disabled).toBe(false)
     expect(saveBtn.textContent?.trim()).toBe('저장 *')

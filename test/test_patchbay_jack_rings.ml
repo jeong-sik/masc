@@ -85,6 +85,8 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
       ]
   | FC.Out_goal_phase_changed ->
       [ observer "goal phase_changed" (FC.Mod_goal FC.All_goals) FC.Out_goal_phase_changed ]
+  | FC.Out_goal_executing ->
+      [ observer "goal executing" (FC.Mod_goal FC.All_goals) FC.Out_goal_executing ]
   | FC.Out_goal_verifying ->
       [ observer "goal verifying" (FC.Mod_goal FC.All_goals) FC.Out_goal_verifying ]
   | FC.Out_goal_awaiting_confirmation ->
@@ -183,6 +185,7 @@ type kind =
   | K_group_all_idle
   | K_stalled
   | K_goal_phase_changed
+  | K_goal_executing
   | K_goal_verifying
   | K_goal_awaiting_confirmation
   | K_goal_completed
@@ -224,6 +227,7 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_group_all_idle -> K_group_all_idle
   | FC.Out_stalled -> K_stalled
   | FC.Out_goal_phase_changed -> K_goal_phase_changed
+  | FC.Out_goal_executing -> K_goal_executing
   | FC.Out_goal_verifying -> K_goal_verifying
   | FC.Out_goal_awaiting_confirmation -> K_goal_awaiting_confirmation
   | FC.Out_goal_completed -> K_goal_completed
@@ -264,6 +268,7 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_group_all_idle -> FC.Out_group_all_idle
   | K_stalled -> FC.Out_stalled
   | K_goal_phase_changed -> FC.Out_goal_phase_changed
+  | K_goal_executing -> FC.Out_goal_executing
   | K_goal_verifying -> FC.Out_goal_verifying
   | K_goal_awaiting_confirmation -> FC.Out_goal_awaiting_confirmation
   | K_goal_completed -> FC.Out_goal_completed

@@ -19,6 +19,8 @@
 
     Who reads it:
     - the runtime list shows [Credential_rejected];
+    - the runtime standing ({!Runtime_standing}) blocks the account on
+      [Credential_rejected] and on [Every_request_refused];
     - the media reader order puts a runtime whose scope {!refused_at} names
       after the others ([Runtime_agent]);
     - a Keeper attempt on a scope noted [Refused_without_reason] or

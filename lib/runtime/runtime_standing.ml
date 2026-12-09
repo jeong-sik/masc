@@ -39,9 +39,18 @@ let read_scope ~now ~key_missing ~scope =
     | Some { Window.cause; rest = Window.Observed_until _ } -> Some (scope_rest_cause cause)
     | Some { Window.cause = _; rest = Window.Reset_stated _ } | None -> None
   in
+  (* A refusal without a reason says nothing about the account; the smallest
+     request refused the same way does (RFC Q1). *)
+  let credential_refused, every_request_refused =
+    match Runtime_credential_refusal.refused ~scope with
+    | Some (Runtime_credential_refusal.Credential_rejected, (_ : float)) -> true, false
+    | Some (Runtime_credential_refusal.Every_request_refused, (_ : float)) -> false, true
+    | Some (Runtime_credential_refusal.Refused_without_reason, (_ : float)) | None ->
+      false, false
+  in
   let facts =
     { L.af_key_missing = key_missing
-    ; af_credential_refused = Option.is_some (Runtime_credential_refusal.refused_at ~scope)
+    ; af_credential_refused = credential_refused
     ; af_payment_refused_undated =
         (match undated with
          | Some L.Scope_payment -> true
@@ -50,6 +59,7 @@ let read_scope ~now ~key_missing ~scope =
         (match undated with
          | Some L.Scope_window -> true
          | Some L.Scope_payment | None -> false)
+    ; af_every_request_refused = every_request_refused
     }
   in
   { facts; rest }

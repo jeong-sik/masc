@@ -64,7 +64,8 @@ let test_every_writer_reports_a_record () =
     Runtime_quota_window.note_read_without_reset ~scope;
     Runtime_quota_window.note_succeeded ~scope;
     Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope ~resets_at:(Unix.gettimeofday () +. rest_retry_after_s);
-    Runtime_credential_refusal.note_refused ~scope ~at:(Unix.gettimeofday ());
+    Runtime_credential_refusal.note_refused ~scope ~at:(Unix.gettimeofday ())
+      Runtime_credential_refusal.Credential_rejected;
     Runtime_credential_refusal.note_answered ~scope;
     (* An answer with no refusal to remove changes nothing and reports nothing. *)
     Runtime_credential_refusal.note_answered ~scope;

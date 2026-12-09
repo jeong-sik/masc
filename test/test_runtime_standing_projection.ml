@@ -241,7 +241,7 @@ let test_a_dated_window_defers () =
 
 let test_a_credential_refusal_blocks_the_account () =
   with_runtime @@ fun _ scope ->
-  Runtime_credential_refusal.note_refused ~scope ~at:5.;
+  Runtime_credential_refusal.note_refused ~scope ~at:5. Runtime_credential_refusal.Credential_rejected;
   check_standing "credential refused" ~cause:"credential" "blocked_account" (row ~now:10. ());
   Runtime_credential_refusal.note_answered ~scope;
   check_standing "answered since" "unverified" (row ~now:10. ())
@@ -262,6 +262,22 @@ let test_the_account_takes_its_runtimes_in_order () =
   Backpressure.note_candidate_success ~candidate:sibling.Runtime_instance.candidate_backpressure
     ~started_at:(Unix.gettimeofday () +. 1.);
   check string "one verified runtime verifies the account" "verified" (account_state ())
+
+(* A refusal without a reason may be the request's fault, so it blocks
+   nothing; the smallest request refused the same way blocks the account
+   with a refused request, not a credential or a payment it cannot name. *)
+let test_only_a_refused_smallest_request_blocks_the_account () =
+  with_runtime @@ fun _ scope ->
+  let module Refusal = Runtime_credential_refusal in
+  Refusal.note_refused ~scope ~at:5. Refusal.Refused_without_reason;
+  check_standing "a refusal without a reason" "unverified" (row ~now:10. ());
+  Refusal.note_refused ~scope ~at:6. Refusal.Every_request_refused;
+  check_standing "the smallest request refused too" ~cause:"request" "blocked_account"
+    (row ~now:10. ());
+  check_standing "its account" ~cause:"request" "blocked_account"
+    (`Assoc [ "standing", account_standing () ]);
+  Refusal.note_answered ~scope;
+  check_standing "answered since" "unverified" (row ~now:10. ())
 
 let test_an_absent_key_blocks_the_runtime_and_its_account () =
   with_runtime @@ fun _ _ ->
@@ -293,6 +309,8 @@ let () =
             test_a_credential_refusal_blocks_the_account
         ; test_case "the account takes its runtimes in order" `Quick
             test_the_account_takes_its_runtimes_in_order
+        ; test_case "only a refused smallest request blocks the account" `Quick
+            test_only_a_refused_smallest_request_blocks_the_account
         ; test_case "an absent key blocks the runtime and its account" `Quick
             test_an_absent_key_blocks_the_runtime_and_its_account
         ] )

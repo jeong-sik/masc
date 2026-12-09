@@ -17,6 +17,10 @@ val read_scope :
 (** [key_missing] is the credential state the caller derived (no key, or no
     credential declared at all).
 
+    From the scope refusal table, a refused credential and a refused
+    smallest request are account facts; a refusal without a reason alone is
+    not.
+
     A quota window entry without a stated reset (a refusal, or a usage read
     that found the window spent) is an account fact. Here it ends with the
     entry: at the fallback cap, or when the scope answers. RFC D4 keeps it

@@ -38,7 +38,13 @@ import {
 import { preloadLanesSubroute } from './index'
 import { addonAct, keeperFaultLight, scheduleUntilText, subscriptionLamp } from './module-lamps'
 import { resetAiCoverSessionForTest } from './lane-head-tile'
-import { LANE_ARCHETYPE_META, LANE_HEAD_OVERRIDES_STORAGE_KEY } from './lane-identity'
+import {
+  LANE_ARCHETYPE_META,
+  LANE_HEAD_OVERRIDES_STORAGE_KEY,
+  resolveWorkflowLaneIdentity,
+  withLaneHeadPick,
+  type LaneHeadOverrideMap,
+} from './lane-identity'
 import { laneReachOf, patchTouchesLane } from './lane-patch-reach'
 import { WorkflowsTab } from './workflows-tab'
 import {
@@ -307,6 +313,8 @@ function stubSingleKeeperLaneServer(server: {
   readonly taskStatus?: 'in_progress' | 'todo'
   /** Whether each read of the schedule ledger answers; a ledger that does not answer warns above the list. */
   readonly scheduleAnswers?: () => boolean
+  /** The Goal the Task serves at each read; the Goal list then holds that Goal. */
+  readonly taskGoalId?: () => string | null
 } = {}): void {
   const readPatches = (): PatchListAnswer => {
     const answer = server.patches ?? []
@@ -356,7 +364,8 @@ function stubSingleKeeperLaneServer(server: {
           },
         })
       }
-      return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      const goalId = server.taskGoalId?.() ?? null
+      return planningResponse({ __typename: 'PlanningSnapshot', goals: goalId === null ? [] : [jsonGoal(goalId, '출시', 'EXECUTING')] })
     }
     if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
     if (url === '/api/v1/lane-addons') {
@@ -366,7 +375,8 @@ function stubSingleKeeperLaneServer(server: {
       return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
     }
     if (url.startsWith('/api/v1/dashboard/execution')) {
-      return jsonResponse({ tasks: [{ id: 't-1', title: 'Ship', priority: 1, status: server.taskStatus ?? 'in_progress', assignee: 'k-solo', goal_id: null }] })
+      const goalId = server.taskGoalId?.() ?? null
+      return jsonResponse({ tasks: [{ id: 't-1', title: 'Ship', priority: 1, status: server.taskStatus ?? 'in_progress', assignee: 'k-solo', goal_id: goalId }] })
     }
     if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
       if (server.scheduleAnswers !== undefined && !server.scheduleAnswers()) {
@@ -1996,6 +2006,89 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(guardSnap.addonServices.find((s) => s.moduleId === 'op-obs')?.role).toBe('operator_observation')
     expect(guardSnap.addonServices.find((s) => s.moduleId === 'unresolved-tools')?.role).toBe('unknown_scope_tools')
     expect(guardSnap.addonServices.find((s) => s.moduleId === 'unresolved-obs')?.role).toBe('unknown_observation')
+  })
+})
+
+describe('a kind picked on a card stays with its lane', () => {
+  // Lanes drawn from Keepers' Tasks and the Goals they serve, as the list draws them.
+  const lanesOf = (tasks: readonly TaskItem[], goals: readonly GoalItem[], keepers: readonly string[]) =>
+    buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [],
+      keepers: keepers.map((name) => makeKeeper(name)),
+      goals,
+      tasks,
+    }).lanes
+  const laneOf = (lanes: ReturnType<typeof lanesOf>, keeper: string) =>
+    lanes.find((lane) => lane.keepers.some((k) => k.name === keeper))!
+  const kindOf = (overrides: LaneHeadOverrideMap, lane: ReturnType<typeof laneOf>) =>
+    resolveWorkflowLaneIdentity(lane, { overrides }).archetype
+
+  it('keeps a pick when a Goal joins the lane or the order of its Goals changes, though the lane id moves', () => {
+    const alone = laneOf(lanesOf([makeTask('t-1', 'Ship', 'InProgress', 'k-a', null)], [], ['k-a']), 'k-a')
+    const picked = withLaneHeadPick({}, alone, () => ({ archetype: 'watch' }))
+
+    const withGoal = laneOf(lanesOf([makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1')], [makeGoal('g-1', 'Launch')], ['k-a']), 'k-a')
+    expect([alone.id, withGoal.id]).toEqual(['lane:keeper:k-a', 'lane:goal:g-1'])
+    expect(kindOf(picked, withGoal)).toBe('watch')
+
+    // The lane id names its most urgent Goal: a new order moves the id, and the pick saved on every member stays.
+    const twoGoals = (first: string) => lanesOf(
+      [makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'), makeTask('t-2', 'Docs', 'InProgress', 'k-a', 'g-2')],
+      [{ ...makeGoal('g-1', 'Launch'), priority: first === 'g-1' ? 1 : 2 }, { ...makeGoal('g-2', 'Guide'), priority: first === 'g-2' ? 1 : 2 }],
+      ['k-a'],
+    )
+    const before = laneOf(twoGoals('g-1'), 'k-a')
+    const after = laneOf(twoGoals('g-2'), 'k-a')
+    expect([before.id, after.id]).toEqual(['lane:goal:g-1', 'lane:goal:g-2'])
+    expect(kindOf(withLaneHeadPick({}, before, () => ({ archetype: 'pipeline' })), after)).toBe('pipeline')
+  })
+
+  it('shows the first member\'s pick when lanes join, keeps a new pick on both after they part, and clears it from every member', () => {
+    const goals = [makeGoal('g-1', 'Launch')]
+    const apart = lanesOf(
+      [makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'), makeTask('t-2', 'Docs', 'InProgress', 'k-b', null)],
+      goals,
+      ['k-a', 'k-b'],
+    )
+    let overrides = withLaneHeadPick({}, laneOf(apart, 'k-a'), () => ({ archetype: 'goal' }))
+    overrides = withLaneHeadPick(overrides, laneOf(apart, 'k-b'), () => ({ archetype: 'watch' }))
+
+    // k-b takes a Task of the same Goal: one lane, and its first member (the Goal) decides.
+    const joined = laneOf(lanesOf(
+      [makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'), makeTask('t-2', 'Docs', 'InProgress', 'k-b', 'g-1')],
+      goals,
+      ['k-a', 'k-b'],
+    ), 'k-a')
+    expect(joined.keepers.map((k) => k.name)).toEqual(['k-a', 'k-b'])
+    expect(kindOf(overrides, joined)).toBe('goal')
+
+    // A pick on the joined lane is saved on every member, so each part keeps it after they part.
+    overrides = withLaneHeadPick(overrides, joined, () => ({ archetype: 'solo' }))
+    expect(kindOf(overrides, laneOf(apart, 'k-a'))).toBe('solo')
+    expect(kindOf(overrides, laneOf(apart, 'k-b'))).toBe('solo')
+
+    // Picking nothing clears every member, so no part brings an older pick back.
+    overrides = withLaneHeadPick(overrides, joined, () => null)
+    expect(overrides).toEqual({})
+    expect(kindOf(overrides, laneOf(apart, 'k-b'))).toBeNull()
+  })
+
+  it('reads a pick saved under one member before this change, and never one saved under a group', () => {
+    const lane = laneOf(lanesOf([makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1')], [makeGoal('g-1', 'Launch')], ['k-a']), 'k-a')
+    expect(kindOf({ 'keeper:k-a': { archetype: 'watch' } }, lane)).toBe('watch')
+    // Two lanes can share a group, so a group key would show one lane's pick on another.
+    const grouped = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [],
+      keepers: [makeKeeper('k-a', { group: 'alpha' })],
+      goals: [],
+      tasks: [makeTask('t-1', 'Ship', 'InProgress', 'k-a', null)],
+    }).lanes[0]!
+    expect(grouped.groups).toEqual(['alpha'])
+    expect(kindOf({ 'group:alpha': { archetype: 'goal' } }, grouped)).toBeNull()
   })
 })
 
@@ -5088,6 +5181,44 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelector('.ln-arch-pill')?.textContent?.trim()).toBe(name)
     expect(container.querySelector('[data-testid="lanes-arch-watch"]')?.textContent?.trim()).toBe(name)
     expect(container.querySelector('[data-testid^="lane-head-popover-"] [data-testid$="-arch-watch"]')?.textContent?.trim()).toBe(name)
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+  })
+
+  it('keeps the kind a person picked on a card when a Goal joins its lane', async () => {
+    window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
+    let goalId: string | null = null
+    stubSingleKeeperLaneServer({ taskGoalId: () => goalId })
+    const mount = async () => {
+      await act(async () => {
+        render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+      })
+    }
+    await mount()
+    const headBtn = await waitFor(() => {
+      const btn = container.querySelector('[data-testid="lane-head-btn-lane:keeper:k-solo"]') as HTMLButtonElement | null
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    await act(async () => {
+      fireEvent.click(headBtn)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid^="lane-head-popover-"] [data-testid$="-arch-watch"]') as HTMLButtonElement)
+    })
+    const name = LANE_ARCHETYPE_META.watch.label
+    expect(container.querySelector('.ln-arch-pill')?.textContent?.trim()).toBe(name)
+
+    // Later the Task serves a Goal: the lane is drawn from that Goal now, and the card keeps the pick.
+    render(null, { container })
+    resetWorkflowsTabReadsForTest()
+    resetRelayEnvironmentForTest()
+    resourceCache.clearAll()
+    goalId = 'g-launch'
+    await mount()
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lane-head-btn-lane:goal:g-launch"]')).not.toBeNull()
+    })
+    expect(container.querySelector('.ln-arch-pill')?.textContent?.trim()).toBe(name)
     window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
   })
 

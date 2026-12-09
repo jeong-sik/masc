@@ -622,7 +622,7 @@ export function classifyPatchScaleTier(
   return 'standard'
 }
 
-/* ── Stable Anchor Keys & Workspace-Scoped localStorage Overrides ───── */
+/* ── Picks Saved Under a Lane's Members, per Workspace in localStorage ── */
 
 export const LANE_HEAD_OVERRIDES_STORAGE_KEY = 'masc.lanes.headOverrides.v1'
 
@@ -634,27 +634,51 @@ export interface LaneHeadOverride {
 export type LaneHeadOverrideMap = Readonly<Record<string, LaneHeadOverride>>
 
 /**
- * Stable anchor key for persisting per-lane head overrides in `localStorage`.
- * Avoids colliding two single-keeper lanes that happen to share a group badge.
+ * The keys a pick on this card is saved under, in the order a read tries them: each Goal, Add-on run
+ * and Keeper of the lane. A lane has no name of its own: its id is made from its first Goal, run or
+ * Keeper, so a Goal joining or a Keeper leaving changes it. A pick saved under every member stays while
+ * any of them stays in the lane. Groups are not members, since two lanes can share a group. A card with
+ * none of these goes by its id.
  */
-export function laneAnchorKey(card: WorkflowLaneCard): string {
-  if (card.goals.length > 0) {
-    const firstGoal = [...card.goals].map((g) => g.id).sort((a, b) => a.localeCompare(b))[0]!
-    return `goal:${firstGoal}`
+export function laneMemberKeys(card: WorkflowLaneCard): readonly string[] {
+  const byName = (names: readonly string[]) => [...names].sort((a, b) => a.localeCompare(b))
+  const keys = [
+    ...byName(card.goals.map((goal) => goal.id)).map((id) => `goal:${id}`),
+    ...byName(card.runIds).map((id) => `run:${id}`),
+    ...byName(card.keepers.map((keeper) => keeper.name)).map((name) => `keeper:${name}`),
+  ]
+  return keys.length > 0 ? keys : [card.id]
+}
+
+/**
+ * The pick for this card: the one saved under its first member that has one. When lanes with different
+ * picks join, the member order decides which pick the joined card shows.
+ */
+export function laneHeadPickOf(overrides: LaneHeadOverrideMap, card: WorkflowLaneCard): LaneHeadOverride | undefined {
+  for (const key of laneMemberKeys(card)) {
+    const pick = overrides[key]
+    if (pick !== undefined) return pick
   }
-  if (card.groups.length === 1 && card.keepers.length > 1) {
-    return `group:${card.groups[0]!}`
+  return undefined
+}
+
+/**
+ * The overrides after a person picks on `card`: the new pick is saved under every member the card has
+ * now, and removed from every one of them when nothing stays picked.
+ */
+export function withLaneHeadPick(
+  overrides: LaneHeadOverrideMap,
+  card: WorkflowLaneCard,
+  next: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null,
+): LaneHeadOverrideMap {
+  const pick = next(laneHeadPickOf(overrides, card))
+  const keys = laneMemberKeys(card)
+  const out: Record<string, LaneHeadOverride> = { ...overrides }
+  for (const key of keys) delete out[key]
+  if (pick !== null && (pick.archetype !== undefined || pick.cover !== undefined)) {
+    for (const key of keys) out[key] = pick
   }
-  if (card.runIds.length === 1) {
-    return `run:${card.runIds[0]!}`
-  }
-  if (card.keepers.length === 1) {
-    return `keeper:${card.keepers[0]!.name}`
-  }
-  if (card.groups.length === 1) {
-    return `group:${card.groups[0]!}`
-  }
-  return card.id
+  return out
 }
 
 function isPlainRecord(raw: unknown): raw is Record<string, unknown> {
@@ -689,9 +713,9 @@ function readAllWorkspaceOverrides(): Record<string, Record<string, LaneHeadOver
     for (const [wsId, wsVal] of Object.entries(parsed.workspaces)) {
       if (!isPlainRecord(wsVal)) continue
       const map: Record<string, LaneHeadOverride> = {}
-      for (const [anchor, entryVal] of Object.entries(wsVal)) {
+      for (const [key, entryVal] of Object.entries(wsVal)) {
         const decoded = decodeOverrideEntry(entryVal)
-        if (decoded !== null) map[anchor] = decoded
+        if (decoded !== null) map[key] = decoded
       }
       if (Object.keys(map).length > 0) result[wsId] = map
     }
@@ -713,9 +737,9 @@ export function saveLaneHeadOverrides(workspaceId: string, overrides: LaneHeadOv
   try {
     const all = readAllWorkspaceOverrides()
     const clean: Record<string, LaneHeadOverride> = {}
-    for (const [anchor, entry] of Object.entries(overrides)) {
+    for (const [key, entry] of Object.entries(overrides)) {
       const decoded = decodeOverrideEntry(entry)
-      if (decoded !== null) clean[anchor] = decoded
+      if (decoded !== null) clean[key] = decoded
     }
     if (Object.keys(clean).length === 0) {
       delete all[wsKey]
@@ -736,7 +760,6 @@ export function saveLaneHeadOverrides(workspaceId: string, overrides: LaneHeadOv
 }
 
 export interface ResolvedLaneIdentity {
-  readonly anchorKey: string
   /** The kind picked for this card on this device; null when nobody picked one. */
   readonly archetype: LaneArchetype | null
   /** The cover picked for this card on this device; null shows the automatic head. */
@@ -754,14 +777,12 @@ export function resolveWorkflowLaneIdentity(
     readonly focusedLaneId?: string | null
   } = {},
 ): ResolvedLaneIdentity {
-  const anchorKey = laneAnchorKey(card)
-  const override = opts.overrides?.[anchorKey]
+  const override = opts.overrides === undefined ? undefined : laneHeadPickOf(opts.overrides, card)
   const archetype = override?.archetype ?? null
   const cover = override?.cover ?? null
   const hasOverride = archetype !== null || cover !== null
 
   return {
-    anchorKey,
     archetype,
     cover,
     autoTheme: detectWorkflowLaneCoverTheme(card, archetype),

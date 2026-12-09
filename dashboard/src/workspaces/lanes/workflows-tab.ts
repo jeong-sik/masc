@@ -120,6 +120,7 @@ import {
   loadLaneHeadOverrides,
   resolveWorkflowLaneIdentity,
   saveLaneHeadOverrides,
+  withLaneHeadPick,
   type LaneArchetype,
   type LaneHeadOverride,
   type LaneHeadOverrideMap,
@@ -310,8 +311,8 @@ interface WorkflowsTabBoardState {
   readonly openHeadEditorId: string | null
   readonly setOpenHeadEditorId: Dispatch<SetStateAction<string | null>>
   readonly headOverrides: LaneHeadOverrideMap
-  readonly updateLaneHeadOverride: (
-    anchorKey: string,
+  readonly updateLaneHeadPick: (
+    card: WorkflowLaneCard,
     updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null,
   ) => void
   readonly knownPatchbay: {
@@ -1073,16 +1074,10 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     }
   }, [viewMode, isMember, knownPatchbayLoaded, epoch])
 
-  const updateLaneHeadOverride = useCallback(
-    (anchorKey: string, updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null) => {
+  const updateLaneHeadPick = useCallback(
+    (card: WorkflowLaneCard, updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null) => {
       setHeadOverrides((prev) => {
-        const nextEntry = updater(prev[anchorKey])
-        const nextMap: Record<string, LaneHeadOverride> = { ...prev }
-        if (nextEntry === null || (nextEntry.archetype === undefined && nextEntry.cover === undefined)) {
-          delete nextMap[anchorKey]
-        } else {
-          nextMap[anchorKey] = nextEntry
-        }
+        const nextMap = withLaneHeadPick(prev, card, updater)
         saveLaneHeadOverrides(workspaceId, nextMap)
         return nextMap
       })
@@ -1113,7 +1108,6 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         return
       }
       const targetWorkspaceId = workspaceId
-      const targetAnchorKey = identity.anchorKey
       const startEpoch = currentSessionEpoch()
       setAiGeneratingLaneId(card.id)
       setAiNoteByLaneId((prev) => {
@@ -1129,15 +1123,11 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       })
       if (res.ok && res.value.kind === 'generated') {
         const url = res.value.coverUrl
-        const stored = loadLaneHeadOverrides(targetWorkspaceId)
-        const prevEntry = stored[targetAnchorKey]
-        const nextMap: Record<string, LaneHeadOverride> = {
-          ...stored,
-          [targetAnchorKey]: {
-            ...(prevEntry?.archetype !== undefined ? { archetype: prevEntry.archetype } : {}),
-            cover: url,
-          },
-        }
+        // The cover goes to the members the card had when the person asked for it.
+        const nextMap = withLaneHeadPick(loadLaneHeadOverrides(targetWorkspaceId), card, (prev) => ({
+          ...(prev?.archetype !== undefined ? { archetype: prev.archetype } : {}),
+          cover: url,
+        }))
         saveLaneHeadOverrides(targetWorkspaceId, nextMap)
         if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
         setAiGeneratingLaneId(null)
@@ -1381,7 +1371,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       openHeadEditorId,
       setOpenHeadEditorId,
       headOverrides,
-      updateLaneHeadOverride,
+      updateLaneHeadPick,
       knownPatchbay,
       requestedLaneId,
       aiQuotaExhausted,
@@ -1407,7 +1397,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       expandedSlimLanes,
       openHeadEditorId,
       headOverrides,
-      updateLaneHeadOverride,
+      updateLaneHeadPick,
       knownPatchbay,
       requestedLaneId,
       aiQuotaExhausted,
@@ -1740,7 +1730,7 @@ function WorkflowsTabBoard(
     openHeadEditorId,
     setOpenHeadEditorId,
     headOverrides,
-    updateLaneHeadOverride,
+    updateLaneHeadPick,
     knownPatchbay,
     requestedLaneId,
     aiQuotaExhausted,
@@ -2812,21 +2802,21 @@ function WorkflowsTabBoard(
               ? () => { void handleGenerateLaneAiCover(card, identity) }
               : undefined}
             onSelectArchetype=${(nextArch: LaneArchetype | null) =>
-              updateLaneHeadOverride(identity.anchorKey, (prev) => {
+              updateLaneHeadPick(card, (prev) => {
                 const next: { archetype?: LaneArchetype; cover?: string } = {}
                 if (prev?.cover !== undefined) next.cover = prev.cover
                 if (nextArch !== null) next.archetype = nextArch
                 return Object.keys(next).length > 0 ? next : null
               })}
             onSelectCover=${(nextCover: string | null) =>
-              updateLaneHeadOverride(identity.anchorKey, (prev) => {
+              updateLaneHeadPick(card, (prev) => {
                 const next: { archetype?: LaneArchetype; cover?: string } = {}
                 if (prev?.archetype !== undefined) next.archetype = prev.archetype
                 if (nextCover === null) return Object.keys(next).length > 0 ? next : null
                 next.cover = nextCover
                 return next
               })}
-            onResetAuto=${() => updateLaneHeadOverride(identity.anchorKey, () => null)}
+            onResetAuto=${() => updateLaneHeadPick(card, () => null)}
             onClose=${() => setOpenHeadEditorId(null)}
           />
         `}

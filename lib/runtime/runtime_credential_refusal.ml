@@ -13,3 +13,15 @@ let note_answered ~scope =
 
 let refused_at ~scope =
   Stdlib.Mutex.protect mu (fun () -> Hashtbl.find_opt refusals scope)
+
+module For_testing = struct
+  type snapshot = (Runtime_quota_window.scope * float) list
+
+  let snapshot () =
+    Stdlib.Mutex.protect mu (fun () -> List.of_seq (Hashtbl.to_seq refusals))
+
+  let restore entries =
+    Stdlib.Mutex.protect mu (fun () ->
+      Hashtbl.reset refusals;
+      List.iter (fun (scope, at) -> Hashtbl.replace refusals scope at) entries)
+end

@@ -558,7 +558,9 @@ module For_testing : sig
   val snapshot : unit -> snapshot
   val restore : snapshot -> unit
   (** Capture/restore the entire atomic loaded state, including media reader
-      declarations and their unpublished/published distinction. *)
+      declarations and their unpublished/published distinction, and the
+      credential refusal table ({!Runtime_credential_refusal}). That table is
+      keyed by credential, so every case on one fixture credential shares it. *)
 
   val with_config_lock_observed_with_release_failure :
     release_failure:File_lock_eio.durable_lock_error -> runtime_config_path:string ->

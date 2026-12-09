@@ -5692,6 +5692,27 @@ let test_a_refused_credential_is_shown_until_the_scope_answers () =
         (Runtime_credential_refusal.refused_at ~scope)))
 ;;
 
+(* The refusal table is one per process and keyed by credential, so the
+   runtime test snapshot carries it: a refusal one case notes is gone when the
+   case restores, and one held before the case comes back. *)
+let test_the_runtime_test_snapshot_carries_credential_refusals () =
+  let scope = Runtime_quota_window.scope_of_key_file "/runtime-snapshot-test-key" in
+  let refused () = Runtime_credential_refusal.refused_at ~scope in
+  Runtime_credential_refusal.note_answered ~scope;
+  let snapshot = Runtime.For_testing.snapshot () in
+  Runtime_credential_refusal.note_refused ~scope ~at:1.;
+  Runtime.For_testing.restore snapshot;
+  Alcotest.(check (option (float 0.))) "a refusal noted after the snapshot is gone" None
+    (refused ());
+  Runtime_credential_refusal.note_refused ~scope ~at:2.;
+  let snapshot = Runtime.For_testing.snapshot () in
+  Runtime_credential_refusal.note_answered ~scope;
+  Runtime.For_testing.restore snapshot;
+  Alcotest.(check (option (float 0.))) "a refusal held at the snapshot comes back" (Some 2.)
+    (refused ());
+  Runtime_credential_refusal.note_answered ~scope
+;;
+
 (* A hint that names no time -- zero, negative, NaN -- must not be planted as
    a reset: that window is already over, and it replaces the observation the
    scope was carrying, leaving an exhausted account looking available. *)
@@ -9725,6 +9746,8 @@ let () =
             test_payment_required_still_exhausts_the_quota_scope;
           Alcotest.test_case "a refused credential is shown until the scope answers" `Quick
             test_a_refused_credential_is_shown_until_the_scope_answers;
+          Alcotest.test_case "the runtime test snapshot carries credential refusals" `Quick
+            test_the_runtime_test_snapshot_carries_credential_refusals;
           Alcotest.test_case "a quota hint that names no time is recorded as observed" `Quick
             test_a_quota_hint_that_names_no_time_is_recorded_as_observed;
           Alcotest.test_case "a deferred suffix waits only while its walk head rests" `Quick

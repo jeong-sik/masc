@@ -284,13 +284,14 @@ function relayPatch(
 type PatchListAnswer = readonly ReturnType<typeof relayPatch>[] | 'unreadable'
 
 /**
- * A server with one Keeper `k-solo` working one Task: the list draws a single lane for it. `patchList`
- * answers each read of the patch list (a function answers each read anew); `refused` lists the patch
- * files the server could not read.
+ * A server with one Keeper `k-solo` holding one Task: the list draws a single lane for it, moving while the
+ * Task is in progress and quiet while it waits (`todo`). `patchList` answers each read of the patch list
+ * (a function answers each read anew); `refused` lists the patch files the server could not read.
  */
 function stubSingleKeeperLaneServer(
   patchList: PatchListAnswer | (() => PatchListAnswer) = [],
   refused: ReadonlyArray<{ readonly idOrFile: string; readonly reason: string }> = [],
+  taskStatus: 'in_progress' | 'todo' = 'in_progress',
 ): void {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -343,7 +344,7 @@ function stubSingleKeeperLaneServer(
       return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
     }
     if (url.startsWith('/api/v1/dashboard/execution')) {
-      return jsonResponse({ tasks: [{ id: 't-1', title: 'Ship', priority: 1, status: 'in_progress', assignee: 'k-solo', goal_id: null }] })
+      return jsonResponse({ tasks: [{ id: 't-1', title: 'Ship', priority: 1, status: taskStatus, assignee: 'k-solo', goal_id: null }] })
     }
     if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
       return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
@@ -5337,6 +5338,38 @@ describe('WorkflowsTab DOM integration', () => {
     })
     expect((container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement).value).toBe('no-such-lane')
     expect(container.querySelector('[data-testid="lanes-filter-empty"]')).not.toBeNull()
+  })
+
+  it('opens a quiet lane reached from the rack as a card that stays among the quiet lanes', async () => {
+    forgetUnsavedPatch()
+    stubSingleKeeperLaneServer(
+      [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+      [],
+      'todo',
+    )
+    navigate(`${ROUTE.lanes}?view=patchbay`)
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const laneBtn = await waitFor(() => {
+      const el = container.querySelector('[data-testid="pb-lane-reach"] button') as HTMLButtonElement | null
+      expect(el).not.toBeNull()
+      return el!
+    })
+    const laneId = laneBtn.getAttribute('data-testid')!.slice('pb-lane-reach-'.length)
+    await act(async () => {
+      fireEvent.click(laneBtn)
+    })
+    const card = await waitFor(() => {
+      const el = container.querySelector(`[data-testid="lane-head-btn-${laneId}"]`)?.closest('[data-testid="lane-workflow-card"]')
+      expect(el?.getAttribute('data-focused')).toBe('true')
+      return el!
+    })
+    // Focus opens the card; the lane is still only waiting, so it stays under the quiet lanes.
+    expect(card.getAttribute('data-tier')).toBe('standard')
+    expect(card.closest('[data-testid="lanes-zone-compact"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lanes-zone-primary"]')).toBeNull()
+    forgetUnsavedPatch()
   })
 
   it('keeps the Patchbay editor mounted across awaiting_answer -> answered and hands it the goals each later read brings', async () => {

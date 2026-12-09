@@ -219,7 +219,7 @@ let test_emit_trigger_wake_modes_and_persistence () =
     "carry item cable_id" "c-carry"
     (json_string (json_member "cable_id" (List.hd items)))
 
-let test_carry_delivery_on_turn_finished () =
+let test_carry_context_delivery () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   let patch_path =
     Filename.concat (Filename.concat config_root "patches") "carry.toml"
@@ -266,36 +266,51 @@ let test_carry_delivery_on_turn_finished () =
   let only_item () =
     match read_items () with [ item ] -> item | _ -> Alcotest.fail "expected one carry item"
   in
+  let context_text () =
+    Patchbay_runtime.carry_context_text ~config ~keeper_name:"gamma"
+  in
+  let contains haystack needle =
+    match String.length needle with
+    | 0 -> true
+    | n ->
+        let rec loop i =
+          if i + n > String.length haystack then false
+          else if String.sub haystack i n = needle then true
+          else loop (i + 1)
+        in
+        loop 0
+  in
+  (* Carry writes a receipt only: no reservation, no schedule. *)
   Alcotest.(check int) "no schedule from carry alone" 0
     (List.length (read_schedules config));
   Alcotest.(check bool) "receipt starts pending" false
-    (has_field (only_item ()) "delivered_at");
-  Patchbay_runtime.deliver_carry_receipts ~config ~keeper_name:"gamma"
+    (has_field (only_item ()) "consumed_at");
+  (* The next turn context carries pointer-only receipt text. *)
+  let presented = context_text () in
+  Alcotest.(check bool) "context carries the receipt" true
+    (contains presented "Patchbay carry");
+  Alcotest.(check bool) "context names the cable" true
+    (contains presented "c-carry");
+  Alcotest.(check bool) "context carries the ref pointer" true
+    (contains presented "task-42@rev-1");
+  Alcotest.(check int) "presentation creates no schedule" 0
+    (List.length (read_schedules config));
+  (* A failed turn does not consume; the next context reloads it. *)
+  Patchbay_runtime.settle_carry_presented ~config ~keeper_name:"gamma"
     ~turn_completed:false ~now;
-  Alcotest.(check bool) "failed turn does not deliver" false
-    (has_field (only_item ()) "delivered_at");
-  Alcotest.(check int) "failed turn creates no schedule" 0
-    (List.length (read_schedules config));
-  Patchbay_runtime.deliver_carry_receipts ~config ~keeper_name:"gamma"
+  Alcotest.(check bool) "failed turn does not consume" false
+    (has_field (only_item ()) "consumed_at");
+  Alcotest.(check bool) "failed turn reloads next turn" true
+    (contains (context_text ()) "c-carry");
+  (* A successful turn consumes exactly what it presented. *)
+  Patchbay_runtime.settle_carry_presented ~config ~keeper_name:"gamma"
     ~turn_completed:true ~now:(now +. 1.0);
-  Alcotest.(check bool) "successful turn delivers the receipt" true
-    (has_field (only_item ()) "delivered_at");
-  Alcotest.(check bool) "not consumed before its turn succeeds" false
+  Alcotest.(check bool) "successful turn consumes the receipt" true
     (has_field (only_item ()) "consumed_at");
-  Alcotest.(check int) "delivery enqueues one keeper wake" 1
-    (List.length (read_schedules config));
-  Patchbay_runtime.deliver_carry_receipts ~config ~keeper_name:"gamma"
-    ~turn_completed:true ~now:(now +. 2.0);
-  Alcotest.(check bool) "the carrying turn marks the receipt consumed" true
-    (has_field (only_item ()) "consumed_at");
-  Alcotest.(check bool) "consumed receipt loses the delivered mark" false
-    (has_field (only_item ()) "delivered_at");
-  Alcotest.(check int) "no duplicate wake after consumption" 1
-    (List.length (read_schedules config));
-  Patchbay_runtime.deliver_carry_receipts ~config ~keeper_name:"gamma"
-    ~turn_completed:false ~now:(now +. 3.0);
-  Alcotest.(check bool) "consumed stays consumed after a failed turn" true
-    (has_field (only_item ()) "consumed_at")
+  Alcotest.(check string) "consumed receipt leaves the context" ""
+    (context_text ());
+  Alcotest.(check int) "carry never reserves a wake" 0
+    (List.length (read_schedules config))
 
 let test_on_keeper_idle_drains_group_inbox () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
@@ -826,7 +841,7 @@ let () =
       , [ Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"
             `Quick test_emit_trigger_wake_modes_and_persistence
         ; Alcotest.test_case "carry receipt delivered at turn boundary" `Quick
-            test_carry_delivery_on_turn_finished
+            test_carry_context_delivery
         ; Alcotest.test_case "on_keeper_idle drains durable group inbox" `Quick
             test_on_keeper_idle_drains_group_inbox
         ; Alcotest.test_case "corrupt patchbay-state.json refused without overwrite"

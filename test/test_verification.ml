@@ -2283,8 +2283,7 @@ let with_pending_receipt_task f =
     (fun _ ~task:_ ~assignee:_ ~verification_id:_ -> ()) @@ fun () ->
   with_scoped_hook Workspace_hooks.verification_notify_submit_fn
     (fun _ ~task:_ ~assignee:_ ~verification_id:_ ~claim:_ -> ()) @@ fun () ->
-  with_scoped_hook Workspace_hooks.observe_task_transition_fn
-    (fun _ ~agent_name:_ ~task_id:_ ~transition:_ ~details:_ -> ()) @@ fun () ->
+  with_scoped_hook Workspace_hooks.observe_task_fn (fun _ _ -> ()) @@ fun () ->
   let config = W.default_config base_path in
   ignore (W.init config ~agent_name:(Some "receipt-worker"));
   ignore (W.add_task config ~title:"Submission commit receipt" ~priority:1
@@ -2322,8 +2321,7 @@ let test_resubmission_notifies_after_late_projection_error () =
       notifications :=
         (task.id, assignee, verification_id, receipt_submission (receipt_task config),
          request_ids config.W.base_path) :: !notifications) @@ fun () ->
-  with_scoped_hook Workspace_hooks.observe_task_transition_fn
-    (fun _ ~agent_name:_ ~task_id:_ ~transition:_ ~details:_ -> raise injected) @@ fun () ->
+  with_scoped_hook Workspace_hooks.observe_task_fn (fun _ _ -> raise injected) @@ fun () ->
   (match receipt_submit config "note:replacement evidence" with
    | Error (Masc_domain.System (Masc_domain.System_error.IoError detail)) ->
        Alcotest.(check string) "public result retains the late failure"
@@ -2564,9 +2562,8 @@ let test_late_raised_cancellation_skips_submission_finalization () =
     (fun _ ~task:_ ~assignee:_ ~verification_id -> scheduled := verification_id :: !scheduled) @@ fun () ->
   with_scoped_hook Workspace_hooks.verification_notify_submit_fn
     (fun _ ~task:_ ~assignee:_ ~verification_id ~claim:_ -> notified := verification_id :: !notified) @@ fun () ->
-  with_scoped_hook Workspace_hooks.observe_task_transition_fn
-    (fun _ ~agent_name:_ ~task_id:_ ~transition:_ ~details:_ ->
-      raise (Eio.Cancel.Cancelled cause)) @@ fun () ->
+  with_scoped_hook Workspace_hooks.observe_task_fn
+    (fun _ _ -> raise (Eio.Cancel.Cancelled cause)) @@ fun () ->
   (* Deliberately raise the cancellation exception without cancelling the
      caller's Eio context, so persisted state can be inspected afterwards. *)
   (match receipt_submit config "note:committed before cancellation" with

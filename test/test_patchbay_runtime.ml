@@ -67,6 +67,30 @@ let json_list = function
   | other ->
       Alcotest.failf "expected JSON list, got %s" (Yojson.Safe.to_string other)
 
+(* A submission as a backlog commit reports it to the Task observer. *)
+let submitted_move ?notes ?duration_ms ~agent_name ~task_id () =
+  let started_at = "2026-12-08T00:00:00Z" in
+  Workspace_hooks.Task_moved
+    {
+      task_id;
+      agent_name;
+      action = Masc_domain.Submit_for_verification;
+      from_status = Masc_domain.InProgress { assignee = agent_name; started_at };
+      to_status =
+        Masc_domain.AwaitingVerification
+          {
+            assignee = agent_name;
+            started_at;
+            submitted_at = started_at;
+            verification_id = "ver-" ^ task_id;
+          };
+      notes;
+      reason = None;
+      handoff = None;
+      duration_ms;
+      authority = None;
+    }
+
 let read_schedules config =
   match Schedule_store.read_state_result config with
   | Ok st -> st.schedules
@@ -374,7 +398,7 @@ let with_installed_runtime ~config f =
     ~finally:(fun () ->
       Eio_context.restore_state eio_snap;
       Option.iter
-        (Atomic.set Workspace_hooks.observe_task_transition_fn)
+        (Atomic.set Workspace_hooks.observe_task_fn)
         !saved_task;
       Option.iter
         (Atomic.set Workspace_hooks.observe_task_created_fn)
@@ -385,7 +409,7 @@ let with_installed_runtime ~config f =
     (fun () ->
       Patchbay_runtime.register_active_config config;
       Patchbay_runtime.install ();
-      saved_task := Some (Atomic.get Workspace_hooks.observe_task_transition_fn);
+      saved_task := Some (Atomic.get Workspace_hooks.observe_task_fn);
       saved_created := Some (Atomic.get Workspace_hooks.observe_task_created_fn);
       saved_verdict :=
         Some (Atomic.get Workspace_hooks.verification_notify_verdict_fn);
@@ -578,10 +602,10 @@ let test_wake_and_carry_read_one_event_the_same () =
         ~to_:"keeper:lead.in.inbox";
     ];
   with_installed_runtime ~config (fun () ->
-      (Atomic.get Workspace_hooks.observe_task_transition_fn)
-        config ~agent_name:"builder-a" ~task_id:"task-g1"
-        ~transition:Masc_domain.Submit_for_verification
-        ~details:(`Assoc [ ("notes", `String "ship") ]));
+      (Atomic.get Workspace_hooks.observe_task_fn)
+        config
+        (submitted_move ~notes:"ship" ~agent_name:"builder-a"
+           ~task_id:"task-g1" ()));
   let wake_body =
     match read_schedules config with
     | [ (schedule : Schedule_domain.schedule_request) ] ->
@@ -981,45 +1005,22 @@ let test_install_chains_prior_task_transition_hook () =
      directly checks the chaining whichever case installed first, and leaves
      the process-wide hooks as they are. *)
   let hook =
-    Patchbay_runtime.chain_task_transition
-      (fun _cfg ~agent_name:_ ~task_id:_ ~transition:_ ~details:_ ->
+    Patchbay_runtime.chain_task_transition (fun _cfg _observation ->
         incr prior_calls)
   in
   (* [install] chains once per process: a second call changes no hook and
      registers no second tool observer (one receipt per tool call below). *)
   Patchbay_runtime.register_active_config config;
   Patchbay_runtime.install ();
-  let installed_hook = Atomic.get Workspace_hooks.observe_task_transition_fn in
+  let installed_hook = Atomic.get Workspace_hooks.observe_task_fn in
   Patchbay_runtime.install ();
   Alcotest.(check bool) "a second install changes no hook" true
-    (Atomic.get Workspace_hooks.observe_task_transition_fn == installed_hook);
-  let details_v1 =
-    `Assoc
-      [ ("from_status", `String "in_progress")
-      ; ("to_status", `String "awaiting_verification")
-      ; ("notes", `String "rev-1")
-      ; ("duration_ms", `Int 120)
-      ]
+    (Atomic.get Workspace_hooks.observe_task_fn == installed_hook);
+  let move ~notes ~duration_ms =
+    submitted_move ~notes ~duration_ms ~agent_name:"worker-1" ~task_id:"task-7"
+      ()
   in
-  let details_v1_volatile_reordered =
-    `Assoc
-      [ ("timestamp", `String "2026-12-08T00:00:00Z")
-      ; ("notes", `String "rev-1")
-      ; ("duration_ms", `Int 999)
-      ; ("to_status", `String "awaiting_verification")
-      ; ("from_status", `String "in_progress")
-      ]
-  in
-  let details_v2 =
-    `Assoc
-      [ ("from_status", `String "in_progress")
-      ; ("to_status", `String "awaiting_verification")
-      ; ("notes", `String "rev-2")
-      ; ("duration_ms", `Int 150)
-      ]
-  in
-  hook config ~agent_name:"worker-1" ~task_id:"task-7"
-    ~transition:Masc_domain.Submit_for_verification ~details:details_v1;
+  hook config (move ~notes:"rev-1" ~duration_ms:120);
   Alcotest.(check int) "prior hook invoked once" 1 !prior_calls;
   let carry_path =
     match
@@ -1031,18 +1032,36 @@ let test_install_chains_prior_task_transition_hook () =
   let items1 = read_carry_items carry_path in
   Alcotest.(check int) "initial submission wrote 1 receipt" 1
     (List.length items1);
-  (* Identical semantic details with different volatile keys must yield the
-     exact same revision_digest so Sample & Hold suppresses duplicate wakes. *)
-  hook config ~agent_name:"worker-1" ~task_id:"task-7"
-    ~transition:Masc_domain.Submit_for_verification
-    ~details:details_v1_volatile_reordered;
+  (* Held revisions are digests of a move's details JSON. For this move that
+     JSON is {"from_status":"in_progress","to_status":"awaiting_verification",
+     "from_performer":"worker-1","to_performer":"worker-1","notes":"rev-1",
+     "duration_ms":120}, and its digest is the action tag, then the SHA-256 of
+     the length-prefixed task id, action tag and canonical JSON (keys sorted,
+     duration_ms dropped). *)
+  let digest_of_json_details =
+    "submit_for_verification:\
+     6232378eb34fedaa8b3a4e451f011b8d2a0d5f3a2252fec1fc5ebb03cdd0b7aa"
+  in
+  (match items1 with
+  | [ receipt ] -> (
+      match json_list (json_member "refs" receipt) with
+      | [ task_ref ] ->
+          Alcotest.(check string)
+            "a typed move digests to what its JSON details digested to"
+            digest_of_json_details
+            (json_string (json_member "revision_digest" task_ref))
+      | refs ->
+          Alcotest.failf "expected one task ref, got %d" (List.length refs))
+  | items -> Alcotest.failf "expected one receipt, got %d" (List.length items));
+  (* The same move with another duration must yield the exact same
+     revision_digest so Sample & Hold suppresses duplicate wakes. *)
+  hook config (move ~notes:"rev-1" ~duration_ms:999);
   Alcotest.(check int) "prior hook invoked twice" 2 !prior_calls;
   Alcotest.(check int)
     "duplicate task transition suppressed by Sample & Hold" 1
     (List.length (read_carry_items carry_path));
   (* Changed semantic notes must advance revision_digest and deliver. *)
-  hook config ~agent_name:"worker-1" ~task_id:"task-7"
-    ~transition:Masc_domain.Submit_for_verification ~details:details_v2;
+  hook config (move ~notes:"rev-2" ~duration_ms:150);
   Alcotest.(check int) "prior hook invoked thrice" 3 !prior_calls;
   let items2 = read_carry_items carry_path in
   Alcotest.(check int)
@@ -1105,7 +1124,7 @@ let test_tool_dispatch_async_under_root_switch () =
     ~finally:(fun () ->
       Eio_context.restore_state eio_snap;
       Option.iter
-        (Atomic.set Workspace_hooks.observe_task_transition_fn)
+        (Atomic.set Workspace_hooks.observe_task_fn)
         !saved_task;
       Option.iter
         (Atomic.set Workspace_hooks.verification_notify_verdict_fn)
@@ -1113,8 +1132,7 @@ let test_tool_dispatch_async_under_root_switch () =
     (fun () ->
       Patchbay_runtime.register_active_config config;
       Patchbay_runtime.install ();
-      saved_task :=
-        Some (Atomic.get Workspace_hooks.observe_task_transition_fn);
+      saved_task := Some (Atomic.get Workspace_hooks.observe_task_fn);
       saved_verdict :=
         Some (Atomic.get Workspace_hooks.verification_notify_verdict_fn);
       Eio.Switch.run (fun sw ->
@@ -1172,7 +1190,7 @@ let test_runtime_heard_at_keeper_and_group_jacks () =
   Fun.protect
     ~finally:(fun () ->
       Option.iter
-        (Atomic.set Workspace_hooks.observe_task_transition_fn)
+        (Atomic.set Workspace_hooks.observe_task_fn)
         !saved_task;
       Option.iter
         (Atomic.set Workspace_hooks.verification_notify_verdict_fn)
@@ -1180,14 +1198,13 @@ let test_runtime_heard_at_keeper_and_group_jacks () =
     (fun () ->
       Patchbay_runtime.register_active_config config;
       Patchbay_runtime.install ();
-      saved_task :=
-        Some (Atomic.get Workspace_hooks.observe_task_transition_fn);
+      saved_task := Some (Atomic.get Workspace_hooks.observe_task_fn);
       saved_verdict :=
         Some (Atomic.get Workspace_hooks.verification_notify_verdict_fn);
-      (Atomic.get Workspace_hooks.observe_task_transition_fn) config
-        ~agent_name:"builder-a" ~task_id:"task-h1"
-        ~transition:Masc_domain.Submit_for_verification
-        ~details:(`Assoc [ ("notes", `String "ship") ]);
+      (Atomic.get Workspace_hooks.observe_task_fn)
+        config
+        (submitted_move ~notes:"ship" ~agent_name:"builder-a"
+           ~task_id:"task-h1" ());
       (* Both keeper:builder-a and group:builders cables match, but reviewer is
          woken at most once for that event_id. *)
       Alcotest.(check int)

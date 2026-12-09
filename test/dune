@@ -2114,6 +2114,12 @@
  (modules test_dashboard_namespace_truth)
  (libraries masc_test_deps))
 
+; Task moves reach the Task observer after the backlog lock, in commit order.
+(test
+ (name test_workspace_task_observation)
+ (modules test_workspace_task_observation)
+ (libraries masc_test_deps))
+
 ; Exercise the private immutable state with its production source and interface
 ; without publishing it from masc.server.
 (copy_files ../lib/server/server_full_health_refresh_state.ml)

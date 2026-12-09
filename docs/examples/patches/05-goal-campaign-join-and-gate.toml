@@ -1,6 +1,6 @@
 [patch]
 name = "합류(JOIN) + 승인 게이트 · 배포 관문"
-description = "Wait for both artifact_published and verdict_approved before passing approval_clear gate"
+description = "Wait for both task_submitted and verdict_approved before passing approval_clear gate"
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -18,7 +18,7 @@ gate = "approval_clear"
 
 [[cables]]
 id = "c-join-impl"
-from = "group:builders.out.artifact_published"
+from = "group:builders.out.task_submitted"
 to = "utility:milestone-join.in.slot:impl"
 wake = "now"
 when = "any"

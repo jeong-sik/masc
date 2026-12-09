@@ -5216,6 +5216,69 @@ describe('WorkflowsTab DOM integration', () => {
     forgetUnsavedPatch()
   })
 
+  it('applies a lane request once even when the Lanes query answers late and remounts the board', async () => {
+    let workflowsQueryCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/graphql')) {
+        const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
+        if (asked.includes('LanesPatchLinksQuery')) return jsonResponse({ data: { patchbay: { aiCoverAvailable: false, patches: [] } } })
+        if (asked.includes('WorkflowsTabQuery')) {
+          workflowsQueryCalls += 1
+          if (workflowsQueryCalls === 1) return jsonResponse({ error: 'forbidden for now' }, 403)
+        }
+        return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
+      }
+      if (url === '/api/v1/agents') return jsonResponse({ ok: true, data: { agents: [] } })
+      if (url === '/api/v1/lane-addons') {
+        return jsonResponse({ configuration: { directory: '/cfg', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url === SUBSCRIPTIONS_PATH) {
+        return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/execution')) {
+        return jsonResponse({ tasks: [{ id: 't-1', title: 'Ship', priority: 1, status: 'in_progress', assignee: 'k-solo', goal_id: null }] })
+      }
+      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
+      }
+      if (url.startsWith('/api/v1/gate/keepers')) {
+        return jsonResponse({
+          keepers: [{ name: 'k-solo', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' }],
+        })
+      }
+      if (url.includes('/turns')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
+    })
+    const laneId = 'lane:keeper:k-solo'
+    navigate(`${ROUTE.lanes}?lane=${encodeURIComponent(laneId)}`)
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    // The Lanes query failed, the REST sources answered: the request is applied by the board drawn without it.
+    await waitFor(() => {
+      expect(container.querySelector(`[data-testid="lane-head-btn-${laneId}"]`)?.closest('[data-testid="lane-workflow-card"]')?.getAttribute('data-focused')).toBe('true')
+    })
+    expect(workflowsQueryPreparation.value.kind).not.toBe('answered')
+
+    // The person narrows the list after the jump.
+    await act(async () => {
+      fireEvent.change(container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement, { target: { value: 'no-such-lane' } })
+    })
+    expect(container.querySelector('[data-testid="lanes-filter-empty"]')).not.toBeNull()
+
+    // The Lanes query answers on refresh and the board remounts under the Relay reader.
+    await act(async () => {
+      fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
+    })
+    await waitFor(() => expect(workflowsQueryPreparation.value.kind).toBe('answered'))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect((container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement).value).toBe('no-such-lane')
+    expect(container.querySelector('[data-testid="lanes-filter-empty"]')).not.toBeNull()
+  })
+
   it('keeps the Patchbay editor mounted across awaiting_answer -> answered and hands it the goals each later read brings', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-patchbay-host' })
     let resolveGraphql!: (res: Response) => void

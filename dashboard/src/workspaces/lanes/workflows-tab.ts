@@ -273,6 +273,8 @@ interface WorkflowsTabBoardState {
   readonly mountedRef: MutableRefBox<boolean>
   readonly savingWakeOwnerRef: MutableRefBox<symbol | null>
   readonly pendingScrollLaneRef: MutableRefBox<string | null>
+  /** The `?lane=` request the list already brought into view; it outlives a board the Relay read remounts. */
+  readonly appliedLaneRequestRef: MutableRefBox<string | null>
   readonly laneCardElsRef: MutableRefBox<Map<string, HTMLElement>>
   readonly searchInputRef: MutableRefBox<HTMLInputElement | null>
   readonly searchFocusedRef: MutableRefBox<boolean>
@@ -938,6 +940,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const mountedRef = useRef(true)
   const savingWakeOwnerRef = useRef<symbol | null>(null)
   const pendingScrollLaneRef = useRef<string | null>(null)
+  const appliedLaneRequestRef = useRef<string | null>(null)
   const laneCardElsRef = useRef<Map<string, HTMLElement>>(new Map())
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const searchFocusedRef = useRef(false)
@@ -1238,6 +1241,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setFocusedLaneId(null)
     setSettledLoad(null)
     pendingScrollLaneRef.current = null
+    appliedLaneRequestRef.current = null
     savingWakeOwnerRef.current = null
     searchFocusedRef.current = false
     searchSelectionRef.current = null
@@ -1292,6 +1296,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       mountedRef,
       savingWakeOwnerRef,
       pendingScrollLaneRef,
+      appliedLaneRequestRef,
       laneCardElsRef,
       searchInputRef,
       searchFocusedRef,
@@ -1647,6 +1652,7 @@ function WorkflowsTabBoard(
     mountedRef,
     savingWakeOwnerRef,
     pendingScrollLaneRef,
+    appliedLaneRequestRef,
     laneCardElsRef,
     searchInputRef,
     searchFocusedRef,
@@ -1952,7 +1958,7 @@ function WorkflowsTabBoard(
 
   // `#/lanes?lane=<id>` brings that card into view once per request, after this mount's first load:
   // the board stays mounted when the rack sends the request, so an address change has to reach it here.
-  const appliedLaneRequestRef = useRef<string | null>(null)
+  // The tab keeps which request was applied, so a board the Relay read remounts does not apply it again.
   useEffect(() => {
     if (requestedLaneId === null) {
       appliedLaneRequestRef.current = null
@@ -1962,7 +1968,7 @@ function WorkflowsTabBoard(
     appliedLaneRequestRef.current = requestedLaneId
     if (snapshot.lanes.some((c) => c.id === requestedLaneId)) jumpToLane(requestedLaneId)
     else pushShellToast('고른 레인이 지금 목록에 없어요.', 'info')
-  }, [requestedLaneId, firstLoadSettled, anyInitialLoading, snapshot.lanes, jumpToLane])
+  }, [requestedLaneId, firstLoadSettled, anyInitialLoading, snapshot.lanes, jumpToLane, appliedLaneRequestRef])
 
   const toggleTaskBucket = useCallback(
     (bucketKey: string) => {

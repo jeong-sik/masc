@@ -221,7 +221,7 @@ let test_published_criterion_review_adds_one_row () = with_workspace (fun config
      check string "criterion_revision" before.criterion_revision
        (U.member "criterion_revision" row |> U.to_string);
      check string "request_id" record.request_id (U.member "request_id" row |> U.to_string);
-     check string "actor kind" "verification_run" (row |> U.member "actor" |> U.member "kind" |> U.to_string);
+     check string "actor kind" "criterion_review" (row |> U.member "actor" |> U.member "kind" |> U.to_string);
      check string "actor id" record.request_id (row |> U.member "actor" |> U.member "id" |> U.to_string)
    | reviewed -> failf "expected one goal_criterion_reviewed row, got %d" (List.length reviewed));
   check bool "the Goal row is unchanged" true (goal config goal_id = before);
@@ -229,6 +229,62 @@ let test_published_criterion_review_adds_one_row () = with_workspace (fun config
    | Ok _ -> () | Error error -> fail (Goal_criterion_review.error_to_string error));
   check int "publishing a settled review adds no row" 1
     (List.length (rows config ~goal_id "goal_criterion_reviewed")))
+
+(* The review ledger is written before goals.json. When that Goal write
+   fails, publish answers the failure, the review stays settled and no
+   goal_criterion_reviewed row is written, then or on a later publish: the
+   window the stages RFC (sections 7.3 and 7.11) accepts. *)
+let test_a_failed_goal_write_leaves_the_review_settled_without_a_row () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "Lose the review row" in
+  let primary = Goal_store.goals_path config in
+  let aside = primary ^ ".aside" in
+  let blocked = ref false in
+  let reviewed () =
+    match Goal_criterion_review.load config with
+    | Ok records ->
+      List.exists (fun (record : Goal_criterion_review.record) ->
+          String.equal record.goal_id goal_id
+          && (match record.phase with
+              | Goal_criterion_review.Reviewed _ -> true
+              | Goal_criterion_review.Pending _ | Dispatching _ | Judged _ | Deferred _
+              | Execution_unknown _ | Superseded _ -> false))
+        records
+    | Error (_ : Goal_criterion_review.error) -> false in
+  (* The review ledger announces each commit; the one that settles the
+     review is followed by the Goal write, which this turns into a failure. *)
+  let previous = Atomic.get Workspace_hooks.on_goal_projection_mutation_fn in
+  Fun.protect ~finally:(fun () ->
+      Atomic.set Workspace_hooks.on_goal_projection_mutation_fn previous;
+      if !blocked then (Unix.rmdir primary; Sys.rename aside primary))
+    (fun () ->
+      Atomic.set Workspace_hooks.on_goal_projection_mutation_fn (fun ~base_path ->
+        previous ~base_path;
+        if (not !blocked) && reviewed () then (
+          Sys.rename primary aside;
+          Unix.mkdir primary 0o700;
+          blocked := true));
+      with_reviewer (Some (AR.Approve "The target can be reached.")) (fun () ->
+        match Goal_criterion_agent.For_testing.process config ~goal_id with
+        | Ok () -> fail "publish succeeded although the Goal write failed"
+        | Error (_ : Goal_criterion_review.error) -> ()));
+  check bool "the Goal write was refused" true !blocked;
+  check bool "the review stays settled" true (reviewed ());
+  let pending = match Goal_store.load_source config with
+    | Goal_store.Available state -> state.pending_events
+    | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "Goal store unreadable" in
+  check int "no review row waits in the outbox" 0
+    (List.length (List.filter (fun (event : Goal_store.pending_event) ->
+       event.kind = Goal_store.Criterion_reviewed) pending));
+  (match Goal_criterion_review.load config with
+   | Ok records ->
+     List.iter (fun (record : Goal_criterion_review.record) ->
+         if String.equal record.goal_id goal_id then
+           match Goal_criterion_review.publish config record with
+           | Ok _ -> ()
+           | Error error -> fail (Goal_criterion_review.error_to_string error))
+       records
+   | Error error -> fail (Goal_criterion_review.error_to_string error));
+  check int "a later publish adds no row" 0 (List.length (rows config ~goal_id "goal_criterion_reviewed")))
 
 (* A row the ledger refused waits in goals.json. The store reads it back
    and a later flush delivers it once. *)
@@ -266,31 +322,53 @@ let test_a_retained_criterion_row_reloads_and_delivers_once () = with_workspace 
   | [ row ] -> check string "verdict" "needs_revision" (U.member "verdict" row |> U.to_string)
   | reviewed -> failf "expected the row once, got %d" (List.length reviewed))
 
-(* A credential a Keeper owns acts for that Keeper whatever name the request
-   gives, also when its meta file predates this binary's schema; any other
-   credential acts for the person. *)
+let id_or_fail = function
+  | Ok id -> id
+  | Error (_ : Authz_id.error) -> fail "fixture id refused"
+
+let write_meta config name json =
+  match Keeper_fs.save_json_atomic (Keeper_types_profile.keeper_meta_path config name) json with
+  | Ok () -> ()
+  | Error detail -> fail detail
+
+(* A Worker credential acts for the Keeper whose meta file names its owner,
+   also when that file predates this binary's schema. Any other credential
+   acts for its principal: a person or a service. A registry that cannot be
+   read leaves the kind unknown. *)
 let test_a_credential_acts_for_its_owner () = with_workspace (fun config ->
   let meta = match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "keeper-c" ]) with
     | Ok meta -> meta | Error detail -> fail detail in
-  (match Keeper_fs.save_json_atomic (Keeper_types_profile.keeper_meta_path config "keeper-c")
-           (Keeper_meta_json.meta_to_json meta) with
-   | Ok () -> () | Error detail -> fail detail);
-  (match Keeper_fs.save_json_atomic (Keeper_types_profile.keeper_meta_path config "keeper-old")
-           (`Assoc [ "name", `String "keeper-old"; "schema_from_an_earlier_build", `Bool true ]) with
-   | Ok () -> () | Error detail -> fail detail);
+  write_meta config "keeper-c" (Keeper_meta_json.meta_to_json meta);
+  write_meta config "keeper-old"
+    (`Assoc [ "name", `String "keeper-old"; "schema_from_an_earlier_build", `Bool true ]);
   (match Keeper_meta_store.read_meta_presence config "keeper-old" with
    | Ok (Keeper_meta_store.Meta_not_current _) -> ()
    | Ok (Keeper_meta_store.Meta_present _ | Keeper_meta_store.Meta_absent) | Error _ ->
      fail "the fixture must be a meta file this binary does not decode");
-  let caller owner =
-    match Mcp_server_eio_caller_identity.credential_caller ~config ~credential_owner:owner
-            ~agent_name:"session-name" with
+  Fs_compat.save_file (Keeper_types_profile.keeper_meta_path config "keeper-broken") "not json";
+  let human = Authz_types.Principal.Human (id_or_fail (Authz_types.User_id.of_string "alice")) in
+  let service = Authz_types.Principal.Service (id_or_fail (Authz_types.Service_id.of_string "ci")) in
+  let caller ~role ~principal owner =
+    match Mcp_server_eio_caller_identity.credential_caller ~config ~role ~principal
+            ~credential_owner:owner ~agent_name:"session-name" with
     | Ok (Goal_event_row.Keeper name) -> "keeper:" ^ name
     | Ok (Goal_event_row.Person name) -> "person:" ^ name
-    | Error detail -> fail detail in
-  check string "a Keeper's credential" "keeper:keeper-c" (caller "keeper-c");
-  check string "a Keeper whose meta predates the schema" "keeper:keeper-old" (caller "keeper-old");
-  check string "a person's credential" "person:session-name" (caller "operator"))
+    | Ok (Goal_event_row.Service name) -> "service:" ^ name
+    | Error (_ : string) -> "unknown" in
+  check string "a Worker credential a Keeper owns" "keeper:keeper-c"
+    (caller ~role:Masc_domain.Worker ~principal:human "keeper-c");
+  check string "a Keeper whose meta predates the schema" "keeper:keeper-old"
+    (caller ~role:Masc_domain.Worker ~principal:human "keeper-old");
+  check string "a service credential a Keeper owns" "keeper:keeper-c"
+    (caller ~role:Masc_domain.Worker ~principal:service "keeper-c");
+  check string "a member's Worker credential" "person:session-name"
+    (caller ~role:Masc_domain.Worker ~principal:human "alice");
+  check string "a service's credential" "service:session-name"
+    (caller ~role:Masc_domain.Worker ~principal:service "ci");
+  check string "an operator credential is the person, whatever its name" "person:session-name"
+    (caller ~role:Masc_domain.Admin ~principal:human "keeper-c");
+  check string "an unreadable registry entry leaves the kind unknown" "unknown"
+    (caller ~role:Masc_domain.Worker ~principal:human "keeper-broken"))
 
 (* When the entry point cannot tell who holds the credential, a Goal write
    is refused and nothing is written; a read still answers. *)
@@ -338,6 +416,8 @@ let () =
             test_each_move_names_its_phases_actor_and_cause
         ; test_case "a published criterion review adds one row" `Quick
             test_published_criterion_review_adds_one_row
+        ; test_case "a failed Goal write leaves the review settled without a row" `Quick
+            test_a_failed_goal_write_leaves_the_review_settled_without_a_row
         ; test_case "a retained criterion row reloads and delivers once" `Quick
             test_a_retained_criterion_row_reloads_and_delivers_once
         ; test_case "a phase row needs a phase move" `Quick test_a_phase_row_needs_a_phase_move

@@ -70,6 +70,16 @@ let get_string_field json field =
   | _ -> fail (field ^ " missing")
 ;;
 
+(* A ledger row names its caller as [{kind, id}]. These calls come in
+   through [Tool_workspace.dispatch], so the caller is a person. *)
+let person_actor payload =
+  let actor = Yojson.Safe.Util.member "actor" payload in
+  check string "the caller is a person" "person" (get_string_field actor "kind");
+  get_string_field actor "id"
+;;
+
+let person name = `Assoc [ "kind", `String "person"; "id", `String name ]
+
 ;;
 
 let expect_error (result : Tool_result.result option) =
@@ -520,7 +530,7 @@ let test_goal_creation_emits_an_event () =
   check string "the payload carries the title as created" "Close the goal ledger"
     (get_string_field (Yojson.Safe.Util.member "payload" event) "title");
   check string "creation records who acted" "planner"
-    (get_string_field (Yojson.Safe.Util.member "payload" event) "actor");
+    (person_actor (Yojson.Safe.Util.member "payload" event));
   let created_version = Yojson.Safe.Util.(event |> member "payload" |> member "store_version" |> to_int) in
   let committed_version () = match Goal_store.load_source config with
     | Goal_store.Available state -> state.version
@@ -542,7 +552,7 @@ let test_goal_creation_emits_an_event () =
    | [ updated_event ] ->
      check string "the update names the same Goal" goal_id (get_string_field updated_event "goal_id");
      let payload = Yojson.Safe.Util.member "payload" updated_event in
-     check string "the update keeps its own actor" "editor" (get_string_field payload "actor");
+     check string "the update keeps its own actor" "editor" (person_actor payload);
      check string "the update keeps the title as edited" "Renamed after the fact"
        (get_string_field payload "title");
      let version = Yojson.Safe.Util.(payload |> member "store_version" |> to_int) in
@@ -591,7 +601,7 @@ let test_goal_creation_survives_event_recording_failure () =
   let goal_id = get_string_field created "goal_id" in
   let payload = Yojson.Safe.Util.member "payload" recording in
   check string "the failed creation retains its Goal id" goal_id (get_string_field payload "id");
-  check string "the failed creation retains its actor" "planner" (get_string_field payload "actor");
+  check string "the failed creation retains its actor" "planner" (person_actor payload);
   let listed = call_goal_tool config "masc_goal_list" []
       |> Yojson.Safe.Util.member "goals" |> Yojson.Safe.Util.to_list in
   (match listed with
@@ -680,7 +690,7 @@ let test_metadata_edit_survives_event_recording_failure () =
     check bool "the receipt retains the append error" true
       (String.length (get_string_field recording "error") > 0);
     let payload = Yojson.Safe.Util.member "payload" recording in
-    check string "the missing row retains the caller" "planner" (get_string_field payload "actor");
+    check string "the missing row retains the caller" "planner" (person_actor payload);
     check string "the missing row retains the committed due date" "2099-01-01"
       (get_string_field payload "due_date");
     let edit_recording = List.nth (event_recordings updated) 1 in
@@ -690,7 +700,7 @@ let test_metadata_edit_survives_event_recording_failure () =
     let json = testable Yojson.Safe.pp Yojson.Safe.equal in
     check json "the failed edit retains only its actor and exact stored changes"
       (`Assoc
-        [ "actor", `String "planner"
+        [ "actor", person "planner"
         ; "due_date", `Assoc [ "from", `String "2000-01-01"; "to", `String "2099-01-01" ]
         ; "priority", `Assoc [ "from", `Int 3; "to", `Int 1 ] ])
       edit_payload;
@@ -736,7 +746,7 @@ let test_criterion_edit_reports_each_failed_event () =
   let edit_payload = List.nth (event_recordings updated) 2 |> Yojson.Safe.Util.member "payload" in
   check (testable Yojson.Safe.pp Yojson.Safe.equal)
     "one combined edit retains the exact due-date change alongside the phase"
-    (`Assoc [ "actor", `String "planner"
+    (`Assoc [ "actor", person "planner"
             ; "due_date", `Assoc [ "from", `Null; "to", `String "2099-01-01" ] ])
     edit_payload;
   let primary, mirror = goal_files config in
@@ -826,12 +836,12 @@ let test_goal_due_date_and_priority_edits_are_recorded () =
   let first = newest_edit ~already:0 in
   check json_pair "due date set" (`Null, `String "2026-10-15") (change first "due_date");
   check json "the priority did not change" `Null (Yojson.Safe.Util.member "priority" first);
-  check string "the editor is named" "planner" (get_string_field first "actor");
+  check string "the editor is named" "planner" (person_actor first);
   ignore (upsert ~agent_name:"reviewer" [ "id", `String goal_id; "priority", `Int 1 ]);
   let second = newest_edit ~already:1 in
   check json_pair "priority moved" (`Int 3, `Int 1) (change second "priority");
   check json "the due date did not change" `Null (Yojson.Safe.Util.member "due_date" second);
-  check string "each exact edit names its own caller" "reviewer" (get_string_field second "actor");
+  check string "each exact edit names its own caller" "reviewer" (person_actor second);
   ignore
     (upsert [ "id", `String goal_id; "due_date", `String "2026-11-01"; "priority", `Int 5 ]);
   let third = newest_edit ~already:2 in

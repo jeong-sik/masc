@@ -477,6 +477,7 @@ cursor:
 - Keeper `K` 의 진척 digest 는 `K` 가 새 내용을 남길 때만 바뀐다: `progress[K] := sha256(progress[K], 종류, ref id, 내용 digest)`.
 - 같은 내용은 두 번 세지 않는다. `(K, 종류, ref id)` 마다 마지막 내용 digest 를 엔진 상태에 둔다. 새 내용이 그 값과 같으면 진척이 아니다.
   - Task 줄은 Task 가 끝나거나 지워지면 지운다. 그래서 줄 수는 열린 Task 수를 넘지 않는다. 그 뒤 같은 내용이 다시 오면 한 번 더 센다.
+  - 측정 줄은 Keeper 와 Goal 마다 하나다. Keeper 를 지울 때 같이 지운다.
   - Board 글은 줄을 두지 않고 늘 센다. 글 id 가 늘 새것이라 같은 줄을 다시 만날 일이 없다. 그래서 글은 만들 때 한 번만 넣는다.
 - 진척으로 세는 것은 넷이다.
   1. `K` 가 제출·완료한 Task(`task_submitted`, `task_done`). 내용은 `Task_ref.revision_digest` 다(§2.3).
@@ -499,6 +500,18 @@ cursor:
 - 진척은 그것을 커밋한 호출 안에서 엔진에 바로 넣는다. Task 전이, Board 글, 측정(Goal 쓰기가 끝난 뒤, 기록 호출이 돌아가기 전), Goal 전이 안의 `request_complete` 가 그렇다. 그래서 그 턴의 `turn_closed` 를 라우팅할 때 진척은 이미 들어와 있다.
 - 진척 넣기는 엔진 상태의 진척 칸만 쓴다. 봉투를 라우팅하지 않고 Goal 저장소를 읽지 않는다. 잠금 순서는 Goal 잠금 → 엔진 잠금이다. 엔진은 Goal 잠금을 잡지 않는다.
 - 진척 넣기가 실패해도 삼키지 않는다. 커밋은 그대로 두고, 실패를 `Query.patchbay.progressFailures` 로 보인다. 세지 못한 Keeper 진척(`PatchbayProgressNotCounted`)은 그 Keeper 의 다음 진척이 세어질 때 빠진다. 끝난 Task 의 내용을 지우지 못한 것(`PatchbayTaskProgressNotDropped`)은 남는다. 서버 메모리에만 두므로 재시작하면 사라진다.
+
+지울 때:
+
+- Task 를 지우면 그 Task 의 진척 줄과, 그 Task 를 subject 로 하는 모든 케이블의 비교 값·보낸 깨움을 한 번에 지운다.
+- Keeper 를 지우면(purge) 그 Keeper 의 진척 digest 와 내용 줄, 그 Keeper 가 보냈거나 그 Keeper 를 subject 로 하는 봉투의 비교 값·보낸 깨움을 지운다. 그래서 같은 이름으로 다시 만든 Keeper 는 옛 Keeper 의 비교 값을 물려받지 않는다. 첫 `turn_closed` 가 되풀이로 읽히지 않는다.
+- 두 쓰기 모두 호출자의 취소를 막고 돈다. 실패하면 진척 넣기 실패와 같이 `progressFailures` 에 보인다.
+
+알려진 빈틈:
+
+- 끝난(Done·Cancelled) Task 의 비교 값과 보낸 깨움은 Task 를 지울 때까지 남는다. 측정 줄도 Keeper 와 Goal 마다 하나씩 남는다. 상태 파일은 끝난 Task 수만큼 자란다.
+- `task_created` 핑퐁은 막히지 않는다. 두 Keeper 가 `task_created` 케이블로 서로에게 새 Task 를 만들어 주면, Task 마다 subject 가 새것이라 비교 값이 늘 처음이다. 엔진 단위 재현에서 12바퀴 동안 정지 알림이 0번이었다.
+  - 「보낸 쪽마다 한 칸」으로 비교하면 이 고리는 막힌다. 하지만 계획 Keeper 가 빌더 셋에게 Task 셋을 만들어 주는 정상 흐름도 두 번째 Task 부터 막는다. 그래서 고치지 않고 남긴다.
 
 ### 7.6 사건 id
 

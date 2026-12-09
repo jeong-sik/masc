@@ -44,7 +44,6 @@ api-name = "claude-sonnet-5"
 max-context = 1000000
 tools-support = true
 streaming = true
-turn-timeout-s = 0
 
 [claude_code."claude-sonnet-5"]
 
@@ -53,7 +52,6 @@ api-name = "claude-opus-5-5"
 max-context = 1000000
 tools-support = true
 streaming = true
-turn-timeout-s = 0
 
 [claude_code."claude-opus-5-5"]
 
@@ -131,32 +129,6 @@ let test_unknown_runtime_is_not_claimed_by_the_spawn_path () =
       "an unconfigured id is left to the Agent_core path to report"
       false
       (Masc.Fusion_official_client.is_official_client ~runtime_id:"nope.not-configured"))
-;;
-
-let test_official_client_panel_honors_no_deadline () =
-  with_classification_runtime (fun () ->
-    let runtime = match Runtime.get_runtime_by_id official_client_runtime with
-      | Some runtime -> runtime | None -> fail "fixture runtime must resolve" in
-    check bool "turn-timeout-s = 0 removes the panel turn deadline" true
-      (Option.is_none
-         (Masc.Fusion_official_client.For_testing.resolved_timeout_s
-            ~turn_timeout_s:runtime.model.turn_timeout_s
-            ~override_s:None
-            ~default_timeout_s:300.0)))
-;;
-
-let test_unbounded_claude_panel_keeps_login_probe_bounded () =
-  let turn_config =
-    { (Runtime_claude_code.default_config ~cwd:"/tmp") with timeout_s = None }
-  in
-  let probe_config =
-    Masc.Fusion_official_client.For_testing.bounded_claude_probe_config
-      ~fallback_timeout_s:17.0
-      turn_config
-  in
-  match probe_config.timeout_s with
-  | Some seconds -> check (float 0.0) "probe fallback" 17.0 seconds
-  | None -> fail "unbounded panel turn leaked into the Claude login probe"
 ;;
 
 let panel_group models : Fusion_policy.panel_group =
@@ -1100,21 +1072,6 @@ let test_official_client_usage_preserves_vendor_cache_conventions () =
       (Usage.codex_usage Runtime_codex_app_server.Thread_count_replaced))
 ;;
 
-(* An ACP run has no silence window, so one deadline bounds all of it. The
-   preset's deadline wins, then a positive model declaration; ACP has no
-   adapter default. *)
-let test_acp_run_deadline_follows_the_model () =
-  let deadline = Masc.Fusion_official_client.For_testing.acp_run_deadline_s in
-  check (option (float 0.)) "a positive model declaration bounds the run" (Some 120.)
-    (deadline ~turn_timeout_s:(Some 120.) ~override_s:None);
-  check (option (float 0.)) "the preset deadline wins over the model" (Some 30.)
-    (deadline ~turn_timeout_s:(Some 120.) ~override_s:(Some 30.));
-  check (option (float 0.)) "no declaration leaves the run unbounded" None
-    (deadline ~turn_timeout_s:None ~override_s:None);
-  check (option (float 0.)) "a non-positive declaration leaves the run unbounded" None
-    (deadline ~turn_timeout_s:(Some 0.) ~override_s:None)
-;;
-
 (* A stand-in ACP host that opens a session and never answers its prompt. It
    exits when the client closes its input. *)
 let silent_agy_script = {|#!/usr/bin/env python3
@@ -1148,10 +1105,9 @@ for line in sys.stdin:
 
 let bounded_agy_runtime = "agy.gemini-bounded"
 
-(* The one-shot of an exact-output lane passes no preset deadline. Its ACP
-   slot is then bounded by the selected model's turn timeout, so a host that
-   never answers ends in a timeout instead of holding its seat. *)
-let test_silent_acp_host_times_out_on_the_model_deadline () =
+(* A preset deadline bounds the whole ACP run, so a host that never answers
+   ends in a timeout when it passes. *)
+let test_silent_acp_host_ends_on_the_preset_deadline () =
   let snapshot = Runtime.For_testing.snapshot () in
   let base_dir = Filename.temp_dir "fusion-agy-deadline" "" |> Unix.realpath in
   Fun.protect
@@ -1170,7 +1126,6 @@ let test_silent_acp_host_times_out_on_the_model_deadline () =
 [models.gemini-bounded]
 api-name = "gemini-fixture"
 max-context = 128000
-turn-timeout-s = 0.2
 
 [agy.gemini-bounded]
 |});
@@ -1182,8 +1137,6 @@ turn-timeout-s = 0.2
     | Some runtime -> runtime
     | None -> fail "the bounded ACP runtime must resolve"
   in
-  check (option (float 0.)) "the fixture model declares its turn timeout" (Some 0.2)
-    runtime.model.turn_timeout_s;
   let started = Unix.gettimeofday () in
   let result =
     Eio_main.run (fun env ->
@@ -1201,6 +1154,7 @@ turn-timeout-s = 0.2
                ~base_dir
                ~runtime
                ~system_prompt:""
+               ~timeout_s:0.2
                ~prompt:"Answer the fixture."
                ())))
   in
@@ -1215,7 +1169,7 @@ turn-timeout-s = 0.2
         failf "a silent ACP host must time out, got %s"
           (Masc.Fusion_official_client.failure_detail ~runtime_id:bounded_agy_runtime failure))
    | Ok _ -> fail "a silent ACP host cannot answer");
-  check bool "the model deadline ended the run" true (elapsed < 30.0)
+  check bool "the preset deadline ended the run" true (elapsed < 30.0)
 ;;
 
 (* Fusion takes an ACP host's tool list and its permission policy from one
@@ -1307,14 +1261,6 @@ let () =
             `Quick
             test_unknown_runtime_is_not_claimed_by_the_spawn_path
         ; test_case
-            "official-client panel honors no deadline"
-            `Quick
-            test_official_client_panel_honors_no_deadline
-        ; test_case
-            "unbounded Claude panel keeps login probe bounded"
-            `Quick
-            test_unbounded_claude_panel_keeps_login_probe_bounded
-        ; test_case
             "client timeouts project to Timeout"
             `Quick
             test_client_timeouts_project_to_timeout
@@ -1382,13 +1328,9 @@ let () =
             `Quick
             test_acp_host_by_grant_and_driver
         ; test_case
-            "ACP run deadline follows the model"
+            "silent ACP host ends on the preset deadline"
             `Quick
-            test_acp_run_deadline_follows_the_model
-        ; test_case
-            "silent ACP host times out on the model deadline"
-            `Quick
-            test_silent_acp_host_times_out_on_the_model_deadline
+            test_silent_acp_host_ends_on_the_preset_deadline
         ] )
     ]
 ;;

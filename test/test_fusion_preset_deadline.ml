@@ -1,7 +1,6 @@
 open Alcotest
 
 type client = Claude | Codex
-type reload = Replace of float option | Remove
 
 let client_name = function
   | Claude -> "Claude" | Codex -> "Codex"
@@ -22,18 +21,13 @@ let shell_quote text =
   "'" ^ String.concat "'\"'\"'" (String.split_on_char '\'' text) ^ "'"
 ;;
 
-(* Each controlled host completes admission and receives the model input before
-   pausing. A timeout must therefore be the selected model-idle window, not a
-   failed login or a process that never consumed its request. *)
-let host_script = {|import json, os, sys, time
+(* Each controlled host completes admission, receives the model input and
+   pauses before it answers. A preset deadline shorter than the call cancels
+   it; without one the call waits for the answer. *)
+let host_script = {|import json, sys, time
 MODE = sys.argv[1]
 ARGS = sys.argv[2:]
-HERE = os.path.dirname(os.path.abspath(__file__))
 ANSWER = "FUSION_SELECTED_TIMEOUT"
-
-def record(phase):
-    with open(os.path.join(HERE, "trace.jsonl"), "a") as handle:
-        handle.write(json.dumps({"client": MODE, "phase": phase}) + "\n")
 
 def send(frame):
     print(json.dumps(frame), flush=True)
@@ -56,7 +50,6 @@ if MODE == "claude":
     assert request["type"] == "control_request" and request["request"]["subtype"] == "initialize"
     send({"type": "control_response", "response": {"subtype": "success", "request_id": request["request_id"], "response": {}}})
     assert read()["type"] == "user"
-    record("turn_received")
     send({"type": "system", "subtype": "init", "session_id": session})
     pause_after_input()
     send({"type": "assistant", "parent_tool_use_id": None, "session_id": session, "uuid": "timeout-assistant", "message": {
@@ -81,7 +74,6 @@ elif MODE == "codex":
             result = {"thread": {"id": "thread-1"}, "model": "timeout-fixture"}
         elif method == "turn/start":
             result = {"turn": {"id": "turn-1"}}
-            record("turn_received")
         else:
             raise AssertionError(method)
         send({"id": request["id"], "result": result})
@@ -99,26 +91,23 @@ for line in sys.stdin:
 |}
 ;;
 
-let runtime_fixture ~client ~cli_path ~account_home ~model_key ~declared =
+let runtime_fixture ~client ~cli_path ~account_home =
   let credential = match client with
     | Claude | Codex -> Printf.sprintf "account-home = %S" account_home in
-  let timeout = match declared with
-    | None -> "" | Some seconds -> Printf.sprintf "turn-timeout-s = %.17g" seconds in
   Printf.sprintf {|
 [runtime]
-default = "native.%s"
+default = "native.fixture"
 [providers.native]
 protocol = %S
 command = %S
 %s
-[models.%s]
+[models.fixture]
 api-name = "timeout-fixture"
 max-context = 200000
 tools-support = true
 streaming = true
-%s
-[native.%s]
-|} model_key (client_protocol client) cli_path credential model_key timeout model_key
+[native.fixture]
+|} (client_protocol client) cli_path credential
 ;;
 
 let in_eio_context f =
@@ -129,8 +118,8 @@ let in_eio_context f =
       ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw f))
 ;;
 
-let test_selected_timeout ~client ~selected_timeout ~reload ~override_s ~expect_timeout () =
-  let root = Filename.temp_dir "fusion-selected-timeout-" "" |> Unix.realpath in
+let test_preset_deadline ~client ~override_s ~expect_timeout () =
+  let root = Filename.temp_dir "fusion-preset-deadline-" "" |> Unix.realpath in
   let runtime_snapshot = Runtime.For_testing.snapshot () in
   let eio_snapshot = Eio_context.snapshot_state () in
   Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some root) @@ fun () ->
@@ -146,33 +135,14 @@ let test_selected_timeout ~client ~selected_timeout ~reload ~override_s ~expect_
   write_file ~path:host ~perm:0o600 host_script;
   write_file ~path:cli_path ~perm:0o700 (Printf.sprintf
     "#!/bin/sh\nexec python3 %s %s \"$@\"\n" (shell_quote host) (shell_quote (client_mode client)));
-  let load ~model_key ~declared =
-    write_file ~path:config_path ~perm:0o600
-      (runtime_fixture ~client ~cli_path ~account_home ~model_key ~declared);
-    match Runtime.init_default ~config_path with
-    | Ok () -> () | Error detail -> failf "native timeout fixture must initialize: %s" detail in
-  load ~model_key:"fixture" ~declared:selected_timeout;
+  write_file ~path:config_path ~perm:0o600 (runtime_fixture ~client ~cli_path ~account_home);
+  (match Runtime.init_default ~config_path with
+   | Ok () -> () | Error detail -> failf "native fixture must initialize: %s" detail);
   let selected : Runtime_instance.t = match Runtime.get_runtime_by_id "native.fixture" with
     | Some runtime -> runtime | None -> fail "selected native runtime must exist" in
-  check (option (float 0.)) "the selected declaration came from the loaded catalog"
-    selected_timeout selected.model.turn_timeout_s;
-  (match reload with
-   | Replace declared ->
-     load ~model_key:"fixture" ~declared;
-     let current = Runtime.get_runtime_by_id "native.fixture" |> Option.get in
-     check (option (float 0.)) "the live catalog actually changed" declared current.model.turn_timeout_s
-   | Remove ->
-     load ~model_key:"replacement" ~declared:None;
-     check bool "the selected runtime was removed from live lookup" true
-       (Option.is_none (Runtime.get_runtime_by_id "native.fixture")));
   let result = in_eio_context (fun () -> Masc.Fusion_official_client.run_with_images
     ~caller:Masc.Fusion_official_client.Unnamed ~images:[] ~base_dir:root ~runtime:selected ~system_prompt:""
     ?timeout_s:override_s ~prompt:"Return the fixture marker." ()) in
-  let phases = Fs_compat.load_file (Filename.concat root "trace.jsonl")
-    |> String.split_on_char '\n' |> List.filter (fun row -> row <> "")
-    |> List.map (fun row -> Yojson.Safe.from_string row |> Yojson.Safe.Util.member "phase" |> Yojson.Safe.Util.to_string) in
-  check bool "the native child consumed its model input before the model-idle wait" true
-    (List.mem "turn_received" phases);
   (match result with
    | Error failure when expect_timeout ->
      (match Masc.Fusion_official_client.panel_failure ~runtime_id:"native.fixture" failure with
@@ -180,25 +150,25 @@ let test_selected_timeout ~client ~selected_timeout ~reload ~override_s ~expect_
       | _ -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id:"native.fixture" failure))
    | Ok response when not expect_timeout ->
      check string "native terminal marker" "FUSION_SELECTED_TIMEOUT" response.text
-   | Ok _ -> fail "the selected model-idle deadline was replaced by a later live lookup"
+   | Ok _ -> fail "a preset deadline shorter than the call did not cancel it"
    | Error failure -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id:"native.fixture" failure))
 ;;
 
+(* The host pauses 0.4 s after it takes the input. The long deadline sits far
+   above the whole call, two child starts included, so only a missing answer
+   could end it. *)
 let cases client =
-  List.map (fun (name, selected_timeout, reload, override_s, expect_timeout) ->
+  List.map (fun (name, override_s, expect_timeout) ->
     test_case (client_name client ^ " " ^ name) `Quick
-      (test_selected_timeout ~client ~selected_timeout ~reload ~override_s ~expect_timeout))
-    ["selected unbounded survives a live positive timeout", Some 0., Replace (Some 0.1), None, false;
-     "selected positive survives a live unbounded timeout", Some 0.1, Replace (Some 0.), None, true;
-     "selected absence ignores a newly declared live timeout", None, Replace (Some 0.1), None, false;
-     "selected positive survives runtime removal", Some 0.1, Remove, None, true;
-     "explicit short preset overrides the selected default", Some 1.2, Replace (Some 1.2), Some 0.1, true;
-     "explicit long preset overrides the selected default", Some 0.1, Replace (Some 0.1), Some 1.2, false]
+      (test_preset_deadline ~client ~override_s ~expect_timeout))
+    ["a short preset deadline cancels the call", Some 0.1, true;
+     "a long preset deadline lets the answer through", Some 30.0, false;
+     "no preset deadline waits for the answer", None, false]
 ;;
 
 let () =
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   Masc.Prompt_defaults.init ();
-  run "Fusion selected model idle"
-    ["selected timeout", List.concat_map cases [Claude; Codex]]
+  run "Fusion preset deadline"
+    ["preset deadline", List.concat_map cases [Claude; Codex]]
 ;;

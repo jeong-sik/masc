@@ -201,11 +201,6 @@
  (libraries alcotest masc masc_test_deps))
 
 (test
- (name test_runtime_inference_turn_timeout)
- (modules test_runtime_inference_turn_timeout)
- (libraries alcotest masc_test_deps))
-
-(test
  (name test_keeper_transcript_tail_recovery)
  (modules test_keeper_transcript_tail_recovery)
  (libraries alcotest masc masc_test_deps eio_main unix))
@@ -1530,8 +1525,8 @@
  (libraries masc_test_deps masc masc.runtime masc.fusion_core))
 
 (test
- (name test_fusion_selected_timeout)
- (modules test_fusion_selected_timeout)
+ (name test_fusion_preset_deadline)
+ (modules test_fusion_preset_deadline)
  (deps
   (source_tree %{workspace_root}/config/prompts))
  (libraries

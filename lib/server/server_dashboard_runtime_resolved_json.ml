@@ -672,9 +672,7 @@ let build_projection ~purpose ~now ~generated_at_iso ~(config : Workspace.config
                Some (`Assoc ["runtime_id", `String rt.id; "admission", observation]))
           runtimes
       in
-      [ "provider_admission", `List rows
-      ; "provider_admission_pools", Server_dashboard_admission_pools.json runtimes
-      ]
+      [ "provider_admission", `List rows ]
     | Standing_comparison -> []
   in
   (* The Exact lanes' makeup is not a standing, and the registry reads as

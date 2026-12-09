@@ -3,7 +3,7 @@ rfc: "runtime-and-infra-screens-lead-with-counts-and-spend"
 title: "Runtime·Infra 화면은 「몇 개 중 몇 개·얼마나」를 장부와 같은 숫자로 먼저 보인다"
 status: Draft
 created: 2026-12-05
-updated: 2026-12-09
+updated: 2026-12-10
 author: claude
 supersedes: []
 superseded_by: null
@@ -33,21 +33,19 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
 | 장부 행이 없는 턴 | 턴 행이 장부에 닿지 못한 decision. 다음 실행이 그 턴의 읽기를 attempt 행으로 정산한다 |
 | 런타임별 기록 | `GET /api/v1/runtime/metrics`. Quotas 탭의 24시간 목록이 읽는다 |
 | 모델별 기록 | `GET /api/v1/models/metrics`. Efficiency 탭이 읽는다 |
-| 슬롯 풀 | 동시 요청 허용량을 함께 쓰는 런타임 묶음. `Provider_admission` 의 scheduler 하나 |
 | 창 | 제공사가 한도를 재는 시간 구간(5시간, 7일 같은 것). 사용 % 와 리셋 시각만 알려 준다 |
 
 ## 0. 요약
 
-- 이 RFC 가 맡는 질문은 셋이다.
+- 이 RFC 가 맡는 질문은 둘이다.
   - 토큰을 얼마나 쓰고 있나.
-  - 지금 요청이 몇 개 돌고 있나.
   - Infra 가 손을 써야 하는 상태인가.
+- 지금 무엇이 도는지는 RFC quotas-says-who-works-what-is-usable-and-when-limits-free 의 D2 가 맡는다.
 - 토큰 숫자는 틀리다. 런타임별 기록은 Agent Core 턴의 마지막 요청만 센다(§1.1). 시간 버킷에는 토큰 합계가 없다(§1.2).
-- 이 RFC 는 네 가지를 정한다.
+- 이 RFC 는 세 가지를 정한다.
   1. **D1** 런타임별 기록은 attempt 행을 그 런타임으로 센다. 토큰과 캐시는 모든 읽기로 한 번씩 세고, 턴 수·성공·오류·지연·비용은 decision 으로 센다.
   2. **D2** 버킷에 입력·캐시 읽기·출력 토큰 합계를 싣는다. 런타임별 기록에 1시간 버킷을 붙인다.
-  3. **D3** 서버가 슬롯 풀을 풀마다 한 번 내보낸다. 풀은 서버 안에서 키로 비교해 묶고, 키는 내보내지 않는다.
-  4. **D5** Infra 세 탭을 같은 규칙으로 정리한다.
+  3. **D5** Infra 세 탭을 같은 규칙으로 정리한다.
 
 ## 1. 지금 무엇이 틀리나
 
@@ -90,14 +88,6 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
 - 런타임별 기록은 버킷이 늘 비어 있다(`model_inference_metrics_aggregate.ml:227` 의 `buckets = []`).
 - Efficiency 의 「Token Velocity」 그래프는 이름과 달리 버킷당 요청 수를 그린다.
 - 그래서 시간당 토큰 소비를 어느 화면도 보일 수 없다.
-
-### 1.3 슬롯은 런타임마다 되풀이된다
-
-- `runtime_admission_json`(`lib/server/server_dashboard_http_runtime_info.ml:1589`)은 Agent Core 런타임마다 scheduler snapshot 을 싣는다. 같은 scheduler 를 쓰는 런타임은 같은 숫자를 되풀이한다.
-- 어느 런타임끼리 scheduler 를 함께 쓰는지는 싣지 않는다. 화면이 제공사 이름이나 같은 숫자로 묶으면 추측이 된다.
-  - `admission_account` 를 선언하지 않은 런타임은 종류·URL·키가 모두 같아야 한 풀이다. 키가 다르면 같은 제공사도 다른 풀이다.
-  - `admission_account` 를 선언하면 URL 과 키에 상관없이 그 계정 이름이 풀을 정한다(`packages/agent_core/lib/llm_provider/provider_admission_state.ml:16`).
-- 대시보드가 받는 선언 `api_declaration`(`lib/runtime/runtime_account_access.ml:995`)은 키를 지운 사본이다. 이것으로 `Provider_admission.same_endpoint` 를 부르면 키가 다른 런타임도 같은 풀로 나온다.
 
 ### 1.4 Infra 세 탭
 
@@ -234,41 +224,6 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
   - 요청 셋짜리 턴 하나는 정산 시각의 버킷 하나에 토큰 합과 턴 1 로 든다.
   - 나중에 정산된 읽기만 있는 시간에는 턴 0 과 그 토큰으로 버킷이 생긴다.
 
-### D3 서버가 슬롯 풀을 한 번씩 내보낸다
-
-- 판정 함수는 이미 있다. `Runtime_account_access.same_api_admission_endpoint`(`lib/runtime/runtime_account_access.ml:1095`)는 키가 남은 원본 설정을 비교한다.
-  - 허용량 편집기가 같은 scheduler 를 쓰는 실행을 함께 고칠 때 이 함수를 쓴다(`lib/runtime/runtime.ml:3441`).
-  - 이 RFC 는 이 함수를 고치지 않고 그대로 쓴다. 사람 키를 빼는 일은 구성원을 고를 때 한다.
-- `build_projection` 은 `include_provider_admission` 일 때 `provider_admission_pools` 를 더 싣는다.
-
-```json
-"provider_admission_pools": [
-  {
-    "pool": "pool:1",
-    "scope": "process_admission_account",
-    "runtime_ids": ["…", "…"],
-    "snapshot": { "max_slots": 2, "active": 1, "available": 1, "queue_length": 0 }
-  }
-]
-```
-
-- 풀 이름은 런타임 목록에서 첫 구성원이 나온 순서로 매긴다. 계정 읽기의 `account:N` 과 같은 방식이다(`server_dashboard_runtime_resolved_json.ml:618`). 한 번 읽은 값 안에서만 뜻이 있다.
-- 풀 구성원은 허용량을 선언한 운영자 키 Agent Core 실행이다.
-  - 허용량은 실행 설정의 `max_concurrent_requests` 로 본다. 바인딩의 `max-concurrent` 가 이 값이 된다(`lib/runtime/runtime_adapter.ml:1468`).
-  - 런타임 행의 `enforced_for_runtime` 과 같은 판정이다.
-  - 사람 키 실행(`Runtime_account_access.is_person_api`)은 뺀다. 사람 키는 부른 사람마다 주입되니(`runtime_account_access.ml:1102`) 템플릿 설정으로는 풀을 정할 수 없다.
-  - 허용량을 선언하지 않은 실행은 같은 키를 써도 admission 을 거치지 않는다(`packages/agent_core/lib/llm_provider/provider_admission.ml:278`). 그 요청은 `active` 와 `queue_length` 에 없다.
-- `snapshot` 은 런타임 행처럼 null 을 받는 필드다.
-  - 설정을 읽을 때 선언된 허용량마다 scheduler 를 만든다(`lib/runtime/runtime.ml:1119`). 그래서 풀은 요청이 오기 전에도 값이 있다.
-  - null 은 「요청 없음」이 아니라 「scheduler 를 찾지 못함」이다.
-- 런타임마다 싣는 `provider_admission` 행은 그대로 둔다. Lanes 탭과 TUI 가 읽는다. 풀은 같은 값에서 얻은 파생 값이고 따로 저장하지 않는다.
-- 시험:
-  - 같은 종류·URL·키 → 풀 하나.
-  - 같은 URL 에 키가 다름 → 풀 둘.
-  - 서로 다른 URL 이 같은 `admission_account` 를 선언함 → 풀 하나.
-  - 사람 키 런타임 → 풀에 없음.
-  - 허용량을 선언하지 않은 런타임 → 풀에 없음.
-
 ### D5 Infra 세 탭
 
 세 탭에 같은 규칙을 쓴다.
@@ -310,7 +265,6 @@ stack A(`main` 에서 한 줄로):
 1. L0 이 RFC.
 2. L1 D1 — `cost_ledger`, `keeper_turn_spend_ledger`, `model_inference_metrics` 와 시험.
 3. L2 D2 — 버킷 토큰, 런타임별 시간 버킷과 시험.
-4. L3 D3 — 서버 풀 응답, 대시보드 스키마와 시험.
 
 PR B(`main` 에서 따로): D5 Infra 세 탭. 서버 변경에 기대지 않는다.
 
@@ -322,7 +276,6 @@ PR B(`main` 에서 따로): D5 Infra 세 탭. 서버 변경에 기대지 않는�
 
 ## 6. 운영자가 정한 것 (12-05)
 
-- 지금 도는 요청은 서버까지 고쳐서 넣는다(D3).
 - Infra 는 세 탭 모두 정리한다(D5).
 - 서버 범위에 D1 과 D2 를 넣는다.
 - #57313 을 올린다.

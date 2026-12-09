@@ -302,14 +302,25 @@ let heard_fact_class = function
   | Barrier_released | Quorum_settled -> Patchbay_heard_at_laws.FK_Other
 ;;
 
-let heard_has_keeper (env : trigger_envelope) =
+let heard_keeper_ref (env : trigger_envelope) =
   match env.source with
-  | FC.Mod_tasks -> Option.is_some env.actor
+  | FC.Mod_tasks -> env.actor
   | FC.Mod_verifier -> (
       match env.fact with
-      | Verification_verdict { producer; _ } -> Option.is_some producer
-      | _ -> false)
-  | _ -> false
+      | Verification_verdict { producer; _ } -> producer
+      | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+      | Turn_closed | Task_submitted | Task_transitioned _
+      | Goal_phase_changed _ | Artifact_published
+      | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
+      | Patch_stalled | Barrier_released | Quorum_settled -> None)
+  | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_keeper _ | FC.Mod_group _
+  | FC.Mod_fusion _ | FC.Mod_schedule _ | FC.Mod_connector _
+  | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
+  | FC.Mod_utility _ -> None
+;;
+
+let heard_has_keeper (env : trigger_envelope) =
+  Option.is_some (heard_keeper_ref env)
 ;;
 
 let heard_at ~groups_of_keeper (env : trigger_envelope) =
@@ -332,14 +343,12 @@ let heard_at ~groups_of_keeper (env : trigger_envelope) =
              :: List.map
                   (fun gid -> FC.Mod_group gid)
                   (groups_of_keeper keeper_name))
-      | _ -> [ env.source ])
+      | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_tasks | FC.Mod_verifier
+  | FC.Mod_group _ | FC.Mod_fusion _ | FC.Mod_schedule _ | FC.Mod_connector _
+  | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
+  | FC.Mod_utility _ -> [ env.source ])
   | Patchbay_heard_at_laws.HS_Source_and_keeper_groups -> (
-      let keeper =
-        match env.source, env.fact with
-        | FC.Mod_tasks, _ -> env.actor
-        | FC.Mod_verifier, Verification_verdict { producer; _ } -> producer
-        | _, _ -> None
-      in
+      let keeper = heard_keeper_ref env in
       match keeper with
       | Some k ->
           dedup_addrs

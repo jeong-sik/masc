@@ -406,6 +406,7 @@ modules = ["keeper:na"]
 - `goal_criterion_reviewed` 행은 남은 판정(`Judged`)을 게시해 검토가 끝날 때 붙는다. 끝 상태는 `Reviewed`(`viable`·`needs_revision`), `Deferred`, `Superseded` 다.
   - 이미 끝난 검토를 다시 게시하거나 `Execution_unknown` 으로 끝난 검토에는 붙지 않는다.
   - 이 행의 주체 종류는 `criterion_review` 이고, id 는 검토 요청이다.
+  - 이 행에는 검토가 끝난 때의 Goal 단계(`phase`)도 적는다. 생산자는 이 행만 읽고 `Goal_ref.revision_digest` 를 만든다.
 - 기준 검토는 검토 장부를 먼저 쓰고 goals.json 을 쓴다.
   - 두 쓰기 사이에 서버가 죽거나 goals.json 쓰기가 실패하면, 검토는 끝난 채로 남고 그 행만 빠진다. §7.11 이 `measured` 행에 받아들인 것과 같은 창이다.
   - 빠진 행을 같은 `event_id` 로 다시 내지 않는다. 다시 낸 행은 시각과 store revision 이 달라서, outbox 가 같은 id·다른 내용으로 거절한다.

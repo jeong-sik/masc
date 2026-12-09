@@ -75,6 +75,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         description="harness health",
     ),
     Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/presets_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/presets_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/presets_graphql_query.ml",
+        operation_name="TuiPresetsQuery",
+        description="prompt presets",
+    ),
+    Target(
         atd=REPO_ROOT / "lib/masc_tui/protocol/tasks_graphql.atd",
         mli=REPO_ROOT / "lib/masc_tui/protocol/tasks_graphql_query.mli",
         ml=REPO_ROOT / "lib/masc_tui/protocol/tasks_graphql_query.ml",

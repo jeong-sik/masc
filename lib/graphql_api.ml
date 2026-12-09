@@ -64,6 +64,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "mcpClients", Masc_domain.CanReadState)
   ; ("Query", "cacheStats", Masc_domain.CanReadState)
   ; ("Query", "runtimeDefaults", Masc_domain.CanReadState)
+  ; ("Query", "presets", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "tasks", Masc_domain.CanReadState)
@@ -5609,6 +5610,74 @@ let runtime_default_entry_typ =
             e.rde_supports_image_output)
       ]
 
+let preset_manifest_typ =
+  Schema.obj "PresetManifest"
+    ~fields:
+      [ Schema.field "name"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Prompt_preset.manifest) -> m.preset_name)
+      ; Schema.field "description"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Prompt_preset.manifest) -> m.preset_description)
+      ; Schema.field "createdAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Prompt_preset.manifest) -> m.preset_created_at)
+      ; Schema.field "overrideCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Prompt_preset.manifest) -> m.override_count)
+      ; Schema.field "overrideKeys"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Prompt_preset.manifest) -> m.override_keys)
+      ; Schema.field "keepers"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Prompt_preset.manifest) -> m.keepers)
+      ; Schema.field "assignmentCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Prompt_preset.manifest) -> m.assignment_count)
+      ; Schema.field "laneCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Prompt_preset.manifest) -> m.lane_count)
+      ]
+
+(* A preset directory that could not be read, as {!Prompt_preset.listing}
+   pairs it: the directory name and the reason. *)
+let preset_unreadable_typ =
+  Schema.obj "PresetUnreadable"
+    ~fields:
+      [ Schema.field "name"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((name, _reason) : string * string) -> name)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_name, reason) : string * string) -> reason)
+      ]
+
+let presets_listing_typ =
+  Schema.obj "PresetsListing"
+    ~fields:
+      [ Schema.field "presets"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null preset_manifest_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Prompt_preset.listing) -> l.presets)
+      ; Schema.field "unreadable"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null preset_unreadable_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Prompt_preset.listing) -> l.unreadable)
+      ]
+
 let runtime_defaults_snapshot_typ =
   Schema.obj "RuntimeDefaultsSnapshot"
     ~fields:
@@ -7002,6 +7071,19 @@ let schema : ctx Schema.schema =
               (* Reads the runtime snapshot held in memory: no file is read,
                  so this does not go to the I/O pool as its neighbours do. *)
               Ok (load_runtime_defaults_snapshot ()))
+    ; Schema.io_field "presets"
+        ~typ:(Schema.non_null presets_listing_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"presets" with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* Loads every saved preset to list it, so it runs on the I/O pool. *)
+              Ok
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     Prompt_preset.list
+                       ~base_path:live.workspace_config.base_path)))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

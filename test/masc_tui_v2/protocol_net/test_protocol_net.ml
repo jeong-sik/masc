@@ -9356,24 +9356,36 @@ let test_wave4_layer3_wire_codecs () =
       (Wire_runtime.decode_presets_listing
          (parse_json
             {|{
-              "ok": true,
-              "presets": [
-                {
-                  "schema_version": 1,
-                  "name": "baseline",
-                  "description": "Stable",
-                  "created_at": "2026-11-24T00:00:00Z",
-                  "override_count": 2,
-                  "override_keys": ["a", "b"],
-                  "keepers": ["alpha"],
-                  "assignment_count": 1,
-                  "lane_count": 2
+              "data": {
+                "presets": {
+                  "presets": [
+                    {
+                      "name": "baseline",
+                      "description": "Stable",
+                      "createdAt": "2026-11-24T00:00:00Z",
+                      "overrideCount": 2,
+                      "overrideKeys": ["a", "b"],
+                      "keepers": ["alpha"],
+                      "assignmentCount": 1,
+                      "laneCount": 2
+                    }
+                  ],
+                  "unreadable": [{ "name": "broken", "reason": "bad toml" }]
                 }
-              ],
-              "unreadable": []
+              }
             }|}))
   in
   Alcotest.(check int) "presets count" 1 (List.length presets.presets);
+  Alcotest.(check (list (pair string int))) "preset counts by name"
+    [ ("baseline", 2) ]
+    (List.map
+       (fun (p : Wire_runtime.preset_manifest) -> (p.name, p.override_count))
+       presets.presets);
+  Alcotest.(check (list (pair string string))) "unreadable presets"
+    [ ("broken", "bad toml") ]
+    (List.map
+       (fun (u : Wire_runtime.preset_unreadable) -> (u.name, u.reason))
+       presets.unreadable);
   let pdet =
     expect_ok "decode_preset_detail"
       (Wire_runtime.decode_preset_detail

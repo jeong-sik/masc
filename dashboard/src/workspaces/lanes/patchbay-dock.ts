@@ -25,12 +25,12 @@ import { err, ok, type Result } from '../../lib/result'
 import type { PatchbayPatch } from './patchbay-model'
 
 /** A module that is not on the rack yet, asked for by kind. The server asks
- *  for its name when it is dropped. */
+ *  for its name when it is dropped. The server's list also has SCHEDULE,
+ *  CONNECTOR and FUSION, which the grammar is dropping: no screen offers them. */
 export type DockTemplate =
   | 'KEEPER'
   | 'GROUP'
   | 'GOAL'
-  | 'FUSION'
   | 'BOARD'
   | 'ADDON'
   | 'TOOL'

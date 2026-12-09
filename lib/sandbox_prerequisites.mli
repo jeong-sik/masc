@@ -65,7 +65,19 @@ type apple_builder =
     and Rosetta is not installed. [user_config] is the file Apple Container
     reads a user's settings from; without one, only installing Rosetta is
     offered. *)
-type action = private { id : string; label : string; detail : string;
+type action_kind =
+  | Presentation_parser_install
+  | Presentation_renderer_install
+  | Poppler_install
+  | Catalog_action
+(** The three component installs whose completion the prerequisite
+    receipt re-checks individually ([bin/masc_cli_prerequisites]).
+    [Catalog_action] is every other catalog action. A new re-checked
+    component needs its own constructor here, so the receipt match
+    stays exhaustive instead of falling through a renamed string [id]
+    to "ready". *)
+
+type action = private { id : string; kind : action_kind; label : string; detail : string;
   source_url : string; requires_admin : bool; action_effect : action_effect;
   writes : string option
   (** The file this action leaves behind once it completes, where one does --

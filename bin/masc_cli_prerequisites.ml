@@ -334,13 +334,14 @@ let run ~base_path ~dependency:name ~action =
              let checks = Masc.Presentation_runtime_dependencies.observe ~base_path () in
              let ready = Masc.Presentation_runtime_dependencies.available checks in
              let selected_component_ready = match action with
-               | Standard {id="presentation_parser_install"; _} ->
+               | Standard {kind=Prerequisites.Presentation_parser_install; _} ->
                  Masc.Presentation_runtime_dependencies.parser_available checks
-               | Standard {id="poppler_install"; _} ->
+               | Standard {kind=Prerequisites.Poppler_install; _} ->
                  Masc.Presentation_runtime_dependencies.pdf_available checks
-               | Standard {id="presentation_renderer_install"; _} ->
+               | Standard {kind=Prerequisites.Presentation_renderer_install; _} ->
                  Masc.Presentation_runtime_dependencies.renderer_available checks
-               | Standard _ | Verified_apple_install | Verified_docker_install | Verified_docker_launch -> ready in
+               | Standard {kind=Prerequisites.Catalog_action; _}
+               | Verified_apple_install | Verified_docker_install | Verified_docker_launch -> ready in
              let fields = match receipt with `Assoc fields -> fields
                | _ -> invalid_arg "prerequisite outcome encoder must return an object" in
              let fields = List.remove_assoc "readiness" fields in

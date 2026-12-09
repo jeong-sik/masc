@@ -1379,6 +1379,62 @@ wake = "now"
   Alcotest.check names "a new event with a new value wakes r again" [ "r" ]
     (woke fx3)
 
+(* Cable RFC §6.2-3: two cables from one source into r block on one value
+   together. The notice names both and is routed once, so the add-on that
+   listens to r's stalls is refreshed once. A Keeper listener would hide a
+   second routing in its held wake; an add-on target has none. *)
+let test_two_cables_blocked_together_refresh_a_stall_listener_once () =
+  let patch =
+    parse_patch ~id:"pair"
+      {|
+[patch]
+name = "pair"
+operator_authority = true
+
+[[cables]]
+id = "a-to-r"
+from = "keeper:a.out.task_submitted"
+to = "keeper:r.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "a-to-r-too"
+from = "keeper:a.out.task_submitted"
+to = "keeper:r.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "r-stalled"
+from = "keeper:r.out.stalled"
+to = "addon:run1/watch.in.refresh"
+wake = "now"
+|}
+  in
+  let world = wake_world () in
+  let step = stepper ~world patch in
+  let st1, fx1 =
+    step Patchbay_engine.empty_state (submitted_by ~n:1 ~task:"task-1" ~actor:"a")
+  in
+  Alcotest.check names "one wake of r for both cables" [ "r" ] (woke fx1);
+  let again =
+    { (submitted_by ~n:1 ~task:"task-1" ~actor:"a") with event_id = "submit-1-again" }
+  in
+  let _, fx2 = step (started world st1 "r") again in
+  let refreshes =
+    List.filter_map
+      (function
+        | Patchbay_engine.Trigger_addon_refresh { cable_id; _ } -> Some cable_id
+        | Patchbay_engine.Wake_keeper _ | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Announce_stall _ | Patchbay_engine.Emit_derived_trigger _
+        | Patchbay_engine.Quorum_understaffed _
+        | Patchbay_engine.Trigger_addon_act _
+        | Patchbay_engine.Trigger_fusion_deliberate _ ->
+            None)
+      fx2
+  in
+  Alcotest.check names "one notice from r" [ "keeper:r" ] (stalls fx2);
+  Alcotest.check names "the add-on is refreshed once" [ "r-stalled" ] refreshes
+
 let () =
   Alcotest.run "patchbay_pending_wake"
     [
@@ -1391,6 +1447,9 @@ let () =
             (test_any_woken_member_turn_clears_a_fan_out "broadcast");
           Alcotest.test_case "any woken member's turn clears a quorum" `Quick
             (test_any_woken_member_turn_clears_a_fan_out "quorum:2");
+          Alcotest.test_case
+            "two cables blocked together refresh a stall listener once" `Quick
+            test_two_cables_blocked_together_refresh_a_stall_listener_once;
           Alcotest.test_case "a replayed event is not a repeat" `Quick
             test_a_replayed_event_is_not_a_repeat;
           Alcotest.test_case

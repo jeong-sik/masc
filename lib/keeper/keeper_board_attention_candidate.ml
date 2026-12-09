@@ -1058,7 +1058,7 @@ let record_judgment_failure ~base_path ~(candidate : candidate) failure =
         (match
            Keeper_board_attention_laws.candidate_decide
              (candidate_kind_of_status current.status)
-             Keeper_board_attention_laws.CA_Record_judgment_failure
+             Keeper_board_attention_laws.CA_Record_failure
              same_failure false
          with
         | Keeper_board_attention_laws.CD_Write -> (

@@ -19,10 +19,11 @@ the six-connection HTTP/1.1 limit per origin) only through the TLS port.
 | `transport.https_port` | `MASC_HTTPS_PORT` | `8938` | HTTPS listener port. `0` turns the listener off. |
 | `transport.tls_cert_file` | `MASC_TLS_CERT_FILE` | none | PEM certificate chain, leaf first. |
 | `transport.tls_key_file` | `MASC_TLS_KEY_FILE` | none | PEM private key of the leaf. |
+| `transport.h1_read_buffer_size` | none (file only) | `16384` | Bytes an HTTP/1.1 connection, cleartext or TLS, reads a request into, in `[4096, 1048576]`. The request line and each header line must fit; a longer line is refused before any route runs. HTTP/2 does not use it. |
 
 Set both file keys or neither. One without the other refuses the boot with
 `HTTPS listener: MASC_TLS_CERT_FILE=... is set but MASC_TLS_KEY_FILE is not`.
-The environment wins over the TOML key, like every other transport key.
+Where a key has an env name, the environment wins over the TOML key.
 
 ## Certificates
 

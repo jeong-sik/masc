@@ -211,6 +211,36 @@ module Transport = struct
               "malformed env MASC_HTTPS_PORT=%S (expected 0 or TCP port in [1, 65535])"
               (Config_boot_overrides.typed_value_to_string v)))
 
+  (* httpun frees the bytes it has read after the request line and after
+     each header line, so each of those lines must fit in this buffer. The
+     lower bound is httpun's own default: a smaller buffer only refuses more.
+     Each connection allocates one buffer, so the upper bound keeps a typo
+     from allocating gigabytes per connection. *)
+  let h1_read_buffer_size_name = "MASC_H1_READ_BUFFER_SIZE"
+  let h1_read_buffer_size_toml_key = "transport.h1_read_buffer_size"
+  let h1_read_buffer_size_min = 4096
+  let h1_read_buffer_size_max = 1_048_576
+
+  let h1_read_buffer_size () =
+    let malformed shown =
+      Env_config_core.Config_error
+        (Printf.sprintf "%s=%s (expected an integer in [%d,%d])" h1_read_buffer_size_toml_key
+           shown h1_read_buffer_size_min h1_read_buffer_size_max)
+    in
+    let in_range size =
+      if size >= h1_read_buffer_size_min && size <= h1_read_buffer_size_max then size
+      else raise (malformed (string_of_int size))
+    in
+    match resolve_value h1_read_buffer_size_name with
+    | Unset -> in_range (Shipped_runtime_toml.int h1_read_buffer_size_toml_key)
+    | From_toml (Config_boot_overrides.Int size) -> in_range size
+    | From_toml (Config_boot_overrides.String raw) | From_env raw ->
+      (match Safe_ops.int_of_string_safe (String.trim raw) with
+       | Some size -> in_range size
+       | None -> raise (malformed (Printf.sprintf "%S" raw)))
+    | From_toml ((Config_boot_overrides.Bool _ | Config_boot_overrides.Float _) as v) ->
+      raise (malformed (Config_boot_overrides.typed_value_to_string v))
+
   (** PEM files for the HTTPS listener. Both set: the listener serves that
       chain and key. Neither set: a self-signed pair under
       [<base-path>/.masc/tls/] is used and generated when missing or near

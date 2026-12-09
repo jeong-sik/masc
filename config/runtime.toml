@@ -266,6 +266,14 @@ h2_max_pending_response_bytes = 67108864
 # The default is the h2 library's 2^27; request bodies are received against
 # this credit. Change it only with a measurement.
 h2_initial_window_size = 134217728
+# Bytes an HTTP/1.1 connection reads a request into, on the cleartext and the
+# HTTPS listener, in [4096, 1048576]. Each connection holds one buffer of this
+# size. The request line, and each header line, must fit: a longer line is
+# refused before any route runs. The dashboard sends GraphQL reads as GET while
+# the URL is at most 7,500 characters, and the URL is the request line. httpun's
+# own 4096 refused the dashboard's 4,498-character Goals query with 400
+# (2026-12-09). HTTP/2 does not use this key.
+h1_read_buffer_size = 16384
 # Address the HTTP listener binds when neither --host nor MASC_HOST is given:
 # an IPv4 or IPv6 address, not a name such as localhost. Read at startup.
 # restart and mcp-config find a server on 127.0.0.1 or 0.0.0.0 only. masc

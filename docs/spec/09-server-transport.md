@@ -303,6 +303,8 @@ Transport buffer sizes and request timeouts, when required by the HTTP stack,
 are explicit deployment inputs and observations. They are not hardcoded Keeper
 admission or lifecycle policy.
 
+HTTP/1.1 연결 설정은 `Server_bootstrap_http.h1_config` 가 만들고 cleartext·Auto·TLS 가 같이 쓴다. httpun 은 요청 줄을 읽고 나서 한 번, 헤더 줄 하나를 읽을 때마다 한 번씩 읽은 바이트를 버퍼에서 비운다. 그래서 요청 줄 하나와 헤더 줄 하나하나가 읽기 버퍼(`transport.h1_read_buffer_size`, 기본 16384)에 들어가야 하고, 머리 전체는 버퍼보다 커도 된다. 버퍼보다 긴 줄은 경로에 닿기 전에 거절된다. 대시보드는 URL 이 7,500자 이하인 GraphQL 읽기를 GET 으로 보내고(`dashboard/src/core/relay-environment.ts` 의 `GRAPHQL_GET_URL_LIMIT`), 그 URL 은 요청 줄에 그대로 들어간다. httpun 기본값 4096 은 URL 4,498자 Goals 쿼리를 400 으로 거절했다. HTTP/2 는 이 키를 쓰지 않는다.
+
 ---
 
 ## 6. HTTP Route Map

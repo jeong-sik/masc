@@ -207,7 +207,7 @@ let keeper_board_event_collection_health_json () =
 ;;
 
 (* The keeper_hitl_gate section (task-1665, design D1): live waits from the
-   tool-approval registry — the same source GET /api/v1/keepers/tool-approvals
+   tool-approval registry — the same source Query.keeperToolApprovals
    serves — over the durable ask counts from the asking workspace's queue.
    Every computation failure is a distinct projection rather than a zero:
    [Keeper_hitl_gate_health.no_workspace_json] keeps the live side when there

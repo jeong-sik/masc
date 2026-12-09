@@ -1,7 +1,7 @@
 (* The keeper_hitl_gate section of /health?full=1 (task-1665, design D1).
 
    One operator-facing projection over the same two sources the product
-   already reads: the live waits behind GET /api/v1/keepers/tool-approvals
+   already reads: the live waits behind Query.keeperToolApprovals
    (in-memory registry) and the durable asks behind the workspace approval
    queue. The aggregation is pure and closed over the queue's typed states —
    no status string is ever matched — so the server route and the tests read

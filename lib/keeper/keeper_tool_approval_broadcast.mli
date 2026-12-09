@@ -1,6 +1,6 @@
 (** Signals that the tool calls a Keeper holds for an operator, or the
     Keeper's tool approval mode, changed. Both are signal-only: consumers
-    re-fetch [/api/v1/keepers/tool-approvals] or
+    re-fetch [Query.keeperToolApprovals] or
     [/api/v1/keepers/tool-approval-mode]. A broadcast exception is logged;
     {!Eio.Cancel.Cancelled} propagates. *)
 

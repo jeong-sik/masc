@@ -103,10 +103,11 @@ val last_sample_hold_digest :
   patch_id:string ->
   cable_id:string ->
   subject_key:string ->
+  actor:string option ->
   string option
-(** The value last delivered on [(patch_id, cable_id, subject_key)]: what
-    {!step_trigger} compares the next envelope on that cable and subject
-    with. *)
+(** The value last delivered on [(patch_id, cable_id, subject_key, actor)]:
+    what {!step_trigger} compares the next envelope from [actor] on that
+    cable and subject with. *)
 
 val record_progress :
   state ->
@@ -185,8 +186,11 @@ val step_trigger :
       blocked cable emits [Patch_stalled] from the module the cable leaves
       (the owner of its [from] jack);
     - a cable announces a stall once per held value, a [carry] cable never;
-    - a Keeper or Group cable whose delivered wake on the same subject has
-      not turned into a turn yet sends nothing ({!release_keeper_wakes}).
+    - a cable compares and remembers per subject and per sender (the
+      envelope's [actor]): without progress it delivers once for each sender;
+    - a Keeper or Group cable whose delivered wake on the same subject and
+      sender has not turned into a turn yet sends nothing
+      ({!release_keeper_wakes}).
 
     Incoming or re-injected [Patch_stalled] envelopes are routed strictly with
     [stalled_only = true] and [allow_stall_route = false], so they match only

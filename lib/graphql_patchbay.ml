@@ -556,15 +556,20 @@ let load_engine_state ~config_root : Patchbay_engine.state * string option =
 
 type state_index = {
   joins_by_utility : (string * string list) list PairMap.t;
-  subjects_by_cable : string list PairMap.t;
+  (* Each (subject, sender) a cable holds a value for. *)
+  slots_by_cable : (string * string option) list PairMap.t;
   total_digest_count : int;
 }
+
+let compare_slot (subject_a, actor_a) (subject_b, actor_b) =
+  let c = String.compare subject_a subject_b in
+  if c <> 0 then c else Option.compare String.compare actor_a actor_b
 
 let index_engine_state (state : Patchbay_engine.state) : state_index =
   let empty =
     {
       joins_by_utility = PairMap.empty;
-      subjects_by_cable = PairMap.empty;
+      slots_by_cable = PairMap.empty;
       total_digest_count = 0;
     }
   in
@@ -628,7 +633,7 @@ let index_engine_state (state : Patchbay_engine.state) : state_index =
         | Some items -> items
         | None -> []
       in
-      let subjects_by_cable, total_digest_count =
+      let slots_by_cable, total_digest_count =
         List.fold_left
           (fun (acc, count) item ->
             match json_assoc_opt item with
@@ -641,11 +646,16 @@ let index_engine_state (state : Patchbay_engine.state) : state_index =
                       json_string_opt )
                 with
                 | Some patch_id, Some cable_id, Some subject_key ->
+                    let slot =
+                      ( subject_key,
+                        Option.bind (json_field "actor" fields) json_string_opt
+                      )
+                    in
                     let next =
                       PairMap.update (patch_id, cable_id)
                         (function
-                          | None -> Some [ subject_key ]
-                          | Some prev -> Some (subject_key :: prev))
+                          | None -> Some [ slot ]
+                          | Some prev -> Some (slot :: prev))
                         acc
                     in
                     (next, count + 1)
@@ -659,10 +669,10 @@ let index_engine_state (state : Patchbay_engine.state) : state_index =
                     (acc, count)))
           (PairMap.empty, 0) digest_items
       in
-      let subjects_by_cable =
-        PairMap.map (List.sort_uniq String.compare) subjects_by_cable
+      let slots_by_cable =
+        PairMap.map (List.sort_uniq compare_slot) slots_by_cable
       in
-      { joins_by_utility; subjects_by_cable; total_digest_count }
+      { joins_by_utility; slots_by_cable; total_digest_count }
 
 type patch_read_error =
   | Patch_io_error of string
@@ -808,14 +818,14 @@ let project_group ~base_path ~state ~member_names
 
 let last_digest_for_cable ~state ~(state_index : state_index) ~patch_id
     cable_id =
-  match PairMap.find_opt (patch_id, cable_id) state_index.subjects_by_cable with
+  match PairMap.find_opt (patch_id, cable_id) state_index.slots_by_cable with
   | None -> None
-  | Some subjects -> (
-      match List.rev subjects with
+  | Some slots -> (
+      match List.rev slots with
       | [] -> None
-      | subject_key :: _ ->
+      | (subject_key, actor) :: _ ->
           Patchbay_engine.last_sample_hold_digest state ~patch_id ~cable_id
-            ~subject_key)
+            ~subject_key ~actor)
 
 (* Where each card of a patch stands and how each cable runs between cards.
    The layout engine places every cable end, so a cable whose end has no card

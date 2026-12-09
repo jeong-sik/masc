@@ -7,14 +7,28 @@
     {!Patchbay_wake_laws.hold_update_of} and
     {!Patchbay_wake_laws.pending_after}. It decides nothing itself. *)
 
-(** One Sample & Hold entry: a cable and the subject it carried. A pending
-    wake has the same key, so a cable carrying several subjects (Tasks into
-    [dispatch_one]) still wakes for each of them. *)
+(** One Sample & Hold entry: a cable, the subject it carried and the sender,
+    the envelope's [actor] (the Keeper whose act made it; [None] when no
+    Keeper did). A pending wake has the same key, so a cable carrying several
+    subjects (Tasks into [dispatch_one]) or envelopes from several senders
+    still wakes for each of them. Without progress a cable therefore
+    delivers once per sender and then stops (cable RFC §6.2-1, user decision
+    2026-12-09). *)
 type key = {
   patch_id : string;
   cable_id : string;
   subject_key : string;
+  actor : string option;
 }
+
+val key_of :
+  patch_id:string -> cable_id:string -> Patchbay_signal.trigger_envelope -> key
+(** The entry an envelope on [cable_id] of [patch_id] is compared in. *)
+
+val equal_key : key -> key -> bool
+
+val describe_key : key -> string
+(** [(patch, cable, subject, actor)] for error messages. *)
 
 (** Who a delivered wake waits on. *)
 type awaiting =

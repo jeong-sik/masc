@@ -169,8 +169,9 @@ let group_inbox_items group_inboxes group_id =
 
 let group_inbox st ~group_id = group_inbox_items st.group_inboxes group_id
 
-let last_sample_hold_digest st ~patch_id ~cable_id ~subject_key =
-  Patchbay_wake_guard.held_value st.guard { patch_id; cable_id; subject_key }
+let last_sample_hold_digest st ~patch_id ~cable_id ~subject_key ~actor =
+  Patchbay_wake_guard.held_value st.guard
+    { patch_id; cable_id; subject_key; actor }
 
 let record_progress st ~keeper_name ~kind ~ref_id ~content_digest =
   Result.map
@@ -647,8 +648,8 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
         | Into_turns _ -> Patchbay_wake_laws.Turn_bearing
         | Into_turnless _ -> Patchbay_wake_laws.Turnless
       in
-      let key : Patchbay_wake_guard.key =
-        { patch_id = patch.id; cable_id = cable.id; subject_key = env.subject_key }
+      let key =
+        Patchbay_wake_guard.key_of ~patch_id:patch.id ~cable_id:cable.id env
       in
       let decision =
         Patchbay_wake_guard.judge st.guard key ~wake:cable.wake ~target ~value
@@ -1140,11 +1141,8 @@ let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
       in
       let guard =
         Patchbay_wake_guard.inbox_drained st.guard
-          {
-            patch_id = item.patch_id;
-            cable_id = item.cable_id;
-            subject_key = item.envelope.subject_key;
-          }
+          (Patchbay_wake_guard.key_of ~patch_id:item.patch_id
+             ~cable_id:item.cable_id item.envelope)
           ~item_id:item.item_id ~keeper_name
       in
       let st1 = { st with group_inboxes; guard } in
@@ -1599,26 +1597,27 @@ let check_inbox_waits ~guard ~group_inboxes =
     else
       Error "group_inboxes: duplicate item_id"
   in
-  let waits_on (key : Patchbay_wake_guard.key) gid item_id =
+  let waits_on key gid item_id =
     List.exists
       (fun (item : group_inbox_item) ->
         String.equal item.item_id item_id
-        && String.equal item.patch_id key.patch_id
-        && String.equal item.cable_id key.cable_id
-        && String.equal item.envelope.subject_key key.subject_key)
+        && Patchbay_wake_guard.equal_key key
+             (Patchbay_wake_guard.key_of ~patch_id:item.patch_id
+                ~cable_id:item.cable_id item.envelope))
       (group_inbox_items group_inboxes gid)
   in
   List.fold_left
-    (fun acc ((key : Patchbay_wake_guard.key), gid, item_id) ->
+    (fun acc (key, gid, item_id) ->
       let* () = acc in
       if waits_on key gid item_id then
         Ok ()
       else
         Error
           (Printf.sprintf
-             "pending_wakes: (%s, %s, %s) waits on %s in group '%s', which \
-              holds no such item for it"
-             key.patch_id key.cable_id key.subject_key item_id
+             "pending_wakes: %s waits on %s in group '%s', which holds no such \
+              item for it"
+             (Patchbay_wake_guard.describe_key key)
+             item_id
              (Patchbay_first_class.slug_to_string gid)))
     (Ok ())
     (Patchbay_wake_guard.inbox_waits guard)

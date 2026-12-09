@@ -4,6 +4,7 @@ type key = {
   patch_id : string;
   cable_id : string;
   subject_key : string;
+  actor : string option;
 }
 
 type awaiting =
@@ -21,21 +22,39 @@ type held = {
   announced : bool;
 }
 
-module Key_map = Map.Make (struct
-  type t = key
-
-  let compare a b =
-    let c = String.compare a.patch_id b.patch_id in
+let compare_key a b =
+  let c = String.compare a.patch_id b.patch_id in
+  if c <> 0 then
+    c
+  else
+    let c = String.compare a.cable_id b.cable_id in
     if c <> 0 then
       c
     else
-      let c = String.compare a.cable_id b.cable_id in
-      if c <> 0 then c else String.compare a.subject_key b.subject_key
+      let c = String.compare a.subject_key b.subject_key in
+      if c <> 0 then c else Option.compare String.compare a.actor b.actor
+
+let equal_key a b = compare_key a b = 0
+
+module Key_map = Map.Make (struct
+  type t = key
+
+  let compare = compare_key
 end)
 
+let key_of ~patch_id ~cable_id (env : Patchbay_signal.trigger_envelope) =
+  { patch_id; cable_id; subject_key = env.subject_key; actor = env.actor }
+
+let describe_key k =
+  Printf.sprintf "(%s, %s, %s, %s)" k.patch_id k.cable_id k.subject_key
+    (match k.actor with
+    | Some actor -> actor
+    | None -> "no actor")
+
 (* A pending wake has the hold's key: a cable that carries several subjects
-   (Tasks into dispatch_one) still wakes for each subject, while a loop,
-   whose subject never changes, waits on its one wake. *)
+   (Tasks into dispatch_one) or envelopes from several senders still wakes
+   for each of them, while a loop, whose subject and sender never change,
+   waits on its one wake. *)
 type t = {
   holds : held Key_map.t;
   pending : awaiting Key_map.t;
@@ -265,6 +284,10 @@ let awaiting_to_yojson = function
           ("item_id", `String item_id);
         ]
 
+let actor_to_yojson = function
+  | Some actor -> `String actor
+  | None -> `Null
+
 let to_fields t =
   let holds =
     Key_map.bindings t.holds
@@ -274,6 +297,7 @@ let to_fields t =
                ("patch_id", `String k.patch_id);
                ("cable_id", `String k.cable_id);
                ("subject_key", `String k.subject_key);
+               ("actor", actor_to_yojson k.actor);
                ("digest", `String held.value);
                ("announced", `Bool held.announced);
              ])
@@ -286,25 +310,32 @@ let to_fields t =
                ("patch_id", `String k.patch_id);
                ("cable_id", `String k.cable_id);
                ("subject_key", `String k.subject_key);
+               ("actor", actor_to_yojson k.actor);
                ("awaiting", awaiting_to_yojson awaiting);
              ])
   in
   [ (holds_field, `List holds); (pending_field, `List pending) ]
+
+let decode_key ~ctx fields =
+  let* patch_id = require_patch_id ~ctx fields "patch_id" in
+  let* cable_id = require_non_blank_string ~ctx fields "cable_id" in
+  let* subject_key = require_non_blank_string ~ctx fields "subject_key" in
+  let+ actor = require_non_blank_string_opt ~ctx fields "actor" in
+  { patch_id; cable_id; subject_key; actor }
 
 let decode_hold_row i row =
   let ctx = Printf.sprintf "%s[%d]" holds_field i in
   let* fields = expect_assoc ~ctx row in
   let* () =
     check_allowed_fields ~ctx
-      ~allowed:[ "patch_id"; "cable_id"; "subject_key"; "digest"; "announced" ]
+      ~allowed:
+        [ "patch_id"; "cable_id"; "subject_key"; "actor"; "digest"; "announced" ]
       fields
   in
-  let* patch_id = require_patch_id ~ctx fields "patch_id" in
-  let* cable_id = require_non_blank_string ~ctx fields "cable_id" in
-  let* subject_key = require_non_blank_string ~ctx fields "subject_key" in
+  let* key = decode_key ~ctx fields in
   let* value = require_non_blank_string ~ctx fields "digest" in
   let+ announced = require_bool ~ctx fields "announced" in
-  ({ patch_id; cable_id; subject_key }, { value; announced })
+  (key, { value; announced })
 
 let decode_keepers ~ctx rows =
   let* names =
@@ -348,15 +379,13 @@ let decode_pending_row i row =
   let* fields = expect_assoc ~ctx row in
   let* () =
     check_allowed_fields ~ctx
-      ~allowed:[ "patch_id"; "cable_id"; "subject_key"; "awaiting" ]
+      ~allowed:[ "patch_id"; "cable_id"; "subject_key"; "actor"; "awaiting" ]
       fields
   in
-  let* patch_id = require_patch_id ~ctx fields "patch_id" in
-  let* cable_id = require_non_blank_string ~ctx fields "cable_id" in
-  let* subject_key = require_non_blank_string ~ctx fields "subject_key" in
+  let* key = decode_key ~ctx fields in
   let* awaiting_json = require_field ~ctx fields "awaiting" in
   let+ awaiting = decode_awaiting ~ctx:(ctx ^ ".awaiting") awaiting_json in
-  ({ patch_id; cable_id; subject_key }, awaiting)
+  (key, awaiting)
 
 let of_fields fields =
   let ctx = "patchbay_state" in
@@ -370,8 +399,7 @@ let of_fields fields =
         let* map = acc in
         if Key_map.mem k map then
           Error
-            (Printf.sprintf "%s: duplicate key (%s, %s, %s)" holds_field
-               k.patch_id k.cable_id k.subject_key)
+            (Printf.sprintf "%s: duplicate key %s" holds_field (describe_key k))
         else
           Ok (Key_map.add k held map))
       (Ok Key_map.empty) hold_entries
@@ -382,13 +410,13 @@ let of_fields fields =
         let* map = acc in
         if Key_map.mem k map then
           Error
-            (Printf.sprintf "%s: duplicate key (%s, %s, %s)" pending_field
-               k.patch_id k.cable_id k.subject_key)
+            (Printf.sprintf "%s: duplicate key %s" pending_field
+               (describe_key k))
         else if not (Key_map.mem k holds) then
           (* A wake is only ever sent with the value it delivered. *)
           Error
-            (Printf.sprintf "%s: (%s, %s, %s) waits with no held value"
-               pending_field k.patch_id k.cable_id k.subject_key)
+            (Printf.sprintf "%s: %s waits with no held value" pending_field
+               (describe_key k))
         else
           Ok (Key_map.add k awaiting map))
       (Ok Key_map.empty) pending_entries

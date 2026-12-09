@@ -88,7 +88,7 @@ let submit_measurement config goal_id value =
       ~submitted_evidence:[item] config ~goal_id ~criterion:(Goal_store.criterion_of_goal goal)))))
 
 let pending config =
-  let goal, _, _ = stored (Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Measure the original result"
+  let goal, _, _ = stored (Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Measure the original result"
     ~measure:(Goal_measure_fixture.done_when "100") ~procedure:measurement_reference ()) in
   submit_measurement config goal.id 100;
   request_complete config goal.id;
@@ -913,7 +913,7 @@ let phase config goal_id = match Goal_store.find_goal config ~goal_id with
   | Store_unavailable unavailable -> Alcotest.fail (Goal_store.unavailable_to_string unavailable)
 let transition config goal_id action =
   let ctx : Workspace_types.context = {config; agent_name="planner"} in
-  let result = Workspace_goals.handle_goal_transition ~tool_name:"goal_transition"
+  let result = Workspace_goals.handle_goal_transition ~actor:(Goal_event_row.Person "planner") ~tool_name:"goal_transition"
     ~start_time:(Tool_timing.start ()) ctx
     (`Assoc ["goal_id", `String goal_id; "action", `String action; "note", `String "fixture actor request"]) in
   if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result)
@@ -1555,7 +1555,7 @@ let test_actual_explicit_retry_after_provider_failure () =
                verdict=Some (AR.Approve "recovered on the explicit retry")}) (fun () ->
       ignore (run store retained authority);
       let ctx : Workspace_types.context = {config; agent_name="planner"} in
-      let result = Workspace_goals.handle_goal_transition ~tool_name:"goal_transition"
+      let result = Workspace_goals.handle_goal_transition ~actor:(Goal_event_row.Person "planner") ~tool_name:"goal_transition"
           ~start_time:(Tool_timing.start ()) ctx
           (`Assoc ["goal_id", `String subject.goal_id; "action", `String "request_complete"]) in
       if Tool_result.is_success result then ()

@@ -315,7 +315,7 @@ let test_planning_snapshot_and_node_roundtrip () =
   in
   let g1, _, _ =
     match
-      Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:"goal-count"
+      Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id:"goal-count"
         ~title:"Count goal" ~measure:count_measure ~procedure:"Run count check"
         ~priority:1 ()
     with
@@ -324,7 +324,7 @@ let test_planning_snapshot_and_node_roundtrip () =
   in
   let g2, _, _ =
     match
-      Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:"goal-qty"
+      Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id:"goal-qty"
         ~title:"Quantity goal" ~measure:quantity_measure
         ~procedure:"Measure p95 latency" ~priority:2 ()
     with
@@ -333,7 +333,7 @@ let test_planning_snapshot_and_node_roundtrip () =
   in
   let g3, _, _ =
     match
-      Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:"goal-done"
+      Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id:"goal-done"
         ~title:"Done-when goal" ~measure:done_when_measure
         ~procedure:"Verify CI" ~priority:3 ()
     with
@@ -746,7 +746,7 @@ let test_relay_shaped_query () =
   in
   ignore
     (match
-       Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:"goal-relay"
+       Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id:"goal-relay"
          ~title:"Relay goal" ~measure ~procedure:"Run relay-compiler"
          ~priority:1 ()
      with
@@ -813,7 +813,7 @@ let test_goals_snapshot_and_linked_tasks () =
   in
   ignore
     (match
-       Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:"goal-links"
+       Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id:"goal-links"
          ~title:"Linked Goal" ~measure ~procedure:"Link a task" ~priority:1 ()
      with
      | Ok v -> v
@@ -902,7 +902,7 @@ let test_goals_task_links_unavailable_preserves_goals () =
   in
   ignore
     (match
-       Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:"goal-core"
+       Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id:"goal-core"
          ~title:"Core Goal" ~measure ~procedure:"Keep reading" ~priority:2 ()
      with
      | Ok v -> v
@@ -956,7 +956,7 @@ let measurement_goal config ~id ~condition =
       ~condition:(ok_or_fail "cond" (Goal_measure.make_label condition))
   in
   match
-    Goal_store.upsert_goal_with_events config ~actor:"tester" ~id ~title:id
+    Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id ~title:id
       ~measure ~procedure:"Count the rows" ~priority:1 ()
   with
   | Ok (goal, _, _) -> goal
@@ -1073,7 +1073,7 @@ let test_goal_measurement_of_an_earlier_criterion_is_not_recorded () =
   record_goal_measurement config goal ~evidence:"note:first count";
   let revised =
     match
-      Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:goal.id
+      Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id:goal.id
         ~measure:
           (Goal_measure.done_when
              ~condition:
@@ -2582,7 +2582,7 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
   in
   ignore
     (match
-       Goal_store.upsert_goal_with_events config ~actor:"tester"
+       Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester")
          ~id:"goal-tasks-1" ~title:"Tasks Goal" ~measure
          ~procedure:"Verify tasks" ~priority:1 ()
      with
@@ -3010,7 +3010,7 @@ let test_cross_entity_edges_and_per_request_memoization () =
   in
   ignore
     (match
-       Goal_store.upsert_goal_with_events config ~actor:"tester"
+       Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester")
          ~id:"eg-goal-1" ~title:"Entity Graph Goal" ~measure
          ~procedure:"Traverse edges" ~priority:1 ()
      with
@@ -3295,7 +3295,7 @@ let test_entity_edge_resolution_budget_caps_cyclic_expansion () =
   in
   ignore
     (match
-       Goal_store.upsert_goal_with_events config ~actor:"tester"
+       Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester")
          ~id:"budget-goal-1" ~title:"Cyclic Cap Goal" ~measure
          ~procedure:"Bound cyclic entity edges" ~priority:1 ()
      with

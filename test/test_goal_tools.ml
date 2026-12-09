@@ -137,7 +137,7 @@ let goal_files config =
    primary and its mirror. Written raw so no writer of the store plants it.
    Returns the id the rows carry. *)
 let seed_rows_without_criterion_revision config =
-  let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Goal before the hard cut"
+  let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Goal before the hard cut"
       ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"goals" () with
     | Ok value -> value | Error error -> fail (Goal_store.write_error_to_string error) in
   let row = match Goal_store.goal_to_yojson goal with
@@ -155,7 +155,7 @@ let test_goal_list_preserves_source_failure () =
   with_workspace @@ fun config ->
   let list () = Tool_workspace.dispatch (workspace_ctx config)
     ~name:"masc_goal_list" ~args:(`Assoc []) in
-  let _goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Visible source"
+  let _goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Visible source"
       ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"goals" () with
     | Ok value -> value | Error error -> fail (Goal_store.write_error_to_string error)
   in
@@ -209,7 +209,7 @@ let test_goal_transition_unavailable_store () =
    [not_found]. *)
 let test_goal_transition_unknown_goal_not_found () =
   with_workspace @@ fun config ->
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Present goal" ~measure:(Goal_measure_fixture.done_when "1")
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Present goal" ~measure:(Goal_measure_fixture.done_when "1")
            ~procedure:"goals" () with
    | Ok _ -> () | Error error -> fail (Goal_store.write_error_to_string error));
   let error = expect_error (Tool_workspace.dispatch (workspace_ctx config)
@@ -297,7 +297,7 @@ let test_goal_upsert_and_list () =
 (* A goal in [phase], for fixtures. Creation makes Executing goals; the
    phase is then seeded through a Goal transaction. *)
 let upsert_goal_in_phase config ~title phase =
-  match Goal_store.upsert_goal_with_events ~actor:"test" config ~title ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
+  match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
   | Error error -> Error error
   | Ok (goal, _, _) when goal.Goal_store.phase = phase -> Ok goal
   | Ok (goal, _, _) ->
@@ -343,7 +343,7 @@ let test_goal_list_filters_by_phase () =
 let test_goal_list_includes_rollup () =
   with_workspace
   @@ fun config ->
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Executing goal" ~measure:(Goal_measure_fixture.done_when "1")
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Executing goal" ~measure:(Goal_measure_fixture.done_when "1")
            ~procedure:"m" () with
    | Ok _ -> ()
    | Error error -> fail (Goal_store.write_error_to_string error));
@@ -370,7 +370,7 @@ let test_goal_list_includes_rollup () =
 let test_goal_list_ignores_blank_optional_filters () =
   with_workspace
   @@ fun config ->
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Blank filter goal" ~measure:(Goal_measure_fixture.done_when "1")
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Blank filter goal" ~measure:(Goal_measure_fixture.done_when "1")
            ~procedure:"m" () with
    | Ok _ -> ()
    | Error error -> fail (Goal_store.write_error_to_string error));
@@ -880,7 +880,7 @@ let test_a_goal_edit_whose_row_cannot_be_appended_still_succeeds () =
      cached handle can hide the failure. *)
   let goal, _, _ =
     match
-      Goal_store.upsert_goal_with_events ~actor:"test"
+      Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test")
         config
         ~title:"Dated later"
         ~measure:(Goal_measure_fixture.done_when "1")
@@ -922,7 +922,7 @@ let short_row_fields =
 ;;
 
 let seed_listed_goal config ~title =
-  match Goal_store.upsert_goal_with_events ~actor:"test" config ~title ~measure:(Goal_measure_fixture.done_when "1")
+  match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title ~measure:(Goal_measure_fixture.done_when "1")
           ~procedure:"goals" () with
   | Ok (goal, _, _) -> goal
   | Error error -> fail (Goal_store.write_error_to_string error)
@@ -1052,7 +1052,7 @@ let test_goal_upsert_rejects_lifecycle_fields () =
     true
     (String_util.contains_substring (Yojson.Safe.to_string phase_error) "masc_goal_transition");
   let goal, _kind, _ =
-    match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Existing goal" ~measure:(Goal_measure_fixture.done_when "1")
+    match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Existing goal" ~measure:(Goal_measure_fixture.done_when "1")
             ~procedure:"m" () with
     | Ok payload -> payload
     | Error error -> fail (Goal_store.write_error_to_string error)
@@ -1237,10 +1237,10 @@ let test_callers_share_a_goal_without_private_delivery () =
     | _ -> fail ("expected exactly one " ^ kind ^ " event") in
   let creation_payload = event_payload "goal_created" in
   check string "creation credits the caller without assigning ownership" "planner"
-    (get_string_field creation_payload "actor");
+    (get_string_field (member "actor" creation_payload) "id");
   let update_payload = event_payload "goal_updated" in
   check string "the shared edit credits its caller" "reviewer"
-    (get_string_field update_payload "actor");
+    (get_string_field (member "actor" update_payload) "id");
   List.iter (fun field -> check string ("update event retains edited " ^ field)
       (get_string_field edited field) (get_string_field update_payload field))
     [ "title"; "procedure"; "criterion_revision" ];
@@ -1250,9 +1250,10 @@ let test_callers_share_a_goal_without_private_delivery () =
   let phases = history
     |> List.filter (fun event -> get_string_field event "event_type" = "goal_phase")
     |> List.map (fun event -> let payload = member "payload" event in
-        get_string_field payload "phase", get_string_field payload "actor") in
+        get_string_field payload "phase",
+        get_string_field (member "actor" payload) "kind" ^ ":" ^ get_string_field (member "actor" payload) "id") in
   check (list (pair string string)) "phase events retain each acting identity"
-    [ "verifying", "reviewer"; "executing", "verifier_exact" ] phases;
+    [ "verifying", "person:reviewer"; "executing", "verification_run:shared-goal-proof" ] phases;
   (* A proof verdict posts no workspace message and writes no Keeper
      transcript; a Keeper reads the refutation reason in its Goal block. *)
   check int "the verdict posts no workspace message about the Goal" 0
@@ -1280,7 +1281,7 @@ let test_goal_completion_accepts_goal_without_tasks () =
   @@ fun config ->
   let goal, _, _ =
     match
-      Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Direct completion" ~measure:(Goal_measure_fixture.done_when "1")
+      Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Direct completion" ~measure:(Goal_measure_fixture.done_when "1")
         ~procedure:"m" ()
     with
     | Ok payload -> payload
@@ -1297,7 +1298,7 @@ let test_goal_completion_ignores_open_task_count () =
   @@ fun config ->
   let goal, _, _ =
     match
-      Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Open task completion" ~measure:(Goal_measure_fixture.done_when "1")
+      Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Open task completion" ~measure:(Goal_measure_fixture.done_when "1")
         ~procedure:"m" ()
     with
     | Ok payload -> payload
@@ -1321,7 +1322,7 @@ let test_goal_completion_ignores_metric_text () =
   @@ fun config ->
   let goal, _, _ =
     match
-      Goal_store.upsert_goal_with_events ~actor:"test"
+      Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test")
         config
         ~title:"Metric completion"
         ~measure:(Goal_measure_fixture.done_when "80%")
@@ -1338,7 +1339,7 @@ let test_goal_completion_ignores_metric_text () =
 ;;
 let test_memory_confirmation_reports_backend_unavailable () =
   with_workspace @@ fun config ->
-  let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Proof backend unavailable"
+  let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Proof backend unavailable"
     ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"observed artifacts" () with
     | Ok value -> value | Error error -> fail (Goal_store.write_error_to_string error) in
   ignore (request_complete config goal.id);
@@ -1387,7 +1388,7 @@ let test_memory_confirmation_reports_backend_unavailable () =
 
 let test_operator_confirmation_binds_current_proof () =
   with_workspace @@ fun config ->
-  let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Human confirmed goal"
+  let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Human confirmed goal"
     ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"observed artifacts" () with
     | Ok value -> value | Error error -> fail (Goal_store.write_error_to_string error) in
   ignore (request_complete config goal.id);
@@ -1449,7 +1450,7 @@ let test_operator_confirmation_binds_current_proof () =
     |> List.filter (fun json -> Yojson.Safe.Util.(member "payload" json |> member "phase") = `String "completed") in
   (match completion_events with
    | [event] -> check string "crash retry event credits persisted first operator" "authenticated-operator"
-       Yojson.Safe.Util.(member "payload" event |> member "actor" |> to_string)
+       Yojson.Safe.Util.(member "payload" event |> member "actor" |> member "id" |> to_string)
    | _ -> fail "expected one completion event");
   let second_operator = Workspace_goals.confirm_completion config ~goal_id:goal.id
     ~operator_id:"another-operator" ~criterion_revision:goal.criterion_revision
@@ -1466,13 +1467,13 @@ let test_operator_confirmation_binds_current_proof () =
   check bool "exact confirmation replay preserves timestamp and identity" true
     Yojson.Safe.Util.(member "goal" first = member "goal" second && member "verification" first = member "verification" second);
   check string "retries emit no duplicate confirmation event" history (Fs_compat.load_file history_path);
-  (match Goal_verification.reopen_goal config ~goal_id:goal.id ~actor:"operator" ~note:None with
+  (match Goal_verification.reopen_goal config ~goal_id:goal.id ~actor:(Goal_event_row.Person "operator") ~note:None with
    | Ok _ -> () | Error detail -> fail detail);
   (match confirm () with Error _ -> () | Ok _ -> fail "reopen retained old confirmation authority");
   ignore (request_complete config goal.id);
   ignore (prove_complete config goal.id);
   (match confirm () with Error _ -> () | Ok _ -> fail "new request accepted old confirmation binding");
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal.id ~title:"Changed criterion"
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal.id ~title:"Changed criterion"
      ~measure:(Goal_measure_fixture.done_when "2") ~procedure:"observed artifacts" () with
    | Ok _ -> () | Error error -> fail (Goal_store.write_error_to_string error));
   (match confirm () with Error _ -> () | Ok _ -> fail "changed criterion accepted stale proof")
@@ -1482,7 +1483,7 @@ let test_operator_confirmation_binds_current_proof () =
 (* {1 The caller's step after a confirmation is recorded} *)
 
 let goal_awaiting_confirmation config title =
-  let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config ~title
+  let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title
     ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"observed artifacts" () with
     | Ok value -> value | Error error -> fail (Goal_store.write_error_to_string error) in
   ignore (request_complete config goal.id);

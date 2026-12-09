@@ -170,7 +170,7 @@ let test_live_graphql_snapshot_roundtrip () =
   in
   let upsert ~id ~title ~measure ~procedure ~priority =
     match
-      Goal_store.upsert_goal_with_events config ~actor:"tester" ~id ~title
+      Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id ~title
         ~measure ~procedure ~priority ()
     with
     | Ok (goal, _, _) -> goal

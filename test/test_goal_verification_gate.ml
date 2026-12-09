@@ -218,7 +218,7 @@ let test_partial_update_preserves_success_condition () =
   @@ fun config ->
   let goal, _, _ =
     match
-      Goal_store.upsert_goal_with_events ~actor:"test"
+      Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test")
         config
         ~title:"Created with a condition"
         ~measure:(Goal_measure_fixture.done_when "1")
@@ -231,7 +231,7 @@ let test_partial_update_preserves_success_condition () =
   (* A partial rename uses the stored measure and procedure when checking the
      changed effective criterion. No re-declaration is required. *)
   match
-    Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal.id ~title:"Renamed" ()
+    Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal.id ~title:"Renamed" ()
   with
   | Ok (updated, `updated _, _) ->
     check string "procedure retained" goal.procedure updated.procedure;
@@ -254,7 +254,7 @@ let test_undecodable_goal_store_reports_corruption_not_b1 () =
   in
   poison goals_path;
   poison (goals_path ^ ".last-good");
-  match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"x" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
+  match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"x" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
   | Ok _ -> fail "Goal upsert wrote over an undecodable store"
   (* The refusal is the store's typed Unavailable, never the B1 rejection:
      the create/update split is decided only on a state that was read. *)
@@ -580,7 +580,7 @@ let test_measurement_requires_current_criterion_and_evidence () =
    | Ok _ | Error _ -> fail "measurement snapshot kept more than one row for a Goal");
   let before_revision = Goal_projection_generation.current () in
   let changed =
-    match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "2") () with
+    match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "2") () with
     | Ok (goal, _, _) -> goal
     | Error error -> fail (Goal_store.write_error_to_string error)
   in
@@ -679,7 +679,7 @@ let test_measurement_receipt_preserves_lifecycle_and_criterion () =
     | Ok receipt -> receipt
     | Error error -> fail (Goal_measurement.error_to_string error) in
   let captured = `Assoc (Goal_measurement.receipt_fields receipt) in
-  let changed = match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal.id ~measure:(Goal_measure_fixture.done_when "2") () with
+  let changed = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal.id ~measure:(Goal_measure_fixture.done_when "2") () with
     | Ok (changed, _, _) -> changed
     | Error error -> fail (Goal_store.write_error_to_string error) in
   check bool "criterion really changed after recording" true
@@ -1170,7 +1170,7 @@ let test_reopen_reset_refuses_an_unreadable_goal_source () =
   let history = goal_events_text config in
   Fs_compat.save_file path "not JSON";
   Fs_compat.save_file (path ^ ".last-good") executing_snapshot;
-  (match Goal_verification.reopen_goal config ~goal_id ~note:None ~actor:"reopener" with
+  (match Goal_verification.reopen_goal config ~goal_id ~note:None ~actor:(Goal_event_row.Person "reopener") with
    | Error detail -> check bool "read failure retains its explanation" true (String.trim detail <> "")
    | Ok _ -> fail "a recovery snapshot cannot authorize proof reset");
   check bool "read failure never becomes an idle proof" true
@@ -1197,7 +1197,7 @@ let test_reopen_reset_refuses_a_recovered_verification_ledger () =
   let mirror = Fs_compat.load_file (path ^ ".last-good") in
   let history = goal_events_text config in
   Fs_compat.save_file path "not JSON";
-  (match Goal_verification.reopen_goal config ~goal_id ~note:None ~actor:"reopener" with
+  (match Goal_verification.reopen_goal config ~goal_id ~note:None ~actor:(Goal_event_row.Person "reopener") with
    | Error _ -> ()
    | Ok _ -> fail "a recovered ledger cannot authorize proof reset");
   check string "invalid ledger primary is preserved" "not JSON" (Fs_compat.load_file path);
@@ -1205,7 +1205,7 @@ let test_reopen_reset_refuses_a_recovered_verification_ledger () =
     (Fs_compat.load_file (path ^ ".last-good"));
   check string "unreadable ledger produces no archive" history (goal_events_text config);
   Sys.remove path;
-  (match Goal_verification.reopen_goal config ~goal_id ~note:None ~actor:"reopener" with
+  (match Goal_verification.reopen_goal config ~goal_id ~note:None ~actor:(Goal_event_row.Person "reopener") with
    | Error _ -> ()
    | Ok _ -> fail "a missing primary with a surviving mirror is not a new empty ledger");
   check bool "missing primary is not recreated from mirror" false (Sys.file_exists path);
@@ -1395,10 +1395,10 @@ let test_verifying_does_not_recreate_an_unknown_request () =
        ignore (must_succeed "request" (transition ctx goal_id "request_complete"));
        (match fixture with
         | Idle ->
-          (match Goal_verification.reopen_goal config ~goal_id ~actor:"operator" ~note:None with
+          (match Goal_verification.reopen_goal config ~goal_id ~actor:(Goal_event_row.Person "operator") ~note:None with
            | Ok _ -> () | Error detail -> fail detail)
         | Stale ->
-          (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "4") () with
+          (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "4") () with
            | Ok _ -> () | Error error -> fail (Goal_store.write_error_to_string error))
         | Confirmed ->
           let request_id, criterion = proof_identity config goal_id in
@@ -1966,7 +1966,7 @@ let test_recovered_goal_cannot_authorize_edits_or_deletion () =
   let path = Goal_store.goals_path config in
   let mirror = Fs_compat.load_file (path ^ ".last-good") in
   let refuse_changes () =
-    (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "300") () with
+    (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "300") () with
      | Error _ -> () | Ok _ -> fail "mirror authorized a changed criterion");
     (match Goal_store.transact_goal config ~goal_id
        (fun goal -> Ok ({ goal with phase = Goal_phase.Dropped }, ())) with
@@ -2188,7 +2188,7 @@ let test_memory_proof_cannot_supply_authority () =
     (Goal_verification.record_proof_verdict ~before_commit memory ~goal_id
        (verdict ~request_id ~criterion Goal_verification.Proven));
   expect_unavailable "Memory reopen"
-    (Goal_verification.reopen_goal memory ~goal_id ~actor:"operator" ~note:None);
+    (Goal_verification.reopen_goal memory ~goal_id ~actor:(Goal_event_row.Person "operator") ~note:None);
   check bool "Memory refusal precedes verdict effects" false !before_commit_called;
   (match Backend.Memory.get backend primary_key, Backend.Memory.get backend mirror_key with
    | Ok primary_after, Ok mirror_after ->
@@ -2373,8 +2373,11 @@ let test_maintenance_mention_delivery_proceeds_while_goal_audit_waits () =
   let module Recovery = Server_maintenance_delivery_recovery in
   let ctx = workspace_ctx config in
   let goal_id = create_goal ctx "Original maintenance audit" in
-  let marker = `Assoc [ "maintenance_marker", `String goal_id ] in
-  let is_marker (event : Goal_store.pending_event) = Yojson.Safe.equal event.payload marker in
+  (* A row no other step writes: its request id marks it. *)
+  let marker_request = "maintenance-marker-" ^ goal_id in
+  let is_marker_payload payload =
+    Yojson.Safe.Util.member "request_id" payload = `String marker_request in
+  let is_marker (event : Goal_store.pending_event) = is_marker_payload event.payload in
   let marker_rows () =
     let path = Filename.concat (Workspace_utils.masc_dir config) Goal_store.goal_events_filename in
     if not (Sys.file_exists path) then 0
@@ -2383,11 +2386,14 @@ let test_maintenance_mention_delivery_proceeds_while_goal_audit_waits () =
       |> String.split_on_char '\n'
       |> List.filter (fun line -> String.trim line <> "")
       |> List.filter (fun line ->
-        Yojson.Safe.equal (Yojson.Safe.Util.member "payload" (Yojson.Safe.from_string line)) marker)
+        is_marker_payload (Yojson.Safe.Util.member "payload" (Yojson.Safe.from_string line)))
       |> List.length in
   (* An audit intent a Goal transaction committed and no flush has moved yet. *)
   (match Goal_store.transact_goal config ~goal_id
-      ~effects:(fun _ () -> { Goal_store.events = [ Goal_store.Updated, marker ] })
+      ~effects:(fun _ () ->
+        [ Goal_event_row.Criterion_reviewed
+            { request_id = marker_request; criterion_revision = "maintenance-fixture";
+              verdict = Goal_event_row.Deferred } ])
       (fun current -> Ok ({ current with last_review_note = Some "maintenance fixture" }, ()))
    with
    | Ok _ -> ()
@@ -2516,7 +2522,7 @@ let test_proof_request_follows_the_phase_machine () =
   @@ fun config ->
   let ctx = workspace_ctx config in
   let goal =
-    match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"proof" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
+    match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"proof" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
     | Ok (goal, _, _) -> goal
     | Error error -> fail (Goal_store.write_error_to_string error)
   in

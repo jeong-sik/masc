@@ -36,14 +36,14 @@ let state config = match Goal_store.load_source config with
   | Uninitialized -> fail "missing store"
   | Unavailable error -> fail (Goal_store.unavailable_to_string error)
 let create config =
-  match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Suspension scenario"
+  match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Suspension scenario"
       ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"observed successful requests" () with
   | Ok (goal, _, _) -> goal
   | Error error -> fail (Goal_store.write_error_to_string error)
 let phase expected goal = check bool (GP.to_string expected) true (goal.Goal_store.phase = expected)
 let transition config id action =
   let ctx : Masc.Workspace_types.context = { config; agent_name = "operator" } in
-  Goals.handle_goal_transition ~tool_name:"masc_goal_transition"
+  Goals.handle_goal_transition ~actor:(Goal_event_row.Person "operator") ~tool_name:"masc_goal_transition"
     ~start_time:(Tool_timing.start ()) ctx
     (`Assoc (["goal_id", `String id; "action", `String action]
              (* A drop must say why; the other actions take no note here. *)
@@ -94,7 +94,7 @@ let test_transition_refuses_ids_that_would_be_retargeted () = with_workspace @@ 
     [padded.id; " " ^ canonical.id; canonical.id ^ " "; "\t" ^ canonical.id];
   let ctx : Masc.Workspace_types.context = { config; agent_name = "operator" } in
   List.iter (fun ids ->
-    let result = Goals.handle_goal_transition ~tool_name:"masc_goal_transition"
+    let result = Goals.handle_goal_transition ~actor:(Goal_event_row.Person "operator") ~tool_name:"masc_goal_transition"
       ~start_time:(Tool_timing.start ()) ctx
       (`Assoc (ids @ ["action", `String "pause"])) in
     refused_before_effect result)
@@ -212,7 +212,7 @@ let test_edit_suspended () = with_workspace @@ fun config _ ->
   List.iter (fun suspension ->
     let goal = create config in change config goal.id "request_complete";
     let request = pending config goal.id in change config goal.id suspension;
-    (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal.id ~measure:(Goal_measure_fixture.done_when "2") () with
+    (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal.id ~measure:(Goal_measure_fixture.done_when "2") () with
      | Ok _ -> () | Error error -> fail (Goal_store.write_error_to_string error));
     phase (if suspension = "pause" then GP.Paused GP.Resume_executing else GP.Blocked GP.Resume_executing)
       (saved config goal.id);
@@ -297,7 +297,7 @@ let test_drop_without_reason_is_refused () = with_workspace @@ fun config _ ->
   let todo = add_task ~goal_id:goal.id config "still wanted" in
   let ctx : Masc.Workspace_types.context = { config; agent_name = "operator" } in
   List.iter (fun (label, note) ->
-      let result = Goals.handle_goal_transition ~tool_name:"masc_goal_transition"
+      let result = Goals.handle_goal_transition ~actor:(Goal_event_row.Person "operator") ~tool_name:"masc_goal_transition"
           ~start_time:(Tool_timing.start ()) ctx
           (`Assoc (["goal_id", `String goal.id; "action", `String "drop"] @ note)) in
       refused result;

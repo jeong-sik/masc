@@ -3883,7 +3883,7 @@ let test_track_a_task_goal_link_and_strict_claim () =
       match
         Goal_store.upsert_goal_with_events
           config
-          ~actor:"operator"
+          ~actor:(Goal_event_row.Person "operator")
           ~title
           ~priority:1
           ~measure:(Goal_measure.done_when ~condition)

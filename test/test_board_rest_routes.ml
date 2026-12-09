@@ -630,7 +630,7 @@ let test_goal_transition_uses_authenticated_actor () =
   @@ fun ~fx:_ ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   let goal =
     match
-      Goal_store.upsert_goal_with_events ~actor:"test" config
+      Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config
         ~title:"Canonical actor transition"
         ~measure:(Goal_measure_fixture.done_when "recorded")
         ~procedure:"transition"
@@ -692,7 +692,9 @@ let test_goal_transition_uses_authenticated_actor () =
   check string "goal event phase" "dropped"
     (event |> member "payload" |> member "phase" |> to_string);
   check string "goal event actor" admin_actor
-    (event |> member "payload" |> member "actor" |> to_string)
+    (event |> member "payload" |> member "actor" |> member "id" |> to_string);
+  check string "the dashboard route records a person" "person"
+    (event |> member "payload" |> member "actor" |> member "kind" |> to_string)
 ;;
 
 let board_post_by_title title =

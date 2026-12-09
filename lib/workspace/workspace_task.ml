@@ -241,10 +241,8 @@ let project_task_release_to_todo
   |> List.filter_map Fun.id
 ;;
 
-(* The move both release paths commit, for
-   [Workspace_task_observation.with_backlog_lock] to hand to the Task
-   observer after the lock is released. [handoff] is the note this release
-   wrote, if it wrote one. *)
+(* The move both release paths commit, recorded for the Task observer.
+   [handoff] is the note this release wrote, if it wrote one. *)
 let release_move ~actor ~task_id ~from_status ~reason ~handoff =
   Workspace_hooks.Task_moved
     { task_id
@@ -258,17 +256,6 @@ let release_move ~actor ~task_id ~from_status ~reason ~handoff =
     ; duration_ms = None
     ; authority = None
     }
-;;
-
-(* The move's observer runs after the backlog lock is released. A failure it
-   reports joins the release's post-commit errors as
-   "transition_observer: <detail>". *)
-let with_observer_errors post_commit_errors observer_failures =
-  post_commit_errors
-  @ List.map
-      (fun (failure : Workspace_task_observation.failure) ->
-         "transition_observer: " ^ failure.detail)
-      observer_failures
 ;;
 
 type operator_task_recovery_result =
@@ -316,7 +303,7 @@ let recover_owned_task_to_todo_r
            (Masc_domain.System_error.ValidationError
               "reason must be non-empty without surrounding whitespace"))
   in
-  Workspace_task_observation.with_backlog_lock config (fun () ->
+  Workspace_task_observation.with_backlog_lock config (fun ~record ->
     let open Result.Syntax in
     let* backlog =
       read_backlog_r config
@@ -383,6 +370,13 @@ let recover_owned_task_to_todo_r
       |> Result.map_error (fun message ->
         Masc_domain.System (Masc_domain.System_error.IoError message))
     in
+    record
+      (release_move
+         ~actor:operator_actor
+         ~task_id
+         ~from_status:task.task_status
+         ~reason
+         ~handoff:None);
     let backlog_version = persistence.committed_revision in
     let post_commit_errors =
       project_task_release_to_todo
@@ -400,24 +394,12 @@ let recover_owned_task_to_todo_r
         ~module_name:"recover_owned_task_to_todo_r"
     in
     Ok
-      ( { task_id
-        ; previous_status = task.task_status
-        ; previous_assignee
-        ; backlog_version
-        ; post_commit_errors
-        }
-      , [ release_move
-            ~actor:operator_actor
-            ~task_id
-            ~from_status:task.task_status
-            ~reason
-            ~handoff:None
-        ] ))
-  |> Result.map (fun ((recovery : operator_task_recovery_result), observer_failures) ->
-    { recovery with
-      post_commit_errors =
-        with_observer_errors recovery.post_commit_errors observer_failures
-    })
+      { task_id
+      ; previous_status = task.task_status
+      ; previous_assignee
+      ; backlog_version
+      ; post_commit_errors
+      })
 ;;
 
 (** What a rejection delivery found when it went to put the Task back. *)
@@ -474,7 +456,7 @@ let release_unroutable_rejected_task_r
     | Masc_domain.Human_operator _ -> Workspace_task_classify.Operator
     | Masc_domain.System_llm_agent _ -> Workspace_task_classify.System
   in
-  Workspace_task_observation.with_backlog_lock config (fun () ->
+  Workspace_task_observation.with_backlog_lock config (fun ~record ->
     let open Result.Syntax in
     let* backlog =
       read_backlog_r config
@@ -487,7 +469,7 @@ let release_unroutable_rejected_task_r
       backlog.pending_completion_rejections
     in
     match pending with
-    | None -> Ok (Rejection_superseded, [])
+    | None -> Ok Rejection_superseded
     | Some item when not (String.equal item.producer producer
         && String.equal item.reason reason && item.authority = authority) ->
       Error (Masc_domain.System (Masc_domain.System_error.IoError
@@ -498,7 +480,7 @@ let release_unroutable_rejected_task_r
       |> Result.map_error (fun detail ->
         Masc_domain.System (Masc_domain.System_error.IoError detail)) in
     match standing with
-    | Workspace_task_rejection_outbox.Obsolete -> Ok (Rejection_superseded, [])
+    | Workspace_task_rejection_outbox.Obsolete -> Ok Rejection_superseded
     | Workspace_task_rejection_outbox.Current ->
     match
       List.find_opt (fun (task : task) -> String.equal task.id task_id) backlog.tasks
@@ -518,8 +500,8 @@ let release_unroutable_rejected_task_r
             failure: the producer may be a Keeper whose meta this binary does
             not decode, so the task stays put too. *)
          (match still_unroutable () with
-          | Error detail -> Ok (Producer_route_unread { detail }, [])
-          | Ok false -> Ok (Producer_became_routable, [])
+          | Error detail -> Ok (Producer_route_unread { detail })
+          | Ok false -> Ok Producer_became_routable
           | Ok true ->
             let handoff_context : Masc_domain.task_handoff_context =
               { summary =
@@ -551,6 +533,13 @@ let release_unroutable_rejected_task_r
               |> Result.map_error (fun message ->
                 Masc_domain.System (Masc_domain.System_error.IoError message))
             in
+            record
+              (release_move
+                 ~actor
+                 ~task_id
+                 ~from_status:task.task_status
+                 ~reason
+                 ~handoff:(Some handoff_context));
             let post_commit_errors =
               project_task_release_to_todo
                 config
@@ -571,18 +560,11 @@ let release_unroutable_rejected_task_r
                 ~module_name:"release_unroutable_rejected_task_r"
             in
             Ok
-              ( Released
-                  { previous_status = task.task_status
-                  ; backlog_version = persistence.committed_revision
-                  ; post_commit_errors
-                  }
-              , [ release_move
-                    ~actor
-                    ~task_id
-                    ~from_status:task.task_status
-                    ~reason
-                    ~handoff:(Some handoff_context)
-                ] ))
+              (Released
+                 { previous_status = task.task_status
+                 ; backlog_version = persistence.committed_revision
+                 ; post_commit_errors
+                 }))
        | Masc_domain.Claimed _
        | Masc_domain.InProgress _
        | Masc_domain.Todo
@@ -591,17 +573,6 @@ let release_unroutable_rejected_task_r
        | Masc_domain.Cancelled _ ->
          Error (Masc_domain.System (Masc_domain.System_error.IoError
            "current rejection has no matching InProgress Task"))))
-  |> Result.map (fun (release, observer_failures) ->
-    match release with
-    | Released released ->
-      Released
-        { released with
-          post_commit_errors =
-            with_observer_errors released.post_commit_errors observer_failures
-        }
-    (* These commit no move, so they have no observer failure to add. *)
-    | Producer_became_routable | Producer_route_unread _ | Rejection_superseded ->
-      release)
 ;;
 
 type claim_next_result = Masc_domain.claim_next_result =

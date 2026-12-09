@@ -2302,7 +2302,7 @@ let request_ids base_path =
   |> List.map (fun (request : V.verification_request) -> request.id)
   |> List.sort String.compare
 
-let test_resubmission_notifies_after_late_projection_error () =
+let test_resubmission_notifies_when_its_observer_fails () =
   with_pending_receipt_task @@ fun config original ->
   let assignee, started_at, old_id = receipt_submission original in
   let steps = ref [] in
@@ -2323,11 +2323,8 @@ let test_resubmission_notifies_after_late_projection_error () =
          request_ids config.W.base_path) :: !notifications) @@ fun () ->
   with_scoped_hook Workspace_hooks.observe_task_fn (fun _ _ -> raise injected) @@ fun () ->
   (match receipt_submit config "note:replacement evidence" with
-   | Error (Masc_domain.System (Masc_domain.System_error.IoError detail)) ->
-       Alcotest.(check string) "public result retains the late failure"
-         (Printexc.to_string injected) detail
-   | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
-   | Ok _ -> Alcotest.fail "late projection failure must remain a public error");
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error));
   let current_assignee, current_start, new_id = receipt_submission (receipt_task config) in
   Alcotest.(check bool) "resubmission commits a fresh identity" false (new_id = old_id);
   Alcotest.(check string) "owner survives the failed projection" assignee current_assignee;
@@ -2344,7 +2341,7 @@ let test_resubmission_notifies_after_late_projection_error () =
        Alcotest.(check string) "notification reads the original start" started_at stored_start;
        Alcotest.(check (list string)) "old request is deleted before the one notification"
          [new_id] requests
-   | _ -> Alcotest.fail "expected exactly one notification despite the public error");
+   | _ -> Alcotest.fail "expected exactly one notification despite the observer's failure");
   Alcotest.(check (list string)) "new request is retained without compensation"
     [new_id] (request_ids config.W.base_path);
   (match W.commit_verdict_r config ~task_id:original.id ~verification_id:old_id
@@ -2553,17 +2550,17 @@ let test_late_raised_cancellation_skips_submission_finalization () =
   let deleted = ref [] in
   let scheduled = ref [] in
   let notified = ref [] in
-  let cause = Failure "injected late observer cancellation" in
+  let cause = Failure "injected late scheduling cancellation" in
   with_scoped_hook Workspace_hooks.verification_delete_request_fn
     (fun config ~verification_id ->
       deleted := verification_id :: !deleted;
       real_delete_request config ~verification_id) @@ fun () ->
   with_scoped_hook Workspace_hooks.verification_submitted_fn
-    (fun _ ~task:_ ~assignee:_ ~verification_id -> scheduled := verification_id :: !scheduled) @@ fun () ->
+    (fun _ ~task:_ ~assignee:_ ~verification_id ->
+      scheduled := verification_id :: !scheduled;
+      raise (Eio.Cancel.Cancelled cause)) @@ fun () ->
   with_scoped_hook Workspace_hooks.verification_notify_submit_fn
     (fun _ ~task:_ ~assignee:_ ~verification_id ~claim:_ -> notified := verification_id :: !notified) @@ fun () ->
-  with_scoped_hook Workspace_hooks.observe_task_fn
-    (fun _ _ -> raise (Eio.Cancel.Cancelled cause)) @@ fun () ->
   (* Deliberately raise the cancellation exception without cancelling the
      caller's Eio context, so persisted state can be inspected afterwards. *)
   (match receipt_submit config "note:committed before cancellation" with
@@ -5225,8 +5222,8 @@ let () =
     "workspace_boundary", [
       Alcotest.test_case "raw submit notifies once" `Quick
         test_raw_workspace_submission_notifies_once;
-      Alcotest.test_case "committed resubmission notifies after a late projection error" `Quick
-        test_resubmission_notifies_after_late_projection_error;
+      Alcotest.test_case "committed resubmission notifies when its observer fails" `Quick
+        test_resubmission_notifies_when_its_observer_fails;
       Alcotest.test_case "rejected submission captures current handoff on first retry" `Quick
         test_rejected_submission_captures_current_handoff_on_first_retry;
       Alcotest.test_case "precommit failure compensates only the new request" `Quick

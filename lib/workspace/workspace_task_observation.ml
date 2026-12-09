@@ -1,12 +1,6 @@
-type failure =
-  { observation : Workspace_hooks.task_observation
-  ; detail : string
-  }
-
 type queued =
   { config : Workspace_utils_backend_setup.config
   ; observation : Workspace_hooks.task_observation
-  ; call : int
   }
 
 type queue =
@@ -21,9 +15,6 @@ type queue =
    nothing yields while holding it. *)
 let queues : (string * string, queue) Hashtbl.t = Hashtbl.create 16
 let queues_mutex = Stdlib.Mutex.create ()
-
-(* Tells this call's own observations apart from those it empties for others. *)
-let next_call = Atomic.make 0
 
 let task_id = function
   | Workspace_hooks.Task_moved { task_id; _ } -> task_id
@@ -52,7 +43,7 @@ let start_emptying key =
       then None
       else (
         queue.emptying <- true;
-        Some queue))
+        Some (key, queue)))
 ;;
 
 (* Called with [queues_mutex] held. *)
@@ -71,71 +62,122 @@ let next key queue =
       None)
 ;;
 
-(* A fiber that stops emptying a queue before it is empty leaves the rest to
-   the next commit that moves the Task. *)
-let stop_emptying key queue =
+(* Everything left in the queue, which is removed with it. A move committed
+   after this starts a new queue, and its commit empties it. *)
+let take_rest key queue =
   Stdlib.Mutex.protect queues_mutex (fun () ->
-    if Stdlib.Queue.is_empty queue.pending
-    then remove_if_bound key queue
-    else queue.emptying <- false)
+    let rest = List.of_seq (Stdlib.Queue.to_seq queue.pending) in
+    Stdlib.Queue.clear queue.pending;
+    remove_if_bound key queue;
+    rest)
 ;;
 
-let log_failure ({ observation; detail } : failure) =
+let log_move observation ~what ~detail =
   match observation with
   | Workspace_hooks.Task_moved { task_id; agent_name; action; _ } ->
     Log.TaskState.error
-      "task %s committed but its observer failed task_id=%s agent=%s detail=%s"
+      "task %s committed but %s task_id=%s agent=%s detail=%s"
       (Masc_domain.task_action_to_string action)
+      what
       task_id
       agent_name
       detail
 ;;
 
-type observed =
-  | Observed
-  | Observer_failed of failure
-  | Observer_cancelled of exn
-
-let observe item =
-  match (Atomic.get Workspace_hooks.observe_task_fn) item.config item.observation with
-  | () -> Observed
-  | exception (Eio.Cancel.Cancelled _ as exn) -> Observer_cancelled exn
-  | exception exn ->
-    Observer_failed { observation = item.observation; detail = Printexc.to_string exn }
+let log_observer_failure observation failure =
+  log_move observation ~what:"its observer failed" ~detail:(Printexc.to_string failure)
 ;;
 
-(* Empties [queue] and returns the failures of [call]'s own observations.
-   The queue may hold moves other commits left to this fiber and returned
-   without, so a cancellation inside an observer is held back: the rest of
-   the queue is emptied under [Eio.Cancel.protect], then the cancellation is
-   raised. *)
-let empty_queue ~call key queue =
-  let rec loop ~held own_failures =
+let log_cut_off observation cancellation =
+  log_move
+    observation
+    ~what:"it was not observed: the fiber observing it was cancelled"
+    ~detail:(Printexc.to_string cancellation)
+;;
+
+(* How a fiber left the queues it started emptying. [Cut_off] carries the
+   fiber's own cancellation; every move it had not observed was logged. *)
+type emptied =
+  | Emptied
+  | Cut_off of exn
+
+let cut_off cancellation (key, queue) =
+  List.iter (fun item -> log_cut_off item.observation cancellation) (take_rest key queue)
+;;
+
+(* [Some cancellation] when the calling fiber is cancelled. *)
+let own_cancellation () =
+  match Eio.Fiber.check () with
+  | () -> None
+  | exception (Eio.Cancel.Cancelled _ as cancellation) -> Some cancellation
+;;
+
+let empty_queue (key, queue) =
+  let rec loop () =
     match next key queue with
-    | None -> held, List.rev own_failures
+    | None -> Emptied
     | Some item ->
-      (match observe item with
-       | Observed -> loop ~held own_failures
-       | Observer_failed failure ->
-         log_failure failure;
-         loop ~held (if item.call = call then failure :: own_failures else own_failures)
-       | Observer_cancelled cancellation ->
-         (match held with
+      (match (Atomic.get Workspace_hooks.observe_task_fn) item.config item.observation with
+       | () -> loop ()
+       | exception (Eio.Cancel.Cancelled _ as raised) ->
+         (match own_cancellation () with
           | None ->
-            Eio.Cancel.protect (fun () -> loop ~held:(Some cancellation) own_failures)
-          | Some _ ->
-            (* Under [Eio.Cancel.protect] this fiber is not being cancelled;
-               the observer raised it for its own reasons. *)
-            log_failure
-              { observation = item.observation; detail = Printexc.to_string cancellation };
-            loop ~held own_failures))
+            (* This fiber is not cancelled: the observer raised it for its
+               own reasons, and it is that observer's failure. *)
+            log_observer_failure item.observation raised;
+            loop ()
+          | Some cancellation ->
+            log_cut_off item.observation cancellation;
+            cut_off cancellation (key, queue);
+            Cut_off cancellation)
+       | exception failure ->
+         log_observer_failure item.observation failure;
+         loop ())
   in
-  match loop ~held:None [] with
-  | None, own_failures -> own_failures
-  | Some cancellation, _ -> raise cancellation
-  | exception exn ->
-    stop_emptying key queue;
-    raise exn
+  loop ()
+;;
+
+let empty_queues started =
+  let rec loop = function
+    | [] -> Emptied
+    | started :: rest ->
+      (match empty_queue started with
+       | Emptied -> loop rest
+       | Cut_off cancellation ->
+         List.iter (cut_off cancellation) rest;
+         Cut_off cancellation)
+  in
+  loop started
+;;
+
+let empty_inline started =
+  match empty_queues started with
+  | Emptied -> ()
+  | Cut_off cancellation -> raise cancellation
+;;
+
+(* The queues this commit started emptying are emptied in a fiber of the
+   server's root switch: on its own domain a fiber forked there, on another
+   domain a task the owner domain runs, which its release still runs when the
+   switch ends. The committing fiber waits for it; when that fiber is
+   cancelled it stops waiting and the emptying goes on. With no live root
+   switch, as in a test or a command run without the server, the committing
+   fiber empties them itself. *)
+let empty_off_the_committer started =
+  match Eio_context.get_owner_root_switch_opt () with
+  | Some sw ->
+    (match Eio.Promise.await (Eio.Fiber.fork_promise ~sw (fun () -> empty_queues started)) with
+     | Ok (Emptied | Cut_off _) -> ()
+     (* [empty_queues] raises nothing, so the switch refused the fiber: it
+        is finishing. *)
+     | Error _ -> empty_inline started)
+  | None ->
+    (match Eio_context.owner_post (), Eio_context.get_root_switch_opt () with
+     | Some _, Some _ ->
+       (* Another domain, and the root switch is live. *)
+       (match Eio_context.run_on_owner_domain (fun () -> empty_queues started) with
+        | Emptied | Cut_off _ -> ())
+     | Some _, None | None, (Some _ | None) -> empty_inline started)
 ;;
 
 let first_appearances keys =
@@ -144,36 +186,26 @@ let first_appearances keys =
 ;;
 
 let with_backlog_lock config commit =
-  let call = Atomic.fetch_and_add next_call 1 in
   let lock_path = Workspace_backlog.backlog_lock_path config in
-  let committed =
-    Workspace_utils_ops.with_file_lock_r config lock_path (fun () ->
-      match commit () with
-      | Error _ as error -> error
-      | Ok (value, observations) ->
-        let keys =
-          List.map
-            (fun observation ->
-               let key = lock_path, task_id observation in
-               enqueue key ({ config; observation; call } : queued);
-               key)
-            observations
-        in
-        Ok (value, keys))
+  let recorded = ref [] in
+  let record observation =
+    let key = lock_path, task_id observation in
+    enqueue key { config; observation };
+    recorded := key :: !recorded
   in
-  match committed with
-  | Error _ as error -> error
-  | Ok (Error _ as error) -> error
-  | Ok (Ok (value, keys)) ->
-    let failures =
-      List.concat_map
-        (fun key ->
-           match start_emptying key with
-           | None -> []
-           | Some queue -> empty_queue ~call key queue)
-        (first_appearances keys)
-    in
-    Ok (value, failures)
+  let observe_recorded () =
+    match List.filter_map start_emptying (first_appearances (List.rev !recorded)) with
+    | [] -> ()
+    | started -> empty_off_the_committer started
+  in
+  match Workspace_utils_ops.with_file_lock_r config lock_path (fun () -> commit ~record) with
+  | committed ->
+    observe_recorded ();
+    Result.join committed
+  | exception raised ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    observe_recorded ();
+    Printexc.raise_with_backtrace raised backtrace
 ;;
 
 (* What a handoff says, as one sha256 hex. [updated_at] and [updated_by] are

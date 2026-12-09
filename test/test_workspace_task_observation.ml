@@ -1,4 +1,4 @@
-(** [Workspace_task_observation]: Task moves a backlog commit returns reach
+(** [Workspace_task_observation]: Task moves a backlog commit records reach
     the Task observer after the backlog lock is released, in commit order. *)
 
 let with_workspace f =
@@ -22,6 +22,12 @@ let with_workspace f =
 let with_observer observer f =
   let previous = Atomic.exchange Workspace_hooks.observe_task_fn observer in
   Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.observe_task_fn previous) f
+;;
+
+(* Runs [f] under a server root switch, as the server commits, and returns
+   once every fiber forked on that switch has finished. *)
+let with_root_switch f =
+  Eio.Switch.run @@ fun sw -> Masc_test_deps.with_server_root_switch ~sw f
 ;;
 
 let started_at = "2026-12-09T00:00:00Z"
@@ -49,21 +55,26 @@ let name_of = function
     Alcotest.fail "a test move names itself in its notes"
 ;;
 
-(* Commits [moves] and returns the observer failures handed back to this
-   commit, as (move name, detail). *)
+(* Commits [moves] in one backlog commit. *)
 let commit config moves =
   match
-    Workspace_task_observation.with_backlog_lock config (fun () -> Ok ((), moves))
+    Workspace_task_observation.with_backlog_lock config (fun ~record ->
+      List.iter record moves;
+      Ok ())
   with
-  | Ok ((), failures) ->
-    List.map
-      (fun (failure : Workspace_task_observation.failure) ->
-         name_of failure.observation, failure.detail)
-      failures
+  | Ok () -> ()
   | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
 ;;
 
-let failure_pairs = Alcotest.(list (pair string string))
+(* An observer that adds each move's name to [heard] once it has observed
+   it. Before that it waits for the promise [gate] names, if any, and yields
+   once, as an observer that writes a file does. *)
+let recording_observer ?(gate = fun _name -> None) heard _config observation =
+  let name = name_of observation in
+  Option.iter Eio.Promise.await (gate name);
+  Eio.Fiber.yield ();
+  heard := name :: !heard
+;;
 
 let test_moves_reach_the_observer_after_the_lock_in_commit_order () =
   with_workspace
@@ -79,7 +90,7 @@ let test_moves_reach_the_observer_after_the_lock_in_commit_order () =
     in
     heard := (name_of observation, lock) :: !heard)
   @@ fun () ->
-  Alcotest.check failure_pairs "no observer failure" [] (commit config [ move "claimed"; move "started" ]);
+  commit config [ move "claimed"; move "started" ];
   Alcotest.(check (list (pair string string)))
     "each move is heard once, in commit order, with the backlog lock free"
     [ "claimed", "free"; "started", "free" ]
@@ -90,128 +101,167 @@ let test_a_second_commit_leaves_its_move_to_the_observing_fiber () =
   with_workspace
   @@ fun config ->
   let heard = ref [] in
-  let first_heard, hear_first = Eio.Promise.create () in
+  let first_started, hear_first = Eio.Promise.create () in
   let first_may_finish, let_first_finish = Eio.Promise.create () in
-  with_observer (fun _config observation ->
-    let name = name_of observation in
-    heard := name :: !heard;
-    if String.equal name "first"
-    then (
-      Eio.Promise.resolve hear_first ();
-      Eio.Promise.await first_may_finish)
-    else failwith "second observer failed")
+  with_observer
+    (recording_observer heard ~gate:(function
+       | "first" ->
+         Eio.Promise.resolve hear_first ();
+         Some first_may_finish
+       | _ -> None))
   @@ fun () ->
-  let first_failures = ref None in
   Eio.Fiber.both
-    (fun () -> first_failures := Some (commit config [ move "first" ]))
+    (fun () -> commit config [ move "first" ])
     (fun () ->
-       Eio.Promise.await first_heard;
-       (* The first commit has released the lock and waits inside its
-          observer. A second move of the same Task commits now. *)
-       Alcotest.check
-         failure_pairs
-         "the second commit returns without waiting and without its failure"
-         []
-         (commit config [ move "second" ]);
+       Eio.Promise.await first_started;
+       (* The first commit has released the lock and is observing its move.
+          A second move of the same Task commits now. *)
+       commit config [ move "second" ];
        Alcotest.(check (list string))
-         "the second move waits for the fiber already observing the Task"
-         [ "first" ]
+         "the second commit returns before either move is observed"
+         []
          (List.rev !heard);
        Eio.Promise.resolve let_first_finish ());
   Alcotest.(check (list string))
-    "the observing fiber hears the second move after the first"
+    "the observing fiber observes the second move after the first"
     [ "first"; "second" ]
-    (List.rev !heard);
-  Alcotest.(check (option failure_pairs))
-    "a failure of another commit's move is logged, not handed to the fiber that heard it"
-    (Some [])
-    !first_failures
-;;
-
-let test_a_commit_gets_back_the_failure_of_its_own_move () =
-  with_workspace
-  @@ fun config ->
-  let cause = Failure "observer failed" in
-  with_observer (fun _config _observation -> raise cause)
-  @@ fun () ->
-  Alcotest.check
-    failure_pairs
-    "the failure comes back with the move it was for"
-    [ "only", Printexc.to_string cause ]
-    (commit config [ move "only" ])
-;;
-
-(* The observers below raise the cancellation without cancelling this
-   context, so the test can go on committing afterwards. *)
-
-let test_a_cancelled_observer_still_empties_its_queue () =
-  with_workspace
-  @@ fun config ->
-  let heard = ref [] in
-  let cause = Failure "observer cancelled" in
-  with_observer (fun _config observation ->
-    let name = name_of observation in
-    heard := name :: !heard;
-    if String.equal name "cancelled" then raise (Eio.Cancel.Cancelled cause))
-  @@ fun () ->
-  (match commit config [ move "cancelled"; move "queued" ] with
-   | exception Eio.Cancel.Cancelled actual ->
-     Alcotest.(check bool) "the cancellation keeps its cause" true (actual == cause)
-   | failures ->
-     Alcotest.failf
-       "the observer's cancellation must escape the commit, got %d failures"
-       (List.length failures));
-  Alcotest.(check (list string))
-    "the move queued behind the cancelled one is heard before the cancellation escapes"
-    [ "cancelled"; "queued" ]
-    (List.rev !heard);
-  Alcotest.check failure_pairs "no observer failure" [] (commit config [ move "next" ]);
-  Alcotest.(check (list string))
-    "the next commit hears only its own move"
-    [ "cancelled"; "queued"; "next" ]
     (List.rev !heard)
 ;;
 
-let test_a_move_left_to_a_cancelled_fiber_is_still_observed () =
+let test_an_observer_failure_stays_out_of_the_commit () =
   with_workspace
   @@ fun config ->
   let heard = ref [] in
-  let first_heard, hear_first = Eio.Promise.create () in
-  let first_may_finish, let_first_finish = Eio.Promise.create () in
-  let cause = Failure "first observer cancelled" in
-  with_observer (fun _config observation ->
-    let name = name_of observation in
-    heard := name :: !heard;
-    if String.equal name "first"
-    then (
-      Eio.Promise.resolve hear_first ();
-      Eio.Promise.await first_may_finish;
-      raise (Eio.Cancel.Cancelled cause)))
+  with_observer (fun config observation ->
+    match name_of observation with
+    | "failing" -> failwith "observer failed"
+    | _ -> recording_observer heard config observation)
   @@ fun () ->
-  let first_cancellation = ref None in
-  Eio.Fiber.both
-    (fun () ->
-       match commit config [ move "first" ] with
-       | exception Eio.Cancel.Cancelled actual -> first_cancellation := Some actual
-       | failures ->
-         Alcotest.failf
-           "the first commit must raise its observer's cancellation, got %d failures"
-           (List.length failures))
-    (fun () ->
-       Eio.Promise.await first_heard;
-       (* The second commit leaves its move to the first fiber and returns.
-          Nobody else will commit this Task again. *)
-       Alcotest.check failure_pairs "the second commit returns at once" [] (commit config [ move "second" ]);
-       Eio.Promise.resolve let_first_finish ());
-  Alcotest.(check bool)
-    "the first commit raises its observer's cancellation"
-    true
-    (match !first_cancellation with
-     | Some actual -> actual == cause
-     | None -> false);
+  (* [commit] fails the test if the failure reaches it. *)
+  commit config [ move "failing"; move "after" ];
   Alcotest.(check (list string))
-    "the move another commit left to the cancelled fiber is still heard"
+    "the move queued after the failed one is still observed"
+    [ "after" ]
+    (List.rev !heard)
+;;
+
+(* The first commit's own move is observed fine and its fiber is never
+   cancelled. The move a second commit left to it raises a cancellation of
+   the observer's own. *)
+let test_a_cancellation_the_observer_raises_is_its_own_failure () =
+  with_workspace
+  @@ fun config ->
+  let heard = ref [] in
+  let first_started, hear_first = Eio.Promise.create () in
+  let first_may_finish, let_first_finish = Eio.Promise.create () in
+  let first_returned = ref false in
+  with_observer (fun config observation ->
+    match name_of observation with
+    | "second" -> raise (Eio.Cancel.Cancelled (Failure "the observer's own cancellation"))
+    | _ ->
+      recording_observer
+        heard
+        ~gate:(function
+          | "first" ->
+            Eio.Promise.resolve hear_first ();
+            Some first_may_finish
+          | _ -> None)
+        config
+        observation)
+  @@ fun () ->
+  with_root_switch (fun () ->
+    Eio.Fiber.both
+      (fun () ->
+         commit config [ move "first" ];
+         first_returned := true)
+      (fun () ->
+         Eio.Promise.await first_started;
+         commit config [ move "second" ];
+         Eio.Promise.resolve let_first_finish ()));
+  Alcotest.(check bool)
+    "the first commit returns: the cancellation is not its fiber's"
+    true
+    !first_returned;
+  commit config [ move "third" ];
+  Alcotest.(check (list string))
+    "the Task's next move is observed after the one whose observer raised"
+    [ "first"; "third" ]
+    (List.rev !heard)
+;;
+
+(* The first commit's fiber is cancelled for real while the move a second
+   commit left to it is being observed. *)
+let test_a_cancelled_committer_leaves_its_queue_to_the_root_switch () =
+  with_workspace
+  @@ fun config ->
+  let heard = ref [] in
+  let first_started, hear_first = Eio.Promise.create () in
+  let first_may_finish, let_first_finish = Eio.Promise.create () in
+  let second_started, hear_second = Eio.Promise.create () in
+  let second_may_finish, let_second_finish = Eio.Promise.create () in
+  with_observer
+    (recording_observer heard ~gate:(function
+       | "first" ->
+         Eio.Promise.resolve hear_first ();
+         Some first_may_finish
+       | "second" ->
+         Eio.Promise.resolve hear_second ();
+         Some second_may_finish
+       | _ -> None))
+  @@ fun () ->
+  with_root_switch (fun () ->
+    Eio.Fiber.both
+      (fun () ->
+         (match
+            Eio.Fiber.first
+              (fun () ->
+                 commit config [ move "first" ];
+                 `Returned)
+              (fun () ->
+                 Eio.Promise.await second_started;
+                 `Cancelled)
+          with
+          | `Returned -> Alcotest.fail "the first commit returned before its fiber was cancelled"
+          | `Cancelled -> ());
+         Eio.Promise.resolve let_second_finish ())
+      (fun () ->
+         Eio.Promise.await first_started;
+         commit config [ move "second" ];
+         Eio.Promise.resolve let_first_finish ()));
+  Alcotest.(check (list string))
+    "the move left to the cancelled commit is observed after its fiber was cancelled"
     [ "first"; "second" ]
+    (List.rev !heard)
+;;
+
+let test_without_a_root_switch_a_cancelled_committer_drops_what_it_did_not_observe () =
+  with_workspace
+  @@ fun config ->
+  let heard = ref [] in
+  let blocked_started, hear_blocked = Eio.Promise.create () in
+  let never, _never_resolved = Eio.Promise.create () in
+  with_observer
+    (recording_observer heard ~gate:(function
+       | "blocked" ->
+         Eio.Promise.resolve hear_blocked ();
+         Some never
+       | _ -> None))
+  @@ fun () ->
+  (match
+     Eio.Fiber.first
+       (fun () ->
+          commit config [ move "blocked"; move "queued" ];
+          `Returned)
+       (fun () ->
+          Eio.Promise.await blocked_started;
+          `Cancelled)
+   with
+   | `Returned -> Alcotest.fail "the commit returned while its observer was blocked"
+   | `Cancelled -> ());
+  commit config [ move "next" ];
+  Alcotest.(check (list string))
+    "neither move is observed, and the Task's next move does not wait behind them"
+    [ "next" ]
     (List.rev !heard)
 ;;
 
@@ -221,16 +271,16 @@ let test_an_observer_can_commit_a_move_of_the_same_task () =
   let heard = ref [] in
   with_observer (fun config observation ->
     let name = name_of observation in
-    heard := name :: !heard;
     if String.equal name "outer"
-    then
-      Alcotest.check
-        failure_pairs
-        "the nested commit takes the lock and returns at once"
+    then (
+      commit config [ move "nested" ];
+      Alcotest.(check (list string))
+        "the nested commit returns before its move is observed"
         []
-        (commit config [ move "nested" ]))
+        (List.rev !heard));
+    heard := name :: !heard)
   @@ fun () ->
-  Alcotest.check failure_pairs "no observer failure" [] (commit config [ move "outer" ]);
+  commit config [ move "outer" ];
   Alcotest.(check (list string))
     "the nested move is heard after the move whose observer committed it"
     [ "outer"; "nested" ]
@@ -263,6 +313,25 @@ let moves_heard f =
   List.rev !heard
 ;;
 
+(* Runs [f] with [hook] as the hook a cancel runs under the backlog lock,
+   then puts the previous one back. *)
+let with_cancel_hook hook f =
+  let previous = Atomic.exchange Workspace_hooks.hebbian_on_task_cancelled_fn hook in
+  Fun.protect
+    ~finally:(fun () -> Atomic.set Workspace_hooks.hebbian_on_task_cancelled_fn previous)
+    f
+;;
+
+let cancel config =
+  Workspace_task.transition_task_r
+    config
+    ~agent_name:agent
+    ~task_id
+    ~action:Masc_domain.Cancel
+    ~reason:"stopped"
+    ()
+;;
+
 let test_an_auto_started_claim_is_observed_as_claim_then_start () =
   with_workspace
   @@ fun config ->
@@ -274,50 +343,56 @@ let test_an_auto_started_claim_is_observed_as_claim_then_start () =
        accepted "claim" (Workspace_task.claim_task_r config ~agent_name:agent ~task_id ~auto_start:true ())))
 ;;
 
-let test_a_failing_observer_fails_a_transition_after_its_hooks_ran () =
+let test_a_move_is_observed_when_a_hook_after_its_commit_is_cancelled () =
+  with_workspace
+  @@ fun config ->
+  add_task config;
+  accepted "claim" (Workspace_task.claim_task_r config ~agent_name:agent ~task_id ());
+  let in_hook, enter_hook = Eio.Promise.create () in
+  with_cancel_hook (fun _config ~agent_name:_ ~active_agents:_ ->
+    Eio.Promise.resolve enter_hook ();
+    Eio.Fiber.await_cancel ())
+  @@ fun () ->
+  Alcotest.(check (list (pair string string)))
+    "the cancel move committed before the hook is observed"
+    [ "cancel", agent ]
+    (moves_heard (fun () ->
+       with_root_switch (fun () ->
+         match
+           Eio.Fiber.first
+             (fun () ->
+                ignore (cancel config);
+                `Returned)
+             (fun () ->
+                Eio.Promise.await in_hook;
+                `Cancelled)
+         with
+         | `Returned -> Alcotest.fail "the cancel returned while its hook waited"
+         | `Cancelled -> ())))
+;;
+
+let test_a_failing_observer_leaves_a_transition_accepted () =
   with_workspace
   @@ fun config ->
   add_task config;
   accepted "claim" (Workspace_task.claim_task_r config ~agent_name:agent ~task_id ());
   let cancel_hooks = ref [] in
-  let previous = Atomic.get Workspace_hooks.hebbian_on_task_cancelled_fn in
-  Atomic.set Workspace_hooks.hebbian_on_task_cancelled_fn (fun _config ~agent_name ~active_agents:_ ->
-    cancel_hooks := agent_name :: !cancel_hooks);
-  Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.hebbian_on_task_cancelled_fn previous)
+  with_cancel_hook (fun _config ~agent_name ~active_agents:_ ->
+    cancel_hooks := agent_name :: !cancel_hooks)
   @@ fun () ->
-  let cause = Failure "cancel observer failed" in
-  with_observer (fun _config _observation -> raise cause)
+  with_observer (fun _config _observation -> failwith "cancel observer failed")
   @@ fun () ->
-  (match
-     Workspace_task.transition_task_r
-       config
-       ~agent_name:agent
-       ~task_id
-       ~action:Masc_domain.Cancel
-       ~reason:"stopped"
-       ()
-   with
-   | Error (Masc_domain.System (Masc_domain.System_error.IoError detail)) ->
-     Alcotest.(check string)
-       "the observer's failure is the public result"
-       (Printexc.to_string cause)
-       detail
-   | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
-   | Ok _ -> Alcotest.fail "a failing observer must fail the transition's result");
-  Alcotest.(check (list string))
-    "the cancel hooks ran before the observer failed"
-    [ agent ]
-    !cancel_hooks
+  accepted "the transition's result" (cancel config);
+  Alcotest.(check (list string)) "the cancel hooks ran" [ agent ] !cancel_hooks
 ;;
 
-let test_a_recovery_adds_its_observer_failure_to_its_post_commit_errors () =
+let test_a_failing_observer_leaves_a_recovery_without_post_commit_errors () =
   with_workspace
   @@ fun config ->
   add_task config;
   accepted "claim" (Workspace_task.claim_task_r config ~agent_name:agent ~task_id ());
   let expected_version = (Workspace_backlog.read_backlog config).version in
-  let cause = Failure "release observer failed" in
-  with_observer (fun _config _observation -> raise cause)
+  with_observer (fun _config _observation -> failwith "release observer failed")
   @@ fun () ->
   match
     Workspace_task.recover_owned_task_to_todo_r
@@ -331,8 +406,8 @@ let test_a_recovery_adds_its_observer_failure_to_its_post_commit_errors () =
   with
   | Ok recovery ->
     Alcotest.(check (list string))
-      "the committed release reports the observer's failure"
-      [ "transition_observer: " ^ Printexc.to_string cause ]
+      "the observer's failure is not a post-commit error of the recovery"
+      []
       recovery.post_commit_errors
   | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
 ;;
@@ -505,6 +580,7 @@ let test_details_json_keeps_the_fields_and_order_its_readers_read () =
        Masc_domain.Todo)
 ;;
 
+
 let () =
   Alcotest.run
     "workspace_task_observation"
@@ -518,17 +594,21 @@ let () =
             `Quick
             test_a_second_commit_leaves_its_move_to_the_observing_fiber
         ; Alcotest.test_case
-            "a commit gets back the failure of its own move"
+            "an observer failure stays out of the commit"
             `Quick
-            test_a_commit_gets_back_the_failure_of_its_own_move
+            test_an_observer_failure_stays_out_of_the_commit
         ; Alcotest.test_case
-            "a cancelled observer still empties its queue"
+            "a cancellation the observer raises is its own failure"
             `Quick
-            test_a_cancelled_observer_still_empties_its_queue
+            test_a_cancellation_the_observer_raises_is_its_own_failure
         ; Alcotest.test_case
-            "a move left to a cancelled fiber is still observed"
+            "a cancelled committer leaves its queue to the root switch"
             `Quick
-            test_a_move_left_to_a_cancelled_fiber_is_still_observed
+            test_a_cancelled_committer_leaves_its_queue_to_the_root_switch
+        ; Alcotest.test_case
+            "without a root switch a cancelled committer drops what it did not observe"
+            `Quick
+            test_without_a_root_switch_a_cancelled_committer_drops_what_it_did_not_observe
         ; Alcotest.test_case
             "an observer can commit a move of the same Task"
             `Quick
@@ -540,13 +620,17 @@ let () =
             `Quick
             test_an_auto_started_claim_is_observed_as_claim_then_start
         ; Alcotest.test_case
-            "a failing observer fails a transition after its hooks ran"
+            "a move is observed when a hook after its commit is cancelled"
             `Quick
-            test_a_failing_observer_fails_a_transition_after_its_hooks_ran
+            test_a_move_is_observed_when_a_hook_after_its_commit_is_cancelled
         ; Alcotest.test_case
-            "a recovery adds its observer failure to its post-commit errors"
+            "a failing observer leaves a transition accepted"
             `Quick
-            test_a_recovery_adds_its_observer_failure_to_its_post_commit_errors
+            test_a_failing_observer_leaves_a_transition_accepted
+        ; Alcotest.test_case
+            "a failing observer leaves a recovery without post-commit errors"
+            `Quick
+            test_a_failing_observer_leaves_a_recovery_without_post_commit_errors
         ; Alcotest.test_case
             "an approval is observed under the producer with its authority"
             `Quick

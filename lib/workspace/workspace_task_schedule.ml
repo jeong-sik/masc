@@ -82,10 +82,10 @@ let claim_next_r
       ()
   =
   ensure_initialized config;
-  let claim_under_lock () =
+  let claim_under_lock ~record =
     try
       match read_prepared_backlog_r config with
-      | Error msg -> Ok (Claim_next_error msg, [])
+      | Error msg -> Ok (Claim_next_error msg)
       | Ok prepared ->
         let backlog = prepared.backlog in
         reconcile_agent_current_task_with_prepared_backlog config ~agent_name prepared;
@@ -114,7 +114,7 @@ let claim_next_r
           |> List.filter resolves_claimable
         in
         (match unclaimed with
-         | [] -> Ok (Claim_next_no_unclaimed, [])
+         | [] -> Ok Claim_next_no_unclaimed
          | task :: _ ->
            (* [unclaimed] admits only Todo tasks for which [resolve_claim]
               returns [Worker_claim]. The remaining arms are defensive and must
@@ -154,32 +154,31 @@ let claim_next_r
                  ~agent_name ~task_id:task.id ~status:final_status
                  ~module_name:"claim_next_r.claim")
              config new_backlog;
-           let moves =
-             Workspace_task_claim.emit_claim_side_effects
-               config
-               ~action:"claim_next"
-               ~agent_name
-               ~task_id:task.id
-               ~from_status:task.task_status
-               ~claimed_status
-               ~final_status
-               ~auto_start
-               ~activity_payload:
-                 (`Assoc
-                     [ "task_id", `String task.id
-                     ; "title", `String task.title
-                     ; "priority", `Int task.priority
-                     ])
-               ~log_label:"claim_next_log"
-               ~log_payload:
-                 (`Assoc
-                     [ "type", `String "task_claim_next"
-                     ; "agent", `String agent_name
-                     ; "task", `String task.id
-                     ; "priority", `Int task.priority
-                     ; "ts", `String now
-                     ])
-           in
+           Workspace_task_claim.emit_claim_side_effects
+             config
+             ~record
+             ~action:"claim_next"
+             ~agent_name
+             ~task_id:task.id
+             ~from_status:task.task_status
+             ~claimed_status
+             ~final_status
+             ~auto_start
+             ~activity_payload:
+               (`Assoc
+                   [ "task_id", `String task.id
+                   ; "title", `String task.title
+                   ; "priority", `Int task.priority
+                   ])
+             ~log_label:"claim_next_log"
+             ~log_payload:
+               (`Assoc
+                   [ "type", `String "task_claim_next"
+                   ; "agent", `String agent_name
+                   ; "task", `String task.id
+                   ; "priority", `Int task.priority
+                   ; "ts", `String now
+                   ]);
            let base_message =
              Printf.sprintf
                "%s auto-claimed [P%d] %s: %s"
@@ -194,19 +193,17 @@ let claim_next_r
              else base_message
            in
            Ok
-             ( Claim_next_claimed
-                 { task_id = task.id
-                 ; title = task.title
-                 ; priority = task.priority
-                 ; message
-                 }
-             , moves ))
+             (Claim_next_claimed
+                { task_id = task.id
+                ; title = task.title
+                ; priority = task.priority
+                ; message
+                }))
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
-    | e -> Ok (Claim_next_error (Printexc.to_string e), [])
+    | e -> Ok (Claim_next_error (Printexc.to_string e))
   in
   match Workspace_task_observation.with_backlog_lock config claim_under_lock with
-  (* An observer failure is logged where it ran; the committed claim stands. *)
-  | Ok (result, _observer_failures) -> result
+  | Ok result -> result
   | Error err -> Claim_next_error (Masc_domain.masc_error_to_string err)
 ;;

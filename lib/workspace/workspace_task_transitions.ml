@@ -197,7 +197,7 @@ let perform_task_transition
     | Ok _, Ok _ -> Ok ()
   in
   let transaction =
-    Workspace_task_observation.with_backlog_lock config (fun () ->
+    Workspace_task_observation.with_backlog_lock config (fun ~record ->
     try
       match read_backlog_r config with
       | Error msg -> Error (Masc_domain.System (Masc_domain.System_error.IoError msg))
@@ -249,7 +249,7 @@ let perform_task_transition
         | Observe_shutdown_receipt task_id ->
           Ok (Transaction.Noop
             { result = Ok { message = task_id ^ " shutdown release already receipted"; noop = true }
-            ; task_id; backlog_version = backlog.version }, [])
+            ; task_id; backlog_version = backlog.version })
         | Continue_transition handoff_context ->
         let projection_owner =
           match request with
@@ -459,7 +459,7 @@ let perform_task_transition
                   task_id
                   (task_status_to_string task.task_status)
             ; noop = true
-            }; task_id; backlog_version = backlog.version }, [])
+            }; task_id; backlog_version = backlog.version })
         end
         else (
           let backlog_update =
@@ -574,20 +574,19 @@ let perform_task_transition
               | Masc_domain.Release
               | Masc_domain.Submit_for_verification -> None)
           in
-          let moved =
-            Workspace_hooks.Task_moved
-              { task_id
-              ; agent_name
-              ; action
-              ; from_status = task.task_status
-              ; to_status = new_status
-              ; notes = (if notes = "" then None else Some notes)
-              ; reason = (if reason = "" then None else Some reason)
-              ; handoff = backlog_update.persisted_handoff_context
-              ; duration_ms
-              ; authority = None
-              }
-          in
+          record
+            (Workspace_hooks.Task_moved
+               { task_id
+               ; agent_name
+               ; action
+               ; from_status = task.task_status
+               ; to_status = new_status
+               ; notes = (if notes = "" then None else Some notes)
+               ; reason = (if reason = "" then None else Some reason)
+               ; handoff = backlog_update.persisted_handoff_context
+               ; duration_ms
+               ; authority = None
+               });
           (* A projection error changes the public result, not the committed
              submission or terminal snapshot. Cancellation still escapes. *)
           let result =
@@ -760,8 +759,7 @@ let perform_task_transition
               Error (Masc_domain.System (Masc_domain.System_error.IoError (Printexc.to_string e)))
           in
           Ok (Transaction.Committed { submission; terminal; system_broadcast
-            ; execution = { result; task_id; backlog_version = persistence.committed_revision } },
-              [ moved ]))
+            ; execution = { result; task_id; backlog_version = persistence.committed_revision } }))
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | e ->
@@ -769,21 +767,8 @@ let perform_task_transition
   in
   match transaction with
   | Error _ as error -> error
-  (* A no-op commits no move, so it has no observer failure to report. *)
-  | Ok (Transaction.Noop execution, _no_failures) -> Ok execution
-  | Ok (Transaction.Committed { submission; terminal; system_broadcast; execution },
-        observer_failures) ->
-    (* The observer ran after the backlog lock was released. Its failure
-       changes the public result the way a projection error does; the
-       committed move, its broadcast and terminal delivery below still run. *)
-    let execution =
-      match execution.result, observer_failures with
-      | Ok _, { Workspace_task_observation.detail; _ } :: _ ->
-        { execution with
-          result = Error (Masc_domain.System (Masc_domain.System_error.IoError detail))
-        }
-      | Ok _, [] | Error _, _ -> execution
-    in
+  | Ok (Transaction.Noop execution) -> Ok execution
+  | Ok (Transaction.Committed { submission; terminal; system_broadcast; execution }) ->
     (* System records retain their explicit mention semantics, so broadcast
        delivery may acquire intake too. Keep the original broadcast -> terminal
        order after releasing backlog, using only the captured commit. *)
@@ -964,7 +949,7 @@ let commit_verdict_r
         (Printexc.to_string exn)
   in
   let committed_result =
-    Workspace_task_observation.with_backlog_lock config (fun () ->
+    Workspace_task_observation.with_backlog_lock config (fun ~record ->
       try
         match read_backlog_r config with
         | Error msg -> Error (Masc_domain.System (Masc_domain.System_error.IoError msg))
@@ -1108,6 +1093,33 @@ let commit_verdict_r
              in
              (* [write_backlog] stamps version/last_updated at the commit point. *)
              write_backlog config new_backlog;
+             (* Only an approval is a Task move for the observer; the
+                patchbay hears a rejection as a verdict
+                ([verification_notify_verdict_fn]). The move is told under
+                the producer — never the authority, which is not an agent and
+                owns no task; the authority rides along. *)
+             (match new_status with
+              | Masc_domain.Done { assignee; _ } ->
+                record
+                  (Workspace_hooks.Task_moved
+                     { task_id
+                     ; agent_name = assignee
+                     ; action = Masc_domain.Done_action
+                     ; from_status = task.task_status
+                     ; to_status = new_status
+                     ; notes = (if notes = "" then None else Some notes)
+                     ; reason = None
+                       (* An approval leaves the producer's handoff where it is. *)
+                     ; handoff = None
+                     ; duration_ms =
+                         task_duration_ms_since ~now:(Time_compat.now ()) task.task_status
+                     ; authority = Some authority
+                     })
+              | Masc_domain.Todo
+              | Masc_domain.Claimed _
+              | Masc_domain.InProgress _
+              | Masc_domain.AwaitingVerification _
+              | Masc_domain.Cancelled _ -> ());
              run_post_commit ~authority_actor "producer_task_binding" (fun () ->
                match decided.Workspace_task_lifecycle.decision.set_current with
                | Some rejected_task ->
@@ -1131,48 +1143,18 @@ let commit_verdict_r
                    ~task_id
                    ~status:new_status
                    ~module_name:"commit_verdict_r");
-             (* Only an approval is a Task move for the observer; the
-                patchbay hears a rejection as a verdict
-                ([verification_notify_verdict_fn]). The move is told under
-                the producer — never the authority, which is not an agent and
-                owns no task; the authority rides along. *)
-             let moves =
-               match new_status with
-               | Masc_domain.Done { assignee; _ } ->
-                 [ Workspace_hooks.Task_moved
-                     { task_id
-                     ; agent_name = assignee
-                     ; action = Masc_domain.Done_action
-                     ; from_status = task.task_status
-                     ; to_status = new_status
-                     ; notes = (if notes = "" then None else Some notes)
-                     ; reason = None
-                       (* An approval leaves the producer's handoff where it is. *)
-                     ; handoff = None
-                     ; duration_ms =
-                         task_duration_ms_since ~now:(Time_compat.now ()) task.task_status
-                     ; authority = Some authority
-                     }
-                 ]
-               | Masc_domain.Todo
-               | Masc_domain.Claimed _
-               | Masc_domain.InProgress _
-               | Masc_domain.AwaitingVerification _
-               | Masc_domain.Cancelled _ -> []
-             in
              Ok
-               ( ( task
-                 , committed_task
-                 , new_status
-                 , authority
-                 , authority_kind
-                 , authority_actor
-                 , authority_actor_kind
-                 , producer
-                 , verification_id
-                 , now
-                 , replaced_unreadable_handoff_fields )
-               , moves ))
+               ( task
+               , committed_task
+               , new_status
+               , authority
+               , authority_kind
+               , authority_actor
+               , authority_actor_kind
+               , producer
+               , verification_id
+               , now
+               , replaced_unreadable_handoff_fields ))
       with
       | Eio.Cancel.Cancelled _ as e -> raise e
       | e ->
@@ -1180,21 +1162,18 @@ let commit_verdict_r
   in
   match committed_result with
   | Error _ as error -> error
-  (* An observer failure is logged where it ran; the committed verdict
-     stands, as with every other post-commit projection here. *)
   | Ok
-      ( ( task
-        , committed_task
-        , new_status
-        , authority
-        , authority_kind
-        , authority_actor
-        , authority_actor_kind
-        , producer
-        , verification_id
-        , now
-        , replaced_unreadable_handoff_fields )
-      , _observer_failures ) ->
+      ( task
+      , committed_task
+      , new_status
+      , authority
+      , authority_kind
+      , authority_actor
+      , authority_actor_kind
+      , producer
+      , verification_id
+      , now
+      , replaced_unreadable_handoff_fields ) ->
     (* The backlog acquisition has ended. Run cross-subsystem projections and
        terminal reconciliation outside [backlog.json.lock] so Board writes,
        intake hooks, and notifications cannot deadlock or starve the backlog

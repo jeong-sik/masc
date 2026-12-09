@@ -4036,6 +4036,7 @@
  (libraries alcotest masc))
 
 (include stanzas/test_graphql_keeper_tool_approvals.inc)
+(include stanzas/test_graphql_query_limits.inc)
 
 (include stanzas/test_tui_graphql_keeper_tool_approvals.inc)
 

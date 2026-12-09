@@ -12,7 +12,8 @@
     [resolve_current_binding],
     [assertion_kind_to_string], plus per-tool handlers
     ([handle_status], [handle_check], [handle_heartbeat]).
-    All consumed only inside {!dispatch}'s pipeline. *)
+    All consumed only inside the pipeline of the dispatch entries
+    ({!dispatch_for_credential}, {!dispatch_for_keeper}). *)
 
 (** {1 Context} *)
 

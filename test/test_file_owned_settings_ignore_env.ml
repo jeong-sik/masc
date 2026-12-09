@@ -694,6 +694,98 @@ let test_the_muse_permission_profile_comes_from_the_file () =
     (Result.is_error (host_settings ()))
 ;;
 
+(* The staged settings file is written once the links are placed, so a disk
+   that refuses the write is the first failure a host start can meet after
+   files of its own exist. The probe is this executable again, started under
+   [ulimit -f 0]. The runtime words a refused write without a file name, so
+   the probe first reads that wording from a write of its own and then looks
+   for it in the error. The failure has to be that write, so the probe ends
+   badly on any other outcome. *)
+let staged_write_probe_flag = "--staged-write-probe"
+
+(* The runtime's wording for a write the file size limit refuses. The flush
+   is explicit: [Out_channel.with_open_gen] closes with [close_out_noerr],
+   which keeps quiet about a flush that fails. An empty answer means the
+   limit refused nothing. *)
+let refusal_wording path =
+  match
+    Out_channel.with_open_gen
+      [ Open_wronly; Open_creat; Open_excl; Open_binary ]
+      0o600
+      path
+      (fun channel ->
+        Out_channel.output_string channel "x";
+        Out_channel.flush channel)
+  with
+  | () -> ""
+  | exception Sys_error message -> message
+;;
+
+let staged_write_probe operator_home home =
+  (* Past the limit the kernel also sends SIGXFSZ, which ends the process
+     unless it is ignored. *)
+  Sys.set_signal Sys.sigxfsz Sys.Signal_ignore;
+  let report outcome detail =
+    Printf.eprintf "staged write probe: %s%s%s\n" outcome
+      (if String.equal detail "" then "" else ": ")
+      detail;
+    exit 3
+  in
+  let probe = Filename.concat home "staged-write-probe" in
+  let refused = refusal_wording probe in
+  (try Unix.unlink probe with Unix.Unix_error _ -> ());
+  if String.equal refused "" then
+    report "the file size limit refused no write of the probe's own" "";
+  match Runtime_muse_home.operator_sign_in ~env:[| "HOME=" ^ operator_home |] with
+  | Error detail -> report "the operator's sign-in was not found" detail
+  | Ok sign_in ->
+    (match Runtime_muse_home.prepare ~home sign_in with
+     | Ok () -> report "prepare succeeded under a zero file size limit" ""
+     | Error detail when mentions ~affix:refused detail ->
+       Printf.printf "staged write probe: %s\n" detail;
+       exit 0
+     | Error detail -> report "prepare failed somewhere else" detail)
+;;
+
+let staged_settings_files folder =
+  Sys.readdir folder |> Array.to_list |> List.sort String.compare
+  |> List.filter (fun name -> mentions ~affix:".masc-settings-" name)
+;;
+
+(* A write that fails after the staged settings file exists takes that file
+   away again, so the Muse host HOME is left without it. Without the removal
+   the empty staged file stays next to where settings.json was to be. *)
+let test_a_failed_write_takes_its_staged_file_away () =
+  let operator_home = Filename.temp_dir "masc-muse-operator" "" in
+  let home = Filename.temp_dir "masc-muse-host-home" "" in
+  Fun.protect
+    ~finally:(fun () ->
+      Fs_compat.remove_tree operator_home;
+      Fs_compat.remove_tree home;
+      Config_boot_overrides.reset_for_tests ())
+    @@ fun () ->
+  let script =
+    Printf.sprintf
+      "set +o posix && builtin ulimit -S -f 0 && exec %s %s %s %s"
+      (Filename.quote (Unix.realpath Sys.executable_name))
+      staged_write_probe_flag
+      (Filename.quote operator_home)
+      (Filename.quote home)
+  in
+  (match Unix.system ("/bin/bash -c " ^ Filename.quote script) with
+   | Unix.WEXITED 0 -> ()
+   | Unix.WEXITED code -> failf "the staged write probe exited with %d" code
+   | Unix.WSIGNALED signal | Unix.WSTOPPED signal ->
+     failf "the staged write probe got signal %d" signal);
+  let folder = Filename.concat home ".config/muse" in
+  check bool "the settings folder was prepared up to the write" true
+    (Sys.file_exists folder);
+  check bool "no settings file was written" false
+    (Sys.file_exists (Filename.concat folder "settings.json"));
+  check (list string) "the staged settings file was taken away" []
+    (staged_settings_files folder)
+;;
+
 let test_a_declared_name_answers_from_the_file_only () =
   match file_owned_rows with
   | [] -> fail "the registry has no file-owned row"
@@ -723,7 +815,7 @@ let test_a_name_that_is_not_declared_still_reads_the_environment () =
   Config_boot_overrides.reset_for_tests ()
 ;;
 
-let () =
+let tests () =
   run
     "File_owned_settings_ignore_env"
     [ ( "file_owned"
@@ -757,10 +849,19 @@ let () =
             test_the_process_memory_log_settings_come_from_the_file
         ; test_case "the Muse permission profile comes from the file" `Quick
             test_the_muse_permission_profile_comes_from_the_file
+        ; test_case "a failed write takes its staged settings file away" `Quick
+            test_a_failed_write_takes_its_staged_file_away
         ; test_case "a declared name answers from the file only" `Quick
             test_a_declared_name_answers_from_the_file_only
         ; test_case "a name that is not declared still reads the environment" `Quick
             test_a_name_that_is_not_declared_still_reads_the_environment
         ] )
     ]
+;;
+
+let () =
+  match Sys.argv with
+  | [| _; flag; operator_home; home |] when String.equal flag staged_write_probe_flag ->
+    staged_write_probe operator_home home
+  | _ -> tests ()
 ;;

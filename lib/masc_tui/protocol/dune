@@ -232,3 +232,15 @@
  (deps setup_inventory_graphql.atd)
  (action
   (run atdgen -j -j-std %{deps})))
+
+(rule
+ (targets tui_preferences_graphql_t.ml tui_preferences_graphql_t.mli)
+ (deps tui_preferences_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets tui_preferences_graphql_j.ml tui_preferences_graphql_j.mli)
+ (deps tui_preferences_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

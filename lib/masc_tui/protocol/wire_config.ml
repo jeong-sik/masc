@@ -10,6 +10,7 @@ type config_target =
   | Target_keeper_create
 
 let tui_preferences_path = "/api/v1/tui/preferences"
+let tui_preferences_read_path = Tui_preferences_graphql_query.get_path
 
 let config_schema_path = function
   | Target_runtime -> "/api/v1/config/schema?target=runtime"
@@ -39,35 +40,55 @@ type tui_preference_change =
   | Pref_board_sort of string
   | Pref_chat_visited of string
 
+let nonblank_preference = function
+  | None -> None
+  | Some raw ->
+      let trimmed = String.trim raw in
+      if String.equal trimmed "" then None else Some trimmed
+
 let decode_tui_preferences json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* theme = optional_nonblank_string body "theme" in
-  let* language = decode_optional_enum ~field:"language" Say.lang_of_code body in
-  let* board_sort = optional_nonblank_string body "board_sort" in
-  let* reduce_motion = optional_bool_field body "reduce_motion" in
-  let* hints_visible = optional_bool_field body "hints_visible" in
-  let* coalesce_queued_input =
-    optional_bool_field body "coalesce_queued_input"
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Tui_preferences_graphql_t.query_root) =
+    try
+      Ok
+        (Tui_preferences_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("tuiPreferences GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("tuiPreferences GraphQL JSON error: " ^ msg)
   in
-  let* send_on_stop = optional_bool_field body "send_on_stop" in
-  let* audio_input_device = optional_nonblank_string body "audio_input_device" in
-  let* pele_timeout_s = optional_finite_float body "pele_timeout_s" in
+  let row = root.Tui_preferences_graphql_t.tui_preferences in
+  (* [language] is the word stored in runtime.toml; one this build does not
+     know is an error, not a default. *)
+  let* language =
+    match nonblank_preference row.Tui_preferences_graphql_t.language with
+    | None -> Ok None
+    | Some word -> (
+        match Say.lang_of_code word with
+        | Some lang -> Ok (Some lang)
+        | None -> Error (Printf.sprintf "unknown language value %S" word))
+  in
   let* () =
-    match pele_timeout_s with
-    | Some seconds when seconds < 0.0 -> Error "pele_timeout_s must be nonnegative"
+    match row.Tui_preferences_graphql_t.pele_timeout_s with
+    | Some seconds when seconds < 0.0 ->
+        Error "pele_timeout_s must be nonnegative"
     | Some _ | None -> Ok ()
   in
   Ok
     {
-      theme;
+      theme = nonblank_preference row.Tui_preferences_graphql_t.theme;
       language;
-      board_sort;
-      reduce_motion;
-      hints_visible;
-      coalesce_queued_input;
-      send_on_stop;
-      audio_input_device;
-      pele_timeout_s;
+      board_sort = nonblank_preference row.Tui_preferences_graphql_t.board_sort;
+      reduce_motion = row.Tui_preferences_graphql_t.reduce_motion;
+      hints_visible = row.Tui_preferences_graphql_t.hints_visible;
+      coalesce_queued_input =
+        row.Tui_preferences_graphql_t.coalesce_queued_input;
+      send_on_stop = row.Tui_preferences_graphql_t.send_on_stop;
+      audio_input_device =
+        nonblank_preference row.Tui_preferences_graphql_t.audio_input_device;
+      pele_timeout_s = row.Tui_preferences_graphql_t.pele_timeout_s;
     }
 
 let encode_tui_preference_change = function

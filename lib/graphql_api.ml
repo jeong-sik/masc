@@ -85,6 +85,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "setupInventory", Masc_domain.CanAdmin)
   ; ("Query", "tasks", Masc_domain.CanReadState)
   ; ("Query", "repositoryPulls", Masc_domain.CanReadState)
+  ; ("Query", "tuiPreferences", Masc_domain.CanReadState)
   ; ("Query", "patchbay", Masc_domain.CanReadState)
   ; ("Query", "patchbayDock", Masc_domain.CanBroadcast)
   ; ("Query", "patchbayDockTargets", Masc_domain.CanBroadcast)
@@ -9644,6 +9645,51 @@ let harness_verdict_connection_typ =
        scan window."
     harness_verdict_row_typ
 
+(* What a terminal reader starts with, from the [tui] table of runtime.toml. Only
+   the settings the TUI reads are exposed; [language] is the stored word and the
+   reader reports one it does not know. *)
+let tui_preferences_typ =
+  Schema.obj "TuiPreferences"
+    ~fields:
+      [ Schema.field "theme"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Tui_preference.settings) -> s.theme)
+      ; Schema.field "language"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Tui_preference.settings) -> s.language)
+      ; Schema.field "boardSort"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Tui_preference.settings) -> s.board_sort)
+      ; Schema.field "reduceMotion"
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Tui_preference.settings) -> s.reduce_motion)
+      ; Schema.field "hintsVisible"
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Tui_preference.settings) -> s.hints_visible)
+      ; Schema.field "coalesceQueuedInput"
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Tui_preference.settings) ->
+            s.coalesce_queued_input)
+      ; Schema.field "sendOnStop"
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Tui_preference.settings) -> s.send_on_stop)
+      ; Schema.field "audioInputDevice"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Tui_preference.settings) -> s.audio_input_device)
+      ; Schema.field "peleTimeoutS"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Tui_preference.settings) -> s.pele_timeout_s)
+      ]
+
 let harness_health_snapshot_typ =
   Schema.obj "HarnessHealthSnapshot"
     ~fields:
@@ -10619,6 +10665,21 @@ let schema : ctx Schema.schema =
                    ~window_minutes:
                      (gate_tool_events_window_minutes window_minutes)
                    ()))
+    ; Schema.io_field "tuiPreferences"
+        ~typ:(Schema.non_null tui_preferences_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"tuiPreferences" with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (* Reads runtime.toml. *)
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  Ok
+                    (Tui_preference.read_settings
+                       ~path:
+                         (Config_dir_resolver.runtime_toml_path_for_base_path
+                            ~base_path))))
     ; Schema.io_field "tasks"
         ~typ:(Schema.non_null tasks_result_typ)
         ~args:Arg.[]

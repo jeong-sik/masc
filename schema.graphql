@@ -1946,6 +1946,7 @@ type Query {
   setupInventory: SetupInventory!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!
+  tuiPreferences: TuiPreferences!
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
   patchbay: PatchbaySnapshot!
@@ -2397,6 +2398,18 @@ type TasksSnapshot {
   currentTasks: [Task!]!
   backlog: TaskBacklogCounts!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
+}
+
+type TuiPreferences {
+  theme: String
+  language: String
+  boardSort: String
+  reduceMotion: Boolean
+  hintsVisible: Boolean
+  coalesceQueuedInput: Boolean
+  sendOnStop: Boolean
+  audioInputDevice: String
+  peleTimeoutS: Float
 }
 
 enum TurnInputProvenance {

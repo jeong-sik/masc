@@ -194,6 +194,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiSetupInventoryQuery",
         description="setupInventory",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/tui_preferences_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/tui_preferences_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/tui_preferences_graphql_query.ml",
+        operation_name="TuiPreferencesQuery",
+        description="tuiPreferences",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

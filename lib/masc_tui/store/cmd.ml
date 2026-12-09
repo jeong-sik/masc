@@ -917,7 +917,7 @@ let get_request_path = function
   | Get_system_logs { limit; level } ->
       let level = Option.map Wire_infra.log_level_to_string level in
       Wire_infra.system_logs_path ?limit ?level ()
-  | Get_tui_preferences -> Wire_config.tui_preferences_path
+  | Get_tui_preferences -> Wire_config.tui_preferences_read_path
   | Get_config_schema target -> Wire_config.config_schema_path target
   | Get_fusion_run_detail { run_id } ->
       Wire_runtime.fusion_run_detail_path ~run_id

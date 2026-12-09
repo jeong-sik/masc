@@ -695,96 +695,6 @@ let carry_refs_pointers entry =
           if rendered = [] then ""
           else Printf.sprintf " refs:[%s]" (String.concat "; " rendered))
 
-let enqueue_carry_wake ~(config : Workspace.config) ~now ~keeper_name entry =
-  let cable_id = carry_field_string entry "cable_id" in
-  let event_id = carry_field_string entry "event_id" in
-  match (cable_id, event_id) with
-  | Some cable_id, Some event_id ->
-      let source = Option.value ~default:"" (carry_field_string entry "source") in
-      let subject_key =
-        Option.value ~default:"" (carry_field_string entry "subject_key")
-      in
-      let fact = Option.value ~default:"" (carry_field_string entry "fact") in
-      let digest =
-        Option.value ~default:"" (carry_field_string entry "revision_digest")
-      in
-      let title = Printf.sprintf "Patchbay signal: %s (%s) carry" cable_id fact in
-      let message =
-        Printf.sprintf
-          "Patchbay cable %s routed %s from %s for subject %s (event_id=%s, \
-           digest=%s)%s."
-          cable_id fact source subject_key event_id digest
-          (carry_refs_pointers entry)
-      in
-      (match build_wake_payload_parts ~keeper_name ~title ~message with
-      | Error detail ->
-          Log.Keeper.warn
-            "patchbay_runtime: invalid carry wake payload keeper=%s cable=%s: \
-             %s"
-            keeper_name cable_id detail;
-          false
-      | Ok payload ->
-          let actor : Schedule_domain.actor =
-            {
-              id = "patchbay:" ^ cable_id;
-              kind = Schedule_domain.System;
-              display_name = Some "Patchbay Runtime";
-            }
-          in
-          let schedule_id =
-            schedule_id_for_wake ~keeper_name ~cable_id ~event_id ~due_at:now
-          in
-          let runner_tick_sec =
-            Env_config_runtime_services.ScheduleRunner.interval_sec
-          in
-          let create_fn () =
-            Schedule_service.create config ~now ~runner_tick_sec ~schedule_id
-              ~requested_at:now ~requested_by:actor ~scheduled_by:actor
-              ~due_at:now ~payload ~source:Schedule_domain.System_request
-              ~recurrence:Schedule_domain.One_shot ()
-          in
-          (match
-             Keeper_schedule_creation_admission.run config ~keeper_name create_fn
-           with
-          | Ok (_ : Schedule_domain.schedule_request) -> true
-          | Error ((Schedule_service.Store_error store_err) as err) -> (
-              match store_err with
-              | Schedule_store.Schedule_already_exists -> true
-              | Schedule_store.Schedule_not_found
-              | Schedule_store.Not_schedule_owner _
-              | Schedule_store.Invalid_initial_status _
-              | Schedule_store.Transition_refused _
-              | Schedule_store.Changed_due_already_past _
-              | Schedule_store.Interval_below_runner_tick _
-              | Schedule_store.Expiry_before_reachable_due _
-              | Schedule_store.Running_wake_absent _
-              | Schedule_store.Running_wake_settled _
-              | Schedule_store.Schedule_not_due_candidate
-              | Schedule_store.Running_attempt_superseded _
-              | Schedule_store.Running_attempt_unavailable _
-              | Schedule_store.Stale_instance _
-              | Schedule_store.Queued_wake_withdrawal_failed _
-              | Schedule_store.Persistence_failed _
-              | Schedule_store.Primary_ledger_unavailable _
-              | Schedule_store.Corrupt_ledger _ ->
-                  Log.Keeper.warn
-                    "patchbay_runtime: carry wake schedule failed keeper=%s \
-                     cable=%s schedule_id=%s: %s"
-                    keeper_name cable_id schedule_id
-                    (Schedule_service.service_error_to_string err);
-                  false)
-          | Error
-              (( Schedule_service.Invalid_request _
-               | Schedule_service.Creation_rejected _
-               | Schedule_service.Due_already_past _ ) as err) ->
-              Log.Keeper.warn
-                "patchbay_runtime: carry wake schedule failed keeper=%s \
-                 cable=%s schedule_id=%s: %s"
-                keeper_name cable_id schedule_id
-                (Schedule_service.service_error_to_string err);
-              false))
-  | _ -> false
-
 let read_carry_items ~path =
   match read_regular_file path with
   | Absent -> Error "absent"
@@ -816,100 +726,100 @@ let save_carry_items ~path ~keeper_name items =
   Fs_compat.save_file_atomic_strict path
     (Yojson.Safe.pretty_to_string doc ^ "\n")
 
-let deliver_carry_receipts ~(config : Workspace.config) ~keeper_name
-    ~turn_completed ~now =
+let carry_presented : (string, (string * string) list) Hashtbl.t =
+  Hashtbl.create 16
+
+let carry_entry_key entry =
+  match
+    ( carry_field_string entry "cable_id"
+    , carry_field_string entry "event_id" )
+  with
+  | Some cable_id, Some event_id -> Some (cable_id, event_id)
+  | _ -> None
+
+let carry_context_text ~(config : Workspace.config) ~keeper_name =
   let config_root = config_root_of config in
   match carry_file_path ~config_root ~keeper_name with
-  | Error _ -> ()
+  | Error _ -> ""
   | Ok path -> (
-      let time_value =
-        if Float.is_finite now then `Float now else `Null
-      in
-      let pending_entries = ref [] in
-      let phase_a () =
+      match
         with_durable_path_lock ~dir:(carry_dir_path ~config_root) ~path
-          (fun () ->
-            match read_carry_items ~path with
-            | Error "absent" -> Ok ()
-            | Error detail -> Error detail
-            | Ok items ->
-                let changed = ref false in
-                let items =
-                  List.map
-                    (fun entry ->
-                      if carry_field_present entry "consumed_at" then entry
-                      else if carry_field_present entry "delivered_at" then (
+          (fun () -> read_carry_items ~path)
+      with
+      | Error _ -> ""
+      | Ok items ->
+          let pending =
+            List.filter
+              (fun entry -> not (carry_field_present entry "consumed_at"))
+              items
+          in
+          (match pending with
+           | [] -> ""
+           | _ ->
+               Hashtbl.replace carry_presented keeper_name
+                 (List.filter_map carry_entry_key pending);
+               let lines =
+                 List.map
+                   (fun entry ->
+                     Printf.sprintf
+                       "cable %s from %s%s"
+                       (Option.value
+                          ~default:"?"
+                          (carry_field_string entry "cable_id"))
+                       (Option.value
+                          ~default:"?"
+                          (carry_field_string entry "source"))
+                       (carry_refs_pointers entry))
+                   pending
+               in
+               "--- Patchbay carry ---\n" ^ String.concat "\n" lines))
+
+let settle_carry_presented ~(config : Workspace.config) ~keeper_name
+    ~turn_completed ~now =
+  let presented =
+    match Hashtbl.find_opt carry_presented keeper_name with
+    | Some keys -> keys
+    | None -> []
+  in
+  Hashtbl.remove carry_presented keeper_name;
+  if turn_completed && presented <> [] then begin
+    let config_root = config_root_of config in
+    match carry_file_path ~config_root ~keeper_name with
+    | Error _ -> ()
+    | Ok path ->
+        let time_value =
+          if Float.is_finite now then `Float now else `Null
+        in
+        let body () =
+          match read_carry_items ~path with
+          | Error _ -> Ok ()
+          | Ok items ->
+              let changed = ref false in
+              let items =
+                List.map
+                  (fun entry ->
+                    match carry_entry_key entry with
+                    | Some key
+                      when List.mem key presented
+                           && not (carry_field_present entry "consumed_at") ->
                         changed := true;
-                        if turn_completed then
-                          carry_assoc_set
-                            (carry_assoc_remove entry "delivered_at")
-                            "consumed_at" time_value
-                        else carry_assoc_remove entry "delivered_at")
-                      else (
-                        if turn_completed then
-                          pending_entries := entry :: !pending_entries;
-                        entry))
-                    items
-                in
-                if !changed then save_carry_items ~path ~keeper_name items
-                else Ok ())
-      in
-      (match phase_a () with
-      | Error detail ->
-          Log.Keeper.warn
-            "patchbay_runtime: carry delivery phase failed keeper=%s: %s"
-            keeper_name detail
-      | Ok () ->
-          if turn_completed && !pending_entries <> [] then begin
-            let delivered_keys =
-              List.filter_map
-                (fun entry ->
-                  if enqueue_carry_wake ~config ~now ~keeper_name entry then
-                    match
-                      ( carry_field_string entry "cable_id"
-                      , carry_field_string entry "event_id" )
-                    with
-                    | Some c, Some e -> Some (c, e)
-                    | _ -> None
-                  else None)
-                !pending_entries
-            in
-            if delivered_keys <> [] then
-              let phase_b () =
-                with_durable_path_lock ~dir:(carry_dir_path ~config_root) ~path
-                  (fun () ->
-                    match read_carry_items ~path with
-                    | Error _ -> Ok ()
-                    | Ok items ->
-                        let items =
-                          List.map
-                            (fun entry ->
-                              let key_matches =
-                                match
-                                  ( carry_field_string entry "cable_id"
-                                  , carry_field_string entry "event_id" )
-                                with
-                                | Some c, Some e -> List.mem (c, e) delivered_keys
-                                | _ -> false
-                              in
-                              if
-                                (not (carry_field_present entry "consumed_at"))
-                                && key_matches
-                              then
-                                carry_assoc_set entry "delivered_at" time_value
-                              else entry)
-                            items
-                        in
-                        save_carry_items ~path ~keeper_name items)
+                        carry_assoc_set entry "consumed_at" time_value
+                    | _ -> entry)
+                  items
               in
-              (match phase_b () with
-              | Ok () -> ()
-              | Error detail ->
-                  Log.Keeper.warn
-                    "patchbay_runtime: carry delivery mark failed keeper=%s: \
-                     %s"
-                    keeper_name detail)
-          end))
+              if !changed then save_carry_items ~path ~keeper_name items
+              else Ok ()
+        in
+        (match
+           with_durable_path_lock ~dir:(carry_dir_path ~config_root) ~path body
+         with
+        | Ok () -> ()
+        | Error detail ->
+            Log.Keeper.warn
+              "patchbay_runtime: carry settle failed keeper=%s: %s"
+              keeper_name detail)
+  end
+;;
 
 let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
     ~cable_id =
@@ -1545,13 +1455,13 @@ let on_keeper_turn_finished ~base_path ~keeper_name ~turn_completed =
               |> Patchbay_producer.envelope
               |> emit_best_effort ~label:"turn_closed" ~config;
               (try
-                 deliver_carry_receipts ~config ~keeper_name ~turn_completed
+                 settle_carry_presented ~config ~keeper_name ~turn_completed
                    ~now:(Time_compat.now ())
                with
               | Eio.Cancel.Cancelled _ as exn -> raise exn
               | exn ->
                   Log.Keeper.warn
-                    "patchbay_runtime: carry delivery raised keeper=%s: %s"
+                    "patchbay_runtime: carry settle raised keeper=%s: %s"
                     keeper_name (Printexc.to_string exn));
               try on_keeper_idle ~config ~keeper_name () with
               | Eio.Cancel.Cancelled _ as exn -> raise exn

@@ -766,6 +766,18 @@ let run_keeper_invocation_turn_admitted_inner
                           ""))
                 | Some false | None -> ""
               in
+              let carry_text =
+                Cancel_safe.protect
+                  ~on_exn:(fun exn ->
+                    Log.Keeper.warn
+                      "%s: carry context render failed: %s"
+                      meta.name (Printexc.to_string exn);
+                    "")
+                  (fun () ->
+                    Patchbay_runtime.carry_context_text
+                      ~config:ctx.config
+                      ~keeper_name:meta.name)
+              in
               let prepared_context =
                 Keeper_direct_turn_context.prepare
                   ~direct_input_source
@@ -780,7 +792,8 @@ let run_keeper_invocation_turn_admitted_inner
                   ~recent_direct_conversation_text
                   ~worktree_text
                   ~telemetry_feedback_text
-                  ~turn_instructions_text ()
+                  ~turn_instructions_text
+                  ~carry_text ()
               in
               (* The system prompt is the base prompt [Keeper_run_context]
                  built, shared with autonomous turns. Channel-specific input

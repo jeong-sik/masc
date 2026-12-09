@@ -304,7 +304,8 @@ let schedule_count config = List.length (read_schedules config)
 
 (* Runs [f] with the runtime installed for [config] and an Eio root switch, so
    a finished turn's routing runs, and returns once that routing finished.
-   Puts the hooks and the Eio context back. *)
+   Puts back the Eio context, and the hooks as [install] left them: the
+   runtime stays installed for the rest of this executable. *)
 let with_installed_runtime ~config f =
   let eio_snap = Eio_context.snapshot_state () in
   let saved_task = ref None in
@@ -1157,7 +1158,12 @@ let () =
             test_turn_tick_boundary_and_carry_path
         ] )
     ; ( "routing"
-      , [ Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"
+      , [ (* [install] chains the hooks once per process. This case checks that
+             chaining, so it runs before any other case installs. *)
+          Alcotest.test_case
+            "install chains hooks, deduplicates task digests, ignores Deferred"
+            `Quick test_install_chains_prior_task_transition_hook
+        ; Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"
             `Quick test_emit_trigger_wake_modes_and_persistence
         ; Alcotest.test_case "carry: four receipts ride one turn, no schedule"
             `Quick test_carry_receipts_ride_one_turn
@@ -1189,9 +1195,6 @@ let () =
             `Quick test_corrupt_state_refused_without_overwrite
         ; Alcotest.test_case "concurrent Eio fibers serialize without deadlock"
             `Quick test_concurrent_emit_trigger_fibers
-        ; Alcotest.test_case
-            "install chains hooks, deduplicates task digests, ignores Deferred"
-            `Quick test_install_chains_prior_task_transition_hook
         ; Alcotest.test_case
             "observe_tool_dispatch drains asynchronously under Eio root switch"
             `Quick test_tool_dispatch_async_under_root_switch

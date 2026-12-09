@@ -473,8 +473,13 @@ cursor:
 - 사건에 원래 id 가 있으면 그 id 를 쓴다.
   - Goal 원장 봉투는 원장의 `event_id` 다.
   - 검증 판정은 검증 id(`verification_id`)다. 판정은 그 검증을 기다리는 task 에만 받아서, 검증 하나에 판정이 하나다.
-  - 턴이 끝난 사건은 그 턴의 ref(`<trace>#<n>`)다. 턴 기록이 같은 ref 로 이어진다. 첫 요청을 만들기 전에 끝난 턴은 ref 가 없어서 새로 뽑는다.
-- 원래 id 가 없으면 패치베이가 `pb-<부팅 nonce>-<prefix>-<n>` 을 뽑는다. nonce 는 부팅마다 새로 뽑는 16자리 hex 다. 재시작해도 같은 id 가 다시 나오지 않는다.
+  - 턴이 끝난 사건은 그 턴의 ref(`<trace>#<n>`)다. 턴 기록이 같은 ref 로 이어진다.
+  - 패치베이는 턴이 첫 요청을 만들 때 ref 를 받는다. 그 전에 끝난 턴의 사건은 ref 대신 새로 뽑은 id 를 쓴다.
+- Add-on 사건과 엔진이 만드는 사건은 id 를 자기 내용에서 만든다.
+  - Add-on 동작 완료는 `pb-addon-act-<요청 id 의 digest>` 다. 같은 요청은 재시작 뒤에도 같은 id 다.
+  - Add-on 출력 확정은 `pb-addon-out-<instance·sequence·output id 의 digest>` 다.
+  - 막힘(`patch_stalled`)은 `stalled-…`, Join 해제는 `barrier-…` 다.
+- 나머지 사건은 패치베이가 `pb-<부팅 nonce>-<prefix>-<n>` 을 뽑는다. nonce 는 부팅마다 새로 뽑는 16자리 hex 다. 재시작해도 같은 id 가 다시 나오지 않는다.
 
 ### 7.7 carry 전달
 

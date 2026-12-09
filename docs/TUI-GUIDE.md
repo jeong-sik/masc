@@ -397,7 +397,7 @@ Four 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      into `rev A..B` revision diff).
    - **Health & Ledger**: fleet Keeper memory health
      (`GET /api/v1/dashboard/keeper-memory-health`) and workspace memory ledger
-     (`GET /api/v1/dashboard/workspace-memory-ledger`).
+     (`Query.workspaceMemoryLedger` via `GET /graphql`).
    - **Context**: workspace-wide ordinary & source-bound memory context summary
      (`GET /api/v1/dashboard/workspace-memory-context`).
 

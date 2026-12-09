@@ -41,9 +41,36 @@ let store_unavailable_in_table (tbl : (string, Context.keeper) Hashtbl.t) = func
      | Some ({ source_bound = (Context.Missing | Context.Available _); _ } : Context.keeper)
      | None -> false)
 
-let read ~base_path =
+type source_state = Source_present | Source_absent | Source_unavailable
+
+let source_state_to_string = function
+  | Source_present -> "present"
+  | Source_absent -> "absent"
+  | Source_unavailable -> "unavailable"
+;;
+
+type fact_row =
+  { disposition : Ledger.disposition
+  ; current_claim : string option
+  ; source_state : source_state
+  }
+
+type source_resolution =
+  | Sources_resolved
+  | Sources_unavailable of string
+
+type view =
+  | Ledger_missing
+  | Ledger_available of
+      { ledger_sha256 : string
+      ; source_resolution : source_resolution
+      ; ledger : Ledger.t
+      ; facts : fact_row list
+      }
+
+let observe ~base_path =
   match Ledger.observe_curator ~base_path with
-  | Ledger.Missing -> Ok (`Assoc ["status", `String "missing"])
+  | Ledger.Missing -> Ok Ledger_missing
   | Ledger.Unavailable detail -> Error detail
   | Ledger.Available descriptor ->
     let* ledger = load_observed ~load:Ledger.load ~base_path
@@ -61,33 +88,52 @@ let read ~base_path =
         in
         map, Some (build_unavailable_table context)
     in
-    let ledger_json = Ledger.to_json ledger in
     let facts =
+      List.map (fun (fact, disposition) ->
+        let observed = Fact_map.find_opt fact current_by_ref in
+        let source_state = match observed, unavailable_tbl with
+          | Some _, _ -> Source_present
+          | None, None -> Source_unavailable
+          | None, Some tbl when store_unavailable_in_table tbl fact -> Source_unavailable
+          | None, Some _ -> Source_absent in
+        { disposition; current_claim = observed; source_state })
+        (Ledger.dispositions ledger) in
+    Ok (Ledger_available
+      { ledger_sha256 = descriptor.ledger_sha256
+      ; source_resolution = (match current with
+          | Ok _ -> Sources_resolved
+          | Error detail -> Sources_unavailable detail)
+      ; ledger
+      ; facts })
+
+let view_to_json = function
+  | Ledger_missing -> `Assoc ["status", `String "missing"]
+  | Ledger_available { ledger_sha256; source_resolution; ledger; facts } ->
+    let ledger_json = Ledger.to_json ledger in
+    let fact_jsons =
       ledger_json |> Yojson.Safe.Util.member "facts" |> Yojson.Safe.Util.to_list in
-    let enriched = List.map2 (fun (fact, _) json ->
-      let observed = Fact_map.find_opt fact current_by_ref in
-      let source_state = match observed, unavailable_tbl with
-        | Some _, _ -> "present"
-        | None, None -> "unavailable"
-        | None, Some tbl when store_unavailable_in_table tbl fact -> "unavailable"
-        | None, Some _ -> "absent" in
+    let enriched = List.map2 (fun row json ->
       match json with
       | `Assoc fields -> `Assoc (fields @
-          ["current_claim", (match observed with None -> `Null | Some claim -> `String claim);
-           "source_state", `String source_state])
+          ["current_claim", (match row.current_claim with
+             | None -> `Null | Some claim -> `String claim);
+           "source_state", `String (source_state_to_string row.source_state)])
       | _ -> json)
-      (Ledger.dispositions ledger) facts in
-    Ok (`Assoc
+      facts fact_jsons in
+    `Assoc
       [ "status", `String "available"
       ; "semantic_verification", `String "not_performed"
-      ; "ledger_sha256", `String descriptor.ledger_sha256
-      ; "source_resolution", (match current with
-          | Ok _ -> `Assoc ["status", `String "available"]
-          | Error detail -> `Assoc ["status", `String "unavailable"; "detail", `String detail])
+      ; "ledger_sha256", `String ledger_sha256
+      ; "source_resolution", (match source_resolution with
+          | Sources_resolved -> `Assoc ["status", `String "available"]
+          | Sources_unavailable detail ->
+            `Assoc ["status", `String "unavailable"; "detail", `String detail])
       ; "ledger", (match ledger_json with
           | `Assoc fields -> `Assoc (List.map (fun (key, value) ->
               if key = "facts" then key, `List enriched else key, value) fields)
-          | json -> json) ])
+          | json -> json) ]
+
+let read ~base_path = Result.map view_to_json (observe ~base_path)
 
 let member_refs facts ~kind ~id =
   facts |> List.filter_map (function

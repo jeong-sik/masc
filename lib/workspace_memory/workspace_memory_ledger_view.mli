@@ -1,3 +1,36 @@
+type source_state = Source_present | Source_absent | Source_unavailable
+(** Whether the Keeper store a fact came from still holds it. [Source_absent]
+    means the store was read and the fact is not there; [Source_unavailable]
+    means the store, or the whole source resolution, could not be read. *)
+
+val source_state_to_string : source_state -> string
+
+type fact_row =
+  { disposition : Workspace_memory_ledger.disposition
+  ; current_claim : string option
+  ; source_state : source_state
+  }
+(** One ledger fact in {!Workspace_memory_ledger.dispositions} order, with the
+    claim its source holds now. *)
+
+type source_resolution =
+  | Sources_resolved
+  | Sources_unavailable of string
+
+type view =
+  | Ledger_missing
+  | Ledger_available of
+      { ledger_sha256 : string
+      ; source_resolution : source_resolution
+      ; ledger : Workspace_memory_ledger.t
+      ; facts : fact_row list
+      }
+
+val observe : base_path:string -> (view, string) result
+(** The ledger read behind {!read}, before it becomes JSON. *)
+
+val view_to_json : view -> Yojson.Safe.t
+
 val read : base_path:string -> (Yojson.Safe.t, string) result
 (** Current file-backed Curator ledger with best-effort Keeper fact resolution.
     Old proposal files are ignored. A missing ledger is explicit; a corrupt

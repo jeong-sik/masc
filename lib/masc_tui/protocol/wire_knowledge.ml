@@ -4095,7 +4095,7 @@ let decode_keeper_memory_health_single json =
 
 (* --- Workspace Memory Ledger, Context & Keeper Journal --- *)
 
-let workspace_memory_ledger_path = "/api/v1/dashboard/workspace-memory-ledger"
+let workspace_memory_ledger_path = Workspace_memory_ledger_graphql_query.get_path
 let workspace_memory_context_path = "/api/v1/dashboard/workspace-memory-context"
 
 let keeper_memory_journal_path ~keeper ?(limit = 50) ?(activity = true) () =
@@ -4179,72 +4179,72 @@ let float_or_zero_k json key =
   | Ok (Some v) -> v
   | Ok None | Error _ -> 0.0
 
-let decode_workspace_ledger_fact json =
-  let* claim_text = optional_nonblank_string json "current_claim" in
-  let source_state =
-    match optional_nonblank_string json "source_state" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "present"
-  in
-  let disposition_kind, disposition_detail =
-    match optional_object_field json "disposition" with
-    | Ok (Some d) ->
-        let k =
-          match optional_nonblank_string d "kind" with
-          | Ok (Some s) -> s
-          | Ok None | Error _ -> "claim"
-        in
-        let detail =
-          match optional_nonblank_string d "claim_id" with
-          | Ok (Some s) -> Some s
-          | Ok None | Error _ -> (
-              match optional_nonblank_string d "conflict_id" with
-              | Ok (Some s) -> Some s
-              | Ok None | Error _ -> (
-                  match optional_nonblank_string d "reason" with
-                  | Ok v -> v
-                  | Error _ -> None))
-        in
-        (k, detail)
-    | Ok None | Error _ -> ("unknown", None)
-  in
-  Ok { claim_text; disposition_kind; disposition_detail; source_state }
+let ledger_status_word = function
+  | Workspace_memory_ledger_graphql_t.MISSING -> "missing"
+  | Workspace_memory_ledger_graphql_t.AVAILABLE -> "available"
+
+let ledger_source_state_word = function
+  | Workspace_memory_ledger_graphql_t.PRESENT -> "present"
+  | Workspace_memory_ledger_graphql_t.ABSENT -> "absent"
+  | Workspace_memory_ledger_graphql_t.UNAVAILABLE -> "unavailable"
+
+let ledger_disposition_kind_word = function
+  | Workspace_memory_ledger_graphql_t.CLAIM -> "claim"
+  | Workspace_memory_ledger_graphql_t.CONFLICT -> "conflict"
+  | Workspace_memory_ledger_graphql_t.EXCLUDED -> "excluded"
+
+let nonblank_ledger_text = function
+  | None -> None
+  | Some text ->
+      let trimmed = String.trim text in
+      if String.equal trimmed "" then None else Some trimmed
+
+let decode_workspace_ledger_fact (fact : Workspace_memory_ledger_graphql_t.fact)
+    =
+  {
+    claim_text = nonblank_ledger_text fact.current_claim;
+    disposition_kind = ledger_disposition_kind_word fact.disposition.kind;
+    disposition_detail = nonblank_ledger_text (Some fact.disposition.detail);
+    source_state = ledger_source_state_word fact.source_state;
+  }
+
+(* A ledger row's id names it on screen, so a blank one is a malformed reply. *)
+let decode_workspace_ledger_entry ~what
+    (entry : Workspace_memory_ledger_graphql_t.entry) =
+  match nonblank_ledger_text (Some entry.id) with
+  | Some id -> Ok (id, entry.text)
+  | None -> Error (what ^ " has a blank id")
 
 let decode_workspace_memory_ledger json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* status = required_nonblank_string body "status" in
-  let* ledger_sha256 = optional_nonblank_string body "ledger_sha256" in
-  match optional_object_field body "ledger" with
-  | Error _ as err -> err
-  | Ok None -> Ok { status; ledger_sha256; claims = []; conflicts = []; facts = [] }
-  | Ok (Some ledger) ->
-      let* claim_items = optional_list_field ledger "claims" in
-      let claims =
-        List.filter_map
-          (fun c ->
-            match
-              optional_nonblank_string c "claim_id",
-              optional_string_field c "claim"
-            with
-            | Ok (Some cid), Ok (Some txt) -> Some (cid, txt)
-            | Ok None, _ | Error _, _ | Ok (Some _), (Ok None | Error _) -> None)
-          claim_items
-      in
-      let* conflict_items = optional_list_field ledger "conflicts" in
-      let conflicts =
-        List.filter_map
-          (fun c ->
-            match
-              optional_nonblank_string c "conflict_id",
-              optional_string_field c "description"
-            with
-            | Ok (Some cid), Ok (Some txt) -> Some (cid, txt)
-            | Ok None, _ | Error _, _ | Ok (Some _), (Ok None | Error _) -> None)
-          conflict_items
-      in
-      let* fact_items = optional_list_field ledger "facts" in
-      let* facts = decode_list "facts" decode_workspace_ledger_fact fact_items in
-      Ok { status; ledger_sha256; claims; conflicts; facts }
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Workspace_memory_ledger_graphql_t.query_root) =
+    try
+      Ok
+        (Workspace_memory_ledger_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("workspace memory ledger GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("workspace memory ledger GraphQL JSON error: " ^ msg)
+  in
+  let ledger = root.Workspace_memory_ledger_graphql_t.workspace_memory_ledger in
+  let* claims =
+    decode_list "claims" (decode_workspace_ledger_entry ~what:"claim")
+      ledger.claims
+  in
+  let* conflicts =
+    decode_list "conflicts" (decode_workspace_ledger_entry ~what:"conflict")
+      ledger.conflicts
+  in
+  Ok
+    {
+      status = ledger_status_word ledger.status;
+      ledger_sha256 = nonblank_ledger_text ledger.ledger_sha256;
+      claims;
+      conflicts;
+      facts = List.map decode_workspace_ledger_fact ledger.facts;
+    }
 
 let decode_workspace_context_obs json =
   let* status = required_nonblank_string json "status" in

@@ -37,9 +37,17 @@ let genai_base_labels ~provider ~model_id =
   ]
 ;;
 
-let genai_token_labels ~provider ~model_id ~token_type =
+type token_kind =
+  | Input
+  | Output
+
+let token_kind_label = function
+  | Input -> "input"
+  | Output -> "output"
+
+let genai_token_labels ~provider ~model_id ~token_kind =
   genai_base_labels ~provider ~model_id
-  @ [ Otel_genai.Attr_key.gen_ai_token_type, token_type ]
+  @ [ Otel_genai.Attr_key.gen_ai_token_type, token_kind_label token_kind ]
 ;;
 
 let inc_counter ?(delta = 1.0) name ~labels =
@@ -54,10 +62,10 @@ let observe_genai_seconds name ~provider ~model_id seconds =
   observe_seconds name ~labels:(genai_base_labels ~provider ~model_id) seconds
 ;;
 
-let observe_genai_tokens ~provider ~model_id ~token_type tokens =
+let observe_genai_tokens ~provider ~model_id ~token_kind tokens =
   Otel_metric_store.observe_histogram
     Otel_genai.Metric_name.client_token_usage
-    ~labels:(genai_token_labels ~provider ~model_id ~token_type)
+    ~labels:(genai_token_labels ~provider ~model_id ~token_kind)
     (float_of_int tokens)
 ;;
 
@@ -260,8 +268,8 @@ let emit_token_usage ~provider ~model_id ~input_tokens ~output_tokens =
     Otel_metric_store.metric_llm_provider_output_tokens
     ~labels
     ~delta:(float_of_int output_tokens);
-  observe_genai_tokens ~provider ~model_id ~token_type:"input" input_tokens;
-  observe_genai_tokens ~provider ~model_id ~token_type:"output" output_tokens;
+  observe_genai_tokens ~provider ~model_id ~token_kind:Input input_tokens;
+  observe_genai_tokens ~provider ~model_id ~token_kind:Output output_tokens;
   emit_usage_details ~provider ~model_id ~input_tokens ~output_tokens ()
 ;;
 

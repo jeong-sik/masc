@@ -31,10 +31,12 @@ type interruption = Cancelled | Raised
 (* [interruption_of_label] still reads the interruption labels written by the
    pre-§2.2 handler. New writers put the same strings in a run end
    ([View.run_end_label]) so one decoder keeps reading both. *)
-let interruption_of_label = function
-  | "review_cancelled" -> Ok Cancelled
-  | "review_raised" -> Ok Raised
-  | _ -> Error "unknown Goal review interruption"
+let interruption_of_label label =
+  match View.run_end_of_label label with
+  | Ok View.Cancelled -> Ok Cancelled
+  | Ok View.Raised -> Ok Raised
+  | Ok View.Retention_failed -> Error "unknown Goal review interruption"
+  | Error _ -> Error "unknown Goal review interruption"
 type retry_grant = {parent_digest : string; requested_by : string}
 type retained = {record : Owner.retained; original : V.t; run : run_identity}
 type observation_issue =

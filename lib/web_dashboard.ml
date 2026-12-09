@@ -199,6 +199,8 @@ let load_and_verify_dashboard_blob
     else Ok body
 ;;
 
+let published_artifacts_component = "published-artifacts"
+
 (* One file of an unbound source tree, taken by [read] after the path is
    found to name an asset. *)
 let unbound_dashboard_asset relative_path ~read =
@@ -208,7 +210,7 @@ let unbound_dashboard_asset relative_path ~read =
     if String.contains relative_path '\\' || String.contains relative_path '\000'
     then Error Asset_not_manifested
     else match Fs_compat.owned_relative_path (String.split_on_char '/' relative_path),
-               Fs_compat.owned_relative_path ["assets"; "published-artifacts"] with
+               Fs_compat.owned_relative_path ["assets"; published_artifacts_component] with
     | Error _, (Ok _ | Error _) | Ok _, Error _ -> Error Asset_not_manifested
     | Ok relative, Ok excluded_directory ->
       (match read ~root:(Filename.concat root "dashboard") ~excluded_directory relative with
@@ -748,7 +750,7 @@ let public_asset_component component =
   let folded = Buffer.create (String.length component) in
   let rec add offset =
     if offset = String.length component then
-      not (String.equal (Buffer.contents folded) "published-artifacts")
+      not (String.equal (Buffer.contents folded) published_artifacts_component)
     else
       let decoded = String.get_utf_8_uchar component offset in
       if not (Uchar.utf_decode_is_valid decoded) then false

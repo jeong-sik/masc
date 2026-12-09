@@ -3121,7 +3121,11 @@ let test_cross_entity_edges_and_per_request_memoization () =
                   __typename
                   ... on TaskAwaitingVerification {
                     verificationId
-                    verificationRun { id verificationId }
+                    verificationRun {
+                      __typename
+                      ... on VerificationRun { id verificationId }
+                      ... on VerificationRunUnavailable { reason }
+                    }
                   }
                 }
               }
@@ -3142,7 +3146,11 @@ let test_cross_entity_edges_and_per_request_memoization () =
                 lifecycle {
                   __typename
                   ... on TaskAwaitingVerification {
-                    verificationRun { id verificationId }
+                    verificationRun {
+                      __typename
+                      ... on VerificationRun { id verificationId }
+                      ... on VerificationRunUnavailable { reason }
+                    }
                   }
                 }
               }

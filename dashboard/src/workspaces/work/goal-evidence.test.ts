@@ -59,7 +59,7 @@ function verdict(goalId: string, evidence: string): Fixture {
   return {
     requestId: `vr-${goalId}`,
     verificationRunId: `vrun-${goalId}`,
-    verificationRun: null,
+    verificationRun: { __typename: 'GoalVerificationReviewRunUnavailable', reason: 'ABSENT' },
     actor: 'verifier-a',
     evidence: { __typename: 'EvidenceUnresolvable', reference: evidence },
     recordedAt: '2026-12-08T01:30:00Z',

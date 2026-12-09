@@ -3066,7 +3066,7 @@ describe('workspaces/work', () => {
     }) => ({
       requestId: `vr-${overrides.revision}`,
       verificationRunId: `vrun-${overrides.revision}`,
-      verificationRun: null,
+      verificationRun: { __typename: 'GoalVerificationReviewRunUnavailable', reason: 'ABSENT' },
       criterion: makeCriterion(overrides.revision, overrides.title),
       actor: overrides.actor,
       evidence: { __typename: 'EvidenceUnresolvable', reference: overrides.evidence },

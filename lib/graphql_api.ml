@@ -496,6 +496,11 @@ let harness_evaluation_gate_of_stored_string = function
   | "evaluator_unavailable" -> Ok Heg_evaluator_unavailable
   | other -> Error (Printf.sprintf "unknown stored gate: %s" other)
 
+type verification_run_unavailable_reason = Vru_absent [@@deriving enumerate]
+
+let verification_run_unavailable_reason_name = function
+  | Vru_absent -> "ABSENT"
+
 type harness_verdict_decision =
   | Hvd_approve
   | Hvd_reject
@@ -1985,6 +1990,47 @@ let evidence_reference_or_unresolvable reference =
 let goal_measurement_typ : (ctx, [ `GoalMeasurement ]) Schema.abstract_typ =
   Schema.union "GoalMeasurement"
 
+let verification_run_unavailable_reason_typ =
+  Schema.enum "VerificationRunUnavailableReason"
+    ~values:
+      (List.map
+         (fun v ->
+            Schema.enum_value (verification_run_unavailable_reason_name v) ~value:v)
+         all_of_verification_run_unavailable_reason)
+
+let verification_run_unavailable_typ =
+  Schema.obj "VerificationRunUnavailable"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null verification_run_unavailable_reason_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ reason -> reason)
+      ]
+
+let verification_run_result_typ :
+    (ctx, [ `VerificationRunResult ]) Schema.abstract_typ =
+  Schema.union "VerificationRunResult"
+
+let verification_run_unavailable_as_result =
+  Schema.add_type verification_run_result_typ verification_run_unavailable_typ
+
+let goal_verification_review_run_unavailable_typ =
+  Schema.obj "GoalVerificationReviewRunUnavailable"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null verification_run_unavailable_reason_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ reason -> reason)
+      ]
+
+let goal_verification_review_run_result_typ :
+    (ctx, [ `GoalVerificationReviewRunResult ]) Schema.abstract_typ =
+  Schema.union "GoalVerificationReviewRunResult"
+
+let goal_verification_review_run_unavailable_as_result =
+  Schema.add_type goal_verification_review_run_result_typ
+    goal_verification_review_run_unavailable_typ
+
 type reported_measurement = {
   rm_measurement : Goal_measurement.t;
   rm_evidence : evidence_reference_form;
@@ -2835,6 +2881,11 @@ type entity_graph_types = {
     (ctx, Verification_run_registry.run option) Schema.typ;
   eg_goal_verification_review_run_typ :
     (ctx, Goal_verification_run_registry.run option) Schema.typ;
+  eg_verification_run_result_typ :
+    (ctx, [ `VerificationRunResult ]) Schema.abstract_typ;
+  wrap_verification_run_result :
+    Verification_run_registry.run option ->
+    (ctx, [ `VerificationRunResult ]) Schema.abstract_value;
 }
 
 type task_rejection_delivery =
@@ -2897,7 +2948,7 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun _ (v : task_awaiting_verification_view) ->
                   v.tav_verification_id)
             ; Schema.io_field "verificationRun"
-                ~typ:self.eg_verification_run_typ
+                ~typ:(Schema.non_null self.eg_verification_run_result_typ)
                 ~args:Arg.[]
                 ~resolve:(fun info (v : task_awaiting_verification_view) ->
                   match
@@ -2910,7 +2961,10 @@ let entity_graph : entity_graph_types =
                        | Error msg -> Error msg
                        | Ok () ->
                            let vr = load_verification_runs_memoized live in
-                           Ok (StringMap.find_opt v.tav_verification_id vr.mvr_by_id)))
+                           Ok
+                             (self.wrap_verification_run_result
+                                (StringMap.find_opt v.tav_verification_id
+                                   vr.mvr_by_id))))
             ])
       in
       let lifecycle_as_awaiting_verification =
@@ -3171,6 +3225,15 @@ let entity_graph : entity_graph_types =
                                 Ok (StringMap.find_opt r.goal_id mg.mg_by_id))))
             ])
       in
+      let goal_verification_review_run_as_result =
+        Schema.add_type goal_verification_review_run_result_typ
+          eg_goal_verification_review_run_typ
+      in
+      let wrap_goal_verification_review_run_result = function
+        | Some run -> goal_verification_review_run_as_result run
+        | None ->
+            goal_verification_review_run_unavailable_as_result Vru_absent
+      in
       let goal_verification_review_run_connection_typ =
         make_connection_typ ~prefix:"GoalVerificationReviewRun"
           ~total_count_doc:goal_verification_review_run_total_count_doc
@@ -3195,11 +3258,10 @@ let entity_graph : entity_graph_types =
             ; Schema.io_field "verificationRun"
                 ~doc:
                   "The review run that produced this verdict, while the \
-                   verification-run registry holds it. Null once the \
-                   registry's retention has dropped the run. After a restart \
-                   it is also null for a run that was still running, until \
-                   the verifier publishes the run again."
-                ~typ:eg_goal_verification_review_run_typ
+                   verification-run registry holds it, as an unavailable \
+                   member once retention has dropped the run or, after a \
+                   restart, until the verifier publishes it again."
+                ~typ:(Schema.non_null goal_verification_review_run_result_typ)
                 ~args:Arg.[]
                 ~resolve:(fun info (v : Goal_verification.verdict) ->
                   match
@@ -3212,8 +3274,9 @@ let entity_graph : entity_graph_types =
                        | Error msg -> Error msg
                        | Ok () ->
                            Ok
-                             (retained_review_run live
-                                ~run_id:v.verification_run_id)))
+                             (wrap_goal_verification_review_run_result
+                                (retained_review_run live
+                                   ~run_id:v.verification_run_id))))
             ; Schema.field "authorityKind"
                 ~typ:(Schema.non_null completion_authority_kind_typ)
                 ~args:Arg.[]
@@ -3701,12 +3764,21 @@ let entity_graph : entity_graph_types =
                              (load_tasks_memoized live)))
             ])
       in
+      let verification_run_as_result =
+        Schema.add_type verification_run_result_typ eg_verification_run_typ
+      in
+      let wrap_verification_run_result = function
+        | Some run -> verification_run_as_result run
+        | None -> verification_run_unavailable_as_result Vru_absent
+      in
       {
         eg_goal_typ;
         eg_task_typ;
         eg_task_connection_typ;
         eg_verification_run_typ;
         eg_goal_verification_review_run_typ;
+        eg_verification_run_result_typ = verification_run_result_typ;
+        wrap_verification_run_result;
       })
 
 let goal_typ = entity_graph.eg_goal_typ

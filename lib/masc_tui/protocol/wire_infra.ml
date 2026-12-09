@@ -11,7 +11,7 @@ let infra_sandbox_keeper_path ~keeper =
 
 let infra_sandboxes_probe_path = "/api/v1/infra/sandboxes/probe"
 let repositories_path = "/api/v1/repositories"
-let repository_pulls_path = "/api/v1/repositories/pulls"
+let repository_pulls_path = Repository_pulls_graphql_query.get_path
 
 let repository_detail_path ~repo_id =
   "/api/v1/repositories/" ^ percent_encode repo_id
@@ -2004,154 +2004,157 @@ type repository_pulls_snapshot = {
   entries : repository_pulls_entry list;
 }
 
-let decode_pull_row json =
-  let* repo_slug = required_nonblank_string json "repo_slug" in
-  let* number = required_int_field json "number" in
-  let* draft = decode_bool_field_or json "draft" ~default:false in
-  let checks =
-    match optional_nonblank_string json "checks" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "none"
+let pull_check_text (v : Repository_pulls_graphql_t.pull_check_state) =
+  match v with
+  | PASSING -> "passing"
+  | FAILING -> "failing"
+  | RUNNING -> "running"
+  | CHECKS_NONE -> "none"
+
+let pull_review_text (v : Repository_pulls_graphql_t.pull_review_state) =
+  match v with
+  | APPROVED -> "approved"
+  | CHANGES_REQUESTED -> "changes_requested"
+  | WAITING -> "waiting"
+  | REVIEW_NONE -> "none"
+
+let pull_mergeable_text (v : Repository_pulls_graphql_t.pull_mergeable) =
+  match v with
+  | MERGEABLE -> "mergeable"
+  | CONFLICTING -> "conflicting"
+  | MERGE_UNKNOWN -> "unknown"
+
+let pull_head_review_text (v : Repository_pulls_graphql_t.pull_head_review) =
+  match v with
+  | REVIEWED_ON_HEAD -> "reviewed_on_head"
+  | NOT_REVIEWED_ON_HEAD -> "not_reviewed_on_head"
+  | REVIEW_HISTORY_INCOMPLETE -> "review_history_incomplete"
+  | HEAD_REVIEW_UNKNOWN -> "unknown"
+
+let pulls_token_file_error_text
+    (v : Repository_pulls_graphql_t.pulls_token_file_error) =
+  match v with
+  | RELATIVE_PATH -> "relative_path"
+  | NOT_AN_OWNED_REGULAR_FILE -> "not_an_owned_regular_file"
+  | MISSING -> "missing"
+  | NOT_PRIVATE -> "not_private"
+  | EMPTY -> "empty"
+  | CONTROL_CHARACTER -> "control_character"
+  | JSON_DOCUMENT -> "json_document"
+
+(* A blank text carries nothing the screen can show. *)
+let nonblank_text (text : string) : string option =
+  if String.equal (String.trim text) "" then None else Some text
+
+let nonblank_text_opt (text : string option) : string option =
+  Option.bind text nonblank_text
+
+let decode_pull_row (row : Repository_pulls_graphql_t.pull_request) :
+    (repository_pull_row, string) result =
+  if String.equal (String.trim row.repo_slug) "" then
+    Error "repositoryPulls.repositories[].pulls[].repoSlug must not be blank"
+  else
+    Ok
+      {
+        repo_slug = row.repo_slug;
+        number = row.number;
+        draft = row.draft;
+        checks = pull_check_text row.checks;
+        review = pull_review_text row.review;
+        mergeable = pull_mergeable_text row.mergeable;
+        author = nonblank_text_opt row.author;
+        keeper = nonblank_text_opt row.keeper;
+        title = nonblank_text_opt row.title;
+        head_review = pull_head_review_text row.head_review;
+      }
+
+(* The one line the screen shows for a repository the reader could not read.
+   A failure that carries a message shows it; a blank message shows the
+   failure's name. *)
+let format_pull_failure (failure : Repository_pulls_graphql_t.pulls_failure) :
+    string =
+  match failure with
+  | PullsRateLimited _ -> "GitHub rate limited"
+  | PullsTokenRejected _ -> "GitHub token rejected (401)"
+  | PullsRepositoryNotVisible _ -> "Repository not visible"
+  | PullsForbidden _ -> "GitHub access forbidden (403)"
+  | PullsHttpStatus h -> Printf.sprintf "GitHub HTTP %d" h.http_status
+  | PullsGraphqlErrors g -> (
+      match g.messages with m :: _ -> m | [] -> "GraphQL error")
+  | PullsTransportFailed t ->
+      Option.value (nonblank_text t.transport_message) ~default:"transport_failed"
+  | PullsResponseUnreadable u ->
+      Option.value
+        (nonblank_text u.unreadable_message)
+        ~default:"response_unreadable"
+
+let decode_rows decode rows =
+  List.fold_left
+    (fun acc row ->
+      let* xs = acc in
+      let* decoded = decode row in
+      Ok (decoded :: xs))
+    (Ok []) rows
+  |> Result.map List.rev
+
+let decode_repository_pulls_entry
+    (entry : Repository_pulls_graphql_t.repository_pulls_entry) :
+    (repository_pulls_entry, string) result =
+  if String.equal (String.trim entry.repository_id) "" then
+    Error "repositoryPulls.repositories[].repositoryId must not be blank"
+  else
+    let* state, pulls, undecodable, failure_summary =
+      match entry.pulls with
+      | PullsNotRead _ -> Ok ("not_read", [], 0, None)
+      | PullsNotGithub _ -> Ok ("not_github", [], 0, None)
+      | PullsRead r ->
+          let* pulls = decode_rows decode_pull_row r.pulls in
+          Ok ("read", pulls, r.undecodable, None)
+      | PullsFailed f -> Ok ("failed", [], 0, Some (format_pull_failure f.failure))
+    in
+    Ok
+      {
+        repository_id = entry.repository_id;
+        slug = nonblank_text_opt entry.slug;
+        state;
+        pulls;
+        undecodable;
+        failure_summary;
+      }
+
+let decode_repository_pulls json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Repository_pulls_graphql_t.query_root) =
+    try
+      Ok
+        (Repository_pulls_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("repository pulls GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("repository pulls GraphQL JSON error: " ^ msg)
   in
-  let review =
-    match optional_nonblank_string json "review" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "none"
+  let pulls = root.Repository_pulls_graphql_t.repository_pulls in
+  let reader_state, reader_detail =
+    match pulls.reader with
+    | PullsReaderNotDeclared _ -> ("not_declared", None)
+    | PullsReaderDeclarationInvalid r ->
+        ("declaration_invalid", nonblank_text r.reason)
+    | PullsReaderTokenUnreadable e ->
+        ("token_unreadable", Some (pulls_token_file_error_text e.error))
+    | PullsReaderReady _ -> ("ready", None)
   in
-  let mergeable =
-    match optional_nonblank_string json "mergeable" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "unknown"
-  in
-  let author =
-    match optional_nonblank_string json "author" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let keeper =
-    match optional_nonblank_string json "keeper" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let title =
-    match optional_nonblank_string json "title" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let head_review =
-    match optional_nonblank_string json "head_review" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "unknown"
+  let* entries =
+    decode_rows decode_repository_pulls_entry pulls.repositories
   in
   Ok
     {
-      repo_slug;
-      number;
-      draft;
-      checks;
-      review;
-      mergeable;
-      author;
-      keeper;
-      title;
-      head_review;
+      reader_state;
+      reader_detail;
+      repositories_error = nonblank_text_opt pulls.repositories_error;
+      entries;
     }
-
-let format_pull_failure failure_json =
-  match failure_json with
-  | `Assoc _ -> (
-      match optional_nonblank_string failure_json "kind" with
-      | Ok (Some "rate_limited") -> Some "GitHub rate limited"
-      | Ok (Some "token_rejected") -> Some "GitHub token rejected (401)"
-      | Ok (Some "repository_not_visible") -> Some "Repository not visible"
-      | Ok (Some "forbidden") -> Some "GitHub access forbidden (403)"
-      | Ok (Some "http_status") -> (
-          match optional_int_field failure_json "status" with
-          | Ok (Some code) -> Some (Printf.sprintf "GitHub HTTP %d" code)
-          | Ok None | Error _ -> Some "GitHub HTTP error")
-      | Ok (Some "graphql_errors") -> (
-          match optional_list_field failure_json "messages" with
-          | Ok (`String m :: _) -> Some m
-          | Ok _ | Error _ -> Some "GraphQL error")
-      | Ok (Some ("transport_failed" | "response_unreadable" as kind)) -> (
-          match optional_nonblank_string failure_json "message" with
-          | Ok (Some msg) -> Some msg
-          | Ok None | Error _ -> Some kind)
-      | Ok (Some other) -> Some other
-      | Ok None | Error _ -> None)
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-
-let decode_repository_pulls_entry json =
-  let* repository_id = required_nonblank_string json "repository_id" in
-  let slug =
-    match optional_nonblank_string json "slug" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let pulls_obj = member "pulls" json in
-  let state =
-    match pulls_obj with
-    | `Assoc _ -> (
-        match optional_nonblank_string pulls_obj "state" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> "not_read")
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-        "not_read"
-  in
-  let* pulls =
-    match pulls_obj with
-    | `Assoc _ -> (
-        let* items = optional_list_field pulls_obj "pulls" in
-        decode_list "pulls" decode_pull_row items)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-        Ok []
-  in
-  let undecodable =
-    match pulls_obj with
-    | `Assoc _ -> int_or_zero_infra pulls_obj "undecodable"
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> 0
-  in
-  let failure_summary =
-    match pulls_obj with
-    | `Assoc _ -> format_pull_failure (member "failure" pulls_obj)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-        None
-  in
-  Ok { repository_id; slug; state; pulls; undecodable; failure_summary }
-
-let decode_repository_pulls json =
-  let* _, body = unwrap_v2_or_raw json in
-  let reader_obj = member "reader" body in
-  let reader_state, reader_detail =
-    match reader_obj with
-    | `Assoc _ ->
-        let st =
-          match optional_nonblank_string reader_obj "state" with
-          | Ok (Some s) -> s
-          | Ok None | Error _ -> "unknown"
-        in
-        let detail =
-          match optional_nonblank_string reader_obj "reason" with
-          | Ok (Some r) -> Some r
-          | Ok None | Error _ -> (
-              match optional_nonblank_string reader_obj "error" with
-              | Ok (Some e) -> Some e
-              | Ok None | Error _ -> None)
-        in
-        (st, detail)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-        ("unknown", None)
-  in
-  let repositories_error =
-    match optional_nonblank_string body "repositories_error" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let* items = optional_list_field body "repositories" in
-  let* entries =
-    decode_list "repositories" decode_repository_pulls_entry items
-  in
-  Ok { reader_state; reader_detail; repositories_error; entries }
 
 type repo_git_status = {
   available : bool;

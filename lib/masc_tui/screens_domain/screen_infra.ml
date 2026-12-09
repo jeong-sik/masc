@@ -2149,7 +2149,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
           | Observed.Value _ | Observed.Loading _ | Observed.Absent
           | Observed.Unreported | Observed.Failed _ ->
               ());
-         (* Open GitHub Pull Requests (from GET /api/v1/repositories/pulls) *)
+         (* Open GitHub Pull Requests (from Query.repositoryPulls) *)
          (match inf.repository_pulls with
           | Observed.Value { data = snap; _ } when !y < bot ->
               let pr_clip =

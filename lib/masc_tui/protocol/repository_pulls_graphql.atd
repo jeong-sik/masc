@@ -1,0 +1,133 @@
+(* TUI read model for GraphQL [Query.repositoryPulls]
+   (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [repository_pulls_graphql_query.ml] and
+   [repository_pulls_graphql_query.mli]. *)
+
+type pull_check_state = [
+  | PASSING <json name="PASSING">
+  | FAILING <json name="FAILING">
+  | RUNNING <json name="RUNNING">
+  | CHECKS_NONE <json name="NONE">
+] <ocaml repr="classic">
+
+type pull_review_state = [
+  | APPROVED <json name="APPROVED">
+  | CHANGES_REQUESTED <json name="CHANGES_REQUESTED">
+  | WAITING <json name="WAITING">
+  | REVIEW_NONE <json name="NONE">
+] <ocaml repr="classic">
+
+type pull_mergeable = [
+  | MERGEABLE <json name="MERGEABLE">
+  | CONFLICTING <json name="CONFLICTING">
+  | MERGE_UNKNOWN <json name="UNKNOWN">
+] <ocaml repr="classic">
+
+type pull_head_review = [
+  | REVIEWED_ON_HEAD <json name="REVIEWED_ON_HEAD">
+  | NOT_REVIEWED_ON_HEAD <json name="NOT_REVIEWED_ON_HEAD">
+  | REVIEW_HISTORY_INCOMPLETE <json name="REVIEW_HISTORY_INCOMPLETE">
+  | HEAD_REVIEW_UNKNOWN <json name="UNKNOWN">
+] <ocaml repr="classic">
+
+type pulls_token_file_error = [
+  | RELATIVE_PATH <json name="RELATIVE_PATH">
+  | NOT_AN_OWNED_REGULAR_FILE <json name="NOT_AN_OWNED_REGULAR_FILE">
+  | MISSING <json name="MISSING">
+  | NOT_PRIVATE <json name="NOT_PRIVATE">
+  | EMPTY <json name="EMPTY">
+  | CONTROL_CHARACTER <json name="CONTROL_CHARACTER">
+  | JSON_DOCUMENT <json name="JSON_DOCUMENT">
+] <ocaml repr="classic">
+
+type pull_request = {
+  repo_slug <json name="repoSlug"> : string;
+  number : int;
+  draft : bool;
+  checks : pull_check_state;
+  review : pull_review_state;
+  mergeable : pull_mergeable;
+  author : string nullable;
+  keeper : string nullable;
+  title : string nullable;
+  head_review <json name="headReview"> : pull_head_review;
+}
+
+type pulls_repository_not_visible = { not_visible <json name="notVisible"> : bool }
+
+type pulls_token_rejected = { rejected : bool }
+
+type pulls_rate_limited = { reset_at <json name="resetAt"> : float nullable }
+
+type pulls_forbidden = { forbidden_status <json name="status"> : int }
+
+type pulls_http_status = { http_status <json name="status"> : int }
+
+type pulls_graphql_errors = { messages : string list }
+
+type pulls_transport_failed = { transport_message <json name="message"> : string }
+
+type pulls_response_unreadable = { unreadable_message <json name="message"> : string }
+
+type pulls_failure = [
+  | PullsRepositoryNotVisible <json name="PullsRepositoryNotVisible"> of pulls_repository_not_visible
+  | PullsTokenRejected <json name="PullsTokenRejected"> of pulls_token_rejected
+  | PullsRateLimited <json name="PullsRateLimited"> of pulls_rate_limited
+  | PullsForbidden <json name="PullsForbidden"> of pulls_forbidden
+  | PullsHttpStatus <json name="PullsHttpStatus"> of pulls_http_status
+  | PullsGraphqlErrors <json name="PullsGraphqlErrors"> of pulls_graphql_errors
+  | PullsTransportFailed <json name="PullsTransportFailed"> of pulls_transport_failed
+  | PullsResponseUnreadable <json name="PullsResponseUnreadable"> of pulls_response_unreadable
+] <ocaml repr="classic">
+
+type pulls_not_read = { not_read <json name="notRead"> : bool }
+
+type pulls_not_github = { not_github <json name="notGithub"> : bool }
+
+type pulls_read = {
+  pulls : pull_request list;
+  undecodable : int;
+}
+
+type pulls_failed = { failure : pulls_failure }
+
+type repository_pulls_state = [
+  | PullsNotRead <json name="PullsNotRead"> of pulls_not_read
+  | PullsNotGithub <json name="PullsNotGithub"> of pulls_not_github
+  | PullsRead <json name="PullsRead"> of pulls_read
+  | PullsFailed <json name="PullsFailed"> of pulls_failed
+] <ocaml repr="classic">
+
+type repository_pulls_entry = {
+  repository_id <json name="repositoryId"> : string;
+  slug : string nullable;
+  pulls : repository_pulls_state;
+}
+
+type pulls_reader_not_declared = { not_declared <json name="notDeclared"> : bool }
+
+type pulls_reader_declaration_invalid = { reason : string }
+
+type pulls_reader_token_unreadable = { error : pulls_token_file_error }
+
+type pulls_reader_ready = { ready : bool }
+
+type pulls_reader = [
+  | PullsReaderNotDeclared <json name="PullsReaderNotDeclared"> of pulls_reader_not_declared
+  | PullsReaderDeclarationInvalid <json name="PullsReaderDeclarationInvalid"> of pulls_reader_declaration_invalid
+  | PullsReaderTokenUnreadable <json name="PullsReaderTokenUnreadable"> of pulls_reader_token_unreadable
+  | PullsReaderReady <json name="PullsReaderReady"> of pulls_reader_ready
+] <ocaml repr="classic">
+
+type repository_pulls = {
+  reader : pulls_reader;
+  repositories_error <json name="repositoriesError"> : string nullable;
+  repositories : repository_pulls_entry list;
+}
+
+type query_root = {
+  repository_pulls <json name="repositoryPulls"> : repository_pulls;
+}

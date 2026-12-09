@@ -1743,6 +1743,128 @@ enum PromptSource {
   MISSING
 }
 
+enum PullCheckState {
+  PASSING
+  FAILING
+  RUNNING
+  NONE
+}
+
+enum PullHeadReview {
+  REVIEWED_ON_HEAD
+  NOT_REVIEWED_ON_HEAD
+  REVIEW_HISTORY_INCOMPLETE
+  UNKNOWN
+}
+
+enum PullMergeable {
+  MERGEABLE
+  CONFLICTING
+  UNKNOWN
+}
+
+type PullRequest {
+  repoSlug: String!
+  number: Int!
+  draft: Boolean!
+  checks: PullCheckState!
+  review: PullReviewState!
+  mergeable: PullMergeable!
+  author: String
+  keeper: String
+  title: String
+  headOid: String
+  headReview: PullHeadReview!
+}
+
+enum PullReviewState {
+  APPROVED
+  CHANGES_REQUESTED
+  WAITING
+  NONE
+}
+
+type PullsFailed {
+  observedAt: Float!
+  failure: PullsFailure!
+}
+
+union PullsFailure = PullsForbidden | PullsGraphqlErrors | PullsHttpStatus | PullsRateLimited | PullsRepositoryNotVisible | PullsResponseUnreadable | PullsTokenRejected | PullsTransportFailed
+
+type PullsForbidden {
+  status: Int!
+}
+
+type PullsGraphqlErrors {
+  messages: [String!]!
+}
+
+type PullsHttpStatus {
+  status: Int!
+}
+
+type PullsNotGithub {
+  notGithub: Boolean!
+}
+
+type PullsNotRead {
+  notRead: Boolean!
+}
+
+type PullsRateLimited {
+  resetAt: Float
+}
+
+type PullsRead {
+  observedAt: Float!
+  pulls: [PullRequest!]!
+  undecodable: Int!
+}
+
+union PullsReader = PullsReaderDeclarationInvalid | PullsReaderNotDeclared | PullsReaderReady | PullsReaderTokenUnreadable
+
+type PullsReaderDeclarationInvalid {
+  reason: String!
+}
+
+type PullsReaderNotDeclared {
+  notDeclared: Boolean!
+}
+
+type PullsReaderReady {
+  ready: Boolean!
+}
+
+type PullsReaderTokenUnreadable {
+  error: PullsTokenFileError!
+}
+
+type PullsRepositoryNotVisible {
+  notVisible: Boolean!
+}
+
+type PullsResponseUnreadable {
+  message: String!
+}
+
+enum PullsTokenFileError {
+  RELATIVE_PATH
+  NOT_AN_OWNED_REGULAR_FILE
+  MISSING
+  NOT_PRIVATE
+  EMPTY
+  CONTROL_CHARACTER
+  JSON_DOCUMENT
+}
+
+type PullsTokenRejected {
+  rejected: Boolean!
+}
+
+type PullsTransportFailed {
+  message: String!
+}
+
 type Query {
   node(id: ID!): Node
   planning: PlanningResult!
@@ -1773,12 +1895,28 @@ type Query {
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!
   tasks: TasksResult!
+  repositoryPulls: RepositoryPulls!
   patchbay: PatchbaySnapshot!
   patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!
   patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
   patchbayDraft(patchId: String!, toml: String!): PatchbayDraftResult!
   patchbayReseat(occupant: String!, patchId: String!, seat: String!, toml: String!): PatchbayDraftResult!
 }
+
+type RepositoryPulls {
+  reader: PullsReader!
+  repositoriesError: String
+  repositories: [RepositoryPullsEntry!]!
+}
+
+type RepositoryPullsEntry {
+  repositoryId: String!
+  url: String!
+  slug: String
+  pulls: RepositoryPullsState!
+}
+
+union RepositoryPullsState = PullsFailed | PullsNotGithub | PullsNotRead | PullsRead
 
 type RuntimeConsoleSinkMetrics {
   queueDepth: Int

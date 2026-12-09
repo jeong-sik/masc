@@ -152,6 +152,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiPromptsQuery",
         description="prompts catalog",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/repository_pulls_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/repository_pulls_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/repository_pulls_graphql_query.ml",
+        operation_name="TuiRepositoryPullsQuery",
+        description="repository pull requests",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

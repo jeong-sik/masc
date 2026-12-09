@@ -75,9 +75,26 @@ val on_keeper_idle :
     group are [Member_idle], emits [Group_all_idle] on [group:<id>.out.all_idle].
     Non-fatal on error (logs a warning). *)
 
+val chain_task_transition :
+  (Workspace.config ->
+  agent_name:string ->
+  task_id:string ->
+  transition:Masc_domain.task_action ->
+  details:Yojson.Safe.t ->
+  unit) ->
+  Workspace.config ->
+  agent_name:string ->
+  task_id:string ->
+  transition:Masc_domain.task_action ->
+  details:Yojson.Safe.t ->
+  unit
+(** [chain_task_transition prev] is the task-transition hook {!install} puts
+    in place of [prev]: it runs [prev], then routes the transition. *)
+
 val install : unit -> unit
 (** Idempotently chain workspace lifecycle hooks
-    ({!Workspace_hooks.observe_task_transition_fn},
+    ({!Workspace_hooks.observe_task_transition_fn} with
+    {!chain_task_transition},
     {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously
     installed hooks first, register the {!Tool_dispatch} dispatch observer, and
     install the Lane add-on runtime's action-settled and observation-committed
@@ -113,11 +130,13 @@ val on_keeper_turn_started :
   started_turn * string option
 (** Called once per turn, while it builds its first request. [turn] is the
     turn's ref, the join key its turn record carries. Returns the carry block
-    for that request: the Keeper's pending receipts in recorded order, one
-    pointer line each with the cable id, the event's name, the module it
-    left, who caused it when known, the event's id and the ref pointers. The
-    referenced text is never included. [None] when nothing is pending: the
-    Keeper has no carry file, or the file cannot be read, which is logged.
+    for that request: a heading, then the Keeper's pending receipts in
+    recorded order, one sentence each, the one the event's wake would send.
+    A sentence names the Task or Goal, what happened to it and who did it;
+    the cable, module, event id and digests stay in the receipt. A receipt
+    that does not read back is left out and logged. [None] when nothing is
+    pending: the Keeper has no carry file, or the file cannot be read, or
+    reading it raised, which is logged. [Eio.Cancel.Cancelled] propagates.
     Carry never reserves a wake. *)
 
 val on_keeper_turn_finished :

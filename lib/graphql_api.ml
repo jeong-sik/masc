@@ -260,6 +260,11 @@ let authority_kind_name = function
   | Ak_system_llm_agent -> "SYSTEM_LLM_AGENT"
   | Ak_human_operator -> "HUMAN_OPERATOR"
 
+let authority_kind_of_stored_string = function
+  | "system_llm_agent" -> Ok Ak_system_llm_agent
+  | "human_operator" -> Ok Ak_human_operator
+  | other -> Error (Printf.sprintf "unknown stored authority_kind: %s" other)
+
 type confirmation_stage =
   | Cs_awaiting_operator
   | Cs_confirmed
@@ -484,6 +489,12 @@ let harness_evaluation_gate_name = function
   | Heg_structured_tool -> "STRUCTURED_TOOL"
   | Heg_invalid_verdict -> "INVALID_VERDICT"
   | Heg_evaluator_unavailable -> "EVALUATOR_UNAVAILABLE"
+
+let harness_evaluation_gate_of_stored_string = function
+  | "structured_tool" -> Ok Heg_structured_tool
+  | "invalid_verdict" -> Ok Heg_invalid_verdict
+  | "evaluator_unavailable" -> Ok Heg_evaluator_unavailable
+  | other -> Error (Printf.sprintf "unknown stored gate: %s" other)
 
 type harness_verdict_decision =
   | Hvd_approve
@@ -1675,6 +1686,13 @@ let completion_authority_kind_typ =
          (fun v -> Schema.enum_value (authority_kind_name v) ~value:v)
          all_of_authority_kind)
 
+let harness_evaluation_gate_typ =
+  Schema.enum "HarnessEvaluationGate"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (harness_evaluation_gate_name v) ~value:v)
+         all_of_harness_evaluation_gate)
+
 let goal_confirmation_stage_typ =
   Schema.enum "GoalConfirmationStage"
     ~values:
@@ -2276,7 +2294,7 @@ let verification_outcome_not_reviewed_typ =
   Schema.obj "VerificationOutcomeNotReviewed"
     ~fields:
       [ Schema.field "gate"
-          ~typ:(Schema.non_null Schema.string)
+          ~typ:(Schema.non_null harness_evaluation_gate_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (gate, _detail) -> gate)
       ; Schema.field "detail"
@@ -2342,24 +2360,27 @@ let vo_as_superseded =
   Schema.add_type verification_outcome_typ verification_outcome_superseded_typ
 
 let wrap_verification_outcome = function
-  | Verification_run_registry.Approved { reason } -> vo_as_approved reason
-  | Verification_run_registry.Rejected { reason } -> vo_as_rejected reason
+  | Verification_run_registry.Approved { reason } -> Ok (vo_as_approved reason)
+  | Verification_run_registry.Rejected { reason } -> Ok (vo_as_rejected reason)
   | Verification_run_registry.Infrastructure_unavailable { stage; detail } ->
-      vo_as_infrastructure_unavailable
-        (verification_infrastructure_stage_of stage, detail)
-  | Verification_run_registry.Not_reviewed { gate; detail } ->
-      vo_as_not_reviewed (gate, detail)
+      Ok
+        (vo_as_infrastructure_unavailable
+           (verification_infrastructure_stage_of stage, detail))
+  | Verification_run_registry.Not_reviewed { gate; detail } -> (
+      match harness_evaluation_gate_of_stored_string gate with
+      | Error detail -> Error detail
+      | Ok gate -> Ok (vo_as_not_reviewed (gate, detail)))
   | Verification_run_registry.Commit_failed { detail } ->
-      vo_as_commit_failed detail
+      Ok (vo_as_commit_failed detail)
   | Verification_run_registry.Execution_pending { detail } ->
-      vo_as_execution_pending detail
+      Ok (vo_as_execution_pending detail)
   | Verification_run_registry.Execution_repair_required { detail } ->
-      vo_as_execution_repair_required detail
-  | Verification_run_registry.Raised { detail } -> vo_as_raised detail
+      Ok (vo_as_execution_repair_required detail)
+  | Verification_run_registry.Raised { detail } -> Ok (vo_as_raised detail)
   | Verification_run_registry.Review_cancelled { detail } ->
-      vo_as_review_cancelled detail
+      Ok (vo_as_review_cancelled detail)
   | Verification_run_registry.Superseded_by { authority } ->
-      vo_as_superseded authority
+      Ok (vo_as_superseded authority)
 
 let verification_run_running_typ =
   Schema.obj "VerificationRunRunning"
@@ -2373,7 +2394,7 @@ let verification_run_running_typ =
 let verification_run_completed_typ =
   Schema.obj "VerificationRunCompleted"
     ~fields:
-      [ Schema.field "outcome"
+      [ Schema.io_field "outcome"
           ~typ:(Schema.non_null verification_outcome_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (c : verification_run_completed_view) ->
@@ -3584,12 +3605,13 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun _ (r : Verification_run_registry.run) ->
                   r.producer)
-            ; Schema.field "authorityKind"
-                ~typ:(Schema.non_null Schema.string)
+            ; Schema.io_field "authorityKind"
+                ~typ:(Schema.non_null completion_authority_kind_typ)
                 ~args:Arg.[]
                 ~resolve:(fun _ (r : Verification_run_registry.run) ->
-                  Verification_run_registry.authority_kind_to_string
-                    r.authority_kind)
+                  authority_kind_of_stored_string
+                    (Verification_run_registry.authority_kind_to_string
+                       r.authority_kind))
             ; Schema.field "authorityActor"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
@@ -5919,13 +5941,6 @@ let harness_rail_status_typ =
       (List.map
          (fun v -> Schema.enum_value (harness_rail_status_name v) ~value:v)
          all_of_harness_rail_status)
-
-let harness_evaluation_gate_typ =
-  Schema.enum "HarnessEvaluationGate"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (harness_evaluation_gate_name v) ~value:v)
-         all_of_harness_evaluation_gate)
 
 let harness_verdict_decision_typ =
   Schema.enum "HarnessVerdictDecision"

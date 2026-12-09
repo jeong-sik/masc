@@ -86,6 +86,53 @@ let lane_archetype_name = function
   | Lane_watch -> "WATCH"
   | Lane_solo -> "SOLO"
 
+type tool_category =
+  | Toolcat_plan
+  | Toolcat_operator
+  | Toolcat_runtime
+  | Toolcat_run
+  | Toolcat_agent
+  | Toolcat_task
+  | Toolcat_state
+  | Toolcat_control
+  | Toolcat_timeline
+  | Toolcat_schedule
+  | Toolcat_code
+  | Toolcat_misc
+  | Toolcat_wiki
+  | Toolcat_external
+  | Toolcat_inline
+  | Toolcat_keeper_task
+  | Toolcat_goal
+  | Toolcat_board
+  | Toolcat_keeper
+  | Toolcat_mcp
+  | Toolcat_tool
+[@@deriving enumerate]
+
+let tool_category_name = function
+  | Toolcat_plan -> "PLAN"
+  | Toolcat_operator -> "OPERATOR"
+  | Toolcat_runtime -> "RUNTIME"
+  | Toolcat_run -> "RUN"
+  | Toolcat_agent -> "AGENT"
+  | Toolcat_task -> "TASK"
+  | Toolcat_state -> "STATE"
+  | Toolcat_control -> "CONTROL"
+  | Toolcat_timeline -> "TIMELINE"
+  | Toolcat_schedule -> "SCHEDULE"
+  | Toolcat_code -> "CODE"
+  | Toolcat_misc -> "MISC"
+  | Toolcat_wiki -> "WIKI"
+  | Toolcat_external -> "EXTERNAL"
+  | Toolcat_inline -> "INLINE"
+  | Toolcat_keeper_task -> "KEEPER_TASK"
+  | Toolcat_goal -> "GOAL"
+  | Toolcat_board -> "BOARD"
+  | Toolcat_keeper -> "KEEPER"
+  | Toolcat_mcp -> "MCP"
+  | Toolcat_tool -> "TOOL"
+
 (* ------------------------------------------------------------------------- *)
 (* Internal projection records                                               *)
 (* ------------------------------------------------------------------------- *)
@@ -298,7 +345,7 @@ type template_view = {
 
 type tool_port_view = {
   tool_name : string;
-  category : string;
+  category : tool_category;
   tool_out_ports : string list;
   tool_out_jacks : out_jack_view list;
 }
@@ -1068,35 +1115,36 @@ let shipped_template_views, shipped_template_refusals =
     List.map refused_file_of_patch shipped.refused )
 
 let category_of_module_tag = function
-  | Tool_dispatch.Mod_plan -> "plan"
-  | Tool_dispatch.Mod_operator -> "operator"
-  | Tool_dispatch.Mod_local_runtime -> "runtime"
-  | Tool_dispatch.Mod_run -> "run"
-  | Tool_dispatch.Mod_agent -> "agent"
-  | Tool_dispatch.Mod_task -> "task"
-  | Tool_dispatch.Mod_state -> "state"
-  | Tool_dispatch.Mod_control -> "control"
-  | Tool_dispatch.Mod_agent_timeline -> "timeline"
-  | Tool_dispatch.Mod_schedule -> "schedule"
-  | Tool_dispatch.Mod_code_query -> "code"
-  | Tool_dispatch.Mod_misc -> "misc"
-  | Tool_dispatch.Mod_wiki -> "wiki"
-  | Tool_dispatch.Mod_external -> "external"
-  | Tool_dispatch.Mod_inline -> "inline"
-  | Tool_dispatch.Mod_keeper_task -> "keeper_task"
+  | Tool_dispatch.Mod_plan -> Toolcat_plan
+  | Tool_dispatch.Mod_operator -> Toolcat_operator
+  | Tool_dispatch.Mod_local_runtime -> Toolcat_runtime
+  | Tool_dispatch.Mod_run -> Toolcat_run
+  | Tool_dispatch.Mod_agent -> Toolcat_agent
+  | Tool_dispatch.Mod_task -> Toolcat_task
+  | Tool_dispatch.Mod_state -> Toolcat_state
+  | Tool_dispatch.Mod_control -> Toolcat_control
+  | Tool_dispatch.Mod_agent_timeline -> Toolcat_timeline
+  | Tool_dispatch.Mod_schedule -> Toolcat_schedule
+  | Tool_dispatch.Mod_code_query -> Toolcat_code
+  | Tool_dispatch.Mod_misc -> Toolcat_misc
+  | Tool_dispatch.Mod_wiki -> Toolcat_wiki
+  | Tool_dispatch.Mod_external -> Toolcat_external
+  | Tool_dispatch.Mod_inline -> Toolcat_inline
+  | Tool_dispatch.Mod_keeper_task -> Toolcat_keeper_task
 
 let category_of_tool_name name =
-  if Option.is_some (Tool_name.Task_name.of_string name) then "task"
-  else if Option.is_some (Tool_name.Goal_name.of_string name) then "goal"
-  else if Option.is_some (Tool_name.Board_name.of_string name) then "board"
-  else if Option.is_some (Tool_name.Operator_name.of_string name) then "operator"
+  if Option.is_some (Tool_name.Task_name.of_string name) then Toolcat_task
+  else if Option.is_some (Tool_name.Goal_name.of_string name) then Toolcat_goal
+  else if Option.is_some (Tool_name.Board_name.of_string name) then Toolcat_board
+  else if Option.is_some (Tool_name.Operator_name.of_string name) then
+    Toolcat_operator
   else
     match Tool_dispatch.lookup_tag name with
     | Some tag -> category_of_module_tag tag
     | None -> (
         match Tool_catalog.keeper_column name with
-        | Some _ -> "keeper"
-        | None -> if Tool_catalog.is_public_mcp name then "mcp" else "tool")
+        | Some _ -> Toolcat_keeper
+        | None -> if Tool_catalog.is_public_mcp name then Toolcat_mcp else Toolcat_tool)
 
 let offered_in_jack target port =
   let jack = { Patchbay_first_class.target; port } in
@@ -3035,6 +3083,13 @@ let make_fields (type ctx)
             ~resolve:(fun _ (t : template_view) -> t.template_patch)
         ]
   in
+  let tool_category_typ =
+    Schema.enum "PatchbayToolCategory"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (tool_category_name v) ~value:v)
+           all_of_tool_category)
+  in
   let tool_port_typ =
     Schema.obj "PatchbayToolPort"
       ~fields:
@@ -3043,7 +3098,7 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (t : tool_port_view) -> t.tool_name)
         ; Schema.field "category"
-            ~typ:(Schema.non_null Schema.string)
+            ~typ:(Schema.non_null tool_category_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (t : tool_port_view) -> t.category)
         ; Schema.field "outPorts"

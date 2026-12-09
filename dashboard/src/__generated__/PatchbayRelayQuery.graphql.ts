@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0f39286ba338e58ecd6c52c92e43b6ea>>
+ * @generated SignedSource<<f13be4bfef783e27913cf7b5043a1609>>
  * @lightSyntaxTransform
  */
 
@@ -9,6 +9,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
+export type PatchbayToolCategory = "AGENT" | "BOARD" | "CODE" | "CONTROL" | "EXTERNAL" | "GOAL" | "INLINE" | "KEEPER" | "KEEPER_TASK" | "MCP" | "MISC" | "OPERATOR" | "PLAN" | "RUN" | "RUNTIME" | "SCHEDULE" | "STATE" | "TASK" | "TIMELINE" | "TOOL" | "WIKI" | "%future added value";
 export type PatchbayUnresolvedStatus = "INVALID_REFERENCE" | "MISSING_GROUP" | "UNREADABLE_GROUP" | "%future added value";
 export type PatchbayRelayQuery$variables = Record<PropertyKey, never>;
 export type PatchbayRelayQuery$data = {
@@ -25,7 +26,7 @@ export type PatchbayRelayQuery$data = {
       readonly title: string;
     }>;
     readonly availableTools: ReadonlyArray<{
-      readonly category: string;
+      readonly category: PatchbayToolCategory;
       readonly outPorts: ReadonlyArray<string>;
       readonly toolName: string;
     }>;

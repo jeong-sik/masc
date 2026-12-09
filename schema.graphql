@@ -1061,9 +1061,33 @@ type PatchbayTemplate {
   patch: PatchbayPatch!
 }
 
+enum PatchbayToolCategory {
+  PLAN
+  OPERATOR
+  RUNTIME
+  RUN
+  AGENT
+  TASK
+  STATE
+  CONTROL
+  TIMELINE
+  SCHEDULE
+  CODE
+  MISC
+  WIKI
+  EXTERNAL
+  INLINE
+  KEEPER_TASK
+  GOAL
+  BOARD
+  KEEPER
+  MCP
+  TOOL
+}
+
 type PatchbayToolPort {
   toolName: String!
-  category: String!
+  category: PatchbayToolCategory!
   outPorts: [String!]!
   outJacks: [PatchbayOutJack!]!
 }
@@ -1450,7 +1474,7 @@ type VerificationOutcomeInfrastructureUnavailable {
 }
 
 type VerificationOutcomeNotReviewed {
-  gate: String!
+  gate: HarnessEvaluationGate!
   detail: String!
 }
 
@@ -1475,7 +1499,7 @@ type VerificationRun implements Node {
   verificationId: String!
   taskId: String!
   producer: String!
-  authorityKind: String!
+  authorityKind: CompletionAuthorityKind!
   authorityActor: String!
   startedAt: Float!
   state: VerificationRunState!

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d120d0dce7671849ba5294143334ece4>>
+ * @generated SignedSource<<4e1497e856fff5207d943d91be07078c>>
  * @lightSyntaxTransform
  */
 
@@ -8,6 +8,8 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
+export type CompletionAuthorityKind = "HUMAN_OPERATOR" | "SYSTEM_LLM_AGENT" | "%future added value";
+export type HarnessEvaluationGate = "EVALUATOR_UNAVAILABLE" | "INVALID_VERDICT" | "STRUCTURED_TOOL" | "%future added value";
 export type VerificationInfrastructureStage = "LOOKUP_SURFACE" | "REVIEW_PREPARATION" | "%future added value";
 export type VerificationToolDisposition = "COMPLETED" | "DEFERRED" | "FAILED" | "%future added value";
 export type DashboardVerificationRunsQuery$variables = Record<PropertyKey, never>;
@@ -16,7 +18,7 @@ export type DashboardVerificationRunsQuery$data = {
     readonly generatedAt: string;
     readonly runs: ReadonlyArray<{
       readonly authorityActor: string;
-      readonly authorityKind: string;
+      readonly authorityKind: CompletionAuthorityKind;
       readonly producer: string;
       readonly startedAt: number;
       readonly state: {
@@ -42,7 +44,7 @@ export type DashboardVerificationRunsQuery$data = {
         } | {
           readonly __typename: "VerificationOutcomeNotReviewed";
           readonly detail: string;
-          readonly gate: string;
+          readonly gate: HarnessEvaluationGate;
         } | {
           readonly __typename: "VerificationOutcomeRaised";
           readonly detail: string;

@@ -122,7 +122,7 @@ export interface VerificationRunRecord {
   verificationId: string
   taskId: string
   producer: string
-  authorityKind: string
+  authorityKind: 'SYSTEM_LLM_AGENT' | 'HUMAN_OPERATOR'
   authorityActor: string
   startedAt: number // unix seconds
   status: VerificationRunStatusLabel
@@ -130,7 +130,7 @@ export interface VerificationRunRecord {
   evaluatorRuntime?: string
   cause?: string
   /** Which gate declined to produce a verdict; `not_reviewed` rows only. */
-  gate?: string
+  gate?: 'STRUCTURED_TOOL' | 'INVALID_VERDICT' | 'EVALUATOR_UNAVAILABLE'
   /** Which pre-review boundary was unavailable. */
   infrastructureStage?: 'review_preparation' | 'lookup_surface'
   tools?: VerificationToolObservation[]
@@ -167,6 +167,20 @@ function nonEmptyString(value: unknown, context: string): string {
     protocolError(`${context} must be a non-empty string`)
   }
   return value
+}
+
+function authorityKindOf(value: unknown, context: string): VerificationRunRecord['authorityKind'] {
+  const kind = nonEmptyString(value, context)
+  if (kind === 'SYSTEM_LLM_AGENT' || kind === 'HUMAN_OPERATOR') return kind
+  return protocolError(`${context} must be SYSTEM_LLM_AGENT or HUMAN_OPERATOR`)
+}
+
+function gateOf(value: unknown, context: string): NonNullable<VerificationRunRecord['gate']> {
+  const gate = nonEmptyString(value, context)
+  if (gate === 'STRUCTURED_TOOL' || gate === 'INVALID_VERDICT' || gate === 'EVALUATOR_UNAVAILABLE') {
+    return gate
+  }
+  return protocolError(`${context} must be a known gate`)
 }
 
 function stringValue(value: unknown, context: string): string {
@@ -248,7 +262,7 @@ function mapRun(raw: RelayVerificationRun, index: number): VerificationRunRecord
     verificationId: nonEmptyString(raw.verificationId, `${context}.verificationId`),
     taskId: nonEmptyString(raw.taskId, `${context}.taskId`),
     producer: nonEmptyString(raw.producer, `${context}.producer`),
-    authorityKind: nonEmptyString(raw.authorityKind, `${context}.authorityKind`),
+    authorityKind: authorityKindOf(raw.authorityKind, `${context}.authorityKind`),
     authorityActor: nonEmptyString(raw.authorityActor, `${context}.authorityActor`),
     startedAt: finiteNonNegative(raw.startedAt, `${context}.startedAt`),
   }
@@ -316,7 +330,7 @@ function mapRun(raw: RelayVerificationRun, index: number): VerificationRunRecord
             elapsedSeconds,
             evaluatorRuntime,
             cause: nonEmptyString(outcome.detail, `${context}.state.outcome.detail`),
-            gate: nonEmptyString(outcome.gate, `${context}.state.outcome.gate`),
+            gate: gateOf(outcome.gate, `${context}.state.outcome.gate`),
             infrastructureStage: undefined,
             tools,
           }

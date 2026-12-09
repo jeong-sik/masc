@@ -30,7 +30,7 @@ function makeCompletedRun(
     verificationId?: string
     taskId?: string
     producer?: string
-    authorityKind?: string
+    authorityKind?: 'SYSTEM_LLM_AGENT' | 'HUMAN_OPERATOR'
     authorityActor?: string
     startedAt?: number
     elapsedSeconds?: number
@@ -43,7 +43,7 @@ function makeCompletedRun(
     verificationId: overrides.verificationId ?? 'vrf-24b43c36',
     taskId: overrides.taskId ?? 'task-136',
     producer: overrides.producer ?? 'keeper-exampleorg-agent',
-    authorityKind: overrides.authorityKind ?? 'system_llm_agent',
+    authorityKind: overrides.authorityKind ?? 'SYSTEM_LLM_AGENT',
     authorityActor: overrides.authorityActor ?? 'system-llm-agent-473b608e',
     startedAt: overrides.startedAt ?? 1_754_000_000,
     state: {
@@ -84,7 +84,7 @@ describe('mapRelayVerificationRunsResponse', () => {
       verificationId: 'vrf-run-1',
       taskId: 'task-1',
       producer: 'keeper-a',
-      authorityKind: 'system_llm_agent',
+      authorityKind: 'SYSTEM_LLM_AGENT',
       authorityActor: 'verifier-1',
       startedAt: 1_754_000_000,
       state: { __typename: 'VerificationRunRunning', running: true },
@@ -201,7 +201,7 @@ describe('mapRelayVerificationRunsResponse', () => {
       { status: 'rejected', outcome: { __typename: 'VerificationOutcomeRejected', reason: 'proof did not establish completion' }, cause: 'proof did not establish completion' },
       { status: 'infrastructure_unavailable', outcome: { __typename: 'VerificationOutcomeInfrastructureUnavailable', stage: 'REVIEW_PREPARATION', detail: 'repository unavailable' }, cause: 'repository unavailable', stage: 'review_preparation' },
       { status: 'infrastructure_unavailable', outcome: { __typename: 'VerificationOutcomeInfrastructureUnavailable', stage: 'LOOKUP_SURFACE', detail: 'producer metadata unavailable' }, cause: 'producer metadata unavailable', stage: 'lookup_surface' },
-      { status: 'not_reviewed', outcome: { __typename: 'VerificationOutcomeNotReviewed', gate: 'evaluator_unavailable', detail: 'no runtime' }, cause: 'no runtime', gate: 'evaluator_unavailable' },
+      { status: 'not_reviewed', outcome: { __typename: 'VerificationOutcomeNotReviewed', gate: 'EVALUATOR_UNAVAILABLE', detail: 'no runtime' }, cause: 'no runtime', gate: 'EVALUATOR_UNAVAILABLE' },
       { status: 'commit_failed', outcome: { __typename: 'VerificationOutcomeCommitFailed', detail: 'commit refused' }, cause: 'commit refused' },
       { status: 'execution_pending', outcome: { __typename: 'VerificationOutcomeExecutionPending', detail: 'still pending' }, cause: 'still pending' },
       { status: 'execution_repair_required', outcome: { __typename: 'VerificationOutcomeExecutionRepairRequired', detail: 'repair needed' }, cause: 'repair needed' },

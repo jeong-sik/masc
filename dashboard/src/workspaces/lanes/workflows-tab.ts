@@ -994,8 +994,11 @@ type PatchWiringState =
   | { readonly kind: 'read'; readonly wiring: PatchWiring }
 
 /**
- * Cables fire on the events that refresh the list, so those events read the patch list again: at most
- * once in this many milliseconds, the time the schedule ledger's read is kept for.
+ * No event on the dashboard's stream says that a cable fired: the server's `patchbay_updated` is not
+ * carried there. Cables fire on the events that refresh the list's other sources, so those events read
+ * the patch list again, at most once in this many milliseconds. It is the time the schedule ledger's
+ * read is kept for on the same events (`ttlMs` in `loadAll`). Once the stream carries the patchbay's own
+ * event, that event replaces this wait.
  */
 const PATCH_LIST_REREAD_MS = 10_000
 
@@ -1387,10 +1390,11 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         timer = null
         const resync = pendingFullResync
         pendingFullResync = false
-        if (isEpochCurrent(epoch)) {
-          void loadAll(resync ? 'manual' : 'sse', resync ? 'manual' : null)
-          rereadPatchList()
-        }
+        if (!isEpochCurrent(epoch)) return
+        void loadAll(resync ? 'manual' : 'sse', resync ? 'manual' : null)
+        // A stream that was cut may have missed any number of firings, so a resync reads the patches at once.
+        if (resync) setKnownPatchbayLoaded(false)
+        else rereadPatchList()
       }, 250)
     }
 

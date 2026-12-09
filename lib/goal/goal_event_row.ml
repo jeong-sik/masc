@@ -62,16 +62,38 @@ let actor = function
   | Proof_recorded { verification_run_id; _ } -> Verification_run verification_run_id
   | Completion_confirmed { operator_id; _ } -> Caller (Person operator_id)
 
+type actor_kind =
+  | Person_actor
+  | Keeper_actor
+  | Service_actor
+  | Verification_run_actor
+  | Criterion_review_actor
+
+let actor_kind_to_string = function
+  | Person_actor -> "person"
+  | Keeper_actor -> "keeper"
+  | Service_actor -> "service"
+  | Verification_run_actor -> "verification_run"
+  | Criterion_review_actor -> "criterion_review"
+
+let actor_kind_of_string = function
+  | "person" -> Some Person_actor
+  | "keeper" -> Some Keeper_actor
+  | "service" -> Some Service_actor
+  | "verification_run" -> Some Verification_run_actor
+  | "criterion_review" -> Some Criterion_review_actor
+  | _ -> None
+
 let actor_to_yojson actor =
   let kind, id =
     match actor with
-    | Caller (Person name) -> "person", name
-    | Caller (Keeper name) -> "keeper", name
-    | Caller (Service name) -> "service", name
-    | Verification_run id -> "verification_run", id
-    | Criterion_review request_id -> "criterion_review", request_id
+    | Caller (Person name) -> Person_actor, name
+    | Caller (Keeper name) -> Keeper_actor, name
+    | Caller (Service name) -> Service_actor, name
+    | Verification_run id -> Verification_run_actor, id
+    | Criterion_review request_id -> Criterion_review_actor, request_id
   in
-  `Assoc [ "kind", `String kind; "id", `String id ]
+  `Assoc [ "kind", `String (actor_kind_to_string kind); "id", `String id ]
 
 let criterion_edit_cause = "criterion_edit"
 
@@ -112,12 +134,36 @@ let phase_payload ~(previous : Goal_document.goal) (goal : Goal_document.goal) c
      ]
      @ cause_details cause)
 
-let verdict_fields = function
-  | Viable { reason } -> [ "verdict", `String "viable"; "reason", `String reason ]
-  | Needs_revision { reason } ->
-      [ "verdict", `String "needs_revision"; "reason", `String reason ]
-  | Deferred -> [ "verdict", `String "deferred" ]
-  | Superseded -> [ "verdict", `String "superseded" ]
+type review_outcome =
+  | Review_viable
+  | Review_needs_revision
+  | Review_deferred
+  | Review_superseded
+
+let review_outcome_to_string = function
+  | Review_viable -> "viable"
+  | Review_needs_revision -> "needs_revision"
+  | Review_deferred -> "deferred"
+  | Review_superseded -> "superseded"
+
+let review_outcome_of_string = function
+  | "viable" -> Some Review_viable
+  | "needs_revision" -> Some Review_needs_revision
+  | "deferred" -> Some Review_deferred
+  | "superseded" -> Some Review_superseded
+  | _ -> None
+
+let review_outcome = function
+  | Viable _ -> Review_viable
+  | Needs_revision _ -> Review_needs_revision
+  | Deferred -> Review_deferred
+  | Superseded -> Review_superseded
+
+let verdict_fields verdict =
+  ("verdict", `String (review_outcome_to_string (review_outcome verdict)))
+  :: (match verdict with
+      | Viable { reason } | Needs_revision { reason } -> [ "reason", `String reason ]
+      | Deferred | Superseded -> [])
 
 let phase_changed ~(previous : Goal_document.goal) (goal : Goal_document.goal) cause =
   if previous.phase = goal.phase then None
@@ -191,3 +237,91 @@ let edited ~by ~(previous : Goal_document.goal) (goal : Goal_document.goal) =
   | [] -> None
   | changes ->
       Some (Goal_document.Edited, `Assoc (("actor", actor_to_yojson (Caller by)) :: changes))
+
+(* {1 Reading the ledger back} *)
+
+type recorded =
+  | Created_recorded
+  | Updated_recorded
+  | Edited_recorded
+  | Proof_reopened_recorded
+  | Measured_recorded
+  | Phase_recorded of
+      { phase : Goal_phase.t
+      ; criterion_revision : string
+      ; actor_kind : actor_kind
+      ; actor_id : string
+      }
+  | Criterion_reviewed_recorded of
+      { phase : Goal_phase.t
+      ; criterion_revision : string
+      ; outcome : review_outcome
+      }
+
+type ledger_row = {
+  event_id : string;
+  goal_id : string;
+  recorded : recorded;
+}
+
+let text_field payload name =
+  match Json_util.assoc_member_opt name payload with
+  | Some (`String value) when String.trim value <> "" -> Ok value
+  | Some _ | None -> Error (name ^ " must be a non-blank string")
+
+let phase_field payload =
+  match Json_util.assoc_member_opt "phase" payload with
+  | Some json -> Result.map_error (fun detail -> "phase: " ^ detail) (Goal_phase.of_yojson json)
+  | None -> Error "phase is missing"
+
+let actor_field payload =
+  let open Result.Syntax in
+  match Json_util.assoc_member_opt "actor" payload with
+  | Some actor ->
+      let* kind = text_field actor "kind" in
+      let* id = text_field actor "id" in
+      (match actor_kind_of_string kind with
+       | Some kind -> Ok (kind, id)
+       | None -> Error ("unknown actor kind " ^ kind))
+  | None -> Error "actor is missing"
+
+let outcome_field payload =
+  let open Result.Syntax in
+  let* verdict = text_field payload "verdict" in
+  match review_outcome_of_string verdict with
+  | Some outcome -> Ok outcome
+  | None -> Error ("unknown review verdict " ^ verdict)
+
+let ledger_row_of_line line =
+  let open Result.Syntax in
+  let* json =
+    match Yojson.Safe.from_string line with
+    | json -> Ok json
+    | exception Yojson.Json_error detail -> Error ("not JSON: " ^ detail)
+  in
+  let* (event : Goal_document.pending_event) =
+    Result.map_error
+      (fun (rejection : Goal_document.schema_rejection) -> "not a Goal event: " ^ rejection.detail)
+      (Goal_document.pending_event_of_yojson json)
+  in
+  let* recorded =
+    Result.map_error (fun detail -> Printf.sprintf "Goal event %s: %s" event.event_id detail)
+    @@
+    match event.kind with
+    | Goal_document.Created -> Ok Created_recorded
+    | Goal_document.Updated -> Ok Updated_recorded
+    | Goal_document.Edited -> Ok Edited_recorded
+    | Goal_document.Proof_reopened -> Ok Proof_reopened_recorded
+    | Goal_document.Measured -> Ok Measured_recorded
+    | Goal_document.Phase ->
+        let* phase = phase_field event.payload in
+        let* criterion_revision = text_field event.payload "criterion_revision" in
+        let* actor_kind, actor_id = actor_field event.payload in
+        Ok (Phase_recorded { phase; criterion_revision; actor_kind; actor_id })
+    | Goal_document.Criterion_reviewed ->
+        let* phase = phase_field event.payload in
+        let* criterion_revision = text_field event.payload "criterion_revision" in
+        let* outcome = outcome_field event.payload in
+        Ok (Criterion_reviewed_recorded { phase; criterion_revision; outcome })
+  in
+  Ok { event_id = event.event_id; goal_id = event.goal_id; recorded }

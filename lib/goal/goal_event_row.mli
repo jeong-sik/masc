@@ -118,3 +118,55 @@ val edited :
   (Goal_document.event_kind * Yojson.Safe.t) option
 (** The due date and priority the update changed, or [None] when it changed
     neither. *)
+
+(** {1 Reading the ledger back}
+
+    A line of [goal_events.jsonl] read with the spellings this module writes.
+    The rows a reader acts on keep the fields it needs; the others name their
+    kind only. *)
+
+(** Who a row says acted. *)
+type actor_kind =
+  | Person_actor
+  | Keeper_actor
+  | Service_actor
+  | Verification_run_actor
+  | Criterion_review_actor
+
+(** How a criterion review ended, as its row names it. *)
+type review_outcome =
+  | Review_viable
+  | Review_needs_revision
+  | Review_deferred
+  | Review_superseded
+      (** The criterion changed before the judgment was published: the row
+          names the criterion that was judged, not the Goal's. *)
+
+type recorded =
+  | Created_recorded
+  | Updated_recorded
+  | Edited_recorded
+  | Proof_reopened_recorded
+  | Measured_recorded
+  | Phase_recorded of
+      { phase : Goal_phase.t  (** The phase the Goal moved to. *)
+      ; criterion_revision : string
+      ; actor_kind : actor_kind
+      ; actor_id : string
+      }
+  | Criterion_reviewed_recorded of
+      { phase : Goal_phase.t  (** The Goal's phase when the review ended. *)
+      ; criterion_revision : string  (** The criterion the review judged. *)
+      ; outcome : review_outcome
+      }
+
+type ledger_row = {
+  event_id : string;
+  goal_id : string;
+  recorded : recorded;
+}
+
+val ledger_row_of_line : string -> (ledger_row, string) result
+(** One complete line, without its line break. [Error] says why the line is
+    not a ledger row: not JSON, not a Goal event envelope, or a phase or
+    review row without the fields above. *)

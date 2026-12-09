@@ -1,0 +1,1153 @@
+(** Runtime standing laws: the one state the Quotas now tab shows for a
+    runtime, defined from the class the dispatcher's Keeper walk gives that
+    runtime's candidate, with mechanized proofs.
+
+    Rocq checks every definition and theorem in this file and extracts the
+    executable core to
+    [lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}].
+
+    The model follows RFC quotas-says-who-works-what-is-usable-and-when-
+    limits-free, D4 "판정의 증명":
+    - the observation cell of one runtime candidate and the functions that
+      add an observation to it (today
+      [lib/runtime/runtime_candidate_backpressure_state.ml]);
+    - the dispatcher's class for a candidate (today
+      [demotion_of_backpressure] and [failed_attempt_demotion] in
+      [lib/runtime/runtime_candidate_standing.ml]);
+    - the runtime state, the account state, and the next time a state can
+      change.
+
+    Time and the recording Keeper are type parameters. The caller passes the
+    strict order on time ([time_lt], built from [Float.compare] in OCaml) and
+    recorder identity ([same_recorder]). The theorems assume [time_lt] is a
+    strict weak order; the [Hypothesis] lines below state it.
+
+    Outside the Rocq proof boundary (in OCaml):
+    - mapping [Keeper_runtime_failure_route.route] to a [cause];
+    - the end of a rate limit's rest ([rate_rest_end]: the noted time plus
+      the usable Retry-After, at least one second, or the floor), and the end
+      of a scope's rest ([Runtime_quota_window.rest]);
+    - clock reads, frame reads, and finding a runtime's quota scope. *)
+
+From Coq Require Import List Bool Sorted.
+Import ListNotations.
+
+(** The failures a Keeper walk marks on a candidate: it did not answer, and
+    the cause is neither its rate limit nor MASC's own capacity. *)
+Inductive attempt_failure :=
+| Server_error
+| Provider_capacity
+| Network_transient
+| Provider_timeout.
+
+Definition all_attempt_failures : list attempt_failure :=
+  [ Server_error; Provider_capacity; Network_transient; Provider_timeout ].
+
+(** Why a runtime is blocked or deferred, and why its last call failed. *)
+Inductive cause :=
+| Cause_rate
+| Cause_window
+| Cause_payment
+| Cause_credential
+| Cause_provider
+| Cause_connection
+| Cause_request
+| Cause_key_missing.
+
+Definition all_causes : list cause :=
+  [ Cause_rate; Cause_window; Cause_payment; Cause_credential
+  ; Cause_provider; Cause_connection; Cause_request; Cause_key_missing ].
+
+(** The five states, in the order the first that holds is chosen. *)
+Inductive state :=
+| Blocked_account
+| Deferred
+| Blocked
+| Verified
+| Unverified.
+
+Definition all_states : list state :=
+  [ Blocked_account; Deferred; Blocked; Verified; Unverified ].
+
+(** The dispatcher's three classes. A Keeper walk places candidates in this
+    order, keeping the declared order inside each class. *)
+Inductive demotion :=
+| Not_demoted
+| Failed_without_rest
+| Told_to_rest.
+
+Definition all_demotions : list demotion :=
+  [ Not_demoted; Failed_without_rest; Told_to_rest ].
+
+(** Who set the end of a rest: the provider stated it (Retry-After, a stated
+    reset), or MASC chose it (the floor after a 429 without Retry-After, the
+    cap after an undated refusal). *)
+Inductive until_by :=
+| By_provider
+| By_masc.
+
+Definition all_until_bys : list until_by := [ By_provider; By_masc ].
+
+(** What a scope rests for: a spent usage window or a refused payment. *)
+Inductive scope_rest_cause :=
+| Scope_window
+| Scope_payment.
+
+Definition attempt_failure_cause (f : attempt_failure) : cause :=
+  match f with
+  | Network_transient => Cause_connection
+  | Server_error | Provider_capacity | Provider_timeout => Cause_provider
+  end.
+
+Definition scope_rest_cause_cause (c : scope_rest_cause) : cause :=
+  match c with
+  | Scope_window => Cause_window
+  | Scope_payment => Cause_payment
+  end.
+
+(** The facts about an account that block every runtime on it. The caller
+    reads them from the credential state and the scope refusal table.
+    [af_every_request_refused]: the smallest request MASC composes was
+    refused with no reason, as the request before it was. The provider named
+    no cause, so it is shown as a refused request, not as a credential or a
+    payment. *)
+Record account_facts := {
+  af_key_missing : bool;
+  af_credential_refused : bool;
+  af_payment_refused_undated : bool;
+  af_quota_refused_undated : bool;
+  af_every_request_refused : bool
+}.
+
+Definition no_account_facts : account_facts :=
+  {| af_key_missing := false
+   ; af_credential_refused := false
+   ; af_payment_refused_undated := false
+   ; af_quota_refused_undated := false
+   ; af_every_request_refused := false |}.
+
+(** When several facts hold, one is shown: key missing, then credential,
+    then payment, then usage window, then every request refused. A cause the
+    provider stated comes before the one MASC infers. *)
+Definition account_cause (a : account_facts) : option cause :=
+  if af_key_missing a then Some Cause_key_missing
+  else if af_credential_refused a then Some Cause_credential
+  else if af_payment_refused_undated a then Some Cause_payment
+  else if af_quota_refused_undated a then Some Cause_window
+  else if af_every_request_refused a then Some Cause_request
+  else None.
+
+Section Standing.
+
+Variable time : Type.
+
+(** [time_lt a b]: [a] is strictly before [b]. *)
+Variable time_lt : time -> time -> bool.
+
+Variable recorder : Type.
+
+(** Whether two recorders name the same Keeper. *)
+Variable same_recorder : recorder -> recorder -> bool.
+
+(** A 429 the candidate answered with. [rl_retry_ends] is the noted time
+    plus the provider's usable Retry-After, when it sent one. *)
+Record rate_limit := {
+  rl_noted_at : time;
+  rl_retry_ends : option time
+}.
+
+(** A failed attempt a Keeper walk marked, and the Keeper whose walk did. *)
+Record failed_attempt := {
+  fa_noted_at : time;
+  fa_failure : attempt_failure;
+  fa_recorded_by : recorder
+}.
+
+(** The last answer the candidate gave in this server process. The start
+    is unknown for some exact-lane answers. *)
+Record answered := {
+  an_started_at : option time;
+  an_at : time
+}.
+
+(** One candidate's observation cell. *)
+Record cell := {
+  c_rate : option rate_limit;
+  c_failed : option failed_attempt;
+  c_success : option answered
+}.
+
+(** The rest a scope is in: its end, who set the end, and why. *)
+Record scope_rest := {
+  sr_until : time;
+  sr_by : until_by;
+  sr_cause : scope_rest_cause
+}.
+
+Record standing := {
+  st_state : state;
+  st_cause : option cause;
+  st_until : option (time * until_by)
+}.
+
+Inductive walk_start :=
+| Fresh_walk_by (walker : recorder)
+| Every_mark_demotes.
+
+(** The end of the rest a rate limit holds its candidate back for, as the
+    Keeper walk computes it: the noted time plus the usable Retry-After (at
+    least one second), or plus the floor. *)
+Variable rate_rest_end : rate_limit -> time.
+
+Definition empty_cell : cell :=
+  {| c_rate := None; c_failed := None; c_success := None |}.
+
+(** Record a rate limit unless a newer one is already held. Of two at the
+    same time, the one that came later stays. *)
+Definition note_rate_limit (noted_at : time) (retry_ends : option time)
+    (c : cell) : cell :=
+  let noted := {| rl_noted_at := noted_at; rl_retry_ends := retry_ends |} in
+  match c_rate c with
+  | Some held =>
+      if time_lt noted_at (rl_noted_at held) then c
+      else {| c_rate := Some noted; c_failed := c_failed c
+            ; c_success := c_success c |}
+  | None =>
+      {| c_rate := Some noted; c_failed := c_failed c
+       ; c_success := c_success c |}
+  end.
+
+(** Record a failed attempt unless a newer one is already held. *)
+Definition note_failed_attempt (noted_at : time) (failure : attempt_failure)
+    (recorded_by : recorder) (c : cell) : cell :=
+  let noted := {| fa_noted_at := noted_at; fa_failure := failure
+                ; fa_recorded_by := recorded_by |} in
+  match c_failed c with
+  | Some held =>
+      if time_lt noted_at (fa_noted_at held) then c
+      else {| c_rate := c_rate c; c_failed := Some noted
+            ; c_success := c_success c |}
+  | None =>
+      {| c_rate := c_rate c; c_failed := Some noted
+       ; c_success := c_success c |}
+  end.
+
+(** An attempt that started at [started_at] answered: the rate limit and
+    the failed attempt noted before that start no longer hold. *)
+Definition clear_before_answered_attempt (started_at : time) (c : cell)
+    : cell :=
+  {| c_rate :=
+       match c_rate c with
+       | Some r => if time_lt (rl_noted_at r) started_at then None else Some r
+       | None => None
+       end
+   ; c_failed :=
+       match c_failed c with
+       | Some f => if time_lt (fa_noted_at f) started_at then None else Some f
+       | None => None
+       end
+   ; c_success := c_success c |}.
+
+(** Keep the latest answer. *)
+Definition note_success (started_at : option time) (answered_at : time)
+    (c : cell) : cell :=
+  let noted := {| an_started_at := started_at; an_at := answered_at |} in
+  {| c_rate := c_rate c
+   ; c_failed := c_failed c
+   ; c_success :=
+       match c_success c with
+       | Some held =>
+           if time_lt answered_at (an_at held) then Some held else Some noted
+       | None => Some noted
+       end |}.
+
+(** An answer clears what was noted before its start, when the start is
+    known, and becomes the last answer. *)
+Definition note_answered (started_at : option time) (answered_at : time)
+    (c : cell) : cell :=
+  note_success started_at answered_at
+    (match started_at with
+     | Some s => clear_before_answered_attempt s c
+     | None => c
+     end).
+
+(** Reading the cell at [now] drops a rate limit whose Retry-After has
+    passed. *)
+Definition observe (now : time) (c : cell) : cell :=
+  {| c_rate :=
+       match c_rate c with
+       | Some r =>
+           match rl_retry_ends r with
+           | Some ends => if time_lt now ends then Some r else None
+           | None => Some r
+           end
+       | None => None
+       end
+   ; c_failed := c_failed c
+   ; c_success := c_success c |}.
+
+(** The end of a rate limit's rest and who set it. With a Retry-After the
+    rest ends at the earlier of the provider's time and the path rest, and
+    the provider set it unless the path rest ends strictly first; without
+    one it ends at the floor MASC chose. *)
+Definition rate_rest (r : rate_limit) : time * until_by :=
+  match rl_retry_ends r with
+  | Some ends =>
+      if time_lt (rate_rest_end r) ends then (rate_rest_end r, By_masc)
+      else (ends, By_provider)
+  | None => (rate_rest_end r, By_masc)
+  end.
+
+Definition rate_rest_at (now : time) (c : cell) : option (time * until_by) :=
+  match c_rate c with
+  | Some r =>
+      let w := rate_rest r in
+      if time_lt now (fst w) then Some w else None
+  | None => None
+  end.
+
+Definition scope_rest_at (now : time) (s : option scope_rest)
+    : option scope_rest :=
+  match s with
+  | Some r => if time_lt now (sr_until r) then Some r else None
+  | None => None
+  end.
+
+(** The rest that holds the runtime back at [now], if any: of the scope's
+    rest and the rate limit's rest, the one that ends later, and its
+    cause. On a tie the scope's rest is named. *)
+Definition deferral (now : time) (s : option scope_rest) (c : cell)
+    : option (cause * (time * until_by)) :=
+  match scope_rest_at now s, rate_rest_at now c with
+  | Some r, Some w =>
+      if time_lt (sr_until r) (fst w) then Some (Cause_rate, w)
+      else Some (scope_rest_cause_cause (sr_cause r), (sr_until r, sr_by r))
+  | Some r, None =>
+      Some (scope_rest_cause_cause (sr_cause r), (sr_until r, sr_by r))
+  | None, Some w => Some (Cause_rate, w)
+  | None, None => None
+  end.
+
+(** A failed attempt demotes the candidate, except in a fresh walk by the
+    Keeper that recorded it (#38174). *)
+Definition failed_attempt_demotion (w : walk_start) (f : option failed_attempt)
+    : demotion :=
+  match f with
+  | None => Not_demoted
+  | Some fa =>
+      match w with
+      | Fresh_walk_by walker =>
+          if same_recorder walker (fa_recorded_by fa) then Not_demoted
+          else Failed_without_rest
+      | Every_mark_demotes => Failed_without_rest
+      end
+  end.
+
+(** The dispatcher's class for a candidate at [now]. *)
+Definition demotion_at (now : time) (w : walk_start) (s : option scope_rest)
+    (c : cell) : demotion :=
+  match deferral now s c with
+  | Some _ => Told_to_rest
+  | None => failed_attempt_demotion w (c_failed c)
+  end.
+
+(** The state of one runtime at [now]: an account fact first, then the
+    class a walk that did not record the failed attempt gives it, then
+    whether it answered in this process. *)
+Definition runtime_standing (now : time) (facts : account_facts)
+    (s : option scope_rest) (c : cell) : standing :=
+  match account_cause facts with
+  | Some k =>
+      {| st_state := Blocked_account; st_cause := Some k
+       ; st_until := option_map snd (deferral now s c) |}
+  | None =>
+      match deferral now s c with
+      | Some (k, w) =>
+          {| st_state := Deferred; st_cause := Some k; st_until := Some w |}
+      | None =>
+          match c_failed c with
+          | Some fa =>
+              {| st_state := Blocked
+               ; st_cause := Some (attempt_failure_cause (fa_failure fa))
+               ; st_until := None |}
+          | None =>
+              match c_success c with
+              | Some _ =>
+                  {| st_state := Verified; st_cause := None; st_until := None |}
+              | None =>
+                  {| st_state := Unverified; st_cause := None
+                   ; st_until := None |}
+              end
+          end
+      end
+  end.
+
+Definition is_state (wanted : state) (st : standing) : bool :=
+  match wanted, st_state st with
+  | Blocked_account, Blocked_account | Deferred, Deferred | Blocked, Blocked
+  | Verified, Verified | Unverified, Unverified => true
+  | Blocked_account, (Deferred | Blocked | Verified | Unverified)
+  | Deferred, (Blocked_account | Blocked | Verified | Unverified)
+  | Blocked, (Blocked_account | Deferred | Verified | Unverified)
+  | Verified, (Blocked_account | Deferred | Blocked | Unverified)
+  | Unverified, (Blocked_account | Deferred | Blocked | Verified) => false
+  end.
+
+(** The state of an account from the states of its runtimes, read in the
+    same pass. An account without runtimes has none. *)
+Definition account_standing (now : time) (facts : account_facts)
+    (s : option scope_rest) (runtimes : list standing) : option standing :=
+  match runtimes with
+  | [] => None
+  | _ :: _ =>
+      match account_cause facts with
+      | Some k =>
+          Some {| st_state := Blocked_account; st_cause := Some k
+                ; st_until :=
+                    option_map (fun r => (sr_until r, sr_by r))
+                      (scope_rest_at now s) |}
+      | None =>
+          if existsb (is_state Verified) runtimes then
+            Some {| st_state := Verified; st_cause := None; st_until := None |}
+          else
+            match find (is_state Blocked) runtimes with
+            | Some b => Some b
+            | None =>
+                match find (is_state Deferred) runtimes with
+                | Some d => Some d
+                | None =>
+                    Some {| st_state := Unverified; st_cause := None
+                          ; st_until := None |}
+                end
+            end
+      end
+  end.
+
+Definition earlier (a b : option time) : option time :=
+  match a, b with
+  | Some x, Some y => if time_lt y x then Some y else Some x
+  | Some x, None => Some x
+  | None, y => y
+  end.
+
+(** The next time the runtime's standing can change without a new
+    observation: the earliest end among the rests that hold at [now]. *)
+Definition next_change (now : time) (s : option scope_rest) (c : cell)
+    : option time :=
+  earlier (option_map sr_until (scope_rest_at now s))
+    (option_map fst (rate_rest_at now c)).
+
+(** * Observations, for the cell law *)
+
+Inductive observation :=
+| Obs_answered (started_at : option time) (answered_at : time)
+| Obs_rate_limited (noted_at : time) (retry_ends : option time)
+| Obs_failed (noted_at : time) (failure : attempt_failure)
+    (recorded_by : recorder)
+| Obs_read (read_at : time).
+
+Definition obs_time (o : observation) : time :=
+  match o with
+  | Obs_answered _ a => a
+  | Obs_rate_limited n _ => n
+  | Obs_failed n _ _ => n
+  | Obs_read t => t
+  end.
+
+Definition apply_observation (c : cell) (o : observation) : cell :=
+  match o with
+  | Obs_answered s a => note_answered s a c
+  | Obs_rate_limited n e => note_rate_limit n e c
+  | Obs_failed n f k => note_failed_attempt n f k c
+  | Obs_read t => observe t c
+  end.
+
+Definition cell_of (os : list observation) : cell :=
+  fold_left apply_observation os empty_cell.
+
+(** An answer starts no later than it answers; a Retry-After ends after
+    the 429 that carried it. *)
+Definition well_formed (o : observation) : Prop :=
+  match o with
+  | Obs_answered (Some s) a => time_lt a s = false
+  | Obs_answered None _ => True
+  | Obs_rate_limited n (Some e) => time_lt n e = true
+  | Obs_rate_limited _ None => True
+  | Obs_failed _ _ _ => True
+  | Obs_read _ => True
+  end.
+
+(** [a] comes no later than [b]. *)
+Definition obs_le (a b : observation) : Prop :=
+  time_lt (obs_time b) (obs_time a) = false.
+
+Fixpoint last_rate (os : list observation) : option rate_limit :=
+  match os with
+  | [] => None
+  | o :: rest =>
+      match last_rate rest with
+      | Some r => Some r
+      | None =>
+          match o with
+          | Obs_rate_limited n e =>
+              Some {| rl_noted_at := n; rl_retry_ends := e |}
+          | _ => None
+          end
+      end
+  end.
+
+Fixpoint last_failed (os : list observation) : option failed_attempt :=
+  match os with
+  | [] => None
+  | o :: rest =>
+      match last_failed rest with
+      | Some f => Some f
+      | None =>
+          match o with
+          | Obs_failed n f k =>
+              Some {| fa_noted_at := n; fa_failure := f; fa_recorded_by := k |}
+          | _ => None
+          end
+      end
+  end.
+
+Fixpoint last_answered (os : list observation) : option answered :=
+  match os with
+  | [] => None
+  | o :: rest =>
+      match last_answered rest with
+      | Some a => Some a
+      | None =>
+          match o with
+          | Obs_answered s a => Some {| an_started_at := s; an_at := a |}
+          | _ => None
+          end
+      end
+  end.
+
+(** Some attempt that started after [t] answered. *)
+Definition answered_after (os : list observation) (t : time) : bool :=
+  existsb (fun o =>
+    match o with
+    | Obs_answered (Some s) _ => time_lt t s
+    | _ => false
+    end) os.
+
+(** Some read came at or after [e]. *)
+Definition read_past (os : list observation) (e : time) : bool :=
+  existsb (fun o =>
+    match o with
+    | Obs_read t => negb (time_lt t e)
+    | _ => false
+    end) os.
+
+(** What the cell holds after [os], said without folding: the latest
+    failed attempt, unless an attempt that started after it answered; the
+    latest rate limit, unless such an answer came or a read came at or
+    after its Retry-After; and the latest answer. *)
+Definition failed_def (os : list observation) : option failed_attempt :=
+  match last_failed os with
+  | Some f => if answered_after os (fa_noted_at f) then None else Some f
+  | None => None
+  end.
+
+Definition rate_def (os : list observation) : option rate_limit :=
+  match last_rate os with
+  | Some r =>
+      if answered_after os (rl_noted_at r) then None
+      else
+        match rl_retry_ends r with
+        | Some e => if read_past os e then None else Some r
+        | None => Some r
+        end
+  | None => None
+  end.
+
+Definition cell_def (os : list observation) : cell :=
+  {| c_rate := rate_def os; c_failed := failed_def os
+   ; c_success := last_answered os |}.
+
+(** * Order on time *)
+
+Hypothesis time_lt_irrefl : forall t, time_lt t t = false.
+Hypothesis time_lt_trans :
+  forall a b c, time_lt a b = true -> time_lt b c = true -> time_lt a c = true.
+Hypothesis time_lt_cotrans :
+  forall a b c, time_lt a c = true -> time_lt a b = true \/ time_lt b c = true.
+
+Lemma le_trans : forall a b c,
+  time_lt b a = false -> time_lt c b = false -> time_lt c a = false.
+Proof.
+  intros a b c Hba Hcb.
+  destruct (time_lt c a) eqn:Hca; [| reflexivity].
+  destruct (time_lt_cotrans c b a Hca) as [H | H]; congruence.
+Qed.
+
+Lemma le_lt : forall a b c,
+  time_lt b a = false -> time_lt b c = true -> time_lt a c = true.
+Proof.
+  intros a b c Hba Hbc.
+  destruct (time_lt_cotrans b a c Hbc) as [H | H]; congruence.
+Qed.
+
+Lemma lt_le : forall a b c,
+  time_lt a b = true -> time_lt c b = false -> time_lt a c = true.
+Proof.
+  intros a b c Hab Hcb.
+  destruct (time_lt_cotrans a c b Hab) as [H | H]; congruence.
+Qed.
+
+(** * L1 — the screen says what the dispatcher does *)
+
+(** Without an account fact, a runtime is deferred exactly when the
+    dispatcher tells its candidate to rest, blocked exactly when the
+    candidate failed without rest, and verified or unverified exactly when
+    it is not demoted. The reference walk is [Every_mark_demotes]; a fresh
+    walk by a Keeper that did not record the failed attempt gives the same
+    class ([a_peer_walk_reads_marks_like_every_mark_demotes]). *)
+Theorem screen_state_is_the_dispatchers_class :
+  forall now facts s c,
+    account_cause facts = None ->
+    let st := st_state (runtime_standing now facts s c) in
+    let d := demotion_at now Every_mark_demotes s c in
+    (st = Deferred <-> d = Told_to_rest) /\
+    (st = Blocked <-> d = Failed_without_rest) /\
+    ((st = Verified \/ st = Unverified) <-> d = Not_demoted).
+Proof.
+  intros now facts s c Hfacts st d.
+  subst st d; unfold runtime_standing, demotion_at, failed_attempt_demotion.
+  rewrite Hfacts.
+  destruct (deferral now s c) as [[k w] |];
+    [| destruct (c_failed c); [| destruct (c_success c)]];
+    simpl; intuition discriminate.
+Qed.
+
+(** The Keeper that recorded a failed attempt walks the candidate in its
+    declared place on its next fresh walk, while the screen shows the
+    runtime blocked and every other walk demotes it. *)
+Theorem recorder_walks_its_own_mark_in_place :
+  forall now s c fa walker,
+    deferral now s c = None ->
+    c_failed c = Some fa ->
+    same_recorder walker (fa_recorded_by fa) = true ->
+    demotion_at now (Fresh_walk_by walker) s c = Not_demoted /\
+    demotion_at now Every_mark_demotes s c = Failed_without_rest /\
+    st_state (runtime_standing now no_account_facts s c) = Blocked.
+Proof.
+  intros now s c fa walker Hdef Hfailed Hsame.
+  unfold demotion_at, runtime_standing, failed_attempt_demotion.
+  rewrite Hdef, Hfailed, Hsame; simpl.
+  repeat split; reflexivity.
+Qed.
+
+(** A fresh walk by a Keeper that did not record the failed attempt gives
+    the candidate the class [Every_mark_demotes] gives. *)
+Theorem a_peer_walk_reads_marks_like_every_mark_demotes :
+  forall now s c walker,
+    (forall fa, c_failed c = Some fa ->
+       same_recorder walker (fa_recorded_by fa) = false) ->
+    demotion_at now (Fresh_walk_by walker) s c =
+    demotion_at now Every_mark_demotes s c.
+Proof.
+  intros now s c walker Hpeer.
+  unfold demotion_at, failed_attempt_demotion.
+  destruct (deferral now s c); [reflexivity |].
+  destruct (c_failed c) as [fa |] eqn:Hf; [| reflexivity].
+  rewrite (Hpeer fa eq_refl); reflexivity.
+Qed.
+
+(** The rest window is what the dispatcher reads in two steps today: the
+    read drops a rate limit whose Retry-After passed, then the walk keeps
+    the candidate back until the path rest ends. *)
+Theorem rate_rest_is_the_read_then_the_path_rest :
+  forall now c,
+    (exists w, rate_rest_at now c = Some w) <->
+    (exists r, c_rate (observe now c) = Some r /\
+               time_lt now (rate_rest_end r) = true).
+Proof.
+  intros now c; unfold rate_rest_at, observe, rate_rest; simpl.
+  destruct (c_rate c) as [r |];
+    [| split; [intros [w Hw]; discriminate | intros [r [Hr _]]; discriminate]].
+  destruct (rl_retry_ends r) as [e |] eqn:He.
+  - destruct (time_lt (rate_rest_end r) e) eqn:Hend; simpl.
+    + (* the path rest ends first *)
+      split.
+      * intros [w Hw]. destruct (time_lt now (rate_rest_end r)) eqn:Hnr;
+          [| discriminate].
+        exists r. rewrite (time_lt_trans _ _ _ Hnr Hend).
+        split; [reflexivity | assumption].
+      * intros [r' [Hr Hlt]]. destruct (time_lt now e) eqn:Hne; [| discriminate].
+        injection Hr as <-. rewrite Hlt. eexists; reflexivity.
+    + (* the provider's time ends first, or both end together *)
+      split.
+      * intros [w Hw]. destruct (time_lt now e) eqn:Hne; [| discriminate].
+        exists r; split; [reflexivity |].
+        exact (lt_le now e (rate_rest_end r) Hne Hend).
+      * intros [r' [Hr Hlt]]. destruct (time_lt now e) eqn:Hne; [| discriminate].
+        eexists; reflexivity.
+  - simpl. split.
+    + intros [w Hw]. destruct (time_lt now (rate_rest_end r)) eqn:Hnr;
+        [| discriminate].
+      exists r; split; [reflexivity | assumption].
+    + intros [r' [Hr Hlt]]. injection Hr as <-. rewrite Hlt.
+      eexists; reflexivity.
+Qed.
+
+(** * L2 — the cell means what the table says *)
+
+Lemma last_rate_snoc : forall os o,
+  last_rate (os ++ [o]) =
+  match o with
+  | Obs_rate_limited n e => Some {| rl_noted_at := n; rl_retry_ends := e |}
+  | _ => last_rate os
+  end.
+Proof.
+  induction os as [| x os IH]; intros o.
+  - destruct o; reflexivity.
+  - simpl. rewrite IH. destruct o; simpl; try reflexivity.
+Qed.
+
+Lemma last_failed_snoc : forall os o,
+  last_failed (os ++ [o]) =
+  match o with
+  | Obs_failed n f k =>
+      Some {| fa_noted_at := n; fa_failure := f; fa_recorded_by := k |}
+  | _ => last_failed os
+  end.
+Proof.
+  induction os as [| x os IH]; intros o.
+  - destruct o; reflexivity.
+  - simpl. rewrite IH. destruct o; simpl; try reflexivity.
+Qed.
+
+Lemma last_answered_snoc : forall os o,
+  last_answered (os ++ [o]) =
+  match o with
+  | Obs_answered s a => Some {| an_started_at := s; an_at := a |}
+  | _ => last_answered os
+  end.
+Proof.
+  induction os as [| x os IH]; intros o.
+  - destruct o; reflexivity.
+  - simpl. rewrite IH. destruct o; simpl; try reflexivity.
+Qed.
+
+Lemma last_rate_in : forall os r,
+  last_rate os = Some r ->
+  In (Obs_rate_limited (rl_noted_at r) (rl_retry_ends r)) os.
+Proof.
+  induction os as [| o os IH]; intros r H; simpl in H; [discriminate |].
+  destruct (last_rate os) eqn:Hl.
+  - injection H as <-. right; apply IH; reflexivity.
+  - destruct o; try discriminate. injection H as <-. left; reflexivity.
+Qed.
+
+Lemma last_failed_in : forall os f,
+  last_failed os = Some f ->
+  In (Obs_failed (fa_noted_at f) (fa_failure f) (fa_recorded_by f)) os.
+Proof.
+  induction os as [| o os IH]; intros f H; simpl in H; [discriminate |].
+  destruct (last_failed os) eqn:Hl.
+  - injection H as <-. right; apply IH; reflexivity.
+  - destruct o; try discriminate. injection H as <-. left; reflexivity.
+Qed.
+
+Lemma last_answered_in : forall os a,
+  last_answered os = Some a ->
+  In (Obs_answered (an_started_at a) (an_at a)) os.
+Proof.
+  induction os as [| o os IH]; intros a H; simpl in H; [discriminate |].
+  destruct (last_answered os) eqn:Hl.
+  - injection H as <-. right; apply IH; reflexivity.
+  - destruct o; try discriminate. injection H as <-. left; reflexivity.
+Qed.
+
+Lemma answered_after_app : forall os o t,
+  answered_after (os ++ [o]) t =
+  answered_after os t ||
+  match o with
+  | Obs_answered (Some s) _ => time_lt t s
+  | _ => false
+  end.
+Proof.
+  intros os o t; unfold answered_after; rewrite existsb_app; simpl.
+  rewrite orb_false_r; reflexivity.
+Qed.
+
+Lemma read_past_app : forall os o e,
+  read_past (os ++ [o]) e =
+  read_past os e ||
+  match o with
+  | Obs_read t => negb (time_lt t e)
+  | _ => false
+  end.
+Proof.
+  intros os o e; unfold read_past; rewrite existsb_app; simpl.
+  rewrite orb_false_r; reflexivity.
+Qed.
+
+(** No attempt in [os], all no later than [t], started after [t]. *)
+Lemma no_answer_started_after : forall os t,
+  Forall (fun x => time_lt t (obs_time x) = false) os ->
+  Forall well_formed os ->
+  answered_after os t = false.
+Proof.
+  induction os as [| x os IH]; intros t Hle Hwf; [reflexivity |].
+  inversion Hle as [| ? ? Hx Hrest]; inversion Hwf as [| ? ? Hwx Hwrest];
+    subst.
+  unfold answered_after in *; simpl. rewrite IH by assumption.
+  rewrite orb_false_r.
+  destruct x as [[s |] a | n e | n f k | r]; simpl in *; try reflexivity.
+  apply (le_trans s a t); assumption.
+Qed.
+
+(** No read in [os], all no later than [n], came at or after [e > n]. *)
+Lemma no_read_past : forall os n e,
+  Forall (fun x => time_lt n (obs_time x) = false) os ->
+  time_lt n e = true ->
+  read_past os e = false.
+Proof.
+  induction os as [| x os IH]; intros n e Hle Hne; [reflexivity |].
+  inversion Hle as [| ? ? Hx Hrest]; subst.
+  unfold read_past in *; simpl. rewrite (IH n e) by assumption.
+  rewrite orb_false_r.
+  destruct x as [s a | m e' | m f k | r]; simpl in *; try reflexivity.
+  rewrite (le_lt r n e Hx Hne); reflexivity.
+Qed.
+
+Lemma strongly_sorted_snoc : forall (R : observation -> observation -> Prop) os o,
+  StronglySorted R (os ++ [o]) ->
+  StronglySorted R os /\ Forall (fun x => R x o) os.
+Proof.
+  intros R; induction os as [| x os IH]; intros o H.
+  - split; constructor.
+  - simpl in H. inversion H as [| ? ? Hs Hf]; subst.
+    destruct (IH o Hs) as [Hs' Hf'].
+    apply Forall_app in Hf as [Hfx Hfo].
+    inversion Hfo; subst.
+    split; [constructor; assumption | constructor; assumption].
+Qed.
+
+Lemma forall_snoc : forall (P : observation -> Prop) os o,
+  Forall P (os ++ [o]) -> Forall P os /\ P o.
+Proof.
+  intros P os o H. apply Forall_app in H as [H1 H2].
+  inversion H2; subst; split; assumption.
+Qed.
+
+Lemma before_o : forall os o,
+  Forall (fun x => obs_le x o) os ->
+  Forall (fun x => time_lt (obs_time o) (obs_time x) = false) os.
+Proof. intros os o H; exact H. Qed.
+
+(** Split every remaining boolean and option the two sides branch on. A
+    split is kept as a hypothesis, so the same test that a reduction exposes
+    later takes the same branch. *)
+Ltac decide_atoms :=
+  repeat (
+    first
+      [ match goal with
+        | H : ?b = true |- context [?b] => rewrite H
+        | H : ?b = false |- context [?b] => rewrite H
+        | H : rl_retry_ends ?r = _ |- context [rl_retry_ends ?r] => rewrite H
+        end
+      | match goal with
+        | |- context [answered_after ?l ?t] =>
+            destruct (answered_after l t) eqn:?
+        | |- context [read_past ?l ?e] => destruct (read_past l e) eqn:?
+        | |- context [time_lt ?x ?y] => destruct (time_lt x y) eqn:?
+        | |- context [rl_retry_ends ?r] => destruct (rl_retry_ends r) eqn:?
+        end ];
+    cbn; rewrite ?answered_after_app, ?read_past_app; cbn;
+    rewrite ?orb_false_r);
+  reflexivity.
+
+(** Folding observations that arrive in time order gives the cell the
+    definition describes. *)
+Theorem cell_is_its_definition :
+  forall os,
+    StronglySorted obs_le os ->
+    Forall well_formed os ->
+    cell_of os = cell_def os.
+Proof.
+  induction os as [| o os IH] using rev_ind; intros Hsorted Hwf.
+  - reflexivity.
+  - destruct (strongly_sorted_snoc obs_le os o Hsorted) as [Hs Hbefore].
+    destruct (forall_snoc well_formed os o Hwf) as [Hwfs Hwo].
+    unfold cell_of in *. rewrite fold_left_app. cbn [fold_left].
+    rewrite (IH Hs Hwfs). clear IH.
+    pose proof (before_o os o Hbefore) as Hle.
+    unfold cell_def, rate_def, failed_def.
+    rewrite last_rate_snoc, last_failed_snoc, last_answered_snoc.
+    destruct o as [started a | n e | n f k | t]; cbn [obs_time] in Hle.
+    + (* an answer: it clears what was noted before its start *)
+      assert (Hsucc : forall x, last_answered os = Some x ->
+                time_lt a (an_at x) = false).
+      { intros x Hx. apply last_answered_in in Hx.
+        rewrite Forall_forall in Hle. apply (Hle _ Hx). }
+      destruct (last_answered os) as [x |] eqn:Hx;
+        [pose proof (Hsucc x eq_refl) as Hax |];
+        destruct (last_rate os) as [r |]; destruct (last_failed os) as [g |];
+        destruct started as [s |];
+        unfold apply_observation, note_answered, note_success,
+          clear_before_answered_attempt;
+        cbn; rewrite ?answered_after_app, ?read_past_app; cbn; rewrite ?orb_false_r; try rewrite Hax; decide_atoms.
+    + (* a rate limit: it is the latest, and nothing before it clears it *)
+      pose proof (no_answer_started_after os n Hle Hwfs) as Hna.
+      destruct e as [e' |].
+      * pose proof (no_read_past os n e' Hle Hwo) as Hrp.
+        destruct (last_rate os) as [r |] eqn:Hr;
+          [assert (Hrn : time_lt n (rl_noted_at r) = false)
+             by (apply last_rate_in in Hr; rewrite Forall_forall in Hle;
+                 apply (Hle _ Hr)) |];
+          destruct (last_failed os) as [g |]; destruct (last_answered os) as [x |];
+          unfold apply_observation, note_rate_limit; cbn;
+          rewrite ?answered_after_app, ?read_past_app; cbn;
+          rewrite ?orb_false_r, ?Hna, ?Hrp; try rewrite Hrn; decide_atoms.
+      * destruct (last_rate os) as [r |] eqn:Hr;
+          [assert (Hrn : time_lt n (rl_noted_at r) = false)
+             by (apply last_rate_in in Hr; rewrite Forall_forall in Hle;
+                 apply (Hle _ Hr)) |];
+          destruct (last_failed os) as [g |]; destruct (last_answered os) as [x |];
+          unfold apply_observation, note_rate_limit; cbn;
+          rewrite ?answered_after_app, ?read_past_app; cbn;
+          rewrite ?orb_false_r, ?Hna; try rewrite Hrn; decide_atoms.
+    + (* a failed attempt: it is the latest, and nothing before it clears it *)
+      pose proof (no_answer_started_after os n Hle Hwfs) as Hna.
+      destruct (last_failed os) as [g |] eqn:Hg;
+        [assert (Hgn : time_lt n (fa_noted_at g) = false)
+           by (apply last_failed_in in Hg; rewrite Forall_forall in Hle;
+               apply (Hle _ Hg)) |];
+        destruct (last_rate os) as [r |]; destruct (last_answered os) as [x |];
+        unfold apply_observation, note_failed_attempt; cbn;
+        rewrite ?answered_after_app, ?read_past_app; cbn;
+        rewrite ?orb_false_r, ?Hna; try rewrite Hgn; decide_atoms.
+    + (* a read: it drops a rate limit whose Retry-After passed *)
+      destruct (last_rate os) as [r |]; destruct (last_failed os) as [g |];
+        destruct (last_answered os) as [x |];
+        unfold apply_observation, observe; cbn; rewrite ?answered_after_app, ?read_past_app; cbn; rewrite ?orb_false_r;
+        decide_atoms.
+Qed.
+
+(** * L3 — nothing changes before the next change *)
+
+Lemma earlier_bounds : forall t a b,
+  match earlier a b with Some n => time_lt t n = true | None => True end ->
+  (forall x, a = Some x -> time_lt t x = true) /\
+  (forall y, b = Some y -> time_lt t y = true).
+Proof.
+  intros t a b H.
+  destruct a as [x |], b as [y |]; simpl in H.
+  - destruct (time_lt y x) eqn:Hyx.
+    + split; intros z Hz; injection Hz as <-;
+        [eapply time_lt_trans; eassumption | assumption].
+    + split; intros z Hz; injection Hz as <-;
+        [assumption | eapply lt_le; eassumption].
+  - split; intros z Hz; [injection Hz as <-; assumption | discriminate].
+  - split; intros z Hz; [discriminate | injection Hz as <-; assumption].
+  - split; intros z Hz; discriminate.
+Qed.
+
+Lemma scope_rest_stable : forall now t s,
+  time_lt t now = false ->
+  (forall x, option_map sr_until (scope_rest_at now s) = Some x ->
+     time_lt t x = true) ->
+  scope_rest_at t s = scope_rest_at now s.
+Proof.
+  intros now t s Hle Hbound.
+  destruct s as [r |]; [| reflexivity]. unfold scope_rest_at in *.
+  destruct (time_lt now (sr_until r)) eqn:Hn.
+  - rewrite (Hbound (sr_until r) eq_refl); reflexivity.
+  - destruct (time_lt t (sr_until r)) eqn:Ht; [| reflexivity].
+    destruct (time_lt_cotrans t now (sr_until r) Ht); congruence.
+Qed.
+
+Lemma rate_rest_stable : forall now t c,
+  time_lt t now = false ->
+  (forall y, option_map fst (rate_rest_at now c) = Some y ->
+     time_lt t y = true) ->
+  rate_rest_at t c = rate_rest_at now c.
+Proof.
+  intros now t c Hle Hbound.
+  unfold rate_rest_at in *. destruct (c_rate c) as [r |]; [| reflexivity].
+  destruct (time_lt now (fst (rate_rest r))) eqn:Hn.
+  - rewrite (Hbound (fst (rate_rest r)) eq_refl); reflexivity.
+  - destruct (time_lt t (fst (rate_rest r))) eqn:Ht; [| reflexivity].
+    destruct (time_lt_cotrans t now (fst (rate_rest r)) Ht); congruence.
+Qed.
+
+(** The next change is strictly after [now]: it is the end of a rest that
+    still holds. *)
+Theorem the_next_change_is_ahead :
+  forall now s c n, next_change now s c = Some n -> time_lt now n = true.
+Proof.
+  intros now s c n H. unfold next_change in H.
+  assert (Hs : forall x, option_map sr_until (scope_rest_at now s) = Some x ->
+             time_lt now x = true).
+  { intros x Hx. destruct s as [r |]; simpl in Hx; [| discriminate].
+    destruct (time_lt now (sr_until r)) eqn:E; simpl in Hx;
+      [injection Hx as <-; exact E | discriminate]. }
+  assert (Hr : forall y, option_map fst (rate_rest_at now c) = Some y ->
+             time_lt now y = true).
+  { intros y Hy. unfold rate_rest_at in Hy.
+    destruct (c_rate c) as [r |]; simpl in Hy; [| discriminate].
+    destruct (time_lt now (fst (rate_rest r))) eqn:E; simpl in Hy;
+      [injection Hy as <-; exact E | discriminate]. }
+  destruct (option_map sr_until (scope_rest_at now s)) as [x |] eqn:Ex;
+    destruct (option_map fst (rate_rest_at now c)) as [y |] eqn:Ey;
+    simpl in H; try discriminate.
+  - destruct (time_lt y x); injection H as <-; auto.
+  - injection H as <-; auto.
+  - injection H as <-; auto.
+Qed.
+
+(** From [now] until the next change, the standing stays the same; with no
+    next change, it stays until a new observation comes. *)
+Theorem standing_holds_until_the_next_change :
+  forall now t facts s c,
+    time_lt t now = false ->
+    match next_change now s c with
+    | Some n => time_lt t n = true
+    | None => True
+    end ->
+    runtime_standing t facts s c = runtime_standing now facts s c.
+Proof.
+  intros now t facts s c Hle Hnext.
+  destruct (earlier_bounds t _ _ Hnext) as [Hs Hr].
+  assert (Hdef : deferral t s c = deferral now s c).
+  { unfold deferral.
+    rewrite (scope_rest_stable now t s Hle Hs).
+    rewrite (rate_rest_stable now t c Hle Hr).
+    reflexivity. }
+  unfold runtime_standing. rewrite Hdef. reflexivity.
+Qed.
+
+(** * L4 — what comes first, and where a runtime starts *)
+
+Theorem an_account_fact_blocks_every_runtime :
+  forall now facts s c,
+    account_cause facts <> None ->
+    st_state (runtime_standing now facts s c) = Blocked_account.
+Proof.
+  intros now facts s c H; unfold runtime_standing.
+  destruct (account_cause facts); [reflexivity | congruence].
+Qed.
+
+Theorem an_unseen_runtime_is_unverified :
+  forall now s,
+    scope_rest_at now s = None ->
+    runtime_standing now no_account_facts s empty_cell =
+    {| st_state := Unverified; st_cause := None; st_until := None |}.
+Proof.
+  intros now s H; unfold runtime_standing, deferral; simpl.
+  rewrite H; reflexivity.
+Qed.
+
+(** A scope's rest defers a runtime whose own cell is empty: another
+    runtime on the same scope was refused with a date, or a usage read
+    found the window spent. *)
+Theorem a_scope_rest_defers_an_unseen_runtime :
+  forall now s r,
+    scope_rest_at now s = Some r ->
+    runtime_standing now no_account_facts s empty_cell =
+    {| st_state := Deferred
+     ; st_cause := Some (scope_rest_cause_cause (sr_cause r))
+     ; st_until := Some (sr_until r, sr_by r) |}.
+Proof.
+  intros now s r H; unfold runtime_standing, deferral; simpl.
+  rewrite H; reflexivity.
+Qed.
+
+(** * L5 — the account line *)
+
+Theorem an_account_without_runtimes_has_no_standing :
+  forall now facts s, account_standing now facts s [] = None.
+Proof. reflexivity. Qed.
+
+Lemma find_is_state : forall wanted l,
+  match find (is_state wanted) l with
+  | Some x => existsb (is_state wanted) l = true /\ st_state x = wanted
+  | None => existsb (is_state wanted) l = false
+  end.
+Proof.
+  intros wanted l. induction l as [| y ys IHy]; simpl; [reflexivity |].
+  destruct (is_state wanted y) eqn:Hy.
+  - split; [reflexivity |].
+    unfold is_state in Hy.
+    destruct (st_state y) eqn:E; destruct wanted;
+      cbn in Hy; first [reflexivity | discriminate].
+  - destruct (find (is_state wanted) ys); exact IHy.
+Qed.
+
+Lemma account_standing_of_states :
+  forall now facts s runtimes,
+    account_cause facts = None ->
+    runtimes <> [] ->
+    option_map st_state (account_standing now facts s runtimes) =
+    Some (if existsb (is_state Verified) runtimes then Verified
+          else if existsb (is_state Blocked) runtimes then Blocked
+          else if existsb (is_state Deferred) runtimes then Deferred
+          else Unverified).
+Proof.
+  intros now facts s runtimes Hfacts Hne.
+  destruct runtimes as [| r0 rest]; [congruence |].
+  unfold account_standing; rewrite Hfacts.
+  destruct (existsb (is_state Verified) (r0 :: rest)); [reflexivity |].
+  pose proof (find_is_state Blocked (r0 :: rest)) as Hb.
+  pose proof (find_is_state Deferred (r0 :: rest)) as Hd.
+  destruct (find (is_state Blocked) (r0 :: rest)) as [b |].
+  - destruct Hb as [-> Hst]; simpl; rewrite Hst; reflexivity.
+  - rewrite Hb.
+    destruct (find (is_state Deferred) (r0 :: rest)) as [d |].
+    + destruct Hd as [-> Hst]; simpl; rewrite Hst; reflexivity.
+    + rewrite Hd; reflexivity.
+Qed.
+
+(** Without an account fact, an account is verified exactly when one of the
+    runtimes it read in the same read is; otherwise it takes the first state
+    of blocked, deferred, unverified that one of them is in. *)
+Theorem account_state_aggregates_its_runtimes :
+  forall now facts s cells,
+    account_cause facts = None ->
+    cells <> [] ->
+    option_map st_state
+      (account_standing now facts s (map (runtime_standing now facts s) cells)) =
+    Some (if existsb (is_state Verified) (map (runtime_standing now facts s) cells)
+            then Verified
+          else if existsb (is_state Blocked) (map (runtime_standing now facts s) cells)
+            then Blocked
+          else if existsb (is_state Deferred) (map (runtime_standing now facts s) cells)
+            then Deferred
+          else Unverified).
+Proof.
+  intros now facts s cells Hfacts Hne.
+  apply account_standing_of_states; [exact Hfacts |].
+  destruct cells as [| c0 cs]; [congruence | discriminate].
+Qed.
+
+End Standing.
+
+Theorem standing_enumerations_complete_and_nodup :
+  (forall f, In f all_attempt_failures) /\
+  (forall k, In k all_causes) /\
+  (forall s, In s all_states) /\
+  (forall d, In d all_demotions) /\
+  (forall b, In b all_until_bys) /\
+  NoDup all_attempt_failures /\
+  NoDup all_causes /\
+  NoDup all_states /\
+  NoDup all_demotions /\
+  NoDup all_until_bys.
+Proof.
+  repeat split.
+  - intros []; simpl; tauto.
+  - intros []; simpl; tauto.
+  - intros []; simpl; tauto.
+  - intros []; simpl; tauto.
+  - intros []; simpl; tauto.
+  - repeat (constructor; [simpl; intuition discriminate |]); constructor.
+  - repeat (constructor; [simpl; intuition discriminate |]); constructor.
+  - repeat (constructor; [simpl; intuition discriminate |]); constructor.
+  - repeat (constructor; [simpl; intuition discriminate |]); constructor.
+  - repeat (constructor; [simpl; intuition discriminate |]); constructor.
+Qed.

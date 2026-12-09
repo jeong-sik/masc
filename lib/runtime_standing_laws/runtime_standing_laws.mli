@@ -1,0 +1,159 @@
+
+val option_map : ('a1 -> 'a2) -> 'a1 option -> 'a2 option
+
+val fst : ('a1 * 'a2) -> 'a1
+
+val snd : ('a1 * 'a2) -> 'a2
+
+
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
+
+type attempt_failure =
+| Server_error
+| Provider_capacity
+| Network_transient
+| Provider_timeout
+
+val all_attempt_failures : attempt_failure list
+
+type cause =
+| Cause_rate
+| Cause_window
+| Cause_payment
+| Cause_credential
+| Cause_provider
+| Cause_connection
+| Cause_request
+| Cause_key_missing
+
+val all_causes : cause list
+
+type state =
+| Blocked_account
+| Deferred
+| Blocked
+| Verified
+| Unverified
+
+val all_states : state list
+
+type demotion =
+| Not_demoted
+| Failed_without_rest
+| Told_to_rest
+
+val all_demotions : demotion list
+
+type until_by =
+| By_provider
+| By_masc
+
+val all_until_bys : until_by list
+
+type scope_rest_cause =
+| Scope_window
+| Scope_payment
+
+val attempt_failure_cause : attempt_failure -> cause
+
+val scope_rest_cause_cause : scope_rest_cause -> cause
+
+type account_facts = { af_key_missing : bool; af_credential_refused : 
+                       bool; af_payment_refused_undated : bool;
+                       af_quota_refused_undated : bool;
+                       af_every_request_refused : bool }
+
+val no_account_facts : account_facts
+
+val account_cause : account_facts -> cause option
+
+type 'time rate_limit = { rl_noted_at : 'time; rl_retry_ends : 'time option }
+
+type ('time, 'recorder) failed_attempt = { fa_noted_at : 'time;
+                                           fa_failure : attempt_failure;
+                                           fa_recorded_by : 'recorder }
+
+type 'time answered = { an_started_at : 'time option; an_at : 'time }
+
+type ('time, 'recorder) cell = { c_rate : 'time rate_limit option;
+                                 c_failed : ('time, 'recorder) failed_attempt
+                                            option;
+                                 c_success : 'time answered option }
+
+type 'time scope_rest = { sr_until : 'time; sr_by : until_by;
+                          sr_cause : scope_rest_cause }
+
+type 'time standing = { st_state : state; st_cause : cause option;
+                        st_until : ('time * until_by) option }
+
+type 'recorder walk_start =
+| Fresh_walk_by of 'recorder
+| Every_mark_demotes
+
+val empty_cell : ('a1, 'a2) cell
+
+val note_rate_limit :
+  ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> ('a1, 'a2) cell -> ('a1, 'a2)
+  cell
+
+val note_failed_attempt :
+  ('a1 -> 'a1 -> bool) -> 'a1 -> attempt_failure -> 'a2 -> ('a1, 'a2) cell ->
+  ('a1, 'a2) cell
+
+val clear_before_answered_attempt :
+  ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cell -> ('a1, 'a2) cell
+
+val note_success :
+  ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> ('a1, 'a2) cell -> ('a1, 'a2)
+  cell
+
+val note_answered :
+  ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> ('a1, 'a2) cell -> ('a1, 'a2)
+  cell
+
+val observe :
+  ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cell -> ('a1, 'a2) cell
+
+val rate_rest :
+  ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 rate_limit ->
+  'a1 * until_by
+
+val rate_rest_at :
+  ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> ('a1, 'a2) cell
+  -> ('a1 * until_by) option
+
+val scope_rest_at :
+  ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 scope_rest option -> 'a1 scope_rest
+  option
+
+val deferral :
+  ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> 'a1 scope_rest
+  option -> ('a1, 'a2) cell -> (cause * ('a1 * until_by)) option
+
+val failed_attempt_demotion :
+  ('a2 -> 'a2 -> bool) -> 'a2 walk_start -> ('a1, 'a2) failed_attempt option
+  -> demotion
+
+val demotion_at :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 rate_limit -> 'a1) ->
+  'a1 -> 'a2 walk_start -> 'a1 scope_rest option -> ('a1, 'a2) cell ->
+  demotion
+
+val runtime_standing :
+  ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> account_facts ->
+  'a1 scope_rest option -> ('a1, 'a2) cell -> 'a1 standing
+
+val is_state : state -> 'a1 standing -> bool
+
+val account_standing :
+  ('a1 -> 'a1 -> bool) -> 'a1 -> account_facts -> 'a1 scope_rest option ->
+  'a1 standing list -> 'a1 standing option
+
+val earlier : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> 'a1 option
+
+val next_change :
+  ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> 'a1 scope_rest
+  option -> ('a1, 'a2) cell -> 'a1 option

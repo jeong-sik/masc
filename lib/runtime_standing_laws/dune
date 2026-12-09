@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for the runtime standing the Quotas now tab shows
+;; (proofs/runtime_standing/RuntimeStandingLaws.v).
+
+(library
+ (name masc_runtime_standing_laws)
+ (public_name masc.runtime_standing_laws)
+ (wrapped false))

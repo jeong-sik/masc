@@ -130,3 +130,19 @@ val observe_http_error :
 (** HTTP 402 / typed Hard_quota record account facts; 429 records candidate-only
     rate facts using the existing body/header parser. Other refusals, local
     admission, capacity and network failures create no ownerless Fleet mark. *)
+
+type demotion = Not_demoted | Failed_without_rest | Told_to_rest
+(** The class a Keeper walk places a candidate in, in this order. *)
+
+val demotion_of_backpressure :
+  now:float -> walk:walk_start -> rest_sec:(retry_after:float option -> float) ->
+  quota_exhausted:bool ->
+  Runtime_candidate_backpressure.candidate_backpressure option -> demotion
+(** The class {!order} gives one candidate, from its quota rest and its
+    observation as read at [now]. The proved
+    [Runtime_standing_laws.demotion_at] gives the same class
+    (test/test_runtime_standing_laws.ml), except at the instant a
+    Retry-After ends when [noted_at +. retry_after] rounds: this reads
+    [now -. noted_at >= retry_after], the laws compare [now] with the sum.
+    Layer R of RFC quotas-says-who-works-what-is-usable-and-when-limits-free
+    makes the dispatcher call the laws and removes this. *)

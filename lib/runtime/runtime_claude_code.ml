@@ -3684,9 +3684,18 @@ let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
     | Some text -> detail ^ "; stderr: " ^ text
   in
   let run argv = run_to_file ~mgr ~cwd ~env ~stderr_buf argv in
+  (* Which run was still going when the budget ran out, and how long the run
+     before it took. A full Test run (48216103740) lost one whole budget here
+     while the other test executables of the lane kept logging, and "claude did
+     not end within 60 s" alone could not say whether [--version] or [purge]
+     was the run that had not ended. *)
+  let running = ref "--version" in
+  let before = ref "" in
+  let began = Eio.Time.now clock in
   try
     with_idle_timeout clock timeout_s (fun () ->
       let printed = run [ cli_path; "--version" ] in
+      let version_took = Eio.Time.now clock -. began in
       match cli_version printed with
       | None ->
         Project_not_purged
@@ -3704,6 +3713,8 @@ let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
            not about purge, so a failing purge must not report it as its
            own stderr. *)
         Buffer.clear stderr_buf;
+        running := "purge";
+        before := Printf.sprintf " (--version ended %.1f s in)" version_took;
         let (_ : string) =
           run
             [ cli_path
@@ -3718,7 +3729,12 @@ let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
   | (Eio.Cancel.Cancelled _ | Eio.Time.Timeout | Out_of_memory | Stack_overflow | Sys.Break) as
     exn -> raise exn
   | Idle_timeout seconds ->
-    Project_not_purged (Printf.sprintf "claude did not end within %.0f s" seconds)
+    Project_not_purged
+      (Printf.sprintf
+         "claude %s did not end within the %.0f s budget%s"
+         !running
+         seconds
+         !before)
   | Eio.Exn.Io (Eio.Process.E (Eio.Process.Executable_not_found executable), _) ->
     Project_not_purged (Printf.sprintf "executable %S was not found" executable)
   | Eio.Exn.Io (Eio.Process.E (Eio.Process.Child_error status), _) ->

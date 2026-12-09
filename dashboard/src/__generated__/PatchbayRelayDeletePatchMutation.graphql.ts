@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ec683ec6691d157f44963abe38cbd199>>
+ * @generated SignedSource<<0e2ef3e89ac60ddd50891c975b7a84e7>>
  * @lightSyntaxTransform
  */
 
@@ -21,6 +21,9 @@ export type PatchbayRelayDeletePatchMutation$data = {
   } | {
     readonly __typename: "PatchNotFound";
     readonly id: string;
+  } | {
+    readonly __typename: "PatchStorageFailure";
+    readonly reason: string;
   } | {
     readonly __typename: "PatchValidationFailure";
     readonly reason: string;
@@ -106,6 +109,12 @@ v3 = [
         "selections": (v2/*:: as any*/),
         "type": "PatchValidationFailure",
         "abstractKey": null
+      },
+      {
+        "kind": "InlineFragment",
+        "selections": (v2/*:: as any*/),
+        "type": "PatchStorageFailure",
+        "abstractKey": null
       }
     ],
     "storageKey": null
@@ -129,16 +138,16 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "2635d4769d707d2d66a81bde6a4d299d",
+    "cacheID": "8f137261bb90454e289049de50516bb9",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelayDeletePatchMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelayDeletePatchMutation(\n  $id: String!\n) {\n  deletePatch(id: $id) {\n    __typename\n    ... on DeletePatchSuccess {\n      id\n    }\n    ... on PatchNotFound {\n      id\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n"
+    "text": "mutation PatchbayRelayDeletePatchMutation(\n  $id: String!\n) {\n  deletePatch(id: $id) {\n    __typename\n    ... on DeletePatchSuccess {\n      id\n    }\n    ... on PatchNotFound {\n      id\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "5ab142475622aeb31c7d2be3f9160ed1";
+(node as any).hash = "6cb396fb85d881159ab47d730bae5bfb";
 
 export default node;

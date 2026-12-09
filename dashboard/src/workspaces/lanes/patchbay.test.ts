@@ -88,7 +88,7 @@ import {
 } from './patchbay-walkthrough'
 import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
 import { forgetUnsavedPatch, keepUnsavedPatch } from './patchbay-drafts'
-import { PatchbayRack } from './patchbay-rack'
+import { PatchbayRack, storageFailureMessage } from './patchbay-rack'
 import {
   PATCHBAY_PRESET_CATEGORIES,
   PATCHBAY_PRESETS,
@@ -1796,6 +1796,34 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain('→')
   })
 
+  it('says a disk failure on save is the server disk, unlike a validation failure', async () => {
+    for (const outcome of [
+      { kind: 'storage_failure', reason: 'disk_full' },
+      { kind: 'validation_failure', reason: 'invalid_toml' },
+    ] as const) {
+      const transport: PatchbayTransport = {
+        ...makeMockTransport([]),
+        savePatch: vi.fn(async () => ok(outcome)),
+      }
+      await mountRack({ ...makeFixtureSnapshot(), patches: [] }, { transport })
+      await dragCableOutOf(OUT_JACK)
+      await act(async () => {
+        fireEvent.pointerUp(jackEl(IN_JACK)!, pointerAt(320, 350))
+      })
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement)
+      })
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain(outcome.reason)
+      })
+      const shown = container.querySelector('[data-testid="patchbay-error"]')?.textContent ?? ''
+      expect(shown.includes(storageFailureMessage(outcome.reason))).toBe(outcome.kind === 'storage_failure')
+      await act(async () => {
+        render(null, { container })
+      })
+    }
+  })
+
   it('starts an unsaved patch for the first cable when the workspace has none', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     await mountRack({ ...makeFixtureSnapshot(), patches: [] }, { savedCalls })
@@ -2830,6 +2858,29 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     if (!res.ok) return
     expect(methods).toEqual(['POST'])
     expect(res.value).toEqual({ kind: 'authority_denied', reason: 'operator_authority_required' })
+  })
+
+  it('decodes PatchStorageFailure from savePatch and deletePatch as storage_failure', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const body = typeof init?.body === 'string' ? init.body : ''
+      const field = body.includes('deletePatch') ? 'deletePatch' : 'savePatch'
+      return new Response(
+        JSON.stringify({
+          data: {
+            [field]: {
+              __typename: 'PatchStorageFailure',
+              reason: 'the server could not read the stored patch file',
+            },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    const saved = await defaultPatchbayTransport.savePatch('io-probe', '[patch]\nname="x"\n', false)
+    expect(saved).toEqual(ok({ kind: 'storage_failure', reason: 'the server could not read the stored patch file' }))
+    const deleted = await defaultPatchbayTransport.deletePatch('io-probe')
+    expect(deleted).toEqual(ok({ kind: 'storage_failure', reason: 'the server could not read the stored patch file' }))
   })
 
   it('sends createOnly with Mutation.savePatch and decodes an id that is already used', async () => {
@@ -4057,7 +4108,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       },
       savePatch: async (id, toml) => {
         if (failSave) {
-          return ok({ kind: 'validation_failure', reason: 'disk_full' })
+          return ok({ kind: 'storage_failure', reason: 'disk_full' })
         }
         return ok({ kind: 'saved', patch: { ...findPatchbayPreset('preset-it-studio')!.patch, id, toml } })
       },
@@ -4099,6 +4150,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     })
     const errText = container.querySelector('[data-testid="pb-preset-sheet-error"]')?.textContent ?? ''
     expect(errText).toContain('disk_full')
+    expect(errText).toContain(storageFailureMessage('disk_full'))
     expect(errText).toContain('그룹 생성 3개')
     expect(errText).toContain('키퍼 배정 1명')
 

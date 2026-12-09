@@ -93,3 +93,156 @@ describe('KeeperConfigTab multi-line instructions', () => {
     ])
   })
 })
+
+interface PatchBody {
+  readonly dry_run?: boolean
+  readonly changes?: readonly { readonly full_key?: string; readonly value?: unknown }[]
+}
+
+const CONTEXT_AND_RUNTIME_SCHEMA = {
+  target: 'keeper:alpha',
+  keeper: 'alpha',
+  file_exists: true,
+  file_sha256: 'sha-before',
+  categories: [{
+    id: 'keepers_runtime',
+    title: 'Runtime',
+    field_count: 2,
+    fields: [
+      {
+        table: 'keeper',
+        key: 'max_context_override',
+        full_key: 'keeper.max_context_override',
+        type: 'integer',
+        current_value: 400,
+        default_value: null,
+        provenance: 'keeper',
+        reload_scope: 'next_turn',
+        secret: false,
+        writable: true,
+        description: '',
+      },
+      {
+        table: 'runtime.assignments',
+        key: 'runtime',
+        full_key: 'runtime.assignments.runtime',
+        type: 'enum',
+        enum_values: ['runtime-a', 'runtime-b'],
+        current_value: 'runtime-a',
+        default_value: null,
+        provenance: 'runtime',
+        reload_scope: 'next_turn',
+        secret: false,
+        writable: true,
+        description: '',
+      },
+    ],
+  }],
+}
+
+// The patch reply lists every change it received as one diff line, so a diff
+// on screen names exactly the changes its request carried.
+function stubConfigApi(options: { readonly holdPatchReply?: boolean } = {}) {
+  const patchBodies: PatchBody[] = []
+  const held: (() => void)[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url.includes('/api/v1/config/schema')) return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
+    if (url.includes('/api/v1/config/patch')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as PatchBody
+      patchBodies.push(body)
+      if (options.holdPatchReply) await new Promise<void>((release) => { held.push(release) })
+      const applied = body.dry_run === false
+      return envelope({
+        applied,
+        dry_run: !applied,
+        target: 'keeper:alpha',
+        changed: true,
+        before_sha256: 'sha-before',
+        new_sha256: 'sha-after',
+        snapshot_id: applied ? 'snap-1' : null,
+        reload_scope: 'next_turn',
+        unified_diff: (body.changes ?? []).map((c) => `+${c.full_key} = ${String(c.value)}`).join('\n'),
+        validation_warnings: [],
+      })
+    }
+    return json({})
+  }))
+  return { patchBodies, releasePatchReplies: () => held.splice(0).forEach((release) => release()) }
+}
+
+function renderAlpha() {
+  const view = render(html`<${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+  return {
+    view,
+    diff: () => view.container.querySelector('.kp-diff')?.textContent ?? null,
+    contextInput: () => waitFor(() => view.getByLabelText('keeper.max_context_override')),
+    pickRuntime: (value: string) =>
+      fireEvent.change(view.getByLabelText('runtime.assignments.runtime'), { target: { value } }),
+    preview: () => fireEvent.click(view.getByRole('button', { name: '변경분 Diff 미리보기' })),
+    apply: () => fireEvent.click(view.getByRole('button', { name: '설정 적용' })),
+  }
+}
+
+describe('KeeperConfigTab Diff preview', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resetAuthStateForTests()
+  })
+
+  // An operator previewed a context-size change, then picked a new runtime.
+  // The preview kept showing the context diff alone, so the runtime change
+  // looked unsaved although "설정 적용" sent it.
+  it('drops a preview once a field is edited after it', async () => {
+    const api = stubConfigApi()
+    const tab = renderAlpha()
+
+    fireEvent.input(await tab.contextInput(), { target: { value: '400000' } })
+    tab.preview()
+    await waitFor(() => expect(tab.diff()).toContain('+keeper.max_context_override = 400000'))
+
+    tab.pickRuntime('runtime-b')
+    expect(tab.diff()).toBeNull()
+    expect(tab.view.queryByText('Dry-Run 미리보기')).toBeNull()
+
+    tab.preview()
+    await waitFor(() => expect(tab.diff()).toContain('+runtime.assignments.runtime = runtime-b'))
+    expect(tab.diff()).toContain('+keeper.max_context_override = 400000')
+    expect(api.patchBodies).toHaveLength(2)
+  })
+
+  it('does not show a preview whose reply lands after a field was edited', async () => {
+    const api = stubConfigApi({ holdPatchReply: true })
+    const tab = renderAlpha()
+
+    fireEvent.input(await tab.contextInput(), { target: { value: '400000' } })
+    tab.preview()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+
+    tab.pickRuntime('runtime-b')
+    api.releasePatchReplies()
+    // The buttons re-enable in the same render that stores the late reply.
+    await waitFor(() =>
+      expect((tab.view.getByRole('button', { name: '변경분 Diff 미리보기' }) as HTMLButtonElement).disabled).toBe(false))
+    expect(tab.diff()).toBeNull()
+  })
+
+  it('keeps an applied result on screen while the next edit starts', async () => {
+    stubConfigApi()
+    const tab = renderAlpha()
+
+    fireEvent.input(await tab.contextInput(), { target: { value: '400000' } })
+    tab.apply()
+    await waitFor(() => expect(tab.view.getByText('적용 완료')).toBeTruthy())
+
+    tab.pickRuntime('runtime-b')
+    expect(tab.view.getByText('적용 완료')).toBeTruthy()
+    expect(tab.diff()).toContain('+keeper.max_context_override = 400000')
+  })
+})

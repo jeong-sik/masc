@@ -288,8 +288,8 @@ interface WorkflowsTabBoardState {
   readonly setLens: Dispatch<SetStateAction<LaneFilterLens>>
   readonly searchQuery: string
   readonly setSearchQuery: Dispatch<SetStateAction<string>>
-  readonly teamFilter: string | null
-  readonly setTeamFilter: Dispatch<SetStateAction<string | null>>
+  readonly groupFilter: string | null
+  readonly setGroupFilter: Dispatch<SetStateAction<string | null>>
   readonly showAllSpotlight: boolean
   readonly setShowAllSpotlight: Dispatch<SetStateAction<boolean>>
   readonly showAllDisconnected: boolean
@@ -997,7 +997,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [lens, setLens] = useState<LaneFilterLens>('active')
   const [archetypeFilter, setArchetypeFilter] = useState<LaneArchetype | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
-  const [teamFilter, setTeamFilter] = useState<string | null>(null)
+  const [groupFilter, setGroupFilter] = useState<string | null>(null)
   const [showAllSpotlight, setShowAllSpotlight] = useState(false)
   const [showAllDisconnected, setShowAllDisconnected] = useState(false)
   const [expandedTaskBuckets, setExpandedTaskBuckets] = useState<Readonly<Record<string, boolean>>>({})
@@ -1274,7 +1274,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setLens('active')
     setArchetypeFilter(null)
     setSearchQuery('')
-    setTeamFilter(null)
+    setGroupFilter(null)
     setShowAllSpotlight(false)
     setShowAllDisconnected(false)
     setExpandedTaskBuckets({})
@@ -1353,8 +1353,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       setLens,
       searchQuery,
       setSearchQuery,
-      teamFilter,
-      setTeamFilter,
+      groupFilter,
+      setGroupFilter,
       showAllSpotlight,
       setShowAllSpotlight,
       showAllDisconnected,
@@ -1387,7 +1387,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       savingWake,
       lens,
       searchQuery,
-      teamFilter,
+      groupFilter,
       showAllSpotlight,
       showAllDisconnected,
       expandedTaskBuckets,
@@ -1836,14 +1836,14 @@ function WorkflowsTabBoard(
     return map
   }, [snapshot.lanes])
 
-  const activeTeamFilter =
-    teamFilter !== null && (laneCountByGroup.get(teamFilter) ?? 0) > 0 ? teamFilter : null
+  const activeGroupFilter =
+    groupFilter !== null && (laneCountByGroup.get(groupFilter) ?? 0) > 0 ? groupFilter : null
 
   useEffect(() => {
-    if (!anyInitialLoading && rosterKnown && teamFilter !== null && (laneCountByGroup.get(teamFilter) ?? 0) === 0) {
-      setTeamFilter(null)
+    if (!anyInitialLoading && rosterKnown && groupFilter !== null && (laneCountByGroup.get(groupFilter) ?? 0) === 0) {
+      setGroupFilter(null)
     }
-  }, [anyInitialLoading, rosterKnown, teamFilter, laneCountByGroup, setTeamFilter])
+  }, [anyInitialLoading, rosterKnown, groupFilter, laneCountByGroup, setGroupFilter])
 
   const autoShowingAll =
     lens === 'active'
@@ -1873,11 +1873,11 @@ function WorkflowsTabBoard(
     return resolvedAllLanes.filter(
       ({ card, identity }) =>
         matchesLaneLens(card, effectiveLens)
-        && (activeTeamFilter === null || card.groups.includes(activeTeamFilter))
+        && (activeGroupFilter === null || card.groups.includes(activeGroupFilter))
         && (archetypeFilter === null || identity.archetype === archetypeFilter)
         && matchesLaneQuery(card, searchQuery),
     )
-  }, [resolvedAllLanes, autoShowingAll, lens, activeTeamFilter, archetypeFilter, searchQuery])
+  }, [resolvedAllLanes, autoShowingAll, lens, activeGroupFilter, archetypeFilter, searchQuery])
 
   // The zones split lanes by what they do. Focus or an unreadable waiting queue only keeps a quiet lane's card open.
   const primaryLaneEntries = useMemo(
@@ -1949,7 +1949,7 @@ function WorkflowsTabBoard(
       scrollLaneIntoView(el)
       return
     }
-    if (lens === 'all' && searchQuery === '' && activeTeamFilter === null && archetypeFilter === null) {
+    if (lens === 'all' && searchQuery === '' && activeGroupFilter === null && archetypeFilter === null) {
       pendingScrollLaneRef.current = null
     }
   }, [
@@ -1958,7 +1958,7 @@ function WorkflowsTabBoard(
     focusedLaneId,
     lens,
     searchQuery,
-    activeTeamFilter,
+    activeGroupFilter,
     archetypeFilter,
     expandedTaskBuckets,
     pendingScrollLaneRef,
@@ -1981,7 +1981,7 @@ function WorkflowsTabBoard(
         setLens('all')
         setArchetypeFilter(null)
         setSearchQuery('')
-        setTeamFilter(null)
+        setGroupFilter(null)
         return
       }
       if (needsReveal) return
@@ -1999,7 +1999,7 @@ function WorkflowsTabBoard(
       setFocusedLaneId,
       setLens,
       setSearchQuery,
-      setTeamFilter,
+      setGroupFilter,
       laneCardElsRef,
     ],
   )
@@ -2714,8 +2714,8 @@ function WorkflowsTabBoard(
   const renderGroupChips = (card: WorkflowLaneCard) =>
     card.groups.map((g) => {
       const groupCardCount = laneCountByGroup.get(g) ?? 1
-      const isTeamFiltered = activeTeamFilter === g
-      if (groupCardCount > 1 || isTeamFiltered) {
+      const isGroupFiltered = activeGroupFilter === g
+      if (groupCardCount > 1 || isGroupFiltered) {
         const chipLabel = `그룹:${g} · ${groupCardCount}개 흐름`
         const lensSwitchHint = lens === 'all' || autoShowingAll ? '' : ' (전체 보기로 전환)'
         return html`
@@ -2723,17 +2723,17 @@ function WorkflowsTabBoard(
             key=${g}
             type="button"
             className="ln-pill ln-pill--interactive tnum"
-            data-tone=${isTeamFiltered ? 'info' : undefined}
+            data-tone=${isGroupFiltered ? 'info' : undefined}
             data-testid=${`lane-group-chip-${card.id}-${g}`}
-            aria-pressed=${isTeamFiltered}
-            aria-label=${`${chipLabel} (${isTeamFiltered ? '전체 기준 · 필터 해제' : '전체 기준 · 같은 그룹 모아 보기'})`}
-            title=${isTeamFiltered ? `${g} 그룹 필터 해제 (전체 기준 ${groupCardCount}개 흐름)` : `전체 기준 ${g} 그룹 흐름 ${groupCardCount}개 모아 보기${lensSwitchHint}`}
+            aria-pressed=${isGroupFiltered}
+            aria-label=${`${chipLabel} (${isGroupFiltered ? '전체 기준 · 필터 해제' : '전체 기준 · 같은 그룹 모아 보기'})`}
+            title=${isGroupFiltered ? `${g} 그룹 필터 해제 (전체 기준 ${groupCardCount}개 흐름)` : `전체 기준 ${g} 그룹 흐름 ${groupCardCount}개 모아 보기${lensSwitchHint}`}
             onClick=${() => {
               pendingScrollLaneRef.current = null
-              if (isTeamFiltered) {
-                setTeamFilter(null)
+              if (isGroupFiltered) {
+                setGroupFilter(null)
               } else {
-                setTeamFilter(g)
+                setGroupFilter(g)
                 setLens('all')
                 setSearchQuery('')
               }
@@ -3533,20 +3533,20 @@ function WorkflowsTabBoard(
             `}
           </div>
           <div className="ln-filter-right">
-            ${activeTeamFilter !== null && html`
+            ${activeGroupFilter !== null && html`
               <button
                 type="button"
                 className="ln-pill ln-pill--interactive tnum"
                 data-tone="info"
-                data-testid="lanes-team-filter-clear"
-                aria-label=${`그룹:${activeTeamFilter} 필터 해제`}
-                title=${`${activeTeamFilter} 그룹 필터 해제`}
+                data-testid="lanes-group-filter-clear"
+                aria-label=${`그룹:${activeGroupFilter} 필터 해제`}
+                title=${`${activeGroupFilter} 그룹 필터 해제`}
                 onClick=${() => {
                   pendingScrollLaneRef.current = null
-                  setTeamFilter(null)
+                  setGroupFilter(null)
                 }}
               >
-                그룹:${activeTeamFilter} 필터<span aria-hidden="true"> ×</span>
+                그룹:${activeGroupFilter} 필터<span aria-hidden="true"> ×</span>
               </button>
             `}
             ${autoShowingAll && html`
@@ -3660,7 +3660,7 @@ function WorkflowsTabBoard(
                       setLens('all')
                       setArchetypeFilter(null)
                       setSearchQuery('')
-                      setTeamFilter(null)
+                      setGroupFilter(null)
                     }}
                   >
                     전체 ${snapshot.lanes.length}개 흐름 보기

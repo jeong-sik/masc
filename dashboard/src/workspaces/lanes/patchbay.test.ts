@@ -81,7 +81,7 @@ import {
   nextFreePatchId,
 } from './patchbay-model'
 import {
-  missingWalkthroughTeamIds,
+  missingWalkthroughGroupIds,
   PATCHBAY_WALKTHROUGH_TRACKS,
   WALKTHROUGH_AI_COVER_NOTE,
   walkthroughKeepBlockedCopy,
@@ -1056,7 +1056,7 @@ describe('PatchbayRack DOM integration', () => {
     })
 
     expect(container.querySelector('[data-testid="patchbay-lock-badge"]')?.textContent?.trim()).toBe('운영자 전용')
-    // Attached [[inserts]] hook pill renders inline directly on the owning Team card!
+    // Attached [[inserts]] hook pill renders inline directly on the owning Group card!
     const buildersCard = container.querySelector('[data-testid="pb-mod-group-builders"]')!
     expect(buildersCard.querySelector('[data-testid="pb-hook-pill-schema-guard"]')).not.toBeNull()
     expect((container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement).disabled).toBe(true)
@@ -1246,7 +1246,7 @@ describe('PatchbayRack DOM integration', () => {
     // The server reads an insert scope as all | group:<id> | keeper:<name> and refuses `tool:<name>`;
     // a tool is chosen through the point (`before_tool:<tool>`), so the scope list never offers one.
     const scopeSelect = container.querySelector('[data-testid="pb-hook-scope"]') as HTMLSelectElement
-    // The builder opens aimed at the first team, with the approval gate already chosen.
+    // The builder opens aimed at the first group, with the approval gate already chosen.
     expect(scopeSelect.value).toBe('group:builders')
     expect((container.querySelector('[data-testid="pb-hook-gate-kind"]') as HTMLSelectElement).value).toBe('approval_clear')
     expect(Array.from(scopeSelect.options).map((option) => option.value)).toEqual([
@@ -1273,7 +1273,7 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(container.querySelector('[data-testid="pb-hook-pill-hook-1"]')).toBeNull()
     expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain('하나 이상')
-    // Restore approval_clear gate, aim the hook at one team, and submit cleanly.
+    // Restore approval_clear gate, aim the hook at one group, and submit cleanly.
     await act(async () => {
       fireEvent.change(container.querySelector('[data-testid="pb-hook-gate-kind"]') as HTMLSelectElement, {
         target: { value: 'approval_clear' },
@@ -1429,7 +1429,7 @@ describe('PatchbayRack DOM integration', () => {
       )
     })
 
-    // Open `프리셋 ▾` popover and stage 출판·교열 (publishing house: 4 Korean teams, 8 cables).
+    // Open `프리셋 ▾` popover and stage 출판·교열 (publishing house: 4 Korean groups, 8 cables).
     expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(6)
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
@@ -3036,14 +3036,14 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(isQuietLane({ ...staleBacklog, flowPulse: 'attention' })).toBe(false)
 
     // A moving multi-group lane is a flagship; quiet, it folds like any other lane.
-    const multiTeam = makeLaneCardStub({
+    const multiGroup = makeLaneCardStub({
       id: 'lane:pipe:1',
       flowPulse: 'attention',
       groups: ['builders', 'reviewers'],
       keepers: [makeKeeperStub({ name: 'k1' }), makeKeeperStub({ name: 'k2' })],
     })
-    expect(classifyWorkflowLaneScaleTier(multiTeam)).toBe('flagship')
-    expect(classifyWorkflowLaneScaleTier({ ...multiTeam, flowPulse: 'standby' })).toBe('slim')
+    expect(classifyWorkflowLaneScaleTier(multiGroup)).toBe('flagship')
+    expect(classifyWorkflowLaneScaleTier({ ...multiGroup, flowPulse: 'standby' })).toBe('slim')
 
     // The kind picked for a card does not change its size.
     const picked = resolveWorkflowLaneIdentity(staleBacklog, {
@@ -4562,11 +4562,11 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     }
   }
 
-  // The workspace's teams, each with one voice, replacing the fixture's teams.
-  function withTeams(snapshot: PatchbaySnapshot, teamIds: readonly string[]): PatchbaySnapshot {
+  // The workspace's groups, each with one voice, replacing the fixture's groups.
+  function withGroups(snapshot: PatchbaySnapshot, groupIds: readonly string[]): PatchbaySnapshot {
     return {
       ...snapshot,
-      groups: teamIds.map((id) => ({
+      groups: groupIds.map((id) => ({
         id,
         name: id,
         description: '',
@@ -4673,7 +4673,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     })
     expect(coach()?.getAttribute('data-done')).toBe('true')
     expect(coach()?.textContent).toContain('4/4')
-    // Both teams of the course (`builders`, `reviewers`) are in the workspace, so keeping is on.
+    // Both groups of the course (`builders`, `reviewers`) are in the workspace, so keeping is on.
     const keepBtn = container.querySelector('[data-testid="pb-walkthrough-keep"]') as HTMLButtonElement | null
     expect(keepBtn).not.toBeNull()
     expect(keepBtn?.disabled).toBe(false)
@@ -4728,12 +4728,12 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     })
     expect(coach()?.textContent).toContain('1/4')
 
-    // Step 2: wire `tool:masc_lane_act.out.failed -> group:incident-team.in.dispatch_one`.
+    // Step 2: wire `tool:masc_lane_act.out.failed -> group:incident-group.in.dispatch_one`.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]') as HTMLButtonElement)
     })
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-jack-group:incident-team.in.dispatch_one"]') as HTMLButtonElement)
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-group:incident-group.in.dispatch_one"]') as HTMLButtonElement)
     })
     expect(coach()?.textContent).toContain('2/4')
 
@@ -4763,8 +4763,8 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
 
   it('completes track-logic-join via autofill in 3 clicks and keeps disabled unsaved draft on pb-walkthrough-keep', async () => {
     const saved: Array<{ id: string; toml: string }> = []
-    // The course wires `builders` and `release-team`; the workspace has both.
-    const snapshot = withTeams(makeFixtureSnapshot(), ['builders', 'release-team'])
+    // The course wires `builders` and `release-group`; the workspace has both.
+    const snapshot = withGroups(makeFixtureSnapshot(), ['builders', 'release-group'])
     const transport = makeWalkthroughTransport(saved, snapshot)
     const { container } = render(
       h(PatchbayRack, {
@@ -4824,7 +4824,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(tomlText.match(/\[\[cables\]\]/g)).toHaveLength(3)
   })
 
-  it('names the teams a practice patch wires that the workspace does not have, once each, in the order the cables name them', () => {
+  it('names the groups a practice patch wires that the workspace does not have, once each, in the order the cables name them', () => {
     const base = makeFixtureSnapshot().patches[0]!
     const cable = (id: string, fromJack: string, toJack: string): PatchbayCable => ({
       id,
@@ -4846,20 +4846,20 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
         cable('c4', 'group:builders.out.task_submitted', 'utility:review-gate.in.trigger'),
       ],
     }
-    const team = (id: string) => withTeams(makeFixtureSnapshot(), [id]).groups[0]!
+    const group = (id: string) => withGroups(makeFixtureSnapshot(), [id]).groups[0]!
 
-    expect(missingWalkthroughTeamIds(null, [])).toEqual([])
-    expect(missingWalkthroughTeamIds({ ...wired, cables: [] }, [])).toEqual([])
-    expect(missingWalkthroughTeamIds(wired, [])).toEqual(['builders', 'reviewers'])
-    expect(missingWalkthroughTeamIds(wired, [team('builders')])).toEqual(['reviewers'])
-    // A team the workspace has counts as present even with no voice: the rack draws it.
-    expect(missingWalkthroughTeamIds(wired, [{ ...team('builders'), members: [] }, team('reviewers')])).toEqual([])
+    expect(missingWalkthroughGroupIds(null, [])).toEqual([])
+    expect(missingWalkthroughGroupIds({ ...wired, cables: [] }, [])).toEqual([])
+    expect(missingWalkthroughGroupIds(wired, [])).toEqual(['builders', 'reviewers'])
+    expect(missingWalkthroughGroupIds(wired, [group('builders')])).toEqual(['reviewers'])
+    // A group the workspace has counts as present even with no voice: the rack draws it.
+    expect(missingWalkthroughGroupIds(wired, [{ ...group('builders'), members: [] }, group('reviewers')])).toEqual([])
   })
 
-  it('tells who can make the missing teams', () => {
+  it('tells who can make the missing groups', () => {
     expect(walkthroughKeepBlockedCopy(['builders', 'reviewers'], true)).toContain('builders, reviewers')
-    expect(walkthroughKeepBlockedCopy(['release-team'], true)).toContain('「새 그룹」')
-    const member = walkthroughKeepBlockedCopy(['release-team'], false)
+    expect(walkthroughKeepBlockedCopy(['release-group'], true)).toContain('「새 그룹」')
+    const member = walkthroughKeepBlockedCopy(['release-group'], false)
     expect(member).toContain('관리자')
     expect(member).not.toContain('「새 그룹」')
   })
@@ -4878,7 +4878,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     }
   }
 
-  it('does not offer 연습 패치 남기기 in a workspace without the course teams, and says which teams are missing', async () => {
+  it('does not offer 연습 패치 남기기 in a workspace without the course groups, and says which groups are missing', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const snapshot: PatchbaySnapshot = { ...makeFixtureSnapshot(), groups: [], patches: [] }
     const { container } = render(
@@ -4911,9 +4911,9 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(coach()).toBeNull()
   })
 
-  it('names only the missing team when the workspace has some of the course teams', async () => {
+  it('names only the missing group when the workspace has some of the course groups', async () => {
     const saved: Array<{ id: string; toml: string }> = []
-    // The fixture has `builders` and `reviewers`; the course wires `builders` and `release-team`.
+    // The fixture has `builders` and `reviewers`; the course wires `builders` and `release-group`.
     const snapshot = makeFixtureSnapshot()
     const { container } = render(
       h(PatchbayRack, {
@@ -4927,7 +4927,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
 
     expect((container.querySelector('[data-testid="pb-walkthrough-keep"]') as HTMLButtonElement).disabled).toBe(true)
     const why = container.querySelector('[data-testid="pb-walkthrough-keep-blocked"]')?.textContent ?? ''
-    expect(why).toBe(walkthroughKeepBlockedCopy(['release-team'], true))
+    expect(why).toBe(walkthroughKeepBlockedCopy(['release-group'], true))
     expect(why).not.toContain('builders')
     expect(saved).toHaveLength(0)
   })
@@ -4981,7 +4981,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       .filter((name) => name.endsWith('.toml'))
       .sort()
     expect(files).toEqual([
-      '01-starter-team-handoff.toml',
+      '01-starter-group-handoff.toml',
       '02-tool-failure-tapout-and-carry.toml',
       '03-operator-before-tool-hook.toml',
       '04-addon-bidirectional-loop.toml',
@@ -4996,7 +4996,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
 
       const header = raw.split('[[')[0] ?? ''
       expect(header).not.toMatch(/^id = /m)
-      // A fresh workspace has none of the teams an example names, so every example ships switched off.
+      // A fresh workspace has none of the groups an example names, so every example ships switched off.
       expect(parsed.enabled).toBe(false)
       expect(parsed.operatorAuthority).toBe(patchRequiresOperatorAuthority(parsed))
       if (file === '03-operator-before-tool-hook.toml') {

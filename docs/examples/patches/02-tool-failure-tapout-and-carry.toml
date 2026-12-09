@@ -9,7 +9,7 @@ cover = "incident-rescue"
 [[utilities]]
 id = "rescue-gate"
 kind = "gate"
-gate = "group_has_idle:incident-team"
+gate = "group_has_idle:incident-group"
 
 [[cables]]
 id = "c-lane-act-failed"
@@ -22,7 +22,7 @@ exclude_actor = false
 [[cables]]
 id = "c-rescue-dispatch"
 from = "utility:rescue-gate.out.fire"
-to = "group:incident-team.in.dispatch_one"
+to = "group:incident-group.in.dispatch_one"
 wake = "now"
 when = "any"
 exclude_actor = true

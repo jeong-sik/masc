@@ -43,7 +43,7 @@ exclude_actor = false
 [[cables]]
 id = "c-gate-to-release"
 from = "utility:release-gate.out.fire"
-to = "group:release-team.in.dispatch_one"
+to = "group:release-group.in.dispatch_one"
 wake = "now"
 when = "any"
 exclude_actor = false

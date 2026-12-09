@@ -2,7 +2,7 @@
  * Pure interactive hands-on walkthrough ("따라해보기") tracks for the Patchbay.
  *
  * Each track opens an isolated, unsaved, disabled (`enabled = false`) sandbox
- * draft with dedicated template team slots and tool ports so learners can
+ * draft with dedicated template group slots and tool ports so learners can
  * practice wiring cables, expanding optional `tool:*` tap-out ports, toggling
  * `exclude_actor` / `CARRY` wake modes, assembling a `JOIN` utility, and running
  * `신호 흘려보기` (`PULSE`) without touching live workspace patches or requiring
@@ -158,7 +158,7 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
   patchDescription: 'Optional output-only tool tap-out: failure rescue + CARRY audit log',
   groups: [
     {
-      id: 'incident-team',
+      id: 'incident-group',
       name: '장애 구조 그룹',
       role: '실패 즉시 대응',
       description: '실패 즉시 대응',
@@ -225,7 +225,7 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
   cover: 'it-studio',
   patchId: 'walkthrough-logic-join',
   patchName: '연습 · 합류 대기(JOIN)',
-  patchDescription: 'Join artifact_published and verdict_approved before waking release-team',
+  patchDescription: 'Join artifact_published and verdict_approved before waking release-group',
   groups: [
     {
       id: 'builders',
@@ -236,7 +236,7 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
       templateKeepers: ['dev-minji'],
     },
     {
-      id: 'release-team',
+      id: 'release-group',
       name: '배포 그룹',
       role: '합류 후 배포',
       description: '합류 후 배포',
@@ -317,12 +317,12 @@ export function buildWalkthroughSandboxGroups(
 }
 
 /**
- * The teams a practice patch wires that the workspace does not have yet, in the
+ * The groups a practice patch wires that the workspace does not have yet, in the
  * order the cables first name them. The server saves a patch without checking
- * that the teams it names exist, so a patch kept without them is stored but
+ * that the groups it names exist, so a patch kept without them is stored but
  * reaches no one, and the rack stops drawing the cables that end at them.
  */
-export function missingWalkthroughTeamIds(
+export function missingWalkthroughGroupIds(
   draft: PatchbayPatch | null,
   liveGroups: readonly PatchbayGroup[],
 ): readonly string[] {
@@ -343,12 +343,12 @@ export function missingWalkthroughTeamIds(
 /** The practice patch is a sandbox, so the cover picker does not offer the AI cover request. */
 export const WALKTHROUGH_AI_COVER_NOTE = '연습 중에는 AI 커버를 만들 수 없습니다. 연습을 마친 뒤에 만들 수 있습니다.'
 
-/** Why 「연습 패치 남기기」 is off: the teams the practice patch wires do not exist yet. */
-export function walkthroughKeepBlockedCopy(teamIds: readonly string[], isAdmin: boolean): string {
+/** Why 「연습 패치 남기기」 is off: the groups the practice patch wires do not exist yet. */
+export function walkthroughKeepBlockedCopy(groupIds: readonly string[], isAdmin: boolean): string {
   const next = isAdmin
     ? '「연습 종료」로 이전 작업 상태로 돌아간 뒤 「새 그룹」으로 그룹을 만들고 다시 연습하면 남길 수 있습니다.'
     : '그룹은 관리자가 만들 수 있습니다. 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
-  return `이 작업공간에 없는 그룹이 있어 연습 패치를 남길 수 없습니다: ${teamIds.join(', ')}. 남겨서 저장하면 그 그룹에 닿지 않고 케이블도 그려지지 않습니다. ${next}`
+  return `이 작업공간에 없는 그룹이 있어 연습 패치를 남길 수 없습니다: ${groupIds.join(', ')}. 남겨서 저장하면 그 그룹에 닿지 않고 케이블도 그려지지 않습니다. ${next}`
 }
 
 export function mergeWalkthroughTools(
@@ -527,7 +527,7 @@ export function evaluateWalkthroughProgress(
 
     case 'track-tools-tapout': {
       const srcFail = 'tool:masc_lane_act.out.failed'
-      const dstFail = 'group:incident-team.in.dispatch_one'
+      const dstFail = 'group:incident-group.in.dispatch_one'
       const srcOk = 'tool:masc_transition.out.succeeded'
       const dstOk = 'group:ops-chronicle.in.broadcast'
       const cFail = findCable(cables, srcFail, dstFail)
@@ -578,7 +578,7 @@ export function evaluateWalkthroughProgress(
         && slotInfo.artifactCable !== undefined
         && slotInfo.approvedCable !== undefined
       const fireJack = joinUtil ? `utility:${joinUtil.id}.out.fire` : null
-      const releaseIn = 'group:release-team.in.dispatch_one'
+      const releaseIn = 'group:release-group.in.dispatch_one'
       const cFire = fireJack !== null ? findCable(cables, fireJack, releaseIn) : undefined
       const wiringReadyForPulse = s1 && s2 && cFire !== undefined
       const s3 = wiringReadyForPulse && input.pulsedAfterWiring
@@ -690,7 +690,7 @@ export function applyWalkthroughStepAutofill(
 
     case 'track-tools-tapout': {
       const srcFail = 'tool:masc_lane_act.out.failed'
-      const dstFail = 'group:incident-team.in.dispatch_one'
+      const dstFail = 'group:incident-group.in.dispatch_one'
       const srcOk = 'tool:masc_transition.out.succeeded'
       const dstOk = 'group:ops-chronicle.in.broadcast'
       if (progress.activeStepIndex === 0) {
@@ -792,7 +792,7 @@ export function applyWalkthroughStepAutofill(
         }
       }
       const fireJack = `utility:${joinUtil.id}.out.fire`
-      const releaseIn = 'group:release-team.in.dispatch_one'
+      const releaseIn = 'group:release-group.in.dispatch_one'
       const res = appendCable(draft, {
         fromJack: fireJack,
         toJack: releaseIn,

@@ -52,6 +52,9 @@ let config_root_of (config : Workspace.config) =
 let state_file_path ~config_root =
   Filename.concat config_root "patchbay-state.json"
 
+let goal_producer_file_path ~config_root =
+  Filename.concat config_root "patchbay-goal-producer.json"
+
 let carry_dir_path ~config_root =
   Filename.concat config_root "patchbay-carry"
 

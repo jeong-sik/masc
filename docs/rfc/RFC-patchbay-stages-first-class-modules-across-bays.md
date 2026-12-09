@@ -443,7 +443,9 @@ cursor:
 
 - 생산자는 원장에 행이 붙을 때(`Goal_event_observation`), 부팅 때, 감사 기록 옮기기가 끝난 뒤에 깨어난다.
 - `Goal_event_observation` callback 은 멈추면 안 된다(`lib/goal/goal_event_observation.mli:3-4`). 그래서 생산자 fiber 를 깨우기만 한다.
-- 원장은 엔진 잠금 밖에서 읽는다. 잠금 안에서는 cursor 가 그대로인지만 본다. 잠금 한 번에 행 하나를 라우팅한다.
+- 원장은 생산자 파일의 잠금 밖에서 읽는다. 잠금 안에서는 파일의 cursor 가 그대로인지만 보고, 행 하나를 엔진에 넘긴 뒤 파일을 쓴다. 엔진 잠금은 그 안에서 잡는다. 잠금 한 번에 행 하나를 라우팅한다.
+- 엔진이 사건을 받지 못하면(상태 파일을 읽지 못함 등) 생산자는 그 행 앞에서 멈추고 cursor 를 쓰지 않는다. 다음 깨어남이 그 행부터 다시 읽는다.
+- 구현은 `lib/patchbay_goal_producer.ml` 이고, 파일은 `<config_root>/patchbay-goal-producer.json` 이다(`Patchbay_runtime.goal_producer_file_path`).
 
 ### 7.4 지우는 모듈·포트·ref kind
 
@@ -502,7 +504,7 @@ cursor:
 ### 7.6 사건 id
 
 - 사건에 원래 id 가 있으면 그 id 를 쓴다.
-  - Goal 원장 봉투는 Goal 생산자가 생기면 원장의 `event_id` 를 쓴다.
+  - Goal 원장 봉투는 원장의 `event_id` 를 쓴다.
   - 검증 판정은 검증 id(`verification_id`)다. 판정은 그 검증을 기다리는 task 에만 받아서, 검증 하나에 판정이 하나다.
   - 턴이 끝난 사건은 그 턴의 ref(`<trace>#<n>`)다. 턴 기록이 같은 ref 로 이어진다.
   - 턴이 끝날 때 부르는 쪽이 그 턴의 ref 를 넘긴다. 첫 요청을 만들기 전에 끝난 턴은 ref 가 없어 새로 뽑은 id 를 쓴다(§7.7.6).

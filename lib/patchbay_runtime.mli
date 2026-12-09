@@ -43,6 +43,10 @@ val fresh_boot_nonce : unit -> string
 val state_file_path : config_root:string -> string
 (** Canonical durable engine state path: [<config_root>/patchbay-state.json]. *)
 
+val goal_producer_file_path : config_root:string -> string
+(** What the Goal ledger producer has read, kept apart from the engine state:
+    [<config_root>/patchbay-goal-producer.json] ({!Patchbay_goal_producer}). *)
+
 val carry_file_path :
   config_root:string -> keeper_name:string -> (string, string) result
 (** Validated carry-receipt path: [<config_root>/patchbay-carry/<keeper>.json].

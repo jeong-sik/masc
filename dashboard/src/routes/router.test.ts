@@ -127,6 +127,31 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       subroute: 'quotas',
       entityId: undefined,
     })
+    // Quotas has three tabs. The bare path opens now; the time window belongs to usage alone.
+    expect(resolveRoute('/observability/quotas')).toMatchObject({
+      path: '/observability/quotas',
+      entityTab: 'now',
+      supportsTimeWindow: false,
+    })
+    expect(resolveRoute('/observability/quotas/limits')).toMatchObject({
+      path: '/observability/quotas/limits',
+      subroute: 'quotas',
+      entityTab: 'limits',
+      supportsTimeWindow: false,
+    })
+    expect(resolveRoute('/observability/quotas/usage')).toMatchObject({
+      path: '/observability/quotas/usage',
+      entityTab: 'usage',
+      supportsTimeWindow: true,
+    })
+    expect(resolveRoute('/observability/quotas/now')).toMatchObject({ path: '/observability/quotas/now', entityTab: 'now' })
+    // A tab name is read in any case; an unknown one opens now on the bare path.
+    expect(resolveRoute('/observability/quotas/LIMITS')).toMatchObject({ path: '/observability/quotas/limits', entityTab: 'limits' })
+    expect(resolveRoute('/observability/quotas/xyz')).toMatchObject({
+      path: '/observability/quotas',
+      entityTab: 'now',
+      supportsTimeWindow: false,
+    })
     expect(resolveRoute('/observability/unknown/music-studio')).toMatchObject({
       path: '/observability/pulse',
       subroute: 'pulse',

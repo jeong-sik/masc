@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest'
+import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
+import { groupAccountsByStanding, keepersWithoutVerifiedAccount } from './standing-view'
+import type { ProviderUsageScope, RuntimeAssignment, RuntimeStanding } from './types'
+
+function account(scopeId: string, runtimeIds: readonly string[], standing: RuntimeStanding | null): ProviderUsageScope {
+  return {
+    scope: scopeId,
+    scope_id: scopeId,
+    credential_source: { kind: 'provider_row', provider: scopeId },
+    runtime_ids: runtimeIds,
+    credential_state: 'configured',
+    providers: [{ id: scopeId, display_name: scopeId }],
+    state: 'not_reported_since_start',
+    windows: [],
+    standing,
+  }
+}
+
+function assigned(keeper: string, laneId: string | null): RuntimeAssignment {
+  return {
+    keeper,
+    assignment_source: 'explicit',
+    resolved: { kind: laneId === null ? 'missing' : 'lane', id: laneId },
+  }
+}
+
+describe('groupAccountsByStanding', () => {
+  const row = (name: string, standing: RuntimeStanding | null, inLane = true) => ({ name, standing, inLane })
+  const names = (rows: readonly { readonly name: string }[]) => rows.map((r) => r.name)
+
+  it('keeps each account in the one group its standing names, and folds the deferred ones under their earliest end', () => {
+    const groups = groupAccountsByStanding([
+      row('ok', standingOf('verified')),
+      row('key', standingOf('blocked_account', 'key_missing')),
+      row('failing', standingOf('blocked', 'connection')),
+      row('later', standingOf('deferred', 'window', 2_000)),
+      row('sooner', standingOf('deferred', 'rate', 1_500, 'masc')),
+      row('fresh', UNVERIFIED),
+    ], (r) => r)
+    expect(names(groups.verified)).toEqual(['ok'])
+    expect(names(groups.blocked)).toEqual(['key', 'failing'])
+    expect(names(groups.deferred)).toEqual(['later', 'sooner'])
+    expect(groups.deferredSoonestUntil).toBe(1_500)
+    expect(names(groups.unverified)).toEqual(['fresh'])
+    expect(names(groups.noLane)).toEqual([])
+  })
+
+  it('puts an account no lane uses, or one with no runtime to judge, on the last line whatever its standing', () => {
+    const groups = groupAccountsByStanding([
+      row('spare', standingOf('verified'), false),
+      row('recorded', null, false),
+    ], (r) => r)
+    expect(names(groups.noLane)).toEqual(['spare', 'recorded'])
+    expect(groups.verified).toEqual([])
+  })
+
+  it('names no earliest end when no deferred account states one', () => {
+    expect(groupAccountsByStanding([row('later', standingOf('deferred', 'window'))], (r) => r).deferredSoonestUntil)
+      .toBeNull()
+  })
+})
+
+describe('keepersWithoutVerifiedAccount', () => {
+  const lanes = [
+    { id: 'lane-a', declared: true, runtime_ids: ['a.one', 'b.one'] },
+    { id: 'lane-c', declared: true, runtime_ids: ['c.one'] },
+  ]
+
+  it('counts a Keeper whose lane has a verified account as covered, through any runtime of that account', () => {
+    const accounts = [
+      // The verified runtime of account a is not in the lane; the account is.
+      account('a', ['a.one', 'a.two'], standingOf('verified')),
+      account('b', ['b.one'], standingOf('deferred', 'rate', 1_000)),
+      account('c', ['c.one'], standingOf('blocked_account', 'credential')),
+    ]
+    expect(keepersWithoutVerifiedAccount(
+      [assigned('zeta', 'lane-c'), assigned('alpha', 'lane-a'), assigned('beta', 'lane-c')],
+      lanes,
+      accounts,
+    )).toEqual(['beta', 'zeta'])
+  })
+
+  it('counts a Keeper whose assignment names no lane', () => {
+    expect(keepersWithoutVerifiedAccount([assigned('lost', null)], lanes, [account('a', ['a.one'], standingOf('verified'))]))
+      .toEqual(['lost'])
+  })
+
+  it('counts a Keeper whose lane only has unverified accounts', () => {
+    expect(keepersWithoutVerifiedAccount([assigned('new', 'lane-c')], lanes, [account('c', ['c.one'], UNVERIFIED)]))
+      .toEqual(['new'])
+  })
+})

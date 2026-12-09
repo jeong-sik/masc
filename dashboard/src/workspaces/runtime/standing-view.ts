@@ -1,0 +1,179 @@
+/**
+ * How Quotas words the standing the server gives a runtime or an account
+ * (RFC quotas-says-who-works-what-is-usable-and-when-limits-free, D2, D4, D8).
+ *
+ * The server decides every state with one proven function. This module
+ * names the state, groups the accounts by it, and counts the Keepers whose
+ * lane holds no verified account. It decides no state of its own.
+ */
+
+import { formatPastInstant, formatQuotaInstant } from './quotas-freshness'
+import type {
+  ProviderUsageScope,
+  RuntimeAssignment,
+  RuntimeLaneSnapshot,
+  RuntimeStanding,
+  StandingCause,
+  StandingState,
+} from './types'
+
+export function standingStateLabel(state: StandingState): string {
+  switch (state) {
+    case 'blocked_account':
+      return '막힘 (계정)'
+    case 'deferred':
+      return '미룸'
+    case 'blocked':
+      return '막힘'
+    case 'verified':
+      return '확인됨'
+    case 'unverified':
+      return '미확인'
+  }
+}
+
+/** The provider stated no reason for refusing every request, so a refusal on
+ *  a blocked account is never relabeled as a credential or a payment. */
+export function standingCauseLabel(cause: StandingCause, state: StandingState): string {
+  switch (cause) {
+    case 'rate':
+      return '분당·동시성'
+    case 'window':
+      return '사용 창'
+    case 'payment':
+      return '결제'
+    case 'credential':
+      return '인증'
+    case 'provider':
+      return '제공사 오류'
+    case 'connection':
+      return '연결'
+    case 'request':
+      return state === 'blocked_account' ? '모든 요청 거절' : '요청 거절'
+    case 'key_missing':
+      return '키 없음'
+  }
+}
+
+/** Who set the time a deferral ends: the provider's stated reset or
+ *  Retry-After, or MASC's own wait after a 429 that stated none. */
+export function untilByLabel(untilBy: 'provider' | 'masc'): string {
+  switch (untilBy) {
+    case 'provider':
+      return '제공사가 밝힌 시각'
+    case 'masc':
+      return 'MASC 가 정한 시각'
+  }
+}
+
+/** What a standing says after its state (D4, the screen column).
+ *  `lastSuccessAt` is when the runtime, or the latest of the account's
+ *  runtimes, last answered; `failedAt` is when the failure that blocks a
+ *  runtime was noted. Each is null when the server did not say. */
+export function standingDetail(
+  standing: RuntimeStanding,
+  times: { readonly lastSuccessAt: number | null; readonly failedAt: number | null },
+  nowUnix: number,
+): string {
+  const cause = standing.cause === null ? null : standingCauseLabel(standing.cause, standing.state)
+  switch (standing.state) {
+    case 'blocked_account': {
+      const parts = [cause ?? '원인 모름']
+      if (standing.until !== null) parts.push(`다시 확인 ${formatQuotaInstant(standing.until, nowUnix)}`)
+      return parts.join(' · ')
+    }
+    case 'deferred': {
+      const parts = [cause ?? '원인 모름']
+      if (standing.until !== null) {
+        const by = standing.until_by === null ? '' : ` (${untilByLabel(standing.until_by)})`
+        parts.push(`${formatQuotaInstant(standing.until, nowUnix)} 까지 다른 후보 먼저${by}`)
+      }
+      return parts.join(' · ')
+    }
+    case 'blocked': {
+      const parts = [cause ?? '원인 모름']
+      if (times.failedAt !== null) parts.push(formatPastInstant(times.failedAt, nowUnix))
+      return parts.join(' · ')
+    }
+    case 'verified':
+      return times.lastSuccessAt === null ? '확인됨' : `확인됨 ${formatPastInstant(times.lastSuccessAt, nowUnix)}`
+    case 'unverified':
+      return '확인된 성공 없음'
+  }
+}
+
+/** The accounts of the now tab by standing (D8). Shown open: verified
+ *  accounts and blocked ones. Folded: deferred accounts, with the earliest
+ *  end, then unverified accounts and accounts no lane uses, on the last line.
+ *  An account no lane uses goes to that last line whatever its standing: no
+ *  Keeper calls it now. */
+export interface AccountStandingGroups<T> {
+  readonly verified: readonly T[]
+  readonly blocked: readonly T[]
+  readonly deferred: readonly T[]
+  /** The earliest end among the deferred accounts; null when none says. */
+  readonly deferredSoonestUntil: number | null
+  readonly unverified: readonly T[]
+  readonly noLane: readonly T[]
+}
+
+export function groupAccountsByStanding<T>(
+  accounts: readonly T[],
+  read: (account: T) => { readonly standing: RuntimeStanding | null; readonly inLane: boolean },
+): AccountStandingGroups<T> {
+  const verified: T[] = []
+  const blocked: T[] = []
+  const deferred: T[] = []
+  const unverified: T[] = []
+  const noLane: T[] = []
+  let deferredSoonestUntil: number | null = null
+  for (const account of accounts) {
+    const { standing, inLane } = read(account)
+    if (standing === null || !inLane) {
+      noLane.push(account)
+      continue
+    }
+    switch (standing.state) {
+      case 'verified':
+        verified.push(account)
+        break
+      case 'blocked_account':
+      case 'blocked':
+        blocked.push(account)
+        break
+      case 'deferred':
+        deferred.push(account)
+        if (standing.until !== null && (deferredSoonestUntil === null || standing.until < deferredSoonestUntil)) {
+          deferredSoonestUntil = standing.until
+        }
+        break
+      case 'unverified':
+        unverified.push(account)
+        break
+    }
+  }
+  return { verified, blocked, deferred, deferredSoonestUntil, unverified, noLane }
+}
+
+/** The Keepers whose assigned lane holds no verified account (D2), in name
+ *  order. A deferred or blocked runtime is still called when its lane has no
+ *  other candidate, so these Keepers are not ones that cannot work. A Keeper
+ *  whose assignment names no lane has no account in a lane either. */
+export function keepersWithoutVerifiedAccount(
+  assignments: readonly RuntimeAssignment[],
+  lanes: readonly RuntimeLaneSnapshot[],
+  accounts: readonly ProviderUsageScope[],
+): readonly string[] {
+  const laneById = new Map(lanes.map((lane) => [lane.id, lane]))
+  const verifiedRuntimeIds = new Set(
+    accounts.flatMap((account) => (account.standing?.state === 'verified' ? account.runtime_ids : [])),
+  )
+  return assignments
+    .filter((assignment) => {
+      const target = assignment.resolved
+      const lane = target.kind === 'lane' && target.id !== null ? laneById.get(target.id) : undefined
+      return !(lane?.runtime_ids.some((id) => verifiedRuntimeIds.has(id)) ?? false)
+    })
+    .map((assignment) => assignment.keeper)
+    .sort((a, b) => a.localeCompare(b))
+}

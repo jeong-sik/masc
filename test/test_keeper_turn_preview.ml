@@ -141,16 +141,29 @@ let test_unknown_keeper_has_no_preview () =
 let test_live_attempt_failover_and_new_turn () =
   let keeper_name = "live-lifecycle" in
   let current () = Option.get (Keeper_turn_preview.current ~keeper_name) in
+  (* [Some `Null] and not [None]: the payload carries the key with no runtime,
+     it does not leave the key out. *)
+  let runtime_field () =
+    match Keeper_turn_preview.to_json (current ()) with
+    | `Assoc fields -> List.assoc_opt "runtime_id" fields
+    | _ -> None
+  in
   let writer = Some (reset keeper_name ~now:1.) in
+  Alcotest.(check bool) "a turn before its first attempt names no runtime" true
+    (runtime_field () = Some `Null);
   client_attempt ~now:2. writer "claude";
   Alcotest.(check bool) "silent provider wait is visible" true
     (Astring.String.is_infix ~affix:"waiting for provider response"
       (Keeper_turn_preview.status_text (current ())));
+  Alcotest.(check bool) "the payload names the attempt's runtime" true
+    (runtime_field () = Some (`String "claude"));
   Keeper_turn_preview.note_failure ~writer ~now:3. ~runtime_id:"claude" "401 invalid key";
   loop_attempt ~now:4. writer "glm";
   let switched = Keeper_turn_preview.status_text (current ()) in
   Alcotest.(check bool) "new provider and failure both visible" true
     (Astring.String.is_infix ~affix:"glm" switched && Astring.String.is_infix ~affix:"401" switched);
+  Alcotest.(check bool) "a failover names the new runtime" true
+    (runtime_field () = Some (`String "glm"));
   Keeper_turn_preview.note_stream ~writer ~now:5. (text_delta "working\n");
   Alcotest.(check string) "a finished line appears before the turn completes"
     "working\n" (current ()).text_tail;
@@ -162,9 +175,16 @@ let test_live_attempt_failover_and_new_turn () =
     (Astring.String.is_infix ~affix:"last observed tool: Execute" (Keeper_turn_preview.status_text (current ())));
   Alcotest.(check bool) "a returned tool is never labelled running" false
     (Astring.String.is_infix ~affix:"tool running" (Keeper_turn_preview.status_text (current ())));
-  let _writer = reset keeper_name ~now:8. in
+  let writer = Some (reset keeper_name ~now:8.) in
   Alcotest.(check string) "new turn cannot inherit old output" "" (current ()).text_tail;
-  Alcotest.(check (option string)) "new turn cannot inherit old failure" None (current ()).last_failure
+  Alcotest.(check bool) "new turn cannot inherit the old runtime" true
+    (runtime_field () = Some `Null);
+  Alcotest.(check (option string)) "new turn cannot inherit old failure" None (current ()).last_failure;
+  (* The walk refuses a candidate before dispatch through the same failure
+     note, with no attempt before it. *)
+  Keeper_turn_preview.note_failure ~writer ~now:9. ~runtime_id:"refused" "admission refused";
+  Alcotest.(check bool) "a candidate refused before dispatch is named" true
+    (runtime_field () = Some (`String "refused"))
 ;;
 
 (* The provider request after a tool is a wait on the provider. The tool stays

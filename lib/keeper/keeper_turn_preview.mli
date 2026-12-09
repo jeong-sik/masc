@@ -256,9 +256,13 @@ val status_text : t -> string
 
 val to_json : ?include_preparation_timeline:bool -> t -> Yojson.Safe.t
 (** The actual turns-route preview payload, including released-source position
-    and [open_activities]. The default sends [null] for the unrequested
-    timeline without traversing it; explicit detail selection includes the
-    actual start-ordered records. *)
+    and [open_activities]. [runtime_id] is the turn's latest candidate, [null]
+    before the first: the runtime an attempt was dispatched to, or the one whose
+    failure was recorded last, a candidate the walk refused before dispatch
+    included. A reader that names the account and model a turn runs on reads it
+    here, not from [status_text]. The default
+    sends [null] for the unrequested timeline without traversing it; explicit
+    detail selection includes the actual start-ordered records. *)
 
 val preparation_of_json : Yojson.Safe.t -> (preparation, string) result
 (** Strict inverse for the preparation object in [to_json]. Unknown states,

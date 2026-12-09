@@ -5729,6 +5729,31 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(saved).toHaveLength(0)
   })
 
+  it('shows only the ringing tool ports in track-tools-tapout even when the server lists called', async () => {
+    const transport = makeWalkthroughTransport([])
+    const snap = makeFixtureSnapshot()
+    // The server lists every port of a tool, `called` included, though no producer rings it yet.
+    expect(snap.availableTools.find((tool) => tool.toolName === 'masc_lane_act')?.outPorts).toContain('called')
+    const { container } = render(
+      h(PatchbayRack, { isAdmin: false, canWrite: false, initialSnapshot: snap, transport }),
+    )
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-track-tools-tapout"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-expand-tools"]') as HTMLButtonElement)
+    })
+    const jack = (id: string) => container.querySelector(`[data-testid="pb-jack-${id}"]`)
+    for (const tool of ['masc_lane_act', 'masc_transition']) {
+      expect(jack(`tool:${tool}.out.succeeded`)).not.toBeNull()
+      expect(jack(`tool:${tool}.out.failed`)).not.toBeNull()
+      expect(jack(`tool:${tool}.out.called`)).toBeNull()
+    }
+  })
+
   it('completes track-tools-tapout interactively on empty availableTools in read-only mode without offering keep/save', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const transport = makeWalkthroughTransport(saved)

@@ -32,7 +32,13 @@
 
 - **`now` (즉시)**: 신호가 도착하자마자 대상 그룹/키퍼 턴을 즉시 깨웁니다. (장애 대응, 긴급 리뷰 바통 터치)
 - **`at_tick` (다음 틱)**: 대상 키퍼의 다음 틱 경계에 대상 그룹/키퍼 턴을 예약합니다. 틱 길이는 `runtime.toml` 의 `heartbeat.turn_tick_sec` 가 정합니다. 출하값은 300초이고 키퍼마다 경계 초가 다릅니다. 값을 `"off"` 로 두면 기다리지 않고 바로 예약합니다. (게시판 순찰)
-- **`carry` (다음 턴에 동봉)**: 대상 키퍼를 깨우지 않습니다. 그 키퍼의 다음 턴 문맥에 `--- Since your last turn ---` 아래로, 일에 무슨 일이 있었는지 한 줄이 들어갑니다. 예: `Task task-12 was submitted for verification by dev-minji.`, `A masc_transition call by writer succeeded. Check whether there is work for you.` 출발 잭이나 케이블 id 같은 패치베이 구조는 싣지 않습니다. 그 문장을 실은 턴이 일을 하고 끝나면 다시 싣지 않고, 쉬거나 미루거나 실패한 턴 뒤에는 다음 턴에 다시 싣습니다. 턴이 늘지 않습니다.
+- **`carry` (다음 턴에 동봉)**: 대상 키퍼를 깨우지 않습니다. 그 키퍼의 다음 턴 문맥에 일에 무슨 일이 있었는지 한 줄씩 들어갑니다. 누가 했는지 모르면 `by …` 가 빠집니다. 출발 잭이나 케이블 id 같은 패치베이 구조는 싣지 않습니다. 그 줄을 실은 턴이 일을 하고 끝나면 다시 싣지 않고, 쉬거나 미루거나 실패한 턴 뒤에는 다음 턴에 다시 싣습니다. 턴이 늘지 않습니다.
+
+  ```text
+  --- Since your last turn ---
+  - Task task-12 was submitted for verification by dev-minji.
+  - A masc_transition call by writer succeeded. Check whether there is work for you.
+  ```
 - 플러그인 `in.refresh` 로 가는 케이블은 `wake` 값을 읽지 않습니다. 신호가 오면 바로 갱신하므로 `now` 로 두세요.
 
 ### 판정은 케이블 없이 어디로 가나요
@@ -65,13 +71,13 @@
 1. **출력 잭 집기**: 상단 **「기본 이벤트」** 카드에서 `작업 제출`(`domain:tasks.out.task_submitted`) 출력(`↑`) 잭을 누른 채 끌기 시작합니다. 눌렀다 떼면 잭이 집힙니다.
 2. **구현 그룹에 연결**: 하단 **「구현 그룹」** 카드의 `빈 담당 1명`(`group:builders.in.dispatch_one`) 입력(`↓`) 잭에 놓습니다. 잭을 집어 두었으면 입력 잭을 눌러도 됩니다.
 3. **리뷰 그룹 교차 검토 + 본인 제외**: `구현 그룹`의 `작업 제출`(`↑`) 잭을 `리뷰 그룹`의 `빈 담당 1명`(`↓`) 잭으로 끌어 잇고, 상단 두 번째 바의 **`작성자 본인 제외`**(`exclude_actor = true`)가 켜져 있는지 확인합니다.
-4. **신호 흘려보기**: **`신호 흘려보기`** 버튼(또는 출력 포트 `Shift+클릭`)을 눌러 실제 키퍼를 깨우지 않고 전파 경로를 확인합니다.
+4. **신호 흘려보기**: **`신호 흘려보기`** 버튼(또는 출력 잭 `Shift+클릭`)을 눌러 실제 키퍼를 깨우지 않고 전파 경로를 확인합니다.
 
 ### 코스 2 · Tools 이벤트 감지 패치 (`약 2분 · 4단계`)
 
 1. **도구 포트 펼치기**: 상단 **「도구 실행」** 카드의 `+포트` 펼치기 버튼을 누릅니다. (`tool:*`은 출력 전용 탭아웃이므로 도구 선택을 강제하지 않습니다. 실행이 끝난 결과인 `성공`·`실패`만 울립니다.)
 2. **실패 신호 → 장애 구조 그룹**: `masc_lane_act`의 `실패`(`tool:masc_lane_act.out.failed`) 잭을 `장애 구조 그룹`의 `빈 담당 1명`(`group:incident-group.in.dispatch_one`) 잭으로 끌어 `now`로 잇습니다.
-3. **성공 신호 → 운영 기록 그룹 (`CARRY`)**: `masc_transition`의 `성공`(`tool:masc_transition.out.succeeded`) 잭을 `운영 기록 그룹`의 `그룹 전체`(`group:ops-chronicle.in.broadcast`) 잭으로 끌어 잇고, 전달 시점을 **`다음 턴에 동봉`(`carry`)**으로 전환합니다. 그룹의 Keeper 는 깨어나지 않고, 각자 다음 턴 문맥에서 `A masc_transition call by <Keeper 이름> succeeded. Check whether there is work for you.` 한 줄로 이 성공을 봅니다.
+3. **성공 신호 → 운영 기록 그룹 (`CARRY`)**: `masc_transition`의 `성공`(`tool:masc_transition.out.succeeded`) 잭을 `운영 기록 그룹`의 `그룹 전체`(`group:ops-chronicle.in.broadcast`) 잭으로 끌어 잇고, 전달 시점을 **`다음 턴에 동봉`(`carry`)**으로 전환합니다. 그룹의 키퍼는 깨어나지 않고, 각자 다음 턴 문맥에서 `A masc_transition call by <키퍼 이름> succeeded. Check whether there is work for you.` 라는 줄로 이 성공을 봅니다.
 4. **신호 흘려보기**: **`신호 흘려보기`**로 실패(즉시 대응) / 성공(다음 턴에 동봉) 분기를 확인합니다.
 
 ### 코스 3 · 합류 대기(`JOIN`) 조립 (`약 2분 · 3단계`)

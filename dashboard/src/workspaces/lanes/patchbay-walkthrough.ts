@@ -68,8 +68,6 @@ export interface WalkthroughProgress {
   readonly allDone: boolean
   readonly targetTestId: string | null
   readonly wiringReadyForPulse: boolean
-  readonly pulseCableId: string | null
-  readonly pulseFromJack: string | null
 }
 
 export type WalkthroughPulseRequest =
@@ -119,7 +117,7 @@ const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
   steps: [
     {
       id: 'arm-task-submitted',
-      title: '출력 포트 집기',
+      title: '출력 잭 집기',
       instruction: '상단「기본 이벤트」카드의 작업 제출 출력(↑) 잭을 누른 채 끌기 시작하세요. 눌렀다 떼면 잭이 집힙니다.',
       rationale: '패치 케이블은 항상 내보냄(↑) 잭에서 시작해 받음(↓) 잭으로 연결됩니다.',
     },
@@ -256,7 +254,7 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
       id: 'wire-join-slots',
       title: '두 입력 슬롯 연결',
       instruction: '「구현 그룹」작업 제출(↑) → 첫째 슬롯(↓), 「구현 그룹」검증 승인(↑) → 둘째 슬롯(↓)으로 각각 끌어 꽂으세요.',
-      rationale: '어느 쪽이 먼저 끝나더라도 나머지 한쪽이 도착하기 전에는 배포 그룹이 조기 기동되지 않습니다.',
+      rationale: '승인은 제출한 Task 에만 내려지므로 늘 제출 뒤에 옵니다. JOIN 은 그 Task 의 제출을 들고 있다가 승인이 오면 통과시키고, 그 전에는 배포 그룹을 깨우지 않습니다.',
     },
     {
       id: 'wire-join-fire-and-pulse',
@@ -362,8 +360,9 @@ export function mergeWalkthroughTools(
     if (existing === undefined) {
       byName.set(tool.toolName, tool)
     } else {
-      const mergedPorts = [...new Set([...existing.outPorts, ...tool.outPorts])]
-      byName.set(tool.toolName, { ...existing, outPorts: mergedPorts })
+      // The course names the ports it teaches. The server lists every port a tool
+      // has, including ones no producer rings yet, so a union would show those too.
+      byName.set(tool.toolName, { ...existing, outPorts: tool.outPorts })
     }
   }
   return [...byName.values()]
@@ -528,8 +527,6 @@ export function evaluateWalkthroughProgress(
         allDone: activeStepIndex === null,
         targetTestId,
         wiringReadyForPulse,
-        pulseCableId: c1?.id ?? c2?.id ?? null,
-        pulseFromJack: src1,
       }
     }
 
@@ -573,8 +570,6 @@ export function evaluateWalkthroughProgress(
         allDone: activeStepIndex === null,
         targetTestId,
         wiringReadyForPulse,
-        pulseCableId: cFail?.id ?? cOk?.id ?? null,
-        pulseFromJack: srcFail,
       }
     }
 
@@ -631,8 +626,6 @@ export function evaluateWalkthroughProgress(
         allDone: activeStepIndex === null,
         targetTestId,
         wiringReadyForPulse,
-        pulseCableId: cFire?.id ?? null,
-        pulseFromJack: BUILDERS_SUBMITTED,
       }
     }
   }

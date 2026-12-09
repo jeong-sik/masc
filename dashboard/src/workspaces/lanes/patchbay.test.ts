@@ -4070,7 +4070,9 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       await act(async () => {
         fireEvent.click(switchContainer.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
       })
-      const toastCountBefore = shellToasts.peek().filter((t) => t.message.includes('AI 커버가 생성되었습니다')).length
+      // Toasts expire after a few seconds and the shell keeps only the last few, so the check reads the
+      // toasts pushed after this point instead of comparing how many are on screen.
+      const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
       await act(async () => {
         fireEvent.click(switchContainer.querySelector('[data-testid="lane-head-ai-generate"]') as HTMLButtonElement)
       })
@@ -4085,8 +4087,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       const saveBtn = switchContainer.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
       expect(saveBtn.disabled).toBe(true)
       expect(switchContainer.querySelector('[data-testid="lane-head-ai-note"]')).toBeNull()
-      const toastCountAfter = shellToasts.peek().filter((t) => t.message.includes('AI 커버가 생성되었습니다')).length
-      expect(toastCountAfter).toBe(toastCountBefore)
+      expect(shellToasts.peek().filter((t) => t.id > toastMark && t.message.includes('AI 커버가 생성되었습니다'))).toEqual([])
     } finally {
       switchContainer.remove()
     }

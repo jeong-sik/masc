@@ -5295,7 +5295,10 @@ let installation_keeper_owner ~config ~installation_id =
              owner_from_retained_bindings ~installation_id records)))
 
 let attach_visibility_multi_account m ~access ~keeper_caller binding =
-  let* sources = Lane_addon_sources.parse binding in
+  let* sources =
+    Result.map_error (fun detail -> Request_rejected detail)
+      (Lane_addon_sources.parse binding)
+  in
   let merge left right = match left, right with
     | Shared, value | value, Shared -> value
     | Keeper_only a, Keeper_only b when String.equal a b -> Keeper_only a
@@ -5304,12 +5307,13 @@ let attach_visibility_multi_account m ~access ~keeper_caller binding =
     let* current = result in
     let* restriction = match source with
       | Lane_addon_sources.Fusion_run { run_id; _ } ->
-          let* keeper = Lane_addon_sources.fusion_run_keeper ~run_id in
+          let* keeper =
+            Result.map_error (fun detail -> Request_rejected detail)
+              (Lane_addon_sources.fusion_run_keeper ~run_id)
+          in
           let* () =
-            Result.map_error
-              error_to_string
-              (judge_keeper_visibility
-                 ~caller:keeper_caller ~scope:Keeper_access_scope.Private_mutate ~keeper)
+            judge_keeper_visibility
+              ~caller:keeper_caller ~scope:Keeper_access_scope.Private_mutate ~keeper
           in
           Ok (Keeper_only keeper)
       | Lane_output { installation_id; _ } ->
@@ -5320,14 +5324,18 @@ let attach_visibility_multi_account m ~access ~keeper_caller binding =
               | [] ->
                 (match List.assoc_opt installation_id m.configuration_visibility with
                  | Some visibility -> Ok visibility
-                 | None -> Error "upstream installation is unavailable to this caller")
-              | _ -> Error "upstream installation identity is ambiguous"
+                 | None ->
+                     Error
+                       (Request_rejected
+                          "upstream installation is unavailable to this caller"))
+              | _ ->
+                  Error
+                    (Request_rejected "upstream installation identity is ambiguous")
           in
           let* () =
-            Result.map_error
-              error_to_string
-              (require_visibility_for_caller
-                 ~access ~keeper_caller ~scope:Keeper_access_scope.Private_mutate visibility)
+            require_visibility_for_caller
+              ~access ~keeper_caller ~scope:Keeper_access_scope.Private_mutate
+              visibility
           in
           Ok visibility
       | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Browser_document _ -> Ok Shared
@@ -5553,9 +5561,8 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
           request_result (binding_visibility m ~access:source_access binding)
         | Runtime_account_access.Multi_account_zone _
         | Runtime_account_access.No_keeper_access ->
-          request_result
-            (attach_visibility_multi_account
-               m ~access:source_access ~keeper_caller:effective_keeper_caller binding)
+          attach_visibility_multi_account
+            m ~access:source_access ~keeper_caller:effective_keeper_caller binding
       in
       (* A private attachment keeps its source owner for every later wake.
          Operator authority may discover the binding, but must not remain the

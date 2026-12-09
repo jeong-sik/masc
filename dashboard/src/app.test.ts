@@ -8,6 +8,7 @@ import { authSession, registerWorkspaceTargets, resetAuthStateForTests, selectWo
 import { resetObserverStateForTests } from './core/observer'
 import { serverBoot } from './core/server-boot'
 import { SERVER_BOOT_POLL_MS } from './core/server-boot-watch'
+import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from './test-support/keeper-tool-approvals'
 import { currentRoute, navigate, resetRouterForTests } from './routes/router'
 import {
   WORKSPACE_LOADERS,
@@ -83,7 +84,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(requestedUrls.some(url => url.startsWith('/api/v1/dashboard/'))).toBe(false)
     }
     expect(requestedUrls).toContain('/health')
-    expect(requestedUrls).not.toContain('/api/v1/keepers/tool-approvals')
+    expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(false)
     expect(requestedUrls).not.toContain('/api/v1/dashboard/nav-event')
     // Zero hidden DashboardHealthStrip, zero CopilotDock FAB
     expect(container.querySelector('[data-testid="dashboard-health-strip"]')).toBeNull()
@@ -118,7 +119,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
           headers: observerHeaders,
         })
       }
-      if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
       if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
@@ -173,7 +174,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
             headers: observerHeaders,
           })
         }
-        if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
+        if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
         if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
         if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
         if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
@@ -241,7 +242,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(container.querySelector('[data-testid="route-gate-role-restricted"]')).not.toBeNull()
     })
     expect(requestedUrls.some((u) => u.includes('/api/v1/auth/events'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/tool-approvals'))).toBe(false)
+    expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/graphql'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
@@ -276,7 +277,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
           headers: observerHeaders,
         })
       }
-      if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
       if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
@@ -368,7 +369,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
       }
-      if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
       if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
@@ -469,7 +470,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
       }
-      if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
       if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })

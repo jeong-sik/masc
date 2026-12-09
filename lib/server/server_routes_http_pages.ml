@@ -655,7 +655,15 @@ let handle_get_graphql_playground _request reqd =
    run without a caller. *)
 let with_graphql_caller reqd f =
   match Server_auth_context.current () with
-  | Some (ctx : Server_auth_context.caller_context) -> f ctx.caller
+  | Some (ctx : Server_auth_context.caller_context) ->
+      (* The judge holds the admitted caller and the authz snapshot of this
+         request by value, so it answers for that caller wherever the query
+         runs. *)
+      let reads_keeper keeper =
+        Server_auth_context.can_read_keeper_private ~state:ctx.state ctx.caller
+          ~keeper
+      in
+      f ctx.caller reads_keeper
   | None ->
       Server_auth_context.respond reqd
         (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
@@ -737,7 +745,7 @@ let handle_get_graphql state request reqd =
           `Bad_request body
       else handle_get_graphql_playground request reqd
   | Some query ->
-      with_graphql_caller reqd @@ fun caller ->
+      with_graphql_caller reqd @@ fun caller reads_keeper ->
       let operation_name =
         match Server_utils.query_param request "operationName" with
         | None | Some "" -> None
@@ -768,6 +776,7 @@ let handle_get_graphql state request reqd =
                ~config:(Mcp_server.workspace_config state)
                ~caller
                ~read_cache_stats:Dashboard_cache.stats_snapshot
+               ~reads_keeper
                ~allow_mutations:false
                ?variables_json
                ?operation_name
@@ -799,12 +808,12 @@ let handle_get_graphql state request reqd =
 
 let handle_post_graphql state request reqd =
   let prefers_graphql_response = prefers_graphql_response_json request in
-  with_graphql_caller reqd @@ fun caller ->
+  with_graphql_caller reqd @@ fun caller reads_keeper ->
   let config = Mcp_server.workspace_config state in
   Http.Request.read_body_async reqd (fun body_str ->
     let response =
       Graphql_api.handle_request ~config ~caller
-        ~read_cache_stats:Dashboard_cache.stats_snapshot body_str
+        ~read_cache_stats:Dashboard_cache.stats_snapshot ~reads_keeper body_str
     in
     let status =
       (graphql_effective_status ~prefers_graphql_response response

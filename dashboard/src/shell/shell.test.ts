@@ -73,14 +73,15 @@ import {
   makeSignedInSession,
   makeSignedOutSession,
 } from '../test-support/auth-session'
+import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
+import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 
 const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
 
 const EMPTY_HITL: Readonly<Record<string, object>> = {
-  '/api/v1/keepers/tool-approvals': { pending: [] },
   '/api/v1/keepers/asks': { asks: [] },
   '/api/v1/dashboard/gate': { approval_queue: [] },
-  '/graphql': { data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } },
+  '/graphql': { data: { planning: { __typename: 'PlanningSnapshot', goals: [] }, ...keeperToolApprovalsData() } },
   '/api/v1/verification/requests': { requests: [] },
 }
 
@@ -256,7 +257,6 @@ describe('Proposal A+ Shell components', () => {
     const firstRead = new Promise<void>((resolve) => { release = resolve })
     let recovered = false
     const blockedStatuses: Readonly<Record<string, number>> = {
-      '/api/v1/keepers/tool-approvals': 404,
       '/api/v1/keepers/asks': 403,
       '/api/v1/dashboard/gate': 404,
       '/graphql': 403,
@@ -561,7 +561,7 @@ describe('Proposal A+ Shell components', () => {
           ],
         })
       }
-      if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g-1', keeper_name: 'sangsu', tool_name: 'masc_git_push', sequence: 1, phase: 'human_required', waiting_s: 42, requested_at: 1800000000.5 }] })
       if (url.startsWith('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [
@@ -602,7 +602,7 @@ describe('Proposal A+ Shell components', () => {
           approval_queue_state: { state: 'unavailable', operator_detail: 'gate store locked' },
         })
       }
-      if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.includes('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
       if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
@@ -627,17 +627,17 @@ describe('Proposal A+ Shell components', () => {
         // Simulate a hung endpoint that never responds (even ignores AbortSignal)
         return new Promise<Response>(() => {})
       }
-      if (url.includes('/api/v1/keepers/tool-approvals')) {
+      if (isKeeperToolApprovalsRead(url)) {
         return Promise.resolve(json({
-          pending: [{
-            approval_id: 'apr-fast-1',
+          data: keeperToolApprovalsData([{
+            approvalId: 'apr-fast-1',
             keeper: 'sangsu',
-            tool_call_id: 'tc-1',
+            toolCallId: 'tc-1',
             tool: 'git_push',
             args: '{}',
             question: 'Allow push?',
             because: 'guard',
-          }],
+          }]),
         }))
       }
       if (url.includes('/api/v1/keepers/asks')) {
@@ -666,7 +666,7 @@ describe('Proposal A+ Shell components', () => {
     let reject = true
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), location.href).pathname
-      return reject && path.endsWith('/tool-approvals')
+      return reject && isKeeperToolApprovalsRead(String(input))
         ? new Response('{}', { status: 401 }) : hitlJson(EMPTY_HITL[path] ?? {})
     })
     await refreshPendingHitl(fetchImpl)
@@ -686,7 +686,7 @@ describe('Proposal A+ Shell components', () => {
     const held = new Promise<void>(resolve => { release = resolve })
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), location.href).pathname
-      if (path.endsWith('/tool-approvals')) return new Response('{}', { status: 401 })
+      if (isKeeperToolApprovalsRead(String(input))) return new Response('{}', { status: 401 })
       await held
       return hitlJson(EMPTY_HITL[path] ?? {})
     })
@@ -762,17 +762,17 @@ describe('Proposal A+ Shell components', () => {
       const url = String(input)
       requestedUrls.push(url)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
-      if (url.includes('/api/v1/keepers/tool-approvals')) {
+      if (isKeeperToolApprovalsRead(url)) {
         return json({
-          pending: [{
-            approval_id: 'apr-worker-view',
+          data: keeperToolApprovalsData([{
+            approvalId: 'apr-worker-view',
             keeper: 'sangsu',
-            tool_call_id: 'tc-w1',
+            toolCallId: 'tc-w1',
             tool: 'git_push',
             args: '{}',
             question: 'Allow push?',
             because: 'guard',
-          }],
+          }]),
         })
       }
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
@@ -786,7 +786,7 @@ describe('Proposal A+ Shell components', () => {
     vi.stubGlobal('fetch', unifiedFetch)
 
     await refreshPendingHitl(unifiedFetch as unknown as typeof fetch)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/tool-approvals'))).toBe(true)
+    expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
 
     await act(async () => {
@@ -807,7 +807,7 @@ describe('Proposal A+ Shell components', () => {
     const failFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
-      if (url.includes('/api/v1/keepers/tool-approvals')) {
+      if (isKeeperToolApprovalsRead(url)) {
         return new Response(JSON.stringify({ error: 'approval store offline' }), { status: 503, headers: { 'content-type': 'application/json' } })
       }
       if (url.includes('/api/v1/dashboard/shell')) return json({ counts: { keepers: 2, tasks: 4, agents: 1 } })
@@ -1528,15 +1528,18 @@ describe('Proposal A+ Shell components', () => {
   })
 
   it.each([
-    ['alternate approvals key', { ok: true, approvals: [{ approval_id: 'a1' }] }],
-    ['alternate items key', { ok: true, items: [{ approval_id: 'a1' }] }],
-    ['explicit ok:false', { ok: false, pending: [], error: 'queue unavailable' }],
-    ['non-object payload', null],
+    ['another field', { data: { approvals: [{ approvalId: 'a1' }] } }],
+    ['no list', { data: {} }],
+    ['a null list', { data: { keeperToolApprovals: null } }],
+    ['a refused read', { data: null, errors: [{ message: 'queue unavailable' }] }],
   ])('refreshPendingHitl fails closed on malformed tool-approvals payload (%s)', async (_label, payload) => {
+    // A payload that leaves the field out keeps the value an earlier read stored.
+    resetRelayEnvironmentForTest()
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     const fetchMalformed: typeof fetch = async (input) => {
-      const path = new URL(String(input), location.href).pathname
-      if (path === '/api/v1/keepers/tool-approvals') {
+      const url = String(input)
+      const path = new URL(url, location.href).pathname
+      if (isKeeperToolApprovalsRead(url)) {
         return new Response(JSON.stringify(payload), {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -1778,7 +1781,7 @@ describe('Proposal A+ Shell components', () => {
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       fetchedUrls.push(url)
-      if (url.includes('/api/v1/keepers/tool-approvals')) {
+      if (isKeeperToolApprovalsRead(url)) {
         if (firstApprovalsPending) {
           firstApprovalsPending = false
           return await new Promise<Response>((resolve, reject) => {
@@ -1789,13 +1792,12 @@ describe('Proposal A+ Shell components', () => {
             }
             init?.signal?.addEventListener('abort', onAbort, { once: true })
             void firstApprovalsGate.then(() => {
-              resolve(okJson({ ok: true, pending: [] }))
+              resolve(okJson({ data: keeperToolApprovalsData() }))
             })
           })
         }
         return okJson({
-          ok: true,
-          pending: [{ approval_id: 'apr-carried', keeper: 'k1', tool_call_id: 'tc-1', tool: 'bash' }],
+          data: keeperToolApprovalsData([{ approvalId: 'apr-carried', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
         })
       }
       if (url.includes('/api/v1/keepers/asks')) return okJson({ ok: true, asks: [] })
@@ -1826,7 +1828,7 @@ describe('Proposal A+ Shell components', () => {
     expect(hitlSourceStatus.value.approvals.kind).toBe('ok')
     expect(pendingApprovals.value.map((a) => a.approvalId)).toEqual(['apr-carried'])
     expect(pendingGoalConfirmations.value.map((g) => g.goalId)).toEqual(['goal-1'])
-    expect(fetchedUrls.filter((u) => u.includes('/api/v1/keepers/tool-approvals')).length).toBe(2)
+    expect(fetchedUrls.filter(isKeeperToolApprovalsRead).length).toBe(2)
   })
 
   describe('provenance build probe', () => {

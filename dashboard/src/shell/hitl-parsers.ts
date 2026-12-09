@@ -9,7 +9,6 @@
 import {
   decodeGateQueueStrict,
   decodeKeeperAsksWire,
-  decodeToolApprovalsWire,
   type DecodedGateQueueRow,
 } from '../api/hitl-decoders'
 import { earliestFirst } from '../lib/earliest-first'
@@ -17,7 +16,6 @@ import { readInstantMs } from '../lib/format-time'
 import { decodeReviewObservation } from '../lib/review-observation'
 import { decodeVerificationCoverage } from '../lib/verification-coverage'
 import type {
-  PendingApprovalItem,
   PendingAskItem,
   PendingGateItem,
   PendingVerificationItem,
@@ -31,29 +29,6 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function asNonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
-}
-
-export function parseToolApprovalsPayload(
-  raw: unknown,
-  workspaceId: string,
-): readonly PendingApprovalItem[] {
-  const items: PendingApprovalItem[] = []
-  for (const row of decodeToolApprovalsWire(raw)) {
-    if (!row.hasExplicitApprovalId || !row.toolCallId) continue
-    items.push({
-      approvalId: row.approvalId,
-      keeper: row.keeper,
-      toolCallId: row.toolCallId,
-      tool: row.tool,
-      args: row.args,
-      question: row.question,
-      because: row.because,
-      askedAt: row.askedAt,
-      workspaceId,
-      revision: row.revision,
-    })
-  }
-  return items
 }
 
 export function parseKeeperAsksPayload(

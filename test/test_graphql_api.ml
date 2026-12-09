@@ -628,6 +628,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "goalVerificationRuns"
     ; "runtimeObservables"
     ; "mcpClients"
+    ; "keeperToolApprovals"
     ; "cacheStats"
     ; "runtimeDefaults"
     ; "taskLoop"

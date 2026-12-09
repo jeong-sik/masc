@@ -1,0 +1,40 @@
+/**
+ * Test doubles for `Query.keeperToolApprovals`.
+ *
+ * Relay sends a query as `GET /graphql?query=…&operationName=…`, so a fetch
+ * stub tells this read from the others by the operation name in the URL.
+ */
+
+import type { KeeperToolApprovalsQuery$data } from '../__generated__/KeeperToolApprovalsQuery.graphql'
+
+type Wait = KeeperToolApprovalsQuery$data['keeperToolApprovals'][number]
+
+/** The fields of a wait a test sets; the rest take `keeperToolApprovalWait` defaults. */
+export type KeeperToolApprovalWaitFields = Partial<Wait>
+
+export function isKeeperToolApprovalsRead(url: string): boolean {
+  return url.includes('/graphql') && url.includes('KeeperToolApprovalsQuery')
+}
+
+/** A wait as the server lists it, with the fields a test does not care about filled in. */
+export function keeperToolApprovalWait(overrides: KeeperToolApprovalWaitFields = {}): Wait {
+  return {
+    approvalId: 'ap-1',
+    toolCallId: 'tc-1',
+    keeper: 'keeper-1',
+    tool: 'tool',
+    args: '{}',
+    question: '',
+    because: '',
+    askedAt: 1_700_000_000,
+    timeoutSec: 600,
+    ...overrides,
+  }
+}
+
+/** The `data` of a `/graphql` answer that lists `waits`. */
+export function keeperToolApprovalsData(waits: readonly KeeperToolApprovalWaitFields[] = []): {
+  keeperToolApprovals: readonly Wait[]
+} {
+  return { keeperToolApprovals: waits.map((wait) => keeperToolApprovalWait(wait)) }
+}

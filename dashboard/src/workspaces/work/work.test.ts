@@ -34,6 +34,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
 import {
   WorkWorkspace,
   buildCandleTrendSeries,
@@ -1502,9 +1503,9 @@ describe('workspaces/work', () => {
     let askReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+      if (isKeeperToolApprovalsRead(url)) {
         approvalReads += 1
-        return rejectApprovals ? jsonResponse({}, 401) : jsonResponse({ pending: [] })
+        return rejectApprovals ? jsonResponse({}, 401) : jsonResponse({ data: keeperToolApprovalsData() })
       }
       if (url.startsWith('/api/v1/keepers/asks')) {
         askReads += 1
@@ -1639,7 +1640,7 @@ describe('workspaces/work', () => {
         // Return the same snapshot again to verify the draft independently of row removal.
         return jsonResponse({ asks: [ask] })
       }
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url.startsWith('/api/v1/dashboard/gate')) return jsonResponse({ approval_queue: [], recent_resolved: [] })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
@@ -1686,7 +1687,7 @@ describe('workspaces/work', () => {
           questions: [{ question_id: 'scope', prompt: 'Which release?', mode: 'single', choices: [] }],
         }] })
       }
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       return jsonResponse({ goals: [] })
     })
     const openInbox = async (entityId?: string) => {
@@ -1720,12 +1721,12 @@ describe('workspaces/work', () => {
     })
     const reads: string[] = []
     let approvalBody: unknown = {
-      pending: [{ approval_id: 'approval-ready', tool_call_id: 'call-ready', keeper: 'fixture-sender', tool: 'fixture-tool' }],
+      data: keeperToolApprovalsData([{ approvalId: 'approval-ready', toolCallId: 'call-ready', keeper: 'fixture-sender', tool: 'fixture-tool' }]),
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       reads.push(url)
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+      if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse(approvalBody)
       }
       if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
@@ -1761,7 +1762,7 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('최근 24시간 내 처리된 결정 기록이 없습니다.')
     expect(container.textContent).not.toContain('Gate queue unavailable')
 
-    const approvalReads = reads.filter((url) => url.startsWith('/api/v1/keepers/tool-approvals')).length
+    const approvalReads = reads.filter(isKeeperToolApprovalsRead).length
     gateRead = Promise.resolve(jsonResponse({
       approval_queue_state: { state: 'ready' },
       approval_queue: [],
@@ -1774,7 +1775,7 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Channel Gate 결정 이력 조회 불가')
     expect(container.textContent).not.toContain('최근 24시간 내 처리된 결정 기록이 없습니다.')
-    expect(reads.filter((url) => url.startsWith('/api/v1/keepers/tool-approvals'))).toHaveLength(approvalReads)
+    expect(reads.filter(isKeeperToolApprovalsRead)).toHaveLength(approvalReads)
     chip('Channel Gate').click()
     await flushUi()
     expect(container.textContent).toContain('처리가 필요한 항목이 없습니다.')
@@ -1790,7 +1791,7 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('조회된 범위에 결정 기록이 없습니다.')
     expect(container.textContent).not.toContain('최근 24시간 내 처리된 결정 기록이 없습니다.')
 
-    approvalBody = { pending: null }
+    approvalBody = { data: { keeperToolApprovals: null } }
     chip('Tool Approvals').click()
     await flushUi()
     refresh.click()
@@ -1810,7 +1811,7 @@ describe('workspaces/work', () => {
     ]
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
       if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/gate')) {
@@ -1870,13 +1871,14 @@ describe('workspaces/work', () => {
     const raw = (body: string) => new Response(body, { headers: { 'Content-Type': 'application/json' } })
     globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
       const url = String(request)
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
-        return raw(`{"pending":[
-          {"approval_id":"one","tool_call_id":"t1","keeper":"k","tool":"shell-one","args":${JSON.stringify(source)}},
-          {"approval_id":"two","tool_call_id":"t2","keeper":"k","tool":"shell-two","args":${source}},
-          {"approval_id":"three","tool_call_id":"t3","keeper":"k","tool":"shell-ambiguous","args":${JSON.stringify(ambiguous)}},
-          {"approval_id":"four","tool_call_id":"t4","keeper":"k","tool":"shell-nested","args":${JSON.stringify(nested)}}
-        ]}`)
+      if (isKeeperToolApprovalsRead(url)) {
+        return jsonResponse({
+          data: keeperToolApprovalsData([
+            { approvalId: 'one', toolCallId: 't1', keeper: 'k', tool: 'shell-one', args: source },
+            { approvalId: 'three', toolCallId: 't3', keeper: 'k', tool: 'shell-ambiguous', args: ambiguous },
+            { approvalId: 'four', toolCallId: 't4', keeper: 'k', tool: 'shell-nested', args: nested },
+          ]),
+        })
       }
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return raw(`{"approval_queue_state":{"state":"ready"},"approval_queue":[{"id":"gate","keeper_name":"k","tool_name":"gate-tool","sequence":1,"input":${source},"input_preview":"truncated…"}],"recent_resolved_state":{"state":"ready"},"recent_resolved":[]}`)
@@ -1897,8 +1899,6 @@ describe('workspaces/work', () => {
     container.querySelector<HTMLButtonElement>('[data-testid="inbox-tool-args"] button')!.click()
     await flushUi()
     expect(preview('inbox-tool-args')).toBe(source)
-    await select('shell-two')
-    expect(preview('inbox-tool-args')).toBe(masked)
     await select('gate-tool')
     expect(preview('inbox-gate-input')).toBe(masked)
     await select('shell-ambiguous')
@@ -1919,15 +1919,15 @@ describe('workspaces/work', () => {
     ]
     globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
       const url = String(request)
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+      if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({
-          pending: cases.map(({ tool, args }, i) => ({
-            approval_id: String(i),
-            tool_call_id: String(i),
+          data: keeperToolApprovalsData(cases.map(({ tool, args }, i) => ({
+            approvalId: String(i),
+            toolCallId: String(i),
             keeper: 'k',
             tool,
             args,
-          })),
+          }))),
         })
       }
       return jsonResponse(url.includes('/asks') ? { asks: [] } : { goals: [] })
@@ -1953,22 +1953,21 @@ describe('workspaces/work', () => {
         postCalls.push({ url, body: init.body ? JSON.parse(String(init.body)) : null })
         return jsonResponse(approvalReceipt)
       }
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+      if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({
-          pending: [
+          data: keeperToolApprovalsData([
             {
-              approval_id: 'appr-77',
-              tool_call_id: 'tc-77',
+              approvalId: 'appr-77',
+              toolCallId: 'tc-77',
               keeper: 'code-reviewer-sister',
               tool: 'masc_shell_exec',
-              args: { cmd: 'git status' },
+              args: '{"cmd":"git status"}',
               question: 'Allow shell command?',
               because: 'Write-capable shell tool',
-              asked_at: 1732430000,
-              timeout_sec: 120,
-              revision: 'rev-11',
+              askedAt: 1732430000,
+              timeoutSec: 120,
             },
-          ],
+          ]),
         })
       }
       if (url.startsWith('/api/v1/keepers/asks')) {
@@ -2034,6 +2033,11 @@ describe('workspaces/work', () => {
     )
     await flushUi()
 
+    // The first entry to arrive stays selected, so choose the approval row.
+    ;[...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+      .find((button) => button.textContent?.includes('masc_shell_exec'))!.click()
+    await flushUi()
+
     // 1. Tool Approval TargetLockedAction
     const tla = container.querySelector('.tla')
     expect(tla).not.toBeNull()
@@ -2041,7 +2045,7 @@ describe('workspaces/work', () => {
     expect(tla!.getAttribute('data-workspace-id')).toBe('default')
     expect(tla!.getAttribute('data-keeper')).toBe('code-reviewer-sister')
     expect(tla!.getAttribute('data-request-id')).toBe('appr-77')
-    expect(tla!.getAttribute('data-revision')).toBe('rev-11')
+    expect(tla!.getAttribute('data-revision')).toBe('appr-77:1732430000')
 
     const approveBtn = [...container.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('승인 (Approve)'),
@@ -2140,7 +2144,7 @@ describe('workspaces/work', () => {
           }),
         ])
       }
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return jsonResponse({
@@ -2159,7 +2163,7 @@ describe('workspaces/work', () => {
     )
     await flushUi()
 
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/keepers/tool-approvals'))).toBe(true)
+    expect(fetchedUrls.some(isKeeperToolApprovalsRead)).toBe(true)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/keepers/asks'))).toBe(true)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/gate'))).toBe(true)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
@@ -2492,7 +2496,7 @@ describe('workspaces/work', () => {
     })
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) return Promise.resolve(jsonResponse({ pending: [] }))
+      if (isKeeperToolApprovalsRead(url)) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
       if (url.startsWith('/api/v1/keepers/asks')) return Promise.resolve(jsonResponse({ asks: [] }))
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return Promise.resolve(jsonResponse({
@@ -2545,7 +2549,7 @@ describe('workspaces/work', () => {
     })
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) return Promise.resolve(jsonResponse({ pending: [] }))
+      if (isKeeperToolApprovalsRead(url)) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
       if (url.startsWith('/api/v1/keepers/asks')) return Promise.resolve(jsonResponse({ asks: [] }))
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return Promise.resolve(jsonResponse({ approval_queue: [], recent_resolved: [] }))
@@ -2591,7 +2595,7 @@ describe('workspaces/work', () => {
     let scheduleReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return jsonResponse({ approval_queue: [], recent_resolved: [] })
@@ -2656,12 +2660,12 @@ describe('workspaces/work', () => {
     const nowSec = Date.now() / 1000
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+      if (isKeeperToolApprovalsRead(url)) {
         return Promise.resolve(jsonResponse({
-          pending: [{
-            approval_id: 'appr-new', tool_call_id: 'tc-new', keeper: 'fixture-sender', tool: 'fixture-tool',
-            asked_at: nowSec - 60, timeout_sec: 600, revision: 'rev-1',
-          }],
+          data: keeperToolApprovalsData([{
+            approvalId: 'appr-new', toolCallId: 'tc-new', keeper: 'fixture-sender', tool: 'fixture-tool',
+            askedAt: nowSec - 60, timeoutSec: 600,
+          }]),
         }))
       }
       if (url.startsWith('/api/v1/keepers/asks')) {
@@ -2706,9 +2710,9 @@ describe('workspaces/work', () => {
     let approvalCalls = 0
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+      if (isKeeperToolApprovalsRead(url)) {
         approvalCalls += 1
-        if (approvalCalls === 1) return Promise.resolve(jsonResponse({ pending: [] }))
+        if (approvalCalls === 1) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
         return new Promise<Response>((resolve) => { resolveSecondApprovals = resolve })
       }
       if (url.startsWith('/api/v1/keepers/asks')) {
@@ -4171,19 +4175,18 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) {
+      if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({
-          pending: [{
-            approval_id: 'apr-local-1',
+          data: keeperToolApprovalsData([{
+            approvalId: 'apr-local-1',
             keeper: 'sangsu',
-            tool_call_id: 'tc-local-1',
+            toolCallId: 'tc-local-1',
             tool: 'bash',
-            args: { cmd: 'pwd' },
+            args: '{"cmd":"pwd"}',
             question: 'Run pwd?',
             because: 'policy',
-            asked_at: 1_700_000_000,
-            revision: '1',
-          }],
+            askedAt: 1_700_000_000,
+          }]),
         })
       }
       if (url.startsWith('/api/v1/keepers/tool-approval') && init?.method === 'POST') {
@@ -4233,7 +4236,10 @@ describe('workspaces/work', () => {
     await flushUi(10)
     expect(container.querySelector('[data-testid="inbox-admin-locked"]')).toBeNull()
 
-    // Tool approval is enabled for Admin
+    // Tool approval is enabled for Admin. The first entry to arrive stays selected, so choose its row.
+    ;[...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+      .find((button) => button.textContent?.includes('bash'))!.click()
+    await flushUi()
     const approveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((b) => b.textContent?.includes('승인 (Approve)'))!
     expect(approveBtn.disabled).toBe(false)
@@ -4569,7 +4575,7 @@ describe('workspaces/work', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ schedules: [] })
       if (url.startsWith('/api/v1/dashboard/gate/retry') && method === 'POST') {

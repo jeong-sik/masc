@@ -1,0 +1,80 @@
+/**
+ * The open tool-approval waits of Keepers (`Query.keeperToolApprovals`).
+ *
+ * Shell, Pulse and Inbox each list the waits an operator can answer. They read
+ * this one query, so the three lists are built from the same rows. The server
+ * drops the waits of Keepers the signed-in session may not read, so an empty
+ * list means no readable wait is open.
+ */
+
+import { graphql } from 'relay-runtime'
+import type { KeeperToolApprovalsQuery } from '../__generated__/KeeperToolApprovalsQuery.graphql'
+import { fetchRelayQuery, type FetchRelayQueryOptions } from '../core/relay-environment'
+import type { ApiError } from '../core/transport'
+import { err, ok, type Result } from '../lib/result'
+
+const keeperToolApprovalsQuery = graphql`
+  query KeeperToolApprovalsQuery {
+    keeperToolApprovals {
+      approvalId
+      toolCallId
+      keeper
+      tool
+      args
+      question
+      because
+      askedAt
+      timeoutSec
+    }
+  }
+`
+
+export interface KeeperToolApprovalRow {
+  readonly approvalId: string
+  readonly toolCallId: string
+  readonly keeper: string
+  readonly tool: string
+  /** The call's arguments exactly as the Keeper sent them. */
+  readonly args: string
+  readonly question: string
+  /** Why the call was held; empty when the server gave no reason. */
+  readonly because: string
+  /** Seconds since the epoch on the registry clock. */
+  readonly askedAt: number
+  /** Seconds after `askedAt` at which the wait times out. */
+  readonly timeoutSec: number
+  /** Changes when the wait is replaced by another with the same id. */
+  readonly revision: string
+}
+
+export async function readKeeperToolApprovals(
+  opts: FetchRelayQueryOptions,
+): Promise<Result<readonly KeeperToolApprovalRow[], ApiError>> {
+  const res = await fetchRelayQuery<KeeperToolApprovalsQuery>(keeperToolApprovalsQuery, {}, opts)
+  if (!res.ok) return res
+  // An answer without the list is a broken contract, not an empty list: an
+  // operator who sees no waits would take it that nothing needs an answer.
+  if (!Array.isArray(res.value.keeperToolApprovals)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message: '도구 승인 응답에서 대기 목록을 확인할 수 없습니다.',
+      retryable: false,
+    })
+  }
+  return ok(
+    res.value.keeperToolApprovals.map((wait) => ({
+      approvalId: wait.approvalId,
+      toolCallId: wait.toolCallId,
+      keeper: wait.keeper,
+      tool: wait.tool,
+      args: wait.args,
+      question: wait.question,
+      because: wait.because.trim(),
+      askedAt: wait.askedAt,
+      timeoutSec: wait.timeoutSec,
+      revision: `${wait.approvalId}:${wait.askedAt}`,
+    })),
+  )
+}

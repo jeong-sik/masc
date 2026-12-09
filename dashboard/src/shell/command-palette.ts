@@ -494,7 +494,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
           category: 'Action',
           keywords: ['refresh', 'approval', 'ask', 'inbox', '승인', '새로고침'],
           group: 'Action' as const,
-          subtitle: 'Fetch /api/v1/keepers/tool-approvals & /asks',
+          subtitle: 'Fetch Query.keeperToolApprovals & /api/v1/keepers/asks',
           run: async () => {
             if (!canAccessMemberWorkspace(authSession.peek())) {
               pushShellToast('로그인된 멤버 세션에서만 승인 대기열을 새로고침할 수 있습니다.', 'info')

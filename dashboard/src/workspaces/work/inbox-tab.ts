@@ -52,10 +52,10 @@ import { ok } from '../../lib/result'
 import { decodeScheduleFailures, decodeSchedulesResponse, schedulePagePath } from './schedule-observation'
 import { refreshPendingHitl, visibleInboxAsk } from '../../shell/shell-state'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
+import { readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import {
   decodeGateQueueStrict,
   decodeKeeperAsksWire,
-  decodeToolApprovalsWire,
   readGateUnavailableReason,
 } from '../../api/hitl-decoders'
 import {
@@ -85,7 +85,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { ApprovalInputPreview, readApprovalPayloads } from './approval-input-preview'
+import { ApprovalInputPreview, readGatePayload } from './approval-input-preview'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
@@ -132,14 +132,14 @@ type GoalEvidenceRead = {
   | { readonly kind: 'failed'; readonly reason: string }
 )
 
-export function decodeToolApprovals(raw: unknown): ToolApprovalWait[] {
-  if (!isRecord(raw) || !Array.isArray(raw.pending)) {
-    throw new Error('도구 승인 응답에서 대기 목록을 확인할 수 없습니다.')
-  }
-  const out: ToolApprovalWait[] = []
-  for (const row of decodeToolApprovalsWire(raw)) {
+/** A wait without a tool call id names no call an operator could answer, so it is not listed. */
+async function readToolApprovalWaits(signal: AbortSignal): Promise<Result<ToolApprovalWait[], ApiError>> {
+  const res = await readKeeperToolApprovals({ signal })
+  if (!res.ok) return res
+  const waits: ToolApprovalWait[] = []
+  for (const row of res.value) {
     if (!row.toolCallId) continue
-    out.push({
+    waits.push({
       approvalId: row.approvalId,
       toolCallId: row.toolCallId,
       keeper: row.keeper,
@@ -152,7 +152,7 @@ export function decodeToolApprovals(raw: unknown): ToolApprovalWait[] {
       revision: row.revision,
     })
   }
-  return out
+  return ok(waits)
 }
 
 function decodeKeeperAsks(raw: unknown): KeeperAskItem[] {
@@ -675,9 +675,11 @@ const inboxReads = {
   tool_approval: {
     key: 'work:inbox:tool-approvals',
     label: '도구 승인',
-    path: '/api/v1/keepers/tool-approvals',
+    path: '/graphql',
     topics: ['approval', 'tool_approval', 'keeper_tool_approval_waits_changed', 'keeper_waiting_inventory_changed'],
-    decode: decodeToolApprovals,
+    decode: (): ToolApprovalWait[] => {
+      throw new Error('tool_approval reads via readToolApprovalWaits')
+    },
   },
   keeper_ask: {
     key: 'work:inbox:keeper-asks',
@@ -776,9 +778,10 @@ function refreshInboxSource(source: InboxSource, reason: FetchReason) {
   return resourceCache.fetch<unknown>(read.key, (signal) => {
     if (source === 'schedule_failure') return readAllScheduleFailures(signal)
     if (source === 'goal_confirmation') return readAwaitingGoalsRelay(signal)
-    return source === 'tool_approval' || source === 'channel_gate'
+    if (source === 'tool_approval') return readToolApprovalWaits(signal)
+    return source === 'channel_gate'
       ? apiGet<unknown>(read.path, { signal, bodyFormat: 'text',
-          decode: (text) => read.decode(readApprovalPayloads(text, source)) })
+          decode: (text) => read.decode(readGatePayload(text)) })
       : apiGet<unknown>(read.path, { signal, decode: read.decode })
   }, { ttlMs: 8_000, topics: read.topics, reason })
 }
@@ -833,7 +836,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const canDecideAdmin = canAccessAdmin(session)
   const [pendingAlwaysAllow, setPendingAlwaysAllow] = useState<'workspace' | 'external' | null>(null)
   const availableSources = canReadMember ? allInboxSources : noInboxSources
-  const approvalsObs = resourceCache.observe<ReturnType<typeof decodeToolApprovals>>(inboxReads.tool_approval.key).value
+  const approvalsObs = resourceCache.observe<ToolApprovalWait[]>(inboxReads.tool_approval.key).value
   const asksObs = resourceCache.observe<ReturnType<typeof decodeKeeperAsks>>(inboxReads.keeper_ask.key).value
   const gateObs = resourceCache.observe<ReturnType<typeof decodeGatePayload>>(inboxReads.channel_gate.key).value
   const goalsObs = resourceCache.observe<GoalItem[]>(inboxReads.goal_confirmation.key).value

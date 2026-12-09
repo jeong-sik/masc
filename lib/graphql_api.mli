@@ -88,6 +88,7 @@ type node_type =
   | Verification_run_node
   | Keeper_group_node
   | Goal_verification_review_run_node
+  | Keeper_tool_approval_node
 
 val all_node_types : node_type list
 
@@ -166,6 +167,7 @@ val handle_query :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
+  ?reads_keeper:(string -> bool) ->
   ?allow_mutations:bool ->
   ?variables_json:Yojson.Safe.t ->
   ?operation_name:string ->
@@ -178,12 +180,16 @@ val handle_query :
     [caller] is the caller the auth gate admitted. Every field permission
     and every Patchbay read and write is judged against it.
     When [read_cache_stats] is omitted, queries selecting [Query.cacheStats]
-    fail closed with a GraphQL error. *)
+    fail closed with a GraphQL error. [reads_keeper keeper] says whether the
+    caller may read that Keeper's private records. When it is omitted, queries
+    selecting [Query.keeperToolApprovals] or a [KeeperToolApproval] node fail
+    closed with a GraphQL error. *)
 
 val handle_request :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
+  ?reads_keeper:(string -> bool) ->
   string ->
   response
 (** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}])

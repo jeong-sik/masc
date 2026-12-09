@@ -308,11 +308,11 @@ describe('core/transport', () => {
 
     const ac1 = new AbortController()
     const ac2 = new AbortController()
-    const p1 = apiGet<{ ok: boolean }>('/api/v1/keepers/tool-approvals', {
+    const p1 = apiGet<{ ok: boolean }>('/api/v1/keepers/asks', {
       fetchImpl: fetchMock as unknown as typeof fetch,
       signal: ac1.signal,
     })
-    const p2 = apiGet<{ ok: boolean }>('/api/v1/keepers/tool-approvals', {
+    const p2 = apiGet<{ ok: boolean }>('/api/v1/keepers/asks', {
       fetchImpl: fetchMock as unknown as typeof fetch,
       signal: ac2.signal,
     })
@@ -335,7 +335,7 @@ describe('core/transport', () => {
       if (new Headers(init?.headers).has('if-none-match')) return new Response(null, { status: 304 })
       return new Response(text, { headers: { 'Content-Type': 'application/json', ETag: '"approval"' } })
     })
-    const path = '/api/v1/keepers/tool-approvals'
+    const path = '/api/v1/keepers/asks'
     for (let i = 0; i < 2; i++) {
       const [parsed, raw] = await Promise.all([
         apiGet(path, { fetchImpl }), apiGet(path, { fetchImpl, bodyFormat: 'text' }),

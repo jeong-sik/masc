@@ -16,6 +16,11 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resetAuthStateForTests, authSession } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import {
+  isKeeperToolApprovalsRead,
+  keeperToolApprovalsData,
+  type KeeperToolApprovalWaitFields,
+} from '../../test-support/keeper-tool-approvals'
+import {
   buildAttentionQueue,
   buildCompanyFleetGroups,
   buildPulseKpis,
@@ -1017,8 +1022,13 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (url.includes('/api/v1/keepers/tool-approvals')) {
-        return json({ pending: [{ approval_id: 'ap-1', keeper: 'code-reviewer-sister', tool_call_id: 'tc-1', tool: 'git_push', question: 'Allow push?', asked_at: Date.now() / 1000 - 15 }] })
+      if (isKeeperToolApprovalsRead(url)) {
+        return json({
+          data: keeperToolApprovalsData([{
+            approvalId: 'ap-1', keeper: 'code-reviewer-sister', toolCallId: 'tc-1', tool: 'git_push',
+            question: 'Allow push?', askedAt: Date.now() / 1000 - 15,
+          }]),
+        })
       }
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.startsWith('/graphql')) {
@@ -1133,7 +1143,7 @@ describe('PulseWorkspace DOM Integration', () => {
           posts: [{ id: 'b1', title: `Handoff ${revision}`, body: 'Over to @code-reviewer-uncle', author: 'code-reviewer-sister', comment_count: 2 }],
         })
       }
-      if (path.includes('/api/v1/keepers/tool-approvals')) return json({ pending: [] })
+      if (isKeeperToolApprovalsRead(path)) return json({ data: keeperToolApprovalsData() })
       if (path.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (path.includes('/api/v1/runtime/resolved')) {
         return json({
@@ -1311,7 +1321,7 @@ describe('PulseWorkspace DOM Integration', () => {
           ],
         })
       }
-      if (url.includes('/api/v1/keepers/tool-approvals') || url.includes('/api/v1/keepers/asks')) {
+      if (isKeeperToolApprovalsRead(url) || url.includes('/api/v1/keepers/asks')) {
         return new Response(JSON.stringify({ error: 'not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
       }
       return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
@@ -1338,7 +1348,7 @@ describe('PulseWorkspace DOM Integration', () => {
     })
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/keeper-costs'))).toBe(true)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/tool-approvals'))).toBe(true)
+    expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
     // The operator accounts and their history are Admin reads: a worker sends neither and reads one line.
@@ -1351,20 +1361,20 @@ describe('PulseWorkspace DOM Integration', () => {
   it('says how many attention rows the closed queue leaves out, opens all of them, and closes again', async () => {
     const askedAt = Date.now() / 1000
     const pending = Array.from({ length: 13 }, (_, index) => ({
-      approval_id: `ap-${index}`,
+      approvalId: `ap-${index}`,
       keeper: 'sample-keeper',
-      tool_call_id: `tc-${index}`,
+      toolCallId: `tc-${index}`,
       tool: 'bash',
       question: `Run step ${index}?`,
       // Earlier index = asked longer ago = nearer the head of the queue.
-      asked_at: askedAt - (600 - index * 10),
-      timeout_sec: 3600,
+      askedAt: askedAt - (600 - index * 10),
+      timeoutSec: 3600,
     }))
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending })
+      if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData(pending) })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
       return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
@@ -1415,7 +1425,7 @@ describe('PulseWorkspace DOM Integration', () => {
   }
 
   const queueFetch = (own: {
-    readonly pending?: readonly unknown[]
+    readonly pending?: readonly KeeperToolApprovalWaitFields[]
     readonly asks?: readonly unknown[]
     readonly scorecard?: Readonly<Record<string, unknown>>
     readonly shellStatus?: number
@@ -1434,7 +1444,7 @@ describe('PulseWorkspace DOM Integration', () => {
         }
         return json({ scorecard_24h: own.scorecard ?? NO_REJECTIONS })
       }
-      if (url.includes('/api/v1/keepers/tool-approvals')) return json({ pending: own.pending ?? [] })
+      if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData(own.pending) })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: own.asks ?? [] })
       if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
@@ -1494,8 +1504,8 @@ describe('PulseWorkspace DOM Integration', () => {
     vi.stubGlobal('fetch', queueFetch({
       // Asked a moment ago and lapses in five minutes: ahead of the Gate row that has sat for two hours.
       pending: [{
-        approval_id: 'ap-1', keeper: 'sample-keeper', tool_call_id: 'tc-1', tool: 'bash',
-        question: 'Run the step?', asked_at: nowSec - 20, timeout_sec: 300,
+        approvalId: 'ap-1', keeper: 'sample-keeper', toolCallId: 'tc-1', tool: 'bash',
+        question: 'Run the step?', askedAt: nowSec - 20, timeoutSec: 300,
       }],
       // Older than the Goal's last change: between the held calls and the Goal.
       asks: [{ ask_id: 'ask-1', keeper: 'sample-keeper', asked_at: nowSec - 5400, questions: [{ question_id: 'q1', prompt: 'Which branch?' }] }],

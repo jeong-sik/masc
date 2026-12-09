@@ -4,11 +4,11 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  *
  * Respects all 3 wire envelopes from #36:
  * - V2Envelope (`apiGetV2`): `/api/v1/memory/world`, `/api/v1/candle/ledger`
- * - Relay GraphQL (`fetchRelayQuery`): `Query.goals` (`PulseGoalsQuery`)
+ * - Relay GraphQL (`fetchRelayQuery`): `Query.goals` (`PulseGoalsQuery`),
+ *   `Query.keeperToolApprovals` (`KeeperToolApprovalsQuery`)
  * - Flat JSON (`apiGet`): `/api/v1/dashboard/shell`, `/api/v1/gate/keepers`,
  *   `/api/v1/dashboard/keeper-costs`, `/api/v1/dashboard/provider-usage-history`,
- *   `/api/v1/keepers/tool-approvals`, `/api/v1/keepers/asks`,
- *   `/api/v1/dashboard/board`
+ *   `/api/v1/keepers/asks`, `/api/v1/dashboard/board`
  *
  * The operator accounts (`/api/v1/runtime/accounts`) and their usage history
  * are Admin reads (`../runtime/operator-accounts-read.ts`): another session
@@ -21,7 +21,8 @@ import { err, ok, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { apiGet, apiGetV2, type ApiError } from '../../core/transport'
-import { decodeKeeperAsksWire, decodeToolApprovalsWire } from '../../api/hitl-decoders'
+import { decodeKeeperAsksWire } from '../../api/hitl-decoders'
+import { readKeeperToolApprovals, type KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
 import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/dashboard-goals'
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/planning-relay'
 import type { PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
@@ -280,22 +281,22 @@ export function decodeProviderUsage(raw: unknown): PulseProviderUsageSnapshot {
   }
 }
 
-export function decodeApprovals(raw: unknown): PulseApprovalItem[] {
-  const out: PulseApprovalItem[] = []
-  for (const item of decodeToolApprovalsWire(raw)) {
-    if (!item.hasExplicitApprovalId) continue
-    out.push({
-      approval_id: item.approvalId,
-      keeper: item.keeper,
-      tool_call_id: item.toolCallId,
-      tool: item.tool,
-      question: item.question,
-      because: item.because === '' ? null : item.because,
-      asked_at: item.askedAt,
-      timeout_sec: item.timeoutSec,
-    })
-  }
-  return out
+export function pulseApprovalsOf(rows: readonly KeeperToolApprovalRow[]): PulseApprovalItem[] {
+  return rows.map((row) => ({
+    approval_id: row.approvalId,
+    keeper: row.keeper,
+    tool_call_id: row.toolCallId,
+    tool: row.tool,
+    question: row.question,
+    because: row.because === '' ? null : row.because,
+    asked_at: row.askedAt,
+    timeout_sec: row.timeoutSec,
+  }))
+}
+
+async function fetchPulseApprovals(signal: AbortSignal): Promise<Result<readonly PulseApprovalItem[], ApiError>> {
+  const res = await readKeeperToolApprovals({ signal })
+  return res.ok ? ok(pulseApprovalsOf(res.value)) : res
 }
 
 function decodeAsks(raw: unknown): PulseAskItem[] {
@@ -734,7 +735,7 @@ export async function loadPulseBundle(
       : Promise.resolve(observedAbsent<RuntimeMetrics24hSnapshot>('admin_locked')),
     resourceCache.fetch<readonly PulseApprovalItem[]>(
       PULSE_CACHE_KEYS.approvals,
-      (signal) => wrapResult(apiGet('/api/v1/keepers/tool-approvals', { signal, decode: decodeApprovals })),
+      (signal) => wrapResult(fetchPulseApprovals(signal)),
       { ttlMs: 10_000, topics: PULSE_RESOURCE_TOPICS.approvals, reason },
     ),
     resourceCache.fetch<readonly PulseAskItem[]>(

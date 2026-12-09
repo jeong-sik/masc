@@ -635,6 +635,19 @@ type KeeperProfileNotFound {
   keeperName: String!
 }
 
+type KeeperToolApproval implements Node {
+  id: ID!
+  approvalId: String!
+  keeper: String!
+  toolCallId: String!
+  tool: String!
+  args: String!
+  question: String!
+  because: String!
+  askedAt: Float!
+  timeoutSec: Float!
+}
+
 type LaneCoverGeneratorUnavailable {
   reason: String!
 }
@@ -1113,6 +1126,7 @@ type Query {
   goalVerificationRuns: GoalVerificationRunsSnapshot!
   runtimeObservables: RuntimeObservablesSnapshot!
   mcpClients: McpClientsSnapshot!
+  keeperToolApprovals: [KeeperToolApproval!]!
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!

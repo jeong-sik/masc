@@ -71,12 +71,14 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "patchbayDock", Masc_domain.CanBroadcast)
   ; ("Query", "patchbayDockTargets", Masc_domain.CanBroadcast)
   ; ("Query", "patchbayDraft", Masc_domain.CanReadState)
+  ; ("Query", "keeperToolApprovals", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
   ; ("Node", "VerificationRun", Masc_domain.CanReadState)
   ; ("Node", "KeeperGroup", Masc_domain.CanReadState)
   ; ("Node", "GoalVerificationReviewRun", Masc_domain.CanReadState)
+  ; ("Node", "KeeperToolApproval", Masc_domain.CanReadState)
   ; ("Mutation", "savePatch", Masc_domain.CanBroadcast)
   ; ("Mutation", "deletePatch", Masc_domain.CanBroadcast)
   ; ("Mutation", "saveKeeperGroup", Masc_domain.CanAdmin)
@@ -98,6 +100,7 @@ type node_type =
   | Verification_run_node
   | Keeper_group_node
   | Goal_verification_review_run_node
+  | Keeper_tool_approval_node
 [@@deriving enumerate]
 
 let all_node_types = all_of_node_type
@@ -111,6 +114,7 @@ let node_type_name = function
   | Verification_run_node -> "VerificationRun"
   | Keeper_group_node -> "KeeperGroup"
   | Goal_verification_review_run_node -> "GoalVerificationReviewRun"
+  | Keeper_tool_approval_node -> "KeeperToolApproval"
 
 let encode_global_id node_type raw_id =
   Base64.encode_string (node_type_name node_type ^ ":" ^ raw_id)
@@ -726,6 +730,10 @@ type live_ctx = {
   workspace_config : Workspace_utils.config;
   caller : Auth_gate.authenticated;
   read_cache_stats : (unit -> cache_stats_snapshot) option;
+  (* Whether the caller may read one Keeper's private records. [None] when the
+     entry point did not supply a judge; a field that lists per-Keeper rows
+     then fails instead of listing every Keeper's. *)
+  reads_keeper : (string -> bool) option;
   criterion_review_lookup : (Goal_store.goal -> criterion_review_view) Lazy.t;
   verification_lookup :
     (Goal_store.goal -> (verification_record_view, string) result) Lazy.t;
@@ -1316,7 +1324,8 @@ let project_goal_activity config goal_links_lookup =
       in
       Ok lookup
 
-let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats () =
+let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
+    ?reads_keeper () =
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> load_tasks_uncached config)
@@ -1337,6 +1346,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats (
       workspace_config = config;
       caller;
       read_cache_stats;
+      reads_keeper;
       criterion_review_lookup =
         lazy (project_criterion_review (Goal_criterion_review.load config));
       verification_lookup = lazy (project_verification config);
@@ -4921,6 +4931,89 @@ let mcp_clients_snapshot_typ =
           ~resolve:(fun _ (s : mcp_clients_snapshot) -> s.mcp_read_failures)
       ]
 
+(* One tool call a Keeper's turn is held at until an operator answers. The
+   global id carries [approval_id], the id the answering POST takes, so a
+   client that holds the id can refetch the wait while it is open. *)
+let keeper_tool_approval_typ =
+  Schema.obj (node_type_name Keeper_tool_approval_node)
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.guid)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            encode_global_id Keeper_tool_approval_node p.approval_id)
+      ; Schema.field "approvalId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            p.approval_id)
+      ; Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            p.keeper_name)
+      ; Schema.field "toolCallId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            p.tool_call_id)
+      ; Schema.field "tool"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            p.tool_name)
+      ; Schema.field "args"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) -> p.args)
+      ; Schema.field "question"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            p.question)
+      ; Schema.field "because"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            p.because)
+      ; Schema.field "askedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            p.asked_at)
+      ; Schema.field "timeoutSec"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            p.timeout_sec)
+      ]
+
+let keeper_tool_approval_as_node =
+  Schema.add_type node_typ keeper_tool_approval_typ
+
+(* The open waits the caller may read, oldest first. Each row is judged by the
+   caller's per-Keeper read right, the same judgement the REST list applied.
+   An entry point that supplied no judge fails the read: listing every
+   Keeper's waits because nobody could judge them would show a person
+   another person's Keeper. *)
+let visible_keeper_tool_approvals (live : live_ctx) =
+  match live.reads_keeper with
+  | None -> Error "Keeper read judge is not configured"
+  | Some reads_keeper ->
+      Ok
+        (List.filter
+           (fun (p : Keeper_tool_approval_registry.pending) ->
+             reads_keeper p.keeper_name)
+           (Keeper_tool_approval_registry.pending
+              ~base_path:live.workspace_config.base_path
+              (Keeper_tool_approval_registry.shared ())))
+
+let find_keeper_tool_approval approval_id (live : live_ctx) =
+  Result.map
+    (List.find_opt (fun (p : Keeper_tool_approval_registry.pending) ->
+         String.equal p.approval_id approval_id))
+    (visible_keeper_tool_approvals live)
+
 let dashboard_cache_ready_state_typ =
   Schema.enum "DashboardCacheReadyState"
     ~values:
@@ -6453,7 +6546,16 @@ let schema : ctx Schema.schema =
                          | Goal_verification_review_run_node ->
                              Ok
                                (Option.map goal_verification_review_run_as_node
-                                  (retained_review_run live ~run_id:domain_id))))))
+                                  (retained_review_run live ~run_id:domain_id))
+                         | Keeper_tool_approval_node ->
+                             (match
+                                find_keeper_tool_approval domain_id live
+                              with
+                              | Error detail -> Error detail
+                              | Ok found ->
+                                  Ok
+                                    (Option.map keeper_tool_approval_as_node
+                                       found))))))
     ; Schema.io_field "planning"
         ~typ:(Schema.non_null planning_result_typ)
         ~args:Arg.[]
@@ -6574,6 +6676,18 @@ let schema : ctx Schema.schema =
                        mcp_clients = sorted;
                        mcp_read_failures = read_failures;
                      })))
+    ; Schema.io_field "keeperToolApprovals"
+        ~typ:
+          (Schema.non_null
+             (Schema.list (Schema.non_null keeper_tool_approval_typ)))
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query"
+              ~field:"keeperToolApprovals"
+          with
+          | Error msg -> Error msg
+          | Ok live -> visible_keeper_tool_approvals live)
     ; Schema.io_field "cacheStats"
         ~typ:(Schema.non_null dashboard_cache_stats_typ)
         ~args:Arg.[]
@@ -6734,8 +6848,9 @@ let parse_query_safe query =
   try Graphql_parser.parse query
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
-let handle_query ~config ~caller ?read_cache_stats ?(allow_mutations = true)
-    ?variables_json ?operation_name ~query () : response =
+let handle_query ~config ~caller ?read_cache_stats ?reads_keeper
+    ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
+    response =
   let operation_name = normalize_operation_name operation_name in
   match parse_raw_variables variables_json with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
@@ -6756,7 +6871,8 @@ let handle_query ~config ~caller ?read_cache_stats ?(allow_mutations = true)
                  | Error err -> { status = `OK; body = graphql_error err }
                  | Ok variables ->
                      let ctx =
-                       make_live_ctx ~config ~caller ?read_cache_stats ()
+                       make_live_ctx ~config ~caller ?read_cache_stats
+                         ?reads_keeper ()
                      in
                      let result =
                        match variables with
@@ -6780,7 +6896,8 @@ let handle_query ~config ~caller ?read_cache_stats ?(allow_mutations = true)
                             body = Yojson.Basic.to_string err_json;
                           }))))
 
-let handle_request ~config ~caller ?read_cache_stats body_str : response =
+let handle_request ~config ~caller ?read_cache_stats ?reads_keeper body_str :
+    response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
   | Ok (`Assoc fields) ->
@@ -6806,7 +6923,7 @@ let handle_request ~config ~caller ?read_cache_stats body_str : response =
                 { status = `Bad_request; body = graphql_error msg }
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
-                handle_query ~config ~caller ?read_cache_stats
+                handle_query ~config ~caller ?read_cache_stats ?reads_keeper
                   ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->

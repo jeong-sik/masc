@@ -26,6 +26,7 @@ import {
   sessionEpoch,
 } from '../core/auth'
 import { graphql, readInlineData } from 'relay-runtime'
+import { readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
 import { fetchRelayQuery } from '../core/relay-environment'
 import { apiGet, apiMutate } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
@@ -49,7 +50,6 @@ export {
   parseGateQueuePayload,
   parseKeeperAsksPayload,
   parsePendingVerificationsPayload,
-  parseToolApprovalsPayload,
 } from './hitl-parsers'
 
 const shellAwaitingGoalFragment = graphql`
@@ -762,6 +762,30 @@ export interface PendingApprovalItem {
   readonly revision: string
 }
 
+/** A wait without a tool call id names no call an operator could answer, so it is not listed. */
+function pendingApprovalsOf(
+  rows: readonly KeeperToolApprovalRow[],
+  workspaceId: string,
+): readonly PendingApprovalItem[] {
+  const items: PendingApprovalItem[] = []
+  for (const row of rows) {
+    if (!row.toolCallId) continue
+    items.push({
+      approvalId: row.approvalId,
+      keeper: row.keeper,
+      toolCallId: row.toolCallId,
+      tool: row.tool,
+      args: row.args,
+      question: row.question,
+      because: row.because,
+      askedAt: row.askedAt,
+      workspaceId,
+      revision: row.revision,
+    })
+  }
+  return items
+}
+
 export interface PendingAskItem {
   readonly askId: string
   readonly keeper: string
@@ -1004,38 +1028,16 @@ export async function refreshPendingHitl(
 
     // Apply each HITL source independently as soon as it settles so one slow
     // or hung endpoint never blocks the other 4 sources from updating.
-    const approvalsJob = !wantsSource('approvals') ? Promise.resolve() : apiGet<unknown>('/api/v1/keepers/tool-approvals', reqOpts).then(async (approvalsRes) => {
-      if (!isCurrent()) return
-      const parsersRes = approvalsRes.ok ? await parsersJob : null
+    const approvalsJob = !wantsSource('approvals') ? Promise.resolve() : readKeeperToolApprovals(reqOpts).then((approvalsRes) => {
       if (!isCurrent()) return
       batch(() => {
-        if (approvalsRes.ok && parsersRes) {
+        if (approvalsRes.ok) {
           rejectedHitlSources.delete('approvals')
-          if (!parsersRes.ok) {
-            setHitlSourceState('approvals', { kind: 'failed', message: parsersRes.message })
-            recordHitlIncidentOnce('approvals', 'Tool approval decoder unavailable', parsersRes.message)
-            return
-          }
-          const raw = approvalsRes.value
-          const hasValidList =
-            isRecord(raw)
-            && raw.ok !== false
-            && Array.isArray(raw.pending)
-          if (!hasValidList) {
-            const message =
-              isRecord(raw) && typeof raw.error === 'string' && raw.error.trim()
-                ? raw.error.trim()
-                : '도구 승인 큐 응답 형식이 올바르지 않습니다'
-            setHitlSourceState('approvals', { kind: 'failed', message })
-            recordHitlIncidentOnce('approvals', 'Tool approval queue response invalid', message)
-            return
-          }
           clearHitlIncident('approvals')
-          pendingApprovals.value = parsersRes.parsers.parseToolApprovalsPayload(raw, workspaceId)
+          pendingApprovals.value = pendingApprovalsOf(approvalsRes.value, workspaceId)
           setHitlSourceState('approvals', { kind: 'ok' })
         } else if (
-          !approvalsRes.ok
-          && approvalsRes.error.kind !== 'epoch_stale'
+          approvalsRes.error.kind !== 'epoch_stale'
           && approvalsRes.error.kind !== 'aborted'
         ) {
           if (approvalsRes.error.kind === 'unauthorized') rejectedHitlSources.set('approvals', startEpoch)

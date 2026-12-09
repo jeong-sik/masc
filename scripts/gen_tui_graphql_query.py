@@ -75,6 +75,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         description="harness health",
     ),
     Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/fusion_config_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/fusion_config_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/fusion_config_graphql_query.ml",
+        operation_name="TuiFusionConfigQuery",
+        description="fusion config",
+    ),
+    Target(
         atd=REPO_ROOT / "lib/masc_tui/protocol/tasks_graphql.atd",
         mli=REPO_ROOT / "lib/masc_tui/protocol/tasks_graphql_query.mli",
         ml=REPO_ROOT / "lib/masc_tui/protocol/tasks_graphql_query.ml",

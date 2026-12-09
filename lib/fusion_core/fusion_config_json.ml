@@ -1,10 +1,8 @@
-(* Fusion config -> JSON projection for the dashboard read endpoint.
+(* Fusion preset <-> JSON for the write endpoint
+   (POST /api/v1/runtime/config/fusion).
 
-   The dashboard fusion settings editor needs the full active
-   product-relevant [Fusion_policy.t] fields as structured JSON to populate its
-   form (panel roster, meta judge, JoJ first-round judges). The config types
-   derive only [show]/[eq], so the shape is written by hand here, and the write
-   endpoint decodes the same shape back with [preset_of_yojson]. *)
+   The config types derive only [show]/[eq], so the shape is written by hand
+   here, and [preset_of_yojson] decodes the same shape back. *)
 
 let opt_int : int option -> Yojson.Safe.t = function
   | None -> `Null
@@ -47,19 +45,6 @@ let preset_to_yojson (p : Fusion_policy.preset) : Yojson.Safe.t =
     ; ("judge_timeout_s", opt_float p.Fusion_policy.judge_timeout_s)
     ; ("judges", `List (List.map judge_spec_to_yojson p.Fusion_policy.judges))
     ; ("min_answered", `Int p.Fusion_policy.min_answered)
-    ]
-
-let to_yojson (c : Fusion_policy.t) : Yojson.Safe.t =
-  `Assoc
-    [ ("enabled", `Bool c.Fusion_policy.enabled)
-    ; ("default_preset", `String c.Fusion_policy.default_preset)
-    ; ("staged_judge_group_size", `Int c.Fusion_policy.staged_judge_group_size)
-    ; ( "presets"
-      , `List
-          (List.map
-             (fun (vp : Fusion_policy.Validated_preset.t) ->
-               preset_to_yojson (vp :> Fusion_policy.preset))
-             c.Fusion_policy.presets) )
     ]
 
 (* ── decode ── *)

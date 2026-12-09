@@ -585,6 +585,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
+    ; ("fusionConfig", "{ fusionConfig { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ];
   let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "missing-goal" in
@@ -1941,6 +1942,7 @@ let test_runtime_defaults_query () =
         true (List.length errs >= 1))
     [ ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
+    ; ("fusionConfig", "{ fusionConfig { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ]
 

@@ -1,0 +1,50 @@
+(* TUI read model for GraphQL [Query.fusionConfig]
+   (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [fusion_config_graphql_query.ml] and
+   [fusion_config_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type fusion_panel_group = {
+  models : string list;
+  label : string;
+}
+
+type fusion_judge_spec = {
+  model : string;
+  label : string;
+}
+
+type fusion_preset = {
+  name : string;
+  panels : fusion_panel_group list;
+  judge : string;
+  judges : fusion_judge_spec list;
+  min_answered <json name="minAnswered"> : int;
+}
+
+type fusion_config = {
+  enabled : bool;
+  default_preset <json name="defaultPreset"> : string;
+  staged_judge_group_size <json name="stagedJudgeGroupSize"> : int;
+  presets : fusion_preset list;
+}
+
+type fusion_config_unavailable = {
+  detail : string;
+}
+
+type fusion_config_result = [
+  | FusionConfig <json name="FusionConfig"> of fusion_config
+  | FusionConfigUnavailable <json name="FusionConfigUnavailable"> of fusion_config_unavailable
+] <ocaml repr="classic">
+
+type query_root = {
+  fusion_config <json name="fusionConfig"> : fusion_config_result;
+}

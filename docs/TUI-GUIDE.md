@@ -533,8 +533,9 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    `GET /api/v1/dashboard/exact-lane-runs/:run_id`).
 4. **Fusion**: dedicated 1st-class tab for live **Fusion** multi-model runs
    backed by `/api/v1/dashboard/fusion-runs`, `/api/v1/dashboard/fusion-runs/:run_id`,
-   `/api/v1/runtime/config/fusion` (presets for `[f]` Launch modal; graceful
-   401/403 handling), and `/api/v1/board/:post_id` (`[e]` or `Enter` inside
+   GraphQL `Query.fusionConfig` (presets for `[f]` Launch modal; a 401/403
+   from the endpoint is handled gracefully, a field-level denial reads as a
+   failed fetch), and `/api/v1/board/:post_id` (`[e]` or `Enter` inside
    **Fusion Dive** loads linked board evidence). Right pane & **Fusion Dive**
    (`Enter`) display the full `Question → Panel → Judge → Evidence` pipeline,
    panel answers/failures/tokens, seat routing & fallback attempts, judge

@@ -65,6 +65,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "cacheStats", Masc_domain.CanReadState)
   ; ("Query", "runtimeDefaults", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
+  ; ("Query", "fusionConfig", Masc_domain.CanAdmin)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "tasks", Masc_domain.CanReadState)
   ; ("Query", "patchbay", Masc_domain.CanReadState)
@@ -6629,6 +6630,214 @@ let harness_verdict_connection_typ =
        scan window."
     harness_verdict_row_typ
 
+(* ------------------------------------------------------------------------- *)
+(* Fusion config: the [fusion] table of runtime.toml, read as one observation *)
+(* ------------------------------------------------------------------------- *)
+
+type fusion_config_snapshot = {
+  fc_generated_at : string;
+  fc_source_revision : string;
+  fc_config : Fusion_policy.t;
+}
+
+let fusion_panel_group_typ =
+  Schema.obj "FusionPanelGroup"
+    ~doc:
+      "Models of one Fusion panel group. They share a label and a system \
+       prompt."
+    ~fields:
+      [ Schema.field "models"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Fusion_policy.panel_group) ->
+            g.Fusion_policy.models)
+      ; Schema.field "label"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Fusion_policy.panel_group) ->
+            g.Fusion_policy.label)
+      ; Schema.field "systemPrompt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Fusion_policy.panel_group) ->
+            g.Fusion_policy.system_prompt)
+      ; Schema.field "webTools"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Fusion_policy.panel_group) ->
+            g.Fusion_policy.web_tools)
+      ; Schema.field "maxOutputTokens" ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Fusion_policy.panel_group) ->
+            g.Fusion_policy.max_output_tokens)
+      ; Schema.field "timeoutS" ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Fusion_policy.panel_group) ->
+            g.Fusion_policy.timeout_s)
+      ]
+
+let fusion_judge_spec_typ =
+  Schema.obj "FusionJudgeSpec"
+    ~doc:"One first-round judge of a Fusion preset."
+    ~fields:
+      [ Schema.field "model"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (j : Fusion_policy.judge_spec) ->
+            j.Fusion_policy.jmodel)
+      ; Schema.field "label"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (j : Fusion_policy.judge_spec) ->
+            j.Fusion_policy.jlabel)
+      ; Schema.field "systemPrompt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (j : Fusion_policy.judge_spec) ->
+            j.Fusion_policy.jsystem_prompt)
+      ; Schema.field "webTools"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (j : Fusion_policy.judge_spec) ->
+            j.Fusion_policy.jweb_tools)
+      ; Schema.field "maxOutputTokens" ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (j : Fusion_policy.judge_spec) ->
+            j.Fusion_policy.jmax_output_tokens)
+      ; Schema.field "timeoutS" ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (j : Fusion_policy.judge_spec) ->
+            j.Fusion_policy.jtimeout_s)
+      ]
+
+let fusion_preset_typ =
+  Schema.obj "FusionPreset"
+    ~doc:"A validated Fusion preset: panel groups, the meta judge, first-round judges."
+    ~fields:
+      [ Schema.field "name"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Fusion_policy.preset) -> p.Fusion_policy.name)
+      ; Schema.field "panels"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null fusion_panel_group_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Fusion_policy.preset) -> p.Fusion_policy.panels)
+      ; Schema.field "judge"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Fusion_policy.preset) -> p.Fusion_policy.judge)
+      ; Schema.field "judgeSystemPrompt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Fusion_policy.preset) ->
+            p.Fusion_policy.judge_system_prompt)
+      ; Schema.field "judgeMaxOutputTokens" ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Fusion_policy.preset) ->
+            p.Fusion_policy.judge_max_output_tokens)
+      ; Schema.field "judgeTimeoutS" ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Fusion_policy.preset) ->
+            p.Fusion_policy.judge_timeout_s)
+      ; Schema.field "judges"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null fusion_judge_spec_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Fusion_policy.preset) -> p.Fusion_policy.judges)
+      ; Schema.field "minAnswered"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Fusion_policy.preset) ->
+            p.Fusion_policy.min_answered)
+      ]
+
+let fusion_config_typ =
+  Schema.obj "FusionConfig"
+    ~doc:
+      "The active [fusion] table of runtime.toml. [sourceRevision] names the \
+       text this config was parsed from."
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : fusion_config_snapshot) -> s.fc_generated_at)
+      ; Schema.field "sourceRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : fusion_config_snapshot) -> s.fc_source_revision)
+      ; Schema.field "enabled"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : fusion_config_snapshot) ->
+            s.fc_config.Fusion_policy.enabled)
+      ; Schema.field "defaultPreset"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : fusion_config_snapshot) ->
+            s.fc_config.Fusion_policy.default_preset)
+      ; Schema.field "stagedJudgeGroupSize"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : fusion_config_snapshot) ->
+            s.fc_config.Fusion_policy.staged_judge_group_size)
+      ; Schema.field "presets"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null fusion_preset_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : fusion_config_snapshot) ->
+            List.map
+              (fun (vp : Fusion_policy.Validated_preset.t) ->
+                (vp :> Fusion_policy.preset))
+              s.fc_config.Fusion_policy.presets)
+      ]
+
+let fusion_config_unavailable_typ =
+  Schema.obj "FusionConfigUnavailable"
+    ~doc:
+      "runtime.toml could not be read, parsed, or validated, so no config is \
+       known. [detail] is the reason."
+    ~fields:
+      [ Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (detail : string) -> detail)
+      ]
+
+let fusion_config_result_typ :
+    (ctx, [ `FusionConfigResult ]) Schema.abstract_typ =
+  Schema.union "FusionConfigResult"
+
+let fusion_config_as_snapshot =
+  Schema.add_type fusion_config_result_typ fusion_config_typ
+
+let fusion_config_as_unavailable =
+  Schema.add_type fusion_config_result_typ fusion_config_unavailable_typ
+
+(* The config and its revision come from one observation, so the revision a
+   client holds names exactly the text its config was parsed from. *)
+let load_fusion_config_result ~base_path =
+  let runtime_config_path = Fusion_config_loader.runtime_toml_path ~base_path in
+  match Runtime.load_config_observation ~runtime_config_path () with
+  | Error msg -> fusion_config_as_unavailable msg
+  | Ok observation -> (
+      match Otoml.Parser.from_string observation.Runtime.source_text with
+      | exception Otoml.Parse_error (_, msg) ->
+          fusion_config_as_unavailable ("runtime.toml parse error: " ^ msg)
+      | toml -> (
+          match Fusion_config.of_toml toml with
+          | Error errors ->
+              fusion_config_as_unavailable
+                ("fusion config invalid: "
+                ^ String.concat "; "
+                    (List.map Fusion_config.config_error_message errors))
+          | Ok config ->
+              fusion_config_as_snapshot
+                {
+                  fc_generated_at = Masc_domain.now_iso ();
+                  fc_source_revision =
+                    Runtime.config_source_revision_to_string
+                      observation.Runtime.source_revision;
+                  fc_config = config;
+                }))
+
 let harness_health_snapshot_typ =
   Schema.obj "HarnessHealthSnapshot"
     ~fields:
@@ -7014,6 +7223,21 @@ let schema : ctx Schema.schema =
                 (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                    (fun () ->
                      load_task_loop_result live.workspace_config window)))
+    ; Schema.io_field "fusionConfig"
+        ~typ:(Schema.non_null fusion_config_result_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"fusionConfig"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* runtime.toml is read on the I/O pool. *)
+              Ok
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     load_fusion_config_result
+                       ~base_path:live.workspace_config.base_path)))
     ; Schema.io_field "harnessHealth"
         ~typ:(Schema.non_null harness_health_snapshot_typ)
         ~args:

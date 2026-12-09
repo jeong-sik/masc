@@ -5194,7 +5194,7 @@ let extract_device_code raw =
 let fusion_run_detail_path ~run_id =
   "/api/v1/dashboard/fusion-runs/" ^ percent_encode run_id
 
-let fusion_config_path = "/api/v1/runtime/config/fusion"
+let fusion_config_path = Fusion_config_graphql_query.get_path
 
 let fusion_board_post_path ~post_id =
   "/api/v1/board/" ^ percent_encode post_id
@@ -5753,76 +5753,85 @@ let decode_fusion_board_evidence json =
   in
   decode_fusion_evidence_post post_obj
 
-let decode_fusion_panel_group_label = function
-  | `String s -> Ok s
-  | `Assoc _ as obj ->
-      let label =
-        match optional_nonblank_string obj "label" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> ""
-      in
-      let* models = optional_string_list obj "models" in
-      let models_s = String.concat "," models in
-      if not (String.equal label "") && not (String.equal models_s "") then
-        Ok (label ^ ":" ^ models_s)
-      else if not (String.equal models_s "") then Ok models_s
-      else if not (String.equal label "") then Ok label
-      else Ok "panel"
-  | bad -> field_type_error "panels[]" "string or panel_group object" bad
+(* A panel group shows as "label:model,model", or just its models, or just its
+   label; "panel" is what a group with neither shows. *)
+let fusion_group_label ~label ~models =
+  let label = String.trim label in
+  let models_s = String.concat "," models in
+  if not (String.equal label "") && not (String.equal models_s "") then
+    label ^ ":" ^ models_s
+  else if not (String.equal models_s "") then models_s
+  else if not (String.equal label "") then label
+  else "panel"
 
-let decode_fusion_judge_spec_label = function
-  | `String s -> Ok s
-  | `Assoc _ as obj ->
-      let label =
-        match optional_nonblank_string obj "label" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> ""
-      in
-      let model =
-        match optional_nonblank_string obj "model" with
-        | Ok (Some m) -> m
-        | Ok None | Error _ -> ""
-      in
-      if not (String.equal label "") && not (String.equal model "") then
-        Ok (label ^ ":" ^ model)
-      else if not (String.equal model "") then Ok model
-      else if not (String.equal label "") then Ok label
-      else Ok "judge"
-  | bad -> field_type_error "judges[]" "string or judge_spec object" bad
+let fusion_judge_label ~label ~model =
+  let label = String.trim label in
+  let model = String.trim model in
+  if not (String.equal label "") && not (String.equal model "") then
+    label ^ ":" ^ model
+  else if not (String.equal model "") then model
+  else if not (String.equal label "") then label
+  else "judge"
 
-let decode_fusion_preset_option json =
-  let* name = required_nonblank_string json "name" in
-  let* panel_items = optional_list_field json "panels" in
-  let* panels = decode_list "panels" decode_fusion_panel_group_label panel_items in
-  let* judge = optional_nonblank_string json "judge" in
-  let* judge_items = optional_list_field json "judges" in
-  let* judges = decode_list "judges" decode_fusion_judge_spec_label judge_items in
-  let* min_answered = optional_int_field json "min_answered" in
-  Ok { name; panels; judge; judges; min_answered }
+let decode_fusion_preset_option (p : Fusion_config_graphql_t.fusion_preset) :
+    (fusion_preset_option, string) result =
+  let name = String.trim p.name in
+  if String.equal name "" then
+    Error "fusionConfig.presets[].name must not be blank"
+  else
+    let judge =
+      match String.trim p.judge with "" -> None | j -> Some j
+    in
+    Ok
+      {
+        name;
+        panels =
+          List.map
+            (fun (g : Fusion_config_graphql_t.fusion_panel_group) ->
+              fusion_group_label ~label:g.label ~models:g.models)
+            p.panels;
+        judge;
+        judges =
+          List.map
+            (fun (j : Fusion_config_graphql_t.fusion_judge_spec) ->
+              fusion_judge_label ~label:j.label ~model:j.model)
+            p.judges;
+        min_answered = Some p.min_answered;
+      }
 
 let decode_fusion_config_options json =
-  let* _, body = unwrap_v2_or_raw json in
-  let cfg =
-    match optional_object_field body "config" with
-    | Ok (Some c) -> c
-    | Ok None | Error _ -> body
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Fusion_config_graphql_t.query_root) =
+    try
+      Ok
+        (Fusion_config_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("fusionConfig GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("fusionConfig GraphQL JSON error: " ^ msg)
   in
-  let enabled =
-    match optional_bool_field cfg "enabled" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> true
-  in
-  let default_preset =
-    match optional_nonblank_string cfg "default_preset" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let staged_judge_group_size = int_or_zero cfg "staged_judge_group_size" in
-  let* preset_items = optional_list_field cfg "presets" in
-  let* presets =
-    decode_list "presets" decode_fusion_preset_option preset_items
-  in
-  Ok { enabled; default_preset; staged_judge_group_size; presets }
+  match root.Fusion_config_graphql_t.fusion_config with
+  | Fusion_config_graphql_t.FusionConfigUnavailable u ->
+      Error ("fusion config unavailable: " ^ u.detail)
+  | Fusion_config_graphql_t.FusionConfig c ->
+      let* presets =
+        List.fold_left
+          (fun acc row ->
+            let* xs = acc in
+            let* decoded = decode_fusion_preset_option row in
+            Ok (decoded :: xs))
+          (Ok []) c.presets
+        |> Result.map List.rev
+      in
+      Ok
+        {
+          enabled = c.enabled;
+          default_preset = c.default_preset;
+          staged_judge_group_size = c.staged_judge_group_size;
+          presets;
+        }
 
 type addon_catalog_entry =
   | Catalog_issue of { path : string; message : string }

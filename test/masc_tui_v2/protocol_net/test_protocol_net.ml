@@ -7527,26 +7527,24 @@ let test_wave3_live_wire_codecs () =
       (Wire_runtime.decode_fusion_config_options
          (parse_json
             {|{
-              "config": {
-                "enabled": true,
-                "default_preset": "consensus-3",
-                "staged_judge_group_size": 3,
-                "presets": [
-                  {
-                    "name": "consensus-3",
-                    "panels": [
-                      { "models": ["claude-sonnet-4", "gpt-5"], "label": "primary", "system_prompt": "", "web_tools": false, "max_output_tokens": null, "timeout_s": null }
-                    ],
-                    "judge": "opus",
-                    "judge_system_prompt": "",
-                    "judge_max_output_tokens": null,
-                    "judge_timeout_s": null,
-                    "judges": [
-                      { "model": "opus", "label": "final", "system_prompt": "", "web_tools": false, "max_output_tokens": null, "timeout_s": null }
-                    ],
-                    "min_answered": 2
-                  }
-                ]
+              "data": {
+                "fusionConfig": {
+                  "__typename": "FusionConfig",
+                  "enabled": true,
+                  "defaultPreset": "consensus-3",
+                  "stagedJudgeGroupSize": 3,
+                  "presets": [
+                    {
+                      "name": "consensus-3",
+                      "panels": [
+                        { "models": ["claude-sonnet-4", "gpt-5"], "label": "primary" }
+                      ],
+                      "judge": "opus",
+                      "judges": [{ "model": "opus", "label": "final" }],
+                      "minAnswered": 2
+                    }
+                  ]
+                }
               }
             }|}))
   in
@@ -7556,6 +7554,17 @@ let test_wave3_live_wire_codecs () =
     (List.length (List.hd fcfg.presets).panels);
   Alcotest.(check int) "live judge spec decoded" 1
     (List.length (List.hd fcfg.presets).judges);
+  Alcotest.(check (list string)) "panel group label joins label and models"
+    [ "primary:claude-sonnet-4,gpt-5" ]
+    (List.hd fcfg.presets).panels;
+  Alcotest.(check (list string)) "judge label joins label and model"
+    [ "final:opus" ]
+    (List.hd fcfg.presets).judges;
+  Alcotest.(check bool) "unavailable fusion config is an error" true
+    (Result.is_error
+       (Wire_runtime.decode_fusion_config_options
+          (parse_json
+             {|{"data":{"fusionConfig":{"__typename":"FusionConfigUnavailable","detail":"runtime.toml parse error"}}}|})));
 
   (* Surface 2: Harness health + strict 64-hex notes_hash + Verification Evidence/Summary/Specs/TLC + Activity + Runtime Trace + Keeper Logs *)
   let valid_hash =

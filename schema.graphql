@@ -108,6 +108,50 @@ type EvidenceUnresolvable {
   text: String!
 }
 
+type FusionConfig {
+  generatedAt: String!
+  sourceRevision: String!
+  enabled: Boolean!
+  defaultPreset: String!
+  stagedJudgeGroupSize: Int!
+  presets: [FusionPreset!]!
+}
+
+union FusionConfigResult = FusionConfig | FusionConfigUnavailable
+
+type FusionConfigUnavailable {
+  detail: String!
+}
+
+type FusionJudgeSpec {
+  model: String!
+  label: String!
+  systemPrompt: String!
+  webTools: Boolean!
+  maxOutputTokens: Int
+  timeoutS: Float
+}
+
+type FusionPanelGroup {
+  models: [String!]!
+  label: String!
+  systemPrompt: String!
+  webTools: Boolean!
+  maxOutputTokens: Int
+  timeoutS: Float
+}
+
+type FusionPreset {
+  name: String!
+  panels: [FusionPanelGroup!]!
+  judge: String!
+  judgeSystemPrompt: String!
+  judgeMaxOutputTokens: Int
+  judgeTimeoutS: Float
+  judges: [FusionJudgeSpec!]!
+  minAnswered: Int!
+}
+
 union GenerateLaneCoverResult = GenerateLaneCoverSuccess | LaneCoverGeneratorUnavailable | LaneCoverValidationFailure
 
 type GenerateLaneCoverSuccess {
@@ -1236,6 +1280,7 @@ type Query {
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
+  fusionConfig: FusionConfigResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   tasks: TasksResult!
   patchbay: PatchbaySnapshot!

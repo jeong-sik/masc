@@ -51,8 +51,11 @@ type keeper_toml_discovery =
 val keeper_toml_discovery_name : keeper_toml_discovery -> string
 
 (** The [*.toml] paths directly under a keepers directory, sorted by file
-    name. A missing directory, or a path that is not a directory, lists
-    nothing and warns once per process. *)
+    name. [Error] says the directory is missing or not a directory, and warns
+    once per process. A directory that cannot be listed raises [Sys_error]. *)
+val keeper_toml_listing : string -> (string list, string) result
+
+(** {!keeper_toml_listing} with a missing directory listing nothing. *)
 val keeper_toml_paths : string -> string list
 
 (** The paths {!keeper_toml_paths} lists, or [None] when [dir] is missing or

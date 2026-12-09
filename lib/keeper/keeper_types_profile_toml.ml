@@ -282,9 +282,9 @@ let keeper_toml_files (dir : string) : string list option =
        |> List.sort String.compare
        |> List.map (Filename.concat dir))
 
-let keeper_toml_paths (dir : string) : string list =
+let keeper_toml_listing (dir : string) : (string list, string) result =
   match keeper_toml_files dir with
-  | Some paths -> paths
+  | Some paths -> Ok paths
   | None ->
     (* A missing keepers directory is a misconfiguration, not an empty
        roster: say so once per process instead of returning silence that
@@ -301,7 +301,12 @@ let keeper_toml_paths (dir : string) : string list =
         "toml_loader: keepers directory %s is missing or not a directory: \
          fleet scan finds zero keepers"
         dir;
-    []
+    Error (Printf.sprintf "keepers directory %s is missing or not a directory" dir)
+
+let keeper_toml_paths (dir : string) : string list =
+  match keeper_toml_listing dir with
+  | Ok paths -> paths
+  | Error (_ : string) -> []
 
 let discover_keeper_toml_read ~(path : string) contents : keeper_toml_discovery =
   let file = Filename.basename path in

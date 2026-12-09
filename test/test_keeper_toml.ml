@@ -2274,6 +2274,21 @@ let test_projection_profile_snapshot_sees_listing_changes () =
     check bool "removed declaration is not found" true
       (error.kind = KTP.Declaration_not_found "listed-a")
 
+(* A missing keepers directory and an empty one both capture no files. The
+   snapshot's listing tells them apart, and a held capture of one is not
+   returned for the other. *)
+let test_projection_profile_snapshot_tells_a_missing_directory_from_an_empty_one () =
+  with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir ->
+  let listed () =
+    Result.is_ok
+      (KTP.snapshot_keepers_listing (KTP.read_keeper_profile_snapshot ~base_path))
+  in
+  check bool "an empty directory is listed" true (listed ());
+  Sys.rmdir keepers_dir;
+  check bool "a missing directory is not" false (listed ());
+  Sys.mkdir keepers_dir 0o755;
+  check bool "the directory back, it is listed again" true (listed ())
+
 let test_projection_profile_snapshot_unreadable_file_is_not_held_success () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir ->
   let path = Filename.concat keepers_dir "blocked.toml" in
@@ -2725,6 +2740,8 @@ let () =
             test_projection_profile_snapshot_rechecks_held_readability;
           test_case "projection snapshot sees added and removed files" `Quick
             test_projection_profile_snapshot_sees_listing_changes;
+          test_case "projection snapshot tells a missing directory from an empty one" `Quick
+            test_projection_profile_snapshot_tells_a_missing_directory_from_an_empty_one;
           test_case "projection snapshot does not hold success for an unreadable file" `Quick
             test_projection_profile_snapshot_unreadable_file_is_not_held_success;
           test_case "projection snapshot drops held captures on invalidate" `Quick

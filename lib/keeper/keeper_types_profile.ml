@@ -236,6 +236,7 @@ let load_keeper_profile_defaults_result_for_base_path ~base_path name =
 
 type keeper_profile_snapshot =
   { base_path : string
+  ; keepers_listing : (unit, string) result
   ; configured_names : string list
   ; declarations_by_name :
       (string * (keeper_declaration, keeper_toml_load_error) result) list
@@ -302,6 +303,7 @@ let index_keeper_profile_declarations declarations =
   index [] claims
 ;;
 
+let snapshot_keepers_listing snapshot = snapshot.keepers_listing
 let snapshot_configured_keeper_names snapshot = snapshot.configured_names
 let snapshot_keeper_declaration snapshot name =
   match List.assoc_opt name snapshot.declarations_by_name with
@@ -754,7 +756,11 @@ let profile_snapshot_mu = Stdlib.Mutex.create ()
 let read_keeper_profile_snapshot_with ~after_read ~base_path =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let key = (base_path, keepers_dir) in
-  let toml_paths = Keeper_types_profile_toml.keeper_toml_paths keepers_dir in
+  let keepers_listing, toml_paths =
+    match Keeper_types_profile_toml.keeper_toml_listing keepers_dir with
+    | Ok paths -> Ok (), paths
+    | Error detail -> Error detail, []
+  in
   (* Capture the exact bytes of the fleet in one blocking job. Submitting a
      separate filesystem job per declaration makes this read wait in the
      system-thread queue once per Keeper under load. *)
@@ -774,8 +780,12 @@ let read_keeper_profile_snapshot_with ~after_read ~base_path =
     Stdlib.Mutex.protect profile_snapshot_mu (fun () ->
       Hashtbl.find_opt profile_snapshot_cache key)
   in
+  (* A missing directory and an empty one both capture no sources: the
+     listing tells them apart. *)
   match cached with
-  | Some entry when entry.snapshot_sources = snapshot_sources ->
+  | Some entry
+    when entry.snapshot_sources = snapshot_sources
+         && entry.snapshot.keepers_listing = keepers_listing ->
     entry.snapshot
   | Some _ | None ->
     let declarations =
@@ -786,6 +796,7 @@ let read_keeper_profile_snapshot_with ~after_read ~base_path =
     in
     let snapshot =
       { base_path
+      ; keepers_listing
       ; configured_names =
           declarations
           |> List.map (fun (_, discovery) -> keeper_toml_discovery_name discovery)

@@ -140,6 +140,9 @@ module For_testing : sig
     after_read:(string -> unit) -> base_path:string -> keeper_profile_snapshot
 end
 
+(** [Error] says why the keepers directory could not be listed: the snapshot
+    then holds no names, and that does not mean there are no Keepers. *)
+val snapshot_keepers_listing : keeper_profile_snapshot -> (unit, string) result
 val snapshot_configured_keeper_names : keeper_profile_snapshot -> string list
 val snapshot_keeper_declaration :
   keeper_profile_snapshot -> string -> (keeper_declaration, keeper_toml_load_error) result

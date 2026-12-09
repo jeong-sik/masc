@@ -1493,7 +1493,7 @@ let scan_tree_references ~mode ~base_path ~root =
                 scan_entry read_file (Filename.concat path name) current))
            (Ok references)
   in
-  scan_directory (references_in_file ~mode) root Live_reference_set.empty
+  scan_directory (references_in_file ~mode ~context:durable_context) root Live_reference_set.empty
 ;;
 
 let live_sha256s_in_tree ~base_path ~root =

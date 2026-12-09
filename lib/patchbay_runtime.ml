@@ -1,7 +1,5 @@
 module StringMap = Map.Make (String)
 
-let sse_event_type = "patchbay_updated"
-
 (* Durable per-file locking uses File_lock_eio.with_durable_lock_observed
    (Cross_context_mutex + non-blocking flock with unbounded cooperative retry),
    so neither Eio fibers nor non-Eio callers ever hold a Stdlib.Mutex across
@@ -422,18 +420,11 @@ let make_owner_of_subject ~(task_owners : string StringMap.t) :
 (* Effect executors (run strictly outside the durable state lock)            *)
 (* ------------------------------------------------------------------------- *)
 
-let broadcast_patchbay_updated ~effect_count =
-  try
-    Sse.broadcast ~about:Sse_about.Workspace
-      (`Assoc
-        [ ("type", `String sse_event_type)
-        ; ("effect_count", `Int effect_count)
-        ])
-  with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
-      Log.Keeper.warn "patchbay_runtime: SSE broadcast failed: %s"
-        (Printexc.to_string exn)
+(* The observers read [Query.patchbay] again. The frame names no cable and
+   counts no effect: the reader takes both from its own read. A failed
+   broadcast is counted and logged by [Workspace_dataset_event.announce]. *)
+let broadcast_patchbay_updated ~effect_count:_ =
+  Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
 let build_wake_payload_parts ~keeper_name ~title ~message =
   let base_payload =

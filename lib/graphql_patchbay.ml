@@ -2550,6 +2550,13 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
 (* GraphQL schema wiring (invoked once at top level by Graphql_api)          *)
 (* ------------------------------------------------------------------------- *)
 
+(* A mutation stored or removed what [Query.patchbay] reads, so the open
+   racks read it again. It runs on the resolver's fiber, after the write
+   and outside the patches lock; a refused or failed write stored nothing
+   and announces nothing. *)
+let announce_stored () =
+  Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
+
 let make_fields (type ctx)
     ~(authorize_read :
        ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
@@ -3741,7 +3748,9 @@ let make_fields (type ctx)
               in
               Ok
                 (match outcome with
-                | Save_patch_ok patch -> save_patch_as_success patch
+                | Save_patch_ok patch ->
+                    announce_stored ();
+                    save_patch_as_success patch
                 | Save_patch_validation_failure reason ->
                     save_patch_as_validation_failure reason
                 | Save_patch_authority_denied reason ->
@@ -3766,6 +3775,7 @@ let make_fields (type ctx)
               Ok
                 (match outcome with
                 | Delete_patch_ok deleted_id ->
+                    announce_stored ();
                     delete_patch_as_success deleted_id
                 | Delete_patch_not_found missing_id ->
                     delete_patch_as_not_found missing_id
@@ -3799,7 +3809,9 @@ let make_fields (type ctx)
               in
               Ok
                 (match outcome with
-                | Save_group_ok group -> save_group_as_success group
+                | Save_group_ok group ->
+                    announce_stored ();
+                    save_group_as_success group
                 | Save_group_validation_failure reason ->
                     save_group_as_validation_failure reason))
     ; Schema.io_field "deleteKeeperGroup"
@@ -3816,6 +3828,7 @@ let make_fields (type ctx)
               Ok
                 (match outcome with
                 | Delete_group_ok deleted_id ->
+                    announce_stored ();
                     delete_group_as_success deleted_id
                 | Delete_group_not_found missing_id ->
                     delete_group_as_not_found missing_id
@@ -3841,7 +3854,9 @@ let make_fields (type ctx)
               in
               Ok
                 (match outcome with
-                | Set_group_ok view -> set_group_as_success view
+                | Set_group_ok view ->
+                    announce_stored ();
+                    set_group_as_success view
                 | Set_group_not_found missing_id ->
                     set_group_as_not_found missing_id
                 | Set_group_profile_not_found missing_keeper ->

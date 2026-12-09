@@ -29,8 +29,8 @@
     After {!install}, an observation a declared add-on commits is published as
     [addon:<run_id>/<installation_id>.out.<output_id>] for each output its
     package declares.
-    - Broadcasts an SSE [patchbay_updated] workspace notification after durable
-      state changes.
+    - Announces {!Workspace_dataset_event.Patchbay} after durable state
+      changes.
 
     No numeric hop or turn caps are imposed. *)
 

@@ -134,6 +134,12 @@ type dataset =
   | Browser_observation of browser_observation
       (** The selected browser target has a changed observation revision.
           Carries identity only: no page contents or image bytes. *)
+  | Patchbay
+      (** What GraphQL [Query.patchbay] reads: the engine committed its
+          state after a pass that fired, or a server mutation stored or
+          removed a patch, a Keeper group or a Keeper's group seat. The
+          event names no patch, group or Keeper. A file edited outside the
+          server is not announced. *)
 
 val event_type : string
 

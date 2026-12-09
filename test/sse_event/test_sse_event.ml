@@ -169,6 +169,7 @@ let dataset_names : (Dataset.kind * string) list =
   ; `Play_room, "play_room"
   ; `Lane_addons, "lane_addons"
   ; `Browser_observation, "browser_observation"
+  ; `Patchbay, "patchbay"
   ; `Dashboard_observation, "dashboard_observation"
   ]
 ;;
@@ -201,6 +202,7 @@ let _ : Dataset.kind -> unit = function
   | `Play_room
   | `Lane_addons
   | `Browser_observation
+  | `Patchbay
   | `Dashboard_observation -> ()
 ;;
 

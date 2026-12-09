@@ -1356,6 +1356,80 @@ let test_install_routes_a_created_task () =
       let (_ : string) = create_one ~created_by:"coordinator" config "hand out" in
       Alcotest.(check int) "one worker woken" 1 (List.length (woken_keepers config)))
 
+(* The dataset frames an observer hears while [f] runs, oldest first. *)
+let observed_dataset_frames ~id f =
+  let heard = ref [] in
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+    ~callback:(fun (event : Masc.Sse.external_event) ->
+      match event.ext_payload with
+      | `Assoc fields
+        when List.assoc_opt "type" fields
+             = Some (`String Masc.Workspace_dataset_event.event_type) ->
+          heard := fields :: !heard
+      | _ -> ())
+    ();
+  Fun.protect
+    ~finally:(fun () -> Masc.Sse.unsubscribe_external id)
+    (fun () ->
+      f ();
+      List.rev !heard)
+
+let task_submitted_envelope ~event_id : Patchbay_signal.trigger_envelope =
+  {
+    event_id;
+    source = Patchbay_first_class.Mod_tasks;
+    subject_key = "task-7";
+    fact = Patchbay_signal.Task_submitted;
+    refs = [];
+    actor = None;
+  }
+
+(* A pass that fires tells the observers to read the patchbay again, in the
+   frame every observer reader admits. A pass with no patch tells nothing. *)
+let test_a_pass_that_fires_announces_the_patchbay () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let now = 1_700_000_200.0 in
+  let quiet =
+    observed_dataset_frames ~id:"patchbay-announce-quiet" (fun () ->
+        match
+          Patchbay_runtime.emit_trigger ~config ~now
+            (task_submitted_envelope ~event_id:"ev-quiet")
+        with
+        | Ok [] -> ()
+        | Ok (_ :: _) -> Alcotest.fail "no patch, yet the pass fired"
+        | Error err -> Alcotest.failf "emit_trigger failed: %s" err)
+  in
+  Alcotest.(check int) "no patch: nothing announced" 0 (List.length quiet);
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "announce.toml")
+    "[patch]\nname = \"Announce\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-carry\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let fired =
+    observed_dataset_frames ~id:"patchbay-announce-fired" (fun () ->
+        match
+          Patchbay_runtime.emit_trigger ~config ~now
+            (task_submitted_envelope ~event_id:"ev-fired")
+        with
+        | Ok [ _ ] -> ()
+        | Ok effects ->
+            Alcotest.failf "expected one wake, got %d" (List.length effects)
+        | Error err -> Alcotest.failf "emit_trigger failed: %s" err)
+  in
+  match fired with
+  | [ fields ] ->
+      Alcotest.(check bool)
+        "the frame names the patchbay dataset" true
+        (Masc.Workspace_dataset_event.of_fields fields
+         = Ok Masc.Workspace_dataset_event.Patchbay);
+      Alcotest.(check bool)
+        "every observer reader admits it" true
+        (Masc.Sse.event_visibility (`Assoc fields) = Masc.Sse.Unrestricted)
+  | frames ->
+      Alcotest.failf "expected one announcement, heard %d" (List.length frames)
+
 (* A batch hears each Task's Goal as the link stores it: trimmed, and none for
    a blank id. *)
 let test_a_batch_announces_each_goal_trimmed () =
@@ -1598,5 +1672,9 @@ let () =
             test_install_routes_a_created_task
         ; Alcotest.test_case "a batch announces each Goal trimmed" `Quick
             test_a_batch_announces_each_goal_trimmed
+        ] )
+    ; ( "observers"
+      , [ Alcotest.test_case "a pass that fires announces the patchbay" `Quick
+            test_a_pass_that_fires_announces_the_patchbay
         ] )
     ]

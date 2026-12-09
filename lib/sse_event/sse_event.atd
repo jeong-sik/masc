@@ -199,6 +199,7 @@ type workspace_dataset_named = [
   | Play_room <json name="play_room">
   | Lane_addons <json name="lane_addons">
   | Browser_observation <json name="browser_observation">
+  | Patchbay <json name="patchbay">
 ]
 
 (* The [dataset] word of a [workspace_dataset_changed] frame.

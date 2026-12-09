@@ -549,6 +549,8 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
   and emit_stalled_for_cable ~allow_stall_route ~stall_source ~patch_id st
       ~(cable : Patchbay_signal.cable) ~(env : Patchbay_signal.trigger_envelope)
       =
+    (* The stall event identity below no longer names the cable. *)
+    let _ = cable in
     let _seq, st1 = alloc_seq st in
     let stalled_env : Patchbay_signal.trigger_envelope =
       {

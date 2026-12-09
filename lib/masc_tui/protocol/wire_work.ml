@@ -55,7 +55,7 @@ let gate_tool_events_path ?(window_minutes = 60) () =
 
 let keeper_tool_approval_mode_path = "/api/v1/keepers/tool-approval-mode"
 let hitl_late_approval_attempts_path =
-  "/api/v1/keepers/hitl/late-approval-attempts"
+  Keeper_late_approval_attempts_graphql_query.get_path
 let hitl_late_approval_restore_path =
   "/api/v1/keepers/hitl/late-approval-restore"
 
@@ -3480,30 +3480,71 @@ type late_approval_attempt = {
   tool_name : string;
   args_fingerprint : string;
   consumed_at : float;
-  outcome : string;
 }
 
-let decode_late_approval_attempt json =
-  let* consume_id = required_nonblank_string json "consume_id" in
-  let* keeper_name = required_nonblank_string json "keeper_name" in
-  let* tool_name = required_nonblank_string json "tool_name" in
-  let* args_fingerprint = required_nonblank_string json "args_fingerprint" in
-  let* consumed_at = required_finite_float json "consumed_at" in
-  let* outcome = required_nonblank_string json "outcome" in
-  Ok
-    {
-      consume_id;
-      keeper_name;
-      tool_name;
-      args_fingerprint;
-      consumed_at;
-      outcome;
-    }
+type late_approval_journal_fault =
+  | Late_journal_corrupt
+  | Late_journal_unavailable
+
+type late_approval_read =
+  | Late_approval_attempts of late_approval_attempt list
+  | Late_approval_journal_fault of late_approval_journal_fault
+
+let require_nonblank_late_approval_field field s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then
+    Error
+      (Printf.sprintf "keeperLateApprovalAttempts.attempts[].%s must not be blank"
+         field)
+  else Ok trimmed
+
+let decode_late_approval_attempt_row
+    (row : Keeper_late_approval_attempts_graphql_t.late_approval_attempt) =
+  let* consume_id =
+    require_nonblank_late_approval_field "consumeId" row.consume_id
+  in
+  let* keeper_name =
+    require_nonblank_late_approval_field "keeperName" row.keeper_name
+  in
+  let* tool_name =
+    require_nonblank_late_approval_field "toolName" row.tool_name
+  in
+  let* args_fingerprint =
+    require_nonblank_late_approval_field "argsFingerprint" row.args_fingerprint
+  in
+  let* consumed_at =
+    if Float.is_finite row.consumed_at then Ok row.consumed_at
+    else Error "keeperLateApprovalAttempts.attempts[].consumedAt must be finite"
+  in
+  Ok { consume_id; keeper_name; tool_name; args_fingerprint; consumed_at }
 
 let decode_late_approval_attempts json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "attempts" in
-  decode_list "attempts" decode_late_approval_attempt items
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_late_approval_attempts_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_late_approval_attempts_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeperLateApprovalAttempts GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeperLateApprovalAttempts GraphQL JSON error: " ^ msg)
+  in
+  match root.Keeper_late_approval_attempts_graphql_t.keeper_late_approval_attempts with
+  | Keeper_late_approval_attempts_graphql_t.KeeperLateApprovalAttempts
+      { attempts } ->
+      let* rows =
+        decode_list "keeperLateApprovalAttempts.attempts"
+          decode_late_approval_attempt_row attempts
+      in
+      Ok (Late_approval_attempts rows)
+  | Keeper_late_approval_attempts_graphql_t.KeeperLateApprovalUnavailable
+      { reason = Keeper_late_approval_attempts_graphql_t.CORRUPT_JOURNAL } ->
+      Ok (Late_approval_journal_fault Late_journal_corrupt)
+  | Keeper_late_approval_attempts_graphql_t.KeeperLateApprovalUnavailable
+      { reason = Keeper_late_approval_attempts_graphql_t.JOURNAL_UNAVAILABLE } ->
+      Ok (Late_approval_journal_fault Late_journal_unavailable)
 
 let encode_hitl_ack_uncertain ~keeper_name ~consume_id =
   (* Strict 3-field closed object enforced by

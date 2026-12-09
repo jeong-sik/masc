@@ -695,15 +695,33 @@ let tool_approval_modes ~now
             ~source:Health.Source_client_http ~ko:"키퍼 도구 승인 모드 조회"
             ~en:"Tool approval modes fetch" err m)
 
+let late_approval_journal_fault_reason = function
+  | Wire_work.Late_journal_corrupt ->
+      "the late-approval journal is corrupt and stays fenced"
+  | Wire_work.Late_journal_unavailable ->
+      "the late-approval journal is unavailable"
+
 let late_approval_attempts ~now
-    (result : (Wire_work.late_approval_attempt list, Msg.http_error) result)
+    (result : (Wire_work.late_approval_read, Msg.http_error) result)
     (m : Model.t) =
   match result with
-  | Ok attempts ->
+  | Ok (Wire_work.Late_approval_attempts attempts) ->
       let work =
         Work_store.apply_late_approval_attempts ~observed_at:now attempts m.work
       in
       ({ m with work }, [])
+  | Ok (Wire_work.Late_approval_journal_fault fault) ->
+      ( on_work
+          (fun (x : Work_store.t) ->
+            {
+              x with
+              late_approval_attempts =
+                Update_reply_failure.settle_failed ~now
+                  ~reason:(late_approval_journal_fault_reason fault)
+                  ~retryable:false x.late_approval_attempts;
+            })
+          m
+      , [] )
   | Error err -> (
       match err with
       | Msg.Http_error { status = 404; _ } ->
@@ -723,20 +741,6 @@ let late_approval_attempts ~now
                   x with
                   late_approval_attempts = Observed.unreported;
                   late_approval_auth_denied = true;
-                })
-              m
-          , [] )
-      | Msg.Http_error { status = 503; _ } ->
-          ( on_work
-              (fun (x : Work_store.t) ->
-                {
-                  x with
-                  late_approval_attempts =
-                    Update_reply_failure.settle_failed ~now
-                      ~reason:
-                        (Chat_transcript.scrub_secrets_in_text
-                           (Msg.http_error_detail err))
-                      ~retryable:false x.late_approval_attempts;
                 })
               m
           , [] )

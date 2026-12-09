@@ -1072,11 +1072,21 @@ type late_approval_attempt = {
   tool_name : string;
   args_fingerprint : string;
   consumed_at : float;
-  outcome : string;
 }
 
+(** Why the server cannot list the attempts: a corrupt journal stays fenced
+    until an operator moves it aside, an unreadable one clears when the medium
+    is readable again. *)
+type late_approval_journal_fault =
+  | Late_journal_corrupt
+  | Late_journal_unavailable
+
+type late_approval_read =
+  | Late_approval_attempts of late_approval_attempt list
+  | Late_approval_journal_fault of late_approval_journal_fault
+
 val decode_late_approval_attempts :
-  Yojson.Safe.t -> (late_approval_attempt list, string) result
+  Yojson.Safe.t -> (late_approval_read, string) result
 
 val encode_hitl_ack_uncertain :
   keeper_name:string -> consume_id:string -> Yojson.Safe.t

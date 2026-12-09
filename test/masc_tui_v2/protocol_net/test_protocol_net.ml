@@ -9060,9 +9060,23 @@ let test_wave4_layer2_wire_codecs () =
     expect_ok "decode_late_approval_attempts"
       (Wire_work.decode_late_approval_attempts
          (parse_json
-            {|{"ok":true,"attempts":[{"consume_id":"c-1","keeper_name":"alpha","tool_name":"Bash","args_fingerprint":"fp-1","consumed_at":1795250000.0,"outcome":"unknown"}]}|}))
+            {|{"data":{"keeperLateApprovalAttempts":{"__typename":"KeeperLateApprovalAttempts","attempts":[{"consumeId":"c-1","keeperName":"alpha","toolName":"Bash","argsFingerprint":"fp-1","consumedAt":1795250000.0}]}}}|}))
   in
-  Alcotest.(check int) "1 late attempt" 1 (List.length attempts);
+  (match attempts with
+   | Wire_work.Late_approval_attempts rows ->
+       Alcotest.(check int) "1 late attempt" 1 (List.length rows)
+   | Wire_work.Late_approval_journal_fault _ ->
+       Alcotest.fail "expected the attempts member");
+  (match
+     expect_ok "decode_late_approval_attempts fenced journal"
+       (Wire_work.decode_late_approval_attempts
+          (parse_json
+             {|{"data":{"keeperLateApprovalAttempts":{"__typename":"KeeperLateApprovalUnavailable","reason":"CORRUPT_JOURNAL"}}}|}))
+   with
+   | Wire_work.Late_approval_journal_fault Wire_work.Late_journal_corrupt -> ()
+   | Wire_work.Late_approval_attempts _
+   | Wire_work.Late_approval_journal_fault Wire_work.Late_journal_unavailable ->
+       Alcotest.fail "expected the corrupt-journal fault");
   let ack_body =
     Wire_work.encode_hitl_ack_uncertain ~keeper_name:"alpha" ~consume_id:"c-1"
   in

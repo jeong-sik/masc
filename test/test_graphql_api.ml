@@ -6155,6 +6155,45 @@ let test_patchbay_out_jacks_produced () =
   Alcotest.(check bool) "c-live fromJackProduced" true (cable_produced "c-live");
   Alcotest.(check bool) "c-dead fromJackProduced" false (cable_produced "c-dead")
 
+(* Query.keeperLateApprovalAttempts is an operator read. An Admin gets the
+   workspace's attempts, a Player is refused. *)
+let test_keeper_late_approval_attempts_query () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  Alcotest.(check bool)
+    "field_permissions declares Query.keeperLateApprovalAttempts as CanAdmin"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "keeperLateApprovalAttempts"
+         && perm = Masc_domain.CanAdmin)
+       Graphql_api.field_permissions);
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let listed =
+    exec_ok ~config ~caller:admin
+      "{ keeperLateApprovalAttempts { __typename ... on \
+       KeeperLateApprovalAttempts { attempts { consumeId } } } }"
+    |> member "data" |> member "keeperLateApprovalAttempts"
+  in
+  Alcotest.(check string)
+    "an Admin gets the attempts member" "KeeperLateApprovalAttempts"
+    (listed |> member "__typename" |> to_string);
+  Alcotest.(check int)
+    "a fresh store has no uncertain attempt" 0
+    (listed |> member "attempts" |> to_list |> List.length);
+  let player =
+    { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
+      Auth_gate.role = Masc_domain.Player }
+  in
+  let denied =
+    exec_ok ~config ~caller:player
+      "{ keeperLateApprovalAttempts { __typename } }"
+  in
+  Alcotest.(check bool)
+    "a Player is refused" true
+    (List.length (denied |> member "errors" |> to_list) >= 1)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -6213,6 +6252,10 @@ let () =
     ; ( "runtimeDefaults"
       , [ test_case "live snapshot parity without raising and player RBAC"
             `Quick test_runtime_defaults_query
+        ] )
+    ; ( "keeperLateApprovalAttempts"
+      , [ test_case "Admin lists the attempts and a Player is refused"
+            `Quick test_keeper_late_approval_attempts_query
         ] )
     ; ( "taskLoop"
       , [ test_case "enum variable WEEK/DAY/MONTH, snapshot metrics, and unreadable union"

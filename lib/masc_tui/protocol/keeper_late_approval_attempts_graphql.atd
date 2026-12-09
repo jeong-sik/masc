@@ -1,0 +1,41 @@
+(* TUI read model for GraphQL [Query.keeperLateApprovalAttempts].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_late_approval_attempts_graphql_query.ml] and
+   [keeper_late_approval_attempts_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type late_approval_attempt = {
+  consume_id <json name="consumeId"> : string;
+  keeper_name <json name="keeperName"> : string;
+  tool_name <json name="toolName"> : string;
+  args_fingerprint <json name="argsFingerprint"> : string;
+  consumed_at <json name="consumedAt"> : float;
+}
+
+type late_approval_attempts = {
+  attempts : late_approval_attempt list;
+}
+
+type late_approval_unavailable_reason = [
+  | CORRUPT_JOURNAL <json name="CORRUPT_JOURNAL">
+  | JOURNAL_UNAVAILABLE <json name="JOURNAL_UNAVAILABLE">
+] <ocaml repr="classic">
+
+type late_approval_unavailable = {
+  reason : late_approval_unavailable_reason;
+}
+
+type late_approval_result = [
+  | KeeperLateApprovalAttempts <json name="KeeperLateApprovalAttempts"> of late_approval_attempts
+  | KeeperLateApprovalUnavailable <json name="KeeperLateApprovalUnavailable"> of late_approval_unavailable
+] <ocaml repr="classic">
+
+type query_root = {
+  keeper_late_approval_attempts <json name="keeperLateApprovalAttempts"> : late_approval_result;
+}

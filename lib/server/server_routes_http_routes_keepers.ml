@@ -203,12 +203,6 @@ let add_routes ~sw ~clock router =
              Keeper_shutdown_reconciliation.handle_get state req reqd target)
            request reqd
        | None ->
-       if path = Server_dashboard_http_hitl_recover.uncertain_path then
-         Server_auth_gate_wrappers.with_token_permission_auth
-           ~permission:Server_dashboard_http_hitl_recover.permission
-           (fun state _actor req reqd -> Server_dashboard_http_hitl_recover.handle_uncertain_get state req reqd)
-           request reqd
-       else
        match Server_dashboard_http_keeper_child_content.route path with
        | Some route ->
          with_subpath_keeper_or_admin

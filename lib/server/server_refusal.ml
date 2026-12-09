@@ -162,7 +162,6 @@ module Code = struct
     | Approval_not_found
     | Journal_corrupt
     | Journal_unavailable
-    | Late_approval_journal_unavailable
     | Queue_unavailable
     | Rearmed_start_blocked
     | Status_conflict
@@ -499,7 +498,6 @@ module Code = struct
     | Approval_not_found -> "approval_not_found"
     | Journal_corrupt -> "journal_corrupt"
     | Journal_unavailable -> "journal_unavailable"
-    | Late_approval_journal_unavailable -> "late_approval_journal_unavailable"
     | Queue_unavailable -> "queue_unavailable"
     | Rearmed_start_blocked -> "rearmed_start_blocked"
     | Status_conflict -> "status_conflict"
@@ -815,7 +813,6 @@ module Code = struct
     | Rearmed_start_blocked | Status_conflict -> `Conflict
     | Journal_corrupt
     | Journal_unavailable
-    | Late_approval_journal_unavailable
     | Queue_unavailable -> `Service_unavailable
 
   let memory_cleanup_default_status : memory_cleanup -> Httpun.Status.t = function

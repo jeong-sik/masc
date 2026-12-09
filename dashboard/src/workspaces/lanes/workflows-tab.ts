@@ -2466,7 +2466,7 @@ function WorkflowsTabBoard(
       const groupCardCount = laneCountByGroup.get(g) ?? 1
       const isTeamFiltered = activeTeamFilter === g
       if (groupCardCount > 1 || isTeamFiltered) {
-        const chipLabel = `팀:${g} · ${groupCardCount}개 흐름`
+        const chipLabel = `그룹:${g} · ${groupCardCount}개 흐름`
         const lensSwitchHint = lens === 'all' || autoShowingAll ? '' : ' (전체 보기로 전환)'
         return html`
           <button
@@ -2476,8 +2476,8 @@ function WorkflowsTabBoard(
             data-tone=${isTeamFiltered ? 'info' : undefined}
             data-testid=${`lane-group-chip-${card.id}-${g}`}
             aria-pressed=${isTeamFiltered}
-            aria-label=${`${chipLabel} (${isTeamFiltered ? '전체 기준 · 필터 해제' : '전체 기준 · 같은 팀 모아 보기'})`}
-            title=${isTeamFiltered ? `${g} 팀 필터 해제 (전체 기준 ${groupCardCount}개 흐름)` : `전체 기준 ${g} 팀 흐름 ${groupCardCount}개 모아 보기${lensSwitchHint}`}
+            aria-label=${`${chipLabel} (${isTeamFiltered ? '전체 기준 · 필터 해제' : '전체 기준 · 같은 그룹 모아 보기'})`}
+            title=${isTeamFiltered ? `${g} 그룹 필터 해제 (전체 기준 ${groupCardCount}개 흐름)` : `전체 기준 ${g} 그룹 흐름 ${groupCardCount}개 모아 보기${lensSwitchHint}`}
             onClick=${() => {
               pendingScrollLaneRef.current = null
               if (isTeamFiltered) {
@@ -2493,7 +2493,7 @@ function WorkflowsTabBoard(
           </button>
         `
       }
-      return html`<span key=${g} className="ln-pill">팀:${g}</span>`
+      return html`<span key=${g} className="ln-pill">그룹:${g}</span>`
     })
 
   const renderHeadControl = (
@@ -2606,9 +2606,9 @@ function WorkflowsTabBoard(
           <dd>${archMeta.label} · ${tierLabel}</dd>
         </div>
         <div className="ln-spec-cell">
-          <dt>담당 · 팀</dt>
+          <dt>담당 · 그룹</dt>
           <dd className="tnum">
-            ${card.keepers.length}명${card.groups.length > 0 ? ` · ${card.groups.length}팀` : ''}
+            ${card.keepers.length}명${card.groups.length > 0 ? ` · ${card.groups.length}그룹` : ''}
           </dd>
         </div>
         <div className="ln-spec-cell ln-spec-cell--progress">
@@ -3285,14 +3285,14 @@ function WorkflowsTabBoard(
                 className="ln-pill ln-pill--interactive tnum"
                 data-tone="info"
                 data-testid="lanes-team-filter-clear"
-                aria-label=${`팀:${activeTeamFilter} 필터 해제`}
-                title=${`${activeTeamFilter} 팀 필터 해제`}
+                aria-label=${`그룹:${activeTeamFilter} 필터 해제`}
+                title=${`${activeTeamFilter} 그룹 필터 해제`}
                 onClick=${() => {
                   pendingScrollLaneRef.current = null
                   setTeamFilter(null)
                 }}
               >
-                팀:${activeTeamFilter} 필터<span aria-hidden="true"> ×</span>
+                그룹:${activeTeamFilter} 필터<span aria-hidden="true"> ×</span>
               </button>
             `}
             ${autoShowingAll && html`
@@ -3418,10 +3418,10 @@ function WorkflowsTabBoard(
                   <section
                     className="ln-zone ln-zone--primary"
                     data-testid="lanes-zone-primary"
-                    aria-label="주요 캠페인 · 팀 파이프라인 구획"
+                    aria-label="주요 캠페인 · 그룹 파이프라인 구획"
                   >
                     <header className="ln-zone-head">
-                      <span className="ln-zone-name">주요 캠페인 · 팀 파이프라인 구획</span>
+                      <span className="ln-zone-name">주요 캠페인 · 그룹 파이프라인 구획</span>
                       <span className="ln-zone-count tnum">${primaryLaneEntries.length}개 흐름</span>
                     </header>
                     <div className="ln-zone-list">

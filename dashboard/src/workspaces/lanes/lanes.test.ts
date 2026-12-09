@@ -474,7 +474,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(soloLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBeNull()
 
     const wkblLane = snap.lanes.find((l) => l.groups.includes('wkbl'))!
-    expect(wkblLane.title).toBe('wkbl 팀 흐름')
+    expect(wkblLane.title).toBe('wkbl 그룹 흐름')
     expect(wkblLane.keepers.map((k) => k.name)).toEqual(['wkbl-growth', 'wkbl-front', 'wkbl-web-leader'])
     const growthNode = wkblLane.keepers.find((k) => k.name === 'wkbl-growth')!
     const leaderNode = wkblLane.keepers.find((k) => k.name === 'wkbl-web-leader')!
@@ -923,7 +923,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(gWorkLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBe('ungrouped-lead')
 
     // Intra-group fan-out hub & dispatched workers stay in 3 distinct `code-review` cards,
-    // while non-hub `code-review` teammates still merge into `code-review 팀 흐름`.
+    // while non-hub `code-review` teammates still merge into `code-review 그룹 흐름`.
     const revCoordLane = laneOf('rev-coord')
     const revSisterLane = laneOf('rev-sister')
     const revBrotherLane = laneOf('rev-brother')
@@ -935,7 +935,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(revCoordLane.keepers[0]!.outboundDirectives.map((d) => d.toKeeper)).toEqual(['rev-brother', 'rev-sister'])
     expect(revSisterLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBe('rev-coord')
     expect(revBrotherLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBe('rev-coord')
-    expect(revTeamLane.title).toBe('code-review 팀 흐름')
+    expect(revTeamLane.title).toBe('code-review 그룹 흐름')
     expect(revTeamLane.keepers.map((k) => k.name).sort()).toEqual(['rev-mate-1', 'rev-mate-2'])
 
     // Intra-group fan-in callers & shared worker stay in 3 separate `ops` cards.
@@ -948,12 +948,12 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
       'ops-b',
     ])
 
-    // Cross-group fan-in/fan-out does not eject a sole team liaison from its own `<group> 팀 흐름`.
+    // Cross-group fan-in/fan-out does not eject a sole team liaison from its own `<group> 그룹 흐름`.
     expect(laneOf('fe-lead').id).toBe(laneOf('fe-dev').id)
-    expect(laneOf('fe-lead').title).toBe('frontend 팀 흐름')
+    expect(laneOf('fe-lead').title).toBe('frontend 그룹 흐름')
     expect(laneOf('be-lead').id).toBe(laneOf('be-dev').id)
     expect(laneOf('mob-lead').id).toBe(laneOf('mob-dev').id)
-    expect(laneOf('mob-lead').title).toBe('mobile 팀 흐름')
+    expect(laneOf('mob-lead').title).toBe('mobile 그룹 흐름')
 
     // External fan-out targeting >=2 distinct `qa` components still isolates them.
     expect(new Set([laneOf('ext-coord').id, laneOf('qa-1').id, laneOf('qa-2').id]).size).toBe(3)
@@ -1081,7 +1081,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(orderSnap.spotlight.find((s) => s.name === 'k-g-queued-overlap')?.statusKind).toBe('queued')
     expect(orderSnap.spotlight.find((s) => s.name === 'k-f-queued-only')?.statusKind).toBe('queued')
 
-    // 2. Disambiguate duplicate fallback `<group> 팀 흐름` titles both across two fallback
+    // 2. Disambiguate duplicate fallback `<group> 그룹 흐름` titles both across two fallback
     // team cards (stopped `runId === null` Add-on) and against a non-fallback Goal title.
     const stoppedDecl: LaneAddonDeclaration = {
       id: 'dup-mod',
@@ -1125,7 +1125,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
         makeKeeper('clash-b', { group: 'clash' }),
         makeKeeper('goal-owner'),
       ],
-      goals: [makeGoal('g-clash', 'clash 팀 흐름', 'Executing')],
+      goals: [makeGoal('g-clash', 'clash 그룹 흐름', 'Executing')],
       tasks: [
         makeTask('td-1', 'hub task', 'InProgress', 'dup-hub-target', null),
         makeTask('td-2', 'mate a task', 'InProgress', 'dup-mate-a', null),
@@ -1138,8 +1138,8 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     const dupSubLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'dup-hub-target'))!
     const dupTeamLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'dup-mate-a'))!
     expect(dupSubLane.id).not.toBe(dupTeamLane.id)
-    expect(dupSubLane.title).toBe('dup 팀 흐름 (dup-hub-target 외 1명)')
-    expect(dupTeamLane.title).toBe('dup 팀 흐름 (dup-mate-a 외 1명)')
+    expect(dupSubLane.title).toBe('dup 그룹 흐름 (dup-hub-target 외 1명)')
+    expect(dupTeamLane.title).toBe('dup 그룹 흐름 (dup-mate-a 외 1명)')
     expect(dupSubLane.titleSource).toBe('team_fallback')
     expect(dupTeamLane.titleSource).toBe('team_fallback')
     expect(dupSnap.spotlight.find((s) => s.name === 'dup-hub-target')?.laneTitle).toBe(dupSubLane.title)
@@ -1149,9 +1149,9 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     const clashTeamLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'clash-a'))!
     const extDirLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'ext-dir'))!
     const dupSoloLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'dup-solo'))!
-    expect(clashGoalLane.title).toBe('clash 팀 흐름')
+    expect(clashGoalLane.title).toBe('clash 그룹 흐름')
     expect(clashGoalLane.titleSource).toBe('goal')
-    expect(clashTeamLane.title).toBe('clash 팀 흐름 (clash-a 외 1명)')
+    expect(clashTeamLane.title).toBe('clash 그룹 흐름 (clash-a 외 1명)')
     expect(clashTeamLane.titleSource).toBe('team_fallback')
     expect(extDirLane.titleSource).toBe('keeper')
     expect(dupSoloLane.titleSource).toBe('schedule_title')
@@ -1846,7 +1846,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
       tasks: [makeTask('tg-1', 'ghost task', 'InProgress', 'ghost-owner', null)],
     })
     const squadLane = guardSnap.lanes.find((l) => l.groups.includes('squad'))!
-    expect(squadLane.title).toBe('squad 팀 흐름')
+    expect(squadLane.title).toBe('squad 그룹 흐름')
     expect(squadLane.keepers.map((k) => k.name)).toEqual(['mate-a', 'mate-b'])
     expect(squadLane.keepers.find((k) => k.name === 'mate-a')!.addonToolLinks).toEqual([])
     expect(guardSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'ghost-owner'))!.keepers[0]!.actorKind).toBe('unlisted_keeper')
@@ -3016,7 +3016,7 @@ describe('WorkflowsTab DOM integration', () => {
       if (url.startsWith('/graphql')) {
         return planningResponse({
           __typename: 'PlanningSnapshot',
-          goals: [jsonGoal('g-big', '대규모 팀 목표', 'EXECUTING')],
+          goals: [jsonGoal('g-big', '대규모 그룹 목표', 'EXECUTING')],
         })
       }
       if (url.startsWith('/api/v1/dashboard/execution')) {
@@ -3446,15 +3446,15 @@ describe('WorkflowsTab DOM integration', () => {
 
     // Single-card team `single` stays a static <span> (not an interactive chip button).
     expect(container.querySelector('[data-testid="lane-group-chip-lane:keeper:other-bot-single"]')).toBeNull()
-    const singlePill = Array.from(container.querySelectorAll('span.ln-pill')).find((el) => el.textContent?.trim() === '팀:single')
+    const singlePill = Array.from(container.querySelectorAll('span.ln-pill')).find((el) => el.textContent?.trim() === '그룹:single')
     expect(singlePill).toBeDefined()
 
     // Multi-card team chip displays count, aria-pressed="false", and WCAG Label-in-Name.
     const qaChip = container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement
-    expect(qaChip.textContent?.trim()).toBe('팀:qa · 2개 흐름')
+    expect(qaChip.textContent?.trim()).toBe('그룹:qa · 2개 흐름')
     expect(qaChip.getAttribute('aria-pressed')).toBe('false')
-    expect(qaChip.getAttribute('aria-label')).toContain('팀:qa · 2개 흐름')
-    expect(qaChip.getAttribute('aria-label')).toContain('전체 기준 · 같은 팀 모아 보기')
+    expect(qaChip.getAttribute('aria-label')).toContain('그룹:qa · 2개 흐름')
+    expect(qaChip.getAttribute('aria-label')).toContain('전체 기준 · 같은 그룹 모아 보기')
     expect(qaChip.getAttribute('title')).toContain('전체 기준')
     expect(qaChip.getAttribute('title')).toContain('(전체 보기로 전환)')
 
@@ -3477,7 +3477,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelector('[data-testid="lane-keeper-ext-coord"]')).toBeNull()
     const activeQaChip = container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement
     expect(activeQaChip.getAttribute('aria-pressed')).toBe('true')
-    expect(activeQaChip.getAttribute('aria-label')).toContain('팀:qa · 2개 흐름')
+    expect(activeQaChip.getAttribute('aria-label')).toContain('그룹:qa · 2개 흐름')
     expect(activeQaChip.getAttribute('aria-label')).toContain('전체 기준 · 필터 해제')
     expect(activeQaChip.getAttribute('title')).toContain('전체 기준 2개 흐름')
 
@@ -3487,7 +3487,7 @@ describe('WorkflowsTab DOM integration', () => {
     // Filter bar clear chip pronounces cleanly (decorative `×` is aria-hidden) and clears filter.
     const clearBtn = container.querySelector('[data-testid="lanes-team-filter-clear"]') as HTMLButtonElement
     expect(clearBtn).not.toBeNull()
-    expect(clearBtn.getAttribute('aria-label')).toBe('팀:qa 필터 해제')
+    expect(clearBtn.getAttribute('aria-label')).toBe('그룹:qa 필터 해제')
     await act(async () => {
       fireEvent.click(clearBtn)
     })

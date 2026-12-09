@@ -51,31 +51,6 @@ module For_testing : sig
       handles are present. Exposed because {!Eio_context} has no reset, so a
       test driving the real globals could reach these arms in only one order. *)
 
-  val resolved_timeout_s
-    :  turn_timeout_s:float option
-    -> override_s:float option
-    -> default_timeout_s:float
-    -> float option
-  (** Apply the already selected model's declaration without an ID lookup.
-      [override_s] (the preset group's declared deadline) wins when present.
-      An absent model declaration keeps [default_timeout_s]; a non-positive
-      declaration removes the model-idle bound. Admission remains separate. *)
-
-  val acp_run_deadline_s
-    :  turn_timeout_s:float option
-    -> override_s:float option
-    -> float option
-  (** The deadline of a whole ACP run. [override_s] wins when present;
-      otherwise a positive model declaration. ACP has no adapter default, so
-      an absent or non-positive declaration gives [None], an unbounded run. *)
-
-  val bounded_claude_probe_config
-    :  fallback_timeout_s:float
-    -> Runtime_claude_code.config
-    -> Runtime_claude_code.config
-  (** Keep Claude's login-only process bounded when its following model turn
-      explicitly declares no deadline. *)
-
   val claude_quota_standing
     :  Runtime_claude_code.quota_block
     -> Runtime_candidate_standing.observation
@@ -112,25 +87,14 @@ val run_panelist
     client transport success clears an observed exhaustion before the caller's
     output validation; provider-stated reset windows remain intact.
 
-    [timeout_s] is the preset group's declared deadline. When present it wins
-    over the selected model's declared turn timeout, because it is this request's
-    explicit statement while the runtime value is a default shared by every
-    consumer of that runtime. When absent the adapter uses the selected model's
-    declaration, falling back to its captured admission value only when that
-    declaration is absent. It does not move [admission_timeout_s], which bounds waiting for
-    admission rather than the answer, on the clients that have one.
-
-    On the Claude and Codex clients the turn timeout is the
-    longest silence allowed between stream messages, not a whole-turn limit:
-    a client that keeps streaming can continue until its terminal or owner
-    cancellation. On Codex the window is suspended while a tool
-    item runs, since the app-server may write nothing until it completes. The
-    same preset key on an Agent_core runtime is a whole-call deadline
-    ([body_timeout_s]). ACP requests have no silence window, so their
-    deadline bounds the whole run, from spawn to answer: [timeout_s] when
-    present, otherwise the selected model's declared turn timeout. ACP has
-    no adapter default: a model that declares none, or a non-positive value,
-    runs until the agent answers or exits.
+    [timeout_s] is the preset group's declared deadline. When present it
+    bounds the whole call, from spawn to answer, on every official client: the
+    call is cancelled when it passes and ends as that client's [Timeout]. The
+    same preset key on an Agent_core runtime is a whole-call deadline too
+    ([body_timeout_s]). When absent the call has no deadline after admission:
+    it ends on the client's answer, its exit, a cancel of the caller or a
+    protocol error. Admission stays bounded by the execution's [timeout_s] on
+    the clients that have one.
 
     [output_schema] is a JSON Schema the client holds its own answer to. The
     Claude and Codex clients each have a channel for one and the two are not
@@ -257,9 +221,8 @@ val run_with_images
   -> (response, failure) result
 (** Stateless official-client turn using the same admission, quota accounting,
     deadlines and output-schema channels as [run_panelist]. Candidate and quota
-    observations and the model-idle declaration belong to the supplied runtime
-    object, including across catalog reloads. A reload cannot replace a selected
-    declaration, its absence or its explicit unbounded value. An answer clears
+    observations belong to the supplied runtime object, including across
+    catalog reloads. An answer clears
     candidate evidence and undated quota before final
     usage callbacks and caller validation; dated provider resets survive. Typed
     Codex rate refusals mark only this candidate, never sibling quota or a new

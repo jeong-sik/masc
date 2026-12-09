@@ -74,38 +74,7 @@ let eio_context () =
    (keeper_claude_code_runtime.ml:224) so a panelist runs the same client the
    keeper would, minus the parts a panelist has no business using. *)
 
-(* The preset's explicit declaration wins over the selected model default.
-   Otherwise use that model's captured declaration, including absence and an
-   explicit unbounded value. Native admission remains independently bounded.
-   [override_s] has passed [Fusion_policy.valid_timeout_s] at config load. *)
-let resolved_timeout_s ~turn_timeout_s ~override_s ~default_timeout_s =
-  match override_s with
-  | Some _ as declared -> declared
-  | None ->
-    Runtime_inference.turn_timeout_s_of_declared ~default:default_timeout_s turn_timeout_s
-;;
-
-(* An ACP request has no silence window, so its deadline bounds the whole
-   run. The preset's declared deadline wins, and the selected model's
-   declaration applies when there is none, as it does for Claude Code and
-   Codex. ACP has no adapter default (Runtime_timeout_budget): a model that
-   declares nothing, or a non-positive value, leaves the run unbounded. *)
-let acp_run_deadline_s ~turn_timeout_s ~override_s =
-  match override_s, turn_timeout_s with
-  | (Some _ as declared), _ -> declared
-  | None, Some seconds when seconds > 0.0 -> Some seconds
-  | None, (Some _ | None) -> None
-;;
-
-let bounded_claude_probe_config ~fallback_timeout_s
-  (config : Runtime_claude_code.config)
-  =
-  match config.timeout_s with
-  | Some _ -> config
-  | None -> { config with timeout_s = Some fallback_timeout_s }
-;;
-
-let claude_config ~base_dir ~turn_timeout_s ~system_prompt ~override_s ~output_schema
+let claude_config ~base_dir ~system_prompt ~output_schema
   ~autocompact_window (execution : Runtime_execution.claude_code)
   : Runtime_claude_code.config
   =
@@ -115,15 +84,13 @@ let claude_config ~base_dir ~turn_timeout_s ~system_prompt ~override_s ~output_s
   ; native = Runtime_native_tools.claude_code_default
   ; system_prompt
   ; admission_timeout_s = execution.timeout_s
-  ; timeout_s =
-      resolved_timeout_s ~turn_timeout_s ~override_s ~default_timeout_s:execution.timeout_s
   ; output_schema
   ; autocompact_window
   ; git_author_environment = []
   }
 ;;
 
-let codex_config ~runtime ~system_prompt ~override_s ~output_schema
+let codex_config ~runtime ~system_prompt ~output_schema
   (execution : Runtime_execution.codex_app_server)
   : Runtime_codex_app_server.config
   =
@@ -134,9 +101,6 @@ let codex_config ~runtime ~system_prompt ~override_s ~output_schema
   ; native = Runtime_native_tools.codex_default
   ; developer_instructions = system_prompt
   ; admission_timeout_s = execution.timeout_s
-  ; timeout_s =
-      resolved_timeout_s ~turn_timeout_s:runtime.model.turn_timeout_s ~override_s
-        ~default_timeout_s:execution.timeout_s
   ; output_schema
   ; git_author_environment = []
   ; user_home = None
@@ -465,6 +429,19 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
   let mgr = (Posix_spawn_process_mgr.foreground_mgr ~clock
       ~grace_seconds:Process_eio.child_exit_grace_seconds) in
   let cwd = Eio.Path.(Eio.Stdenv.fs env / base_dir) in
+  (* The preset group's declared [timeout_s] bounds the whole call, spawn to
+     answer, as the caller that cancels it; [Fusion_policy.valid_timeout_s]
+     checked it at config load. Cancelling an ACP run sends session/cancel
+     and closes the client. Without a declaration the call ends on the
+     client's answer, its exit, a cancel of the caller or a protocol error. *)
+  let within_declared_deadline ~expired run =
+    match timeout_s with
+    | None -> run ()
+    | Some secs ->
+      (match Eio.Time.with_timeout clock secs (fun () -> Ok (run ())) with
+       | Ok result -> result
+       | Error `Timeout -> expired secs)
+  in
   match execution with
   | Runtime_execution.Agent_core _ ->
     (* Callers route Agent_core panelists through Fusion_agent_core. Reaching
@@ -490,22 +467,21 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
     | Error detail -> Error (Setup_failure detail)
     | Ok autocompact_window ->
     let config =
-      claude_config ~base_dir ~turn_timeout_s:runtime.model.turn_timeout_s
-        ~system_prompt ~override_s:timeout_s
+      claude_config ~base_dir ~system_prompt
         ~output_schema ~autocompact_window:(Some autocompact_window) execution
     in
-    let probe_config =
-      bounded_claude_probe_config
-        ~fallback_timeout_s:execution.timeout_s
-        config
-    in
+    within_declared_deadline
+      ~expired:(fun secs ->
+        claude_failed ~admission:false
+          (Runtime_claude_code.Timeout (Runtime_timeout_payload.of_seconds secs)))
+    @@ fun () ->
     (match
        Runtime_claude_code.probe_subscription
          ~mgr
          ~clock
          ~cwd
          ~account
-         probe_config
+         config
      with
      | Error error -> claude_failed ~admission:true error
      | Ok admitted_subscription ->
@@ -549,14 +525,25 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
      | Error refusal -> Error (Setup_failure (Runtime_account_access.refusal_to_string refusal))
      | Ok account ->
     let config =
-      codex_config ~runtime ~system_prompt ~override_s:timeout_s ~output_schema execution
+      codex_config ~runtime ~system_prompt ~output_schema execution
     in
     (* Fresh-thread totals are snapshots. A window fill replaces the vendor
        counter, so retain the last observed spend and ignore later reset totals. *)
     let observed_usage = ref Fusion_types.zero_usage in
     let counter_replaced = ref false in
+    (* Whether the complete [turn/start] write happened before a declared
+       deadline cancelled the call: the dispatch fence the client's own
+       [Timeout] carries. *)
+    let turn_written = ref false in
+    within_declared_deadline
+      ~expired:(fun seconds ->
+        codex_failed
+          (Runtime_codex_app_server.Timeout
+             (Runtime_timeout_payload.of_codex ~seconds ~turn_accepted:!turn_written)))
+    @@ fun () ->
     (match Runtime_codex_app_server.run_turn
        ~thread:Runtime_codex_app_server.Ephemeral
+       ~on_prompt_sent:(fun () -> turn_written := true)
        ?reasoning_effort:runtime.model.reasoning_effort
        ~on_stream_event:(function
          | Runtime_codex_app_server.Usage_reported {frame=Counted {thread_total; _}; _}
@@ -609,23 +596,11 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
         ?provider_effort:execution.effort
         ()
     in
-    (* The deadline bounds the whole run, from spawn to answer
-       ([acp_run_deadline_s]). Cancelling it sends session/cancel and closes
-       the client. *)
-    let within_run_deadline run =
-      match
-        acp_run_deadline_s ~turn_timeout_s:runtime.model.turn_timeout_s ~override_s:timeout_s
-      with
-      | None -> run ()
-      | Some secs ->
-        (match Eio.Time.with_timeout clock secs (fun () -> Ok (run ())) with
-         | Ok result -> result
-         | Error `Timeout ->
-           acp_failed
-             (Runtime_acp_client.Timeout
-                (Runtime_timeout_payload.of_acp ~stage:"fusion panelist" ~timeout_s:secs)))
-    in
-    within_run_deadline
+    within_declared_deadline
+      ~expired:(fun secs ->
+        acp_failed
+          (Runtime_acp_client.Timeout
+             (Runtime_timeout_payload.of_acp ~stage:"fusion panelist" ~timeout_s:secs)))
     @@ fun () ->
     Eio.Switch.run
     @@ fun sw ->
@@ -765,9 +740,6 @@ module For_testing = struct
      process-global Eio context, which has no reset. *)
   (* TEL-OK: alias of a pure function; no behaviour of its own. *)
   let missing_handle_detail = missing_handle_detail
-  let resolved_timeout_s = resolved_timeout_s
-  let acp_run_deadline_s = acp_run_deadline_s
-  let bounded_claude_probe_config = bounded_claude_probe_config
   let claude_usage = claude_usage
   let codex_usage = codex_usage
   let claude_quota_standing = claude_quota_standing

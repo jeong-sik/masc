@@ -514,9 +514,13 @@ cursor:
   - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2). 항목의 열쇠는 `(patch_id, cable_id, subject_key, actor)` 다. `actor` 는 봉투를 만든 Keeper 이고, 없으면 `null` 이다.
   - Sample & Hold 항목마다 마지막으로 보낸 깨우기(`sent_wakes`, 같은 §6.2). 깨운 Keeper 들과 봉투의 사건 id, 또는 그 깨우기가 기다리는 그룹 inbox 항목이다. 열쇠는 저장 값과 같다. 아직 기다리는지는 저장하지 않고 서버에서 읽는다(§7.14).
   - 그룹 inbox 항목마다 그 항목을 넣은 케이블 모두(패치, 케이블, 출발 잭). 같은 그룹에 같은 봉투가 여러 케이블로 오면 항목 하나에 모은다. 항목을 꺼내 깨울 때 같이 실린다.
-  - 그룹마다 지난 `all_idle` 뒤로 구성원을 깨운 ref(`group_woken_refs`). 그룹 케이블로 깨운 것과 inbox 항목을 받아 깨운 것이다. 종류와 id 마다 하나씩, 마지막 리비전으로 둔다. 그룹의 `all_idle` 봉투가 이것을 refs 로 싣고 비운다. 그래서 심판 Keeper 는 패널이 어느 Task 를 봤는지 안다. `all_idle` 의 출발 digest 는 refs 를 실어도 그 그룹의 진척이다.
+    - 모은 항목의 깨우는 때는 케이블 가운데 가장 급한 것이다(`now` → `at_tick` → `carry`). Keeper 하나를 같은 봉투로 깨우는 케이블을 하나로 합칠 때와 같다.
+    - 어느 케이블이든 보낸 쪽을 빼면(`exclude_actor`) 모은 항목도 보낸 쪽을 뺀다. 항목은 구성원 하나만 받으므로 모든 케이블의 규칙을 지킨다.
+    - 항목 id 는 저장하지 않는다. 그룹과 봉투의 사건 id 에서 매번 읽는다.
+  - 그룹마다 지난 `all_idle` 뒤로 구성원을 깨운 Task·Goal ref(`group_woken_refs`). 그룹 케이블로 깨운 것과 inbox 항목을 받아 깨운 것이다. 판정·글 같은 다른 ref 는 두지 않는다. 종류와 id 마다 하나씩, 마지막 리비전으로 둔다. 그룹의 `all_idle` 봉투가 이것을 refs 로 싣고 비운다. `all_idle` 의 출발 digest 는 refs 를 실어도 그 그룹의 진척이다.
+  - 깨우기 글은 봉투가 실은 Task·Goal 의 id 를 적는다(`Work: task task-2, goal g-1.`). 그래서 심판 Keeper 는 패치를 몰라도 패널이 어느 일을 봤는지 안다.
 - 깨움 효과(`Wake_keeper`)는 그 깨움을 만든 케이블 모두(패치, 케이블, 출발 잭)를 싣는다(사용자 결정 2026-12-09). 한 번의 라우팅이 같은 Keeper 를 같은 봉투로 여러 케이블에서 깨우면 효과 하나로 합친다. 출발 잭은 봉투의 `source` 와 다를 수 있다. `group:builders.out.task_submitted` 케이블은 `domain:tasks` 가 낸 구성원의 제출을 싣는다.
-- 엔진이 만드는 id(그룹 inbox 항목, Join 해제, 막힘 알림)는 내용에서 읽는다. inbox 항목 id 는 (그룹, 사건 id)에서 나온다. 상태 파일을 지워도 앞서 낸 id 를 다시 내지 않는다.
+- 엔진이 만드는 id(그룹 inbox 항목, Join 해제, 막힘 알림)는 내용에서 읽는다. 상태 파일을 지워도 앞서 낸 id 를 다시 내지 않는다. 막힘 알림 id 는 그 막힘을 일으킨 사건마다 다르다.
 - v3 에 두지 않는 것(2026-12-09 결정):
   - Goal 원장 cursor 와 Goal 마다 사람이 낸 마지막 단계 행의 `event_id`. Goal 생산자가 자기 파일에 둔다(§7.3). 엔진 라이브러리는 Goal·Keeper 를 모른다.
   - 라우팅이 만들고 아직 보내지 않은 효과. 라우팅한 뒤 효과를 보내기 전에 서버가 죽으면 그 깨우기는 사라진다. v3 앞에도 있던 틈이다.
@@ -676,6 +680,8 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 - 채팅 턴은 기다림을 끝내지 않는다. 그 깨우기를 batch 에 실은 턴만 가져간다. 그래서 다른 턴이 먼저 돌았다고 `at_tick` 깨우기보다 `out.stalled` 가 먼저 울리지 않는다.
 - 운영자가 큐에서 깨우기를 취소하거나 옮기면 「가져감」으로 읽는다. 일찍 끝난 셈이라 손해는 많아야 깨우기 하나가 더 가는 것이다. 지운 뒤 처음 전하면 `pending` 이 다시 켜지고, 그다음 도착은 합쳐진다.
 - 깨우기의 schedule id 는 Keeper 와 봉투의 사건 id 에서 나온다(`Patchbay_wake_fate.schedule_id`). 그래서 보낸 깨우기를 저장할 때 schedule id 를 따로 두지 않는다.
-  - 같은 id 의 schedule 이 이미 있으면 보내지 않고 오류 로그를 남긴다. 끝난 schedule 은 원장에 `[schedule.terminal_retention_days]`(기본 7일) 동안 남는다.
-  - 이 경우는 둘이다. 그 구성원의 앞선 깨우기가 턴 없이 끝나 원장에 남아 있는데, 같은 봉투의 그룹 inbox 항목이 그 구성원에게 갈 때. 그리고 재시작 뒤 같은 id 로 다시 온 add-on 신호가, 그 사이 케이블 값이 바뀐 뒤 다시 라우팅될 때.
+  - 같은 id 의 schedule 이 이미 있으면 그 Keeper 가 같은 봉투로 앞서 받은 깨우기다. 새 깨우기는 보내지 않는다. 끝난 schedule 은 원장에 `[schedule.terminal_retention_days]`(기본 7일) 동안 남는다.
+  - 이런 일은 앞선 패스에서 생긴다. 앞선 깨우기가 턴 없이 끝난 구성원에게 같은 봉투의 그룹 inbox 항목이 갈 때다. 또 재시작 뒤 같은 id 로 다시 온 add-on 신호가, 그 사이 케이블 값이 바뀐 뒤 다시 라우팅될 때다.
+  - 로그는 앞선 깨우기의 운명을 따른다. 기다리거나 가져갔으면 같은 깨우기라 debug 로그만 남긴다. 턴 없이 끝났으면(실패·취소·만료) 다시 보내지 않고 info 로그를 남긴다. 그 운명은 원장 행에 그대로 남는다. 원장을 읽지 못하거나 그 행이 없을 때만 error 로그다.
+  - 패치베이는 실패한 깨우기를 다시 보내지 않는다(main 과 같다).
 - 진척을 넣을 때는 `(Keeper, 종류, ref id)` 의 마지막 내용 digest 와 견준다. 그 결과를 `progress_of` 에 넣어 셀지 정한다.

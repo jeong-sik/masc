@@ -148,6 +148,7 @@ let trigger_fact_of_string raw =
       Option.map
         (fun phase -> Goal_phase_changed phase)
         (goal_phase_of_string phase)
+  | "goal_criterion_reviewed", None -> Some Goal_criterion_reviewed
   | "verification_verdict", Some verdict ->
       Option.map
         (fun verdict -> Verification_verdict { verdict; producer = None })

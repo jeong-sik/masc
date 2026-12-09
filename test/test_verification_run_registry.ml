@@ -48,7 +48,7 @@ let register t ~verification_id ~started_at =
     ~verification_id
     ~task_id:"task-136"
     ~producer:"keeper-gamma-agent"
-    ~authority_kind:"system_llm_agent"
+    ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~authority_actor:("system-llm-agent-" ^ verification_id)
     ~started_at
 ;;
@@ -308,7 +308,7 @@ let test_retry_replaces_the_prior_attempt () =
     ~task_id:"task-136"
     ~producer:"keeper-gamma-agent"
     ~authority_actor:"system-llm-agent-second"
-    ~authority_kind:"system_llm_agent"
+    ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
     ~started_at:20.0;
   check int "one row per verification" 1 (List.length (R.list_runs t));
   match R.get t ~verification_id:"vrf-retry" with
@@ -538,7 +538,7 @@ let publication_ok = function
 
 let publication_row verification_id : R.run =
   { verification_id; task_id="task-136"; producer="keeper-gamma-agent"
-  ; authority_kind="system_llm_agent"
+  ; authority_kind=Masc.Verification_run_registry.System_llm_agent_kind
   ; authority_actor="system-llm-agent-" ^ verification_id
   ; started_at=10.0
   ; status=R.Completed

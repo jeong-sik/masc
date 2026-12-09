@@ -159,7 +159,7 @@ let test_snapshot_names_every_lane_and_keeps_observed_truth () =
     [ { verification_id = "verify-1"
       ; task_id = "task-1"
       ; producer = "keeper-test"
-      ; authority_kind = "completion"
+      ; authority_kind = Verification.Human_operator_kind
       ; authority_actor = "operator"
       ; started_at = 70.
       ; status =
@@ -347,7 +347,7 @@ let test_no_verdict_is_failed_and_unmeasured_elapsed_skips_p50 () =
     [ { verification_id = "verify-exhausted"
       ; task_id = "task-2"
       ; producer = "keeper-test"
-      ; authority_kind = "completion"
+      ; authority_kind = Verification.Human_operator_kind
       ; authority_actor = "operator"
       ; started_at = 70.
       ; status =
@@ -611,7 +611,7 @@ let task_verification_run ~verification_id ~started_at : Verification.run =
   { verification_id
   ; task_id = "task-9"
   ; producer = "keeper-test"
-  ; authority_kind = "system_llm"
+  ; authority_kind = Verification.System_llm_agent_kind
   ; authority_actor = verifier_lane_id
   ; started_at
   ; status =

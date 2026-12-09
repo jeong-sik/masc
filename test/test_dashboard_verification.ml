@@ -1259,7 +1259,7 @@ let test_review_observation_refreshes_without_changing_the_submission () =
     let state () = Yojson.Safe.Util.(member "state" (observation ()) |> to_string) in
     Alcotest.(check string) "no attempt observed" "unobserved" (state ());
     Masc.Verification_run_registry.register_running registry ~verification_id:request.id
-      ~task_id:request.task_id ~producer:request.worker ~authority_kind:"system_llm_agent"
+      ~task_id:request.task_id ~producer:request.worker ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
       ~authority_actor:"verifier_exact" ~started_at:1.;
     Alcotest.(check string) "fresh running observation" "running" (state ());
     Masc.Verification_run_registry.mark_completed registry ~verification_id:request.id

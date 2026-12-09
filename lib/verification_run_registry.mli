@@ -60,11 +60,25 @@ type run_status =
               wake does not reconstruct the original model's lookup history. *)
       }
 
+type authority_kind =
+  | Human_operator_kind
+  | System_llm_agent_kind
+
+val authority_kind_to_string : authority_kind -> string
+(** The persisted label, spelled by the domain completion-authority encoder. *)
+
+val authority_kind_of_string : string -> (authority_kind, string) result
+(** Strict decoder over [authority_kind_to_string]; an unknown label is an
+    [Error], never a default kind. *)
+
+val authority_kind_of_completion_authority :
+  Masc_domain.completion_authority -> authority_kind
+
 type run =
   { verification_id : string
   ; task_id : string
   ; producer : string
-  ; authority_kind : string
+  ; authority_kind : authority_kind
   ; authority_actor : string
   ; started_at : float (** Host attempt start, including a reconciliation wake. *)
   ; status : run_status
@@ -80,7 +94,7 @@ val register_running
   -> verification_id:string
   -> task_id:string
   -> producer:string
-  -> authority_kind:string
+  -> authority_kind:authority_kind
   -> authority_actor:string
   -> started_at:float
   -> unit

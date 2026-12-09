@@ -1048,7 +1048,7 @@ let test_relay_connections_nonempty_e2e () =
   let vr_reg = Vrr.global () in
   let reg_vr id started_at =
     Vrr.register_running vr_reg ~verification_id:id ~task_id:("task-" ^ id)
-      ~producer:"keeper-relay" ~authority_kind:"system_llm_agent"
+      ~producer:"keeper-relay" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
       ~authority_actor:"verifier-relay" ~started_at
   in
   reg_vr "relay-vr-1" 1800000100.0;

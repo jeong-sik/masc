@@ -288,7 +288,7 @@ let retained_run_detail_json run =
                ~subject_key:"task_id"
                ~subject_id:run.task_id
                [ "producer", `String run.producer
-               ; "authority_kind", `String run.authority_kind
+               ; "authority_kind", `String (Verification_run_registry.authority_kind_to_string run.authority_kind)
                ; "authority_actor", `String run.authority_actor
                ] ) ]
        @ output)

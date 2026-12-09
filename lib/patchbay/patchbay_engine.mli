@@ -13,9 +13,21 @@ type member_status =
   | Member_idle
   | Member_busy
 
+(** Whether a roster's [members] are every member of its group. *)
+type roster_reading =
+  | Every_member_read
+  | Members_unread of string
+      (** Something that names the group's members could not be read: the
+          group file, or a Keeper's declaration. A member may be missing
+          from [members], so no one can say the group has no member that
+          can take an item. *)
+
+(** A group a Keeper declaration names, with the members that could be read.
+    A group the rosters do not list has no group file, so no members. *)
 type group_roster = {
   group_id : Patchbay_first_class.slug;
   members : (string * member_status) list;
+  reading : roster_reading;
 }
 
 (** A cable an effect came from. *)
@@ -139,6 +151,19 @@ val group_inbox :
     of [group_id]. *)
 
 val inbox_item_id : group_id:Patchbay_first_class.slug -> event_id:string -> string
+
+val with_unlisted_inbox_groups :
+  reason:string -> group_roster list -> state -> group_roster list
+(** [rosters] and, for every group whose inbox holds an item but that
+    [rosters] does not list, a roster with no member read for [reason]. For
+    when the group listing itself could not be read: a group left out is then
+    not known to be gone. *)
+
+val waiting_on_unread_rosters :
+  rosters:group_roster list -> state -> (Patchbay_first_class.slug * string) list
+(** The groups whose inbox holds an item and whose members could not all be
+    read, with why. Their items stay: the engine drops an item no member can
+    take only when it read every member. *)
 (** The id of the item [group_id] holds for the envelope [event_id]. It is
     read from the two each time and the state file does not keep it, so no
     item can carry another item's id, and a state that lost its items cannot

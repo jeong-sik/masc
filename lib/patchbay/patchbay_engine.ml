@@ -2,9 +2,14 @@ type member_status =
   | Member_idle
   | Member_busy
 
+type roster_reading =
+  | Every_member_read
+  | Members_unread of string
+
 type group_roster = {
   group_id : Patchbay_first_class.slug;
   members : (string * member_status) list;
+  reading : roster_reading;
 }
 
 type cable_source = {
@@ -399,15 +404,22 @@ let dedup_roster_members members =
   in
   loop [] [] members
 
+let listed_roster rosters group_id =
+  List.find_opt
+    (fun (r : group_roster) -> Patchbay_first_class.equal_slug r.group_id group_id)
+    rosters
+
 let find_roster rosters group_id =
-  match
-    List.find_opt
-      (fun (r : group_roster) ->
-        Patchbay_first_class.equal_slug r.group_id group_id)
-      rosters
-  with
+  match listed_roster rosters group_id with
   | Some r -> dedup_roster_members r.members
   | None -> []
+
+(* How [group_id]'s members were read. A group the rosters do not list has no
+   group file, so it has no members. *)
+let roster_reading rosters group_id =
+  match listed_roster rosters group_id with
+  | Some r -> r.reading
+  | None -> Every_member_read
 
 (* An item some member of its group can take: one that does not leave that
    member out. A member busy now takes it at its idle drain. *)
@@ -423,28 +435,56 @@ let someone_can_take ~members (item : group_inbox_item) =
    wake waiting on it would hold its cable: the group was deleted, its
    members all left, or the only members left are the one the item leaves
    out. Such an item leaves the inbox, and so do the wait and the value of
-   every cable that waited on it (RFC §7.8). *)
+   every cable that waited on it (RFC §7.8). Only a group whose members were
+   all read can be said to have no such member: while one could not be read,
+   the items wait. *)
 let drop_items_no_member_can_take ~rosters st =
   Group_map.fold
     (fun gid items st ->
-      let members = List.map fst (find_roster rosters gid) in
-      match List.partition (someone_can_take ~members) items with
-      | _, [] -> st
-      | kept, (_ :: _ as dropped) ->
-          {
-            st with
-            guard =
-              List.fold_left
-                (fun guard (item : group_inbox_item) ->
-                  Patchbay_wake_guard.inbox_dropped guard ~group_id:gid
-                    ~event_id:item.envelope.event_id)
-                st.guard dropped;
-            group_inboxes =
-              (match kept with
-              | [] -> Group_map.remove gid st.group_inboxes
-              | _ :: _ -> Group_map.add gid kept st.group_inboxes);
-          })
+      match roster_reading rosters gid with
+      | Members_unread _ -> st
+      | Every_member_read -> (
+          let members = List.map fst (find_roster rosters gid) in
+          match List.partition (someone_can_take ~members) items with
+          | _, [] -> st
+          | kept, (_ :: _ as dropped) ->
+              {
+                st with
+                guard =
+                  List.fold_left
+                    (fun guard (item : group_inbox_item) ->
+                      Patchbay_wake_guard.inbox_dropped guard ~group_id:gid
+                        ~event_id:item.envelope.event_id)
+                    st.guard dropped;
+                group_inboxes =
+                  (match kept with
+                  | [] -> Group_map.remove gid st.group_inboxes
+                  | _ :: _ -> Group_map.add gid kept st.group_inboxes);
+              }))
     st.group_inboxes st
+
+let with_unlisted_inbox_groups ~reason rosters st =
+  rosters
+  @ List.rev
+      (Group_map.fold
+         (fun gid _ acc ->
+           match listed_roster rosters gid with
+           | Some _ -> acc
+           | None ->
+               { group_id = gid; members = []; reading = Members_unread reason }
+               :: acc)
+         st.group_inboxes [])
+
+let waiting_on_unread_rosters ~rosters st =
+  List.rev
+    (Group_map.fold
+       (fun gid items acc ->
+         match (items, roster_reading rosters gid) with
+         | _ :: _, Members_unread reason -> (gid, reason) :: acc
+         | [], (Every_member_read | Members_unread _)
+         | _ :: _, Every_member_read ->
+             acc)
+       st.group_inboxes [])
 
 let groups_of_keeper rosters keeper_name =
   let rec loop seen acc = function
@@ -1321,10 +1361,16 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
           match cable.to_jack.port with
           (* No member can take the envelope: deliver nothing, as a broadcast
              with no eligible member does. An item queued for nobody would
-             wait for a member that does not exist and hold its cable. *)
+             wait for a member that does not exist and hold its cable. When
+             a member could not be read, it may be one that can: the item is
+             queued and waits. *)
           | Patchbay_first_class.In_group_dispatch_one
           | Patchbay_first_class.In_group_route_owner
-            when eligible = [] ->
+            when eligible = []
+                 &&
+                 match roster_reading rosters gid with
+                 | Every_member_read -> true
+                 | Members_unread _ -> false ->
               (st, [])
           | Patchbay_first_class.In_group_dispatch_one ->
               deliver_to_group st dispatch_one

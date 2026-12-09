@@ -414,7 +414,7 @@ wake = "now"
 |}
   in
   let rosters : Patchbay_engine.group_roster list =
-    [ { group_id = slug "reviewers"; members = [ ("r1", Patchbay_engine.Member_busy) ] } ]
+    [ { group_id = slug "reviewers"; members = [ ("r1", Patchbay_engine.Member_busy) ]; reading = Patchbay_engine.Every_member_read } ]
   in
   let ids effects =
     List.filter_map
@@ -542,6 +542,7 @@ wake = "now"
         group_id = ops;
         members =
           [ ("o1", Patchbay_engine.Member_idle); ("o2", Patchbay_engine.Member_idle) ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -793,6 +794,7 @@ let test_all_idle_compares_the_group_progress () =
         group_id = builders;
         members =
           [ ("m1", Patchbay_engine.Member_idle); ("m2", Patchbay_engine.Member_idle) ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -831,7 +833,7 @@ wake = "now"
 let test_all_idle_carries_what_the_members_were_woken_for () =
   let panel = slug "panel" in
   let roster status : Patchbay_engine.group_roster list =
-    [ { group_id = panel; members = [ ("p1", status); ("p2", status) ] } ]
+    [ { group_id = panel; members = [ ("p1", status); ("p2", status) ]; reading = Patchbay_engine.Every_member_read } ]
   in
   let patch =
     parse_patch ~id:"panel-judge"
@@ -959,6 +961,7 @@ let test_all_idle_with_new_refs_and_no_progress_stalls () =
         group_id = builders;
         members =
           [ ("m1", Patchbay_engine.Member_busy); ("m2", Patchbay_engine.Member_busy) ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -1015,7 +1018,7 @@ wake = "now"
 let test_all_idle_carries_the_revision_routed_last () =
   let panel = slug "panel" in
   let roster status : Patchbay_engine.group_roster list =
-    [ { group_id = panel; members = [ ("p1", status); ("p2", status) ] } ]
+    [ { group_id = panel; members = [ ("p1", status); ("p2", status) ]; reading = Patchbay_engine.Every_member_read } ]
   in
   let patch =
     parse_patch ~id:"panel-last"
@@ -1110,7 +1113,7 @@ wake = "now"
 let test_a_queued_wake_waits_on_the_member_who_takes_it () =
   let reviewers = slug "reviewers" in
   let roster status : Patchbay_engine.group_roster list =
-    [ { group_id = reviewers; members = [ ("r1", status); ("r2", status) ] } ]
+    [ { group_id = reviewers; members = [ ("r1", status); ("r2", status) ]; reading = Patchbay_engine.Every_member_read } ]
   in
   let patch =
     parse_patch ~id:"queued"
@@ -1168,6 +1171,7 @@ let busy_reviewers ~world =
         group_id = reviewers;
         members =
           [ ("r1", Patchbay_engine.Member_busy); ("r2", Patchbay_engine.Member_busy) ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -1311,6 +1315,7 @@ let test_an_item_leaves_the_sender_out_when_any_cable_does () =
         group_id = reviewers;
         members =
           [ ("k", Patchbay_engine.Member_busy); ("r", Patchbay_engine.Member_busy) ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in

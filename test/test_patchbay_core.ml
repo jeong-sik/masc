@@ -1650,8 +1650,8 @@ wake = "now"
   in
   let rosters : Patchbay_engine.group_roster list =
     [
-      { group_id = builders; members = [ ("m1", Patchbay_engine.Member_busy) ] };
-      { group_id = reviewers; members = [ ("r1", Patchbay_engine.Member_busy) ] };
+      { group_id = builders; members = [ ("m1", Patchbay_engine.Member_busy) ]; reading = Patchbay_engine.Every_member_read };
+      { group_id = reviewers; members = [ ("r1", Patchbay_engine.Member_busy) ]; reading = Patchbay_engine.Every_member_read };
     ]
   in
   let env : Patchbay_signal.trigger_envelope =
@@ -1761,6 +1761,7 @@ exclude_actor = true
             ("r2", Patchbay_engine.Member_idle);
             ("r3", Patchbay_engine.Member_idle);
           ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -1806,6 +1807,7 @@ exclude_actor = true
             ("r2", Patchbay_engine.Member_busy);
             ("r3", Patchbay_engine.Member_busy);
           ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -1911,6 +1913,7 @@ exclude_actor = true
             ("b1", Patchbay_engine.Member_idle);
             ("b2", Patchbay_engine.Member_busy);
           ];
+        reading = Patchbay_engine.Every_member_read;
       };
       {
         group_id = planners;
@@ -1920,6 +1923,7 @@ exclude_actor = true
             ("p2", Patchbay_engine.Member_busy);
             ("p3", Patchbay_engine.Member_idle);
           ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -1987,7 +1991,7 @@ exclude_actor = true
     "quorum prefers idle p1, p3" [ "p1"; "p3" ] (woke_keepers fx_q);
   (* Quorum:2 understaffed when roster has only 1 eligible member *)
   let small_roster : Patchbay_engine.group_roster list =
-    [ { group_id = planners; members = [ ("p1", Patchbay_engine.Member_idle) ] } ]
+    [ { group_id = planners; members = [ ("p1", Patchbay_engine.Member_idle) ]; reading = Patchbay_engine.Every_member_read } ]
   in
   let q_env2 = { q_env with event_id = "q2"; subject_key = "qt-2" } in
   let st5, fx_under =
@@ -2016,6 +2020,7 @@ exclude_actor = true
             ("p1", Patchbay_engine.Member_idle);
             ("p1", Patchbay_engine.Member_idle);
           ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -2077,10 +2082,12 @@ exclude_actor = false
       {
         group_id = reviewers;
         members = [ ("rev-1", Patchbay_engine.Member_idle) ];
+        reading = Patchbay_engine.Every_member_read;
       };
       {
         group_id = architects;
         members = [ ("arch-1", Patchbay_engine.Member_idle) ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -2520,10 +2527,12 @@ exclude_actor = false
       {
         group_id = reviewers;
         members = [ ("rev-1", Patchbay_engine.Member_idle) ];
+        reading = Patchbay_engine.Every_member_read;
       };
       {
         group_id = architects;
         members = [ ("arch-1", Patchbay_engine.Member_idle) ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -2532,10 +2541,12 @@ exclude_actor = false
       {
         group_id = reviewers;
         members = [ ("rev-1", Patchbay_engine.Member_busy) ];
+        reading = Patchbay_engine.Every_member_read;
       };
       {
         group_id = architects;
         members = [ ("arch-1", Patchbay_engine.Member_idle) ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -3511,7 +3522,7 @@ wake = "now"
   (* 1. Closed gate + filtered-out + excluded actor do NOT record activity;
         patch_b.c-direct records None timestamp when ~now_unix is omitted. *)
   let rosters_busy : Patchbay_engine.group_roster list =
-    [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
+    [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ]; reading = Patchbay_engine.Every_member_read } ]
   in
   let st1, _ =
     step_no_turns ~patches:[ patch_a; patch_b ]
@@ -3758,7 +3769,7 @@ wake = "now"
   let eval_gate _ = true in
   let owner_of_subject ~subject_key:_ = None in
   let rosters_busy : Patchbay_engine.group_roster list =
-    [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
+    [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ]; reading = Patchbay_engine.Every_member_read } ]
   in
   let env_r1 : Patchbay_signal.trigger_envelope =
     {
@@ -4095,7 +4106,7 @@ let test_first_class_modules_parse_route_and_persist () =
   let eval_gate _ = true in
   let owner_of_subject ~subject_key:_ = None in
   let busy : Patchbay_engine.group_roster list =
-    [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
+    [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ]; reading = Patchbay_engine.Every_member_read } ]
   in
   let deliberations fx =
     List.filter_map
@@ -4374,6 +4385,7 @@ let test_heard_at_address_sets_and_wake_deduplication () =
             ("alice", Patchbay_engine.Member_idle);
             ("bob", Patchbay_engine.Member_idle);
           ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in
@@ -4585,7 +4597,7 @@ wake = "now"
     (woke_keepers fx3);
   (* JSON round-trip with producer on queued verdict envelope *)
   let busy_rosters : Patchbay_engine.group_roster list =
-    [ { group_id = builders; members = [ ("bob", Patchbay_engine.Member_busy) ] } ]
+    [ { group_id = builders; members = [ ("bob", Patchbay_engine.Member_busy) ]; reading = Patchbay_engine.Every_member_read } ]
   in
   let q_patch =
     must_parse_patch ~id:"q-verdict"
@@ -5036,7 +5048,7 @@ let test_every_queued_fact_survives_the_state_file () =
     }
   in
   let rosters : Patchbay_engine.group_roster list =
-    [ { group_id = workers; members = [ ("w1", Patchbay_engine.Member_busy) ] } ]
+    [ { group_id = workers; members = [ ("w1", Patchbay_engine.Member_busy) ]; reading = Patchbay_engine.Every_member_read } ]
   in
   let state, _ =
     List.fold_left
@@ -5200,7 +5212,7 @@ let test_engine_stall_comes_from_the_target_once () =
     ]
   in
   let rosters : Patchbay_engine.group_roster list =
-    [ { group_id = rev; members = [ ("rev-1", Patchbay_engine.Member_idle) ] } ]
+    [ { group_id = rev; members = [ ("rev-1", Patchbay_engine.Member_idle) ]; reading = Patchbay_engine.Every_member_read } ]
   in
   let st1, fx1 =
     audit_step ~rosters ~world patches Patchbay_engine.empty_state

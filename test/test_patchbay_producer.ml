@@ -192,7 +192,7 @@ let patch : Patchbay_toml.patch_doc =
   }
 
 let rosters : Patchbay_engine.group_roster list =
-  [ { group_id = slug "g"; members = [ ("k", Patchbay_engine.Member_idle) ] } ]
+  [ { group_id = slug "g"; members = [ ("k", Patchbay_engine.Member_idle) ]; reading = Patchbay_engine.Every_member_read } ]
 
 (* The cables that woke the listener for [producer]'s envelope, each with the
    jack it starts from. The listener is woken once per envelope, with every

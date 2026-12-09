@@ -72,12 +72,14 @@ let idle_roster group members : Patchbay_engine.group_roster =
   {
     group_id = group;
     members = List.map (fun m -> (m, Patchbay_engine.Member_idle)) members;
+    reading = Patchbay_engine.Every_member_read;
   }
 
 let busy_roster group members : Patchbay_engine.group_roster =
   {
     group_id = group;
     members = List.map (fun m -> (m, Patchbay_engine.Member_busy)) members;
+    reading = Patchbay_engine.Every_member_read;
   }
 
 let tool_succeeded ~n =
@@ -649,7 +651,7 @@ let drain ~world ?(rosters = []) ~group_id ~keeper_name st =
   (st', drained)
 
 let roster group members : Patchbay_engine.group_roster =
-  { group_id = group; members }
+  { group_id = group; members; reading = Patchbay_engine.Every_member_read }
 
 let submitted_by ~n ~task ~actor =
   produced
@@ -1546,6 +1548,62 @@ wake = "now"
   Alcotest.check names "a new r's first close is not a stall" [] (stalls fx5);
   Alcotest.check names "it wakes the new r" [ "r" ] (woke fx5)
 
+(* §7.8: an item waits while its group's members cannot all be read. A
+   group file that does not read, or a group listing that does not, says
+   nothing about who could take the item: it neither leaves the inbox nor
+   takes its cable's wait with it, and a new submit is queued, not dropped.
+   Once the members read again, a member takes the first item. *)
+let test_an_item_waits_while_its_members_cannot_be_read () =
+  let g = slug "g" in
+  let patch = review_patch ~exclude_actor:false in
+  let world = wake_world () in
+  let unread : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = g;
+        members = [];
+        reading = Patchbay_engine.Members_unread "its group file: invalid TOML";
+      };
+    ]
+  in
+  let st1, _ =
+    stepper ~world ~rosters:[ busy_roster g [ "a" ] ] patch
+      Patchbay_engine.empty_state
+      (task_submitted ~n:1 ~task:"task-1" ())
+  in
+  Alcotest.(check int) "the submit waits in g" 1 (List.length (inbox_ids st1 g));
+  Alcotest.(check (list (pair string string)))
+    "the engine names the group whose items wait unread"
+    [ ("g", "its group file: invalid TOML") ]
+    (List.map
+       (fun (gid, reason) -> (Patchbay_first_class.slug_to_string gid, reason))
+       (Patchbay_engine.waiting_on_unread_rosters ~rosters:unread st1));
+  let st2, fx2 =
+    stepper ~world ~rosters:unread patch st1
+      (task_submitted ~n:2 ~task:"task-2" ())
+  in
+  Alcotest.check names "no one is woken" [] (woke fx2);
+  Alcotest.(check int) "the first item stays and the second is queued" 2
+    (List.length (inbox_ids st2 g));
+  Alcotest.check names "both cables still wait"
+    [ "review/submit-to-review/task-1"; "review/submit-to-review/task-2" ]
+    (sent_keys st2);
+  let unlisted =
+    Patchbay_engine.with_unlisted_inbox_groups ~reason:"the group listing: EACCES"
+      [] st2
+  in
+  let st3, _ =
+    stepper ~world ~rosters:unlisted patch st2
+      (task_submitted ~n:3 ~task:"task-3" ())
+  in
+  Alcotest.(check int) "with the listing unread, the items stay too" 3
+    (List.length (inbox_ids st3 g));
+  let _, fx4 =
+    drain ~world ~rosters:[ idle_roster g [ "a" ] ] ~group_id:g ~keeper_name:"a"
+      st3
+  in
+  Alcotest.check names "read again, a takes the first item" [ "a" ] (woke fx4)
+
 let () =
   Alcotest.run "patchbay_pending_wake"
     [
@@ -1566,6 +1624,9 @@ let () =
             test_a_keeper_that_moved_groups_still_holds_its_wake;
           Alcotest.test_case "a deleted Task and Keeper leave no rows" `Quick
             test_a_deleted_task_and_keeper_leave_no_rows;
+          Alcotest.test_case
+            "an item waits while its members cannot be read" `Quick
+            test_an_item_waits_while_its_members_cannot_be_read;
           Alcotest.test_case "a replayed event is not a repeat" `Quick
             test_a_replayed_event_is_not_a_repeat;
           Alcotest.test_case

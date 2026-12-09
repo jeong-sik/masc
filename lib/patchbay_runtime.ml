@@ -616,17 +616,33 @@ let load_group_table ~config_root =
   in
   (tbl, valid_ids)
 
-let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
-  let group_table, valid_ids = load_group_table ~config_root in
+(* The rosters, and whether a group they leave out is known to have no group
+   file: [Error] says why the group listing could not be read. *)
+type roster_load = {
+  rosters : Patchbay_engine.group_roster list;
+  group_listing : (unit, string) result;
+}
+
+(* A group whose file cannot be read, or any group while a Keeper declaration
+   cannot be read, has members that could not be read: the roster says so
+   and why, instead of reading as a group with no members. *)
+let load_rosters ~base_path ~config_root : roster_load =
+  let scan = Keeper_group_config.scan_dir ~config_root in
+  let group_table = Hashtbl.create (max 4 (List.length scan.groups)) in
+  List.iter (fun (gid, res) -> Hashtbl.replace group_table gid res) scan.groups;
   let snap = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let names = Keeper_types_profile.snapshot_configured_keeper_names snap in
-  let by_group =
+  let by_group, unread_keepers =
     List.fold_left
-      (fun acc keeper_name ->
+      (fun (acc, unread) keeper_name ->
         match
           Keeper_types_profile.snapshot_keeper_declaration snap keeper_name
         with
-        | Error _ -> acc
+        | Error detail ->
+            ( acc,
+              Printf.sprintf "Keeper %s's declaration: %s" keeper_name
+                (Keeper_types_profile.keeper_toml_load_error_to_string detail)
+              :: unread )
         | Ok (decl : Keeper_types_profile.keeper_declaration) -> (
             match
               Keeper_group_config.resolve_membership ~groups:group_table
@@ -635,27 +651,57 @@ let load_rosters ~base_path ~config_root : Patchbay_engine.group_roster list =
             | Keeper_group_config.Member group ->
                 let gid_str = Patchbay_first_class.slug_to_string group.id in
                 let st = keeper_status ~base_path keeper_name in
-                StringMap.update gid_str
-                  (function
-                    | None -> Some [ (keeper_name, st) ]
-                    | Some prev -> Some ((keeper_name, st) :: prev))
-                  acc
+                ( StringMap.update gid_str
+                    (function
+                      | None -> Some [ (keeper_name, st) ]
+                      | Some prev -> Some ((keeper_name, st) :: prev))
+                    acc,
+                  unread )
+            (* A Keeper in an unreadable group: that group's roster says
+               its file could not be read. *)
             | Keeper_group_config.No_group
             | Keeper_group_config.Missing_group _
             | Keeper_group_config.Invalid_group_reference _
             | Keeper_group_config.Unreadable_group _ ->
-                acc))
-      StringMap.empty names
+                (acc, unread)))
+      (StringMap.empty, []) names
   in
-  List.map
-    (fun gid ->
-      let gid_str = Patchbay_first_class.slug_to_string gid in
-      let members =
-        Option.value ~default:[] (StringMap.find_opt gid_str by_group)
-        |> List.sort (fun (a, _) (b, _) -> String.compare a b)
-      in
-      { Patchbay_engine.group_id = gid; members })
-    valid_ids
+  let keepers_reading =
+    match List.rev unread_keepers with
+    | [] -> Patchbay_engine.Every_member_read
+    | unread -> Patchbay_engine.Members_unread (String.concat "; " unread)
+  in
+  let rosters =
+    List.map
+      (fun (gid, res) ->
+        match res with
+        | Error detail ->
+            {
+              Patchbay_engine.group_id = gid;
+              members = [];
+              reading =
+                Patchbay_engine.Members_unread
+                  ("its group file: "
+                  ^ Keeper_group_config.read_error_to_string detail);
+            }
+        | Ok (_ : Keeper_group_config.t) ->
+            let gid_str = Patchbay_first_class.slug_to_string gid in
+            {
+              Patchbay_engine.group_id = gid;
+              members =
+                Option.value ~default:[] (StringMap.find_opt gid_str by_group)
+                |> List.sort (fun (a, _) (b, _) -> String.compare a b);
+              reading = keepers_reading;
+            })
+      scan.groups
+  in
+  {
+    rosters;
+    group_listing =
+      (match scan.dir_error with
+      | None -> Ok ()
+      | Some detail -> Error ("the group listing: " ^ detail));
+  }
 
 type preload_needs = {
   needs_goals : bool;
@@ -1644,7 +1690,9 @@ let woken_by (effects : Patchbay_engine.dispatched_effect list) =
    that turn takes the next item. *)
 let drain_for_idle_members ~(config : Workspace.config) ~config_root ~now ~emit
     ~woken ~group_id =
-  let rosters = load_rosters ~base_path:config.base_path ~config_root in
+  let { rosters; group_listing = _ } =
+    load_rosters ~base_path:config.base_path ~config_root
+  in
   match
     List.find_opt
       (fun (r : Patchbay_engine.group_roster) ->
@@ -1723,7 +1771,8 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
       let now = match now with Some t -> t | None -> Time_compat.now () in
       (* Preload all external workspace reads strictly outside the durable
          patchbay-state lock to avoid nested I/O or lock-order inversion. *)
-      let rosters = load_rosters ~base_path:config.base_path ~config_root in
+      let roster_load = load_rosters ~base_path:config.base_path ~config_root in
+      let rosters = roster_load.rosters in
       let needs = preload_needs_of_patches enabled_patches in
       let goals =
         if needs.needs_goals then preload_goals ~config else StringMap.empty
@@ -1755,6 +1804,24 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
                     (Patchbay_engine.state_to_yojson prev_state)
                 in
                 let wakes = read_wake_fates ~config ~config_root in
+                (* With the group listing unread, a group it leaves out is
+                   not known to be gone, so its waiting items stay. *)
+                let rosters =
+                  match roster_load.group_listing with
+                  | Ok () -> rosters
+                  | Error reason ->
+                      Patchbay_engine.with_unlisted_inbox_groups ~reason rosters
+                        prev_state
+                in
+                List.iter
+                  (fun (group_id, reason) ->
+                    Log.Keeper.warn
+                      "patchbay_runtime: group %s keeps its waiting items: \
+                       its members could not all be read: %s"
+                      (Patchbay_first_class.slug_to_string group_id)
+                      reason)
+                  (Patchbay_engine.waiting_on_unread_rosters ~rosters
+                     prev_state);
                 let next_state, effects =
                   Patchbay_engine.step_trigger ~patches:enabled_patches
                     ~eval_gate ~rosters ~owner_of_subject ~wakes ~now_unix:now
@@ -1808,8 +1875,10 @@ let produced ~label event =
 let emit_produced ~label ~config ?now event =
   Option.iter (emit_best_effort ~label ~config ?now) (produced ~label event)
 
+(* Every member idle can only be said of a group whose members were all
+   read. *)
 let group_all_members_idle ~base_path ~config_root ~group_id =
-  let rosters = load_rosters ~base_path ~config_root in
+  let { rosters; group_listing = _ } = load_rosters ~base_path ~config_root in
   match
     List.find_opt
       (fun (r : Patchbay_engine.group_roster) ->
@@ -1817,7 +1886,8 @@ let group_all_members_idle ~base_path ~config_root ~group_id =
       rosters
   with
   | None -> false
-  | Some r ->
+  | Some { reading = Patchbay_engine.Members_unread _; _ } -> false
+  | Some ({ reading = Patchbay_engine.Every_member_read; _ } as r) ->
       r.members <> []
       && List.for_all
            (fun (_, st) ->
@@ -1840,7 +1910,9 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
           ~raw_group:decl.declared_group
       with
       | Keeper_group_config.Member group -> (
-          let rosters = load_rosters ~base_path ~config_root in
+          let { rosters; group_listing = _ } =
+            load_rosters ~base_path ~config_root
+          in
           match
             drain_group_once ~config ~config_root ~now
               ~emit:(emit_for_addon_host ~config) ~rosters ~group_id:group.id

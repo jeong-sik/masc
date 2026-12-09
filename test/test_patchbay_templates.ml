@@ -246,6 +246,7 @@ let rosters : Patchbay_engine.group_roster list =
       group_id = slug "workers";
       members =
         [ ("w1", Patchbay_engine.Member_idle); ("w2", Patchbay_engine.Member_busy) ];
+      reading = Patchbay_engine.Every_member_read;
     };
   ]
 
@@ -385,6 +386,7 @@ let test_with_every_worker_busy_the_task_waits_for_the_group () =
         group_id = slug "workers";
         members =
           [ ("w1", Patchbay_engine.Member_busy); ("w2", Patchbay_engine.Member_busy) ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in

@@ -38,7 +38,7 @@ let load name =
         (Toml.parse_error_to_string error)
 
 let roster group_id members : E.group_roster =
-  { group_id = slug group_id; members }
+  { group_id = slug group_id; members; reading = E.Every_member_read }
 
 let idle name = (name, E.Member_idle)
 let busy name = (name, E.Member_busy)

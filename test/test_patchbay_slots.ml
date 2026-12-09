@@ -167,7 +167,7 @@ let idle = Patchbay_engine.Member_idle
 let busy = Patchbay_engine.Member_busy
 
 let pair_rosters ~a ~b : Patchbay_engine.group_roster list =
-  [ { group_id = slug "pair"; members = [ ("a", a); ("b", b) ] } ]
+  [ { group_id = slug "pair"; members = [ ("a", a); ("b", b) ]; reading = Patchbay_engine.Every_member_read } ]
 
 let call_wakes_the_other ~port =
   parse_patch ~id:"ping-pong"
@@ -699,6 +699,7 @@ let test_each_decision_lands_in_its_own_slot () =
       {
         Patchbay_engine.group_id = slug "reviewers";
         members = [ ("r1", busy); ("r2", busy) ];
+        reading = Patchbay_engine.Every_member_read;
       };
     ]
   in

@@ -99,6 +99,7 @@ let test_first_class_roundtrip () =
       "keeper:alpha.out.turn_closed";
       "group:reviewers.out.all_idle";
       "goal:goal-42.out.completed";
+      "goal:goal-42.out.executing";
       "domain:goals.out.criterion_reviewed";
       "domain:tasks.out.task_claimed";
       "domain:verifier.out.verdict_approved";

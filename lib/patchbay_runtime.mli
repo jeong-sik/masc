@@ -32,6 +32,14 @@
     - Broadcasts an SSE [patchbay_updated] workspace notification after durable
       state changes.
 
+    A routing pass and an idle drain tell the engine where each wake it sent
+    stands ({!Patchbay_wake_fate.fate}) from the schedule ledger, the batch of
+    the Keeper's running turn and the Keeper's queue, read under the state
+    lock. A wake carries the envelope to its Keeper as the schedule
+    {!Patchbay_wake_fate.schedule_id} names, one per Keeper and envelope.
+    When the ledger or a queue cannot be read the wake counts as waiting, and
+    a warning is logged.
+
     No numeric hop or turn caps are imposed. *)
 
 val boot_nonce : string
@@ -91,6 +99,19 @@ val chain_task_transition :
 (** [chain_task_transition prev] is the task-transition hook {!install} puts
     in place of [prev]: it runs [prev], then routes the transition. *)
 
+val observe_board_signal :
+  config:Workspace.config -> Board_dispatch.addressed_board_signal -> unit
+(** Count a created Board post as its author's progress
+    ({!Patchbay_progress.Board_post}, RFC §7.5). Other Board signals are not
+    progress. Synchronous, so the post is counted before the turn that wrote
+    it closes. A failure keeps the post and shows in {!progress_error}. *)
+
+val progress_error : config_root:string -> string option
+(** Progress a committed Task move or Board post could not count in
+    [config_root], one entry per Keeper, until that Keeper's next progress is
+    counted. The commit stays; [Query.patchbay.stateError] shows this text.
+    Kept in this process's memory only. *)
+
 val install : unit -> unit
 (** Idempotently chain workspace lifecycle hooks
     ({!Workspace_hooks.observe_task_transition_fn} with
@@ -98,7 +119,12 @@ val install : unit -> unit
     {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously
     installed hooks first, register the {!Tool_dispatch} dispatch observer, and
     install the Lane add-on runtime's action-settled and observation-committed
-    observers. *)
+    observers.
+
+    A Task move counts progress before its event is routed: a submission or
+    a finish counts for the Keeper that made it, with the move's event id as
+    content, and a finished or cancelled Task's kept content goes
+    (RFC §7.5). *)
 
 val recover_addon_acts : config:Workspace.config -> unit
 (** Settles every add-on act receipt a stopped server left open: a confirmed

@@ -718,8 +718,11 @@ let keeper_member_status ~base_path keeper_name : member_status =
           if Atomic.get entry.waiting_for_inference then Member_busy
           else Member_idle)
 
+(* An item names the first cable that queued it. Cables that joined it later
+   are not shown. *)
 let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
     inbox_item_view =
+  let first, _ = item.sources in
   {
     item_id = item.item_id;
     event_id = item.envelope.event_id;
@@ -728,8 +731,8 @@ let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
     fact = Patchbay_signal.trigger_fact_to_string item.envelope.fact;
     wake = wake_mode_of item.wake;
     exclude_actor = item.exclude_actor;
-    cable_id = item.cable_id;
-    inbox_patch_id = item.patch_id;
+    cable_id = first.cable_id;
+    inbox_patch_id = first.patch_id;
   }
 
 (* An offered jack is one a saved cable may name: each is built and checked by
@@ -1762,7 +1765,17 @@ let load_snapshot ~(config : Workspace_utils.config)
     out_jacks;
     goal_throughput;
     state_error =
-      Option.map (sanitize_host_paths ~base_path ~config_root ~access) state_error;
+      (* A state file this build cannot read, then progress a committed call
+         could not count (RFC §7.5). *)
+      (match
+         (state_error, Patchbay_runtime.progress_error ~config_root)
+       with
+       | None, None -> None
+       | Some read_error, None -> Some read_error
+       | None, Some progress_error -> Some progress_error
+       | Some read_error, Some progress_error ->
+           Some (read_error ^ "; " ^ progress_error))
+      |> Option.map (sanitize_host_paths ~base_path ~config_root ~access);
     configured_keeper_names = configured_keepers;
     ai_cover_available =
       is_operator_access access

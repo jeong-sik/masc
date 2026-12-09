@@ -1301,6 +1301,45 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
       Alcotest.failf "expected 1 carry item for coordinator, got %d"
         (List.length items)
 
+(* The deploy preflight reads patchbay-state.json with the decoder the
+   runtime uses, so a file this build refuses stops validate-stores before a
+   restart instead of silencing every cable after it. *)
+let test_validate_stores_reads_the_patchbay_state () =
+  with_workspace @@ fun ~base_path ~config_root ~config:_ ->
+  let module D = Masc.Keeper_durable_store in
+  let scan =
+    match D.preflight_scan D.Id.Patchbay_state with
+    | Some scan -> scan
+    | None -> Alcotest.fail "the patchbay state has no preflight scan"
+  in
+  let counts () =
+    match D.run scan ~base_path with
+    | Ok (report : D.report) -> (report.rows, report.refused, report.first_refusal)
+    | Error detail -> Alcotest.failf "the scan could not run: %s" detail
+  in
+  let rows_refused (rows, refused, _) = (rows, refused) in
+  Alcotest.(check (pair int int)) "no file: nothing to read" (0, 0)
+    (rows_refused (counts ()));
+  let state_path = Patchbay_runtime.state_file_path ~config_root in
+  write_raw state_path
+    (Yojson.Safe.to_string
+       (Patchbay_engine.state_to_yojson Patchbay_engine.empty_state));
+  Alcotest.(check (pair int int)) "a v3 file reads" (1, 0)
+    (rows_refused (counts ()));
+  write_raw state_path
+    {|{"version":2,"next_seq":1,"join_arrivals":[],"sample_hold_digests":[],"turn_feedback_digests":[],"cable_activity":[],"group_rr_cursor":[],"group_inboxes":[]}|};
+  let refused = counts () in
+  Alcotest.(check (pair int int)) "a v2 file is refused" (1, 1)
+    (rows_refused refused);
+  let _, _, first_refusal = refused in
+  Alcotest.(check bool) "and the refusal names both versions" true
+    (match first_refusal with
+     | Some detail ->
+         String.ends_with
+           ~suffix:"unsupported patchbay state version 2 (this build reads 3)"
+           detail
+     | None -> false)
+
 let () =
   Alcotest.run "Patchbay_runtime"
     [ ( "helpers"
@@ -1360,5 +1399,9 @@ let () =
         ; Alcotest.test_case
             "16-hex boot_nonce event_ids and group out.all_idle emission"
             `Quick test_boot_nonce_event_ids_and_group_all_idle
+        ] )
+    ; ( "preflight"
+      , [ Alcotest.test_case "validate-stores reads the patchbay state" `Quick
+            test_validate_stores_reads_the_patchbay_state
         ] )
     ]

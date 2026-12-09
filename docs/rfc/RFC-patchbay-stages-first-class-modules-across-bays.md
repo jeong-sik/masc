@@ -518,7 +518,7 @@ cursor:
 - 지우는 칸: `turn_feedback_digests`.
 - v2 파일은 읽지 않고 오류로 거절한다(hard cut). changelog 에 Fresh state required 로 적는다.
 - v2 와 같이 버리는 것: 대기 중인 `group_inboxes` 와 반쯤 찬 `join_arrivals` 도 사라진다. carry 영수증 파일(`<config_root>/patchbay-carry/`)도 끊는다. 영수증에 소비 표시가 생기므로 빈 상태에서 시작한다.
-- validate-stores 가 `patchbay-state.json` 을 검사하기 시작한다. 지금은 보지 않는다(`bin/deployment_preflight_helper.ml` `validate_stores`).
+- validate-stores 가 `patchbay-state.json` 을 이 빌드의 디코더로 읽는다(`lib/keeper/keeper_durable_store.ml` 의 `patchbay state`). 다른 버전 파일은 두 버전을 적어 거절한다.
 - v2 파일을 둔 채 새 빌드를 띄우면 이렇게 보인다.
   - 서버는 뜬다. 사건마다 `patchbay_runtime: <label> emit_trigger failed` 경고가 남고, 케이블은 울리지 않는다(`lib/patchbay_runtime.ml:878-883`).
   - 랙에는 `Query.patchbay.stateError` 로 보인다.

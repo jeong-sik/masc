@@ -886,6 +886,37 @@ let keeper_reaction_ledger_store =
   }
 ;;
 
+let patchbay_state_store =
+  { store = "patchbay state"
+  ; on_refusal =
+      "every patchbay routing pass fails and logs `patchbay_runtime: <label> \
+       emit_trigger failed`, so no patch cable fires, and the rack shows the \
+       error as Query.patchbay.stateError; with the server stopped, delete \
+       <config_root>/patchbay-state.json and <config_root>/patchbay-carry/ \
+       (docs/guides/DURABLE-STORE-HARD-CUT.md)"
+  ; scan =
+      (fun ~base_path ->
+         let config_root =
+           (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path
+         in
+         let path = Filename.concat config_root Patchbay_engine.state_file_name in
+         let+ contents = read_optional_regular_file path in
+         match contents with
+         | None -> empty_report
+         | Some contents ->
+           count_row
+             empty_report
+             (Result.map_error
+                (fun detail -> path ^ ": " ^ detail)
+                (let* json =
+                   Safe_ops.parse_json_safe
+                     ~context:Patchbay_engine.state_file_name
+                     contents
+                 in
+                 Patchbay_engine.state_of_yojson json |> Result.map ignore)))
+  }
+;;
+
 let artifact_drafts_store =
   { store = "artifact drafts"
   ; on_refusal =
@@ -954,6 +985,7 @@ module Id = struct
     | Keeper_reaction_ledger
     | Artifact_drafts
     | World_memory
+    | Patchbay_state
   [@@deriving enumerate]
 end
 
@@ -1002,6 +1034,7 @@ let reader : Id.t -> reader = function
   | Id.Keeper_reaction_ledger -> Preflight_only keeper_reaction_ledger_store
   | Id.Artifact_drafts -> Preflight_only artifact_drafts_store
   | Id.World_memory -> Preflight_only world_memory_store
+  | Id.Patchbay_state -> Preflight_only patchbay_state_store
 ;;
 
 let name id =

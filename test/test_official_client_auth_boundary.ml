@@ -183,7 +183,6 @@ let test_codex_default_posture () =
     { (Runtime_codex_app_server.default_config ()) with
       cli_path = cli
     ; admission_timeout_s = 30.0
-    ; timeout_s = Some 30.0
     }
   in
   check bool "the default config runs the Codex default posture" true

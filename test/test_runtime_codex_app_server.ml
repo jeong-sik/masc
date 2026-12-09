@@ -425,7 +425,7 @@ let fixture_account ?account_home () =
 let run_fixture ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_tools = []) ?model ?reasoning_effort
     ?(thread = Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start) ?(history = [])
     ?(developer_context = []) ?developer_instructions ?context_window ?(cwd = "/tmp")
-    ?(timeout_s = 2.0) ?admission_timeout_s ?(no_turn_deadline = false)
+    ?(admission_timeout_s = 2.0)
     ?on_thread_ready ?on_thread_ready_delay_s ?on_turn_started_delay_s ?on_stream_event
     ?on_prompt_sent ?on_terminal_http_failure ?on_context_submission ?on_context_submission_delay_s ?on_reasoning_effort_resolved ?on_undelivered_tool_result ?(prompt = "Return the fixture marker")
     ?(images = []) ?output_schema ?(native = Runtime_native_tools.codex_default)
@@ -457,8 +457,7 @@ let run_fixture ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_to
       ; context_window
       ; native
       ; developer_instructions
-      ; admission_timeout_s = Option.value admission_timeout_s ~default:timeout_s
-      ; timeout_s = if no_turn_deadline then None else Some timeout_s
+      ; admission_timeout_s
       ; git_author_environment
       }
     in
@@ -2018,7 +2017,6 @@ let test_subscription_probe_stops_before_thread () =
           let config =
             { (Runtime_codex_app_server.default_config ()) with
               cli_path = path
-            ; timeout_s = Some 2.0
             }
           in
           Runtime_codex_app_server.probe_subscription
@@ -3297,8 +3295,7 @@ let test_retry_notifications_are_observational () =
   (* Live incident 2026-08-10 (masc#27953): one upstream degradation window
      drove three keepers into Recovery_required twice in two hours because the
      turn died at the fourth willRetry:true. The app-server retrying upstream
-     is progress, not failure; the stream-idle deadline is the liveness
-     boundary. *)
+     is progress, not failure. *)
   let retry = {|{"method":"error","params":{"willRetry":true}}|} in
   with_fixture
     ([ init_result; account_chatgpt; thread_result; turn_result ]
@@ -3323,80 +3320,6 @@ let test_retry_notifications_are_observational () =
        | Ok _ -> fail "terminal error notification did not fail the turn")
 ;;
 
-let test_progress_resets_stream_idle_timeout () =
-  let retry = {|{"method":"error","params":{"willRetry":true}}|} in
-  with_fixture
-    ~terminal_line_delay_s:0.4
-    [ init_result
-    ; account_chatgpt
-    ; thread_result
-    ; turn_result
-    ; retry
-    ; retry
-    ; item_completed
-    ; turn_completed
-    ]
-    (fun path ->
-       match run_fixture ~timeout_s:0.75 path with
-       | Ok turn ->
-         check string "progressing turn completes" "MASC_SUBSCRIPTION_OK" turn.text
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error))
-;;
-
-let test_stream_idle_timeout_is_typed () =
-  with_fixture
-    ~terminal_line_delay_s:2.0
-    [ init_result; account_chatgpt; thread_result; turn_result; turn_completed ]
-    (fun path ->
-       match run_fixture ~timeout_s:1.0 path with
-       | Error
-           (Runtime_codex_app_server.Timeout
-              { seconds; turn_accepted = Some true; _ }) ->
-         check (float 0.001) "exact idle timeout" 1.0 seconds
-       | Error
-           (Runtime_codex_app_server.Timeout
-              { turn_accepted = (Some false | None); _ }) ->
-         fail "a sent turn/start request was classified as pre-dispatch"
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
-       | Ok _ -> fail "silent app-server stream ignored its idle timeout")
-;;
-
-let test_stream_idle_timeout_after_turn_acceptance_is_typed () =
-  with_fixture
-    ~terminal_line_delay_s:2.0
-    ~terminal_line_delay_start_index:1
-    [ init_result; account_chatgpt; thread_result; turn_result; turn_completed ]
-    (fun path ->
-       match run_fixture ~timeout_s:1.0 path with
-       | Error
-           (Runtime_codex_app_server.Timeout
-              { seconds; turn_accepted = Some true; _ }) ->
-         check (float 0.001) "exact idle timeout" 1.0 seconds
-       | Error
-           (Runtime_codex_app_server.Timeout
-              { turn_accepted = (Some false | None); _ }) ->
-         fail "turn/start acceptance was lost before the idle timeout"
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
-       | Ok _ -> fail "accepted turn ignored its idle timeout")
-;;
-
-(* The idle window is far shorter than the silent gap, so the window firing
-   and the window being off are distinguishable; the window itself is no
-   narrower than the narrowest one already in this file (0.75 s), because the
-   handshake echo and the lines after an item are read under it. Admission
-   stays wide because the spawn is measured under it. *)
-let tool_item_idle_window_s = 0.75
-let tool_item_gap_s = 2.0
-let tool_item_admission_s = 5.0
-
-let second_command_started =
-  {|{"method":"item/started","params":{"threadId":"thread-1","turnId":"turn-1","startedAtMs":1,"item":{"type":"commandExecution","id":"native-command-2","command":"ls","commandActions":[],"cwd":"/tmp","status":"inProgress"}}}|}
-;;
-
-let second_command_completed =
-  {|{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","completedAtMs":2,"item":{"type":"commandExecution","id":"native-command-2","command":"ls","commandActions":[],"cwd":"/tmp","status":"completed","aggregatedOutput":""}}}|}
-;;
-
 let native_mcp_call_started =
   {|{"method":"item/started","params":{"threadId":"thread-1","turnId":"turn-1","startedAtMs":1,"item":{"type":"mcpToolCall","id":"native-mcp-1","server":"fixture","tool":"probe","status":"inProgress"}}}|}
 ;;
@@ -3415,9 +3338,6 @@ let sleep_item_completed =
   {|{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","completedAtMs":2,"item":{"type":"sleep","id":"sleep-1","durationMs":1000}}}|}
 ;;
 
-(* Indexes among the lines after the handshake, as [fixture_script] counts
-   them: 0 turn_result, 1 item started, 2 item completed, 3 agent message
-   completed, 4 turn completed. *)
 let tool_item_lines ~started ~completed =
   [ init_result
   ; account_chatgpt
@@ -3430,38 +3350,19 @@ let tool_item_lines ~started ~completed =
   ]
 ;;
 
-let test_command_item_outlasting_the_idle_window_completes () =
-  with_fixture
-    ~line_delays:[ 2, tool_item_gap_s ]
-    (tool_item_lines ~started:native_command_started ~completed:native_command_completed)
-    (fun path ->
-       match
-         run_fixture
-           ~timeout_s:tool_item_idle_window_s
-           ~admission_timeout_s:tool_item_admission_s
-           path
-       with
-       | Ok turn ->
-         check string "turn completes after the silent command" "MASC_SUBSCRIPTION_OK" turn.text
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error))
-;;
-
-let test_mcp_item_outlasting_the_idle_window_completes () =
+let test_mcp_item_is_observed_as_a_tool_item () =
   let stream_events = ref [] in
   with_fixture
-    ~line_delays:[ 2, tool_item_gap_s ]
     (tool_item_lines ~started:native_mcp_call_started ~completed:native_mcp_call_completed)
     (fun path ->
        match
          run_fixture
-           ~timeout_s:tool_item_idle_window_s
-           ~admission_timeout_s:tool_item_admission_s
            ~on_stream_event:(fun event -> stream_events := event :: !stream_events)
            path
        with
        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
        | Ok turn ->
-         check string "turn completes after the silent MCP call" "MASC_SUBSCRIPTION_OK" turn.text;
+         check string "turn completes after the MCP call" "MASC_SUBSCRIPTION_OK" turn.text;
          let open Runtime_codex_app_server in
          (match List.rev !stream_events with
           | [ Turn_started { turn_id = "turn-1"; model = "gpt-fixture" }
@@ -3482,16 +3383,13 @@ let test_mcp_item_outlasting_the_idle_window_completes () =
           | _ -> fail "the MCP call was not observed as a tool item"))
 ;;
 
-let test_sleep_item_outlasting_the_idle_window_completes () =
+let test_sleep_item_is_not_a_tool () =
   let stream_events = ref [] in
   with_fixture
-    ~line_delays:[ 2, tool_item_gap_s ]
     (tool_item_lines ~started:sleep_item_started ~completed:sleep_item_completed)
     (fun path ->
        match
          run_fixture
-           ~timeout_s:tool_item_idle_window_s
-           ~admission_timeout_s:tool_item_admission_s
            ~on_stream_event:(fun event -> stream_events := event :: !stream_events)
            path
        with
@@ -3507,82 +3405,6 @@ let test_sleep_item_outlasting_the_idle_window_completes () =
             ] -> ()
           | _ -> fail "a sleep was projected as a tool"))
 ;;
-
-let test_idle_window_rearms_when_the_tool_item_completes () =
-  with_fixture
-    ~line_delays:[ 3, tool_item_gap_s ]
-    (tool_item_lines ~started:native_command_started ~completed:native_command_completed)
-    (fun path ->
-       match
-         run_fixture
-           ~timeout_s:tool_item_idle_window_s
-           ~admission_timeout_s:tool_item_admission_s
-           path
-       with
-       | Error (Runtime_codex_app_server.Timeout { seconds; turn_accepted = Some true; _ }) ->
-         check (float 0.001) "the idle window is armed again" tool_item_idle_window_s seconds
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
-       | Ok _ -> fail "silence after the item completed did not end the turn")
-;;
-
-(* Two items open at once, the first completes, then silence: the window is
-   still off because the second item is what the model is waiting on.
-   Indexes after the handshake: 1 first started, 2 second started, 3 first
-   completed, 4 second completed. *)
-let test_two_open_items_keep_the_window_off_until_both_complete () =
-  with_fixture
-    ~line_delays:[ 4, tool_item_gap_s ]
-    [ init_result
-    ; account_chatgpt
-    ; thread_result
-    ; turn_result
-    ; native_command_started
-    ; second_command_started
-    ; native_command_completed
-    ; second_command_completed
-    ; item_completed
-    ; turn_completed
-    ]
-    (fun path ->
-       match
-         run_fixture
-           ~timeout_s:tool_item_idle_window_s
-           ~admission_timeout_s:tool_item_admission_s
-           path
-       with
-       | Ok turn ->
-         check string "turn completes after the second item" "MASC_SUBSCRIPTION_OK" turn.text
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error))
-;;
-
-(* A background command under unified exec keeps its item open while the
-   model goes on. Once the model speaks, its window applies again: silence
-   after the delta ends the turn even though the item never completed. *)
-let test_the_model_speaking_arms_the_window_while_an_item_stays_open () =
-  with_fixture
-    ~line_delays:[ 3, tool_item_gap_s ]
-    [ init_result
-    ; account_chatgpt
-    ; thread_result
-    ; turn_result
-    ; native_command_started
-    ; agent_message_delta
-    ; item_completed
-    ; turn_completed
-    ]
-    (fun path ->
-       match
-         run_fixture
-           ~timeout_s:tool_item_idle_window_s
-           ~admission_timeout_s:tool_item_admission_s
-           path
-       with
-       | Error (Runtime_codex_app_server.Timeout { seconds; turn_accepted = Some true; _ }) ->
-         check (float 0.001) "the model turn's window is armed" tool_item_idle_window_s seconds
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
-       | Ok _ -> fail "an open background item switched the model turn's window off")
-;;
-
 
 let test_worker_encoding_wait_is_bounded () =
   let captured = Filename.temp_file "codex-worker-wait-" ".jsonl" in
@@ -3617,8 +3439,7 @@ let test_worker_encoding_wait_is_bounded () =
                 let sent = ref 0 in
                 let config =
                   { (Runtime_codex_app_server.default_config ()) with
-                    cli_path = path; admission_timeout_s;
-                    timeout_s = None }
+                    cli_path = path; admission_timeout_s }
                 in
                 let outcome = Runtime_codex_app_server.run_turn
                     ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
@@ -3671,7 +3492,7 @@ let test_worker_rejects_invalid_developer_instructions () =
           [ "initialize"; "initialized"; "account/read" ] methods))
 ;;
 
-let test_no_deadline_keeps_handshake_bounded () =
+let test_handshake_is_bounded_by_admission () =
   with_fixture
     ~initial_line_delay_s:0.75
     [ init_result; account_chatgpt; thread_result; turn_result; turn_completed ]
@@ -3679,7 +3500,6 @@ let test_no_deadline_keeps_handshake_bounded () =
        match
          run_fixture
            ~admission_timeout_s:0.3
-           ~no_turn_deadline:true
            path
        with
        | Error
@@ -3687,10 +3507,10 @@ let test_no_deadline_keeps_handshake_bounded () =
               { seconds; turn_accepted = (Some false | None); _ }) ->
          check (float 0.001) "admission timeout" 0.3 seconds
        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
-       | Ok _ -> fail "an unbounded turn disabled the app-server handshake bound")
+       | Ok _ -> fail "the app-server handshake ran past its admission window")
 ;;
 
-let test_no_deadline_starts_after_turn_acceptance () =
+let test_silence_after_turn_acceptance_does_not_end_the_turn () =
   with_fixture
     ~terminal_line_delay_s:0.75
     ~terminal_line_delay_start_index:1
@@ -3705,10 +3525,9 @@ let test_no_deadline_starts_after_turn_acceptance () =
        match
          run_fixture
            ~admission_timeout_s:0.3
-           ~no_turn_deadline:true
            path
        with
-       | Ok turn -> check string "unbounded result" "MASC_SUBSCRIPTION_OK" turn.text
+       | Ok turn -> check string "the turn outlasts the admission window" "MASC_SUBSCRIPTION_OK" turn.text
        | Error error -> fail (Runtime_codex_app_server.error_to_string error))
 ;;
 
@@ -3716,7 +3535,7 @@ let test_state_callback_timeout_is_typed () =
   with_fixture [ init_result; account_chatgpt; thread_result ] (fun path ->
     match
       run_fixture
-        ~timeout_s:0.3
+        ~admission_timeout_s:0.3
         ~on_thread_ready_delay_s:0.75
         path
     with
@@ -3726,7 +3545,7 @@ let test_state_callback_timeout_is_typed () =
     | Ok _ -> fail "blocking app-server callback ignored its timeout")
 ;;
 
-let test_no_deadline_keeps_admission_bounded () =
+let test_thread_ready_callback_is_bounded_by_admission () =
   with_fixture [ init_result; account_chatgpt; thread_result ] (fun path ->
     let outcome =
       Eio_main.run (fun env ->
@@ -3735,7 +3554,6 @@ let test_no_deadline_keeps_admission_bounded () =
           { (Runtime_codex_app_server.default_config ()) with
             cli_path = path
           ; admission_timeout_s = 0.3
-          ; timeout_s = None
           }
         in
         Runtime_codex_app_server.run_turn
@@ -3757,10 +3575,10 @@ let test_no_deadline_keeps_admission_bounded () =
     | Error (Runtime_codex_app_server.Timeout { turn_accepted = Some true; _ }) ->
       fail "pre-dispatch admission timeout was marked turn-accepted"
     | Error error -> fail (Runtime_codex_app_server.error_to_string error)
-    | Ok _ -> fail "no-deadline turn removed the admission timeout")
+    | Ok _ -> fail "the thread-ready callback ran past its admission window")
 ;;
 
-let test_no_deadline_begins_after_turn_dispatch () =
+let test_silence_after_turn_dispatch_does_not_end_the_turn () =
   with_fixture
     ~terminal_line_delay_s:0.75
     [ init_result; account_chatgpt; thread_result; turn_result; turn_completed ]
@@ -3771,7 +3589,6 @@ let test_no_deadline_begins_after_turn_dispatch () =
              { (Runtime_codex_app_server.default_config ()) with
                cli_path = path
              ; admission_timeout_s = 0.3
-             ; timeout_s = None
              }
            in
            Runtime_codex_app_server.run_turn
@@ -3789,14 +3606,13 @@ let test_no_deadline_begins_after_turn_dispatch () =
        | Error error -> fail (Runtime_codex_app_server.error_to_string error))
 ;;
 
-let test_no_deadline_keeps_turn_started_callback_bounded () =
+let test_turn_started_callback_is_bounded_by_admission () =
   with_fixture
     [ init_result; account_chatgpt; thread_result; turn_result ]
     (fun path ->
        match
          run_fixture
            ~admission_timeout_s:0.3
-           ~no_turn_deadline:true
            ~on_turn_started_delay_s:0.75
            path
        with
@@ -3809,10 +3625,10 @@ let test_no_deadline_keeps_turn_started_callback_bounded () =
               { turn_accepted = (Some false | None); _ }) ->
          fail "accepted turn callback timeout lost dispatch ambiguity"
        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
-       | Ok _ -> fail "no-deadline turn made the host state callback unbounded")
+       | Ok _ -> fail "the host state callback ran past its admission window")
 ;;
 
-let test_no_deadline_keeps_post_accept_writes_bounded () =
+let test_post_accept_writes_are_bounded_by_admission () =
   let response_writes = ref 0 in
   let retained = ref [] in
   let tool : Runtime_codex_app_server.dynamic_tool =
@@ -3843,7 +3659,6 @@ let test_no_deadline_keeps_post_accept_writes_bounded () =
              retained := receipt :: !retained;
              Ok ())
            ~admission_timeout_s:0.3
-           ~no_turn_deadline:true
            path
        with
        | Error
@@ -3857,7 +3672,7 @@ let test_no_deadline_keeps_post_accept_writes_bounded () =
               { turn_accepted = (Some false | None); _ }) ->
          fail "post-accept write timeout lost dispatch ambiguity"
        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
-       | Ok _ -> fail "no-deadline turn made a post-accept tool write unbounded")
+       | Ok _ -> fail "a post-accept tool write ran past its admission window")
 ;;
 
 (* The former "dispatch ambiguity precedes turn-start acknowledgement" case
@@ -3872,7 +3687,7 @@ let test_no_deadline_keeps_post_accept_writes_bounded () =
    (not safe to retry) is a live design question tracked in the follow-up
    issue; a test for it belongs with that implementation. *)
 
-let test_callback_timeout_origin_is_preserved_without_deadline () =
+let test_callback_timeout_origin_is_preserved () =
   with_fixture [ init_result; account_chatgpt; thread_result ] (fun path ->
     check_raises
       "callback-origin timeout escapes unchanged"
@@ -3882,7 +3697,6 @@ let test_callback_timeout_origin_is_preserved_without_deadline () =
            let config =
              { (Runtime_codex_app_server.default_config ()) with
                cli_path = path
-             ; timeout_s = None
              }
            in
            Runtime_codex_app_server.run_turn
@@ -3909,7 +3723,7 @@ let test_operator_interrupt_callback_keeps_typed_cause () =
       try
         Eio_main.run (fun env ->
           let config = { (Runtime_codex_app_server.default_config ()) with
-            cli_path = path; timeout_s = None } in
+            cli_path = path } in
           Runtime_codex_app_server.run_turn
             ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
             ~mgr:(Eio.Stdenv.process_mgr env)
@@ -9203,9 +9017,7 @@ let test_live_chatgpt_subscription () =
     let result =
       Eio_main.run (fun env ->
         let config =
-          { (Runtime_codex_app_server.default_config ()) with
-            timeout_s = Some 60.0
-          }
+          Runtime_codex_app_server.default_config ()
         in
         Runtime_codex_app_server.run_turn
           ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
@@ -9248,9 +9060,7 @@ let test_live_dynamic_tool_subscription () =
     let result =
       Eio_main.run (fun env ->
         let config =
-          { (Runtime_codex_app_server.default_config ()) with
-            timeout_s = Some 60.0
-          }
+          Runtime_codex_app_server.default_config ()
         in
         Runtime_codex_app_server.run_turn
           ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
@@ -9337,9 +9147,7 @@ let test_live_history_injection_subscription () =
     let result =
       Eio_main.run (fun env ->
         let config =
-          { (Runtime_codex_app_server.default_config ()) with
-            timeout_s = Some 60.0
-          }
+          Runtime_codex_app_server.default_config ()
         in
         Runtime_codex_app_server.run_turn
           ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
@@ -9772,41 +9580,13 @@ let () =
             `Quick
             test_retry_notifications_are_observational
         ; test_case
-            "progress resets stream idle timeout"
+            "an MCP item is observed as a tool item"
             `Quick
-            test_progress_resets_stream_idle_timeout
+            test_mcp_item_is_observed_as_a_tool_item
         ; test_case
-            "stream idle timeout is typed"
+            "a sleep item is not a tool"
             `Quick
-            test_stream_idle_timeout_is_typed
-        ; test_case
-            "stream idle timeout preserves turn acceptance"
-            `Quick
-            test_stream_idle_timeout_after_turn_acceptance_is_typed
-        ; test_case
-            "a command item outlasting the idle window completes"
-            `Quick
-            test_command_item_outlasting_the_idle_window_completes
-        ; test_case
-            "an MCP item outlasting the idle window completes and is observed"
-            `Quick
-            test_mcp_item_outlasting_the_idle_window_completes
-        ; test_case
-            "a sleep item outlasting the idle window completes and is not a tool"
-            `Quick
-            test_sleep_item_outlasting_the_idle_window_completes
-        ; test_case
-            "the idle window is armed again when the item completes"
-            `Quick
-            test_idle_window_rearms_when_the_tool_item_completes
-        ; test_case
-            "two open items keep the window off until both complete"
-            `Quick
-            test_two_open_items_keep_the_window_off_until_both_complete
-        ; test_case
-            "the model speaking arms the window while an item stays open"
-            `Quick
-            test_the_model_speaking_arms_the_window_while_an_item_stays_open
+            test_sleep_item_is_not_a_tool
         ; test_case
             "worker encoding wait shares dispatch bounds"
             `Quick
@@ -9816,33 +9596,33 @@ let () =
             `Quick
             test_worker_rejects_invalid_developer_instructions
         ; test_case
-            "no deadline keeps handshake bounded"
+            "handshake is bounded by admission"
             `Quick
-            test_no_deadline_keeps_handshake_bounded
+            test_handshake_is_bounded_by_admission
         ; test_case
-            "no deadline starts after turn acceptance"
+            "silence after turn acceptance does not end the turn"
             `Quick
-            test_no_deadline_starts_after_turn_acceptance
+            test_silence_after_turn_acceptance_does_not_end_the_turn
         ; test_case
             "state callback timeout is typed"
             `Quick
             test_state_callback_timeout_is_typed
         ; test_case
-            "no deadline keeps admission bounded"
+            "thread-ready callback is bounded by admission"
             `Quick
-            test_no_deadline_keeps_admission_bounded
+            test_thread_ready_callback_is_bounded_by_admission
         ; test_case
-            "no deadline begins after turn dispatch"
+            "silence after turn dispatch does not end the turn"
             `Quick
-            test_no_deadline_begins_after_turn_dispatch
+            test_silence_after_turn_dispatch_does_not_end_the_turn
         ; test_case
-            "no deadline keeps turn-started callback bounded"
+            "turn-started callback is bounded by admission"
             `Quick
-            test_no_deadline_keeps_turn_started_callback_bounded
+            test_turn_started_callback_is_bounded_by_admission
         ; test_case
-            "callback timeout origin is preserved without deadline"
+            "callback timeout origin is preserved"
             `Quick
-            test_callback_timeout_origin_is_preserved_without_deadline
+            test_callback_timeout_origin_is_preserved
         ; test_case "operator interrupt callback keeps typed cause" `Quick
             test_operator_interrupt_callback_keeps_typed_cause
         ; test_case
@@ -10186,7 +9966,7 @@ let () =
         ; test_case "vendor EOF preserves unwritten original" `Quick
             (test_ended_turn_retains_tool_result ~eof:true)
         ; test_case "partial response write never marks delivery" `Quick
-            test_no_deadline_keeps_post_accept_writes_bounded
+            test_post_accept_writes_are_bounded_by_admission
         ] )
     ; ( "live subscription"
       , [ test_case

@@ -214,7 +214,7 @@ let with_fixture ?auth_json ?before_initialize_response ?close_before_user steps
    The default stays 2 s. Raising it was tried and inverted the suite: the
    default also feeds the cases that assert a deadline *does* fire, and a
    5 s default swallowed the 0.2 s pause those wait through, so
-   [test_no_deadline_keeps_initialize_bounded] failed 12 times out of 12. The
+   [test_initialize_is_bounded_by_admission] failed 12 times out of 12. The
    two kinds cannot share one number. *)
 let window_outlasting_process_start_s = 5.0
 
@@ -230,10 +230,10 @@ let fixture_account ?account_home () =
   | Error detail -> failwith detail
 ;;
 
-let run_fixture ?(dynamic_tools = []) ?session_mode ?(timeout_s = 2.0)
+let run_fixture ?(dynamic_tools = []) ?session_mode
     ?(native = Runtime_native_tools.claude_code_default)
     ?account_home ?(git_author_environment = [])
-    ?admission_timeout_s ?(no_turn_deadline = false) ?on_session_ready_delay_s
+    ?(admission_timeout_s = 2.0) ?on_session_ready_delay_s
     ?on_turn_started_delay_s ?on_stream_event ?on_input_observation ?on_prompt_sent ?on_spawned
     ?(prompt = "Return the fixture marker") ?(images = []) path =
   Eio_main.run (fun env ->
@@ -242,8 +242,7 @@ let run_fixture ?(dynamic_tools = []) ?session_mode ?(timeout_s = 2.0)
       { (Runtime_claude_code.default_config ~cwd:"/tmp") with
         cli_path = path
       ; native
-      ; admission_timeout_s = Option.value admission_timeout_s ~default:timeout_s
-      ; timeout_s = if no_turn_deadline then None else Some timeout_s
+      ; admission_timeout_s
       ; git_author_environment
       }
     in
@@ -444,7 +443,7 @@ let test_long_turn_with_many_progress_messages_completes () =
     (List.init long_turn_progress_messages (fun _ -> Emit tool_progress)
      @ [ Emit assistant; Emit result ])
     (fun path ->
-       match run_fixture ~timeout_s:window_outlasting_process_start_s path with
+       match run_fixture ~admission_timeout_s:window_outlasting_process_start_s path with
        | Error error -> fail (Runtime_claude_code.error_to_string error)
        | Ok turn -> check string "text" "MASC_CLAUDE_OK" turn.text)
 ;;
@@ -465,7 +464,7 @@ let test_many_informational_frames_before_admission_complete () =
          Emit pre_admission_system_frame))
     [ Emit assistant; Emit result ]
     (fun path ->
-       match run_fixture ~timeout_s:window_outlasting_process_start_s path with
+       match run_fixture ~admission_timeout_s:window_outlasting_process_start_s path with
        | Error error -> fail (Runtime_claude_code.error_to_string error)
        | Ok turn -> check string "text" "MASC_CLAUDE_OK" turn.text)
 ;;
@@ -563,25 +562,6 @@ let test_prompt_transmission_boundary () =
     | Ok _ -> fail "observation failure silently continued")
 ;;
 
-let test_progress_resets_stream_idle_timeout () =
-  with_fixture
-    [ Emit assistant; Pause 0.4; Emit assistant; Pause 0.4; Emit result ]
-    (fun path ->
-       match run_fixture ~timeout_s:window_outlasting_process_start_s path with
-       | Ok turn ->
-         check string "progressing turn completes" "MASC_CLAUDE_OK" turn.text
-       | Error error -> fail (Runtime_claude_code.error_to_string error))
-;;
-
-let test_stream_idle_timeout_is_typed () =
-  with_fixture [ Pause 0.2; Emit assistant; Emit result ] (fun path ->
-    match run_fixture ~timeout_s:0.05 path with
-    | Error (Runtime_claude_code.Timeout { seconds; _ }) ->
-      check (float 0.001) "exact idle timeout" 0.05 seconds
-    | Error error -> fail (Runtime_claude_code.error_to_string error)
-    | Ok _ -> fail "silent Claude stream ignored its idle timeout")
-;;
-
 (* #39768: an exception raised where the runtime expects none -- the spawn
    observer here -- leaves [run_turn] as [Unhandled_exception]. As a protocol
    error it read as a misread client reply. *)
@@ -612,21 +592,16 @@ let test_reserved_exceptions_leave_run_turn () =
     [ Out_of_memory; Stack_overflow; Sys.Break ]
 ;;
 
-let test_no_deadline_keeps_initialize_bounded () =
+let test_initialize_is_bounded_by_admission () =
   with_fixture
     ~before_initialize_response:[ Pause 0.2 ]
     [ Emit assistant; Emit result ]
     (fun path ->
-       match
-         run_fixture
-           ~admission_timeout_s:0.05
-           ~no_turn_deadline:true
-           path
-       with
+       match run_fixture ~admission_timeout_s:0.05 path with
        | Error (Runtime_claude_code.Timeout { seconds; _ }) ->
          check (float 0.001) "admission timeout" 0.05 seconds
        | Error error -> fail (Runtime_claude_code.error_to_string error)
-       | Ok _ -> fail "an unbounded turn disabled Claude initialization bounds")
+       | Ok _ -> fail "Claude initialization ran past its admission window")
 ;;
 
 (* The image has to reach the CLI's stdin, not merely be accepted by the caller.
@@ -671,40 +646,25 @@ let test_unsupported_image_media_type_is_rejected ?(media_type="image/tiff") ?(b
       ("expected Invalid_config, got " ^ Runtime_claude_code.error_to_string other)
 ;;
 
-let test_no_deadline_starts_after_user_message () =
-  with_fixture
-    [ Pause 0.2; Emit assistant; Emit result ]
-    (fun path ->
-       match
-         run_fixture
-           ~admission_timeout_s:window_outlasting_process_start_s
-           ~no_turn_deadline:true
-           path
-       with
-       | Ok turn -> check string "unbounded result" "MASC_CLAUDE_OK" turn.text
-       | Error error -> fail (Runtime_claude_code.error_to_string error))
-;;
-
-let test_no_deadline_keeps_turn_started_callback_bounded () =
+let test_turn_started_callback_is_bounded_by_admission () =
   with_fixture [ Emit assistant; Emit result ] (fun path ->
     match
       run_fixture
         ~admission_timeout_s:0.05
-        ~no_turn_deadline:true
         ~on_turn_started_delay_s:0.2
         path
     with
     | Error (Runtime_claude_code.Timeout { seconds; _ }) ->
       check (float 0.001) "host callback timeout" 0.05 seconds
     | Error error -> fail (Runtime_claude_code.error_to_string error)
-    | Ok _ -> fail "no-deadline turn made the host state callback unbounded")
+    | Ok _ -> fail "the host state callback ran past its admission window")
 ;;
 
 let test_state_callback_timeout_is_typed () =
   with_fixture [] (fun path ->
     match
       run_fixture
-        ~timeout_s:0.05
+        ~admission_timeout_s:0.05
         ~on_session_ready_delay_s:0.2
         path
     with
@@ -714,7 +674,7 @@ let test_state_callback_timeout_is_typed () =
     | Ok _ -> fail "blocking Claude callback ignored its timeout")
 ;;
 
-let test_callback_timeout_origin_is_preserved_without_deadline () =
+let test_callback_timeout_origin_is_preserved () =
   with_fixture [] (fun path ->
     check_raises
       "callback-origin timeout escapes unchanged"
@@ -724,7 +684,6 @@ let test_callback_timeout_origin_is_preserved_without_deadline () =
            let config =
              { (Runtime_claude_code.default_config ~cwd:"/tmp") with
                cli_path = path
-             ; timeout_s = None
              }
            in
            Runtime_claude_code.run_turn
@@ -750,7 +709,7 @@ let test_operator_interrupt_callback_keeps_typed_cause () =
       try
         Eio_main.run (fun env ->
           let config = { (Runtime_claude_code.default_config ~cwd:"/tmp") with
-            cli_path = path; timeout_s = None } in
+            cli_path = path } in
           Runtime_claude_code.run_turn
             ~mgr:(Eio.Stdenv.process_mgr env)
             ~clock:(Eio.Stdenv.clock env)
@@ -1072,7 +1031,7 @@ let real_two_request_turn_frames () =
 
 let test_real_two_request_turn_separates_spend_from_occupancy () =
   with_fixture (real_two_request_turn_frames ()) (fun path ->
-    match run_fixture ~timeout_s:window_outlasting_process_start_s path with
+    match run_fixture ~admission_timeout_s:window_outlasting_process_start_s path with
     | Error error -> fail (Runtime_claude_code.error_to_string error)
     | Ok turn ->
       check string "text" "Done." turn.text;
@@ -3102,7 +3061,7 @@ let test_stream_events_preserve_native_tool_origin () =
     (fun path ->
       match
         run_fixture
-          ~timeout_s:window_outlasting_process_start_s
+          ~admission_timeout_s:window_outlasting_process_start_s
           ~on_stream_event:(fun event -> events := event :: !events)
           path
       with
@@ -3566,7 +3525,7 @@ let test_unknown_stream_type_fails_closed () =
     {|{"type":"future_magic","session_id":"__SESSION__","uuid":"future-1"}|}
   in
   with_fixture [ Emit unknown ] (fun path ->
-    match run_fixture ~timeout_s:window_outlasting_process_start_s path with
+    match run_fixture ~admission_timeout_s:window_outlasting_process_start_s path with
     | Error (Runtime_claude_code.Protocol_error _) -> ()
     | Error error -> fail (Runtime_claude_code.error_to_string error)
     | Ok _ -> fail "unknown stream type was silently ignored")
@@ -4207,7 +4166,7 @@ let test_task_clock_values_and_replay () =
 
 let test_tool_progress_keeps_stream_open () =
   with_fixture [ Emit tool_progress; Emit assistant; Emit result ] (fun path ->
-    match run_fixture ~timeout_s:window_outlasting_process_start_s path with
+    match run_fixture ~admission_timeout_s:window_outlasting_process_start_s path with
     | Error error -> fail (Runtime_claude_code.error_to_string error)
     | Ok turn -> check string "text" "MASC_CLAUDE_OK" turn.text)
 ;;
@@ -4992,7 +4951,7 @@ let test_live_subscription () =
     let outcome =
       Eio_main.run (fun env ->
         let config =
-          { (Runtime_claude_code.default_config ~cwd:"/tmp") with timeout_s = Some 60.0 }
+          Runtime_claude_code.default_config ~cwd:"/tmp"
         in
         Runtime_claude_code.run_turn
           ~mgr:(Eio.Stdenv.process_mgr env)
@@ -5395,14 +5354,6 @@ let () =
             test_result_returns_before_a_background_child_releases_the_pipes
         ; test_case "routed credentials reach probe and turn" `Quick test_routed_credentials_reach_probe_and_turn
         ; test_case
-            "progress resets stream idle timeout"
-            `Quick
-            test_progress_resets_stream_idle_timeout
-        ; test_case
-            "stream idle timeout is typed"
-            `Quick
-            test_stream_idle_timeout_is_typed
-        ; test_case
             "an unexpected exception is unhandled, not a protocol error"
             `Quick
             test_unexpected_exception_is_unhandled
@@ -5411,25 +5362,21 @@ let () =
             `Quick
             test_reserved_exceptions_leave_run_turn
         ; test_case
-            "no deadline keeps initialize bounded"
+            "initialize is bounded by admission"
             `Quick
-            test_no_deadline_keeps_initialize_bounded
+            test_initialize_is_bounded_by_admission
         ; test_case
-            "no deadline starts after user message"
+            "turn-started callback is bounded by admission"
             `Quick
-            test_no_deadline_starts_after_user_message
-        ; test_case
-            "no deadline keeps turn-started callback bounded"
-            `Quick
-            test_no_deadline_keeps_turn_started_callback_bounded
+            test_turn_started_callback_is_bounded_by_admission
         ; test_case
             "state callback timeout is typed"
             `Quick
             test_state_callback_timeout_is_typed
         ; test_case
-            "callback timeout origin is preserved without deadline"
+            "callback timeout origin is preserved"
             `Quick
-            test_callback_timeout_origin_is_preserved_without_deadline
+            test_callback_timeout_origin_is_preserved
         ; test_case "operator interrupt callback keeps typed cause" `Quick
             test_operator_interrupt_callback_keeps_typed_cause
         ; test_case

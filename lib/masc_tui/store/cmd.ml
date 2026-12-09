@@ -988,7 +988,7 @@ let get_request_path = function
   | Get_skill_editor_sources -> Wire_runtime.skill_editor_sources_path
   | Get_skill_editor_tools -> Wire_runtime.skill_editor_tools_path
   | Get_async_requests -> Wire_runtime.async_requests_path
-  | Get_prompts -> Wire_runtime.prompts_path
+  | Get_prompts -> Wire_runtime.prompts_catalog_path
   | Get_presets -> Wire_runtime.presets_listing_path
   | Get_preset_show { name } -> Wire_runtime.preset_show_path ~name
   | Get_runtime_params -> Wire_runtime.runtime_params_path

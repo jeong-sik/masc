@@ -145,6 +145,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiVerificationSummaryQuery",
         description="verification summary",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/prompts_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/prompts_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/prompts_graphql_query.ml",
+        operation_name="TuiPromptsQuery",
+        description="prompts catalog",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

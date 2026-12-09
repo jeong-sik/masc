@@ -9850,27 +9850,43 @@ let test_wave4_layer3_wire_codecs () =
       (Wire_runtime.decode_prompts_catalog
          (parse_json
             {|{
-              "prompts": [
-                {
-                  "key": "keeper.system",
-                  "category": "keeper",
-                  "operator_surface": "prompt_override",
-                  "description": "Base prompt",
-                  "effective": "Hello {{name}}",
-                  "file_value": "Default",
-                  "override_value": "Hello {{name}}",
-                  "source": "override",
-                  "has_override": true,
-                  "override_default_moved": false,
-                  "char_count": 14,
-                  "template_variables": ["name"]
+              "data": {
+                "prompts": {
+                  "prompts": [
+                    {
+                      "key": "keeper.system",
+                      "category": "keeper",
+                      "operatorSurface": "PRIMARY",
+                      "description": "Base prompt",
+                      "effective": "Hello {{name}}",
+                      "fileValue": "Default",
+                      "overrideValue": "Hello {{name}}",
+                      "filePath": null,
+                      "source": "OVERRIDE",
+                      "hasOverride": true,
+                      "overrideDefaultMoved": false,
+                      "charCount": 14,
+                      "templateVariables": ["name"]
+                    }
+                  ],
+                  "heldBack": [
+                    { "key": "keeper.old", "bytes": 12, "reason": "unknown prompt" }
+                  ]
                 }
-              ],
-              "held_back": []
+              }
             }|}))
   in
   Alcotest.(check int) "prompts count" 1 (List.length prompts.prompts);
   Alcotest.(check bool) "prompt has_override" true (List.hd prompts.prompts).has_override;
+  Alcotest.(check (pair string string)) "enum values read as the words the TUI shows"
+    ("primary", "override")
+    ( (List.hd prompts.prompts).operator_surface
+    , (List.hd prompts.prompts).source );
+  Alcotest.(check (list (pair string int))) "held back overrides"
+    [ ("keeper.old", 12) ]
+    (List.map
+       (fun (h : Wire_runtime.prompt_held_back) -> (h.key, h.bytes))
+       prompts.held_back);
   let prompt_set_body =
     Wire_runtime.encode_prompt_set ~key:"keeper.system" ~value:"New text"
   in

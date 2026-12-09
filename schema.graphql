@@ -1691,6 +1691,58 @@ type PresetsListing {
   unreadable: [PresetUnreadable!]!
 }
 
+type PromptAuthoringIssue {
+  code: PromptAuthoringIssueCode!
+  field: String!
+  value: String!
+  sourceFile: String!
+}
+
+enum PromptAuthoringIssueCode {
+  INVALID_OPERATOR_SURFACE
+}
+
+type PromptCatalog {
+  prompts: [PromptItem!]!
+  heldBack: [PromptHeldBack!]!
+}
+
+type PromptHeldBack {
+  key: String!
+  bytes: Int!
+  reason: String!
+}
+
+type PromptItem {
+  key: String!
+  overrideDefaultMoved: Boolean!
+  category: String!
+  operatorSurface: PromptOperatorSurface!
+  authoringIssues: [PromptAuthoringIssue!]!
+  description: String!
+  effective: String!
+  fileValue: String
+  overrideValue: String
+  filePath: String
+  fileExists: Boolean!
+  source: PromptSource!
+  hasOverride: Boolean!
+  charCount: Int!
+  requiredFile: Boolean!
+  templateVariables: [String!]!
+}
+
+enum PromptOperatorSurface {
+  PRIMARY
+  FRAGMENT
+}
+
+enum PromptSource {
+  OVERRIDE
+  FILE
+  MISSING
+}
+
 type Query {
   node(id: ID!): Node
   planning: PlanningResult!
@@ -1705,6 +1757,7 @@ type Query {
   mcpClients: McpClientsSnapshot!
   keeperToolApprovals: [KeeperToolApproval!]!
   keeperLateApprovalAttempts: KeeperLateApprovalResult!
+  prompts: PromptCatalog!
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   presets: PresetsListing!

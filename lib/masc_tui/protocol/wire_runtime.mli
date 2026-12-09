@@ -72,6 +72,7 @@ val skill_editor_delete_path : string
 val skills_refresh_path : string
 val async_requests_path : string
 val prompts_path : string
+val prompts_catalog_path : string
 val presets_path : string
 val presets_listing_path : string
 val preset_show_path : name:string -> string

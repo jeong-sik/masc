@@ -562,40 +562,46 @@ let carry_entry_matches ~cable_id ~event_id entry =
       | Some c, Some e -> String.equal c cable_id && String.equal e event_id
       | Some _, None | None, Some _ | None, None -> false)
 
+(* A Keeper nothing was carried to yet has no file, which is an empty list.
+   Anything else must be the object [save_carry_items] writes. *)
+let read_carry_items ~path =
+  match read_regular_file path with
+  | Absent -> Ok []
+  | Read_failed detail -> Error detail
+  | Present content -> (
+      match Safe_ops.parse_json_safe ~context:"patchbay-carry" content with
+      | Error detail -> Error detail
+      | Ok json -> (
+          match json_assoc_opt json with
+          | None ->
+              Error (Printf.sprintf "%s: carry root must be a JSON object" path)
+          | Some fields -> (
+              match
+                Option.bind (List.assoc_opt "items" fields) json_list_opt
+              with
+              | Some items -> Ok items
+              | None ->
+                  Error
+                    (Printf.sprintf "%s: carry object missing 'items' array" path))))
+
+let save_carry_items ~path ~keeper_name items =
+  let doc : Yojson.Safe.t =
+    `Assoc
+      [ ("version", `Int 1)
+      ; ("keeper_name", `String keeper_name)
+      ; ("items", `List items)
+      ]
+  in
+  Fs_compat.save_file_atomic_strict path
+    (Yojson.Safe.pretty_to_string doc ^ "\n")
+
 let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
     ~(envelope : Patchbay_signal.trigger_envelope) : (unit, string) result =
   match carry_file_path ~config_root ~keeper_name with
   | Error _ as err -> err
   | Ok path ->
       with_durable_path_lock ~dir:(carry_dir_path ~config_root) ~path (fun () ->
-          let existing_res =
-            match read_regular_file path with
-            | Absent -> Ok []
-            | Read_failed detail -> Error detail
-            | Present content -> (
-                match
-                  Safe_ops.parse_json_safe ~context:"patchbay-carry" content
-                with
-                | Error detail -> Error detail
-                | Ok json -> (
-                    match json_assoc_opt json with
-                    | None ->
-                        Error
-                          (Printf.sprintf "%s: carry root must be a JSON object"
-                             path)
-                    | Some fields -> (
-                        match
-                          Option.bind
-                            (List.assoc_opt "items" fields)
-                            json_list_opt
-                        with
-                        | Some items -> Ok items
-                        | None ->
-                            Error
-                              (Printf.sprintf
-                                 "%s: carry object missing 'items' array" path))))
-          in
-          match existing_res with
+          match read_carry_items ~path with
           | Error _ as err -> err
           | Ok existing ->
               if
@@ -627,15 +633,7 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
                       , if Float.is_finite now then `Float now else `Null )
                     ]
                 in
-                let doc : Yojson.Safe.t =
-                  `Assoc
-                    [ ("version", `Int 1)
-                    ; ("keeper_name", `String keeper_name)
-                    ; ("items", `List (existing @ [ entry ]))
-                    ]
-                in
-                Fs_compat.save_file_atomic_strict path
-                  (Yojson.Safe.pretty_to_string doc ^ "\n"))
+                save_carry_items ~path ~keeper_name (existing @ [ entry ]))
 
 let carry_field_string entry name =
   match json_assoc_opt entry with
@@ -689,131 +687,129 @@ let carry_refs_pointers entry =
           if rendered = [] then ""
           else Printf.sprintf " refs:[%s]" (String.concat "; " rendered))
 
-let read_carry_items ~path =
-  match read_regular_file path with
-  | Absent -> Error "absent"
-  | Read_failed detail -> Error detail
-  | Present content -> (
-      match Safe_ops.parse_json_safe ~context:"patchbay-carry" content with
-      | Error detail -> Error detail
-      | Ok json -> (
-          match json_assoc_opt json with
-          | None ->
-              Error (Printf.sprintf "%s: carry root must be a JSON object" path)
-          | Some fields -> (
-              match
-                Option.bind (List.assoc_opt "items" fields) json_list_opt
-              with
-              | Some items -> Ok items
-              | None ->
-                  Error
-                    (Printf.sprintf "%s: carry object missing 'items' array" path))))
+type carry_key = { carried_cable_id : string; carried_event_id : string }
 
-let save_carry_items ~path ~keeper_name items =
-  let doc : Yojson.Safe.t =
-    `Assoc
-      [ ("version", `Int 1)
-      ; ("keeper_name", `String keeper_name)
-      ; ("items", `List items)
-      ]
-  in
-  Fs_compat.save_file_atomic_strict path
-    (Yojson.Safe.pretty_to_string doc ^ "\n")
+let equal_carry_key a b =
+  String.equal a.carried_cable_id b.carried_cable_id
+  && String.equal a.carried_event_id b.carried_event_id
 
-let carry_presented : (string, (string * string) list) Hashtbl.t =
-  Hashtbl.create 16
+type carry_presentation = { carried : carry_key list; pointer_block : string }
+
+let no_carry = { carried = []; pointer_block = "" }
+
+let carry_text presentation = presentation.pointer_block
 
 let carry_entry_key entry =
   match
     ( carry_field_string entry "cable_id"
     , carry_field_string entry "event_id" )
   with
-  | Some cable_id, Some event_id -> Some (cable_id, event_id)
-  | _ -> None
+  | Some cable_id, Some event_id ->
+      Some { carried_cable_id = cable_id; carried_event_id = event_id }
+  | Some _, None | None, Some _ | None, None -> None
 
-let carry_context_text ~(config : Workspace.config) ~keeper_name =
-  let config_root = config_root_of config in
-  match carry_file_path ~config_root ~keeper_name with
-  | Error _ -> ""
+(* One pending receipt as its pointer line: the cable, then the module and the
+   event that left through it. A cable that listens on [out.all] names no
+   single jack, and the module with the event name finds it (stages RFC §7.7).
+   An entry [persist_carry_receipt] could not have written has no line. *)
+let carry_pointer entry =
+  match
+    ( carry_entry_key entry
+    , carry_field_string entry "source"
+    , carry_field_string entry "fact" )
+  with
+  | Some key, Some source, Some fact ->
+      Some
+        ( key
+        , Printf.sprintf "cable %s from %s event %s%s" key.carried_cable_id source
+            fact
+            (carry_refs_pointers entry) )
+  | (Some _ | None), (Some _ | None), (Some _ | None) -> None
+
+(* Writers replace the file by atomic rename under the lock, so this read sees
+   one whole version without taking the lock, and a Keeper with no file gets
+   no directory or lock file from it. *)
+let present_carry ~(config : Workspace.config) ~keeper_name =
+  match carry_file_path ~config_root:(config_root_of config) ~keeper_name with
+  | Error detail ->
+      Log.Keeper.warn "patchbay_runtime: carry path refused keeper=%s: %s"
+        keeper_name detail;
+      no_carry
   | Ok path -> (
-      match
-        with_durable_path_lock ~dir:(carry_dir_path ~config_root) ~path
-          (fun () -> read_carry_items ~path)
-      with
-      | Error _ -> ""
-      | Ok items ->
+      match read_carry_items ~path with
+      | Error detail ->
+          Log.Keeper.warn "patchbay_runtime: carry read failed keeper=%s: %s"
+            keeper_name detail;
+          no_carry
+      | Ok items -> (
           let pending =
             List.filter
               (fun entry -> not (carry_field_present entry "consumed_at"))
               items
           in
-          (match pending with
-           | [] -> ""
-           | _ ->
-               Hashtbl.replace carry_presented keeper_name
-                 (List.filter_map carry_entry_key pending);
-               let lines =
-                 List.map
-                   (fun entry ->
-                     Printf.sprintf
-                       "cable %s from %s%s"
-                       (Option.value
-                          ~default:"?"
-                          (carry_field_string entry "cable_id"))
-                       (Option.value
-                          ~default:"?"
-                          (carry_field_string entry "source"))
-                       (carry_refs_pointers entry))
-                   pending
-               in
-               "--- Patchbay carry ---\n" ^ String.concat "\n" lines))
+          let pointers = List.filter_map carry_pointer pending in
+          (match List.length pending - List.length pointers with
+           | 0 -> ()
+           | unreadable ->
+               Log.Keeper.warn
+                 "patchbay_runtime: carry skipped %d unreadable receipts \
+                  keeper=%s"
+                 unreadable keeper_name);
+          match pointers with
+          | [] -> no_carry
+          | _ :: _ ->
+              {
+                carried = List.map fst pointers;
+                pointer_block =
+                  "--- Patchbay carry ---\n"
+                  ^ String.concat "\n" (List.map snd pointers);
+              }))
 
-let settle_carry_presented ~(config : Workspace.config) ~keeper_name
-    ~turn_completed ~now =
-  let presented =
-    match Hashtbl.find_opt carry_presented keeper_name with
-    | Some keys -> keys
-    | None -> []
-  in
-  Hashtbl.remove carry_presented keeper_name;
-  if turn_completed && presented <> [] then begin
-    let config_root = config_root_of config in
-    match carry_file_path ~config_root ~keeper_name with
-    | Error _ -> ()
-    | Ok path ->
-        let time_value =
-          if Float.is_finite now then `Float now else `Null
-        in
-        let body () =
-          match read_carry_items ~path with
-          | Error _ -> Ok ()
-          | Ok items ->
-              let changed = ref false in
-              let items =
-                List.map
-                  (fun entry ->
+(* Only a turn that did its work consumes what it carried. A rested, deferred
+   or failed turn, and a turn with no outcome, hand the receipts to the next
+   turn (stages RFC §7.7). *)
+let carry_consumed_by
+    (outcome : Keeper_transition_audit.completed_turn_outcome option) =
+  match outcome with
+  | Some Keeper_transition_audit.Turn_substantive -> true
+  | Some
+      ( Keeper_transition_audit.Turn_deferred
+      | Keeper_transition_audit.Turn_rested
+      | Keeper_transition_audit.Turn_failed )
+  | None -> false
+
+let settle_carry ~(config : Workspace.config) ~keeper_name ~outcome
+    ~(carry : carry_presentation) ~now =
+  match (carry.carried, carry_consumed_by outcome) with
+  | [], (true | false) | _ :: _, false -> Ok ()
+  | (_ :: _ as carried), true -> (
+      let config_root = config_root_of config in
+      match carry_file_path ~config_root ~keeper_name with
+      | Error _ as err -> err
+      | Ok _ when not (Float.is_finite now) ->
+          Error (Printf.sprintf "carry settle time %g is not finite" now)
+      | Ok path ->
+          with_durable_path_lock ~dir:(carry_dir_path ~config_root) ~path
+            (fun () ->
+              match read_carry_items ~path with
+              | Error _ as err -> err
+              | Ok items ->
+                  let consumes entry =
+                    (not (carry_field_present entry "consumed_at"))
+                    &&
                     match carry_entry_key entry with
-                    | Some key
-                      when List.mem key presented
-                           && not (carry_field_present entry "consumed_at") ->
-                        changed := true;
-                        carry_assoc_set entry "consumed_at" time_value
-                    | _ -> entry)
-                  items
-              in
-              if !changed then save_carry_items ~path ~keeper_name items
-              else Ok ()
-        in
-        (match
-           with_durable_path_lock ~dir:(carry_dir_path ~config_root) ~path body
-         with
-        | Ok () -> ()
-        | Error detail ->
-            Log.Keeper.warn
-              "patchbay_runtime: carry settle failed keeper=%s: %s"
-              keeper_name detail)
-  end
-;;
+                    | Some key -> List.exists (equal_carry_key key) carried
+                    | None -> false
+                  in
+                  if List.exists consumes items then
+                    save_carry_items ~path ~keeper_name
+                      (List.map
+                         (fun entry ->
+                           if consumes entry then
+                             carry_assoc_set entry "consumed_at" (`Float now)
+                           else entry)
+                         items)
+                  else Ok ()))
 
 let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
     ~cable_id =
@@ -1436,7 +1432,7 @@ let install () =
       on_addon_observation_committed
   end
 
-let on_keeper_turn_finished ~base_path ~keeper_name ~turn_completed =
+let on_keeper_turn_finished ~base_path ~keeper_name ~outcome ~carry =
   if Atomic.get installed then
     match (active_config_for ~base_path, Eio_context.get_root_switch_opt ()) with
     | Some config, Some sw -> (
@@ -1444,19 +1440,31 @@ let on_keeper_turn_finished ~base_path ~keeper_name ~turn_completed =
           Eio.Switch.check sw;
           Eio.Fiber.fork ~sw (fun () ->
               Eio.Fiber.yield ();
-              Patchbay_producer.Keeper_turn_closed
-                { event_id = next_event_id ~prefix:"turn"; keeper_name }
-              |> Patchbay_producer.envelope
-              |> emit_best_effort ~label:"turn_closed" ~config;
+              (* Settle first. The Keeper's next turn may start as soon as
+                 this one gives up its slot and reads the carry file then,
+                 while routing [Turn_closed] can wait on the state lock. A
+                 receipt that routing records is not in [carry], so the
+                 settle leaves it pending either way. *)
               (try
-                 settle_carry_presented ~config ~keeper_name ~turn_completed
-                   ~now:(Time_compat.now ())
+                 match
+                   settle_carry ~config ~keeper_name ~outcome ~carry
+                     ~now:(Time_compat.now ())
+                 with
+                 | Ok () -> ()
+                 | Error detail ->
+                     Log.Keeper.warn
+                       "patchbay_runtime: carry settle failed keeper=%s: %s"
+                       keeper_name detail
                with
               | Eio.Cancel.Cancelled _ as exn -> raise exn
               | exn ->
                   Log.Keeper.warn
                     "patchbay_runtime: carry settle raised keeper=%s: %s"
                     keeper_name (Printexc.to_string exn));
+              Patchbay_producer.Keeper_turn_closed
+                { event_id = next_event_id ~prefix:"turn"; keeper_name }
+              |> Patchbay_producer.envelope
+              |> emit_best_effort ~label:"turn_closed" ~config;
               try on_keeper_idle ~config ~keeper_name () with
               | Eio.Cancel.Cancelled _ as exn -> raise exn
               | exn ->

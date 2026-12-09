@@ -386,6 +386,7 @@ let run_direct_turn_with_fsm ~(keeper_name : string) ~(turn_id : int) f =
    reaching this function. *)
 let run_keeper_invocation_turn_admitted_inner
       ~on_continuation_committed
+      ~on_carry_presented
       ~observation_token
       ~keeper_turn_id
       ~operation_id
@@ -766,18 +767,20 @@ let run_keeper_invocation_turn_admitted_inner
                           ""))
                 | Some false | None -> ""
               in
-              let carry_text =
+              let carry =
                 Cancel_safe.protect
                   ~on_exn:(fun exn ->
                     Log.Keeper.warn
                       "%s: carry context render failed: %s"
                       meta.name (Printexc.to_string exn);
-                    "")
+                    Patchbay_runtime.no_carry)
                   (fun () ->
-                    Patchbay_runtime.carry_context_text
+                    Patchbay_runtime.present_carry
                       ~config:ctx.config
                       ~keeper_name:meta.name)
               in
+              on_carry_presented carry;
+              let carry_text = Patchbay_runtime.carry_text carry in
               let prepared_context =
                 Keeper_direct_turn_context.prepare
                   ~direct_input_source
@@ -1326,6 +1329,10 @@ let run_keeper_invocation_turn_admitted
      raises. The tool result may carry a visible question for the same wait. *)
   let continuation_committed = ref false in
   let on_continuation_committed () = continuation_committed := true in
+  (* The carry receipts this turn's prompt names. The prompt builder sets it,
+     so a turn that never built its prompt settles nothing. *)
+  let carried = ref Patchbay_runtime.no_carry in
+  let on_carry_presented carry = carried := carry in
   let finish outcome =
     let outcome =
       if !continuation_committed then Keeper_transition_audit.Turn_deferred else outcome
@@ -1337,16 +1344,12 @@ let run_keeper_invocation_turn_admitted
      | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
        Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn);
     Patchbay_runtime.on_keeper_turn_finished ~base_path ~keeper_name:name
-      ~turn_completed:(
-        match outcome with
-        | Keeper_transition_audit.Turn_substantive -> true
-        | Keeper_transition_audit.Turn_deferred
-        | Keeper_transition_audit.Turn_rested
-        | Keeper_transition_audit.Turn_failed -> false)
+      ~outcome:(Some outcome) ~carry:!carried
   in
   match
     run_keeper_invocation_turn_admitted_inner
       ~on_continuation_committed
+      ~on_carry_presented
       ~observation_token
       ~keeper_turn_id
       ~operation_id

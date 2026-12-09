@@ -317,18 +317,10 @@ let digests_of_parts (parts : Keeper_provider_input_snapshot.part list) =
        | Keeper_provider_input_snapshot.Tool_schema _ ->
          collect (part.part_sha256 :: tools) messages rest
        | Keeper_provider_input_snapshot.Message { role; origin = _ } ->
-         (match Agent_core.Types.role_of_string role with
-          | Some role ->
-            collect
-              tools
-              ({ role; bytes = part.part_bytes; sha256 = part.part_sha256 } :: messages)
-              rest
-          | None ->
-            Error
-              (Printf.sprintf
-                 "provider-input part %d names unknown message role %S"
-                 part.part_index
-                 role)))
+         collect
+           tools
+           ({ role; bytes = part.part_bytes; sha256 = part.part_sha256 } :: messages)
+           rest)
   in
   collect [] [] parts
 ;;

@@ -110,6 +110,7 @@ let keeper_health_to_string = function
   | KH_idle -> "idle"
   | KH_failing -> "failing"
   | KH_offline -> "offline"
+  | KH_unknown -> "unknown"
 
 (** Issue #8670: strict parser returning [None] on unknown strings so
     drift (producer typo, future variant) is visible to callers instead
@@ -122,15 +123,19 @@ let keeper_health_of_string_opt = function
   | "offline" -> Some KH_offline
   | _ -> None
 
-let keeper_health_or_offline ~source s =
-  match keeper_health_of_string_opt s with
-  | Some h -> h
+let keeper_health_of_diagnostic_string ~source = function
+  | Some raw -> (
+      match keeper_health_of_string_opt raw with
+      | Some health -> health
+      | None ->
+          Log.Keeper.warn
+            "%s: unknown keeper health wire string %S -> KH_unknown (#8670)"
+            source
+            raw;
+          KH_unknown)
   | None ->
-      Log.Keeper.warn
-        "%s: unknown keeper health wire string %S -> KH_offline fallback (#8670)"
-        source
-        s;
-      KH_offline
+      Log.Keeper.warn "%s: missing keeper health wire string -> KH_unknown (#8670)" source;
+      KH_unknown
 
 let json_string_opt key json = Json_util.get_string_nonempty json key
 
@@ -300,6 +305,9 @@ let keeper_next_action_path ~(health_state : keeper_health) ~quiet_reason =
      failing ones. A restart stays the operator's call: see
      [keeper_recoverable]. *)
   | KH_failing -> Probe
+  (* An unreadable health reading is probed first, like a failing one:
+      recovery decisions need a reading, not a guess. *)
+  | KH_unknown -> Probe
   | KH_healthy | KH_idle -> (
       match quiet_reason with
       | Some Keepalive_not_running -> Recover
@@ -313,6 +321,8 @@ let keeper_diagnostic_summary ~meta ~(health_state : keeper_health) ~quiet_reaso
       "Keeper is not in a healthy reply state. Probe or recover before relying on automation."
   | KH_failing ->
       "Keeper turns are failing. Read the latest runtime error before recovering or relying on automation."
+  | KH_unknown ->
+      "Keeper health could not be read. Probe the latest runtime state before relying on automation."
   | KH_healthy | KH_idle -> (
       match quiet_reason with
       | Some Proactive_disabled ->
@@ -360,13 +370,12 @@ let control_plane_status_of_string_opt s =
   | "paused" -> Some Cp_paused
   | _ -> Option.map (fun surface -> Cp_surface surface) (surface_status_of_string_opt s)
 
-(* Health as the diagnostic reports it. An unreadable diagnostic falls to
-   KH_offline with a warning rather than to a healthy-looking word, the same
-   way every other reader of this field resolves it. *)
+(* Health as the diagnostic reports it. An unreadable diagnostic (missing
+   field or a word outside the closed set) is [KH_unknown] with a warning:
+   distinct from [KH_offline], which is a known keepalive-not-running
+   reading, so drift stays visible instead of masquerading as offline. *)
 let keeper_diagnostic_health ~(diagnostic : Yojson.Safe.t) ~source =
-  json_string_opt "health_state" diagnostic
-  |> Option.value ~default:"offline"
-  |> keeper_health_or_offline ~source
+  keeper_health_of_diagnostic_string ~source (json_string_opt "health_state" diagnostic)
 
 let keeper_surface_status ~(diagnostic : Yojson.Safe.t) =
   let health_state =
@@ -380,7 +389,9 @@ let keeper_surface_status ~(diagnostic : Yojson.Safe.t) =
        observations while the phase stays Running. *)
     | KH_failing -> Surface_active
     | KH_idle -> Surface_idle
-    | KH_offline -> Surface_offline
+    (* [KH_unknown] groups with offline at this display layer only; the
+       health value itself stays distinct for every other reader. *)
+    | KH_offline | KH_unknown -> Surface_offline
   in
   surface_status_to_string surface
 
@@ -391,7 +402,7 @@ let keeper_surface_status ~(diagnostic : Yojson.Safe.t) =
 let keeper_recoverable ~(health_state : keeper_health) ~next_action_path =
   match health_state with
   | KH_failing -> true
-  | KH_offline | KH_healthy | KH_idle -> (
+  | KH_offline | KH_unknown | KH_healthy | KH_idle -> (
       match next_action_path with
       | Recover -> true
       | Probe | Direct_message -> false)

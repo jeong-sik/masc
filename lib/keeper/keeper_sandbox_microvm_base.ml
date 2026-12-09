@@ -81,3 +81,14 @@ let output_for_log ~stdout ~stderr =
   |> String.concat "\n"
   |> Keeper_sandbox_runtime.docker_failure_output_for_log
 ;;
+
+type microsandbox_state =
+  | Microsandbox_running
+  | Microsandbox_stopped
+
+let microsandbox_state_of_string status =
+  match String.lowercase_ascii status with
+  | "running" -> Some Microsandbox_running
+  | "stopped" -> Some Microsandbox_stopped
+  | _ -> None
+;;

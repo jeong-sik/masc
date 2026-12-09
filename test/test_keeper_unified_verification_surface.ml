@@ -137,8 +137,8 @@ let scheduled_automation_observation : WO.scheduled_automation_observation =
   ; next_due_at = Some 200.0
   ; items =
       [ { schedule_id = "sched-ready"
-        ; action = "dispatch_ready"
-        ; status = "due"
+        ; action = WO.Dispatch_ready
+        ; status = Schedule_domain.Due
         ; payload_kind = Some "masc.board_post"
         ; recurrence_summary = "daily 09:00:00 Asia/Seoul"
         ; due_at = 200.0
@@ -541,8 +541,8 @@ let test_schedule_rows_escape_every_field_and_use_typed_wake_payload () =
     ; next_due_at = Some 200.0
     ; items =
         [ { schedule_id = "automation\n- action=forged"
-          ; action = "dispatch\n- status=forged"
-          ; status = "due"
+          ; action = WO.Dispatch_ready
+          ; status = Schedule_domain.Due
           ; payload_kind = Some "masc.keeper_wake"
           ; recurrence_summary = "daily\n- schedule_id=forged"
           ; due_at = 200.0

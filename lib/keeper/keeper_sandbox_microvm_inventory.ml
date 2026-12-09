@@ -106,7 +106,11 @@ let live_containers_of_json ~base_path ~keeper_name = function
                 ; name = id
                 ; image
                 ; status = state
-                ; running = Some (String.equal state "running")
+                ; running =
+                    (match microsandbox_state_of_string state with
+                     | Some Microsandbox_running -> Some true
+                     | Some Microsandbox_stopped -> Some false
+                     | None -> None)
                 ; created_at = configuration |> member "creationDate" |> json_string_opt
                 ; keeper_name = label Keeper_sandbox_runtime.sandbox_keeper_label_key
                 ; container_kind = label Keeper_sandbox_runtime.sandbox_kind_label_key

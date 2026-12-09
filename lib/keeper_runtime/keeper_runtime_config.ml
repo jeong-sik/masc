@@ -515,26 +515,54 @@ let effective_source_label = function
   | Config_boot_overrides.Default -> "default"
 ;;
 
+type application_status =
+  | Applied
+  | Pending_restart
+  | Preempted_by_env
+  | Environment_only
+  | Not_configured
+
+let application_status_to_string = function
+  | Applied -> "applied"
+  | Pending_restart -> "pending_restart"
+  | Preempted_by_env -> "preempted_by_env"
+  | Environment_only -> "environment_only"
+  | Not_configured -> "not_configured"
+
+type overlay_status =
+  | Overlay_not_configured
+  | Overlay_pending_restart
+  | Overlay_applied
+  | Overlay_preempted_by_env
+  | Overlay_mixed
+
+let overlay_status_to_string = function
+  | Overlay_not_configured -> "not_configured"
+  | Overlay_pending_restart -> "pending_restart"
+  | Overlay_applied -> "applied"
+  | Overlay_preempted_by_env -> "preempted_by_env"
+  | Overlay_mixed -> "mixed"
+
 let application_status doc (row : Keeper_runtime_setting_registry.setting) =
   match configured_value doc row, effective_source row with
-  | Some _, Config_boot_overrides.Env -> "preempted_by_env"
+  | Some _, Config_boot_overrides.Env -> Preempted_by_env
   | Some _, Config_boot_overrides.Boot_override ->
     (match String_map.find_opt row.env_name (Atomic.get toml_shadow), configured_toml_value doc row with
-     | Some applied, Some configured when same_setting_value row applied configured -> "applied"
-     | Some _, Some _ | Some _, None | None, Some _ | None, None -> "pending_restart")
+     | Some applied, Some configured when same_setting_value row applied configured -> Applied
+     | Some _, Some _ | Some _, None | None, Some _ | None, None -> Pending_restart)
   | Some _, Config_boot_overrides.Default ->
     (* The file is applied once, when the server starts. *)
-    "pending_restart"
+    Pending_restart
   | None, Config_boot_overrides.Boot_override ->
     (* The boot snapshot still serves the removed TOML value until restart.
        Absence in the edited document is therefore a pending removal, not
-       "not configured". *)
-    "pending_restart"
+       [Not_configured]. *)
+    Pending_restart
   | None, (Config_boot_overrides.Env | Config_boot_overrides.Default) ->
     (match row.exposure with
-     | Keeper_runtime_setting_registry.Env_only -> "environment_only"
+     | Keeper_runtime_setting_registry.Env_only -> Environment_only
      | Keeper_runtime_setting_registry.Toml_and_env _
-     | Keeper_runtime_setting_registry.Toml_only _ -> "not_configured")
+     | Keeper_runtime_setting_registry.Toml_only _ -> Not_configured)
 ;;
 
 (** The value the row's runtime consumer reads, from the accessor the
@@ -550,8 +578,10 @@ let settings_projection_to_yojson doc =
   let applied_at = last_applied_at_unix () in
   let applied_at_json status =
     match status, applied_at with
-    | "applied", Some value -> `Float value
-    | _, _ -> `Null
+    | Applied, Some value -> `Float value
+    | (Pending_restart | Preempted_by_env | Environment_only | Not_configured), _
+    | Applied, None ->
+      `Null
   in
   let project (row : Keeper_runtime_setting_registry.setting) =
     let configured_value = configured_value doc row in
@@ -578,7 +608,7 @@ let settings_projection_to_yojson doc =
           | Ok _ -> `Null
           | Result.Error message -> `String message )
       ; "applied_at", applied_at_json application_status
-      ; "application_status", `String application_status
+      ; "application_status", `String (application_status_to_string application_status)
       ; "consumers", `List (List.map (fun value -> `String value) row.consumers)
       ]
   in
@@ -614,37 +644,40 @@ let overlay_application_to_yojson doc =
   let keys_with_status expected =
     classified
     |> List.filter_map (fun (key, status) ->
-      if String.equal status expected then Some (`String key) else None)
+      if status = expected then Some (`String key) else None)
   in
   let pending_keys =
     classified
     |> List.filter_map (fun (key, status) ->
-      if String.equal status "pending_restart"
-      then Some (`String key)
-      else None)
+      if status = Pending_restart then Some (`String key) else None)
   in
   let status =
     if classified = []
-    then "not_configured"
+    then Overlay_not_configured
     else if pending_keys <> []
-    then "pending_restart"
-    else if List.for_all (fun (_, value) -> String.equal value "applied") classified
-    then "applied"
-    else if List.for_all (fun (_, value) -> String.equal value "preempted_by_env") classified
-    then "preempted_by_env"
-    else "mixed"
+    then Overlay_pending_restart
+    else if List.for_all (fun (_, value) -> value = Applied) classified
+    then Overlay_applied
+    else if List.for_all (fun (_, value) -> value = Preempted_by_env) classified
+    then Overlay_preempted_by_env
+    else Overlay_mixed
   in
   `Assoc
-    [ "status", `String status
+    [ "status", `String (overlay_status_to_string status)
     ; "configured_count", `Int (List.length configured)
     ; "requires_restart", `Bool (pending_keys <> [])
     ; "pending_keys", `List pending_keys
-    ; "applied_keys", `List (keys_with_status "applied")
-    ; "preempted_keys", `List (keys_with_status "preempted_by_env")
+    ; "applied_keys", `List (keys_with_status Applied)
+    ; "preempted_keys", `List (keys_with_status Preempted_by_env)
     ; ( "applied_at"
       , match status, last_applied_at_unix () with
-        | "applied", Some value -> `Float value
-        | _, _ -> `Null )
+        | Overlay_applied, Some value -> `Float value
+        | ( Overlay_not_configured
+          | Overlay_pending_restart
+          | Overlay_preempted_by_env
+          | Overlay_mixed ), _
+        | Overlay_applied, None ->
+          `Null )
     ]
 ;;
 

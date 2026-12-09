@@ -17,6 +17,9 @@ type runtime_outcome =
   | Runtime_not_observed
   | Runtime_not_dispatched
 val runtime_outcome_to_string : runtime_outcome -> string
+val runtime_outcome_of_string : string -> runtime_outcome option
+(** Strict inverse of [runtime_outcome_to_string]; [None] on any spelling
+    the encoder never emits. *)
 type completion_contract_result =
     Completion_observation_unknown
   | Completion_not_dispatched

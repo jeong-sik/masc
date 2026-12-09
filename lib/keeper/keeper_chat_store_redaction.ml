@@ -259,10 +259,9 @@ let redact_block redaction = function
     Keeper_chat_blocks.Unordered_list
       { items = List.map (redact_string redaction) items }
   | Keeper_chat_blocks.Callout { severity; html } ->
+    (* Severity is a closed three-word set; it carries no text to redact. *)
     Keeper_chat_blocks.Callout
-      { severity = redact_string_opt redaction severity
-      ; html = redact_string redaction html
-      }
+      { severity; html = redact_string redaction html }
   | Keeper_chat_blocks.Table { head; rows } ->
     Keeper_chat_blocks.Table
       { head = List.map (redact_table_cell redaction) head

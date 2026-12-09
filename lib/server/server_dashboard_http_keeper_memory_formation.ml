@@ -127,7 +127,7 @@ let assistant_index_for_result index (manifest : Snapshot.manifest) =
     | (part : Snapshot.part) :: rest ->
       let role =
         match part.part_kind with
-        | Snapshot.Message { role; origin = _ } -> Message.role_of_string role
+        | Snapshot.Message { role; origin = _ } -> Some role
         | Snapshot.System_prompt | Snapshot.Tool_schema _ -> None
       in
       if part.part_index = index

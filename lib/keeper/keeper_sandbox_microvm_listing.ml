@@ -72,10 +72,11 @@ let msb_listing_rows raw =
               | Some (`String name) when String.trim name <> "" ->
                 let state =
                   match List.assoc_opt "status" fields with
-                  | Some (`String status) ->
-                    if String.equal (String.lowercase_ascii status) "running"
-                    then Listed_running
-                    else Listed_stopped
+                  | Some (`String status) -> (
+                      match microsandbox_state_of_string status with
+                      | Some Microsandbox_running -> Listed_running
+                      | Some Microsandbox_stopped -> Listed_stopped
+                      | None -> Listed_state_unreported)
                   | Some _ | None -> Listed_state_unreported
                 in
                 Ok ((name, state) :: rows)

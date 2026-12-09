@@ -261,7 +261,7 @@ let test_dashboard_rich_blocks_roundtrip () =
     [
       B.Heading { html = "Plan" };
       B.Unordered_list { items = [ "one"; "two" ] };
-      B.Callout { severity = Some "warn"; html = "check this" };
+      B.Callout { severity = Some B.Severity_warn; html = "check this" };
       B.Table
         {
           head =

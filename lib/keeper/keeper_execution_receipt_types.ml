@@ -52,6 +52,24 @@ let runtime_outcome_to_string = function
   | Runtime_not_dispatched -> "not_dispatched"
 ;;
 
+let all_runtime_outcomes =
+  [ Runtime_passed_to_next_model
+  ; Runtime_completed
+  ; Runtime_failed
+  ; Runtime_not_observed
+  ; Runtime_not_dispatched
+  ]
+;;
+
+let runtime_outcome_of_string str =
+  List.find_map
+    (fun outcome ->
+       if String.equal str (runtime_outcome_to_string outcome)
+       then Some outcome
+       else None)
+    all_runtime_outcomes
+;;
+
 (* Receipt-level observation of visible completion evidence.  This axis is
    deliberately independent of turn outcome, terminal reason, lifecycle,
    authorization, and operator disposition.  It records only whether dispatch

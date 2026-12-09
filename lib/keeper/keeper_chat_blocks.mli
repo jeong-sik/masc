@@ -36,8 +36,19 @@ type text_block = { html : string }
 
 type list_block = { items : string list }
 
+type callout_severity =
+  | Severity_info
+  | Severity_warn
+  | Severity_bad
+
+val callout_severity_to_string : callout_severity -> string
+val callout_severity_of_string : string -> callout_severity option
+(** Strict inverse of {!callout_severity_to_string}; [None] outside the
+    closed set, which decode reads as "no severity" (the pre-existing
+    tolerance for model-authored JSON). *)
+
 type callout_block = {
-  severity : string option;
+  severity : callout_severity option;
   html : string;
 }
 

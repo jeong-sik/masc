@@ -67,12 +67,15 @@ val handle_graphql :
     [POST /graphql] (query execution with [cache-control: no-store]),
     negotiating [application/graphql-response+json; charset=utf-8] vs.
     [application/json; charset=utf-8] per GraphQL-over-HTTP under
-    {!Server_route.Ready_read_signed_in}. *)
+    {!Server_route.Ready_read_signed_in}. A query runs only for the caller
+    that route's gate bound on the request fiber. With no bound caller the
+    answer is 401 and no query runs. *)
 
 val handle_post_graphql :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
 (** Handles [POST /graphql] body — captures the authenticated caller before
-    reading the body asynchronously and invokes {!Graphql_api.handle_request}. *)
+    reading the body asynchronously and invokes {!Graphql_api.handle_request}.
+    With no bound caller it answers 401 without reading the body. *)
 
 (** {1 Asset / file utilities} *)
 

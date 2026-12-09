@@ -429,20 +429,16 @@ let classify_official_client_turn ~model_facing_name ~seen ~elapsed_s ~text
 (* A probe is an operator's question, and an answer that never comes is no
    answer (#28288). A Keeper turn on these clients has no window after
    admission, so the probe bounds its own call as the caller that cancels it.
-   A probe turn is one short exchange with one declared tool; 300 s leaves a
-   slow client room and still answers the operator. *)
-let official_client_probe_bound_s = 300.0
-
-let within_probe_bound ~clock run =
-  match Eio.Time.with_timeout clock official_client_probe_bound_s (fun () -> Ok (run ())) with
+   A probe turn is one short exchange with one declared tool, so the whole call
+   gets the runtime's admission bound. *)
+let within_probe_bound ~clock ~bound_s run =
+  match Eio.Time.with_timeout clock bound_s (fun () -> Ok (run ())) with
   | Ok outcome -> outcome
   | Error `Timeout ->
     Ok
       (Provider_rejected
          { detail =
-             Printf.sprintf
-               "the client gave no answer within the probe's %.0f s"
-               official_client_probe_bound_s
+             Printf.sprintf "the client gave no answer within the probe's %.0f s" bound_s
          })
 ;;
 
@@ -474,7 +470,6 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
           let seen = ref [] in
           let dynamic_tools = [ recording_dynamic_tool ~schema ~seen ] in
           let started = now () in
-          within_probe_bound ~clock (fun () ->
           match rt.Runtime_instance.execution with
            | Runtime_execution.Agent_core _ ->
              Error
@@ -505,7 +500,8 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
 
                 A probe is a call of the operator, so the
                 CLI starts only where the access allows one (plan D2-5). *)
-             (match
+             within_probe_bound ~clock ~bound_s:exec.timeout_s (fun () ->
+              match
                 Runtime_account_access.authorize Runtime_account_access.Operator_call
                   exec.account_home
               with
@@ -560,7 +556,8 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
            | Runtime_execution.Codex_app_server exec ->
              (* A probe is a call of the operator, so the
                 app-server starts only where the access allows one (plan D2-6). *)
-             (match
+             within_probe_bound ~clock ~bound_s:exec.timeout_s (fun () ->
+              match
                 Runtime_account_access.authorize Runtime_account_access.Operator_call
                   exec.account_home
               with
@@ -610,6 +607,6 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                      ~seen
                      ~elapsed_s:(now () -. started)
                      ~text:(Some turn.text)
-                     ~dynamic_tool_calls:turn.dynamic_tool_calls))))))
+                     ~dynamic_tool_calls:turn.dynamic_tool_calls)))))
 ;;
 

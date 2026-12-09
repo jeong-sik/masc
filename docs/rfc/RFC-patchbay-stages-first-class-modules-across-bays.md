@@ -3,7 +3,7 @@ rfc: "patchbay-stages-first-class-modules-across-bays"
 title: "패치베이가 1급 모듈을 개별 페이스플레이트로 세우고 신호 단(Bay)을 따라 직렬·병렬로 잇는다"
 status: Draft
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-09
 author: jeong-sik
 related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feedback", "keeper-reaction-and-queue", "lane-declaration-operator-authority", "a-connector-reply-is-the-turns-answer", "the-server-names-no-keeper-for-its-own-work", "0482"]
 ---
@@ -13,6 +13,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-
 - 상태: **초안.** [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) 의 후속 확장 계약이다.
 - 기준 코드 좌표: 처음 초안은 `origin/main` `97525d0aa29` 에서 읽었다.
 - **2026-12-08 개정(§2.2, §7)**: 생산자가 없는 `Schedule`·`Connector`·`Artifact`·`Candle` 모듈과 ref kind 를 지우고, 사건이 들리는 주소 집합, Goal `out.executing`, 깨울 때 진척을 보는 Sample & Hold, 서버가 내는 패치 템플릿, Goal 판정 알림과 측정 사건을 정한다. 기준 좌표는 `origin/main` `b75b585eff3` 다.
+- **2026-12-09 개정(§7.12, §7.14)**: [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2 의 깨움 판정을 Rocq 로 증명하고, 엔진은 추출본을 부른다. 기준 좌표는 `origin/main` `ce019b5dcdd` 다.
 - 독립 구현 코어: `lib/patchbay_stage/` (`masc.patchbay_stage`: `Patchbay_first_class`, `Patchbay_bay_layout`) 는 순수 OCaml 코어다. 형제 Native Stack `#57829` (`lib/patchbay/`, `dashboard/src/workspaces/lanes/patchbay-*`)와 파일이 겹치지 않는다. 두 쪽 모두 2026-12-08 에 `main` 에 병합됐다(`#57825`~`#57828`, `#57868`).
 
 ## 0. 요약
@@ -548,10 +549,11 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 |---|---|
 | G | 판정 알림 삭제(§7.10-2) → `pending_notifications` 삭제 → 단계 행 정리와 `goal_criterion_reviewed` → `measured` 행(§7.11) |
 | A | Goals 탭: 측정·증거 링크·확인한 사람 → 측정 이력 → 검증 실행 Node 와 목록 |
-| P | 생산자 목록(§7.2) → 주소 집합(§2.2) → 사건 id·그룹 `all_idle`(§7.6) → 엔진 상태 v3·진척·§6.2(§7.5, §7.8) → Goal 원장 생산자(§7.3) → Board·도구 `called` 생산자 → carry 전달(§7.7) → 대시보드 프리셋·따라해보기 정리와 잭 삭제(§7.4) |
+| P | 생산자 목록(§7.2) → 주소 집합(§2.2) → 사건 id·그룹 `all_idle`(§7.6) → 깨움 판정 증명과 추출본(§7.14) → 엔진 상태 v3·진척·§6.2(§7.5, §7.8) → Goal 원장 생산자(§7.3) → Board·도구 `called` 생산자 → carry 전달(§7.7) → 대시보드 프리셋·따라해보기 정리와 잭 삭제(§7.4) |
 | B·C | 템플릿을 서버로(§7.9), 대시보드 프리셋의 가짜 통과 이력 삭제 |
 
 - P 의 진척 층은 진척을 커밋한 호출에서 바로 넣는다(§7.5). 원장을 따라잡아 진척을 얻지 않는다.
+- P 의 §6.2 층은 §7.14 의 추출본으로 판정한다. 증명 층이 그 아래에 놓인다.
 - P 의 §6.2 층 시험은 ref 없는 봉투가 닫는 고리 둘을 돈다.
   - 도구 `succeeded` 가 그 도구를 부른 Keeper 를 다시 깨우는 고리.
   - `turn_closed` 와 도구 사건을 받는 Join 이 풀려 같은 Keeper 를 깨우는 고리.
@@ -563,3 +565,65 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 - 포트별 `produced_ref_kinds` 가 실제보다 넓다. 도구 사건과 `turn_closed` 는 ref 를 싣지 않는데 모든 kind 를 낸다고 적혀 있다.
 - Pause·Resume·Block·Unblock 에 적은 메모는 `last_review_note` 를 덮는다(`lib/workspace_goals.ml:1214-1217`). 거절 → 메모 있는 Pause → Resume 이면 Goal 블록은 메모를 보이고 거절 이유는 사라진다. 판정은 검증 원장에 남는다.
 - Goal 블록의 그 줄에는 판정 결과 낱말, 시각, 기준 리비전이 없다(`config/prompts/keeper.md:157-158`). Drop 이유와 Pause·Reopen 메모도 같은 줄을 쓴다.
+
+### 7.14 증명
+
+[RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2 의 깨움 판정은 Rocq suite `patchbay_wake` 가 증명한다.
+
+- 증명 원본은 `proofs/patchbay_wake/PatchbayWakeLaws.v` 다. `bash proofs/verify.sh` 가 `proofs/README.md` 의 다섯 관문으로 검사한다.
+- 추출본은 `lib/patchbay/patchbay_wake_laws.{ml,mli}` 다. 엔진은 `decide`·`hold_update_of`·`pending_after`·`progress_of` 를 부른다. 판정을 엔진 코드에 다시 쓰지 않는다.
+- 모델과 엔진의 대응은 [PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md](../guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md) 에 적는다.
+
+판정은 네 가지를 본다.
+
+- `wake`: 케이블의 `now`·`at_tick`·`carry` 다.
+- 대상 종류: 턴 있는 대상(`Mod_keeper`·`Mod_group`)과 턴 없는 대상(`Mod_addon`·`Mod_fusion`)이다.
+- `pending`: 이 케이블로 보낸 앞 깨우기가 아직 턴을 시작하지 않았다는 표시다.
+- 저장 값: 이번 비교 값과 견준 결과다. 없거나, 같거나, 다르다. 같으면 알렸는지 표시도 본다.
+
+| 대상 | `wake` | `pending` | 저장 값 없음·다름 | 같음, 안 알림 | 같음, 알림 |
+|---|---|---|---|---|---|
+| 턴 있음 | `now`·`at_tick` | 켜짐 | 합침 | 합침 | 합침 |
+| 턴 있음 | `now`·`at_tick` | 꺼짐 | 전함 | 막고 알림 | 막고 조용히 |
+| 턴 있음 | `carry` | 보지 않음 | 전함 | 막고 조용히 | 막고 조용히 |
+| 턴 없음 | 보지 않음 | 보지 않음 | 전함 | 막고 알림 | 막고 조용히 |
+
+- 합침(`Coalesce`)은 보내지도 알리지도 않는다. 저장 값도 그대로 둔다(§6.2-2).
+- 전하면 저장 값을 이번 비교 값으로 바꾸고 알림 표시를 지운다. 막고 알리면 알림 표시를 켠다. 나머지는 저장 칸을 그대로 둔다.
+- `pending` 은 턴 있는 대상에 `now`·`at_tick` 으로 전할 때만 켠다. 판정은 `pending` 을 끄지 않는다.
+- 진척(§7.5)은 처음 보는 내용과 바뀐 내용만 센다. 같은 내용은 세지 않는다.
+- 턴 없는 대상은 `wake` 를 보지 않는다. 엔진이 Add-on·Fusion 으로 가는 케이블의 `wake` 를 쓰지 않기 때문이다. 그래서 §6.2-2 의 「carry 는 막혀도 알리지 않는다」는 턴 있는 대상에만 해당한다.
+
+증명한 것:
+
+1. 열거가 빠짐없고 겹치지 않는다.
+2. 네 판정마다 그 판정이 나오는 조건을 필요충분 조건으로 적었다.
+3. 턴 있는 대상의 carry 는 합치지도 알리지도 않는다. `pending` 도 보지 않는다.
+4. 턴 없는 대상은 합치지 않는다. `wake` 와 `pending` 은 판정을 바꾸지 않는다.
+5. 전하면 알림 표시가 지워진다. 알림 표시는 막고 알릴 때만 켜진다. `pending` 은 턴 있는 대상에 `now`·`at_tick` 으로 전할 때만 켜진다.
+6. 같은 내용은 진척으로 세지 않는다.
+7. 한 케이블의 저장 칸에 도착과 턴 시작이 아무 순서로 들어오는 모델에서 아래가 성립한다.
+   - 빈 고리에서 멈춘다. 모든 도착의 비교 값이 같으면 전하는 것은 많아야 한 번이다. 그 값이 처음부터 저장돼 있으면 한 번도 전하지 않는다.
+   - 같은 조건에서 막힘 알림도 많아야 한 번이다.
+   - 알림이 빠지지 않는다. carry 가 아니면 전한 뒤 같은 값으로 처음 막힐 때 알린다.
+   - 진척이 다시 연다. `pending` 이 꺼져 있고 비교 값이 저장 값과 다르면 전한다.
+   - 진척이 있으면 멈추지 않는다. 바퀴마다 비교 값이 바뀌면 몇 바퀴든 바퀴마다 전한다. 숫자 홉 상한이 없다(§6.2-6).
+   - 깨움을 잃지 않는다. 합친 도착 앞에는 `pending` 을 켠 전함이 있고, 그 사이에 턴 시작이 없다. 그래서 합친 도착은 아직 시작하지 않은 그 턴이 읽는다.
+8. v3 앞의 엔진 규칙은 이 성질을 깬다. 그 규칙은 ref 없는 봉투를 사건 id 로 견주고, `pending` 이 없고, 막힐 때마다 알린다. 그래서 빈 고리를 몇 바퀴든 전하고, 막힘 알림을 몇 번이든 낸다.
+
+모델 밖에 남는 것:
+
+- 비교 값 계산. sha256 충돌, 진척 digest 계산, `envelope_revision_digest` 는 모델이 다루지 않는다.
+  - 모델은 비교 값을 자연수로 둔다. 판정은 비교 값을 저장 값과 같은지로만 읽는다. 그래서 같은지만 지키면 값의 모양은 결과를 바꾸지 않는다.
+- Goal 원장과 `patchbay-state.json` 읽기·쓰기, 재시작, 잠금.
+- 깨우기 전송과 턴 실행. 모델은 앞 깨우기가 언젠가 턴을 시작한다고 둔다.
+  - 깨우기가 턴 없이 사라지면 `pending` 이 남는다. 그러면 그 케이블은 계속 합친다.
+- `Patch_stalled` 봉투 라우팅(§6.2-4), 알림을 낼 모듈 고르기, Join·Gate·Switch, 그룹 구성원 고르기.
+
+엔진이 지킬 것:
+
+- 같은 비교 값이면 같은 결과를 만든다. 저장 값이 없으면 `No_hold`, 같으면 `Held_same <알렸는가>`, 다르면 `Held_other` 다.
+- 판정 뒤 `hold_update_of` 대로 저장 칸을 바꾸고 `pending_after` 를 저장한다. 모델의 한 걸음처럼 둘을 한 쓰기로 저장한다.
+- `pending` 은 그 깨우기로 턴이 하나라도 시작되면 지운다. 여럿을 깨우는 케이블(`broadcast`·quorum)도 첫 턴에서 지운다.
+  - 늦게 지우면 이미 턴을 시작한 Keeper 는 합친 도착을 읽지 못한다.
+- 진척을 넣을 때는 `(Keeper, 종류, ref id)` 의 마지막 내용 digest 와 견주고 `progress_of` 로 셀지 정한다.

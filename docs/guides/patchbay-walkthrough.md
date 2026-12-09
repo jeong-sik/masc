@@ -32,14 +32,14 @@
 
 - **`now` (즉시)**: 신호가 도착하자마자 대상 그룹/키퍼 턴을 즉시 깨웁니다. (장애 대응, 긴급 리뷰 바통 터치)
 - **`at_tick` (다음 틱)**: 대상 키퍼의 다음 틱 경계에 대상 그룹/키퍼 턴을 예약합니다. 틱 길이는 `runtime.toml` 의 `heartbeat.turn_tick_sec` 가 정합니다. 출하값은 300초이고 키퍼마다 경계 초가 다릅니다. 값을 `"off"` 로 두면 기다리지 않고 바로 예약합니다. (게시판 순찰)
-- **`carry` (다음 턴에 동봉)**: 대상 키퍼를 깨우지 않습니다. 그 키퍼가 다음 턴을 시작할 때, 어느 일에 무엇이 바뀌었는지가 턴 문맥에 한 줄로 들어갑니다. 그 턴이 성공으로 끝나면 같은 줄을 다시 싣지 않고, 턴이 실패하면 다음 턴에 다시 싣습니다. 턴이 늘지 않습니다.
+- **`carry` (다음 턴에 동봉)**: 대상 키퍼를 깨우지 않습니다. 그 키퍼의 다음 턴 문맥에 `--- Since your last turn ---` 아래로, 일에 무슨 일이 있었는지 한 문장이 들어갑니다. 예: `Task task-12 was submitted for verification.`, `A masc_transition call by writer succeeded. Check whether there is work for you.` 출발 잭이나 케이블 id 같은 패치베이 구조는 싣지 않습니다. 그 문장을 실은 턴이 일을 하고 끝나면 다시 싣지 않고, 쉬거나 미루거나 실패한 턴 뒤에는 다음 턴에 다시 싣습니다. 턴이 늘지 않습니다.
 - 플러그인 `in.refresh` 로 가는 케이블은 `wake` 값을 읽지 않습니다. 신호가 오면 바로 갱신하므로 `now` 로 두세요.
 
 ### 판정은 케이블 없이 어디로 가나요
 
-- 반려는 그 작업을 낸 키퍼를 masc 가 바로 깨웁니다. 반려 이유도 같이 갑니다. 반려를 그 키퍼에게 다시 꽂으면 두 번 깨웁니다.
-- 승인은 그 키퍼의 다음 턴에 함께 읽힙니다. 승인으로 키퍼를 깨우지는 않습니다.
-- 승인을 다른 키퍼나 그룹에게 알리려면 케이블을 꽂습니다. 서버 템플릿 `make-and-review` 가 이 모양입니다(일꾼 그룹의 승인 → 조정자 키퍼).
+- 반려는 그 Task 를 맡아 제출한 키퍼에게 이유와 함께 갑니다. 사람이 반려하면 바로 깨우고, LLM 검증기가 반려하면 다음 틱에 깨웁니다. 반려를 그 키퍼에게 다시 꽂으면 두 번 깨웁니다.
+- 승인은 그 키퍼를 깨우지 않고, 다음 턴에 함께 읽힙니다.
+- 승인을 다른 키퍼나 그룹에게 알리려면 그쪽으로 케이블을 꽂습니다. 예: 일꾼 그룹의 승인 → 조정자 키퍼의 받은함.
 
 ### Sample & Hold 및 `stalled` 루프 보호
 
@@ -73,7 +73,7 @@
 
 1. **도구 포트 펼치기**: 상단 **「도구 실행」** 카드의 `+포트` 펼치기 버튼을 누릅니다. (`tool:*`은 출력 전용 탭아웃이므로 도구 선택을 강제하지 않습니다. 실행이 끝난 결과인 `성공`·`실패`만 울립니다.)
 2. **실패 신호 → 장애 구조 그룹**: `masc_lane_act`의 `실패`(`tool:masc_lane_act.out.failed`) → `장애 구조 그룹`의 `빈 담당 1명`(`group:incident-group.in.dispatch_one`)을 `now`로 연결합니다.
-3. **성공 신호 → 운영 기록 그룹 (`CARRY`)**: `masc_transition`의 `성공`(`tool:masc_transition.out.succeeded`) → `운영 기록 그룹`의 `그룹 전체`(`group:ops-chronicle.in.broadcast`)를 연결하고, 전달 시점을 **`다음 턴에 동봉`(`carry`)**으로 전환합니다. 그룹의 Keeper 는 깨어나지 않고, 각자 다음 턴을 시작할 때 이 성공을 턴 문맥에서 한 줄로 봅니다.
+3. **성공 신호 → 운영 기록 그룹 (`CARRY`)**: `masc_transition`의 `성공`(`tool:masc_transition.out.succeeded`) → `운영 기록 그룹`의 `그룹 전체`(`group:ops-chronicle.in.broadcast`)를 연결하고, 전달 시점을 **`다음 턴에 동봉`(`carry`)**으로 전환합니다. 그룹의 Keeper 는 깨어나지 않고, 각자 다음 턴 문맥에서 `A masc_transition call by <Keeper 이름> succeeded. Check whether there is work for you.` 한 문장으로 이 성공을 봅니다.
 4. **신호 흘려보기**: **`신호 흘려보기`**로 실패(즉시 대응) / 성공(다음 턴에 동봉) 분기를 확인합니다.
 
 - 대응 예제 TOML: [`02-tool-failure-tapout-and-carry.toml`](../examples/patches/02-tool-failure-tapout-and-carry.toml)

@@ -211,7 +211,7 @@ type emit_refusal =
   | State_unreadable
   | State_malformed
   | State_unsaved
-[@@deriving enumerate]
+[@@deriving enumerate, eq]
 
 type emit_error = { refusal : emit_refusal; detail : string }
 
@@ -225,9 +225,6 @@ let emit_refusal_of_string raw =
   List.find_opt
     (fun refusal -> String.equal (emit_refusal_to_string refusal) raw)
     all_of_emit_refusal
-
-let equal_emit_refusal a b =
-  String.equal (emit_refusal_to_string a) (emit_refusal_to_string b)
 
 let emit_error_to_string { refusal; detail } =
   Printf.sprintf "%s: %s" (emit_refusal_to_string refusal) detail

@@ -123,6 +123,7 @@ val review_verdict_to_string : review_verdict -> string
 (** The ledger's spelling: [viable], [needs_revision], [deferred]. *)
 
 val review_verdict_of_string : string -> review_verdict option
+val equal_review_verdict : review_verdict -> review_verdict -> bool
 
 (** Where a Goal's criterion stands, as its revision digest counts it. *)
 type review_standing =

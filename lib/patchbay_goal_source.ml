@@ -174,7 +174,7 @@ type goal_fact = Patchbay_producer.goal_move =
   | Criterion_reviewed
 
 type review_verdict = Verdict_viable | Verdict_needs_revision | Verdict_deferred
-[@@deriving enumerate]
+[@@deriving enumerate, eq]
 
 let review_outcome_of_verdict : review_verdict -> Goal_event_row.review_outcome = function
   | Verdict_viable -> Goal_event_row.Review_viable

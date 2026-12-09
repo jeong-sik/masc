@@ -814,7 +814,7 @@ let test_on_keeper_idle_drains_group_inbox () =
             "group_id": "reviewers",
             "items": [
               {
-                "item_id": "item-1",
+                "item_id": "ginbox-1",
                 "group_id": "reviewers",
                 "envelope": {
                   "event_id": "ev-inbox-1",
@@ -1249,7 +1249,7 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
             "group_id": "reviewers",
             "items": [
               {
-                "item_id": "item-1",
+                "item_id": "ginbox-1",
                 "group_id": "reviewers",
                 "envelope": {
                   "event_id": "ev-q-1",
@@ -1269,12 +1269,12 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
         ]
       }|};
   let now = 1_700_000_900.0 in
-  (* 1. rev-a is excluded from draining item-1, so inbox is non-empty -> no all_idle. *)
+  (* 1. rev-a is excluded from draining ginbox-1, so inbox is non-empty -> no all_idle. *)
   Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
   Alcotest.(check bool)
     "non-empty inbox suppresses group all_idle" false
     (Sys.file_exists coord_carry);
-  (* 2. rev-b drains item-1 and is woken for it -> still no all_idle on drain pass. *)
+  (* 2. rev-b drains ginbox-1 and is woken for it -> still no all_idle on drain pass. *)
   Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-b" ();
   Alcotest.(check bool)
     "draining inbox item suppresses group all_idle" false

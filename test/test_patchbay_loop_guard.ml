@@ -692,7 +692,46 @@ let test_the_decoder_refuses_waits_nothing_can_end () =
   refused "a wake on an item that is not queued" ~fragment:"holds no such item"
     (with_field "group_inboxes" (`List []));
   refused "the same item queued twice" ~fragment:"duplicate item_id"
-    (with_field "group_inboxes" queued_twice)
+    (with_field "group_inboxes" queued_twice);
+  (* The next item takes number next_seq, so a next_seq at or below a queued
+     item's number would queue a second item under that item's id. *)
+  refused "a next_seq that does not pass a queued item" ~fragment:"next_seq 1"
+    (with_field "next_seq" (`Int 1));
+  let renamed =
+    match List.assoc_opt "group_inboxes" fields with
+    | Some
+        (`List
+           [ `Assoc [ ("group_id", gid); ("items", `List [ `Assoc item_fields ]) ] ])
+      ->
+        `List
+          [
+            `Assoc
+              [
+                ("group_id", gid);
+                ( "items",
+                  `List
+                    [
+                      `Assoc
+                        (List.map
+                           (fun (k, v) ->
+                             if String.equal k "item_id" then (k, `String "item-1")
+                             else (k, v))
+                           item_fields);
+                    ] );
+              ];
+          ]
+    | Some _ | None -> Alcotest.fail "expected one inbox with one item"
+  in
+  let released =
+    match Patchbay_engine.state_to_yojson (Patchbay_engine.release_all_wakes st) with
+    | `Assoc released_fields ->
+        `Assoc
+          (List.map
+             (fun (k, v) -> if String.equal k "group_inboxes" then (k, renamed) else (k, v))
+             released_fields)
+    | _ -> Alcotest.fail "the state is not an object"
+  in
+  refused "an item id the engine never writes" ~fragment:"not an id" released
 
 (* A kept row carries its kind as a tag, so a kind added later reads without
    a new state version. A kind whose content is never kept has no row. *)

@@ -202,6 +202,17 @@ let cable_last_activity st ~patch_id ~cable_id =
 
 let alloc_seq st = (st.next_seq, { st with next_seq = st.next_seq + 1 })
 
+(* The id of the group inbox item numbered [seq]. [inbox_item_seq] reads the
+   same format back; keep the two together. *)
+let inbox_item_id seq = Printf.sprintf "ginbox-%d" seq
+
+(* The number of an item id {!inbox_item_id} wrote, or [None] for any other
+   string (leading zeros included). *)
+let inbox_item_seq item_id =
+  match Scanf.sscanf_opt item_id "ginbox-%u%!" Fun.id with
+  | Some seq when String.equal (inbox_item_id seq) item_id -> Some seq
+  | Some _ | None -> None
+
 let is_patch_stalled_fact = function
   | Patchbay_signal.Patch_stalled -> true
   | Patchbay_signal.Turn_opened
@@ -407,7 +418,7 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
       let seq, st1 = alloc_seq st in
       let item : group_inbox_item =
         {
-          item_id = Printf.sprintf "ginbox-%d" seq;
+          item_id = inbox_item_id seq;
           patch_id;
           group_id = gid;
           envelope = env;
@@ -1627,6 +1638,28 @@ let build_unique_group_map ~section ~keep_value rows =
   in
   loop [] Group_map.empty rows
 
+(* Every queued item carries an id this engine wrote, numbered below
+   [next_seq]: the next item takes number [next_seq], so a lower [next_seq]
+   would queue a second item under an id already queued. *)
+let check_item_numbers ~next_seq ~group_inboxes =
+  Group_map.bindings group_inboxes
+  |> List.concat_map snd
+  |> List.fold_left
+       (fun acc (item : group_inbox_item) ->
+         let* () = acc in
+         match inbox_item_seq item.item_id with
+         | None ->
+             Error
+               (Printf.sprintf
+                  "group_inboxes: item_id '%s' is not an id this engine writes"
+                  item.item_id)
+         | Some seq when seq >= next_seq ->
+             Error
+               (Printf.sprintf "next_seq %d does not pass item '%s'" next_seq
+                  item.item_id)
+         | Some _ -> Ok ())
+       (Ok ())
+
 (* An item id names one queued item, and a wake that waits in an inbox waits
    on an item queued there for the same cable and subject: a wait on an item
    nobody can drain would hold its cable until boot. *)
@@ -1805,6 +1838,7 @@ let state_of_yojson j =
       ~keep_value:(fun items -> items <> [])
       inboxes
   in
+  let* () = check_item_numbers ~next_seq ~group_inboxes in
   let+ () = check_inbox_waits ~guard ~group_inboxes in
   {
     join_arrivals;

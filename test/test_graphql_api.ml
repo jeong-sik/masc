@@ -3566,7 +3566,7 @@ let test_patchbay_query_and_state_error () =
             "group_id": "reviewers",
             "items": [
               {
-                "item_id": "item-1",
+                "item_id": "ginbox-1",
                 "group_id": "reviewers",
                 "envelope": {
                   "event_id": "ev-2",

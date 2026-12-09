@@ -655,13 +655,18 @@ async function runPlaywrightChecks() {
         )
         await saveShot(page, '03-su-worker-lanes-locked.png', 'Single-user Worker token: Lanes config and Exact Output locked cleanly')
 
-        await navHash(page, '/runtime/quotas')
-        await page.locator('[data-testid="provider-inventory-toggle"]').click()
-        await page.locator('[data-testid="provider-inventory-admin-locked"]').waitFor({ timeout: 10_000 })
-        await waitForDashboardSettled(page, 'su_worker:provider-inventory')
+        // The host provider inventory lives in Settings, which is gated above;
+        // the Worker's own provider accounts open without touching it.
+        await navHash(page, '/account/providers')
+        await page.locator('[data-testid="account-provider-accounts"]').waitFor({ timeout: 10_000 })
+        await waitForDashboardSettled(page, 'su_worker:provider-accounts')
+        assert(
+          !audit.seen.some((r) => r.pathname === '/api/v1/setup/inventory'),
+          'su_worker speculatively called /api/v1/setup/inventory',
+        )
 
         await audit.assertClean('playwright.su_worker')
-        recordPass('playwright.su_worker', `requests=${audit.seen.length} locked=settings+wiki_write+lanes+exact+provider_inv`)
+        recordPass('playwright.su_worker', `requests=${audit.seen.length} locked=settings+wiki_write+lanes+exact unread=setup_inventory`)
       } finally {
         await context.close()
       }
@@ -823,12 +828,11 @@ async function runPlaywrightChecks() {
 
         await verifyLanesAndExact(page, { expectLaneConfigLocked: true, expectExactLocked: true })
 
-        // Manage_own_provider works for MA Worker on /runtime/quotas without touching /api/v1/setup/inventory.
-        await navHash(page, '/runtime/quotas')
-        await page.locator('[data-testid="provider-inventory-toggle"]').click()
-        await page.locator('[data-testid="provider-inventory-body"]').waitFor({ timeout: 10_000 })
-        await waitForDashboardSettled(page, 'ma_worker:provider-inventory')
-        assert(await page.locator('[data-testid="provider-inventory-admin-locked"]').count() === 0, 'ma_worker own-provider must NOT be admin-locked')
+        // Manage_own_provider works for MA Worker on Account → 제공자 계정 without touching /api/v1/setup/inventory.
+        await navHash(page, '/account/providers')
+        await page.locator('[data-testid="account-provider-accounts"]').waitFor({ timeout: 10_000 })
+        await waitForDashboardSettled(page, 'ma_worker:provider-accounts')
+        assert(await page.locator('[data-testid="account-role-restricted"]').count() === 0, 'ma_worker own-provider must NOT be restricted')
         assert(
           audit.seen.some((r) => r.pathname === '/api/v1/auth/provider-accounts' && r.status === 200),
           'ma_worker did not fetch /api/v1/auth/provider-accounts 200',

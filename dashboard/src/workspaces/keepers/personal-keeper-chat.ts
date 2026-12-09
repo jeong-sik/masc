@@ -750,9 +750,9 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                 <button
                   type="button"
                   className="btn-ghost kp-toggle-btn"
-                  onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
+                  onClick=${() => props.onNavigate(ROUTE.accountProviders)}
                 >
-                  Runtime → Quotas 열기
+                  Account → 제공자 계정 열기
                 </button>
               `}
             </div>

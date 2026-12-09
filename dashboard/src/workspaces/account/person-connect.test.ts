@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { keyConnectableRows, personConnectRows } from './person-connect'
-import type { MultiAccountIntegration } from './types'
+import type { MultiAccountIntegration } from '../runtime/types'
 
 function integration(overrides: Partial<MultiAccountIntegration> = {}): MultiAccountIntegration {
   return {

@@ -1,8 +1,8 @@
 // Connecting a subscription with an API key. The person gives a key of
 // their own; the server records an account for it and stores the key in a
 // file of that account (lib/server/server_key_account_registration.ml).
-// Nothing of the key comes back in an answer. Runtime → Quotas sends the key
-// (quotas-tab.ts) and reads the answer here. The request has no idempotency
+// Nothing of the key comes back in an answer. Account → 제공자 계정 sends the
+// key (provider-accounts-tab.ts) and reads the answer here. The request has no idempotency
 // key: the same key sent twice makes two accounts.
 
 import { isRecord } from '../../lib/type-guards'

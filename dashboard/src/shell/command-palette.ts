@@ -101,7 +101,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
     })
   }
 
-  // 2. Account: namespace (Operator Identity & Workspace Access — NEVER LLM Providers)
+  // 2. Account: namespace (Operator Identity, Workspace Access and the person's own provider accounts)
   const adminLocked = isRouteLockedForSession('admin', session)
   const memberLocked = isRouteLockedForSession('member', session)
   const operatorDigestLocked = adminLocked
@@ -124,6 +124,16 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
       subtitle: memberLocked ? `${ROUTE.accountPats} · Restricted` : ROUTE.accountPats,
       locked: memberLocked,
       run: () => navigate(ROUTE.accountPats),
+    },
+    {
+      id: 'account:providers',
+      label: 'Account: Provider Accounts (제공자 계정)',
+      category: 'Account',
+      keywords: ['account', 'provider', 'api key', 'oauth', 'login', 'subscription', '제공자', '구독'],
+      group: 'Account',
+      subtitle: memberLocked ? `${ROUTE.accountProviders} · Restricted` : ROUTE.accountProviders,
+      locked: memberLocked,
+      run: () => navigate(ROUTE.accountProviders),
     },
     {
       id: 'account:members',
@@ -211,7 +221,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
     })
   }
 
-  // 3. Provider: namespace (LLM Subscriptions, API Keys, Quotas & Failover)
+  // 3. Provider: namespace (usage, limits and spend of the providers; keys live under Account and Settings)
   cmds.push(
     {
       id: 'provider:quotas',
@@ -219,7 +229,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
       category: 'Provider',
       keywords: ['provider', 'quota', 'codex', 'claude', 'antigravity', 'glm', 'kimi', '429', '할당량'],
       group: 'Provider',
-      subtitle: memberLocked ? `${ROUTE.runtimeQuotas} · Restricted` : `${ROUTE.runtimeQuotas} — Manage LLM Provider keys & subscriptions`,
+      subtitle: memberLocked ? `${ROUTE.runtimeQuotas} · Restricted` : `${ROUTE.runtimeQuotas} — Provider usage, limits and paused accounts`,
       locked: memberLocked,
       run: () => navigate(ROUTE.runtimeQuotas),
     },

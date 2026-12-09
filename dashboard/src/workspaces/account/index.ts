@@ -4,7 +4,7 @@
  * Exhaustively handles all 5 closed `AuthSession` states:
  * - `probing`: session boot status
  * - `signed_out`: Google OIDC / GitHub OAuth sign-in gate + loopback Local Operator key sign-in (`POST /api/v1/auth/local-login`)
- * - `signed_in`: Profile & Sessions, Personal Access Tokens (Admin/Worker), and Admin-only Members/Permission Sets/Invites/Allowlist/Activity Log
+ * - `signed_in`: Profile & Sessions, Personal Access Tokens and Provider Accounts (Admin/Worker), and Admin-only Members/Permission Sets/Invites/Allowlist/Activity Log
  * - `account_changed`: cross-tab session-switch safety guard (sends zero mutations until reloaded)
  * - `unavailable`: explicit error & retry bootstrap
  */
@@ -29,47 +29,10 @@ import { MembersTab } from './members-tab'
 import { PatsTab } from './pats-tab'
 import { PermissionSetsTab } from './permission-sets-tab'
 import { ProfileSessionsTab } from './profile-tab'
+import { ProviderAccountsTab } from './provider-accounts-tab'
 import { ROUTE } from '../../routes/paths'
 
 const ADMIN_TABS = new Set(['members', 'permission-sets', 'invites', 'allowlist', 'changes'])
-
-function ProviderSeparationNote({ onNavigate }: { readonly onNavigate: (path: string) => void }): ReactElement {
-  return html`
-    <p
-      className="ap-muted"
-      role="note"
-      data-testid="account-provider-callout"
-      style=${{
-        margin: 0,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 'var(--sp-2)',
-        flexWrap: 'wrap',
-        fontSize: 'var(--fs-12)',
-      }}
-    >
-      <span>운영자 계정과 워크스페이스 접근을 관리해요. LLM Provider 키는</span>
-      <button
-        type="button"
-        onClick=${() => onNavigate(ROUTE.runtimeQuotas)}
-        style=${{
-          padding: 0,
-          border: 'none',
-          background: 'transparent',
-          color: 'var(--info-fg)',
-          fontSize: 'var(--fs-12)',
-          fontWeight: 500,
-          textDecoration: 'underline',
-          textUnderlineOffset: '2px',
-          cursor: 'pointer',
-        }}
-      >
-        Runtime → Quotas
-      </button>
-      <span>에서 관리해요.</span>
-    </p>
-  `
-}
 
 function SignInGate({
   session,
@@ -204,7 +167,6 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
       <header className="ap-workspace-head">
         <span className="ap-eyebrow">SYSTEM · OPERATOR IDENTITY</span>
         <h1 className="ap-workspace-title">계정과 워크스페이스 접근</h1>
-        <${ProviderSeparationNote} onNavigate=${props.onNavigate} />
       </header>
 
       ${session.kind === 'probing' && html`
@@ -259,6 +221,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
               ${([
                 { id: 'profile', label: 'Profile & Sessions', requires: 'public' as const },
                 { id: 'pats', label: 'Personal Access Tokens', requires: 'member' as const },
+                { id: 'providers', label: '제공자 계정', requires: 'member' as const },
                 { id: 'members', label: 'Members', requires: 'admin' as const },
                 { id: 'permission-sets', label: 'Permission Sets', requires: 'admin' as const },
                 { id: 'invites', label: 'Invites', requires: 'admin' as const },
@@ -297,12 +260,12 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
                   </button>
                 </section>
               `
-            : activeTab === 'pats' && !isMember
+            : (activeTab === 'pats' || activeTab === 'providers') && !isMember
               ? html`
                   <section className="ap-card" role="status" data-testid="account-role-restricted">
                     <h2 className="ap-card-title">멤버 전용 영역</h2>
                     <p className="ap-muted">
-                      현재 역할(<code className="mono">${session.role}</code>)은 Personal Access Token을 관리할 수 없습니다.
+                      현재 역할(<code className="mono">${session.role}</code>)은 ${activeTab === 'pats' ? 'Personal Access Token' : '제공자 계정'}을 관리할 수 없습니다.
                     </p>
                     <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>
                       Profile로 돌아가기
@@ -311,6 +274,8 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
                 `
               : activeTab === 'pats'
                 ? html`<${PatsTab} key=${epoch} />`
+                : activeTab === 'providers'
+                  ? html`<${ProviderAccountsTab} key=${epoch} />`
                 : activeTab === 'members'
                   ? html`<${MembersTab} key=${epoch} />`
                   : activeTab === 'permission-sets'

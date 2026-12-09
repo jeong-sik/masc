@@ -412,10 +412,10 @@ signed in: its Invites, Allowlist and Members tabs
   row does not set `tools-support = true`.
 - The person makes Keepers on their own Runtimes, from the console or from
   an MCP client. See [The MCP endpoint of a person](account-server-mcp.md).
-- Runtime → Quotas lists the subscriptions a signed-in person may connect,
-  with a button for each way the server offers (a login through the
-  official client, an API key). The list opens by itself while the person
-  has no account.
+- Account → 제공자 계정 (`/dashboard#/account/providers`) lists the
+  subscriptions a signed-in person may connect, with a button for each way
+  the server offers (a login through the official client, an API key), above
+  the accounts the person holds.
 - A browser that is signed in and opens `/` goes on to `/accounts/console`,
   which sends it to `/dashboard#account`. A login that starts at `/` or at
   an invitation link comes back there. When the server cannot give the

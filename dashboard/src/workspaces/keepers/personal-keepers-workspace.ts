@@ -513,9 +513,9 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
         <button
           type="button"
           className="btn-ghost"
-          onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
+          onClick=${() => props.onNavigate(ROUTE.accountProviders)}
         >
-          Runtime → Quotas에서 계정 연결
+          Account → 제공자 계정에서 계정 연결
         </button>
       `}
     </div>
@@ -724,9 +724,9 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                         <button
                           type="button"
                           className="btn-ghost"
-                          onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}
+                          onClick=${() => props.onNavigate(ROUTE.accountProviders)}
                         >
-                          Runtime → Quotas →
+                          Account → 제공자 계정 →
                         </button>
                       </div>
                       <p className="kp-roster-sub kp-wrap-text">
@@ -786,7 +786,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                       <p className="kp-roster-sub kp-wrap-text">
                         Keeper TOML 설정 스키마 CAS, 쓰기 전용 시크릿 환경변수(<code>/api/v1/keepers/:k/secrets</code>),
                         OAuth 연결 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 Operator Fleet Keeper에서 관리합니다.
-                        개인 모델 자격 증명은 <strong>Runtime → Quotas</strong>에서 관리하세요.
+                        개인 모델 자격 증명은 <strong>Account → 제공자 계정</strong>에서 관리하세요.
                       </p>
                       <div className="kp-lifecycle-bar">
                         <button
@@ -1115,16 +1115,16 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
 
         ${props.runtimes.length === 0 && html`
           <div className="kp-notice" data-tone="info" role="note">
-            아직 연결된 개인 런타임이 없습니다. 생성 후 <strong>Runtime → Quotas</strong>에서 계정을 연결할 수 있습니다.
+            아직 연결된 개인 런타임이 없습니다. 생성 후 <strong>Account → 제공자 계정</strong>에서 계정을 연결할 수 있습니다.
             <button
               type="button"
               className="btn-ghost kp-toggle-btn"
               onClick=${() => {
                 props.onClose()
-                props.onNavigate(ROUTE.runtimeQuotas)
+                props.onNavigate(ROUTE.accountProviders)
               }}
             >
-              Runtime → Quotas 이동
+              Account → 제공자 계정 이동
             </button>
           </div>
         `}

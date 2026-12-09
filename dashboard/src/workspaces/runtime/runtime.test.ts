@@ -28,12 +28,13 @@ import {
 import * as observer from '../../core/observer'
 import * as transport from '../../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { currentRoute, navigate as goTo, resetRouterForTests } from '../../routes/router'
 import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
+import { ProviderAccountsTab } from '../account/provider-accounts-tab'
+import { HostProvidersPanel } from '../settings/host-providers-panel'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
 import {
   formatLocalReleaseTime,
@@ -3235,238 +3236,6 @@ describe('workspaces/runtime', () => {
     expect(missing.textContent).toContain('gone')
   })
 
-  it.each(['receipt received', 'receipt lost', 'rollback failed', 'session expired'] as const)('handles the key registration result (%s) and requires a real host config revision', async outcome => {
-    authSession.value = makeSignedInSession({
-      accountId: 'user-1',
-      email: 'ops@example.com',
-      displayName: 'Ops',
-      role: 'worker',
-      csrfToken: 'csrf-tok-1',
-    })
-
-    const postBodies: { url: string; body: Record<string, unknown> }[] = []
-    const newAccount = { provider_account_id: 'pa-key-02', integration_id: 'openai_codex', kind: 'key' }
-    let registered = false
-    let authReads = 0
-    let finishAuthRead!: () => void
-    const authResponse = new Promise<void>(resolve => { finishAuthRead = resolve })
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url === '/auth/session') {
-        authReads += 1
-        await authResponse
-        return jsonResponse({}, 401)
-      }
-      if (init?.method === 'POST') {
-        postBodies.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> })
-        if (url === '/api/v1/setup/accounts/key') {
-          if (outcome === 'session expired') return jsonResponse({}, 401)
-          registered = true
-          if (outcome === 'receipt lost') throw new TypeError('connection closed')
-          if (outcome === 'rollback failed') {
-            return jsonResponse({
-              error: 'The account could not be removed.',
-              code: 'account_not_removed',
-              provider_account_id: newAccount.provider_account_id,
-            }, 503)
-          }
-          return jsonResponse(newAccount)
-        }
-        if (url === '/api/v1/setup/accounts/verify') {
-          return jsonResponse({
-            verification: {
-              schema: 'masc.runtime_verification.v1',
-              runtime_id: 'pa-codex-01.gpt-5-codex',
-              model: 'gpt-5-codex',
-              observed_model: 'gpt-5-codex',
-              status: 'verified',
-              checks: { response: true, tool_called: true, tool_roundtrip: true },
-              failure: null,
-            },
-            runtime: { runtime_id: 'pa-codex-01.gpt-5-codex', record: 'made' },
-          })
-        }
-        return jsonResponse({ ok: true })
-      }
-      if (url.startsWith('/api/v1/auth/provider-accounts')) {
-        return jsonResponse({
-          provider_accounts: [{
-            provider_account_id: 'pa-codex-01',
-            integration_id: 'openai_codex',
-            kind: 'login',
-          }, ...(registered ? [newAccount] : [])],
-          runtimes: [],
-        })
-      }
-      if (url.startsWith('/api/v1/auth/integrations')) {
-        return jsonResponse({
-          integrations: [{
-            integration_id: 'openai_codex',
-            display_name: 'OpenAI Codex',
-            connect: ['login', 'key'],
-            models: ['gpt-5-codex'],
-            calls: 'allowed',
-          }],
-        })
-      }
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
-      }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'no history yet' })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
-
-    // Provider inventory section is default-collapsed via .ap-disclosure
-    const invToggle = await vi.waitFor(() => {
-      const el = container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')
-      expect(el?.textContent).toContain('1개 계정')
-      return el!
-    }, { timeout: 3000 })
-    expect(invToggle.getAttribute('aria-expanded')).toBe('false')
-    expect(container.querySelector('[data-testid="provider-inventory-body"]')).toBeNull()
-
-    invToggle.click()
-    await flushUi(15)
-    expect(invToggle.getAttribute('aria-expanded')).toBe('true')
-    expect(container.textContent).toContain('pa-codex-01')
-    expect(container.textContent).toContain('openai_codex')
-
-    // Verify account sends exact 2-member { provider_account_id, model }
-    const verifyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === '검증',
-    ) as HTMLButtonElement
-    verifyBtn.click()
-    await flushUi(30)
-
-    expect(postBodies[0]).toEqual({
-      url: '/api/v1/setup/accounts/verify',
-      body: { provider_account_id: 'pa-codex-01', model: 'gpt-5-codex' },
-    })
-
-    // Register API key sends exact { integration_id, key } (NOT api_key!)
-    const openKeyFormBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('+ API 키 등록'),
-    ) as HTMLButtonElement
-    openKeyFormBtn.click()
-    await flushUi(15)
-
-    const form = container.querySelector('form') as HTMLFormElement
-    // A signed-in person picks the provider from the key-capable integrations;
-    // there is no free-text provider id.
-    expect(form.querySelector('input[type="text"]')).toBeNull()
-    const providerSelect = form.querySelector('select') as HTMLSelectElement
-    expect(providerSelect.value).toBe('openai_codex')
-    const pwInput = form.querySelector('input[type="password"]') as HTMLInputElement
-    pwInput.value = 'sk-test-1234'
-    pwInput.dispatchEvent(new Event('input', { bubbles: true }))
-    await flushUi(10)
-
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    await flushUi(30)
-
-    expect(postBodies[1]).toEqual({
-      url: '/api/v1/setup/accounts/key',
-      body: { integration_id: 'openai_codex', key: 'sk-test-1234' },
-    })
-
-    if (outcome === 'session expired') {
-      try {
-        await vi.waitFor(() => {
-          expect(authReads).toBe(1)
-          expect(form.isConnected).toBe(false)
-        })
-        expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
-      } finally {
-        finishAuthRead()
-      }
-      await vi.waitFor(() => expect(authSession.peek().kind).toBe('account_changed'))
-      return
-    }
-    await vi.waitFor(() => expect(container.textContent).toContain(newAccount.provider_account_id))
-    expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
-    if (outcome === 'receipt lost') {
-      expect(container.textContent).toContain('개인 API 키가 등록됐는지 확인하지 못했어요.')
-      expect(form.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('')
-    } else if (outcome === 'rollback failed') {
-      expect(container.textContent).toContain('The account could not be removed. (계정 pa-key-02)')
-    } else {
-      expect(form.isConnected).toBe(false)
-    }
-
-    // Admin credential save MUST NOT fabricate source_revision: 'latest' when config/raw lacks revision
-    resetAuthStateForTests()
-    resetRelayEnvironmentForTest()
-    authSession.value = makeSignedInSession({ role: 'admin' })
-    resourceCache.clearAll()
-    const adminPosts: string[] = []
-    let hostInventoryRead = false
-    let hostRawConfigRead = false
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (init?.method === 'POST') {
-        adminPosts.push(url)
-        return jsonResponse({ ok: true })
-      }
-      if (url.startsWith('/api/v1/runtime/config/raw')) {
-        hostRawConfigRead = true
-        return jsonResponse({})
-      }
-      if (url.startsWith('/api/v1/setup/inventory')) {
-        hostInventoryRead = true
-        return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', setup_support: 'full' }] })
-      }
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
-      }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'no history' })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    render(null, { container })
-    render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
-    await vi.waitFor(() => {
-      expect(hostInventoryRead).toBe(true)
-      expect(hostRawConfigRead).toBe(true)
-    })
-    const openBtn2 = await vi.waitFor(() => {
-      const btn = Array.from(container.querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('+ API 키 등록'),
-      ) as HTMLButtonElement | undefined
-      expect(btn).toBeDefined()
-      return btn!
-    })
-    openBtn2.click()
-
-    const form2 = await vi.waitFor(() => {
-      const f = container.querySelector('form') as HTMLFormElement | null
-      expect(f).not.toBeNull()
-      return f!
-    })
-    const pw2 = form2.querySelector('input[type="password"]') as HTMLInputElement
-    pw2.value = 'sk-admin-test'
-    pw2.dispatchEvent(new Event('input', { bubbles: true }))
-    await flushUi(10)
-    form2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('source_revision')
-    })
-
-    expect(adminPosts).toEqual([])
-  })
-
   it('submits Lane-Addon asks to POST /api/v1/lane-addons/ask-answer with exact {declaration_id,ask_id,answers} and enforces resolveWorkspaceUrl + sessionEpoch on openViewSseStream', async () => {
     const postCalls: { url: string; body: Record<string, unknown> }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -4036,7 +3805,8 @@ describe('workspaces/runtime', () => {
     const geminiGroupEl = panel.querySelector('[data-testid="paused-group-gemini_acct"]') as HTMLElement
     expect(geminiGroupEl.style.overflow).not.toBe('hidden')
 
-    // Expanding gemini_acct reveals individual runtimes, local time, 예상 tag, and API 키 등록 action
+    // Expanding gemini_acct reveals individual runtimes, local time, 예상 tag, and the link to where
+    // an Admin manages the host's keys (Settings → Providers & Models): Quotas no longer holds a key form.
     const geminiBtn = geminiGroupEl.querySelector('button[aria-expanded]') as HTMLButtonElement
     geminiBtn.click()
     await flushUi(10)
@@ -4045,7 +3815,12 @@ describe('workspaces/runtime', () => {
     expect(geminiBody!.textContent).toContain('gemini-2.5-pro')
     expect(geminiBody!.textContent).toContain('gemini_acct:pro')
     expect(geminiBody!.textContent).toContain('예상')
-    expect(geminiBody!.textContent).toContain('API 키 등록')
+    expect(geminiBody!.textContent).not.toContain('API 키 등록')
+    const manageCredentials = [...geminiBody!.querySelectorAll('button')].find((b) => b.textContent?.trim() === '자격 증명 관리')
+    expect(manageCredentials).toBeDefined()
+    manageCredentials!.click()
+    expect(onNavigate).toHaveBeenCalledWith('/settings?section=providers')
+    expect(container.querySelector('form')).toBeNull()
 
     // Sort switch via PopoverMenu ('정렬·필터 ▾') -> count -> claude_acct (3) first
     const controlsTrigger = panel.querySelector('[data-testid="paused-controls-trigger"]') as HTMLButtonElement
@@ -4085,6 +3860,26 @@ describe('workspaces/runtime', () => {
     expect(panel.textContent).toContain('일시 중지 6/8 (3개 계정)')
     expect(panel.textContent).not.toContain('가용')
     expect(panel.querySelector('[data-testid="paused-group-gemini_acct"]')).toBeNull()
+
+    // A member manages their own keys and logins in Account → 제공자 계정, not in Settings.
+    render(null, { container })
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    onNavigate.mockClear()
+    render(
+      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    const memberGroup = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLElement>('[data-testid="paused-group-gemini_acct"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    memberGroup.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click()
+    await flushUi(10)
+    const memberBody = container.querySelector('[data-testid="paused-group-body-gemini_acct"]')!
+    ;[...memberBody.querySelectorAll('button')].find((b) => b.textContent?.trim() === '자격 증명 관리')!.click()
+    expect(onNavigate).toHaveBeenCalledWith('/account/providers')
   })
 
   it('names each standing in the runtime summary, default-collapses non-payment paused panel, and ticks shared 30s clock', async () => {
@@ -4460,7 +4255,7 @@ describe('workspaces/runtime', () => {
     expect(seenUrls.some((u) => u.includes('/api/v1/lane-addons') || u.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
   })
 
-  it('preserves worker Manage_own_provider OAuth while gating host setup routes and aborting on sign-out/epoch change', async () => {
+  it('keeps a worker\'s Quotas off host setup routes and free of key and login controls, and reads nothing signed out', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'u-worker',
       email: 'worker@example.com',
@@ -4469,8 +4264,7 @@ describe('workspaces/runtime', () => {
       csrfToken: 'csrf-worker',
     })
     const seenUrls: string[] = []
-    const loginSignals: AbortSignal[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
       if (url.startsWith('/api/v1/auth/provider-accounts')) {
@@ -4506,52 +4300,30 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'disabled' })
       }
-      if (url === '/api/v1/setup/accounts/login?auth_hints=1' && init?.method === 'POST') {
-        const signal = init.signal!
-        loginSignals.push(signal)
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode(
-              `event: started\ndata: ${JSON.stringify({ login_id: 'worker-login-1', integration_id: 'openai_codex', status: 'running' })}\n\n`,
-            ))
-            signal.addEventListener('abort', () => controller.close(), { once: true })
-          },
-        })
-        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
-      }
       return jsonResponse({})
     }) as typeof fetch
 
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(seenUrls.some((u) => u.includes('/api/v1/runtime/resolved'))).toBe(true))
     await flushUi(30)
 
     // Worker never hits admin-only setup/inventory or runtime/config/raw
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
 
-    // Worker CAN start own-provider OAuth via Manage_own_provider (server_login_http.ml:592)
-    const invToggle = container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')!
-    invToggle.click()
-    await flushUi(15)
-    const reAuthBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Re-auth') as HTMLButtonElement
-    expect(reAuthBtn).toBeDefined()
-    reAuthBtn.click()
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('worker-login-1')
-    })
-    expect(loginSignals).toHaveLength(1)
-    expect(loginSignals[0]!.aborted).toBe(false)
-
-    // Sign-out / epoch change immediately aborts the active login stream, clears loginReceipt, and hides triggers
-    authSession.value = makeSignedOutSession({ google: true, github: false })
-    bumpSessionEpoch()
-    await flushUi(30)
-    expect(loginSignals[0]!.aborted).toBe(true)
+    // A worker's own provider login lives in Account → 제공자 계정 (provider-accounts-tab.test.ts):
+    // Quotas holds no key form, no login trigger and no inventory.
+    expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
+    expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).toBeNull()
     expect(container.querySelector('[data-testid="setup-login-panel"]')).toBeNull()
+    expect(container.querySelector('form')).toBeNull()
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.includes('+ API 키 등록'))).toBe(false)
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Re-auth')).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/setup/accounts/login'))).toBe(false)
 
     // Signed-out / probing mount NEVER hits /api/v1/setup/inventory, /api/v1/runtime/config/raw, or /api/v1/setup/accounts/login
+    authSession.value = makeSignedOutSession({ google: true, github: false })
+    bumpSessionEpoch()
     const signedOutSeen: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       signedOutSeen.push(String(input))
@@ -4641,13 +4413,12 @@ describe('workspaces/runtime', () => {
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="runtime-quotas-tab"]')).not.toBeNull()
     })
-    container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')!.click()
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('제공자 자격 증명 조회 실패')
-      expect(container.textContent).toContain('integrations')
-    })
+    // The inventory and its decode alert are Settings → Providers & Models now
+    // (host-providers-panel.test.ts); Quotas renders no inventory section.
+    expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
+    expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
   })
 
   it('stops EfficiencyTab observer refreshes from fetching exact-lane-runs after in-place Admin demotion', async () => {
@@ -4727,48 +4498,7 @@ describe('workspaces/runtime', () => {
     }
   })
 
-  it('surfaces inline decode alert when /api/v1/auth/integrations payload is malformed', async () => {
-    authSession.value = makeSignedInSession({
-      accountId: 'acct-worker-bad-integ',
-      email: 'worker@example.com',
-      displayName: 'Worker',
-      role: 'worker',
-      csrfToken: 'csrf-w',
-    })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url === '/api/v1/auth/provider-accounts') {
-        return jsonResponse({ accounts: [] })
-      }
-      if (url === '/api/v1/auth/integrations') {
-        return jsonResponse({ integrations: 'not-an-array' })
-      }
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
-          config_path: 'runtime.toml',
-          default_route: null,
-          default_runtime: null,
-          runtimes: [],
-          lanes: [],
-          assignments: [],
-        })
-      }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'disabled' })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    // A person with no account sees the list open, with no click.
-    await vi.waitFor(() => {
-      const toggle = container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')
-      expect(toggle?.getAttribute('aria-expanded')).toBe('true')
-      expect(container.textContent).toContain('제공자 연동 목록 조회 실패')
-      expect(container.textContent).toContain('integrations')
-    })
-  })
-  it('rejects malformed null elements in /api/v1/setup/inventory integrations and /api/v1/lane-addons instances with explicit alert', async () => {
+  it('rejects malformed null elements in /api/v1/lane-addons instances and browser clients with explicit alert', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -4804,21 +4534,8 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    // 1. Setup inventory integrations: [null] must NOT crash render; must surface role="alert"
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).not.toBeNull()
-    })
-    container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')!.click()
-    await vi.waitFor(() => {
-      const alert = container.querySelector('[role="alert"]')
-      expect(alert?.textContent).toContain('제공자 자격 증명 조회 실패')
-      expect(alert?.textContent).toContain('integrations[0]')
-    })
-
-    // 2. Lane-addons instances: [null] and browser clients: [null] surface decode errors without crashing
-    render(null, { container })
-    resourceCache.clearAll()
+    // Setup inventory integrations: [null] is host-providers-panel.test.ts now (Settings → Providers & Models).
+    // Lane-addons instances: [null] and browser clients: [null] surface decode errors without crashing
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('instances[0]')
@@ -4924,7 +4641,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
-    // 1. Admin on Lanes & Quotas: loads runtime-probe, config/raw, fusion-runs, provider-usage-history, AND dual Personal + Host inventory
+    // 1. Admin on Lanes & Quotas: loads runtime-probe, config/raw, fusion-runs, provider-usage-history and the host inventory (account emails); the Personal + Host credential surfaces live in Account and Settings
     authSession.value = makeSignedInSession({
       accountId: 'admin-rt',
       email: 'admin@example.com',
@@ -4951,16 +4668,26 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(true)
       expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(true)
-      expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(true)
     })
     expect(container.querySelector('[data-testid="provider-usage-mode-notice"]')).toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/runtime-probe'))).toBe(true)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(true)
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/fusion-runs'))).toBe(true)
+    // Quotas manages no credentials: no personal accounts read, no inventory controls.
+    expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(false)
+    expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
+    expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
 
-    container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')!.click()
+    // The Admin's own accounts are in Account → 제공자 계정, the host's in Settings → Providers & Models.
+    render(null, { container })
+    render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
+      expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
+    })
+    render(null, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).not.toBeNull()
       expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull()
     })
@@ -4978,18 +4705,25 @@ describe('workspaces/runtime', () => {
     })
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(true)
-      expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).not.toBeNull()
+      expect(seenUrls.some((u) => u.includes('/api/v1/runtime/resolved'))).toBe(true)
+      expect(container.querySelector('[data-testid="runtime-quotas-tab"]')).not.toBeNull()
     })
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
-    const workerInvToggle = container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')!
-    if (workerInvToggle.getAttribute('aria-expanded') !== 'true') {
-      workerInvToggle.click()
-    }
+    expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
+
+    // The Worker's own accounts open on Account; the host panel sends no CanAdmin read for a Worker.
+    render(null, { container })
+    render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="provider-inventory-admin-locked"]')).not.toBeNull()
+      expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(true)
+      expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
+    render(null, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
+    await flushUi(10)
+    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
 
     render(null, { container })
     resourceCache.clearAll()
@@ -5057,61 +4791,8 @@ describe('workspaces/runtime', () => {
     })
   })
 
-  it('routes Admin Host CLI OAuth to /api/v1/setup/host-accounts/login while Personal OAuth stays on /api/v1/setup/accounts/login', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-host-oauth' })
-    const loginUrls: string[] = []
-    let inventoryLoaded = false
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/setup/host-accounts/login') && init?.method === 'POST') {
-        loginUrls.push(url)
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode(
-              `event: started\ndata: ${JSON.stringify({ login_id: 'host-login-1', integration_id: 'openai', status: 'running' })}\n\n`,
-            ))
-            init.signal?.addEventListener('abort', () => controller.close(), { once: true })
-          },
-        })
-        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
-      }
-      if (url.startsWith('/api/v1/setup/inventory')) {
-        inventoryLoaded = true
-        return jsonResponse({
-          integrations: [{ id: 'openai', display_name: 'OpenAI', setup_support: 'full', enabled: true }],
-          account_emails: [],
-        })
-      }
-      if (url.startsWith('/api/v1/auth/provider-accounts')) return jsonResponse({ provider_accounts: [], runtimes: [] })
-      if (url.startsWith('/api/v1/auth/integrations')) return jsonResponse({ integrations: [] })
-      if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-1', content: '' })
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
-      }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'disabled' })
-      return jsonResponse({})
-    }) as typeof fetch
-
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      expect(inventoryLoaded).toBe(true)
-      expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).not.toBeNull()
-    })
-    container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')!.click()
-    const hostOAuthBtn = await vi.waitFor(() => {
-      const btn = container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-openai"]')
-      expect(btn).not.toBeNull()
-      return btn!
-    })
-    hostOAuthBtn.click()
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('host-login-1')
-    })
-    expect(loginUrls).toEqual(['/api/v1/setup/host-accounts/login?auth_hints=1'])
-  })
-
   it('surfaces explicit failures in Tools/Quotas, hides remove on login accounts, and rejects deferred browser tab reads', async () => {
-    // 1. QuotasTab hides 제거 on kind=login and keeps 제거 on kind=key
+    // 1. Quotas says its read failed; Account → 제공자 계정 hides 제거 on kind=login and keeps 제거 on kind=key
     authSession.value = makeSignedInSession({
       accountId: 'acc-r5',
       email: 'ops@example.com',
@@ -5139,8 +4820,11 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('할당량 요약 조회 실패')
     })
-    container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')?.click()
-    await flushUi(5)
+    render(null, { container })
+    render(html`<${ProviderAccountsTab} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('pa-key')
+    })
     const removeBtns = [...container.querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.textContent?.trim() === '제거')
     expect(removeBtns).toHaveLength(1)
 
@@ -5551,154 +5235,6 @@ describe('workspaces/runtime', () => {
     } finally {
       vi.useRealTimers()
     }
-  })
-
-  it('surfaces HTTP 200 verification failure/unavailable/malformed payloads as errors instead of green success toast', async () => {
-    resetShellStateForTests()
-    authSession.value = makeSignedInSession({
-      accountId: 'user-verify-1',
-      email: 'ops@example.com',
-      displayName: 'Ops',
-      role: 'worker',
-      csrfToken: 'csrf-verify',
-    })
-
-    const verifyPayloads: unknown[] = [
-      {
-        verification: {
-          schema: 'masc.runtime_verification.v1',
-          runtime_id: 'pa-codex-01.gpt-5-codex',
-          model: 'gpt-5-codex',
-          observed_model: null,
-          status: 'failed',
-          checks: { response: false, tool_called: false, tool_roundtrip: false },
-          failure: {
-            code: 'key_refused',
-            message: 'The provider refused the API key of this account.',
-            detail: null,
-          },
-        },
-        runtime: null,
-      },
-      {
-        verification: {
-          schema: 'masc.runtime_verification.v1',
-          runtime_id: 'pa-codex-01.gpt-5-codex',
-          model: 'gpt-5-codex',
-          observed_model: null,
-          status: 'unavailable',
-          checks: { response: false, tool_called: false, tool_roundtrip: false },
-          failure: {
-            code: 'client_not_authenticated',
-            message: 'The configured client reports no sign-in.',
-            detail: null,
-          },
-        },
-        runtime: null,
-      },
-      { ok: true },
-      {
-        verification: {
-          schema: 'masc.runtime_verification.v1',
-          runtime_id: 'pa-codex-01.gpt-5-codex',
-          model: 'gpt-5-codex',
-          observed_model: 'gpt-5-codex',
-          status: 'verified',
-          checks: { response: true, tool_called: true, tool_roundtrip: true },
-          failure: null,
-        },
-        runtime: { runtime_id: 'pa-codex-01.gpt-5-codex', record: 'made' },
-      },
-    ]
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
-        return jsonResponse(verifyPayloads.shift() ?? {})
-      }
-      if (url.startsWith('/api/v1/auth/provider-accounts')) {
-        return jsonResponse({
-          provider_accounts: [{
-            provider_account_id: 'pa-codex-01',
-            integration_id: 'openai_codex',
-            kind: 'key',
-          }],
-          runtimes: [],
-        })
-      }
-      if (url.startsWith('/api/v1/auth/integrations')) {
-        return jsonResponse({
-          integrations: [{
-            integration_id: 'openai_codex',
-            display_name: 'OpenAI Codex',
-            connect: ['login', 'key'],
-            models: ['gpt-5-codex'],
-            calls: 'allowed',
-          }],
-        })
-      }
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
-      }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'no history yet' })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
-
-    const invToggle = await vi.waitFor(() => {
-      const el = container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')
-      expect(el?.textContent).toContain('1개 계정')
-      return el!
-    })
-    invToggle.click()
-    await flushUi(15)
-
-    const clickVerify = () => {
-      const btn = Array.from(container.querySelectorAll('button')).find((b) =>
-        b.textContent?.trim() === '검증',
-      ) as HTMLButtonElement
-      expect(btn).toBeDefined()
-      btn.click()
-    }
-
-    // 1. HTTP 200 with verification.status === "failed" -> error banner + error toast, NO green success
-    clickVerify()
-    await vi.waitFor(() => {
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('The provider refused the API key of this account.')
-    })
-    expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
-    expect(shellToasts.value.at(-1)?.tone).toBe('error')
-    expect(shellToasts.value.at(-1)?.message).toContain('The provider refused the API key of this account.')
-
-    // 2. HTTP 200 with verification.status === "unavailable" -> error banner + error toast, NO green success
-    clickVerify()
-    await vi.waitFor(() => {
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('The configured client reports no sign-in.')
-    })
-    expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
-    expect(shellToasts.value.at(-1)?.tone).toBe('error')
-
-    // 3. HTTP 200 with malformed payload -> fail-closed error banner + error toast, NO green success
-    clickVerify()
-    await vi.waitFor(() => {
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('서버 검증 응답 형식을 읽지 못했습니다.')
-    })
-    expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
-    expect(shellToasts.value.at(-1)?.tone).toBe('error')
-
-    // 4. HTTP 200 with verification.status === "verified" + runtime -> clears error banner and emits green success toast
-    clickVerify()
-    await vi.waitFor(() => {
-      expect(shellToasts.value.at(-1)?.tone).toBe('success')
-    })
-    expect(shellToasts.value.at(-1)?.message).toContain('pa-codex-01 (gpt-5-codex) 계정 검증 완료.')
-    expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 
   it('loads ToolsTab MCP clients via Relay Query.mcpClients and surfaces readFailures', async () => {

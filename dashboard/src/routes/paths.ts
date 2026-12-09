@@ -31,6 +31,7 @@ export const ROUTE = {
   account: '/account',
   accountProfile: '/account/profile',
   accountPats: '/account/pats',
+  accountProviders: '/account/providers',
   accountMembers: '/account/members',
   accountPermissionSets: '/account/permission-sets',
   accountInvites: '/account/invites',

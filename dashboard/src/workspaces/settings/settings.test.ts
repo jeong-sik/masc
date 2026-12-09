@@ -16,6 +16,7 @@ import {
   type WorkspaceInspectPayload,
 } from './index'
 import { matchCanonicalCategoryId } from './types'
+import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -214,11 +215,14 @@ describe('workspaces/settings', () => {
     const applyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.trim() === 'Apply Patch',
     ) as HTMLButtonElement
+    const generationBeforeApply = runtimeTomlSourceGeneration.peek()
     applyBtn.click()
     await flushUi(40)
 
     expect(patchBodies).toHaveLength(2)
     expect(patchBodies[1]!.dry_run).toBe(false)
+    // The commit makes other reads of runtime.toml old, such as the host key revision.
+    expect(runtimeTomlSourceGeneration.peek()).toBe(generationBeforeApply + 1)
     expect(container.querySelector('[data-testid="settings-apply-receipt"]')!.textContent).toContain('snap-20261124-001')
 
     // Export World Config

@@ -266,24 +266,24 @@ let unreadable_to_yojson { unreadable_path; unreadable_detail } =
       ("detail", `String unreadable_detail);
     ]
 
+(* Every reader of the request store reports a file it could not read the same
+   way: a persistence read drop on the [verification] surface, counted. *)
+let report_drop ~reason ~path ~detail =
+  let surface = "verification" in
+  let reason_wire = Read_drop_reason.to_wire reason in
+  Safe_ops.report_persistence_read_drop
+    ~on_drop:(fun () ->
+      Otel_metric_store.inc_counter Otel_metric_store.metric_persistence_read_drops
+        ~labels:[("surface", surface); ("reason", reason_wire)] ())
+    ~surface
+    ~reason
+    ~path
+    ~detail
+
 (* [load] reads the request a file id names; the directory walk, the drop
    report and the split into readable and unreadable are the same for every
    reader. *)
 let scan_directory base_path ~load =
-  let surface = "verification" in
-  let observe_drop ~reason =
-    Otel_metric_store.inc_counter Otel_metric_store.metric_persistence_read_drops
-      ~labels:[("surface", surface); ("reason", reason)] ()
-  in
-  let report_drop ~reason ~path ~detail =
-    let reason_wire = Read_drop_reason.to_wire reason in
-    Safe_ops.report_persistence_read_drop
-      ~on_drop:(fun () -> observe_drop ~reason:reason_wire)
-      ~surface
-      ~reason
-      ~path
-      ~detail
-  in
   let dir = verifications_dir base_path in
   match Safe_ops.list_dir_safe dir with
   | Error detail ->
@@ -317,6 +317,19 @@ let scan_present_directory base_path ~load =
   | Ok Missing_directory -> Ok { readable = []; unreadable = [] }
   | Ok Present_directory -> scan_directory base_path ~load
 
+(* A listing reads the request a file id names through the per-version cache.
+   The file must hold the request its name says: every reader joins on that
+   name, so a file holding another id is unreadable rather than kept under the
+   wrong one. Both walks share this decode, and so the cache slots they fill. *)
+let load_listed listing base_path id =
+  File_version_cache.load listing.projections (request_path base_path id)
+    ~decode:(fun () ->
+      Result.bind (load_request base_path id) (fun req ->
+        if String.equal req.id id then listing.project req
+        else
+          Error
+            (Printf.sprintf "file %s.json holds request %S, not %S" id req.id id)))
+
 (* A request whose projection fails is reported unreadable with the reason, as
    one the schema cannot read is; neither is kept. The walk runs on the domain
    pool when one is installed: the first one after a start reads, parses and
@@ -324,9 +337,79 @@ let scan_present_directory base_path ~load =
    which in the server is the one serving requests. *)
 let list_projected listing base_path =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    scan_present_directory base_path ~load:(fun id ->
-      File_version_cache.load listing.projections (request_path base_path id)
-        ~decode:(fun () -> Result.bind (load_request base_path id) listing.project)))
+    scan_present_directory base_path ~load:(load_listed listing base_path))
+
+type 'a named = {
+  named : 'a scan;
+  absent : string list;
+}
+
+(* A request id names one file in the request directory. An id that is not a
+   plain file name would name another path, so it is reported, not opened. *)
+let request_file_name id =
+  if String.equal id ""
+     || not (String.equal id (String.trim id))
+     || not (String.equal (Filename.basename id) id)
+     || String.equal id Filename.current_dir_name
+     || String.equal id Filename.parent_dir_name
+  then None
+  else Some (id ^ ".json")
+
+type 'a lookup =
+  | Found of 'a
+  | Absent
+  | Unreadable of unreadable_request
+
+let look_up listing base_path id =
+  let unreadable path detail =
+    report_drop ~reason:Read_drop_reason.Entry_load_error ~path ~detail;
+    Unreadable { unreadable_path = path; unreadable_detail = detail }
+  in
+  match request_file_name id with
+  | None ->
+    unreadable
+      (Filename.concat (verifications_dir base_path) id)
+      (Printf.sprintf "verification request id %S is not a file name" id)
+  | Some file ->
+    let path = Filename.concat (verifications_dir base_path) file in
+    (match Unix.stat path with
+     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Absent
+     | exception (Eio.Cancel.Cancelled _ as error) -> raise error
+     | exception exn -> unreadable path (Printexc.to_string exn)
+     | (_ : Unix.stats) ->
+       (match load_listed listing base_path id with
+        | Ok kept -> Found kept
+        | Error detail -> unreadable path detail))
+
+(* The queue a reader asks for names a handful of requests out of every one
+   ever submitted, so it opens those files and no others. The lookups run on
+   the domain pool when one is installed, as the full walk does. *)
+let list_projected_ids listing base_path ids =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    (* Each id once, in the order asked. *)
+    let ids =
+      List.fold_left
+        (fun (seen, kept) id ->
+          if Set_util.StringSet.mem id seen then (seen, kept)
+          else (Set_util.StringSet.add id seen, id :: kept))
+        (Set_util.StringSet.empty, [])
+        ids
+      |> snd
+      |> List.rev
+    in
+    let readable, unreadable, absent =
+      List.fold_left
+        (fun (readable, unreadable, absent) id ->
+          match look_up listing base_path id with
+          | Found kept -> (kept :: readable, unreadable, absent)
+          | Unreadable entry -> (readable, entry :: unreadable, absent)
+          | Absent -> (readable, unreadable, id :: absent))
+        ([], [], [])
+        ids
+    in
+    { named = { readable = List.rev readable; unreadable = List.rev unreadable }
+    ; absent = List.rev absent
+    })
 
 (** High-level API *)
 

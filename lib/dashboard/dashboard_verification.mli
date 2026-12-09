@@ -61,6 +61,12 @@ val requests_json :
     A null error means the corresponding list was read, including a known
     empty list. A string explains why that field could not be projected.
 
+    [All_requests] walks the whole request store. [Awaiting_operator] opens
+    only the request file each awaiting task names, so its [unreadable] lists
+    the named files that could not be read and no other file in the store.
+    An awaited id with no file is in [awaiting_unresolved]; one whose file
+    cannot be read is in [unreadable].
+
     Paging is by offset into a newest-first list, so a submission that lands
     between two page reads shifts every later row down by one and the reader
     steps over exactly as many rows as arrived. Acceptable for someone

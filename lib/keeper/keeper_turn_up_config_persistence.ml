@@ -212,6 +212,28 @@ let revision_of_snapshot = function
 let revision_of_path_unlocked path =
   read_snapshot_unlocked path |> Result.map revision_of_snapshot
 
+(* The group a stored declaration seats its Keeper in, which the patchbay
+   rack draws. [Seat_unread] when the bytes do not parse: the seat is then
+   unknown, so a write cannot be shown to have left it where it was. *)
+type group_seat =
+  | Seat of string option
+  | Seat_unread
+
+let group_seat_of_snapshot ~path = function
+  | Absent -> Seat None
+  | Present bytes ->
+    (match Keeper_types_profile_toml.inspect_keeper_toml_content ~path bytes with
+     | Ok (_name, defaults) ->
+       Seat
+         (Keeper_types_profile_defaults.normalize_keeper_group
+            defaults.Keeper_types_profile_defaults.group)
+     | Error _ -> Seat_unread)
+
+let group_seat_moved ~before ~after =
+  match before, after with
+  | Seat held, Seat stored -> not (Option.equal String.equal held stored)
+  | Seat_unread, (Seat _ | Seat_unread) | Seat _, Seat_unread -> true
+
 let observed_revision_after_failure path =
   match revision_of_path_unlocked path with
   | Ok revision -> Observed_revision revision
@@ -503,6 +525,7 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
         read_snapshot_unlocked path |> Result.map_error (fun error -> Io_error error)
       in
       let observed_manifest = revision_of_snapshot snapshot in
+      let seat_before = group_seat_of_snapshot ~path snapshot in
       let observed : config_revision =
         { manifest = observed_manifest
         ; runtime_assignment =
@@ -699,6 +722,17 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
                Keeper_memory_health_input.written
                  ~keepers_dir:(Filename.dirname path) ~keeper_id:keeper_name;
              let* () = clear_journal () in
+             (* Every Keeper declaration write lands here, so a group seat
+                that moved is announced once, after the write is final. *)
+             if manifest_written
+             then (
+               let seat_after =
+                 match read_snapshot_unlocked path with
+                 | Ok stored -> group_seat_of_snapshot ~path stored
+                 | Error _ -> Seat_unread
+               in
+               if group_seat_moved ~before:seat_before ~after:seat_after
+               then Workspace_dataset_event.announce Workspace_dataset_event.Patchbay);
              Ok { value = after_commit (); warnings = write_warnings @ publication_warnings }
          in
          (match publication with

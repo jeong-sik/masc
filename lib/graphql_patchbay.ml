@@ -2550,10 +2550,10 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
 (* GraphQL schema wiring (invoked once at top level by Graphql_api)          *)
 (* ------------------------------------------------------------------------- *)
 
-(* A mutation stored or removed what [Query.patchbay] reads, so the open
-   racks read it again. It runs on the resolver's fiber, after the write
-   and outside the patches lock; a refused or failed write stored nothing
-   and announces nothing. *)
+(* A mutation stored or removed a patch, a Keeper group or a Keeper's group
+   seat, so the open racks read the patchbay again. It runs on the
+   resolver's fiber, after the write and outside the patches lock; a
+   refused or failed write stored nothing and announces nothing. *)
 let announce_stored () =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 

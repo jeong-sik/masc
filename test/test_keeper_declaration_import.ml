@@ -224,6 +224,54 @@ let test_a_group_with_no_group_file_writes_nothing () = with_receiver (fun confi
     (load config "alpha").group;
   Alcotest.(check bool) "the candidate is published" true !published)
 
+(* The patchbay rack draws each Keeper in its group seat, so a declaration
+   write that moves the seat tells the open racks to read again, once. A
+   write that leaves the seat where it was says nothing. *)
+let test_a_moved_group_seat_announces_the_patchbay () = with_receiver (fun config ->
+  let groups_dir =
+    Filename.concat
+      (Config_dir_resolver.config_root_path_for_base_path
+         ~base_path:config.Masc.Workspace.base_path)
+      "groups"
+  in
+  Fs_compat.mkdir_p groups_dir;
+  write (Filename.concat groups_dir "reviewers.toml") "[group]\nname = \"Reviewers\"\n";
+  write (Filename.concat groups_dir "builders.toml") "[group]\nname = \"Builders\"\n";
+  let declaring ?group instructions =
+    Printf.sprintf "[keeper]\ninstructions = %S\n%s" instructions
+      (match group with
+       | Some group -> Printf.sprintf "group = %S\n" group
+       | None -> "")
+  in
+  let notices_while ~id content =
+    let heard = ref 0 in
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+      ~callback:(fun (event : Masc.Sse.external_event) ->
+        match event.ext_payload with
+        | `Assoc fields
+          when List.assoc_opt "type" fields
+               = Some (`String Masc.Workspace_dataset_event.event_type)
+               && Masc.Workspace_dataset_event.of_fields fields
+                  = Ok Masc.Workspace_dataset_event.Patchbay ->
+            incr heard
+        | _ -> ())
+      ();
+    Fun.protect
+      ~finally:(fun () -> Masc.Sse.unsubscribe_external id)
+      (fun () ->
+        commit ~config ~keeper_name:"alpha" ~expected_revision:(observe config "alpha")
+          ~content ~publish:(fun _ _ -> ());
+        !heard)
+  in
+  Alcotest.(check int) "a new Keeper seated in a group" 1
+    (notices_while ~id:"seat-new" (declaring ~group:"reviewers" "first"));
+  Alcotest.(check int) "same seat, other instructions" 0
+    (notices_while ~id:"seat-kept" (declaring ~group:"reviewers" "second"));
+  Alcotest.(check int) "moved to another group" 1
+    (notices_while ~id:"seat-moved" (declaring ~group:"builders" "second"));
+  Alcotest.(check int) "left its group" 1
+    (notices_while ~id:"seat-left" (declaring "second")))
+
 let test_later_owner_refusal_retains_committed_source () = with_receiver (fun config ->
   let expected_revision = observe config "alpha" in
   let result, revision = commit ~config ~keeper_name:"alpha" ~expected_revision
@@ -244,5 +292,7 @@ let () = Alcotest.run "Keeper declaration import"
       Alcotest.test_case "refuse invalid declaration before effects" `Quick test_invalid_source_writes_nothing;
       Alcotest.test_case "refuse a group with no group file before effects" `Quick
         test_a_group_with_no_group_file_writes_nothing;
+      Alcotest.test_case "a moved group seat announces the patchbay" `Quick
+        test_a_moved_group_seat_announces_the_patchbay;
       Alcotest.test_case "retain commit after owner refusal" `Quick test_later_owner_refusal_retains_committed_source
     ] ]

@@ -308,6 +308,54 @@ let test_board_posts_always_count_and_ended_tasks_are_forgotten () =
        (Yojson.Safe.Util.member "progress" (Patchbay_engine.state_to_yojson st4)
        |> Yojson.Safe.Util.member "keepers"))
 
+(* Two cables from a into b block on the same value in one step. Both holds
+   are marked, and out.stalled sends one notice: a group listening on it
+   wakes one member, not two. *)
+let test_two_blocked_cables_send_one_stall () =
+  let ops = slug "ops" in
+  let patch =
+    parse_patch ~id:"two-cables"
+      {|
+[patch]
+name = "Two cables"
+
+[[cables]]
+id = "closed-to-b"
+from = "keeper:a.out.turn_closed"
+to = "keeper:b.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "all-to-b"
+from = "keeper:a.out.all"
+to = "keeper:b.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "b-stalled"
+from = "keeper:b.out.stalled"
+to = "group:ops.in.dispatch_one"
+wake = "now"
+|}
+  in
+  let rosters : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = ops;
+        members =
+          [ ("o1", Patchbay_engine.Member_idle); ("o2", Patchbay_engine.Member_idle) ];
+      };
+    ]
+  in
+  let step = stepper ~rosters patch in
+  let st1, fx1 = step Patchbay_engine.empty_state (turn_closed ~n:1 ~keeper:"a") in
+  Alcotest.check names "a's close wakes b once" [ "b" ] (woke fx1);
+  let st2, fx2 = step (started st1 "b") (turn_closed ~n:2 ~keeper:"a") in
+  Alcotest.check names "both cables block, one notice" [ "keeper:b" ] (stalls fx2);
+  Alcotest.(check int) "one ops member wakes" 1 (List.length (woke fx2));
+  let _, fx3 = step st2 (turn_closed ~n:3 ~keeper:"a") in
+  Alcotest.check names "both holds are marked announced" [] (stalls fx3 @ woke fx3)
+
 let test_count_to_five_through_a_gate () =
   let patch =
     parse_patch ~id:"count-to-five"
@@ -578,6 +626,8 @@ let () =
             test_a_join_of_one_tasks_submit_and_approval;
           Alcotest.test_case "Board posts count, ended Tasks are forgotten"
             `Quick test_board_posts_always_count_and_ended_tasks_are_forgotten;
+          Alcotest.test_case "two blocked cables send one stall" `Quick
+            test_two_blocked_cables_send_one_stall;
           Alcotest.test_case "count to five through a gate" `Quick
             test_count_to_five_through_a_gate;
           Alcotest.test_case "a pending wake coalesces" `Quick

@@ -525,6 +525,11 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
           unique_enabled
   in
   let group_members gid = List.map fst (find_roster rosters gid) in
+  (* Stall notices sent in this step, by event id. Two cables from one source
+     into one Keeper block on the same value; both holds are marked
+     announced, but the notice is sent and routed once, so a group listening
+     on out.stalled does not wake two members for one stall. *)
+  let stalls_sent : (string, unit) Hashtbl.t = Hashtbl.create 4 in
   let keeper_value st ~origin keeper_name =
     Patchbay_wake_guard.turn_bearing_value ~origin
       ~target_progress:(Patchbay_progress.keeper_digest st.progress ~keeper_name)
@@ -577,31 +582,35 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
       (st, []) enabled_patches
   and emit_stalled ~allow_stall_route ~patch_id ~stall_at ~value st
       (env : Patchbay_signal.trigger_envelope) =
-    let stalled_env : Patchbay_signal.trigger_envelope =
-      {
-        (* One stall per (patch, module, subject, compared value): several
-           cables blocked on the same value at the same module derive the
-           same event, so wake merging keys them as one wake. *)
-        event_id =
-          Printf.sprintf "stalled-%s-%s-%s-%s" patch_id
-            (Patchbay_first_class.module_addr_to_string stall_at)
-            env.subject_key value;
-        source = stall_at;
-        subject_key = env.subject_key;
-        fact = Patchbay_signal.Patch_stalled;
-        refs = env.refs;
-        actor = env.actor;
-      }
+    (* One stall per (patch, module, subject, compared value). *)
+    let event_id =
+      Printf.sprintf "stalled-%s-%s-%s-%s" patch_id
+        (Patchbay_first_class.module_addr_to_string stall_at)
+        env.subject_key value
     in
-    let derived_fx = [ Emit_derived_trigger stalled_env ] in
-    if allow_stall_route then
-      let st1, routed_fx =
-        route_envelope ~allow_stall_route:false ~stalled_only:true st
-          stalled_env
+    if Hashtbl.mem stalls_sent event_id then
+      (st, [])
+    else (
+      Hashtbl.replace stalls_sent event_id ();
+      let stalled_env : Patchbay_signal.trigger_envelope =
+        {
+          event_id;
+          source = stall_at;
+          subject_key = env.subject_key;
+          fact = Patchbay_signal.Patch_stalled;
+          refs = env.refs;
+          actor = env.actor;
+        }
       in
-      (st1, derived_fx @ routed_fx)
-    else
-      (st, derived_fx)
+      let derived_fx = [ Emit_derived_trigger stalled_env ] in
+      if allow_stall_route then
+        let st1, routed_fx =
+          route_envelope ~allow_stall_route:false ~stalled_only:true st
+            stalled_env
+        in
+        (st1, derived_fx @ routed_fx)
+      else
+        (st, derived_fx))
   (* [Patchbay_wake_laws.decide] makes the call; this only carries it out.
      [deliver] returns the state after delivery, the effects, and who a
      delivered wake waits on. *)

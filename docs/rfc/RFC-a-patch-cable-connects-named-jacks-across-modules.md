@@ -18,6 +18,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
 
 ## 0. 요약
 
+- **정의(2026-12-09 운영자 결정)**: 패치베이는 작업(Task), 목표(Goal), 추가 상태(Additional State) 각각에 훅(Hook)을 연결하는 기능이다. 상태가 바뀌면 연결한 훅이 실행된다. 아래의 모듈·잭·케이블은 이 기능을 파일과 화면으로 나타낸 방식이다. 작업은 제출·찾아감·시작·완료·취소, 목표는 검증 시작·사람 확인 대기·완료·막힘·일시정지·단계 변경·기준 검토·Drop·산출물 게시, 추가 상태는 도구 실행·턴 종료·Add-on·정기 일정·보드·커넥터·검증기·지급·Fusion·그룹 유휴·정체다.
 - 지금 MASC 의 훅(hook)·구독·그룹은 **흩어진 정적 배선**이다. 네 층(부팅 시 고정되는 `Atomic.t` Workspace 콜백, 관찰 전용 Agent Core 훅, Add-on 도구 스키마 검사 훅, Keeper 내부 하드코딩 도구 훅)이 따로 놀고, Add-on 간 배선(`Lane_addon_runtime.depends_on`)은 단일 `run_id` 안에 갇혀 있으며, `lane-subscriptions.toml` 은 Add-on 출력과 단일 named `keeper_name` 을 `wake : bool` 로만 잇는다. 그룹은 아직 이름표일 뿐 입력·출력 잭이 없다.
 - 이 RFC 는 모듈러 신스(Eurorack)의 패치베이 모델을 MASC 의 도메인 계약과 헌법(`docs/constitution.xml`)에 맞춰 통합한다.
   1. **6종 통합 모듈 우주(6-Module Universe)**: `Keeper`, `Group`, `Addon`(Lane Plugin), `Tool`(MCP 도구), `Domain(Tasks/Goals/Verifier/Board)`, `Utility(Join/Gate/Switch)` 여섯 종류가 모두 이름 있는 잭을 가진 1급 모듈이다. `Tool`(`tool:<tool_name>`)은 권한 경계를 명시적으로 유지하기 위해 출력 전용 `Tap Out` 잭(`out.called`, `out.succeeded`, `out.failed`, `out.all`)만 노출하며, `Addon`(`addon:<run_id>/<installation_id>`)은 `Out`(`out.<output_id>`, `out.action_completed:<action_id>`, `out.all`)과 `In`(`in.refresh`, `in.act:<action_id>`)을 모두 갖는 양방향 비동기 모듈이다. Keeper 로 들어가는 자극은 별도 큐를 만들지 않고 기존 `Keeper_event_queue` 와 `Keeper_reaction_ledger` 위에 실린다.

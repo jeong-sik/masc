@@ -705,7 +705,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
       return
     }
     if (asked !== null && !next.patches.some((p) => p.id === asked)) {
-      pushShellToast(`패치 목록에 없는 패치입니다: ${asked}. 첫 패치를 열었습니다.`, 'error')
+      // An empty list opens nothing, so the notice says only what is missing.
+      pushShellToast(
+        next.patches.length > 0
+          ? `패치 목록에 없는 패치입니다: ${asked}. 첫 패치를 열었습니다.`
+          : `패치 목록에 없는 패치입니다: ${asked}.`,
+        'error',
+      )
     }
     const priorBeforePreset = savedBeforePresetRef.current
     const priorBeforeWalkthrough = savedBeforeWalkthroughRef.current

@@ -3162,11 +3162,12 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     }
     const lastToastId = () => Math.max(0, ...shellToasts.peek().map((t) => t.id))
     const tonesAfter = (mark: number) => shellToasts.peek().filter((t) => t.id > mark).map((t) => t.tone)
+    const messagesAfter = (mark: number) => shellToasts.peek().filter((t) => t.id > mark).map((t) => t.message)
     // Each view switch mounts a new rack, so each case renders into a new host.
-    const mount = (requestedPatchId: string) => {
+    const mount = (requestedPatchId: string, using: PatchbayTransport = transport) => {
       const host = document.createElement('div')
       document.body.appendChild(host)
-      const rendered = render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport, requestedPatchId }), { container: host })
+      const rendered = render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport: using, requestedPatchId }), { container: host })
       return {
         select: () => (host.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement | null)?.value,
         loaded: () => host.querySelectorAll('[data-testid="patchbay-patch-select"] option').length === 2,
@@ -3195,6 +3196,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(held.select()).toBe(base.patches[0]!.id)
     expect(held.enabled()).toBe('false')
     expect(tonesAfter(mark)).toEqual(['info'])
+    expect(messagesAfter(mark)[0]).toContain('고른 패치는 열지 않았습니다')
     held.unmount()
     forgetUnsavedPatch()
 
@@ -3204,7 +3206,15 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     await waitFor(() => expect(missing.loaded()).toBe(true))
     expect(missing.select()).toBe(base.patches[0]!.id)
     expect(tonesAfter(mark)).toEqual(['error'])
+    expect(messagesAfter(mark)[0]).toContain('첫 패치를 열었습니다')
     missing.unmount()
+
+    // With no patch at all nothing opens, and the notice does not claim one did.
+    mark = lastToastId()
+    const empty = mount('missing', { ...transport, loadSnapshot: async () => ok({ ...snap, patches: [] }) })
+    await waitFor(() => expect(tonesAfter(mark)).toEqual(['error']))
+    expect(messagesAfter(mark)[0]).not.toContain('첫 패치')
+    empty.unmount()
   })
 
   it('shows a patch kind only when its TOML holds one, under the name the list uses', async () => {

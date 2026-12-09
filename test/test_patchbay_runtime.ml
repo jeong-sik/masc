@@ -931,19 +931,16 @@ let test_on_keeper_idle_drains_group_inbox () =
     "group inbox empty after drain" 0
     (List.length (Patchbay_engine.group_inbox after_state ~group_id:gid))
 
-(* §7.8: a queued item waits while its group file cannot be read. The
-   runtime reads the group's members as unread, not as none: a routing pass
-   then keeps the waiting item and queues the new one. Once the file reads
-   again, the member's idle drain takes the first item. *)
-let test_an_unreadable_group_file_keeps_its_waiting_items () =
-  with_workspace @@ fun ~base_path ~config_root ~config ->
+let reviewers_group_toml =
+  "[group]\nname = \"Reviewers\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n"
+
+(* A [reviewers] group whose one member is rev-a, a patch that sends
+   submitted Tasks to it, and ev-wait-1 already waiting in its inbox.
+   Returns a reader of the inbox's event ids. *)
+let seed_one_waiting_review ~base_path ~config_root =
   let groups_dir = Filename.concat config_root "groups" in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let group_path = Filename.concat groups_dir "reviewers.toml" in
-  let group_toml =
-    "[group]\nname = \"Reviewers\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n"
-  in
-  write_raw group_path group_toml;
+  write_raw (Filename.concat groups_dir "reviewers.toml") reviewers_group_toml;
   write_raw (Filename.concat keepers_dir "rev-a.toml")
     "[keeper]\nname = \"rev-a\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
   write_raw
@@ -957,12 +954,8 @@ let test_an_unreadable_group_file_keeps_its_waiting_items () =
   let state_path = Patchbay_runtime.state_file_path ~config_root in
   seed_queued_item ~state_path ~group_id:"reviewers" ~members:[ "rev-a" ]
     (submitted ~event_id:"ev-wait-1" ~subject_key:"task-1" ~actor:"author-b");
-  write_raw group_path "[group\nname = ";
-  let now = 1_700_000_700.0 in
-  emit ~config ~now
-    (submitted ~event_id:"ev-wait-2" ~subject_key:"task-2" ~actor:"author-b");
   let reviewers = slug "reviewers" in
-  let inbox () =
+  fun () ->
     match
       Patchbay_engine.state_of_yojson (Yojson.Safe.from_string (read_raw state_path))
     with
@@ -971,13 +964,51 @@ let test_an_unreadable_group_file_keeps_its_waiting_items () =
           (fun (item : Patchbay_engine.group_inbox_item) -> item.envelope.event_id)
           (Patchbay_engine.group_inbox st ~group_id:reviewers)
     | Error e -> Alcotest.fail e
+
+(* §7.8: a queued item waits while its group file cannot be read. The
+   runtime reads the group's members as unread, not as none: a routing pass
+   then keeps the waiting item and queues the new one. Once the file reads
+   again, the member's idle drain takes the first item. *)
+let test_an_unreadable_group_file_keeps_its_waiting_items () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let inbox = seed_one_waiting_review ~base_path ~config_root in
+  let group_path =
+    Filename.concat (Filename.concat config_root "groups") "reviewers.toml"
   in
+  write_raw group_path "[group\nname = ";
+  let now = 1_700_000_700.0 in
+  emit ~config ~now
+    (submitted ~event_id:"ev-wait-2" ~subject_key:"task-2" ~actor:"author-b");
   Alcotest.(check (list string)) "both items wait while the group file is unreadable"
     [ "ev-wait-1"; "ev-wait-2" ] (inbox ());
   Alcotest.(check int) "no one is woken" 0 (schedule_count config);
-  write_raw group_path group_toml;
+  write_raw group_path reviewers_group_toml;
   Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
   Alcotest.(check int) "read again, rev-a's drain wakes it" 1 (schedule_count config);
+  Alcotest.(check (list string)) "it took the first item; the second waits"
+    [ "ev-wait-2" ] (inbox ())
+
+(* §7.8: a queued item waits while the keepers directory is missing. The
+   snapshot then lists no Keepers, which says nothing of who the members are:
+   a routing pass keeps the waiting item and queues the new one. Once the
+   directory is back, the member's idle drain takes the first item. *)
+let test_a_missing_keepers_directory_keeps_waiting_items () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let inbox = seed_one_waiting_review ~base_path ~config_root in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let moved_away = keepers_dir ^ ".moved" in
+  Sys.rename keepers_dir moved_away;
+  let now = 1_700_000_700.0 in
+  emit ~config ~now
+    (submitted ~event_id:"ev-wait-2" ~subject_key:"task-2" ~actor:"author-b");
+  Alcotest.(check (list string))
+    "both items wait while the keepers directory is missing"
+    [ "ev-wait-1"; "ev-wait-2" ] (inbox ());
+  Alcotest.(check int) "no one is woken" 0 (schedule_count config);
+  Sys.rename moved_away keepers_dir;
+  Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
+  Alcotest.(check int) "listed again, rev-a's drain wakes it" 1
+    (schedule_count config);
   Alcotest.(check (list string)) "it took the first item; the second waits"
     [ "ev-wait-2" ] (inbox ())
 
@@ -2215,6 +2246,8 @@ let () =
             test_on_keeper_idle_drains_group_inbox
         ; Alcotest.test_case "an unreadable group file keeps its waiting items"
             `Quick test_an_unreadable_group_file_keeps_its_waiting_items
+        ; Alcotest.test_case "a missing keepers directory keeps waiting items"
+            `Quick test_a_missing_keepers_directory_keeps_waiting_items
         ; Alcotest.test_case "a cancelled caller still writes its saved wakes"
             `Quick test_a_cancelled_caller_still_writes_its_saved_wakes
         ; Alcotest.test_case "corrupt patchbay-state.json refused without overwrite"

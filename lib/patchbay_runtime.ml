@@ -630,9 +630,11 @@ type roster_load = {
   group_listing : (unit, string) result;
 }
 
-(* A group whose file cannot be read, or any group while a Keeper declaration
-   cannot be read, has members that could not be read: the roster says so
-   and why, instead of reading as a group with no members. *)
+(* A group whose file cannot be read, or any group while the keepers
+   directory or a Keeper declaration cannot be read, has members that could
+   not be read: the roster says so and why, instead of reading as a group with
+   no members. A group with no file has no members whatever the Keepers
+   declare, so an unread keepers directory leaves it known to be empty. *)
 let load_rosters ~base_path ~config_root : roster_load =
   let scan = Keeper_group_config.scan_dir ~config_root in
   let group_table = Hashtbl.create (max 4 (List.length scan.groups)) in
@@ -673,8 +675,13 @@ let load_rosters ~base_path ~config_root : roster_load =
                 (acc, unread)))
       (StringMap.empty, []) names
   in
+  let unread_keepers =
+    match Keeper_types_profile.snapshot_keepers_listing snap with
+    | Ok () -> List.rev unread_keepers
+    | Error detail -> ("the Keeper listing: " ^ detail) :: List.rev unread_keepers
+  in
   let keepers_reading =
-    match List.rev unread_keepers with
+    match unread_keepers with
     | [] -> Patchbay_engine.Every_member_read
     | unread -> Patchbay_engine.Members_unread (String.concat "; " unread)
   in

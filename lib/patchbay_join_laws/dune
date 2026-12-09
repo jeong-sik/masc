@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for the patchbay Join barrier
+;; (proofs/patchbay_join/PatchbayJoinLaws.v).
+
+(library
+ (name masc_patchbay_join_laws)
+ (public_name masc.patchbay_join_laws)
+ (wrapped false))

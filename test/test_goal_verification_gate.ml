@@ -567,12 +567,14 @@ let test_measurement_requires_current_criterion_and_evidence () =
         (fun ~base_path:_ -> incr notifications);
       match Goal_measurement.record config ~goal_id
               ~criterion_revision:goal.criterion_revision ~observed_value:"1"
-              ~evidence:"artifact:updated-count" ~actor:"test" with
+              ~evidence:"artifact:updated-count" ~actor:(Goal_event_row.Person "test") with
       | Ok _ -> ()
       | Error error -> fail (Goal_measurement.error_to_string error));
-  check int "one measurement sends one projection notification" 1 !notifications;
-  check int "successful write changes dashboard cache key" (cache_before + 1)
-    (Goal_projection_generation.current ());
+  (* One from the measurement store, one when the measured row it queued
+     reaches the Goal event ledger. *)
+  check int "one measurement notifies from the store and from the ledger" 2 !notifications;
+  check bool "successful write changes dashboard cache key" true
+    (Goal_projection_generation.current () > cache_before);
   (match Goal_measurement.load config with
    | Ok [ row ] ->
        check string "latest replaces prior value" "1" row.observed_value;
@@ -629,7 +631,7 @@ let measurable_goal config ctx title =
 let record_evidence config (goal : Goal_store.goal) evidence =
   Goal_measurement.record config ~goal_id:goal.id
     ~criterion_revision:goal.criterion_revision ~observed_value:"7" ~evidence
-    ~actor:"test"
+    ~actor:(Goal_event_row.Person "test")
 ;;
 
 let test_measurement_receipt_preserves_lifecycle_and_criterion () =
@@ -646,7 +648,11 @@ let test_measurement_receipt_preserves_lifecycle_and_criterion () =
          | Error error -> fail (Goal_store.write_error_to_string error)
        in
        let paths = [ Goal_store.goals_path config; Goal_store.goals_path config ^ ".last-good" ] in
-       let before = List.map (fun path -> path, Fs_compat.load_file path) paths in
+       (* The measured row passes through the goals.json outbox, so the file's
+          version and outbox move; its Goal rows stay as they were. *)
+       let goal_rows path =
+         Yojson.Safe.Util.member "goals" (Yojson.Safe.from_string (Fs_compat.load_file path)) in
+       let before = List.map (fun path -> path, goal_rows path) paths in
        let receipt = must_succeed "measure an existing lifecycle state"
            (dispatch ctx ~name:"masc_goal_measure"
               [ "goal_id", `String goal.id
@@ -663,9 +669,9 @@ let test_measurement_receipt_preserves_lifecycle_and_criterion () =
           = Goal_store.goal_to_yojson at_recording);
        check bool "report is not named verification" true
          (Yojson.Safe.Util.member "verification" receipt = `Null);
-       List.iter (fun (path, bytes) ->
-         check string "recording leaves Goal lifecycle bytes unchanged" bytes
-           (Fs_compat.load_file path)) before;
+       List.iter (fun (path, rows) ->
+         check bool "recording leaves the Goal rows unchanged" true
+           (Yojson.Safe.equal rows (goal_rows path))) before;
        let stored = Yojson.Safe.from_string (Fs_compat.load_file (Goal_measurement.path config)) in
        (match Yojson.Safe.Util.member "measurements" stored with
         | `List [ `Assoc fields ] ->

@@ -148,10 +148,13 @@ let test_every_source_announces_after_dropping_planning () =
     (after_ledger |> member "verification" |> member "completion" |> member "__typename" |> to_string);
   (match Goal_measurement.record config ~goal_id:goal.id
            ~criterion_revision:goal.criterion_revision ~observed_value:"1"
-           ~evidence:"note:announced" ~actor:"dashboard" with
+           ~evidence:"note:announced" ~actor:(Goal_event_row.Person "dashboard") with
    | Ok _ -> ()
    | Error _ -> fail "measurement was refused");
-  check int "a measurement write announces once" 1 (changes_heard stream)
+  (* The store announces its write, and the measured row it queued announces
+     again when it reaches the Goal event ledger. *)
+  check int "a measurement announces from the store and from the ledger" 2
+    (changes_heard stream)
 
 let () =
   run "goal_projection_announce"

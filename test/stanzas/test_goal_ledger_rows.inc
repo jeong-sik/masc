@@ -1,6 +1,7 @@
-; Goal ledger rows (stages RFC section 7.3): each phase row names its phases,
-; criterion revision, actor kind and cause, and a published criterion review
-; adds a goal_criterion_reviewed row.
+; Goal ledger rows (stages RFC sections 7.3 and 7.11): each phase row names
+; its phases, criterion revision, actor kind and cause, a published criterion
+; review adds a goal_criterion_reviewed row, and a recorded measurement adds
+; a measured row.
 
 (test
  (name test_goal_ledger_rows)

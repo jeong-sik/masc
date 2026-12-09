@@ -236,6 +236,7 @@
   masc.keeper_types_profile_sandbox
   masc.keeper_heartbeat_laws
   masc.keeper_scheduling_laws
+  masc.keeper_board_attention_laws
   masc.server_state_product_laws
   masc.keeper_usage_trust
   masc.cost_ledger

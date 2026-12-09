@@ -226,6 +226,12 @@ let disposition_reason_ref reason =
   |> Agent_core_sha256.to_hex
 ;;
 
+let count_class_of_list = function
+  | [] -> Keeper_event_queue_transition_laws.CC_Zero
+  | [ _ ] -> Keeper_event_queue_transition_laws.CC_One
+  | _ :: _ :: _ -> Keeper_event_queue_transition_laws.CC_Many
+;;
+
 let resolve_pending_selection
       ~source_ref
       ~source_incarnation
@@ -239,13 +245,27 @@ let resolve_pending_selection
            source_ref)
       state.pending_entries
   in
-  match matching with
-  | [ selection ]
-    when Int64.equal selection.admitted_revision source_incarnation ->
-    Ok selection
-  | [ _ ] -> Error "event queue source incarnation changed"
-  | [] -> Error "event queue source is no longer pending"
-  | _ -> Error "event queue source reference is ambiguous"
+  let incarnation_equal =
+    match matching with
+    | [ selection ] ->
+      Int64.equal selection.admitted_revision source_incarnation
+    | _ -> false
+  in
+  (match
+     Keeper_event_queue_transition_laws.selection_decide
+       (count_class_of_list matching)
+       incarnation_equal
+   with
+  | Keeper_event_queue_transition_laws.SEL_Exact -> (
+      match matching with
+      | [ selection ] -> Ok selection
+      | _ -> Error "event queue source reference is ambiguous")
+  | Keeper_event_queue_transition_laws.SEL_Incarnation_changed ->
+      Error "event queue source incarnation changed"
+  | Keeper_event_queue_transition_laws.SEL_Not_pending ->
+      Error "event queue source is no longer pending"
+  | Keeper_event_queue_transition_laws.SEL_Ambiguous ->
+      Error "event queue source reference is ambiguous")
 ;;
 
 let pending state =
@@ -757,14 +777,26 @@ let validate_pending_selection
         selection.source
         entry.source)
   in
-  match matching with
-  | [ actual ] when actual = selection -> Ok ()
-  | [ { source; _ } ] when source <> selection.source ->
-    Error "event queue pending selection typed snapshot changed"
-  | [ _ ] -> Error "event queue pending selection incarnation changed"
-  | [] -> Error "event queue pending selection is no longer present"
-  | _ :: _ :: _ ->
-    Error "event queue pending selection is present more than once"
+  let entry_equal, source_equal =
+    match matching with
+    | [ actual ] -> (actual = selection, actual.source = selection.source)
+    | _ -> (false, false)
+  in
+  (match
+     Keeper_event_queue_transition_laws.validate_decide
+       (count_class_of_list matching)
+       entry_equal
+       source_equal
+   with
+  | Keeper_event_queue_transition_laws.PV_Exact -> Ok ()
+  | Keeper_event_queue_transition_laws.PV_Snapshot_changed ->
+      Error "event queue pending selection typed snapshot changed"
+  | Keeper_event_queue_transition_laws.PV_Incarnation_changed ->
+      Error "event queue pending selection incarnation changed"
+  | Keeper_event_queue_transition_laws.PV_Not_present ->
+      Error "event queue pending selection is no longer present"
+  | Keeper_event_queue_transition_laws.PV_Duplicated ->
+      Error "event queue pending selection is present more than once")
 ;;
 
 let ack_pending ~(selection : pending_selection) state =
@@ -990,27 +1022,53 @@ let validate_transition = function
     validate_accepted_source_terminal source_terminal
 ;;
 
+let transition_kind_of = function
+  | Cancel_accepted _ -> Keeper_event_queue_transition_laws.TK_Cancel
+  | Transfer_accepted _ -> Keeper_event_queue_transition_laws.TK_Transfer
+  | Ack_source_terminal _ -> Keeper_event_queue_transition_laws.TK_Ack_terminal
+;;
+
 (* Pure receipt-vs-stimuli invariant shared by the live pending-transition
    path and the persist decode boundary. *)
 let validate_transition_for_stimuli transition stimuli =
-  match transition, stimuli with
-  | Cancel_accepted cancellation, [ source ] when cancellation.source = source ->
-    Ok ()
-  | Cancel_accepted _, [ _ ] ->
-    Error "accepted cancellation source does not match its exact event stimulus"
-  | Cancel_accepted _, _ ->
-    Error "accepted cancellation requires exactly one accepted event stimulus"
-  | Transfer_accepted transfer, [ source ] when transfer.source = source -> Ok ()
-  | Transfer_accepted _, [ _ ] ->
-    Error "accepted transfer source does not match its exact event stimulus"
-  | Transfer_accepted _, _ ->
-    Error "accepted transfer requires exactly one accepted event stimulus"
-  | Ack_source_terminal source_terminal, [ source ]
-    when source_terminal.source = source -> Ok ()
-  | Ack_source_terminal _, [ _ ] ->
-    Error "source-terminal receipt does not match its exact event stimulus"
-  | Ack_source_terminal _, _ ->
-    Error "source-terminal ACK requires exactly one accepted event stimulus"
+  let source_matches =
+    match stimuli with
+    | [ source ] -> (
+        match transition with
+        | Cancel_accepted cancellation -> cancellation.source = source
+        | Transfer_accepted transfer -> transfer.source = source
+        | Ack_source_terminal source_terminal ->
+            source_terminal.source = source)
+    | _ -> false
+  in
+  (match
+     Keeper_event_queue_transition_laws.stimuli_decide
+       (transition_kind_of transition)
+       (count_class_of_list stimuli)
+       source_matches
+   with
+  | Keeper_event_queue_transition_laws.SD_Accept -> Ok ()
+  | Keeper_event_queue_transition_laws.SD_Source_mismatch -> (
+      match transition with
+      | Cancel_accepted _ ->
+          Error
+            "accepted cancellation source does not match its exact event stimulus"
+      | Transfer_accepted _ ->
+          Error
+            "accepted transfer source does not match its exact event stimulus"
+      | Ack_source_terminal _ ->
+          Error "source-terminal receipt does not match its exact event stimulus")
+  | Keeper_event_queue_transition_laws.SD_Count_error -> (
+      match transition with
+      | Cancel_accepted _ ->
+          Error
+            "accepted cancellation requires exactly one accepted event stimulus"
+      | Transfer_accepted _ ->
+          Error
+            "accepted transfer requires exactly one accepted event stimulus"
+      | Ack_source_terminal _ ->
+          Error
+            "source-terminal ACK requires exactly one accepted event stimulus"))
 ;;
 
 let receipt_for_pending_transition ~applied_at ~transition =
@@ -1072,27 +1130,50 @@ let prior_disposition_by_operation_id operation_id state =
   | None -> List.find_opt is_same_operation (projected_dispositions state)
 ;;
 
+let prior_disposition_kind_of_operation ~requested = function
+  | None -> Keeper_event_queue_transition_laws.PD_None
+  | Some (Current_receipt receipt) ->
+      if transition_equal receipt.transition requested
+      then Keeper_event_queue_transition_laws.PD_Current_exact
+      else Keeper_event_queue_transition_laws.PD_Current_other
+  | Some (Projected_witness witness) -> (
+      match witness_receipt_for_exact_transition witness requested with
+      | Ok _ -> Keeper_event_queue_transition_laws.PD_Projected_exact
+      | Error _ -> Keeper_event_queue_transition_laws.PD_Projected_other)
+;;
+
+let accepted_pending_replay ~kind ~requested ~operator_operation_id ~conflict
+    state
+  =
+  (match
+     Keeper_event_queue_transition_laws.replay_decide
+       kind
+       (prior_disposition_kind_of_operation
+          ~requested
+          (prior_disposition_by_operation_id operator_operation_id state))
+   with
+  | Keeper_event_queue_transition_laws.RD_Fresh -> Ok None
+  | Keeper_event_queue_transition_laws.RD_Already -> (
+      match prior_disposition_by_operation_id operator_operation_id state with
+      | Some (Current_receipt receipt) -> Ok (Some receipt)
+      | Some (Projected_witness witness) ->
+          witness_receipt_for_exact_transition witness requested
+          |> Result.map Option.some
+          |> Result.map_error (fun _ -> conflict)
+      | None -> Error conflict)
+  | Keeper_event_queue_transition_laws.RD_Conflict -> Error conflict)
+;;
+
 let accepted_pending_cancellation_replay cancellation state =
-  let requested = Cancel_accepted cancellation in
-  match
-    prior_disposition_by_operation_id cancellation.operator_operation_id state
-  with
-  | None -> Ok None
-  | Some (Current_receipt receipt)
-    when transition_equal receipt.transition requested ->
-    Ok (Some receipt)
-  | Some (Projected_witness witness) ->
-    witness_receipt_for_exact_transition witness requested
-    |> Result.map Option.some
-    |> Result.map_error (fun _ ->
-      Printf.sprintf
-        "accepted cancellation operation conflict: %s"
-        cancellation.operator_operation_id)
-  | Some (Current_receipt _) ->
-    Error
+  accepted_pending_replay
+    ~kind:Keeper_event_queue_transition_laws.TK_Cancel
+    ~requested:(Cancel_accepted cancellation)
+    ~operator_operation_id:cancellation.operator_operation_id
+    ~conflict:
       (Printf.sprintf
          "accepted cancellation operation conflict: %s"
          cancellation.operator_operation_id)
+    state
 ;;
 
 let cancel_pending_accepted
@@ -1144,24 +1225,15 @@ let cancel_pending_accepted
 ;;
 
 let accepted_pending_transfer_replay transfer state =
-  let requested = Transfer_accepted transfer in
-  match prior_disposition_by_operation_id transfer.operator_operation_id state with
-  | None -> Ok None
-  | Some (Current_receipt receipt)
-    when transition_equal receipt.transition requested ->
-    Ok (Some receipt)
-  | Some (Projected_witness witness) ->
-    witness_receipt_for_exact_transition witness requested
-    |> Result.map Option.some
-    |> Result.map_error (fun _ ->
-      Printf.sprintf
-        "accepted transfer operation conflict: %s"
-        transfer.operator_operation_id)
-  | Some (Current_receipt _) ->
-    Error
+  accepted_pending_replay
+    ~kind:Keeper_event_queue_transition_laws.TK_Transfer
+    ~requested:(Transfer_accepted transfer)
+    ~operator_operation_id:transfer.operator_operation_id
+    ~conflict:
       (Printf.sprintf
          "accepted transfer operation conflict: %s"
          transfer.operator_operation_id)
+    state
 ;;
 
 let transfer_pending_accepted
@@ -1212,28 +1284,15 @@ let transfer_pending_accepted
 ;;
 
 let accepted_pending_source_terminal_ack_replay source_terminal state =
-  let requested = Ack_source_terminal source_terminal in
-  match
-    prior_disposition_by_operation_id
-      source_terminal.operator_operation_id
-      state
-  with
-  | None -> Ok None
-  | Some (Current_receipt receipt)
-    when transition_equal receipt.transition requested ->
-    Ok (Some receipt)
-  | Some (Projected_witness witness) ->
-    witness_receipt_for_exact_transition witness requested
-    |> Result.map Option.some
-    |> Result.map_error (fun _ ->
-      Printf.sprintf
-        "source-terminal ACK operation conflict: %s"
-        source_terminal.operator_operation_id)
-  | Some (Current_receipt _) ->
-    Error
+  accepted_pending_replay
+    ~kind:Keeper_event_queue_transition_laws.TK_Ack_terminal
+    ~requested:(Ack_source_terminal source_terminal)
+    ~operator_operation_id:source_terminal.operator_operation_id
+    ~conflict:
       (Printf.sprintf
          "source-terminal ACK operation conflict: %s"
          source_terminal.operator_operation_id)
+    state
 ;;
 
 (* The prefix is part of every durable turn-terminal ACK operation id, so a

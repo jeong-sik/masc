@@ -636,7 +636,17 @@ let run_keeper_cycle
                     (943/945 identical frames in one live checkpoint, #25193)
                     and exhausted the request window. Persisted user content is utterances
                     only (wake marker, answered Asks, and HITL resolutions). *)
-                 { dynamic_context = world_state; dynamic_context_for_tools }
+                 let carry_text =
+                   Patchbay_runtime.carry_context_text
+                     ~config
+                     ~keeper_name:meta.name
+                 in
+                 { dynamic_context =
+                     String.concat "\n\n"
+                       (List.filter
+                          (fun text -> text <> "")
+                          [ world_state; carry_text ])
+                 ; dynamic_context_for_tools }
                in
                (* 5. Run via Agent_core.Agent.run() with transient-error retry.
                   The turn-local AGENT_CORE Event_bus preserves factual

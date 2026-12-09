@@ -108,6 +108,11 @@ let inspect fixture id = dispatch fixture Runtime.Inspect ["instance_id",str id]
   |> values "instances" |> List.hd
 let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001;loop ()) in loop ()
+(* [await] with a deadline: answers whether the condition held in time. *)
+let holds_within clock seconds predicate =
+  match Eio.Time.with_timeout clock seconds (fun () -> await clock predicate; Ok ()) with
+  | Ok () -> true
+  | Error `Timeout -> false
 let attach ?(reply_bytes=65536) ?(action_tool="lane_act") clock fixture ~acting =
   let name = if acting then "actor" else "observer" in
   let path = Filename.concat fixture.root (name ^ ".toml") in
@@ -949,9 +954,29 @@ let test_machine_live_announces_only_changed_evidence () =
     (Runtime.For_testing.machine_live_changed ~previous:(Some blob)
       ~current:(`Assoc ["sha256", `String "frame-b"]))
 
+(* A commit is told to the inventory first, and that refresh yields to file
+   I/O before the Inspect announcement is published. A reader can therefore
+   see the new observation_seq while the announcement is still to come, and a
+   window that opens or closes on a visible sequence miscounts. Attach and the
+   loop it starts commit more than once per sequence: the helper returns at
+   observation_seq 1 while later commits of that entry are still to announce,
+   and one of those landed after the window opened (three for two
+   observations), while an announcement of the window itself was still behind
+   the refresh when it closed (one for two). The window opens and closes when
+   every commit has announced. The observer counts a commit right after the
+   commit that publishes its sequence, with no yield before the count, so a
+   visible sequence is a counted commit. *)
 let test_observation_commit_announces_lane_inventory () = with_fixture (fun clock fixture ->
-  Runtime.For_testing.with_inventory_change_observer Server_lane_inventory.refresh (fun () ->
+  let commits = ref 0 in
+  let observed ~base_path kind =
+    (match kind with
+     | Runtime.Observation_commit -> commits := !commits + 1
+     | Runtime.Configuration_changed | Runtime.Retained_changed -> ());
+    Server_lane_inventory.refresh ~base_path kind in
+  Runtime.For_testing.with_inventory_change_observer observed (fun () ->
   let heard = ref [] in
+  let heard_count name () =
+    List.filter (fun (name', _) -> String.equal name name') !heard |> List.length in
   let subscription = "lane-inventory-announce" in
   Sse.subscribe_external ~may_read:(fun _ -> true)
     ~id:subscription
@@ -977,21 +1002,28 @@ let test_observation_commit_announces_lane_inventory () = with_fixture (fun cloc
     let names = List.map fst !heard in
     check bool "the durable commit announces Lanes" true (List.mem "lanes" names);
     check bool "the durable commit announces the open Add-on" true (List.mem "lane_addons" names);
+    check bool "every commit so far has announced" true
+      (holds_within clock 5. (fun () -> heard_count "lane_addons" () = !commits));
     let announced_instances = List.filter_map (fun (name, instance) ->
       if String.equal name "lane_addons" then Some instance else None) !heard in
     check bool "every Add-on notification names its instance" true
       (announced_instances <> []
        && List.for_all (Option.equal String.equal (Some instance)) announced_instances);
     heard := [];
+    let commits_at_open = !commits in
     let before = number "observation_seq" (inspect fixture instance) in
     ignore (dispatch fixture Runtime.Observe ["instance_id", str instance] |> unwrap);
     await clock (fun () -> number "observation_seq" (inspect fixture instance) > before);
     ignore (dispatch fixture Runtime.Observe ["instance_id", str instance] |> unwrap);
     await clock (fun () -> number "observation_seq" (inspect fixture instance) > before + 1);
+    check bool "every commit of the window has announced" true
+      (holds_within clock 5. (fun () -> heard_count "lane_addons" () = !commits - commits_at_open));
     check int "an unchanged inventory does not announce another Lanes read" 0
-      (List.filter (fun (name, _) -> String.equal name "lanes") !heard |> List.length);
+      (heard_count "lanes" ());
     check int "every committed observation still announces Inspect" 2
-      (List.filter (fun (name, _) -> String.equal name "lane_addons") !heard |> List.length);
+      (heard_count "lane_addons" ());
+    check int "the window held the two observations and no other commit" 2
+      (!commits - commits_at_open);
     detach clock fixture instance)))
 
 let test_private_addon_events_are_scoped_to_their_readers () =

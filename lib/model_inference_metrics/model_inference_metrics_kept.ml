@@ -16,6 +16,10 @@ let no_rows = { readings = []; malformed_rows = 0 }
 type decision_file =
   { cursor : Dated_jsonl.append_cursor
   ; rows : rows
+  ; written_at : float option
+      (** The log's write time seen before this read; a later write only
+          moves it forward, so the time a kept log leaves the window comes
+          no later than this one says. *)
   }
 
 type t =
@@ -53,7 +57,7 @@ let refresh_decision_file ~since_unix path previous =
   let from_start () =
     match read None no_rows with
     | Error _ as error -> error
-    | Ok (Dated_jsonl.Appended (rows, cursor)) -> Ok { cursor; rows }
+    | Ok (Dated_jsonl.Appended (rows, cursor)) -> Ok (cursor, rows)
     | Ok Dated_jsonl.Cursor_invalidated ->
       Error
         (Dated_jsonl.Io_error
@@ -67,11 +71,13 @@ let refresh_decision_file ~since_unix path previous =
   | Some file ->
     (match read (Some file.cursor) file.rows with
      | Error _ as error -> error
-     | Ok (Dated_jsonl.Appended (rows, cursor)) -> Ok { cursor; rows }
+     | Ok (Dated_jsonl.Appended (rows, cursor)) -> Ok (cursor, rows)
      | Ok Dated_jsonl.Cursor_invalidated -> from_start ())
 
 (* A file that does not read this time keeps what it said before; the reading
-   counts it unreadable. A file no longer listed is dropped. *)
+   counts it unreadable. A file no longer listed is dropped, and so is a file
+   last written before the window starts: it is not opened, and once written
+   again it is read from its start, as the one-pass reader reads it. *)
 let refresh_decisions ~base_path ~since_unix kept =
   match decision_log_paths ~base_path with
   | Error () -> kept, Error Decision_directory_unavailable
@@ -79,10 +85,14 @@ let refresh_decisions ~base_path ~since_unix kept =
     let decisions, unreadable =
       List.fold_left
         (fun (decisions, unreadable) path ->
+          let written_at = decision_log_written_at path in
+          if written_before_window ~since_unix written_at then decisions, unreadable
+          else
           let previous = String_map.find_opt path kept in
           match refresh_decision_file ~since_unix path previous with
-          | Ok file ->
-            String_map.add path { file with rows = prune ~since_unix file.rows } decisions, unreadable
+          | Ok (cursor, rows) ->
+            ( String_map.add path { cursor; rows = prune ~since_unix rows; written_at } decisions
+            , unreadable )
           | Error error ->
             Log.Model_inference_metrics.error "decisions.jsonl read failed: path=%s detail=%s" path
               (Dated_jsonl.read_error_to_string error);
@@ -188,10 +198,26 @@ let next_change kept ~window_minutes ~after =
     | Row_schema_violation { ts_unix = None; _ } | Row_ignored -> None
   in
   let row_instants rows = List.filter_map leaves rows.readings in
+  let timeless_rows rows =
+    rows.malformed_rows > 0
+    || List.exists
+         (function
+           | Row_schema_violation { ts_unix = None; _ } -> true
+           | Row_schema_violation { ts_unix = Some _; _ } | Row_entry _ | Row_ignored -> false)
+         rows.readings
+  in
+  (* A decision log's rows with no time stop counting once the window's start
+     passes the log's write time. *)
+  let decision_instants file =
+    match file.written_at with
+    | Some written_at when timeless_rows file.rows ->
+      Float.succ (written_at +. window_s) :: row_instants file.rows
+    | Some _ | None -> row_instants file.rows
+  in
   (* A day file leaves the date range once the window's start passes its
      day, and its malformed rows and timeless violations stop counting. *)
   let instants =
-    String_map.fold (fun _ file acc -> row_instants file.rows @ acc) kept.decisions []
+    String_map.fold (fun _ file acc -> decision_instants file @ acc) kept.decisions []
     @ Dated_jsonl_kept_days.fold kept.costs ~init:[] ~f:(fun acc (day : Dated_jsonl_kept_days.day) rows ->
       let row_deadlines = row_instants rows @ acc in
       if rows.malformed_rows > 0 || List.exists (row_in_window ~since_unix) rows.readings then

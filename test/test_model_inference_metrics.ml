@@ -2396,6 +2396,79 @@ let test_runtime_history_rows_leave_the_window () =
     check (option (float 0.)) "nothing kept is left to leave" None
       (Kept.next_change kept ~window_minutes:1440 ~after:later))
 
+let decision_read_text = function
+  | Ok () -> "complete"
+  | Error Model_inference_metrics_entry.Decision_directory_unavailable -> "no directory"
+  | Error (Model_inference_metrics_entry.Decision_files_unreadable files) ->
+    Printf.sprintf "%d unreadable" files
+  | Error (Model_inference_metrics_entry.Decision_rows_invalid { malformed_rows; schema_violation_rows }) ->
+    Printf.sprintf "%d malformed, %d invalid" malformed_rows schema_violation_rows
+
+let append_text path text =
+  Out_channel.with_open_gen [ Open_append; Open_creat; Open_binary ] 0o644 path (fun oc ->
+    output_string oc text)
+
+(* A decision log last written before the window starts holds no row of the
+   window, so neither reader opens it: a broken row in it does not count, and
+   doubling the number of such logs leaves both readings as they were. Once
+   one is written again, both readers read it from its start, and its broken
+   rows count until the window passes its new write time. *)
+let test_decision_logs_written_before_the_window_are_not_opened () =
+  let base = test_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+    let now = now_unix () in
+    let window_minutes = 60 in
+    let window_s = Float.of_int window_minutes *. 60. in
+    let row at = attributed "account.model" (success_entry ~model:"model" ~ts:at ()) in
+    write_decisions (make_keeper_dir base "live.window") [ row (now -. 30.) ];
+    let idle_at = now -. window_s -. 600. in
+    let add_idle_logs ~first ~count =
+      List.init count (fun i ->
+        let path = make_keeper_dir base (Printf.sprintf "idle-%d.window" (first + i)) in
+        write_decisions path [ row (idle_at -. 60.) ];
+        append_text path "{not json\n";
+        Unix.utimes path idle_at idle_at;
+        path)
+    in
+    let both label ~now ?(kept = Kept.empty) () =
+      let kept, reading = Kept.refresh ~base_path:base ~now ~window_minutes kept in
+      let one_pass_entries, _, one_pass_read =
+        Model_inference_metrics_reader.read_all_entries ~base_path:base
+          ~since_unix:(now -. window_s)
+      in
+      check string (label ^ ": kept and one-pass readings agree")
+        (decision_read_text one_pass_read) (decision_read_text reading.decision_read);
+      check int (label ^ ": kept and one-pass rows agree")
+        (List.length one_pass_entries) (List.length reading.entries);
+      kept, reading
+    in
+    let first = add_idle_logs ~first:0 ~count:2 in
+    let _, two = both "two idle logs" ~now () in
+    check string "the broken rows of idle logs do not count" "complete"
+      (decision_read_text two.decision_read);
+    check int "only the live row counts" 1 (List.length two.entries);
+    ignore (add_idle_logs ~first:2 ~count:2);
+    let kept, four = both "four idle logs" ~now () in
+    check string "twice the idle logs read the same" (decision_read_text two.decision_read)
+      (decision_read_text four.decision_read);
+    check int "twice the idle logs count the same rows" (List.length two.entries)
+      (List.length four.entries);
+    let revived = List.hd first in
+    let revived_at = now -. 100. in
+    append_text revived "{also not json\n";
+    Unix.utimes revived revived_at revived_at;
+    let kept, again = both "an idle log written again" ~now ~kept () in
+    check string "a log written again is read from its start" "2 malformed, 0 invalid"
+      (decision_read_text again.decision_read);
+    check (option (float 0.)) "its broken rows leave with its write time"
+      (Some (Float.succ (revived_at +. window_s)))
+      (Kept.next_change kept ~window_minutes ~after:now);
+    let later = revived_at +. window_s +. 1. in
+    let _, after = both "after the window passed it" ~now:later ~kept () in
+    check string "once the window passed its write time, it is shut again" "complete"
+      (decision_read_text after.decision_read);
+    check int "the live row still counts" 1 (List.length after.entries))
+
 let test_runtime_history_reads_rotated_decisions () =
   let base = test_dir () in
   let before = List.map (fun name -> name, Sys.getenv_opt name)
@@ -2441,6 +2514,8 @@ let () =
       test_case "runtime history includes retained rotated logs" `Quick test_runtime_history_reads_rotated_decisions;
       test_case "runtime history kept reads match a whole read" `Quick test_runtime_history_kept_reads_match_one_pass;
       test_case "runtime history rows leave the window" `Quick test_runtime_history_rows_leave_the_window;
+      test_case "decision logs written before the window are not opened" `Quick
+        test_decision_logs_written_before_the_window_are_not_opened;
       test_case "empty dir" `Quick test_empty_dir;
       test_case "single model success" `Quick test_single_model_success;
       test_case "provider_kind is not reconstructed" `Quick

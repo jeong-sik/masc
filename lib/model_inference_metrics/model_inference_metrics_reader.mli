@@ -24,6 +24,17 @@ val decision_log_paths : base_path:string -> (string list, unit) result
 (** Every Keeper's decision log, sorted; [Error ()] when the Keeper runtime
     directory cannot be listed (logged). *)
 
+val decision_log_written_at : string -> float option
+(** The log's last write time ([st_mtime]); [None] when it cannot be
+    inspected, and the read that follows reports why. *)
+
+val written_before_window : since_unix:float -> float option -> bool
+(** Whether a log last written at this time holds no row of the window. A
+    row's [ts_unix] is taken before the row is written, and every write moves
+    the log's write time forward, so no row of such a log, broken rows
+    included, was written inside the window. Neither reader opens it. A log
+    that could not be inspected is not known to be old. *)
+
 val merge_decision_and_cost_entries : raw_entry list -> raw_entry list -> raw_entry list * int
 (** One entry per inference: a decision and a cost row with the same identity
     merge; an identity with more than one of either is excluded and counted. *)

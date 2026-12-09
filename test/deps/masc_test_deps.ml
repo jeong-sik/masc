@@ -742,9 +742,29 @@ let fixture_turn_sandbox_factory ~config ~meta =
 
    The wait for the daemon is the same [Cleanup_rm] budget production reads
    for this removal ([Keeper_turn_sandbox_runtime.teardown_keeper_sandbox_by_name]),
-   so a lane that tunes it tunes both. A removal failure comes back as the
-   [Error] the runtime reported; {!with_fixture_sandbox} turns it into a case
-   failure once the body's own outcome is known. *)
+   so a lane that tunes it tunes both. The removal is tried
+   [teardown_attempts] times, each under that budget: a full run starts and
+   stops the containers of every sandboxed suite at once on four CPUs, and
+   in full run 48100606123 (main 85c235d87e54) two cases of
+   test_keeper_tool_dispatch_runtime, whose own assertions had passed,
+   failed here on [docker ps] running past the budget, while the same cases
+   passed in the next full run and in every targeted run. A daemon that
+   answers late then costs attempts and not the case. A removal that keeps
+   failing comes back as the last [Error] the runtime reported;
+   {!with_fixture_sandbox} turns it into a case failure once the body's own
+   outcome is known. *)
+let teardown_attempts = 3
+
+(* [work] is answered again until it answers [Ok], or until [attempts]
+   answers are in; the last answer is returned and nothing waits between
+   attempts. *)
+let rec repeat_until_ok ~attempts work =
+  match work () with
+  | Ok _ as answer -> answer
+  | Error _ as failure ->
+    if attempts <= 1 then failure else repeat_until_ok ~attempts:(attempts - 1) work
+;;
+
 let teardown_fixture_sandbox
     ~(config : Masc.Workspace.config)
     ~(meta : Masc.Keeper_meta_contract.keeper_meta)
@@ -752,14 +772,15 @@ let teardown_fixture_sandbox
   =
   if Env_config_core.real_docker_allowed_under_test ()
   then
-    Masc.Keeper_sandbox_runtime.remove_persistent_containers
-      ~keeper_name:meta.name
-      ~base_path:config.base_path
-      ~timeout_sec:
-        (Env_config_sandbox.Shell_timeout.timeout_sec
-           ~bucket:Env_config_sandbox.Shell_timeout.Cleanup_rm
-           ())
-      ()
+    repeat_until_ok ~attempts:teardown_attempts (fun () ->
+      Masc.Keeper_sandbox_runtime.remove_persistent_containers
+        ~keeper_name:meta.name
+        ~base_path:config.base_path
+        ~timeout_sec:
+          (Env_config_sandbox.Shell_timeout.timeout_sec
+             ~bucket:Env_config_sandbox.Shell_timeout.Cleanup_rm
+             ())
+        ())
   else Ok ()
 ;;
 

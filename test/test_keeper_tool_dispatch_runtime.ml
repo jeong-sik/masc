@@ -8501,6 +8501,32 @@ let test_write_content_artifact_mode_uses_typed_parser () =
     (String.equal append_verdict (Masc.Keeper_tool_write_mode.rejection_message "append"))
 ;;
 
+(* The fixture's sandbox removal is tried again after a failure, and one that
+   keeps failing is the case's own, on its last answer. *)
+let test_fixture_sandbox_removal_is_tried_again () =
+  let attempts = ref 0 in
+  let answer =
+    Masc_test_deps.repeat_until_ok ~attempts:Masc_test_deps.teardown_attempts (fun () ->
+      incr attempts;
+      if !attempts < Masc_test_deps.teardown_attempts then Error "docker ps timed out" else Ok ())
+  in
+  check (result unit string) "a removal that succeeds on a later attempt is a pass" (Ok ()) answer;
+  check int "every attempt up to the successful one was made" Masc_test_deps.teardown_attempts !attempts
+;;
+
+let test_fixture_sandbox_removal_keeps_its_last_failure () =
+  let attempts = ref 0 in
+  let answer =
+    Masc_test_deps.repeat_until_ok ~attempts:Masc_test_deps.teardown_attempts (fun () ->
+      incr attempts;
+      Error (Printf.sprintf "docker ps timed out on attempt %d" !attempts))
+  in
+  check (result unit string) "a removal that keeps failing is its last failure"
+    (Error (Printf.sprintf "docker ps timed out on attempt %d" Masc_test_deps.teardown_attempts))
+    answer;
+  check int "no attempt follows the last" Masc_test_deps.teardown_attempts !attempts
+;;
+
 let () =
   Masc_test_deps.init_unified_tool_registry ();
   run "Keeper_tool_dispatch_runtime" [
@@ -8762,5 +8788,9 @@ let () =
     ("fixture_cleanup", [
       test_case "#26648 cleanup unlinks symlinks without following them" `Quick
         test_cleanup_dir_unlinks_symlinks_without_following;
+      test_case "a sandbox removal that failed is tried again" `Quick
+        test_fixture_sandbox_removal_is_tried_again;
+      test_case "a sandbox removal that keeps failing is the case's own" `Quick
+        test_fixture_sandbox_removal_keeps_its_last_failure;
     ]);
   ]

@@ -462,10 +462,19 @@ let execute_tool_eio
                      ~name
                      ~args:coerced_args
                  | Mod_state ->
-                   Tool_workspace.dispatch
-                     { Tool_workspace.config; agent_name }
-                     ~name
-                     ~args:coerced_args
+                   (* The credential's owner, not the supplied name, says
+                      whether a Goal row names a Keeper or a person. *)
+                   (match owner_keeper_identity with
+                    | Some (keeper, _) ->
+                      Tool_workspace.dispatch_with_keeper_credential ~keeper
+                        { Tool_workspace.config; agent_name }
+                        ~name
+                        ~args:coerced_args
+                    | None ->
+                      Tool_workspace.dispatch
+                        { Tool_workspace.config; agent_name }
+                        ~name
+                        ~args:coerced_args)
                  | Mod_control ->
                    Tool_control.dispatch
                      { Tool_control.config; agent_name }

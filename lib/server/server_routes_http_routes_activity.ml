@@ -585,12 +585,14 @@ let board_actor_write ~reader ~state ~agent_name ~tool_name ~actor_field ~succes
   Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client tool_name args
   |> tool_result_answer ~success_status
 
+(* The dashboard and the TUI send this route; a Keeper's turn reaches Goal
+   tools through its own dispatch. So the phase row names a person. *)
 let goal_transition_write ~state ~agent_name args =
   let config = (Mcp_server.workspace_scope state).Mcp_server.config in
   Result.bind (validate_goal_workspace ~config args) (fun args ->
     let ctx = { Workspace_types.config; agent_name } in
     let start_time = Tool_timing.start () in
-    Workspace_goals.handle_goal_transition
+    Workspace_goals.handle_goal_transition ~actor:(Goal_event_row.Person agent_name)
       ~tool_name:"masc_goal_transition" ~start_time ctx args
     |> tool_result_answer ~success_status:`OK)
 

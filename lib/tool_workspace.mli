@@ -48,10 +48,19 @@ type assertion_kind = Workspace_assertions.assertion_kind =
 
     Status results are producer snapshots. Callers may pass [if_revision]
     to receive an [unchanged] envelope when the rendered snapshot and its
-    task-list projection have not changed. *)
+    task-list projection have not changed.
+
+    The caller holds a person's credential: a Goal row it causes names
+    [ctx.agent_name] as a person. *)
 val dispatch : context -> name:string -> args:Yojson.Safe.t -> Tool_result.result option
 
+(** {!dispatch} for an MCP client whose credential belongs to Keeper
+    [keeper]: a Goal row it causes names that Keeper. *)
+val dispatch_with_keeper_credential :
+  keeper:string -> context -> name:string -> args:Yojson.Safe.t -> Tool_result.result option
+
 (** Keeper-model dispatch uses Keeper-facing semantic capability names in
-    rendered follow-up guidance. *)
+    rendered follow-up guidance. The call is the Keeper [ctx.agent_name]'s
+    own turn, and a Goal row it causes names that Keeper. *)
 val dispatch_for_keeper :
   context -> name:string -> args:Yojson.Safe.t -> Tool_result.result option

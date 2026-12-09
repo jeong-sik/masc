@@ -263,10 +263,12 @@ let h1_error_handler _client_addr ?request:_ error respond =
   Httpun.Body.Writer.close body
 ;;
 
-(* httpun parses a request head inside its read buffer and answers 400 to a
-   head that does not fit. The dashboard sends Relay reads as GET up to its
-   GRAPHQL_GET_URL_LIMIT (dashboard/src/core/relay-environment.ts), which
-   httpun's own 4096 refused once the Goals query passed it. *)
+(* httpun reads a request into its read buffer and frees the bytes after the
+   request line and after each header line, so each of those lines must fit
+   and a longer one is refused before any route runs. The dashboard sends
+   Relay reads as GET up to its GRAPHQL_GET_URL_LIMIT
+   (dashboard/src/core/relay-environment.ts), and httpun's own 4096 refused
+   that request line once the Goals query passed it. *)
 let h1_config () =
   { Httpun.Config.default with
     read_buffer_size = Env_config_runtime.Transport.h1_read_buffer_size ()

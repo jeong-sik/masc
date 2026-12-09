@@ -31,9 +31,9 @@ import { apiGet, apiMutate, type ApiError } from './transport'
 
 /**
  * Maximum encoded GET `/graphql?...` path length before falling back to POST.
- * The server reads an HTTP/1.1 request head into `[transport]
- * h1_read_buffer_size` bytes (config/runtime.toml), so this path and the
- * browser's headers must fit in it.
+ * Over HTTP/1.1 the server reads each request line into `[transport]
+ * h1_read_buffer_size` bytes (config/runtime.toml), so this path must fit
+ * in it. HTTP/2 does not use that key.
  */
 export const GRAPHQL_GET_URL_LIMIT = 7_500
 

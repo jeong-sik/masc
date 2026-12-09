@@ -1,7 +1,9 @@
-(* The HTTP/1.1 listener reads a request head into a buffer of
-   [transport.h1_read_buffer_size] bytes. The largest GET the dashboard sends,
-   with the headers a browser adds, fits; a head larger than the buffer is
-   refused with 400 before any route runs. *)
+(* The HTTP/1.1 listener reads a request into a buffer of
+   [transport.h1_read_buffer_size] bytes. httpun frees the bytes after the
+   request line and after each header line, so each of those lines must fit
+   and the whole head may be larger. The largest GET the dashboard sends,
+   with the headers a browser adds, is served; a request line longer than the
+   buffer is refused with 400 before any route runs. *)
 open Alcotest
 
 let patience_s = 10.0
@@ -39,13 +41,28 @@ let graphql_get_target ~length =
   prefix ^ String.make (length - String.length prefix) 'q'
 ;;
 
-let request_head target =
+let request_line target = "GET " ^ target ^ " HTTP/1.1\r\n"
+
+let request_head ?(extra_headers = []) target =
   let headers =
-    List.map (fun (name, value) -> name ^ ": " ^ value ^ "\r\n") browser_headers
+    List.map (fun (name, value) -> name ^ ": " ^ value ^ "\r\n") (browser_headers @ extra_headers)
     |> String.concat ""
   in
-  "GET " ^ target ^ " HTTP/1.1\r\n" ^ headers ^ "\r\n"
+  request_line target ^ headers ^ "\r\n"
 ;;
+
+(* Five header lines of a quarter buffer each: every line fits in [buffer],
+   and together they outgrow it. *)
+let fill_lines = 5
+let fill_line_share = 4
+
+let headers_together_longer_than buffer =
+  let line_value = String.make (buffer / fill_line_share) 'h' in
+  List.init fill_lines (fun index -> Printf.sprintf "X-Fill-%d" index, line_value)
+;;
+
+(* A header line is [name ^ ": " ^ value ^ "\r\n"]. *)
+let header_line_length (name, value) = String.length name + 2 + String.length value + 2
 
 let answer_ok _addr (gluten_reqd : Httpun.Reqd.t Gluten.Reqd.t) =
   let reqd = gluten_reqd.Gluten.Reqd.reqd in
@@ -89,11 +106,22 @@ let test_the_dashboards_largest_get_is_served () =
   check string "status" "HTTP/1.1 200 OK" (status_line_for head)
 ;;
 
-let test_a_head_larger_than_the_buffer_is_refused () =
+let test_a_head_whose_lines_each_fit_is_served () =
   let buffer = Env_config_runtime.Transport.h1_read_buffer_size () in
-  let head = request_head (graphql_get_target ~length:buffer) in
+  let extra_headers = headers_together_longer_than buffer in
+  let head = request_head ~extra_headers "/graphql" in
   check bool "the head is larger than the buffer" true (String.length head > buffer);
-  check string "status" "HTTP/1.1 400 Bad Request" (status_line_for head)
+  check bool "each header line fits" true
+    (List.for_all (fun header -> header_line_length header < buffer) extra_headers);
+  check string "status" "HTTP/1.1 200 OK" (status_line_for head)
+;;
+
+let test_a_request_line_longer_than_the_buffer_is_refused () =
+  let buffer = Env_config_runtime.Transport.h1_read_buffer_size () in
+  let target = graphql_get_target ~length:buffer in
+  check bool "the request line is longer than the buffer" true
+    (String.length (request_line target) > buffer);
+  check string "status" "HTTP/1.1 400 Bad Request" (status_line_for (request_head target))
 ;;
 
 let () =
@@ -102,8 +130,10 @@ let () =
     [ ( "request head"
       , [ test_case "the dashboard's largest GET is served" `Quick
             test_the_dashboards_largest_get_is_served
-        ; test_case "a head larger than the buffer is refused" `Quick
-            test_a_head_larger_than_the_buffer_is_refused
+        ; test_case "a head whose lines each fit is served" `Quick
+            test_a_head_whose_lines_each_fit_is_served
+        ; test_case "a request line longer than the buffer is refused" `Quick
+            test_a_request_line_longer_than_the_buffer_is_refused
         ] )
     ]
 ;;

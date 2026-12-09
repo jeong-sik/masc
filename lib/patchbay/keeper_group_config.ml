@@ -321,6 +321,18 @@ let load_one ~config_root ~id =
             | Ok group -> Ok (Some group)
             | Error _ as err -> err))
 
+let load_membership ~config_root ~raw_group =
+  match raw_group with
+  | None -> No_group
+  | Some raw -> (
+      match FC.validate_slug raw with
+      | Error _ -> Invalid_group_reference raw
+      | Ok id -> (
+          match load_one ~config_root ~id with
+          | Ok None -> Missing_group id
+          | Ok (Some group) -> Member group
+          | Error err -> Unreadable_group (id, err)))
+
 type directory_scan = {
   groups : (FC.slug * (t, read_error) result) list;
   invalid_files : (string * string) list;

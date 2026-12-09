@@ -192,7 +192,8 @@ let test_reported_measurement_snapshot_reaches_retained_worker () =
     let record value evidence actor =
       let receipt = get (Goal_measurement.record config ~goal_id
         ~criterion_revision:goal.criterion_revision ~observed_value:value
-        ~evidence ~actor |> Result.map_error Goal_measurement.error_to_string) in
+        ~evidence ~actor:(Goal_event_row.Person actor)
+        |> Result.map_error Goal_measurement.error_to_string) in
       receipt.Goal_measurement.measurement in
     let first = record "100" "note:https://example.invalid/proof/first" "first-reporter" in
     let authority = get (A.create_goal_review ~config ~goal_id) in
@@ -619,7 +620,8 @@ let test_next_attempt_asks_the_parent_question_with_current_authority () =
         | Goal_store.Goal_found goal -> goal
         | Goal_absent | Store_unavailable _ -> Alcotest.fail "pending Goal is absent" in
       let later = get (Goal_measurement.record config ~goal_id ~criterion_revision:goal.criterion_revision
-        ~observed_value:"100" ~evidence:"note:https://example.invalid/proof/later" ~actor:"later-reporter"
+        ~observed_value:"100" ~evidence:"note:https://example.invalid/proof/later"
+        ~actor:(Goal_event_row.Person "later-reporter")
         |> Result.map_error Goal_measurement.error_to_string) in
       Fs_compat.mkdir_p (Filename.concat
         (Workspace_verification_store.project_root_of_base_path config.Workspace.base_path)

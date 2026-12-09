@@ -966,7 +966,7 @@ let record_goal_measurement config (goal : Goal_store.goal) ~evidence =
   match
     Goal_measurement.record config ~goal_id:goal.id
       ~criterion_revision:goal.criterion_revision ~observed_value:"3" ~evidence
-      ~actor:"keeper-a"
+      ~actor:(Goal_event_row.Keeper "keeper-a")
   with
   | Ok _ -> ()
   | Error err -> Alcotest.fail (Goal_measurement.error_to_string err)

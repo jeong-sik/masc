@@ -7,7 +7,8 @@
     phases and the revision from the commit, so a row cannot disagree with
     the Goal it describes. *)
 
-(** Who asked for a lifecycle action or edited a criterion. The entry point
+(** Who asked for a lifecycle action, edited a criterion or recorded a
+    measurement. The entry point
     decides it from the credential the call came with: its role, its
     principal, and whether a Keeper meta file names its owner. *)
 type caller =
@@ -73,6 +74,16 @@ type t =
       }
       (** The row also names the Goal's phase at the commit, so a reader
           knows the revision the review left without reading goals.json. *)
+  | Measured of
+      { measurement_id : string
+      ; criterion_revision : string
+      ; observed_value : string
+      ; evidence : string
+      ; by : caller
+      ; recorded_at : string
+      }
+      (** One observation as the measurement store recorded it. The store
+          keeps only the latest per Goal; the ledger keeps every one. *)
 
 val phase_changed :
   previous:Goal_document.goal -> Goal_document.goal -> cause ->

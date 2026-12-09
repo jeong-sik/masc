@@ -774,13 +774,14 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 ### 7.11 Goal 측정 사건
 
 - 측정을 기록하면 원장에 `measured` 행이 붙는다. 행에는 `measurement_id`, `goal_id`, `criterion_revision`, `observed_value`, `evidence`, `actor`, `recorded_at` 가 있다.
-- `measured` 사건은 측정 행을 쓰는 Goal 트랜잭션 안에서 `goals.json` `pending_events` 에 넣는다. 측정 기록은 지금도 `transact_goal` 안에서 `goal_measurements.json` 을 쓴다(`lib/goal/goal_measurement.ml:220-262`).
+- `measured` 사건은 측정 행을 쓰는 Goal 트랜잭션 안에서 `goals.json` `pending_events` 에 넣는다. 측정 기록은 `transact_goal` 안에서 `goal_measurements.json` 을 쓴다(`Goal_measurement.record`).
 - 대기열을 하나만 두므로 원장의 행 순서가 커밋 순서와 같다.
 - `goal_measurements.json` 에는 새 칸이 없다. 스키마는 version 1 그대로이고, 지우는 것도 없다.
-- 지금 `transact_goal` 은 Goal 행이 그대로면 아무것도 쓰지 않는다(`lib/goal/goal_store.mli:312-319`). `measured` 사건이 있으면 Goal 행이 그대로여도 `goals.json` 을 쓴다.
+- `transact_goal` 은 Goal 행이 그대로이고 넣을 사건도 없으면 아무것도 쓰지 않는다. `measured` 사건이 있으면 Goal 행이 그대로여도 `goals.json` 을 쓴다.
 - 측정 행을 먼저 쓴다. 두 쓰기 사이에 죽으면 최신 값은 남고 이력 행은 빠진다.
 - 기록한 호출이 바로 원장에 옮긴다. 60초 정비 단계는 실패한 옮기기만 다시 한다(§7.3).
 - 측정 저장소는 지금처럼 Goal 마다 최신 한 행이다. 이력은 원장에서 읽는다(GraphQL `Goal.measurements`).
+- 행의 `actor` 는 §7.3 처럼 자격 증명이 대신하는 쪽을 `{kind, id}` 로 적는다. 측정 저장소의 `actor` 문자열은 그 `id` 다. 누구인지 모르면 측정을 받지 않는다.
 
 ### 7.12 단계
 

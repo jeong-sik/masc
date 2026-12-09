@@ -235,7 +235,7 @@ let reported config goal_id ~value ~source =
     | Goal_absent | Store_unavailable _ -> Alcotest.fail "measurement Goal unavailable" in
   match Goal_measurement.record config ~goal_id
       ~criterion_revision:goal.criterion_revision ~observed_value:value
-      ~evidence:("note:" ^ source) ~actor:"measurement-owner" with
+      ~evidence:("note:" ^ source) ~actor:(Goal_event_row.Person "measurement-owner") with
   | Ok receipt -> receipt.Goal_measurement.measurement
   | Error error -> Alcotest.fail (Goal_measurement.error_to_string error)
 

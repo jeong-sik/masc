@@ -2675,6 +2675,9 @@ status: reference
   - Goal 하나에 한 건: 새 관측이 같은 Goal의 이전 관측을 대신한다. 기준이 바뀌면
     (`criterion_revision`이 달라지면) 옛 관측은 새 기준의 값으로 보이지 않고
     `not_recorded`가 된다. Goal을 지우면 그 관측도 지운다.
+  - 이력: 관측은 Goal 원장(`goal_events.jsonl`)에도 `measured` 행으로 남는다. 측정 파일은
+    최신 한 건만 둔다. 두 쓰기 사이에 서버가 죽으면 그 행만 빠진다(stages RFC §7.11).
+    Goal을 지워도 원장의 행은 남는다.
   - 화면: Goal 트리·상세와 `masc_goal_list`의 전체 행(`detailed=true` 또는 `goal_id`)이
     `reported`·`not_recorded`·`unavailable`·`not_loaded` 중 하나로 보여 준다. `Dashboard Goals`의 진행 바는 이 값이
     아니라 연결된 Task 완료 수다.

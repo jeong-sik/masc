@@ -506,7 +506,7 @@ let with_goal_actor caller handle ~tool_name ~start_time ctx args =
    closed type yet. *)
 let goal_handler ~caller : Tool_name.Goal_name.t -> dispatch_handler = function
   | Tool_name.Goal_name.Goal_list -> Workspace_goals.handle_goal_list
-  | Tool_name.Goal_name.Goal_measure -> Workspace_goals.handle_goal_measure
+  | Tool_name.Goal_name.Goal_measure -> with_goal_actor caller Workspace_goals.handle_goal_measure
   | Tool_name.Goal_name.Goal_upsert -> with_goal_actor caller Workspace_goals.handle_goal_upsert
   | Tool_name.Goal_name.Goal_transition ->
     with_goal_actor caller Workspace_goals.handle_goal_transition

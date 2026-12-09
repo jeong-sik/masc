@@ -1,8 +1,9 @@
 (* Every row a Goal write adds to goal_events.jsonl reads on its own (stages
-   RFC section 7.3). A phase row names the phase the Goal moved to and the
-   one it left, the criterion revision, the actor with its kind and the
-   cause; a published criterion review adds a goal_criterion_reviewed row.
-   The tests drive the real entry points and read the ledger back. *)
+   RFC sections 7.3 and 7.11). A phase row names the phase the Goal moved to
+   and the one it left, the criterion revision, the actor with its kind and
+   the cause; a published criterion review adds a goal_criterion_reviewed
+   row; a recorded measurement adds a measured row. The tests drive the real
+   entry points and read the ledger back. *)
 open Alcotest
 open Masc
 module AR = Task.Anti_rationalization
@@ -113,6 +114,23 @@ let create config entry title =
     ; "measure", Goal_measure.to_yojson (Goal_measure_fixture.done_when "1")
     ; "procedure", `String "ledger-owner/source.txt" ]
   |> U.member "goal_id" |> U.to_string
+
+let measurement_fields config goal_id value evidence =
+  [ "goal_id", `String goal_id
+  ; "criterion_revision", `String (goal config goal_id).criterion_revision
+  ; "observed_value", `String value
+  ; "evidence", `String evidence ]
+
+(* The measurement the tool answered with, as the store recorded it. *)
+let measure config entry goal_id value evidence =
+  call config entry "masc_goal_measure" (measurement_fields config goal_id value evidence)
+  |> U.member "measurement"
+
+let text field json = U.member field json |> U.to_string
+
+let pending_events config = match Goal_store.load_source config with
+  | Goal_store.Available state -> state.pending_events
+  | Goal_store.Uninitialized | Goal_store.Unavailable _ -> fail "Goal store unreadable"
 
 (* One Goal through every lifecycle action. Each move adds one phase row
    whose actor kind follows the path that made it. *)
@@ -379,9 +397,117 @@ let test_an_unknown_caller_writes_no_goal () = with_workspace (fun config ->
   check bool "an upsert is refused" false
     (Tool_result.is_success
        (dispatch "masc_goal_upsert" [ "id", `String goal_id; "priority", `Int 1 ]));
+  check bool "a measurement is refused" false
+    (Tool_result.is_success
+       (dispatch "masc_goal_measure" (measurement_fields config goal_id "1" "note:unknown caller")));
   check string "nothing was written" bytes (Fs_compat.load_file path);
+  (match Goal_measurement.load config with
+   | Ok [] -> ()
+   | Ok (_ :: _) -> fail "a refused measurement was stored"
+   | Error detail -> fail detail);
   check bool "a read still answers" true
     (Tool_result.is_success (dispatch "masc_goal_list" [ "goal_id", `String goal_id ])))
+
+(* Each recorded measurement adds one measured row, and the call that
+   recorded it moves the row to the ledger. The rows keep every observation
+   in the order it was recorded and stay with their own Goal, while the
+   store keeps only the latest one per Goal. A measurement leaves the Goal
+   row as it was, and a refused one writes nothing to goals.json. *)
+let test_each_measurement_adds_one_measured_row_in_order () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "Measured three times" in
+  let other_id = create config (Person_client "planner") "Measured once" in
+  let before = goal config goal_id in
+  let measure_now entry goal_id value evidence =
+    let recorded = measure config entry goal_id value evidence in
+    check int "the recording call moved its row" 0 (List.length (pending_events config));
+    recorded in
+  let first = measure_now (Keeper_turn "keeper-a") goal_id "1 of 3" "note:first count" in
+  let other = measure_now (Person_client "operator") other_id "7" "note:the other Goal" in
+  let second = measure_now (Person_client "operator") goal_id "2 of 3" "board:p-9" in
+  let third = measure_now (Keeper_credential "keeper-b") goal_id "3 of 3" "note:third count" in
+  let expected = [ first, "keeper", "keeper-a"; second, "person", "operator";
+                   third, "keeper", "keeper-b" ] in
+  let measured = rows config ~goal_id "measured" in
+  check int "one row per measurement" (List.length expected) (List.length measured);
+  List.iteri (fun index ((recorded, kind, id), row) ->
+      let label field = Printf.sprintf "measured row %d %s" index field in
+      check string (label "measurement_id") (text "id" recorded) (text "measurement_id" row);
+      List.iter (fun field -> check string (label field) (text field recorded) (text field row))
+        [ "goal_id"; "criterion_revision"; "observed_value"; "evidence"; "recorded_at" ];
+      check string (label "actor kind") kind (row |> U.member "actor" |> text "kind");
+      check string (label "actor id") id (row |> U.member "actor" |> text "id"))
+    (List.combine expected measured);
+  (match rows config ~goal_id:other_id "measured" with
+   | [ row ] -> check string "the other Goal keeps its own row" (text "id" other) (text "measurement_id" row)
+   | other_rows -> failf "expected one row for the other Goal, got %d" (List.length other_rows));
+  check bool "the Goal row is unchanged" true (goal config goal_id = before);
+  let goals_bytes = Fs_compat.load_file (Goal_store.goals_path config) in
+  (match Tool_workspace.dispatch_for_keeper { Tool_workspace.config; agent_name = "keeper-a" }
+           ~name:"masc_goal_measure"
+           ~args:(`Assoc [ "goal_id", `String goal_id; "criterion_revision", `String "a-stale-revision"
+                         ; "observed_value", `String "4 of 3"; "evidence", `String "note:stale" ]) with
+   | Some result ->
+     check bool "a stale criterion is refused" false (Tool_result.is_success result);
+     check string "as a criterion conflict" (Tool_args.error_code_to_string Tool_args.Conflict)
+       (Yojson.Safe.from_string (Tool_result.message result) |> text "error_code")
+   | None -> fail "unhandled tool masc_goal_measure");
+  check string "the refusal writes no Goal state" goals_bytes
+    (Fs_compat.load_file (Goal_store.goals_path config));
+  check int "the refusal adds no row" (List.length expected) (List.length (rows config ~goal_id "measured"));
+  match Goal_measurement.load config with
+  | Ok stored ->
+    let kept goal_id = List.filter_map (fun (row : Goal_measurement.t) ->
+        if String.equal row.goal_id goal_id then Some (row.id, row.actor) else None) stored in
+    check (list (pair string string)) "the store keeps the latest, under its actor's name"
+      [ text "id" third, "keeper-b" ] (kept goal_id);
+    check (list (pair string string)) "the other Goal's latest" [ text "id" other, "operator" ]
+      (kept other_id)
+  | Error detail -> fail detail)
+
+(* When the ledger refuses the move, the measurement still answers. Its row
+   waits in the goals.json outbox although the Goal row did not change, in
+   the one queue every Goal write uses, and the next maintenance pass moves
+   the waiting rows once each, in commit order. *)
+let test_a_refused_measured_row_waits_for_the_next_maintenance_pass () = with_workspace (fun config ->
+  let module Recovery = Server_maintenance_delivery_recovery in
+  let measured_id = create config (Person_client "planner") "Measured while the ledger is away" in
+  let other_id = create config (Person_client "planner") "Also measured meanwhile" in
+  let before = goal config measured_id in
+  let ledger_path = Goal_store.goal_events_path config in
+  let history = Fs_compat.load_file ledger_path in
+  let delivered_before = List.length (ledger config) in
+  Fs_compat.invalidate_cached_writer ledger_path;
+  Sys.remove ledger_path;
+  Unix.mkdir ledger_path 0o700;
+  let on_measured = measure config (Keeper_turn "keeper-a") measured_id "1" "note:counted while away" in
+  let on_other = measure config (Person_client "operator") other_id "2" "note:counted next" in
+  let waiting () = List.map (fun (event : Goal_store.pending_event) ->
+      Goal_store.event_kind_to_string event.kind, event.goal_id) (pending_events config) in
+  check (list (pair string string)) "the measured rows wait in the outbox"
+    [ "measured", measured_id; "measured", other_id ] (waiting ());
+  check bool "the Goal row is unchanged" true (goal config measured_id = before);
+  transition config (Person_client "operator") measured_id "pause";
+  check (list (pair string string)) "a later Goal write queues behind them"
+    [ "measured", measured_id; "measured", other_id; "goal_phase", measured_id ] (waiting ());
+  Unix.rmdir ledger_path;
+  Fs_compat.save_file ledger_path history;
+  let settled = ref [] in
+  let recovery = Recovery.create ~on_settled:(fun ~base_path:_ settlement ->
+      settled := settlement :: !settled) () in
+  Eio.Switch.run (fun sw -> Recovery.pulse ~sw ~config recovery Goal_effects);
+  (match !settled with
+   | [ Recovery.Goal_settled (Ok ()) ] -> ()
+   | [ Recovery.Goal_settled (Error detail) ] -> fail detail
+   | [] | [ Recovery.Broadcast_settled _ ] | _ :: _ :: _ -> fail "expected one Goal settlement");
+  check int "the outbox is empty" 0 (List.length (pending_events config));
+  let delivered = List.filteri (fun index _ -> index >= delivered_before) (ledger config) in
+  check (list (pair string string)) "the pass moves each waiting row once, in commit order"
+    [ "measured", measured_id; "measured", other_id; "goal_phase", measured_id ]
+    (List.map (fun row -> text "event_type" row, text "goal_id" row) delivered);
+  check (list (option string)) "the measured rows name their measurements"
+    [ Some (text "id" on_measured); Some (text "id" on_other); None ]
+    (List.map (fun row -> U.member "payload" row |> U.member "measurement_id" |> U.to_string_option)
+       delivered))
 
 (* A phase row records a move. A commit that keeps the phase cannot add one,
    and the refusal writes nothing. *)
@@ -411,6 +537,10 @@ let () =
             test_a_failed_goal_write_leaves_the_review_settled_without_a_row
         ; test_case "a retained criterion row reloads and delivers once" `Quick
             test_a_retained_criterion_row_reloads_and_delivers_once
+        ; test_case "each measurement adds one measured row in order" `Quick
+            test_each_measurement_adds_one_measured_row_in_order
+        ; test_case "a refused measured row waits for the next maintenance pass" `Quick
+            test_a_refused_measured_row_waits_for_the_next_maintenance_pass
         ; test_case "a phase row needs a phase move" `Quick test_a_phase_row_needs_a_phase_move
         ; test_case "a credential acts for its owner" `Quick test_a_credential_acts_for_its_owner
         ; test_case "an unknown caller writes no Goal" `Quick test_an_unknown_caller_writes_no_goal

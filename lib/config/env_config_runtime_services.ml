@@ -62,9 +62,9 @@ module Timeouts = struct
   let repo_sync_interval_env = "MASC_REPO_SYNC_INTERVAL_SEC"
   let repo_sync_interval_toml_key = "maintenance.repo_sync_interval_sec"
 
-  (* A smaller value would turn the sync loop into a busy loop of fetches.
-     The registry row's range repeats it, so the load refuses a smaller value
-     before this floor is ever reached. *)
+  (* A smaller value would turn the sync loop into a busy loop over the
+     repository store. The registry row's range repeats it, so the load
+     refuses a smaller value before this floor is ever reached. *)
   let repo_sync_interval_min_sec = 1.0
 
   let repo_sync_interval_sec () =

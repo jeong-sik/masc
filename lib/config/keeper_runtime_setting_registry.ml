@@ -1068,7 +1068,7 @@ let all =
       ~value_kind:Float
       ~consumers:[ "Server_bootstrap_maintenance repo_sync" ]
       ~category:Maintenance
-      "Seconds between two syncs of the repositories with auto_sync on"
+      "Seconds between two passes that sync the auto_sync repositories whose own interval has passed"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:

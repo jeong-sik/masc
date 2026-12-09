@@ -53,8 +53,9 @@ module Timeouts : sig
 
   val repo_sync_interval_sec : unit -> float
   (** [maintenance.repo_sync_interval_sec], at least
-      [repo_sync_interval_min_sec]: seconds between two syncs of the
-      repositories with [auto_sync] on. *)
+      [repo_sync_interval_min_sec]: seconds the server waits between two
+      passes over the repositories with [auto_sync] on. A pass syncs only the
+      repositories whose own [sync_interval] has passed. *)
 
 end
 

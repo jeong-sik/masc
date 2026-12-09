@@ -239,6 +239,354 @@ let test_a_loop_over_two_cables_stops_and_progress_restarts_it () =
     [ "a wakes b"; "b wakes a"; "a stalls at keeper:b" ]
     rounds
 
+(* --- Which slot each decision is written to ---
+
+   The laws are extracted, so this does not test a decision. It tests where
+   the engine writes one: each step names the decision expected for each
+   (cable, subject, sender) it reaches, the expected slots are those
+   decisions folded through Patchbay_wake_laws.hold_update_of and
+   pending_after, and after every step the engine's slots must equal them,
+   with no slot missing and none extra. A held value is compared by whether
+   it changed: Store_new_value must change it, the other updates must not. *)
+
+type awaiting =
+  | Turn of string list  (** keepers, in name order *)
+  | Inbox of string * string  (** group, item id *)
+
+type slot_key = string * string * string option  (** cable, subject, actor *)
+
+type judgment = {
+  key : slot_key;
+  wake : Patchbay_wake_laws.wake_mode;
+  decision : Patchbay_wake_laws.decision;
+  waits_on : awaiting option;
+      (** What a pending wake the decision turns on waits on. *)
+}
+
+type step =
+  | Arrive of Patchbay_signal.trigger_envelope * judgment list
+  | Turn_starts of string
+  | Progress of string * string * string  (** keeper, task, content *)
+  | Drain of { group : string; member : string; item : string }
+  | Boot
+
+type slot = { version : int; announced : bool; pending : awaiting option }
+
+let show_actor = function
+  | Some actor -> actor
+  | None -> "-"
+
+let show_key (cable, subject, actor) =
+  Printf.sprintf "%s/%s/%s" cable subject (show_actor actor)
+
+let show_awaiting = function
+  | None -> "none"
+  | Some (Turn keepers) -> "turn:" ^ String.concat "+" keepers
+  | Some (Inbox (group, item)) -> "inbox:" ^ group ^ ":" ^ item
+
+let show_slots slots =
+  List.map
+    (fun (key, s) ->
+      Printf.sprintf "%s v%d announced=%b pending=%s" (show_key key) s.version
+        s.announced (show_awaiting s.pending))
+    slots
+
+let row_key row : slot_key =
+  Yojson.Safe.Util.
+    ( row |> member "cable_id" |> to_string,
+      row |> member "subject_key" |> to_string,
+      row |> member "actor" |> to_string_option )
+
+let row_awaiting row =
+  let open Yojson.Safe.Util in
+  let awaiting = member "awaiting" row in
+  match member "kind" awaiting |> to_string with
+  | "turn" ->
+      Turn
+        (member "keepers" awaiting |> to_list |> List.map to_string
+        |> List.sort String.compare)
+  | "inbox" ->
+      Inbox
+        ( member "group_id" awaiting |> to_string,
+          member "item_id" awaiting |> to_string )
+  | other -> Alcotest.failf "unknown awaiting kind %s" other
+
+(* The engine's slots, versioned against [digests], the digest each slot held
+   after the previous step. *)
+let engine_slots st ~digests =
+  let state = Patchbay_engine.state_to_yojson st in
+  let rows field = Yojson.Safe.Util.(state |> member field |> to_list) in
+  let pending =
+    List.map (fun row -> (row_key row, row_awaiting row)) (rows "pending_wakes")
+  in
+  let slots, digests' =
+    List.fold_left
+      (fun (slots, digests') row ->
+        let key = row_key row in
+        let digest = Yojson.Safe.Util.(member "digest" row |> to_string) in
+        let version =
+          match List.assoc_opt key digests with
+          | Some (previous, version) ->
+              if String.equal previous digest then version else version + 1
+          | None -> 1
+        in
+        ( ( key,
+            {
+              version;
+              announced = Yojson.Safe.Util.(member "announced" row |> to_bool);
+              pending = List.assoc_opt key pending;
+            } )
+          :: slots,
+          (key, (digest, version)) :: digests' ))
+      ([], []) (rows "sample_hold_digests")
+  in
+  List.iter
+    (fun (key, _) ->
+      if not (List.mem_assoc key slots) then
+        Alcotest.failf "pending wake on %s with no held value" (show_key key))
+    pending;
+  (List.sort compare slots, digests')
+
+let judged slots (j : judgment) =
+  let previous = List.assoc_opt j.key slots in
+  let was_pending =
+    match previous with
+    | Some { pending = Some _; _ } -> true
+    | Some { pending = None; _ } | None -> false
+  in
+  let version, announced =
+    match (Patchbay_wake_laws.hold_update_of j.decision, previous) with
+    | Patchbay_wake_laws.Store_new_value, Some s -> (s.version + 1, false)
+    | Patchbay_wake_laws.Store_new_value, None -> (1, false)
+    | Patchbay_wake_laws.Keep_hold, Some s -> (s.version, s.announced)
+    | Patchbay_wake_laws.Mark_announced, Some s -> (s.version, true)
+    | (Patchbay_wake_laws.Keep_hold | Patchbay_wake_laws.Mark_announced), None ->
+        Alcotest.failf "%s: a decision that keeps a hold on a slot with none"
+          (show_key j.key)
+  in
+  let pending =
+    match
+      ( Patchbay_wake_laws.pending_after j.wake Patchbay_wake_laws.Turn_bearing
+          j.decision was_pending,
+        previous )
+    with
+    | false, _ -> None
+    | true, Some { pending = Some _ as kept; _ } -> kept
+    | true, (Some { pending = None; _ } | None) -> (
+        match j.waits_on with
+        | Some _ as waits_on -> waits_on
+        | None ->
+            Alcotest.failf "%s: a pending wake that waits on nothing"
+              (show_key j.key))
+  in
+  (j.key, { version; announced; pending }) :: List.remove_assoc j.key slots
+  |> List.sort compare
+
+let expected_after slots = function
+  | Arrive (_, judgments) -> List.fold_left judged slots judgments
+  | Turn_starts keeper ->
+      List.map
+        (fun (key, s) ->
+          match s.pending with
+          | Some (Turn keepers) when List.mem keeper keepers ->
+              (key, { s with pending = None })
+          | Some (Turn _ | Inbox _) | None -> (key, s))
+        slots
+  | Progress _ -> slots
+  | Drain { group; member; item } ->
+      List.map
+        (fun (key, s) ->
+          match s.pending with
+          | Some (Inbox (g, i)) when String.equal g group && String.equal i item ->
+              (key, { s with pending = Some (Turn [ member ]) })
+          | Some (Turn _ | Inbox _) | None -> (key, s))
+        slots
+  | Boot -> List.map (fun (key, s) -> (key, { s with pending = None })) slots
+
+let run_engine ~rosters patch st = function
+  | Arrive (env, _) -> fst (stepper ~rosters patch st env)
+  | Turn_starts keeper -> started st keeper
+  | Progress (keeper, task, content) -> counted st ~keeper ~task ~content
+  | Drain { group; member; item = _ } ->
+      fst
+        (Patchbay_engine.drain_group_on_member_idle ~group_id:(slug group)
+           ~keeper_name:member st)
+  | Boot -> Patchbay_engine.release_all_wakes st
+
+let trace ~label ?(rosters = []) patch steps =
+  ignore
+    (List.fold_left
+       (fun (n, st, expected, digests) step ->
+         let st' = run_engine ~rosters patch st step in
+         let expected' = expected_after expected step in
+         let actual, digests' = engine_slots st' ~digests in
+         Alcotest.check names
+           (Printf.sprintf "%s, step %d" label n)
+           (show_slots expected') (show_slots actual);
+         (n + 1, st', expected', digests'))
+       (1, Patchbay_engine.empty_state, [], [])
+       steps)
+
+let judge ?waits_on ?(wake = Patchbay_wake_laws.Wake_now) key decision =
+  { key; wake; decision; waits_on }
+
+let deliver ?wake key waits_on =
+  judge ?wake ~waits_on key Patchbay_wake_laws.Deliver
+
+let tool_loop =
+  parse_patch ~id:"tool-loop"
+    {|
+[patch]
+name = "Tool loop"
+
+[[cables]]
+id = "tool-to-k"
+from = "tool:masc_tasks.out.succeeded"
+to = "keeper:k.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "k-stalled"
+from = "keeper:k.out.stalled"
+to = "keeper:ops.in.inbox"
+wake = "now"
+|}
+
+let join_loop =
+  parse_patch ~id:"join-loop"
+    {|
+[patch]
+name = "Join loop"
+
+[[utilities]]
+id = "pair"
+kind = "join"
+slots = ["a", "b"]
+
+[[utilities]]
+id = "check"
+kind = "gate"
+gate = "approval_clear"
+
+[[cables]]
+id = "closed-a"
+from = "keeper:c.out.turn_closed"
+to = "utility:pair.in.slot:a"
+
+[[cables]]
+id = "closed-check"
+from = "keeper:c.out.turn_closed"
+to = "utility:check.in.trigger"
+
+[[cables]]
+id = "check-b"
+from = "utility:check.out.fire"
+to = "utility:pair.in.slot:b"
+
+[[cables]]
+id = "pair-fire"
+from = "utility:pair.out.fire"
+to = "keeper:c.in.inbox"
+wake = "now"
+|}
+
+let one_way =
+  parse_patch ~id:"one-way"
+    {|
+[patch]
+name = "One way"
+
+[[cables]]
+id = "a-to-b"
+from = "keeper:a.out.turn_closed"
+to = "keeper:b.in.inbox"
+wake = "now"
+|}
+
+let to_reviewers =
+  parse_patch ~id:"to-reviewers"
+    {|
+[patch]
+name = "To reviewers"
+
+[[cables]]
+id = "tool-to-reviewers"
+from = "tool:masc_tasks.out.succeeded"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+|}
+
+let test_each_decision_lands_in_its_own_slot () =
+  let open Patchbay_wake_laws in
+  let tool_k = ("tool-to-k", "masc_tasks", Some "k") in
+  let call n = tool_succeeded ~n ~keeper:"k" in
+  trace ~label:"tool loop" tool_loop
+    [
+      Arrive (call 1, [ deliver tool_k (Turn [ "k" ]) ]);
+      Turn_starts "k";
+      Arrive (call 2, [ judge tool_k Block_announce ]);
+      Turn_starts "k";
+      Arrive (call 3, [ judge tool_k Block_quiet ]);
+      Progress ("k", "task-1", "rev-a");
+      Arrive (call 4, [ deliver tool_k (Turn [ "k" ]) ]);
+      Arrive (call 5, [ judge tool_k Coalesce ]);
+      Turn_starts "k";
+      Arrive (call 6, [ judge tool_k Block_announce ]);
+    ];
+  let pair_c = ("pair-fire", "c", Some "c") in
+  let close n = turn_closed ~n ~keeper:"c" in
+  trace ~label:"RFC Join example" join_loop
+    [
+      Arrive (close 1, [ deliver pair_c (Turn [ "c" ]) ]);
+      Turn_starts "c";
+      Arrive (close 2, [ judge pair_c Block_announce ]);
+      Turn_starts "c";
+      Arrive (close 3, [ judge pair_c Block_quiet ]);
+      Progress ("c", "task-9", "rev-1");
+      Arrive (close 4, [ deliver pair_c (Turn [ "c" ]) ]);
+    ];
+  let a_b = ("a-wakes-b", "a", Some "a") and b_a = ("b-wakes-a", "b", Some "b") in
+  trace ~label:"empty turns over two cables" two_cable_loop
+    [
+      Arrive (turn_closed ~n:1 ~keeper:"a", [ deliver a_b (Turn [ "b" ]) ]);
+      Turn_starts "b";
+      Arrive (turn_closed ~n:2 ~keeper:"b", [ deliver b_a (Turn [ "a" ]) ]);
+      Turn_starts "a";
+      Arrive (turn_closed ~n:3 ~keeper:"a", [ judge a_b Block_announce ]);
+      Arrive (turn_closed ~n:4 ~keeper:"b", [ judge b_a Block_announce ]);
+      Progress ("a", "task-a", "a-work");
+      Arrive (turn_closed ~n:5 ~keeper:"a", [ deliver a_b (Turn [ "b" ]) ]);
+      Arrive (turn_closed ~n:6 ~keeper:"b", [ deliver b_a (Turn [ "a" ]) ]);
+    ];
+  let a_to_b = ("a-to-b", "a", Some "a") in
+  trace ~label:"the target's own progress" one_way
+    [
+      Arrive (turn_closed ~n:1 ~keeper:"a", [ deliver a_to_b (Turn [ "b" ]) ]);
+      Turn_starts "b";
+      Arrive (turn_closed ~n:2 ~keeper:"a", [ judge a_to_b Block_announce ]);
+      Progress ("b", "task-b", "b-work");
+      Arrive (turn_closed ~n:3 ~keeper:"a", [ deliver a_to_b (Turn [ "b" ]) ]);
+    ];
+  let reviewers =
+    [
+      {
+        Patchbay_engine.group_id = slug "reviewers";
+        members = [ ("r1", busy); ("r2", busy) ];
+      };
+    ]
+  in
+  let k_calls = ("tool-to-reviewers", "masc_tasks", Some "k") in
+  trace ~label:"two items for one slot" ~rosters:reviewers to_reviewers
+    [
+      Arrive (call 1, [ deliver k_calls (Inbox ("reviewers", "ginbox-1")) ]);
+      Boot;
+      Progress ("k", "task-1", "rev-a");
+      Arrive (call 2, [ deliver k_calls (Inbox ("reviewers", "ginbox-2")) ]);
+      Drain { group = "reviewers"; member = "r1"; item = "ginbox-1" };
+      Drain { group = "reviewers"; member = "r2"; item = "ginbox-2" };
+      Turn_starts "r2";
+    ]
+
 let () =
   Alcotest.run "patchbay_slots"
     [
@@ -254,5 +602,10 @@ let () =
           Alcotest.test_case
             "a loop over two cables stops, progress restarts it" `Quick
             test_a_loop_over_two_cables_stops_and_progress_restarts_it;
+        ] );
+      ( "slot trace",
+        [
+          Alcotest.test_case "each decision lands in its own slot" `Quick
+            test_each_decision_lands_in_its_own_slot;
         ] );
     ]

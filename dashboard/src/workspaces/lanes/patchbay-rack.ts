@@ -48,6 +48,7 @@ import {
   type JackShelf,
   type Point2D,
 } from './patchbay-cables-svg'
+import { lanesTouchedByPatch, type LaneReach } from './lane-patch-reach'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
 import { useJackDrag } from './patchbay-jack-drag'
 import {
@@ -197,8 +198,16 @@ export interface PatchbayRackProps {
   readonly initialSnapshot?: PatchbaySnapshot
   /** Optional clock override (Unix seconds) for deterministic temporal flow tests. */
   readonly nowSec?: number
-  /** Notifies `WorkflowsTab` when Patchbay patches/groups load or save so `목록` can inherit head metadata. */
+  /** Notifies `WorkflowsTab` when Patchbay patches load or save so `목록` can name the patches on its cards. */
   readonly onSnapshotChange?: (snapshot: PatchbaySnapshot) => void
+  /** The patch the page address names (`#/lanes?view=patchbay&patch=<id>`), read when the rack mounts. */
+  readonly requestedPatchId?: string | null
+  /** The saved patch the rack shows changed; null while it shows a draft not saved yet, a preset or a walkthrough. */
+  readonly onShownPatchChange?: (patchId: string | null) => void
+  /** The lanes `목록` draws, to name those the open patch touches; null while the list has not read them. */
+  readonly lanes?: readonly LaneReach[] | null
+  /** Opens a lane's card in `목록`. */
+  readonly onOpenLane?: (laneId: string) => void
 }
 
 type PortTone = 'orange' | 'blue' | 'ochre' | 'green' | 'stalled'
@@ -565,12 +574,16 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   // The patch that was being edited when the rack was last left, read once per mount.
   const [restored] = useState(unsavedPatch)
+  // The rack mounts each time the patchbay view opens, so the patch the address names
+  // (`#/lanes?view=patchbay&patch=<id>`) is its first selection. A restored draft keeps the rack.
+  const askedPatchIdRef = useRef(props.initialSnapshot === undefined ? (props.requestedPatchId ?? null) : null)
   const [selectedPatchId, setSelectedPatchId] = useState<string | null>(
-    restored?.patch.id ?? props.initialSnapshot?.patches[0]?.id ?? null,
+    restored?.patch.id ?? props.requestedPatchId ?? props.initialSnapshot?.patches[0]?.id ?? null,
   )
   const [draft, setDraft] = useState<PatchbayPatch | null>(() => {
     if (restored !== undefined) return clonePatch(restored.patch)
-    const first = props.initialSnapshot?.patches[0]
+    const first = props.initialSnapshot?.patches.find((p) => p.id === props.requestedPatchId)
+      ?? props.initialSnapshot?.patches[0]
     return first ? clonePatch(first) : null
   })
   const currentDraftIdRef = useRef<string | null>(draft?.id ?? null)
@@ -680,11 +693,22 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // does not replace it. A refresh after that reads the saved patches again.
   const restoredAwaitsFirstLoadRef = useRef(restored !== undefined && props.initialSnapshot === undefined)
   const syncFromSnapshot = useCallback((next: PatchbaySnapshot, preferredPatchId?: string | null) => {
+    const asked = askedPatchIdRef.current
+    askedPatchIdRef.current = null
     if (restoredAwaitsFirstLoadRef.current) {
       restoredAwaitsFirstLoadRef.current = false
       setSnapshot(next)
       setLoadError(null)
       return
+    }
+    if (asked !== null && !next.patches.some((p) => p.id === asked)) {
+      // An empty list opens nothing, so the notice says only what is missing.
+      pushShellToast(
+        next.patches.length > 0
+          ? `패치 목록에 없는 패치입니다: ${asked}. 첫 패치를 열었습니다.`
+          : `패치 목록에 없는 패치입니다: ${asked}.`,
+        'error',
+      )
     }
     const priorBeforePreset = savedBeforePresetRef.current
     const priorBeforeWalkthrough = savedBeforeWalkthroughRef.current
@@ -745,8 +769,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   useEffect(() => {
     if (restored === undefined) return
+    const asked = askedPatchIdRef.current
     pushShellToast(
-      `저장하지 않은 패치 ${restored.patch.name || restored.patch.id} 을 다시 열었습니다. 저장 버튼으로 반영할 수 있습니다.`,
+      asked !== null && asked !== restored.patch.id
+        ? `저장하지 않은 패치 ${restored.patch.name || restored.patch.id} 을 다시 열었습니다. 고른 패치는 열지 않았습니다. 초안을 저장하거나, 버려도 되면 패치 선택에서 직접 고르세요.`
+        : `저장하지 않은 패치 ${restored.patch.name || restored.patch.id} 을 다시 열었습니다. 저장 버튼으로 반영할 수 있습니다.`,
       'info',
     )
   }, [restored])
@@ -3064,6 +3091,23 @@ export function PatchbayRack(props: PatchbayRackProps) {
     () => (draft !== null ? resolvePatchIdentity(draft, groups) : null),
     [draft, groups],
   )
+  // The address names the saved patch the rack shows, so back, a reload and a copied link return to it.
+  // The browser history is outside the rack, so an effect keeps it in step once the patches are read.
+  const shownSavedPatchId =
+    activePresetId === null && activeWalkthroughId === null && !isNewPatch
+    && selectedPatchId !== null && patches.some((p) => p.id === selectedPatchId)
+      ? selectedPatchId
+      : null
+  const patchesRead = snapshot !== null
+  const onShownPatchChangeRef = useRef(props.onShownPatchChange)
+  onShownPatchChangeRef.current = props.onShownPatchChange
+  useEffect(() => {
+    if (patchesRead) onShownPatchChangeRef.current?.(shownSavedPatchId)
+  }, [patchesRead, shownSavedPatchId])
+  const reachedLanes = useMemo(
+    () => (draft !== null && props.lanes != null ? lanesTouchedByPatch(draft, props.lanes) : null),
+    [draft, props.lanes],
+  )
   const headBaseline = useMemo<Pick<PatchbayPatch, 'archetype' | 'cover'> | null>(() => {
     if (draft === null) return null
     if (activePreset !== null) return activePreset.patch
@@ -3780,6 +3824,27 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   onClose=${() => setOpenPopover(null)}
                 />
               `}
+            </div>
+          `}
+
+          ${reachedLanes !== null && html`
+            <div className="pb-lane-reach" data-testid="pb-lane-reach" role="group" aria-label="이 패치가 닿는 레인">
+              <span className="pb-lane-reach-label">닿는 레인</span>
+              ${reachedLanes.length === 0
+                ? html`<span className="pb-lane-reach-none">없음</span>`
+                : reachedLanes.map((lane) => html`
+                    <button
+                      key=${lane.laneId}
+                      type="button"
+                      className="pb-lane-reach-btn"
+                      data-testid=${`pb-lane-reach-${lane.laneId}`}
+                      title="목록에서 이 레인 카드 보기"
+                      disabled=${props.onOpenLane === undefined}
+                      onClick=${() => props.onOpenLane?.(lane.laneId)}
+                    >
+                      ${lane.title}
+                    </button>
+                  `)}
             </div>
           `}
 

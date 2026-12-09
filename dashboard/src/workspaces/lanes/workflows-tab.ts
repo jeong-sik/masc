@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { useSignal } from '@preact/signals-react'
 import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -49,7 +50,7 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { entityPath, keeperPath, ROUTE } from '../../routes/paths'
-import { currentRoute } from '../../routes/router'
+import { currentRoute, navigate, routeAddress } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   NO_FLEET_TURN_PREVIEWS,
@@ -124,7 +125,9 @@ import {
   type LaneHeadOverrideMap,
   type ResolvedLaneIdentity,
 } from './lane-identity'
+import { laneReachOf, patchesTouchingLane } from './lane-patch-reach'
 import { LanesComposer } from './lanes-composer'
+import { readLanePatchLinks, type LanePatchLink } from './lanes-patch-links'
 import type { PatchbaySnapshot } from './patchbay-model'
 import { PatchbayRack } from './patchbay-rack'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
@@ -165,6 +168,7 @@ import {
 } from './workflows-tab-reads'
 import { AddonLamps, GateLed, keeperFaultLight, ModuleLamps, ScheduleLed, ScheduleUntil, subscriptionLamp } from './module-lamps'
 import './lanes.css'
+import './lane-links.css'
 
 const SCHEDULES_CACHE_KEY = 'lanes:schedules'
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
@@ -270,6 +274,8 @@ interface WorkflowsTabBoardState {
   readonly mountedRef: MutableRefBox<boolean>
   readonly savingWakeOwnerRef: MutableRefBox<symbol | null>
   readonly pendingScrollLaneRef: MutableRefBox<string | null>
+  /** The `?lane=` request the list already brought into view; it outlives a board the Relay read remounts. */
+  readonly appliedLaneRequestRef: MutableRefBox<string | null>
   readonly laneCardElsRef: MutableRefBox<Map<string, HTMLElement>>
   readonly searchInputRef: MutableRefBox<HTMLInputElement | null>
   readonly searchFocusedRef: MutableRefBox<boolean>
@@ -308,8 +314,13 @@ interface WorkflowsTabBoardState {
     updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null,
   ) => void
   readonly knownPatchbay: {
+    readonly patches: readonly LanePatchLink[]
     readonly aiCoverAvailable: boolean
+    /** What the last read of the patch list missed; null when it read every patch. */
+    readonly gap: PatchListGap | null
   }
+  /** The card the page address asks for (`#/lanes?lane=<id>`); null when it asks for none. */
+  readonly requestedLaneId: string | null
   readonly aiQuotaExhausted: boolean
   readonly aiGeneratingLaneId: string | null
   readonly aiNoteByLaneId: Readonly<Record<string, string>>
@@ -759,6 +770,21 @@ function useKeeperNamesBesideBoard(): readonly string[] {
   )
 }
 
+// The same reading of the Lanes query the board makes, for a screen drawn beside it.
+function useWorkflowsGraphqlBesideBoard(isAnswered: boolean, relayStoreRev: number): ResolvedWorkflowsGraphql {
+  const environment = useRelayEnvironment()
+  const rawObs = resourceCache.observe<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
+  const keptObs = resourceCache.observeKeepingLastValue<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
+  return useMemo(() => {
+    void relayStoreRev
+    if (!isAnswered || environment.check(workflowsTabOperation).status !== 'available') {
+      return UNANSWERED_LOADING_GRAPHQL
+    }
+    const snapshot = environment.lookup(workflowsTabOperation.fragment)
+    return extractWorkflowsGraphqlFromStore(snapshot.data as WorkflowsTabQueryData, rawObs, keptObs)
+  }, [isAnswered, relayStoreRev, environment, rawObs, keptObs])
+}
+
 function useGoalsBesideBoard(isAnswered: boolean, relayStoreRev: number): readonly GoalItem[] {
   const environment = useRelayEnvironment()
   const graphqlKeptObs = resourceCache.observeKeepingLastValue<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
@@ -831,10 +857,26 @@ function WorkflowsTabPatchbayHost(props: {
   readonly relayStoreRev: number
   readonly refreshToken: number
   readonly transport: PatchbayTransport
+  readonly requestedPatchId: string | null
+  readonly onShownPatchChange: (patchId: string | null) => void
+  readonly turnPreviews: FleetTurnPreviews
+  /** This mount's first load of the list's sources ran to its end. */
+  readonly firstLoadSettled: boolean
+  readonly onOpenLane: (laneId: string) => void
   readonly onSnapshotChange: (snapshot: PatchbaySnapshot) => void
 }) {
   const keeperNames = useKeeperNamesBesideBoard()
   const goals = useGoalsBesideBoard(props.isAnswered, props.relayStoreRev)
+  const graphql = useWorkflowsGraphqlBesideBoard(props.isAnswered, props.relayStoreRev)
+  const laneData = useWorkflowLaneData(props.isAdmin, props.turnPreviews, graphql)
+  // The rack names the lanes a patch touches. Until the list's lanes are read whole it gets null, so it
+  // says nothing rather than "no lane".
+  const lanesReadWhole =
+    props.firstLoadSettled && !laneData.anyInitialLoading && laneData.sourceWarnings.length === 0
+  const lanes = useMemo(
+    () => (lanesReadWhole ? laneData.snapshot.lanes.map(laneReachOf) : null),
+    [lanesReadWhole, laneData.snapshot.lanes],
+  )
 
   return html`
     <${PatchbayRack}
@@ -844,6 +886,10 @@ function WorkflowsTabPatchbayHost(props: {
       keeperNames=${keeperNames}
       refreshToken=${props.refreshToken}
       transport=${props.transport}
+      requestedPatchId=${props.requestedPatchId}
+      onShownPatchChange=${props.onShownPatchChange}
+      lanes=${lanes}
+      onOpenLane=${props.onOpenLane}
       onSnapshotChange=${props.onSnapshotChange}
     />
   `
@@ -851,14 +897,43 @@ function WorkflowsTabPatchbayHost(props: {
 
 // The view is part of the page's address, `#/lanes?view=patchbay`: a reload, a shared link and the browser's
 // back button all land on the view that was open. Any other value of the query is the list.
+// `patch=<id>` opens one patch on the rack, and `lane=<id>` brings one card of the list into view.
 const LANES_VIEW_QUERY = 'view'
+const LANES_PATCH_QUERY = 'patch'
+const LANES_LANE_QUERY = 'lane'
 
 function lanesViewOfQuery(query: Readonly<Record<string, string>>): LanesViewMode {
   return query[LANES_VIEW_QUERY] === 'patchbay' ? 'patchbay' : 'flows'
 }
 
 function lanesViewPath(view: LanesViewMode): string {
-  return view === 'patchbay' ? `${ROUTE.lanes}?${LANES_VIEW_QUERY}=patchbay` : ROUTE.lanes
+  return routeAddress({ path: ROUTE.lanes, query: view === 'patchbay' ? { [LANES_VIEW_QUERY]: 'patchbay' } : {} })
+}
+
+/**
+ * What a read of the patch list missed, so a card without chips never reads as touched by no patch:
+ * the whole list, or patch files the server refused (the folder itself when it could not list it).
+ */
+type PatchListGap =
+  | { readonly kind: 'unread'; readonly message: string }
+  | { readonly kind: 'refused'; readonly files: readonly string[] }
+
+function patchListGapOf(refused: readonly { readonly idOrFile: string; readonly reason: string }[]): PatchListGap | null {
+  return refused.length === 0 ? null : { kind: 'refused', files: refused.map((file) => `${file.idOrFile} (${file.reason})`) }
+}
+
+/** `?patch=` with nothing after it asks for no patch. */
+function nonEmptyQueryValue(query: Readonly<Record<string, string>>, key: string): string | null {
+  const value = query[key]
+  return value === undefined || value === '' ? null : value
+}
+
+function patchbayPatchPath(patchId: string): string {
+  return routeAddress({ path: ROUTE.lanes, query: { [LANES_VIEW_QUERY]: 'patchbay', [LANES_PATCH_QUERY]: patchId } })
+}
+
+function laneCardPath(laneId: string): string {
+  return routeAddress({ path: ROUTE.lanes, query: { [LANES_LANE_QUERY]: laneId } })
 }
 
 export interface WorkflowsTabProps extends WorkspaceViewProps {
@@ -880,6 +955,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const mountedRef = useRef(true)
   const savingWakeOwnerRef = useRef<symbol | null>(null)
   const pendingScrollLaneRef = useRef<string | null>(null)
+  const appliedLaneRequestRef = useRef<string | null>(null)
   const laneCardElsRef = useRef<Map<string, HTMLElement>>(new Map())
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const searchFocusedRef = useRef(false)
@@ -890,7 +966,30 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [missingRecovery, setMissingRecovery] = useState<MissingRecoveryState | null>(null)
   const [relayStoreRev, setRelayStoreRev] = useState(0)
   const workspaceId = session.kind === 'signed_in' ? session.workspaceId : 'default'
-  const viewMode = lanesViewOfQuery(currentRoute.value.query)
+  const routeQuery = currentRoute.value.query
+  const viewMode = lanesViewOfQuery(routeQuery)
+  const requestedPatchId = viewMode === 'patchbay' ? nonEmptyQueryValue(routeQuery, LANES_PATCH_QUERY) : null
+  const requestedLaneId = viewMode === 'flows' ? nonEmptyQueryValue(routeQuery, LANES_LANE_QUERY) : null
+  // The address names the saved patch the rack shows (`handleShownPatchChange`). A patch named from
+  // outside while the patchbay is open, as a pasted link does, gets a new rack, so the rack only ever
+  // takes a request as its first selection; an address the rack wrote itself mounts nothing.
+  const [rackRequest, setRackRequest] = useState(requestedPatchId)
+  const [rackMount, setRackMount] = useState(0)
+  // A signal, not React state: the render that reads an address the rack wrote must already know the
+  // rack wrote it. A state update set in the rack's effect reaches that render only if React renders it
+  // together with the address signal's update; a signal holds the new value before the address changes.
+  const rackShown = useSignal<string | null>(null)
+  if (requestedPatchId !== rackRequest) {
+    setRackRequest(requestedPatchId)
+    if (requestedPatchId !== null && requestedPatchId !== rackShown.value) setRackMount((n) => n + 1)
+  }
+  const handleShownPatchChange = useCallback((patchId: string | null) => {
+    rackShown.value = patchId
+    const route = currentRoute.peek()
+    if (route.path !== ROUTE.lanes || lanesViewOfQuery(route.query) !== 'patchbay') return
+    if (nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) === patchId) return
+    navigate(patchId === null ? lanesViewPath('patchbay') : patchbayPatchPath(patchId), { replace: true })
+  }, [rackShown])
   const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   const [savingWake, setSavingWake] = useState(false)
@@ -906,8 +1005,10 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [openHeadEditorId, setOpenHeadEditorId] = useState<string | null>(null)
   const [headOverrides, setHeadOverrides] = useState<LaneHeadOverrideMap>(() => loadLaneHeadOverrides(workspaceId))
   const [knownPatchbay, setKnownPatchbay] = useState<{
+    readonly patches: readonly LanePatchLink[]
     readonly aiCoverAvailable: boolean
-  }>({ aiCoverAvailable: false })
+    readonly gap: PatchListGap | null
+  }>({ patches: [], aiCoverAvailable: false, gap: null })
   const [knownPatchbayLoaded, setKnownPatchbayLoaded] = useState(false)
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiGeneratingLaneId, setAiGeneratingLaneId] = useState<string | null>(null)
@@ -929,28 +1030,41 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [openHeadEditorId])
 
+  // The list reads the patches while it holds no read of them, so each card can name the patches that
+  // touch it: on first showing and after a refresh. A read the rack made counts as the list's read.
   useEffect(() => {
-    if (openHeadEditorId === null || !isAdmin || knownPatchbayLoaded) return undefined
+    if (viewMode !== 'flows' || !isMember || knownPatchbayLoaded) return undefined
     const controller = new AbortController()
     const startEpoch = epoch
     void (async () => {
       try {
-        const res = await patchbayTransport.loadSnapshot(controller.signal)
+        const res = await readLanePatchLinks(controller.signal)
         if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
         if (res.ok) {
-          setKnownPatchbay({ aiCoverAvailable: Boolean(res.value.aiCoverAvailable) })
+          setKnownPatchbay({
+            patches: res.value.patches,
+            aiCoverAvailable: res.value.aiCoverAvailable,
+            gap: patchListGapOf(res.value.refused),
+          })
           setAiQuotaExhausted(isAiCoverQuotaExhausted())
+        } else {
+          // A failed read draws no chip at all, and the note says so: a card must not keep the chips
+          // of an older read, nor read as touched by no patch.
+          const gap: PatchListGap = { kind: 'unread', message: res.error.message }
+          setKnownPatchbay((prev) => ({ ...prev, patches: [], gap }))
         }
         setKnownPatchbayLoaded(true)
-      } catch {
+      } catch (cause) {
         if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
+        const gap: PatchListGap = { kind: 'unread', message: cause instanceof Error ? cause.message : String(cause) }
+        setKnownPatchbay((prev) => ({ ...prev, patches: [], gap }))
         setKnownPatchbayLoaded(true)
       }
     })()
     return () => {
       controller.abort()
     }
-  }, [openHeadEditorId, isAdmin, knownPatchbayLoaded, epoch, patchbayTransport])
+  }, [viewMode, isMember, knownPatchbayLoaded, epoch])
 
   const updateLaneHeadOverride = useCallback(
     (anchorKey: string, updater: (prev: LaneHeadOverride | undefined) => LaneHeadOverride | null) => {
@@ -970,7 +1084,11 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   )
 
   const handlePatchbaySnapshotChange = useCallback((snap: PatchbaySnapshot) => {
-    setKnownPatchbay({ aiCoverAvailable: Boolean(snap.aiCoverAvailable) })
+    setKnownPatchbay({
+      patches: snap.patches,
+      aiCoverAvailable: Boolean(snap.aiCoverAvailable),
+      gap: patchListGapOf(snap.refusedPatches),
+    })
     setKnownPatchbayLoaded(true)
     setAiQuotaExhausted(isAiCoverQuotaExhausted())
   }, [])
@@ -1162,11 +1280,12 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setExpandedTaskBuckets({})
     setExpandedSlimLanes({})
     setOpenHeadEditorId(null)
-    setKnownPatchbay({ aiCoverAvailable: false })
+    setKnownPatchbay({ patches: [], aiCoverAvailable: false, gap: null })
     setKnownPatchbayLoaded(false)
     setFocusedLaneId(null)
     setSettledLoad(null)
     pendingScrollLaneRef.current = null
+    appliedLaneRequestRef.current = null
     savingWakeOwnerRef.current = null
     searchFocusedRef.current = false
     searchSelectionRef.current = null
@@ -1221,6 +1340,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       mountedRef,
       savingWakeOwnerRef,
       pendingScrollLaneRef,
+      appliedLaneRequestRef,
       laneCardElsRef,
       searchInputRef,
       searchFocusedRef,
@@ -1256,6 +1376,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       headOverrides,
       updateLaneHeadOverride,
       knownPatchbay,
+      requestedLaneId,
       aiQuotaExhausted,
       aiGeneratingLaneId,
       aiNoteByLaneId,
@@ -1281,6 +1402,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       headOverrides,
       updateLaneHeadOverride,
       knownPatchbay,
+      requestedLaneId,
       aiQuotaExhausted,
       aiGeneratingLaneId,
       aiNoteByLaneId,
@@ -1359,6 +1481,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 목록
               </button>
             </div>
+            <p className="ln-view-role" data-testid="lanes-view-role">
+              ${isPatchbayView ? '패치베이는 무엇이 일어나면 누구를 깨울지 정해요.' : '목록은 지금 도는 일을 보여 줘요.'}
+            </p>
           </div>
           <div className="ln-hero-actions">
             ${canWrite && html`
@@ -1376,7 +1501,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             </button>
             <${RefreshButton}
               onRefresh=${() => {
+                // The rack hands the list its new read; when that read fails, the list reads on its own.
                 if (isPatchbayView) setPatchbayRefreshToken((n) => n + 1)
+                setKnownPatchbayLoaded(false)
                 return loadAll('manual')
               }}
             />
@@ -1385,12 +1512,18 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
 
         ${isPatchbayView && html`
           <${WorkflowsTabPatchbayHost}
+            key=${rackMount}
             isAdmin=${isAdmin}
             canWrite=${canWrite}
             isAnswered=${isAnswered}
             relayStoreRev=${relayStoreRev}
             refreshToken=${patchbayRefreshToken}
             transport=${patchbayTransport}
+            requestedPatchId=${requestedPatchId}
+            onShownPatchChange=${handleShownPatchChange}
+            turnPreviews=${turnPreviews}
+            firstLoadSettled=${settledLoad !== null && settledLoad.epoch === epoch}
+            onOpenLane=${(laneId: string) => props.onNavigate(laneCardPath(laneId))}
             onSnapshotChange=${handlePatchbaySnapshotChange}
           />
         `}
@@ -1429,78 +1562,16 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   `
 }
 
-function WorkflowsTabBoard(
-  props: WorkspaceViewProps & {
-    readonly graphql: ResolvedWorkflowsGraphql
-    readonly state: WorkflowsTabBoardState
-    readonly suppressSyncMark?: boolean
-  },
+/**
+ * The lanes the list draws and the sources they come from. The board reads them with the GraphQL answer it
+ * is handed, and the Patchbay host with the same answer read beside the board, so both build one set of
+ * lanes in render.
+ */
+function useWorkflowLaneData(
+  isAdmin: boolean,
+  turnPreviews: FleetTurnPreviews,
+  graphql: ResolvedWorkflowsGraphql,
 ) {
-  const { graphql, state } = props
-  const {
-    mountedRef,
-    savingWakeOwnerRef,
-    pendingScrollLaneRef,
-    laneCardElsRef,
-    searchInputRef,
-    searchFocusedRef,
-    searchSelectionRef,
-    turnPreviews,
-    savingWake,
-    setSavingWake,
-    setComposerInit,
-    lens,
-    setLens,
-    searchQuery,
-    setSearchQuery,
-    teamFilter,
-    setTeamFilter,
-    showAllSpotlight,
-    setShowAllSpotlight,
-    showAllDisconnected,
-    setShowAllDisconnected,
-    expandedTaskBuckets,
-    setExpandedTaskBuckets,
-    focusedLaneId,
-    setFocusedLaneId,
-    settledLoad,
-    loadAll,
-    viewMode,
-    patchbayTransport,
-    archetypeFilter,
-    setArchetypeFilter,
-    expandedSlimLanes,
-    setExpandedSlimLanes,
-    openHeadEditorId,
-    setOpenHeadEditorId,
-    headOverrides,
-    updateLaneHeadOverride,
-    knownPatchbay,
-    aiQuotaExhausted,
-    aiGeneratingLaneId,
-    aiNoteByLaneId,
-    handleGenerateLaneAiCover,
-  } = state
-  const session = authSession.value
-  const epoch = sessionEpoch.value
-  const isAdmin = canAccessAdmin(session)
-  const canWrite = canWriteWorkspaceContent(session)
-
-  useLayoutEffect(() => {
-    const input = searchInputRef.current
-    if (searchFocusedRef.current && input && document.activeElement !== input) {
-      input.focus()
-      const sel = searchSelectionRef.current
-      if (sel && sel.start !== null && sel.end !== null) {
-        try {
-          input.setSelectionRange(sel.start, sel.end)
-        } catch {
-          // Ignore input types that disallow programmatic selection range.
-        }
-      }
-    }
-  }, [searchFocusedRef, searchInputRef, searchSelectionRef])
-
   // A refresh that fails for a reason that may pass (the server restarting, a
   // gateway in front of it) leaves the lanes the tab drew: each of the five REST
   // sources below (plus `Goal 목록` via `graphqlKeptObs`) is read with its last
@@ -1512,15 +1583,8 @@ function WorkflowsTabBoard(
   const subsObs = resourceCache.observeKeepingLastValue<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   const schedObs = resourceCache.observeKeepingLastValue<ScheduleProjection>(SCHEDULES_CACHE_KEY).value
   const execTasksObs = resourceCache.observeKeepingLastValue<ExecutionTasks>(executionKey).value
-  // A save starts from what the last read of the configuration answered; a kept value is drawn only.
-  const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
-  const editableSubConfig = isAdmin && subsRead.kind === 'value' ? subsRead.data : null
   const { roster: listingObs, turns: turnsObs } = readKeeperRosterSources()
 
-  const turnsObservation = useMemo(
-    () => (turnsObs.kind === 'value' ? { observedAt: turnsObs.updatedAt, live: !turnsObs.stale } : null),
-    [turnsObs],
-  )
   const turnView = turnViewOf(turnsObs)
 
   const mergedKeepers = useMemo(() => {
@@ -1588,21 +1652,6 @@ function WorkflowsTabBoard(
     }
   }
 
-  // A load that ran to its end leaves the page caught up, unless the page
-  // still draws a value it could not read again or is rendering a loading fallback.
-  const drawsKeptReading = retainedSources.length > 0
-  useEffect(() => {
-    if (
-      !props.suppressSyncMark
-      && !graphql.goalsInitialLoading
-      && settledLoad !== null
-      && settledLoad.epoch === epoch
-      && !drawsKeptReading
-    ) {
-      markViewSynced()
-    }
-  }, [props.suppressSyncMark, graphql.goalsInitialLoading, settledLoad, epoch, drawsKeptReading])
-
   const rosterKnown = listingObs.kind === 'value'
   const activeAgentNames = graphql.activeAgentNames
   const snapshot = useMemo(
@@ -1621,6 +1670,149 @@ function WorkflowsTabBoard(
       }),
     [schedules, rack, subConfig, mergedKeepers, rosterKnown, goalsKnown, activeAgentNames, goals, tasks, turnView],
   )
+
+  return {
+    addonsObs,
+    schedObs,
+    execTasksObs,
+    listingObs,
+    turnsObs,
+    turnView,
+    anyInitialLoading,
+    goalsKnown,
+    sourceWarnings,
+    retainedSources,
+    rosterKnown,
+    snapshot,
+  }
+}
+
+function WorkflowsTabBoard(
+  props: WorkspaceViewProps & {
+    readonly graphql: ResolvedWorkflowsGraphql
+    readonly state: WorkflowsTabBoardState
+    readonly suppressSyncMark?: boolean
+  },
+) {
+  const { graphql, state } = props
+  const {
+    mountedRef,
+    savingWakeOwnerRef,
+    pendingScrollLaneRef,
+    appliedLaneRequestRef,
+    laneCardElsRef,
+    searchInputRef,
+    searchFocusedRef,
+    searchSelectionRef,
+    turnPreviews,
+    savingWake,
+    setSavingWake,
+    setComposerInit,
+    lens,
+    setLens,
+    searchQuery,
+    setSearchQuery,
+    teamFilter,
+    setTeamFilter,
+    showAllSpotlight,
+    setShowAllSpotlight,
+    showAllDisconnected,
+    setShowAllDisconnected,
+    expandedTaskBuckets,
+    setExpandedTaskBuckets,
+    focusedLaneId,
+    setFocusedLaneId,
+    settledLoad,
+    loadAll,
+    viewMode,
+    patchbayTransport,
+    archetypeFilter,
+    setArchetypeFilter,
+    expandedSlimLanes,
+    setExpandedSlimLanes,
+    openHeadEditorId,
+    setOpenHeadEditorId,
+    headOverrides,
+    updateLaneHeadOverride,
+    knownPatchbay,
+    requestedLaneId,
+    aiQuotaExhausted,
+    aiGeneratingLaneId,
+    aiNoteByLaneId,
+    handleGenerateLaneAiCover,
+  } = state
+  const session = authSession.value
+  const epoch = sessionEpoch.value
+  const isAdmin = canAccessAdmin(session)
+  const canWrite = canWriteWorkspaceContent(session)
+
+  useLayoutEffect(() => {
+    const input = searchInputRef.current
+    if (searchFocusedRef.current && input && document.activeElement !== input) {
+      input.focus()
+      const sel = searchSelectionRef.current
+      if (sel && sel.start !== null && sel.end !== null) {
+        try {
+          input.setSelectionRange(sel.start, sel.end)
+        } catch {
+          // Ignore input types that disallow programmatic selection range.
+        }
+      }
+    }
+  }, [searchFocusedRef, searchInputRef, searchSelectionRef])
+
+  const {
+    addonsObs,
+    schedObs,
+    execTasksObs,
+    listingObs,
+    turnsObs,
+    turnView,
+    anyInitialLoading,
+    goalsKnown,
+    sourceWarnings,
+    retainedSources,
+    rosterKnown,
+    snapshot,
+  } = useWorkflowLaneData(isAdmin, turnPreviews, graphql)
+  const sourceWarningCount = sourceWarnings.length
+  // A save starts from what the last read of the configuration answered; a kept value is drawn only.
+  const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
+  const editableSubConfig = isAdmin && subsRead.kind === 'value' ? subsRead.data : null
+
+  const turnsObservation = useMemo(
+    () => (turnsObs.kind === 'value' ? { observedAt: turnsObs.updatedAt, live: !turnsObs.stale } : null),
+    [turnsObs],
+  )
+
+  // A load that ran to its end leaves the page caught up, unless the page
+  // still draws a value it could not read again or is rendering a loading fallback.
+  const drawsKeptReading = retainedSources.length > 0
+  useEffect(() => {
+    if (
+      !props.suppressSyncMark
+      && !graphql.goalsInitialLoading
+      && settledLoad !== null
+      && settledLoad.epoch === epoch
+      && !drawsKeptReading
+    ) {
+      markViewSynced()
+    }
+  }, [props.suppressSyncMark, graphql.goalsInitialLoading, settledLoad, epoch, drawsKeptReading])
+
+  // This mount's first load ran to its end: a value drawn before it may come from a cache the reset
+  // that starts the load throws away with the focus.
+  const firstLoadSettled = settledLoad !== null && settledLoad.epoch === epoch
+
+  const patchesByLane = useMemo(() => {
+    const map = new Map<string, readonly LanePatchLink[]>()
+    if (knownPatchbay.patches.length === 0) return map
+    for (const card of snapshot.lanes) {
+      const touching = patchesTouchingLane(knownPatchbay.patches, laneReachOf(card))
+      if (touching.length > 0) map.set(card.id, touching)
+    }
+    return map
+  }, [snapshot.lanes, knownPatchbay.patches])
 
   // Invariant: `buildWorkflowLanes` partitions Keepers via a single DisjointSet key (`keeper:<name>`),
   // guaranteeing each participating Keeper belongs to at most one `WorkflowLaneCard` (single-valued many-to-one lookup).
@@ -1811,6 +2003,35 @@ function WorkflowsTabBoard(
       laneCardElsRef,
     ],
   )
+
+  // `#/lanes?lane=<id>` brings that card into view once per request, after this mount's first load:
+  // the board stays mounted when the rack sends the request, so an address change has to reach it here.
+  // The tab keeps which request was applied, so a board the Relay read remounts does not apply it again.
+  useEffect(() => {
+    if (requestedLaneId === null) {
+      appliedLaneRequestRef.current = null
+      return
+    }
+    if (appliedLaneRequestRef.current === requestedLaneId || !firstLoadSettled || anyInitialLoading) return
+    if (snapshot.lanes.some((c) => c.id === requestedLaneId)) {
+      appliedLaneRequestRef.current = requestedLaneId
+      jumpToLane(requestedLaneId)
+      return
+    }
+    // A source that did not answer may hold the lane (a Goal lane needs the Goals): the request waits
+    // for a later read, and the warning above the list already names the missing source.
+    if (sourceWarningCount > 0) return
+    appliedLaneRequestRef.current = requestedLaneId
+    pushShellToast('고른 레인이 지금 목록에 없어요.', 'info')
+  }, [
+    requestedLaneId,
+    firstLoadSettled,
+    anyInitialLoading,
+    snapshot.lanes,
+    sourceWarningCount,
+    jumpToLane,
+    appliedLaneRequestRef,
+  ])
 
   const toggleTaskBucket = useCallback(
     (bucketKey: string) => {
@@ -2457,6 +2678,39 @@ function WorkflowsTabBoard(
     `
   }
 
+  const renderPatchChips = (card: WorkflowLaneCard) => {
+    const touching = patchesByLane.get(card.id)
+    if (touching === undefined) return null
+    return html`
+      <span className="ln-patch-links" role="group" aria-label="걸린 패치" data-testid=${`lane-patches-${card.id}`}>
+        <span className="ln-patch-links-label" aria-hidden="true">걸린 패치</span>
+        ${touching.map((patch) => {
+          const kind = patch.archetype ?? null
+          const name = patch.name || patch.id
+          const state = patch.enabled ? '켜짐' : '꺼짐'
+          return html`
+            <button
+              key=${patch.id}
+              type="button"
+              className="ln-patch-chip"
+              data-testid=${`lane-patch-chip-${card.id}-${patch.id}`}
+              data-enabled=${patch.enabled ? 'true' : 'false'}
+              aria-label=${[name, state, ...(kind !== null ? [LANE_ARCHETYPE_META[kind].label] : []), '패치베이에서 열기'].join(' · ')}
+              title="패치베이에서 이 패치 열기"
+              onClick=${() => props.onNavigate(patchbayPatchPath(patch.id))}
+            >
+              <span className="ln-patch-chip-name">${name}</span>
+              <span className="ln-patch-chip-state">${state}</span>
+              ${kind !== null && html`
+                <span className="ln-patch-chip-kind" data-archetype=${kind}>${LANE_ARCHETYPE_META[kind].label}</span>
+              `}
+            </button>
+          `
+        })}
+      </span>
+    `
+  }
+
   const renderGroupChips = (card: WorkflowLaneCard) =>
     card.groups.map((g) => {
       const groupCardCount = laneCountByGroup.get(g) ?? 1
@@ -2869,6 +3123,7 @@ function WorkflowsTabBoard(
               <div className="ln-card-meta">
                 ${renderGroupChips(card)}
                 ${card.runIds.map((r) => html`<span key=${r} className="ln-pill mono">run:${r}</span>`)}
+                ${renderPatchChips(card)}
                 ${card.stageActivity.addonActive && html`<span className="ln-pill" data-tone="warn">새 관측 대기</span>`}
                 ${card.stageActivity.goalAttention && html`<span className="ln-pill" data-tone="warn">검증 · 확인 필요</span>`}
               </div>
@@ -2945,6 +3200,7 @@ function WorkflowsTabBoard(
           </div>
           <div className="ln-slim-cell ln-slim-cell--who">
             ${renderGroupChips(card)}
+            ${renderPatchChips(card)}
             ${card.keepers.map((k) => html`
               <span
                 key=${k.name}
@@ -3036,6 +3292,14 @@ function WorkflowsTabBoard(
       ${retainedSources.length > 0 && html`
         <div className="ap-error sev-warn" role="status" data-testid="lanes-source-retained">
           ${RETAINED_VALUE_NOTE}: ${retainedSources.join(' · ')}
+        </div>
+      `}
+
+      ${knownPatchbay.gap !== null && html`
+        <div className="ap-error sev-warn" role="status" data-testid="lanes-patch-list-gap" data-gap=${knownPatchbay.gap.kind}>
+          ${knownPatchbay.gap.kind === 'unread'
+            ? `패치 목록을 읽지 못해 카드에 걸린 패치를 표시하지 않았어요: ${knownPatchbay.gap.message}`
+            : `읽지 못한 패치 파일이 있어 그 패치는 카드에 나오지 않아요: ${knownPatchbay.gap.files.join(', ')}`}
         </div>
       `}
 

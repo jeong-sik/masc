@@ -74,7 +74,7 @@ import {
   decodeSubscriptionConfig,
   saveRequest,
   subscribedKeepers,
-  subscriptionPatches,
+  linkSubscriptions,
   SUBSCRIPTIONS_PATH,
   withSubscription,
   withSubscriptionMoved,
@@ -501,7 +501,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     : null
   const modules = rack === null ? [] : [...rack.shared.flatMap((group) => group.modules), ...rack.solo, ...rack.unplaced]
   // null: not read (this session is not the operator's, or the read is out or failed). Not the same as none.
-  const subscriptions = rack !== null && subscriptionsObs.kind === 'value' ? subscriptionPatches(rack, subscriptionsObs.data) : null
+  const subscriptions = rack !== null && subscriptionsObs.kind === 'value' ? linkSubscriptions(rack, subscriptionsObs.data) : null
   // A save replaces the whole configuration and names the revision this render read. The configuration is read
   // again after it, also when it was refused: a refusal usually means the file moved since.
   const saveSubscriptions = async (config: SubscriptionConfig, next: readonly LaneSubscription[], done: string) => {
@@ -1465,7 +1465,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               const key = declaredRunKey(epoch, selectedModule.sourcePath)
               setDeclaredRuns((held) => (held.has(key) && held.get(key) === run ? held : new Map(held).set(key, run)))
             },
-            subscribers: subscribedKeepers((subscriptions ?? []).filter((patch) => patch.moduleId === selectedModule.id && !patch.runUnknown)),
+            subscribers: subscribedKeepers((subscriptions ?? []).filter((link) => link.moduleId === selectedModule.id && !link.runUnknown)),
           }}
           inputs=${{
             workerBinding: selectedModule.instance?.binding ?? null,

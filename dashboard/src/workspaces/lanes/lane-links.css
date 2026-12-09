@@ -1,0 +1,101 @@
+/* Where `Lanes -> 목록` and `Lanes -> 패치베이` point at each other (lane-patch-reach.ts):
+ * the role line under the view switch, the patches a card names, and the lanes a patch head names. */
+
+.ln-view-role {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.ln-patch-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.ln-patch-links-label {
+  font-size: var(--fs-10);
+  color: var(--fg-3, var(--fg-2));
+}
+
+.ln-patch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  background: var(--bg-3);
+  color: var(--fg-1);
+  font-size: var(--fs-10);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.ln-patch-chip:hover {
+  border-color: var(--info-border, var(--selection-border));
+}
+
+.ln-patch-chip:focus-visible {
+  outline: 2px solid var(--info-fg, #4a8eff);
+  outline-offset: 1px;
+}
+
+.ln-patch-chip-state {
+  color: var(--ok-fg, #22b073);
+}
+
+.ln-patch-chip[data-enabled="false"] .ln-patch-chip-state {
+  color: var(--fg-3, var(--fg-2));
+}
+
+.ln-patch-chip-kind {
+  font-weight: 700;
+}
+
+.ln-patch-chip-kind[data-archetype="goal"] { color: #e85a2a; }
+.ln-patch-chip-kind[data-archetype="pipeline"] { color: #4a8eff; }
+.ln-patch-chip-kind[data-archetype="watch"] { color: #d99316; }
+.ln-patch-chip-kind[data-archetype="solo"] { color: #22b073; }
+
+/* The light theme darkens each kind colour as `.ln-arch-pill` does, so the name stays legible on white. */
+[data-theme="light"] .ln-patch-chip-kind[data-archetype="goal"] { color: #c43f14; }
+[data-theme="light"] .ln-patch-chip-kind[data-archetype="pipeline"] { color: #245ec9; }
+[data-theme="light"] .ln-patch-chip-kind[data-archetype="watch"] { color: #9c6607; }
+[data-theme="light"] .ln-patch-chip-kind[data-archetype="solo"] { color: #167a4e; }
+
+.pb-lane-reach {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pb-lane-reach-label,
+.pb-lane-reach-none {
+  font-size: 11px;
+  color: var(--pb-ink-soft);
+}
+
+.pb-lane-reach-btn {
+  padding: 1px 6px;
+  border: 1px solid var(--pb-hairline);
+  border-radius: 5px;
+  background: var(--pb-surface-subtle);
+  color: var(--pb-ink);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pb-lane-reach-btn:hover:not(:disabled) {
+  border-color: var(--pb-blue);
+}
+
+.pb-lane-reach-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

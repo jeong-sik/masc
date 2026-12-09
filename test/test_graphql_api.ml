@@ -5221,6 +5221,143 @@ let test_patchbay_dock () =
            Graphql_api.field_permissions)
        [ "patchbayDock"; "patchbayDockTargets" ])
 
+let test_patchbay_draft () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let query =
+    {|query($patchId: String!, $toml: String!) {
+        patchbayDraft(patchId: $patchId, toml: $toml) {
+          __typename
+          ... on PatchbayDraftView {
+            patch {
+              id
+              cables { fromJack toJack }
+              layout {
+                bays { index pinned modules { address slotIndex } }
+                cables { cableId geometry fromBay toBay }
+              }
+            }
+          }
+          ... on PatchValidationFailure { reason }
+        }
+      }|}
+  in
+  let run ?(caller = worker) ?(patch_id = "draft") toml =
+    exec_ok ~config ~caller
+      ~variables_json:
+        (`Assoc [ ("patchId", `String patch_id); ("toml", `String toml) ])
+      query
+  in
+  let view ?caller ?patch_id toml =
+    run ?caller ?patch_id toml |> gql_member "data" |> gql_member "patchbayDraft"
+  in
+  let typename reply = gql_string (gql_member "__typename" reply) in
+  let cable id from_jack to_jack =
+    Printf.sprintf
+      "\n[[cables]]\nid = \"%s\"\nfrom = \"%s\"\nto = \"%s\"\nwake = \"now\"\n\
+       when = \"any\"\nexclude_actor = false\n"
+      id from_jack to_jack
+  in
+  let header =
+    "[patch]\nname = \"Draft\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n"
+  in
+  (* Two keepers side by side between a source and a keeper that hears both. *)
+  let fan_out =
+    header
+    ^ cable "f1" "domain:tasks.out.task_submitted" "keeper:a.in.inbox"
+    ^ cable "f2" "domain:tasks.out.task_submitted" "keeper:b.in.inbox"
+    ^ cable "j1" "keeper:a.out.turn_closed" "keeper:na.in.inbox"
+    ^ cable "j2" "keeper:b.out.turn_closed" "keeper:na.in.inbox"
+  in
+  let stages reply =
+    List.map
+      (fun bay ->
+        ( gql_int (gql_member "index" bay),
+          List.map
+            (fun card ->
+              ( gql_string (gql_member "address" card),
+                gql_int (gql_member "slotIndex" card) ))
+            (gql_list (gql_member "modules" bay)) ))
+      (gql_list
+         (gql_member "bays" (gql_member "layout" (gql_member "patch" reply))))
+  in
+  let drawn = view fan_out in
+  Alcotest.(check string)
+    "an unsaved document comes back as a patch" "PatchbayDraftView"
+    (typename drawn);
+  Alcotest.(check string) "under the id it was sent with" "draft"
+    (gql_string (gql_member "id" (gql_member "patch" drawn)));
+  Alcotest.(check (list (pair int (list (pair string int)))))
+    "its cards stand on three stages, the two keepers one above the other"
+    [
+      (0, [ ("domain:tasks", 0) ]);
+      (1, [ ("keeper:a", 0); ("keeper:b", 1) ]);
+      (2, [ ("keeper:na", 0) ]);
+    ]
+    (stages drawn);
+  Alcotest.(check (list (triple string int int)))
+    "each cable is routed between the stages of its two cards"
+    [ ("f1", 0, 1); ("f2", 0, 1); ("j1", 1, 2); ("j2", 1, 2) ]
+    (List.sort compare
+       (List.map
+          (fun routed ->
+            ( gql_string (gql_member "cableId" routed),
+              gql_int (gql_member "fromBay" routed),
+              gql_int (gql_member "toBay" routed) ))
+          (gql_list
+             (gql_member "cables"
+                (gql_member "layout" (gql_member "patch" drawn))))));
+  (* The view follows the document sent, not a stored one. *)
+  let shorter =
+    view (header ^ cable "f1" "domain:tasks.out.task_submitted" "keeper:a.in.inbox")
+  in
+  Alcotest.(check (list (pair int (list (pair string int)))))
+    "a document with one cable has two stages"
+    [ (0, [ ("domain:tasks", 0) ]); (1, [ ("keeper:a", 0) ]) ]
+    (stages shorter);
+  let stored =
+    exec_ok ~config ~caller:worker "{ patchbay { patches { id } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches"
+    |> gql_list
+  in
+  Alcotest.(check int) "nothing is stored" 0 (List.length stored);
+  (* What is not a patch is said so, not drawn. *)
+  Alcotest.(check string)
+    "a document that does not parse" "PatchValidationFailure"
+    (typename (view "[patch"));
+  Alcotest.(check string)
+    "an id no patch file may have" "PatchValidationFailure"
+    (typename (view ~patch_id:"../escape" fan_out));
+  (* Reading a draft needs no more than reading the patchbay does. *)
+  let ps_id =
+    id_or_fail "ps_id"
+      (Authz_types.Permission_set_id.of_string "ps-read-only-draft")
+  in
+  let read_only =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           {
+             permission_set_id = ps_id;
+             name = "read-only";
+             permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanReadState ];
+           })
+      ()
+  in
+  Alcotest.(check string)
+    "a read-only caller reads a draft" "PatchbayDraftView"
+    (typename (view ~caller:read_only fan_out));
+  Alcotest.(check bool)
+    "field_permissions declares the draft query as a read" true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query" && field = "patchbayDraft"
+         && perm = Masc_domain.CanReadState)
+       Graphql_api.field_permissions)
+
 let test_patchbay_ai_cover_generation () =
   with_workspace @@ fun ~base_path ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -5501,6 +5638,8 @@ let () =
             `Quick test_patchbay_mounted_bays_and_layout
         ; test_case "patchbayDock: drop, questions, targets, refusal, one-of inputs, RBAC"
             `Quick test_patchbay_dock
+        ; test_case "patchbayDraft draws an unsaved document as a patch"
+            `Quick test_patchbay_draft
         ; test_case "aiCoverAvailable and generateLaneCover RBAC, validation, stubbed gen, quota fallback"
             `Quick test_patchbay_ai_cover_generation
         ] )

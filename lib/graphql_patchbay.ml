@@ -1873,33 +1873,53 @@ type dock_ground = {
   dock_catalog : Patchbay_dock.catalog;
 }
 
-(* What a drop or a drag stands on: the draft as a patch, the stored patches
-   other than it, and what the caller may bind. *)
-let dock_ground ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller)
-    (draft : Graphql_patchbay_dock.draft) : (dock_ground, string) result =
-  let config_root = config_root_of config in
+(* The editor's unsaved document as a patch, and the stored patches other
+   than the one it would replace. *)
+let draft_among_stored ~config_root (draft : Graphql_patchbay_dock.draft) :
+    (Patchbay_toml.patch_doc * Patchbay_toml.patch_doc list, string) result =
   match Patchbay_toml.validate_patch_id draft.patch_id with
   | Error reason -> Error reason
   | Ok id -> (
       match Patchbay_toml.parse_toml ~id draft.toml with
       | Error err -> Error (Patchbay_toml.parse_error_to_string err)
-      | Ok dock_draft ->
+      | Ok doc ->
           let stored, _ = scan_patches_dir ~config_root in
           Ok
-            {
-              dock_draft;
-              dock_others =
-                List.filter
-                  (fun (peer : Patchbay_toml.patch_doc) ->
-                    not (String.equal peer.id id))
-                  stored;
-              dock_is_admin =
-                (match caller with
-                 | Patchbay_toml.Operator -> true
-                 | Patchbay_toml.Keeper _ -> false);
-              dock_catalog = dock_catalog ~config ~access;
-            })
+            ( doc,
+              List.filter
+                (fun (peer : Patchbay_toml.patch_doc) ->
+                  not (String.equal peer.id id))
+                stored ))
+
+(* What a drop or a drag stands on: the draft as a patch, the stored patches
+   other than it, and what the caller may bind. *)
+let dock_ground ~(config : Workspace_utils.config)
+    ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller)
+    (draft : Graphql_patchbay_dock.draft) : (dock_ground, string) result =
+  Result.map
+    (fun (dock_draft, dock_others) ->
+      {
+        dock_draft;
+        dock_others;
+        dock_is_admin =
+          (match caller with
+           | Patchbay_toml.Operator -> true
+           | Patchbay_toml.Keeper _ -> false);
+        dock_catalog = dock_catalog ~config ~access;
+      })
+    (draft_among_stored ~config_root:(config_root_of config) draft)
+
+(* The draft as the screen draws a patch: its cards on their stages and its
+   cables routed between them. Nothing is stored. *)
+let view_draft ~(config : Workspace_utils.config)
+    (draft : Graphql_patchbay_dock.draft) : (patch_view, string) result =
+  let config_root = config_root_of config in
+  Result.map
+    (fun (doc, others) ->
+      let state, _ = load_engine_state ~config_root in
+      project_patch ~all_patches:(doc :: others) ~state
+        ~state_index:(index_engine_state state) doc)
+    (draft_among_stored ~config_root draft)
 
 let enabled_patches (patches : Patchbay_toml.patch_doc list) =
   List.filter (fun (patch : Patchbay_toml.patch_doc) -> patch.enabled) patches
@@ -2210,7 +2230,8 @@ let make_fields (type ctx)
        ctx ->
        ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
          string )
-       result) :
+       result)
+    ~(authorize_draft : ctx -> (Workspace_utils.config, string) result) :
     (ctx, unit) Schema.field list * (ctx, unit) Schema.field list =
   let member_status_typ =
     Schema.enum "PatchbayMemberStatus"
@@ -3136,6 +3157,44 @@ let make_fields (type ctx)
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                    dock_targets ~config ~access ~caller drag)))
   in
+  let draft_result_typ : (ctx, [ `PatchbayDraftResult ]) Schema.abstract_typ =
+    Schema.union "PatchbayDraftResult"
+  in
+  let draft_view_typ : (ctx, patch_view option) Schema.typ =
+    Schema.obj "PatchbayDraftView"
+      ~doc:"The unsaved document as a patch. It is not stored."
+      ~fields:
+        [ Schema.field "patch"
+            ~typ:(Schema.non_null patch_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (patch : patch_view) -> patch)
+        ]
+  in
+  let draft_as_view = Schema.add_type draft_result_typ draft_view_typ in
+  let draft_as_validation_failure =
+    Schema.add_type draft_result_typ patch_validation_failure_typ
+  in
+  let draft_field =
+    Schema.io_field "patchbayDraft"
+      ~doc:
+        "The editor's unsaved patch document as a patch, with its cards on \
+         their stages and its cables routed. Nothing is stored."
+      ~typ:(Schema.non_null draft_result_typ)
+      ~args:
+        Arg.
+          [ arg "patchId" ~typ:(non_null string)
+          ; arg "toml" ~typ:(non_null string)
+          ]
+      ~resolve:(fun info () patch_id toml ->
+        match authorize_draft info.ctx with
+        | Error msg -> Error msg
+        | Ok config ->
+            Ok
+              (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                   match view_draft ~config { patch_id; toml } with
+                   | Ok patch -> draft_as_view patch
+                   | Error reason -> draft_as_validation_failure reason)))
+  in
   let mutation_fields =
     [ Schema.io_field "savePatch"
         ~typ:(Schema.non_null save_patch_result_typ)
@@ -3285,4 +3344,4 @@ let make_fields (type ctx)
                     generate_cover_as_validation_failure reason))
     ]
   in
-  (query_field :: dock_fields, mutation_fields)
+  ((query_field :: dock_fields) @ [ draft_field ], mutation_fields)

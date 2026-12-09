@@ -70,6 +70,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "patchbay", Masc_domain.CanReadState)
   ; ("Query", "patchbayDock", Masc_domain.CanBroadcast)
   ; ("Query", "patchbayDockTargets", Masc_domain.CanBroadcast)
+  ; ("Query", "patchbayDraft", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
@@ -6233,6 +6234,10 @@ let patchbay_query_fields, patchbay_mutation_fields =
             patchbay_read_access_of_live live,
             patchbay_caller_of_live live ))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbayDockTargets"))
+    ~authorize_draft:(fun ctx ->
+      Result.map
+        (fun live -> live.workspace_config)
+        (authorize_entry ctx ~parent:"Query" ~field:"patchbayDraft"))
 
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test

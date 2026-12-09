@@ -39,9 +39,9 @@ let test_every_template_reads () =
   Alcotest.(check bool)
     "this build ships a template" true (shipped.templates <> [])
 
-(* Saving runs the checks a patch gets before it lands: id, authority, graph,
-   canonical round trip, and cycles with the other enabled patches. The saved
-   file reads back as the template. *)
+(* Saving runs the checks a patch gets before it lands: id, name, authority,
+   graph and a canonical round trip. The saved file reads back as the
+   template. *)
 let test_every_template_saves_as_a_patch () =
   List.iter
     (fun (template : Patchbay_toml.patch_doc) ->
@@ -51,7 +51,8 @@ let test_every_template_saves_as_a_patch () =
                ~caller:Patchbay_toml.Operator ~existing:None template
            with
           | Ok () -> ()
-          | Error detail ->
+          | Error (Patchbay_toml.Save_rejected detail)
+          | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
               Alcotest.failf "%s does not save: %s" template.id detail);
           let scan = Patchbay_toml.scan_dir ~config_root in
           List.iter

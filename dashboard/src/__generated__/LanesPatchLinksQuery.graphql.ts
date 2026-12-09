@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a89aa6cc5ac15b29e065db9647bd0951>>
+ * @generated SignedSource<<415befae6f466362613fe06b92592a9a>>
  * @lightSyntaxTransform
  */
 
@@ -24,6 +24,10 @@ export type LanesPatchLinksQuery$data = {
       readonly mounted: ReadonlyArray<string>;
       readonly name: string;
     }>;
+    readonly refusedPatches: ReadonlyArray<{
+      readonly idOrFile: string;
+      readonly reason: string;
+    }>;
   };
 };
 export type LanesPatchLinksQuery = {
@@ -46,6 +50,31 @@ var v0 = [
         "args": null,
         "kind": "ScalarField",
         "name": "aiCoverAvailable",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "PatchbayRefusedFile",
+        "kind": "LinkedField",
+        "name": "refusedPatches",
+        "plural": true,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "idOrFile",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "reason",
+            "storageKey": null
+          }
+        ],
         "storageKey": null
       },
       {
@@ -141,16 +170,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "6c82b30130cf42fc377d963876a0c61f",
+    "cacheID": "f0b50299014f27e4dda355ccdba97498",
     "id": null,
     "metadata": {},
     "name": "LanesPatchLinksQuery",
     "operationKind": "query",
-    "text": "query LanesPatchLinksQuery {\n  patchbay {\n    aiCoverAvailable\n    patches {\n      id\n      name\n      enabled\n      archetype\n      mounted\n      cables {\n        fromJack\n        toJack\n      }\n    }\n  }\n}\n"
+    "text": "query LanesPatchLinksQuery {\n  patchbay {\n    aiCoverAvailable\n    refusedPatches {\n      idOrFile\n      reason\n    }\n    patches {\n      id\n      name\n      enabled\n      archetype\n      mounted\n      cables {\n        fromJack\n        toJack\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "2c78e18fefd0e571c9bcad0b96466adf";
+(node as any).hash = "5b623fdeb25d50235d24f51f6d36080f";
 
 export default node;

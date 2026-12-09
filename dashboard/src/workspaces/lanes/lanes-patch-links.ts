@@ -13,7 +13,7 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type { LaneArchetype } from './lane-identity'
 import type { PatchReachFields } from './lane-patch-reach'
-import type { PatchbayPatch } from './patchbay-model'
+import type { PatchbayPatch, PatchbayRefusedFile } from './patchbay-model'
 import { getPatchbayEnvironment } from './patchbay-relay'
 
 /** A patch as a lane card names it. A whole `PatchbayPatch` from the rack is one too. */
@@ -21,6 +21,8 @@ export type LanePatchLink = Pick<PatchbayPatch, 'id' | 'name' | 'enabled' | 'arc
 
 export interface LanePatchLinks {
   readonly patches: readonly LanePatchLink[]
+  /** Patch files the server could not read, and the folder itself when it could not list it. */
+  readonly refused: readonly Pick<PatchbayRefusedFile, 'idOrFile' | 'reason'>[]
   readonly aiCoverAvailable: boolean
 }
 
@@ -28,6 +30,10 @@ const lanesPatchLinksQuery = graphql`
   query LanesPatchLinksQuery {
     patchbay {
       aiCoverAvailable
+      refusedPatches {
+        idOrFile
+        reason
+      }
       patches {
         id
         name
@@ -84,5 +90,6 @@ export async function readLanePatchLinks(signal: AbortSignal): Promise<Result<La
       cables: patch.cables.map((cable) => ({ fromJack: cable.fromJack, toJack: cable.toJack })),
     })
   }
-  return ok({ patches, aiCoverAvailable: res.value.patchbay.aiCoverAvailable })
+  const refused = res.value.patchbay.refusedPatches.map((file) => ({ idOrFile: file.idOrFile, reason: file.reason }))
+  return ok({ patches, refused, aiCoverAvailable: res.value.patchbay.aiCoverAvailable })
 }

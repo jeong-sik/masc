@@ -315,8 +315,8 @@ interface WorkflowsTabBoardState {
   readonly knownPatchbay: {
     readonly patches: readonly LanePatchLink[]
     readonly aiCoverAvailable: boolean
-    /** Why the last read of the patch list failed; null when it was read. */
-    readonly readError: string | null
+    /** What the last read of the patch list missed; null when it read every patch. */
+    readonly gap: PatchListGap | null
   }
   /** The card the page address asks for (`#/lanes?lane=<id>`); null when it asks for none. */
   readonly requestedLaneId: string | null
@@ -910,6 +910,18 @@ function lanesViewPath(view: LanesViewMode): string {
 }
 
 /** `?patch=` with nothing after it asks for no patch. */
+/**
+ * What a read of the patch list missed, so a card without chips never reads as touched by no patch:
+ * the whole list, or patch files the server refused (the folder itself when it could not list it).
+ */
+type PatchListGap =
+  | { readonly kind: 'unread'; readonly message: string }
+  | { readonly kind: 'refused'; readonly files: readonly string[] }
+
+function patchListGapOf(refused: readonly { readonly idOrFile: string; readonly reason: string }[]): PatchListGap | null {
+  return refused.length === 0 ? null : { kind: 'refused', files: refused.map((file) => `${file.idOrFile} (${file.reason})`) }
+}
+
 function nonEmptyQueryValue(query: Readonly<Record<string, string>>, key: string): string | null {
   const value = query[key]
   return value === undefined || value === '' ? null : value
@@ -990,8 +1002,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [knownPatchbay, setKnownPatchbay] = useState<{
     readonly patches: readonly LanePatchLink[]
     readonly aiCoverAvailable: boolean
-    readonly readError: string | null
-  }>({ patches: [], aiCoverAvailable: false, readError: null })
+    readonly gap: PatchListGap | null
+  }>({ patches: [], aiCoverAvailable: false, gap: null })
   const [knownPatchbayLoaded, setKnownPatchbayLoaded] = useState(false)
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiGeneratingLaneId, setAiGeneratingLaneId] = useState<string | null>(null)
@@ -1023,19 +1035,23 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         const res = await readLanePatchLinks(controller.signal)
         if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
         if (res.ok) {
-          setKnownPatchbay({ patches: res.value.patches, aiCoverAvailable: res.value.aiCoverAvailable, readError: null })
+          setKnownPatchbay({
+            patches: res.value.patches,
+            aiCoverAvailable: res.value.aiCoverAvailable,
+            gap: patchListGapOf(res.value.refused),
+          })
           setAiQuotaExhausted(isAiCoverQuotaExhausted())
         } else {
           // A failed read draws no chip at all, and the note says so: a card must not keep the chips
           // of an older read, nor read as touched by no patch.
-          const readError = res.error.message
-          setKnownPatchbay((prev) => ({ ...prev, patches: [], readError }))
+          const gap: PatchListGap = { kind: 'unread', message: res.error.message }
+          setKnownPatchbay((prev) => ({ ...prev, patches: [], gap }))
         }
         setKnownPatchbayLoaded(true)
       } catch (cause) {
         if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
-        const readError = cause instanceof Error ? cause.message : String(cause)
-        setKnownPatchbay((prev) => ({ ...prev, patches: [], readError }))
+        const gap: PatchListGap = { kind: 'unread', message: cause instanceof Error ? cause.message : String(cause) }
+        setKnownPatchbay((prev) => ({ ...prev, patches: [], gap }))
         setKnownPatchbayLoaded(true)
       }
     })()
@@ -1062,7 +1078,11 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   )
 
   const handlePatchbaySnapshotChange = useCallback((snap: PatchbaySnapshot) => {
-    setKnownPatchbay({ patches: snap.patches, aiCoverAvailable: Boolean(snap.aiCoverAvailable), readError: null })
+    setKnownPatchbay({
+      patches: snap.patches,
+      aiCoverAvailable: Boolean(snap.aiCoverAvailable),
+      gap: patchListGapOf(snap.refusedPatches),
+    })
     setKnownPatchbayLoaded(true)
     setAiQuotaExhausted(isAiCoverQuotaExhausted())
   }, [])
@@ -1254,7 +1274,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setExpandedTaskBuckets({})
     setExpandedSlimLanes({})
     setOpenHeadEditorId(null)
-    setKnownPatchbay({ patches: [], aiCoverAvailable: false, readError: null })
+    setKnownPatchbay({ patches: [], aiCoverAvailable: false, gap: null })
     setKnownPatchbayLoaded(false)
     setFocusedLaneId(null)
     setSettledLoad(null)
@@ -3252,9 +3272,11 @@ function WorkflowsTabBoard(
         </div>
       `}
 
-      ${knownPatchbay.readError !== null && html`
-        <div className="ap-error sev-warn" role="status" data-testid="lanes-patch-list-unread">
-          패치 목록을 읽지 못해 카드에 걸린 패치를 표시하지 않았어요: ${knownPatchbay.readError}
+      ${knownPatchbay.gap !== null && html`
+        <div className="ap-error sev-warn" role="status" data-testid="lanes-patch-list-gap" data-gap=${knownPatchbay.gap.kind}>
+          ${knownPatchbay.gap.kind === 'unread'
+            ? `패치 목록을 읽지 못해 카드에 걸린 패치를 표시하지 않았어요: ${knownPatchbay.gap.message}`
+            : `읽지 못한 패치 파일이 있어 그 패치는 카드에 나오지 않아요: ${knownPatchbay.gap.files.join(', ')}`}
         </div>
       `}
 

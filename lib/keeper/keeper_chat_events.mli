@@ -131,6 +131,22 @@ type native_tool =
 (** An official client's built-in tool observation. Missing provider identity
     stays absent. This is not a MASC tool execution receipt. *)
 
+type approval_settlement =
+  | Answered_approve
+  | Answered_deny
+  | Remembered_approve
+  | Remembered_deny
+  | Timed_out
+  | Displaced
+  | Cancelled
+  | Failed
+
+val approval_settlement_to_string : approval_settlement -> string
+val approval_settlement_of_string : string -> approval_settlement option
+(** Strict inverse of {!approval_settlement_to_string}; the journal decode
+    refuses any other spelling instead of reading it back as a settled
+    approval with an invented outcome. *)
+
 type keeper_chat_event =
   | Run_started of { run_id : string; thread_id : string }
   | Batch_bound of { operation_id : Keeper_chat_operation.Operation_id.t; execution_id : Keeper_chat_operation.Operation_id.t }
@@ -246,7 +262,7 @@ type keeper_chat_event =
   | Tool_approval_settled of
       { tool_call_id : string
       ; approval_id : string
-      ; outcome : string
+      ; outcome : approval_settlement
       }
       (** How the wait ended: the operator's answer, or that nobody gave one.
           Sent so a pane showing the prompt stops showing it, including on the

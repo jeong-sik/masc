@@ -264,6 +264,15 @@ let decode_attachment_fields fields =
     fields;
   let id = string_of_field_default ~default:"" !id in
   let data = string_of_field_default ~default:"" !data in
+  (* The type word must decode to a media kind. A missing or unknown word
+     drops this attachment (the same malformed-entry rule as a missing id
+     above) instead of fabricating a type the model-input dispatch would
+     then misclassify. *)
+  let att_type =
+    match !att_type with
+    | Some (`String raw) -> Attachment_store.media_kind_of_string raw
+    | Some _ | None -> None
+  in
   if String.equal id "" || String.equal data ""
   then None
   else (
@@ -271,9 +280,12 @@ let decode_attachment_fields fields =
       | Some (`Int i) when i >= 0 -> Some i
       | Some _ | None -> None
     in
+    match att_type with
+    | None -> None
+    | Some att_type ->
     Some
       { id
-      ; att_type = string_of_field_default ~default:"" !att_type
+      ; att_type
       ; name = string_of_field_default ~default:"" !name
       ; size = (match !size with Some (`Int i) -> i | Some _ | None -> 0)
       ; mime_type = string_of_field_default ~default:"" !mime_type

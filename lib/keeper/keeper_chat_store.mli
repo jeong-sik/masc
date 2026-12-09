@@ -21,7 +21,7 @@
 
 type attachment = Keeper_chat_types.attachment = {
   id : string;
-  att_type : string;
+  att_type : Attachment_store.media_kind;
   name : string;
   size : int;
   mime_type : string;

@@ -526,7 +526,7 @@ let test_attachment_blob_failure_does_not_commit_chat () =
     let result = K.append_user_message_once ~base_dir ~keeper_name:"blocked-image"
         ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
         ~content:"look"
-        ~attachments:[{K.id="blocked-att"; att_type="image"; name="image.png";
+        ~attachments:[{K.id="blocked-att"; att_type=Attachment_store.Image; name="image.png";
           size=19; mime_type="image/png"; data=png_b64; width=None; height=None}] () in
     Alcotest.(check bool) "unretained attachment cannot be committed" true (Result.is_error result);
     Alcotest.(check int) "no chat row points at missing bytes" 0
@@ -549,7 +549,7 @@ let test_attachment_dimensions_survive_the_reference_swap () =
       K.append_turn ~base_dir ~keeper_name
         ~user_content:"look"
         ~user_attachments:
-          [ { K.id = "att-1"; att_type = "image"; name = "dot.png"
+          [ { K.id = "att-1"; att_type = Attachment_store.Image; name = "dot.png"
             ; size = String.length png; mime_type = "image/png"
             ; data = Base64.encode_string png
             ; width = None; height = None } ]
@@ -623,19 +623,19 @@ let test_text_attachments_and_invalid_base64_preserved_in_tool_blob_store () =
       K.append_turn ~base_dir ~keeper_name
         ~user_content:"review these files"
         ~user_attachments:
-          [ { K.id = "att-txt"; att_type = "file"; name = "notes.txt"
+          [ { K.id = "att-txt"; att_type = Attachment_store.Document; name = "notes.txt"
             ; size = String.length txt_body; mime_type = "text/plain"
             ; data = Base64.encode_string txt_body
             ; width = None; height = None }
-          ; { K.id = "att-md"; att_type = "file"; name = "README.md"
+          ; { K.id = "att-md"; att_type = Attachment_store.Document; name = "README.md"
             ; size = String.length md_body; mime_type = "text/markdown"
             ; data = md_body
             ; width = None; height = None }
-          ; { K.id = "att-json"; att_type = "file"; name = "payload.json"
+          ; { K.id = "att-json"; att_type = Attachment_store.Document; name = "payload.json"
             ; size = String.length json_body; mime_type = "application/json"
             ; data = Base64.encode_string json_body
             ; width = None; height = None }
-          ; { K.id = "att-bad-b64"; att_type = "file"; name = "corrupt.txt"
+          ; { K.id = "att-bad-b64"; att_type = Attachment_store.Document; name = "corrupt.txt"
             ; size = String.length malformed_b64; mime_type = "text/plain"
             ; data = malformed_b64
             ; width = None; height = None }
@@ -1019,7 +1019,7 @@ let test_append_turn_redacts_projected_secrets () =
         ~user_content:("use " ^ env_secret)
         ~user_attachments:
           [ { K.id = "att-1";
-              att_type = "text";
+              att_type = Attachment_store.Document;
               name = "secret.txt";
               size = String.length file_secret;
               mime_type = "text/plain";

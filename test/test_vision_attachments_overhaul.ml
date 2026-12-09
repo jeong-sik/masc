@@ -1040,7 +1040,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
     ~user_content:"check this image"
     ~user_attachments:
       [ { Keeper_chat_store.id = "raw-upload"
-        ; att_type = "image"
+        ; att_type = Attachment_store.Image
         ; name = "diagram.png"
         ; size = String.length sample_png
         ; mime_type = "image/png"

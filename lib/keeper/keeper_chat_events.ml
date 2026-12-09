@@ -108,6 +108,45 @@ type native_tool =
   ; tool_call_name : string option
   }
 
+type approval_settlement =
+  | Answered_approve
+  | Answered_deny
+  | Remembered_approve
+  | Remembered_deny
+  | Timed_out
+  | Displaced
+  | Cancelled
+  | Failed
+
+let approval_settlement_to_string = function
+  | Answered_approve -> "approve"
+  | Answered_deny -> "deny"
+  | Remembered_approve -> "remembered_approve"
+  | Remembered_deny -> "remembered_deny"
+  | Timed_out -> "timed_out"
+  | Displaced -> "displaced"
+  | Cancelled -> "cancelled"
+  | Failed -> "failed"
+
+let all_approval_settlements =
+  [ Answered_approve
+  ; Answered_deny
+  ; Remembered_approve
+  ; Remembered_deny
+  ; Timed_out
+  ; Displaced
+  ; Cancelled
+  ; Failed
+  ]
+
+let approval_settlement_of_string str =
+  List.find_map
+    (fun settlement ->
+       if String.equal str (approval_settlement_to_string settlement)
+       then Some settlement
+       else None)
+    all_approval_settlements
+
 type keeper_chat_event =
   | Run_started of { run_id : string; thread_id : string }
   | Batch_bound of { operation_id : Keeper_chat_operation.Operation_id.t; execution_id : Keeper_chat_operation.Operation_id.t }
@@ -194,7 +233,7 @@ type keeper_chat_event =
   | Tool_approval_settled of
       { tool_call_id : string
       ; approval_id : string
-      ; outcome : string
+      ; outcome : approval_settlement
       }
   | Tool_result_ready of
       { occurrence : tool_stream_occurrence

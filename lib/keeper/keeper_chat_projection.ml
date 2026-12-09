@@ -326,17 +326,20 @@ let attachment_json ?base_dir (att : attachment) : Yojson.Safe.t =
      | Ok None | Error _ ->
        let url = Attachment_store.url_of_id att_id in
        let kind =
-         let t = String.lowercase_ascii (String.trim att.att_type) in
-         if t = "image" || t = "audio" || t = "document" then t
-         else if String.starts_with ~prefix:"image/" (String.lowercase_ascii att.mime_type) then "image"
-         else if String.starts_with ~prefix:"audio/" (String.lowercase_ascii att.mime_type) then "audio"
-         else "document"
+         match att.att_type with
+         | Attachment_store.Image -> "image"
+         | Attachment_store.Audio -> "audio"
+         | Attachment_store.Document -> "document"
+         | Attachment_store.Video ->
+           if String.starts_with ~prefix:"image/" (String.lowercase_ascii att.mime_type) then "image"
+           else if String.starts_with ~prefix:"audio/" (String.lowercase_ascii att.mime_type) then "audio"
+           else "document"
        in
        `Assoc
          ([ "id", `String att_id
           ; "attachment_id", `String att_id
           ; "url", `String url
-          ; "type", `String att.att_type
+          ; "type", `String (Attachment_store.media_kind_to_string att.att_type)
           ; "kind", `String kind
           ; "name", `String att.name
           ; "filename", (if String.trim att.name = "" then `Null else `String att.name)
@@ -355,8 +358,8 @@ let attachment_json ?base_dir (att : attachment) : Yojson.Safe.t =
       ([ "id", `String att_id
        ; "attachment_id", `String att_id
        ; "url", `String url
-       ; "type", `String att.att_type
-       ; "kind", `String (if att.att_type = "" then "document" else att.att_type)
+       ; "type", `String (Attachment_store.media_kind_to_string att.att_type)
+       ; "kind", `String (Attachment_store.media_kind_to_string att.att_type)
        ; "name", `String att.name
        ; "filename", (if String.trim att.name = "" then `Null else `String att.name)
        ; "size", `Int att.size
@@ -370,7 +373,7 @@ let attachment_json ?base_dir (att : attachment) : Yojson.Safe.t =
   | _, None ->
     `Assoc
       ([ "id", `String att.id
-       ; "type", `String att.att_type
+       ; "type", `String (Attachment_store.media_kind_to_string att.att_type)
        ; "name", `String att.name
        ; "size", `Int att.size
        ; "mime_type", `String att.mime_type

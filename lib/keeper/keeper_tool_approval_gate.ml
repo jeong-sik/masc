@@ -90,14 +90,22 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
              Eio.Cancel.protect (fun () ->
                publish
                  (Keeper_chat_events.Tool_approval_settled
-                    { tool_call_id; approval_id; outcome = "cancelled" }));
+                    {
+                      tool_call_id;
+                      approval_id;
+                      outcome = Keeper_chat_events.Cancelled;
+                    }));
              Printexc.raise_with_backtrace exn backtrace
            | exn ->
              let backtrace = Printexc.get_raw_backtrace () in
              Eio.Cancel.protect (fun () ->
                publish
                  (Keeper_chat_events.Tool_approval_settled
-                    { tool_call_id; approval_id; outcome = "failed" }));
+                    {
+                      tool_call_id;
+                      approval_id;
+                      outcome = Keeper_chat_events.Failed;
+                    }));
              Printexc.raise_with_backtrace exn backtrace);
           ( (match remembered with
              | Registry.Approve -> Agent_core.Hooks.Approved
@@ -105,7 +113,9 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
           , (* Set apart from a live answer on the stream, so a reader can
                tell "the operator just answered" from "the operator already
                answered this call". *)
-            "remembered_" ^ Registry.decision_to_string remembered )
+            (match remembered with
+             | Registry.Approve -> Keeper_chat_events.Remembered_approve
+             | Registry.Deny -> Keeper_chat_events.Remembered_deny) )
       | None -> (
           let published_requested = ref false in
           let outcome =
@@ -137,7 +147,11 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
                 Eio.Cancel.protect (fun () ->
                   publish
                     (Keeper_chat_events.Tool_approval_settled
-                       { tool_call_id; approval_id; outcome = "cancelled" }));
+                       {
+                         tool_call_id;
+                         approval_id;
+                         outcome = Keeper_chat_events.Cancelled;
+                       }));
               Printexc.raise_with_backtrace exn backtrace
             | exn ->
               let backtrace = Printexc.get_raw_backtrace () in
@@ -145,20 +159,25 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
                 Eio.Cancel.protect (fun () ->
                   publish
                     (Keeper_chat_events.Tool_approval_settled
-                       { tool_call_id; approval_id; outcome = "failed" }));
+                       {
+                         tool_call_id;
+                         approval_id;
+                         outcome = Keeper_chat_events.Failed;
+                       }));
               Printexc.raise_with_backtrace exn backtrace
           in
           match outcome with
           | Registry.Answered Registry.Approve ->
-              (Agent_core.Hooks.Approved, Registry.decision_to_string Registry.Approve)
+              (Agent_core.Hooks.Approved, Keeper_chat_events.Answered_approve)
           | Registry.Answered Registry.Deny ->
-              (Agent_core.Hooks.Denied, Registry.decision_to_string Registry.Deny)
+              (Agent_core.Hooks.Denied, Keeper_chat_events.Answered_deny)
           | Registry.Timed_out ->
-              (Agent_core.Hooks.Timed_out, "timed_out")
+              (Agent_core.Hooks.Timed_out, Keeper_chat_events.Timed_out)
           (* Two waits claimed one call id, so neither answer can be trusted to be
              about this call. Denying is the conservative reading: the call the
              operator saw is not provably the call about to run. *)
-          | Registry.Displaced -> (Agent_core.Hooks.Denied, "displaced"))
+          | Registry.Displaced ->
+            (Agent_core.Hooks.Denied, Keeper_chat_events.Displaced))
     in
     (* Sent on every path, including the ones where nobody answered, so a pane
        showing the prompt stops showing it. Protect from ambient cancellation

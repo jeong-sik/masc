@@ -73,7 +73,11 @@ let event_labels events =
        | Events.Tool_approval_settled { tool_call_id; approval_id; outcome } ->
            check (option string) "the answer names the published approval"
              (Some approval_id) (Hashtbl.find_opt requested tool_call_id);
-           Some (Printf.sprintf "settled(%s,%s)" tool_call_id outcome)
+           Some
+             (Printf.sprintf
+                "settled(%s,%s)"
+                tool_call_id
+                (Events.approval_settlement_to_string outcome))
        | _ -> None)
 
 (* ── the hook half ────────────────────────────────────────────────── *)

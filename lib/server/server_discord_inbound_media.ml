@@ -117,7 +117,7 @@ let resolve_impl ~persist_bytes ~max_bytes ~is_bound ~fetch_original ~fetch_byte
         persist ~id ~name ~mime_type ~bytes ~width ~height
         |> Result.map_error (fun _ -> Download_failed)
       | None ->
-        Ok ({ Keeper_chat_store.id; att_type = "image"; name; size; mime_type;
+        Ok ({ Keeper_chat_store.id; att_type = Attachment_store.Image; name; size; mime_type;
               data = Base64.encode_exn bytes; width; height }
             : Keeper_chat_store.attachment)
     in
@@ -197,7 +197,7 @@ let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.
          | Ok meta ->
            Ok
              ({ Keeper_chat_store.id = meta.id
-              ; att_type = Attachment_store.media_kind_to_string meta.kind
+              ; att_type = meta.kind
               ; name = Option.value meta.filename ~default:name
               ; size = meta.bytes
               ; mime_type = meta.mime_type

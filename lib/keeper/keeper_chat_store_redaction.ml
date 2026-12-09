@@ -46,7 +46,7 @@ let attachment_of_meta ~(fallback_name : string) (meta : Attachment_store.meta) 
       if String.trim fallback_name <> "" then fallback_name else meta.id
   in
   { id = meta.id
-  ; att_type = Attachment_store.media_kind_to_string meta.kind
+  ; att_type = meta.kind
   ; name
   ; size = meta.bytes
   ; mime_type = meta.mime_type

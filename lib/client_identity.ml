@@ -53,12 +53,20 @@ let normalize_channel_label s =
   let normalized = String.trim s |> String.lowercase_ascii in
   if String.equal normalized "" then "unknown" else normalized
 
+let channel_of_string_opt s =
+  let normalized = String.trim s |> String.lowercase_ascii in
+  if String.equal normalized "" then None
+  else
+    Some
+      (match normalized with
+       | "api" -> Api
+       | "internal" -> Internal
+       | other -> External other)
+
 let channel_of_string s =
-  match normalize_channel_label s with
-  | "api" -> Api
-  | "internal" -> Internal
-  | "unknown" -> External "unknown"
-  | other -> External other
+  match channel_of_string_opt s with
+  | Some channel -> channel
+  | None -> External "unknown"
 
 let string_of_channel = function
   | Api -> "api"
@@ -82,7 +90,10 @@ let channel_of_yojson = function
   | `String "Signal" | `String "signal" -> Ok (External "signal")
   | `String "Webchat" | `String "webchat" ->
       Ok (External "webchat")
-  | `String s -> Ok (channel_of_string s)
+  | `String s ->
+      (match channel_of_string_opt s with
+       | Some channel -> Ok channel
+       | None -> Error "blank channel")
   | `List [ `String "External"; `String s ] ->
       Ok (External (normalize_channel_label s))
   | `List [ `String "Unknown"; `String s ] ->
@@ -193,8 +204,9 @@ let from_mcp_params params =
     | Some n -> (n, `Supplied)
     | None -> (fallback_agent_name session_key, `System_fallback)
   in
-  let channel = match get_opt "_channel" with
-    | Some c -> Some (channel_of_string c)
+  let channel =
+    match get_opt "_channel" with
+    | Some c -> channel_of_string_opt c
     | None -> None
   in
   let user_id = get_opt "_user_id" in

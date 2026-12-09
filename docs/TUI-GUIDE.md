@@ -689,8 +689,9 @@ Keeper via `n` on **4 Keepers** (or the `4 Keepers & Companies` tab in
 Settings `,`), you can set `keeper.group` directly in the creation form.
 In every one of these places the id has to name an existing group file; any
 other value is refused with `group '<id>' has no group file; create the
-group first`. The TUI has no group editor: write the file, or use the group
-editor of the dashboard **Lanes → Patchbay** tab.
+group first`. The TUI has no group editor: write the file, or use the
+dashboard **Keepers** tab, which creates the group when a Keeper is assigned
+to a new id and edits it from the group chip's **설정**.
 
 - The server trims group names and sends `null` for an absent or blank
   `keeper.group`. In the TUI fleet list, Keepers without an explicit group

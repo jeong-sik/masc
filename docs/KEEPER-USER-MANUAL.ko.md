@@ -417,8 +417,9 @@ group = "platform"   # 선택 항목. `groups/platform.toml` 이 있어야 한�
 그룹 id 입니다. 그룹 하나는 `.masc/config/groups/<id>.toml` 파일 하나이고, id 는
 파일 이름입니다. 서버는 그룹 파일이 있는 id 만 저장합니다. 파일이 없는 id 를
 저장하려 하면 `group 'platform' has no group file; create the group first`
-로 거절합니다. 그러니 먼저 그룹 파일을 만드세요. 대시보드 **Lanes → 패치베이**의
-그룹 편집이 파일을 쓰고, TOML 을 직접 써도 됩니다.
+로 거절합니다. 대시보드 **Keepers** 탭에서 Keeper 의 그룹에 아직 없는 id 를 적으면
+그룹 파일이 만들어져요. 그룹 칩의 **설정**에서 이름·설명·지시문·Goal 을 고쳐요.
+TOML 을 직접 써도 됩니다.
 
 서버는 앞뒤 공백을 제거하고, 값이 없거나 공백뿐이면 `null` 을 보냅니다. 이름이
 있는 그룹은 알파벳순으로 정렬되고 그룹이 없는 Keeper 는 마지막에 표시됩니다.

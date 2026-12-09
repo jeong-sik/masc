@@ -284,7 +284,12 @@ let groups_dir ~config_root = Filename.concat config_root "groups"
 let group_file_path ~config_root ~id =
   Filename.concat (groups_dir ~config_root) (FC.slug_to_string id ^ ".toml")
 
-let load_one ~config_root ~id =
+(* The bytes of one group file, read the way every reader of a group reads
+   them: [Ok None] only when nothing is at the path, [Error] for anything
+   that is not a regular file or cannot be read. A caller that also needs the
+   text (its revision, the file it replaces) reads here and parses with
+   {!parse_toml}, so its values and its text come from one read. *)
+let read_one ~config_root ~id =
   let path = group_file_path ~config_root ~id in
   match Unix.lstat path with
   | exception Unix.Unix_error (code, _, _) ->
@@ -316,10 +321,16 @@ let load_one ~config_root ~id =
                      (Printf.sprintf "stat %s: %s" path
                         (Unix.error_message code)))
             | _ -> Error (Io_error msg))
-        | content -> (
-            match parse_toml ~id content with
-            | Ok group -> Ok (Some group)
-            | Error _ as err -> err))
+        | content -> Ok (Some content))
+
+let load_one ~config_root ~id =
+  match read_one ~config_root ~id with
+  | Ok None -> Ok None
+  | Ok (Some content) -> (
+      match parse_toml ~id content with
+      | Ok group -> Ok (Some group)
+      | Error _ as err -> err)
+  | Error _ as err -> err
 
 (* [resolve_membership] stays the one judge of the five states. This reads
    the one file the reference can name into the table that judge takes: a

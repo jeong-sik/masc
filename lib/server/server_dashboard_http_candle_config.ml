@@ -475,6 +475,7 @@ type config_target =
   | Target_runtime
   | Target_keeper of string
   | Target_keeper_create
+  | Target_group of string
 
 type config_category =
   | Cat_runtime_providers
@@ -1069,7 +1070,10 @@ let parse_target ~target ~keeper =
       if String.equal t "" then None else Some t
   in
   match trim_opt target, trim_opt keeper with
-  | None, _ -> Error ("target", "target query parameter is required (runtime | keeper:<name> | keeper_create)")
+  | None, _ ->
+    Error
+      ( "target"
+      , "target query parameter is required (runtime | keeper:<name> | keeper_create | group:<id>)" )
   | Some "runtime", None -> Ok Target_runtime
   | Some "runtime", Some _ -> Error ("keeper", "keeper parameter is not valid for target=runtime")
   | Some "keeper_create", None -> Ok Target_keeper_create
@@ -1087,11 +1091,19 @@ let parse_target ~target ~keeper =
     if Keeper_config.validate_name name
     then Ok (Target_keeper name)
     else Error ("target", Printf.sprintf "invalid keeper name %S" name)
+  | Some raw, None when String.starts_with ~prefix:"group:" raw ->
+    let id = String.sub raw 6 (String.length raw - 6) |> String.trim in
+    (match Patchbay_first_class.validate_slug id with
+     | Ok _ -> Ok (Target_group id)
+     | Error reason ->
+       Error ("target", Printf.sprintf "invalid group id %S: %s" id reason))
+  | Some raw, Some _ when String.starts_with ~prefix:"group:" raw ->
+    Error ("keeper", "keeper parameter is not valid for target=group")
   | Some raw, _ ->
     Error
       ( "target"
       , Printf.sprintf
-          "unknown target %S; expected runtime, keeper:<name>, or keeper_create"
+          "unknown target %S; expected runtime, keeper:<name>, keeper_create, or group:<id>"
           raw )
 ;;
 
@@ -2335,9 +2347,118 @@ let keeper_schema_json ~now ~base_path ~is_create ~keeper_name_opt =
     Ok (Env.ok ~now data)
 ;;
 
+(* A group file is edited by its [[group]] header. One written with dotted keys
+   or as an inline table has no header: the editor would open a second
+   definition of the table, which TOML 1.0 forbids, and a removal would find
+   no key and change nothing. The schema reports such a file as read-only and
+   the patch refuses it by name. *)
+let group_file_has_header text =
+  String.split_on_char '\n' text |> List.exists (Toml_line_editor.is_table ~path:"group")
+;;
+
+(* RFC keeper-group D6: a group is read and edited through the same schema and
+   PATCH path as a Keeper. The fields are the keys of the one group file that
+   the Keeper prompt and the Patchbay load, so what is edited here is what they
+   read. The file is read once, by the reader every group goes through, so the
+   values and the revision the patch compares against are one state, and a
+   file that reader refuses (a link, a directory, an unreadable file) is
+   refused here too. *)
+let group_schema_json ~now ~base_path ~id =
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let not_found () =
+    error_result Env.Not_found (Printf.sprintf "group config %s not found" id)
+  in
+  match Patchbay_first_class.validate_slug id with
+  | Error _ -> not_found ()
+  | Ok gid -> (
+      match Keeper_group_config.read_one ~config_root ~id:gid with
+      | Ok None -> not_found ()
+      | Error err ->
+        error_result
+          Env.Store_unavailable
+          (Printf.sprintf
+             "group config %s read failed: %s"
+             id
+             (Keeper_group_config.read_error_to_string err))
+      | Ok (Some raw) -> (
+          match Keeper_group_config.parse_toml ~id:gid raw with
+          | Error err ->
+            error_result
+              Env.Validation_failed
+              (Printf.sprintf
+                 "group config %s parse failed: %s"
+                 id
+                 (Keeper_group_config.read_error_to_string err))
+          | Ok group ->
+            (* A key the file holds is this workspace's own; one it leaves out
+               is the reader's default, as an absent key of a Keeper file is. *)
+            let present full_key =
+              match Keeper_toml_loader.parse_toml raw with
+              | Error _ -> false
+              | Ok doc -> Option.is_some (List.assoc_opt full_key doc)
+            in
+            let writable = group_file_has_header raw in
+            let field ~key ~kind ~description ~current_value =
+              let full_key = "group." ^ key in
+              `Assoc
+                ([ "table", `String "group"
+                 ; "key", `String key
+                 ; "full_key", `String full_key
+                 ; "current_value", current_value
+                 ; "default_value", `Null
+                 ; "provenance"
+                 , `String
+                     (provenance_to_string
+                        (if present full_key then Prov_project else Prov_default))
+                 ; "reload_scope", `String (reload_scope_to_string Next_turn)
+                 ; "secret", `Bool false
+                 ; "writable", `Bool writable
+                 ; "description", `String description
+                 ]
+                @ Config_field_kind.wire_members kind)
+            in
+            let fields =
+              [ field ~key:"name" ~kind:Config_field_kind.Line
+                  ~description:"Group name, shown wherever the group is listed"
+                  ~current_value:(`String group.Keeper_group_config.name)
+              ; field ~key:"description" ~kind:Config_field_kind.Text
+                  ~description:"What the group is for, in one line"
+                  ~current_value:(`String group.Keeper_group_config.description)
+              ; field ~key:"instructions" ~kind:Config_field_kind.Text
+                  ~description:
+                    "Instructions shared by every Keeper of the group. They follow each Keeper's own instructions in the system prompt"
+                  ~current_value:(`String group.Keeper_group_config.instructions)
+              ; field ~key:"goals" ~kind:Config_field_kind.String_list
+                  ~description:"Goal ids the group works on"
+                  ~current_value:
+                    (`List
+                       (List.map
+                          (fun goal -> `String goal)
+                          group.Keeper_group_config.goals))
+              ]
+            in
+            let categories =
+              [ `Assoc
+                  [ "id", `String (config_category_to_string Cat_keepers_autonomy)
+                  ; "title", `String (config_category_title Cat_keepers_autonomy)
+                  ; "field_count", `Int (List.length fields)
+                  ; "fields", `List fields
+                  ] ]
+            in
+            Ok
+              (Env.ok ~now
+                 (`Assoc
+                    [ "target", `String ("group:" ^ id)
+                    ; "file_exists", `Bool true
+                    ; "file_sha256", `String (Env.sha256_hex raw)
+                    ; "categories", `List categories
+                    ]))))
+;;
+
 let config_schema_json ?(now = Time_compat.now ()) ~base_path ~target () =
   match target with
   | Target_runtime -> runtime_schema_json ~now ~base_path
+  | Target_group id -> group_schema_json ~now ~base_path ~id
   | Target_keeper name ->
     keeper_schema_json ~now ~base_path ~is_create:false ~keeper_name_opt:(Some name)
   | Target_keeper_create ->
@@ -2520,7 +2641,7 @@ let parse_target_json fields =
           Error
             ( "keeper_name"
             , "valid keeper_name is required when target is keeper_create" ))
-     | Ok ((Target_runtime | Target_keeper _) as t) -> Ok (t, None)
+     | Ok ((Target_runtime | Target_keeper _ | Target_group _) as t) -> Ok (t, None)
      | Error err -> Error err)
   | Some (`Assoc tfields) ->
     (match List.assoc_opt "kind" tfields with
@@ -2543,7 +2664,7 @@ let apply_patch_op ~target text op =
   let closed = Result.map_error Toml_line_editor.refusal_message in
   let edit_string ~table ~key ~value =
     match target with
-    | Target_runtime ->
+    | Target_runtime | Target_group _ ->
       closed (Toml_line_editor.edit_table_scalar text ~path:table ~key ~value)
     | Target_keeper _ | Target_keeper_create ->
       (match Toml_line_editor.key_path_of_line (table ^ " = true") with
@@ -2553,6 +2674,14 @@ let apply_patch_op ~target text op =
            ~value:(Option.map (fun s -> Toml_line_editor.String s) value)
          |> Result.map_error Toml_line_editor.nested_edit_error_message)
   in
+  (* A group file without its [[group]] header cannot be edited by the editors
+     below. It is refused before any op is applied, so no op of the request
+     runs and the file is left as it is. *)
+  match target with
+  | Target_group _ when not (group_file_has_header text) ->
+    Error
+      "the group file is written without a [group] header, so it cannot be edited here; rewrite it with a [group] header"
+  | Target_runtime | Target_keeper _ | Target_keeper_create | Target_group _ ->
   match op with
   | Op_remove { table; key } ->
     if String.equal table ""
@@ -2591,6 +2720,9 @@ let reload_scope_for_ops ?known_provider_ids ~target ops =
             | Some (_ : Registry.setting) -> Restart_required
             | None ->
               classify_runtime_key_reload_scope ?known_provider_ids full_key)
+         | Target_group _ ->
+           (* A group file is read again when a member's next system prompt is built. *)
+           Next_turn
          | Target_keeper _ | Target_keeper_create ->
            (match key with
             | "voice_always_allow" -> Hot_reload
@@ -2611,7 +2743,7 @@ let reload_scope_for_ops ?known_provider_ids ~target ops =
    predicate resolves it the same way. *)
 let patch_stores_group ~target file_ops =
   match target with
-  | Target_runtime -> false
+  | Target_runtime | Target_group _ -> false
   | Target_keeper_create -> true
   | Target_keeper _ ->
       List.exists
@@ -2622,14 +2754,42 @@ let patch_stores_group ~target file_ops =
         file_ops
 ;;
 
+(* RFC keeper-group D6: the patched text has to be a group file the one reader
+   accepts, and its goals have to exist, exactly as a group saved through
+   GraphQL is checked. A refusal here leaves the file as it was. *)
+let validate_patched_group ~config ~id ~after_text =
+  match Patchbay_first_class.validate_slug id with
+  | Error reason -> Error ("invalid group id: " ^ reason)
+  | Ok gid -> (
+      match Keeper_group_config.parse_toml ~id:gid after_text with
+      | Error err ->
+        Error
+          (Printf.sprintf
+             "group config parse failed: %s"
+             (Keeper_group_config.read_error_to_string err))
+      | Ok group -> (
+          match Graphql_patchbay.check_group_goals ~config group.goals with
+          | Graphql_patchbay.Group_goals_exist -> Ok []
+          | Graphql_patchbay.Group_goals_missing missing ->
+            Error
+              (Printf.sprintf
+                 "[group].goals names goal ids that do not exist: %s"
+                 (String.concat ", " missing))
+          | Graphql_patchbay.Group_goals_unverifiable err ->
+            Error
+              (Printf.sprintf
+                 "cannot verify [group].goals: %s"
+                 (Goal_store.unavailable_to_string err))))
+
 let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
-    ~config_root ~stores_group =
+    ~config ~config_root ~stores_group =
   (* Step 1: Parse TOML 1.0 syntax strictly with Otoml *)
   match Otoml.Parser.from_string after_text with
   | exception Otoml.Parse_error (_, msg) ->
     Error ("patched TOML failed to parse: " ^ msg)
   | _ ->
     (match target with
+     | Target_group id -> validate_patched_group ~config ~id ~after_text
      | Target_runtime ->
        (match Keeper_runtime_config.validate_source_text after_text with
         | Error msg -> Error ("runtime config validation failed: " ^ msg)
@@ -2808,7 +2968,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
           if mutates_name
           then Error ("changes", "keeper.name is immutable for existing keepers")
           else Ok ()
-        | Target_runtime | Target_keeper_create -> Ok ()
+        | Target_runtime | Target_keeper_create | Target_group _ -> Ok ()
       in
       Ok (target, create_name_opt, expected_sha256, dry_run, ops)
     in
@@ -2828,6 +2988,13 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
            ( Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name
            , Printf.sprintf "keepers/%s.toml" name
            , Some name )
+        | Target_group id ->
+          let config_root =
+            Config_dir_resolver.config_root_path_for_base_path ~base_path
+          in
+          ( Filename.concat (Keeper_group_config.groups_dir ~config_root) (id ^ ".toml")
+          , Printf.sprintf "groups/%s.toml" id
+          , None )
        in
        let run_patch () =
          let exists = Sys.file_exists target_path in
@@ -2847,7 +3014,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                  Printf.sprintf "[keeper]\nname = \"%s\"\n" (Toml_line_editor.escape_string name)
                in
                Ok ("", template)
-             | Target_keeper _, false ->
+             | (Target_keeper _ | Target_group _), false ->
                error_result Env.Not_found (Printf.sprintf "%s does not exist" target_label)
              | Target_runtime, false -> Ok ("", "")
              | _, true ->
@@ -2895,7 +3062,8 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                  match target, expected_keeper_name with
                  | (Target_keeper _ | Target_keeper_create), Some keeper_name ->
                    List.partition (is_keeper_assignment_op ~keeper_name) ops
-                 | Target_runtime, _ | (Target_keeper _ | Target_keeper_create), None ->
+                 | Target_runtime, _ | Target_group _, _
+                 | (Target_keeper _ | Target_keeper_create), None ->
                    [], ops
                in
                let assignment_target_res =
@@ -3001,6 +3169,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                        ~expected_keeper_name
                        ~after_text
                        ~target_path
+                       ~config
                        ~config_root:
                          (Config_dir_resolver.config_root_path_for_base_path
                             ~base_path)
@@ -3044,7 +3213,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                      match target with
                      | Target_runtime ->
                        Some (collect_provider_ids_union [ disk_preimage; after_text ])
-                     | Target_keeper _ | Target_keeper_create -> None
+                     | Target_keeper _ | Target_keeper_create | Target_group _ -> None
                    in
                    let r_scope =
                      reload_scope_for_ops ?known_provider_ids ~target ops
@@ -3119,7 +3288,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                                      Env.Store_unavailable
                                      ("runtime config commit failed: "
                                       ^ Fs_compat.atomic_replace_failure_to_string failure))
-                              | Target_keeper _ | Target_keeper_create ->
+                              (* A group file takes the Keeper file's path here:
+                                 snapshot, atomic replace, rollback on a later
+                                 failure. *)
+                              | Target_keeper _ | Target_keeper_create | Target_group _ ->
                                 let should_write_keeper =
                                   file_ops <> [] || target = Target_keeper_create
                                 in
@@ -3218,7 +3390,8 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                                (match target with
                                 | Target_keeper _ | Target_keeper_create when file_changed ->
                                   Keeper_row_broadcast.roster_changed ()
-                                | Target_runtime | Target_keeper _ | Target_keeper_create -> ());
+                                | Target_runtime | Target_keeper _ | Target_keeper_create
+                                | Target_group _ -> ());
                                Audit_log.log_action
                                  config
                                  ~agent_id:
@@ -3279,7 +3452,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                  error_result
                    Env.Store_unavailable
                    ("runtime config lock failed: " ^ detail)))
-         | Target_keeper _ | Target_keeper_create ->
+         | Target_keeper _ | Target_keeper_create | Target_group _ ->
            let lock_dir = Config_dir_resolver.locks_dir ~base_path in
            (match Fs_compat.mkdir_p lock_dir with
             | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn

@@ -30,6 +30,18 @@ val with_lane_cover_generator_for_test :
 (** Temporarily override the process-level lane cover image generator while
     executing a callback, restoring the previous override via [Fun.protect]. *)
 
+type group_goal_check =
+  | Group_goals_exist
+  | Group_goals_missing of string list
+  | Group_goals_unverifiable of Goal_store.unavailable
+
+val check_group_goals : config:Workspace_utils.config -> string list -> group_goal_check
+(** RFC keeper-group-is-a-config-file-that-names-its-goals D4, for every write
+    that stores a group's [goals]. [Group_goals_missing] lists the ids the Goal
+    store does not hold. [Group_goals_unverifiable] says the store could not be
+    read, so nothing can show the ids exist. A list that names no goal reads
+    nothing. *)
+
 val make_fields :
   authorize_read:
     ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->

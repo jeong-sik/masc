@@ -1004,6 +1004,17 @@ let with_mcp_workspace publication use =
        let keepers = [ operator_keeper; member_keeper; admin_keeper ] in
        List.iter
          (fun name ->
+            (* A keeper nothing declares is not configured (#36066, audit F386):
+               the profile loader answers [Declaration_not_found] before any
+               meta snapshot is read, so a keeper-memory resource read fails
+               with "Keeper readership metadata unavailable" instead of
+               exercising the readership gate this suite is here to measure.
+               A running server declares each Keeper under the one path
+               [Config_dir_resolver] spells; the fixture does the same. *)
+            Masc_test_deps.declare_fixture_keeper
+              ~base_path:workspace
+              ~sandbox_profile:(Some (Masc_test_deps.fixture_sandbox_profile ()))
+              name;
             let meta = keeper_meta name in
             (match Masc.Keeper_meta_store.replace_snapshot config meta with
              | Ok () -> ()

@@ -1375,9 +1375,9 @@ let handle_goal_transition ~actor ~tool_name ~start_time (ctx : context) args =
   | Error error -> expected_workspace_refusal ~tool_name ~start_time error
 ;;
 
-(* The completed phase and its audit intent share the Goal write: the store
-   asks for [effects] only when it writes the Goal, and a confirmation writes
-   it only to move the phase. The outbox is drained before returning, also for
+(* The completed phase and its audit intent share the Goal write: [effects]
+   names the row only when the confirmation moves the phase, so a repeated
+   confirmation adds none. The outbox is drained before returning, also for
    a repeated confirmation that finds the Goal already completed, so an event
    the ledger refused earlier is delivered then. [effect_delivery] in the
    answer says what that drain did. *)

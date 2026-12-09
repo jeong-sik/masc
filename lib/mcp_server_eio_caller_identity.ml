@@ -54,17 +54,27 @@ let direct_call_block_message name =
     "Tool '%s' is hidden from the default tool surface and not callable directly."
     name
 
-(* Who a credential acts for when a Goal row names the caller. Unlike
-   [resolve_owner_keeper_identity], a registry that cannot be read is an
-   error here, and a meta file this binary does not decode still names its
-   Keeper: either way the row would otherwise name a Keeper's action as a
-   person's. *)
-let credential_caller ~(config : Workspace_utils_backend_setup.config) ~credential_owner ~agent_name =
-  match Keeper_meta_store.read_meta_presence config credential_owner with
-  | Ok (Keeper_meta_store.Meta_present _ | Keeper_meta_store.Meta_not_current _) ->
-    Ok (Goal_event_row.Keeper (String.trim credential_owner))
-  | Ok Keeper_meta_store.Meta_absent -> Ok (Goal_event_row.Person agent_name)
-  | Error detail -> Error detail
+(* Who a credential acts for when a Goal row names the caller. A Worker
+   credential is a Keeper's when a Keeper meta file names its owner, the rule
+   [lane_access_for_caller] keeps. Unlike [resolve_owner_keeper_identity], a
+   registry that cannot be read is an error here, and a meta file this binary
+   does not decode still names its Keeper: either way the row would otherwise
+   name a Keeper's action as a person's. *)
+let credential_caller ~(config : Workspace_utils_backend_setup.config) ~role ~principal
+    ~credential_owner ~agent_name =
+  let principal_caller () =
+    match principal with
+    | Authz_types.Principal.Human _ -> Goal_event_row.Person agent_name
+    | Authz_types.Principal.Service _ -> Goal_event_row.Service agent_name
+  in
+  match role with
+  | Masc_domain.Admin | Masc_domain.Player -> Ok (principal_caller ())
+  | Masc_domain.Worker ->
+    (match Keeper_meta_store.read_meta_presence config credential_owner with
+     | Ok (Keeper_meta_store.Meta_present _ | Keeper_meta_store.Meta_not_current _) ->
+       Ok (Goal_event_row.Keeper (String.trim credential_owner))
+     | Ok Keeper_meta_store.Meta_absent -> Ok (principal_caller ())
+     | Error detail -> Error detail)
 
 let resolve_owner_keeper_identity config owner_name =
   match String.trim owner_name with

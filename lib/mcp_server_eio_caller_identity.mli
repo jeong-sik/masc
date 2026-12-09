@@ -59,13 +59,17 @@ type t = {
 
 val credential_caller :
   config:Workspace_utils_backend_setup.config ->
+  role:Masc_domain.agent_role ->
+  principal:Authz_types.Principal.t ->
   credential_owner:string ->
   agent_name:string ->
   (Goal_event_row.caller, string) result
-(** Who a credential acts for, as a Goal ledger row names the caller: the
-    Keeper whose meta file [credential_owner] names (in the current schema or
-    not), or else the person [agent_name]. [Error] when the Keeper registry
-    cannot be read, so the kind is unknown. *)
+(** Who an authenticated credential acts for, as a Goal ledger row names the
+    caller. A [Worker] credential acts for the Keeper whose meta file
+    [credential_owner] names, in the current schema or not, the same rule the
+    Lane access of an MCP call keeps. Any other credential acts for its
+    principal under the name [agent_name]: a person, or a service. [Error]
+    when the Keeper registry cannot be read, so the kind is unknown. *)
 
 val caller_agent_name_from_arguments : Yojson.Safe.t -> string option
 

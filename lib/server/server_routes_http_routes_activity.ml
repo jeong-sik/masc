@@ -585,9 +585,9 @@ let board_actor_write ~reader ~state ~agent_name ~tool_name ~actor_field ~succes
   Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client tool_name args
   |> tool_result_answer ~success_status
 
-(* With a credential, [agent_name] is its owner, and a credential a Keeper
-   owns names that Keeper in the phase row, as an MCP call with it does.
-   Without one the name is the request's own claim, so it names a person. *)
+(* The route admits only an authenticated caller and runs inside its context,
+   and [agent_name] is its principal's name. The credential decides the
+   caller a phase row names, as for an MCP call. *)
 let goal_transition_write ~state ~agent_name args =
   let config = (Mcp_server.workspace_scope state).Mcp_server.config in
   Result.bind (validate_goal_workspace ~config args) (fun args ->
@@ -595,12 +595,12 @@ let goal_transition_write ~state ~agent_name args =
     let start_time = Tool_timing.start () in
     let tool_name = "masc_goal_transition" in
     let caller =
-      match Server_auth.request_credential_standing () with
-      | Server_auth.No_credential -> Ok (Goal_event_row.Person agent_name)
-      | Server_auth.Operator_credential | Server_auth.Agent_credential
-      | Server_auth.Player_credential ->
+      match Server_auth_context.current () with
+      | Some { Server_auth_context.caller; _ } ->
         Mcp_server_eio_caller_identity.credential_caller ~config
+          ~role:caller.Auth_gate.role ~principal:caller.Auth_gate.principal
           ~credential_owner:agent_name ~agent_name
+      | None -> Error "the route admitted no authenticated caller"
     in
     (match caller with
      | Ok actor -> Workspace_goals.handle_goal_transition ~actor ~tool_name ~start_time ctx args

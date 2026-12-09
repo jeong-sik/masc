@@ -5,12 +5,13 @@
 type caller =
   | Person of string
   | Keeper of string
+  | Service of string
 
-(* Who moved the Goal, as a row records it. A criterion review row names its
-   request as the verification run. *)
+(* Who acted, as a row records it. *)
 type actor =
   | Caller of caller
   | Verification_run of string
+  | Criterion_review of string
 
 type proof_outcome =
   | Proven
@@ -58,7 +59,9 @@ let actor_to_yojson actor =
     match actor with
     | Caller (Person name) -> "person", name
     | Caller (Keeper name) -> "keeper", name
+    | Caller (Service name) -> "service", name
     | Verification_run id -> "verification_run", id
+    | Criterion_review request_id -> "criterion_review", request_id
   in
   `Assoc [ "kind", `String kind; "id", `String id ]
 
@@ -134,7 +137,7 @@ let encode ~(previous : Goal_document.goal) (goal : Goal_document.goal) = functi
         , `Assoc
             ([ "criterion_revision", `String criterion_revision
              ; "request_id", `String request_id
-             ; "actor", actor_to_yojson (Verification_run request_id)
+             ; "actor", actor_to_yojson (Criterion_review request_id)
              ]
              @ verdict_fields verdict) )
 

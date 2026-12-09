@@ -8,14 +8,17 @@
     the Goal it describes. *)
 
 (** Who asked for a lifecycle action or edited a criterion. The entry point
-    decides it from the path the call came through, never from the name. *)
+    decides it from the credential the call came with: its role, its
+    principal, and whether a Keeper meta file names its owner. *)
 type caller =
   | Person of string
-      (** The dashboard, the TUI, or an MCP client holding a person's
-          credential. *)
+      (** A credential of a human principal that no Keeper owns: the
+          dashboard, the TUI, or an MCP client. *)
   | Keeper of string
-      (** A Keeper's own turn, or an MCP client holding a Keeper's
-          credential. *)
+      (** A Keeper's own turn, or a Worker credential whose owner a Keeper
+          meta file names. *)
+  | Service of string
+      (** A credential of a service principal that no Keeper owns. *)
 
 type proof_outcome =
   | Proven
@@ -24,9 +27,10 @@ type proof_outcome =
 (** Why the phase moved. Each cause names its own actor, so a verdict can
     only come from a verification run (its id) and a confirmation only from
     a person (the operator). A row writes the actor as
-    [{"kind": "person" | "keeper" | "verification_run", "id": …}] and the
-    cause as the action name ({!Goal_phase.action_to_string}) or
-    ["criterion_edit"]. *)
+    [{"kind": "person" | "keeper" | "service" | "verification_run", "id": …}]
+    and the cause as the action name ({!Goal_phase.action_to_string}) or
+    ["criterion_edit"]. A criterion review row names its request with the
+    kind ["criterion_review"]. *)
 type cause =
   | Public_action of { action : Goal_phase.Public_action.t; by : caller }
   | Criterion_edit of { by : caller }

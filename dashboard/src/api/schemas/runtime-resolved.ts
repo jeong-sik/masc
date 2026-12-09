@@ -22,6 +22,7 @@ import {
   number,
   object,
   optional,
+  picklist,
   pipe,
   string,
   union,
@@ -76,26 +77,26 @@ const RuntimeFailedAttemptSchema = object({
 // proven verdict gives, the cause of a block or a deferral, and when the last
 // rest that holds it ends and who set that time. The dashboard draws it and
 // decides nothing of its own.
-export const RuntimeStandingSchema = object({
-  state: union([
-    literal('blocked_account'),
-    literal('deferred'),
-    literal('blocked'),
-    literal('verified'),
-    literal('unverified'),
-  ]),
-  cause: nullable(union([
-    literal('rate'),
-    literal('window'),
-    literal('payment'),
-    literal('credential'),
-    literal('provider'),
-    literal('connection'),
-    literal('request'),
-    literal('key_missing'),
-  ])),
+// The accounts read (runtime-accounts.ts) and the runtime types read the
+// same lists.
+export const STANDING_STATES = ['blocked_account', 'deferred', 'blocked', 'verified', 'unverified'] as const
+export const STANDING_CAUSES = [
+  'rate',
+  'window',
+  'payment',
+  'credential',
+  'provider',
+  'connection',
+  'request',
+  'key_missing',
+] as const
+export const STANDING_UNTIL_BY = ['provider', 'masc'] as const
+
+const RuntimeStandingSchema = object({
+  state: picklist(STANDING_STATES),
+  cause: nullable(picklist(STANDING_CAUSES)),
   until: nullable(number()),
-  until_by: nullable(union([literal('provider'), literal('masc')])),
+  until_by: nullable(picklist(STANDING_UNTIL_BY)),
 })
 
 // The last answer this server process saw on the runtime: when the call that

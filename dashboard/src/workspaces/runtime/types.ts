@@ -38,7 +38,13 @@ import {
   type LaneRunsResponse,
 } from '../../api/dashboard-exact-lane-runs'
 import { holdsCallsBack } from './standing-view'
-import type { ProviderAdmissionPool, RuntimeProviderAdmission } from '../../api/schemas/runtime-resolved'
+import type {
+  ProviderAdmissionPool,
+  RuntimeProviderAdmission,
+  STANDING_CAUSES,
+  STANDING_STATES,
+  STANDING_UNTIL_BY,
+} from '../../api/schemas/runtime-resolved'
 
 export type { ProviderUsageHistoryPoint, ProviderUsageHistoryResponse } from '../../api/provider-usage-history'
 
@@ -105,19 +111,11 @@ export interface ProviderUsageWindow {
 
 /** The standing the server gives a runtime or an account (RFC
  *  quotas-says-who-works-what-is-usable-and-when-limits-free D4). */
-export type StandingState = 'blocked_account' | 'deferred' | 'blocked' | 'verified' | 'unverified'
+export type StandingState = (typeof STANDING_STATES)[number]
 
 /** Why a runtime or an account is blocked or deferred. `request` on a
  *  `blocked_account` is every request refused; elsewhere it is a refused request. */
-export type StandingCause =
-  | 'rate'
-  | 'window'
-  | 'payment'
-  | 'credential'
-  | 'provider'
-  | 'connection'
-  | 'request'
-  | 'key_missing'
+export type StandingCause = (typeof STANDING_CAUSES)[number]
 
 export interface RuntimeStanding {
   readonly state: StandingState
@@ -126,7 +124,7 @@ export interface RuntimeStanding {
   /** When the last rest that holds it ends, and who set that time. Null
    *  when no rest is left. */
   readonly until: number | null
-  readonly until_by: 'provider' | 'masc' | null
+  readonly until_by: (typeof STANDING_UNTIL_BY)[number] | null
 }
 
 /** The last answer this server process saw on a runtime. */

@@ -13,6 +13,7 @@
 // does not know (a unit, a source kind, a state) fails the whole read.
 
 import { Schema } from '../../lib/wire-schema'
+import { STANDING_CAUSES, STANDING_STATES, STANDING_UNTIL_BY } from './runtime-resolved'
 
 const ProviderUsageWindowSchema = Schema.Struct({
   limit_id: Schema.NullOr(Schema.String),
@@ -69,12 +70,10 @@ const CredentialStateSchema = Schema.Literal(
 // (RFC quotas-says-who-works-what-is-usable-and-when-limits-free D4). Null for
 // an account no runtime uses now: there is nothing to judge.
 const AccountStandingSchema = Schema.Struct({
-  state: Schema.Literal('blocked_account', 'deferred', 'blocked', 'verified', 'unverified'),
-  cause: Schema.NullOr(
-    Schema.Literal('rate', 'window', 'payment', 'credential', 'provider', 'connection', 'request', 'key_missing'),
-  ),
+  state: Schema.Literal(...STANDING_STATES),
+  cause: Schema.NullOr(Schema.Literal(...STANDING_CAUSES)),
   until: Schema.NullOr(Schema.Number),
-  until_by: Schema.NullOr(Schema.Literal('provider', 'masc')),
+  until_by: Schema.NullOr(Schema.Literal(...STANDING_UNTIL_BY)),
 })
 
 const ProviderUsageScopeSchema = Schema.Struct({

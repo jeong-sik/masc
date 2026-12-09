@@ -262,24 +262,29 @@ let progress_kind_label = function
 
 let record_progress ~config_root ~keeper_name ~kind ~ref_id ~content_digest
     ~forget_task =
+  (* The count is a short write under the state lock. It runs with the
+     caller's cancellation held off, so it is either written or refused, and
+     the outcome below is noted either way: a count lost to a cancel would
+     leave the next turn_closed reading no progress. *)
   let outcome =
-    try
-      update_state ~config_root (fun st ->
-          match
-            Patchbay_engine.record_progress st ~keeper_name ~kind ~ref_id
-              ~content_digest
-          with
-          | Error detail -> Error detail
-          | Ok (counted, (_ : Patchbay_wake_laws.progress_step)) ->
-              Ok
-                ( (match forget_task with
-                  | Some task_id ->
-                      Patchbay_engine.forget_task_progress counted ~task_id
-                  | None -> counted),
-                  () ))
-    with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | exn -> Error (Printexc.to_string exn)
+    Eio.Cancel.protect (fun () ->
+        try
+          update_state ~config_root (fun st ->
+              match
+                Patchbay_engine.record_progress st ~keeper_name ~kind ~ref_id
+                  ~content_digest
+              with
+              | Error detail -> Error detail
+              | Ok (counted, (_ : Patchbay_wake_laws.progress_step)) ->
+                  Ok
+                    ( (match forget_task with
+                      | Some task_id ->
+                          Patchbay_engine.forget_task_progress counted ~task_id
+                      | None -> counted),
+                      () ))
+        with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn -> Error (Printexc.to_string exn))
   in
   note_progress_outcome ~config_root (Not_counted keeper_name)
     (Result.map_error
@@ -303,12 +308,13 @@ let record_progress ~config_root ~keeper_name ~kind ~ref_id ~content_digest
 
 let forget_task_progress ~config_root ~task_id =
   let outcome =
-    try
-      update_state ~config_root (fun st ->
-          Ok (Patchbay_engine.forget_task_progress st ~task_id, ()))
-    with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | exn -> Error (Printexc.to_string exn)
+    Eio.Cancel.protect (fun () ->
+        try
+          update_state ~config_root (fun st ->
+              Ok (Patchbay_engine.forget_task_progress st ~task_id, ()))
+        with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn -> Error (Printexc.to_string exn))
   in
   note_progress_outcome ~config_root (Not_forgotten task_id) outcome;
   match outcome with
@@ -1471,18 +1477,50 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
         (Patchbay_first_class.slug_to_string preset)
         subject_key revision_digest
 
+(* The effects of a saved pass are what the saved state says was sent, so
+   they run to the end even when the caller is cancelled: a wake the state
+   holds as sent but whose schedule was never written reads as taken, and
+   the next same value would stall with no turn behind it. On the server's
+   domain they run on a fiber of the server and the caller waits for them;
+   a cancelled caller stops waiting, not the effects. Elsewhere they run on
+   the caller's fiber with its cancellation held off. *)
+let run_saved_effects (work : unit -> unit) =
+  let guarded () =
+    try work () with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn ->
+        Log.Keeper.warn "patchbay_runtime: effects of a saved pass raised: %s"
+          (Printexc.to_string exn)
+  in
+  match Eio_context.get_owner_root_switch_opt () with
+  | Some sw -> (
+      match Eio.Switch.check sw with
+      | exception (Eio.Cancel.Cancelled _ | Invalid_argument _) ->
+          Eio.Cancel.protect guarded
+      | () ->
+          let ran, finish = Eio.Promise.create () in
+          Eio.Fiber.fork ~sw (fun () ->
+              Fun.protect
+                ~finally:(fun () -> Eio.Promise.resolve finish ())
+                guarded);
+          Eio.Promise.await ran)
+  | None -> Eio.Cancel.protect guarded
+
 (* One routing pass: [pass] runs under the state lock and returns the
    effects it decided once their state is saved. The wakes among them are
    marked as on their way before the lock is released, so a pass that takes
    the lock next counts them as waiting, and they leave the mark once their
-   schedules are written or refused. One protect spans the mark to the end
-   of the effects, so no exit in between leaves a mark behind. *)
+   schedules are written or refused. Until the effects start, a protect
+   here takes the mark away on any exit; from then on the effects do, when
+   they end. *)
 let run_pass ~(config : Workspace.config) ~config_root ~now ~emit
     (pass : unit -> (Patchbay_engine.dispatched_effect list * 'a, string) result)
     =
   let marked = ref [] in
+  let handed_on = ref false in
   Fun.protect
-    ~finally:(fun () -> unmark_on_their_way ~config_root !marked)
+    ~finally:(fun () ->
+      if not !handed_on then unmark_on_their_way ~config_root !marked)
     (fun () ->
       match
         with_durable_path_lock ~dir:config_root
@@ -1497,7 +1535,14 @@ let run_pass ~(config : Workspace.config) ~config_root ~now ~emit
       with
       | Error _ as err -> err
       | Ok (effects, extra) ->
-          List.iter (execute_effect ~config ~config_root ~now ~emit) effects;
+          let ids = !marked in
+          handed_on := true;
+          run_saved_effects (fun () ->
+              Fun.protect
+                ~finally:(fun () -> unmark_on_their_way ~config_root ids)
+                (fun () ->
+                  List.iter (execute_effect ~config ~config_root ~now ~emit)
+                    effects));
           Ok (effects, extra))
 
 type drained = {

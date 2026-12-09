@@ -146,7 +146,8 @@ import {
   traceSignalFlow,
   type SignalWave,
 } from './patchbay-signal-flow'
-import { PatchbayStageView, type StageRoster } from './patchbay-stage-view'
+import type { StageRoster } from './patchbay-stage-keepers'
+import { PatchbayStageView } from './patchbay-stage-view'
 import './patchbay.css'
 
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'] as const

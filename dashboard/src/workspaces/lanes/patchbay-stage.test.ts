@@ -16,7 +16,8 @@ import type { DockAnswer, DockOutcome, DockSubject, DockTarget, DockTargetsOutco
 import type { DraftViewOutcome, PatchbayDraftDocument } from './patchbay-relay'
 import { cablePlaces, dockSubjectOf, dropPlace, modulePlaces } from './patchbay-stage-docking'
 import { buildStageModel, stageCardName, stageWirePath } from './patchbay-stage-model'
-import { PatchbayStageView, type PatchbayStageViewProps, type StageRoster } from './patchbay-stage-view'
+import type { StageRoster } from './patchbay-stage-keepers'
+import { PatchbayStageView, type PatchbayStageViewProps } from './patchbay-stage-view'
 import type { KeeperNowIndex } from './patchbay-keeper-card'
 
 function cable(id: string, fromJack: string, toJack: string): PatchbayCable {

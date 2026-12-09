@@ -2794,45 +2794,48 @@ wake = "now"
   (match Patchbay_engine.state_of_yojson blank_digest_json with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "expected blank cable_id in turn_feedback_digests rejected");
-  (* save_atomic validates canonical TOML round-trip before touching filesystem *)
+  (* save_atomic validates canonical TOML round-trip before touching
+     filesystem. Only the round-trip parse checks a cover, so an external
+     cover URL reaches it; a blank insert id no longer does, because a patch
+     with [[inserts]] is refused before the round-trip (#58026). *)
   with_temp_dir (fun config_root ->
-      let bad_insert_doc : Patchbay_toml.patch_doc =
+      let bad_cover_doc : Patchbay_toml.patch_doc =
         {
-          id = "bad-ins";
-          name = "Bad insert";
+          id = "bad-cover";
+          name = "Bad cover";
           description = "";
           enabled = true;
-          operator_authority = true;
+          operator_authority = false;
           archetype = None;
-          cover = None;
+          cover = Some "https://evil.example/x.png";
           mounted = [];
           bays = [];
           utilities = [];
           cables = [];
-          inserts =
-            [
-              {
-                id = "   ";
-                target_scope = `All_keepers;
-                point = Patchbay_signal.Before_turn;
-                handler_addon = None;
-                gate = Some Patchbay_signal.Gate_approval_clear;
-              };
-            ];
+          inserts = [];
         }
       in
       match
         Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
-          ~existing:None bad_insert_doc
+          ~existing:None bad_cover_doc
       with
-      | Error (Patchbay_toml.Save_rejected _) ->
+      | Error (Patchbay_toml.Save_rejected msg) ->
+          Alcotest.(check bool)
+            "the round-trip parse names the cover" true
+            (let needle = "cover" in
+             let nl = String.length needle and ml = String.length msg in
+             let rec loop i =
+               i + nl <= ml
+               && (String.equal (String.sub msg i nl) needle || loop (i + 1))
+             in
+             loop 0);
           Alcotest.(check bool)
             "patches dir not created on rejected save" false
             (Sys.file_exists (Patchbay_toml.patches_dir ~config_root))
       | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
-          Alcotest.failf "a blank insert id is a rejection, not a disk failure: %s"
+          Alcotest.failf "an external cover is a rejection, not a disk failure: %s"
             msg
-      | Ok () -> Alcotest.fail "expected blank insert id rejected by save_atomic")
+      | Ok () -> Alcotest.fail "expected an external cover rejected by save_atomic")
 
 (* #58023: a disk the server cannot use is a storage failure, not a fault in
    the patch. A regular file sits where the patches directory belongs: the

@@ -9,22 +9,28 @@
     lock. [commit] calls [record] for each move right after the backlog write
     that commits it, before anything else it does under the lock, so a move it
     committed is observed even when what follows raises. [record] is called
-    only inside [commit].
+    only inside [commit]. Moves of one Task share a queue for as long as the
+    lock knows the backlog as one, however its path is spelled.
 
     After the release, the queues of the recorded moves are emptied, calling
     the observer in queue order. A queue another fiber is already emptying is
     left to that fiber; this call does not wait for it, so its moves may be
     observed after it returns. A queue this call starts emptying is emptied to
-    the end in a fiber of the server's root switch, and this call waits for
-    it. When the calling fiber is cancelled it stops waiting and the queue is
-    still emptied. Without a live root switch the calling fiber empties it.
+    the end in a fiber of the server's root switch: forked on its owner
+    domain, or sent there from another domain. This call waits until each
+    move it recorded in that queue is observed or logged, not for moves
+    queued after them. When the calling fiber is cancelled it stops waiting
+    and the queue is still emptied. With no live root switch, or outside any
+    Eio fiber, the caller empties the queue to the end itself. When [commit]
+    raises, the queues are handed off the same way and the call does not wait.
 
     What the observer raises is logged with the move and does not reach the
     caller. A cancellation the observer raises while the emptying fiber is not
     cancelled is the observer's failure too. When the emptying fiber itself is
     cancelled, which for a root switch fiber means the server is stopping,
-    every move it has not observed is logged as not observed and dropped; the
-    calling fiber emptying without a root switch then raises its cancellation. *)
+    every move it has not observed is logged as not observed and dropped; a
+    calling fiber that was emptying then raises its cancellation. [Error] with
+    no lock taken when the backlog's root cannot be resolved. *)
 val with_backlog_lock
   :  Workspace_utils_backend_setup.config
   -> (record:(Workspace_hooks.task_observation -> unit) -> 'a Masc_domain.masc_result)

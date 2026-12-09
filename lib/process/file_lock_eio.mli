@@ -72,6 +72,10 @@ val lock_file_path : string -> string
     Store readers use this same path contract to distinguish bookkeeping
     from event data. Does not create or inspect the file. *)
 
+(** The name {!with_mutex} and {!with_lock} know [path] by: the nearest
+    existing ancestor directory resolved, then the rest of [path]. *)
+val canonical_table_key : string -> string
+
 (** [with_mutex path f] runs [f] while holding the cooperative
     per-[path] cross-context mutex only. Symlinked parent directories
     canonicalize to the same entry; leaf symlinks lock their own logical path.

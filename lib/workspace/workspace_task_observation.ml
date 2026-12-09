@@ -1,6 +1,8 @@
 type queued =
   { config : Workspace_utils_backend_setup.config
   ; observation : Workspace_hooks.task_observation
+  ; settle : unit Eio.Promise.u
+      (** Resolved once the move is observed, or logged as not observed. *)
   }
 
 type queue =
@@ -8,13 +10,19 @@ type queue =
   ; mutable emptying : bool
   }
 
-(* One queue per backlog lock path and Task id. A queue stays in the table
-   while it holds observations or a fiber is emptying it; the fiber that finds
-   it empty removes it, and a later move of the Task starts a new one. Every
-   read and write of the table and of a queue holds [queues_mutex], and
-   nothing yields while holding it. *)
-let queues : (string * string, queue) Hashtbl.t = Hashtbl.create 16
+(* One queue per backlog lock and Task id, the lock named as
+   [Workspace_utils_ops.lock_name] names it. A queue stays in the table while
+   it holds observations or a fiber is emptying it; the fiber that finds it
+   empty removes it, and a later move of the Task starts a new one. Every read
+   and write of the table and of a queue holds [queues_mutex], and nothing
+   yields while holding it. The table holds one queue for each Task being
+   observed, and no guess at that number belongs here. *)
+let queues : (string * string, queue) Hashtbl.t = Hashtbl.create 0
 let queues_mutex = Stdlib.Mutex.create ()
+
+let key_equal (lock_a, task_a) (lock_b, task_b) =
+  String.equal lock_a lock_b && String.equal task_a task_b
+;;
 
 let task_id = function
   | Workspace_hooks.Task_moved { task_id; _ } -> task_id
@@ -95,53 +103,73 @@ let log_cut_off observation cancellation =
     ~detail:(Printexc.to_string cancellation)
 ;;
 
+(* Each item is taken from its queue once, by [next] or [take_rest], and
+   settled once after that. *)
+let settle item = Eio.Promise.resolve item.settle ()
+
 (* How a fiber left the queues it started emptying. [Cut_off] carries the
-   fiber's own cancellation; every move it had not observed was logged. *)
+   fiber's own cancellation; every move it had not observed was logged and
+   settled. *)
 type emptied =
   | Emptied
   | Cut_off of exn
 
 let cut_off cancellation (key, queue) =
-  List.iter (fun item -> log_cut_off item.observation cancellation) (take_rest key queue)
+  List.iter
+    (fun item ->
+       log_cut_off item.observation cancellation;
+       settle item)
+    (take_rest key queue)
 ;;
 
-(* [Some cancellation] when the calling fiber is cancelled. *)
-let own_cancellation () =
-  match Eio.Fiber.check () with
-  | () -> None
-  | exception (Eio.Cancel.Cancelled _ as cancellation) -> Some cancellation
+(* [Some cancellation] when the caller is a cancelled fiber. A caller outside
+   any Eio fiber has no cancellation. *)
+let own_cancellation context =
+  match context with
+  | Eio_guard.Non_eio -> None
+  | Eio_guard.Eio_fiber ->
+    (match Eio.Fiber.check () with
+     | () -> None
+     | exception (Eio.Cancel.Cancelled _ as cancellation) -> Some cancellation)
 ;;
 
-let empty_queue (key, queue) =
+let empty_queue context (key, queue) =
   let rec loop () =
     match next key queue with
     | None -> Emptied
     | Some item ->
       (match (Atomic.get Workspace_hooks.observe_task_fn) item.config item.observation with
-       | () -> loop ()
+       | () ->
+         settle item;
+         loop ()
        | exception (Eio.Cancel.Cancelled _ as raised) ->
-         (match own_cancellation () with
+         (match own_cancellation context with
           | None ->
-            (* This fiber is not cancelled: the observer raised it for its
+            (* The caller is not cancelled: the observer raised it for its
                own reasons, and it is that observer's failure. *)
             log_observer_failure item.observation raised;
+            settle item;
             loop ()
           | Some cancellation ->
             log_cut_off item.observation cancellation;
+            settle item;
             cut_off cancellation (key, queue);
             Cut_off cancellation)
        | exception failure ->
          log_observer_failure item.observation failure;
+         settle item;
          loop ())
   in
   loop ()
 ;;
 
-let empty_queues started =
+(* Empties [started] in the calling fiber or thread, to the end. *)
+let empty_here started =
+  let context = Eio_guard.execution_context () in
   let rec loop = function
     | [] -> Emptied
     | started :: rest ->
-      (match empty_queue started with
+      (match empty_queue context started with
        | Emptied -> loop rest
        | Cut_off cancellation ->
          List.iter (cut_off cancellation) rest;
@@ -150,62 +178,84 @@ let empty_queues started =
   loop started
 ;;
 
-let empty_inline started =
-  match empty_queues started with
-  | Emptied -> ()
-  | Cut_off cancellation -> raise cancellation
-;;
-
-(* The queues this commit started emptying are emptied in a fiber of the
-   server's root switch: on its own domain a fiber forked there, on another
-   domain a task the owner domain runs, which its release still runs when the
-   switch ends. The committing fiber waits for it; when that fiber is
-   cancelled it stops waiting and the emptying goes on. With no live root
-   switch, as in a test or a command run without the server, the committing
-   fiber empties them itself. *)
-let empty_off_the_committer started =
+(* In a fiber: a fiber of the server's root switch empties [started] when
+   the caller is on the switch's owner domain and the switch takes fibers.
+   Otherwise the calling fiber empties them. *)
+let fork_on_root_or_empty_here started =
   match Eio_context.get_owner_root_switch_opt () with
   | Some sw ->
-    (match Eio.Promise.await (Eio.Fiber.fork_promise ~sw (fun () -> empty_queues started)) with
-     | Ok (Emptied | Cut_off _) -> ()
-     (* [empty_queues] raises nothing, so the switch refused the fiber: it
-        is finishing. *)
-     | Error _ -> empty_inline started)
-  | None ->
+    Eio.Fiber.fork ~sw (fun () ->
+      match empty_here started with
+      | Emptied | Cut_off _ -> ());
+    Emptied
+  | None -> empty_here started
+;;
+
+(* Hands the queues a commit started emptying to the server's root switch:
+   forked on its owner domain, or sent there from another domain, which
+   [Eio_context.run_on_owner_domain] runs even as the switch stops. With no
+   live root switch, or outside any Eio fiber, the caller empties them. The
+   result is the caller's own: a cut-off met on the owner domain for a
+   caller on another domain is not that caller's cancellation. *)
+let hand_off started =
+  match Eio_guard.execution_context () with
+  | Eio_guard.Non_eio -> empty_here started
+  | Eio_guard.Eio_fiber ->
     (match Eio_context.owner_post (), Eio_context.get_root_switch_opt () with
      | Some _, Some _ ->
-       (* Another domain, and the root switch is live. *)
-       (match Eio_context.run_on_owner_domain (fun () -> empty_queues started) with
-        | Emptied | Cut_off _ -> ())
-     | Some _, None | None, (Some _ | None) -> empty_inline started)
+       (match Eio_context.run_on_owner_domain (fun () -> fork_on_root_or_empty_here started) with
+        | Emptied | Cut_off _ -> Emptied)
+     | Some _, None | None, (Some _ | None) -> fork_on_root_or_empty_here started)
 ;;
 
 let first_appearances keys =
-  List.fold_left (fun seen key -> if List.mem key seen then seen else key :: seen) [] keys
+  List.fold_left
+    (fun seen key -> if List.exists (key_equal key) seen then seen else key :: seen)
+    []
+    keys
   |> List.rev
 ;;
 
 let with_backlog_lock config commit =
   let lock_path = Workspace_backlog.backlog_lock_path config in
-  let recorded = ref [] in
-  let record observation =
-    let key = lock_path, task_id observation in
-    enqueue key { config; observation };
-    recorded := key :: !recorded
-  in
-  let observe_recorded () =
-    match List.filter_map start_emptying (first_appearances (List.rev !recorded)) with
-    | [] -> ()
-    | started -> empty_off_the_committer started
-  in
-  match Workspace_utils_ops.with_file_lock_r config lock_path (fun () -> commit ~record) with
-  | committed ->
-    observe_recorded ();
-    Result.join committed
-  | exception raised ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    observe_recorded ();
-    Printexc.raise_with_backtrace raised backtrace
+  match Workspace_utils_ops.lock_name config lock_path with
+  | Error detail -> Error (Masc_domain.System (Masc_domain.System_error.IoError detail))
+  | Ok lock_name ->
+    let recorded = ref [] in
+    let record observation =
+      let key = lock_name, task_id observation in
+      let settled, settle = Eio.Promise.create () in
+      enqueue key { config; observation; settle };
+      recorded := (key, settled) :: !recorded
+    in
+    (* Hands off the queues this commit starts emptying. [~wait] waits until
+       each move this commit recorded in them is settled; moves queued after
+       them are not waited for. *)
+    let observe_recorded ~wait =
+      let recorded = List.rev !recorded in
+      match List.filter_map start_emptying (first_appearances (List.map fst recorded)) with
+      | [] -> ()
+      | started ->
+        let emptied = hand_off started in
+        if wait
+        then (
+          match emptied with
+          | Cut_off cancellation -> raise cancellation
+          | Emptied ->
+            List.iter
+              (fun (key, settled) ->
+                 if List.exists (fun (started_key, _) -> key_equal key started_key) started
+                 then Eio.Promise.await settled)
+              recorded)
+    in
+    (match Workspace_utils_ops.with_file_lock_r config lock_path (fun () -> commit ~record) with
+     | committed ->
+       observe_recorded ~wait:true;
+       Result.join committed
+     | exception raised ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       observe_recorded ~wait:false;
+       Printexc.raise_with_backtrace raised backtrace)
 ;;
 
 (* What a handoff says, as one sha256 hex. [updated_at] and [updated_by] are

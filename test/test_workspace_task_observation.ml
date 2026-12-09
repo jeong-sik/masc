@@ -1,7 +1,7 @@
 (** [Workspace_task_observation]: Task moves a backlog commit records reach
     the Task observer after the backlog lock is released, in commit order. *)
 
-let with_workspace f =
+let with_workspace_env f =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -14,8 +14,10 @@ let with_workspace f =
     ~finally:(fun () -> Fs_compat.remove_tree dir)
     (fun () ->
        ignore (Workspace_core.init config ~agent_name:(Some "tester"));
-       f config)
+       f env config)
 ;;
+
+let with_workspace f = with_workspace_env (fun _env config -> f config)
 
 (* Runs [f] with [observer] as the Task observer, then puts the previous one
    back. *)
@@ -146,8 +148,8 @@ let test_an_observer_failure_stays_out_of_the_commit () =
 ;;
 
 (* The first commit's own move is observed fine and its fiber is never
-   cancelled. The move a second commit left to it raises a cancellation of
-   the observer's own. *)
+   cancelled. The second commit leaves two moves to the emptying fiber, and
+   the observer of the first raises a cancellation of its own. *)
 let test_a_cancellation_the_observer_raises_is_its_own_failure () =
   with_workspace
   @@ fun config ->
@@ -176,7 +178,7 @@ let test_a_cancellation_the_observer_raises_is_its_own_failure () =
          first_returned := true)
       (fun () ->
          Eio.Promise.await first_started;
-         commit config [ move "second" ];
+         commit config [ move "second"; move "extra" ];
          Eio.Promise.resolve let_first_finish ()));
   Alcotest.(check bool)
     "the first commit returns: the cancellation is not its fiber's"
@@ -184,54 +186,167 @@ let test_a_cancellation_the_observer_raises_is_its_own_failure () =
     !first_returned;
   commit config [ move "third" ];
   Alcotest.(check (list string))
-    "the Task's next move is observed after the one whose observer raised"
-    [ "first"; "third" ]
+    "the move queued behind the raising one, and the Task's next move, are observed"
+    [ "first"; "extra"; "third" ]
     (List.rev !heard)
 ;;
 
-(* The first commit's fiber is cancelled for real while the move a second
-   commit left to it is being observed. *)
+(* The first commit's fiber is cancelled for real while it waits for its
+   move to be observed, and a second commit leaves its move in the same
+   queue. *)
 let test_a_cancelled_committer_leaves_its_queue_to_the_root_switch () =
   with_workspace
   @@ fun config ->
   let heard = ref [] in
   let first_started, hear_first = Eio.Promise.create () in
   let first_may_finish, let_first_finish = Eio.Promise.create () in
-  let second_started, hear_second = Eio.Promise.create () in
-  let second_may_finish, let_second_finish = Eio.Promise.create () in
   with_observer
     (recording_observer heard ~gate:(function
        | "first" ->
          Eio.Promise.resolve hear_first ();
          Some first_may_finish
-       | "second" ->
-         Eio.Promise.resolve hear_second ();
-         Some second_may_finish
+       | _ -> None))
+  @@ fun () ->
+  with_root_switch (fun () ->
+    (match
+       Eio.Fiber.first
+         (fun () ->
+            commit config [ move "first" ];
+            `Returned)
+         (fun () ->
+            Eio.Promise.await first_started;
+            `Cancelled)
+     with
+     | `Returned -> Alcotest.fail "the first commit returned before its move was observed"
+     | `Cancelled -> ());
+    commit config [ move "second" ];
+    Eio.Promise.resolve let_first_finish ());
+  Alcotest.(check (list string))
+    "both moves are observed after the first commit's fiber was cancelled"
+    [ "first"; "second" ]
+    (List.rev !heard)
+;;
+
+(* The first commit's move is being observed when a second fiber commits two
+   more moves of the Task. *)
+let test_a_commit_waits_for_its_own_moves_only () =
+  with_workspace
+  @@ fun config ->
+  let heard = ref [] in
+  let heard_when_first_returned = ref [] in
+  let first_started, hear_first = Eio.Promise.create () in
+  let first_may_finish, let_first_finish = Eio.Promise.create () in
+  with_observer
+    (recording_observer heard ~gate:(function
+       | "first" ->
+         Eio.Promise.resolve hear_first ();
+         Some first_may_finish
        | _ -> None))
   @@ fun () ->
   with_root_switch (fun () ->
     Eio.Fiber.both
       (fun () ->
-         (match
-            Eio.Fiber.first
-              (fun () ->
-                 commit config [ move "first" ];
-                 `Returned)
-              (fun () ->
-                 Eio.Promise.await second_started;
-                 `Cancelled)
-          with
-          | `Returned -> Alcotest.fail "the first commit returned before its fiber was cancelled"
-          | `Cancelled -> ());
-         Eio.Promise.resolve let_second_finish ())
+         commit config [ move "first" ];
+         heard_when_first_returned := List.rev !heard)
       (fun () ->
          Eio.Promise.await first_started;
          commit config [ move "second" ];
+         commit config [ move "third" ];
          Eio.Promise.resolve let_first_finish ()));
   Alcotest.(check (list string))
-    "the move left to the cancelled commit is observed after its fiber was cancelled"
+    "the first commit returns once its own move is observed"
+    [ "first" ]
+    !heard_when_first_returned;
+  Alcotest.(check (list string))
+    "the moves queued after it are observed after it returns"
+    [ "first"; "second"; "third" ]
+    (List.rev !heard)
+;;
+
+(* Domains write it, so it is read and written under a mutex. *)
+let heard_on_domains () =
+  let mutex = Stdlib.Mutex.create () in
+  let heard = ref [] in
+  let hear entry = Stdlib.Mutex.protect mutex (fun () -> heard := entry :: !heard) in
+  let read () = Stdlib.Mutex.protect mutex (fun () -> List.rev !heard) in
+  hear, read
+;;
+
+let test_a_move_committed_on_another_domain_is_observed_on_the_owner_domain () =
+  with_workspace_env
+  @@ fun env config ->
+  let owner = Domain.self () in
+  let hear, heard = heard_on_domains () in
+  with_observer (fun _config observation ->
+    Eio.Fiber.yield ();
+    hear (name_of observation, Domain.self () = owner))
+  @@ fun () ->
+  let heard_when_returned =
+    with_root_switch (fun () ->
+      Eio.Domain_manager.run (Eio.Stdenv.domain_mgr env) (fun () ->
+        commit config [ move "first"; move "second" ];
+        heard ()))
+  in
+  Alcotest.(check (list (pair string bool)))
+    "both moves are observed on the owner domain before the commit returns"
+    [ "first", true; "second", true ]
+    heard_when_returned
+;;
+
+exception Server_stopping
+
+(* The root switch is still bound but stopping: it takes no fiber, so the
+   committing fiber observes its move itself. This is where a move sent from
+   another domain lands when the owner domain takes it as the switch stops. *)
+let test_a_commit_made_as_the_root_switch_stops_is_observed_by_its_fiber () =
+  with_workspace
+  @@ fun config ->
+  let heard = ref [] in
+  let stopping, stop = Eio.Promise.create () in
+  let committed, commit_done = Eio.Promise.create () in
+  with_observer (recording_observer heard)
+  @@ fun () ->
+  Eio.Fiber.both
+    (fun () ->
+       match
+         Eio.Switch.run (fun sw ->
+           Masc_test_deps.with_server_root_switch ~sw (fun () ->
+             Eio.Switch.fail sw Server_stopping;
+             Eio.Promise.resolve stop ();
+             Eio.Cancel.protect (fun () -> Eio.Promise.await committed)))
+       with
+       | () -> Alcotest.fail "the failed root switch returned"
+       | exception Server_stopping -> ())
+    (fun () ->
+       Eio.Promise.await stopping;
+       commit config [ move "first" ];
+       Alcotest.(check (list string))
+         "the move is observed before its commit returns"
+         [ "first" ]
+         (List.rev !heard);
+       Eio.Promise.resolve commit_done ());
+  commit config [ move "second" ];
+  Alcotest.(check (list string))
+    "the Task's next move is observed too"
     [ "first"; "second" ]
     (List.rev !heard)
+;;
+
+(* A systhread on the owner domain has no fiber to fork from, so it observes
+   its move itself. *)
+let test_a_commit_off_any_fiber_is_observed_by_its_thread () =
+  with_workspace
+  @@ fun config ->
+  let hear, heard = heard_on_domains () in
+  with_observer (fun _config observation -> hear (name_of observation, true))
+  @@ fun () ->
+  with_root_switch (fun () ->
+    Eio_unix.run_in_systhread (fun () -> commit config [ move "first" ]));
+  commit config [ move "second" ];
+  Alcotest.(check (list string))
+    "the move committed off any fiber and the Task's next move are observed"
+    [ "first"; "second" ]
+    (List.map fst (heard ()))
 ;;
 
 let test_without_a_root_switch_a_cancelled_committer_drops_what_it_did_not_observe () =
@@ -605,6 +720,22 @@ let () =
             "a cancelled committer leaves its queue to the root switch"
             `Quick
             test_a_cancelled_committer_leaves_its_queue_to_the_root_switch
+        ; Alcotest.test_case
+            "a commit waits for its own moves only"
+            `Quick
+            test_a_commit_waits_for_its_own_moves_only
+        ; Alcotest.test_case
+            "a move committed on another domain is observed on the owner domain"
+            `Quick
+            test_a_move_committed_on_another_domain_is_observed_on_the_owner_domain
+        ; Alcotest.test_case
+            "a commit made as the root switch stops is observed by its fiber"
+            `Quick
+            test_a_commit_made_as_the_root_switch_stops_is_observed_by_its_fiber
+        ; Alcotest.test_case
+            "a commit off any fiber is observed by its thread"
+            `Quick
+            test_a_commit_off_any_fiber_is_observed_by_its_thread
         ; Alcotest.test_case
             "without a root switch a cancelled committer drops what it did not observe"
             `Quick

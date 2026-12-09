@@ -702,6 +702,13 @@ let with_file_lock_impl ?clock config path f =
 let with_file_lock config path f =
   with_file_lock_impl ?clock:(Eio_context.get_clock_opt ()) config path f
 
+(* The branches of [with_file_lock_r_impl], each naming the lock it takes. *)
+let lock_name config path =
+  match key_of_path config path, config.backend with
+  | None, _ | Some _, Memory _ -> Ok (File_lock_eio.canonical_table_key path)
+  | Some key, FileSystem _ ->
+      Result.map (fun scope -> lease_queue_name ~scope ~key) (lease_scope config)
+
 let with_file_lock_r_impl ?clock config path f : ('a, masc_error) result =
   match key_of_path config path with
   | None ->

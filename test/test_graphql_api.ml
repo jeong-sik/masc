@@ -3938,16 +3938,25 @@ let test_patchbay_save_and_delete_patch_authority () =
     "inserts without operator_authority fails validation"
     "PatchValidationFailure"
     (gql_string (gql_member "__typename" r_no_flag));
-  let r_admin = run_save ~caller:admin ~id:"guard-insert" ~toml:protected_toml in
+  (* Nothing runs [[inserts]] until RFC-a-patch-cable Stage 3, so even an
+     admin cannot save a patch that declares them (#58026). *)
+  let r_admin_inserts =
+    run_save ~caller:admin ~id:"guard-insert" ~toml:protected_toml
+  in
   Alcotest.(check string)
-    "admin allowed on operator_authority/inserts" "SavePatchSuccess"
+    "admin refused on [[inserts]] until they run" "PatchValidationFailure"
+    (gql_string (gql_member "__typename" r_admin_inserts));
+  let reason = gql_string (gql_member "reason" r_admin_inserts) in
+  Alcotest.(check bool)
+    "the refusal names [[inserts]]" true
+    (String.length reason >= 11 && String.equal (String.sub reason 0 11) "[[inserts]]");
+  let r_admin = run_save ~caller:admin ~id:"guard-insert" ~toml:op_only_toml in
+  Alcotest.(check string)
+    "admin allowed on operator_authority" "SavePatchSuccess"
     (gql_string (gql_member "__typename" r_admin));
   Alcotest.(check bool)
     "operatorAuthority is true" true
     (gql_bool (gql_member "operatorAuthority" (gql_member "patch" r_admin)));
-  Alcotest.(check int)
-    "1 insert returned" 1
-    (List.length (gql_list (gql_member "inserts" (gql_member "patch" r_admin))));
   let r_overwrite_denied =
     run_save ~caller:worker ~id:"guard-insert" ~toml:normal_toml
   in

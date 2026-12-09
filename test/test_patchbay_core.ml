@@ -4199,6 +4199,67 @@ wake = "now"
         (Yojson.Safe.to_string wire)
         (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored))
 
+(* #58026: nothing runs [[inserts]] until RFC-a-patch-cable Stage 3, so the
+   one writer of patch files refuses a patch that declares them, even from an
+   Operator. A file that already holds one still parses and loads. *)
+let test_save_atomic_refuses_inserts_until_they_run () =
+  let hook : Patchbay_signal.insert_binding =
+    {
+      id = "guard";
+      target_scope = `All_keepers;
+      point = Patchbay_signal.Before_turn;
+      handler_addon = None;
+      gate = Some Patchbay_signal.Gate_approval_clear;
+    }
+  in
+  let hooked : Patchbay_toml.patch_doc =
+    {
+      id = "hooked";
+      name = "Hooked";
+      description = "";
+      enabled = true;
+      operator_authority = true;
+      archetype = None;
+      cover = None;
+      mounted = [];
+      bays = [];
+      utilities = [];
+      cables = [];
+      inserts = [ hook ];
+    }
+  in
+  let path config_root = Patchbay_toml.patch_file_path ~config_root ~id:"hooked" in
+  with_temp_dir (fun config_root ->
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+           ~existing:None hooked
+       with
+      | Ok () -> Alcotest.fail "an Operator saved a patch that declares [[inserts]]"
+      | Error (Patchbay_toml.Save_rejected _) -> ()
+      | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
+          Alcotest.failf "[[inserts]] came back as a storage failure: %s" msg);
+      Alcotest.(check bool)
+        "hooked.toml is not written" false (Sys.file_exists (path config_root));
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+           ~existing:None { hooked with inserts = [] }
+       with
+      | Ok () -> ()
+      | Error err ->
+          Alcotest.failf "the same patch without [[inserts]] should save: %s"
+            (save_error_text err));
+      (match
+         Fs_compat.save_file_atomic (path config_root)
+           (Patchbay_toml.to_toml_string hooked)
+       with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "offline write failed: %s" msg);
+      Alcotest.(check (list (pair string int)))
+        "scan_dir still loads a file that holds [[inserts]]" [ ("hooked", 1) ]
+        (List.map
+           (fun (d : Patchbay_toml.patch_doc) -> (d.id, List.length d.inserts))
+           (Patchbay_toml.scan_dir ~config_root).active_patches))
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -4242,6 +4303,8 @@ let () =
             test_patchbay_toml_tool_and_addon_jacks;
           Alcotest.test_case "optional archetype and CSP-safe cover" `Quick
             test_patchbay_toml_archetype_and_cover;
+          Alcotest.test_case "save_atomic refuses [[inserts]] until they run"
+            `Quick test_save_atomic_refuses_inserts_until_they_run;
         ] );
       ( "patchbay_engine",
         [

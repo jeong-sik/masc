@@ -105,8 +105,9 @@ val read : window_reader -> Cursor.t option -> (step, error) result
 
 (** {1 Routing} *)
 
-(** The Goal facts the ledger producer rings. *)
-type goal_fact =
+(** The Goal facts the ledger producer rings: the move its
+    {!Patchbay_producer.Goal_recorded} event carries. *)
+type goal_fact = Patchbay_producer.goal_move =
   | Phase_moved of Patchbay_signal.goal_phase
       (** Rings [out.phase_changed] and the port of the phase moved to. *)
   | Criterion_reviewed  (** Rings [out.criterion_reviewed]. *)

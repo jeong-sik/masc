@@ -169,7 +169,7 @@ let read window = function
   | None -> start window
   | Some cursor -> step window cursor
 
-type goal_fact =
+type goal_fact = Patchbay_producer.goal_move =
   | Phase_moved of Patchbay_signal.goal_phase
   | Criterion_reviewed
 

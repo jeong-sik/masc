@@ -10,6 +10,10 @@ type tool_outcome =
   | Succeeded
   | Failed
 
+type goal_move =
+  | Phase_moved of S.goal_phase
+  | Criterion_reviewed
+
 type t =
   | Task_moved of {
       event_id : string;
@@ -55,6 +59,13 @@ type t =
       event_id : string;
       group_id : FC.slug;
     }
+  | Goal_recorded of {
+      event_id : string;
+      goal_id : string;
+      move : goal_move;
+      revision_digest : string;
+      actor : string option;
+    }
 
 (* The facts each constructor emits: the module an event comes from and the
    fact it carries. [envelope] and [produces] both read these, and a cable's
@@ -97,6 +108,14 @@ let addon_action_voice ~run_id ~installation_id ~action_id =
     S.Addon_action_completed { action_id } )
 
 let group_all_idle_voice ~group_id = (FC.Mod_group group_id, S.Group_all_idle)
+
+let goal_voice ~goal_id move =
+  let fact =
+    match move with
+    | Phase_moved phase -> S.Goal_phase_changed phase
+    | Criterion_reviewed -> S.Goal_criterion_reviewed
+  in
+  (FC.Mod_goal (FC.Specific_goal goal_id), fact)
 
 let pointer kind ~id ~revision_digest : FC.payload_ref =
   { kind; id; revision_digest }
@@ -183,6 +202,16 @@ let envelope : t -> S.trigger_envelope = function
         refs = [];
         actor = None;
       }
+  | Goal_recorded { event_id; goal_id; move; revision_digest; actor } ->
+      let source, fact = goal_voice ~goal_id move in
+      {
+        event_id;
+        source;
+        subject_key = goal_id;
+        fact;
+        refs = [ pointer FC.Goal_ref ~id:goal_id ~revision_digest ];
+        actor;
+      }
 
 let task_moves =
   Created { goal_id = None } :: Submitted
@@ -197,6 +226,21 @@ let task_moves =
        ]
 
 let verdicts = [ S.Verdict_approved; S.Verdict_rejected ]
+
+let goal_moves =
+  Criterion_reviewed
+  :: List.map
+       (fun phase -> Phase_moved phase)
+       [
+         S.Goal_executing;
+         S.Goal_verifying;
+         S.Goal_awaiting_confirmation;
+         S.Goal_completed;
+         S.Goal_dropped;
+         S.Goal_paused;
+         S.Goal_blocked;
+       ]
+
 let tool_outcomes = [ Succeeded; Failed ]
 
 let addon_port_id : FC.out_port -> string option = function
@@ -252,6 +296,15 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
     | FC.Mod_connector _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
     | FC.Mod_utility _ ->
         ("witness-run", "witness-addon", "witness-addon")
+  in
+  let goal_id =
+    match owner with
+    | FC.Mod_goal (FC.Specific_goal g) -> g
+    | FC.Mod_goal FC.All_goals | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_tasks
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+    | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
+    | FC.Mod_candle | FC.Mod_utility _ ->
+        "witness-goal"
   in
   let groups_of_keeper k =
     match owner with
@@ -323,6 +376,17 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
                 ~revision_digest:"rev-1";
           };
       ]
+    @ List.map
+        (fun move ->
+          Goal_recorded
+            {
+              event_id = "w-goal";
+              goal_id;
+              move;
+              revision_digest = "rev-1";
+              actor = Some keeper_name;
+            })
+        goal_moves
     @ (match owner with
       | FC.Mod_group group_id ->
           [ Group_all_idle { event_id = "w-group-idle"; group_id } ]

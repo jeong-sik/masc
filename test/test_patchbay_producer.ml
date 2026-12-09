@@ -46,6 +46,16 @@ let producers : P.t list =
     P.Tool_settled
       { event_id = "ev-tool"; tool_name = "t"; outcome; actor = Some "k" }
   in
+  let goal move =
+    P.Goal_recorded
+      {
+        event_id = "ev-goal";
+        goal_id = "g1";
+        move;
+        revision_digest = "rev-1";
+        actor = Some "k";
+      }
+  in
   List.map task
     (P.Created { goal_id = None } :: P.Created { goal_id = Some "g1" } :: P.Submitted
     :: List.map
@@ -54,6 +64,20 @@ let producers : P.t list =
     )
   @ List.map verdict S.[ Verdict_approved; Verdict_rejected ]
   @ List.map tool P.[ Succeeded; Failed ]
+  @ List.map goal
+      (P.Criterion_reviewed
+      :: List.map
+           (fun phase -> P.Phase_moved phase)
+           S.
+             [
+               Goal_executing;
+               Goal_verifying;
+               Goal_awaiting_confirmation;
+               Goal_completed;
+               Goal_dropped;
+               Goal_paused;
+               Goal_blocked;
+             ])
   @ [
       P.Keeper_turn_closed { event_id = "ev-turn"; keeper_name = "k" };
       P.Addon_output_committed
@@ -289,6 +313,34 @@ let test_a_task_created_under_a_goal_points_at_it () =
     "has_ref:goal does not hear a Task created under no Goal" false
     (hears (S.Filter_has_ref FC.Goal_ref) loose)
 
+(* A Goal ledger row is heard at its own Goal and at every Goal, with one
+   [goal] pointer whose revision is the Goal's. *)
+let test_a_goal_row_points_at_its_goal () =
+  let env =
+    P.envelope
+      (P.Goal_recorded
+         {
+           event_id = "row-1";
+           goal_id = "g1";
+           move = P.Phase_moved S.Goal_executing;
+           revision_digest = "goal-rev";
+           actor = None;
+         })
+  in
+  Alcotest.(check (list string))
+    "heard at the Goal and at every Goal" [ "goal:g1"; "domain:goals" ]
+    (List.map FC.module_addr_to_string
+       (S.heard_at ~groups_of_keeper:(fun (_ : string) -> []) env));
+  Alcotest.(check (list string))
+    "one goal pointer" [ "goal g1 goal-rev" ]
+    (List.map
+       (fun (r : FC.payload_ref) ->
+         String.concat " "
+           [ FC.payload_ref_kind_to_string r.kind; r.id; r.revision_digest ])
+       env.refs);
+  Alcotest.(check string) "the row's id" "row-1" env.event_id;
+  Alcotest.(check string) "the Goal is the subject" "g1" env.subject_key
+
 let () =
   Alcotest.run "Patchbay_producer"
     [
@@ -303,5 +355,7 @@ let () =
         [
           Alcotest.test_case "a Task created under a Goal points at it" `Quick
             test_a_task_created_under_a_goal_points_at_it;
+          Alcotest.test_case "a Goal row points at its Goal" `Quick
+            test_a_goal_row_points_at_its_goal;
         ] );
     ]

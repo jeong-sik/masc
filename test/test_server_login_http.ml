@@ -3976,7 +3976,11 @@ let account_observer_retires_with_workspace () =
       in
       let marker = "account-observer-resumed-event" in
       Masc.Sse.broadcast_to ~about:Masc.Sse.About.Workspace (Masc.Sse.Instance_observers first.instance_id)
-        (`Assoc [ "type", `String "workspace_dataset_changed"; "dataset", `String marker ]);
+        (`Assoc
+           [ "type", `String "workspace_dataset_changed"
+           ; "dataset", `String "goals"
+           ; "marker", `String marker
+           ]);
       let headers = Sse_wire.observer_cursor_headers (Some cursor) in
       let resumed, output, close_resumed = open_observer ~headers in
       Alcotest.(check bool) "matching cursor resumes" true (resumed.replay = Sse_wire.Resumed);
@@ -4160,7 +4164,11 @@ let account_observer_events_reach_only_their_readers () =
         Masc.Sse.broadcast_to
           ~about:Masc.Sse.About.Workspace
           Masc.Sse.Observers
-          (`Assoc [ "type", `String "workspace_dataset_changed"; "dataset", `String after_events ]);
+          (`Assoc
+             [ "type", `String "workspace_dataset_changed"
+             ; "dataset", `String "goals"
+             ; "marker", `String after_events
+             ]);
         (* Setting and clearing a runtime parameter each send an Operators event. *)
         Alcotest.(check (list string))
           "both runtime parameter changes are Operators events"
@@ -6272,7 +6280,11 @@ let hub_keeper_events_reach_only_their_readers () =
             Masc.Sse.broadcast_to
               ~about:Masc.Sse.About.Workspace
               Masc.Sse.Observers
-              (`Assoc [ "type", `String "workspace_dataset_changed"; "dataset", `String marker ])
+              (`Assoc
+                 [ "type", `String "workspace_dataset_changed"
+                 ; "dataset", `String "goals"
+                 ; "marker", `String marker
+                 ])
           in
           (* The events, each from the producer that sends it in production. *)
           let cursor_id = Masc.Sse.current_id () in

@@ -73,8 +73,16 @@ val list_tlc_results : unit -> tlc_result_entry list
 (** Project every discovered clean / buggy cfg to its last observed TLC result.
     Missing logs are reported as [Tlc_not_run]; this function never runs TLC. *)
 
-val tlc_results_json : unit -> Yojson.Safe.t
-(** JSON bundle suitable for [/api/v1/verification/tlc-results]. *)
+type tlc_results_snapshot = {
+  results_dir : string option;
+      (** The results directory with symlinks resolved, or [None] when it is
+          not a directory. *)
+  entries : tlc_result_entry list;
+}
+
+val tlc_results_snapshot : unit -> tlc_results_snapshot
+(** The results directory and {!list_tlc_results} read together. The GraphQL
+    field [Query.verificationTlcResults] projects this value. *)
 
 type source_inventory = {
   specs_directory : string;

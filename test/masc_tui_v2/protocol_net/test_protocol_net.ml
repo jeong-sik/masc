@@ -7728,9 +7728,12 @@ let test_wave3_live_wire_codecs () =
   let vtlc =
     expect_ok "decode_verification_tlc_results"
       (Wire_work.decode_verification_tlc_results
-         (parse_json {|{ "updated_at": "2026-11-23T08:00:00Z", "results_dir": "specs/tlc", "entries": [{ "spec_name": "KeeperFSM", "cfg_name": "clean.cfg", "category": "keeper", "status": "pass", "states_explored": 4200, "distinct_states": 900, "diameter": 12 }] }|}))
+         (parse_json {|{ "data": { "verificationTlcResults": { "generatedAt": "2026-11-23T08:00:00Z", "resultsDir": "specs/tlc", "entries": [{ "specName": "KeeperFSM", "cfgName": "clean.cfg", "category": "keeper", "status": "PASSED", "statesExplored": 4200, "distinctStates": 900, "diameter": 12, "lastRunAt": null, "violation": null, "logPath": null }] } } }|}))
   in
   Alcotest.(check int) "1 TLC result" 1 (List.length vtlc.entries);
+  Alcotest.(check (list string)) "TLC status is the lowercase name"
+    [ "passed" ]
+    (List.map (fun (e : Wire_work.tlc_result_entry) -> e.status) vtlc.entries);
   let act_events, next_seq =
     expect_ok "decode_activity_events_page"
       (Wire_infra.decode_activity_events_page

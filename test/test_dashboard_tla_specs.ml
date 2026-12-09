@@ -184,9 +184,9 @@ let test_tlc_results_from_logs () =
              | Dashboard_tla_specs.Tlc_not_run -> true
              | _ -> false))))
 
-let test_tlc_results_json_shape () =
+let test_tlc_results_snapshot () =
   let root = make_fixture_dir () in
-  let logs_root = Filename.temp_file "masc-tlc-json-" "" in
+  let logs_root = Filename.temp_file "masc-tlc-snapshot-" "" in
   Unix.unlink logs_root;
   Unix.mkdir logs_root 0o755;
   Fun.protect
@@ -194,17 +194,34 @@ let test_tlc_results_json_shape () =
     (fun () ->
       with_specs_dir root (fun () ->
         with_tlc_results_dir logs_root (fun () ->
-          let json = Dashboard_tla_specs.tlc_results_json () in
-          match json with
-          | `Assoc fields ->
-            check bool "has updated_at" true (List.mem_assoc "updated_at" fields);
-            check bool "has results_dir" true (List.mem_assoc "results_dir" fields);
-            check bool "has count" true (List.mem_assoc "count" fields);
-            check bool "has entries" true (List.mem_assoc "entries" fields);
-            (match List.assoc "count" fields with
-             | `Int 3 -> ()
-             | _ -> fail "count should be 3")
-          | _ -> fail "expected assoc")))
+          let snapshot = Dashboard_tla_specs.tlc_results_snapshot () in
+          check (option string) "results_dir is the resolved directory"
+            (Some (Unix.realpath logs_root)) snapshot.results_dir;
+          check int "one entry per cfg" 3 (List.length snapshot.entries))))
+
+let test_tlc_results_snapshot_without_results_dir () =
+  let root = make_fixture_dir () in
+  let missing = Filename.concat root "no-such-results-dir" in
+  Fun.protect
+    ~finally:(fun () -> cleanup root)
+    (fun () ->
+      with_specs_dir root (fun () ->
+        with_tlc_results_dir missing (fun () ->
+          let snapshot = Dashboard_tla_specs.tlc_results_snapshot () in
+          check (option string) "a missing directory is none" None
+            snapshot.results_dir;
+          check int "the cfgs are still listed" 3
+            (List.length snapshot.entries);
+          check bool "every cfg is not_run" true
+            (List.for_all
+               (fun (e : Dashboard_tla_specs.tlc_result_entry) ->
+                 match e.status with
+                 | Dashboard_tla_specs.Tlc_not_run -> true
+                 | Dashboard_tla_specs.Tlc_passed
+                 | Dashboard_tla_specs.Tlc_violated
+                 | Dashboard_tla_specs.Tlc_running
+                 | Dashboard_tla_specs.Tlc_error -> false)
+               snapshot.entries))))
 
 let test_observation_inventory_uses_reader_paths () =
   let root = make_fixture_dir () in
@@ -244,6 +261,8 @@ let () =
       ];
       "tlc_results", [
         test_case "reads latest logs" `Quick test_tlc_results_from_logs;
-        test_case "json shape" `Quick test_tlc_results_json_shape;
+        test_case "tlc results snapshot" `Quick test_tlc_results_snapshot;
+        test_case "tlc results snapshot without a results dir" `Quick
+          test_tlc_results_snapshot_without_results_dir;
       ];
     ]

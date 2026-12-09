@@ -2502,7 +2502,8 @@ let verification_evidence_path ~task_id ~verification_id =
 
 let verification_summary_path = "/api/v1/verification/summary"
 let verification_specs_path = "/api/v1/verification/specs"
-let verification_tlc_results_path = "/api/v1/verification/tlc-results"
+let verification_tlc_results_path =
+  Verification_tlc_results_graphql_query.get_path
 
 type harness_verdict_decision =
   | Harness_approve
@@ -2995,50 +2996,64 @@ let decode_verification_specs json =
   let* entries = decode_list "entries" decode_tla_spec_entry items in
   Ok { updated_at; specs_dir; entries }
 
-let decode_tlc_result_entry json =
-  let* spec_name = required_nonblank_string json "spec_name" in
-  let cfg_name =
-    match optional_string_field json "cfg_name" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let category =
-    match optional_string_field json "category" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "general"
-  in
-  let* status = required_nonblank_string json "status" in
-  let* states_explored = optional_int_field json "states_explored" in
-  let* distinct_states = optional_int_field json "distinct_states" in
-  let* diameter = optional_int_field json "diameter" in
-  let* last_run_at = optional_nonblank_string json "last_run_at" in
-  let* violation = optional_nonblank_string json "violation" in
-  let* log_path = optional_nonblank_string json "log_path" in
-  Ok
-    {
-      spec_name;
-      cfg_name;
-      category;
-      status;
-      states_explored;
-      distinct_states;
-      diameter;
-      last_run_at;
-      violation;
-      log_path;
-    }
+let verification_tlc_status_to_string = function
+  | Verification_tlc_results_graphql_t.PASSED -> "passed"
+  | Verification_tlc_results_graphql_t.VIOLATED -> "violated"
+  | Verification_tlc_results_graphql_t.RUNNING -> "running"
+  | Verification_tlc_results_graphql_t.ERROR -> "error"
+  | Verification_tlc_results_graphql_t.NOT_RUN -> "not_run"
+
+let decode_tlc_result_entry_graphql
+    (row : Verification_tlc_results_graphql_t.verification_tlc_result) :
+    (tlc_result_entry, string) result =
+  let spec_name = String.trim row.spec_name in
+  if String.equal spec_name "" then
+    Error "verificationTlcResults.entries[].specName must not be blank"
+  else
+    Ok
+      {
+        spec_name;
+        cfg_name = row.cfg_name;
+        category = row.category;
+        status = verification_tlc_status_to_string row.status;
+        states_explored = row.states_explored;
+        distinct_states = row.distinct_states;
+        diameter = row.diameter;
+        last_run_at = nonblank_opt row.last_run_at;
+        violation = nonblank_opt row.violation;
+        log_path = nonblank_opt row.log_path;
+      }
 
 let decode_verification_tlc_results json =
-  let* _, body = unwrap_v2_or_raw json in
-  let updated_at =
-    match optional_string_field body "updated_at" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Verification_tlc_results_graphql_t.query_root) =
+    try
+      Ok
+        (Verification_tlc_results_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("verificationTlcResults GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("verificationTlcResults GraphQL JSON error: " ^ msg)
   in
-  let* results_dir = optional_nonblank_string body "results_dir" in
-  let* items = optional_list_field body "entries" in
-  let* entries = decode_list "entries" decode_tlc_result_entry items in
-  Ok { updated_at; results_dir; entries }
+  let snap = root.Verification_tlc_results_graphql_t.verification_tlc_results in
+  let* entries =
+    List.fold_left
+      (fun acc row ->
+        let* xs = acc in
+        let* decoded = decode_tlc_result_entry_graphql row in
+        Ok (decoded :: xs))
+      (Ok []) snap.entries
+    |> Result.map List.rev
+  in
+  Ok
+    {
+      updated_at = snap.generated_at;
+      results_dir = nonblank_opt snap.results_dir;
+      entries;
+    }
 
 (* ========================================================================= *)
 (* Wave 4 Layer 2: HITL Gate Policy, Rules CRUD, Modes, Retry & Recovery     *)

@@ -1,0 +1,38 @@
+(* TUI read model for GraphQL [Query.verificationTlcResults]
+   (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [verification_tlc_results_graphql_query.ml] and
+   [verification_tlc_results_graphql_query.mli]. *)
+
+type verification_tlc_status = [
+  | PASSED <json name="PASSED">
+  | VIOLATED <json name="VIOLATED">
+  | RUNNING <json name="RUNNING">
+  | ERROR <json name="ERROR">
+  | NOT_RUN <json name="NOT_RUN">
+] <ocaml repr="classic">
+
+type verification_tlc_result = {
+  spec_name <json name="specName"> : string;
+  cfg_name <json name="cfgName"> : string;
+  category : string;
+  status : verification_tlc_status;
+  states_explored <json name="statesExplored"> : int nullable;
+  distinct_states <json name="distinctStates"> : int nullable;
+  diameter : int nullable;
+  last_run_at <json name="lastRunAt"> : string nullable;
+  violation : string nullable;
+  log_path <json name="logPath"> : string nullable;
+}
+
+type verification_tlc_results_snapshot = {
+  generated_at <json name="generatedAt"> : string;
+  results_dir <json name="resultsDir"> : string nullable;
+  entries : verification_tlc_result list;
+}
+
+type query_root = {
+  verification_tlc_results <json name="verificationTlcResults"> : verification_tlc_results_snapshot;
+}

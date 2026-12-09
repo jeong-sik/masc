@@ -194,14 +194,6 @@ let status_of_log text =
   else Tlc_running
 ;;
 
-let tlc_status_to_string = function
-  | Tlc_passed -> "passed"
-  | Tlc_violated -> "violated"
-  | Tlc_running -> "running"
-  | Tlc_error -> "error"
-  | Tlc_not_run -> "not_run"
-;;
-
 let metrics_of_log text =
   let state_pair =
     split_lines text
@@ -285,40 +277,21 @@ let list_tlc_results () =
 ;;
 
 
-let option_time_json = function
-  | Some v -> `String (Masc_domain.iso8601_of_unix_seconds v)
-  | None -> `Null
-;;
+type tlc_results_snapshot = {
+  results_dir : string option;
+  entries : tlc_result_entry list;
+}
 
-let tlc_entry_to_json e : Yojson.Safe.t =
-  `Assoc
-    [ "spec_name", `String e.spec_name
-    ; "cfg_name", `String e.cfg_name
-    ; "category", `String e.category
-    ; "status", `String (tlc_status_to_string e.status)
-    ; "states_explored", Json_util.int_opt_to_json e.states_explored
-    ; "distinct_states", Json_util.int_opt_to_json e.distinct_states
-    ; "diameter", Json_util.int_opt_to_json e.diameter
-    ; "last_run_at", option_time_json e.last_run_at
-    ; "violation", Json_util.string_opt_to_json e.violation
-    ; "log_path", Json_util.string_opt_to_json e.log_path
-    ]
-;;
-
-let tlc_results_json () : Yojson.Safe.t =
+let tlc_results_snapshot () =
   let results_dir = tlc_results_dir () in
-  let entries = list_tlc_results () in
-  `Assoc
-    [ "updated_at", `String (Masc_domain.now_iso ())
-    ; ( "results_dir"
-      , if is_directory_safe results_dir
-        then (
-          try `String (Unix.realpath results_dir) with
-          | Unix.Unix_error _ -> `String results_dir)
-        else `Null )
-    ; "count", `Int (List.length entries)
-    ; "entries", `List (List.map tlc_entry_to_json entries)
-    ]
+  { results_dir =
+      (if is_directory_safe results_dir
+       then (
+         try Some (Unix.realpath results_dir) with
+         | Unix.Unix_error _ -> Some results_dir)
+       else None)
+  ; entries = list_tlc_results ()
+  }
 ;;
 
 type source_inventory = {

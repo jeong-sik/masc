@@ -303,7 +303,7 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      (`GET /api/v1/verification/evidence`, with explicit `CanAdmin` notice on
      401/403), **Summary** (`/api/v1/verification/summary`), **Specs**
      (`/api/v1/verification/specs`), and **TLC Results**
-     (`/api/v1/verification/tlc-results`).
+     (GraphQL `Query.verificationTlcResults`).
 2. **Tasks**: workspace task backlog (`Space` cycles the status chip
    All → Active → AwaitingVerify → Todo → Unlinked → Done, `/` narrows by title
    or id within the chip, `Enter` dives into Task detail, `n` opens new

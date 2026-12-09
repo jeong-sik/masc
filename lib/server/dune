@@ -70,8 +70,8 @@
   masc.event_bus_slots
   ;; Dashboard_tla_specs lives outside the masc mega-lib, in
   ;; masc.dashboard_tla_specs; server_routes_http_routes_verification consumes it
-  ;; directly (specs_json / tlc_results_json) and dune does not re-export through
-  ;; the masc dep, so masc_server lists it explicitly.
+  ;; directly (specs_json) and dune does not re-export through the masc dep, so
+  ;; masc_server lists it explicitly.
   masc.dashboard_tla_specs
   ;; #20929: server bootstrap converges <base>/.masc/config/prompts onto the
   ;; binary-embedded config/ tree so merged prompt edits ship on restart.

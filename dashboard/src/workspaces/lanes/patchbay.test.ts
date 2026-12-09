@@ -49,6 +49,7 @@ import {
 import type { LaneKeeperNode, WorkflowLaneCard } from './lanes-model'
 import { computeCableGeometry } from './patchbay-cables-svg'
 import {
+  HOOK_POINT_OPTIONS,
   buildFlowSummaryChips,
   canConnectJacks,
   classifyCableSignal,
@@ -88,7 +89,14 @@ import {
 } from './patchbay-walkthrough'
 import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
 import { forgetUnsavedPatch, keepUnsavedPatch } from './patchbay-drafts'
-import { PatchbayRack, storageFailureMessage } from './patchbay-rack'
+import {
+  HOOKS_BLOCK_SAVE_MESSAGE,
+  PatchbayRack,
+  hookScopeOptionsFor,
+  initialHookDraft,
+  insertFromHookDraft,
+  storageFailureMessage,
+} from './patchbay-rack'
 import {
   PATCHBAY_PRESET_CATEGORIES,
   PATCHBAY_PRESETS,
@@ -1756,6 +1764,52 @@ describe('PatchbayRack DOM integration', () => {
     }
   })
 
+  it('keeps a patch with [[inserts]] from saving until its hook is removed', async () => {
+    // #58026: the server refuses to save [[inserts]] until RFC-a-patch-cable Stage 3 runs them.
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    const blank = blankRackSnapshot()
+    const hookedSnapshot: PatchbaySnapshot = {
+      ...blank,
+      patches: [{
+        ...blank.patches[0]!,
+        id: 'hooked',
+        name: 'hooked',
+        operatorAuthority: true,
+        inserts: [{ id: 'ins-1', scope: 'all', point: 'before_turn', addon: null, gate: 'approval_clear' }],
+      }],
+    }
+    await mountRack(hookedSnapshot, { savedCalls })
+    const save = () => container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
+    expect(save().disabled).toBe(true)
+    expect(container.querySelector('[data-testid="patchbay-save-blocked"]')?.textContent).toContain('훅 제거')
+    expect(save().title).toBe(HOOKS_BLOCK_SAVE_MESSAGE)
+
+    // The loaded hook says it does not run, and its editors only show its values.
+    const pill = container.querySelector('[data-testid="pb-hook-pill-ins-1"]') as HTMLButtonElement
+    expect(pill.textContent).toContain('실행 안 됨')
+    await act(async () => {
+      fireEvent.click(pill)
+    })
+    expect(container.querySelector('[data-testid="pb-hook-not-running"]')?.textContent).toContain('아직 실행 안 됨')
+    for (const label of ['훅 대상', '훅 시점', '훅 플러그인']) {
+      expect((container.querySelector(`select[aria-label="${label}"]`) as HTMLSelectElement).disabled).toBe(true)
+    }
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-hook-remove"]') as HTMLButtonElement)
+    })
+    expect(container.querySelector('[data-testid="patchbay-save-blocked"]')).toBeNull()
+    expect(save().disabled).toBe(false)
+    await act(async () => {
+      fireEvent.click(save())
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.id).toBe('hooked')
+    expect(savedCalls[0]!.toml).not.toContain('[[inserts]]')
+  })
+
   it('starts an unsaved patch for the first cable when the workspace has none', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     await mountRack({ ...makeFixtureSnapshot(), patches: [] }, { savedCalls })
@@ -2438,6 +2492,84 @@ describe('PatchbayRack DOM integration', () => {
       expect(reviewerLines).toHaveLength(2)
       for (const line of reviewerLines) expect(line.textContent).toContain('통과 이력 있음')
     })
+  })
+})
+
+// The rack's 중간 훅 menu stays off until RFC-a-patch-cable Stage 3 runs [[inserts]] (#58026).
+// The builder it opens is kept for Stage 3, so its rules stay under test here.
+describe('patchbay hook builder', () => {
+  const groups = [
+    { id: 'builders', name: 'Builders' },
+    { id: 'reviewers', name: 'Reviewers' },
+  ]
+
+  it('offers no tool: scope and no after_turn point', () => {
+    // The server reads an insert scope as all | group:<id> | keeper:<name> and refuses `tool:<name>`;
+    // a tool is chosen through the point (`before_tool:<tool>`).
+    expect(hookScopeOptionsFor(groups).map((option) => option.value)).toEqual([
+      'all',
+      'group:builders',
+      'group:reviewers',
+    ])
+    // `after_turn` is not an insert point the server accepts.
+    expect(HOOK_POINT_OPTIONS.map((option) => option.kind)).toEqual([
+      'before_tool',
+      'after_tool',
+      'before_turn',
+      'before_transition',
+    ])
+  })
+
+  it('opens aimed at the first team, before every tool, with the approval gate', () => {
+    expect(initialHookDraft(groups)).toEqual({
+      scope: 'group:builders',
+      pointKind: 'before_tool',
+      pointTool: '*',
+      addon: '',
+      gate: 'approval_clear',
+    })
+    expect(initialHookDraft([]).scope).toBe('all')
+  })
+
+  it('fails closed without a plugin or a gate', () => {
+    for (const gate of [null, '', '   ']) {
+      const made = insertFromHookDraft({ ...initialHookDraft(groups), gate, addon: ' ' }, [])
+      expect(made.ok).toBe(false)
+      if (!made.ok) expect(made.message).toContain('하나 이상')
+    }
+  })
+
+  it('turns a finished draft into an insert the TOML writer marks operator-only', () => {
+    const made = insertFromHookDraft({ ...initialHookDraft(groups), scope: 'group:reviewers' }, [])
+    if (!made.ok) throw new Error(made.message)
+    expect(made.insert).toEqual({
+      id: 'hook-1',
+      scope: 'group:reviewers',
+      point: 'before_tool',
+      addon: null,
+      gate: 'approval_clear',
+    })
+    const next = insertFromHookDraft({ ...initialHookDraft(groups), addon: 'run1/policy:check', gate: null }, ['hook-1'])
+    if (!next.ok) throw new Error(next.message)
+    expect(next.insert.id).toBe('hook-2')
+    expect(next.insert.addon).toBe('run1/policy:check')
+    const toml = renderPatchToml({
+      id: 'hooked',
+      name: 'hooked',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      toml: '',
+      utilities: [],
+      cables: [],
+      inserts: [made.insert],
+    })
+    expect(toml).toContain('operator_authority = true')
+    expect(toml).toContain('[[inserts]]')
+    expect(toml).toContain('scope = "group:reviewers"')
+    expect(toml).toContain('point = "before_tool"')
+    expect(toml).not.toContain('before_tool:*')
+    expect(toml).toContain('gate = "approval_clear"')
   })
 })
 

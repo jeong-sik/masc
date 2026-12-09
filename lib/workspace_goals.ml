@@ -408,7 +408,7 @@ let goal_upsert_due_date args =
   | Some _ -> Error "due_date must be a calendar date written YYYY-MM-DD or null"
 ;;
 
-let handle_goal_upsert_validated ~tool_name ~start_time (ctx : context) args : Tool_result.result =
+let handle_goal_upsert_validated ~actor_kind ~tool_name ~start_time (ctx : context) args : Tool_result.result =
   (* Lifecycle fields are rejected as soon as they are supplied, before any value
      validation. Validating the value first answered "in_progress" with the enum
      message "allowed: active, paused, done, dropped", which sent the caller back
@@ -446,7 +446,7 @@ let handle_goal_upsert_validated ~tool_name ~start_time (ctx : context) args : T
     let procedure = Safe_ops.json_string_opt "procedure" args in
     (match
           Goal_store.upsert_goal_with_events
-            ctx.config ~actor:ctx.agent_name ~precondition
+            ctx.config ~actor:ctx.agent_name ~actor_kind ~precondition
             ?id
             ?title
             ?measure
@@ -528,9 +528,9 @@ let expected_workspace_refusal ~tool_name ~start_time error =
     error_result_typed ~tool_name ~start_time ~code:Conflict message
 ;;
 
-let handle_goal_upsert ~tool_name ~start_time (ctx : context) args =
+let handle_goal_upsert ?(actor_kind = Goal_store.Actor_human) ~tool_name ~start_time (ctx : context) args =
   match Workspace.validate_expected_workspace ~config:ctx.config args with
-  | Ok args -> handle_goal_upsert_validated ~tool_name ~start_time ctx args
+  | Ok args -> handle_goal_upsert_validated ~actor_kind ~tool_name ~start_time ctx args
   | Error error -> expected_workspace_refusal ~tool_name ~start_time error
 ;;
 
@@ -643,29 +643,36 @@ let gate_verdict
   }
 ;;
 
-let gate_event_payload (ctx : context) ~phase (verdict : Goal_verification.verdict) =
-  let outcome_fields =
+let gate_event_payload ~(previous : Goal_store.goal) ~(goal : Goal_store.goal)
+    ~actor (verdict : Goal_verification.verdict) =
+  let cause, outcome_fields =
     match verdict.outcome with
-    | Goal_verification.Proven -> [ "outcome", `String "proven" ]
+    | Goal_verification.Proven ->
+      Goal_store.Cause_proof_proven, [ "outcome", `String "proven" ]
     | Goal_verification.Refuted { reason } ->
-      [ "outcome", `String "refuted"; "reason", `String reason ]
+      ( Goal_store.Cause_proof_refuted
+      , [ "outcome", `String "refuted"; "reason", `String reason ] )
   in
   `Assoc
-    ([ "phase", Goal_phase.to_yojson phase
-     ; "actor", `String ctx.agent_name
-     ; "verification_run_id", `String verdict.verification_run_id
-     ; "request_id", `String verdict.request_id
-     ; "criterion", Goal_store.criterion_to_yojson verdict.criterion
-     ; "evidence", `String verdict.evidence
-     ; "recorded_at", `String verdict.recorded_at
-     ]
+    (Goal_store.phase_event_fields
+       ~previous
+       ~goal
+       ~actor
+       ~actor_kind:Goal_store.Actor_verification
+       ~cause
+     @ [ "verification_run_id", `String verdict.verification_run_id
+       ; "request_id", `String verdict.request_id
+       ; "criterion", Goal_store.criterion_to_yojson verdict.criterion
+       ; "evidence", `String verdict.evidence
+       ; "recorded_at", `String verdict.recorded_at
+       ]
      @ outcome_fields)
 ;;
 
-let proof_effects config (goal : Goal_store.goal) verdict : Goal_store.transition_effects =
+let proof_effects ~(previous : Goal_store.goal) (goal : Goal_store.goal) verdict
+    : Goal_store.transition_effects =
   let actor = Standalone_lane.to_id Standalone_lane.Verifier in
-  let ctx : context = {config; agent_name=actor} in
-  {events=[Goal_store.Phase, gate_event_payload ctx ~phase:goal.phase verdict]}
+  { events = [ Goal_store.Phase, gate_event_payload ~previous ~goal ~actor verdict ] }
 ;;
 
 let no_goal_effects : Goal_store.transition_effects = {events=[]}
@@ -747,8 +754,8 @@ let commit_verifier_decision ?before_proof_commit ~tool_name ~start_time config
   | Error errors, _ | _, Error errors -> validation_error_result ~tool_name ~start_time errors
   | Ok verification_run_id, Ok evidence ->
     let verdict = gate_verdict verdict_outcome ~verification_run_id ~request_id ~criterion ~evidence in
-    let effects goal (_, changed, verdict) =
-      if changed then proof_effects config goal verdict else no_goal_effects in
+    let effects goal (previous, _, changed, verdict) =
+      if changed then proof_effects ~previous goal verdict else no_goal_effects in
     let committed = Goal_store.transact_goal ~effects config ~goal_id (fun goal ->
       if not (Goal_store.criterion_equal criterion (Goal_store.criterion_of_goal goal)) then
         Error "proof criterion has been superseded"
@@ -759,7 +766,7 @@ let commit_verifier_decision ?before_proof_commit ~tool_name ~start_time config
           let* record = Goal_verification.record_proof_verdict ~before_commit config ~goal_id verdict in
           let* stored = recorded_proof record in
           let updated = if changed then goal_after_proof goal phase note else goal in
-          Ok (updated, (record, changed, stored)) in
+          Ok (updated, (goal, record, changed, stored)) in
         match Goal_phase.decide_transition ~phase:goal.phase ~action with
         | Error _ when goal.phase = Goal_phase.Paused Goal_phase.Resume_verifying
                     || goal.phase = Goal_phase.Blocked Goal_phase.Resume_verifying ->
@@ -781,7 +788,7 @@ let commit_verifier_decision ?before_proof_commit ~tool_name ~start_time config
                       | (Goal_phase.Awaiting_confirmation, Goal_verification.Refuted _)
                       | (Goal_phase.Completed, Goal_verification.Refuted _)
                       | (Goal_phase.Executing, Goal_verification.Proven)
-                      | ((Goal_phase.Verifying | (Goal_phase.Dropped | (Goal_phase.Paused _ | Goal_phase.Blocked _))), _) -> false) -> Ok (goal, (record, false, stored))
+                      | ((Goal_phase.Verifying | (Goal_phase.Dropped | (Goal_phase.Paused _ | Goal_phase.Blocked _))), _) -> false) -> Ok (goal, (goal, record, false, stored))
               | Some { completion = (Goal_verification.Completion_idle | Goal_verification.Proof_pending _);_}
               | None | Some {completion=(Proof_proven _|Proof_refuted _|Human_confirmed (_, _)); _ } -> Error detail)
         | Ok (Goal_phase.Already _) -> Error "proof verdict did not name a phase transition") in
@@ -792,7 +799,7 @@ let commit_verifier_decision ?before_proof_commit ~tool_name ~start_time config
              | Goal_store.Persist_failed _ as error) ->
        error_result_typed ~tool_name ~start_time ~code:Conflict
          (Goal_store.write_error_to_string error)
-     | Ok (goal, (record, changed, _)) ->
+     | Ok (goal, (_, record, changed, _)) ->
        let delivery = deliver_goal_effects config in
        ok_result ~tool_name ~start_time
          [ "goal_id", `String goal_id
@@ -826,23 +833,23 @@ let apply_committed_verdict (goal : Goal_store.goal) (verdict : Goal_verificatio
 ;;
 
 let reconcile_committed_proof config ~goal_id =
-  let effects goal (_, verdict) = match verdict with
-    | None -> no_goal_effects | Some verdict -> proof_effects config goal verdict in
+  let effects goal (previous, _, verdict) = match verdict with
+    | None -> no_goal_effects | Some verdict -> proof_effects ~previous goal verdict in
   let result = Goal_store.transact_goal ~effects config ~goal_id (fun goal ->
     if goal.phase <> Goal_phase.Verifying then
-      Ok (goal, (Reconciliation_not_needed goal.phase, None))
+      Ok (goal, (goal, Reconciliation_not_needed goal.phase, None))
     else
       Result.bind (Goal_verification.get_record_authoritative config ~goal_id) (fun record ->
         match current_committed_verdict goal record with
-        | None -> Ok (goal, (No_committed_proof, None))
+        | None -> Ok (goal, (goal, No_committed_proof, None))
         | Some verdict ->
-          Result.map (fun (updated : Goal_store.goal) -> updated, (Reconciled updated.phase, Some verdict))
+          Result.map (fun (updated : Goal_store.goal) -> updated, (goal, Reconciled updated.phase, Some verdict))
             (apply_committed_verdict goal verdict))) in
   (* This locked re-read keeps its write_error typed — including a store that
      became unavailable after the verifier scan listed it. The scan records
      only its own list read as [Scan_skipped]; a failure here
      reaches it as an unreconciled goal the Goal rows show. *)
-  Result.map (fun (_, (outcome, _)) ->
+  Result.map (fun (_, (_, outcome, _)) ->
     ignore (deliver_goal_effects config);
     outcome) result
 ;;
@@ -942,10 +949,18 @@ let proof_request_failure ~tool_name ~start_time = function
    that now enters [Verifying] gets a pending proof. Its phase event is an
    audit intent in the same Goal write, so an append the ledger refuses now is
    delivered later from the outbox. *)
-let request_current_proof_bound ?evidence_refs ?expected_verification config ~goal_id ~actor =
-  let effects (goal : Goal_store.goal) _ : Goal_store.transition_effects =
-    { events = [ Goal_store.Phase,
-        `Assoc [ "phase", Goal_phase.to_yojson goal.phase; "actor", `String actor ] ] }
+let request_current_proof_bound ?(actor_kind = Goal_store.Actor_human) ?evidence_refs
+    ?expected_verification config ~goal_id ~actor =
+  let effects (goal : Goal_store.goal) (previous, _) : Goal_store.transition_effects =
+    { events =
+        [ Goal_store.Phase,
+          `Assoc
+            (Goal_store.phase_event_fields
+               ~previous
+               ~goal
+               ~actor
+               ~actor_kind
+               ~cause:Goal_store.Cause_request_complete) ] }
   in
   transact_or_refuse ~effects config ~goal_id (fun goal ->
     let open Result.Syntax in
@@ -963,7 +978,7 @@ let request_current_proof_bound ?evidence_refs ?expected_verification config ~go
              refuse Internal_error (Goal_verification.authority_backend_error_to_string error)) in
       let* submitted_evidence = capture_goal_evidence config evidence_refs in
       let* record = mark_proof_pending ?submitted_evidence config ~goal_id goal in
-      Ok ({ goal with phase }, record)
+      Ok ({ goal with phase }, (goal, record))
     | Ok (Goal_phase.Already Goal_phase.Verifying) ->
       Error (refuse Conflict "The Goal changed before this completion request; refresh before retrying")
     | Ok (Goal_phase.Move_to
@@ -974,26 +989,27 @@ let request_current_proof_bound ?evidence_refs ?expected_verification config ~go
              | Goal_phase.Dropped | Goal_phase.Paused _ | Goal_phase.Blocked _ ))
     | Error _ ->
       Error (refuse Precondition_failed "goal is not requesting verification"))
+  |> Result.map (fun (updated, (_, record)) -> updated, record)
 ;;
 
 let recover_current_proof config ~goal_id =
-  let effects goal (_, verdict) = match verdict with
-    | None -> no_goal_effects | Some verdict -> proof_effects config goal verdict in
+  let effects goal (previous, _, verdict) = match verdict with
+    | None -> no_goal_effects | Some verdict -> proof_effects ~previous goal verdict in
   Goal_store.transact_goal ~effects config ~goal_id (fun goal ->
     match goal.phase with
     | Goal_phase.Verifying ->
         Result.bind (Goal_verification.get_record_authoritative config ~goal_id) (fun record ->
           match Goal_verification.classify_verifying_record ~goal record with
           | Goal_verification.Current_verdict (_, verdict) ->
-              Result.map (fun updated -> updated, (false, Some verdict))
+              Result.map (fun updated -> updated, (goal, false, Some verdict))
                 (apply_committed_verdict goal verdict)
-          | Goal_verification.Current_pending _ -> Ok (goal, (true, None))
+          | Goal_verification.Current_pending _ -> Ok (goal, (goal, true, None))
           | Goal_verification.Unavailable_request issue ->
               Error (Goal_verification.verifying_issue_to_string issue))
     | Goal_phase.Awaiting_confirmation | Goal_phase.Executing | Goal_phase.Completed | Goal_phase.Dropped
     | Goal_phase.Paused _ | Goal_phase.Blocked _ ->
-        Ok (goal, (false, None)))
-  |> Result.map (fun (_, (rearmed, verdict)) ->
+        Ok (goal, (goal, false, None)))
+  |> Result.map (fun (_, (_, rearmed, verdict)) ->
        (match verdict with None -> () | Some _ -> ignore (deliver_goal_effects config));
        rearmed)
 ;;
@@ -1002,9 +1018,9 @@ let recover_current_proof config ~goal_id =
    or reconciles its committed verdict. An unavailable or inconsistent record
    does not prove that an earlier review ended, so it cannot create a new ID. *)
 let answer_verifying_repeat ?evidence_refs ?expected_verification ~tool_name ~start_time (ctx : context) ~goal_id ~action =
-  let effects goal (_, reconciled) = match reconciled with
+  let effects goal (previous, _, reconciled) = match reconciled with
     | None -> no_goal_effects
-    | Some (verdict, _) -> proof_effects ctx.config goal verdict in
+    | Some (verdict, _) -> proof_effects ~previous goal verdict in
   let result = transact_or_refuse ~effects ctx.config ~goal_id (fun goal ->
     Result.bind
       (Goal_verification.get_record_authoritative ctx.config ~goal_id
@@ -1023,7 +1039,7 @@ let answer_verifying_repeat ?evidence_refs ?expected_verification ~tool_name ~st
         | Ok (Goal_phase.Already (Goal_phase.Awaiting_confirmation | Goal_phase.Completed)) ->
             if Option.is_some evidence_refs then
               Error (refuse Precondition_failed "this Goal has no active proof request that can accept evidence_refs")
-            else Ok (goal, (record, None))
+            else Ok (goal, (goal, record, None))
         | Ok (Goal_phase.Already Goal_phase.Verifying) ->
           match Goal_verification.classify_verifying_record ~goal record with
           | Goal_verification.Current_verdict (record, verdict) ->
@@ -1037,18 +1053,18 @@ let answer_verifying_repeat ?evidence_refs ?expected_verification ~tool_name ~st
                 | Goal_verification.Refuted { reason } -> Goal_phase.Record_proof_refuted, Some reason in
               (match Goal_phase.decide_transition ~phase:goal.phase ~action:proof_action with
                | Ok (Goal_phase.Move_to phase) ->
-                   Ok (goal_after_proof goal phase note, (Some record, Some (verdict, record)))
+                   Ok (goal_after_proof goal phase note, (goal, Some record, Some (verdict, record)))
                | Ok (Goal_phase.Already _) ->
                    Error (refuse Internal_error "proof reconciliation did not name a transition")
                | Error detail -> Error (refuse Conflict detail))
           | Goal_verification.Current_pending (record, _, _) ->
-              Result.map (fun () -> goal, (Some record, None))
+              Result.map (fun () -> goal, (goal, Some record, None))
                 (preserve_pending_evidence ctx.config evidence_refs record)
           | Goal_verification.Unavailable_request issue ->
               Error (refuse Conflict (Goal_verification.verifying_issue_to_string issue)))) in
   match result with
   | Error error -> proof_request_failure ~tool_name ~start_time error
-  | Ok (goal, (record, reconciled)) ->
+  | Ok (goal, (_, record, reconciled)) ->
       let retry = match goal.phase, record with
         | Goal_phase.Verifying, Some {Goal_verification.completion=Proof_pending {request_id; _}; _} ->
           let store = Lane_addon_store.of_config ctx.config in
@@ -1099,22 +1115,28 @@ let answer_verifying_repeat ?evidence_refs ?expected_verification ~tool_name ~st
    phase calculated from the earlier tool-level read. Delivery is retryable
    even when a subsequent call finds the Goal already dropped. The reason
    becomes the Goal's review note. *)
-let finish_goal_drop ~tool_name ~start_time (ctx : context) ~goal_id ~reason =
-  let effects (goal : Goal_store.goal) changed : Goal_store.transition_effects =
+let finish_goal_drop ~actor_kind ~tool_name ~start_time (ctx : context) ~goal_id ~reason =
+  let effects (goal : Goal_store.goal) (previous, changed) : Goal_store.transition_effects =
     if not changed then no_goal_effects
     else
-      { events = [ Goal_store.Phase,
-          `Assoc [ "phase", `String (Goal_phase.to_string goal.phase)
-                 ; "resume_phase", Goal_phase.resume_phase_to_yojson goal.phase
-                 ; "actor", `String ctx.agent_name ] ] }
+      { events =
+          [ Goal_store.Phase,
+            `Assoc
+              (Goal_store.phase_event_fields
+                 ~previous
+                 ~goal
+                 ~actor:ctx.agent_name
+                 ~actor_kind
+                 ~cause:Goal_store.Cause_drop
+               @ [ "reason", `String reason ]) ] }
   in
   match Goal_store.transact_goal ~effects ctx.config ~goal_id (fun goal ->
     match Goal_phase.decide_transition ~phase:goal.phase ~action:Goal_phase.Drop with
     | Error detail -> Error detail
-    | Ok (Goal_phase.Already _) -> Ok (goal, false)
+    | Ok (Goal_phase.Already _) -> Ok (goal, (goal, false))
     | Ok (Goal_phase.Move_to phase) ->
         Ok ({ goal with phase; last_review_note = Some reason
-                      ; last_review_at = Some (Masc_domain.now_iso ()) }, true)) with
+                      ; last_review_at = Some (Masc_domain.now_iso ()) }, (goal, true))) with
   | Error (Goal_store.Store_unavailable unavailable) ->
       unavailable_result ~tool_name ~start_time unavailable
   | Error (Goal_store.Goal_not_found _ as error) ->
@@ -1128,7 +1150,7 @@ let finish_goal_drop ~tool_name ~start_time (ctx : context) ~goal_id ~reason =
   | Error (Goal_store.Persist_failed _ as error) ->
       error_result_typed ~tool_name ~start_time ~code:Internal_error
         (Goal_store.write_error_to_string error)
-  | Ok (goal, changed) ->
+  | Ok (goal, (_, changed)) ->
       if changed then notify_goal_verification_abandoned ctx ~goal_id;
       let delivery = deliver_goal_effects ctx.config in
       ok_result ~tool_name ~start_time
@@ -1141,17 +1163,23 @@ let finish_goal_drop ~tool_name ~start_time (ctx : context) ~goal_id ~reason =
 ;;
 
 (* The reopened phase and its archive/phase audit intents share the single Goal
-   write: the store asks for [effects] only when it writes the Goal, and a
-   reopen writes it only to move the phase. [Goal_verification.reopen_goal]
-   queues [goal_proof_reopened] ahead of the reopened [goal_phase] event in
-   the Goal outbox at that revision, so reopen succeeds even while the audit
-   ledger refuses appends, and repeated reopen drains the outbox as a
+   write: [Goal_verification.reopen_goal] invokes [effects] only when it moves
+   the phase, queueing [goal_proof_reopened] ahead of the reopened [goal_phase]
+   event in the Goal outbox at that revision, so reopen succeeds even while the
+   audit ledger refuses appends, and repeated reopen drains the outbox as a
    lifecycle no-op (#53259). *)
-let finish_goal_reopen ~tool_name ~start_time (ctx : context) ~note goal =
+let finish_goal_reopen ~actor_kind ~tool_name ~start_time (ctx : context) ~note goal =
   let goal_id = goal.Goal_store.id in
-  let effects (reopened : Goal_store.goal) _ : Goal_store.transition_effects =
-    { events = [ Goal_store.Phase,
-        `Assoc [ "phase", Goal_phase.to_yojson reopened.phase; "actor", `String ctx.agent_name ] ] }
+  let effects ~previous (reopened : Goal_store.goal) _ : Goal_store.transition_effects =
+    { events =
+        [ Goal_store.Phase,
+          `Assoc
+            (Goal_store.phase_event_fields
+               ~previous
+               ~goal:reopened
+               ~actor:ctx.agent_name
+               ~actor_kind
+               ~cause:Goal_store.Cause_reopen) ] }
   in
   match Goal_verification.reopen_goal ~effects ctx.config ~goal_id ~actor:ctx.agent_name ~note with
   | Error msg -> error_result_typed ~tool_name ~start_time ~code:Internal_error msg
@@ -1180,28 +1208,34 @@ let finish_goal_reopen ~tool_name ~start_time (ctx : context) ~note goal =
 
 (* Suspension decisions use the current complete lifecycle under the same
    Goal lock as proof commits and criterion edits. Linked Tasks are untouched. *)
-let finish_goal_suspension ~tool_name ~start_time (ctx : context) ~goal_id ~action ~note =
-  let effects (goal : Goal_store.goal) changed =
+let finish_goal_suspension ~actor_kind ~tool_name ~start_time (ctx : context) ~goal_id ~action ~note =
+  let effects (goal : Goal_store.goal) (previous, changed) =
     if not changed then no_goal_effects else
-      { Goal_store.events = [ Goal_store.Phase,
-          `Assoc [ "phase", `String (Goal_phase.to_string goal.phase)
-                 ; "resume_phase", Goal_phase.resume_phase_to_yojson goal.phase
-                 ; "actor", `String ctx.agent_name
-                 ; "action", `String (Goal_phase.action_to_string action) ] ] } in
+      let cause = Goal_store.phase_cause_of_action action in
+      { Goal_store.events =
+          [ Goal_store.Phase,
+            `Assoc
+              (Goal_store.phase_event_fields
+                 ~previous
+                 ~goal
+                 ~actor:ctx.agent_name
+                 ~actor_kind
+                 ~cause
+               @ [ "action", `String (Goal_phase.action_to_string action) ]) ] } in
   match Goal_store.transact_goal ~effects ctx.config ~goal_id (fun goal ->
       match Goal_phase.decide_transition ~phase:goal.phase ~action with
       | Error detail -> Error detail
-      | Ok (Goal_phase.Already _) -> Ok (goal, false)
+      | Ok (Goal_phase.Already _) -> Ok (goal, (goal, false))
       | Ok (Goal_phase.Move_to phase) ->
           let last_review_note, last_review_at = match note with
             | None -> goal.last_review_note, goal.last_review_at
             | Some text -> Some text, Some (Masc_domain.now_iso ()) in
-          Ok ({ goal with phase; last_review_note; last_review_at }, true)) with
+          Ok ({ goal with phase; last_review_note; last_review_at }, (goal, true))) with
   | Error (Goal_store.Store_unavailable unavailable) -> unavailable_result ~tool_name ~start_time unavailable
   | Error ((Goal_store.Goal_not_found _ | Goal_store.Goal_identity_ambiguous _ | Goal_store.Rejected _ | Goal_store.Persist_failed _) as error) ->
       error_result_typed ~tool_name ~start_time ~code:Conflict
         (Goal_store.write_error_to_string error)
-  | Ok (goal, changed) ->
+  | Ok (goal, (_, changed)) ->
       (* An explicit restore re-arms verification even on a repeated delivery.
          The daemon binds again under the Goal lock before admitting work. *)
       (match action, goal.phase with
@@ -1216,9 +1250,9 @@ let finish_goal_suspension ~tool_name ~start_time (ctx : context) ~goal_id ~acti
         ; "goal", Goal_store.goal_to_yojson goal ]
 ;;
 
-let finish_goal_request_complete ?evidence_refs ?expected_verification
+let finish_goal_request_complete ~actor_kind ?evidence_refs ?expected_verification
     ~tool_name ~start_time (ctx : context) ~goal_id ~action =
-  match request_current_proof_bound ?evidence_refs ?expected_verification
+  match request_current_proof_bound ~actor_kind ?evidence_refs ?expected_verification
       ctx.config ~goal_id ~actor:ctx.agent_name with
   | Error error -> proof_request_failure ~tool_name ~start_time error
   | Ok (updated_goal, record) ->
@@ -1248,7 +1282,7 @@ let validate_transition_goal_id = function
   | `Null | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `String _ -> Ok ()
 ;;
 
-let handle_goal_transition_validated ~tool_name ~start_time (ctx : context) args
+let handle_goal_transition_validated ~actor_kind ~tool_name ~start_time (ctx : context) args
     : Tool_result.result =
   match validate_transition_goal_id args, parse_goal_evidence_refs args, parse_expected_verification args with
   | Error detail, _, _ ->
@@ -1283,18 +1317,18 @@ let handle_goal_transition_validated ~tool_name ~start_time (ctx : context) args
     (* A drop records why in the Goal's review note. *)
     let drop () = match Option.map String.trim note with
       | Some reason when not (String.equal reason "") ->
-          finish_goal_drop ~tool_name ~start_time ctx ~goal_id ~reason
+          finish_goal_drop ~actor_kind ~tool_name ~start_time ctx ~goal_id ~reason
       | Some _ | None ->
           error_result_typed ~tool_name ~start_time ~code:Validation_error
             "drop needs a note that says why the Goal is dropped: it becomes the Goal's review note" in
     (match public_action with
      | Goal_phase.Public_action.Pause | Goal_phase.Public_action.Resume
      | Goal_phase.Public_action.Block | Goal_phase.Public_action.Unblock ->
-         finish_goal_suspension ~tool_name ~start_time ctx ~goal_id ~action ~note
+         finish_goal_suspension ~actor_kind ~tool_name ~start_time ctx ~goal_id ~action ~note
      | Goal_phase.Public_action.Request_complete when Option.is_some expected_verification ->
          (match expected_verification with
           | Some ({phase=Expect_executing; _} as expected) ->
-            finish_goal_request_complete ?evidence_refs ~expected_verification:expected
+            finish_goal_request_complete ~actor_kind ?evidence_refs ~expected_verification:expected
               ~tool_name ~start_time ctx ~goal_id ~action
           | Some ({phase=Expect_verifying; _} as expected) ->
             answer_verifying_repeat ?evidence_refs ~expected_verification:expected
@@ -1338,10 +1372,10 @@ let handle_goal_transition_validated ~tool_name ~start_time (ctx : context) args
                 already_goal_response
                   ~tool_name ~start_time ~goal_id ~action ~phase goal None)
            | Goal_phase.Public_action.Reopen ->
-             finish_goal_reopen ~tool_name ~start_time ctx ~note goal
+             finish_goal_reopen ~actor_kind ~tool_name ~start_time ctx ~note goal
            | Goal_phase.Public_action.Pause | Goal_phase.Public_action.Resume
            | Goal_phase.Public_action.Block | Goal_phase.Public_action.Unblock ->
-             finish_goal_suspension ~tool_name ~start_time ctx ~goal_id ~action ~note
+             finish_goal_suspension ~actor_kind ~tool_name ~start_time ctx ~goal_id ~action ~note
            | Goal_phase.Public_action.Drop ->
              drop ())
         | Ok (Goal_phase.Move_to _) ->
@@ -1356,12 +1390,12 @@ let handle_goal_transition_validated ~tool_name ~start_time (ctx : context) args
                    allowed. Asking to be judged is not a claim; the judgement is
                    the verdict, and refusing the request only hides the goal
                    from the thing that would judge it. *)
-                   finish_goal_request_complete ?evidence_refs ~tool_name ~start_time ctx ~goal_id ~action
+                   finish_goal_request_complete ~actor_kind ?evidence_refs ~tool_name ~start_time ctx ~goal_id ~action
            | Goal_phase.Public_action.Reopen ->
-                finish_goal_reopen ~tool_name ~start_time ctx ~note goal
+                finish_goal_reopen ~actor_kind ~tool_name ~start_time ctx ~note goal
            | Goal_phase.Public_action.Pause | Goal_phase.Public_action.Resume
            | Goal_phase.Public_action.Block | Goal_phase.Public_action.Unblock ->
-             finish_goal_suspension ~tool_name ~start_time ctx ~goal_id ~action ~note
+             finish_goal_suspension ~actor_kind ~tool_name ~start_time ctx ~goal_id ~action ~note
            | Goal_phase.Public_action.Drop ->
                 drop ()))))
   | Ok _, Ok None ->
@@ -1377,27 +1411,35 @@ let handle_goal_transition_validated ~tool_name ~start_time (ctx : context) args
       ]
 ;;
 
-let handle_goal_transition ~tool_name ~start_time (ctx : context) args =
+let handle_goal_transition ?(actor_kind = Goal_store.Actor_human) ~tool_name ~start_time (ctx : context) args =
   match Workspace.validate_expected_workspace ~config:ctx.config args with
-  | Ok args -> handle_goal_transition_validated ~tool_name ~start_time ctx args
+  | Ok args -> handle_goal_transition_validated ~actor_kind ~tool_name ~start_time ctx args
   | Error error -> expected_workspace_refusal ~tool_name ~start_time error
 ;;
 
-(* The completed phase and its audit intent share the Goal write: the store
-   asks for [effects] only when it writes the Goal, and a confirmation writes
-   it only to move the phase. The outbox is drained before returning, also for
-   a repeated confirmation that finds the Goal already completed, so an event
-   the ledger refused earlier is delivered then. [effect_delivery] in the
-   answer says what that drain did. *)
+(* The completed phase and its audit intent share the Goal write: [effects]
+   emits only when the confirmation moves the phase. The outbox is drained
+   before returning, also for a repeated confirmation that finds the Goal
+   already completed, so an event the ledger refused earlier is delivered
+   then. [effect_delivery] in the answer says what that drain did. *)
 let confirm_completion ?after_confirmation config ~goal_id ~operator_id
     ~request_id ~verification_run_id ~criterion_revision =
-  let effects (goal : Goal_store.goal) (_, confirming_operator)
+  let effects (goal : Goal_store.goal) (previous, _, confirming_operator, phase_changed)
       : Goal_store.transition_effects =
-    { events = [ Goal_store.Phase,
-        `Assoc ["phase", Goal_phase.to_yojson goal.phase;
-          "authority_kind", `String "human_operator"; "actor", `String confirming_operator;
-          "request_id", `String request_id; "verification_run_id", `String verification_run_id;
-          "criterion_revision", `String criterion_revision] ] }
+    if not phase_changed then no_goal_effects
+    else
+      { events =
+          [ Goal_store.Phase,
+            `Assoc
+              (Goal_store.phase_event_fields
+                 ~previous
+                 ~goal
+                 ~actor:confirming_operator
+                 ~actor_kind:Goal_store.Actor_human
+                 ~cause:Goal_store.Cause_confirm_completion
+               @ [ "authority_kind", `String "human_operator"
+                 ; "request_id", `String request_id
+                 ; "verification_run_id", `String verification_run_id ]) ] }
   in
   Goal_store.transact_goal ~effects config ~goal_id (fun goal ->
     let open Result.Syntax in
@@ -1421,11 +1463,11 @@ let confirm_completion ?after_confirmation config ~goal_id ~operator_id
     let* () = match after_confirmation with
       | Some step -> step goal stored_verdict confirmation
       | None -> Ok () in
-    let updated = match transition with
-      | Goal_phase.Move_to phase -> goal_after_proof goal phase goal.last_review_note
-      | Goal_phase.Already _ -> goal in
-    Ok (updated, (record, confirming_operator)))
-  |> Result.map (fun ((goal : Goal_store.goal), (record, _)) ->
+    let phase_changed, updated = match transition with
+      | Goal_phase.Move_to phase -> true, goal_after_proof goal phase goal.last_review_note
+      | Goal_phase.Already _ -> false, goal in
+    Ok (updated, (goal, record, confirming_operator, phase_changed)))
+  |> Result.map (fun ((goal : Goal_store.goal), (_, record, _, _)) ->
     let delivery = deliver_goal_effects config in
     `Assoc ["goal", Goal_store.goal_to_yojson goal;
       "verification", Goal_verification.record_to_yojson_for_goal ~goal record;

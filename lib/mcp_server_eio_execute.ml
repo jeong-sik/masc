@@ -462,7 +462,13 @@ let execute_tool_eio
                      ~name
                      ~args:coerced_args
                  | Mod_state ->
+                   let actor_kind =
+                     match owner_keeper_identity with
+                     | Some _ -> Goal_store.Actor_keeper
+                     | None -> Goal_store.Actor_human
+                   in
                    Tool_workspace.dispatch
+                     ~actor_kind
                      { Tool_workspace.config; agent_name }
                      ~name
                      ~args:coerced_args

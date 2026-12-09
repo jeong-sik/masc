@@ -49,9 +49,15 @@ type assertion_kind = Workspace_assertions.assertion_kind =
     Status results are producer snapshots. Callers may pass [if_revision]
     to receive an [unchanged] envelope when the rendered snapshot and its
     task-list projection have not changed. *)
-val dispatch : context -> name:string -> args:Yojson.Safe.t -> Tool_result.result option
+val dispatch :
+  ?actor_kind:Goal_store.actor_kind ->
+  context ->
+  name:string ->
+  args:Yojson.Safe.t ->
+  Tool_result.result option
 
 (** Keeper-model dispatch uses Keeper-facing semantic capability names in
-    rendered follow-up guidance. *)
+    rendered follow-up guidance and attributes Goal transitions to
+    [Actor_keeper]. *)
 val dispatch_for_keeper :
   context -> name:string -> args:Yojson.Safe.t -> Tool_result.result option

@@ -71,7 +71,92 @@ let criterion_of_yojson = function
                   revision and procedure must not be blank")
   | _ -> Error "criterion: expected object"
 
-type event_kind = Created | Updated | Phase | Edited | Proof_reopened
+type actor_kind =
+  | Actor_human
+  | Actor_keeper
+  | Actor_verification
+
+let actor_kind_to_string = function
+  | Actor_human -> "human"
+  | Actor_keeper -> "keeper"
+  | Actor_verification -> "verification"
+
+let actor_kind_of_string = function
+  | "human" -> Ok Actor_human
+  | "keeper" -> Ok Actor_keeper
+  | "verification" -> Ok Actor_verification
+  | other -> Error (Printf.sprintf "unknown goal actor_kind %S" other)
+
+type phase_cause =
+  | Cause_criterion_edit
+  | Cause_request_complete
+  | Cause_proof_proven
+  | Cause_proof_refuted
+  | Cause_confirm_completion
+  | Cause_drop
+  | Cause_reopen
+  | Cause_pause
+  | Cause_resume
+  | Cause_block
+  | Cause_unblock
+
+let phase_cause_of_action = function
+  | Goal_phase.Request_complete -> Cause_request_complete
+  | Goal_phase.Drop -> Cause_drop
+  | Goal_phase.Reopen -> Cause_reopen
+  | Goal_phase.Pause -> Cause_pause
+  | Goal_phase.Resume -> Cause_resume
+  | Goal_phase.Block -> Cause_block
+  | Goal_phase.Unblock -> Cause_unblock
+  | Goal_phase.Record_proof_proven -> Cause_proof_proven
+  | Goal_phase.Record_proof_refuted -> Cause_proof_refuted
+  | Goal_phase.Confirm_completion -> Cause_confirm_completion
+
+let phase_cause_to_string = function
+  | Cause_criterion_edit -> "criterion_edit"
+  | Cause_request_complete -> "request_complete"
+  | Cause_proof_proven -> "proof_proven"
+  | Cause_proof_refuted -> "proof_refuted"
+  | Cause_confirm_completion -> "confirm_completion"
+  | Cause_drop -> "drop"
+  | Cause_reopen -> "reopen"
+  | Cause_pause -> "pause"
+  | Cause_resume -> "resume"
+  | Cause_block -> "block"
+  | Cause_unblock -> "unblock"
+
+let phase_cause_of_string = function
+  | "criterion_edit" -> Ok Cause_criterion_edit
+  | "request_complete" -> Ok Cause_request_complete
+  | "proof_proven" -> Ok Cause_proof_proven
+  | "proof_refuted" -> Ok Cause_proof_refuted
+  | "confirm_completion" -> Ok Cause_confirm_completion
+  | "drop" -> Ok Cause_drop
+  | "reopen" -> Ok Cause_reopen
+  | "pause" -> Ok Cause_pause
+  | "resume" -> Ok Cause_resume
+  | "block" -> Ok Cause_block
+  | "unblock" -> Ok Cause_unblock
+  | other -> Error (Printf.sprintf "unknown goal phase cause %S" other)
+
+let phase_event_fields ~(previous : goal) ~(goal : goal) ~actor ~actor_kind ~cause =
+  [ "phase", `String (Goal_phase.to_string goal.phase)
+  ; "resume_phase", Goal_phase.resume_phase_to_yojson goal.phase
+  ; "previous_phase", `String (Goal_phase.to_string previous.phase)
+  ; "previous_resume_phase", Goal_phase.resume_phase_to_yojson previous.phase
+  ; "criterion_revision", `String goal.criterion_revision
+  ; "actor", `String actor
+  ; "actor_kind", `String (actor_kind_to_string actor_kind)
+  ; "cause", `String (phase_cause_to_string cause)
+  ]
+
+type event_kind =
+  | Created
+  | Updated
+  | Phase
+  | Edited
+  | Proof_reopened
+  | Criterion_reviewed
 
 type pending_event = {
   event_id : string;
@@ -86,6 +171,7 @@ let event_kind_to_string = function
   | Created -> "goal_created" | Updated -> "goal_updated"
   | Phase -> "goal_phase" | Edited -> "goal_edited"
   | Proof_reopened -> "goal_proof_reopened"
+  | Criterion_reviewed -> "goal_criterion_reviewed"
 
 let pending_event_to_yojson event =
   `Assoc [ "event_id", `String event.event_id;
@@ -298,6 +384,7 @@ let pending_event_of_yojson = function
           | Some "goal_created" -> Ok Created | Some "goal_updated" -> Ok Updated
           | Some "goal_phase" -> Ok Phase | Some "goal_edited" -> Ok Edited
           | Some "goal_proof_reopened" -> Ok Proof_reopened
+          | Some "goal_criterion_reviewed" -> Ok Criterion_reviewed
           | _ -> rejected ~field:"pending_events" "unknown pending event kind" in
         (match Json_util.get_string json "event_id", Json_util.get_string json "goal_id",
                Json_util.get_int json "store_revision", Json_util.get_string json "ts",

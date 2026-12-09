@@ -1558,12 +1558,101 @@ let test_a_refusing_confirmation_step_keeps_the_confirmation_retryable () =
     (phase_of_confirmation (confirm_with config goal verdict))
 ;;
 
+let test_self_contained_goal_phase_rows () =
+  with_workspace @@ fun config ->
+  let call_human ?(agent_name = "operator-1") name args =
+    match Tool_workspace.dispatch (workspace_ctx ~agent_name config) ~name ~args:(`Assoc args) with
+    | Some result -> parse_json_result result
+    | None -> fail (name ^ " not handled")
+  in
+  let call_keeper ?(agent_name = "keeper-alpha") name args =
+    match Tool_workspace.dispatch_for_keeper (workspace_ctx ~agent_name config) ~name ~args:(`Assoc args) with
+    | Some result -> parse_json_result result
+    | None -> fail (name ^ " not handled")
+  in
+  let created =
+    call_human "masc_goal_upsert"
+      [ "title", `String "Self-contained phase rows"
+      ; "measure", Goal_measure.to_yojson (Goal_measure_fixture.done_when "1")
+      ; "procedure", `String "observed artifacts" ]
+  in
+  let goal_id = get_string_field created "goal_id" in
+  let rev = get_string_field (Yojson.Safe.Util.member "goal" created) "criterion_revision" in
+  ignore (call_keeper "masc_goal_transition"
+    [ "goal_id", `String goal_id; "action", `String "request_complete" ]);
+  ignore (call_human "masc_goal_transition"
+    [ "goal_id", `String goal_id; "action", `String "pause" ]);
+  ignore (call_human "masc_goal_transition"
+    [ "goal_id", `String goal_id; "action", `String "resume" ]);
+  ignore (prove_complete config goal_id);
+  let verdict =
+    match Goal_verification.get_record_authoritative config ~goal_id with
+    | Ok (Some { completion = Goal_verification.Proof_proven verdict; _ }) -> verdict
+    | _ -> fail "missing current proof"
+  in
+  (match Goal_store.find_goal config ~goal_id with
+   | Goal_store.Goal_found goal ->
+     check string "confirmed" "completed"
+       (phase_of_confirmation (confirm_with config goal verdict))
+   | Goal_store.Goal_absent | Goal_store.Store_unavailable _ -> fail "goal missing");
+  ignore (call_human "masc_goal_transition"
+    [ "goal_id", `String goal_id; "action", `String "reopen" ]);
+  ignore (call_keeper ~agent_name:"keeper-beta" "masc_goal_transition"
+    [ "goal_id", `String goal_id; "action", `String "drop"; "note", `String "superseded" ]);
+  let events_path = Goal_store.goal_events_path config in
+  let phase_payloads =
+    Fs_compat.load_file events_path
+    |> String.split_on_char '\n'
+    |> List.filter (fun line -> String.trim line <> "")
+    |> List.map Yojson.Safe.from_string
+    |> List.filter (fun row -> get_string_field row "event_type" = "goal_phase")
+    |> List.map (Yojson.Safe.Util.member "payload")
+  in
+  let opt_string json field =
+    match Yojson.Safe.Util.member field json with
+    | `String s -> Some s
+    | `Null -> None
+    | _ -> fail (field ^ " must be string or null")
+  in
+  let summarize p =
+    ( get_string_field p "previous_phase"
+    , opt_string p "previous_resume_phase"
+    , get_string_field p "phase"
+    , opt_string p "resume_phase"
+    , get_string_field p "criterion_revision"
+    , get_string_field p "actor"
+    , get_string_field p "actor_kind"
+    , get_string_field p "cause" )
+  in
+  let row_testable =
+    Alcotest.testable
+      (fun fmt (prev, prev_r, cur, cur_r, crev, actor, kind, cause) ->
+         Format.fprintf fmt "(%s,%s -> %s,%s rev=%s actor=%s/%s cause=%s)"
+           prev (Option.value prev_r ~default:"-")
+           cur (Option.value cur_r ~default:"-")
+           crev actor kind cause)
+      ( = )
+  in
+  check (list row_testable) "every goal_phase row is self-contained"
+    [ "executing", None, "verifying", None, rev, "keeper-alpha", "keeper", "request_complete"
+    ; "verifying", None, "paused", Some "verifying", rev, "operator-1", "human", "pause"
+    ; "paused", Some "verifying", "verifying", None, rev, "operator-1", "human", "resume"
+    ; "verifying", None, "awaiting_confirmation", None, rev, "verifier_exact", "verification", "proof_proven"
+    ; "awaiting_confirmation", None, "completed", None, rev, "operator-a", "human", "confirm_completion"
+    ; "completed", None, "executing", None, rev, "operator-1", "human", "reopen"
+    ; "executing", None, "dropped", None, rev, "keeper-beta", "keeper", "drop"
+    ]
+    (List.map summarize phase_payloads)
+;;
+
 let () =
   run
     "goal_tools"
     [ ( "tool_workspace"
       , [ test_case "Memory confirmation reports backend unavailable" `Quick
             test_memory_confirmation_reports_backend_unavailable
+        ; test_case "every goal_phase row is self-contained" `Quick
+            test_self_contained_goal_phase_rows
         ; test_case "operator confirms exact current proof" `Quick test_operator_confirmation_binds_current_proof
         ; test_case "a confirmation step runs once the confirmation is recorded" `Quick
             test_confirmation_step_runs_once_the_confirmation_is_recorded

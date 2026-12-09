@@ -436,8 +436,85 @@ let test_one_waiting_provider_does_not_block_other_goals () = with_workspace (fu
         Eio.Promise.resolve release ()));
   Alcotest.(check int) "both independent criteria entered the real reviewer" 2 !calls)
 
+let test_criterion_reviewed_ledger_delivery () = with_workspace (fun config _ ->
+  let events_path = Goal_store.goal_events_path config in
+  let reviewed_events goal_id =
+    if not (Sys.file_exists events_path) || Sys.is_directory events_path then []
+    else
+      Fs_compat.load_file events_path
+      |> String.split_on_char '\n'
+      |> List.filter (fun line -> String.trim line <> "")
+      |> List.map Yojson.Safe.from_string
+      |> List.filter (fun row ->
+           Yojson.Safe.Util.(row |> member "event_type" |> to_string) = "goal_criterion_reviewed"
+           && Yojson.Safe.Util.(row |> member "goal_id" |> to_string) = goal_id)
+  in
+  let viable_id = create config in
+  let viable_reason = "The subject exists and can reach the declared target." in
+  with_reviewer (reviewer config viable_id (ref 0) (fun () -> ())
+    (Some (AR.Approve viable_reason))) (fun () ->
+      get (Agent.For_testing.process config ~goal_id:viable_id));
+  let viable_record = current config viable_id in
+  let viable_goal = goal config viable_id in
+  (match reviewed_events viable_id with
+   | [ row ] ->
+     let open Yojson.Safe.Util in
+     let payload = member "payload" row in
+     Alcotest.(check string) "request_id" viable_record.request_id (payload |> member "request_id" |> to_string);
+     Alcotest.(check string) "criterion_revision" viable_goal.criterion_revision
+       (payload |> member "criterion_revision" |> to_string);
+     Alcotest.(check string) "outcome" "viable" (payload |> member "outcome" |> to_string);
+     Alcotest.(check string) "reason" viable_reason (payload |> member "reason" |> to_string);
+     Alcotest.(check string) "actor" "verifier_exact" (payload |> member "actor" |> to_string);
+     Alcotest.(check string) "actor_kind" "verification" (payload |> member "actor_kind" |> to_string)
+   | rows -> Alcotest.fail (Printf.sprintf "expected 1 goal_criterion_reviewed row, got %d" (List.length rows)));
+  ignore (get (R.publish config viable_record));
+  Alcotest.(check int) "idempotent publish emits no duplicate row" 1 (List.length (reviewed_events viable_id));
+  let deferred_id = create config in
+  with_reviewer (reviewer config deferred_id (ref 0) (fun () -> ()) None) (fun () ->
+    get (Agent.For_testing.process config ~goal_id:deferred_id));
+  Alcotest.(check int) "deferred non-verdict emits no criterion_reviewed row" 0
+    (List.length (reviewed_events deferred_id));
+  let rejected_id = create config in
+  let saved = events_path ^ ".before-block" in
+  Fs_compat.invalidate_cached_writer events_path;
+  Unix.rename events_path saved;
+  Unix.mkdir events_path 0o700;
+  let reject_reason = "The target units are underspecified." in
+  with_reviewer (reviewer config rejected_id (ref 0) (fun () -> ())
+    (Some (AR.Reject reject_reason))) (fun () ->
+      get (Agent.For_testing.process config ~goal_id:rejected_id));
+  Alcotest.(check string) "review publishes despite obstructed ledger" "needs_revision"
+    (state config rejected_id);
+  (match Goal_store.load_source config with
+   | Goal_store.Available state ->
+     Alcotest.(check bool) "pending_events retains Criterion_reviewed for retry" true
+       (List.exists (fun (ev : Goal_store.pending_event) ->
+          ev.goal_id = rejected_id && ev.kind = Goal_store.Criterion_reviewed)
+          state.pending_events)
+   | Goal_store.Uninitialized | Goal_store.Unavailable _ ->
+     Alcotest.fail "Goal store must remain readable while outbox holds review event");
+  Unix.rmdir events_path;
+  Unix.rename saved events_path;
+  (match Goal_store.flush_pending_events config with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  (match Goal_store.load_source config with
+   | Goal_store.Available state ->
+     Alcotest.(check int) "outbox drained after recovery" 0 (List.length state.pending_events)
+   | Goal_store.Uninitialized | Goal_store.Unavailable _ ->
+     Alcotest.fail "Goal store unreadable after flush");
+  match reviewed_events rejected_id with
+  | [ row ] ->
+    let open Yojson.Safe.Util in
+    let payload = member "payload" row in
+    Alcotest.(check string) "needs_revision outcome" "needs_revision" (payload |> member "outcome" |> to_string);
+    Alcotest.(check string) "needs_revision reason" reject_reason (payload |> member "reason" |> to_string)
+  | rows -> Alcotest.fail (Printf.sprintf "expected 1 flushed row, got %d" (List.length rows)))
+
 let () = Alcotest.run "Goal criterion review" ["behavior", [
   Alcotest.test_case "actual intake, lookup, durable judgment and proof separation" `Quick test_actual_intake_review_and_proof_separation;
+  Alcotest.test_case "criterion review publishes goal_criterion_reviewed ledger rows" `Quick test_criterion_reviewed_ledger_delivery;
   Alcotest.test_case "semantic refusal preserves Goal lifecycle" `Quick test_needs_revision_is_not_goal_cancellation;
   Alcotest.test_case "non-verdict requires explicit retry" `Quick test_non_verdict_and_explicit_retry;
   Alcotest.test_case "criterion revision fences stale model judgment" `Quick test_stale_verdict_cannot_approve_new_criterion;

@@ -22,7 +22,31 @@ type criterion = Criterion of {
   procedure : string;
 }
 
-type event_kind = Created | Updated | Phase | Edited | Proof_reopened
+type actor_kind =
+  | Actor_human
+  | Actor_keeper
+  | Actor_verification
+
+type phase_cause =
+  | Cause_criterion_edit
+  | Cause_request_complete
+  | Cause_proof_proven
+  | Cause_proof_refuted
+  | Cause_confirm_completion
+  | Cause_drop
+  | Cause_reopen
+  | Cause_pause
+  | Cause_resume
+  | Cause_block
+  | Cause_unblock
+
+type event_kind =
+  | Created
+  | Updated
+  | Phase
+  | Edited
+  | Proof_reopened
+  | Criterion_reviewed
 
 type pending_event = {
   event_id : string;
@@ -46,6 +70,24 @@ val criterion_of_goal : goal -> criterion
 val criterion_equal : criterion -> criterion -> bool
 val criterion_to_yojson : criterion -> Yojson.Safe.t
 val criterion_of_yojson : Yojson.Safe.t -> (criterion, string) result
+
+val actor_kind_to_string : actor_kind -> string
+val actor_kind_of_string : string -> (actor_kind, string) result
+
+val phase_cause_of_action : Goal_phase.action -> phase_cause
+val phase_cause_to_string : phase_cause -> string
+val phase_cause_of_string : string -> (phase_cause, string) result
+
+val phase_event_fields :
+  previous:goal ->
+  goal:goal ->
+  actor:string ->
+  actor_kind:actor_kind ->
+  cause:phase_cause ->
+  (string * Yojson.Safe.t) list
+(** Canonical self-contained fields every [goal_phase] row carries:
+    [phase], [resume_phase], [previous_phase], [previous_resume_phase],
+    [criterion_revision], [actor], [actor_kind], and [cause]. *)
 
 val event_kind_to_string : event_kind -> string
 val pending_event_to_yojson : pending_event -> Yojson.Safe.t

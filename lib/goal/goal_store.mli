@@ -77,9 +77,33 @@ val goal_to_yojson : goal -> Yojson.Safe.t
 
 (** {1 State} *)
 
-type event_kind = Created | Updated | Phase | Edited | Proof_reopened
+type actor_kind = Goal_document.actor_kind =
+  | Actor_human
+  | Actor_keeper
+  | Actor_verification
 
-type pending_event = {
+type phase_cause = Goal_document.phase_cause =
+  | Cause_criterion_edit
+  | Cause_request_complete
+  | Cause_proof_proven
+  | Cause_proof_refuted
+  | Cause_confirm_completion
+  | Cause_drop
+  | Cause_reopen
+  | Cause_pause
+  | Cause_resume
+  | Cause_block
+  | Cause_unblock
+
+type event_kind = Goal_document.event_kind =
+  | Created
+  | Updated
+  | Phase
+  | Edited
+  | Proof_reopened
+  | Criterion_reviewed
+
+type pending_event = Goal_document.pending_event = {
   event_id : string;
   goal_id : string;
   store_revision : int;
@@ -87,6 +111,19 @@ type pending_event = {
   kind : event_kind;
   payload : Yojson.Safe.t;
 }
+
+val actor_kind_to_string : actor_kind -> string
+val actor_kind_of_string : string -> (actor_kind, string) result
+val phase_cause_of_action : Goal_phase.action -> phase_cause
+val phase_cause_to_string : phase_cause -> string
+val phase_cause_of_string : string -> (phase_cause, string) result
+val phase_event_fields :
+  previous:goal ->
+  goal:goal ->
+  actor:string ->
+  actor_kind:actor_kind ->
+  cause:phase_cause ->
+  (string * Yojson.Safe.t) list
 
 val event_kind_to_string : event_kind -> string
 val pending_event_to_yojson : pending_event -> Yojson.Safe.t
@@ -295,12 +332,14 @@ val transact_goal :
   (goal -> (goal * 'a, string) result) -> (goal * 'a, write_error) result
 (** Holds the Goal file lock across an authoritative primary read, callback and
     conditional write. Refuses a duplicated decoded Goal ID before the callback
-    or effects run. A callback may acquire the verification ledger lock;
+    or effects run. A callback may acquire a subordinate ledger lock;
     it must not acquire this Goal lock again. A callback [Error] is returned
-    as {!Rejected} and an unchanged goal writes nothing. [effects] is a pure
-    projection of a changed committed goal/result. Its audit intents are
-    written atomically with that goal; no delivery runs under the lock.
-    Unchanged/replayed transactions do not create new intents. *)
+    as {!Rejected}. [effects] is a pure projection of the committed goal and
+    callback result. When neither the goal nor [effects] produces a write,
+    nothing is persisted. When [effects] emits audit intents for an unchanged
+    goal (such as a criterion review verdict or measurement), the intents are
+    written to [pending_events] without mutating the stored Goal row; no
+    ledger delivery runs under the lock. *)
 
 type delete_goal_outcome =
   | Deleted
@@ -375,7 +414,7 @@ type upsert_precondition = Unconditional | Require_absent
 type due_date_update = Keep_due_date | Clear_due_date | Set_due_date of string
 
 val upsert_goal_with_events :
-  Workspace_utils.config -> actor:string -> ?id:string -> ?title:string ->
+  Workspace_utils.config -> actor:string -> ?actor_kind:actor_kind -> ?id:string -> ?title:string ->
   ?measure:Goal_measure.t -> ?procedure:string -> ?due_date:due_date_update -> ?priority:int ->
   ?precondition:upsert_precondition ->
   unit -> (goal * [ `created | `updated of goal ] * pending_event list, write_error) result

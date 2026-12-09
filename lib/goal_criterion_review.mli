@@ -52,7 +52,11 @@ val retain_reply : Workspace_utils.config -> record -> receipt -> (record, error
 val publish : Workspace_utils.config -> record -> (record, error) result
 (** CAS against the complete current criterion. Stale judgments remain
     [Superseded], never a verdict for the replacement criterion. A current
-    reasonless or absent verdict becomes [Deferred], not semantic rejection. *)
+    reasonless or absent verdict becomes [Deferred], not semantic rejection.
+    Publishing a [Judged] record into [Reviewed] queues one
+    [goal_criterion_reviewed] row in [goals.json] [pending_events] inside the
+    Goal transaction and flushes the outbox to [goal_events.jsonl] immediately
+    after commit; a failed ledger append stays queued for maintenance retry. *)
 val retain_unknown : Workspace_utils.config -> record -> original -> detail:string ->
   tools:Verification_run_registry.tool_observation list -> (unit, error) result
 val defer_preparation : Workspace_utils.config -> record -> detail:string -> (unit, error) result

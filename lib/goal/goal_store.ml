@@ -554,25 +554,37 @@ let transact_goal ?effects config ~goal_id f =
       | Ok (updated, result) ->
         if not (String.equal updated.id current.id) then
           Error (Rejected "goal transaction cannot replace goal identity")
-        else if updated = current then Ok (current, result)
         else
+          let goal_changed = updated <> current in
           let now = Masc_domain.now_iso () in
-          let updated = { updated with updated_at = now } in
-          let revision = state.version + 1 in
-          let effects = match effects with None -> {events=[]}
-            | Some make -> make updated result in
-          let events = List.map (fun (kind, payload) ->
-            {event_id=Random_id.hex ~bytes:16; goal_id; store_revision=revision;
-             recorded_at=now; kind; payload}) effects.events in
-          let next =
-            { version = revision
-            ; updated_at = now
-            ; goals = replace_goal state.goals updated
-            ; pending_events = state.pending_events @ events
-            } in
-          (match write_state_result config next with
-           | Ok () -> Ok (updated, result)
-           | Error detail -> Error (Persist_failed detail)))
+          let updated =
+            if goal_changed then { updated with updated_at = now } else current
+          in
+          let effects = match effects with
+            | None -> { events = [] }
+            | Some make -> make updated result
+          in
+          if not goal_changed && effects.events = [] then
+            Ok (current, result)
+          else
+            let revision = state.version + 1 in
+            let events = List.map (fun (kind, payload) ->
+              { event_id = Random_id.hex ~bytes:16; goal_id; store_revision = revision;
+                recorded_at = now; kind; payload }) effects.events in
+            let next =
+              { version = revision
+              ; updated_at = now
+              ; goals =
+                  if goal_changed then replace_goal state.goals updated
+                  else state.goals
+              ; pending_events = state.pending_events @ events
+              } in
+            let projection_effect =
+              if goal_changed then Projection_changed else Projection_unchanged
+            in
+            (match write_state_with_effect ~projection_effect config next with
+             | Ok () -> Ok (updated, result)
+             | Error detail -> Error (Persist_failed detail)))
 
 let delete_goal config ~goal_id : (delete_goal_outcome, delete_goal_error) result =
   Workspace_utils.with_file_lock config (goals_path config)
@@ -692,7 +704,7 @@ let upsert_input_refusal ~due_date ~priority =
   | Some _ as refusal -> refusal
   | None -> priority_refusal priority
 
-let upsert_event_intents ~actor ~revision (goal : goal) action =
+let upsert_event_intents ~actor ~actor_kind ~revision (goal : goal) action =
   let actor_field = "actor", `String actor in
   let snapshot = match goal_to_yojson goal with
     | `Assoc fields -> `Assoc (actor_field :: ("store_version", `Int revision) :: fields)
@@ -701,11 +713,10 @@ let upsert_event_intents ~actor ~revision (goal : goal) action =
     | `created -> []
     | `updated previous ->
         let phase = if previous.phase = goal.phase then [] else
-          [ Phase, `Assoc [ actor_field; "phase", `String (Goal_phase.to_string goal.phase);
-                           "resume_phase", Goal_phase.resume_phase_to_yojson goal.phase;
-                           "previous_phase", `String (Goal_phase.to_string previous.phase);
-                           "previous_resume_phase", Goal_phase.resume_phase_to_yojson previous.phase;
-                           "cause", `String "criterion_edit" ] ] in
+          [ Phase,
+            `Assoc
+              (phase_event_fields ~previous ~goal ~actor ~actor_kind
+                 ~cause:Cause_criterion_edit) ] in
         let change name before after =
           name, `Assoc [ "from", before; "to", after ] in
         let due_date = if previous.due_date = goal.due_date then [] else
@@ -917,7 +928,7 @@ let resolve_goal_id = function
 
 type upsert_precondition = Unconditional | Require_absent
 
-let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
+let upsert_goal_with_events config ~actor ?(actor_kind = Actor_human) ?id ?title ?measure ?procedure
     ?(due_date = Keep_due_date)
     ?priority ?(precondition = Unconditional) () =
   let is_new_goal = id = None in
@@ -982,7 +993,7 @@ let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
           let goals = match action with
             | `created -> state.goals @ [goal]
             | `updated _ -> replace_goal state.goals goal in
-          let pending = upsert_event_intents ~actor ~revision goal action in
+          let pending = upsert_event_intents ~actor ~actor_kind ~revision goal action in
           Ok {
             next_state =
               { version = revision; updated_at = now; goals;

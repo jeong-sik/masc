@@ -35,7 +35,8 @@ val handle_goal_list
     [recorded] or [failed]; a failed entry
     carries the attempted payload and error. Cancellation still propagates. *)
 val handle_goal_upsert
-  :  tool_name:string
+  :  ?actor_kind:Goal_store.actor_kind
+  -> tool_name:string
   -> start_time:Tool_timing.started
   -> Workspace_types.context
   -> Yojson.Safe.t
@@ -82,7 +83,8 @@ val handle_goal_measure
     intents, so while the ledger refuses appends that reopen is refused and
     the phase stays where it was. *)
 val handle_goal_transition
-  :  tool_name:string
+  :  ?actor_kind:Goal_store.actor_kind
+  -> tool_name:string
   -> start_time:Tool_timing.started
   -> Workspace_types.context
   -> Yojson.Safe.t

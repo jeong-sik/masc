@@ -649,7 +649,7 @@ let reopened_proof_payload ~actor completion =
 ;;
 
 let reopen_goal ?effects config ~goal_id ~actor ~note =
-  let combined_effects reopened (outcome, archived_completion, phase_changed) : Goal_store.transition_effects =
+  let combined_effects reopened (previous, outcome, archived_completion, phase_changed) : Goal_store.transition_effects =
     let archive_events =
       match archived_completion with
       | None -> []
@@ -657,13 +657,15 @@ let reopen_goal ?effects config ~goal_id ~actor ~note =
         [ Goal_store.Proof_reopened, reopened_proof_payload ~actor completion ]
     in
     let caller_effects =
-      match effects with
-      | None -> { Goal_store.events = [] }
-      | Some make -> make reopened (outcome, phase_changed)
+      if not phase_changed then { Goal_store.events = [] }
+      else
+        match effects with
+        | None -> { Goal_store.events = [] }
+        | Some make -> make ~previous reopened (outcome, phase_changed)
     in
     { Goal_store.events = archive_events @ caller_effects.events }
   in
-  let* goal, (outcome, _archived_completion, phase_changed) =
+  let* goal, (_previous, outcome, _archived_completion, phase_changed) =
     (* The reopen chain is a string [let*]; the store's typed refusal is
        rendered here at its end. *)
     Result.map_error Goal_store.write_error_to_string @@
@@ -693,14 +695,14 @@ let reopen_goal ?effects config ~goal_id ~actor ~note =
           let next = { version = state.version + 1; updated_at = now;
             records = replace_record state.records updated } in
           let* () = write_state_result config next in
-          Ok (updated_goal, (Proof_reset updated, Some record.completion, phase_changed))
+          Ok (updated_goal, (goal, Proof_reset updated, Some record.completion, phase_changed))
         in
         match current with
         | Some ({ completion = Human_confirmed _ | Proof_proven _ | Proof_refuted _ | Proof_pending _; _ } as record)
           when phase_changed -> reset record
         | None | Some { completion = Completion_idle | Proof_pending _
                        | Proof_proven _ | Proof_refuted _ | Human_confirmed _; _ } ->
-          Ok (updated_goal, (Proof_unchanged current, None, phase_changed))))
+          Ok (updated_goal, (goal, Proof_unchanged current, None, phase_changed))))
   in
   Ok (goal, outcome, phase_changed)
 ;;

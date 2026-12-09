@@ -495,17 +495,17 @@ let handle_check ~tool_name ~start_time ctx args =
    compile error in [goal_handler] rather than a tool that gets advertised and
    then answers "unknown". The two entries left in [dispatch_bindings] own no
    closed type yet. *)
-let goal_handler : Tool_name.Goal_name.t -> dispatch_handler = function
+let goal_handler ~actor_kind : Tool_name.Goal_name.t -> dispatch_handler = function
   | Tool_name.Goal_name.Goal_list -> Workspace_goals.handle_goal_list
   | Tool_name.Goal_name.Goal_measure -> Workspace_goals.handle_goal_measure
-  | Tool_name.Goal_name.Goal_upsert -> Workspace_goals.handle_goal_upsert
-  | Tool_name.Goal_name.Goal_transition -> Workspace_goals.handle_goal_transition
+  | Tool_name.Goal_name.Goal_upsert -> Workspace_goals.handle_goal_upsert ~actor_kind
+  | Tool_name.Goal_name.Goal_transition -> Workspace_goals.handle_goal_transition ~actor_kind
 ;;
 
 (* Both families route on their closed type. [Status] takes the task-list
    projection the other two do not, which is why it kept a separate arm rather
    than a shared handler table. *)
-let dispatch_with_task_list_projection task_list_projection ctx ~name ~args =
+let dispatch_with_task_list_projection ~actor_kind task_list_projection ctx ~name ~args =
   let start_time = Tool_timing.start () in
   match Tool_schemas_workspace_core.operation_of_tool_name name with
   | Some Tool_schemas_workspace_core.Status ->
@@ -516,12 +516,13 @@ let dispatch_with_task_list_projection task_list_projection ctx ~name ~args =
     Some (handle_heartbeat ~tool_name:name ~start_time ctx args)
   | None ->
     (match Tool_name.Goal_name.of_string name with
-     | Some goal -> Some (goal_handler goal ~tool_name:name ~start_time ctx args)
+     | Some goal -> Some (goal_handler ~actor_kind goal ~tool_name:name ~start_time ctx args)
      | None -> None)
 ;;
 
-let dispatch ctx ~name ~args =
+let dispatch ?(actor_kind = Goal_store.Actor_human) ctx ~name ~args =
   dispatch_with_task_list_projection
+    ~actor_kind
     Tool_capability_projection.External_masc_tasks
     ctx
     ~name
@@ -530,6 +531,7 @@ let dispatch ctx ~name ~args =
 
 let dispatch_for_keeper ctx ~name ~args =
   dispatch_with_task_list_projection
+    ~actor_kind:Goal_store.Actor_keeper
     Tool_capability_projection.Keeper_tasks_list
     ctx
     ~name

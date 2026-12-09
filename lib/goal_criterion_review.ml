@@ -314,16 +314,67 @@ let retain_reply config record receipt = update config record (function
   | (Judged saved | Reviewed saved | Deferred saved | Superseded saved) as phase when saved = receipt -> Ok phase
   | Pending _ | Dispatching _ | Judged _ | Reviewed _ | Deferred _ | Execution_unknown _ | Superseded _ ->
     Error (Conflict "Reply does not match its retained criterion review original"))
-let publish config record = with_goal config ~goal_id:record.goal_id (fun goal ->
-  update config record (function
-    | Judged receipt ->
-      if not (Goal_store.criterion_equal record.criterion (Goal_store.criterion_of_goal goal))
-      then Ok (Superseded receipt)
-      else if has_reason receipt.result then Ok (Reviewed receipt) else Ok (Deferred receipt)
-    | Reviewed receipt -> Ok (Reviewed receipt)
-    | Deferred receipt -> Ok (Deferred receipt)
-    | Superseded receipt -> Ok (Superseded receipt)
-    | Pending _ | Dispatching _ | Execution_unknown _ -> Error (Conflict "No retained criterion judgment to publish")))
+let criterion_reviewed_payload (published : record) (receipt : receipt) =
+  match receipt.result.verdict with
+  | None -> None
+  | Some verdict ->
+    let outcome, reason = match verdict with
+      | AR.Approve reason -> "viable", reason
+      | AR.Reject reason -> "needs_revision", reason
+    in
+    if String.trim reason = "" then None
+    else
+      let Goal_store.Criterion { revision; _ } = published.criterion in
+      Some
+        (`Assoc
+          [ "request_id", `String published.request_id
+          ; "criterion_revision", `String revision
+          ; "outcome", `String outcome
+          ; "reason", `String reason
+          ; "actor", `String (Masc_domain.completion_authority_actor authority)
+          ; "actor_kind", `String (Goal_store.actor_kind_to_string Goal_store.Actor_verification)
+          ])
+let publish config record =
+  let effects _ = function
+    | Ok (published, Some receipt) ->
+      (match criterion_reviewed_payload published receipt with
+       | None -> { Goal_store.events = [] }
+       | Some payload -> { Goal_store.events = [ Goal_store.Criterion_reviewed, payload ] })
+    | Ok (_, None) | Error _ -> { Goal_store.events = [] }
+  in
+  match
+    Goal_store.transact_goal ~effects config ~goal_id:record.goal_id (fun goal ->
+      let just_reviewed = ref None in
+      let outcome =
+        update config record (function
+          | Judged receipt ->
+            if not (Goal_store.criterion_equal record.criterion (Goal_store.criterion_of_goal goal))
+            then Ok (Superseded receipt)
+            else if has_reason receipt.result then (
+              just_reviewed := Some receipt;
+              Ok (Reviewed receipt))
+            else Ok (Deferred receipt)
+          | Reviewed receipt -> Ok (Reviewed receipt)
+          | Deferred receipt -> Ok (Deferred receipt)
+          | Superseded receipt -> Ok (Superseded receipt)
+          | Pending _ | Dispatching _ | Execution_unknown _ ->
+            Error (Conflict "No retained criterion judgment to publish"))
+      in
+      Ok (goal, Result.map (fun published -> published, !just_reviewed) outcome))
+  with
+  | Error error -> Error (Goal_unavailable error)
+  | Ok (_, Error error) -> Error error
+  | Ok (_, Ok (published, just_reviewed)) ->
+    (match just_reviewed with
+     | None -> ()
+     | Some _ ->
+       (match Goal_store.flush_pending_events config with
+        | Ok () -> ()
+        | Error detail ->
+          Log.Misc.warn
+            "goal_criterion_reviewed delivery deferred after durable commit goal_id=%s detail=%s"
+            published.goal_id detail));
+    Ok published
 let retain_unknown config record original ~detail ~tools =
   update config record (function
     | Dispatching saved when saved = original -> Ok (Execution_unknown {original; detail; tools})

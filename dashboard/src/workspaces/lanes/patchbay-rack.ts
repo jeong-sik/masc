@@ -202,6 +202,8 @@ export interface PatchbayRackProps {
   readonly onSnapshotChange?: (snapshot: PatchbaySnapshot) => void
   /** The patch the page address names (`#/lanes?view=patchbay&patch=<id>`), read when the rack mounts. */
   readonly requestedPatchId?: string | null
+  /** The first read of the patches took the named patch (opened, missing, or held back by a draft). */
+  readonly onPatchRequestTaken?: () => void
   /** The lanes `목록` draws, to name those the open patch touches; null while the list has not read them. */
   readonly lanes?: readonly LaneReach[] | null
   /** Opens a lane's card in `목록`. */
@@ -575,6 +577,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // The rack mounts each time the patchbay view opens, so the patch the address names
   // (`#/lanes?view=patchbay&patch=<id>`) is its first selection. A restored draft keeps the rack.
   const askedPatchIdRef = useRef(props.initialSnapshot === undefined ? (props.requestedPatchId ?? null) : null)
+  const onPatchRequestTakenRef = useRef(props.onPatchRequestTaken)
+  onPatchRequestTakenRef.current = props.onPatchRequestTaken
   const [selectedPatchId, setSelectedPatchId] = useState<string | null>(
     restored?.patch.id ?? props.requestedPatchId ?? props.initialSnapshot?.patches[0]?.id ?? null,
   )
@@ -693,6 +697,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const syncFromSnapshot = useCallback((next: PatchbaySnapshot, preferredPatchId?: string | null) => {
     const asked = askedPatchIdRef.current
     askedPatchIdRef.current = null
+    if (asked !== null) onPatchRequestTakenRef.current?.()
     if (restoredAwaitsFirstLoadRef.current) {
       restoredAwaitsFirstLoadRef.current = false
       setSnapshot(next)

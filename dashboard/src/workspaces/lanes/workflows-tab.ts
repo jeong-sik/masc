@@ -49,7 +49,7 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { entityPath, keeperPath, ROUTE } from '../../routes/paths'
-import { currentRoute, routeAddress } from '../../routes/router'
+import { currentRoute, navigate, routeAddress } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   NO_FLEET_TURN_PREVIEWS,
@@ -857,6 +857,7 @@ function WorkflowsTabPatchbayHost(props: {
   readonly refreshToken: number
   readonly transport: PatchbayTransport
   readonly requestedPatchId: string | null
+  readonly onPatchRequestTaken: () => void
   readonly turnPreviews: FleetTurnPreviews
   /** This mount's first load of the list's sources ran to its end. */
   readonly firstLoadSettled: boolean
@@ -885,6 +886,7 @@ function WorkflowsTabPatchbayHost(props: {
       refreshToken=${props.refreshToken}
       transport=${props.transport}
       requestedPatchId=${props.requestedPatchId}
+      onPatchRequestTaken=${props.onPatchRequestTaken}
       lanes=${lanes}
       onOpenLane=${props.onOpenLane}
       onSnapshotChange=${props.onSnapshotChange}
@@ -915,6 +917,14 @@ function nonEmptyQueryValue(query: Readonly<Record<string, string>>, key: string
 
 function patchbayPatchPath(patchId: string): string {
   return routeAddress({ path: ROUTE.lanes, query: { [LANES_VIEW_QUERY]: 'patchbay', [LANES_PATCH_QUERY]: patchId } })
+}
+
+// The rack took the patch the address named: the address stops naming it, so the open patch and the
+// address never disagree after the person picks another one, and a later paste is a new request.
+function dropPatchRequest(): void {
+  const route = currentRoute.peek()
+  if (route.path !== ROUTE.lanes || nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) === null) return
+  navigate(lanesViewPath('patchbay'), { replace: true })
 }
 
 function laneCardPath(laneId: string): string {
@@ -955,6 +965,14 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const viewMode = lanesViewOfQuery(routeQuery)
   const requestedPatchId = viewMode === 'patchbay' ? nonEmptyQueryValue(routeQuery, LANES_PATCH_QUERY) : null
   const requestedLaneId = viewMode === 'flows' ? nonEmptyQueryValue(routeQuery, LANES_LANE_QUERY) : null
+  // A patch the address names while the patchbay is open gets a new rack, so the rack only ever takes a
+  // request as its first selection. Once the rack took it, the address drops it again (`dropPatchRequest`).
+  const [rackRequest, setRackRequest] = useState(requestedPatchId)
+  const [rackMount, setRackMount] = useState(0)
+  if (requestedPatchId !== rackRequest) {
+    setRackRequest(requestedPatchId)
+    if (requestedPatchId !== null) setRackMount((n) => n + 1)
+  }
   const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   const [savingWake, setSavingWake] = useState(false)
@@ -1467,6 +1485,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
 
         ${isPatchbayView && html`
           <${WorkflowsTabPatchbayHost}
+            key=${rackMount}
             isAdmin=${isAdmin}
             canWrite=${canWrite}
             isAnswered=${isAnswered}
@@ -1474,6 +1493,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             refreshToken=${patchbayRefreshToken}
             transport=${patchbayTransport}
             requestedPatchId=${requestedPatchId}
+            onPatchRequestTaken=${dropPatchRequest}
             turnPreviews=${turnPreviews}
             firstLoadSettled=${settledLoad !== null && settledLoad.epoch === epoch}
             onOpenLane=${(laneId: string) => props.onNavigate(laneCardPath(laneId))}

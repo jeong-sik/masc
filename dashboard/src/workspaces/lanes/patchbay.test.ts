@@ -5860,6 +5860,9 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(tomlText).toContain('kind = "join"')
     expect(tomlText).toContain('slots = ["impl", "verify"]')
     expect(tomlText.match(/\[\[cables\]\]/g)).toHaveLength(3)
+    // Both slots hear the same Task: its submission by the builders and the verifier's approval of it.
+    expect(tomlText).toContain('from = "group:builders.out.task_submitted"')
+    expect(tomlText).toContain('from = "domain:verifier.out.verdict_approved"')
   })
 
   it('names the groups a practice patch wires that the workspace does not have, once each, in the order the cables name them', () => {

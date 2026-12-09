@@ -20,10 +20,10 @@ import { openActivityReachLabel } from '../keepers/turn-open-work'
 import type { KeeperRosterItem, KeeperWaitingHead } from '../keepers/types'
 import { modulesOf, type Rack, type RackLamp, type RackModule } from '../runtime/addon-rack'
 import {
-  subscriptionPatches,
+  linkSubscriptions,
   subscriptionState,
   type SubscriptionConfig,
-  type SubscriptionPatch,
+  type SubscriptionLink,
 } from '../runtime/addon-subscriptions'
 import { isTerminalSchedule, scheduleKey, type ScheduleRow } from '../work/schedule-observation'
 import type { GoalItem, TaskItem } from '../work/types'
@@ -139,7 +139,7 @@ export interface LaneKeeperNode {
   readonly inboundSchedules: readonly LaneInboundSchedule[]
   readonly outboundDirectives: readonly LaneOutboundDirective[]
   readonly assignedTasks: readonly TaskItem[]
-  readonly subscriptions: readonly SubscriptionPatch[]
+  readonly subscriptions: readonly SubscriptionLink[]
   readonly activeTaskCount: number
   readonly awaitingVerificationCount: number
 }
@@ -1202,7 +1202,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   // so operator-only modules are never falsely flagged as unread for a Keeper.
   // Each Add-on subscription beside the module it reads; a Patchbay patch is a different record.
   const subscriptionLinks = input.rack && input.subscriptions
-    ? subscriptionPatches(input.rack, input.subscriptions)
+    ? linkSubscriptions(input.rack, input.subscriptions)
     : []
   const liveTasks = input.tasks.filter((task) => task.status !== 'Cancelled')
 
@@ -1603,7 +1603,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     }
   }
 
-  const subscriptionLinksByKeeper = new Map<string, SubscriptionPatch[]>()
+  const subscriptionLinksByKeeper = new Map<string, SubscriptionLink[]>()
   for (const link of subscriptionLinks) {
     const list = subscriptionLinksByKeeper.get(link.subscription.keeperName) ?? []
     list.push(link)

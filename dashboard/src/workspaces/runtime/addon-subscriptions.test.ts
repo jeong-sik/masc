@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rackOf } from './addon-rack'
 import {
-  decodeSubscriptionConfig, reachesKeeper, saveRequest, subscribedKeepers, subscriptionPatches, subscriptionState, withSubscription,
+  decodeSubscriptionConfig, reachesKeeper, saveRequest, subscribedKeepers, linkSubscriptions, subscriptionState, withSubscription,
   withSubscriptionMoved, withSubscriptionWake, withoutSubscription,
 } from './addon-subscriptions'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from './types'
@@ -67,7 +67,7 @@ describe('decodeSubscriptionConfig', () => {
   })
 })
 
-describe('subscriptionPatches', () => {
+describe('linkSubscriptions', () => {
   const declaration = (id: string, instanceId: string | null): LaneAddonDeclaration => ({
     id, source_path: `/cfg/${id}.toml`, enabled: true, instance_id: instanceId, source_revision: `src-${id}`, desired_revision: `rev-${id}`,
     application: instanceId === null ? { kind: 'inactive' } : { kind: 'applied', instance_id: instanceId }, title: null, ui_category: null,
@@ -94,15 +94,15 @@ describe('subscriptionPatches', () => {
         { subscription: subscription('sensei', 'other-run', 'documents'), unavailable: 'subscribed installation unavailable' },
       ],
     })
-    const patches = subscriptionPatches(rack, config)
-    expect(patches.map((patch) => [patch.subscription.keeperName, patch.subscription.runId, patch.moduleId, subscriptionState(patch)])).toEqual([
+    const links = linkSubscriptions(rack, config)
+    expect(links.map((link) => [link.subscription.keeperName, link.subscription.runId, link.moduleId, subscriptionState(link)])).toEqual([
       ['sensei', 'study', 'documents', 'unread'],
       ['deshi', 'study', 'documents', 'read'],
       // The run is part of the name: the same installation in another run is not this module.
       ['sensei', 'other-run', null, 'unavailable'],
       ['sensei', 'study', null, 'unknown'],
     ])
-    expect(subscribedKeepers(patches)).toEqual(['sensei', 'deshi'])
+    expect(subscribedKeepers(links)).toEqual(['sensei', 'deshi'])
   })
 
   it('does not take the operator\'s reading for a Keeper that may not read the module', () => {
@@ -112,11 +112,11 @@ describe('subscriptionPatches', () => {
     }, [])
     // The server answers an inspect with the operator's access: every reading here says "readable".
     const names = [subscription('sensei', 'study', 'private'), subscription('sensei', 'study', 'mine'), subscription('deshi', 'study', 'mine')]
-    const patches = subscriptionPatches(rack, decodeSubscriptionConfig({
+    const links = linkSubscriptions(rack, decodeSubscriptionConfig({
       source_path: '/cfg/lane-subscriptions.toml', source_revision: 'd'.repeat(64),
       subscriptions: names, reader_states: names.map((name) => ({ subscription: name, ...reading() })),
     }))
-    expect(patches.map((patch) => [patch.subscription.keeperName, patch.moduleId, subscriptionState(patch), reachesKeeper(patch)])).toEqual([
+    expect(links.map((link) => [link.subscription.keeperName, link.moduleId, subscriptionState(link), reachesKeeper(link)])).toEqual([
       ['sensei', 'private', 'keeper_cannot_read', false],
       ['sensei', 'mine', 'unread', true],
       ['deshi', 'mine', 'keeper_cannot_read', false],
@@ -128,12 +128,12 @@ describe('subscriptionPatches', () => {
       configuration: { directory: '/cfg', complete: true, issues: [], declarations: [declaration('idle', null)] },
       instances: [], rows: [], coverage: [],
     }, [])
-    const [patch] = subscriptionPatches(rack, decodeSubscriptionConfig({
+    const [link] = linkSubscriptions(rack, decodeSubscriptionConfig({
       source_path: '/cfg/lane-subscriptions.toml', source_revision: 'e'.repeat(64),
       subscriptions: [subscription('sensei', 'study', 'idle')],
       reader_states: [{ subscription: subscription('sensei', 'study', 'idle'), unavailable: 'subscribed installation unavailable' }],
     }))
-    expect(patch).toMatchObject({ moduleId: 'idle', runUnknown: true, keeperMayRead: null })
+    expect(link).toMatchObject({ moduleId: 'idle', runUnknown: true, keeperMayRead: null })
   })
 })
 

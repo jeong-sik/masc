@@ -170,7 +170,7 @@ export function saveRequest(config: SubscriptionConfig, subscriptions: readonly 
 }
 
 /** A subscription as the rack draws it: from one output of a module to a Keeper. */
-export interface SubscriptionPatch extends SubscriptionEntry {
+export interface SubscriptionLink extends SubscriptionEntry {
   /**
    * The module the subscription names: the one of its installation and run, or the one of its installation whose
    * run no worker record states. null when the rack has neither.
@@ -198,7 +198,7 @@ function keeperMayRead(visibility: RackVisibility, keeperName: string): boolean 
 }
 
 /** Each subscription beside the module it reads. The run is part of the name: the same installation in another run is another reader. */
-export function subscriptionPatches(rack: Rack, config: SubscriptionConfig): readonly SubscriptionPatch[] {
+export function linkSubscriptions(rack: Rack, config: SubscriptionConfig): readonly SubscriptionLink[] {
   const modules = modulesOf(rack)
   return config.entries.map((entry) => {
     const installed = modules.filter((module) => module.installationId === entry.subscription.installationId)
@@ -216,8 +216,8 @@ export function subscriptionPatches(rack: Rack, config: SubscriptionConfig): rea
 }
 
 /** The Keepers that hold a subscription, in the order the configuration first names them. */
-export function subscribedKeepers(patches: readonly SubscriptionPatch[]): readonly string[] {
-  return [...new Set(patches.map((patch) => patch.subscription.keeperName))]
+export function subscribedKeepers(links: readonly SubscriptionLink[]): readonly string[] {
+  return [...new Set(links.map((link) => link.subscription.keeperName))]
 }
 
 export type SubscriptionState = 'unread' | 'read' | 'unavailable' | 'keeper_cannot_read' | 'unknown'
@@ -227,15 +227,15 @@ export type SubscriptionState = 'unread' | 'read' | 'unavailable' | 'keeper_cann
  * the module and the subscribing Keeper may not, so its turn finds the subscription unavailable. `unknown`: the
  * server sent no reader state.
  */
-export function subscriptionState(patch: SubscriptionPatch): SubscriptionState {
-  if (patch.reading !== null && patch.reading.kind === 'unavailable') return 'unavailable'
-  if (patch.keeperMayRead === false) return 'keeper_cannot_read'
-  if (patch.reading === null) return 'unknown'
-  return patch.reading.newObservations ? 'unread' : 'read'
+export function subscriptionState(link: SubscriptionLink): SubscriptionState {
+  if (link.reading !== null && link.reading.kind === 'unavailable') return 'unavailable'
+  if (link.keeperMayRead === false) return 'keeper_cannot_read'
+  if (link.reading === null) return 'unknown'
+  return link.reading.newObservations ? 'unread' : 'read'
 }
 
 /** Whether the Keeper finds references to new observations through the subscription in its next turn. */
-export function reachesKeeper(patch: SubscriptionPatch): boolean {
-  const state = subscriptionState(patch)
+export function reachesKeeper(link: SubscriptionLink): boolean {
+  const state = subscriptionState(link)
   return state === 'unread' || state === 'read' || state === 'unknown'
 }

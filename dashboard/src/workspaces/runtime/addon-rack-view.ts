@@ -10,7 +10,7 @@ import { formatTimeHms } from '../../lib/format-time'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
 import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackVisibility, type RackWiring } from './addon-rack'
 import {
-  reachesKeeper, subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionPatch, type SubscriptionState,
+  reachesKeeper, subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionLink, type SubscriptionState,
 } from './addon-subscriptions'
 import type { LaneAddonConfiguration } from './types'
 
@@ -37,14 +37,14 @@ const CABLE_DROP = 28
  * their places are read from the DOM after layout and again whenever the rack changes size or what it draws
  * changes: a panel added to a row moves its neighbours without changing the size of the rack.
  */
-function useDrawnCables(cables: readonly OutputCable[], patches: readonly SubscriptionPatch[], selectedModuleId: string | null, drawnThings: string) {
+function useDrawnCables(cables: readonly OutputCable[], links: readonly SubscriptionLink[], selectedModuleId: string | null, drawnThings: string) {
   const rackRef = useRef<HTMLDivElement>(null)
   const [drawn, setDrawn] = useState<readonly DrawnCable[]>([])
   const wanted = cables.flatMap((cable) => cable.fromModuleId === null ? [] : [{ ...cable, fromModuleId: cable.fromModuleId }])
-  const subscribed = patches.flatMap((patch) => patch.moduleId === null ? [] : [{ patch, moduleId: patch.moduleId }])
+  const subscribed = links.flatMap((link) => link.moduleId === null ? [] : [{ link, moduleId: link.moduleId }])
   const signature = [
     ...wanted.map((cable) => `${cable.fromModuleId}>${cable.toModuleId}:${cable.sourceId}:${cable.state}`),
-    ...subscribed.map(({ patch, moduleId }) => `${moduleId}>keeper ${patch.subscription.keeperName}:${patch.subscription.outputId}:${subscriptionState(patch)}`),
+    ...subscribed.map(({ link, moduleId }) => `${moduleId}>keeper ${link.subscription.keeperName}:${link.subscription.outputId}:${subscriptionState(link)}`),
   ].join('|')
   useLayoutEffect(() => {
     const rack = rackRef.current
@@ -72,14 +72,14 @@ function useDrawnCables(cables: readonly OutputCable[], patches: readonly Subscr
             to: [to.left + JACK_INSET - origin.left, to.top - origin.top],
           }]
         }),
-        ...subscribed.flatMap(({ patch, moduleId }): DrawnCable[] => {
+        ...subscribed.flatMap(({ link, moduleId }): DrawnCable[] => {
           const from = panels.get(moduleId)
-          const to = jacks.get(patch.subscription.keeperName)
+          const to = jacks.get(link.subscription.keeperName)
           if (from === undefined || to === undefined) return []
           return [{
-            key: `${moduleId}>keeper ${patch.subscription.keeperName}:${patch.subscription.outputId}`,
+            key: `${moduleId}>keeper ${link.subscription.keeperName}:${link.subscription.outputId}`,
             kind: 'subscription',
-            state: subscriptionState(patch),
+            state: subscriptionState(link),
             lit: selectedModuleId === moduleId,
             from: [from.right - JACK_INSET - origin.left, from.bottom - origin.top],
             to: [to.left + to.width / 2 - origin.left, to.top - origin.top],
@@ -181,11 +181,11 @@ function effectLine(effect: RackEffect) {
 }
 
 /** Where a Keeper stands in the observations of an output it subscribes to. */
-function readingText(patch: SubscriptionPatch): string {
-  const { reading } = patch
+function readingText(link: SubscriptionLink): string {
+  const { reading } = link
   if (reading !== null && reading.kind === 'unavailable') return `읽지 못함 · ${reading.reason}`
   // What the server sent was read with the operator's access, which says nothing of a Keeper that may not read the module.
-  if (patch.keeperMayRead === false) return '이 Keeper 는 이 모듈을 읽을 수 없음 · 모듈의 읽을 수 있는 사람에 들지 않음'
+  if (link.keeperMayRead === false) return '이 Keeper 는 이 모듈을 읽을 수 없음 · 모듈의 읽을 수 있는 사람에 들지 않음'
   if (reading === null) return '읽는 자리 모름'
   return `${reading.newObservations ? '안 읽은 관측 있음' : '다 읽음'} ${reading.afterSequence}/${reading.latestSequence}${reading.replaced ? ' · worker 가 바뀜' : ''}`
 }
@@ -234,7 +234,7 @@ export interface AddonRackViewProps {
   readonly selectedModuleId: string | null
   readonly onSelect: (moduleId: string) => void
   /** Keeper subscriptions beside the modules they read; null when they were not read. */
-  readonly subscriptions: readonly SubscriptionPatch[] | null
+  readonly subscriptions: readonly SubscriptionLink[] | null
   /**
    * When the subscriptions were read, in milliseconds. They are not read again each time the Lanes change, so
    * where a Keeper stands is as of this time.
@@ -333,13 +333,13 @@ export function AddonRackView(props: AddonRackViewProps) {
   `
   const modules = modulesOf(rack)
   const moduleCount = modules.length
-  const patches = props.subscriptions ?? []
-  const keepers = subscribedKeepers(patches)
+  const links = props.subscriptions ?? []
+  const keepers = subscribedKeepers(links)
   // A subscription that names an installation and run no module of the rack has.
-  const dangling = patches.filter((patch) => patch.moduleId === null)
+  const dangling = links.filter((link) => link.moduleId === null)
   const { rackRef, drawn } = useDrawnCables(
     rack.cables.flatMap((cable) => cable.kind === 'lane_output' ? [cable] : []),
-    patches,
+    links,
     props.selectedModuleId,
     [...modules.map((module) => module.id), ...keepers].join('|'),
   )
@@ -376,7 +376,7 @@ export function AddonRackView(props: AddonRackViewProps) {
             ${keepers.map((keeper) => html`
               <span key=${keeper} className="rack-keeper" data-keeper-jack=${keeper}>
                 <span className="mono">${keeper}</span>
-                <span>구독 ${patches.filter((patch) => patch.subscription.keeperName === keeper).length}</span>
+                <span>구독 ${links.filter((link) => link.subscription.keeperName === keeper).length}</span>
               </span>
             `)}
           </div>
@@ -435,7 +435,7 @@ export interface AddonModuleFactsProps {
   readonly module: RackModule
   readonly rack: Rack
   /** Keeper subscriptions beside the modules they read; null when they were not read. */
-  readonly subscriptions: readonly SubscriptionPatch[] | null
+  readonly subscriptions: readonly SubscriptionLink[] | null
   readonly subscriptionEditing: SubscriptionEditing | null
   /** The run the declaration file names where it is not the run of the worker record; null where they agree or no file was read. */
   readonly pendingRun: string | null
@@ -454,16 +454,16 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
       : [])
   const worker = module.instance
   const effects = effectsOf(module, rack)
-  const subscribers = (subscriptions ?? []).filter((patch) => patch.moduleId === module.id)
+  const subscribers = (subscriptions ?? []).filter((link) => link.moduleId === module.id)
   // A subscription that names this installation in a run it is not in: it reads nothing here.
-  const strays = (subscriptions ?? []).filter((patch) => patch.moduleId === null && patch.subscription.installationId === module.installationId)
+  const strays = (subscriptions ?? []).filter((link) => link.moduleId === null && link.subscription.installationId === module.installationId)
   // A subscription to an output this module does not have reads nothing; it is listed apart.
-  const hasOutput = (patch: SubscriptionPatch) => wiring !== null && wiring.outputs.includes(patch.subscription.outputId)
+  const hasOutput = (link: SubscriptionLink) => wiring !== null && wiring.outputs.includes(link.subscription.outputId)
   // The Keepers that find the references: not one whose subscription the server cannot read, nor one that may not
   // read this module.
-  const reachableSubscribers = subscribers.filter((patch) => hasOutput(patch) && reachesKeeper(patch))
+  const reachableSubscribers = subscribers.filter((link) => hasOutput(link) && reachesKeeper(link))
   const subscribingKeepers = subscribedKeepers(reachableSubscribers)
-  const wakingKeepers = subscribedKeepers(reachableSubscribers.filter((patch) => patch.subscription.wake))
+  const wakingKeepers = subscribedKeepers(reachableSubscribers.filter((link) => link.subscription.wake))
   // A subscription names an installation and a run; a module that has both can be subscribed to. While the file
   // names a run the server has yet to apply, a subscription made here would name the run the module leaves.
   const subscribable = subscriptionEditing !== null && module.installationId !== null && module.runId !== null && pendingRun === null
@@ -509,13 +509,13 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
         `}
         ${wiring === null && subscribers.length > 0 && html`
           <dt>구독</dt>
-          <dd>${subscribers.map((patch) => html`
-            <div key=${`${patch.subscription.keeperName}:${patch.subscription.runId}:${patch.subscription.outputId}`}
-              data-subscriber=${patch.subscription.keeperName} data-subscription="run_unknown">
-              Keeper <span className="mono">${patch.subscription.keeperName}</span> 가 묶음 <span className="mono">${patch.subscription.runId}</span> 의
-              <span className="mono"> ${patch.subscription.outputId}</span> 를 구독함 ·
+          <dd>${subscribers.map((link) => html`
+            <div key=${`${link.subscription.keeperName}:${link.subscription.runId}:${link.subscription.outputId}`}
+              data-subscriber=${link.subscription.keeperName} data-subscription="run_unknown">
+              Keeper <span className="mono">${link.subscription.keeperName}</span> 가 묶음 <span className="mono">${link.subscription.runId}</span> 의
+              <span className="mono"> ${link.subscription.outputId}</span> 를 구독함 ·
               ${module.wiring === null ? ' 이 모듈은 붙은 기록이 없어 묶음과 출력을 확인할 수 없음' : ' 이 모듈의 연결을 읽지 못해 출력을 확인할 수 없음'}
-              ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
+              ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${link.subscription} editing=${subscriptionEditing} />`}
             </div>
           `)}</dd>
         `}
@@ -528,14 +528,14 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
             ${wiring.outputs.length === 0 ? '없음' : wiring.outputs.map((output) => html`
               <div key=${output}>
                 <span className="mono">${output}</span>${readers(output).length > 0 && ` → ${readers(output).join(', ')}`}
-                ${subscribers.filter((patch) => patch.subscription.outputId === output).map((patch) => html`
-                  <div key=${patch.subscription.keeperName} className="rack-subscriber"
-                    data-subscriber=${patch.subscription.keeperName}
-                    data-subscription=${subscriptionState(patch)}
-                    data-subscription-wake=${patch.subscription.wake ? 'true' : 'false'}>
-                    Keeper <span className="mono">${patch.subscription.keeperName}</span> 구독 · ${patch.subscription.wake ? '깨우기 켜짐' : '참조만'} · ${readingText(patch)}
-                    ${subscriptionEditing !== null && html`<${WakeToggleButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
-                    ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
+                ${subscribers.filter((link) => link.subscription.outputId === output).map((link) => html`
+                  <div key=${link.subscription.keeperName} className="rack-subscriber"
+                    data-subscriber=${link.subscription.keeperName}
+                    data-subscription=${subscriptionState(link)}
+                    data-subscription-wake=${link.subscription.wake ? 'true' : 'false'}>
+                    Keeper <span className="mono">${link.subscription.keeperName}</span> 구독 · ${link.subscription.wake ? '깨우기 켜짐' : '참조만'} · ${readingText(link)}
+                    ${subscriptionEditing !== null && html`<${WakeToggleButton} subscription=${link.subscription} editing=${subscriptionEditing} />`}
+                    ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${link.subscription} editing=${subscriptionEditing} />`}
                   </div>
                 `)}
                 ${subscribable !== null && html`
@@ -548,15 +548,15 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
               </div>
             `)}
           </dd>
-          ${(strays.length > 0 || subscribers.some((patch) => !hasOutput(patch))) && wiring !== null && html`
+          ${(strays.length > 0 || subscribers.some((link) => !hasOutput(link))) && wiring !== null && html`
             <dt>끊긴 구독</dt>
             <dd>
-              ${subscribers.filter((patch) => !hasOutput(patch)).map((patch) => html`
-                <div key=${`${patch.subscription.keeperName}:${patch.subscription.outputId}`} className="rack-reason"
-                  data-subscriber=${patch.subscription.keeperName} data-subscription="no_output">
-                  Keeper <span className="mono">${patch.subscription.keeperName}</span> 가 <span className="mono">${patch.subscription.outputId}</span> 를 구독함
+              ${subscribers.filter((link) => !hasOutput(link)).map((link) => html`
+                <div key=${`${link.subscription.keeperName}:${link.subscription.outputId}`} className="rack-reason"
+                  data-subscriber=${link.subscription.keeperName} data-subscription="no_output">
+                  Keeper <span className="mono">${link.subscription.keeperName}</span> 가 <span className="mono">${link.subscription.outputId}</span> 를 구독함
                   · 이 모듈에 그런 출력이 없음
-                  ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${patch.subscription} editing=${subscriptionEditing} />`}
+                  ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${link.subscription} editing=${subscriptionEditing} />`}
                 </div>
               `)}
               ${strays.map(({ subscription }) => html`

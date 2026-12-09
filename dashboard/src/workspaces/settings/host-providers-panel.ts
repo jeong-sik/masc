@@ -116,7 +116,13 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     if (canAccessAdmin(authSession.peek())) reloadSourceRevision()
   }, [sourceGeneration])
 
-  useStreamRefresh(WATCHED_TOPICS, () => void loadSetupInventory('sse'))
+  // A runtime.toml commit elsewhere arrives as a config frame: the revision
+  // goes old with the inventory.
+  useStreamRefresh(WATCHED_TOPICS, () => {
+    if (!canAccessAdmin(authSession.peek())) return
+    void loadSetupInventory('sse')
+    reloadSourceRevision()
+  })
 
   const login = useProviderLogin({
     scope: 'host',
@@ -158,9 +164,11 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
       setBanner(res.outcomeUncertain
         ? '자격 증명이 저장됐는지 확인하지 못했어요. 다시 저장하기 전에 현재 설정을 확인하세요.'
         : `키 저장 실패: ${res.error.message}`)
+      // The server refuses a save against an old revision: the next one
+      // goes with the revision read now.
+      reloadSourceRevision()
       if (res.outcomeUncertain) {
         void loadSetupInventory('manual')
-        reloadSourceRevision()
         onSaved()
       }
       return

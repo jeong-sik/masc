@@ -65,6 +65,7 @@ import {
 import type { WorkspaceViewProps } from '../types'
 import { AppearancePanel } from './appearance-panel'
 import { HostProvidersPanel } from './host-providers-panel'
+import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import {
   CANONICAL_SETTINGS_CATEGORIES,
   organizeCategoriesIntoSeven,
@@ -334,6 +335,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       return
     }
 
+    // A runtime.toml commit makes every base read of it old, such as the
+    // host key form's revision next to this list.
+    if (requestTarget === 'runtime') announceRuntimeTomlWritten()
     setApplyResult(res.value)
     setPreview(null)
     setStaged({})

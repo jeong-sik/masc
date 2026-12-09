@@ -270,6 +270,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       }
     })
     let inventoryReads = 0
+    let revisionReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/setup/inventory')) {
@@ -279,7 +280,10 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
           account_emails: [],
         })
       }
-      if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-sse-1' })
+      if (url.startsWith('/api/v1/runtime/config/raw')) {
+        revisionReads += 1
+        return jsonResponse({ source_revision: `rev-sse-${revisionReads}` })
+      }
       return jsonResponse({})
     }) as typeof fetch
     const emit = (event: string) => {
@@ -292,13 +296,62 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     await vi.waitFor(() => expect(section()).toContain('활성 1'))
     expect(listeners.length).toBeGreaterThan(0)
 
+    expect(revisionReads).toBe(1)
+
     emit('keeper_turn')
     await flushUi(600)
     expect(inventoryReads).toBe(1)
+    expect(revisionReads).toBe(1)
 
     emit('setup_inventory')
     await vi.waitFor(() => expect(section()).toContain('활성 0'), { timeout: 2000 })
     expect(inventoryReads).toBe(2)
+    // A runtime.toml commit elsewhere comes as such a frame: the revision is read again too.
+    expect(revisionReads).toBe(2)
+  })
+
+  it('reads the revision again after the server refuses a save, so the retry goes with the current one', async () => {
+    const sentRevisions: unknown[] = []
+    let revisionReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/credential' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { source_revision: string }
+        sentRevisions.push(body.source_revision)
+        return body.source_revision === 'rev-old'
+          ? jsonResponse({ error: 'Connection settings changed. Refresh before applying an API key.' }, 400)
+          : jsonResponse({ ok: true })
+      }
+      if (url.startsWith('/api/v1/runtime/config/raw')) {
+        revisionReads += 1
+        return jsonResponse({ source_revision: revisionReads === 1 ? 'rev-old' : 'rev-new' })
+      }
+      if (url.startsWith('/api/v1/setup/inventory')) {
+        return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', enabled: true }], account_emails: [] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const onSaved = vi.fn()
+
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${onSaved} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull())
+    await vi.waitFor(() => expect(revisionReads).toBe(1))
+    buttons(container).find((b) => b.textContent?.trim() === 'API 키')!.click()
+    await flushUi()
+    const form = () => container.querySelector<HTMLFormElement>('[data-testid="host-key-form"]')!
+    const secret = form().querySelector<HTMLInputElement>('input[type="password"]')!
+    secret.value = 'sk-host-retry'
+    secret.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi()
+
+    form().requestSubmit()
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('키 저장 실패'))
+    await vi.waitFor(() => expect(revisionReads).toBe(2))
+    await flushUi()
+    form().requestSubmit()
+
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledOnce())
+    expect(sentRevisions).toEqual(['rev-old', 'rev-new'])
   })
 
   it('frees the key form\'s login button once a running login is cancelled', async () => {

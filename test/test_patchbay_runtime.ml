@@ -606,7 +606,7 @@ module FC = Patchbay_first_class
    the Keeper reads it. *)
 let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Turn_opened | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _
-  | S.Turn_closed | S.Task_submitted | S.Task_transitioned _
+  | S.Turn_closed | S.Task_submitted | S.Task_created | S.Task_transitioned _
   | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
   | S.Verification_verdict _ | S.Artifact_published
   | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Group_all_idle

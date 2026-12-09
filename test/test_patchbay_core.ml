@@ -4764,6 +4764,7 @@ let fact_samples : Patchbay_signal.trigger_fact list =
         Goal_paused;
         Goal_blocked;
       ]
+  @ [ Goal_criterion_reviewed ]
   @ List.map
       (fun verdict -> Verification_verdict { verdict; producer = None })
       [ Verdict_approved; Verdict_rejected ]
@@ -4792,16 +4793,17 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Task_created -> 6
   | Patchbay_signal.Task_transitioned _ -> 7
   | Patchbay_signal.Goal_phase_changed _ -> 8
-  | Patchbay_signal.Verification_verdict _ -> 9
-  | Patchbay_signal.Artifact_published -> 10
-  | Patchbay_signal.Addon_output_committed _ -> 11
-  | Patchbay_signal.Addon_action_completed _ -> 12
-  | Patchbay_signal.Group_all_idle -> 13
-  | Patchbay_signal.Patch_stalled -> 14
-  | Patchbay_signal.Barrier_released -> 15
-  | Patchbay_signal.Quorum_settled -> 16
+  | Patchbay_signal.Goal_criterion_reviewed -> 9
+  | Patchbay_signal.Verification_verdict _ -> 10
+  | Patchbay_signal.Artifact_published -> 11
+  | Patchbay_signal.Addon_output_committed _ -> 12
+  | Patchbay_signal.Addon_action_completed _ -> 13
+  | Patchbay_signal.Group_all_idle -> 14
+  | Patchbay_signal.Patch_stalled -> 15
+  | Patchbay_signal.Barrier_released -> 16
+  | Patchbay_signal.Quorum_settled -> 17
 
-let fact_constructor_count = 17
+let fact_constructor_count = 18
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))

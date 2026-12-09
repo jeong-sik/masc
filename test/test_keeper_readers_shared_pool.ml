@@ -1265,7 +1265,10 @@ let test_mcp_shared_pool_and_unregistered_admin () =
        let op_tl = call member_session (jsonrpc_tool_call "masc_agent_timeline" (timeline_args operator_keeper)) in
        check bool "everyone: member reads operator timeline" false (mcp_is_error op_tl);
        check bool "everyone: operator timeline carries chat" true (mcp_has_text op_tl "secret-operator-chat");
-       check (option int) "everyone: member reads operator memory" None
+       (* The RFC fixes this: [keepers/<name>/memory] needs Admin or a caller
+          whose name is that Keeper's, and every other caller gets -32007. The
+          old [None] expectation was written before the gate did that. *)
+       check (option int) "everyone: member refuses operator memory" (Some (-32007))
          (mcp_error_code (call member_session (jsonrpc_resource_read ("masc://keepers/" ^ operator_keeper ^ "/memory"))));
        let pooled_tl = call member_session (jsonrpc_tool_call "masc_agent_timeline" (timeline_args admin_keeper)) in
        check bool "pooled: member reads shared person keeper timeline" false (mcp_is_error pooled_tl);

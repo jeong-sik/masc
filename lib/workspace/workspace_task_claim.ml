@@ -64,6 +64,7 @@ let emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_st
         (Workspace_task_classify.task_transition_details
            ~from_status
            ~to_status
+           ~handoff:None
            ()));
   run "push_task_event" (fun () ->
     (Atomic.get Workspace_hooks.push_task_event_fn)
@@ -136,6 +137,7 @@ let emit_claim_side_effects
         (Workspace_task_classify.task_transition_details
            ~from_status
            ~to_status:claimed_status
+           ~handoff:None
            ()));
   if auto_start
   then

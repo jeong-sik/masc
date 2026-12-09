@@ -129,7 +129,7 @@ type payload_ref_kind =
 
 | 생성자 | wire 태그 | `id` 형식 | 권위 있는 저장소 좌표 | `revision_digest` 정의 |
 |---|---|---|---|---|
-| `Task_ref` | `"task"` | `task_id` | `lib/types/types_core.mli` (backlog) | `sha256(task_id, status, transition_payload)` |
+| `Task_ref` | `"task"` | `task_id` | `lib/types/types_core.mli` (backlog) | `전이 ^ ":" ^ sha256(task_id, 전이, 전이 내용)`. 전이 내용은 앞뒤 상태, 그 상태가 적은 사람(맡은·제출한·끝낸 사람), 메모, 이유, 이 전이가 쓴 `handoff_context`(결과·증거)의 digest 다. 판정이 낸 완료는 판정한 주체도 묶는다. 시각과 verification id 는 넣지 않는다(§7.5) |
 | `Goal_ref` | `"goal"` | `goal_id` | `lib/goal/goal_phase.mli` / `goal_store.mli` | `sha256(goal_id, Goal_phase, criterion_revision, 사람이 낸 마지막 단계 행의 event_id)` (§7.3) |
 | `Verification_ref` | `"verification"` | `verification_id` | `lib/completion_authority_agent.mli` | `verdict_tag ^ ":" ^ verification_id` (`approved` \| `rejected`) |
 | `Addon_output_ref` | `"addon_output"` | `run_id ^ "/" ^ installation_id ^ ":" ^ (output_id \| "act:" ^ action_id)` | `lib/lane_addon/` | 관측 fingerprint 또는 액션 영수증 `sha256` |
@@ -455,7 +455,15 @@ cursor:
 - Keeper `K` 의 진척 digest 는 `K` 가 새 내용을 남길 때만 바뀐다: `progress[K] := sha256(progress[K], 종류, ref id, 내용 digest)`.
 - 같은 내용은 두 번 세지 않는다. `(K, 종류, ref id)` 마다 마지막 내용 digest 를 엔진 상태에 둔다. 새 내용이 그 값과 같으면 진척이 아니다.
 - 진척으로 세는 것은 넷이다.
-  1. `K` 가 제출·완료한 Task(`task_submitted`, `task_done`). 내용은 `Task_ref.revision_digest` 다. 이 값은 전이 내용의 Task 메모(notes)까지 묶으므로 메모만 바꿔도 센다.
+  1. `K` 가 제출·완료한 Task(`task_submitted`, `task_done`). 내용은 `Task_ref.revision_digest` 다(§2.3).
+     - 제출의 값은 결과·증거·메모를 묶는다. 셋 가운데 하나만 바꿔 다시 내도 센다.
+     - 다시 낼 때마다 새로 생기는 verification id 는 묶지 않는다.
+     - 값은 출발 상태도 묶는다. 같은 내용이면 바로 앞 제출과 출발 상태까지 같을 때만 세지 않는다.
+       - 반려를 받으면 Task 는 `InProgress` 로 돌아간다. 앞 제출도 `InProgress` 에서 나왔으면, 반려 뒤 똑같이 다시 낸 제출은 세지 않는다.
+       - 앞 제출이 `Claimed` 에서 나왔거나 판정을 기다리던 제출을 바꿔 낸 것이면, 같은 내용이라도 한 번 더 센다.
+       - 판정을 기다리는 제출을 같은 내용으로 바꿔 내기를 반려마다 되풀이하면, 제출마다 센다.
+       - digest 에서 출발 상태를 빼면 뒤의 두 경우가 닫힌다. 그때는 같은 내용이면 출발 상태와 상관없이 세지 않는다.
+     - 완료의 값은 판정 메모와 판정한 주체를 묶는다.
   2. `K` 가 기록한 Goal 측정. 내용은 측정값과 증거다.
   3. `K` 가 쓴 Board 글. 내용은 글 행의 `sha256` 이다.
   4. `K` 의 `request_complete`. 그 Goal 에 대한 `K` 의 바로 앞 요청과 증거가 다를 때만 센다.

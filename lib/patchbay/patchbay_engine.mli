@@ -104,13 +104,25 @@ val last_sample_hold_digest :
   cable_id:string ->
   subject_key:string ->
   string option
+(** The value last delivered on [(patch_id, cable_id, subject_key)]: what
+    {!step_trigger} compares the next envelope on that cable and subject
+    with. *)
 
-val last_turn_feedback_digest :
+val record_progress :
   state ->
-  patch_id:string ->
-  cable_id:string ->
-  subject_key:string ->
-  string option
+  keeper_name:string ->
+  kind:Patchbay_progress.kind ->
+  ref_id:string ->
+  content_digest:string ->
+  (state * Patchbay_wake_laws.progress_step, string) result
+(** Count what [keeper_name] left behind ({!Patchbay_progress.record}). Only
+    the progress part of the state changes: nothing is routed. *)
+
+val keeper_turn_started : state -> keeper_name:string -> state
+(** A turn of [keeper_name] started. Every cable whose delivered wake waits on
+    that Keeper may wake again. Any turn counts, whatever started it: a wake
+    released early costs one more wake, while a wake that never releases
+    would silence its cable. *)
 
 val cable_last_activity :
   state ->
@@ -141,18 +153,26 @@ val step_trigger :
 (** Deterministically route an incoming [trigger_envelope] across all enabled
     patches that have a unique [patch.id] among enabled patches and do not
     participate in a turnless cross-patch SCC (defense in depth via
-    {!Patchbay_first_class.validate_turnless_cycles}). Any enabled entries sharing a
-    duplicate [patch.id] are excluded fail-closed so separate in-memory patch
-    documents can never merge local utility namespaces, Join barriers, or Sample
-    & Hold digests. Join barriers and Sample
-    & Hold digests are scoped by [patch.id]. [Trigger_addon_act] and
+    {!Patchbay_first_class.validate_turnless_cycles}). Any enabled entries
+    sharing a duplicate [patch.id] are excluded fail-closed so separate
+    in-memory patch documents can never merge local utility namespaces, Join
+    barriers, or Sample & Hold values. [Trigger_addon_act] and
     [Trigger_fusion_deliberate] are emitted only for patches carrying
-    [operator_authority = true] (witnessed by [Operator_declared]). For non-[Patch_stalled] deliveries to a [Keeper],
-    [Group], [Addon], or [Fusion], if the envelope's revision digest equals the Sample &
-    Hold digest already delivered on [(patch.id, cable_id, subject_key)],
-    suppresses duplicate delivery and emits a [Patch_stalled] trigger from
-    [envelope.source], routing it only to [Out_stalled] cables. Incoming or
-    re-injected [Patch_stalled] envelopes are routed strictly with
+    [operator_authority = true] (witnessed by [Operator_declared]).
+
+    Before a cable delivers a non-[Patch_stalled] envelope, it asks
+    {!Patchbay_wake_laws.decide}
+    ([RFC-a-patch-cable-connects-named-jacks-across-modules] §6.2):
+    - into a Keeper or a Group the cable compares the envelope's origin with
+      the target's progress ({!Patchbay_wake_guard.turn_bearing_value}); a
+      blocked cable emits [Patch_stalled] from the target module;
+    - into an Add-on or a Fusion it compares the envelope's revision digest; a
+      blocked cable emits [Patch_stalled] from the envelope's source;
+    - a cable announces a stall once per held value, a [carry] cable never;
+    - a Keeper or Group cable whose delivered wake has not turned into a turn
+      yet sends nothing ({!keeper_turn_started}).
+
+    Incoming or re-injected [Patch_stalled] envelopes are routed strictly with
     [stalled_only = true] and [allow_stall_route = false], so they match only
     [Out_stalled] cables (never [Out_all]) and cannot cascade further
     stalls. *)
@@ -165,33 +185,11 @@ val drain_group_on_member_idle :
   state * dispatched_effect option
 (** When [keeper_name] in [group_id] transitions to [Member_idle], pop the
     oldest [group_inbox_item] whose [exclude_actor <> Some keeper_name] and
-    return [Some (Wake_keeper _)]. When [?now_unix] is [Some ts], updates
+    return [Some (Wake_keeper _)]. A cable whose delivered wake waited on the
+    item now waits on a turn of [keeper_name]. When [?now_unix] is [Some ts],
+    updates
     {!cable_last_activity} for [(item.patch_id, item.cable_id)] to [Some ts];
     otherwise preserves existing activity unchanged. *)
-
-type feedback_outcome =
-  | Feedback_advance of { next_digest : string }
-  | Feedback_stalled of Patchbay_signal.trigger_envelope
-
-val evaluate_turn_feedback :
-  actor:string ->
-  group_id_opt:Patchbay_first_class.slug option ->
-  patch_id:string ->
-  cable_id:string ->
-  subject_key:string ->
-  consumed_digest:string ->
-  produced_digest_opt:string option ->
-  ?refs:Patchbay_first_class.payload_ref list ->
-  state ->
-  state * feedback_outcome
-(** Evaluate a completed feedback turn without any numeric hop cap:
-    - Advances only when [produced_digest_opt = Some next_digest] is non-blank,
-      differs from [consumed_digest], and differs from the most recent recorded
-      turn-feedback digest for [(patch_id, cable_id, subject_key)] (tracked
-      independently from outbound [step_trigger] Sample & Hold digests).
-    - Otherwise suppresses re-fire and emits [Feedback_stalled] carrying a
-      [Patch_stalled] envelope sourced from [Mod_group gid] (or [Mod_keeper
-      actor] when ungrouped). *)
 
 val state_version : int
 (** The [version] {!state_to_yojson} writes and the only one

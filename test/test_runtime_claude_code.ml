@@ -448,6 +448,21 @@ let test_long_turn_with_many_progress_messages_completes () =
        | Ok turn -> check string "text" "MASC_CLAUDE_OK" turn.text)
 ;;
 
+(* Admission ends once the user message is written. The fixture then says
+   nothing for longer than the admission window, and the turn still ends on
+   its answer. *)
+let admission_shorter_than_the_silence_s = 2.0
+let silence_after_the_user_message_s = 2.5
+
+let test_silence_after_admission_does_not_end_the_turn () =
+  with_fixture
+    [ Pause silence_after_the_user_message_s; Emit assistant; Emit result ]
+    (fun path ->
+       match run_fixture ~admission_timeout_s:admission_shorter_than_the_silence_s path with
+       | Ok turn -> check string "the turn outlasts the admission window" "MASC_CLAUDE_OK" turn.text
+       | Error error -> fail (Runtime_claude_code.error_to_string error))
+;;
+
 (* Before the control response the runtime used to stop consuming system and
    rate-limit frames after 32 and report the next one as unexpected. 40 is
    past that removed cap; the admission deadline is the only bound. *)
@@ -5344,6 +5359,10 @@ let () =
             "long turn with many progress messages completes"
             `Quick
             test_long_turn_with_many_progress_messages_completes
+        ; test_case
+            "silence after admission does not end the turn"
+            `Quick
+            test_silence_after_admission_does_not_end_the_turn
         ; test_case
             "many informational frames before admission complete"
             `Quick

@@ -7,6 +7,7 @@ module Producer = Patchbay_goal_producer
 module Source = Patchbay_goal_source
 module Cursor = Patchbay_goal_source.Cursor
 module Row = Goal_event_row
+module FC = Patchbay_first_class
 
 let with_workspace run =
   let directory = Filename.temp_dir "patchbay-goal-producer-" "" in
@@ -84,6 +85,18 @@ let last_row config =
   | Ok row -> row
   | Error detail -> fail ("the last ledger line: " ^ detail)
 
+(* A person edits the criterion: a new revision, and the phase a criterion
+   change leads to. *)
+let edit_criterion config goal_id ~revision =
+  (match Goal_store.transact_goal config ~goal_id
+           ~effects:(fun _ () -> [ Row.Phase_changed (Row.Criterion_edit { by = Row.Person "operator" }) ])
+           (fun (current : Goal_store.goal) ->
+             Ok ({ current with criterion_revision = revision
+                              ; phase = Goal_phase.criterion_changed current.phase }, ())) with
+   | Ok _ -> ()
+   | Error error -> fail (Goal_store.write_error_to_string error));
+  flush config
+
 (* The criterion revision a phase row records. *)
 let criterion_revision_of (row : Row.ledger_row) =
   match row.recorded with
@@ -96,18 +109,22 @@ let criterion_revision_of (row : Row.ledger_row) =
 let ledger_end config =
   Cursor.after_line ~position:(Unix.stat (ledger_path config)).Unix.st_size (last_line config)
 
-let write_patch config ~goal_id ~port =
+let goal_addr goal_id = FC.module_addr_to_string (FC.Mod_goal (FC.Specific_goal goal_id))
+
+let write_patch config ~goal_id ~(port : FC.out_port) =
   write_text (Filename.concat (Filename.concat (config_root config) "patches") "goal.toml")
     (Printf.sprintf
        "[patch]\nname = \"Goal\"\ndescription = \"\"\nenabled = true\noperator_authority = false\n\n\
-        [[cables]]\nid = \"c-goal\"\nfrom = \"goal:%s.out.%s\"\nto = \"keeper:alpha.in.inbox\"\n\
-        wake = \"now\"\nwhen = \"any\"\nexclude_actor = false\n"
-       goal_id port)
+        [[cables]]\nid = \"c-goal\"\nfrom = \"%s.out.%s\"\nto = \"%s.in.%s\"\n\
+        wake = \"%s\"\nwhen = \"any\"\nexclude_actor = false\n"
+       (goal_addr goal_id) (FC.out_port_to_string port)
+       (FC.module_addr_to_string (FC.Mod_keeper "alpha")) (FC.in_port_to_string FC.In_keeper_inbox)
+       (FC.wake_mode_to_string FC.Wake_now))
 
 let catch_up config =
   match Producer.catch_up ~config () with
   | Ok effects -> effects
-  | Error detail -> fail ("catch_up: " ^ detail)
+  | Error error -> fail ("catch_up: " ^ Producer.error_to_string error)
 
 (* The events the engine woke Keeper alpha with, in ledger order. *)
 let wakes effects =
@@ -126,7 +143,8 @@ let event_ids effects =
 let goal_revision (envelope : Patchbay_signal.trigger_envelope) =
   match envelope.refs with
   | [ pointer ] ->
-    check string "a goal pointer" "goal" (Patchbay_first_class.payload_ref_kind_to_string pointer.kind);
+    check string "a goal pointer" (FC.payload_ref_kind_to_string FC.Goal_ref)
+      (FC.payload_ref_kind_to_string pointer.kind);
     pointer.revision_digest
   | [] | _ :: _ :: _ -> fail "a Goal event carries one goal pointer"
 
@@ -135,19 +153,34 @@ let schedule_count config =
   | Ok state -> List.length state.schedules
   | Error error -> fail (Schedule_store.read_error_to_string error)
 
-let cursor_in config =
+let producer_json config =
   match read_text (producer_path config) with
   | None -> fail "the producer file is missing"
-  | Some text ->
-    (match Yojson.Safe.from_string text with
-     | `Assoc fields ->
-       (match List.assoc_opt "cursor" fields with
-        | Some json ->
-          (match Cursor.of_yojson json with Ok cursor -> cursor | Error detail -> fail detail)
-        | None -> fail "the producer file has no cursor")
-     | _ -> fail "the producer file is not an object")
+  | Some text -> Yojson.Safe.from_string text
+
+let field name = function
+  | `Assoc fields ->
+    (match List.assoc_opt name fields with
+     | Some json -> json
+     | None -> fail ("the producer file has no " ^ name))
+  | _ -> fail "the producer file is not an object"
+
+let cursor_in config =
+  match Cursor.of_yojson (field "cursor" (producer_json config)) with
+  | Ok cursor -> cursor
+  | Error detail -> fail detail
+
+(* The Goal ids the producer file remembers. *)
+let goals_in config =
+  match field "goals" (producer_json config) with
+  | `Assoc goals -> List.map fst goals
+  | _ -> fail "goals is not an object"
 
 let cursor_testable = testable (Fmt.of_to_string Cursor.to_string) Cursor.equal
+
+let executing_revision ~goal_id ~criterion_revision ~outside_move =
+  Source.revision_digest ~goal_id ~phase:Goal_phase.Executing ~criterion_revision ~outside_move
+    ~review:Source.Not_reviewed
 
 (* A person's resume writes an executing row; the producer hands it to the
    engine, the cable from goal:<id>.out.executing wakes the Keeper, and the
@@ -155,51 +188,72 @@ let cursor_testable = testable (Fmt.of_to_string Cursor.to_string) Cursor.equal
 let test_a_ledger_row_wakes_the_keeper_on_its_cable () = with_workspace (fun _ config ->
   let goal_id = create config in
   check (list string) "the first pass starts at the end" [] (event_ids (catch_up config));
-  write_patch config ~goal_id ~port:"executing";
+  write_patch config ~goal_id ~port:FC.Out_goal_executing;
   round_trip config goal_id ~by:(Row.Person "operator");
   let resumed = last_row config in
   let criterion_revision = criterion_revision_of resumed in
   let effects = catch_up config in
   check (list string) "one wake, named by the executing row" [ resumed.event_id ] (event_ids effects);
   let envelope = List.hd (wakes effects) in
-  check string "from the Goal" ("goal:" ^ goal_id)
-    (Patchbay_first_class.module_addr_to_string envelope.source);
+  check string "from the Goal" (goal_addr goal_id) (FC.module_addr_to_string envelope.source);
   check (option string) "a person is no actor" None envelope.actor;
   check string "the Goal's revision after the person's resume"
-    (Source.revision_digest ~goal_id ~phase:Goal_phase.Executing ~criterion_revision
-       ~outside_move:(Some resumed.event_id))
+    (executing_revision ~goal_id ~criterion_revision ~outside_move:(Some resumed.event_id))
     (goal_revision envelope);
   check int "the wake is scheduled" 1 (schedule_count config);
   check cursor_testable "the cursor stands at the ledger's end" (ledger_end config) (cursor_in config))
 
+let refusal_testable =
+  testable (Fmt.of_to_string Patchbay_runtime.emit_refusal_to_string) Patchbay_runtime.equal_emit_refusal
+
 (* The engine refuses the event while its state cannot be read: the pass
-   fails and the producer file keeps the cursor before the row. Once the
-   engine reads its state, the next pass hands the same rows on. *)
+   stops, the file keeps the cursor before the row and says why, and a pass
+   that meets the same refusal writes nothing. Once the engine reads its
+   state, the next pass hands the same rows on and the refusal is gone. *)
 let test_the_cursor_moves_only_after_the_engine_saves () = with_workspace (fun _ config ->
   let goal_id = create config in
   ignore (catch_up config);
-  let before = read_text (producer_path config) in
-  write_patch config ~goal_id ~port:"executing";
-  round_trip config goal_id ~by:(Row.Person "operator");
+  let start = cursor_in config in
+  write_patch config ~goal_id ~port:FC.Out_goal_executing;
+  move config goal_id ~by:(Row.Person "operator") Goal_phase.Public_action.Pause paused;
+  let paused_row = last_row config in
+  move config goal_id ~by:(Row.Person "operator") Goal_phase.Public_action.Resume Goal_phase.Executing;
   let state_path = Patchbay_runtime.state_file_path ~config_root:(config_root config) in
   write_text state_path "{ not the engine state";
   (match Producer.catch_up ~config () with
-   | Ok _ -> fail "the engine could not read its state"
-   | Error (_ : string) -> ());
-  check (option string) "the producer file is as it was" before (read_text (producer_path config));
+   | Error (Producer.Engine_refused { event_id; error }) ->
+     check string "refused at the first row that rings" paused_row.event_id event_id;
+     check refusal_testable "the state is malformed" Patchbay_runtime.State_malformed error.refusal
+   | Error (Producer.File_unusable _ | Producer.Ledger_unusable _ as error) ->
+     fail ("another error: " ^ Producer.error_to_string error)
+   | Ok _ -> fail "the engine could not read its state");
+  check cursor_testable "the cursor stays before the row" start (cursor_in config);
+  (match Producer.stopped ~config with
+   | Some (Producer.Refused held) ->
+     check string "the file names the row" paused_row.event_id held.event_id;
+     check refusal_testable "and why" Patchbay_runtime.State_malformed held.error.refusal
+   | Some (Producer.Unreadable detail) -> fail ("the file is unreadable: " ^ detail)
+   | None -> fail "the file holds no refusal");
   check (option string) "the engine state is not rewritten" (Some "{ not the engine state")
     (read_text state_path);
+  let held = read_text (producer_path config) in
+  (match Producer.catch_up ~config () with
+   | Error (Producer.Engine_refused _) -> ()
+   | Error (Producer.File_unusable _ | Producer.Ledger_unusable _) | Ok _ ->
+     fail "the same refusal was expected");
+  check (option string) "the same refusal writes nothing" held (read_text (producer_path config));
   Sys.remove state_path;
   let resumed = last_row config in
   check (list string) "the next pass wakes for the executing row" [ resumed.event_id ]
     (event_ids (catch_up config));
-  check cursor_testable "and moves the cursor to the end" (ledger_end config) (cursor_in config))
+  check cursor_testable "and moves the cursor to the end" (ledger_end config) (cursor_in config);
+  check bool "the refusal is gone" true (Option.is_none (Producer.stopped ~config)))
 
 (* With no file, the producer starts after the last complete line: rows
    written before it first ran never ring. *)
 let test_without_a_file_the_producer_starts_at_the_end () = with_workspace (fun _ config ->
   let goal_id = create config in
-  write_patch config ~goal_id ~port:"executing";
+  write_patch config ~goal_id ~port:FC.Out_goal_executing;
   round_trip config goal_id ~by:(Row.Person "operator");
   check (list string) "the rows before the first pass ring nothing" [] (event_ids (catch_up config));
   check cursor_testable "the file holds the ledger's end" (ledger_end config) (cursor_in config);
@@ -207,29 +261,33 @@ let test_without_a_file_the_producer_starts_at_the_end () = with_workspace (fun 
   let resumed = last_row config in
   check (list string) "a row after it rings" [ resumed.event_id ] (event_ids (catch_up config)))
 
+let memory_json ?(outside_move = `Null) () =
+  `Assoc [ "outside_move", outside_move; "last_review", `Null ]
+
+let file_json ~cursor ~goals =
+  Yojson.Safe.to_string (`Assoc [ "cursor", Cursor.to_yojson cursor; "goals", `Assoc goals; "held", `Null ])
+
 (* A cursor the ledger no longer bears out moves to the ledger's end: the
-   rows before that end never ring, the next row does, and the outside moves
-   the file held stay. *)
+   rows before that end never ring, the next row does, and what the file
+   held for the Goal stays. *)
 let test_a_bad_cursor_moves_to_the_end () =
   List.iter (fun (label, bad_cursor) -> with_workspace (fun _ config ->
       let goal_id = create config in
       ignore (catch_up config);
-      write_patch config ~goal_id ~port:"executing";
+      write_patch config ~goal_id ~port:FC.Out_goal_executing;
       let start = cursor_in config in
       round_trip config goal_id ~by:(Row.Person "operator");
       write_text (producer_path config)
-        (Yojson.Safe.to_string
-           (`Assoc [ "cursor", Cursor.to_yojson (bad_cursor start)
-                   ; "outside_moves", `Assoc [ goal_id, `String "outside-0" ] ]));
+        (file_json ~cursor:(bad_cursor start)
+           ~goals:[ goal_id, memory_json ~outside_move:(`String "outside-0") () ]);
       check (list string) (label ^ ": nothing before the end rings") [] (event_ids (catch_up config));
       check cursor_testable (label ^ ": the cursor stands at the end") (ledger_end config) (cursor_in config);
       round_trip config goal_id ~by:(Row.Keeper "keeper-a");
       let effects = catch_up config in
       let resumed = last_row config in
       check (list string) (label ^ ": the next row rings") [ resumed.event_id ] (event_ids effects);
-      let criterion_revision = criterion_revision_of resumed in
       check string (label ^ ": the outside move the file held stays")
-        (Source.revision_digest ~goal_id ~phase:Goal_phase.Executing ~criterion_revision
+        (executing_revision ~goal_id ~criterion_revision:(criterion_revision_of resumed)
            ~outside_move:(Some "outside-0"))
         (goal_revision (List.hd (wakes effects)))))
     [ ( "a cursor off its line"
@@ -243,25 +301,50 @@ let test_a_bad_cursor_moves_to_the_end () =
           Cursor.After_line { position = position + 100_000; line_sha256 }
         | Cursor.Start_of_file -> fail "the ledger has rows" ) ]
 
-(* A file this module did not write is refused and left as it is. *)
+(* A file this module did not write is refused, left as it is, and shown as
+   unreadable. *)
 let test_a_malformed_file_is_refused () =
+  let start = {|{"kind":"start_of_file"}|} in
   List.iter (fun text -> with_workspace (fun _ config ->
       write_text (producer_path config) text;
       (match Producer.catch_up ~config () with
-       | Ok _ -> fail ("read: " ^ text)
-       | Error (_ : string) -> ());
-      check (option string) "left as it is" (Some text) (read_text (producer_path config))))
+       | Error (Producer.File_unusable _) -> ()
+       | Error (Producer.Ledger_unusable _ | Producer.Engine_refused _ as error) ->
+         fail ("another error: " ^ Producer.error_to_string error)
+       | Ok _ -> fail ("read: " ^ text));
+      check (option string) "left as it is" (Some text) (read_text (producer_path config));
+      check bool "shown as unreadable" true
+        (match Producer.stopped ~config with
+         | Some (Producer.Unreadable _) -> true
+         | Some (Producer.Refused _) | None -> false)))
     [ "not json"
-    ; {|{"cursor":{"kind":"start_of_file"}}|}
-    ; {|{"cursor":{"kind":"start_of_file"},"outside_moves":{"g":7}}|}
-    ; {|{"cursor":{"kind":"start_of_file"},"outside_moves":{},"seen":1}|} ]
+    ; Printf.sprintf {|{"cursor":%s}|} start
+    ; Printf.sprintf {|{"cursor":%s,"goals":{"g":7},"held":null}|} start
+    ; Printf.sprintf {|{"cursor":%s,"goals":{},"held":null,"seen":1}|} start
+    ; Printf.sprintf {|{"cursor":%s,"goals":{"":{"outside_move":null,"last_review":null}},"held":null}|} start
+    ; Printf.sprintf
+        {|{"cursor":%s,"goals":{"g":{"outside_move":null,"last_review":{"criterion_revision":"r","verdict":"superseded"}}},"held":null}|}
+        start
+    ; Printf.sprintf
+        {|{"cursor":%s,"goals":{},"held":{"event_id":"e","refusal":"gone","detail":"","since":1.0}}|}
+        start ]
+
+(* The file takes back every id the Goal ledger writes, a blank one too: the
+   producer must not stop on a value it wrote itself. *)
+let test_the_file_takes_back_every_id_the_ledger_writes () = with_workspace (fun _ config ->
+  ignore (create config);
+  ignore (catch_up config);
+  write_text (producer_path config)
+    (file_json ~cursor:(cursor_in config) ~goals:[ " ", memory_json ~outside_move:(`String " ") () ]);
+  check (list string) "the pass reads the file" [] (event_ids (catch_up config));
+  check (list string) "and keeps the Goal" [ " " ] (goals_in config))
 
 (* A row without its line break is not read; once the break is written, the
    row rings. *)
 let test_a_row_without_its_line_break_waits () = with_workspace (fun _ config ->
   let goal_id = create config in
   ignore (catch_up config);
-  write_patch config ~goal_id ~port:"executing";
+  write_patch config ~goal_id ~port:FC.Out_goal_executing;
   move config goal_id ~by:(Row.Person "operator") Goal_phase.Public_action.Pause paused;
   ignore (catch_up config);
   let before_resume = cursor_in config in
@@ -282,11 +365,45 @@ let test_a_row_without_its_line_break_waits () = with_workspace (fun _ config ->
 let test_a_superseded_review_does_not_ring () = with_workspace (fun _ config ->
   let goal_id = create config in
   ignore (catch_up config);
-  write_patch config ~goal_id ~port:"criterion_reviewed";
+  write_patch config ~goal_id ~port:FC.Out_goal_criterion_reviewed;
   review config goal_id ~request_id:"review-1" Row.Superseded;
   review config goal_id ~request_id:"review-2" (Row.Viable { reason = "measurable" });
   let viable = last_row config in
   check (list string) "only the viable review rings" [ viable.event_id ] (event_ids (catch_up config)))
+
+(* A review of the same criterion that ends another way rings again; the
+   same ending again is held. *)
+let test_a_review_that_ends_another_way_rings () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  write_patch config ~goal_id ~port:FC.Out_goal_criterion_reviewed;
+  let review_wakes request_id verdict =
+    review config goal_id ~request_id verdict;
+    List.length (wakes (catch_up config))
+  in
+  check int "a deferred review wakes" 1 (review_wakes "review-1" Row.Deferred);
+  check int "deferred again is held" 0 (review_wakes "review-2" Row.Deferred);
+  check int "a viable review of the same criterion wakes" 1
+    (review_wakes "review-3" (Row.Viable { reason = "measurable" }));
+  check int "viable again is held" 0 (review_wakes "review-4" (Row.Viable { reason = "still" }));
+  check int "two wakes in all" 2 (schedule_count config))
+
+(* On one cable that hears every Goal port: a person edits the criterion of
+   a verifying Goal, and the review of the new criterion that follows wakes
+   too. *)
+let test_a_review_after_a_criterion_edit_rings_on_one_cable () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  write_patch config ~goal_id ~port:FC.Out_all;
+  move config goal_id ~by:(Row.Keeper "keeper-a") Goal_phase.Public_action.Request_complete
+    Goal_phase.Verifying;
+  check int "the request wakes" 1 (List.length (wakes (catch_up config)));
+  edit_criterion config goal_id ~revision:"criterion-2";
+  let edited = last_row config in
+  check (list string) "the edit wakes" [ edited.event_id ] (event_ids (catch_up config));
+  review config goal_id ~request_id:"review-1" (Row.Needs_revision { reason = "vague" });
+  let reviewed = last_row config in
+  check (list string) "its review wakes" [ reviewed.event_id ] (event_ids (catch_up config)))
 
 (* Keeper moves that come back to executing keep the Goal's revision, so the
    held cable does not wake again. A person's resume gives it a new one, and
@@ -294,7 +411,7 @@ let test_a_superseded_review_does_not_ring () = with_workspace (fun _ config ->
 let test_an_outside_move_changes_the_revision () = with_workspace (fun _ config ->
   let goal_id = create config in
   ignore (catch_up config);
-  write_patch config ~goal_id ~port:"executing";
+  write_patch config ~goal_id ~port:FC.Out_goal_executing;
   round_trip config goal_id ~by:(Row.Keeper "keeper-a");
   let first = catch_up config in
   check int "the first return wakes" 1 (List.length (wakes first));
@@ -311,13 +428,24 @@ let test_an_outside_move_changes_the_revision () = with_workspace (fun _ config 
     (event_ids (catch_up config));
   check int "two wakes in all" 2 (schedule_count config))
 
+(* A Goal that is dropped leaves the file. *)
+let test_a_dropped_goal_leaves_the_file () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  round_trip config goal_id ~by:(Row.Person "operator");
+  ignore (catch_up config);
+  check (list string) "the person's move is remembered" [ goal_id ] (goals_in config);
+  move config goal_id ~by:(Row.Person "operator") Goal_phase.Public_action.Drop Goal_phase.Dropped;
+  ignore (catch_up config);
+  check (list string) "the dropped Goal is gone" [] (goals_in config))
+
 (* A server that stops after the engine saved and before the producer file
    was saved reads the rows again. The engine holds the same revision on the
    same cable, so the Keeper is not woken twice. *)
 let test_reading_a_row_again_does_not_wake_twice () = with_workspace (fun _ config ->
   let goal_id = create config in
   ignore (catch_up config);
-  write_patch config ~goal_id ~port:"executing";
+  write_patch config ~goal_id ~port:FC.Out_goal_executing;
   let before = Option.get (read_text (producer_path config)) in
   round_trip config goal_id ~by:(Row.Person "operator");
   check int "the first read wakes" 1 (List.length (wakes (catch_up config)));
@@ -326,6 +454,66 @@ let test_reading_a_row_again_does_not_wake_twice () = with_workspace (fun _ conf
     (event_ids (catch_up config));
   check int "one wake in all" 1 (schedule_count config);
   check cursor_testable "the cursor is at the end again" (ledger_end config) (cursor_in config))
+
+(* Holds the producer file's lock in its own fiber until [release] resolves. *)
+let hold_lock ~sw config ~release body =
+  let locked, lock = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+      match
+        File_lock_eio.with_durable_lock_observed
+          ~lock_path:(File_lock_eio.lock_file_path (producer_path config))
+          (fun () -> Eio.Promise.resolve lock (); Eio.Promise.await release; body ())
+      with
+      | File_lock_eio.Body_completed { value = (); release_error = _ } -> ()
+      | File_lock_eio.Lock_not_acquired error ->
+        fail (File_lock_eio.durable_lock_error_to_string error));
+  Eio.Promise.await locked
+
+(* A pass that finds no new row ends while another fiber holds the producer
+   file's lock, and leaves the file as it was. *)
+let test_a_pass_without_new_rows_takes_no_lock () = with_workspace (fun env config ->
+  ignore (create config);
+  ignore (catch_up config);
+  let before = read_text (producer_path config) in
+  let effects =
+    Eio.Switch.run (fun sw ->
+        let release, let_go = Eio.Promise.create () in
+        hold_lock ~sw config ~release (fun () -> ());
+        Fun.protect ~finally:(fun () -> Eio.Promise.resolve let_go ()) (fun () ->
+            Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5.0 (fun () -> catch_up config)))
+  in
+  check (list string) "nothing rings" [] (event_ids effects);
+  check (option string) "the file is not rewritten" before (read_text (producer_path config)))
+
+(* Another reader moves the file while a pass waits for its lock: the pass
+   reads again from what that reader left, so the Goal revision carries the
+   outside move only that reader's file holds. *)
+let test_a_pass_reads_again_after_another_reader_moved_the_file () = with_workspace (fun env config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  write_patch config ~goal_id ~port:FC.Out_goal_executing;
+  round_trip config goal_id ~by:(Row.Keeper "keeper-a");
+  let resumed = last_row config in
+  let other_reader =
+    file_json ~cursor:(cursor_in config) ~goals:[ goal_id, memory_json ~outside_move:(`String "outside-x") () ]
+  in
+  let effects =
+    Eio.Switch.run (fun sw ->
+        let release, let_go = Eio.Promise.create () in
+        hold_lock ~sw config ~release (fun () -> write_text (producer_path config) other_reader);
+        let pass = Eio.Fiber.fork_promise ~sw (fun () -> Producer.catch_up ~config ()) in
+        (* The pass reads the file and the ledger, then waits for the lock. *)
+        Eio.Time.sleep (Eio.Stdenv.clock env) 0.2;
+        Eio.Promise.resolve let_go ();
+        match Eio.Promise.await_exn pass with
+        | Ok effects -> effects
+        | Error error -> fail (Producer.error_to_string error))
+  in
+  check (list string) "the resume wakes once" [ resumed.event_id ] (event_ids effects);
+  check string "with the outside move the other reader left"
+    (executing_revision ~goal_id ~criterion_revision:(criterion_revision_of resumed)
+       ~outside_move:(Some "outside-x"))
+    (goal_revision (List.hd (wakes effects))))
 
 (* The started producer reads at once, and a Goal write asks it for a pass:
    no one calls catch_up. *)
@@ -340,7 +528,7 @@ let test_a_goal_write_wakes_the_started_producer () = with_workspace (fun env co
     Eio.Switch.run (fun sw ->
         let (_ : Producer.t) = Producer.start ~sw ~config in
         wait_for "the first pass" (fun () -> Sys.file_exists (producer_path config)) 500;
-        write_patch config ~goal_id ~port:"executing";
+        write_patch config ~goal_id ~port:FC.Out_goal_executing;
         round_trip config goal_id ~by:(Row.Person "operator");
         wait_for "the wake" (fun () -> schedule_count config = 1) 500;
         raise Exit)
@@ -359,12 +547,23 @@ let () =
             test_without_a_file_the_producer_starts_at_the_end
         ; test_case "a bad cursor moves to the end" `Quick test_a_bad_cursor_moves_to_the_end
         ; test_case "a malformed file is refused" `Quick test_a_malformed_file_is_refused
+        ; test_case "the file takes back every id the ledger writes" `Quick
+            test_the_file_takes_back_every_id_the_ledger_writes
         ; test_case "a row without its line break waits" `Quick test_a_row_without_its_line_break_waits
         ; test_case "a superseded review does not ring" `Quick test_a_superseded_review_does_not_ring
+        ; test_case "a review that ends another way rings" `Quick
+            test_a_review_that_ends_another_way_rings
+        ; test_case "a review after a criterion edit rings on one cable" `Quick
+            test_a_review_after_a_criterion_edit_rings_on_one_cable
         ; test_case "an outside move changes the revision" `Quick
             test_an_outside_move_changes_the_revision
+        ; test_case "a dropped goal leaves the file" `Quick test_a_dropped_goal_leaves_the_file
         ; test_case "reading a row again does not wake twice" `Quick
             test_reading_a_row_again_does_not_wake_twice
+        ; test_case "a pass without new rows takes no lock" `Quick
+            test_a_pass_without_new_rows_takes_no_lock
+        ; test_case "a pass reads again after another reader moved the file" `Quick
+            test_a_pass_reads_again_after_another_reader_moved_the_file
         ] )
     ; ( "start",
         [ test_case "a goal write wakes the started producer" `Quick

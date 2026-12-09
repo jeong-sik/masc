@@ -3,63 +3,234 @@ module Source = Patchbay_goal_source
 module Cursor = Patchbay_goal_source.Cursor
 module StringMap = Set_util.StringMap
 
-(* What the producer has read. [outside_moves] maps a Goal to the event id of
-   the last phase row a person or a service wrote for it, the value
-   [Source.route] carries from row to row. *)
+(* Every log line of this module starts with its name. *)
+let warn fmt = Log.Keeper.warn ("patchbay_goal_producer: " ^^ fmt)
+
+type held = {
+  event_id : string;
+  error : Patchbay_runtime.emit_error;
+  since : float;
+}
+
+(* What the producer has read. [goals] holds what [Source.route] carries from
+   row to row for each Goal; [held] is the row the engine refused, the one
+   the cursor stands before. *)
 type file = {
   cursor : Cursor.t;
-  outside_moves : string StringMap.t;
+  goals : Source.memory StringMap.t;
+  held : held option;
 }
+
+type error =
+  | File_unusable of string
+  | Ledger_unusable of Source.error
+  | Engine_refused of { event_id : string; error : Patchbay_runtime.emit_error }
+
+let error_to_string = function
+  | File_unusable detail -> detail
+  | Ledger_unusable error -> Source.error_to_string error
+  | Engine_refused { event_id; error } ->
+      Printf.sprintf "the engine refused the event of %s: %s" event_id
+        (Patchbay_runtime.emit_error_to_string error)
+
+let equal_verdict a b =
+  String.equal (Source.review_verdict_to_string a) (Source.review_verdict_to_string b)
+
+let equal_memory (a : Source.memory) (b : Source.memory) =
+  Option.equal String.equal a.outside_move b.outside_move
+  && Option.equal
+       (fun (a : Source.last_review) (b : Source.last_review) ->
+         String.equal a.criterion_revision b.criterion_revision
+         && equal_verdict a.verdict b.verdict)
+       a.last_review b.last_review
+
+let equal_held a b =
+  String.equal a.event_id b.event_id
+  && Patchbay_runtime.equal_emit_refusal a.error.refusal b.error.refusal
+  && String.equal a.error.detail b.error.detail
+  && Float.equal a.since b.since
 
 let equal_file a b =
   Cursor.equal a.cursor b.cursor
-  && StringMap.equal String.equal a.outside_moves b.outside_moves
+  && StringMap.equal equal_memory a.goals b.goals
+  && Option.equal equal_held a.held b.held
 
-let file_to_yojson { cursor; outside_moves } : Yojson.Safe.t =
+let same_file = Option.equal equal_file
+
+(* {1 The file} *)
+
+(* The names of the file's fields. Writing, reading and the list of fields an
+   object must hold all take them from here. *)
+module Field = struct
+  let cursor = "cursor"
+  let goals = "goals"
+  let held = "held"
+  let outside_move = "outside_move"
+  let last_review = "last_review"
+  let criterion_revision = "criterion_revision"
+  let verdict = "verdict"
+  let event_id = "event_id"
+  let refusal = "refusal"
+  let detail = "detail"
+  let since = "since"
+end
+
+let nullable to_yojson = function None -> `Null | Some value -> to_yojson value
+
+let last_review_to_yojson ({ criterion_revision; verdict } : Source.last_review) : Yojson.Safe.t =
   `Assoc
     [
-      ("cursor", Cursor.to_yojson cursor);
-      ( "outside_moves",
-        `Assoc
-          (List.map
-             (fun (goal_id, event_id) -> (goal_id, `String event_id))
-             (StringMap.bindings outside_moves)) );
+      (Field.criterion_revision, `String criterion_revision);
+      (Field.verdict, `String (Source.review_verdict_to_string verdict));
     ]
 
-let blank value = String.equal (String.trim value) ""
+let memory_to_yojson ({ outside_move; last_review } : Source.memory) : Yojson.Safe.t =
+  `Assoc
+    [
+      (Field.outside_move, nullable (fun event_id -> `String event_id) outside_move);
+      (Field.last_review, nullable last_review_to_yojson last_review);
+    ]
 
-let outside_moves_of_yojson = function
+let held_to_yojson { event_id; error; since } : Yojson.Safe.t =
+  `Assoc
+    [
+      (Field.event_id, `String event_id);
+      (Field.refusal, `String (Patchbay_runtime.emit_refusal_to_string error.refusal));
+      (Field.detail, `String error.detail);
+      (Field.since, `Float since);
+    ]
+
+let file_to_yojson { cursor; goals; held } : Yojson.Safe.t =
+  `Assoc
+    [
+      (Field.cursor, Cursor.to_yojson cursor);
+      ( Field.goals,
+        `Assoc
+          (List.map
+             (fun (goal_id, memory) -> (goal_id, memory_to_yojson memory))
+             (StringMap.bindings goals)) );
+      (Field.held, nullable held_to_yojson held);
+    ]
+
+(* An object with exactly the fields [names], each once. [read] looks the
+   fields up by name. *)
+let object_with ~what names (json : Yojson.Safe.t) read =
+  match json with
+  | `Assoc members ->
+      let sorted fields = List.sort String.compare fields in
+      if List.equal String.equal (sorted (List.map fst members)) (sorted names) then
+        read (fun name ->
+            match List.assoc_opt name members with
+            | Some value -> Ok value
+            | None -> Error (Printf.sprintf "%s has no field %s" what name))
+      else
+        Error
+          (Printf.sprintf "%s needs exactly the fields %s" what (String.concat ", " names))
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      Error (what ^ " must be an object")
+
+(* A string the ledger could have written there: [valid] is the ledger's own
+   rule for that value. *)
+let ledger_string ~what ~valid : Yojson.Safe.t -> (string, string) result = function
+  | `String value when valid value -> Ok value
+  | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
+      Error (what ^ " is not a value the Goal ledger writes")
+
+let nullable_of of_yojson : Yojson.Safe.t -> ('a option, string) result = function
+  | `Null -> Ok None
+  | json -> Result.map Option.some (of_yojson json)
+
+let event_id_of ~what = ledger_string ~what ~valid:Goal_document.is_pending_event_id
+
+let last_review_of_yojson json =
+  object_with ~what:Field.last_review
+    [ Field.criterion_revision; Field.verdict ]
+    json
+    (fun field ->
+      let* criterion_revision =
+        Result.bind (field Field.criterion_revision)
+          (ledger_string ~what:Field.criterion_revision ~valid:Goal_event_row.is_text_value)
+      in
+      let* verdict = field Field.verdict in
+      match verdict with
+      | `String raw -> (
+          match Source.review_verdict_of_string raw with
+          | Some verdict -> Ok { Source.criterion_revision; verdict }
+          | None -> Error (Printf.sprintf "%s %S is not a review verdict" Field.verdict raw))
+      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
+          Error (Field.verdict ^ " must be a string"))
+
+let memory_of_yojson json =
+  object_with ~what:"a Goal's entry"
+    [ Field.outside_move; Field.last_review ]
+    json
+    (fun field ->
+      let* outside_move =
+        Result.bind (field Field.outside_move)
+          (nullable_of (event_id_of ~what:Field.outside_move))
+      in
+      let* last_review =
+        Result.bind (field Field.last_review) (nullable_of last_review_of_yojson)
+      in
+      Ok { Source.outside_move; last_review })
+
+let goals_of_yojson : Yojson.Safe.t -> (Source.memory StringMap.t, string) result = function
   | `Assoc members ->
       List.fold_left
-        (fun acc (goal_id, value) ->
-          let* moves = acc in
-          match value with
-          | `String event_id
-            when (not (blank goal_id)) && (not (blank event_id))
-                 && not (StringMap.mem goal_id moves) ->
-              Ok (StringMap.add goal_id event_id moves)
-          | _ ->
-              Error
-                (Printf.sprintf
-                   "outside_moves[%S] must be a non-blank event id, once" goal_id))
+        (fun acc (goal_id, json) ->
+          let* goals = acc in
+          if not (Goal_document.is_pending_event_id goal_id) then
+            Error (Printf.sprintf "%s holds an id the Goal ledger does not write" Field.goals)
+          else if StringMap.mem goal_id goals then
+            Error (Printf.sprintf "%s holds %S twice" Field.goals goal_id)
+          else
+            let* memory = memory_of_yojson json in
+            Ok (StringMap.add goal_id memory goals))
         (Ok StringMap.empty) members
-  | _ -> Error "outside_moves must be an object"
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      Error (Field.goals ^ " must be an object")
+
+let held_of_yojson json =
+  object_with ~what:Field.held
+    [ Field.event_id; Field.refusal; Field.detail; Field.since ]
+    json
+    (fun field ->
+      let* event_id = Result.bind (field Field.event_id) (event_id_of ~what:Field.event_id) in
+      let* refusal = field Field.refusal in
+      let* refusal =
+        match refusal with
+        | `String raw -> (
+            match Patchbay_runtime.emit_refusal_of_string raw with
+            | Some refusal -> Ok refusal
+            | None -> Error (Printf.sprintf "%s %S is not an engine refusal" Field.refusal raw))
+        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
+            Error (Field.refusal ^ " must be a string")
+      in
+      let* detail = field Field.detail in
+      let* detail =
+        match detail with
+        | `String detail -> Ok detail
+        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
+            Error (Field.detail ^ " must be a string")
+      in
+      let* since = field Field.since in
+      match since with
+      | `Float since when Float.is_finite since ->
+          Ok { event_id; error = { Patchbay_runtime.refusal; detail }; since }
+      | `Float _ | `Null | `Bool _ | `Int _ | `Intlit _ | `String _ | `List _ | `Assoc _ ->
+          Error (Field.since ^ " must be a finite number"))
 
 (* The file this module writes and no other shape: a new state file has no
    older reader. *)
-let file_of_yojson = function
-  | `Assoc members -> (
-      match
-        ( List.sort String.compare (List.map fst members),
-          List.assoc_opt "cursor" members,
-          List.assoc_opt "outside_moves" members )
-      with
-      | [ "cursor"; "outside_moves" ], Some cursor, Some outside_moves ->
-          let* cursor = Cursor.of_yojson cursor in
-          let* outside_moves = outside_moves_of_yojson outside_moves in
-          Ok { cursor; outside_moves }
-      | _ -> Error "needs exactly the fields cursor and outside_moves")
-  | _ -> Error "must be an object"
+let file_of_yojson json =
+  object_with ~what:"the file"
+    [ Field.cursor; Field.goals; Field.held ]
+    json
+    (fun field ->
+      let* cursor = Result.bind (field Field.cursor) Cursor.of_yojson in
+      let* goals = Result.bind (field Field.goals) goals_of_yojson in
+      let* held = Result.bind (field Field.held) (nullable_of held_of_yojson) in
+      Ok { cursor; goals; held })
 
 let load path : (file option, string) result =
   match Unix.lstat path with
@@ -89,50 +260,42 @@ let save path file =
   Fs_compat.save_file_atomic_strict path
     (Yojson.Safe.pretty_to_string (file_to_yojson file) ^ "\n")
 
-let with_file_lock path (body : unit -> ('a, string) result) =
+let file_path (config : Workspace.config) =
+  Patchbay_runtime.goal_producer_file_path
+    ~config_root:
+      (Config_dir_resolver.config_root_path_for_base_path ~base_path:config.base_path)
+
+let unusable result = Result.map_error (fun detail -> File_unusable detail) result
+
+(* {1 One step} *)
+
+type 'a unmoved =
+  | Unmoved of 'a
+  | Moved  (** Another reader moved the cursor after this pass read it. *)
+
+(* [body] runs under the file's lock while the file is still [on_disk]. *)
+let if_unmoved ~path ~on_disk (body : file option -> ('a, error) result) =
   match Fs_compat.mkdir_p (Filename.dirname path) with
   | exception Unix.Unix_error (code, _, _) ->
-      Error (Printf.sprintf "mkdir %s: %s" path (Unix.error_message code))
-  | exception Sys_error detail -> Error detail
+      Error (File_unusable (Printf.sprintf "mkdir %s: %s" path (Unix.error_message code)))
+  | exception Sys_error detail -> Error (File_unusable detail)
   | () -> (
       let lock_path = File_lock_eio.lock_file_path path in
-      match File_lock_eio.with_durable_lock_observed ~lock_path body with
+      match
+        File_lock_eio.with_durable_lock_observed ~lock_path (fun () ->
+            let* current = unusable (load path) in
+            if same_file current on_disk then Result.map (fun value -> Unmoved value) (body current)
+            else Ok Moved)
+      with
       | File_lock_eio.Lock_not_acquired error ->
-          Error (File_lock_eio.durable_lock_error_to_string error)
+          Error (File_unusable (File_lock_eio.durable_lock_error_to_string error))
       | File_lock_eio.Body_completed { value; release_error } ->
           Option.iter
             (fun error ->
-              Log.Keeper.warn
-                "patchbay_goal_producer: lock release warning lock=%s: %s"
-                lock_path
+              warn "lock release warning lock=%s: %s" lock_path
                 (File_lock_eio.durable_lock_error_to_string error))
             release_error;
           value)
-
-let same_file a b =
-  match (a, b) with
-  | None, None -> true
-  | Some a, Some b -> equal_file a b
-  | None, Some _ | Some _, None -> false
-
-type committed =
-  | Committed of Patchbay_engine.dispatched_effect list
-  | Moved  (** Another reader moved the cursor after this step read. *)
-
-(* One step under the file's lock: the cursor must be the one the step read
-   from, the engine routes and saves first, and the file is saved after. *)
-let commit ~config ?now ~path ~read_from next envelope =
-  with_file_lock path (fun () ->
-      let* current = load path in
-      if not (same_file current read_from) then Ok Moved
-      else
-        let* effects =
-          match envelope with
-          | None -> Ok []
-          | Some envelope -> Patchbay_runtime.emit_trigger ~config ?now envelope
-        in
-        let* () = save path next in
-        Ok (Committed effects))
 
 let envelope_of (signal : Source.signal) =
   Patchbay_producer.envelope
@@ -145,66 +308,118 @@ let envelope_of (signal : Source.signal) =
          actor = signal.actor;
        })
 
+(* A refusal of the row already held keeps the time it began, so a pass that
+   meets the same refusal again finds nothing new to write. *)
+let hold ~now ~event_id error = function
+  | Some held when String.equal held.event_id event_id -> { held with error }
+  | Some _ | None -> { event_id; error; since = now }
+
+(* The engine routes the row's event and saves its state, and then the file
+   is saved. When the engine refuses, the file keeps the cursor before the
+   row ([before]) and says why. *)
+let ring ~config ~now ~path ~on_disk ~before next (signal : Source.signal) =
+  if_unmoved ~path ~on_disk (fun current ->
+      match Patchbay_runtime.emit_trigger ~config ~now (envelope_of signal) with
+      | Ok effects ->
+          let* () = unusable (save path next) in
+          Ok (Ok effects)
+      | Error error ->
+          let stopped =
+            { before with held = Some (hold ~now ~event_id:signal.event_id error before.held) }
+          in
+          let* () =
+            if same_file current (Some stopped) then Ok () else unusable (save path stopped)
+          in
+          Ok (Error (Engine_refused { event_id = signal.event_id; error })))
+
 (* A cursor the ledger no longer bears out is logged once, here, and the
    producer reads on from the ledger's end: reading from the start would let
    old events ring all at once. *)
-let read_step window cursor =
-  match Source.read window cursor with
+let read_step window (at : file) =
+  match Source.read window (Some at.cursor) with
   | Ok step -> Ok step
   | Error
       (( Source.Cursor_past_end _ | Source.Cursor_off_row _
        | Source.Ledger_missing _ ) as error) ->
-      Log.Keeper.warn
-        "patchbay_goal_producer: %s; reading on from the end of the ledger"
-        (Source.error_to_string error);
-      Result.map_error Source.error_to_string (Source.read window None)
-  | Error ((Source.Ledger_unreadable _ | Source.Ledger_moved _) as error) ->
-      Error (Source.error_to_string error)
+      warn "%s; reading on from the end of the ledger" (Source.error_to_string error);
+      Result.map (fun cursor -> Source.End { cursor }) (Source.start window)
+  | Error ((Source.Ledger_unreadable _ | Source.Ledger_moved _) as error) -> Error error
+
+let memory_of (file : file) goal_id =
+  Option.value (StringMap.find_opt goal_id file.goals) ~default:Source.no_memory
+
+(* A Goal stays in the file only while it holds something. *)
+let remember goals goal_id = function
+  | Source.Forget -> StringMap.remove goal_id goals
+  | Source.Remember memory when equal_memory memory Source.no_memory ->
+      StringMap.remove goal_id goals
+  | Source.Remember memory -> StringMap.add goal_id memory goals
+
+(* Moving the cursor leaves the refused row behind. *)
+let moved_to (file : file) cursor =
+  if Cursor.equal file.cursor cursor then file else { file with cursor; held = None }
 
 let catch_up ~(config : Workspace.config) ?now () =
-  let path =
-    Patchbay_runtime.goal_producer_file_path
-      ~config_root:
-        (Config_dir_resolver.config_root_path_for_base_path
-           ~base_path:config.base_path)
-  in
+  let now = match now with Some now -> now | None -> Time_compat.now () in
+  let path = file_path config in
   let window = Source.ledger_window ~path:(Goal_store.goal_events_path config) in
-  let rec step dispatched =
-    let* read_from = load path in
-    let cursor = Option.map (fun file -> file.cursor) read_from in
-    let outside_moves =
-      match read_from with
-      | Some file -> file.outside_moves
-      | None -> StringMap.empty
+  let ledger result = Result.map_error (fun error -> Ledger_unusable error) result in
+  (* [on_disk] is the file as the pass last read or wrote it, and [at] is how
+     far the pass has read. A row that rings nothing moves [at] only; it is
+     saved with the next row that rings, or at the end. *)
+  let rec pass dispatched =
+    let* on_disk = unusable (load path) in
+    let* at =
+      match on_disk with
+      | Some file -> Ok file
+      | None ->
+          ledger
+            (Result.map
+               (fun cursor -> { cursor; goals = StringMap.empty; held = None })
+               (Source.start window))
     in
-    let* found = read_step window cursor in
-    let next, envelope, last =
-      match found with
-      | Source.End { cursor } -> ({ cursor; outside_moves }, None, true)
-      | Source.Row { row; after } ->
-          let routed =
-            Source.route
-              ~outside_move:(StringMap.find_opt row.goal_id outside_moves)
-              row
-          in
-          let outside_moves =
-            match routed.outside_move with
-            | Some event_id -> StringMap.add row.goal_id event_id outside_moves
-            | None -> outside_moves
-          in
-          ( { cursor = after; outside_moves },
-            Option.map envelope_of routed.signal,
-            false )
-    in
-    if same_file read_from (Some next) then Ok (List.rev dispatched)
-    else
-      let* committed = commit ~config ?now ~path ~read_from next envelope in
-      match (committed, last) with
-      | Moved, (true | false) -> step dispatched
-      | Committed effects, false -> step (List.rev_append effects dispatched)
-      | Committed effects, true -> Ok (List.rev (List.rev_append effects dispatched))
+    walk ~on_disk ~at dispatched
+  and walk ~on_disk ~at dispatched =
+    let* found = ledger (read_step window at) in
+    match found with
+    | Source.End { cursor } -> (
+        let next = moved_to at cursor in
+        if same_file on_disk (Some next) then Ok (List.rev dispatched)
+        else
+          let* saved = if_unmoved ~path ~on_disk (fun (_ : file option) -> unusable (save path next)) in
+          match saved with
+          | Unmoved () -> Ok (List.rev dispatched)
+          | Moved -> pass dispatched)
+    | Source.Row { row; after } -> (
+        let routed = Source.route ~memory:(memory_of at row.goal_id) row in
+        let next =
+          { cursor = after; goals = remember at.goals row.goal_id routed.memory; held = None }
+        in
+        match routed.signal with
+        | None -> walk ~on_disk ~at:next dispatched
+        | Some signal -> (
+            let* rung = ring ~config ~now ~path ~on_disk ~before:at next signal in
+            match rung with
+            | Unmoved (Ok effects) ->
+                walk ~on_disk:(Some next) ~at:next (List.rev_append effects dispatched)
+            | Unmoved (Error error) -> Error error
+            | Moved -> pass dispatched))
   in
-  step []
+  pass []
+
+(* {1 What the file shows} *)
+
+type stopped =
+  | Refused of held
+  | Unreadable of string
+
+let stopped ~config =
+  match load (file_path config) with
+  | Ok (Some { held = Some held; _ }) -> Some (Refused held)
+  | Ok (Some { held = None; _ } | None) -> None
+  | Error detail -> Some (Unreadable detail)
+
+(* {1 The fiber} *)
 
 type t = {
   asks : unit Eio.Stream.t;
@@ -218,22 +433,22 @@ type t = {
 let wake t =
   if Atomic.compare_and_set t.asked false true then Eio.Stream.add t.asks ()
 
+(* A pass that raises is logged and the fiber serves the next ask; only
+   cancellation and the runtime's own failures go on up. *)
 let pass ~config =
   match catch_up ~config () with
   | Ok (_ : Patchbay_engine.dispatched_effect list) -> ()
-  | Error detail -> Log.Keeper.warn "patchbay_goal_producer: %s" detail
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn ->
-      Log.Keeper.warn "patchbay_goal_producer: a pass raised: %s"
-        (Printexc.to_string exn)
+  | Error error -> warn "%s" (error_to_string error)
+  | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn) ->
+      raise exn
+  | exception exn -> warn "a pass raised: %s" (Printexc.to_string exn)
 
 let start ~sw ~(config : Workspace.config) =
   let t = { asks = Eio.Stream.create 1; asked = Atomic.make false } in
-  let base_path = config.base_path in
-  let unsubscribe =
-    Goal_event_observation.subscribe (fun ~base_path:written ->
-        if String.equal written base_path then wake t)
-  in
+  (* Every ledger write asks, whichever workspace it was for: a pass that
+     finds no new row takes neither the producer's lock nor the engine's,
+     and writes nothing. *)
+  let unsubscribe = Goal_event_observation.subscribe (fun ~base_path:_ -> wake t) in
   Eio.Switch.on_release sw unsubscribe;
   wake t;
   Eio.Fiber.fork ~sw (fun () ->

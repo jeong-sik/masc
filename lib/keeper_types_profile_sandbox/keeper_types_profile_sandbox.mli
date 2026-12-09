@@ -15,12 +15,6 @@ module Sandbox_profile_tla : sig
   val to_tla_symbol : t -> string
   val all_symbols : string list
   val all_states : t list
-  val terminal_symbols : string list
-  val active_symbols : string list
-  val idle_symbols : string list
-  val is_terminal : t -> bool
-  val is_active : t -> bool
-  val is_idle : t -> bool
 end
 
 type network_mode =
@@ -37,12 +31,6 @@ type network_mode =
 val to_tla_symbol : network_mode -> string
 val all_symbols : string list
 val all_states : network_mode list
-val terminal_symbols : string list
-val active_symbols : string list
-val idle_symbols : string list
-val is_terminal : network_mode -> bool
-val is_active : network_mode -> bool
-val is_idle : network_mode -> bool
 
 (** Which box the executor builds around a [tool_execute] the observation
     tables did not answer, before the judge is asked.

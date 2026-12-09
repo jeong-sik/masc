@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<acf5ebf7894aa5647cf829a8c50c0f45>>
+ * @generated SignedSource<<fd79efc5d5565929a37ab1b3edc344f3>>
  * @lightSyntaxTransform
  */
 
@@ -128,31 +128,38 @@ var v0 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "__typename",
+  "name": "generatedAt",
   "storageKey": null
 },
 v1 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "runId",
+  "name": "__typename",
   "storageKey": null
 },
 v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "startedAt",
+  "name": "runId",
   "storageKey": null
 },
 v3 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "startedAt",
+  "storageKey": null
+},
+v4 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "reason",
   "storageKey": null
 },
-v4 = [
+v5 = [
   {
     "alias": null,
     "args": null,
@@ -161,446 +168,441 @@ v4 = [
     "storageKey": null
   }
 ],
-v5 = [
-  {
-    "alias": null,
-    "args": null,
-    "concreteType": "GoalVerificationRunsSnapshot",
-    "kind": "LinkedField",
-    "name": "goalVerificationRuns",
-    "plural": false,
-    "selections": [
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "generatedAt",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": null,
-        "kind": "LinkedField",
-        "name": "rows",
-        "plural": true,
-        "selections": [
-          (v0/*:: as any*/),
-          {
-            "kind": "InlineFragment",
-            "selections": [
-              (v1/*:: as any*/),
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "goalId",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "requestId",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "concreteType": "GoalCriterion",
-                "kind": "LinkedField",
-                "name": "criterion",
-                "plural": false,
-                "selections": [
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "revision",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "title",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "procedure",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": null,
-                    "kind": "LinkedField",
-                    "name": "measure",
-                    "plural": false,
-                    "selections": [
-                      (v0/*:: as any*/),
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "noun",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "total",
-                            "storageKey": null
-                          }
-                        ],
-                        "type": "GoalCountMeasure",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "unit",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "direction",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "target",
-                            "storageKey": null
-                          }
-                        ],
-                        "type": "GoalQuantityMeasure",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "condition",
-                            "storageKey": null
-                          }
-                        ],
-                        "type": "GoalDoneWhenMeasure",
-                        "abstractKey": null
-                      }
-                    ],
-                    "storageKey": null
-                  }
-                ],
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "reviewKind",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "authorityActor",
-                "storageKey": null
-              },
-              (v2/*:: as any*/),
-              {
-                "alias": null,
-                "args": null,
-                "concreteType": null,
-                "kind": "LinkedField",
-                "name": "state",
-                "plural": false,
-                "selections": [
-                  (v0/*:: as any*/),
-                  {
-                    "kind": "InlineFragment",
-                    "selections": [
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "running",
-                        "storageKey": null
-                      }
-                    ],
-                    "type": "GoalVerificationRunRunning",
-                    "abstractKey": null
-                  },
-                  {
-                    "kind": "InlineFragment",
-                    "selections": [
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "evaluatorRuntime",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "elapsedSeconds",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "concreteType": "GoalEvaluatedVerdict",
-                        "kind": "LinkedField",
-                        "name": "evaluatedVerdict",
-                        "plural": false,
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "decision",
-                            "storageKey": null
-                          },
-                          (v3/*:: as any*/)
-                        ],
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "concreteType": "VerificationToolObservation",
-                        "kind": "LinkedField",
-                        "name": "tools",
-                        "plural": true,
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "toolName",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "inputJson",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "disposition",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "outputExcerpt",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "outputTruncated",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "durationMs",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "finishedAt",
-                            "storageKey": null
-                          }
-                        ],
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "concreteType": null,
-                        "kind": "LinkedField",
-                        "name": "outcome",
-                        "plural": false,
-                        "selections": [
-                          (v0/*:: as any*/),
-                          {
-                            "kind": "InlineFragment",
-                            "selections": [
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "reviewed",
-                                "storageKey": null
-                              }
-                            ],
-                            "type": "GoalVerificationOutcomeReviewed",
-                            "abstractKey": null
-                          },
-                          {
-                            "kind": "InlineFragment",
-                            "selections": [
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "committed",
-                                "storageKey": null
-                              }
-                            ],
-                            "type": "GoalVerificationOutcomeCommitted",
-                            "abstractKey": null
-                          },
-                          {
-                            "kind": "InlineFragment",
-                            "selections": (v4/*:: as any*/),
-                            "type": "GoalVerificationOutcomeSuperseded",
-                            "abstractKey": null
-                          },
-                          {
-                            "kind": "InlineFragment",
-                            "selections": (v4/*:: as any*/),
-                            "type": "GoalVerificationOutcomeDeferred",
-                            "abstractKey": null
-                          },
-                          {
-                            "kind": "InlineFragment",
-                            "selections": (v4/*:: as any*/),
-                            "type": "GoalVerificationOutcomeRaised",
-                            "abstractKey": null
-                          },
-                          {
-                            "kind": "InlineFragment",
-                            "selections": (v4/*:: as any*/),
-                            "type": "GoalVerificationOutcomeReviewCancelled",
-                            "abstractKey": null
-                          }
-                        ],
-                        "storageKey": null
-                      }
-                    ],
-                    "type": "GoalVerificationRunCompleted",
-                    "abstractKey": null
-                  }
-                ],
-                "storageKey": null
-              }
-            ],
-            "type": "GoalVerificationReviewRun",
-            "abstractKey": null
-          },
-          {
-            "kind": "InlineFragment",
-            "selections": [
-              (v1/*:: as any*/),
-              (v2/*:: as any*/),
-              {
-                "alias": null,
-                "args": null,
-                "concreteType": "GoalStoreUnavailable",
-                "kind": "LinkedField",
-                "name": "unavailable",
-                "plural": false,
-                "selections": [
-                  (v3/*:: as any*/),
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "field",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "file",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": "GoalMirrorSummary",
-                    "kind": "LinkedField",
-                    "name": "mirror",
-                    "plural": false,
-                    "selections": [
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "status",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "goalCount",
-                        "storageKey": null
-                      }
-                    ],
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "resetStep",
-                    "storageKey": null
-                  }
-                ],
-                "storageKey": null
-              }
-            ],
-            "type": "GoalVerificationScanSkipped",
-            "abstractKey": null
-          }
-        ],
-        "storageKey": null
-      }
-    ],
-    "storageKey": null
-  }
-];
+v6 = {
+  "kind": "InlineFragment",
+  "selections": [
+    (v2/*:: as any*/),
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "goalId",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "requestId",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "concreteType": "GoalCriterion",
+      "kind": "LinkedField",
+      "name": "criterion",
+      "plural": false,
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "revision",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "title",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "procedure",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "concreteType": null,
+          "kind": "LinkedField",
+          "name": "measure",
+          "plural": false,
+          "selections": [
+            (v1/*:: as any*/),
+            {
+              "kind": "InlineFragment",
+              "selections": [
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "noun",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "total",
+                  "storageKey": null
+                }
+              ],
+              "type": "GoalCountMeasure",
+              "abstractKey": null
+            },
+            {
+              "kind": "InlineFragment",
+              "selections": [
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "unit",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "direction",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "target",
+                  "storageKey": null
+                }
+              ],
+              "type": "GoalQuantityMeasure",
+              "abstractKey": null
+            },
+            {
+              "kind": "InlineFragment",
+              "selections": [
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "condition",
+                  "storageKey": null
+                }
+              ],
+              "type": "GoalDoneWhenMeasure",
+              "abstractKey": null
+            }
+          ],
+          "storageKey": null
+        }
+      ],
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "reviewKind",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "authorityActor",
+      "storageKey": null
+    },
+    (v3/*:: as any*/),
+    {
+      "alias": null,
+      "args": null,
+      "concreteType": null,
+      "kind": "LinkedField",
+      "name": "state",
+      "plural": false,
+      "selections": [
+        (v1/*:: as any*/),
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "running",
+              "storageKey": null
+            }
+          ],
+          "type": "GoalVerificationRunRunning",
+          "abstractKey": null
+        },
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "evaluatorRuntime",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "elapsedSeconds",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "concreteType": "GoalEvaluatedVerdict",
+              "kind": "LinkedField",
+              "name": "evaluatedVerdict",
+              "plural": false,
+              "selections": [
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "decision",
+                  "storageKey": null
+                },
+                (v4/*:: as any*/)
+              ],
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "concreteType": "VerificationToolObservation",
+              "kind": "LinkedField",
+              "name": "tools",
+              "plural": true,
+              "selections": [
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "toolName",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "inputJson",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "disposition",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "outputExcerpt",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "outputTruncated",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "durationMs",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "finishedAt",
+                  "storageKey": null
+                }
+              ],
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "concreteType": null,
+              "kind": "LinkedField",
+              "name": "outcome",
+              "plural": false,
+              "selections": [
+                (v1/*:: as any*/),
+                {
+                  "kind": "InlineFragment",
+                  "selections": [
+                    {
+                      "alias": null,
+                      "args": null,
+                      "kind": "ScalarField",
+                      "name": "reviewed",
+                      "storageKey": null
+                    }
+                  ],
+                  "type": "GoalVerificationOutcomeReviewed",
+                  "abstractKey": null
+                },
+                {
+                  "kind": "InlineFragment",
+                  "selections": [
+                    {
+                      "alias": null,
+                      "args": null,
+                      "kind": "ScalarField",
+                      "name": "committed",
+                      "storageKey": null
+                    }
+                  ],
+                  "type": "GoalVerificationOutcomeCommitted",
+                  "abstractKey": null
+                },
+                {
+                  "kind": "InlineFragment",
+                  "selections": (v5/*:: as any*/),
+                  "type": "GoalVerificationOutcomeSuperseded",
+                  "abstractKey": null
+                },
+                {
+                  "kind": "InlineFragment",
+                  "selections": (v5/*:: as any*/),
+                  "type": "GoalVerificationOutcomeDeferred",
+                  "abstractKey": null
+                },
+                {
+                  "kind": "InlineFragment",
+                  "selections": (v5/*:: as any*/),
+                  "type": "GoalVerificationOutcomeRaised",
+                  "abstractKey": null
+                },
+                {
+                  "kind": "InlineFragment",
+                  "selections": (v5/*:: as any*/),
+                  "type": "GoalVerificationOutcomeReviewCancelled",
+                  "abstractKey": null
+                }
+              ],
+              "storageKey": null
+            }
+          ],
+          "type": "GoalVerificationRunCompleted",
+          "abstractKey": null
+        }
+      ],
+      "storageKey": null
+    }
+  ],
+  "type": "GoalVerificationReviewRun",
+  "abstractKey": null
+},
+v7 = {
+  "kind": "InlineFragment",
+  "selections": [
+    (v2/*:: as any*/),
+    (v3/*:: as any*/),
+    {
+      "alias": null,
+      "args": null,
+      "concreteType": "GoalStoreUnavailable",
+      "kind": "LinkedField",
+      "name": "unavailable",
+      "plural": false,
+      "selections": [
+        (v4/*:: as any*/),
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "field",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "file",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "concreteType": "GoalMirrorSummary",
+          "kind": "LinkedField",
+          "name": "mirror",
+          "plural": false,
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "status",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "goalCount",
+              "storageKey": null
+            }
+          ],
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "resetStep",
+          "storageKey": null
+        }
+      ],
+      "storageKey": null
+    }
+  ],
+  "type": "GoalVerificationScanSkipped",
+  "abstractKey": null
+};
 return {
   "fragment": {
     "argumentDefinitions": [],
     "kind": "Fragment",
     "metadata": null,
     "name": "DashboardGoalVerificationRunsQuery",
-    "selections": (v5/*:: as any*/),
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "GoalVerificationRunsSnapshot",
+        "kind": "LinkedField",
+        "name": "goalVerificationRuns",
+        "plural": false,
+        "selections": [
+          (v0/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": null,
+            "kind": "LinkedField",
+            "name": "rows",
+            "plural": true,
+            "selections": [
+              (v1/*:: as any*/),
+              (v6/*:: as any*/),
+              (v7/*:: as any*/)
+            ],
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
+      }
+    ],
     "type": "Query",
     "abstractKey": null
   },
@@ -609,15 +611,56 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "DashboardGoalVerificationRunsQuery",
-    "selections": (v5/*:: as any*/)
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "GoalVerificationRunsSnapshot",
+        "kind": "LinkedField",
+        "name": "goalVerificationRuns",
+        "plural": false,
+        "selections": [
+          (v0/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": null,
+            "kind": "LinkedField",
+            "name": "rows",
+            "plural": true,
+            "selections": [
+              (v1/*:: as any*/),
+              (v6/*:: as any*/),
+              (v7/*:: as any*/),
+              {
+                "kind": "InlineFragment",
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "id",
+                    "storageKey": null
+                  }
+                ],
+                "type": "Node",
+                "abstractKey": "__isNode"
+              }
+            ],
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
+      }
+    ]
   },
   "params": {
-    "cacheID": "e5fa0cae049b4f5d291c1e46f079a62f",
+    "cacheID": "bcbe6721f07989f306e5aa457adf8550",
     "id": null,
     "metadata": {},
     "name": "DashboardGoalVerificationRunsQuery",
     "operationKind": "query",
-    "text": "query DashboardGoalVerificationRunsQuery {\n  goalVerificationRuns {\n    generatedAt\n    rows {\n      __typename\n      ... on GoalVerificationReviewRun {\n        runId\n        goalId\n        requestId\n        criterion {\n          revision\n          title\n          procedure\n          measure {\n            __typename\n            ... on GoalCountMeasure {\n              noun\n              total\n            }\n            ... on GoalQuantityMeasure {\n              unit\n              direction\n              target\n            }\n            ... on GoalDoneWhenMeasure {\n              condition\n            }\n          }\n        }\n        reviewKind\n        authorityActor\n        startedAt\n        state {\n          __typename\n          ... on GoalVerificationRunRunning {\n            running\n          }\n          ... on GoalVerificationRunCompleted {\n            evaluatorRuntime\n            elapsedSeconds\n            evaluatedVerdict {\n              decision\n              reason\n            }\n            tools {\n              toolName\n              inputJson\n              disposition\n              outputExcerpt\n              outputTruncated\n              durationMs\n              finishedAt\n            }\n            outcome {\n              __typename\n              ... on GoalVerificationOutcomeReviewed {\n                reviewed\n              }\n              ... on GoalVerificationOutcomeCommitted {\n                committed\n              }\n              ... on GoalVerificationOutcomeSuperseded {\n                detail\n              }\n              ... on GoalVerificationOutcomeDeferred {\n                detail\n              }\n              ... on GoalVerificationOutcomeRaised {\n                detail\n              }\n              ... on GoalVerificationOutcomeReviewCancelled {\n                detail\n              }\n            }\n          }\n        }\n      }\n      ... on GoalVerificationScanSkipped {\n        runId\n        startedAt\n        unavailable {\n          reason\n          field\n          file\n          mirror {\n            status\n            goalCount\n          }\n          resetStep\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query DashboardGoalVerificationRunsQuery {\n  goalVerificationRuns {\n    generatedAt\n    rows {\n      __typename\n      ... on GoalVerificationReviewRun {\n        runId\n        goalId\n        requestId\n        criterion {\n          revision\n          title\n          procedure\n          measure {\n            __typename\n            ... on GoalCountMeasure {\n              noun\n              total\n            }\n            ... on GoalQuantityMeasure {\n              unit\n              direction\n              target\n            }\n            ... on GoalDoneWhenMeasure {\n              condition\n            }\n          }\n        }\n        reviewKind\n        authorityActor\n        startedAt\n        state {\n          __typename\n          ... on GoalVerificationRunRunning {\n            running\n          }\n          ... on GoalVerificationRunCompleted {\n            evaluatorRuntime\n            elapsedSeconds\n            evaluatedVerdict {\n              decision\n              reason\n            }\n            tools {\n              toolName\n              inputJson\n              disposition\n              outputExcerpt\n              outputTruncated\n              durationMs\n              finishedAt\n            }\n            outcome {\n              __typename\n              ... on GoalVerificationOutcomeReviewed {\n                reviewed\n              }\n              ... on GoalVerificationOutcomeCommitted {\n                committed\n              }\n              ... on GoalVerificationOutcomeSuperseded {\n                detail\n              }\n              ... on GoalVerificationOutcomeDeferred {\n                detail\n              }\n              ... on GoalVerificationOutcomeRaised {\n                detail\n              }\n              ... on GoalVerificationOutcomeReviewCancelled {\n                detail\n              }\n            }\n          }\n        }\n      }\n      ... on GoalVerificationScanSkipped {\n        runId\n        startedAt\n        unavailable {\n          reason\n          field\n          file\n          mirror {\n            status\n            goalCount\n          }\n          resetStep\n        }\n      }\n      ... on Node {\n        __isNode: __typename\n        id\n      }\n    }\n  }\n}\n"
   }
 };
 })();

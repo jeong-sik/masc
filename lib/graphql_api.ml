@@ -76,6 +76,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Node", "Task", Masc_domain.CanReadState)
   ; ("Node", "VerificationRun", Masc_domain.CanReadState)
   ; ("Node", "KeeperGroup", Masc_domain.CanReadState)
+  ; ("Node", "GoalVerificationReviewRun", Masc_domain.CanReadState)
   ; ("Mutation", "savePatch", Masc_domain.CanBroadcast)
   ; ("Mutation", "deletePatch", Masc_domain.CanBroadcast)
   ; ("Mutation", "saveKeeperGroup", Masc_domain.CanAdmin)
@@ -96,6 +97,7 @@ type node_type =
   | Task_node
   | Verification_run_node
   | Keeper_group_node
+  | Goal_verification_review_run_node
 [@@deriving enumerate]
 
 let all_node_types = all_of_node_type
@@ -108,6 +110,7 @@ let node_type_name = function
   | Task_node -> "Task"
   | Verification_run_node -> "VerificationRun"
   | Keeper_group_node -> "KeeperGroup"
+  | Goal_verification_review_run_node -> "GoalVerificationReviewRun"
 
 let encode_global_id node_type raw_id =
   Base64.encode_string (node_type_name node_type ^ ":" ^ raw_id)
@@ -688,6 +691,11 @@ type memoized_verification_runs = {
   mvr_by_id : Verification_run_registry.run StringMap.t;
 }
 
+type memoized_goal_verification_runs = {
+  mgvr_rows : Goal_verification_run_registry.row list;
+  mgvr_reviews_by_id : Goal_verification_run_registry.run StringMap.t;
+}
+
 type memoized_keeper_groups = {
   mkg_snapshot : keeper_groups_snapshot;
   mkg_named : keeper_group_row StringMap.t;
@@ -732,8 +740,7 @@ type live_ctx = {
   task_goal_map_cache :
     (string list Workspace_goal_index.Task_id_map.t, string) result option ref;
   verification_runs_cache : memoized_verification_runs option ref;
-  goal_verification_runs_cache :
-    Goal_verification_run_registry.row list option ref;
+  goal_verification_runs_cache : memoized_goal_verification_runs option ref;
   keeper_groups_cache : memoized_keeper_groups option ref;
   entity_edge_resolutions : int ref;
 }
@@ -1401,11 +1408,31 @@ let load_verification_runs_memoized (live : live_ctx) :
       in
       { mvr_runs; mvr_by_id })
 
+(* One in-memory read of the registry per request. [Goal_verification_run_registry.get]
+   would fold the whole JSONL file for every id; this registry keeps each row
+   whole in memory, so the listed row is the row [get] would return. *)
 let load_goal_verification_runs_memoized (live : live_ctx) :
-    Goal_verification_run_registry.row list =
+    memoized_goal_verification_runs =
   memoize "goal_verification_runs" live.goal_verification_runs_cache (fun () ->
-      Goal_verification_run_registry.list_runs
-        (Goal_verification_run_registry.global ()))
+      let mgvr_rows =
+        Goal_verification_run_registry.list_runs
+          (Goal_verification_run_registry.global ())
+      in
+      let mgvr_reviews_by_id =
+        List.fold_left
+          (fun acc -> function
+            | Goal_verification_run_registry.Review run ->
+                StringMap.add run.run_id run acc
+            | Goal_verification_run_registry.Scan_skipped _ -> acc)
+          StringMap.empty mgvr_rows
+      in
+      { mgvr_rows; mgvr_reviews_by_id })
+
+(* The review run a verdict or a global id names, while the registry still
+   holds it. A skipped scan is not a review run, so its id finds nothing. *)
+let retained_review_run (live : live_ctx) ~run_id =
+  StringMap.find_opt run_id
+    (load_goal_verification_runs_memoized live).mgvr_reviews_by_id
 
 let load_keeper_groups_memoized (live : live_ctx) : memoized_keeper_groups =
   memoize "keeper_groups" live.keeper_groups_cache (fun () ->
@@ -1686,46 +1713,6 @@ let completion_authority_kind_typ =
          (fun v -> Schema.enum_value (authority_kind_name v) ~value:v)
          all_of_authority_kind)
 
-let goal_proof_verdict_typ =
-  Schema.obj "GoalProofVerdict"
-    ~fields:
-      [ Schema.field "requestId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : Goal_verification.verdict) -> v.request_id)
-      ; Schema.field "criterion"
-          ~typ:(Schema.non_null goal_criterion_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : Goal_verification.verdict) -> v.criterion)
-      ; Schema.field "verificationRunId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : Goal_verification.verdict) ->
-            v.verification_run_id)
-      ; Schema.field "authorityKind"
-          ~typ:(Schema.non_null completion_authority_kind_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : Goal_verification.verdict) ->
-            match v.authority with
-            | Masc_domain.System_llm_agent _ -> Ak_system_llm_agent
-            | Masc_domain.Human_operator _ -> Ak_human_operator)
-      ; Schema.field "actor"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : Goal_verification.verdict) ->
-            match v.authority with
-            | Masc_domain.System_llm_agent { agent_run_id } -> agent_run_id
-            | Masc_domain.Human_operator { operator_id } -> operator_id)
-      ; Schema.field "evidence"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : Goal_verification.verdict) -> v.evidence)
-      ; Schema.field "recordedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : Goal_verification.verdict) -> v.recorded_at)
-      ]
-
 let goal_confirmation_stage_typ =
   Schema.enum "GoalConfirmationStage"
     ~values:
@@ -1782,101 +1769,12 @@ let goal_proof_pending_typ =
           ~resolve:(fun _ (p : proof_pending_view) -> p.criterion)
       ]
 
-let goal_proof_proven_typ =
-  Schema.obj "GoalProofProven"
-    ~fields:
-      [ Schema.field "verdict"
-          ~typ:(Schema.non_null goal_proof_verdict_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : proof_proven_view) -> p.verdict)
-      ; Schema.field "timing"
-          ~typ:goal_confirmation_timing_typ
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : proof_proven_view) -> p.timing)
-      ]
-
-let goal_proof_refuted_typ =
-  Schema.obj "GoalProofRefuted"
-    ~fields:
-      [ Schema.field "verdict"
-          ~typ:(Schema.non_null goal_proof_verdict_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : proof_refuted_view) -> p.verdict)
-      ; Schema.field "reason"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : proof_refuted_view) -> p.reason)
-      ]
-
-let goal_human_confirmed_typ =
-  Schema.obj "GoalHumanConfirmed"
-    ~fields:
-      [ Schema.field "verdict"
-          ~typ:(Schema.non_null goal_proof_verdict_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : human_confirmed_view) -> p.verdict)
-      ; Schema.field "operatorId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : human_confirmed_view) -> p.operator_id)
-      ; Schema.field "confirmedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : human_confirmed_view) -> p.confirmed_at)
-      ; Schema.field "timing"
-          ~typ:goal_confirmation_timing_typ
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : human_confirmed_view) -> p.timing)
-      ]
-
 let goal_historical_completion_typ :
     (ctx, [ `GoalHistoricalCompletion ]) Schema.abstract_typ =
   Schema.union "GoalHistoricalCompletion"
 
 let hist_as_pending =
   Schema.add_type goal_historical_completion_typ goal_proof_pending_typ
-
-let hist_as_proven =
-  Schema.add_type goal_historical_completion_typ goal_proof_proven_typ
-
-let hist_as_refuted =
-  Schema.add_type goal_historical_completion_typ goal_proof_refuted_typ
-
-let hist_as_confirmed =
-  Schema.add_type goal_historical_completion_typ goal_human_confirmed_typ
-
-let wrap_historical_completion = function
-  | Goal_verification.Completion_idle -> None
-  | Goal_verification.Proof_pending { requested_at; request_id; criterion } ->
-      Some (hist_as_pending { request_id; requested_at; criterion })
-  | Goal_verification.Proof_proven verdict ->
-      Some (hist_as_proven { verdict; timing = None })
-  | Goal_verification.Proof_refuted verdict ->
-      let reason =
-        match verdict.outcome with
-        | Goal_verification.Refuted { reason } -> reason
-        | Goal_verification.Proven -> ""
-      in
-      Some (hist_as_refuted { verdict; reason })
-  | Goal_verification.Human_confirmed (verdict, confirmation) ->
-      Some
-        (hist_as_confirmed
-           {
-             verdict;
-             operator_id = confirmation.operator_id;
-             confirmed_at = confirmation.confirmed_at;
-             timing = None;
-           })
-
-let goal_stale_criterion_typ =
-  Schema.obj "GoalStaleCriterion"
-    ~fields:
-      [ Schema.field "historicalCompletion"
-          ~typ:goal_historical_completion_typ
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Goal_verification.completion_state) ->
-            wrap_historical_completion c)
-      ]
 
 let goal_completion_state_typ :
     (ctx, [ `GoalCompletionState ]) Schema.abstract_typ =
@@ -1887,68 +1785,6 @@ let comp_as_idle =
 
 let comp_as_pending =
   Schema.add_type goal_completion_state_typ goal_proof_pending_typ
-
-let comp_as_proven =
-  Schema.add_type goal_completion_state_typ goal_proof_proven_typ
-
-let comp_as_refuted =
-  Schema.add_type goal_completion_state_typ goal_proof_refuted_typ
-
-let comp_as_confirmed =
-  Schema.add_type goal_completion_state_typ goal_human_confirmed_typ
-
-let comp_as_stale =
-  Schema.add_type goal_completion_state_typ goal_stale_criterion_typ
-
-let wrap_completion_state ~(goal : Goal_store.goal)
-    (record : Goal_verification.record) =
-  match Goal_verification.relation_for_goal ~goal record with
-  | Goal_verification.Stale_criterion -> comp_as_stale record.completion
-  | Goal_verification.Current ->
-      (match record.completion with
-       | Goal_verification.Completion_idle -> comp_as_idle ()
-       | Goal_verification.Proof_pending { requested_at; request_id; criterion } ->
-           comp_as_pending { request_id; requested_at; criterion }
-       | Goal_verification.Proof_proven verdict ->
-           comp_as_proven { verdict; timing = timing_for_proven ~goal verdict }
-       | Goal_verification.Proof_refuted verdict ->
-           let reason =
-             match verdict.outcome with
-             | Goal_verification.Refuted { reason } -> reason
-             | Goal_verification.Proven -> ""
-           in
-           comp_as_refuted { verdict; reason }
-       | Goal_verification.Human_confirmed (verdict, confirmation) ->
-           comp_as_confirmed
-             {
-               verdict;
-               operator_id = confirmation.operator_id;
-               confirmed_at = confirmation.confirmed_at;
-               timing = timing_for_confirmed ~goal verdict confirmation;
-             })
-
-let goal_verification_record_typ =
-  Schema.obj "GoalVerificationRecord"
-    ~fields:
-      [ Schema.field "goalId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : verification_record_view) -> v.record.goal_id)
-      ; Schema.field "updatedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : verification_record_view) -> v.record.updated_at)
-      ; Schema.field "completion"
-          ~typ:(Schema.non_null goal_completion_state_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : verification_record_view) ->
-            wrap_completion_state ~goal:v.goal v.record)
-      ; Schema.field "submittedEvidenceCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : verification_record_view) ->
-            List.length v.record.submitted_evidence)
-      ]
 
 let goal_verification_ledger_error_typ =
   Schema.obj "GoalVerificationLedgerError"
@@ -1962,9 +1798,6 @@ let goal_verification_ledger_error_typ =
 let goal_verification_result_typ :
     (ctx, [ `GoalVerificationResult ]) Schema.abstract_typ =
   Schema.union "GoalVerificationResult"
-
-let verif_as_record =
-  Schema.add_type goal_verification_result_typ goal_verification_record_typ
 
 let verif_as_error =
   Schema.add_type goal_verification_result_typ
@@ -2643,6 +2476,204 @@ let vr_state_as_completed =
 let vr_state_as_running =
   Schema.add_type verification_run_state_typ verification_run_running_typ
 
+type goal_verification_run_completed_view = {
+  gvr_outcome : Goal_verification_run_registry.outcome;
+  gvr_evaluated_verdict : Goal_verification_run_registry.evaluated_verdict option;
+  gvr_evaluator_runtime : string option;
+  gvr_elapsed_seconds : float;
+  gvr_tools : Verification_run_registry.tool_observation list;
+}
+
+let goal_verification_review_kind_typ =
+  Schema.enum "GoalVerificationReviewKind"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (goal_verification_review_kind_name v) ~value:v)
+         all_of_goal_verification_review_kind)
+
+let goal_evaluated_verdict_decision_typ =
+  Schema.enum "GoalEvaluatedVerdictDecision"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (goal_evaluated_verdict_decision_name v) ~value:v)
+         all_of_goal_evaluated_verdict_decision)
+
+let goal_evaluated_verdict_typ =
+  Schema.obj "GoalEvaluatedVerdict"
+    ~fields:
+      [ Schema.field "decision"
+          ~typ:(Schema.non_null goal_evaluated_verdict_decision_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _
+              (v : Goal_verification_run_registry.evaluated_verdict) ->
+            match v with
+            | Goal_verification_run_registry.Approved _ -> Gevd_approved
+            | Goal_verification_run_registry.Rejected _ -> Gevd_rejected)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _
+              (v : Goal_verification_run_registry.evaluated_verdict) ->
+            match v with
+            | Goal_verification_run_registry.Approved { reason }
+            | Goal_verification_run_registry.Rejected { reason } ->
+                reason)
+      ]
+
+let goal_verification_outcome_reviewed_typ =
+  Schema.obj "GoalVerificationOutcomeReviewed"
+    ~fields:
+      [ Schema.field "reviewed"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let goal_verification_outcome_committed_typ =
+  Schema.obj "GoalVerificationOutcomeCommitted"
+    ~fields:
+      [ Schema.field "committed"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let goal_verification_outcome_superseded_typ =
+  string_field_obj "GoalVerificationOutcomeSuperseded" "detail"
+
+let goal_verification_outcome_deferred_typ =
+  string_field_obj "GoalVerificationOutcomeDeferred" "detail"
+
+let goal_verification_outcome_raised_typ =
+  string_field_obj "GoalVerificationOutcomeRaised" "detail"
+
+let goal_verification_outcome_review_cancelled_typ =
+  string_field_obj "GoalVerificationOutcomeReviewCancelled" "detail"
+
+let goal_verification_outcome_typ :
+    (ctx, [ `GoalVerificationOutcome ]) Schema.abstract_typ =
+  Schema.union "GoalVerificationOutcome"
+
+let gvo_as_committed =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_committed_typ
+
+let gvo_as_deferred =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_deferred_typ
+
+let gvo_as_raised =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_raised_typ
+
+let gvo_as_review_cancelled =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_review_cancelled_typ
+
+let gvo_as_reviewed =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_reviewed_typ
+
+let gvo_as_superseded =
+  Schema.add_type goal_verification_outcome_typ
+    goal_verification_outcome_superseded_typ
+
+let wrap_goal_verification_outcome = function
+  | Goal_verification_run_registry.Reviewed -> gvo_as_reviewed ()
+  | Goal_verification_run_registry.Committed -> gvo_as_committed ()
+  | Goal_verification_run_registry.Superseded { detail } ->
+      gvo_as_superseded detail
+  | Goal_verification_run_registry.Deferred { detail } -> gvo_as_deferred detail
+  | Goal_verification_run_registry.Raised { detail } -> gvo_as_raised detail
+  | Goal_verification_run_registry.Review_cancelled { detail } ->
+      gvo_as_review_cancelled detail
+
+let goal_verification_run_running_typ =
+  Schema.obj "GoalVerificationRunRunning"
+    ~fields:
+      [ Schema.field "running"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let goal_verification_run_completed_typ =
+  Schema.obj "GoalVerificationRunCompleted"
+    ~fields:
+      [ Schema.field "outcome"
+          ~typ:(Schema.non_null goal_verification_outcome_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
+            wrap_goal_verification_outcome c.gvr_outcome)
+      ; Schema.field "evaluatedVerdict"
+          ~typ:goal_evaluated_verdict_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
+            c.gvr_evaluated_verdict)
+      ; Schema.field "evaluatorRuntime"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
+            c.gvr_evaluator_runtime)
+      ; Schema.field "elapsedSeconds"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
+            c.gvr_elapsed_seconds)
+      ; Schema.field "tools"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null verification_tool_observation_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
+            c.gvr_tools)
+      ]
+
+let goal_verification_run_state_typ :
+    (ctx, [ `GoalVerificationRunState ]) Schema.abstract_typ =
+  Schema.union "GoalVerificationRunState"
+
+let gvr_state_as_completed =
+  Schema.add_type goal_verification_run_state_typ
+    goal_verification_run_completed_typ
+
+let gvr_state_as_running =
+  Schema.add_type goal_verification_run_state_typ
+    goal_verification_run_running_typ
+
+let goal_verification_review_run_key_codec =
+  make_timed_id_key_codec ~prefix:"GoalVerificationReviewRun"
+
+let goal_verification_review_run_key (run : Goal_verification_run_registry.run)
+    =
+  (run.started_at, run.run_id)
+
+(* One Goal's review runs in connection order. A skipped scan names no Goal,
+   so it belongs to none. *)
+let goal_review_runs (live : live_ctx) ~goal_id =
+  (load_goal_verification_runs_memoized live).mgvr_rows
+  |> List.filter_map (function
+       | Goal_verification_run_registry.Review run
+         when String.equal run.goal_id goal_id ->
+           Some run
+       | Goal_verification_run_registry.Review _
+       | Goal_verification_run_registry.Scan_skipped _ ->
+           None)
+  |> List.sort (fun a b ->
+         goal_verification_review_run_key_codec.compare_key
+           (goal_verification_review_run_key a)
+           (goal_verification_review_run_key b))
+
+let goal_verification_review_run_total_count_doc =
+  Printf.sprintf
+    "Count of this Goal's review runs that the verification-run registry still \
+     holds. The registry keeps the running runs and the latest %d completed \
+     review runs across every Goal, so a Goal's older runs drop out of this \
+     count."
+    Goal_verification_run_registry.max_completed_retained
+
 type task_claimed_view = {
   tc_assignee : string;
   tc_claimed_at : string;
@@ -2833,6 +2864,8 @@ type entity_graph_types = {
     (ctx, Masc_domain.task Graphql_relay_connection.connection option) Schema.typ;
   eg_verification_run_typ :
     (ctx, Verification_run_registry.run option) Schema.typ;
+  eg_goal_verification_review_run_typ :
+    (ctx, Goal_verification_run_registry.run option) Schema.typ;
 }
 
 type task_rejection_delivery =
@@ -2865,9 +2898,11 @@ let task_unanswered_rejection_typ =
             | Workspace.Rejection_delivered _ -> Task_rejection_delivered)
       ]
 
-(* Goal, Task, TaskConnection, and VerificationRun fields are defined inside
-   this [Schema.fix] block so their cross-entity edges can reference one
-   another without cycles. *)
+(* Goal, Task, TaskConnection, VerificationRun and GoalVerificationReviewRun
+   fields are defined inside this [Schema.fix] block so their cross-entity
+   edges can reference one another without cycles. A proof verdict names the
+   review run that produced it, and that run names its Goal, so the verdict
+   types and the completion states that hold them are built here too. *)
 let entity_graph : entity_graph_types =
   Schema.fix (fun recurse ->
       let task_awaiting_verification_typ =
@@ -3085,6 +3120,307 @@ let entity_graph : entity_graph_types =
                   c.total_count)
             ])
       in
+      let eg_goal_verification_review_run_typ =
+        recurse.obj (node_type_name Goal_verification_review_run_node)
+          ~fields:(fun self ->
+            [ Schema.field "id"
+                ~typ:(Schema.non_null Schema.guid)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+                  encode_global_id Goal_verification_review_run_node r.run_id)
+            ; Schema.field "runId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+                  r.run_id)
+            ; Schema.field "goalId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+                  r.goal_id)
+            ; Schema.field "requestId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+                  r.request_id)
+            ; Schema.field "criterion"
+                ~typ:(Schema.non_null goal_criterion_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+                  r.criterion)
+            ; Schema.field "reviewKind"
+                ~typ:(Schema.non_null goal_verification_review_kind_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+                  goal_verification_review_kind_of r.review_kind)
+            ; Schema.field "authorityActor"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+                  r.authority_actor)
+            ; Schema.field "startedAt"
+                ~typ:(Schema.non_null Schema.float)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+                  r.started_at)
+            ; Schema.field "state"
+                ~typ:(Schema.non_null goal_verification_run_state_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+                  match r.status with
+                  | Goal_verification_run_registry.Running ->
+                      gvr_state_as_running ()
+                  | Goal_verification_run_registry.Completed
+                      { outcome; evaluated_verdict; evaluator_runtime;
+                        elapsed_s; tools } ->
+                      gvr_state_as_completed
+                        {
+                          gvr_outcome = outcome;
+                          gvr_evaluated_verdict = evaluated_verdict;
+                          gvr_evaluator_runtime = evaluator_runtime;
+                          gvr_elapsed_seconds = elapsed_s;
+                          gvr_tools = tools;
+                        })
+            ; Schema.io_field "goal"
+                ~typ:self.eg_goal_typ
+                ~args:Arg.[]
+                ~resolve:(fun info (r : Goal_verification_run_registry.run) ->
+                  match
+                    authorize_entry info.ctx ~parent:"Node"
+                      ~field:(node_type_name Goal_node)
+                  with
+                  | Error msg -> Error msg
+                  | Ok live ->
+                      (match consume_entity_edge_budget live 1 with
+                       | Error msg -> Error msg
+                       | Ok () ->
+                           (match load_goals_memoized live with
+                            | Error unavailable ->
+                                Error
+                                  (Goal_store.unavailable_to_string unavailable)
+                            | Ok mg ->
+                                Ok (StringMap.find_opt r.goal_id mg.mg_by_id))))
+            ])
+      in
+      let goal_verification_review_run_connection_typ =
+        make_connection_typ ~prefix:"GoalVerificationReviewRun"
+          ~total_count_doc:goal_verification_review_run_total_count_doc
+          eg_goal_verification_review_run_typ
+      in
+      let goal_proof_verdict_typ =
+        Schema.obj "GoalProofVerdict"
+          ~fields:
+            [ Schema.field "requestId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : Goal_verification.verdict) -> v.request_id)
+            ; Schema.field "criterion"
+                ~typ:(Schema.non_null goal_criterion_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : Goal_verification.verdict) -> v.criterion)
+            ; Schema.field "verificationRunId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : Goal_verification.verdict) ->
+                  v.verification_run_id)
+            ; Schema.io_field "verificationRun"
+                ~doc:
+                  "The review run that produced this verdict, while the \
+                   verification-run registry still holds it. Null once the \
+                   registry's retention has dropped the run."
+                ~typ:eg_goal_verification_review_run_typ
+                ~args:Arg.[]
+                ~resolve:(fun info (v : Goal_verification.verdict) ->
+                  match
+                    authorize_entry info.ctx ~parent:"Node"
+                      ~field:(node_type_name Goal_verification_review_run_node)
+                  with
+                  | Error msg -> Error msg
+                  | Ok live ->
+                      (match consume_entity_edge_budget live 1 with
+                       | Error msg -> Error msg
+                       | Ok () ->
+                           Ok
+                             (retained_review_run live
+                                ~run_id:v.verification_run_id)))
+            ; Schema.field "authorityKind"
+                ~typ:(Schema.non_null completion_authority_kind_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : Goal_verification.verdict) ->
+                  match v.authority with
+                  | Masc_domain.System_llm_agent _ -> Ak_system_llm_agent
+                  | Masc_domain.Human_operator _ -> Ak_human_operator)
+            ; Schema.field "actor"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : Goal_verification.verdict) ->
+                  match v.authority with
+                  | Masc_domain.System_llm_agent { agent_run_id } -> agent_run_id
+                  | Masc_domain.Human_operator { operator_id } -> operator_id)
+            ; Schema.field "evidence"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : Goal_verification.verdict) -> v.evidence)
+            ; Schema.field "recordedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : Goal_verification.verdict) -> v.recorded_at)
+            ]
+      in
+      let goal_proof_proven_typ =
+        Schema.obj "GoalProofProven"
+          ~fields:
+            [ Schema.field "verdict"
+                ~typ:(Schema.non_null goal_proof_verdict_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : proof_proven_view) -> p.verdict)
+            ; Schema.field "timing"
+                ~typ:goal_confirmation_timing_typ
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : proof_proven_view) -> p.timing)
+            ]
+      in
+      let goal_proof_refuted_typ =
+        Schema.obj "GoalProofRefuted"
+          ~fields:
+            [ Schema.field "verdict"
+                ~typ:(Schema.non_null goal_proof_verdict_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : proof_refuted_view) -> p.verdict)
+            ; Schema.field "reason"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : proof_refuted_view) -> p.reason)
+            ]
+      in
+      let goal_human_confirmed_typ =
+        Schema.obj "GoalHumanConfirmed"
+          ~fields:
+            [ Schema.field "verdict"
+                ~typ:(Schema.non_null goal_proof_verdict_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : human_confirmed_view) -> p.verdict)
+            ; Schema.field "operatorId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : human_confirmed_view) -> p.operator_id)
+            ; Schema.field "confirmedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : human_confirmed_view) -> p.confirmed_at)
+            ; Schema.field "timing"
+                ~typ:goal_confirmation_timing_typ
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : human_confirmed_view) -> p.timing)
+            ]
+      in
+      let hist_as_proven =
+        Schema.add_type goal_historical_completion_typ goal_proof_proven_typ
+      in
+      let hist_as_refuted =
+        Schema.add_type goal_historical_completion_typ goal_proof_refuted_typ
+      in
+      let hist_as_confirmed =
+        Schema.add_type goal_historical_completion_typ goal_human_confirmed_typ
+      in
+      let wrap_historical_completion = function
+        | Goal_verification.Completion_idle -> None
+        | Goal_verification.Proof_pending { requested_at; request_id; criterion } ->
+            Some (hist_as_pending { request_id; requested_at; criterion })
+        | Goal_verification.Proof_proven verdict ->
+            Some (hist_as_proven { verdict; timing = None })
+        | Goal_verification.Proof_refuted verdict ->
+            let reason =
+              match verdict.outcome with
+              | Goal_verification.Refuted { reason } -> reason
+              | Goal_verification.Proven -> ""
+            in
+            Some (hist_as_refuted { verdict; reason })
+        | Goal_verification.Human_confirmed (verdict, confirmation) ->
+            Some
+              (hist_as_confirmed
+                 {
+                   verdict;
+                   operator_id = confirmation.operator_id;
+                   confirmed_at = confirmation.confirmed_at;
+                   timing = None;
+                 })
+      in
+      let goal_stale_criterion_typ =
+        Schema.obj "GoalStaleCriterion"
+          ~fields:
+            [ Schema.field "historicalCompletion"
+                ~typ:goal_historical_completion_typ
+                ~args:Arg.[]
+                ~resolve:(fun _ (c : Goal_verification.completion_state) ->
+                  wrap_historical_completion c)
+            ]
+      in
+      let comp_as_proven =
+        Schema.add_type goal_completion_state_typ goal_proof_proven_typ
+      in
+      let comp_as_refuted =
+        Schema.add_type goal_completion_state_typ goal_proof_refuted_typ
+      in
+      let comp_as_confirmed =
+        Schema.add_type goal_completion_state_typ goal_human_confirmed_typ
+      in
+      let comp_as_stale =
+        Schema.add_type goal_completion_state_typ goal_stale_criterion_typ
+      in
+      let wrap_completion_state ~(goal : Goal_store.goal)
+          (record : Goal_verification.record) =
+        match Goal_verification.relation_for_goal ~goal record with
+        | Goal_verification.Stale_criterion -> comp_as_stale record.completion
+        | Goal_verification.Current ->
+            (match record.completion with
+             | Goal_verification.Completion_idle -> comp_as_idle ()
+             | Goal_verification.Proof_pending { requested_at; request_id; criterion } ->
+                 comp_as_pending { request_id; requested_at; criterion }
+             | Goal_verification.Proof_proven verdict ->
+                 comp_as_proven { verdict; timing = timing_for_proven ~goal verdict }
+             | Goal_verification.Proof_refuted verdict ->
+                 let reason =
+                   match verdict.outcome with
+                   | Goal_verification.Refuted { reason } -> reason
+                   | Goal_verification.Proven -> ""
+                 in
+                 comp_as_refuted { verdict; reason }
+             | Goal_verification.Human_confirmed (verdict, confirmation) ->
+                 comp_as_confirmed
+                   {
+                     verdict;
+                     operator_id = confirmation.operator_id;
+                     confirmed_at = confirmation.confirmed_at;
+                     timing = timing_for_confirmed ~goal verdict confirmation;
+                   })
+      in
+      let goal_verification_record_typ =
+        Schema.obj "GoalVerificationRecord"
+          ~fields:
+            [ Schema.field "goalId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : verification_record_view) -> v.record.goal_id)
+            ; Schema.field "updatedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : verification_record_view) -> v.record.updated_at)
+            ; Schema.field "completion"
+                ~typ:(Schema.non_null goal_completion_state_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : verification_record_view) ->
+                  wrap_completion_state ~goal:v.goal v.record)
+            ; Schema.field "submittedEvidenceCount"
+                ~typ:(Schema.non_null Schema.int)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : verification_record_view) ->
+                  List.length v.record.submitted_evidence)
+            ]
+      in
+      let verif_as_record =
+        Schema.add_type goal_verification_result_typ goal_verification_record_typ
+      in
       let eg_goal_typ =
         recurse.obj (node_type_name Goal_node) ~fields:(fun self ->
             [ Schema.field "id"
@@ -3275,6 +3611,39 @@ let entity_graph : entity_graph_types =
                                   (consume_entity_edge_budget live
                                      (List.length
                                         conn.Graphql_relay_connection.edges)))))
+            ; Schema.io_field
+                ~doc:
+                  "Relay cursor connection over this Goal's review runs that \
+                   the verification-run registry still holds, newest first \
+                   by (startedAt, runId)."
+                "verificationRuns"
+                ~typ:
+                  (Schema.non_null goal_verification_review_run_connection_typ)
+                ~args:
+                  Arg.
+                    [ Arg.arg "first" ~typ:Arg.int
+                    ; Arg.arg "after" ~typ:Arg.string
+                    ]
+                ~resolve:(fun info (g : Goal_store.goal) first after ->
+                  match
+                    authorize_entry info.ctx ~parent:"Node"
+                      ~field:(node_type_name Goal_verification_review_run_node)
+                  with
+                  | Error msg -> Error msg
+                  | Ok live ->
+                      (match
+                         Graphql_relay_connection.slice_by_key
+                           ~codec:goal_verification_review_run_key_codec
+                           ~key_of:goal_verification_review_run_key ?first
+                           ?after
+                           (goal_review_runs live ~goal_id:g.id)
+                       with
+                       | Error detail -> Error detail
+                       | Ok conn ->
+                           Result.map (fun () -> conn)
+                             (consume_entity_edge_budget live
+                                (List.length
+                                   conn.Graphql_relay_connection.edges))))
             ])
       in
       let eg_verification_run_typ =
@@ -3351,6 +3720,7 @@ let entity_graph : entity_graph_types =
         eg_task_typ;
         eg_task_connection_typ;
         eg_verification_run_typ;
+        eg_goal_verification_review_run_typ;
       })
 
 let goal_typ = entity_graph.eg_goal_typ
@@ -3360,6 +3730,10 @@ let task_as_node = Schema.add_type node_typ task_typ
 let task_connection_typ = entity_graph.eg_task_connection_typ
 let verification_run_typ = entity_graph.eg_verification_run_typ
 let verification_run_as_node = Schema.add_type node_typ verification_run_typ
+let goal_verification_review_run_typ =
+  entity_graph.eg_goal_verification_review_run_typ
+let goal_verification_review_run_as_node =
+  Schema.add_type node_typ goal_verification_review_run_typ
 
 let goal_rollup_typ =
   Schema.obj "GoalRollup"
@@ -3641,14 +4015,6 @@ let keeper_groups_snapshot_typ =
 (* Verification runs & Goal verification runs                                *)
 (* ------------------------------------------------------------------------- *)
 
-type goal_verification_run_completed_view = {
-  gvr_outcome : Goal_verification_run_registry.outcome;
-  gvr_evaluated_verdict : Goal_verification_run_registry.evaluated_verdict option;
-  gvr_evaluator_runtime : string option;
-  gvr_elapsed_seconds : float;
-  gvr_tools : Verification_run_registry.tool_observation list;
-}
-
 type goal_verification_scan_skipped_view = {
   gvs_run_id : string;
   gvs_started_at : float;
@@ -3747,165 +4113,6 @@ let tasks_as_snapshot = Schema.add_type tasks_result_typ tasks_snapshot_typ
 let tasks_as_backlog_unavailable =
   Schema.add_type tasks_result_typ tasks_backlog_unavailable_typ
 
-let goal_verification_review_kind_typ =
-  Schema.enum "GoalVerificationReviewKind"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value (goal_verification_review_kind_name v) ~value:v)
-         all_of_goal_verification_review_kind)
-
-let goal_evaluated_verdict_decision_typ =
-  Schema.enum "GoalEvaluatedVerdictDecision"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value (goal_evaluated_verdict_decision_name v) ~value:v)
-         all_of_goal_evaluated_verdict_decision)
-
-let goal_evaluated_verdict_typ =
-  Schema.obj "GoalEvaluatedVerdict"
-    ~fields:
-      [ Schema.field "decision"
-          ~typ:(Schema.non_null goal_evaluated_verdict_decision_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _
-              (v : Goal_verification_run_registry.evaluated_verdict) ->
-            match v with
-            | Goal_verification_run_registry.Approved _ -> Gevd_approved
-            | Goal_verification_run_registry.Rejected _ -> Gevd_rejected)
-      ; Schema.field "reason"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _
-              (v : Goal_verification_run_registry.evaluated_verdict) ->
-            match v with
-            | Goal_verification_run_registry.Approved { reason }
-            | Goal_verification_run_registry.Rejected { reason } ->
-                reason)
-      ]
-
-let goal_verification_outcome_reviewed_typ =
-  Schema.obj "GoalVerificationOutcomeReviewed"
-    ~fields:
-      [ Schema.field "reviewed"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ () -> true)
-      ]
-
-let goal_verification_outcome_committed_typ =
-  Schema.obj "GoalVerificationOutcomeCommitted"
-    ~fields:
-      [ Schema.field "committed"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ () -> true)
-      ]
-
-let goal_verification_outcome_superseded_typ =
-  string_field_obj "GoalVerificationOutcomeSuperseded" "detail"
-
-let goal_verification_outcome_deferred_typ =
-  string_field_obj "GoalVerificationOutcomeDeferred" "detail"
-
-let goal_verification_outcome_raised_typ =
-  string_field_obj "GoalVerificationOutcomeRaised" "detail"
-
-let goal_verification_outcome_review_cancelled_typ =
-  string_field_obj "GoalVerificationOutcomeReviewCancelled" "detail"
-
-let goal_verification_outcome_typ :
-    (ctx, [ `GoalVerificationOutcome ]) Schema.abstract_typ =
-  Schema.union "GoalVerificationOutcome"
-
-let gvo_as_committed =
-  Schema.add_type goal_verification_outcome_typ
-    goal_verification_outcome_committed_typ
-
-let gvo_as_deferred =
-  Schema.add_type goal_verification_outcome_typ
-    goal_verification_outcome_deferred_typ
-
-let gvo_as_raised =
-  Schema.add_type goal_verification_outcome_typ
-    goal_verification_outcome_raised_typ
-
-let gvo_as_review_cancelled =
-  Schema.add_type goal_verification_outcome_typ
-    goal_verification_outcome_review_cancelled_typ
-
-let gvo_as_reviewed =
-  Schema.add_type goal_verification_outcome_typ
-    goal_verification_outcome_reviewed_typ
-
-let gvo_as_superseded =
-  Schema.add_type goal_verification_outcome_typ
-    goal_verification_outcome_superseded_typ
-
-let wrap_goal_verification_outcome = function
-  | Goal_verification_run_registry.Reviewed -> gvo_as_reviewed ()
-  | Goal_verification_run_registry.Committed -> gvo_as_committed ()
-  | Goal_verification_run_registry.Superseded { detail } ->
-      gvo_as_superseded detail
-  | Goal_verification_run_registry.Deferred { detail } -> gvo_as_deferred detail
-  | Goal_verification_run_registry.Raised { detail } -> gvo_as_raised detail
-  | Goal_verification_run_registry.Review_cancelled { detail } ->
-      gvo_as_review_cancelled detail
-
-let goal_verification_run_running_typ =
-  Schema.obj "GoalVerificationRunRunning"
-    ~fields:
-      [ Schema.field "running"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ () -> true)
-      ]
-
-let goal_verification_run_completed_typ =
-  Schema.obj "GoalVerificationRunCompleted"
-    ~fields:
-      [ Schema.field "outcome"
-          ~typ:(Schema.non_null goal_verification_outcome_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
-            wrap_goal_verification_outcome c.gvr_outcome)
-      ; Schema.field "evaluatedVerdict"
-          ~typ:goal_evaluated_verdict_typ
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
-            c.gvr_evaluated_verdict)
-      ; Schema.field "evaluatorRuntime"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
-            c.gvr_evaluator_runtime)
-      ; Schema.field "elapsedSeconds"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
-            c.gvr_elapsed_seconds)
-      ; Schema.field "tools"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null verification_tool_observation_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
-            c.gvr_tools)
-      ]
-
-let goal_verification_run_state_typ :
-    (ctx, [ `GoalVerificationRunState ]) Schema.abstract_typ =
-  Schema.union "GoalVerificationRunState"
-
-let gvr_state_as_completed =
-  Schema.add_type goal_verification_run_state_typ
-    goal_verification_run_completed_typ
-
-let gvr_state_as_running =
-  Schema.add_type goal_verification_run_state_typ
-    goal_verification_run_running_typ
-
 let goal_verification_scan_skipped_typ =
   Schema.obj "GoalVerificationScanSkipped"
     ~fields:
@@ -3924,78 +4131,6 @@ let goal_verification_scan_skipped_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : goal_verification_scan_skipped_view) ->
             s.gvs_unavailable)
-      ]
-
-let goal_verification_review_run_typ =
-  Schema.obj "GoalVerificationReviewRun"
-    ~fields:
-      [ Schema.field "runId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_verification_run_registry.run) -> r.run_id)
-      ; Schema.field "goalId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_verification_run_registry.run) -> r.goal_id)
-      ; Schema.field "requestId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-            r.request_id)
-      ; Schema.field "criterion"
-          ~typ:(Schema.non_null goal_criterion_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-            r.criterion)
-      ; Schema.field "reviewKind"
-          ~typ:(Schema.non_null goal_verification_review_kind_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-            goal_verification_review_kind_of r.review_kind)
-      ; Schema.field "authorityActor"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-            r.authority_actor)
-      ; Schema.field "startedAt"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-            r.started_at)
-      ; Schema.field "state"
-          ~typ:(Schema.non_null goal_verification_run_state_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-            match r.status with
-            | Goal_verification_run_registry.Running -> gvr_state_as_running ()
-            | Goal_verification_run_registry.Completed
-                { outcome; evaluated_verdict; evaluator_runtime; elapsed_s; tools }
-              ->
-                gvr_state_as_completed
-                  {
-                    gvr_outcome = outcome;
-                    gvr_evaluated_verdict = evaluated_verdict;
-                    gvr_evaluator_runtime = evaluator_runtime;
-                    gvr_elapsed_seconds = elapsed_s;
-                    gvr_tools = tools;
-                  })
-      ; Schema.io_field "goal"
-          ~typ:goal_typ
-          ~args:Arg.[]
-          ~resolve:(fun info (r : Goal_verification_run_registry.run) ->
-            match
-              authorize_entry info.ctx ~parent:"Node"
-                ~field:(node_type_name Goal_node)
-            with
-            | Error msg -> Error msg
-            | Ok live ->
-                (match consume_entity_edge_budget live 1 with
-                 | Error msg -> Error msg
-                 | Ok () ->
-                     (match load_goals_memoized live with
-                      | Error unavailable ->
-                          Error (Goal_store.unavailable_to_string unavailable)
-                      | Ok mg -> Ok (StringMap.find_opt r.goal_id mg.mg_by_id))))
       ]
 
 let goal_verification_row_typ :
@@ -6308,7 +6443,11 @@ let schema : ctx Schema.schema =
                                         StringMap.find_opt name kg.mkg_named
                                     | None -> kg.mkg_ungrouped
                                   in
-                                  Ok (Option.map keeper_group_as_node found))))))
+                                  Ok (Option.map keeper_group_as_node found))
+                         | Goal_verification_review_run_node ->
+                             Ok
+                               (Option.map goal_verification_review_run_as_node
+                                  (retained_review_run live ~run_id:domain_id))))))
     ; Schema.io_field "planning"
         ~typ:(Schema.non_null planning_result_typ)
         ~args:Arg.[]
@@ -6392,7 +6531,7 @@ let schema : ctx Schema.schema =
               Ok
                 {
                   gvr_generated_at = Masc_domain.now_iso ();
-                  gvr_rows = load_goal_verification_runs_memoized live;
+                  gvr_rows = (load_goal_verification_runs_memoized live).mgvr_rows;
                 })
     ; Schema.io_field "runtimeObservables"
         ~typ:(Schema.non_null runtime_observables_snapshot_typ)

@@ -1,0 +1,392 @@
+(** A proof verdict names the Goal review run that produced it, and a Goal
+    pages through its own review runs. Both read the process-wide
+    [Goal_verification_run_registry.global ()] that GraphQL reads, so every
+    run id here is unique, and every [started_at] outside the retention test is
+    newer than the runs that test pushes out. *)
+
+module Graphql_api = Masc.Graphql_api
+module Workspace = Masc.Workspace
+module Gvrr = Masc.Goal_verification_run_registry
+
+let temp_dir () =
+  let dir = Filename.temp_file "test_graphql_goal_run_links_" "" in
+  Unix.unlink dir;
+  Unix.mkdir dir 0o755;
+  dir
+
+let cleanup_dir dir =
+  let rec rm path =
+    if Sys.file_exists path then
+      if Sys.is_directory path then begin
+        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
+        Unix.rmdir path
+      end
+      else Unix.unlink path
+  in
+  try rm dir with _ -> ()
+
+let with_workspace f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () ->
+      Graphql_api.invalidate_planning_cache ~base_path ();
+      Graphql_api.invalidate_harness_health_cache ~base_path ();
+      cleanup_dir base_path)
+    (fun () ->
+      let config = Workspace_utils.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None);
+      f ~config)
+
+let ok_or_fail label = function
+  | Ok v -> v
+  | Error msg -> Alcotest.failf "%s: %s" label msg
+
+(* A GET-style read: no mutations, HTTP 200, and no GraphQL errors. *)
+let exec_ok ~config query =
+  let response =
+    Graphql_api.handle_query ~config ~allow_mutations:false ~query ()
+  in
+  (match response.status with
+   | `OK -> ()
+   | `Bad_request ->
+       Alcotest.failf "expected HTTP 200 OK, got 400: %s" response.body);
+  let json = Yojson.Safe.from_string response.body in
+  (match Yojson.Safe.Util.member "errors" json with
+   | `Null -> ()
+   | errors ->
+       Alcotest.failf "unexpected GraphQL errors: %s"
+         (Yojson.Safe.to_string errors));
+  json
+
+let recorded_at = "2026-12-09T00:00:00Z"
+
+let make_goal id : Goal_store.goal =
+  {
+    id;
+    criterion_revision = "rev-" ^ id;
+    title = "Goal " ^ id;
+    measure =
+      Goal_measure.done_when
+        ~condition:(ok_or_fail "condition" (Goal_measure.make_label "Run linked"));
+    procedure = "Read the verdict and its run";
+    due_date = None;
+    priority = 1;
+    phase = Goal_phase.Executing;
+    last_review_note = None;
+    last_review_at = None;
+    created_at = recorded_at;
+    updated_at = recorded_at;
+  }
+
+let write_goals config goals =
+  Goal_store.write_state config
+    { version = 4; updated_at = recorded_at; goals; pending_events = [] }
+
+let register_running ~run_id ~(goal : Goal_store.goal) ~started_at =
+  Gvrr.register_running (Gvrr.global ()) ~run_id ~goal_id:goal.id
+    ~request_id:("request-" ^ run_id)
+    ~criterion:(Goal_store.criterion_of_goal goal)
+    ~review_kind:Gvrr.Proof ~authority_actor:"goal-verifier" ~started_at
+
+let register_completed ~run_id ~goal ~started_at =
+  register_running ~run_id ~goal ~started_at;
+  Gvrr.mark_completed (Gvrr.global ()) ~run_id ~outcome:Gvrr.Committed
+    ~evaluated_verdict:(Some (Gvrr.Approved { reason = "evidence holds" }))
+    ~tools:[] ~elapsed_s:1.0 ()
+
+let record_skipped_scan ~run_id ~started_at =
+  Gvrr.record_scan_skipped (Gvrr.global ()) ~run_id ~started_at
+    ~unavailable:
+      {
+        Goal_store.file = "goals.json";
+        reason =
+          Goal_store.Schema_rejected { field = "status"; detail = "forbidden" };
+        mirror =
+          Goal_store.Mirror_decodes { goal_count = 1; updated_at = recorded_at };
+        reset_step = Goal_store.Repair_field "status";
+      }
+
+(* A proven verdict on the Goal's current criterion, naming
+   [verification_run_id] the way the verifier host names its own run. *)
+let record_proven config (goal : Goal_store.goal) ~verification_run_id =
+  let criterion = Goal_store.criterion_of_goal goal in
+  let request_id =
+    match
+      Goal_verification.mark_proof_pending config ~goal_id:goal.id ~criterion
+    with
+    | Ok
+        {
+          Goal_verification.completion =
+            Goal_verification.Proof_pending { request_id; _ };
+          _;
+        } ->
+        request_id
+    | Ok _ -> Alcotest.fail "proof request is not pending"
+    | Error detail -> Alcotest.fail detail
+  in
+  let verdict : Goal_verification.verdict =
+    {
+      outcome = Goal_verification.Proven;
+      request_id;
+      criterion;
+      verification_run_id;
+      authority = Masc_domain.System_llm_agent { agent_run_id = "goal-verifier" };
+      evidence = "fixture evidence";
+      recorded_at;
+    }
+  in
+  match Goal_verification.record_proof_verdict config ~goal_id:goal.id verdict with
+  | Ok _ -> ()
+  | Error detail -> Alcotest.fail detail
+
+let goal_gid (goal : Goal_store.goal) =
+  Graphql_api.encode_global_id Graphql_api.Goal_node goal.id
+
+let run_gid run_id =
+  Graphql_api.encode_global_id Graphql_api.Goal_verification_review_run_node
+    run_id
+
+let newer_runs_base = 1_800_000_000.0
+
+let test_review_run_round_trips_through_node () =
+  with_workspace @@ fun ~config ->
+  let goal = make_goal "gvl-node-goal" in
+  write_goals config [ goal ];
+  register_completed ~run_id:"gvl-node-run" ~goal
+    ~started_at:(newer_runs_base +. 1.0);
+  record_skipped_scan ~run_id:"gvl-node-skipped"
+    ~started_at:(newer_runs_base +. 2.0);
+  let query =
+    Printf.sprintf
+      {|{
+          run: node(id: "%s") {
+            __typename
+            id
+            ... on GoalVerificationReviewRun { runId goalId goal { goalId } }
+          }
+          skipped: node(id: "%s") { id }
+          missing: node(id: "%s") { id }
+        }|}
+      (run_gid "gvl-node-run") (run_gid "gvl-node-skipped")
+      (run_gid "gvl-node-never-registered")
+  in
+  let open Yojson.Safe.Util in
+  let data = exec_ok ~config query |> member "data" in
+  let run = data |> member "run" in
+  Alcotest.(check string)
+    "typename" "GoalVerificationReviewRun"
+    (run |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "the refetched id is the id asked for" (run_gid "gvl-node-run")
+    (run |> member "id" |> to_string);
+  Alcotest.(check string)
+    "runId keeps the raw id" "gvl-node-run"
+    (run |> member "runId" |> to_string);
+  Alcotest.(check string)
+    "goal edge" goal.id
+    (run |> member "goal" |> member "goalId" |> to_string);
+  Alcotest.(check bool)
+    "a skipped scan is not a review run" true
+    ((data |> member "skipped") = `Null);
+  Alcotest.(check bool)
+    "an unknown run id" true
+    ((data |> member "missing") = `Null)
+
+let connection_query ~(goal : Goal_store.goal) ~args =
+  Printf.sprintf
+    {|{
+        node(id: "%s") {
+          ... on Goal {
+            verificationRuns%s {
+              totalCount
+              edges { cursor node { id runId goalId } }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        }
+      }|}
+    (goal_gid goal) args
+
+let read_connection ~config ~goal ~args =
+  let open Yojson.Safe.Util in
+  exec_ok ~config (connection_query ~goal ~args)
+  |> member "data" |> member "node" |> member "verificationRuns"
+
+let edge_run_ids connection =
+  let open Yojson.Safe.Util in
+  connection |> member "edges" |> to_list
+  |> List.map (fun edge -> edge |> member "node" |> member "runId" |> to_string)
+
+let test_goal_pages_through_only_its_own_review_runs () =
+  with_workspace @@ fun ~config ->
+  let goal_a = make_goal "gvl-page-goal-a" in
+  let goal_b = make_goal "gvl-page-goal-b" in
+  write_goals config [ goal_a; goal_b ];
+  register_completed ~run_id:"gvl-page-a1" ~goal:goal_a
+    ~started_at:(newer_runs_base +. 10.0);
+  register_completed ~run_id:"gvl-page-a2" ~goal:goal_a
+    ~started_at:(newer_runs_base +. 11.0);
+  (* Same start: the larger run id comes first. *)
+  register_completed ~run_id:"gvl-page-a3a" ~goal:goal_a
+    ~started_at:(newer_runs_base +. 12.0);
+  register_running ~run_id:"gvl-page-a3b" ~goal:goal_a
+    ~started_at:(newer_runs_base +. 12.0);
+  register_completed ~run_id:"gvl-page-b1" ~goal:goal_b
+    ~started_at:(newer_runs_base +. 13.0);
+  record_skipped_scan ~run_id:"gvl-page-skipped"
+    ~started_at:(newer_runs_base +. 14.0);
+  let open Yojson.Safe.Util in
+  let first_page = read_connection ~config ~goal:goal_a ~args:"(first: 2)" in
+  Alcotest.(check (list string))
+    "newest first, ties by run id" [ "gvl-page-a3b"; "gvl-page-a3a" ]
+    (edge_run_ids first_page);
+  Alcotest.(check int)
+    "totalCount counts only this Goal's runs" 4
+    (first_page |> member "totalCount" |> to_int);
+  Alcotest.(check bool)
+    "first page has a next page" true
+    (first_page |> member "pageInfo" |> member "hasNextPage" |> to_bool);
+  let after =
+    first_page |> member "pageInfo" |> member "endCursor" |> to_string
+  in
+  let second_page =
+    read_connection ~config ~goal:goal_a
+      ~args:(Printf.sprintf "(first: 2, after: \"%s\")" after)
+  in
+  Alcotest.(check (list string))
+    "second page continues after the cursor" [ "gvl-page-a2"; "gvl-page-a1" ]
+    (edge_run_ids second_page);
+  Alcotest.(check bool)
+    "second page is the last" false
+    (second_page |> member "pageInfo" |> member "hasNextPage" |> to_bool);
+  let every_node_id =
+    first_page |> member "edges" |> to_list
+    |> List.map (fun edge -> edge |> member "node" |> member "id" |> to_string)
+  in
+  Alcotest.(check (list string))
+    "edge nodes carry their global ids"
+    [ run_gid "gvl-page-a3b"; run_gid "gvl-page-a3a" ]
+    every_node_id;
+  let other_goal = read_connection ~config ~goal:goal_b ~args:"" in
+  Alcotest.(check (list string))
+    "the other Goal sees only its own run" [ "gvl-page-b1" ]
+    (edge_run_ids other_goal)
+
+let verdict_query (goal : Goal_store.goal) =
+  Printf.sprintf
+    {|{
+        node(id: "%s") {
+          ... on Goal {
+            verification {
+              ... on GoalVerificationRecord {
+                completion {
+                  __typename
+                  ... on GoalProofProven {
+                    verdict {
+                      verificationRunId
+                      verificationRun { id runId goalId }
+                    }
+                  }
+                }
+              }
+            }
+            verificationRuns { totalCount edges { node { runId } } }
+          }
+        }
+      }|}
+    (goal_gid goal)
+
+let test_proof_verdict_links_to_its_review_run () =
+  with_workspace @@ fun ~config ->
+  let goal = make_goal "gvl-link-goal" in
+  write_goals config [ goal ];
+  register_completed ~run_id:"gvl-link-run" ~goal
+    ~started_at:(newer_runs_base +. 20.0);
+  record_proven config goal ~verification_run_id:"gvl-link-run";
+  let loads = ref 0 in
+  let response =
+    Graphql_api.For_testing.with_memo_load_observer
+      (fun label ->
+        if String.equal label "goal_verification_runs" then incr loads)
+      (fun () -> exec_ok ~config (verdict_query goal))
+  in
+  let open Yojson.Safe.Util in
+  let goal_json = response |> member "data" |> member "node" in
+  let completion = goal_json |> member "verification" |> member "completion" in
+  Alcotest.(check string)
+    "proven" "GoalProofProven"
+    (completion |> member "__typename" |> to_string);
+  let verdict = completion |> member "verdict" in
+  Alcotest.(check string)
+    "the verdict keeps its run id" "gvl-link-run"
+    (verdict |> member "verificationRunId" |> to_string);
+  let run = verdict |> member "verificationRun" in
+  Alcotest.(check string)
+    "the verdict reaches its run" "gvl-link-run"
+    (run |> member "runId" |> to_string);
+  Alcotest.(check string)
+    "the run's global id" (run_gid "gvl-link-run")
+    (run |> member "id" |> to_string);
+  Alcotest.(check string)
+    "the run belongs to the Goal" goal.id
+    (run |> member "goalId" |> to_string);
+  Alcotest.(check (list string))
+    "the same run is in the Goal's connection" [ "gvl-link-run" ]
+    (edge_run_ids (goal_json |> member "verificationRuns"));
+  Alcotest.(check int)
+    "the verdict edge and the connection read the registry once" 1 !loads
+
+(* The registry keeps the newest [max_completed_retained] completed review
+   runs across every Goal. Runs started after the victim push it out. *)
+let test_verdict_run_after_retention_is_null () =
+  with_workspace @@ fun ~config ->
+  let goal = make_goal "gvl-retired-goal" in
+  let filler_goal = make_goal "gvl-retired-filler-goal" in
+  write_goals config [ goal; filler_goal ];
+  let older_runs_base = 1_000_000_000.0 in
+  register_completed ~run_id:"gvl-retired-run" ~goal ~started_at:older_runs_base;
+  record_proven config goal ~verification_run_id:"gvl-retired-run";
+  for i = 1 to Gvrr.max_completed_retained do
+    register_completed
+      ~run_id:(Printf.sprintf "gvl-retired-filler-%03d" i)
+      ~goal:filler_goal
+      ~started_at:(older_runs_base +. float_of_int i)
+  done;
+  Alcotest.(check bool)
+    "the registry no longer holds the run" true
+    (Option.is_none (Gvrr.get (Gvrr.global ()) ~run_id:"gvl-retired-run"));
+  let open Yojson.Safe.Util in
+  let goal_json =
+    exec_ok ~config (verdict_query goal) |> member "data" |> member "node"
+  in
+  let verdict =
+    goal_json |> member "verification" |> member "completion"
+    |> member "verdict"
+  in
+  Alcotest.(check string)
+    "the verdict still names its run" "gvl-retired-run"
+    (verdict |> member "verificationRunId" |> to_string);
+  Alcotest.(check bool)
+    "the run edge reads null" true
+    ((verdict |> member "verificationRun") = `Null);
+  Alcotest.(check int)
+    "the Goal has no retained run" 0
+    (goal_json |> member "verificationRuns" |> member "totalCount" |> to_int)
+
+let () =
+  Alcotest.run "graphql_goal_verification_run_links"
+    [
+      ( "goal_verification_run_links",
+        [
+          Alcotest.test_case "a review run round-trips through node(id:)" `Quick
+            test_review_run_round_trips_through_node;
+          Alcotest.test_case "a Goal pages through only its own review runs"
+            `Quick test_goal_pages_through_only_its_own_review_runs;
+          Alcotest.test_case "a proof verdict links to its review run" `Quick
+            test_proof_verdict_links_to_its_review_run;
+          Alcotest.test_case "a verdict whose run left retention reads null"
+            `Quick test_verdict_run_after_retention_is_null;
+        ] );
+    ]

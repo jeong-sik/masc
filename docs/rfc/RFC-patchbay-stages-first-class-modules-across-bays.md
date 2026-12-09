@@ -393,12 +393,17 @@ modules = ["keeper:na"]
 - `Patchbay_producer.produces : out_jack -> bool` 은 생성자마다 내는 사실에서 끌어낸다. 손으로 쓴 두 번째 목록은 두지 않는다.
 - 시험은 두 방향을 본다. 관찰자가 내는 봉투의 잭은 모두 `produces` 이다. `produces` 인 잭은 모두 어떤 생성자가 낸다.
 - `Query.patchbay` 의 잭 목록은 `produced` 를 함께 내린다. 케이블은 출발 잭의 같은 값을 `fromJackProduced` 로 내린다. 화면과 연결 검사는 이 값을 읽는다.
-  - 두 값은 `Patchbay_jack_rings.can_ring` 하나가 정한다. 잭이 울리는 길은 셋이다.
+  - 두 값은 `Patchbay_jack_rings.can_ring` 하나가 정한다. 잭이 울리는 길은 넷이다.
     - 관찰자가 그 잭이 듣는 사건을 낸다(`produces`).
-    - 엔진이 스스로 낸다. Keeper·그룹의 `out.stalled` 가 듣는 막힘 알림, Join·Gate 의 `out.fire`, Switch 의 `out.branch:<name>` 이다.
+    - 엔진의 sample-hold 가 케이블을 막고, Keeper·그룹의 `out.stalled` 가 듣는 막힘 알림을 낸다.
+    - utility 가 그 패치의 케이블이 가져온 것을 넘긴다. Join·Gate 의 `out.fire`, Switch 의 `out.branch:<name>` 이다.
+      - Gate·Switch 는 `in.trigger` 에 울리는 케이블이 하나 있어야 울린다. Join 은 슬롯이 하나 이상이고 슬롯마다 울리는 케이블이 있어야 울린다.
+      - 상수만으로 닫히는 조건(`gate = "false"` 등)의 Gate 는 울리지 않는다. 그런 조건의 케이블은 아무것도 나르지 않는다.
+      - 패치 안의 답은 가장 작은 답이다. 모두 「안 울림」에서 시작해, 울리는 케이블이 닿는 잭만 「울림」으로 바꾸고, 바뀌는 것이 없을 때 멈춘다. 서로만 먹이는 utility 고리는 울리지 않는다.
     - 서버가 돌리는 Add-on 이 그 출력의 커밋을 알리거나 동작을 받는다. 선언이 있고 켜져 있어야 하고, 읽는 사람이 그 Add-on 을 볼 수 있어야 한다. 설치 정보는 부르는 쪽이 인자로 넘긴다.
       - 런타임은 패키지의 출력(`outputs`)만 알리고 exact output 은 알리지 않는다.
-      - 동작 완료의 id 는 `in.act` 케이블이 보낸 값이다. 그래서 동작 도구(`action_tool`)가 있는 Add-on 이면 어느 id 든 울릴 수 있다.
+      - 동작 완료의 id 는 `in.act` 케이블이 보낸 값이다. 동작 도구(`action_tool`)가 없는 Add-on 은 동작을 모두 거절한다.
+      - 패치 안의 `out.action_completed:<id>` 는 같은 패치에 그 Add-on 의 `in.act:<id>` 로 울리는 케이블이 있어야 울린다. 패치 밖에 내놓은 잭은 동작 도구만 있으면 울린다.
   - 패치의 utility 마다 `outJacks` 를 내린다. utility 잭은 그 패치가 선언한 utility 와 Switch 갈래만 울린다.
 
 ### 7.3 Goal 잭과 Goal 원장 생산자

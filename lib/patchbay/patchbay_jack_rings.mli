@@ -3,14 +3,16 @@
     starts from ([PatchbayCable.fromJackProduced])
     ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.2).
 
-    A jack rings in one of three ways.
+    A jack rings in one of four ways.
     - An observer publishes an event the jack hears
       ({!Patchbay_producer.produces}).
-    - The engine sends a signal of its own on it: the stall notice a Keeper's
-      or a group's [out.stalled] hears, and what a Join, a Gate or a Switch
-      passes on [out.fire] or [out.branch:<name>].
+    - The engine's sample-hold stalls a cable and sends the stall notice a
+      Keeper's or a group's [out.stalled] hears.
+    - A Join, a Gate or a Switch passes on what a cable of its patch brings
+      it, on [out.fire] or [out.branch:<name>].
     - An add-on's observer publishes it, and only for an add-on the server
-      runs that announces the output or takes actions.
+      runs that announces the output or takes actions. Inside a patch an
+      action completes only when a cable of that patch asks for it.
 
     A jack the cable grammar refuses does not ring. *)
 
@@ -31,9 +33,11 @@ type installed_addon = {
 (** Where the events of a jack would come from. *)
 type source =
   | Observer  (** A {!Patchbay_producer.t} constructor. *)
-  | Engine  (** The engine: a stall notice or a utility's output. *)
+  | Stall_notice  (** The engine's stall notice, on [out.stalled]. *)
+  | Utility_output  (** What a utility passes on: [out.fire], a branch. *)
   | Addon_output of string  (** The add-on's observer, for this output. *)
-  | Addon_action  (** The add-on's observer, for an action it completed. *)
+  | Addon_action of string
+      (** The add-on's observer, for the action with this id. *)
   | Addon_any  (** The add-on's observer, for any output or action. *)
 
 val source : Patchbay_first_class.out_jack -> source
@@ -41,17 +45,34 @@ val source : Patchbay_first_class.out_jack -> source
     until it names its source. [out.all] is {!Addon_any} on an add-on and
     {!Observer} on any other module. *)
 
+(** Where the jack is asked about. *)
+type place =
+  | Outside_patch
+      (** An offered jack no patch holds yet. No utility is declared there,
+          and an add-on's action completes whenever the add-on acts. *)
+  | In_patch of {
+      utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
+      cables : Patchbay_signal.cable list;
+    }  (** The utilities and cables of the patch the jack is in. *)
+
 val can_ring :
-  installed:installed_addon list ->
-  utilities:(Patchbay_first_class.slug * Patchbay_first_class.utility_kind) list ->
-  Patchbay_first_class.out_jack ->
-  bool
-(** [true] when [jack] passes {!Patchbay_first_class.validate_out_jack} with
-    [utilities] and its {!source} can send. [utilities] are those of the
-    patch the jack is in, so a utility jack must name a declared utility and
-    a Switch branch a declared branch; a jack outside a patch passes [[]].
+  installed:installed_addon list -> place -> Patchbay_first_class.out_jack -> bool
+(** [true] when the jack passes {!Patchbay_first_class.validate_out_jack}
+    with the place's utilities and its {!source} can send.
     - {!Observer}: {!Patchbay_producer.produces}.
-    - {!Engine}: always.
+    - {!Stall_notice}: always.
+    - {!Utility_output}: a cable of the patch that rings brings the utility
+      something. A Gate or a Switch needs one on [in.trigger]; a Join needs
+      one on each of its slots and at least one slot. A Gate whose condition
+      is shut by its constants never fires, and a cable whose gate is shut
+      by its constants carries nothing.
     - An add-on source: {!Patchbay_producer.produces}, and an [installed]
       add-on with the jack's run id and installation id announces the
-      output, takes actions, or for {!Addon_any} does either. *)
+      output or takes actions. In a patch, [out.action_completed:<id>] also
+      needs a cable of the patch that rings into the add-on's [in.act:<id>],
+      and {!Addon_any} counts the add-on's actions only then.
+
+    The patch's answers are the least ones: everything starts silent and a
+    jack rings once a cable that rings reaches it, so utilities that only
+    feed one another stay silent. Apply [can_ring] to a place once and ask
+    it about every jack there: the patch is walked once per application. *)

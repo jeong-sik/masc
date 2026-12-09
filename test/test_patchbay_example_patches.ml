@@ -1,7 +1,7 @@
 (* The example patches under docs/examples/patches are the first thing a person
    copies into the rack. The dashboard test reads them with its own copy of the
    server's rules. This test reads them with the server's own parser and the
-   server's table of what rings a jack.
+   server's answer to whether a jack rings ([Patchbay_jack_rings.can_ring]).
 
    The office scenarios under fixtures/patchbay_scenarios are patches written
    for work that people do in an office: a complaint, a document that needs
@@ -58,37 +58,64 @@ let test_a_patch_written_out_and_read_back_is_the_same_patch dir () =
             true (reparsed = doc))
     (patch_names dir)
 
-(* A utility (join, gate, switch) fires from inside the engine, so the table of
-   event producers has no entry for it. Every other module is an event source.
-   Each constructor is named so that a new kind of module has to say which of
-   the two it is. *)
-let is_event_source (addr : FC.module_addr) =
+(* The add-on a module address names, if it names one. *)
+let addon_named (addr : FC.module_addr) =
   match addr with
-  | FC.Mod_utility _ -> false
+  | FC.Mod_addon { run_id; installation_id } -> Some (run_id, installation_id)
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
   | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-  | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
-  | FC.Mod_candle ->
-      true
+  | FC.Mod_connector _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
+  | FC.Mod_utility _ ->
+      None
 
-(* [stalled] is raised by the engine when a delivery makes no progress
-   ([Patchbay_engine.route_envelope ~stalled_only]), not by a producer, so the
-   producer table has no entry for it either. *)
-let rung_by_the_engine (jack : FC.out_jack) =
-  (not (is_event_source jack.FC.owner))
-  || FC.equal_out_port jack.FC.port FC.Out_stalled
+(* An example names add-ons that a person installs before using it. Each
+   add-on the patch names is taken as installed the way the patch expects:
+   announcing every output a cable of the patch starts from, and taking
+   actions. What is left to decide whether a cable rings is the patch's own
+   wiring: its observers, its utilities and what feeds them. *)
+let addons_the_patch_expects (doc : Toml.patch_doc) :
+    Patchbay_jack_rings.installed_addon list =
+  let cables = doc.Toml.cables in
+  List.concat_map
+    (fun (cable : Patchbay_signal.cable) ->
+      List.filter_map addon_named [ cable.from_jack.FC.owner; cable.to_jack.FC.target ])
+    cables
+  |> List.sort_uniq compare
+  |> List.map (fun (run_id, installation_id) ->
+         let outputs =
+           List.filter_map
+             (fun (cable : Patchbay_signal.cable) ->
+               if
+                 addon_named cable.from_jack.FC.owner
+                 = Some (run_id, installation_id)
+               then
+                 match Patchbay_jack_rings.source cable.from_jack with
+                 | Patchbay_jack_rings.Addon_output output_id -> Some output_id
+                 | Patchbay_jack_rings.Observer
+                 | Patchbay_jack_rings.Stall_notice
+                 | Patchbay_jack_rings.Utility_output
+                 | Patchbay_jack_rings.Addon_action _
+                 | Patchbay_jack_rings.Addon_any ->
+                     None
+               else None)
+             cables
+         in
+         { Patchbay_jack_rings.run_id; installation_id; outputs; acts = true })
 
 let test_every_cable_starts_from_a_jack_something_rings dir () =
   let silent =
     List.concat_map
       (fun name ->
         let doc = parse_patch dir name in
+        let rings =
+          Patchbay_jack_rings.can_ring
+            ~installed:(addons_the_patch_expects doc)
+            (Patchbay_jack_rings.In_patch
+               { utilities = doc.Toml.utilities; cables = doc.Toml.cables })
+        in
         List.filter_map
           (fun (cable : Patchbay_signal.cable) ->
-            if
-              rung_by_the_engine cable.from_jack
-              || Patchbay_producer.produces cable.from_jack
-            then None
+            if rings cable.from_jack then None
             else
               Some
                 (Printf.sprintf "%s: cable %s starts from %s" name cable.id

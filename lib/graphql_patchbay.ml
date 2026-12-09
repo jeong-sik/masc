@@ -791,20 +791,24 @@ let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
 
 (* An offered jack is one a saved cable may name: each is built and checked by
    the grammar the save path uses, so a module or port that grammar refuses is
-   not offered. [produced] is [Patchbay_jack_rings.can_ring], the answer a
-   cable from the same jack gives. [installed] holds the add-ons the server
-   runs that the reader may see; [utilities] the utilities of the patch the
-   jack is in, [[]] for a jack outside a patch. *)
-let offered_out_jack_view ~installed ~utilities owner port =
+   not offered. [rings] is [Patchbay_jack_rings.can_ring] applied to the
+   place the jack is in, the answer a cable from the same jack gives there.
+   [utilities] are the utilities of the patch the jack is in, [[]] for a jack
+   outside a patch. *)
+let offered_out_jack_view ~utilities ~rings owner port =
   let jack_val = { Patchbay_first_class.owner; port } in
   match Patchbay_first_class.validate_out_jack ~utilities jack_val with
   | Ok () ->
       Some
         {
           jack = Patchbay_first_class.out_jack_to_string jack_val;
-          produced = Patchbay_jack_rings.can_ring ~installed ~utilities jack_val;
+          produced = rings jack_val;
         }
   | Error _ -> None
+
+(* How a jack outside any patch rings, for the add-ons in [installed]. *)
+let rings_outside_patch ~installed =
+  Patchbay_jack_rings.can_ring ~installed Patchbay_jack_rings.Outside_patch
 
 let static_out_ports =
   [
@@ -847,9 +851,9 @@ let static_out_ports =
     Patchbay_first_class.Out_all;
   ]
 
-let offered_out_jacks_of_owner ~installed owner =
+let offered_out_jacks_of_owner ~rings owner =
   List.filter_map
-    (offered_out_jack_view ~installed ~utilities:[] owner)
+    (offered_out_jack_view ~utilities:[] ~rings owner)
     static_out_ports
 
 let project_group ~base_path ~state ~member_names
@@ -878,7 +882,8 @@ let project_group ~base_path ~state ~member_names
     inbox_items;
     group_out_jacks =
       (* A group's ports name no add-on, so no installation decides them. *)
-      offered_out_jacks_of_owner ~installed:[]
+      offered_out_jacks_of_owner
+        ~rings:(rings_outside_patch ~installed:[])
         (Patchbay_first_class.Mod_group group.id);
   }
 
@@ -995,9 +1000,15 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
         (utility_slug, Patchbay_signal.utility_kind_of_spec spec))
       doc.utilities
   in
+  (* One walk of this patch's cables answers every jack in it. *)
+  let rings =
+    Patchbay_jack_rings.can_ring ~installed
+      (Patchbay_jack_rings.In_patch
+         { utilities = doc.utilities; cables = doc.cables })
+  in
   let utility_out_jacks utility_slug ports =
     List.filter_map
-      (offered_out_jack_view ~installed ~utilities:utility_pairs
+      (offered_out_jack_view ~utilities:utility_pairs ~rings
          (Patchbay_first_class.Mod_utility utility_slug))
       ports
   in
@@ -1097,9 +1108,7 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
         {
           cable_view_id = cable.id;
           from_jack = Patchbay_first_class.out_jack_to_string cable.from_jack;
-          from_jack_produced =
-            Patchbay_jack_rings.can_ring ~installed ~utilities:utility_pairs
-              cable.from_jack;
+          from_jack_produced = rings cable.from_jack;
           to_jack = Patchbay_first_class.in_jack_to_string cable.to_jack;
           cable_wake = wake_mode_of cable.wake;
           when_filter = Patchbay_toml.filter_to_string cable.filter;
@@ -1215,7 +1224,7 @@ let offered_in_jack target port =
   | Ok () -> Some (Patchbay_first_class.in_jack_to_string jack)
   | Error _ -> None
 
-let load_available_tools ~installed : tool_port_view list =
+let load_available_tools ~rings : tool_port_view list =
   let names =
     List.fold_left
       (fun acc name ->
@@ -1229,7 +1238,7 @@ let load_available_tools ~installed : tool_port_view list =
     (fun tool_name ->
       let owner = Patchbay_first_class.Mod_tool tool_name in
       match
-        List.filter_map (offered_out_jack_view ~installed ~utilities:[] owner)
+        List.filter_map (offered_out_jack_view ~utilities:[] ~rings owner)
           [
             Patchbay_first_class.Out_tool_called;
             Patchbay_first_class.Out_tool_succeeded;
@@ -1270,18 +1279,26 @@ let declared_actions (decl : Lane_addon_config.declaration) =
   |> List.filter (fun s -> not (String.equal (String.trim s) ""))
   |> List.sort_uniq String.compare
 
-(* The add-ons the server runs that the reader may see: an enabled
-   declaration the reader's access lets it read. A disabled one has no worker
-   and refuses its actions, so its jacks do not ring. Narrowing to the reader
-   keeps a draft from asking whether an add-on it cannot see is installed.
-   [outputs] are those whose commits the runtime announces, the package's
-   outputs and not its exact outputs ([Lane_addon_runtime]
-   [notify_observation_committed]); [acts] is whether the package names an
-   action tool, without which every act is refused. *)
-let installed_addons ~(access : Lane_addon_sources.access) declarations :
+(* The declarations the reader's access lets it read, narrowed once for a
+   request. The add-ons the reader is told about and the ones that ring for
+   it come from the same value. *)
+type visible_declarations =
+  | Visible of Lane_addon_config.declaration list
+
+let visible_declarations ~(access : Lane_addon_sources.access) declarations =
+  Visible (Lane_addon_runtime.filter_visible_declarations ~access declarations)
+
+(* The add-ons the server runs that the reader may see: an enabled visible
+   declaration. A disabled one has no worker and refuses its actions, so its
+   jacks do not ring. Narrowing to the reader keeps a draft from asking
+   whether an add-on it cannot see is installed. [outputs] are those whose
+   commits the runtime announces, the package's outputs and not its exact
+   outputs ([Lane_addon_runtime] [notify_observation_committed]); [acts] is
+   whether the package names an action tool, without which every act is
+   refused. *)
+let installed_addons (Visible declarations) :
     Patchbay_jack_rings.installed_addon list =
   declarations
-  |> Lane_addon_runtime.filter_visible_declarations ~access
   |> List.filter_map (fun (decl : Lane_addon_config.declaration) ->
          if decl.enabled then
            Some
@@ -1296,15 +1313,16 @@ let installed_addons ~(access : Lane_addon_sources.access) declarations :
              }
          else None)
 
+(* Each call reads the declaration directory again: a mutation answers from
+   the declarations as they are when it runs. *)
 let installed_addons_of_config ~access (config : Workspace_utils.config) =
-  installed_addons ~access
-    (load_addon_declarations ~base_path:config.base_path
-       ~config_root:(config_root_of config))
+  installed_addons
+    (visible_declarations ~access
+       (load_addon_declarations ~base_path:config.base_path
+          ~config_root:(config_root_of config)))
 
-let addon_port_views ~installed ~(access : Lane_addon_sources.access)
-    declarations : addon_port_view list =
+let addon_port_views ~rings (Visible declarations) : addon_port_view list =
   declarations
-  |> Lane_addon_runtime.filter_visible_declarations ~access
   |> List.map (fun (decl : Lane_addon_config.declaration) ->
          let outputs = declared_outputs decl in
          let actions = declared_actions decl in
@@ -1321,7 +1339,7 @@ let addon_port_views ~installed ~(access : Lane_addon_sources.access)
          in
          let addon_out_jacks =
            List.filter_map
-             (offered_out_jack_view ~installed ~utilities:[] owner)
+             (offered_out_jack_view ~utilities:[] ~rings owner)
              (List.map
                 (fun output_id -> Patchbay_first_class.Out_addon_output output_id)
                 outputs
@@ -1630,8 +1648,12 @@ let load_snapshot ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) : snapshot_view =
   let base_path = config.base_path in
   let config_root = config_root_of config in
-  let addon_declarations = load_addon_declarations ~base_path ~config_root in
-  let installed = installed_addons ~access addon_declarations in
+  let visible =
+    visible_declarations ~access
+      (load_addon_declarations ~base_path ~config_root)
+  in
+  let installed = installed_addons visible in
+  let rings = rings_outside_patch ~installed in
   let state, state_load = load_engine_state ~config_root in
   let goal_producer = Patchbay_goal_producer.stopped ~config in
   let state_index = index_engine_state state in
@@ -1850,10 +1872,8 @@ let load_snapshot ~(config : Workspace_utils.config)
       linked_goal_ids = StringSet.elements linked_goal_ids;
     }
   in
-  let available_tools = load_available_tools ~installed in
-  let available_addons =
-    addon_port_views ~installed ~access addon_declarations
-  in
+  let available_tools = load_available_tools ~rings in
+  let available_addons = addon_port_views ~rings visible in
   let static_owners =
     [
       Patchbay_first_class.Mod_tasks;
@@ -1883,7 +1903,7 @@ let load_snapshot ~(config : Workspace_utils.config)
         loaded_goals
   in
   let out_jacks =
-    List.concat_map (offered_out_jacks_of_owner ~installed) static_owners
+    List.concat_map (offered_out_jacks_of_owner ~rings) static_owners
     @ List.concat_map (fun (t : tool_port_view) -> t.tool_out_jacks)
         available_tools
     @ List.concat_map (fun (a : addon_port_view) -> a.addon_out_jacks)
@@ -2225,9 +2245,9 @@ let save_patch ~(config : Workspace_utils.config)
 (* Goals, fusion presets, sub-boards and schedules only feed a question's
    suggestions. Fusion presets, sub-boards and schedules are not listed yet:
    their questions take a typed id. *)
-let dock_catalog ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~addon_declarations ~installed :
+let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
     Patchbay_dock.catalog =
+  let rings = rings_outside_patch ~installed in
   let base_path = config.base_path in
   let config_root = config_root_of config in
   let group_scan = Keeper_group_config.scan_dir ~config_root in
@@ -2241,7 +2261,7 @@ let dock_catalog ~(config : Workspace_utils.config)
             outputs = addon.outputs;
             actions = addon.actions;
           })
-        (addon_port_views ~installed ~access addon_declarations);
+        (addon_port_views ~rings visible);
     keepers =
       Keeper_types_profile.snapshot_configured_keeper_names
         (Keeper_types_profile.read_keeper_profile_snapshot ~base_path);
@@ -2262,7 +2282,7 @@ let dock_catalog ~(config : Workspace_utils.config)
     tools =
       List.map
         (fun (tool : tool_port_view) -> tool.tool_name)
-        (load_available_tools ~installed);
+        (load_available_tools ~rings);
   }
 
 type dock_ground = {
@@ -2298,11 +2318,12 @@ let dock_ground ~(config : Workspace_utils.config)
     (draft : Graphql_patchbay_dock.draft) : (dock_ground, string) result =
   Result.map
     (fun (dock_draft, dock_others) ->
-      let addon_declarations =
-        load_addon_declarations ~base_path:config.base_path
-          ~config_root:(config_root_of config)
+      let visible =
+        visible_declarations ~access
+          (load_addon_declarations ~base_path:config.base_path
+             ~config_root:(config_root_of config))
       in
-      let dock_installed = installed_addons ~access addon_declarations in
+      let dock_installed = installed_addons visible in
       {
         dock_draft;
         dock_others;
@@ -2311,8 +2332,7 @@ let dock_ground ~(config : Workspace_utils.config)
            | Patchbay_toml.Operator -> true
            | Patchbay_toml.Keeper _ -> false);
         dock_catalog =
-          dock_catalog ~config ~access ~addon_declarations
-            ~installed:dock_installed;
+          dock_catalog ~config ~visible ~installed:dock_installed;
         dock_installed;
       })
     (draft_among_stored ~config_root:(config_root_of config) draft)

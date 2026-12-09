@@ -143,6 +143,7 @@ import {
   traceSignalFlow,
   type SignalWave,
 } from './patchbay-signal-flow'
+import { PatchbayStageView } from './patchbay-stage-view'
 import './patchbay.css'
 
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'] as const
@@ -708,6 +709,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [renaming, setRenaming] = useState<{ readonly name: string; readonly description: string } | null>(null)
   const [newPatchSlug, setNewPatchSlug] = useState('')
   const [showToml, setShowToml] = useState(false)
+  // 'shelf' is the editing surface. 'stage' draws the same patch on the
+  // stages the server laid out.
+  const [rackView, setRackView] = useState<'shelf' | 'stage'>('shelf')
 
   const [creatingGroup, setCreatingGroup] = useState(false)
   // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
@@ -4632,6 +4636,34 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 ${hooksBlockSaveMessage}
               </span>
             `}
+            <div className="pb-seg-group" role="group" aria-label="랙 보기" data-testid="pb-view-toggle">
+              <button
+                type="button"
+                className="pb-seg-item"
+                data-testid="pb-view-shelf"
+                aria-pressed=${rackView === 'shelf'}
+                title="모듈 선반에서 포트를 이어요"
+                onClick=${() => setRackView('shelf')}
+              >
+                선반
+              </button>
+              <button
+                type="button"
+                className="pb-seg-item"
+                data-testid="pb-view-stage"
+                aria-pressed=${rackView === 'stage'}
+                title="신호가 지나는 순서대로 모듈을 한 장씩 봐요"
+                onClick=${() => {
+                  // A cable held over the shelf has no socket to land on here.
+                  setArmedOutJack(null)
+                  setHoveredInJack(null)
+                  setPointer(null)
+                  setRackView('stage')
+                }}
+              >
+                신호 단
+              </button>
+            </div>
             <button
               type="button"
               className="pb-btn pb-btn--quiet"
@@ -5099,6 +5131,23 @@ export function PatchbayRack(props: PatchbayRackProps) {
         `
       })()}
 
+      ${rackView === 'stage' && html`
+        <${PatchbayStageView}
+          patch=${draft}
+          edited=${dirty}
+          viewDraft=${transport.viewDraft}
+          groupNameById=${groupNameById}
+          selectedCableId=${selectedCableId}
+          onSelectCable=${(id: string) => {
+            setOpenPopover(null)
+            setSelectedInsertId(null)
+            setCreatingHook(false)
+            setPinnedFlowId(null)
+            setSelectedCableId((prev) => (prev === id ? null : id))
+          }}
+        />
+      `}
+      ${rackView === 'shelf' && html`
       <div
         className="pb-chassis"
         data-testid="patchbay-chassis"
@@ -5238,6 +5287,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           onHoverCable=${setHoveredCableId}
         />
       </div>
+      `}
     </section>
   `
 }

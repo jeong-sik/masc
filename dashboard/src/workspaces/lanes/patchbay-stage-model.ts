@@ -1,0 +1,289 @@
+/**
+ * The patch as the server laid it out: one card for each module on its stage,
+ * and each cable between the two cards it joins.
+ *
+ * The card a cable end belongs to is read from the stage and slot the server
+ * gave for that cable. No jack is parsed here to find its module, so a module
+ * kind this screen has no grammar for is still drawn.
+ */
+
+import { err, ok, type Result } from '../../lib/result'
+import {
+  utilityKindLabel,
+  type PatchbayCable,
+  type PatchbayCableGeometry,
+  type PatchbayModuleKind,
+  type PatchbayRackLayout,
+  type PatchbayUtility,
+} from './patchbay-model'
+
+/** One jack of a card that at least one cable uses. */
+export interface StageSocket {
+  readonly jack: string
+  /** The jack without its module, as `shortPortLabel` takes it. */
+  readonly port: string
+  readonly cableIds: readonly string[]
+}
+
+export interface StageCard {
+  readonly address: string
+  readonly kind: PatchbayModuleKind
+  readonly slotIndex: number
+  readonly inSockets: readonly StageSocket[]
+  readonly outSockets: readonly StageSocket[]
+}
+
+export interface StageColumn {
+  readonly index: number
+  readonly bayId: string
+  readonly title: string
+  readonly pinned: boolean
+  readonly cards: readonly StageCard[]
+}
+
+export interface StageWire {
+  readonly cableId: string
+  readonly geometry: PatchbayCableGeometry
+  readonly fromJack: string
+  readonly toJack: string
+  readonly toAddress: string
+}
+
+export interface StageModel {
+  readonly columns: readonly StageColumn[]
+  readonly wires: readonly StageWire[]
+}
+
+const OUT_SEPARATOR = '.out.'
+const IN_SEPARATOR = '.in.'
+
+type SocketsByJack = Map<string, string[]>
+
+function slotKey(bayIndex: number, slotIndex: number): string {
+  return `${bayIndex}:${slotIndex}`
+}
+
+function addCable(byCard: Map<string, SocketsByJack>, cardKey: string, jack: string, cableId: string): void {
+  const byJack = byCard.get(cardKey) ?? new Map<string, string[]>()
+  byCard.set(cardKey, byJack)
+  byJack.set(jack, [...(byJack.get(jack) ?? []), cableId])
+}
+
+function socketsOf(byJack: SocketsByJack | undefined, portStart: number): StageSocket[] {
+  return [...(byJack ?? new Map<string, string[]>())].map(([jack, cableIds]) => ({
+    jack,
+    port: jack.slice(portStart),
+    cableIds,
+  }))
+}
+
+/**
+ * Joins the cables of a patch to the layout the server sent with it. `Error`
+ * when the two do not describe the same patch: the layout was worked out for
+ * another document, and drawing it would show cables that are not there.
+ */
+export function buildStageModel(
+  cables: readonly PatchbayCable[],
+  layout: PatchbayRackLayout,
+): Result<StageModel, string> {
+  const cableById = new Map(cables.map((cable) => [cable.id, cable]))
+  const addressAt = new Map<string, string>()
+  for (const bay of layout.bays) {
+    for (const placed of bay.modules) addressAt.set(slotKey(bay.index, placed.slotIndex), placed.address)
+  }
+
+  const outsByCard = new Map<string, SocketsByJack>()
+  const insByCard = new Map<string, SocketsByJack>()
+  const wires: StageWire[] = []
+  for (const routed of layout.cables) {
+    const cable = cableById.get(routed.cableId)
+    if (cable === undefined) return err(`배치에 있는 연결 ${routed.cableId} 가 패치에 없습니다`)
+    const fromKey = slotKey(routed.fromBay, routed.fromSlot)
+    const toKey = slotKey(routed.toBay, routed.toSlot)
+    const fromAddress = addressAt.get(fromKey)
+    const toAddress = addressAt.get(toKey)
+    if (fromAddress === undefined || toAddress === undefined) {
+      return err(`연결 ${routed.cableId} 의 양 끝 카드가 배치에 없습니다`)
+    }
+    if (!cable.fromJack.startsWith(fromAddress + OUT_SEPARATOR) || !cable.toJack.startsWith(toAddress + IN_SEPARATOR)) {
+      return err(`연결 ${routed.cableId} 가 배치와 다른 모듈에 꽂혀 있습니다`)
+    }
+    addCable(outsByCard, fromKey, cable.fromJack, cable.id)
+    addCable(insByCard, toKey, cable.toJack, cable.id)
+    wires.push({
+      cableId: cable.id,
+      geometry: routed.geometry,
+      fromJack: cable.fromJack,
+      toJack: cable.toJack,
+      toAddress,
+    })
+  }
+
+  const columns = [...layout.bays]
+    .sort((a, b) => a.index - b.index)
+    .map((bay) => ({
+      index: bay.index,
+      bayId: bay.bayId,
+      title: bay.title,
+      pinned: bay.pinned,
+      cards: [...bay.modules]
+        .sort((a, b) => a.slotIndex - b.slotIndex)
+        .map((placed) => {
+          const key = slotKey(bay.index, placed.slotIndex)
+          return {
+            address: placed.address,
+            kind: placed.kind,
+            slotIndex: placed.slotIndex,
+            inSockets: socketsOf(insByCard.get(key), placed.address.length + IN_SEPARATOR.length),
+            outSockets: socketsOf(outsByCard.get(key), placed.address.length + OUT_SEPARATOR.length),
+          }
+        }),
+    }))
+  return ok({ columns, wires })
+}
+
+export function stageKindLabel(kind: PatchbayModuleKind): string {
+  switch (kind) {
+    case 'KEEPER':
+      return 'Keeper'
+    case 'GROUP':
+      return '그룹'
+    case 'GOAL':
+      return '목표'
+    case 'TASKS':
+      return '작업'
+    case 'VERIFIER':
+      return '검증'
+    case 'FUSION':
+      return 'Fusion'
+    case 'BOARD':
+      return '보드'
+    case 'SCHEDULE':
+      return '일정'
+    case 'CONNECTOR':
+      return '커넥터'
+    case 'ADDON':
+      return 'Add-on'
+    case 'TOOL':
+      return '도구'
+    case 'ARTIFACTS':
+      return '산출물'
+    case 'CANDLE':
+      return 'Candle'
+    case 'UTILITY':
+      return '제어'
+  }
+}
+
+export interface StageCardName {
+  readonly title: string
+  /** A second line that tells two cards with the same title apart. */
+  readonly sub: string | null
+}
+
+const WHOLE_DOMAIN_SCOPE = 'domain'
+
+/** What a card is called. An address is `<scope>:<name>`; the scope `domain`
+ *  stands for every object of the card's kind, so the kind names the card. */
+export function stageCardName(
+  card: Pick<StageCard, 'address' | 'kind'>,
+  groupNameById: ReadonlyMap<string, string>,
+  utilities: readonly PatchbayUtility[],
+): StageCardName {
+  const cut = card.address.indexOf(':')
+  const scope = cut < 0 ? '' : card.address.slice(0, cut)
+  const name = card.address.slice(cut + 1)
+  if (scope === WHOLE_DOMAIN_SCOPE) return { title: `${stageKindLabel(card.kind)} 전체`, sub: null }
+  switch (card.kind) {
+    case 'GROUP': {
+      const groupName = groupNameById.get(name)
+      return groupName === undefined || groupName === name ? { title: name, sub: null } : { title: groupName, sub: name }
+    }
+    case 'UTILITY': {
+      const utility = utilities.find((u) => u.id === name)
+      return utility === undefined ? { title: name, sub: null } : { title: utilityKindLabel(utility.kind), sub: name }
+    }
+    case 'ADDON': {
+      const slash = name.indexOf('/')
+      return slash < 0 ? { title: name, sub: null } : { title: name.slice(slash + 1), sub: name.slice(0, slash) }
+    }
+    case 'KEEPER':
+    case 'GOAL':
+    case 'TASKS':
+    case 'VERIFIER':
+    case 'FUSION':
+    case 'BOARD':
+    case 'SCHEDULE':
+    case 'CONNECTOR':
+    case 'TOOL':
+    case 'ARTIFACTS':
+    case 'CANDLE':
+      return { title: name, sub: null }
+  }
+}
+
+export interface StagePoint {
+  readonly x: number
+  readonly y: number
+}
+
+/** What a wire that does not run straight on to a later stage goes around. */
+export interface StageWireFrame {
+  /** Top and bottom of the card the wire arrives at. */
+  readonly toCardTop: number
+  readonly toCardBottom: number
+  /** The free height between two cards of one stage. */
+  readonly rowGap: number
+  /** A height below every card, where wires run back to an earlier stage. */
+  readonly floorY: number
+  /** Sets wires of one kind apart so that they do not lie on each other. */
+  readonly lane: number
+}
+
+/** How far a wire leaves a socket sideways before it turns. */
+export const STAGE_WIRE_GUTTER_PX = 10
+/** The distance between two wires that share a gutter. */
+export const STAGE_WIRE_LANE_STEP_PX = 5
+/** Wires of one route share this many lanes before they overlap again. */
+export const STAGE_WIRE_LANES = 3
+/** The room one side of a stage needs for its wires: the lanes of those that
+ *  stay in the stage, then the lanes of those that return to an earlier one.
+ *  Two stages stand twice this apart, so the wires of one do not run into the
+ *  wires of the next. */
+export const STAGE_GUTTER_ROOM_PX = STAGE_WIRE_GUTTER_PX + 2 * STAGE_WIRE_LANES * STAGE_WIRE_LANE_STEP_PX
+
+function n(value: number): string {
+  return String(Math.round(value * 10) / 10)
+}
+
+/**
+ * The path of one cable, by the route the server gave it.
+ * - `FORWARD` runs on to a later stage as one curve.
+ * - `INTRA_BAY` leaves to the right, crosses in the free row next to the card
+ *   it arrives at, and enters from the left, so it does not cross a card.
+ * - `FEEDBACK` returns to an earlier stage below every card, in lanes further
+ *   from the cards than the lanes of the wires that stay in a stage.
+ */
+export function stageWirePath(
+  geometry: PatchbayCableGeometry,
+  from: StagePoint,
+  to: StagePoint,
+  frame: StageWireFrame,
+): string {
+  const stay = STAGE_WIRE_GUTTER_PX + frame.lane * STAGE_WIRE_LANE_STEP_PX
+  switch (geometry) {
+    case 'FORWARD': {
+      const reach = Math.max(STAGE_WIRE_GUTTER_PX * 2, (to.x - from.x) / 2)
+      return `M ${n(from.x)} ${n(from.y)} C ${n(from.x + reach)} ${n(from.y)}, ${n(to.x - reach)} ${n(to.y)}, ${n(to.x)} ${n(to.y)}`
+    }
+    case 'INTRA_BAY': {
+      const crossY = from.y <= to.y ? frame.toCardTop - frame.rowGap / 2 : frame.toCardBottom + frame.rowGap / 2
+      return `M ${n(from.x)} ${n(from.y)} H ${n(from.x + stay)} V ${n(crossY)} H ${n(to.x - stay)} V ${n(to.y)} H ${n(to.x)}`
+    }
+    case 'FEEDBACK': {
+      const back = stay + STAGE_WIRE_LANES * STAGE_WIRE_LANE_STEP_PX
+      const floor = frame.floorY + frame.lane * STAGE_WIRE_LANE_STEP_PX
+      return `M ${n(from.x)} ${n(from.y)} H ${n(from.x + back)} V ${n(floor)} H ${n(to.x - back)} V ${n(to.y)} H ${n(to.x)}`
+    }
+  }
+}

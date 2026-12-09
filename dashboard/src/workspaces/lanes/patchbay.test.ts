@@ -2285,6 +2285,78 @@ describe('PatchbayRack DOM integration', () => {
     expect(openPick?.disabled).toBe(false)
   })
 
+  /* ── The rack as signal stages ──────────────────────────────────── */
+
+  it('shows the patch on its stages in the 신호 단 view, lays an edit out again, and returns to the shelf', async () => {
+    const base = blankRackSnapshot()
+    const snapshot: PatchbaySnapshot = {
+      ...base,
+      patches: [{
+        ...base.patches[0]!,
+        cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, lastDigest: null }],
+        layout: {
+          bays: [
+            { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'domain:tasks', kind: 'TASKS', slotIndex: 0 }] },
+            { index: 1, bayId: 'stage-2', title: '2단', pinned: false, modules: [{ address: 'group:builders', kind: 'GROUP', slotIndex: 0 }] },
+          ],
+          cables: [{ cableId: 'c1', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 }],
+        },
+      }],
+    }
+    const asked: Array<{ id: string; toml: string }> = []
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      viewDraft: vi.fn(async (id: string, toml: string) => {
+        asked.push({ id, toml })
+        return ok({
+          kind: 'viewed' as const,
+          patch: { ...snapshot.patches[0]!, cables: [], layout: { bays: [], cables: [] } },
+        })
+      }),
+    }
+    await mountRack(snapshot, { transport })
+    const onRack = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
+
+    expect(onRack('patchbay-chassis')).not.toBeNull()
+    expect(onRack('pb-stage')).toBeNull()
+    expect(onRack('pb-view-shelf')?.getAttribute('aria-pressed')).toBe('true')
+
+    await act(async () => {
+      fireEvent.click(onRack('pb-view-stage')!)
+    })
+    expect(onRack('pb-view-stage')?.getAttribute('aria-pressed')).toBe('true')
+    expect(onRack('patchbay-chassis')).toBeNull()
+    expect(onRack('pb-stage-card-domain:tasks')).not.toBeNull()
+    expect(onRack('pb-stage-card-group:builders')).not.toBeNull()
+    // The stored patch came with its layout: the server is not asked again.
+    expect(asked).toEqual([])
+
+    // A cable picked on the stages opens the same settings as on the shelf,
+    // and taking it out there sends the edited document to be laid out.
+    await act(async () => {
+      fireEvent.click(onRack('pb-stage-wire-c1')!)
+    })
+    expect(onRack('patchbay-cable-strip')).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(onRack('pb-cable-unplug')!)
+    })
+    await waitFor(() => {
+      expect(asked).toHaveLength(1)
+    })
+    expect(asked[0]!.id).toBe('blank-rack')
+    expect(asked[0]!.toml).not.toContain(OUT_JACK)
+    await waitFor(() => {
+      expect(onRack('pb-stage-empty')).not.toBeNull()
+    })
+    expect(onRack('pb-stage-card-domain:tasks')).toBeNull()
+
+    await act(async () => {
+      fireEvent.click(onRack('pb-view-shelf')!)
+    })
+    expect(onRack('patchbay-chassis')).not.toBeNull()
+    expect(onRack('pb-stage')).toBeNull()
+  })
+
   /* ── An unsaved patch outlives the rack ─────────────────────────── */
 
   const leaveRack = async () => {

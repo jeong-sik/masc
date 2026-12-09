@@ -1,0 +1,202 @@
+/* The rack as signal stages (patchbay-stage-view.ts). Colours and type come
+ * from the `.pb-root` variables in patchbay.css. */
+
+.pb-stage {
+  position: relative;
+  min-height: 220px;
+  border: 1px solid var(--pb-hairline);
+  border-radius: 6px;
+  background: var(--pb-chassis-bg);
+}
+
+.pb-stage-note {
+  margin: 0;
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--pb-muted);
+}
+
+.pb-stage-note[role="alert"] {
+  color: var(--pb-ink);
+}
+
+.pb-stage-scroll {
+  overflow-x: auto;
+}
+
+.pb-stage-content {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  /* Each side of a stage keeps one gutter of wire lanes to itself. */
+  gap: calc(var(--pb-stage-gutter) * 2);
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  padding: 14px calc(var(--pb-stage-gutter) + 8px) var(--pb-stage-floor);
+}
+
+.pb-stage[data-behind="true"] .pb-stage-content {
+  opacity: 0.55;
+}
+
+.pb-stage-bay {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 200px;
+  max-width: 280px;
+}
+
+.pb-stage-bay-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--pb-hairline);
+  font-size: 11px;
+  color: var(--pb-muted);
+}
+
+.pb-stage-bay-title {
+  font-weight: 600;
+  color: var(--pb-ink-soft);
+}
+
+.pb-stage-bay-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pb-stage-row-gap);
+}
+
+.pb-stage-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(96px, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 6px;
+  background: var(--pb-surface);
+}
+
+.pb-stage-face {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.pb-stage-title {
+  margin: 2px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pb-ink);
+  overflow-wrap: anywhere;
+}
+
+.pb-stage-sub {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--pb-muted);
+  overflow-wrap: anywhere;
+}
+
+.pb-stage-sockets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pb-stage-sockets--in {
+  grid-column: 1;
+}
+
+.pb-stage-sockets--out {
+  grid-column: 3;
+}
+
+.pb-stage-socket {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--pb-ink-soft);
+}
+
+.pb-stage-socket--out {
+  flex-direction: row-reverse;
+}
+
+/* A dot is 10px wide and the card pads 12px, so its centre sits on the edge
+ * of the card: that is where a wire meets it. */
+.pb-stage-dot {
+  flex: none;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.pb-stage-socket--in .pb-stage-dot {
+  margin-left: -17px;
+  border: 2px solid var(--pb-blue);
+  background: var(--pb-bore-idle);
+}
+
+.pb-stage-socket--out .pb-stage-dot {
+  margin-right: -17px;
+  background: var(--pb-orange);
+}
+
+.pb-stage-wires {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pb-stage-wire {
+  cursor: pointer;
+  outline: none;
+}
+
+.pb-stage-wire-hit,
+.pb-stage-wire-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pb-stage-wire-hit {
+  stroke: transparent;
+  stroke-width: 14px;
+  pointer-events: stroke;
+}
+
+.pb-stage-wire-line {
+  stroke: var(--pb-ink-soft);
+  stroke-width: 2px;
+  pointer-events: none;
+}
+
+.pb-stage-wire[data-geometry="INTRA_BAY"] .pb-stage-wire-line {
+  stroke: var(--pb-blue);
+}
+
+.pb-stage-wire[data-geometry="FEEDBACK"] .pb-stage-wire-line {
+  stroke: var(--pb-ochre);
+  stroke-dasharray: 6 4;
+}
+
+.pb-stage-wire[data-selected="true"] .pb-stage-wire-line {
+  stroke: var(--pb-orange);
+  stroke-width: 3px;
+}
+
+.pb-stage-wire:focus-visible .pb-stage-wire-line {
+  stroke-width: 4px;
+}

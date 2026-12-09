@@ -40,13 +40,13 @@ export interface KeeperTurnRead {
 export interface RunningTurnRow {
   readonly keeper: string
   readonly activity: RunningActivity
-  /** The tools open in the turn, oldest first. */
+  /** The tools a tool turn runs, oldest first; empty for other activities. */
   readonly tools: readonly string[]
-  /** The runtime of the turn's latest attempt; `null` before the first. */
+  /** The runtime of the turn's latest candidate; `null` before the first. */
   readonly runtimeId: string | null
-  /** The account that runtime belongs to, or its provider when no account
-   *  read names it. `null` when no runtime is named or the runtime document
-   *  does not hold it. */
+  /** The account an account read lists that runtime under, else the
+   *  runtime's provider. `null` when no runtime is named, or when neither
+   *  read holds it. */
   readonly account: string | null
   /** The model MASC asks that runtime for. */
   readonly model: string | null
@@ -76,8 +76,15 @@ function runningActivity(activity: string | undefined): RunningActivity {
   }
 }
 
-function openTools(turn: KeeperActiveTurn): readonly string[] {
-  return (turn.preview?.open_activities ?? []).flatMap((open) => (open.kind === 'tool' ? [open.name] : []))
+/** The tools a tool turn runs. With no open tool to name, the last tool the
+ *  turn observed names it, as the TUI's Fleet row does. */
+function toolNames(turn: KeeperActiveTurn): readonly string[] {
+  const open = (turn.preview?.open_activities ?? []).flatMap((activity) =>
+    activity.kind === 'tool' ? [activity.name] : [],
+  )
+  if (open.length > 0) return open
+  const last = turn.preview?.last_tool ?? null
+  return last === null ? [] : [last]
 }
 
 function nonBlank(text: string): string | null {
@@ -89,7 +96,8 @@ function nonBlank(text: string): string | null {
  * The rows of the open turns, by Keeper name. A preview the stream brought
  * after the turns read is laid over the turn it belongs to. `accountByRuntime`
  * names the account of each runtime an account read lists; a runtime it does
- * not name is shown by its provider.
+ * not name is shown by its provider: a session that cannot read accounts, an
+ * account read still loading or failed, or a runtime no account lists.
  */
 export function runningTurnsView(
   turns: ReadonlyMap<string, KeeperTurnRead>,
@@ -122,12 +130,13 @@ export function runningTurnsView(
     rows.push({
       keeper,
       activity,
-      tools: openTools(turn),
+      tools: activity === 'tool' ? toolNames(turn) : [],
       runtimeId,
       account:
-        runtimeId === null || runtime === undefined
+        runtimeId === null
           ? null
-          : accountByRuntime.get(runtimeId) ?? nonBlank(runtime.provider) ?? runtime.provider_id,
+          : accountByRuntime.get(runtimeId)
+            ?? (runtime === undefined ? null : nonBlank(runtime.provider) ?? runtime.provider_id),
       model: runtime === undefined ? null : nonBlank(runtime.model),
       startedAt: turn.started_at_unix,
       movedAt: preview?.updated_at_unix ?? turn.started_at_unix,

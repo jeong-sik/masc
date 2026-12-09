@@ -63,6 +63,24 @@ describe('the turns running now (RFC quotas D2)', () => {
     expect(row).toMatchObject({ activity: 'tool', tools: ['Grep'], runtimeId: 'zai.glm', account: 'Z.AI Coding', movedAt: 140 })
   })
 
+  it('names a tool turn by its last tool and an account the runtime document does not hold', () => {
+    const turns = new Map<string, KeeperTurnRead>([
+      // A list of open work the dashboard could not read names no open tool.
+      ['tooling', running(turn('t', preview({ activity: 'tool', runtime_id: 'cc.opus', open_activities: null, last_tool: 'Edit' })))],
+      // Only a tool turn says which tools it runs.
+      ['talking', running(turn('k', preview({ activity: 'streaming', runtime_id: 'cc.opus', open_activities: [tool('Bash')] })))],
+      // The account read lists a runtime the runtime document no longer holds.
+      ['moved', running(turn('m', preview({ activity: 'waiting', runtime_id: 'cc.old' })))],
+    ])
+    const view = runningTurnsView(turns, NO_FLEET_TURN_PREVIEWS, runtimes, new Map([...accountByRuntime, ['cc.old', 'Claude Code (old)']]))
+
+    expect(view.rows.map((row) => [row.keeper, row.tools, row.account, row.model])).toEqual([
+      ['moved', [], 'Claude Code (old)', null],
+      ['talking', [], 'Claude Code (work)', 'claude-opus-5-5'],
+      ['tooling', ['Edit'], 'Claude Code (work)', 'claude-opus-5-5'],
+    ])
+  })
+
   it('keeps a runtime the document does not hold by its id and counts what it cannot read', () => {
     const turns = new Map<string, KeeperTurnRead>([
       ['gone', running(turn('g', preview({ activity: 'streaming', runtime_id: 'removed.rt' })))],

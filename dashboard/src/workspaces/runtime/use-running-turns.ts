@@ -21,7 +21,12 @@ import {
 } from '../../core'
 import { keeperRosterSources } from '../../core/observer'
 import { NO_FLEET_TURN_PREVIEWS, retainFleetTurnPreview, type FleetTurnPreviews } from '../keepers/fleet-turn-previews'
-import { loadKeeperRoster, parseKeeperTurnPreviewEvent, readKeeperRosterSources } from '../keepers/keepers-api'
+import {
+  loadKeeperRoster,
+  loadKeeperRosterSource,
+  parseKeeperTurnPreviewEvent,
+  readKeeperRosterSources,
+} from '../keepers/keepers-api'
 import type { KeeperTurnRead } from './running-turns-view'
 
 export interface RunningTurnsRead {
@@ -29,8 +34,8 @@ export interface RunningTurnsRead {
   readonly previews: FleetTurnPreviews
 }
 
-/** A turn that begins or ends, or a Keeper that comes or goes, reads the
- *  turns again after this pause, so a burst of frames reads once. */
+/** A turn that begins or ends reads the turns again after this pause, so a
+ *  burst of frames reads once. */
 const REREAD_PAUSE_MS = 250
 
 export function useRunningTurns(): RunningTurnsRead {
@@ -45,13 +50,20 @@ export function useRunningTurns(): RunningTurnsRead {
     setPreviews(NO_FLEET_TURN_PREVIEWS)
     if (!canRead) return undefined
     void loadKeeperRoster('mount')
+    // A turns signal rereads the open-turn census alone; the tab shows no
+    // part of the Keeper listing. The listing is read again with it only
+    // when the stream reconnects or resyncs, where the workspace behind both
+    // may have changed.
     let timer: ReturnType<typeof setTimeout> | null = null
-    const rereadSoon = () => {
+    const rereadTurnsSoon = () => {
       if (timer !== null) return
       timer = setTimeout(() => {
         timer = null
-        if (isEpochCurrent(epoch)) void loadKeeperRoster('sse')
+        if (isEpochCurrent(epoch)) void loadKeeperRosterSource('turns', 'sse')
       }, REREAD_PAUSE_MS)
+    }
+    const rereadBoth = () => {
+      if (isEpochCurrent(epoch)) void loadKeeperRoster('sse')
     }
     const unsubFrames = subscribeObserverFrames((frame) => {
       if (!isEpochCurrent(epoch)) return
@@ -67,11 +79,10 @@ export function useRunningTurns(): RunningTurnsRead {
         )
         return
       }
-      const topics = extractObserverTopics(frame)
-      if (topics.includes(keeperRosterSources.turns) || topics.includes(keeperRosterSources.listing)) rereadSoon()
+      if (extractObserverTopics(frame).includes(keeperRosterSources.turns)) rereadTurnsSoon()
     })
-    const unsubReconnect = subscribeObserverReconnect(rereadSoon)
-    const unsubResync = subscribeObserverResync(rereadSoon)
+    const unsubReconnect = subscribeObserverReconnect(rereadBoth)
+    const unsubResync = subscribeObserverResync(rereadBoth)
     return () => {
       if (timer !== null) clearTimeout(timer)
       unsubFrames()

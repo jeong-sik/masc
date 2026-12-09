@@ -394,7 +394,7 @@
 
 /* Shared meters & account links */
 
-.qo-pool-name, .qo-rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
+.qo-rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
 .qo-account {
   overflow: hidden;
   padding: 0;

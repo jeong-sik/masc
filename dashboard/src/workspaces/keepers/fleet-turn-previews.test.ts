@@ -130,6 +130,14 @@ describe('a turn preview read from a shared Observer frame', () => {
     expect(parseKeeperTurnPreviewEvent('message', frame({ observation: { owner_key: 'A', preview: wire } }))?.preview.last_failure).toBeNull()
   })
 
+  it('reads the runtime of the latest candidate, and none from a server before the field', () => {
+    const runtimeOf = (preview: object) =>
+      parseKeeperTurnPreviewEvent('message', frame({ observation: { owner_key: 'A', preview } }))?.preview.runtime_id
+    expect(runtimeOf({ ...wire, runtime_id: 'cc.opus' })).toBe('cc.opus')
+    expect(runtimeOf({ ...wire, runtime_id: null })).toBeNull()
+    expect(runtimeOf(wire)).toBeNull()
+  })
+
   it.each([
     ['a preview that names no turn', frame({ observation: { preview: wire } })],
     ['a preview this dashboard cannot read', frame({ observation: { owner_key: 'A', preview: { activity: 'tool' } } })],

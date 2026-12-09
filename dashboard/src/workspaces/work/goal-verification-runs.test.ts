@@ -1,8 +1,10 @@
-import { fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { createOperationDescriptor } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import inboxGoalConfirmationsQuery from '../../__generated__/InboxGoalConfirmationsQuery.graphql'
 import { h } from '../../lib/html'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
-import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { refreshGoalList } from './goals-tab-reads'
@@ -125,7 +127,7 @@ interface RunAnswers {
   readonly nextPage?: (variables: unknown) => Fixture
 }
 
-async function openGoal(goals: readonly Fixture[], goalId: string, answers: RunAnswers = {}) {
+async function renderGoals(goals: readonly Fixture[], goalId: string, answers: RunAnswers = {}) {
   const graphqlCalls: GraphqlCall[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
@@ -152,8 +154,13 @@ async function openGoal(goals: readonly Fixture[], goalId: string, answers: RunA
   }))
   const { GoalsTab } = await import('./index')
   const view = render(h(GoalsTab, { subroute: 'goals', entityId: goalId, onNavigate: vi.fn(), onInspect: vi.fn() }))
-  const runs = await view.findByTestId('goal-verification-runs')
-  return { view, runs, graphqlCalls }
+  return { view, graphqlCalls }
+}
+
+async function openGoal(goals: readonly Fixture[], goalId: string, answers: RunAnswers = {}) {
+  const opened = await renderGoals(goals, goalId, answers)
+  const runs = await opened.view.findByTestId('goal-verification-runs')
+  return { ...opened, runs }
 }
 
 function runIds(container: HTMLElement): string[] {
@@ -220,6 +227,46 @@ describe('Goals tab: a verdict reaches its run, and a Goal pages through its own
     expect(text(within(disclosure).getByTestId('goal-verification-run-id'))).toBe('vrun-g')
     expect(within(disclosure).queryByTestId('goal-proof-run')).toBeNull()
     expect(within(disclosure).queryByTestId('goal-proof-run-dropped')).toBeNull()
+  })
+
+  it('draws no run when the Inbox writes a newer verdict without its run', async () => {
+    const run = reviewRun('vrun-g', completed(committed, 'REJECTED', 'Two rows missing'))
+    const { view } = await openGoal([goal('g', { verification: refuted('g', run) })], 'g')
+    const disclosure = view.getByTestId('goal-verification-evidence-disclosure')
+    expect(within(disclosure).getByTestId('goal-proof-run')).toBeTruthy()
+
+    // The Inbox query writes the same verdict record and leaves its run link.
+    const newer: Fixture = { ...verdict('g', null), requestId: 'vr-g-2', verificationRunId: 'vrun-g-2' }
+    act(() => {
+      getRelayEnvironment().commitPayload(createOperationDescriptor(inboxGoalConfirmationsQuery, {}), {
+        planning: {
+          __typename: 'PlanningSnapshot',
+          goals: [goal('g', {
+            verification: {
+              __typename: 'GoalVerificationRecord',
+              goalId: 'g',
+              completion: { __typename: 'GoalProofRefuted', reason: 'Two rows missing', verdict: newer },
+            },
+          })],
+        },
+      })
+    })
+    await waitFor(() => expect(text(within(disclosure).getByTestId('goal-verification-run-id'))).toBe('vrun-g-2'))
+    expect(within(disclosure).queryByTestId('goal-proof-run')).toBeNull()
+    expect(within(disclosure).queryByTestId('goal-proof-run-dropped')).toBeNull()
+  })
+
+  it('draws no run and asks for no runs in a shared read-only session', async () => {
+    // The runs sit behind the gate of the verification queue, which this
+    // session does not read.
+    authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
+    const run = reviewRun('vrun-g', completed(committed, 'REJECTED', 'Two rows missing'))
+    const { view, graphqlCalls } = await renderGoals([goal('g', { verification: refuted('g', run) })], 'g')
+    const disclosure = await view.findByTestId('goal-verification-evidence-disclosure')
+    expect(text(within(disclosure).getByTestId('goal-verification-run-id'))).toBe('vrun-g')
+    expect(within(disclosure).queryByTestId('goal-proof-run')).toBeNull()
+    expect(view.queryByTestId('goal-verification-runs')).toBeNull()
+    expect(graphqlCalls.map((call) => call.operationName)).toEqual(['GoalsTabGoalsQuery'])
   })
 
   it("shows the run of a stale criterion's historical verdict", async () => {

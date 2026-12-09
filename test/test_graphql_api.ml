@@ -3664,6 +3664,88 @@ let test_patchbay_query_and_state_error () =
     "linkedGoalIds" [ "goal-alpha" ]
     (List.map gql_string (gql_list (gql_member "linkedGoalIds" tp)))
 
+(* Mutation.savePatch with createOnly writes only when no patch file holds the
+   id, whether that file parses or not. *)
+let test_patchbay_save_create_only () =
+  with_workspace @@ fun ~base_path ~config ->
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let save_mut =
+    {|mutation SavePatch($id: String!, $toml: String!, $createOnly: Boolean) {
+        savePatch(id: $id, toml: $toml, createOnly: $createOnly) {
+          __typename
+          ... on SavePatchSuccess { patch { id name } }
+          ... on PatchAlreadyExists { id }
+          ... on PatchValidationFailure { reason }
+          ... on PatchAuthorityDenied { reason }
+        }
+      }|}
+  in
+  let run_save ?create_only ~id ~toml () =
+    let flag =
+      match create_only with
+      | None -> []
+      | Some value -> [ ("createOnly", `Bool value) ]
+    in
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc ([ ("id", `String id); ("toml", `String toml) ] @ flag))
+      save_mut
+    |> gql_member "data" |> gql_member "savePatch"
+  in
+  let toml_named name =
+    Printf.sprintf
+      "[patch]\nname = %S\ndescription = \"\"\nenabled = true\n\
+       operator_authority = false\n\n\
+       [[cables]]\nid = \"c1\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+       exclude_actor = false\n"
+      name
+  in
+  let typename result = gql_string (gql_member "__typename" result) in
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let patch_path id =
+    Filename.concat (Filename.concat config_root "patches") (id ^ ".toml")
+  in
+  let stored id = In_channel.with_open_bin (patch_path id) In_channel.input_all in
+  (* A free id is taken by the first createOnly save. *)
+  let first = run_save ~create_only:true ~id:"patch-1" ~toml:(toml_named "First") () in
+  Alcotest.(check string) "first createOnly save" "SavePatchSuccess" (typename first);
+  let first_file = stored "patch-1" in
+  (* A second editor that still thinks patch-1 is free is refused, and the
+     stored patch is untouched. *)
+  let second =
+    run_save ~create_only:true ~id:"patch-1" ~toml:(toml_named "Second") ()
+  in
+  Alcotest.(check string)
+    "second createOnly save is refused" "PatchAlreadyExists" (typename second);
+  Alcotest.(check string)
+    "refusal names the id" "patch-1" (gql_string (gql_member "id" second));
+  Alcotest.(check string) "stored patch is unchanged" first_file (stored "patch-1");
+  (* Without the flag, and with it false, the same id is replaced as before. *)
+  let replaced = run_save ~id:"patch-1" ~toml:(toml_named "Replaced") () in
+  Alcotest.(check string) "plain save replaces" "SavePatchSuccess" (typename replaced);
+  Alcotest.(check string)
+    "replaced name" "Replaced"
+    (gql_string (gql_member "name" (gql_member "patch" replaced)));
+  let replaced_again =
+    run_save ~create_only:false ~id:"patch-1" ~toml:(toml_named "Again") ()
+  in
+  Alcotest.(check string)
+    "createOnly false replaces" "SavePatchSuccess" (typename replaced_again);
+  (* A file that does not parse is missing from the listed patches, and still
+     holds its id. An operator's plain save would replace it. *)
+  write_raw (patch_path "patch-2") "this is not a patch\n";
+  let over_unreadable =
+    run_save ~create_only:true ~id:"patch-2" ~toml:(toml_named "Over") ()
+  in
+  Alcotest.(check string)
+    "createOnly over an unreadable file is refused" "PatchAlreadyExists"
+    (typename over_unreadable);
+  Alcotest.(check string)
+    "unreadable file is unchanged" "this is not a patch\n" (stored "patch-2")
+
 (* 15. Mutation.savePatch / deletePatch enforce strict TOML validation and
        2-tier authority (Worker -> Keeper vs Admin -> Operator). *)
 let test_patchbay_save_and_delete_patch_authority () =
@@ -5401,6 +5483,8 @@ let () =
             `Quick test_patchbay_query_and_state_error
         ; test_case "savePatch and deletePatch validation and 2-tier authority"
             `Quick test_patchbay_save_and_delete_patch_authority
+        ; test_case "savePatch createOnly refuses an id a file already holds"
+            `Quick test_patchbay_save_create_only
         ; test_case "Query.patchbay availableAddons visibility and path sanitization"
             `Quick test_patchbay_available_addons_visibility_and_path_sanitization
         ; test_case "cross-patch turnless cycle refusal and offline quarantine"

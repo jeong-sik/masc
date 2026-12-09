@@ -72,6 +72,7 @@ import {
   humanGateLabel,
   humanHookPointLabel,
   humanHookScopeLabel,
+  nextFreePatchId,
   nextUniqueSlug,
   parseFilterExpr,
   parseGateExpr,
@@ -894,6 +895,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const templateKeeperKeys =
     presetPreview?.templateKeeperKeys ?? walkthroughPreview?.templateKeeperKeys ?? null
   const patches = snapshot?.patches ?? []
+  // A patch file that could not be read is not among `patches`, and still holds its id.
+  const takenPatchIds = useMemo(
+    () => [
+      ...(snapshot?.patches ?? []).map((p) => p.id),
+      ...(snapshot?.refusedPatches ?? []).map((f) => f.idOrFile),
+    ],
+    [snapshot?.patches, snapshot?.refusedPatches],
+  )
   const throughput = snapshot?.goalThroughput ?? emptyThroughput()
   const utilities = draft?.utilities ?? []
   const cables = draft?.cables ?? []
@@ -1525,7 +1534,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const hasExistingSameId = patches.some((p) => p.id === activePreset.patch.id)
     const isDisabledCopy = hasExistingSameId && presetConflictMode === 'new'
     const targetPatchId = isDisabledCopy
-      ? nextUniqueSlug(activePreset.patch.id, patches.map((p) => p.id))
+      ? nextUniqueSlug(activePreset.patch.id, takenPatchIds)
       : activePreset.patch.id
     const baseName = rawPatch.name.trim() || activePreset.patch.name || activePreset.patch.id
     const copyName = baseName.endsWith('(사본)') ? baseName : `${baseName} (사본)`
@@ -1533,19 +1542,31 @@ export function PatchbayRack(props: PatchbayRackProps) {
       ? { ...rawPatch, id: targetPatchId, name: copyName, enabled: false }
       : rawPatch
     const toml = renderPatchToml(patchToSave)
-    const pRes = await transport.savePatch(targetPatchId, toml)
+    // Only replacing a patch this screen lists may write over a stored one.
+    const pRes = await transport.savePatch(targetPatchId, toml, !hasExistingSameId || isDisabledCopy)
     if (!mountedRef.current) return
     if (!pRes.ok) {
       failPresetApply(pRes.error.message, '프리셋 저장 오류')
       return
     }
-    if (pRes.value.kind !== 'saved') {
-      failPresetApply(pRes.value.reason, '')
-      return
+    const presetSave = pRes.value
+    switch (presetSave.kind) {
+      case 'saved':
+        break
+      case 'already_exists':
+        failPresetApply(
+          `${presetSave.id} 은 이미 저장돼 있어 덮어쓰지 않았습니다. 새로고침으로 목록을 다시 읽은 뒤 적용해 주세요.`,
+          '',
+        )
+        return
+      case 'validation_failure':
+      case 'authority_denied':
+        failPresetApply(presetSave.reason, '')
+        return
     }
     setSaving(false)
     setPresetProgress(null)
-    const savedPatch = pRes.value.patch
+    const savedPatch = presetSave.patch
     setSnapshot((prev) => {
       if (prev === null) return prev
       const updatedGroups = mergeGroupAndRoleProgress(prev.groups, createdGroups, assignedPairs)
@@ -1618,7 +1639,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       setOpError('패치 ID는 영소문자·숫자·하이픈만 가능합니다')
       return
     }
-    if (patches.some((p) => p.id === slug)) {
+    if (takenPatchIds.includes(slug)) {
       setOpError(`이미 존재하는 패치: ${slug}`)
       return
     }
@@ -1630,7 +1651,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     setSaving(true)
     setOpError(null)
     const toml = renderPatchToml(draft)
-    const res = await transport.savePatch(draft.id, toml)
+    const res = await transport.savePatch(draft.id, toml, isNewPatch)
     if (!mountedRef.current) return
     setSaving(false)
     if (!res.ok) {
@@ -1639,6 +1660,31 @@ export function PatchbayRack(props: PatchbayRackProps) {
       return
     }
     switch (res.value.kind) {
+      case 'already_exists': {
+        // The id was taken after this screen last listed the patches, or by a
+        // file it could not read. Nothing was written. The draft stays and
+        // takes a free id, read from a fresh list.
+        const takenId = res.value.id
+        setSaving(true)
+        const listed = await transport.loadSnapshot(new AbortController().signal)
+        if (!mountedRef.current) return
+        setSaving(false)
+        const usedIds = listed.ok
+          ? [...listed.value.patches.map((p) => p.id), ...listed.value.refusedPatches.map((f) => f.idOrFile)]
+          : takenPatchIds
+        if (listed.ok) setSnapshot(listed.value)
+        const freeId = nextFreePatchId(takenId, usedIds)
+        setDraft((prev) => {
+          if (prev === null) return prev
+          const renamed = { ...prev, id: freeId, name: prev.name === takenId ? freeId : prev.name }
+          return { ...renamed, toml: renderPatchToml(renamed) }
+        })
+        setSelectedPatchId(freeId)
+        const notice = `${takenId} 은 이미 저장돼 있어 덮어쓰지 않았습니다. 초안 ID 를 ${freeId} 로 바꿨습니다. 저장을 다시 눌러 주세요.`
+        setOpError(notice)
+        pushShellToast(notice, 'error')
+        return
+      }
       case 'saved': {
         const saved = res.value.patch
         setSnapshot((prev) => {
@@ -1995,7 +2041,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
     const nextCables = [...cables, newCable]
     if (draft === null) {
-      const slug = nextUniqueSlug('patch', patches.map((p) => p.id))
+      const slug = nextUniqueSlug('patch', takenPatchIds)
       startNewPatch({ ...createEmptyPatch(slug, slug), cables: [newCable] })
       pushShellToast(`패치가 없어 새 초안 ${slug} 을 만들었습니다. 저장 버튼으로 반영할 수 있습니다.`, 'info')
     } else {
@@ -3034,7 +3080,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const presetHasConflict =
     activePreset !== null && patches.some((p) => p.id === activePreset.patch.id)
   const suggestedPresetId = useMemo(
-    () => (activePreset !== null ? nextUniqueSlug(activePreset.patch.id, patches.map((p) => p.id)) : ''),
+    () => (activePreset !== null ? nextUniqueSlug(activePreset.patch.id, takenPatchIds) : ''),
     [activePreset, patches],
   )
   const patchHeadSize: LaneHeadSize =
@@ -3912,7 +3958,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                         setOpenPopover(null)
                         clearBar2Modes()
                         setCreatingPatch(true)
-                        setNewPatchSlug(nextUniqueSlug('patch', patches.map((p) => p.id)))
+                        setNewPatchSlug(nextUniqueSlug('patch', takenPatchIds))
                       }}
                     >
                       <span className="pb-pop-title">새 패치</span>

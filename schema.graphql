@@ -657,7 +657,7 @@ type McpClientsSnapshot {
 }
 
 type Mutation {
-  savePatch(id: String!, toml: String!): SavePatchResult!
+  savePatch(createOnly: Boolean, id: String!, toml: String!): SavePatchResult!
   deletePatch(id: String!): DeletePatchResult!
   saveKeeperGroup(description: String!, goals: [String!]!, id: String!, instructions: String!, name: String!): SaveKeeperGroupResult!
   deleteKeeperGroup(id: String!): DeleteKeeperGroupResult!
@@ -674,6 +674,10 @@ type PageInfo {
   hasPreviousPage: Boolean!
   startCursor: String
   endCursor: String
+}
+
+type PatchAlreadyExists {
+  id: String!
 }
 
 type PatchAuthorityDenied {
@@ -1220,7 +1224,7 @@ type SaveKeeperGroupSuccess {
   group: PatchbayGroup!
 }
 
-union SavePatchResult = PatchAuthorityDenied | PatchValidationFailure | SavePatchSuccess
+union SavePatchResult = PatchAlreadyExists | PatchAuthorityDenied | PatchValidationFailure | SavePatchSuccess
 
 type SavePatchSuccess {
   patch: PatchbayPatch!

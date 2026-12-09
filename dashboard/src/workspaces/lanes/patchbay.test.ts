@@ -76,6 +76,7 @@ import {
   type PatchbayPatch,
   type PatchbaySnapshot,
   type PatchbayUtility,
+  nextFreePatchId,
 } from './patchbay-model'
 import {
   missingWalkthroughTeamIds,
@@ -1492,9 +1493,9 @@ describe('PatchbayRack DOM integration', () => {
         callOrder.push(`setKeeperGroup:${keeperName}->${groupId}`)
         return baseTransport.setKeeperGroup!(keeperName, groupId)
       }),
-      savePatch: vi.fn(async (id, toml) => {
+      savePatch: vi.fn(async (id, toml, createOnly) => {
         callOrder.push(`savePatch:${id}`)
-        return baseTransport.savePatch(id, toml)
+        return baseTransport.savePatch(id, toml, createOnly)
       }),
     }
     const base = makeFixtureSnapshot()
@@ -1653,7 +1654,11 @@ describe('PatchbayRack DOM integration', () => {
 
   async function mountRack(
     snapshot: PatchbaySnapshot,
-    options: { readonly canWrite?: boolean; readonly savedCalls?: Array<{ id: string; toml: string }> } = {},
+    options: {
+      readonly canWrite?: boolean
+      readonly savedCalls?: Array<{ id: string; toml: string }>
+      readonly transport?: PatchbayTransport
+    } = {},
   ): Promise<void> {
     await act(async () => {
       render(
@@ -1661,7 +1666,7 @@ describe('PatchbayRack DOM integration', () => {
           isAdmin: true,
           canWrite: options.canWrite ?? true,
           initialSnapshot: snapshot,
-          transport: makeMockTransport(options.savedCalls ?? []),
+          transport: options.transport ?? makeMockTransport(options.savedCalls ?? []),
         }),
         { container },
       )
@@ -1924,6 +1929,166 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(armedStrip()).toBeNull()
     expect(cableCount()).toBe(1)
+  })
+
+  /* ── A new patch is saved only under a free id ─────────────────── */
+
+  /** A transport that records each save and answers the first `refusals` of
+   *  them as an id already used. */
+  function makeRecordingTransport(
+    saves: Array<{ id: string; toml: string; createOnly: boolean }>,
+    options: { readonly refusals?: number; readonly listedAfterRefusal?: PatchbaySnapshot } = {},
+  ): PatchbayTransport {
+    const base = makeMockTransport([])
+    let refusalsLeft = options.refusals ?? 0
+    return {
+      ...base,
+      loadSnapshot: vi.fn(async () => ok(options.listedAfterRefusal ?? makeFixtureSnapshot())),
+      savePatch: vi.fn(async (id: string, toml: string, createOnly: boolean) => {
+        saves.push({ id, toml, createOnly })
+        if (refusalsLeft > 0) {
+          refusalsLeft -= 1
+          return ok({ kind: 'already_exists' as const, id })
+        }
+        return base.savePatch(id, toml, createOnly)
+      }),
+    }
+  }
+
+  it('saves a patch no one saved yet as create-only, and a stored patch as a replacement', async () => {
+    const newSaves: Array<{ id: string; toml: string; createOnly: boolean }> = []
+    await mountRack({ ...makeFixtureSnapshot(), patches: [] }, { transport: makeRecordingTransport(newSaves) })
+    await connectByDrag()
+    await act(async () => {
+      fireEvent.click(saveButton())
+    })
+    await waitFor(() => {
+      expect(newSaves).toHaveLength(1)
+    })
+    expect(newSaves[0]!.id).toBe('patch-1')
+    expect(newSaves[0]!.createOnly).toBe(true)
+
+    await leaveRack()
+    const storedSaves: Array<{ id: string; toml: string; createOnly: boolean }> = []
+    await mountRack(blankRackSnapshot(), { transport: makeRecordingTransport(storedSaves) })
+    await connectByDrag()
+    await act(async () => {
+      fireEvent.click(saveButton())
+    })
+    await waitFor(() => {
+      expect(storedSaves).toHaveLength(1)
+    })
+    expect(storedSaves[0]!.id).toBe('blank-rack')
+    expect(storedSaves[0]!.createOnly).toBe(false)
+  })
+
+  it('keeps the draft under a free id when the server says its id is already used', async () => {
+    const base = makeFixtureSnapshot()
+    // What the server lists by now: someone saved patch-1, and patch-2 is a file it cannot read.
+    const listedAfterRefusal: PatchbaySnapshot = {
+      ...base,
+      patches: [{ ...base.patches[0]!, id: 'patch-1', name: 'theirs' }],
+      refusedPatches: [{ idOrFile: 'patch-2', reason: 'invalid_toml', detail: 'not a patch' }],
+    }
+    const saves: Array<{ id: string; toml: string; createOnly: boolean }> = []
+    await mountRack(
+      { ...base, patches: [] },
+      { transport: makeRecordingTransport(saves, { refusals: 1, listedAfterRefusal }) },
+    )
+    await connectByDrag()
+    expect(patchSelect().value).toBe('patch-1')
+
+    await act(async () => {
+      fireEvent.click(saveButton())
+    })
+    await waitFor(() => {
+      expect(patchSelect().value).toBe('patch-3')
+    })
+    // Nothing of the draft is lost, and the stored patch-1 is now listed beside it.
+    expect(cableCount()).toBe(1)
+    expect(saveButton().disabled).toBe(false)
+    expect([...patchSelect().options].map((o) => o.value)).toEqual(['patch-3', 'patch-1'])
+    const notice = container.querySelector('[data-testid="patchbay-error"]')?.textContent ?? ''
+    expect(notice).toContain('patch-1')
+    expect(notice).toContain('patch-3')
+
+    await act(async () => {
+      fireEvent.click(saveButton())
+    })
+    await waitFor(() => {
+      expect(saves).toHaveLength(2)
+    })
+    expect(saves[1]!.id).toBe('patch-3')
+    expect(saves[1]!.createOnly).toBe(true)
+    expect(saves[1]!.toml).toContain(`from = "${OUT_JACK}"`)
+  })
+
+  it('does not give a new patch the id of a patch file it could not read', async () => {
+    await mountRack({
+      ...makeFixtureSnapshot(),
+      patches: [],
+      refusedPatches: [{ idOrFile: 'patch-1', reason: 'invalid_toml', detail: 'not a patch' }],
+    })
+    await connectByDrag()
+    expect(patchSelect().value).toBe('patch-2')
+  })
+
+  it('applies a preset as create-only unless it replaces a patch this screen lists', async () => {
+    const saves: Array<{ id: string; toml: string; createOnly: boolean }> = []
+    await mountRack(
+      { ...makeFixtureSnapshot(), patches: [] },
+      { transport: makeRecordingTransport(saves, { refusals: 1 }) },
+    )
+    const applyPreset = async (mode: 'skip-only' | 'overwrite'): Promise<void> => {
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+      })
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+      })
+      if (mode === 'overwrite') {
+        await act(async () => {
+          fireEvent.click(container.querySelector('[data-testid="pb-preset-mode-overwrite"]') as HTMLInputElement)
+        })
+      }
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+      })
+    }
+
+    // The server already holds the preset's id: nothing is written and the sheet says so.
+    await applyPreset('skip-only')
+    await waitFor(() => {
+      expect(saves).toHaveLength(1)
+    })
+    expect(saves[0]).toMatchObject({ id: 'preset-it-studio', createOnly: true })
+    const refusal = container.querySelector('[data-testid="pb-preset-sheet-error"]')?.textContent ?? ''
+    expect(refusal).toContain('preset-it-studio')
+    expect(refusal).toContain('덮어쓰지 않았습니다')
+
+    // Applied for real, the preset is listed; choosing to overwrite it is the one save that may replace.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-skip"]') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pb-preset-sheet"]')).toBeNull()
+    })
+    expect(saves[1]).toMatchObject({ id: 'preset-it-studio', createOnly: true })
+    await applyPreset('overwrite')
+    await waitFor(() => {
+      expect(saves).toHaveLength(3)
+    })
+    expect(saves[2]).toMatchObject({ id: 'preset-it-studio', createOnly: false })
+  })
+
+  it('numbers a taken patch id onward', () => {
+    expect(nextFreePatchId('patch-1', ['patch-1', 'patch-2'])).toBe('patch-3')
+    expect(nextFreePatchId('patch-1', [])).toBe('patch-2')
+    expect(nextFreePatchId('release', ['release'])).toBe('release-1')
+    expect(nextFreePatchId('my-flow', ['my-flow', 'my-flow-1'])).toBe('my-flow-2')
   })
 
   /* ── An unsaved patch outlives the rack ─────────────────────────── */
@@ -2370,11 +2535,29 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       )
     })
 
-    const res = await defaultPatchbayTransport.savePatch('locked', '[patch]\nname="x"\n')
+    const res = await defaultPatchbayTransport.savePatch('locked', '[patch]\nname="x"\n', false)
     expect(res.ok).toBe(true)
     if (!res.ok) return
     expect(methods).toEqual(['POST'])
     expect(res.value).toEqual({ kind: 'authority_denied', reason: 'operator_authority_required' })
+  })
+
+  it('sends createOnly with Mutation.savePatch and decodes an id that is already used', async () => {
+    const sentVariables: unknown[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const body: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '{}')
+      if (typeof body === 'object' && body !== null && 'variables' in body) sentVariables.push(body.variables)
+      return new Response(
+        JSON.stringify({ data: { savePatch: { __typename: 'PatchAlreadyExists', id: 'patch-1' } } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    const res = await defaultPatchbayTransport.savePatch('patch-1', '[patch]\nname="x"\n', true)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(sentVariables).toEqual([{ id: 'patch-1', toml: '[patch]\nname="x"\n', createOnly: true }])
+    expect(res.value).toEqual({ kind: 'already_exists', id: 'patch-1' })
   })
 
   it('sends Mutation.setKeeperGroup via POST /graphql and decodes SetKeeperGroupResult closed union', async () => {

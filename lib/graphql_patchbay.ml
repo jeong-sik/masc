@@ -351,6 +351,7 @@ type save_patch_outcome =
   | Save_patch_ok of patch_view
   | Save_patch_validation_failure of string
   | Save_patch_authority_denied of string
+  | Save_patch_already_exists of string
 
 type delete_patch_outcome =
   | Delete_patch_ok of string
@@ -1710,8 +1711,13 @@ let toml_declares_operator_cable toml =
   | Error _ ->
       false
 
+(* [create_only] is the save of a patch the editor started itself. It is
+   refused when a file already holds the id, read inside the lock that the
+   write takes: the id may have been taken since the editor last listed the
+   patches, and a file that does not parse is not in that list at all. *)
 let save_patch ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) ~id ~toml : save_patch_outcome =
+    ~(caller : Patchbay_toml.caller) ~create_only ~id ~toml :
+    save_patch_outcome =
   let config_root = config_root_of config in
   match Patchbay_toml.validate_patch_id id with
   | Error reason -> Save_patch_validation_failure reason
@@ -1723,21 +1729,28 @@ let save_patch ~(config : Workspace_utils.config)
             with_patches_lock ~config_root (fun () ->
                 let existing_res =
                   match load_patch_one ~config_root ~id:valid_id with
-                  | Ok existing_opt -> Ok existing_opt
+                  | Ok None -> Ok None
+                  | Ok (Some existing) ->
+                      if create_only then Error `Already_exists
+                      else Ok (Some existing)
                   | Error (Patch_io_error detail) -> Error (`Validation detail)
                   | Error (Patch_parse_error err) -> (
-                      match caller with
-                      | Patchbay_toml.Operator -> Ok None
-                      | Patchbay_toml.Keeper _ ->
-                          Error
-                            (`Authority
-                              (Printf.sprintf
-                                 "cannot overwrite unreadable existing patch \
-                                  '%s' without operator authority: %s"
-                                 valid_id
-                                 (Patchbay_toml.parse_error_to_string err))))
+                      if create_only then Error `Already_exists
+                      else
+                        match caller with
+                        | Patchbay_toml.Operator -> Ok None
+                        | Patchbay_toml.Keeper _ ->
+                            Error
+                              (`Authority
+                                (Printf.sprintf
+                                   "cannot overwrite unreadable existing \
+                                    patch '%s' without operator authority: %s"
+                                   valid_id
+                                   (Patchbay_toml.parse_error_to_string err))))
                 in
                 match existing_res with
+                | Error `Already_exists ->
+                    Error (Save_patch_already_exists valid_id)
                 | Error (`Validation reason) ->
                     Error (Save_patch_validation_failure reason)
                 | Error (`Authority reason) ->
@@ -2878,6 +2891,21 @@ let make_fields (type ctx)
   let save_patch_as_authority_denied =
     Schema.add_type save_patch_result_typ patch_authority_denied_typ
   in
+  let patch_already_exists_typ =
+    Schema.obj "PatchAlreadyExists"
+      ~doc:
+        "A save with createOnly found a patch file that already holds the id. \
+         Nothing was written."
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (id : string) -> id)
+        ]
+  in
+  let save_patch_as_already_exists =
+    Schema.add_type save_patch_result_typ patch_already_exists_typ
+  in
   let delete_patch_success_typ =
     Schema.obj "DeletePatchSuccess"
       ~fields:
@@ -3115,14 +3143,22 @@ let make_fields (type ctx)
           Arg.
             [ arg "id" ~typ:(non_null string)
             ; arg "toml" ~typ:(non_null string)
+            ; arg "createOnly"
+                ~doc:
+                  "True for a patch that was never saved: the save is refused \
+                   with PatchAlreadyExists when a patch file already holds \
+                   the id, readable or not. Left out or false, the save \
+                   replaces the patch with this id."
+                ~typ:bool
             ]
-        ~resolve:(fun info () id toml ->
+        ~resolve:(fun info () id toml create_only ->
           match authorize_patch_write info.ctx with
           | Error msg -> Error msg
           | Ok (config, caller) ->
+              let create_only = Option.value create_only ~default:false in
               let outcome =
                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                  (fun () -> save_patch ~config ~caller ~id ~toml)
+                  (fun () -> save_patch ~config ~caller ~create_only ~id ~toml)
               in
               Ok
                 (match outcome with
@@ -3130,7 +3166,9 @@ let make_fields (type ctx)
                 | Save_patch_validation_failure reason ->
                     save_patch_as_validation_failure reason
                 | Save_patch_authority_denied reason ->
-                    save_patch_as_authority_denied reason))
+                    save_patch_as_authority_denied reason
+                | Save_patch_already_exists taken_id ->
+                    save_patch_as_already_exists taken_id))
     ; Schema.io_field "deletePatch"
         ~typ:(Schema.non_null delete_patch_result_typ)
         ~args:Arg.[ arg "id" ~typ:(non_null string) ]

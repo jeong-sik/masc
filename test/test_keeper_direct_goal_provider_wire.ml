@@ -87,7 +87,7 @@ let observe config (goal : Goal_store.goal) =
   match Goal_measurement.record config ~goal_id:goal.id
       ~criterion_revision:goal.criterion_revision ~observed_value:reported_value
       ~evidence:"note:fixture operator inspected the persisted first result"
-      ~actor:"fixture-operator" with
+      ~actor:(Goal_event_row.Person "fixture-operator") with
   | Ok receipt -> receipt.measurement
   | Error error -> fail (Goal_measurement.error_to_string error)
 

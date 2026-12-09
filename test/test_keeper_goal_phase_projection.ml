@@ -554,7 +554,7 @@ let test_goal_measurement_tracks_current_revision_and_read_failure () =
            ~criterion_revision:goal.criterion_revision
            ~observed_value:"0 of 2 acceptance cases observed"
            ~evidence:"note:baseline execution, neither required result observed"
-           ~actor:keeper_name with
+           ~actor:(Goal_event_row.Keeper keeper_name) with
    | Ok _ -> ()
    | Error error -> fail (Goal_measurement.error_to_string error));
   (match (summary ()).summary_measurement with
@@ -646,7 +646,7 @@ let test_a_measurement_or_a_claim_moves_only_the_goal_observations () =
   (match Goal_measurement.record config ~goal_id:goal.id
            ~criterion_revision:goal.criterion_revision
            ~observed_value:"1 of 3 fixture cases observed"
-           ~evidence:"note:fixture measurement" ~actor:meta.name with
+           ~evidence:"note:fixture measurement" ~actor:(Goal_event_row.Keeper meta.name) with
    | Ok _ -> ()
    | Error error -> fail (Goal_measurement.error_to_string error));
   let goals_measured, observed_measured = layers () in

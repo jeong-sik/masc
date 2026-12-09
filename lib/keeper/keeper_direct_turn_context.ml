@@ -5,6 +5,7 @@ type t =
   ; goals_awaiting_proof : string option
   ; task_context : string option
   ; remaining_context : string option
+  ; carry : string option
   ; workspace_memory : Workspace_memory_ledger.observation
   ; wiki_contents : Keeper_wiki_contents.t
   }
@@ -41,9 +42,9 @@ let prepare ~direct_input_source ~active_goal_summaries ~current_task
   let remaining_context = prepare_common
       (Option.to_list (Lane_addon_subscription.render lane_updates)
        @ [approval_authority_text; recent_direct_conversation_text; worktree_text;
-          telemetry_feedback_text; turn_instructions_text; carry_text]) in
+          telemetry_feedback_text; turn_instructions_text]) in
   { direct_input_source; goal_context; goal_observations; goals_awaiting_proof; task_context; remaining_context
-  ; workspace_memory; wiki_contents }
+  ; carry = prepare_common [carry_text]; workspace_memory; wiki_contents }
 
 let project_partition prepared ~workspace_memory_access =
   let dynamic =
@@ -67,8 +68,15 @@ let project_partition prepared ~workspace_memory_access =
     | Scheduled_automation | Completion_authority | Task_cancellations | Pending_mentions
     | Own_board_posts | Board_activity | Own_recent_actions | Recent_work
     | Fleet_messages -> None) in
-  Keeper_context_layers.append_unattributed observations Direct_turn
-    (if remaining = "" then "" else "\n\n" ^ remaining)
+  let direct_turn = Keeper_context_layers.append_unattributed observations Direct_turn
+    (if remaining = "" then "" else "\n\n" ^ remaining) in
+  (* The carry block follows the direct turn's text in a section of its own.
+     A resumed session is sent it on every resume, while the direct turn's
+     text goes out only when it changed ({!Keeper_context_layers.resend_on_resume}):
+     two carry blocks can read the same and still name different receipts. *)
+  match prepared.carry with
+  | None -> direct_turn
+  | Some carry -> Keeper_context_layers.append_unattributed direct_turn Patchbay_carry ("\n\n" ^ carry)
 
 let project prepared ~workspace_memory_access =
   project_partition prepared ~workspace_memory_access |> Keeper_context_layers.text

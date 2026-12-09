@@ -76,6 +76,7 @@ import {
   validatePatchSlug,
   wakeModeFromToml,
   type PatchbayCable,
+  type PatchbayGroup,
   type PatchbayInsert,
   type PatchbayPatch,
   type PatchbaySnapshot,
@@ -87,6 +88,7 @@ import {
 import {
   missingWalkthroughGroupIds,
   PATCHBAY_WALKTHROUGH_TRACKS,
+  buildWalkthroughSandboxGroups,
   WALKTHROUGH_AI_COVER_NOTE,
   walkthroughKeepBlockedCopy,
 } from './patchbay-walkthrough'
@@ -1359,7 +1361,70 @@ describe('PatchbayRack DOM integration', () => {
     }
   })
 
-  it('previews domain workflow presets with Korean titles, duty subtitles, 예시 voices, 8 cables, PULSE, and exits cleanly via 닫기 / Escape', async () => {
+  it('draws a walkthrough group the server lacks empty, with no delete button, and keeps the server tally', async () => {
+    const snap = makeFixtureSnapshot()
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: { ...snap, groups: [] },
+          transport: makeMockTransport([]),
+        }),
+        { container },
+      )
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-track-basic-handoff"]') as HTMLButtonElement)
+    })
+    for (const id of ['builders', 'reviewers']) {
+      const card = container.querySelector(`[data-testid="pb-mod-group-${id}"]`)!
+      expect(card.textContent).toContain('배정된 담당자 없음')
+      expect(card.querySelector('.pb-member')).toBeNull()
+    }
+    expect(container.querySelectorAll('button[title="그룹 삭제"]')).toHaveLength(0)
+    // The header tally is the server's, not the sandbox's: the sandbox has no members to count.
+    const tally = container.querySelector('[title="대기 / 작업 중 담당자"] dd')
+    expect(tally?.textContent).toBe(`${snap.goalThroughput.idleVoiceCount}/${snap.goalThroughput.busyVoiceCount}`)
+  })
+
+  it('reads a gate over a group the preview does not have as unknown, not closed', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: makeFixtureSnapshot(),
+          transport: makeMockTransport(savedCalls),
+        }),
+        { container },
+      )
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-tool-tapout-rescue"]') as HTMLButtonElement)
+    })
+    // `group_has_idle:incident-group` asks who is idle in a group no one has been assigned to yet.
+    const states = [...container.querySelectorAll('.pb-gate-status')].map((el) => el.getAttribute('data-state'))
+    expect(states).toEqual(['dynamic'])
+    // The tally of idle and busy members is unknown for a group that is not stored, not 0/0.
+    expect(container.querySelector('[title*="서버에 없는 그룹에는 담당자가 없어서"] dd')?.textContent).toBe('—')
+    // A signal sent from the tool jack passes the gate: it is not read as closed.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]') as HTMLButtonElement, { shiftKey: true })
+    })
+    expect(container.querySelector('[data-testid="patchbay-cable-act-fail-gate"]')?.getAttribute('data-pulsing')).toBe('true')
+    expect(container.querySelector('[data-testid="patchbay-cable-gate-to-incident"]')?.getAttribute('data-pulsing')).toBe('true')
+    expect(savedCalls).toHaveLength(0)
+  })
+
+  it('previews domain workflow presets with Korean titles, duty subtitles, no invented members, 8 cables, PULSE, and exits cleanly via 닫기 / Escape', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const transport = makeMockTransport(savedCalls)
     const snap = makeFixtureSnapshot()
@@ -1393,7 +1458,12 @@ describe('PatchbayRack DOM integration', () => {
 
     const roles = [...container.querySelectorAll('.pb-role-sub')].map((el) => el.textContent?.trim())
     expect(roles).toEqual(expect.arrayContaining(['원고 집필·개정', '팩트체크·교정', '표지·본문 조판', '인쇄 승인·중재']))
-    expect(container.querySelectorAll('.pb-tpl-note').length).toBeGreaterThan(0)
+    // The server has none of these groups, so the preview draws them empty: no member chip, no 예시 tag, and
+    // no 그룹 삭제 button for a group that is not stored.
+    expect(container.querySelector('[data-testid="pb-mod-group-writers-desk"]')?.textContent).toContain('배정된 담당자 없음')
+    expect(container.querySelectorAll('.pb-tpl-note')).toHaveLength(0)
+    expect(container.querySelectorAll('[data-testid^="pb-mod-group-"] .pb-member')).toHaveLength(0)
+    expect(container.querySelectorAll('button[title="그룹 삭제"]')).toHaveLength(0)
     expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(8)
     expect(container.querySelectorAll('button button')).toHaveLength(0)
 
@@ -3613,6 +3683,93 @@ describe('patchbay-presets cartridge invariants', () => {
     // A preset cannot name a workspace Goal, so none carries the goal kind.
     expect(seenArchetypes).toEqual(new Set(['solo', 'watch', 'pipeline']))
     expect(seenCovers.size).toBe(10)
+  })
+})
+
+describe('preset previews', () => {
+  it('draws a group the server lacks empty and names it, and keeps a stored group as it is', () => {
+    const preset = findPatchbayPreset('preset-starter-handoff')!
+    const stored: PatchbayGroup = {
+      id: 'builders',
+      name: 'stored builders',
+      description: 'd',
+      instructions: '',
+      goals: [],
+      members: [{ name: 'real-dev-1', status: 'BUSY' }],
+      inboxDepth: 2,
+      inboxItems: [],
+    }
+    const preview = buildPresetPreviewGroups(preset, [stored])
+    const builders = preview.groups.find((g) => g.id === 'builders')!
+    const reviewers = preview.groups.find((g) => g.id === 'reviewers')!
+    expect(builders.members).toEqual([{ name: 'real-dev-1', status: 'BUSY' }])
+    expect(builders.inboxDepth).toBe(2)
+    expect(reviewers.members).toEqual([])
+    expect([...preview.previewOnlyGroupIds]).toEqual(['reviewers'])
+  })
+
+  it('keeps a stored group with no members as the stored group', () => {
+    const preset = findPatchbayPreset('preset-starter-handoff')!
+    const empty: PatchbayGroup = {
+      id: 'builders',
+      name: 'empty builders',
+      description: 'd',
+      instructions: 'stored instructions',
+      goals: [],
+      members: [],
+      inboxDepth: 0,
+      inboxItems: [],
+    }
+    const preview = buildPresetPreviewGroups(preset, [empty])
+    expect(preview.groups.find((g) => g.id === 'builders')?.instructions).toBe('stored instructions')
+    expect(preview.previewOnlyGroupIds.has('builders')).toBe(false)
+  })
+})
+
+describe('walkthrough sandbox groups', () => {
+  it('draws every group the server lacks empty, names it, and keeps a stored group as it is', () => {
+    for (const track of PATCHBAY_WALKTHROUGH_TRACKS) {
+      const none = buildWalkthroughSandboxGroups(track, [])
+      expect(none.groups).toHaveLength(track.groups.length)
+      expect(none.groups.every((g) => g.members.length === 0)).toBe(true)
+      expect([...none.previewOnlyGroupIds].sort()).toEqual(track.groups.map((g) => g.id).sort())
+
+      const first = track.groups[0]!
+      const stored: PatchbayGroup = {
+        id: first.id,
+        name: 'stored',
+        description: '',
+        instructions: '',
+        goals: [],
+        members: [{ name: 'real-dev-1', status: 'BUSY' }],
+        inboxDepth: 0,
+        inboxItems: [],
+      }
+      const some = buildWalkthroughSandboxGroups(track, [stored])
+      expect(some.groups.find((g) => g.id === first.id)?.members).toEqual(stored.members)
+      expect(some.previewOnlyGroupIds.has(first.id)).toBe(false)
+      expect(some.roleByGroupId.get(first.id)).toBe(first.role)
+    }
+  })
+
+  it('keeps a stored group with no members as the stored group, with its own name', () => {
+    const track = PATCHBAY_WALKTHROUGH_TRACKS[0]!
+    const first = track.groups[0]!
+    const empty: PatchbayGroup = {
+      id: first.id,
+      name: 'stored name',
+      description: '',
+      instructions: '',
+      goals: [],
+      members: [],
+      inboxDepth: 0,
+      inboxItems: [],
+    }
+    const built = buildWalkthroughSandboxGroups(track, [empty])
+    const group = built.groups.find((g) => g.id === first.id)!
+    expect(group.name).toBe('stored name')
+    expect(group.instructions).toBe(first.instructions)
+    expect(built.previewOnlyGroupIds.has(first.id)).toBe(false)
   })
 })
 

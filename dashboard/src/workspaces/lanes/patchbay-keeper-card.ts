@@ -8,8 +8,7 @@
  * may use the same group; the card names only the patch on the rack.
  *
  * Nothing here is guessed. A Keeper the list holds no row for is said to be absent from the list, which is not
- * the same as idle; a list that is not read whole says it cannot tell; an example member says it is not a
- * real Keeper.
+ * the same as idle; a list that is not read whole says it cannot tell.
  */
 
 import { html } from '../../lib/html'
@@ -46,21 +45,17 @@ export function keeperNowIndex(actors: readonly SpotlightActor[]): KeeperNowInde
 }
 
 export type KeeperCardFacts =
-  | { readonly kind: 'template' }
   | { readonly kind: 'unread' }
   | { readonly kind: 'quiet' }
   | { readonly kind: 'rows'; readonly rows: readonly KeeperNow[] }
 
 /**
- * What the card can say about one member. `index` is null while the Lanes list has not been read whole; an
- * example member is not a Keeper whatever the list holds.
+ * What the card can say about one member. `index` is null while the Lanes list has not been read whole.
  */
 export function keeperCardFacts(
   name: string,
-  isTemplate: boolean,
   index: KeeperNowIndex | null | undefined,
 ): KeeperCardFacts {
-  if (isTemplate) return { kind: 'template' }
   if (index === null || index === undefined) return { kind: 'unread' }
   const rows = index.get(name)
   return rows === undefined ? { kind: 'quiet' } : { kind: 'rows', rows }
@@ -111,7 +106,7 @@ export type InboundCables =
 export interface KeeperNowCardProps {
   readonly name: string
   readonly facts: KeeperCardFacts
-  /** The status the chip shows; not shown for an example member, whose status is not a Keeper's. */
+  /** The status the chip shows. */
   readonly turn: PatchbayMemberStatus
   readonly inbound: InboundCables
   readonly onOpenLane?: (laneId: string) => void
@@ -119,7 +114,6 @@ export interface KeeperNowCardProps {
 }
 
 export const KEEPER_CARD_TEXT = {
-  template: '예시 구성원이에요. 실제 Keeper 가 아니라서 지금 하는 일이 없어요.',
   unread: 'Lanes 목록을 아직 다 읽지 못해서 지금 하는 일을 알 수 없어요.',
   quiet: 'Lanes 목록에 이 Keeper 의 진행 중인 일이 올라와 있지 않아요.',
   noContext: '목록에 적힌 상황이 없어요',
@@ -151,13 +145,10 @@ export function KeeperNowCard(props: KeeperNowCardProps) {
         </button>
       </div>
 
-      ${facts.kind !== 'template' && html`
-        <dl className="pb-keeper-card-row" data-testid=${`pb-keeper-card-turn-${name}`}>
-          <dt>모델 턴</dt>
-          <dd>${turnText(props.turn)}</dd>
-        </dl>
-      `}
-      ${facts.kind === 'template' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.template}</p>`}
+      <dl className="pb-keeper-card-row" data-testid=${`pb-keeper-card-turn-${name}`}>
+        <dt>모델 턴</dt>
+        <dd>${turnText(props.turn)}</dd>
+      </dl>
       ${facts.kind === 'unread' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.unread}</p>`}
       ${facts.kind === 'quiet' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.quiet}</p>`}
       ${facts.kind === 'rows' && facts.rows.map((row) => html`

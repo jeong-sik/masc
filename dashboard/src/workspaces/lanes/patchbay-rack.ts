@@ -1099,8 +1099,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
   ) {
     setOpenKeeperKey(null)
   }
-  const templateKeeperKeys =
-    presetPreview?.templateKeeperKeys ?? walkthroughPreview?.templateKeeperKeys ?? null
   const patches = snapshot?.patches ?? []
   // A patch file that could not be read is not among `patches`, and still holds its id.
   const takenPatchIds = useMemo(
@@ -1224,9 +1222,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return [...set].sort()
   }, [activePreset, throughput.linkedGoalIds, groups, props.goals])
 
+  // A group a preset preview or a walkthrough draws but the server does not have has no members, so "has an
+  // idle member" has no answer for it. Leaving it out of the context makes its gates read as unknown, not closed.
+  const previewOnlyGroupIds = presetPreview?.previewOnlyGroupIds ?? walkthroughPreview?.previewOnlyGroupIds
   const gateContext = useMemo<GateEvalContext>(
-    () => ({ groups, goalPhases }),
-    [groups, goalPhases],
+    () => ({
+      groups: previewOnlyGroupIds === undefined ? groups : groups.filter((g) => !previewOnlyGroupIds.has(g.id)),
+      goalPhases,
+    }),
+    [groups, goalPhases, previewOnlyGroupIds],
   )
 
   const goalScope = useMemo(
@@ -3233,7 +3237,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     keepers: new Map(
       groups.flatMap((g) => g.members.map((m) => [moduleAddrKey({ kind: 'keeper', name: m.name }), { group: g, member: m }] as const)),
     ),
-    templateKeeperKeys,
     keeperNow: props.keeperNow,
     openKeeperKey,
     onToggleKeeper: (key: string) => {
@@ -3387,7 +3390,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   `}
                 </select>
               `}
-              ${props.isAdmin && group.members.length === 0 && html`
+              ${props.isAdmin && group.members.length === 0 && activePreset === null && !inWalkthrough && html`
                 <button
                   type="button"
                   className="pb-icon-x"
@@ -3411,7 +3414,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
             ${group.members.length === 0
               ? html`<span className="pb-empty-note">배정된 담당자 없음</span>`
               : group.members.map((member) => {
-                  const isTpl = templateKeeperKeys?.has(`${group.id}:${member.name}`) ?? false
                   const memberKey = `${group.id}:${member.name}`
                   return html`
                     <button
@@ -3419,10 +3421,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       key=${member.name}
                       className="pb-member"
                       data-status=${member.status.toLowerCase()}
-                      data-template=${isTpl ? 'true' : 'false'}
                       data-testid=${`pb-member-${memberKey}`}
                       aria-expanded=${openKeeperKey === memberKey}
-                      title=${isTpl ? `${member.name} · 예시 구성원` : `${member.name} · ${member.status === 'BUSY' ? '작업 중' : '대기 중'} · 눌러서 자세히 봐요`}
+                      title=${`${member.name} · ${member.status === 'BUSY' ? '작업 중' : '대기 중'} · 눌러서 자세히 봐요`}
                       onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                         // A press on a member is not a press on empty rack: the chassis would drop an armed
                         // out jack and the selection. A popover is still an outside click for it, so close it.
@@ -3433,7 +3434,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     >
                       <span className="pb-dot" data-state=${member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>
                       <span className="pb-member-name">${member.name}</span>
-                      ${isTpl && html`<span className="pb-tpl-note">예시</span>`}
                     </button>
                   `
                 })}
@@ -3442,11 +3442,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           ${openMember !== null && html`
             <${KeeperNowCard}
               name=${openMember.name}
-              facts=${keeperCardFacts(
-                openMember.name,
-                templateKeeperKeys?.has(`${group.id}:${openMember.name}`) ?? false,
-                props.keeperNow,
-              )}
+              facts=${keeperCardFacts(openMember.name, props.keeperNow)}
               turn=${openMember.status}
               inbound=${inboundCables(key)}
               onOpenLane=${props.onOpenLane}
@@ -3652,6 +3648,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const displayedStalled = activePreset !== null
     ? cables.filter((c) => c.fromJack.endsWith('.out.stalled') && (c.lastDigest !== null || c.lastFiredAt != null)).length
     : throughput.stalledDigestCount
+  // A preview group the server lacks has no members to count, so the tally is unknown there, not 0/0.
+  // Only a preset preview counts members from the groups it draws. A walkthrough shows the server's tally.
+  const voicesKnown = presetPreview === null || presetPreview.previewOnlyGroupIds.size === 0
   const idleVoices = activePreset !== null
     ? groups.reduce((acc, g) => acc + g.members.filter((m) => m.status === 'IDLE').length, 0)
     : (snapshot ? throughput.idleVoiceCount : 0)
@@ -4837,8 +4836,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
               <dd className="mono tnum">${displayedActiveCables}</dd>
               <dt>연결</dt>
             </div>
-            <div className="pb-metric" title="대기 / 작업 중 담당자">
-              <dd className="mono tnum">${idleVoices}/${busyVoices}</dd>
+            <div className="pb-metric" title=${voicesKnown ? '대기 / 작업 중 담당자' : '서버에 없는 그룹에는 담당자가 없어서 세지 않아요'}>
+              <dd className="mono tnum">${voicesKnown ? `${idleVoices}/${busyVoices}` : '—'}</dd>
               <dt>대기/작업</dt>
             </div>
             ${displayedStealQ > 0 && html`

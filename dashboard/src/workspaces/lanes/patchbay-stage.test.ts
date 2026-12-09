@@ -1036,7 +1036,6 @@ describe('PatchbayStageView', () => {
     return {
       groups: new Map([['group:builders', BUILDERS]]),
       keepers: new Map(BUILDERS.members.map((member) => [`keeper:${member.name}`, { group: BUILDERS, member }])),
-      templateKeeperKeys: null,
       keeperNow: KEEPER_NOW,
       openKeeperKey: null,
       onToggleKeeper: () => {},
@@ -1121,17 +1120,6 @@ describe('PatchbayStageView', () => {
     // A Keeper in no group has no turn status the rack knows: its title is not pressed.
     expect(q('pb-stage-keeper-keeper:loner')).toBeNull()
     expect(q('pb-stage-card-keeper:loner')?.querySelector('.pb-stage-title')?.textContent?.trim()).toBe('loner')
-  })
-
-  it('marks an example member, and says it is not a Keeper', async () => {
-    await mount({
-      patch: crew(),
-      roster: rosterWith({ templateKeeperKeys: new Set(['builders:b-2']), openKeeperKey: 'builders:b-2' }),
-    })
-    expect(q('pb-stage-member-builders:b-2')?.getAttribute('data-template')).toBe('true')
-    expect(q('pb-stage-member-builders:b-2')?.textContent).toContain('예시')
-    expect(q('pb-keeper-card-b-2')?.textContent).toContain('예시 구성원이에요')
-    expect(q('pb-stage-member-builders:b-1')?.getAttribute('data-template')).toBe('false')
   })
 
   it('says a group card has nobody when the group has no member', async () => {

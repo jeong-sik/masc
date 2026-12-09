@@ -51,21 +51,17 @@ describe('keeperNowIndex', () => {
 describe('keeperCardFacts', () => {
   const index = keeperNowIndex([actor({ name: 'ada', laneId: 'l1' })])
 
-  it('says an example member is not a Keeper, even when the list holds the same name', () => {
-    expect(keeperCardFacts('ada', true, index)).toEqual({ kind: 'template' })
-  })
-
   it('says it cannot tell while the list is not read whole', () => {
-    expect(keeperCardFacts('ada', false, null)).toEqual({ kind: 'unread' })
-    expect(keeperCardFacts('ada', false, undefined)).toEqual({ kind: 'unread' })
+    expect(keeperCardFacts('ada', null)).toEqual({ kind: 'unread' })
+    expect(keeperCardFacts('ada', undefined)).toEqual({ kind: 'unread' })
   })
 
   it('says the Keeper has no work when the list was read and holds no row for it', () => {
-    expect(keeperCardFacts('cy', false, index)).toEqual({ kind: 'quiet' })
+    expect(keeperCardFacts('cy', index)).toEqual({ kind: 'quiet' })
   })
 
   it('hands over the rows of a Keeper the list does hold', () => {
-    const facts = keeperCardFacts('ada', false, index)
+    const facts = keeperCardFacts('ada', index)
     expect(facts.kind).toBe('rows')
   })
 })
@@ -170,15 +166,12 @@ describe('KeeperNowCard', () => {
     )
   })
 
-  it('shows the chip status when the list has no row or is not read, and not for an example member', () => {
+  it('shows the chip status when the list has no row or is not read', () => {
     for (const facts of [{ kind: 'quiet' }, { kind: 'unread' }] as const) {
       const { container, unmount } = renderCard({ facts, turn: 'BUSY' })
       expect(container.textContent).toContain(turnText('BUSY'))
       unmount()
     }
-    const { container } = renderCard({ facts: { kind: 'template' }, turn: 'BUSY' })
-    expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')).toBeNull()
-    expect(container.textContent).not.toContain('모델 턴')
   })
 
   it('has a word for every member status', () => {
@@ -194,7 +187,6 @@ describe('KeeperNowCard', () => {
   })
 
   it.each([
-    ['template', KEEPER_CARD_TEXT.template],
     ['unread', KEEPER_CARD_TEXT.unread],
     ['quiet', KEEPER_CARD_TEXT.quiet],
   ] as const)('says the %s case in words', (kind, text) => {

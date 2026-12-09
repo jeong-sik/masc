@@ -18,6 +18,7 @@ import {
   resolveRuntimeMediaCapabilities,
   type RuntimeResolution,
 } from './types'
+import { UNVERIFIED } from './runtime-standing.test-fixture'
 
 afterEach(() => {
   cleanup()
@@ -41,6 +42,8 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
         is_local: false,
         is_default: true,
         quota_rest: null,
+        standing: UNVERIFIED,
+        last_success: null,
         capabilities: { supports_image_input: true, supports_image_output: true },
       },
       runtimes: [
@@ -55,6 +58,8 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
           is_local: false,
           is_default: true,
           quota_rest: null,
+          standing: UNVERIFIED,
+          last_success: null,
           capabilities: { supports_image_input: true, supports_image_output: true },
         },
         {
@@ -68,6 +73,8 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
           is_local: false,
           is_default: false,
           quota_rest: null,
+          standing: UNVERIFIED,
+          last_success: null,
           capabilities: { vision_input: true, image_output: false },
         },
       ],
@@ -138,6 +145,8 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
             is_local: false,
             is_default: true,
             quota_rest: null,
+            standing: UNVERIFIED,
+            last_success: null,
             capabilities: { supports_image_input: true, supports_image_output: true },
           },
           runtimes: [
@@ -152,6 +161,8 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
               is_local: false,
               is_default: true,
               quota_rest: null,
+              standing: UNVERIFIED,
+              last_success: null,
               capabilities: { supports_image_input: true, supports_image_output: true },
             },
             {
@@ -165,6 +176,8 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
               is_local: false,
               is_default: false,
               quota_rest: null,
+              standing: UNVERIFIED,
+              last_success: null,
               capabilities: { supports_image_input: true, supports_image_output: false },
             },
           ],

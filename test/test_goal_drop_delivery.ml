@@ -43,7 +43,8 @@ let create ?(phase = Goal_phase.Executing) config =
 
 let drop config ?note goal_id =
   let ctx : Masc.Workspace_types.context = {config; agent_name="operator"} in
-  Goals.handle_goal_transition ~tool_name:"masc_goal_transition"
+  Goals.handle_goal_transition ~actor:(Goal_event_row.Person "operator")
+    ~tool_name:"masc_goal_transition"
     ~start_time:(Tool_timing.start ()) ctx
     (`Assoc (["goal_id", `String goal_id; "action", `String "drop"]
       @ match note with None -> [] | Some value -> ["note", `String value]))
@@ -74,7 +75,7 @@ let check_delivered_once config goal event_id =
   check string "cancelled Goal" goal.Goal_store.id (text "goal_id" row);
   check string "event kind" "goal_phase" (text "event_type" row);
   check string "recorded phase" "dropped" (member "payload" row |> text "phase");
-  check string "recorded actor" "operator" (member "payload" row |> text "actor");
+  check string "recorded actor" "operator" (member "payload" row |> member "actor" |> text "id");
   check int "outbox acknowledged" 0 (List.length (saved config).pending_events)
 
 let obstruct_audit config = Unix.mkdir (audit_path config) 0o700
@@ -168,7 +169,8 @@ let test_missing_goal_is_not_created () = with_workspace @@ fun config abandoned
 
 let transition config goal_id action =
   let ctx : Masc.Workspace_types.context = {config; agent_name="operator"} in
-  Goals.handle_goal_transition ~tool_name:"masc_goal_transition"
+  Goals.handle_goal_transition ~actor:(Goal_event_row.Person "operator")
+    ~tool_name:"masc_goal_transition"
     ~start_time:(Tool_timing.start ()) ctx
     (`Assoc ["goal_id", `String goal_id; "action", `String action])
 
@@ -189,7 +191,7 @@ let check_phase_delivered_once config (goal : Goal_store.goal) ~phase event_id =
   check string "event names its Goal" goal.id (text "goal_id" row);
   check string "event kind" "goal_phase" (text "event_type" row);
   check string "recorded phase" phase (member "payload" row |> text "phase");
-  check string "recorded actor" "operator" (member "payload" row |> text "actor");
+  check string "recorded actor" "operator" (member "payload" row |> member "actor" |> text "id");
   check int "outbox acknowledged" 0 (List.length (saved config).pending_events)
 
 (* A proven completion written straight into the verification ledger: the

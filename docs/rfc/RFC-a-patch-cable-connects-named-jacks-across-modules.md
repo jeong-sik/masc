@@ -288,7 +288,7 @@ type insert_decision =
 
 ### 5.3 Group `Out` 잭
 
-- **구성원 사건**: 구성원이 낸 `task_submitted`, `turn_closed` 와 구성원이 만든 작업의 판정(`verdict_approved`, `verdict_rejected`)이 `group:<id>.out.*` 에서 들린다. 엔진이 사건을 다시 내지 않고 주소 집합으로 듣는다([RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §2.2). `out.all` 은 이 사건들과 그룹 고유 사건을 모두 듣는다.
+- **구성원 사건**: 구성원이 낸 `task_submitted`, `task_created`, `turn_closed` 와 구성원이 만든 작업의 판정(`verdict_approved`, `verdict_rejected`)이 `group:<id>.out.*` 에서 들린다. 엔진이 사건을 다시 내지 않고 주소 집합으로 듣는다([RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §2.2). `out.all` 은 이 사건들과 그룹 고유 사건을 모두 듣는다.
 - **그룹 고유 출력**:
   - `out.all_idle`: 그룹의 모든 구성원이 `Member_idle` 이 되고 `group_inboxes[group_id]` 도 비었을 때 `Group_all_idle` 을 낸다.
   - `out.stalled`: 그룹이나 구성원을 깨우려던 케이블이 §6.2 에서 막혔을 때 `Patch_stalled` 를 낸다. 저장 값마다 한 번이고, carry 케이블은 내지 않는다.

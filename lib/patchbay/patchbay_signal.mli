@@ -15,8 +15,8 @@ val equal_verdict : verdict -> verdict -> bool
 val verdict_to_string : verdict -> string
 val verdict_of_string : string -> verdict option
 
-(** Where a Task went, other than into verification
-    ([Task_submitted] names that one). *)
+(** Where a Task went, other than into verification ([Task_submitted] names
+    that one). A new Task is [Task_created], not a transition. *)
 type task_transition =
   | Task_claimed
   | Task_started
@@ -52,8 +52,10 @@ type trigger_fact =
   | Tool_failed of { tool_name : string }
   | Turn_closed
   | Task_submitted
+  | Task_created
   | Task_transitioned of task_transition
   | Goal_phase_changed of goal_phase
+  | Goal_criterion_reviewed
   | Verification_verdict of {
       verdict : verdict;
       producer : string option;
@@ -153,7 +155,9 @@ val utility_kind_of_spec : utility_spec -> Patchbay_first_class.utility_kind
 
 val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
 (** The dedicated ports a fact fires, [Out_all] apart. A Goal moving to
-    [Goal_verifying] fires [Out_goal_phase_changed] and [Out_goal_verifying].
+    [Goal_verifying] fires [Out_goal_phase_changed] and [Out_goal_verifying];
+    every Goal phase has its port. [Goal_criterion_reviewed] fires
+    [Out_goal_criterion_reviewed].
     [Quorum_settled] and [Turn_opened] fire none: only [Out_all] carries
     them. *)
 

@@ -139,6 +139,17 @@ let observe_task_transition_fn
       (fun _config ~agent_name:_ ~task_id:_ ~transition:_
            ~details:_ -> ())
 
+(** Called once for each Task a creation commits, after every lock the
+    creation held is released. [created_by] is the creator the Task records
+    and [goal_id] the Goal it was linked to. *)
+let observe_task_created_fn
+  : (Workspace_utils_backend_setup.config ->
+     created_by:string option ->
+     task_id:string ->
+     goal_id:string option ->
+     unit) Atomic.t
+  = Atomic.make (fun _config ~created_by:_ ~task_id:_ ~goal_id:_ -> ())
+
 (** Invalidate dashboard execution cache after an authoritative task backlog or
     goal-link commit. Wired by server bootstrap to avoid a dependency from
     Workspace sub-modules back to server dashboard surfaces. *)

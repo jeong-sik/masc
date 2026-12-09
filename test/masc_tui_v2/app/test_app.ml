@@ -2706,11 +2706,8 @@ let test_planning_retains_completed_tasks_across_refresh () =
                       created_at = "2026-11-20T00:00:00Z";
                       updated_at = "2026-11-20T00:00:00Z";
                       criterion_review =
-                        {
-                          Pg_t.state = Pg_t.UNCHECKED;
-                          reason = None;
-                          detail = None;
-                        };
+                        Pg_t.GoalCriterionReviewUnchecked
+                          { Pg_t.unchecked = true };
                     };
                   ];
                 task_backlog =

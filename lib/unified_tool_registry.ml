@@ -36,7 +36,7 @@ let keeper_task_tool_names =
 
 let is_keeper_task_tool_name name = List.mem name keeper_task_tool_names
 
-(** Workspace state tools are handled by [Tool_workspace.dispatch] and share
+(** Workspace state tools are handled by [Tool_workspace] dispatch and share
     [Mod_state] even when the module-load [Tool_spec] side effect has not run
     yet. The workspace schema inventory owns this dispatch cluster. *)
 let workspace_state_tool_names =

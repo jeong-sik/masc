@@ -154,7 +154,7 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   in
   ignore
     (match
-       Goal_store.upsert_goal_with_events config ~actor:"tester"
+       Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester")
          ~id:"goal-tui-1" ~title:"TUI Tasks Goal" ~measure
          ~procedure:"Decode Query.tasks" ~priority:1 ()
      with

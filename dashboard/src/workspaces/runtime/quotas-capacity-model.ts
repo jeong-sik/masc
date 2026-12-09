@@ -223,25 +223,18 @@ function historyKindOfWindowKind(kind: ProviderUsageWindowKind): string {
   }
 }
 
-function isHardCredentialOrPaymentBlocked(account: AccountQuotaRow): boolean {
+/** The server holds the account with no rest left: it does not come back on
+ *  a clock (a missing or refused key, an undated refusal, a failure mark). */
+function isHeldWithoutClock(account: AccountQuotaRow): boolean {
   const u = account.enriched.usability
-  if (u.kind !== 'unusable') return false
-  switch (u.reason) {
-    case 'missing_credential':
-    case 'unconfigured':
-    case 'credential_refused':
-    case 'payment_refused':
-      return true
-    case 'exhausted_resting':
-      return false
-  }
+  return u.kind === 'held_back' && u.standing.until === null
 }
 
 function selectPrimaryGatingWindow(
   account: AccountQuotaRow,
   nowUnix: number,
 ): SelectedWindow | null {
-  if (isHardCredentialOrPaymentBlocked(account)) return null
+  if (isHeldWithoutClock(account)) return null
 
   const candidates: Array<{
     window: ProviderUsageWindow

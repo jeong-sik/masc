@@ -51,8 +51,6 @@ end
 val kind : t -> Kind.t
 val resume_phase : t -> t option
 (** [None] for an unsuspended Goal. *)
-val resume_phase_to_yojson : t -> Yojson.Safe.t
-(** Canonical restore-state string, or null when unsuspended. *)
 val of_fields : Yojson.Safe.t -> (t, string) result
 (** Decode string [phase] and optional [resume_phase] from a Goal row.
     Reject missing/invalid suspension targets and targets on live/terminal rows. *)

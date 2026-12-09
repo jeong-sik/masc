@@ -71,7 +71,14 @@ let criterion_of_yojson = function
                   revision and procedure must not be blank")
   | _ -> Error "criterion: expected object"
 
-type event_kind = Created | Updated | Phase | Edited | Proof_reopened
+type event_kind =
+  | Created
+  | Updated
+  | Phase
+  | Edited
+  | Proof_reopened
+  | Criterion_reviewed
+  | Measured
 
 type pending_event = {
   event_id : string;
@@ -86,6 +93,8 @@ let event_kind_to_string = function
   | Created -> "goal_created" | Updated -> "goal_updated"
   | Phase -> "goal_phase" | Edited -> "goal_edited"
   | Proof_reopened -> "goal_proof_reopened"
+  | Criterion_reviewed -> "goal_criterion_reviewed"
+  | Measured -> "measured"
 
 let pending_event_to_yojson event =
   `Assoc [ "event_id", `String event.event_id;
@@ -102,24 +111,24 @@ type state = {
   pending_events : pending_event list;
 }
 
-let goal_to_yojson (goal : goal) =
-  `Assoc
-    ([
-      ("id", `String goal.id);
-      ("criterion_revision", `String goal.criterion_revision);
-      ("title", `String goal.title);
-      ("measure", Goal_measure.to_yojson goal.measure);
-      ("procedure", `String goal.procedure);
-      ("due_date", Json_util.string_opt_to_json goal.due_date);
-      ("priority", `Int goal.priority);
-      ("phase", `String (Goal_phase.to_string goal.phase));
-      ("last_review_note", Json_util.string_opt_to_json goal.last_review_note);
-      ("last_review_at", Json_util.string_opt_to_json goal.last_review_at);
-      ("created_at", `String goal.created_at);
-      ("updated_at", `String goal.updated_at);
-    ] @ match Goal_phase.resume_phase goal.phase with
-        | None -> []
-        | Some target -> ["resume_phase", `String (Goal_phase.to_string target)])
+let goal_fields (goal : goal) =
+  [ ("id", `String goal.id);
+    ("criterion_revision", `String goal.criterion_revision);
+    ("title", `String goal.title);
+    ("measure", Goal_measure.to_yojson goal.measure);
+    ("procedure", `String goal.procedure);
+    ("due_date", Json_util.string_opt_to_json goal.due_date);
+    ("priority", `Int goal.priority);
+    ("phase", `String (Goal_phase.to_string goal.phase));
+    ("last_review_note", Json_util.string_opt_to_json goal.last_review_note);
+    ("last_review_at", Json_util.string_opt_to_json goal.last_review_at);
+    ("created_at", `String goal.created_at);
+    ("updated_at", `String goal.updated_at) ]
+  @ match Goal_phase.resume_phase goal.phase with
+    | None -> []
+    | Some target -> ["resume_phase", `String (Goal_phase.to_string target)]
+
+let goal_to_yojson goal = `Assoc (goal_fields goal)
 
 let state_to_yojson (state : state) =
   `Assoc
@@ -298,6 +307,8 @@ let pending_event_of_yojson = function
           | Some "goal_created" -> Ok Created | Some "goal_updated" -> Ok Updated
           | Some "goal_phase" -> Ok Phase | Some "goal_edited" -> Ok Edited
           | Some "goal_proof_reopened" -> Ok Proof_reopened
+          | Some "goal_criterion_reviewed" -> Ok Criterion_reviewed
+          | Some "measured" -> Ok Measured
           | _ -> rejected ~field:"pending_events" "unknown pending event kind" in
         (match Json_util.get_string json "event_id", Json_util.get_string json "goal_id",
                Json_util.get_int json "store_revision", Json_util.get_string json "ts",

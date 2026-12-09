@@ -65,6 +65,17 @@ val add_task_error_to_string : add_task_error -> string
 
 val batch_add_tasks_error_to_string : batch_add_tasks_error -> string
 
+type 'a unannounced
+(** A creation's result, with the Tasks it committed that no observer has
+    heard of yet. Only {!announce_created} opens it. *)
+
+val announce_created : config -> 'a unannounced -> 'a
+(** Calls {!Workspace_hooks.observe_task_created_fn} once for each Task the
+    creation committed, in order, and returns the creation's result. A caller
+    calls it after releasing every lock it created the Tasks under. An
+    exception an observer raises is logged and the next Task is still
+    announced; a cancellation propagates. *)
+
 (** Creates one new task identity per successful call. Titles are opaque display
     content; equal titles are valid and receive distinct IDs. Semantic duplicate
     judgment belongs to an explicit LLM workflow before submission, not this
@@ -83,6 +94,21 @@ val add_task_with_result :
   description:string ->
   (add_task_success, add_task_error) result
 
+val add_task_unannounced_with_result :
+  ?contract:Masc_domain.task_contract ->
+  ?goal_id:string ->
+  ?created_by:string ->
+  ?creation_request_id:Masc_domain.task_creation_request_id ->
+  ?predecessor_task_id:string ->
+  config ->
+  title:string ->
+  priority:int ->
+  description:string ->
+  (add_task_success unannounced, add_task_error) result
+(** {!add_task_with_result} for a caller that creates the Task under a lock of
+    its own: the caller announces it with {!announce_created} after releasing
+    that lock. *)
+
 val add_task :
   ?contract:Masc_domain.task_contract ->
   ?goal_id:string ->
@@ -98,3 +124,12 @@ val batch_add_tasks_with_contracts_result :
   config ->
   (string * int * string * Masc_domain.task_contract option * string option) list ->
   (batch_add_tasks_success, batch_add_tasks_error) result
+
+val batch_add_tasks_unannounced_with_result :
+  ?created_by:string ->
+  config ->
+  (string * int * string * Masc_domain.task_contract option * string option) list ->
+  (batch_add_tasks_success unannounced, batch_add_tasks_error) result
+(** {!batch_add_tasks_with_contracts_result} for a caller that creates the
+    Tasks under a lock of its own: the caller announces them with
+    {!announce_created} after releasing that lock. *)

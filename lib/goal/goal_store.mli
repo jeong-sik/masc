@@ -60,7 +60,7 @@ val max_priority : int
 val priority_in_range : int -> bool
 (** Whether an int is a Goal priority. *)
 
-type criterion = Criterion of {
+type criterion = Goal_document.criterion = Criterion of {
   revision : string;
   title : string;
   measure : Goal_measure.t;
@@ -76,9 +76,16 @@ val goal_to_yojson : goal -> Yojson.Safe.t
 
 (** {1 State} *)
 
-type event_kind = Created | Updated | Phase | Edited | Proof_reopened
+type event_kind = Goal_document.event_kind =
+  | Created
+  | Updated
+  | Phase
+  | Edited
+  | Proof_reopened
+  | Criterion_reviewed
+  | Measured
 
-type pending_event = {
+type pending_event = Goal_document.pending_event = {
   event_id : string;
   goal_id : string;
   store_revision : int;
@@ -86,15 +93,13 @@ type pending_event = {
   kind : event_kind;
   payload : Yojson.Safe.t;
 }
+(** One intent in the goals.json outbox: a {!Goal_event_row} encoded,
+    waiting for {!flush_pending_events} to move it to the ledger. *)
 
 val event_kind_to_string : event_kind -> string
 val pending_event_to_yojson : pending_event -> Yojson.Safe.t
 
-type transition_effects = {
-  events : (event_kind * Yojson.Safe.t) list;
-}
-
-type state = {
+type state = Goal_document.state = {
   version : int;
   updated_at : string;
   goals : goal list;
@@ -289,17 +294,25 @@ val write_error_to_string : write_error -> string
 (** {1 Single-goal operations} *)
 
 val transact_goal :
-  ?effects:(goal -> 'a -> transition_effects) ->
+  ?effects:(goal -> 'a -> Goal_event_row.t list) ->
   Workspace_utils.config -> goal_id:string ->
   (goal -> (goal * 'a, string) result) -> (goal * 'a, write_error) result
 (** Holds the Goal file lock across an authoritative primary read, callback and
     conditional write. Refuses a duplicated decoded Goal ID before the callback
     or effects run. A callback may acquire the verification ledger lock;
     it must not acquire this Goal lock again. A callback [Error] is returned
-    as {!Rejected} and an unchanged goal writes nothing. [effects] is a pure
-    projection of a changed committed goal/result. Its audit intents are
-    written atomically with that goal; no delivery runs under the lock.
-    Unchanged/replayed transactions do not create new intents. *)
+    as {!Rejected}.
+
+    [effects] runs after every accepted callback, with the goal as this commit
+    leaves it, and names the ledger rows the commit adds. The store fills each
+    row from the goal before and after the commit and queues it in the outbox
+    in the same write; no delivery runs under the lock. A goal that did not
+    change is written only when [effects] names rows, and its row stays as it
+    was. With neither a change nor a row nothing is written, so a replayed
+    transaction whose [effects] answers [[]] adds no intent. A
+    [Phase_changed] row for a commit that kept the phase is {!Rejected}:
+    goals.json is not written, and what the callback already wrote to another
+    store stays. *)
 
 type delete_goal_outcome =
   | Deleted
@@ -374,7 +387,7 @@ type upsert_precondition = Unconditional | Require_absent
 type due_date_update = Keep_due_date | Clear_due_date | Set_due_date of string
 
 val upsert_goal_with_events :
-  Workspace_utils.config -> actor:string -> ?id:string -> ?title:string ->
+  Workspace_utils.config -> actor:Goal_event_row.caller -> ?id:string -> ?title:string ->
   ?measure:Goal_measure.t -> ?procedure:string -> ?due_date:due_date_update -> ?priority:int ->
   ?precondition:upsert_precondition ->
   unit -> (goal * [ `created | `updated of goal ] * pending_event list, write_error) result

@@ -194,25 +194,62 @@ type GoalCriterion {
   procedure: String!
 }
 
-type GoalCriterionReview {
-  state: GoalCriterionReviewState!
-  requestId: String
-  criterionRevision: String
-  reason: String
+union GoalCriterionReview = GoalCriterionReviewDeferred | GoalCriterionReviewDispatching | GoalCriterionReviewExecutionUnknown | GoalCriterionReviewJudgmentPending | GoalCriterionReviewNeedsRevision | GoalCriterionReviewPending | GoalCriterionReviewSuperseded | GoalCriterionReviewUnavailable | GoalCriterionReviewUnchecked | GoalCriterionReviewViable
+
+type GoalCriterionReviewDeferred {
+  requestId: String!
+  criterionRevision: String!
   detail: String
 }
 
-enum GoalCriterionReviewState {
-  UNCHECKED
-  PENDING
-  DISPATCHING
-  JUDGMENT_PENDING
-  VIABLE
-  NEEDS_REVISION
-  DEFERRED
-  EXECUTION_UNKNOWN
-  SUPERSEDED
-  UNAVAILABLE
+type GoalCriterionReviewDispatching {
+  requestId: String!
+  criterionRevision: String!
+  dispatching: Boolean!
+}
+
+type GoalCriterionReviewExecutionUnknown {
+  requestId: String!
+  criterionRevision: String!
+  detail: String
+}
+
+type GoalCriterionReviewJudgmentPending {
+  requestId: String!
+  criterionRevision: String!
+  judgmentPending: Boolean!
+}
+
+type GoalCriterionReviewNeedsRevision {
+  requestId: String!
+  criterionRevision: String!
+  reason: String!
+}
+
+type GoalCriterionReviewPending {
+  requestId: String!
+  criterionRevision: String!
+  detail: String
+}
+
+type GoalCriterionReviewSuperseded {
+  requestId: String!
+  criterionRevision: String!
+  superseded: Boolean!
+}
+
+type GoalCriterionReviewUnavailable {
+  detail: String
+}
+
+type GoalCriterionReviewUnchecked {
+  unchecked: Boolean!
+}
+
+type GoalCriterionReviewViable {
+  requestId: String!
+  criterionRevision: String!
+  reason: String!
 }
 
 type GoalDoneWhenMeasure {

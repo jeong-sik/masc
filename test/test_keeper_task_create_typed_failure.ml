@@ -58,7 +58,7 @@ let keeper_meta () =
 
 let test_task_create_goal_link_write_failure_returns_typed_failure () =
   with_test_env (fun config ->
-    (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:"goal-a" ~title:"Goal A"
+    (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:"goal-a" ~title:"Goal A"
              ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
      | Ok _ -> ()
      | Error error -> fail ("Goal upsert failed: " ^ Goal_store.write_error_to_string error));
@@ -156,7 +156,7 @@ let test_task_create_failure_route_splits_workflow_from_runtime () =
 
 let test_unavailable_goal_is_runtime_failure_without_mutation () =
   List.iter (fun break_recovery -> with_test_env (fun config ->
-    (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:"goal-a" ~title:"Goal A"
+    (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:"goal-a" ~title:"Goal A"
        ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
      | Ok _ -> () | Error error -> fail (Goal_store.write_error_to_string error));
     let goal_path = Goal_store.goals_path config in

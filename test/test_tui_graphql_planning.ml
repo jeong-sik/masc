@@ -105,7 +105,8 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
     ; "createdAt"
     ; "updatedAt"
     ; "criterionReview"
-    ; "state"
+    ; "GoalCriterionReviewUnchecked"
+    ; "GoalCriterionReviewViable"
     ; "reason"
     ; "detail"
     ; "taskBacklog"
@@ -170,7 +171,7 @@ let test_live_graphql_snapshot_roundtrip () =
   in
   let upsert ~id ~title ~measure ~procedure ~priority =
     match
-      Goal_store.upsert_goal_with_events config ~actor:"tester" ~id ~title
+      Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id ~title
         ~measure ~procedure ~priority ()
     with
     | Ok (goal, _, _) -> goal
@@ -315,11 +316,8 @@ let test_atdgen_denormalize_roundtrip () =
       created_at = "2026-11-20T00:00:00Z";
       updated_at = "2026-11-20T00:00:00Z";
       criterion_review =
-        {
-          Planning_t.state = Planning_t.UNCHECKED;
-          reason = None;
-          detail = None;
-        };
+        Planning_t.GoalCriterionReviewUnchecked
+          { Planning_t.unchecked = true };
     }
   in
   let executing =

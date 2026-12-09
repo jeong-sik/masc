@@ -1,8 +1,7 @@
 /**
  * Pure projections for Runtime · Quotas overview:
- * - Fleet & Keeper work readiness (`computeFleetReadiness`)
  * - Provider-pool grouped quota availability (`buildProviderPoolView`), trusting
- *   `EnrichedQuotaScope.isUsable` (from `classifyQuotaScope` & runtime standing),
+ *   `EnrichedQuotaScope.isUsable` (from the server's account standing),
  *   keeping each account's windows together, and collapsing multi-account official
  *   client logins without raw connection-hash spam.
  * - Live admission slot pools (`poolView`).
@@ -13,12 +12,11 @@
 import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
 import { formatReleaseSummary } from './quota-rest-groups'
 import {
-  unusableReasonLabel,
   utilizationToPct,
   windowDurationSec,
   type EnrichedQuotaScope,
 } from './quota-scope-view'
-import { runtimeLivenessBlock } from './runtime-liveness'
+import { NO_RUNTIME_LABEL, standingShortLabel } from './standing-view'
 import {
   formatCreditBalance,
   formatUsd,
@@ -27,241 +25,11 @@ import {
   type ProviderUsageScope,
   type ProviderUsageWindow,
   type ProviderUsageWindowKind,
-  type RuntimeAssignment,
-  type RuntimeLaneSnapshot,
   type RuntimeResolution,
-  type RuntimeResolvedPayload,
   type SetupAccountEmail,
 } from './types'
 
 const UNMETERED_SORT_SENTINEL = 101
-
-// ── 지금 쓸 수 있는 런타임 & Keeper 가동 상태 ──
-
-/** Whether a runtime can answer now, and if not, the first reason in this
- *  order: no key, a refused key, a quota rest in force, a live rate limit. */
-export type RuntimeStanding = 'usable' | 'resting' | 'rate_limited' | 'credential_refused' | 'no_key'
-
-/** The order the summary bar lays its segments in. */
-export const RUNTIME_STANDINGS: readonly RuntimeStanding[] = [
-  'usable',
-  'resting',
-  'rate_limited',
-  'credential_refused',
-  'no_key',
-]
-
-export function runtimeStanding(rt: RuntimeResolution, nowUnix: number): RuntimeStanding {
-  switch (rt.credential_state) {
-    case 'missing':
-    case 'unconfigured':
-      return 'no_key'
-    case 'configured':
-    case 'not_required':
-    case 'client_managed':
-    case 'person_scoped':
-    case undefined:
-      break
-  }
-  const block = runtimeLivenessBlock(rt, nowUnix)
-  if (block?.kind === 'credential_refused') return 'credential_refused'
-  // A rest whose end has passed on this page's clock is over; the next read
-  // drops it.
-  if (rt.quota_rest !== null && rt.quota_rest.until > nowUnix) return 'resting'
-  if (block?.kind === 'rate_limited') return 'rate_limited'
-  return 'usable'
-}
-
-export interface StandingSegment {
-  readonly standing: RuntimeStanding
-  readonly runtimeIds: readonly string[]
-}
-
-/** One population of runtimes split by standing. Every standing has a
- *  segment, empty ones included, in {@link RUNTIME_STANDINGS} order. */
-export interface StandingSplit {
-  readonly total: number
-  readonly segments: readonly StandingSegment[]
-}
-
-export function splitStandings(runtimes: readonly RuntimeResolution[], nowUnix: number): StandingSplit {
-  const ids: Record<RuntimeStanding, string[]> = {
-    usable: [],
-    resting: [],
-    rate_limited: [],
-    credential_refused: [],
-    no_key: [],
-  }
-  for (const rt of runtimes) ids[runtimeStanding(rt, nowUnix)].push(rt.id)
-  return {
-    total: runtimes.length,
-    segments: RUNTIME_STANDINGS.map((standing) => ({
-      standing,
-      runtimeIds: [...ids[standing]].sort(),
-    })),
-  }
-}
-
-export function standingCount(split: StandingSplit, standing: RuntimeStanding): number {
-  return split.segments.find((segment) => segment.standing === standing)?.runtimeIds.length ?? 0
-}
-
-/** The runtimes some Keeper's lane walks. An assignment to a bare runtime
- *  resolves to a lane that holds it alone, so the lanes cover both. */
-export function keeperRuntimeIds(
-  lanes: readonly RuntimeLaneSnapshot[],
-  assignments: readonly RuntimeAssignment[],
-): ReadonlySet<string> {
-  const laneRuntimes = new Map(lanes.map((lane) => [lane.id, lane.runtime_ids]))
-  const ids = new Set<string>()
-  for (const assignment of assignments) {
-    const target = assignment.resolved
-    switch (target.kind) {
-      case 'lane':
-        if (target.id === null) break
-        for (const id of laneRuntimes.get(target.id) ?? []) ids.add(id)
-        break
-      case 'missing':
-      case 'unavailable':
-        break
-    }
-  }
-  return ids
-}
-
-export type ReadinessVerdict = 'ready' | 'degraded' | 'blocked' | 'empty'
-
-export interface BlockedKeeperInfo {
-  readonly keeper: string
-  readonly reason: RuntimeStanding
-  readonly soonestRecoveryAt: number | null
-}
-
-export interface FleetReadinessSummary {
-  readonly verdict: ReadinessVerdict
-  readonly keeperSplit: StandingSplit
-  readonly allSplit: StandingSplit
-  readonly keeperIds: ReadonlySet<string>
-  readonly totalKeepers: number
-  readonly runnableKeepers: readonly string[]
-  readonly blockedKeepers: readonly BlockedKeeperInfo[]
-  readonly unassignedKeepers: readonly string[]
-  readonly soonestBlockedRecoveryAt: number | null
-}
-
-/** When a single blocked runtime is expected to accept calls again.
- *  Auth/config blocks do not auto-recover on a timer (`null`).
- *  Conjunctive active blocks on the SAME runtime require `Math.max`. */
-function runtimeRecoveryAt(rt: RuntimeResolution, nowUnix: number): number | null {
-  if (rt.credential_state === 'missing' || rt.credential_state === 'unconfigured') return null
-  const block = runtimeLivenessBlock(rt, nowUnix)
-  if (block?.kind === 'credential_refused') return null
-
-  let latest: number | null = null
-  if (rt.quota_rest !== null && Number.isFinite(rt.quota_rest.until) && rt.quota_rest.until > nowUnix) {
-    if (rt.quota_rest.cause === 'payment_refused') return null
-    latest = rt.quota_rest.until
-  }
-  if (block?.kind === 'rate_limited') {
-    if (block.resetsAt === null || !Number.isFinite(block.resetsAt)) return null
-    if (block.resetsAt > nowUnix) {
-      latest = latest === null ? block.resetsAt : Math.max(latest, block.resetsAt)
-    }
-  }
-  return latest
-}
-
-export function computeFleetReadiness(
-  resolved: RuntimeResolvedPayload,
-  nowUnix: number,
-): FleetReadinessSummary {
-  const runtimes = resolved.runtimes
-  const runtimeById = new Map(runtimes.map((rt) => [rt.id, rt]))
-  const laneById = new Map(resolved.lanes.map((lane) => [lane.id, lane]))
-  const keeperIds = keeperRuntimeIds(resolved.lanes, resolved.assignments)
-  const allSplit = splitStandings(runtimes, nowUnix)
-  const keeperSplit = splitStandings(
-    runtimes.filter((rt) => keeperIds.has(rt.id)),
-    nowUnix,
-  )
-
-  const runnableKeepers: string[] = []
-  const blockedKeepers: BlockedKeeperInfo[] = []
-  const unassignedKeepers: string[] = []
-  let soonestBlockedRecoveryAt: number | null = null
-
-  for (const assignment of resolved.assignments) {
-    const target = assignment.resolved
-    if (target.kind !== 'lane' || target.id === null) {
-      unassignedKeepers.push(assignment.keeper)
-      continue
-    }
-    const lane = laneById.get(target.id)
-    const candidateIds = lane !== undefined ? lane.runtime_ids : []
-    const candidates = candidateIds
-      .map((id) => runtimeById.get(id))
-      .filter((rt): rt is RuntimeResolution => rt !== undefined)
-    if (candidates.length === 0) {
-      unassignedKeepers.push(assignment.keeper)
-      continue
-    }
-    const standings = candidates.map((rt) => runtimeStanding(rt, nowUnix))
-    if (standings.includes('usable')) {
-      runnableKeepers.push(assignment.keeper)
-      continue
-    }
-    // Disjunctive across distinct lane candidates: lane recovers once the earliest candidate lifts.
-    let soonest: number | null = null
-    for (const rt of candidates) {
-      const rec = runtimeRecoveryAt(rt, nowUnix)
-      if (rec !== null && (soonest === null || rec < soonest)) soonest = rec
-    }
-    if (soonest !== null && (soonestBlockedRecoveryAt === null || soonest < soonestBlockedRecoveryAt)) {
-      soonestBlockedRecoveryAt = soonest
-    }
-    const primaryReason =
-      standings.includes('resting')
-        ? 'resting'
-        : standings.includes('rate_limited')
-          ? 'rate_limited'
-          : standings.includes('credential_refused')
-            ? 'credential_refused'
-            : 'no_key'
-    blockedKeepers.push({ keeper: assignment.keeper, reason: primaryReason, soonestRecoveryAt: soonest })
-  }
-
-  runnableKeepers.sort((a, b) => a.localeCompare(b))
-  blockedKeepers.sort((a, b) => a.keeper.localeCompare(b.keeper))
-  unassignedKeepers.sort((a, b) => a.localeCompare(b))
-
-  const totalKeepers = resolved.assignments.length
-  let verdict: ReadinessVerdict
-  if (runtimes.length === 0 && totalKeepers === 0) {
-    verdict = 'empty'
-  } else if (totalKeepers > 0) {
-    if (runnableKeepers.length === 0) {
-      verdict = 'blocked'
-    } else if (blockedKeepers.length > 0 || unassignedKeepers.length > 0) {
-      verdict = 'degraded'
-    } else {
-      verdict = 'ready'
-    }
-  } else {
-    verdict = standingCount(allSplit, 'usable') > 0 ? 'ready' : 'blocked'
-  }
-
-  return {
-    verdict,
-    keeperSplit,
-    allSplit,
-    keeperIds,
-    totalKeepers,
-    runnableKeepers,
-    blockedKeepers,
-    unassignedKeepers,
-    soonestBlockedRecoveryAt,
-  }
-}
 
 // ── 공식 클라이언트 / 제공사 풀 식별 (닫힌 합타입, 문자열 휴리스틱 없음) ──
 
@@ -476,6 +244,16 @@ function resolveCanonicalScopeNamings(
   return byScopeId
 }
 
+/** Each account as `<provider (account)>`, by scope id, named as the limits
+ *  tab names it. */
+export function accountTitlesByScopeId(
+  enrichedScopes: readonly EnrichedQuotaScope[],
+  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
+): ReadonlyMap<string, string> {
+  const namings = resolveCanonicalScopeNamings(enrichedScopes, accountEmails)
+  return new Map([...namings].map(([scopeId, naming]) => [scopeId, naming.providerTitle]))
+}
+
 export function humanRuntimeLabel(
   runtimeId: string,
   runtimeById: ReadonlyMap<string, RuntimeResolution>,
@@ -671,39 +449,10 @@ function noteChip(
   }
 }
 
-/** Conjunctive recovery time for an unusable account:
- *  - Auth/config/payment refusals never auto-recover on a timer (`null`).
- *  - Across multiple spent gating windows on the same account, ALL must reset (`Math.max`).
- *  - Across distinct runtimes sharing the account, the earliest runtime lifting unblocks (`Math.min`). */
-function accountRecoveryAt(
-  item: EnrichedQuotaScope,
-  gatingChips: readonly Extract<AccountWindowChip, { kind: 'gating_pct' }>[],
-  nowUnix: number,
-): number | null {
-  if (item.usability.kind === 'unusable' && item.usability.reason !== 'exhausted_resting') {
-    return null
-  }
-
-  let runtimeEarliest: number | null = null
-  for (const rt of item.scopeRuntimes) {
-    const rec = runtimeRecoveryAt(rt, nowUnix)
-    if (rec !== null && (runtimeEarliest === null || rec < runtimeEarliest)) {
-      runtimeEarliest = rec
-    }
-  }
-
-  let spentLatest: number | null = null
-  for (const chip of gatingChips) {
-    if (!chip.spent) continue
-    if (chip.resetsAt !== null && Number.isFinite(chip.resetsAt) && chip.resetsAt > nowUnix) {
-      spentLatest = spentLatest === null ? chip.resetsAt : Math.max(spentLatest, chip.resetsAt)
-    }
-  }
-
-  if (runtimeEarliest !== null && spentLatest !== null) {
-    return Math.max(runtimeEarliest, spentLatest)
-  }
-  return spentLatest ?? runtimeEarliest
+/** When the server looks at a held-back account again: the end of the last
+ *  rest that holds it. A block with no rest left has none (`null`). */
+function accountRecoveryAt(item: EnrichedQuotaScope): number | null {
+  return item.usability.kind === 'held_back' ? item.usability.standing.until : null
 }
 
 function buildAccountRow(
@@ -793,18 +542,20 @@ function buildAccountRow(
       chip.kind === 'credit_or_note' && chip.isCredit,
   )
   const hasResetElapsed = windows.some((chip) => chip.kind === 'reset_elapsed')
-  const soonestRecoveryAt = isUsable ? null : accountRecoveryAt(item, gatingChips, nowUnix)
+  const soonestRecoveryAt = isUsable ? null : accountRecoveryAt(item)
 
   let status: AccountEffectiveStatus
   let statusLabel: string
   let effectiveRemainingPct: number | null
   let summaryText: string
 
-  if (!isUsable) {
+  if (item.usability.kind === 'held_back') {
+    const held = item.usability.standing
     status = 'unusable'
     effectiveRemainingPct = bottleneckChip !== null ? 0 : null
-    if (item.usability.kind === 'unusable' && item.usability.reason !== 'exhausted_resting') {
-      statusLabel = unusableReasonLabel(item.usability.reason)
+    // A hold with no rest left does not end on a clock: its cause says why.
+    if (held.until === null) {
+      statusLabel = standingShortLabel(held)
       summaryText = creditChips.length > 0
         ? `${statusLabel} · ${creditChips.map((chip) => chip.text).join(' · ')}`
         : statusLabel
@@ -815,9 +566,14 @@ function buildAccountRow(
       statusLabel = '잔액 소진'
       summaryText = creditChips.map((chip) => chip.text).join(' · ')
     } else {
-      statusLabel = '휴식 중'
-      summaryText = '일시 중지 · 휴식 중'
+      statusLabel = standingShortLabel(held)
+      summaryText = statusLabel
     }
+  } else if (item.usability.kind === 'no_runtime') {
+    status = 'unusable'
+    statusLabel = NO_RUNTIME_LABEL
+    effectiveRemainingPct = null
+    summaryText = NO_RUNTIME_LABEL
   } else if (bottleneckChip !== null) {
     status = 'usable'
     statusLabel = '가용'
@@ -976,7 +732,7 @@ export function buildProviderPoolView(
     const allAuthOrConfigBlocked =
       status === 'exhausted'
       && accounts.every(
-        (acc) => acc.enriched.usability.kind === 'unusable' && acc.enriched.usability.reason !== 'exhausted_resting',
+        (acc) => acc.enriched.usability.kind === 'held_back' && acc.enriched.usability.standing.until === null,
       )
 
     const statusLabel = isSingle

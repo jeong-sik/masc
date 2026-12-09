@@ -2,6 +2,7 @@ module FC = Patchbay_first_class
 module S = Patchbay_signal
 
 type task_move =
+  | Created of { goal_id : string option }
   | Submitted
   | Transitioned of S.task_transition
 
@@ -62,6 +63,7 @@ type t =
 let task_voice move =
   let fact =
     match move with
+    | Created { goal_id = _ } -> S.Task_created
     | Submitted -> S.Task_submitted
     | Transitioned transition -> S.Task_transitioned transition
   in
@@ -99,15 +101,26 @@ let group_all_idle_voice ~group_id = (FC.Mod_group group_id, S.Group_all_idle)
 let pointer kind ~id ~revision_digest : FC.payload_ref =
   { kind; id; revision_digest }
 
+(* Only a creation knows its Goal today; the other moves carry no Goal
+   pointer. *)
+let goal_of_move = function
+  | Created { goal_id } -> goal_id
+  | Submitted | Transitioned _ -> None
+
 let envelope : t -> S.trigger_envelope = function
   | Task_moved { event_id; task_id; move; revision_digest; actor } ->
       let source, fact = task_voice move in
+      let goal_refs =
+        match goal_of_move move with
+        | None -> []
+        | Some goal_id -> [ pointer FC.Goal_ref ~id:goal_id ~revision_digest ]
+      in
       {
         event_id;
         source;
         subject_key = task_id;
         fact;
-        refs = [ pointer FC.Task_ref ~id:task_id ~revision_digest ];
+        refs = pointer FC.Task_ref ~id:task_id ~revision_digest :: goal_refs;
         actor;
       }
   | Verdict_given { event_id; task_id; verification_id; verdict; producer; actor }
@@ -172,7 +185,7 @@ let envelope : t -> S.trigger_envelope = function
       }
 
 let task_moves =
-  Submitted
+  Created { goal_id = None } :: Submitted
   :: List.map
        (fun transition -> Transitioned transition)
        [
@@ -189,10 +202,11 @@ let tool_outcomes = [ Succeeded; Failed ]
 let addon_port_id : FC.out_port -> string option = function
   | FC.Out_addon_output id | FC.Out_addon_action_completed id -> Some id
   | FC.Out_all | FC.Out_turn_closed | FC.Out_task_submitted
+  | FC.Out_task_created
   | FC.Out_task_claimed | FC.Out_task_started | FC.Out_task_done
   | FC.Out_task_cancelled | FC.Out_verdict_approved | FC.Out_verdict_rejected
   | FC.Out_artifact_published | FC.Out_group_all_idle | FC.Out_stalled
-  | FC.Out_goal_phase_changed | FC.Out_goal_verifying
+  | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
   | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
   | FC.Out_goal_criterion_reviewed | FC.Out_fusion_settled

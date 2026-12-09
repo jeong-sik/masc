@@ -43,7 +43,7 @@ let with_test_env f =
 ;;
 
 let make_goal config ~id =
-  match Goal_store.upsert_goal_with_events ~actor:"test" config ~id ~title:("Goal " ^ id)
+  match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id ~title:("Goal " ^ id)
           ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
   | Ok _ -> ()
   | Error error -> failf "Goal upsert %s failed: %s" id (Goal_store.write_error_to_string error)
@@ -614,6 +614,61 @@ let test_creation_checks_goal_phase_at_link_write () =
     Goal_phase.all
 ;;
 
+(* Observers hear of a Task created under a Goal after the creation has
+   released the Goal lock and the backlog lock, with the Goal it is linked
+   to. *)
+let test_creation_is_announced_after_its_locks () =
+  with_test_env (fun config ->
+    make_goal config ~id:"goal-a";
+    let lock_free path =
+      match Workspace_utils_ops.try_with_file_lock config path (fun () -> ()) with
+      | Workspace_utils_ops.Lock_acquired () -> "free"
+      | Workspace_utils_ops.Lock_contended -> "held"
+      | Workspace_utils_ops.Lock_unavailable detail -> "unavailable: " ^ detail
+    in
+    (* The probe sees a lock this fiber holds, so "free" below means released. *)
+    List.iter (fun (name, path) ->
+      check string ("the probe sees a held " ^ name) "held"
+        (Workspace_utils_ops.with_file_lock config path (fun () -> lock_free path)))
+      [ "Goal lock", Goal_store.goals_path config
+      ; "backlog lock", Workspace_backlog.backlog_lock_path config ];
+    let heard = ref [] in
+    let saved = Atomic.get Workspace_hooks.observe_task_created_fn in
+    Fun.protect
+      ~finally:(fun () -> Atomic.set Workspace_hooks.observe_task_created_fn saved)
+      (fun () ->
+        Atomic.set Workspace_hooks.observe_task_created_fn
+          (fun _config ~created_by:_ ~task_id ~goal_id ->
+            heard :=
+              Printf.sprintf "%s goal=%s goal-lock=%s backlog-lock=%s" task_id
+                (Option.value ~default:"none" goal_id)
+                (lock_free (Goal_store.goals_path config))
+                (lock_free (Workspace_backlog.backlog_lock_path config))
+              :: !heard);
+        let single =
+          match Goal_assignment.add_task_with_result ~goal_id:"goal-a" config
+                  ~title:"single" ~priority:3 ~description:"" with
+          | Ok created -> created.task_id
+          | Error error -> failf "single: %s" (Workspace_task.add_task_error_to_string error)
+        in
+        let batch =
+          match Goal_assignment.batch_add_tasks_with_contracts_result config
+                  ["linked",3,"",None,Some "goal-a"; "loose",3,"",None,None] with
+          | Ok created -> created.task_ids
+          | Error error ->
+            failf "batch: %s" (Workspace_task.batch_add_tasks_error_to_string error)
+        in
+        let heard_as task_id goal =
+          Printf.sprintf "%s goal=%s goal-lock=free backlog-lock=free" task_id goal
+        in
+        match batch with
+        | [linked; loose] ->
+          check (list string) "each Task is announced once, after both locks"
+            [ heard_as single "goal-a"; heard_as linked "goal-a"; heard_as loose "none" ]
+            (List.rev !heard)
+        | [] | [_] | _ :: _ :: _ :: _ -> fail "batch did not return two Tasks"))
+;;
+
 let test_creation_tools_store_the_requested_priority () =
   with_test_env (fun config ->
     let ctx = { Task.Tool.config; agent_name = "claude"; sw = None } in
@@ -770,6 +825,8 @@ let () =
         ; test_case "ambiguous Goal prevents single and batch creation" `Quick test_creation_rejects_ambiguous_goal_rows
         ; test_case "current Goal phase gates single and batch creation" `Quick test_creation_checks_goal_phase_at_link_write
         ; test_case "Task creation tools store integer priority consistently" `Quick test_creation_tools_store_the_requested_priority
+        ; test_case "a Task created under a Goal is announced after its locks" `Quick
+            test_creation_is_announced_after_its_locks
         ; test_case "Task creation tools reject closed Goals" `Quick test_creation_tools_reject_closed_goal_without_writes
         ; test_case "delete and binding share membership lock" `Quick test_delete_and_binding_share_membership_lock
         ; test_case "unknown task is rejected" `Quick test_unknown_task

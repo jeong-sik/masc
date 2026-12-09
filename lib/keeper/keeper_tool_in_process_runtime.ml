@@ -2582,7 +2582,7 @@ let handle_masc_agent_with_outcome ~(config : Workspace.config) ~(meta : keeper_
 
    Resolution: dispatch through [Workspace_dispatch_ref.dispatch]. A late
    bootstrap module ([Mcp_server_eio_execute]) registers
-   [Tool_workspace.dispatch] into the ref. Until registered the ref returns
+   [Tool_workspace.dispatch_for_keeper] into the ref. Until registered the ref returns
    [None], surfacing a clear projection error rather than silently
    succeeding with stale state. *)
 let handle_masc_workspace_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta) ~name ~args =

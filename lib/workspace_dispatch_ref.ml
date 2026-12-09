@@ -7,7 +7,7 @@
     [Keeper_tool_in_process_runtime] to [Tool_workspace] would close a
     cycle.
 
-    Resolution: register [Tool_workspace.dispatch] into this ref from a
+    Resolution: register [Tool_workspace.dispatch_for_keeper] into this ref from a
     late-compiled bootstrap module ([Mcp_server_eio_execute]).
     [Keeper_tool_in_process_runtime.handle_masc_workspace_with_outcome] reads
     the ref.
@@ -29,6 +29,6 @@ let dispatch
     failwith
       (Printf.sprintf
          "workspace_dispatch_ref: dispatch called for tool %S before boot registration — \
-          ensure Mcp_server_eio_execute registers Tool_workspace.dispatch"
+          ensure Mcp_server_eio_execute registers Tool_workspace.dispatch_for_keeper"
          name))
 ;;

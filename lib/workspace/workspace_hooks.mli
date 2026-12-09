@@ -85,6 +85,18 @@ val observe_task_transition_fn : (Workspace_utils_backend_setup.config ->
             transition:Masc_domain.task_action ->
             details:Yojson.Safe.t -> unit)
            Atomic.t
+
+(** Called once for each Task a creation commits, after every lock the
+    creation held is released: the backlog lock, and the Goal store's lock
+    for a creation under a Goal. [created_by] is the creator the Task records
+    and [goal_id] the Goal it was linked to. Task creation logs an exception
+    an observer raises and still returns the Task; a cancellation
+    propagates. *)
+val observe_task_created_fn : (Workspace_utils_backend_setup.config ->
+            created_by:string option ->
+            task_id:string ->
+            goal_id:string option -> unit)
+           Atomic.t
 val on_task_mutation_fn : (unit -> unit) Atomic.t
 
 (** Called after what the Goal readers project changes: Goal rows or audit

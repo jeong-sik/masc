@@ -1,8 +1,9 @@
 /**
  * The parts of Quotas's three tabs (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D1):
- * - QuotasNowOverview (지금): work readiness from the Keeper and runtime
- *   standings, and the live requests in each admission slot pool.
+ * - QuotasNowOverview (지금): the Keeper line and the accounts by the
+ *   server's standing (quotas-now-accounts.ts), and the live requests in each
+ *   admission slot pool.
  * - QuotasLimitsOverview (한도): quota availability grouped by provider pool.
  *   Official client logins of many accounts fold into one row without raw
  *   connection hashes, each account keeps its 5h/7d and credit windows
@@ -16,9 +17,8 @@
 import { html } from '../../lib/html'
 import { useMemo, useState } from 'react'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
-import { formatTimestampKo } from '../../lib/format-time'
 import type { WorkspaceInspectPayload } from '../types'
-import { formatLocalReleaseTime, formatReleaseSummary, quotaRestCauseMeta } from './quota-rest-groups'
+import { formatLocalReleaseTime, formatReleaseSummary } from './quota-rest-groups'
 import type { EnrichedQuotaScope, RuntimeMetrics24hSnapshot } from './quota-scope-view'
 import {
   computeSevenDayCapacity,
@@ -30,28 +30,19 @@ import {
 } from './quotas-capacity-model'
 import {
   buildProviderPoolView,
-  computeFleetReadiness,
   formatRemainingPct,
   humanRuntimeLabel,
   poolState,
   poolView,
-  RUNTIME_STANDINGS,
-  runtimeStanding,
-  standingCount,
   type AccountQuotaRow,
   type AccountWindowChip,
-  type FleetReadinessSummary,
   type PoolRow,
   type ProviderPoolQuotaView,
   type ProviderPoolRow,
-  type ReadinessVerdict,
-  type RuntimeStanding,
-  type StandingSegment,
-  type StandingSplit,
 } from './quotas-overview-model'
+import { NowAccountStandings, NowKeeperLine, type NowStandingsProps } from './quotas-now-accounts'
 import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-overview-parts'
 import { TokensSection } from './quotas-tokens'
-import { runtimeLivenessBlock } from './runtime-liveness'
 import {
   formatCompactNumber,
   type KeeperCostsPayload,
@@ -73,21 +64,6 @@ export interface QuotasOverviewProps {
   readonly keeperCostsError?: string | null
   readonly nowUnix: number
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
-}
-
-const STANDING_LABEL: Record<RuntimeStanding, string> = {
-  usable: '쓸 수 있음',
-  resting: '쉼',
-  rate_limited: '속도 제한',
-  credential_refused: '인증 거부',
-  no_key: '키 없음',
-}
-
-const VERDICT_META: Record<ReadinessVerdict, { readonly label: string; readonly cls: string }> = {
-  ready: { label: '작업 가능', cls: 'qo-pill-ok' },
-  degraded: { label: '일부 대기', cls: 'qo-pill-warn' },
-  blocked: { label: '작업 불가', cls: 'qo-pill-err' },
-  empty: { label: '런타임 없음', cls: 'qo-pill-idle' },
 }
 
 const POSTURE_META: Record<CapacityPosture, { readonly label: string; readonly cls: string }> = {
@@ -141,208 +117,6 @@ function pillClassForPool(pool: ProviderPoolRow): string {
     case 'usable':
       return 'qo-pill-ok'
   }
-}
-
-// ── 상단 요약 1: 지금 작업 가능 상태 ──
-
-function standingDetail(rt: RuntimeResolution, standing: RuntimeStanding, nowUnix: number): string {
-  switch (standing) {
-    case 'usable':
-      return `${rt.provider_id} · ${rt.model}`
-    case 'resting': {
-      if (rt.quota_rest === null) return ''
-      const release = formatReleaseSummary(rt.quota_rest.until, rt.quota_rest.reset_stated, nowUnix)
-      const cause = quotaRestCauseMeta(rt.quota_rest.cause).label
-      const estimated = release.isEstimated ? ' (추정)' : ''
-      return release.localTime === null
-        ? `${cause} · ${release.countdown}${estimated}`
-        : `${cause} · ${release.countdown} · ${release.localTime}${estimated}`
-    }
-    case 'rate_limited': {
-      const block = runtimeLivenessBlock(rt, nowUnix)
-      if (block?.kind !== 'rate_limited' || block.resetsAt === null) return '풀리는 시각을 알려 주지 않았어요'
-      return `${formatReleaseSummary(block.resetsAt, true, nowUnix).countdown} 풀려요`
-    }
-    case 'credential_refused': {
-      const block = runtimeLivenessBlock(rt, nowUnix)
-      return block?.kind === 'credential_refused' ? `${formatTimestampKo(block.since)}부터 거부` : '제공사가 키를 거부했어요'
-    }
-    case 'no_key':
-      return rt.credential_state === 'unconfigured' ? '자격 증명을 설정하지 않았어요' : '자격 증명이 없어요'
-  }
-}
-
-function openStandingDrawer(
-  props: QuotasOverviewProps,
-  runtimes: readonly RuntimeResolution[],
-  population: string,
-  segment: StandingSegment,
-): void {
-  const byId = new Map(runtimes.map((rt) => [rt.id, rt]))
-  const nowUnix = props.nowUnix
-  props.onInspect({
-    title: `${STANDING_LABEL[segment.standing]} · 런타임 ${segment.runtimeIds.length}개`,
-    subtitle: population,
-    kind: 'runtime_standing',
-    data: { standing: segment.standing, runtime_ids: segment.runtimeIds },
-    render: () => html`
-      <ul className="qo-drawer-list" data-testid="qo-standing-drawer">
-        ${segment.runtimeIds.map((id) => {
-          const rt = byId.get(id)
-          return html`
-            <li key=${id}>
-              <span className="mono">${id}</span>
-              ${rt !== undefined && html`<span className="qo-drawer-detail">${standingDetail(rt, segment.standing, nowUnix)}</span>`}
-            </li>
-          `
-        })}
-      </ul>
-    `,
-  })
-}
-
-function CompactStandingRow(props: {
-  readonly label: string
-  readonly population: 'keeper' | 'all'
-  readonly split: StandingSplit
-  readonly onOpen: (segment: StandingSegment) => void
-}) {
-  const usable = standingCount(props.split, 'usable')
-  const others = props.split.segments.filter((s) => s.standing !== 'usable' && s.runtimeIds.length > 0)
-  return html`
-    <div className="qo-standing-compact" data-testid=${`qo-standing-${props.population}`}>
-      <div className="qo-standing-top">
-        <span className="qo-standing-label">${props.label}</span>
-        <span className="qo-standing-count mono tnum">${usable} / ${props.split.total}</span>
-      </div>
-      <div className="qo-stack" role="group" aria-label=${props.label}>
-        ${props.split.total === 0
-          ? html`<span className="qo-stack-empty"></span>`
-          : props.split.segments.filter((s) => s.runtimeIds.length > 0).map((segment) => html`
-              <button
-                type="button"
-                key=${segment.standing}
-                className=${`qo-seg qo-seg-${segment.standing}`}
-                style=${{ flexGrow: segment.runtimeIds.length }}
-                title=${`${STANDING_LABEL[segment.standing]} ${segment.runtimeIds.length}개`}
-                aria-label=${`${STANDING_LABEL[segment.standing]} ${segment.runtimeIds.length}개, 목록 열기`}
-                data-testid=${`qo-seg-${props.population}-${segment.standing}`}
-                onClick=${() => props.onOpen(segment)}
-              ></button>
-            `)}
-      </div>
-      ${others.length > 0 && html`
-        <div className="qo-standing-rest">
-          ${others.map((segment) => html`
-            <button type="button" key=${segment.standing} className="qo-key" onClick=${() => props.onOpen(segment)}>
-              <i className=${`qo-swatch qo-seg-${segment.standing}`} aria-hidden="true"></i>
-              ${STANDING_LABEL[segment.standing]} <span className="mono tnum">${segment.runtimeIds.length}</span>
-            </button>
-          `)}
-        </div>
-      `}
-    </div>
-  `
-}
-
-function standingColumns(keeperIds: ReadonlySet<string>, nowUnix: number): readonly DataTableColumn<RuntimeResolution>[] {
-  const order = (rt: RuntimeResolution) => RUNTIME_STANDINGS.indexOf(runtimeStanding(rt, nowUnix))
-  return [
-    { id: 'runtime', header: '런타임', accessor: (rt) => rt.id, sortable: true },
-    {
-      id: 'standing',
-      header: '상태',
-      accessor: (rt) => STANDING_LABEL[runtimeStanding(rt, nowUnix)],
-      sortable: true,
-      sortValue: order,
-    },
-    { id: 'detail', header: '자세히', accessor: (rt) => standingDetail(rt, runtimeStanding(rt, nowUnix), nowUnix) },
-    { id: 'keeper', header: 'Keeper', accessor: (rt) => (keeperIds.has(rt.id) ? '씀' : ''), sortable: true },
-  ]
-}
-
-function ReadinessCard(props: {
-  readonly overviewProps: QuotasOverviewProps
-  readonly readiness: FleetReadinessSummary | null
-  readonly poolViewData: ProviderPoolQuotaView | null
-  readonly tableOpen: boolean
-  readonly onToggleTable: () => void
-}) {
-  const read = props.overviewProps.resolved
-  if (read.kind !== 'ready' || props.readiness === null) {
-    return html`
-      <article className="qo-card" data-testid="qo-standings" aria-label="지금 작업 가능 상태">
-        <div className="qo-card-head">
-          <span className="qo-card-kicker">지금 작업 가능 상태</span>
-        </div>
-        ${read.kind !== 'ready' ? readNotice(read) : null}
-      </article>
-    `
-  }
-  const { readiness, poolViewData } = props
-  const runtimes = read.data.runtimes
-  const meta = VERDICT_META[readiness.verdict]
-  const usableAll = standingCount(readiness.allSplit, 'usable')
-
-  const headline =
-    readiness.totalKeepers > 0
-      ? html`Keeper <span className="mono tnum">${readiness.runnableKeepers.length}/${readiness.totalKeepers}</span> 가동`
-      : html`런타임 <span className="mono tnum">${usableAll}/${readiness.allSplit.total}</span> 가용`
-
-  const statusNotes: string[] = []
-  if (readiness.blockedKeepers.length > 0) {
-    const rec = readiness.soonestBlockedRecoveryAt !== null
-      ? ` (복구 ${formatReleaseSummary(readiness.soonestBlockedRecoveryAt, true, props.overviewProps.nowUnix).countdown})`
-      : ''
-    statusNotes.push(`막힌 Keeper ${readiness.blockedKeepers.length}기${rec}`)
-  }
-  if (readiness.unassignedKeepers.length > 0) {
-    statusNotes.push(`배정 미해소 ${readiness.unassignedKeepers.length}기`)
-  }
-  const blockedText =
-    statusNotes.length > 0
-      ? statusNotes.join(' · ')
-      : readiness.verdict === 'empty'
-        ? '등록된 런타임이 없어요'
-        : readiness.verdict === 'blocked'
-          ? '가용 런타임이 없어 대기 중이에요'
-          // A failed accounts read is a ✕ in the pool slot, not a line that
-          // leaves the pools out (D11); the limits tab says why it failed.
-          : props.overviewProps.accounts.kind === 'failed'
-            ? '제공사 풀 ✕ 읽기 실패'
-          : poolViewData !== null && poolViewData.totalPoolCount > 0
-            ? `제공사 풀 ${poolViewData.usablePoolCount}/${poolViewData.totalPoolCount} 가용`
-            : readiness.totalKeepers > 0
-              ? '모든 배정 Keeper 즉시 실행 가능'
-              : '즉시 호출 가능한 런타임 있음'
-
-  return html`
-    <article className="qo-card" data-testid="qo-standings" aria-label="지금 작업 가능 상태">
-      <div className="qo-card-head">
-        <span className="qo-card-kicker">지금 작업 가능 상태</span>
-        <div className="qo-card-head-right">
-          <span className=${`qo-pill ${meta.cls}`}>${meta.label}</span>
-          <${TableToggle} open=${props.tableOpen} onToggle=${props.onToggleTable} testId="qo-standings-table-toggle" />
-        </div>
-      </div>
-      <div className="qo-card-value">${headline}</div>
-      <p className="qo-card-sub">${blockedText}</p>
-      <div className="qo-standing-group">
-        <${CompactStandingRow}
-          label="Keeper 런타임"
-          population="keeper"
-          split=${readiness.keeperSplit}
-          onOpen=${(segment: StandingSegment) => openStandingDrawer(props.overviewProps, runtimes, 'Keeper 가 쓰는 런타임', segment)}
-        />
-        <${CompactStandingRow}
-          label="전체 런타임"
-          population="all"
-          split=${readiness.allSplit}
-          onOpen=${(segment: StandingSegment) => openStandingDrawer(props.overviewProps, runtimes, '전체 런타임', segment)}
-        />
-      </div>
-    </article>
-  `
 }
 
 // ── 상단 요약 2: 1턴 평균 토큰 소모 ──
@@ -1114,39 +888,24 @@ function useRuntimeNames(
   )
 }
 
-/** The now tab: whether Keepers can work, and the requests running now. */
-export function QuotasNowOverview(props: QuotasOverviewProps) {
-  const [standingsTableOpen, setStandingsTableOpen] = useState(false)
-  const readiness = useMemo(
-    () => (props.resolved.kind === 'ready' ? computeFleetReadiness(props.resolved.data, props.nowUnix) : null),
-    [props.resolved, props.nowUnix],
-  )
+/** The now tab: the Keeper line, the accounts by the server's standing, and
+ *  the requests running now. */
+export interface QuotasNowOverviewProps extends QuotasOverviewProps {
+  /** This session edits the host's provider config: a block on a missing or
+   *  refused key links to that account's key (D1). */
+  readonly canManageHost: boolean
+  readonly onNavigate: (path: string) => void
+}
+
+export function QuotasNowOverview(props: QuotasNowOverviewProps) {
   const poolViewData = usePoolView(props)
   const formatRuntimeName = useRuntimeNames(props, poolViewData)
+  const standings: NowStandingsProps = { ...props, accountEmails: props.accountEmails ?? EMPTY_EMAILS }
 
   return html`
     <div className="qo" data-testid="quotas-overview">
-      <div className="qo-section qo-summary-wrap">
-        <div className="qo-summary-grid qo-summary-grid-1">
-          <${ReadinessCard}
-            overviewProps=${props}
-            readiness=${readiness}
-            poolViewData=${poolViewData}
-            tableOpen=${standingsTableOpen}
-            onToggleTable=${() => setStandingsTableOpen(!standingsTableOpen)}
-          />
-        </div>
-        ${standingsTableOpen && props.resolved.kind === 'ready' && readiness !== null && html`
-          <${DataTable}
-            caption="런타임 상태"
-            data=${props.resolved.data.runtimes}
-            getRowId=${(rt: RuntimeResolution) => rt.id}
-            columns=${standingColumns(readiness.keeperIds, props.nowUnix)}
-            initialSort=${{ id: 'standing' }}
-          />
-        `}
-      </div>
-
+      <${NowKeeperLine} ...${standings} />
+      <${NowAccountStandings} ...${standings} />
       <${PoolsSection}
         resolved=${props.resolved}
         formatRuntimeName=${formatRuntimeName}

@@ -368,6 +368,7 @@ let schedule_count config = List.length (read_schedules config)
 let with_installed_runtime ~config f =
   let eio_snap = Eio_context.snapshot_state () in
   let saved_task = ref None in
+  let saved_created = ref None in
   let saved_verdict = ref None in
   Fun.protect
     ~finally:(fun () ->
@@ -376,12 +377,16 @@ let with_installed_runtime ~config f =
         (Atomic.set Workspace_hooks.observe_task_transition_fn)
         !saved_task;
       Option.iter
+        (Atomic.set Workspace_hooks.observe_task_created_fn)
+        !saved_created;
+      Option.iter
         (Atomic.set Workspace_hooks.verification_notify_verdict_fn)
         !saved_verdict)
     (fun () ->
       Patchbay_runtime.register_active_config config;
       Patchbay_runtime.install ();
       saved_task := Some (Atomic.get Workspace_hooks.observe_task_transition_fn);
+      saved_created := Some (Atomic.get Workspace_hooks.observe_task_created_fn);
       saved_verdict :=
         Some (Atomic.get Workspace_hooks.verification_notify_verdict_fn);
       Eio.Switch.run (fun sw ->
@@ -596,6 +601,18 @@ let test_wake_and_carry_read_one_event_the_same () =
 module S = Patchbay_signal
 module FC = Patchbay_first_class
 
+(* A new trigger_fact constructor stops this match from compiling. Give it a
+   row in [cases] below: the row checks that its label reads back and how
+   the Keeper reads it. *)
+let _every_fact_has_a_row : S.trigger_fact -> unit = function
+  | S.Turn_opened | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _
+  | S.Turn_closed | S.Task_submitted | S.Task_created | S.Task_transitioned _
+  | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
+  | S.Verification_verdict _ | S.Artifact_published
+  | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Group_all_idle
+  | S.Patch_stalled | S.Barrier_released | S.Quorum_settled ->
+      ()
+
 (* Every fact as a Keeper reads it, from a receipt the runtime wrote: the
    Work it is about, what happened and who did it. A Task or Goal change says
    what changed; any other event says what happened and asks the Keeper to
@@ -612,6 +629,8 @@ let test_every_fact_reads_as_work () =
        "Task task-1 was submitted for verification by ana.")
     ; (S.Task_submitted, "task-9", [], Some "ana",
        "task-9 was submitted for verification by ana.")
+    ; (S.Task_created, "task-1", task @ [ (FC.Goal_ref, "goal-1") ], Some "ana",
+       "Task task-1 was created by ana.")
     ; (S.Task_transitioned S.Task_claimed, "task-1", task, Some "ana",
        "Task task-1 was claimed by ana.")
     ; (S.Task_transitioned S.Task_started, "task-1", task, Some "ana",
@@ -641,7 +660,9 @@ let test_every_fact_reads_as_work () =
         ; (S.Goal_paused, "paused")
         ; (S.Goal_blocked, "blocked")
         ]
-    @ [ (S.Turn_opened, "gamma", [], Some "gamma", "gamma started a turn." ^ look)
+    @ [ (S.Goal_criterion_reviewed, "goal-1", [ (FC.Goal_ref, "goal-1") ], None,
+         "Goal goal-1 had its criterion reviewed.")
+      ; (S.Turn_opened, "gamma", [], Some "gamma", "gamma started a turn." ^ look)
       ; (S.Turn_closed, "gamma", [], Some "gamma", "gamma finished a turn." ^ look)
       ; (S.Tool_called { tool_name = "masc_transition" }, "masc_transition", [],
          Some "ana", "A masc_transition call by ana started." ^ look)
@@ -1187,6 +1208,214 @@ let test_runtime_heard_at_keeper_and_group_jacks () =
         "verdict producer fires group:builders.out.verdict_approved" 1
         (List.length (read_carry_items lead_carry)))
 
+(* Task creation tells its observers after every lock it held is released.
+   The patchbay is one observer, and it never decides whether a Task is
+   created. *)
+
+let task_ids_in_backlog config =
+  List.map (fun (t : Masc_domain.task) -> t.id) (Workspace.read_backlog config).tasks
+
+let create_one ?created_by config title =
+  match
+    Workspace.add_task_with_result ?created_by config ~title ~priority:2
+      ~description:""
+  with
+  | Ok created -> created.Workspace.task_id
+  | Error err ->
+      Alcotest.failf "add_task_with_result: %s"
+        (Workspace.add_task_error_to_string err)
+
+let create_batch ?created_by config titles =
+  match
+    Workspace.batch_add_tasks_with_contracts_result ?created_by config
+      (List.map (fun title -> (title, 2, "", None, None)) titles)
+  with
+  | Ok created -> created.Workspace.task_ids
+  | Error err ->
+      Alcotest.failf "batch_add_tasks_with_contracts_result: %s"
+        (Workspace.batch_add_tasks_error_to_string err)
+
+(* The Keepers the schedule store holds a wake for, sorted. *)
+let woken_keepers config =
+  read_schedules config
+  |> List.map (fun (r : Schedule_domain.schedule_request) ->
+         Schedule_domain.payload_to_yojson r.payload
+         |> json_member "body" |> json_member "keeper_name" |> json_string)
+  |> List.sort String.compare
+
+let with_created_observer observer f =
+  let saved = Atomic.get Workspace_hooks.observe_task_created_fn in
+  Fun.protect
+    ~finally:(fun () -> Atomic.set Workspace_hooks.observe_task_created_fn saved)
+    (fun () ->
+      Atomic.set Workspace_hooks.observe_task_created_fn observer;
+      f ())
+
+(* What runs when the patchbay is not installed: an observer that only
+   counts. *)
+let test_a_task_is_created_with_no_patchbay () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let calls = ref 0 in
+  with_created_observer
+    (fun _config ~created_by:_ ~task_id:_ ~goal_id:_ -> incr calls)
+    (fun () ->
+      let single = create_one ~created_by:"coordinator" config "one" in
+      let batch = create_batch ~created_by:"coordinator" config [ "two"; "three" ] in
+      Alcotest.(check (list string))
+        "backlog" (single :: batch) (task_ids_in_backlog config);
+      Alcotest.(check int) "one observer call per Task" 3 !calls)
+
+let test_a_task_is_created_when_its_observer_raises () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let heard = ref [] in
+  with_created_observer
+    (fun _config ~created_by:_ ~task_id ~goal_id:_ ->
+      heard := task_id :: !heard;
+      failwith "observer down")
+    (fun () ->
+      let single = create_one ~created_by:"coordinator" config "one" in
+      let batch = create_batch ~created_by:"coordinator" config [ "two"; "three" ] in
+      Alcotest.(check (list string))
+        "backlog" (single :: batch) (task_ids_in_backlog config);
+      Alcotest.(check (list string))
+        "every Task reached the observer once" (single :: batch)
+        (List.rev !heard))
+
+let test_a_cancellation_from_the_observer_propagates () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  with_created_observer
+    (fun _config ~created_by:_ ~task_id:_ ~goal_id:_ ->
+      raise (Eio.Cancel.Cancelled Exit))
+    (fun () ->
+      (match
+         Workspace.add_task_with_result config ~title:"one" ~priority:2
+           ~description:""
+       with
+      | exception Eio.Cancel.Cancelled _ -> ()
+      | Ok _ | Error _ -> Alcotest.fail "the cancellation did not propagate");
+      Alcotest.(check int)
+        "the Task was committed before its observer ran" 1
+        (List.length (task_ids_in_backlog config)))
+
+(* Two workers in group [workers], and a patch whose cable wakes one of them
+   when [coordinator] creates a Task. *)
+let write_hand_out ~base_path ~config_root =
+  let groups_dir = Filename.concat config_root "groups" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  write_raw (Filename.concat groups_dir "workers.toml")
+    "[group]\nname = \"Workers\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  List.iter
+    (fun name ->
+      write_raw
+        (Filename.concat keepers_dir (name ^ ".toml"))
+        (Printf.sprintf
+           "[keeper]\nname = \"%s\"\ngroup = \"workers\"\ninstructions = \"work\"\n"
+           name))
+    [ "worker-a"; "worker-b" ];
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "hand-out.toml")
+    "[patch]\nname = \"Hand Out\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"created-to-workers\"\n\
+     from = \"keeper:coordinator.out.task_created\"\n\
+     to = \"group:workers.in.dispatch_one\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n"
+
+let test_a_task_the_coordinator_creates_wakes_one_worker () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  write_hand_out ~base_path ~config_root;
+  (* The hook [install] puts in place, on a counting hook. Setting it directly
+     checks the chaining whichever test installed first. *)
+  let prior_calls = ref 0 in
+  with_created_observer
+    (Patchbay_runtime.chain_task_created
+       (fun _config ~created_by:_ ~task_id:_ ~goal_id:_ -> incr prior_calls))
+    (fun () ->
+      let (_ : string) = create_one ~created_by:"coordinator" config "hand out" in
+      Alcotest.(check int) "one worker woken" 1 (List.length (woken_keepers config));
+      let (_ : string) = create_one ~created_by:"worker-a" config "own work" in
+      let (_ : string) = create_one config "no creator" in
+      Alcotest.(check int) "no one else woken" 1 (List.length (woken_keepers config));
+      let (_ : string list) =
+        create_batch ~created_by:"coordinator" config [ "first"; "second" ]
+      in
+      let woke = woken_keepers config in
+      Alcotest.(check int)
+        "each Task of a batch wakes a worker" 3 (List.length woke);
+      Alcotest.(check (list string))
+        "the workers take turns" [ "worker-a"; "worker-b" ]
+        (List.sort_uniq String.compare woke);
+      Alcotest.(check int) "the replaced hook ran once per Task" 5 !prior_calls)
+
+(* [install] puts the creation hook in place: with nothing else set, a Task
+   the coordinator creates wakes a worker. *)
+let test_install_routes_a_created_task () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  write_hand_out ~base_path ~config_root;
+  with_installed_runtime ~config (fun () ->
+      let (_ : string) = create_one ~created_by:"coordinator" config "hand out" in
+      Alcotest.(check int) "one worker woken" 1 (List.length (woken_keepers config)))
+
+(* A batch hears each Task's Goal as the link stores it: trimmed, and none for
+   a blank id. *)
+let test_a_batch_announces_each_goal_trimmed () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let heard = ref [] in
+  with_created_observer
+    (fun _config ~created_by:_ ~task_id:_ ~goal_id ->
+      heard := goal_id :: !heard)
+    (fun () ->
+      match
+        Workspace.batch_add_tasks_with_contracts_result config
+          [
+            ("padded", 2, "", None, Some " goal-a ");
+            ("blank", 2, "", None, Some "  ");
+            ("loose", 2, "", None, None);
+          ]
+      with
+      | Ok (_ : Workspace.batch_add_tasks_success) ->
+          Alcotest.(check (list (option string)))
+            "goals heard" [ Some "goal-a"; None; None ] (List.rev !heard)
+      | Error err ->
+          Alcotest.failf "batch_add_tasks_with_contracts_result: %s"
+            (Workspace.batch_add_tasks_error_to_string err))
+
+(* A Task created under a Goal carries a pointer at it, so a goal filter on
+   task_created hears the Tasks created under that Goal and no others. *)
+let test_a_goal_filter_hears_tasks_created_under_its_goal () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "goal-watch.toml")
+    "[patch]\nname = \"Goal Watch\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"goal-1-created\"\n\
+     from = \"domain:tasks.out.task_created\"\n\
+     to = \"keeper:planner.in.inbox\"\nwake = \"now\"\nwhen = \"goal:goal-1\"\n\
+     exclude_actor = false\n";
+  let create ?goal_id title =
+    match
+      Workspace.add_task_with_result ?goal_id config ~title ~priority:2
+        ~description:""
+    with
+    | Ok _ -> ()
+    | Error err ->
+        Alcotest.failf "add_task_with_result: %s"
+          (Workspace.add_task_error_to_string err)
+  in
+  with_created_observer
+    (Patchbay_runtime.chain_task_created
+       (fun _config ~created_by:_ ~task_id:_ ~goal_id:_ -> ()))
+    (fun () ->
+      create ~goal_id:"goal-1" "under goal-1";
+      Alcotest.(check (list string))
+        "a Task created under goal-1 wakes the planner" [ "planner" ]
+        (woken_keepers config);
+      create ~goal_id:"goal-2" "under goal-2";
+      create "under no Goal";
+      Alcotest.(check (list string))
+        "no other creation wakes the planner" [ "planner" ]
+        (woken_keepers config))
+
 let test_boot_nonce_event_ids_and_group_all_idle () =
   let is_lower_hex16 s =
     String.length s = 16
@@ -1352,5 +1581,22 @@ let () =
         ; Alcotest.test_case
             "16-hex boot_nonce event_ids and group out.all_idle emission"
             `Quick test_boot_nonce_event_ids_and_group_all_idle
+        ] )
+    ; ( "task creation"
+      , [ Alcotest.test_case "a Task is created with no patchbay" `Quick
+            test_a_task_is_created_with_no_patchbay
+        ; Alcotest.test_case "a Task is created when its observer raises"
+            `Quick test_a_task_is_created_when_its_observer_raises
+        ; Alcotest.test_case "a cancellation from the observer propagates"
+            `Quick test_a_cancellation_from_the_observer_propagates
+        ; Alcotest.test_case "a Task the coordinator creates wakes one worker"
+            `Quick test_a_task_the_coordinator_creates_wakes_one_worker
+        ; Alcotest.test_case
+            "a goal filter hears Tasks created under its Goal" `Quick
+            test_a_goal_filter_hears_tasks_created_under_its_goal
+        ; Alcotest.test_case "install routes a created Task" `Quick
+            test_install_routes_a_created_task
+        ; Alcotest.test_case "a batch announces each Goal trimmed" `Quick
+            test_a_batch_announces_each_goal_trimmed
         ] )
     ]

@@ -68,6 +68,7 @@ type out_port =
   | Out_all
   | Out_turn_closed
   | Out_task_submitted
+  | Out_task_created
   | Out_task_claimed
   | Out_task_started
   | Out_task_done
@@ -78,6 +79,7 @@ type out_port =
   | Out_group_all_idle
   | Out_stalled
   | Out_goal_phase_changed
+  | Out_goal_executing
   | Out_goal_verifying
   | Out_goal_awaiting_confirmation
   | Out_goal_completed

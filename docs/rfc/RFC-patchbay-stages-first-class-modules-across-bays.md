@@ -50,10 +50,10 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-
 
 | # | 생성자 | 정규 주소 형식 | MASC SSOT 좌표 (`origin/main` `97525d0aa29`) | 순환 경계 | `Out` 잭 | `In` 잭 | 운영자 권한 필수 `In` |
 |---|---|---|---|---|---|---|---|
-| 1 | `Mod_keeper of string` | `keeper:<name>` | `lib/keeper/` | `Turn_bearing` | `turn_closed`, `task_submitted`, `verdict_approved`, `verdict_rejected`, `stalled`, `all` | `inbox` | 없음 |
-| 2 | `Mod_group of slug` | `group:<slug>` | `<config_root>/groups/<id>.toml` | `Turn_bearing` | `task_submitted`, `verdict_approved`, `verdict_rejected`, `turn_closed`, `all_idle`, `stalled`, `all` | `dispatch_one`, `route_owner`, `broadcast`, `quorum:<k>` (`k >= 1`) | 없음 |
+| 1 | `Mod_keeper of string` | `keeper:<name>` | `lib/keeper/` | `Turn_bearing` | `turn_closed`, `task_submitted`, `task_created`, `verdict_approved`, `verdict_rejected`, `stalled`, `all` | `inbox` | 없음 |
+| 2 | `Mod_group of slug` | `group:<slug>` | `<config_root>/groups/<id>.toml` | `Turn_bearing` | `task_submitted`, `task_created`, `verdict_approved`, `verdict_rejected`, `turn_closed`, `all_idle`, `stalled`, `all` | `dispatch_one`, `route_owner`, `broadcast`, `quorum:<k>` (`k >= 1`) | 없음 |
 | 3 | `Mod_goal of goal_scope` | `goal:<goal_id>` \| `domain:goals` | `lib/goal/goal_phase.mli` | 출력 전용 (`Combinational_zero_delay`) | `phase_changed`, `executing`, `verifying`, `awaiting_confirmation`, `completed`, `blocked`, `paused`, `dropped`, `criterion_reviewed`, `all` | 없음 | — |
-| 4 | `Mod_tasks` | `domain:tasks` | `lib/types/types_core.mli` | 출력 전용 (`Combinational_zero_delay`) | `task_submitted`, `task_claimed`, `task_started`, `task_done`, `task_cancelled`, `all` | 없음 | — |
+| 4 | `Mod_tasks` | `domain:tasks` | `lib/types/types_core.mli` | 출력 전용 (`Combinational_zero_delay`) | `task_submitted`, `task_created`, `task_claimed`, `task_started`, `task_done`, `task_cancelled`, `all` | 없음 | — |
 | 5 | `Mod_verifier` | `domain:verifier` | `lib/completion_authority_agent.mli` | 출력 전용 (`Combinational_zero_delay`) | `verdict_approved`, `verdict_rejected`, `all` | 없음 | — |
 | 6 | `Mod_fusion of slug` | `fusion:<slug>` | `lib/fusion_core/fusion_types.mli` | `Turnless_async` | `settled`, `degraded`, `all` | `deliberate` | **`in.deliberate`** |
 | 7 | `Mod_board of board_scope` | `board:<slug>` \| `domain:board` | `lib/board_types/board_types.mli` | 출력 전용 (`Combinational_zero_delay`) | `post_published`, `comment_published`, `upvoted`, `all` | 없음 | — |
@@ -101,13 +101,14 @@ type module_addr =
 |---|---|
 | `goal:<id>` 의 모든 사실 | `goal:<id>`, `domain:goals` |
 | `board:<slug>` 의 모든 사실 | `board:<slug>`, `domain:board` |
-| `domain:tasks` 의 `task_submitted` (actor `K`) | `domain:tasks`, `keeper:K`, `group:G(K)` |
+| `domain:tasks` 의 `task_submitted`·`task_created` (actor `K`) | `domain:tasks`, `keeper:K`, `group:G(K)` |
 | `domain:tasks` 의 나머지 전이 | `domain:tasks` |
 | `domain:verifier` 의 판정 (작업을 제출한 Keeper `P`) | `domain:verifier`, `keeper:P`, `group:G(P)` |
 | `keeper:K` 의 `turn_closed`·`stalled` | `keeper:K`, `group:G(K)` |
 | 그 밖의 사실 | 출처 하나 |
 
 - `G(K)` 는 그 사건을 라우팅할 때 읽은 그룹 명단에서 정한다. 그룹에 속하지 않은 Keeper 는 그룹 주소가 없다.
+- `task_created` 의 `K` 는 Task 를 만든 이(`created_by`)다. 만든 이가 없는 Task 는 `domain:tasks` 에서만 들린다. 사건은 만들 때 잡은 잠금이 모두 풀린 뒤에 나간다. backlog 잠금과, Goal 아래에서 만들면 Goal 저장소 잠금까지다. 패치베이가 실패해도 Task 는 만들어진다. Goal 아래에서 만든 Task 의 사건은 그 Goal 을 가리키는 `goal` 포인터를 함께 싣는다.
 - 판정의 `P` 는 판정 hook 이 받는 `producer` 다. 판정을 내린 주체(검증 실행, 운영자)는 지금처럼 `actor` 로 남는다.
 - 거절된 작업의 producer Keeper 는 케이블 없이도 깨어난다. 내장 durable 전달이 거절을 그 Keeper 큐에 먼저 넣는다(`lib/completion_authority_wakeup.mli:1-8`). 이 길은 그대로 둔다. `keeper:P.out.verdict_*` 는 그 밖의 반응에 쓴다. 예: 그룹이나 다른 Keeper 를 깨운다.
 - 한 번의 라우팅에서 사건 하나는 한 Keeper 를 많아야 한 번 깨운다. 깨우기는 `(keeper, event_id)` 로 합친다. 그래서 한 패치에 `keeper:K.out.all` 과 `group:G.out.all` 케이블이 같이 있어도 같은 대상을 두 번 깨우지 않는다.
@@ -130,17 +131,18 @@ type payload_ref_kind =
 | 생성자 | wire 태그 | `id` 형식 | 권위 있는 저장소 좌표 | `revision_digest` 정의 |
 |---|---|---|---|---|
 | `Task_ref` | `"task"` | `task_id` | `lib/types/types_core.mli` (backlog) | `전이 ^ ":" ^ sha256(task_id, 전이, 전이 내용)`. 전이 내용은 앞뒤 상태, 그 상태가 적은 사람(맡은·제출한·끝낸 사람), 메모, 이유, 이 전이가 쓴 `handoff_context`(결과·증거)의 digest 다. 판정이 낸 완료는 판정한 주체도 묶는다. 시각과 verification id 는 넣지 않는다(§7.5) |
-| `Goal_ref` | `"goal"` | `goal_id` | `lib/goal/goal_phase.mli` / `goal_store.mli` | `sha256(goal_id, Goal_phase, criterion_revision, 사람이 낸 마지막 단계 행의 event_id)` (§7.3) |
+| `Goal_ref` | `"goal"` | `goal_id` | `lib/goal/goal_phase.mli` / `goal_store.mli` | `sha256(goal_id, Goal_phase, criterion_revision, 고리 밖 주체가 낸 마지막 단계 행의 event_id)` (§7.3) |
 | `Verification_ref` | `"verification"` | `verification_id` | `lib/completion_authority_agent.mli` | `verdict_tag ^ ":" ^ verification_id` (`approved` \| `rejected`) |
 | `Addon_output_ref` | `"addon_output"` | `run_id ^ "/" ^ installation_id ^ ":" ^ (output_id \| "act:" ^ action_id)` | `lib/lane_addon/` | 관측 fingerprint 또는 액션 영수증 `sha256` |
 | `Board_post_ref` | `"board_post"` | `post_id` (댓글 `post_id ^ "#c:" ^ comment_id`, 추천 `post_id ^ "#v:" ^ voter`) | `lib/board/` | 원장 행 내용 `sha256` |
 | `Fusion_run_ref` | `"fusion_run"` | `run_id` (`fusion_request.run_id`) | **`Fusion_evidence_store` (신규 추가, 통합 단계)**: `<base-path>/.masc/fusion/evidence/<run_id>.json` (현행 `Fusion_run_registry.run` `lib/fusion_core/fusion_run_registry.mli:54-73` 는 수명주기 메타데이터와 요약 `outcome` 만 저장하고 `Keeper_msg_async` 증거 전달은 `keeper_name` continuation channel 에 묶여 있으므로, Keeper 비의존 증거 저장소를 별도 추가한다) | 정규 `Fusion_types.deliberation_evidence` JSON (`lib/fusion_core/fusion_types.mli:445`) 또는 종단 degrade 봉투 `{ run_id; degraded_reason }` 파일의 `sha256` |
 
-- **포트별 `produced_ref_kinds`** (32개 `out_port` 생성자 망라 매칭 — 형제 스택 `#57826` `22a706398c99` `Patchbay_signal.produced_ref_kinds` 의 **엄격한 상위집합**을 유지해 기존 `goal:<id>` · `has_ref:*` 필터와 `out.stalled` 승격 배선을 좁히지 않는다):
+- **포트별 `produced_ref_kinds`** (39개 `out_port` 생성자 망라 매칭 — 형제 스택 `#57826` `22a706398c99` `Patchbay_signal.produced_ref_kinds` 의 **엄격한 상위집합**을 유지해 기존 `goal:<id>` · `has_ref:*` 필터와 `out.stalled` 승격 배선을 좁히지 않는다):
   - **순수 상태 펄스 (`[]`)**: `Out_group_all_idle` (문서/사건 포인터가 없는 유일한 순수 신호).
   - **와일드카드 · 통과 · 원 봉투 포워딩 포트 (`all_payload_ref_kinds`)**: `Out_all`, `Out_stalled` (`Patch_stalled` 가 원 사건의 `env.refs` 를 그대로 전달하므로 `has_ref:task` · `goal:<id>` · `in.route_owner` · `in.deliberate` 유지), `Out_turn_closed`, `Out_addon_action_completed _`, `Out_tool_called`, `Out_tool_succeeded`, `Out_tool_failed`, `Out_utility_fire`, `Out_switch_branch _`.
   - **전용 도메인·모듈 출력**:
-    - `Out_task_submitted | Out_task_claimed | Out_task_started | Out_task_done | Out_task_cancelled` → `[Task_ref; Goal_ref]` (`#57826` 의 `goal:<id>` 필터 보존)
+    - `Out_task_submitted | Out_task_created | Out_task_claimed | Out_task_started | Out_task_done | Out_task_cancelled` → `[Task_ref; Goal_ref]` (`#57826` 의 `goal:<id>` 필터 보존)
+      - 지금 `goal` 포인터를 실제로 싣는 사건은 Goal 아래에서 만든 Task 의 `task_created` 뿐이다. 다른 Task 포트는 `Goal_ref` 를 선언만 한다. 이 `goal` 포인터의 revision 은 Goal 의 것이 아니고, 만든 Task 의 revision 을 그대로 쓴다.
     - `Out_verdict_approved | Out_verdict_rejected` → `[Verification_ref; Task_ref; Goal_ref]`
     - `Out_goal_phase_changed | Out_goal_executing | Out_goal_verifying | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked | Out_goal_paused | Out_goal_dropped | Out_goal_criterion_reviewed` → `[Goal_ref]`
     - `Out_fusion_settled | Out_fusion_degraded` → `[Fusion_run_ref]`
@@ -397,10 +399,25 @@ modules = ["keeper:na"]
 - Goal 출력 포트에 `executing`(`Out_goal_executing`)을 더한다. 지금은 `executing` 으로 돌아오는 전이(검증 거절, 재개, 기준 수정)가 `phase_changed` 로만 울린다.
 - Goal 사건은 `goal_events.jsonl` 원장 행에서 만든다(`Patchbay_goal_source`). 원장 행 하나가 봉투 하나다. 봉투의 `event_id` 는 원장 행의 `event_id` 다.
 - 생산자가 라우팅하는 행은 단계 행과 `goal_criterion_reviewed` 행이다. `measured` 행은 라우팅하지 않는다. 측정은 기록한 호출이 §7.5 진척으로 바로 넣는다.
-- 단계 행은 스스로 읽힌다. 행마다 `phase`, `previous_phase`, `criterion_revision`, `actor`, `cause` 가 있다. `actor` 에는 주체의 종류(사람, Keeper, 검증 실행)도 적는다. 기준 검토가 끝나면 `goal_criterion_reviewed` 행이 붙는다.
-- `Goal_ref.revision_digest` 는 `sha256(goal_id, Goal_phase, criterion_revision, 사람이 낸 마지막 단계 행의 event_id)` 다(§2.3).
-  - Keeper 와 검증 실행만 오간 전이는 같은 단계로 돌아오면 같은 값이다. 그 사이의 진척은 §7.5 가 따로 본다.
-  - 운영자가 Resume·Unblock 하면 값이 바뀐다. 그래서 Keeper 진척이 없어도 그 Goal 의 케이블은 Keeper 를 다시 깨운다.
+  - `superseded` 로 끝난 검토 행은 울리지 않는다. Goal 이 더는 갖지 않은 기준을 판정한 행이라 그 Goal 의 revision 을 밝히지 못한다. 새 기준의 검토가 끝나면 그 행이 울린다. 그 검토도 `superseded` 면 울리지 않는다.
+- 단계 행은 스스로 읽힌다. 행마다 `phase`, `previous_phase`, `criterion_revision`, `actor`, `cause` 가 있다. `actor` 에는 주체의 종류(사람, Keeper, 서비스, 검증 실행)도 적는다. 기준 검토가 끝나면 `goal_criterion_reviewed` 행이 붙는다.
+- 서버는 주체의 종류를 이름이 아니라 자격 증명으로 정한다.
+  - Keeper 의 자기 턴은 Keeper 다. Worker 자격 증명은 그 주인을 Keeper meta 파일이 가리키면 Keeper 다.
+  - 그래서 사람 멤버의 Worker 자격 증명도 주인 이름과 같은 Keeper meta 파일이 있으면 그 Keeper 로 적힌다. MCP 호출의 Lane 접근(`lane_access_for_caller`)과 같은 규칙이다.
+  - 그 밖의 자격 증명은 주체를 따른다. 사람이면 사람, 서비스 주체면 서비스(`service`)다.
+  - 검증 판정은 검증 실행이다. Keeper 등록부를 읽지 못하면 Goal 쓰기를 거절한다.
+- `goal_criterion_reviewed` 행은 남은 판정(`Judged`)을 게시해 검토가 끝날 때 붙는다. 끝 상태는 `Reviewed`(`viable`·`needs_revision`), `Deferred`, `Superseded` 다.
+  - 이미 끝난 검토를 다시 게시하거나 `Execution_unknown` 으로 끝난 검토에는 붙지 않는다.
+  - 이 행의 주체 종류는 `criterion_review` 이고, id 는 검토 요청이다.
+  - 이 행에는 검토가 끝난 때의 Goal 단계(`phase`)도 적는다. 생산자는 이 행과 그 Goal 의 바깥 주체 행(아래)으로 `Goal_ref.revision_digest` 를 만든다. goals.json 은 읽지 않는다.
+- 기준 검토는 검토 장부를 먼저 쓰고 goals.json 을 쓴다.
+  - 두 쓰기 사이에 서버가 죽거나 goals.json 쓰기가 실패하면, 검토는 끝난 채로 남고 그 행만 빠진다. §7.11 이 `measured` 행에 받아들인 것과 같은 창이다.
+  - 빠진 행을 같은 `event_id` 로 다시 내지 않는다. 다시 낸 행은 시각과 store revision 이 달라서, outbox 가 같은 id·다른 내용으로 거절한다.
+- `Goal_ref.revision_digest` 는 `sha256(goal_id, Goal_phase, criterion_revision, 고리 밖 주체가 낸 마지막 단계 행의 event_id)` 다(§2.3).
+  - 고리 밖 주체는 사람과 서비스다. Keeper, 검증 실행, 기준 검토는 고리 안이다.
+  - 고리 안 주체만 오간 전이는 같은 단계로 돌아오면 같은 값이다. 그 사이의 진척은 §7.5 가 따로 본다.
+  - 사람이나 서비스가 Resume·Unblock 하면 값이 바뀐다. 그래서 Keeper 진척이 없어도 그 Goal 의 케이블은 Keeper 를 다시 깨운다.
+- 봉투의 `actor` 는 Keeper 가 낸 행에만 그 Keeper 이름을 넣는다. `exclude_actor` 는 `actor` 를 Keeper 이름과 견주므로, 이름이 같은 사람 때문에 Keeper 가 빠지지 않게 한다.
 
 원장에 붙는 때:
 
@@ -409,12 +426,17 @@ modules = ["keeper:na"]
 
 cursor:
 
-- cursor 는 마지막으로 다 읽은 행 바로 뒤의 byte 위치와 그 행의 `event_id` 다. 엔진 상태와 같은 쓰기로 저장한다. 그래서 라우팅한 행을 다시 읽거나 건너뛰지 않는다.
-- 읽을 때 둘을 같이 맞춰 본다. 그 위치 바로 앞 행의 `event_id` 가 다르면 파일이 바뀌었거나 잘린 것이다. 이때는 짐작하지 않고 엔진 상태 오류로 멈춘다.
-- cursor 가 파일 끝을 넘어도 엔진 상태 오류다. 백업으로 되돌린 파일이나 잘린 파일이 그렇다.
-- 줄바꿈 없이 덜 쓰인 마지막 행은 읽지 않는다. cursor 는 다 쓴 행 뒤에만 선다.
-- 다 쓴 행이 JSON 으로 읽히지 않으면 건너뛰고 엔진 상태 오류로 남긴다.
-- cursor 가 없으면 마지막으로 다 쓴 행 뒤에서 시작한다. 처음 켤 때 지난 사건을 다시 울리지 않는다.
+- cursor 는 마지막으로 다 읽은 줄 바로 뒤의 byte 위치와 그 줄의 `sha256` 이다. 원장에 다 쓴 줄이 없으면 파일 처음이다.
+- cursor 와 Goal 마다 고리 밖 주체가 낸 마지막 단계 행은 Goal 생산자가 자기 파일에 둔다. 엔진 상태에는 넣지 않는다. 엔진은 Goal 을 몰라도 된다.
+  - 생산자는 엔진이 사건을 처리하고 상태를 저장한 뒤에 cursor 를 쓴다.
+  - 두 쓰기 사이에 서버가 죽으면 행 몇 개를 다시 읽고, 깨움이 한 번 더 갈 수 있다. 받아들인다.
+- 읽을 때 그 위치 바로 앞 줄의 `sha256` 을 맞춰 본다. 다르거나 cursor 가 파일 끝을 넘으면, 누가 원장을 손으로 바꾸거나 자른 것이다.
+  - 이때 생산자는 로그를 한 번 남기고 cursor 를 그때 파일 끝으로 옮긴 뒤 계속한다. Goal 잭은 멈추지 않는다.
+  - 처음부터 다시 읽지 않는다. 옛 사건이 한꺼번에 깨움으로 쏟아진다.
+- 줄바꿈 없이 덜 쓰인 마지막 행은 읽지 않는다. cursor 는 다 쓴 줄 뒤에만 선다.
+- 다 쓴 줄이 원장 행으로 읽히지 않으면 경고 로그를 한 번 남기고 넘어간다. cursor 는 그 줄 뒤로 간다.
+- 읽기는 cursor 가 가리키는 줄에서 시작해 파일 끝 쪽으로만 간다. cursor 앞의 줄은 읽지 않는다.
+- cursor 가 없으면 마지막으로 다 쓴 줄 뒤에서 시작한다. 처음 켤 때 지난 사건을 다시 울리지 않는다.
 - `main` 에는 원장을 돌려 쓰는(rotate) 코드가 없다.
 
 깨어나기와 잠금:
@@ -712,11 +734,10 @@ cursor:
 - `patchbay-state.json` 은 v3 이다.
 - 더하는 칸:
   - Keeper 진척과, `(Keeper, 종류, ref id)` 마다 마지막 내용 digest(§7.5).
-  - Goal 마다 사람이 낸 마지막 단계 행의 `event_id`(§7.3).
-  - Goal 원장 cursor: byte 위치와 마지막 행의 `event_id`(§7.3).
   - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2).
   - Sample & Hold 항목마다 아직 턴으로 돌지 않은 깨우기 표시(같은 §6.2). 열쇠는 저장 값과 같은 `(patch_id, cable_id, subject_key)` 다. 지우는 때는 §7.14 에 있다.
-  - 라우팅이 만들고 아직 보내지 않은 효과. cursor 와 같은 쓰기로 저장하고, 보낸 뒤 지운다. 그래서 cursor 를 옮긴 뒤 죽어도 깨우기를 잃지 않는다.
+  - 라우팅이 만들고 아직 보내지 않은 효과. 엔진 상태와 같은 쓰기로 저장하고, 보낸 뒤 지운다. 그래서 저장한 뒤 죽어도 깨우기를 잃지 않는다.
+- Goal 원장 cursor 와 Goal 마다 고리 밖 주체가 낸 마지막 단계 행은 엔진 상태에 두지 않는다. Goal 생산자의 파일에 둔다(§7.3).
 - 지우는 칸: `turn_feedback_digests`.
 - v2 파일은 읽지 않고 오류로 거절한다(hard cut). changelog 에 Fresh state required 로 적는다.
 - v2 와 같이 버리는 것: 대기 중인 `group_inboxes` 와 반쯤 찬 `join_arrivals` 도 사라진다. carry 영수증 파일(`<config_root>/patchbay-carry/`)은 §7.7 뒤로 읽지 않는다.
@@ -762,13 +783,14 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 ### 7.11 Goal 측정 사건
 
 - 측정을 기록하면 원장에 `measured` 행이 붙는다. 행에는 `measurement_id`, `goal_id`, `criterion_revision`, `observed_value`, `evidence`, `actor`, `recorded_at` 가 있다.
-- `measured` 사건은 측정 행을 쓰는 Goal 트랜잭션 안에서 `goals.json` `pending_events` 에 넣는다. 측정 기록은 지금도 `transact_goal` 안에서 `goal_measurements.json` 을 쓴다(`lib/goal/goal_measurement.ml:220-262`).
+- `measured` 사건은 측정 행을 쓰는 Goal 트랜잭션 안에서 `goals.json` `pending_events` 에 넣는다. 측정 기록은 `transact_goal` 안에서 `goal_measurements.json` 을 쓴다(`Goal_measurement.record`).
 - 대기열을 하나만 두므로 원장의 행 순서가 커밋 순서와 같다.
 - `goal_measurements.json` 에는 새 칸이 없다. 스키마는 version 1 그대로이고, 지우는 것도 없다.
-- 지금 `transact_goal` 은 Goal 행이 그대로면 아무것도 쓰지 않는다(`lib/goal/goal_store.mli:312-319`). `measured` 사건이 있으면 Goal 행이 그대로여도 `goals.json` 을 쓴다.
+- `transact_goal` 은 Goal 행이 그대로이고 넣을 사건도 없으면 아무것도 쓰지 않는다. `measured` 사건이 있으면 Goal 행이 그대로여도 `goals.json` 을 쓴다.
 - 측정 행을 먼저 쓴다. 두 쓰기 사이에 죽으면 최신 값은 남고 이력 행은 빠진다.
 - 기록한 호출이 바로 원장에 옮긴다. 60초 정비 단계는 실패한 옮기기만 다시 한다(§7.3).
 - 측정 저장소는 지금처럼 Goal 마다 최신 한 행이다. 이력은 원장에서 읽는다(GraphQL `Goal.measurements`).
+- 행의 `actor` 는 §7.3 처럼 자격 증명이 대신하는 쪽을 `{kind, id}` 로 적는다. 측정 저장소의 `actor` 문자열은 그 `id` 다. 누구인지 모르면 측정을 받지 않는다.
 
 ### 7.12 단계
 

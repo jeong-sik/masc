@@ -35,18 +35,20 @@ Definition all_source_kinds : list source_kind :=
   [ SK_Goal_specific; SK_Goal_all; SK_Board_sub; SK_Board_all
   ; SK_Tasks; SK_Verifier; SK_Keeper; SK_Other ].
 
-(** Fact classes: only task submission, verification verdict, turn close,
-    and patch stall expand the heard set beyond the source itself. *)
+(** Fact classes: only task submission and creation, verification verdict,
+    turn close, and patch stall expand the heard set beyond the source
+    itself. *)
 Inductive fact_class :=
 | FK_Task_submitted
+| FK_Task_created
 | FK_Verification_verdict
 | FK_Turn_closed
 | FK_Patch_stalled
 | FK_Other.
 
 Definition all_fact_classes : list fact_class :=
-  [ FK_Task_submitted; FK_Verification_verdict; FK_Turn_closed
-  ; FK_Patch_stalled; FK_Other ].
+  [ FK_Task_submitted; FK_Task_created; FK_Verification_verdict
+  ; FK_Turn_closed; FK_Patch_stalled; FK_Other ].
 
 (** Shape of the heard-address list beyond the source address itself,
     which every shape includes. *)
@@ -62,7 +64,8 @@ Definition all_heard_shapes : list heard_shape :=
   ; HS_Source_and_groups; HS_Source_and_keeper_groups ].
 
 (** [has_keeper] says the envelope carries a keeper reference for this
-    shape: the actor of a submitted task, or the producer of a verdict.
+    shape: the actor of a submitted or created task, or the producer of a
+    verdict.
     It is consulted only for tasks and verifier sources. *)
 Definition heard_decide (source : source_kind) (fact : fact_class)
     (has_keeper : bool) : heard_shape :=
@@ -74,7 +77,7 @@ Definition heard_decide (source : source_kind) (fact : fact_class)
   | SK_Tasks =>
       if has_keeper then
         (match fact with
-         | FK_Task_submitted => HS_Source_and_keeper_groups
+         | FK_Task_submitted | FK_Task_created => HS_Source_and_keeper_groups
          | _ => HS_Source_only
          end)
       else HS_Source_only
@@ -125,13 +128,16 @@ Qed.
 Theorem keeper_groups_only_from_tasks_or_verifier_with_keeper :
   forall source fact has_keeper,
     heard_decide source fact has_keeper = HS_Source_and_keeper_groups ->
-    (source = SK_Tasks /\ fact = FK_Task_submitted /\ has_keeper = true) \/
+    (source = SK_Tasks /\
+     (fact = FK_Task_submitted \/ fact = FK_Task_created) /\
+     has_keeper = true) \/
     (source = SK_Verifier /\ fact = FK_Verification_verdict /\
      has_keeper = true).
 Proof.
   intros s f h H; destruct s; destruct f; destruct h; simpl in H;
     try discriminate.
-  - left; repeat split; reflexivity.
+  - left; repeat split; left; reflexivity.
+  - left; repeat split; right; reflexivity.
   - right; repeat split; reflexivity.
 Qed.
 
@@ -167,7 +173,7 @@ Qed.
 Theorem tasks_and_verifier_expand_keeper_groups_exactly_with_keeper :
   (forall fact,
       heard_decide SK_Tasks fact true = HS_Source_and_keeper_groups <->
-      fact = FK_Task_submitted) /\
+      fact = FK_Task_submitted \/ fact = FK_Task_created) /\
   (forall fact,
       heard_decide SK_Verifier fact true = HS_Source_and_keeper_groups <->
       fact = FK_Verification_verdict) /\

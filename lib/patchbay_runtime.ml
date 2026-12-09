@@ -529,6 +529,7 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
   let seen what = Event_seen { what } in
   match fact with
   | Patchbay_signal.Task_submitted -> task "was submitted for verification"
+  | Patchbay_signal.Task_created -> task "was created"
   | Patchbay_signal.Task_transitioned transition ->
       task (task_transition_change transition)
   | Patchbay_signal.Verification_verdict { verdict; producer = _ } ->
@@ -538,6 +539,12 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
         {
           work = named_goal ~refs ~subject;
           change = "moved to " ^ goal_phase_words phase ^ by;
+        }
+  | Patchbay_signal.Goal_criterion_reviewed ->
+      Work_changed
+        {
+          work = named_goal ~refs ~subject;
+          change = "had its criterion reviewed" ^ by;
         }
   | Patchbay_signal.Turn_opened -> seen (subject ^ " started a turn")
   | Patchbay_signal.Turn_closed -> seen (subject ^ " finished a turn")
@@ -1283,6 +1290,31 @@ let observe_task_transition config ~agent_name ~task_id ~transition ~details =
   |> Patchbay_producer.envelope
   |> emit_best_effort ~label:"task_transition" ~config
 
+(* The revision tag of a Task's creation. No task action is named this
+   ([Masc_domain.task_action_to_string]), so a creation's revision never
+   equals a move's. *)
+let task_created_action_tag = "created"
+
+(* A new Task has no transition details, so its revision is the Task itself. *)
+let observe_task_created config ~created_by ~task_id ~goal_id =
+  let actor =
+    match created_by with
+    | Some name when not (String.equal (String.trim name) "") -> Some name
+    | Some _ | None -> None
+  in
+  Patchbay_producer.Task_moved
+    {
+      event_id = next_event_id ~prefix:"task";
+      task_id;
+      move = Patchbay_producer.Created { goal_id };
+      revision_digest =
+        task_transition_revision_digest ~task_id
+          ~action_tag:task_created_action_tag ~details:`Null;
+      actor;
+    }
+  |> Patchbay_producer.envelope
+  |> emit_best_effort ~label:"task_created" ~config
+
 let observe_verification_verdict config ~task_id ~producer ~authority
     ~verification_id ~decision =
   let verdict =
@@ -1535,6 +1567,10 @@ let chain_task_transition prev config ~agent_name ~task_id ~transition
   prev config ~agent_name ~task_id ~transition ~details;
   observe_task_transition config ~agent_name ~task_id ~transition ~details
 
+let chain_task_created prev config ~created_by ~task_id ~goal_id =
+  prev config ~created_by ~task_id ~goal_id;
+  observe_task_created config ~created_by ~task_id ~goal_id
+
 let chain_verification_verdict prev config ~task_id ~producer ~authority
     ~verification_id ~decision =
   prev config ~task_id ~producer ~authority ~verification_id ~decision;
@@ -1545,6 +1581,7 @@ let install () =
   if Atomic.compare_and_set installed false true then begin
     chain_atomic_hook Workspace_hooks.observe_task_transition_fn
       chain_task_transition;
+    chain_atomic_hook Workspace_hooks.observe_task_created_fn chain_task_created;
     chain_atomic_hook Workspace_hooks.verification_notify_verdict_fn
       chain_verification_verdict;
     Tool_dispatch.register_dispatch_observer observe_tool_dispatch;

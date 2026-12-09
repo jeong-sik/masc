@@ -12,10 +12,6 @@ include Goal_document
 
 open Result.Syntax
 
-type transition_effects = {
-  events : (event_kind * Yojson.Safe.t) list;
-}
-
 type rollup = {
   active_count : int;
   verifying_count : int;
@@ -536,6 +532,24 @@ let commit_state config prepare =
       | Ok () -> Ok value
       | Error detail -> Error (Persist_failed detail))
 
+(* The intents a commit adds to the outbox, in order. The store fills each
+   row from the Goal before and after this commit, so a phase row names the
+   phases that actually moved. *)
+let pending_rows ~previous (updated : goal) ~revision ~now rows =
+  let rec encode acc = function
+    | [] -> Ok (List.rev acc)
+    | row :: rest ->
+        (match Goal_event_row.encode ~previous updated row with
+         | Error detail -> Error (Rejected detail)
+         | Ok (kind, payload) ->
+             encode
+               ({ event_id = Random_id.hex ~bytes:16; goal_id = updated.id;
+                  store_revision = revision; recorded_at = now; kind; payload }
+                :: acc)
+               rest)
+  in
+  encode [] rows
+
 let transact_goal ?effects config ~goal_id f =
   Workspace_utils.with_file_lock config (goals_path config) (fun () ->
       let loaded : (goal * state, write_error) result =
@@ -554,25 +568,27 @@ let transact_goal ?effects config ~goal_id f =
       | Ok (updated, result) ->
         if not (String.equal updated.id current.id) then
           Error (Rejected "goal transaction cannot replace goal identity")
-        else if updated = current then Ok (current, result)
         else
           let now = Masc_domain.now_iso () in
-          let updated = { updated with updated_at = now } in
-          let revision = state.version + 1 in
-          let effects = match effects with None -> {events=[]}
-            | Some make -> make updated result in
-          let events = List.map (fun (kind, payload) ->
-            {event_id=Random_id.hex ~bytes:16; goal_id; store_revision=revision;
-             recorded_at=now; kind; payload}) effects.events in
-          let next =
-            { version = revision
-            ; updated_at = now
-            ; goals = replace_goal state.goals updated
-            ; pending_events = state.pending_events @ events
-            } in
-          (match write_state_result config next with
-           | Ok () -> Ok (updated, result)
-           | Error detail -> Error (Persist_failed detail)))
+          let changed = updated <> current in
+          let updated = if changed then { updated with updated_at = now } else current in
+          let rows = match effects with None -> [] | Some make -> make updated result in
+          match changed, rows with
+          | false, [] -> Ok (current, result)
+          | true, _ | false, _ :: _ ->
+            let revision = state.version + 1 in
+            let* events = pending_rows ~previous:current updated ~revision ~now rows in
+            let next =
+              { version = revision
+              ; updated_at = now
+              ; goals = if changed then replace_goal state.goals updated else state.goals
+              ; pending_events = state.pending_events @ events
+              } in
+            let projection_effect =
+              if changed then Projection_changed else Projection_unchanged in
+            (match write_state_with_effect ~projection_effect config next with
+             | Ok () -> Ok (updated, result)
+             | Error detail -> Error (Persist_failed detail)))
 
 let delete_goal config ~goal_id : (delete_goal_outcome, delete_goal_error) result =
   Workspace_utils.with_file_lock config (goals_path config)
@@ -692,33 +708,21 @@ let upsert_input_refusal ~due_date ~priority =
   | Some _ as refusal -> refusal
   | None -> priority_refusal priority
 
-let upsert_event_intents ~actor ~revision (goal : goal) action =
-  let actor_field = "actor", `String actor in
-  let snapshot = match goal_to_yojson goal with
-    | `Assoc fields -> `Assoc (actor_field :: ("store_version", `Int revision) :: fields)
-    | _ -> assert false in
-  let extras = match action with
-    | `created -> []
+(* What an accepted upsert adds to the outbox: the snapshot, then the phase
+   a criterion edit moved and the due date and priority it changed. *)
+let upsert_rows ~actor ~revision (goal : goal) action =
+  let rows = match action with
+    | `created -> [ Goal_event_row.created ~by:actor ~store_version:revision goal ]
     | `updated previous ->
-        let phase = if previous.phase = goal.phase then [] else
-          [ Phase, `Assoc [ actor_field; "phase", `String (Goal_phase.to_string goal.phase);
-                           "resume_phase", Goal_phase.resume_phase_to_yojson goal.phase;
-                           "previous_phase", `String (Goal_phase.to_string previous.phase);
-                           "previous_resume_phase", Goal_phase.resume_phase_to_yojson previous.phase;
-                           "cause", `String "criterion_edit" ] ] in
-        let change name before after =
-          name, `Assoc [ "from", before; "to", after ] in
-        let due_date = if previous.due_date = goal.due_date then [] else
-          [ change "due_date" (Json_util.string_opt_to_json previous.due_date)
-              (Json_util.string_opt_to_json goal.due_date) ] in
-        let priority = if previous.priority = goal.priority then [] else
-          [ change "priority" (`Int previous.priority) (`Int goal.priority) ] in
-        phase @ (match due_date @ priority with
-          | [] -> [] | changes -> [ Edited, `Assoc (actor_field :: changes) ]) in
-  ((match action with `created -> Created | `updated _ -> Updated), snapshot) :: extras
-  |> List.map (fun (kind, payload) ->
-       { event_id = Random_id.hex ~bytes:16; goal_id = goal.id;
-         store_revision = revision; recorded_at = goal.updated_at; kind; payload })
+        Goal_event_row.updated ~by:actor ~store_version:revision goal
+        :: Option.to_list
+             (Goal_event_row.phase_changed ~previous goal
+                (Goal_event_row.Criterion_edit { by = actor }))
+        @ Option.to_list (Goal_event_row.edited ~by:actor ~previous goal) in
+  List.map (fun (kind, payload) ->
+      { event_id = Random_id.hex ~bytes:16; goal_id = goal.id;
+        store_revision = revision; recorded_at = goal.updated_at; kind; payload })
+    rows
 
 (* All writers of this ledger use the same durable transaction, including
    writers already holding the Goal lock. This function never takes that lock
@@ -973,7 +977,7 @@ let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
           let goals = match action with
             | `created -> state.goals @ [goal]
             | `updated _ -> replace_goal state.goals goal in
-          let pending = upsert_event_intents ~actor ~revision goal action in
+          let pending = upsert_rows ~actor ~revision goal action in
           Ok {
             next_state =
               { version = revision; updated_at = now; goals;

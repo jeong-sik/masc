@@ -585,13 +585,26 @@ let board_actor_write ~reader ~state ~agent_name ~tool_name ~actor_field ~succes
   Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client tool_name args
   |> tool_result_answer ~success_status
 
+(* The route admits only an authenticated caller and runs inside its context,
+   and [agent_name] is its principal's name. The credential decides the
+   caller a phase row names, as for an MCP call. *)
 let goal_transition_write ~state ~agent_name args =
   let config = (Mcp_server.workspace_scope state).Mcp_server.config in
   Result.bind (validate_goal_workspace ~config args) (fun args ->
     let ctx = { Workspace_types.config; agent_name } in
     let start_time = Tool_timing.start () in
-    Workspace_goals.handle_goal_transition
-      ~tool_name:"masc_goal_transition" ~start_time ctx args
+    let tool_name = "masc_goal_transition" in
+    let caller =
+      match Server_auth_context.current () with
+      | Some { Server_auth_context.caller; _ } ->
+        Mcp_server_eio_caller_identity.credential_caller ~config
+          ~role:caller.Auth_gate.role ~principal:caller.Auth_gate.principal
+          ~credential_owner:agent_name ~agent_name
+      | None -> Error "the route admitted no authenticated caller"
+    in
+    (match caller with
+     | Ok actor -> Workspace_goals.handle_goal_transition ~actor ~tool_name ~start_time ctx args
+     | Error detail -> Workspace_goals.refuse_unresolved_actor ~tool_name ~start_time detail)
     |> tool_result_answer ~success_status:`OK)
 
 let sub_board_owner_matches ~owner (sb : Board.sub_board) =

@@ -462,7 +462,23 @@ let execute_tool_eio
                      ~name
                      ~args:coerced_args
                  | Mod_state ->
-                   Tool_workspace.dispatch
+                   (* The credential's owner, not the supplied name, says
+                      whether a Goal row names a Keeper or a person. *)
+                   let caller () =
+                     match keeper_caller with
+                     | Keeper_access.Caller authenticated ->
+                       Mcp_server_eio_caller_identity.credential_caller ~config
+                         ~role:authenticated.Auth_gate.role
+                         ~principal:authenticated.Auth_gate.principal
+                         ~credential_owner:caller_identity.bearer.Auth.credential.Masc_domain.agent_name
+                         ~agent_name
+                     | Keeper_access.Person_keeper_turn engine ->
+                       Ok (Goal_event_row.Keeper (Authz_types.Engine_name.to_string engine))
+                     | Keeper_access.Operator_keeper_turn -> Ok (Goal_event_row.Keeper agent_name)
+                     | Keeper_access.Unresolved_turn ->
+                       Error "the Keeper turn resolved to no acting owner"
+                   in
+                   Tool_workspace.dispatch_for_credential ~caller
                      { Tool_workspace.config; agent_name }
                      ~name
                      ~args:coerced_args
@@ -737,7 +753,7 @@ let execute_tool_eio
                          (Printf.sprintf "Unknown tool: %s (registry inconsistency)" name)))))
 ;;
 
-(* Register Tool_workspace.dispatch with the dependency
+(* Register Tool_workspace.dispatch_for_keeper with the dependency
    inversion ref so
    [Keeper_tool_in_process_runtime.handle_masc_workspace_with_outcome]
    (compiled early) can dispatch workspace tools without statically importing

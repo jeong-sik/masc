@@ -78,7 +78,7 @@ let test_every_source_announces_after_dropping_planning () =
             goals {
               goalId
               title
-              criterionReview { state }
+              criterionReview { __typename }
               verification {
                 __typename
                 ... on GoalVerificationRecord {
@@ -99,7 +99,7 @@ let test_every_source_announces_after_dropping_planning () =
             goals {
               goalId
               title
-              criterionReview { state }
+              criterionReview { __typename }
             }
             taskBacklog { todo claimed inProgress awaitingVerification done cancelled }
           }
@@ -113,7 +113,7 @@ let test_every_source_announces_after_dropping_planning () =
   let before_goals = read_snapshot full_query |> member "goals" |> to_list in
   check int "initial planning cache holds 0 goals" 0 (List.length before_goals);
   let goal, _, _ =
-    match Goal_store.upsert_goal_with_events config ~actor:"dashboard"
+    match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "dashboard")
             ~title:"Announced Goal" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"goals" () with
     | Ok result -> result
     | Error error -> fail (Goal_store.write_error_to_string error)
@@ -128,8 +128,8 @@ let test_every_source_announces_after_dropping_planning () =
   check string "Work retains goalId" goal.id (work_goal |> member "goalId" |> to_string);
   check string "Work retains title" goal.title (work_goal |> member "title" |> to_string);
   check bool "Work carries the same criterion state" true
-    (member "state" (member "criterionReview" full_goal)
-     = member "state" (member "criterionReview" work_goal));
+    (member "__typename" (member "criterionReview" full_goal)
+     = member "__typename" (member "criterionReview" work_goal));
   check bool "Work carries the same Task counts" true
     (member "taskBacklog" full = member "taskBacklog" work);
   check bool "the full query carries verification" true
@@ -148,10 +148,13 @@ let test_every_source_announces_after_dropping_planning () =
     (after_ledger |> member "verification" |> member "completion" |> member "__typename" |> to_string);
   (match Goal_measurement.record config ~goal_id:goal.id
            ~criterion_revision:goal.criterion_revision ~observed_value:"1"
-           ~evidence:"note:announced" ~actor:"dashboard" with
+           ~evidence:"note:announced" ~actor:(Goal_event_row.Person "dashboard") with
    | Ok _ -> ()
    | Error _ -> fail "measurement was refused");
-  check int "a measurement write announces once" 1 (changes_heard stream)
+  (* The store announces its write, and the measured row it queued announces
+     again when it reaches the Goal event ledger. *)
+  check int "a measurement announces from the store and from the ledger" 2
+    (changes_heard stream)
 
 let () =
   run "goal_projection_announce"

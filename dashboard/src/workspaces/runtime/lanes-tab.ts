@@ -97,7 +97,7 @@ import {
 } from './types'
 import { laneRunCompletionGap, persistenceStateLabel } from './lane-run-view'
 import { causeBadgeStyle } from './quota-rest-groups'
-import { runtimeStandingBadge } from './runtime-liveness'
+import { standingBadge } from './standing-view'
 import { isImeComposing } from '../../lib/keyboard'
 
 type LanesMode = 'failover' | 'exact' | 'fusion'
@@ -272,7 +272,6 @@ export function LanesTab(props: WorkspaceViewProps) {
   const [mode, setMode] = useState<LanesMode>(() => resolveInitialMode(props.entityTab))
   const [probeFilter, setProbeFilter] = useState<'all' | 'active_lane' | 'outside_lane'>('all')
   const [laneConfigOpen, setLaneConfigOpen] = useState(false)
-  const [nowUnix, setNowUnix] = useState(() => Date.now() / 1000)
   const [banner, setBanner] = useState<{ kind: 'err' | 'lane-source-error' | 'write-warning'; text: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
 
@@ -581,15 +580,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   const probeData = probeObs.kind === 'value' ? probeObs.data : null
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowUnix(Date.now() / 1000)
-    }, 30_000)
-    return () => window.clearInterval(timer)
-  }, [])
-
-  useEffect(() => {
     if (resolvedData) {
-      setNowUnix(Date.now() / 1000)
       if (!defaultRouteInput && resolvedData.default_route) {
         setDefaultRouteInput(resolvedData.default_route)
       }
@@ -611,8 +602,8 @@ export function LanesTab(props: WorkspaceViewProps) {
   }, [resolvedData])
 
   const attentionProviders = useMemo(
-    () => restingProviderIds(resolvedData?.runtimes ?? [], nowUnix),
-    [resolvedData, nowUnix],
+    () => restingProviderIds(resolvedData?.runtimes ?? []),
+    [resolvedData],
   )
 
   const probePartition = useMemo(
@@ -1212,12 +1203,12 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   const renderRuntimeBadge = (runtimeId: string, testId?: string) => {
     const rt = runtimeById.get(runtimeId)
-    const badge = rt ? runtimeStandingBadge(rt, nowUnix) : null
+    const badge = rt ? standingBadge(rt.standing) : null
     if (!badge) return null
     return html`
       <span
         data-testid=${testId}
-        data-liveness-kind=${badge.kind}
+        data-standing-state=${badge.state}
         className="mono"
         style=${{
           ...causeBadgeStyle(badge.tone),
@@ -1402,7 +1393,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                 <datalist id="lane-runtime-candidates">
                   ${availableRuntimeIds.map((rid) => {
                     const rt = runtimeById.get(rid)
-                    const badge = rt ? runtimeStandingBadge(rt, nowUnix) : null
+                    const badge = rt ? standingBadge(rt.standing) : null
                     return html`<option key=${rid} value=${rid} label=${badge ? `${rid} (${badge.label})` : undefined} />`
                   })}
                 </datalist>
@@ -1410,7 +1401,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   ${routingTargets.map((target) => {
                     // A lane's standing is not a same-named runtime's.
                     const rt = target.kind === 'runtime' ? runtimeById.get(target.id) : undefined
-                    const badge = rt ? runtimeStandingBadge(rt, nowUnix) : null
+                    const badge = rt ? standingBadge(rt.standing) : null
                     const text = target.kind === 'lane' ? `${target.id} (lane)` : target.id
                     return html`<option key=${target.id} value=${target.id} label=${badge ? `${text} (${badge.label})` : text} />`
                   })}
@@ -2043,7 +2034,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                 `}
                 renderItem=${(r: ProbePartitionRow) => {
                   const rt = runtimeById.get(r.runtime_id)
-                  const liveness = rt ? runtimeStandingBadge(rt, nowUnix) : null
+                  const liveness = rt ? standingBadge(rt.standing) : null
                   const providerAttention = attentionProviders.has(r.provider_id)
                   const accentColor = liveness?.tone === 'bad'
                     ? 'var(--err)'
@@ -2094,7 +2085,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                         ${liveness && html`
                           <span
                             data-testid=${`probe-liveness-${r.runtime_id}`}
-                            data-liveness-kind=${liveness.kind}
+                            data-standing-state=${liveness.state}
                             className="mono"
                             style=${{
                               ...causeBadgeStyle(liveness.tone),

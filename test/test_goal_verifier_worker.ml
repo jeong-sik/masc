@@ -39,7 +39,7 @@ let checked = function
   | Error error -> Alcotest.fail (W.error_to_string error)
 let stored = function Ok value -> value | Error e -> Alcotest.fail (Goal_store.write_error_to_string e)
 let request_complete config goal_id =
-  match Tool_workspace.dispatch { Tool_workspace.config; agent_name = "planner" }
+  match Masc_test_deps.dispatch_workspace_as_person { Tool_workspace.config; agent_name = "planner" }
           ~name:"masc_goal_transition"
           ~args:(`Assoc [ "goal_id", `String goal_id; "action", `String "request_complete" ]) with
   | Some result when Tool_result.is_success result -> ()
@@ -88,7 +88,7 @@ let submit_measurement config goal_id value =
       ~submitted_evidence:[item] config ~goal_id ~criterion:(Goal_store.criterion_of_goal goal)))))
 
 let pending config =
-  let goal, _, _ = stored (Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Measure the original result"
+  let goal, _, _ = stored (Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Measure the original result"
     ~measure:(Goal_measure_fixture.done_when "100") ~procedure:measurement_reference ()) in
   submit_measurement config goal.id 100;
   request_complete config goal.id;
@@ -192,7 +192,8 @@ let test_reported_measurement_snapshot_reaches_retained_worker () =
     let record value evidence actor =
       let receipt = get (Goal_measurement.record config ~goal_id
         ~criterion_revision:goal.criterion_revision ~observed_value:value
-        ~evidence ~actor |> Result.map_error Goal_measurement.error_to_string) in
+        ~evidence ~actor:(Goal_event_row.Person actor)
+        |> Result.map_error Goal_measurement.error_to_string) in
       receipt.Goal_measurement.measurement in
     let first = record "100" "note:https://example.invalid/proof/first" "first-reporter" in
     let authority = get (A.create_goal_review ~config ~goal_id) in
@@ -619,7 +620,8 @@ let test_next_attempt_asks_the_parent_question_with_current_authority () =
         | Goal_store.Goal_found goal -> goal
         | Goal_absent | Store_unavailable _ -> Alcotest.fail "pending Goal is absent" in
       let later = get (Goal_measurement.record config ~goal_id ~criterion_revision:goal.criterion_revision
-        ~observed_value:"100" ~evidence:"note:https://example.invalid/proof/later" ~actor:"later-reporter"
+        ~observed_value:"100" ~evidence:"note:https://example.invalid/proof/later"
+        ~actor:(Goal_event_row.Person "later-reporter")
         |> Result.map_error Goal_measurement.error_to_string) in
       Fs_compat.mkdir_p (Filename.concat
         (Workspace_verification_store.project_root_of_base_path config.Workspace.base_path)
@@ -913,7 +915,7 @@ let phase config goal_id = match Goal_store.find_goal config ~goal_id with
   | Store_unavailable unavailable -> Alcotest.fail (Goal_store.unavailable_to_string unavailable)
 let transition config goal_id action =
   let ctx : Workspace_types.context = {config; agent_name="planner"} in
-  let result = Workspace_goals.handle_goal_transition ~tool_name:"goal_transition"
+  let result = Workspace_goals.handle_goal_transition ~actor:(Goal_event_row.Person "planner") ~tool_name:"goal_transition"
     ~start_time:(Tool_timing.start ()) ctx
     (`Assoc ["goal_id", `String goal_id; "action", `String action; "note", `String "fixture actor request"]) in
   if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result)
@@ -1555,7 +1557,7 @@ let test_actual_explicit_retry_after_provider_failure () =
                verdict=Some (AR.Approve "recovered on the explicit retry")}) (fun () ->
       ignore (run store retained authority);
       let ctx : Workspace_types.context = {config; agent_name="planner"} in
-      let result = Workspace_goals.handle_goal_transition ~tool_name:"goal_transition"
+      let result = Workspace_goals.handle_goal_transition ~actor:(Goal_event_row.Person "planner") ~tool_name:"goal_transition"
           ~start_time:(Tool_timing.start ()) ctx
           (`Assoc ["goal_id", `String subject.goal_id; "action", `String "request_complete"]) in
       if Tool_result.is_success result then ()

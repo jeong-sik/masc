@@ -511,6 +511,18 @@ describe('patchbay-model', () => {
     ).toEqual({ ok: false, reason: 'invalid_from_jack' })
   })
 
+  it('accepts task_created from the owners that accept task_submitted', () => {
+    for (const owner of ['keeper:coordinator', 'group:builders', 'domain:tasks']) {
+      expect(canConnectJacks(`${owner}.out.task_created`, 'group:workers.in.dispatch_one', utils)).toEqual({ ok: true })
+      expect(
+        canConnectJacks(`${owner}.out.task_created`, 'keeper:k1.in.inbox', utils, [], 'has_ref:goal'),
+      ).toEqual({ ok: true })
+    }
+    expect(
+      canConnectJacks('domain:verifier.out.task_created', 'keeper:k1.in.inbox', utils),
+    ).toEqual({ ok: false, reason: 'invalid_from_jack' })
+  })
+
   it('renders canonical TOML supporting tool:, addon in.refresh/in.act:, escaping, and forcing operator_authority = true on inserts', () => {
     const patch: PatchbayPatch = {
       id: 'tool-addon-patch',

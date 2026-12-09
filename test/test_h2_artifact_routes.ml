@@ -222,7 +222,7 @@ let test_schedule_workspace_read_h1_h2 () =
 let test_goal_planning_workspace_read_h1_h2 () =
   with_gateway (fun ~base_path ~worker:_ ~player:_ ~admin ~admin_actor:_ gateway ->
     let config = Masc.Workspace.default_config base_path in
-    let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config
+    let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config
       ~title:"Workspace-bound planning" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with
       | Ok goal -> goal | Error error -> fail (Goal_store.write_error_to_string error) in
     let root = Filename.concat base_path ".masc" in
@@ -303,11 +303,11 @@ let test_goal_confirmation_h1_h2 () =
        An empty existing config directory makes this fixture deterministically Off. *)
     Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some base_path) @@ fun () ->
     let config = Masc.Workspace.default_config base_path in
-    let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config
+    let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config
       ~title:"Transport parity" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with
       | Ok goal -> goal | Error error -> fail (Goal_store.write_error_to_string error) in
     let ctx : Masc.Tool_workspace.context = {config; agent_name = "planner"} in
-    (match Masc.Tool_workspace.dispatch ctx ~name:"masc_goal_transition"
+    (match Masc_test_deps.dispatch_workspace_as_person ctx ~name:"masc_goal_transition"
       ~args:(`Assoc ["goal_id", `String goal.id; "action", `String "request_complete"]) with
      | Some result when Tool_result.is_success result -> ()
      | Some result -> fail (Tool_result.message result)

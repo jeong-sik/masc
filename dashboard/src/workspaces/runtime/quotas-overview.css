@@ -1,5 +1,5 @@
 /* Runtime · Quotas overview:
-   - 3-card operational summary strip (readiness, per-turn token economics, 7d Keeper capacity)
+   - 2-card usage summary strip (per-turn token economics, 7d Keeper capacity)
    - Provider-pool grouped quota rows with clickable proportional mini-cells & inline inspection
    - 24h stacked hourly input tokens chart & ranked runtime efficiency
    - Live admission slot pools */
@@ -95,7 +95,6 @@
   gap: var(--sp-3);
 }
 .qo-summary-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.qo-summary-grid-1 { grid-template-columns: minmax(0, 1fr); }
 .qo-card {
   display: flex;
   flex-direction: column;
@@ -112,11 +111,6 @@
   justify-content: space-between;
   gap: var(--sp-2);
   flex-wrap: wrap;
-}
-.qo-card-head-right {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
 }
 .qo-card-kicker {
   font-size: var(--fs-11);
@@ -185,35 +179,6 @@
 .qo-cap-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); }
 .qo-cap-src { color: var(--fg-3); font-size: var(--fs-10); }
 .qo-cap-val { color: var(--fg-1); text-align: end; }
-
-/* Compact standings inside Readiness card */
-
-.qo-standing-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  margin-top: auto;
-  padding-top: var(--sp-1);
-}
-.qo-standing-compact { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-11); }
-.qo-standing-top { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-2); }
-.qo-standing-label { color: var(--fg-2); }
-.qo-standing-count { color: var(--fg-1); font-weight: 600; }
-.qo-standing-rest { display: flex; flex-wrap: wrap; gap: 2px var(--sp-2); color: var(--fg-3); font-size: var(--fs-10); }
-.qo-stack { display: flex; gap: 2px; height: 8px; min-width: 0; }
-.qo-stack-empty { flex: 1; border-radius: 4px; background: var(--qo-track); }
-.qo-seg { flex-basis: 0; min-width: 4px; padding: 0; border: 0; border-radius: 0; cursor: pointer; }
-.qo-seg:first-child { border-start-start-radius: 4px; border-end-start-radius: 4px; }
-.qo-seg:last-child { border-start-end-radius: 4px; border-end-end-radius: 4px; }
-.qo-seg:hover, .qo-seg:focus-visible { outline: 2px solid var(--fg-1); outline-offset: 1px; }
-.qo-key { display: inline-block; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.qo-key:hover { color: var(--fg-1); }
-
-.qo-seg-usable { background: var(--ok); }
-.qo-seg-resting { background: var(--warn); }
-.qo-seg-rate_limited { background: var(--stalled); }
-.qo-seg-credential_refused { background: var(--err); }
-.qo-seg-no_key { background: var(--idle); }
 
 .qo-drawer-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-12); }
 .qo-drawer-list li { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
@@ -538,7 +503,7 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
 }
 
 @media (forced-colors: active) {
-  .qo-seg, .qo-swatch, .qo-meter-fill, .qo-acct-cell-fill, .qo-rank-bar > span, .qo-mini-stack > span { forced-color-adjust: none; }
+  .qo-swatch, .qo-meter-fill, .qo-acct-cell-fill, .qo-rank-bar > span, .qo-mini-stack > span { forced-color-adjust: none; }
   .qo-part-cache { fill: CanvasText; background: CanvasText; }
   .qo-part-fresh { fill: Canvas; background: Canvas; stroke: CanvasText; box-shadow: inset 0 0 0 1px CanvasText; }
 }

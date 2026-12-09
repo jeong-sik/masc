@@ -1,6 +1,7 @@
 (** Workspace_goals — Goal-management MCP tool handlers.
 
-    Reachable from {!Tool_workspace.dispatch} for goal list, upsert, and
+    Reachable from {!Tool_workspace.dispatch_for_credential} and
+    {!Tool_workspace.dispatch_for_keeper} for goal list, upsert, and
     transition operations. Goal data is persisted via {!Goal_store};
     this module owns parsing, validation, and response shapes. *)
 
@@ -33,18 +34,31 @@ val handle_goal_list
     if a subsequent event append fails. [event_recordings] reports each snapshot,
     criterion-induced phase event and exact due-date/priority edit event as
     [recorded] or [failed]; a failed entry
-    carries the attempted payload and error. Cancellation still propagates. *)
+    carries the attempted payload and error. Cancellation still propagates.
+    Those rows name [actor], the caller the entry point resolved. *)
 val handle_goal_upsert
-  :  tool_name:string
+  :  actor:Goal_event_row.caller
+  -> tool_name:string
   -> start_time:Tool_timing.started
   -> Workspace_types.context
   -> Yojson.Safe.t
   -> Tool_result.result
 
-(** Record an explicit Goal measurement with evidence for the current
-    success-criterion revision. This does not certify completion. *)
-val handle_goal_measure
+(** The answer to a Goal write whose entry point could not tell whether the
+    caller's credential belongs to a Keeper: an internal error naming why,
+    with nothing written. *)
+val refuse_unresolved_actor
   :  tool_name:string
+  -> start_time:Tool_timing.started
+  -> string
+  -> Tool_result.result
+
+(** Record an explicit Goal measurement with evidence for the current
+    success-criterion revision. This does not certify completion. The
+    ledger's [measured] row names [actor]. *)
+val handle_goal_measure
+  :  actor:Goal_event_row.caller
+  -> tool_name:string
   -> start_time:Tool_timing.started
   -> Workspace_types.context
   -> Yojson.Safe.t
@@ -76,13 +90,14 @@ val handle_goal_measure
     refuses the append, the transition remains a success and the intent stays
     in the outbox: the maintenance pass or a later Goal transition delivers it
     once. So does a repeated [reopen], which reports [effect_delivery] again.
+    A [reopen] that resets a proof queues its archive row ahead of its phase
+    row in that same write.
 
-    A [reopen] that has a proof to archive is the exception. It appends the
-    archive row to the ledger inside the transaction, after the pending
-    intents, so while the ledger refuses appends that reopen is refused and
-    the phase stays where it was. *)
+    Every phase row names [actor], the caller the entry point resolved from
+    the path the call came through. *)
 val handle_goal_transition
-  :  tool_name:string
+  :  actor:Goal_event_row.caller
+  -> tool_name:string
   -> start_time:Tool_timing.started
   -> Workspace_types.context
   -> Yojson.Safe.t

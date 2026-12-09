@@ -36,7 +36,7 @@ let with_workspace f = with_initialized_workspace (fun config ->
 let stored = function
   | Ok value -> value | Error error -> Alcotest.fail (Goal_store.write_error_to_string error)
 let request_complete config goal_id =
-  match Tool_workspace.dispatch { Tool_workspace.config; agent_name = "planner" }
+  match Masc_test_deps.dispatch_workspace_as_person { Tool_workspace.config; agent_name = "planner" }
           ~name:"masc_goal_transition"
           ~args:(`Assoc [ "goal_id", `String goal_id; "action", `String "request_complete" ]) with
   | Some result when Tool_result.is_success result -> ()
@@ -47,7 +47,7 @@ let submit_items config goal_id items =
     Result.map (fun record -> goal, record) (Goal_verification.mark_proof_pending
       ~submitted_evidence:items config ~goal_id ~criterion:(Goal_store.criterion_of_goal goal)))))
 let pending ?id ?(items=evidence) config =
-  let goal, _, _ = stored (Goal_store.upsert_goal_with_events ~actor:"test" config ?id
+  let goal, _, _ = stored (Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ?id
     ~title:"Measure the actual result" ~measure:(Goal_measure_fixture.done_when "100") ~procedure:"artifact:measurement.json" ()) in
   submit_items config goal.id items;
   request_complete config goal.id;
@@ -66,7 +66,7 @@ let test_fresh_goal_without_keeper_or_manual_playground () =
     Alcotest.(check bool) "bootstrap supplies the shared root" true (Sys.is_directory root);
     Alcotest.(check int) "no Keeper or producer was created" 0
       (Array.length (Sys.readdir root));
-    let goal, _, _ = stored (Goal_store.upsert_goal_with_events ~actor:"test" config
+    let goal, _, _ = stored (Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config
       ~title:"Read a public measurement without creating a Keeper"
       ~measure:(Goal_measure_fixture.done_when "100") ~procedure:"https://example.com/measurement.json" ()) in
     request_complete config goal.id;
@@ -173,7 +173,7 @@ let test_other_subject_evidence_and_workspace_refuse () = with_workspace (fun co
      the public Verifying retry no longer permits this replacement. *)
   submit_items config goal_id [Evidence.Evidence_note "Changed submission"];
   let changed_submission = authority config goal_id in
-  ignore (stored (Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "101") ()));
+  ignore (stored (Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "101") ()));
   request_complete config goal_id;
   let changed_criterion = authority config goal_id in
   List.iter (fun other -> Alcotest.(check bool) "different current proof or submission asks another question" false
@@ -235,7 +235,7 @@ let reported config goal_id ~value ~source =
     | Goal_absent | Store_unavailable _ -> Alcotest.fail "measurement Goal unavailable" in
   match Goal_measurement.record config ~goal_id
       ~criterion_revision:goal.criterion_revision ~observed_value:value
-      ~evidence:("note:" ^ source) ~actor:"measurement-owner" with
+      ~evidence:("note:" ^ source) ~actor:(Goal_event_row.Person "measurement-owner") with
   | Ok receipt -> receipt.Goal_measurement.measurement
   | Error error -> Alcotest.fail (Goal_measurement.error_to_string error)
 
@@ -291,7 +291,7 @@ let test_only_current_goal_revision_is_reported () = with_workspace (fun config 
   check_prompt_observation "missing report is explicit" (original admitted) (Ok None);
   let stale = reported config goal_id ~value:"old criterion"
     ~source:"https://example.com/old-criterion" in
-  ignore (stored (Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "101") ()));
+  ignore (stored (Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "101") ()));
   request_complete config goal_id;
   let current = authority config goal_id in
   Alcotest.(check bool) "changed revision has no inherited report" true

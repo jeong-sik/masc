@@ -9,6 +9,7 @@ import type {
   ProviderUsageWindow,
   RuntimeResolution,
 } from './types'
+import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 
 const NOW = 1_796_620_000
 const HOUR = 3600
@@ -32,6 +33,8 @@ function runtime(id: string, providerId: string, extra: Partial<RuntimeResolutio
     is_local: false,
     is_default: false,
     quota_rest: null,
+    standing: UNVERIFIED,
+    last_success: null,
     ...extra,
   }
 }
@@ -57,6 +60,7 @@ function scope(id: string, extra: Partial<ProviderUsageScope> = {}): ProviderUsa
     runtime_ids: [`${id}.opus`],
     credential_state: 'client_managed',
     providers: [{ id, display_name: id }],
+    standing: UNVERIFIED,
     state: 'reported',
     windows: [],
     ...extra,
@@ -261,6 +265,8 @@ describe('computeSevenDayCapacity', () => {
     const scopes = [
       scope('codex_a', {
         credential_source: { kind: 'official_client_home', client: 'codex-app-server', home: '/h/a' },
+        // The usage read found the 7d window spent: the server defers the account until its reset.
+        standing: standingOf('deferred', 'window', NOW + 3 * DAY),
         windows: [
           win({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 3 * DAY }),
           win({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 0 }, resets_at: NOW + 2 * HOUR }),
@@ -268,6 +274,8 @@ describe('computeSevenDayCapacity', () => {
       }),
       scope('codex_b', {
         credential_source: { kind: 'official_client_home', client: 'codex-app-server', home: '/h/b' },
+        // The usage read found the 7d window spent: the server defers the account until its reset.
+        standing: standingOf('deferred', 'window', NOW + 4 * DAY),
         windows: [
           win({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 4 * DAY }),
           win({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 0 }, resets_at: NOW + 3 * HOUR }),

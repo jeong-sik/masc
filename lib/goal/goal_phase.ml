@@ -60,11 +60,6 @@ let parse s = of_string (String.lowercase_ascii (String.trim s))
 
 let resume_phase : t -> t option = Goal_phase_laws.resume_phase
 
-let resume_phase_to_yojson phase =
-  match resume_phase phase with
-  | None -> `Null
-  | Some target -> `String (to_string target)
-
 let to_yojson phase =
   match resume_phase phase with
   | None -> `String (to_string phase)

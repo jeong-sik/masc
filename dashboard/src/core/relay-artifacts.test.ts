@@ -289,12 +289,12 @@ describe('Relay schema, artifacts, and transport contract', () => {
   })
 
   it('maps DISPATCHING to execution_pending and fails closed on unknown criterion review states', () => {
-    expect(mapRelayCriterionVerdict({ state: 'DISPATCHING', reason: null, detail: null })).toEqual({
+    expect(mapRelayCriterionVerdict({ __typename: 'GoalCriterionReviewDispatching', dispatching: true })).toEqual({
       kind: 'pending',
       state: 'execution_pending',
       detail: null,
     })
-    expect(mapRelayCriterionVerdict({ state: '%future added value', reason: null, detail: null })).toEqual({
+    expect(mapRelayCriterionVerdict({ __typename: '%future added value' })).toEqual({
       kind: 'unavailable',
       detail: '알 수 없는 기준 검토 상태: %future added value',
     })
@@ -399,7 +399,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
                     lastReviewNote: null,
                     createdAt: '2026-12-07T00:00:00Z',
                     updatedAt: '2026-12-07T07:00:00Z',
-                    criterionReview: { state: 'UNCHECKED', reason: null, detail: null },
+                    criterionReview: { __typename: 'GoalCriterionReviewUnchecked', unchecked: true },
                     verification: {
                       __typename: 'GoalVerificationRecord',
                       goalId: 'goal-degraded-1',

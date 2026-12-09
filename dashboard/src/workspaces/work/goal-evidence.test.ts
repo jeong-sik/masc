@@ -24,7 +24,7 @@ function goal(id: string, parts: { readonly measurement: Fixture; readonly phase
     lastReviewNote: null,
     createdAt: '2026-12-07T00:00:00Z',
     updatedAt: '2026-12-07T00:00:00Z',
-    criterionReview: { state: 'UNCHECKED', reason: null, detail: null },
+    criterionReview: { __typename: 'GoalCriterionReviewUnchecked', unchecked: true },
     verification: parts.verification ?? {
       __typename: 'GoalVerificationRecord',
       goalId: id,

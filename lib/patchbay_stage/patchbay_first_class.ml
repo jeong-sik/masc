@@ -316,6 +316,7 @@ type out_port =
   | Out_all
   | Out_turn_closed
   | Out_task_submitted
+  | Out_task_created
   | Out_task_claimed
   | Out_task_started
   | Out_task_done
@@ -326,6 +327,7 @@ type out_port =
   | Out_group_all_idle
   | Out_stalled
   | Out_goal_phase_changed
+  | Out_goal_executing
   | Out_goal_verifying
   | Out_goal_awaiting_confirmation
   | Out_goal_completed
@@ -356,6 +358,7 @@ let out_port_to_string = function
   | Out_all -> "all"
   | Out_turn_closed -> "turn_closed"
   | Out_task_submitted -> "task_submitted"
+  | Out_task_created -> "task_created"
   | Out_task_claimed -> "task_claimed"
   | Out_task_started -> "task_started"
   | Out_task_done -> "task_done"
@@ -366,6 +369,7 @@ let out_port_to_string = function
   | Out_group_all_idle -> "all_idle"
   | Out_stalled -> "stalled"
   | Out_goal_phase_changed -> "phase_changed"
+  | Out_goal_executing -> "executing"
   | Out_goal_verifying -> "verifying"
   | Out_goal_awaiting_confirmation -> "awaiting_confirmation"
   | Out_goal_completed -> "completed"
@@ -396,6 +400,7 @@ let out_port_sort_key = function
   | Out_all -> "01"
   | Out_turn_closed -> "02"
   | Out_task_submitted -> "03"
+  | Out_task_created -> "39"
   | Out_task_claimed -> "04"
   | Out_task_started -> "05"
   | Out_task_done -> "06"
@@ -406,31 +411,32 @@ let out_port_sort_key = function
   | Out_group_all_idle -> "11"
   | Out_stalled -> "12"
   | Out_goal_phase_changed -> "13"
-  | Out_goal_verifying -> "14"
-  | Out_goal_awaiting_confirmation -> "15"
-  | Out_goal_completed -> "16"
-  | Out_goal_blocked -> "17"
-  | Out_goal_paused -> "18"
-  | Out_goal_dropped -> "19"
-  | Out_goal_criterion_reviewed -> "20"
-  | Out_fusion_settled -> "21"
-  | Out_fusion_degraded -> "22"
-  | Out_board_post_published -> "23"
-  | Out_board_comment_published -> "24"
-  | Out_board_upvoted -> "25"
-  | Out_schedule_tick -> "26"
-  | Out_schedule_completed -> "27"
-  | Out_schedule_failed -> "28"
-  | Out_connector_message_received -> "29"
-  | Out_connector_mention_received -> "30"
-  | Out_addon_output id -> "31:" ^ len_prefix id
-  | Out_addon_action_completed id -> "32:" ^ len_prefix id
-  | Out_tool_called -> "33"
-  | Out_tool_succeeded -> "34"
-  | Out_tool_failed -> "35"
-  | Out_candle_payout_recorded -> "36"
-  | Out_utility_fire -> "37"
-  | Out_switch_branch br -> "38:" ^ len_prefix br
+  | Out_goal_executing -> "14"
+  | Out_goal_verifying -> "15"
+  | Out_goal_awaiting_confirmation -> "16"
+  | Out_goal_completed -> "17"
+  | Out_goal_blocked -> "18"
+  | Out_goal_paused -> "19"
+  | Out_goal_dropped -> "20"
+  | Out_goal_criterion_reviewed -> "21"
+  | Out_fusion_settled -> "22"
+  | Out_fusion_degraded -> "23"
+  | Out_board_post_published -> "24"
+  | Out_board_comment_published -> "25"
+  | Out_board_upvoted -> "26"
+  | Out_schedule_tick -> "27"
+  | Out_schedule_completed -> "28"
+  | Out_schedule_failed -> "29"
+  | Out_connector_message_received -> "30"
+  | Out_connector_mention_received -> "31"
+  | Out_addon_output id -> "32:" ^ len_prefix id
+  | Out_addon_action_completed id -> "33:" ^ len_prefix id
+  | Out_tool_called -> "34"
+  | Out_tool_succeeded -> "35"
+  | Out_tool_failed -> "36"
+  | Out_candle_payout_recorded -> "37"
+  | Out_utility_fire -> "38"
+  | Out_switch_branch br -> "39:" ^ len_prefix br
 
 let compare_out_port a b =
   String.compare (out_port_sort_key a) (out_port_sort_key b)
@@ -523,6 +529,7 @@ let produced_ref_kinds = function
   | Out_switch_branch _ ->
       all_payload_ref_kinds
   | Out_task_submitted
+  | Out_task_created
   | Out_task_claimed
   | Out_task_started
   | Out_task_done
@@ -532,6 +539,7 @@ let produced_ref_kinds = function
       [ Verification_ref; Task_ref; Goal_ref; Artifact_ref ]
   | Out_artifact_published -> [ Artifact_ref; Task_ref; Goal_ref ]
   | Out_goal_phase_changed
+  | Out_goal_executing
   | Out_goal_verifying
   | Out_goal_awaiting_confirmation
   | Out_goal_completed
@@ -706,6 +714,7 @@ let parse_out_port_for_owner owner port_raw =
         | "all" -> Ok Out_all
         | "turn_closed" -> Ok Out_turn_closed
         | "task_submitted" -> Ok Out_task_submitted
+        | "task_created" -> Ok Out_task_created
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
         | "artifact_published" -> Ok Out_artifact_published
@@ -716,6 +725,7 @@ let parse_out_port_for_owner owner port_raw =
         match port_raw with
         | "all" -> Ok Out_all
         | "task_submitted" -> Ok Out_task_submitted
+        | "task_created" -> Ok Out_task_created
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
         | "artifact_published" -> Ok Out_artifact_published
@@ -728,6 +738,7 @@ let parse_out_port_for_owner owner port_raw =
         match port_raw with
         | "all" -> Ok Out_all
         | "phase_changed" -> Ok Out_goal_phase_changed
+        | "executing" -> Ok Out_goal_executing
         | "verifying" -> Ok Out_goal_verifying
         | "awaiting_confirmation" -> Ok Out_goal_awaiting_confirmation
         | "completed" -> Ok Out_goal_completed
@@ -740,6 +751,7 @@ let parse_out_port_for_owner owner port_raw =
         match port_raw with
         | "all" -> Ok Out_all
         | "task_submitted" -> Ok Out_task_submitted
+        | "task_created" -> Ok Out_task_created
         | "task_claimed" -> Ok Out_task_claimed
         | "task_started" -> Ok Out_task_started
         | "task_done" -> Ok Out_task_done
@@ -1026,6 +1038,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_artifact_published
@@ -1037,6 +1050,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_cancelled
         | Out_group_all_idle
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1067,6 +1081,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         match j.port with
         | Out_all
         | Out_task_submitted
+        | Out_task_created
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_artifact_published
@@ -1079,6 +1094,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_done
         | Out_task_cancelled
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1109,6 +1125,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         match j.port with
         | Out_all
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1119,6 +1136,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1151,6 +1169,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         match j.port with
         | Out_all
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1163,6 +1182,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1195,6 +1215,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all | Out_verdict_approved | Out_verdict_rejected -> []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1203,6 +1224,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1235,6 +1257,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all | Out_fusion_settled | Out_fusion_degraded -> []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1245,6 +1268,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1278,6 +1302,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1288,6 +1313,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1320,6 +1346,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1330,6 +1357,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1362,6 +1390,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1372,6 +1401,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1422,6 +1452,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             validate_plain_ident_err ~context:"addon action_id" action_id
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1432,6 +1463,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1461,6 +1493,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all | Out_tool_called | Out_tool_succeeded | Out_tool_failed -> []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1471,6 +1504,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1499,6 +1533,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all | Out_artifact_published -> []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1508,6 +1543,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1540,6 +1576,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all | Out_candle_payout_recorded -> []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1550,6 +1587,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_group_all_idle
         | Out_stalled
         | Out_goal_phase_changed
+        | Out_goal_executing
         | Out_goal_verifying
         | Out_goal_awaiting_confirmation
         | Out_goal_completed
@@ -1586,6 +1624,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             | Out_all
             | Out_turn_closed
             | Out_task_submitted
+            | Out_task_created
             | Out_task_claimed
             | Out_task_started
             | Out_task_done
@@ -1596,6 +1635,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             | Out_group_all_idle
             | Out_stalled
             | Out_goal_phase_changed
+            | Out_goal_executing
             | Out_goal_verifying
             | Out_goal_awaiting_confirmation
             | Out_goal_completed
@@ -1630,6 +1670,7 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_all
                 | Out_turn_closed
                 | Out_task_submitted
+                | Out_task_created
                 | Out_task_claimed
                 | Out_task_started
                 | Out_task_done
@@ -1640,6 +1681,7 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_group_all_idle
                 | Out_stalled
                 | Out_goal_phase_changed
+                | Out_goal_executing
                 | Out_goal_verifying
                 | Out_goal_awaiting_confirmation
                 | Out_goal_completed
@@ -1683,6 +1725,7 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_all
                 | Out_turn_closed
                 | Out_task_submitted
+                | Out_task_created
                 | Out_task_claimed
                 | Out_task_started
                 | Out_task_done
@@ -1693,6 +1736,7 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_group_all_idle
                 | Out_stalled
                 | Out_goal_phase_changed
+                | Out_goal_executing
                 | Out_goal_verifying
                 | Out_goal_awaiting_confirmation
                 | Out_goal_completed

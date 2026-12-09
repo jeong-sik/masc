@@ -450,37 +450,77 @@ function mapRelayVerification(raw: RelayVerificationShape): GoalProof {
   return timing ? { state: 'current', completion: mapped, timing } : { state: 'current', completion: mapped }
 }
 
-export interface RelayCriterionReviewShape {
-  readonly state: string
-  readonly reason: string | null | undefined
-  readonly detail: string | null | undefined
-}
+export type RelayCriterionReviewShape =
+  | {
+      readonly __typename: 'GoalCriterionReviewViable'
+      readonly reason: string | null | undefined
+    }
+  | {
+      readonly __typename: 'GoalCriterionReviewNeedsRevision'
+      readonly reason: string | null | undefined
+    }
+  | {
+      readonly __typename: 'GoalCriterionReviewUnavailable'
+      readonly detail: string | null | undefined
+    }
+  | {
+      readonly __typename: 'GoalCriterionReviewExecutionUnknown'
+      readonly detail: string | null | undefined
+    }
+  | {
+      readonly __typename: 'GoalCriterionReviewPending'
+      readonly detail: string | null | undefined
+    }
+  | {
+      readonly __typename: 'GoalCriterionReviewDeferred'
+      readonly detail: string | null | undefined
+    }
+  | { readonly __typename: 'GoalCriterionReviewUnchecked'; readonly unchecked?: boolean | null | undefined }
+  | { readonly __typename: 'GoalCriterionReviewDispatching'; readonly dispatching?: boolean | null | undefined }
+  | { readonly __typename: 'GoalCriterionReviewJudgmentPending'; readonly judgmentPending?: boolean | null | undefined }
+  | { readonly __typename: 'GoalCriterionReviewSuperseded'; readonly superseded?: boolean | null | undefined }
+  | { readonly __typename: string }
 
 export function mapRelayCriterionVerdict(raw: RelayCriterionReviewShape): GoalCriterionVerdict {
-  const detail = raw.detail?.trim() || null
-  const reason = raw.reason?.trim() || detail
-  switch (raw.state) {
-    case 'VIABLE':
-      return { kind: 'viable', reason: reason ?? '실재성·도달 가능성 확인됨' }
-    case 'NEEDS_REVISION':
-      return { kind: 'needs_revision', reason: reason ?? '성공 조건 보완 필요' }
-    case 'UNAVAILABLE':
-    case 'EXECUTION_UNKNOWN':
-      return { kind: 'unavailable', detail: reason ?? '심사 상태 관측 불가' }
-    case 'DISPATCHING':
-      return { kind: 'pending', state: 'execution_pending', detail }
-    case 'UNCHECKED':
-      return { kind: 'pending', state: 'unchecked', detail }
-    case 'PENDING':
-      return { kind: 'pending', state: 'pending', detail }
-    case 'JUDGMENT_PENDING':
-      return { kind: 'pending', state: 'judgment_pending', detail }
-    case 'DEFERRED':
-      return { kind: 'pending', state: 'deferred', detail }
-    case 'SUPERSEDED':
-      return { kind: 'pending', state: 'superseded', detail }
+  const trimmed = (value: string | null | undefined): string | null => {
+    const text = value?.trim()
+    return text ? text : null
+  }
+  switch (raw.__typename) {
+    case 'GoalCriterionReviewViable': {
+      const viable = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewViable' }>
+      return { kind: 'viable', reason: trimmed(viable.reason) ?? '실재성·도달 가능성 확인됨' }
+    }
+    case 'GoalCriterionReviewNeedsRevision': {
+      const needsRevision = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewNeedsRevision' }>
+      return { kind: 'needs_revision', reason: trimmed(needsRevision.reason) ?? '성공 조건 보완 필요' }
+    }
+    case 'GoalCriterionReviewUnavailable': {
+      const unavailable = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewUnavailable' }>
+      return { kind: 'unavailable', detail: trimmed(unavailable.detail) ?? '심사 상태 관측 불가' }
+    }
+    case 'GoalCriterionReviewExecutionUnknown': {
+      const unknown = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewExecutionUnknown' }>
+      return { kind: 'unavailable', detail: trimmed(unknown.detail) ?? '심사 상태 관측 불가' }
+    }
+    case 'GoalCriterionReviewPending': {
+      const pending = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewPending' }>
+      return { kind: 'pending', state: 'pending', detail: trimmed(pending.detail) }
+    }
+    case 'GoalCriterionReviewDeferred': {
+      const deferred = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewDeferred' }>
+      return { kind: 'pending', state: 'deferred', detail: trimmed(deferred.detail) }
+    }
+    case 'GoalCriterionReviewDispatching':
+      return { kind: 'pending', state: 'execution_pending', detail: null }
+    case 'GoalCriterionReviewJudgmentPending':
+      return { kind: 'pending', state: 'judgment_pending', detail: null }
+    case 'GoalCriterionReviewUnchecked':
+      return { kind: 'pending', state: 'unchecked', detail: null }
+    case 'GoalCriterionReviewSuperseded':
+      return { kind: 'pending', state: 'superseded', detail: null }
     default:
-      return { kind: 'unavailable', detail: `알 수 없는 기준 검토 상태: ${raw.state}` }
+      return { kind: 'unavailable', detail: `알 수 없는 기준 검토 상태: ${raw.__typename}` }
   }
 }
 

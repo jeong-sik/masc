@@ -13,6 +13,7 @@ val all_source_kinds : source_kind list
 
 type fact_class =
 | FK_Task_submitted
+| FK_Task_created
 | FK_Verification_verdict
 | FK_Turn_closed
 | FK_Patch_stalled

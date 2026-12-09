@@ -807,7 +807,16 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       let sandbox_needed =
         Infra_store.keeper_sandbox_needed ~force ~keeper:name m.infra
       in
+      (* Each Keeper keeps its own Board-attention status slot, so one Keeper's
+         fresh value or non-retryable failure never suppresses another's read. *)
+      let board_attention_needed =
+        needs_fetch ~force
+          (Runtime_store.keeper_board_attention_status_for ~keeper:name
+             m.runtime)
+      in
       []
+      |> add_if board_attention_needed
+           (Cmd.Get_keeper_board_attention_status { keeper = name })
       |> add_if (needs_planning ~force m) Cmd.Get_planning
       |> add_if
            (needs_fetch ~force m.work.schedules)

@@ -1420,6 +1420,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_tool_quality _
   | Cmd.Get_gate_tool_events _
   | Cmd.Get_keeper_waiting_inventory _
+  | Cmd.Get_keeper_board_attention_status _
   | Cmd.Get_skill_editor_sources
   | Cmd.Get_skill_editor_tools
   | Cmd.Get_async_requests
@@ -2780,6 +2781,17 @@ let rec execute_get t ~epoch req =
                   result =
                     fetch_and_decode_get t ~path
                       ~decode:Wire_runtime.decode_keeper_waiting_inventory;
+                }
+            in
+            Msg.Http_reply { epoch; reply }
+        | Cmd.Get_keeper_board_attention_status { keeper } ->
+            let reply =
+              Msg.Reply_keeper_board_attention_status
+                {
+                  keeper;
+                  result =
+                    fetch_and_decode_get t ~path
+                      ~decode:Wire_runtime.decode_board_attention_status;
                 }
             in
             Msg.Http_reply { epoch; reply }

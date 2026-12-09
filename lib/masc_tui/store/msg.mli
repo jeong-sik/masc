@@ -709,6 +709,10 @@ type http_reply =
       keeper : string;
       result : (Wire_runtime.keeper_waiting_inventory, http_error) result;
     }
+  | Reply_keeper_board_attention_status of {
+      keeper : string;
+      result : (Wire_runtime.board_attention_status, http_error) result;
+    }
   | Reply_mcp_tools_list of
       (Wire_runtime.mcp_tool_schema_entry list, http_error) result
   | Reply_mcp_tools_call of {

@@ -5874,6 +5874,21 @@ let apply_http_reply ~now (m : Model.t) reply =
                    { x with tool_quality = settle_failed_read x.tool_quality })))
             ~source:Health.Source_client_http ~ko:"도구 품질 통계 조회"
             ~en:"Tool quality fetch" err)
+  | Msg.Reply_keeper_board_attention_status { keeper; result = Ok status } ->
+      let runtime =
+        Runtime_store.apply_keeper_board_attention_status ~observed_at:now ~keeper
+          status m.runtime
+      in
+      ({ m with runtime }, [])
+  | Msg.Reply_keeper_board_attention_status { keeper; result = Error err } ->
+      read_err_reply
+        ~fail:
+          (fun { settle_failed_read } ->
+            on_runtime
+              (Runtime_store.update_keeper_board_attention_status ~keeper
+                 (fun obs -> settle_failed_read obs)))
+        ~source:(Health.Source_keeper keeper) ~ko:"Board 판단 상태 조회"
+        ~en:"Board judging status fetch" err
   | Msg.Reply_keeper_waiting_inventory { keeper; result = Ok inv } ->
       let expected_keeper =
         match m.nav.workspace with

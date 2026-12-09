@@ -217,6 +217,7 @@ type get_request =
   | Get_tool_quality of { n : int option; window_hours : int option }
   | Get_gate_tool_events of { window_minutes : int option }
   | Get_keeper_waiting_inventory of { keeper : string }
+  | Get_keeper_board_attention_status of { keeper : string }
   | Get_skill_editor_sources
   | Get_skill_editor_tools
   | Get_async_requests
@@ -982,6 +983,8 @@ let get_request_path = function
       Wire_work.gate_tool_events_path ?window_minutes ()
   | Get_keeper_waiting_inventory { keeper } ->
       Wire_runtime.keeper_waiting_inventory_path ~keeper
+  | Get_keeper_board_attention_status { keeper } ->
+      Wire_runtime.keeper_board_attention_status_path ~keeper
   | Get_skill_editor_sources -> Wire_runtime.skill_editor_sources_path
   | Get_skill_editor_tools -> Wire_runtime.skill_editor_tools_path
   | Get_async_requests -> Wire_runtime.async_requests_path
@@ -1630,6 +1633,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_tool_approval_modes
   | Get_late_approval_attempts
   | Get_keeper_waiting_inventory _
+  | Get_keeper_board_attention_status _
   | Get_skill_editor_sources
   | Get_skill_editor_tools
   | Get_async_requests

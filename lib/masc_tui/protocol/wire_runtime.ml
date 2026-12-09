@@ -94,6 +94,10 @@ let keeper_waiting_inventory_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/waiting-inventory"
     (percent_encode (String.trim keeper))
 
+let keeper_board_attention_status_path ~keeper =
+  Printf.sprintf "/api/v1/keepers/%s/board-attention/status"
+    (percent_encode (String.trim keeper))
+
 let mcp_rpc_path = "/mcp"
 let mcp_protocol_version = Mcp_transport_protocol.protocol_version_2026_07_28
 
@@ -6184,6 +6188,109 @@ let decode_keeper_waiting_inventory json =
       oldest_age_seconds;
       rows;
     }
+
+
+(** One Keeper's Board-attention judging as the server counts it
+    ([GET /api/v1/keepers/<name>/board-attention/status]). Read only. *)
+type board_attention_waiting = { count : int; oldest_created_at : float }
+
+type board_attention_failed = { count : int; latest_failed_at : float }
+
+type board_attention_held = {
+  reason : string;  
+  count : int;
+  latest_blocked_at : float;
+}
+
+type board_attention_keeper = {
+  keeper_name : string;
+  waiting : board_attention_waiting option;
+  failed : board_attention_failed option;
+  held : board_attention_held list;
+}
+
+type board_attention_ledger =
+  | Board_attention_candidate_ledger
+  | Board_attention_partition_ledger
+
+type board_attention_read_problem =
+  | Board_attention_ledger_unavailable
+  | Board_attention_rows_unreadable of int
+
+type board_attention_read_error = {
+  keeper_name : string;
+  ledger : board_attention_ledger;
+  problem : board_attention_read_problem;
+}
+
+type board_attention_status = {
+  keepers : board_attention_keeper list;
+  errors : board_attention_read_error list;
+}
+
+(* A section the server sends as [null] is absent; a missing key is a
+   decode error, because the server always writes every section. *)
+let decode_board_attention_section json key decode =
+  let* section = required_member json key in
+  match section with
+  | `Null -> Ok None
+  | value -> Result.map Option.some (decode value)
+
+let decode_board_attention_keeper json : (board_attention_keeper, string) result =
+  let* keeper_name = required_nonblank_string json "keeper_name" in
+  let* waiting =
+    decode_board_attention_section json "waiting" (fun section ->
+        let* count = required_nonnegative_int_field section "count" in
+        let* oldest_created_at = required_finite_float section "oldest_created_at" in
+        Ok ({ count; oldest_created_at } : board_attention_waiting))
+  in
+  let* failed =
+    decode_board_attention_section json "failed" (fun section ->
+        let* count = required_nonnegative_int_field section "count" in
+        let* latest_failed_at = required_finite_float section "latest_failed_at" in
+        Ok ({ count; latest_failed_at } : board_attention_failed))
+  in
+  let* held_rows = required_list_field json "held" in
+  let* held =
+    decode_list "held"
+      (fun row ->
+        let* reason = required_nonblank_string row "reason" in
+        let* count = required_nonnegative_int_field row "count" in
+        let* latest_blocked_at = required_finite_float row "latest_blocked_at" in
+        Ok ({ reason; count; latest_blocked_at } : board_attention_held))
+      held_rows
+  in
+  Ok { keeper_name; waiting; failed; held }
+
+let decode_board_attention_read_error json :
+    (board_attention_read_error, string) result =
+  let* keeper_name = required_nonblank_string json "keeper_name" in
+  let* ledger =
+    let* name = required_nonblank_string json "ledger" in
+    match name with
+    | "candidate" -> Ok Board_attention_candidate_ledger
+    | "partition" -> Ok Board_attention_partition_ledger
+    | other -> Error ("unknown Board-attention ledger: " ^ other)
+  in
+  let* problem =
+    let* body = required_object_field json "problem" in
+    let* kind = required_nonblank_string body "kind" in
+    match kind with
+    | "ledger_unavailable" -> Ok Board_attention_ledger_unavailable
+    | "rows_unreadable" ->
+        let* rows = required_nonnegative_int_field body "rows" in
+        Ok (Board_attention_rows_unreadable rows)
+    | other -> Error ("unknown Board-attention read problem: " ^ other)
+  in
+  Ok { keeper_name; ledger; problem }
+
+let decode_board_attention_status json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* keeper_rows = required_list_field body "keepers" in
+  let* keepers = decode_list "keepers" decode_board_attention_keeper keeper_rows in
+  let* error_rows = required_list_field body "errors" in
+  let* errors = decode_list "errors" decode_board_attention_read_error error_rows in
+  Ok { keepers; errors }
 
 let mcp_headers ~method_ ?tool_name () =
   let base =

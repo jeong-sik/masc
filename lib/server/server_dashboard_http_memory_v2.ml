@@ -334,7 +334,7 @@ let world_json_from_mvcc_db ~now ~base_path ~writer_health =
              ; "support_count", `Int (max 1 (List.length keepers))
              ; "has_source_bound", `Bool false
              ; "category", `String (Types.category_to_string fact.category)
-             ; "scope", `String fact.scope
+             ; "scope", `String (World_memory_types.scope_to_string fact.scope)
              ; "facets", `List (List.map (fun fc -> `String fc) fact.facets)
              ; "revision", `Int fact.revision
              ; "provenance", public_provenance_json fact.provenance

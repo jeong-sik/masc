@@ -107,7 +107,11 @@ let decode_inspect_query = function
 
 let get_inspect = (fun state request reqd ->
     let caller, access = read_context request in
-      let result = let* args = decode_inspect_query (query_fields request) in
+      let result =
+        let* args =
+          Result.map_error (fun detail -> Runtime.Request_rejected detail)
+            (decode_inspect_query (query_fields request))
+        in
         dispatch ?caller ~access state Runtime.Inspect args in
       respond request reqd result)
 

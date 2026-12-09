@@ -746,6 +746,8 @@ let test_request_refusals_preserve_runtime_failure_distinction () =
       ~access:Lane_addon_sources.Operator_configuration ~config ~operation (`Assoc fields) in
     let rejected label = function
       | Error (Lane_addon_runtime.Request_rejected _) -> ()
+      | Error (Lane_addon_runtime.Policy_rejected detail) ->
+          failf "%s became policy rejection: %s" label detail
       | Error (Runtime_failed detail) -> failf "%s became runtime failure: %s" label detail
       | Ok _ -> failf "%s was accepted" label in
     rejected "missing active instance" (dispatch Runtime.Observe ["instance_id", `String "absent"]);
@@ -771,6 +773,8 @@ let test_request_refusals_preserve_runtime_failure_distinction () =
     write (Filename.concat root "bindings") "a file cannot be a binding directory";
     let runtime_failed = function
       | Error (Lane_addon_runtime.Runtime_failed _) -> ()
+      | Error (Lane_addon_runtime.Policy_rejected detail) ->
+          failf "unreadable store became policy rejection: %s" detail
       | Error (Request_rejected detail) -> failf "unreadable store became input refusal: %s" detail
       | Ok _ -> fail "unreadable store was accepted" in
     runtime_failed (dispatch Runtime.Detach ["instance_id", `String "absent"]);

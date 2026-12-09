@@ -489,7 +489,12 @@ let test_full_living_memory_circulation () =
   check int "3 Keepers on 1 shared facet make 3 separate facts" 3 (List.length world_facts_after_3);
   (* Idempotent re-promotion check: re-promoting an identical batch from the same
      keeper skips UPDATE/FTS/revision++ and leaves digest_changed = false! *)
-  let gamma_id = WM_types.fact_id_of_claim ~scope:gamma_promo.scope ~claim:gamma_promo.claim in
+  let gamma_id =
+    WM_types.fact_id_of_claim
+      ~scope:(match WM_types.scope_of_string gamma_promo.scope with
+              | Ok s -> s
+              | Error e -> fail e)
+      ~claim:gamma_promo.claim in
   let gamma_rev_before =
     match WM_store.get_fact ~base_path:root ~fact_id:gamma_id with
     | Ok (Some f) -> f.revision

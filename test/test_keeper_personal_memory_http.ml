@@ -1488,7 +1488,10 @@ let test_world_fact_reply_evidence () =
   let module Store = World_memory_store in
   let config = Workspace.default_config base_path in
   let scope = "workspace" and claim = "publish the new service at noon" in
-  let fact_id = World.fact_id_of_claim ~scope ~claim in
+  let fact_id =
+    World.fact_id_of_claim
+      ~scope:(match World.scope_of_string scope with Ok s -> s | Error e -> fail e)
+      ~claim in
   let fact =
     require_ok Store.error_to_string
       (Store.upsert_fact ~base_path ~now:100. ~actor:keeper_name ~fact_id ~claim ~scope

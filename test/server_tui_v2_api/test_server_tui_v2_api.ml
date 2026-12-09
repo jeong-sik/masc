@@ -4085,7 +4085,7 @@ let test_memory_os_world_mvcc_and_keeper_internals () =
     (* 1. Real World_memory_store (world_memory.db) with 1 public + 1 private fact *)
     let public_claim = "Shared workspace architecture uses OCaml 5.5 Eio" in
     let private_claim = "PRIVATE_SECRET_DO_NOT_LEAK_ALPHA_NOTE" in
-    let pub_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim:public_claim in
+    let pub_id = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim:public_claim in
     let priv_id = World_memory_types.fact_id_of_claim ~scope:"keeper:alpha" ~claim:private_claim in
     (match
        World_memory_store.upsert_fact ~base_path ~now:(now -. 60.0) ~actor:"alpha"

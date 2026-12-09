@@ -4697,7 +4697,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
      - a private-scoped keeper:alpha fact
      - a superseded terminal fact *)
   let shared_claim = "Shared workspace build invariant" in
-  let shared_id = WM_types.fact_id_of_claim ~scope:"workspace" ~claim:shared_claim in
+  let shared_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:shared_claim in
   ignore
     (WM_store.upsert_fact ~base_path ~now:10.0 ~actor:"librarian:keeper-alpha"
        ~fact_id:shared_id ~claim:shared_claim ~category:Masc.Keeper_memory_os_types.Fact

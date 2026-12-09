@@ -777,7 +777,7 @@ let test_preflight_refuses_a_world_store_with_synthesis_rows () =
   @@ fun config ->
   let base_path = config.Workspace.base_path in
   let upsert claim =
-    let fact_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim in
+    let fact_id = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim in
     match
       World_memory_store.upsert_fact ~base_path ~now:1.0 ~actor:"writer" ~fact_id ~claim
         ~category:Keeper_memory_os_types.Fact ~facets:[] ~scope:"workspace"

@@ -10,7 +10,7 @@ characters) and `native-tui-scenario`:
 
 | Scenario | Native build targets | Executed suites |
 | --- | --- | --- |
-| `detail-ownership` (default) | TUI, key-doc generator and 10 test executables | `v2_tui_tests` (`test_core_term`, `test_keymap_ui`, `test_protocol_net`, `test_server_config_roundtrip`, `test_store`, `test_screens_core`, `test_screens_ops`, `test_screens_domain`, `test_app`) plus `test_server_tui_v2_api` |
+| `detail-ownership` (default) | TUI, key-doc generator and 9 test executables | `v2_tui_tests` (`test_core_term`, `test_keymap_ui`, `test_protocol_net`, `test_server_config_roundtrip`, `test_store`, `test_screens_core`, `test_screens_ops`, `test_screens_domain`, `test_app`) |
 | `workspace-files` | TUI, key-doc generator, server and 11 test executables | `test_repo_git`, `test_workspace_file_confidentiality`, plus `v2_tui_tests` |
 | `rich-workspace` | TUI, key-doc generator, server and 12 test executables | The `workspace-files` suites plus `test_lsp_position` |
 | `rich-chat-workspace` | TUI, key-doc generator, server and 12 test executables | Same targets as `rich-workspace` (`test_repo_git`, `test_workspace_file_confidentiality`, `v2_tui_tests`, `test_lsp_position`) |
@@ -21,14 +21,14 @@ characters) and `native-tui-scenario`:
 | `browser-lane` | TUI, key-doc generator, server, Browser Addon worker, native Addon launcher and 11 test executables | `test_browser_lane`, `test_browser_lane_watched_work`, `test_browser_addon_observation`, `test_browser_addon_tool`, `test_browser_ego_peer`, `test_browser_native_workflow`, `test_browser_addon_live_ego`, `test_browser_addon_wire`, `test_browser_selection`, `test_server_lane_inventory`, `test_keeper_vision_tool --browser-screenshot` |
 | `source-readers` | TUI, key-doc generator, server and 4 test executables | Same targets as `original-tool-result` (`test_keeper_tool_result_source`, `test_tool_output_washing_e2e`, `test_server_dashboard_http_keeper_tool_lookup`, `test_keymap_ui`) |
 | `code-drafts` | TUI, key-doc generator, server and 3 test executables | `test_workspace_file_confidentiality`, `test_keymap_ui`, `test_screens_core` |
-| `tui-performance` | TUI, key-doc generator and 10 test executables | `v2_tui_tests` plus `test_server_tui_v2_api` |
+| `tui-performance` | TUI, key-doc generator and 9 test executables | `v2_tui_tests` |
 
 The server target is `bin/main_eio.exe`; the TUI is `bin/masc_tui.exe`.
 Every scenario also builds `bin/masc_tui_keys_doc_cli.exe`, the canonical key
 reference generator, from the selected source. This adds no test suite.
 Server and integration test targets live under `test/<suite>.exe`; TUI v2
 suites live under `test/masc_tui_v2/` (`test_core_term.exe` and
-`<layer>/<suite>.exe`) and `test/server_tui_v2_api/test_server_tui_v2_api.exe`.
+`<layer>/<suite>.exe`).
 Unknown scenarios are refused before source checkout and again before selecting
 build targets. With no native source SHA, only the existing source/config/credential
 checks run.
@@ -146,8 +146,7 @@ gh workflow run pr-check.yml --repo jeong-sik/masc --ref WORKFLOW_REF \
 ```
 
 Use `detail-ownership` (the default) or `tui-performance` to package the TUI
-binary alone (no server binary) and run all nine `v2_tui_tests` suites plus
-`test_server_tui_v2_api`.
+binary alone (no server binary) and run all nine `v2_tui_tests` suites.
 
 Replace both placeholders with the selected workflow ref and full feature
 commit. Before the workflow changes reach main, select the reviewed CI branch

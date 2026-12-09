@@ -22,9 +22,7 @@
     NOTE (#22071): a previously-cited emit-site coverage test
     ([test/test_types.ml :: lifecycle_events_ssot]) does not exist —
     keep this vocabulary aligned with the supervisor/keepalive call
-    sites by hand. The [to_string]/[event_of_string] round-trip is
-    pinned by [test/test_dashboard_http_core.ml ::
-    lifecycle_event_of_string_roundtrip]. *)
+    sites by hand. *)
 
 (** Custom (non-phase-derived) keeper lifecycle events. Each verb
     captures an action distinct from a phase noun:
@@ -54,8 +52,7 @@ let to_string = function
 (* Inverse of [to_string] over the closed custom-event sum. Strings outside the
    vocabulary (phase-derived names, legacy/operator strings, garbage) map to
    [None] so callers parse-then-exhaustive-match instead of reverse-classifying
-   the variant by raw string literals. The round-trip is pinned by
-   [test/test_dashboard_http_core.ml :: lifecycle_event_of_string_roundtrip]. *)
+   the variant by raw string literals. *)
 let event_of_string = function
   | "started" -> Some Started
   | "reconciled" -> Some Reconciled

@@ -28,7 +28,8 @@ type receipt = private {
 }
 (** The observation and immutable Goal returned by the same locked
     transaction. The Goal is the lifecycle state at recording, not a later
-    read or a completion judgment. Only the measurement is persisted. *)
+    read or a completion judgment. The latest observation snapshot and a
+    [measured] audit intent are persisted without mutating the Goal row. *)
 
 type error =
   | Invalid_request of string
@@ -82,12 +83,17 @@ val record :
   actor:string ->
   (receipt, error) result
 (** Bind an explicit value and evidence to the exact current criterion under
-    the Goal lock. The value is displayed verbatim; no numeric comparison or
-    completion inference is performed. Evidence that is not a resolvable
-    Evidence Reference is [Invalid_request]. The Goal phase is not consulted:
-    a Completed or Dropped Goal still takes an observation, since recording
-    one never moves the phase. The receipt names that unchanged Goal from
-    the transaction that recorded the observation. *)
+    the Goal lock. Writes the v1 [goal_measurements.json] snapshot first,
+    queues one [measured] row in [goals.json] [pending_events] without
+    mutating the stored Goal row, and flushes [pending_events] to
+    [goal_events.jsonl] immediately after commit (retaining the outbox row
+    for maintenance retry if the append fails). The value is displayed
+    verbatim; no numeric comparison or completion inference is performed.
+    Evidence that is not a resolvable Evidence Reference is [Invalid_request].
+    The Goal phase is not consulted: a Completed or Dropped Goal still takes
+    an observation, since recording one never moves the phase. The receipt
+    names that unchanged Goal from the transaction that recorded the
+    observation. *)
 
 val remove_goal : Workspace_utils.config -> goal_id:string -> (unit, string) result
 (** Drop the observation of a deleted Goal, so the snapshot stays bounded by

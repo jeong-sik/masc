@@ -570,9 +570,10 @@ let test_measurement_requires_current_criterion_and_evidence () =
               ~evidence:"artifact:updated-count" ~actor:"test" with
       | Ok _ -> ()
       | Error error -> fail (Goal_measurement.error_to_string error));
-  check int "one measurement sends one projection notification" 1 !notifications;
-  check int "successful write changes dashboard cache key" (cache_before + 1)
-    (Goal_projection_generation.current ());
+  check int "measurement snapshot and ledger delivery notify projection observers" 2
+    !notifications;
+  check bool "successful write advances dashboard cache key" true
+    (Goal_projection_generation.current () > cache_before);
   (match Goal_measurement.load config with
    | Ok [ row ] ->
        check string "latest replaces prior value" "1" row.observed_value;
@@ -664,8 +665,16 @@ let test_measurement_receipt_preserves_lifecycle_and_criterion () =
        check bool "report is not named verification" true
          (Yojson.Safe.Util.member "verification" receipt = `Null);
        List.iter (fun (path, bytes) ->
-         check string "recording leaves Goal lifecycle bytes unchanged" bytes
-           (Fs_compat.load_file path)) before;
+         let before_doc = Yojson.Safe.from_string bytes in
+         let after_doc = Yojson.Safe.from_string (Fs_compat.load_file path) in
+         check bool "recording leaves Goal lifecycle rows unchanged" true
+           (Yojson.Safe.equal
+              (Yojson.Safe.Util.member "goals" before_doc)
+              (Yojson.Safe.Util.member "goals" after_doc));
+         check bool "immediate ledger flush leaves Goal outbox empty" true
+           (Yojson.Safe.equal
+              (Yojson.Safe.Util.member "pending_events" after_doc)
+              (`List []))) before;
        let stored = Yojson.Safe.from_string (Fs_compat.load_file (Goal_measurement.path config)) in
        (match Yojson.Safe.Util.member "measurements" stored with
         | `List [ `Assoc fields ] ->
@@ -823,6 +832,98 @@ let test_measurement_rows_follow_goal_existence_not_phase () =
          (Goal_phase.to_string goal.phase)
    | Goal_store.Goal_absent | Goal_store.Store_unavailable _ ->
        fail "dropped Goal is not readable")
+;;
+
+let test_measurements_accumulate_measured_ledger_history () =
+  with_workspace
+  @@ fun config ->
+  let ctx = workspace_ctx ~agent_name:"keeper-meter" config in
+  let goal = measurable_goal config ctx "Accumulate measurement history" in
+  let measure value evidence =
+    must_succeed ("measure " ^ value)
+      (dispatch ctx ~name:"masc_goal_measure"
+         [ "goal_id", `String goal.id
+         ; "criterion_revision", `String goal.criterion_revision
+         ; "observed_value", `String value
+         ; "evidence", `String evidence
+         ])
+  in
+  let r1 = measure "12%" "artifact:runs/r1.json" in
+  let r2 = measure "47%" "note:second sample" in
+  let id_of receipt =
+    json_state receipt [ "measurement"; "id" ]
+  in
+  let ts_of receipt =
+    json_state receipt [ "measurement"; "recorded_at" ]
+  in
+  let snapshot = Yojson.Safe.from_string (Fs_compat.load_file (Goal_measurement.path config)) in
+  check int "measurement snapshot stays version 1"
+    1 Yojson.Safe.Util.(snapshot |> member "version" |> to_int);
+  (match Goal_measurement.load config with
+   | Ok [ latest ] ->
+     check string "snapshot keeps only the latest row" "47%" latest.observed_value;
+     check string "snapshot keeps latest id" (id_of r2) latest.id
+   | Ok rows -> failf "expected 1 snapshot row, got %d" (List.length rows)
+   | Error detail -> fail detail);
+  let events_path = Goal_store.goal_events_path config in
+  let measured_rows () =
+    Fs_compat.load_file events_path
+    |> String.split_on_char '\n'
+    |> List.filter (fun line -> String.trim line <> "")
+    |> List.map Yojson.Safe.from_string
+    |> List.filter (fun row ->
+         json_state row [ "event_type" ] = "measured"
+         && json_state row [ "goal_id" ] = goal.id)
+  in
+  let expected_payload id value evidence recorded_at =
+    `Assoc
+      [ "measurement_id", `String id
+      ; "goal_id", `String goal.id
+      ; "criterion_revision", `String goal.criterion_revision
+      ; "observed_value", `String value
+      ; "evidence", `String evidence
+      ; "actor", `String "keeper-meter"
+      ; "recorded_at", `String recorded_at
+      ]
+  in
+  let json_testable = testable Yojson.Safe.pp Yojson.Safe.equal in
+  check (list json_testable) "each measurement appends one measured ledger row"
+    [ expected_payload (id_of r1) "12%" "artifact:runs/r1.json" (ts_of r1)
+    ; expected_payload (id_of r2) "47%" "note:second sample" (ts_of r2)
+    ]
+    (List.map (Yojson.Safe.Util.member "payload") (measured_rows ()));
+  let saved = events_path ^ ".before-block" in
+  Fs_compat.invalidate_cached_writer events_path;
+  Unix.rename events_path saved;
+  Unix.mkdir events_path 0o700;
+  let r3 = measure "88%" "board:p-3" in
+  (match Goal_measurement.load config with
+   | Ok [ latest ] -> check string "snapshot updates before ledger delivery" "88%" latest.observed_value
+   | Ok _ | Error _ -> fail "snapshot missing 3rd measurement");
+  (match Goal_store.load_source config with
+   | Goal_store.Available state ->
+     check bool "outbox retains Measured event when ledger refuses append" true
+       (List.exists (fun (ev : Goal_store.pending_event) ->
+          ev.goal_id = goal.id && ev.kind = Goal_store.Measured)
+          state.pending_events)
+   | Goal_store.Uninitialized | Goal_store.Unavailable _ ->
+     fail "Goal store unreadable while holding pending Measured event");
+  Unix.rmdir events_path;
+  Unix.rename saved events_path;
+  (match Goal_store.flush_pending_events config with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  (match Goal_store.load_source config with
+   | Goal_store.Available state ->
+     check int "outbox drained after flush" 0 (List.length state.pending_events)
+   | Goal_store.Uninitialized | Goal_store.Unavailable _ ->
+     fail "Goal store unreadable after flush");
+  check (list json_testable) "flushed outbox completes full measurement history"
+    [ expected_payload (id_of r1) "12%" "artifact:runs/r1.json" (ts_of r1)
+    ; expected_payload (id_of r2) "47%" "note:second sample" (ts_of r2)
+    ; expected_payload (id_of r3) "88%" "board:p-3" (ts_of r3)
+    ]
+    (List.map (Yojson.Safe.Util.member "payload") (measured_rows ()))
 ;;
 
 let verifier_transition config goal_id decision evidence =
@@ -2783,6 +2884,8 @@ let () =
             test_measurement_evidence_is_an_evidence_reference
         ; test_case "measurement rows follow Goal existence, not phase" `Quick
             test_measurement_rows_follow_goal_existence_not_phase
+        ; test_case "measurements accumulate measured ledger history" `Quick
+            test_measurements_accumulate_measured_ledger_history
         ; test_case "stored non-reference evidence is unreadable" `Quick
             test_stored_non_reference_evidence_is_unreadable
         ] )

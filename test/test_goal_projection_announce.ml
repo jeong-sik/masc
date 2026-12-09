@@ -148,7 +148,7 @@ let test_every_source_announces_after_dropping_planning () =
            ~evidence:"note:announced" ~actor:"dashboard" with
    | Ok _ -> ()
    | Error _ -> fail "measurement was refused");
-  check int "a measurement write announces once" 1 (changes_heard stream)
+  check int "measurement snapshot and ledger row announce" 2 (changes_heard stream)
 
 let () =
   run "goal_projection_announce"

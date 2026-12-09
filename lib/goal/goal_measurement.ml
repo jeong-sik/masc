@@ -87,6 +87,17 @@ let to_yojson item =
     ; "recorded_at", `String item.recorded_at
     ]
 
+let measured_payload item =
+  `Assoc
+    [ "measurement_id", `String item.id
+    ; "goal_id", `String item.goal_id
+    ; "criterion_revision", `String item.criterion_revision
+    ; "observed_value", `String item.observed_value
+    ; "evidence", `String item.evidence
+    ; "actor", `String item.actor
+    ; "recorded_at", `String item.recorded_at
+    ]
+
 let receipt_fields receipt =
   [ "measurement_status", `String "reported_only"
   ; "measurement", to_yojson receipt.measurement
@@ -231,8 +242,13 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
        truth: it says the metric was seen again after the Goal closed, and a
        Reopen (Completed/Dropped -> Executing, same criterion revision) shows
        that latest value instead of an older one. *)
+    let effects _goal = function
+      | Ok item ->
+          { Goal_store.events = [ Goal_store.Measured, measured_payload item ] }
+      | Error _ -> { Goal_store.events = [] }
+    in
     match
-      Goal_store.transact_goal config ~goal_id (fun goal ->
+      Goal_store.transact_goal ~effects config ~goal_id (fun goal ->
         if not (String.equal goal.criterion_revision criterion_revision) then
           Ok (goal, Error (Conflict "goal_measurement: success criterion changed"))
         else
@@ -261,6 +277,12 @@ let record config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor 
                 Ok (goal, Result.map_error (fun detail -> Store_error detail) recorded)))
     with
     | Ok (goal_at_recording, Ok measurement) ->
+        (match Goal_store.flush_pending_events config with
+         | Ok () -> ()
+         | Error detail ->
+             Log.Misc.warn
+               "goal_measurement: audit delivery deferred after durable commit goal_id=%s detail=%s"
+               goal_id detail);
         Ok { measurement; goal_at_recording }
     | Ok (_, Error error) -> Error error
     | Error (Goal_store.Goal_not_found _) ->

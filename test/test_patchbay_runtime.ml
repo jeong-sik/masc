@@ -74,11 +74,38 @@ let read_schedules config =
       Alcotest.failf "Schedule_store.read_state_result failed: %s"
         (Schedule_store.read_error_to_string err)
 
-let test_tick_due_at_and_carry_path () =
-  Alcotest.(check (float 0.001))
-    "exact 300s boundary unchanged" 600.0 (Patchbay_runtime.tick_due_at 600.0);
-  Alcotest.(check (float 0.001))
-    "rounds up to next 5-min grid" 900.0 (Patchbay_runtime.tick_due_at 601.5);
+module Keepalive = Env_config_keeper.KeeperKeepalive
+module Signal = Masc.Keeper_keepalive_signal
+
+(* Sets the tick length for [f] and puts the default back, so a later test
+   reads the runtime.toml again. *)
+let with_turn_tick tick f =
+  let param = Masc.Runtime_settings.keeper_turn_tick_sec in
+  Fun.protect
+    ~finally:(fun () -> Runtime_params.clear param)
+    (fun () ->
+       (match Runtime_params.set param tick with
+        | Ok () -> ()
+        | Error detail -> Alcotest.failf "the turn tick was refused: %s" detail);
+       f ())
+;;
+
+let test_turn_tick_boundary_and_carry_path () =
+  (* An at_tick wake is due at the receiving Keeper's next tick boundary on
+     the tick the setting names, and at once when the tick is off. *)
+  with_turn_tick (Keepalive.Every 60.0) (fun () ->
+      let boundary = Signal.next_turn_tick ~now:601.5 ~keeper_name:"beta" in
+      Alcotest.(check bool) "sixty second tick: the boundary is after now"
+        true (boundary > 601.5);
+      Alcotest.(check bool) "sixty second tick: the boundary is within sixty seconds"
+        true (boundary <= 661.5);
+      let offset = Signal.stagger_offset_sec ~keeper_name:"beta" ~tick_interval_sec:60.0 in
+      Alcotest.(check (float 0.001))
+        "sixty second tick: the boundary is a whole number of ticks past the offset"
+        0.0 (Float.rem (boundary -. offset) 60.0));
+  with_turn_tick Keepalive.Off (fun () ->
+      Alcotest.(check (float 0.001)) "no tick: the wake is due now" 601.5
+        (Signal.next_turn_tick ~now:601.5 ~keeper_name:"beta"));
   (match
      Patchbay_runtime.carry_file_path ~config_root:"/tmp/cfg"
        ~keeper_name:"../escape"
@@ -158,9 +185,16 @@ let test_emit_trigger_wake_modes_and_persistence () =
     List.map (fun (r : Schedule_domain.schedule_request) -> r.due_at) schedules
     |> List.sort Float.compare
   in
-  let expected_tick = Patchbay_runtime.tick_due_at now in
+  let expected_tick = Signal.next_turn_tick ~now ~keeper_name:"beta" in
+  (* The shipped tick is 300 seconds, so the wake is within one tick. *)
+  Alcotest.(check bool) "the at_tick wake is after now" true (expected_tick > now);
+  (match Runtime_params.get Masc.Runtime_settings.keeper_turn_tick_sec with
+   | Keepalive.Every seconds ->
+       Alcotest.(check bool) "the at_tick wake is within one tick" true
+         (expected_tick <= now +. seconds)
+   | Keepalive.Off -> Alcotest.fail "the shipped tick is 300 seconds, not off");
   Alcotest.(check (list (float 0.001)))
-    "Wake_now = now, Wake_at_tick = 5-min grid"
+    "Wake_now = now, Wake_at_tick = the Keeper's next tick boundary"
     [ now; expected_tick ] due_times;
   List.iter
     (fun (r : Schedule_domain.schedule_request) ->
@@ -522,8 +556,8 @@ let test_tool_dispatch_async_under_root_switch () =
 let () =
   Alcotest.run "Patchbay_runtime"
     [ ( "helpers"
-      , [ Alcotest.test_case "tick grid and carry path validation" `Quick
-            test_tick_due_at_and_carry_path
+      , [ Alcotest.test_case "tick boundary and carry path validation" `Quick
+            test_turn_tick_boundary_and_carry_path
         ] )
     ; ( "routing"
       , [ Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"

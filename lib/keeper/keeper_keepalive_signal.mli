@@ -203,22 +203,29 @@ type idle_backoff_stage =
 
 type adaptive_idle_state
 
-val default_stagger_tick_sec : float
-
 val stagger_offset_sec : keeper_name:string -> tick_interval_sec:float -> float
 val next_staggered_tick :
   now:float -> keeper_name:string -> tick_interval_sec:float -> float
 
+val next_turn_tick_opt : now:float -> keeper_name:string -> float option
+(** The next tick boundary for the Keeper after [now], on the tick length the
+    [keeper.turn_tick_sec] setting names. [None] when the tick is off. *)
+
+val next_turn_tick : now:float -> keeper_name:string -> float
+(** [next_turn_tick_opt] without the option: [now] when the tick is off, so an
+    at_tick wake is due at once. *)
+
+val wait_with_pending_at_tick :
+  now:float -> next_tick:float option -> periodic_wait:float -> float
+(** How long a cycle waits when an at_tick input is pending and the cycle did
+    not pull its boundary: the earlier of the periodic wait and the next tick,
+    or the periodic wait alone when the tick is off. *)
+
 val notify_at_tick_pending :
-  base_path:string ->
-  keeper_name:string ->
-  ?tick_interval_sec:float ->
-  now:float ->
-  unit ->
-  unit
-(** Record an in-memory staggered-tick deadline for a Keeper when an [At_tick]
-    stimulus arrives so a long adaptive-idle sleep wakes at [next_staggered_tick]
-    without disk polling or an immediate wake storm. *)
+  base_path:string -> keeper_name:string -> now:float -> unit -> unit
+(** Record an in-memory tick deadline for a Keeper when an [At_tick] stimulus
+    arrives so a long adaptive-idle sleep wakes at [next_turn_tick] without
+    disk polling or an immediate wake storm. *)
 
 val at_tick_deadline_opt : base_path:string -> keeper_name:string -> float option
 val at_tick_due : base_path:string -> keeper_name:string -> now:float -> bool

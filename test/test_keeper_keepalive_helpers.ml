@@ -1911,18 +1911,79 @@ let test_typed_wake_policy_and_inbound_queue_modes () =
 
 let adaptive_due_at = KKS.adaptive_idle_due_at ~base_interval_sec:1800.0
 
+(* The tick length is the setting's, so the boundary changes with it. The
+   helper sets it for the body and puts the default back, so a later test
+   reads the runtime.toml again. *)
+let with_turn_tick tick f =
+  let param = Runtime_settings.keeper_turn_tick_sec in
+  Fun.protect
+    ~finally:(fun () -> Runtime_params.clear param)
+    (fun () ->
+       (match Runtime_params.set param tick with
+        | Ok () -> ()
+        | Error detail -> failf "the turn tick was refused: %s" detail);
+       f ())
+;;
+
+(* [boundary] is after [now], at most [tick] away, and a whole number of ticks
+   past the Keeper's offset: the wake RFC's [n * T + offset(keeper)]. *)
+let check_boundary label ~now ~keeper_name ~tick boundary =
+  check bool (label ^ ": after now") true (boundary > now);
+  check bool (label ^ ": within one tick") true (boundary <= now +. tick);
+  let offset = KKS.stagger_offset_sec ~keeper_name ~tick_interval_sec:tick in
+  check (float 0.001) (label ^ ": a whole number of ticks past the offset") 0.0
+    (Float.rem (boundary -. offset) tick)
+;;
+
+let test_turn_tick_follows_the_setting () =
+  let now = 1000.0 in
+  check_boundary "shipped 300 seconds" ~now ~keeper_name:"alpha" ~tick:300.0
+    (KKS.next_turn_tick ~now ~keeper_name:"alpha");
+  check bool "the shipped tick names a boundary" true
+    (KKS.next_turn_tick_opt ~now ~keeper_name:"alpha" <> None);
+  with_turn_tick (Env_config_keeper.KeeperKeepalive.Every 60.0) (fun () ->
+      check_boundary "sixty seconds" ~now ~keeper_name:"alpha" ~tick:60.0
+        (KKS.next_turn_tick ~now ~keeper_name:"alpha"));
+  with_turn_tick Env_config_keeper.KeeperKeepalive.Off (fun () ->
+      check bool "off names no boundary" true
+        (KKS.next_turn_tick_opt ~now ~keeper_name:"alpha" = None);
+      check (float 0.) "off: the wake is due now" now
+        (KKS.next_turn_tick ~now ~keeper_name:"alpha"))
+;;
+
+(* A pending at_tick input shortens a wait to the next tick. With the tick
+   off it must not shorten it at all: the input already woke the Keeper when
+   it arrived, and a zero wait would run cycle after cycle for a Keeper that
+   cannot act on it. *)
+let test_a_pending_at_tick_input_does_not_shorten_the_wait_when_the_tick_is_off
+    () =
+  check (float 0.) "no tick: the periodic wait stands" 7200.0
+    (KKS.wait_with_pending_at_tick ~now:1000.0 ~next_tick:None
+       ~periodic_wait:7200.0);
+  check (float 0.) "a tick ahead: the earlier of the tick and the periodic wait"
+    60.0
+    (KKS.wait_with_pending_at_tick ~now:1000.0 ~next_tick:(Some 1060.0)
+       ~periodic_wait:7200.0);
+  check (float 0.) "a periodic wait shorter than the tick: the periodic wait"
+    30.0
+    (KKS.wait_with_pending_at_tick ~now:1000.0 ~next_tick:(Some 1060.0)
+       ~periodic_wait:30.0)
+;;
+
+(* The boundary function itself, on a 300 second grid. The length comes from
+   the setting where the runtime calls it (test_turn_tick_follows_the_setting). *)
 let test_staggered_tick_and_adaptive_pull_in_backoff () =
+  let tick_sec = 300.0 in
   let tick_a =
     KKS.next_staggered_tick ~now:1000.0 ~keeper_name:"alpha"
-      ~tick_interval_sec:KKS.default_stagger_tick_sec
+      ~tick_interval_sec:tick_sec
   in
   let tick_b =
     KKS.next_staggered_tick ~now:1000.0 ~keeper_name:"beta"
-      ~tick_interval_sec:KKS.default_stagger_tick_sec
+      ~tick_interval_sec:tick_sec
   in
   check bool "alpha next tick strictly after now" true (tick_a > 1000.0);
-  check bool "alpha next tick within interval" true
-    (tick_a <= 1000.0 +. KKS.default_stagger_tick_sec);
+  check bool "alpha next tick within interval" true (tick_a <= 1000.0 +. tick_sec);
   check bool "beta next tick strictly after now" true (tick_b > 1000.0);
   check bool "distinct keepers stagger phases" true (not (Float.equal tick_a tick_b));
   (* Adaptive idle ladder: 30m -> 1h -> 2h (cap) while no reaction runs *)
@@ -2152,20 +2213,20 @@ let test_at_tick_pending_interrupts_long_sleep_at_staggered_tick () =
               while not (Atomic.get cadence_sleeping) do
                 Eio.Time.sleep clock 0.001
               done;
-              KKS.notify_at_tick_pending
-                ~base_path
-                ~keeper_name
-                ~tick_interval_sec:KKS.default_stagger_tick_sec
-                ~now:!now_ref
-                ();
+              KKS.notify_at_tick_pending ~base_path ~keeper_name ~now:!now_ref ();
               let deadline =
                 match KKS.at_tick_deadline_opt ~base_path ~keeper_name with
                 | Some d -> d
                 | None -> fail "expected pending at-tick deadline"
               in
               check bool "deadline is after arrival" true (deadline > 1000.0);
-              check bool "deadline within stagger window" true
-                (deadline <= 1000.0 +. KKS.default_stagger_tick_sec);
+              (* The deadline is within the tick length the setting names. *)
+              check bool "deadline within the setting's tick" true
+                (match
+                   Runtime_params.get Runtime_settings.keeper_turn_tick_sec
+                 with
+                 | Env_config_keeper.KeeperKeepalive.Off -> false
+                 | Every seconds -> deadline <= 1000.0 +. seconds);
               now_ref := deadline -. 1.0;
               check bool "does not wake early before staggered tick" false
                 (KKS.at_tick_due ~base_path ~keeper_name ~now:!now_ref);
@@ -2312,6 +2373,11 @@ let () =
             test_typed_wake_policy_and_inbound_queue_modes
         ; test_case "staggered tick grid and adaptive pull-in idle backoff" `Quick
             test_staggered_tick_and_adaptive_pull_in_backoff
+        ; test_case "turn tick follows the setting" `Quick
+            test_turn_tick_follows_the_setting
+        ; test_case "a pending at_tick input does not shorten the wait when the tick is off"
+            `Quick
+            test_a_pending_at_tick_input_does_not_shorten_the_wait_when_the_tick_is_off
         ; test_case "quiet self-wakes back off and reactions reset" `Quick
             test_adaptive_idle_backs_off_quiet_self_wakes_and_resets_on_reactions
         ; test_case "a reaction that left its batch sleeps to the boundary" `Quick

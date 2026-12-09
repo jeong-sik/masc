@@ -3,7 +3,7 @@ rfc: "a-patch-cable-connects-named-jacks-across-modules"
 title: "패치 케이블이 모듈의 이름 있는 잭을 잇고 그룹 사이를 깨운다"
 status: Draft
 created: 2026-12-07
-updated: 2026-12-08
+updated: 2026-12-09
 author: jeong-sik
 related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feedback", "keeper-reaction-and-queue", "lane-declaration-operator-authority", "a-client-asks-by-name-and-the-shape-is-written-once", "0482", "patchbay-stages-first-class-modules-across-bays"]
 ---
@@ -289,6 +289,29 @@ type insert_decision =
   - `out.all_idle`: 그룹의 모든 구성원이 `Member_idle` 이 되고 `group_inboxes[group_id]` 도 비었을 때 `Group_all_idle` 을 낸다.
   - `out.stalled`: 그룹이나 구성원을 깨우려던 케이블이 §6.2 에서 막혔을 때 `Patch_stalled` 를 낸다. 저장 값마다 한 번이고, carry 케이블은 내지 않는다.
 
+### 5.4 결정론 지도
+
+엔진은 순수 함수다. 상태·사건·명단·gate 평가를 받아 상태와 효과를 돌려주고 난수와 시계를 쓰지 않는다. 결과가 달라지는 것은 입력이 달라서다. 비결정론은 인자로만 들어온다. 사건 도착 순서, 명단의 idle/busy, gate 가 읽은 값, 누가 먼저 비는지, 깨우기 시각이다.
+
+| 지점 | 무엇을 보고 정하나 | 같은 입력이면 같은 결과 | 비고 |
+|---|---|---|---|
+| 사건 순서 | 상태 단계는 잠금을 얻은 순서로 하나씩 돈다. 명단·Goal·승인·과제 소유자는 잠금 밖에서 먼저 읽는다 | 순서와 읽은 값이 같으면 같다 | |
+| 패치·케이블 순서 | 패치는 id 순, 케이블은 TOML 순 | 같다 | |
+| `when`, 케이블 `gate` | `when` 은 봉투만 본다. `gate` 는 그 순간의 Goal 단계·승인·명단을 본다 | 읽은 값이 같으면 같다 | §7 |
+| Sample & Hold | `(patch, cable, subject)` 별 마지막 전달 값과 봉투를 견준다 | 같다 | §6.2 |
+| Join 슬롯 | 슬롯마다 마지막 도착. 다 차면 해제하고 비운다 | 같다 | §7 |
+| Switch | 선언순 분기. 조건이 맞는 분기마다 내보낸다 | 같다 | §7 |
+| `in.dispatch_one` | 비어 있는 적격 구성원(이름순)과 그룹 커서. `커서 mod 인원` 번째를 고른다 | 같다 | 커서를 `quorum` 과 같이 쓴다 |
+| 그룹 inbox | 아무도 비어 있지 않으면 쌓는다. 먼저 비는 사람이 자기가 받을 수 있는 가장 오래된 항목을 가져간다 | 누가 먼저 비느냐에 달렸다 | 경합 |
+| `in.route_owner` | 과제 소유자. 적격 구성원이 아니면 `dispatch_one` 으로 간다 | 같다 | §5.2 |
+| `in.broadcast`, `in.quorum:<k>` | 모든 적격 구성원. `quorum` 은 비어 있는 사람부터 커서로 돌려 k 명 | 같다 | §5.2 |
+| `wake = "now"` | 도착 즉시 예약한다 | 같다 | §7 |
+| `wake = "at_tick"` | 대상 Keeper 의 다음 틱 경계에 예약한다. 틱 길이는 `heartbeat.turn_tick_sec` 다. `off` 면 도착 즉시 | 같다 | §7 |
+| `wake = "carry"` | 예약 없이 영수증만 적는다 | 같다 | §7 |
+
+- `exclude_actor` 를 적지 않은 케이블은 `false` 다.
+- `dispatch_one` 의 선택 규칙은 잭의 규격이다. 케이블에 다른 규칙을 적는 키는 없다. 순환 케이스 하나가 라운드 로빈으로 풀리지 않으면 그때 닫힌 합타입 필드로 더한다. 적지 않으면 라운드 로빈이고, 선언이 없다고 기동을 거부하지 않는다(헌법 `<gates>`).
+
 ## 6. 피드백 루프와 Sample & Hold 리비전 전진 법칙
 
 `builders -> reviewers -> builders` 같은 검수-수정 루프는 팀 협업의 핵심이다. 동시에 무한 진동을 막겠다고 `max_hops = 5` 같은 숫자 상한을 넣으면 헌법의 `magic_number`(`docs/constitution.xml:373-381`)와 `budget_gate`(`:389-396`)를 정면으로 어긴다.
@@ -337,7 +360,7 @@ type insert_decision =
 ### 7.1 케이블 속성 vs 내장 유틸 모듈 (`[[utilities]]`)
 
 - **케이블 속성** (단일 와이어 위, 간결함 유지):
-  - `wake = "now" | "at_tick" | "carry"` (`RFC-keeper-reaction-and-queue` §4.2 의 3단 깨우기 그대로 사용)
+  - `wake = "now" | "at_tick" | "carry"` (`RFC-keeper-reaction-and-queue` §4.2 의 3단 깨우기 그대로 사용. `at_tick` 은 대상 Keeper 의 다음 틱 경계에 예약하고 틱 길이는 `heartbeat.turn_tick_sec` 가 정한다. 출하값은 300초고 `off` 면 도착 즉시 예약한다)
   - `when = "..."` (닫힌 `cable_filter`: `any`, `verdict:approved`, `verdict:rejected`, `tool:<name>` [`Tool_called | Tool_succeeded | Tool_failed` 모두 매칭], `goal:<id>`, `has_ref:<kind>`)
   - `exclude_actor = true | false`
 - **내장 유틸 모듈** (상태·다중 와이어, 대시보드 랙에서 LED 와 진행률 표시):

@@ -856,6 +856,17 @@
   color: var(--pb-ink);
 }
 
+/* Whether the patch on the rack is on, beside the button that changes it. */
+.pb-power-state {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pb-muted);
+}
+
+.pb-power-state[data-on="true"] {
+  color: var(--pb-green);
+}
+
 .pb-route-text {
   font-size: 12px;
   font-weight: 600;

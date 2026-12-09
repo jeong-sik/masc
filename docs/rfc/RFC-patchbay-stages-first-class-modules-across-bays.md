@@ -679,7 +679,7 @@ cursor:
   - 가져감: 도는 턴의 batch 에 행이 있거나, 반응 원장에 턴이 받은 기록이 있다.
   - 사라짐: 큐가 넣기를 거절했거나, 행도 기록도 없다.
   - 엔진이 묻는 모양(`wake_fates : keeper_name -> event_id -> wake_fate`)은 그대로다. 런타임의 `read_wake_fates` 만 바뀐다.
-  - 운명은 행 id 로 찾는다. 같은 사건의 carry 행도 같은 id 라서 함께 보인다. 그 가지는 앞 깨움의 운명을 보고 다시 보낼지 거른다(그 가지 `lib/patchbay/patchbay_engine.ml:609-623`). 그 거름이 carry 행도 본다.
+  - 운명은 행 id 로 찾는다. 같은 사건의 carry 행도 같은 id 라서 함께 보인다. 엔진은 앞 깨움의 운명을 보고 새 깨움을 낼지 고른다(`patchbay_engine.ml` 의 `held_wake`). 그 고름이 carry 행도 본다.
   - `pending` 은 지금처럼 `now`·`at_tick` 만 켠다(§7.14 표).
   - E1 이 먼저 병합되면 이 RFC 의 구현이 `read_wake_fates` 를 고친다. 구현이 먼저면 E1 이 큐를 읽는다.
 - 패치베이가 한 일을 적는 기록(통과 기록, passage record. 첫 PR 은 아직 열리지 않았다):
@@ -729,6 +729,7 @@ cursor:
 - 공식 클라이언트 자율 턴에 큐 행이 실리는 것은 코드와 시험(`test/test_keeper_official_client_host.ml:3338-3473`)으로 읽었다. 실제 턴으로 보지는 않았다.
 - 도착 미리보기 글은 모든 행이 「이 턴이 끝나면 자기 턴을 연다」고 말한다(`keeper_arrived_stimuli.ml:193-196`). `Coalesce` 행에는 맞지 않는다. 승인·Board 행도 지금 같다. 이 RFC 범위 밖이다.
 - 새 payload 종류와 칸의 이름은 구현 PR 에서 정한다.
+- 엔진은 운명을 깨움 id 로 묻는다. 케이블의 깨움은 사건 id, 그룹 inbox 에서 넘긴 깨움은 항목 id 다(§7.8). 큐 행 id 가 이 깨움 id 와 같아야 운명을 찾는다. 구현 PR 이 둘을 같게 만든다.
 
 ### 7.8 엔진 상태 v3
 

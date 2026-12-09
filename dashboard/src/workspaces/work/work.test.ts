@@ -70,7 +70,12 @@ function gqlGoal(opts: {
   procedure?: string
   criterionRevision?: string
   criterionReview?: { state: string; reason: string | null; detail: string | null }
-  linkedTasks?: readonly { taskId: string; title: string; status: string; assignee: string | null; priority: number }[]
+  linkedTasks?: readonly {
+    taskId: string
+    title: string
+    priority: number
+    lifecycle: { __typename: string; assignee?: string | null }
+  }[]
   pendingApprovalCount?: number
   activity?: Record<string, unknown>
   verification?: Record<string, unknown>
@@ -97,10 +102,14 @@ function gqlGoal(opts: {
       goalId: opts.id,
       completion: { __typename: 'GoalCompletionIdle', idle: true },
     },
-    linkedTaskCount: linkedTasks.length,
-    linkedTasks,
+    linkedTaskSummary: { total: linkedTasks.length },
+    tasks: linkedTasks.map((t) => ({ id: btoa(`Task:${t.taskId}`), ...t })),
     pendingApprovalCount: opts.pendingApprovalCount ?? 0,
-    activity: opts.activity ?? { __typename: 'GoalActivityUnavailable', unavailable: true },
+    activity: opts.activity ?? {
+      __typename: 'GoalActivityUnavailable',
+      unavailable: true,
+      detail: 'No timestamp candidate parsed for this goal',
+    },
     measurement: opts.measurement ?? { __typename: 'GoalMeasurementNotRecorded', criterionRevision },
   }
 }
@@ -437,7 +446,12 @@ describe('workspaces/work', () => {
             criterionRevision: 'crev-7',
             criterionReview: { state: 'VIABLE', reason: 'Testable and concrete', detail: null },
             linkedTasks: [
-              { taskId: 'task-42', title: 'Build Goals tab', status: 'IN_PROGRESS', assignee: 'ws-work', priority: 1 },
+              {
+                taskId: 'task-42',
+                title: 'Build Goals tab',
+                priority: 1,
+                lifecycle: { __typename: 'TaskInProgress', assignee: 'ws-work' },
+              },
             ],
           }),
         ])
@@ -1117,7 +1131,9 @@ describe('workspaces/work', () => {
       priority: 1,
       condition: 'Independent response',
       procedure: 'Return the goal first',
-      linkedTasks: [{ taskId: 'task-linked', title: 'Linked task', status: 'TODO', assignee: null, priority: 2 }],
+      linkedTasks: [
+        { taskId: 'task-linked', title: 'Linked task', priority: 2, lifecycle: { __typename: 'TaskTodo' } },
+      ],
     })
     const request = {
       request_id: 'verification-live',
@@ -1293,7 +1309,8 @@ describe('workspaces/work', () => {
         const url = String(input)
         calls.push({ url, method: init?.method ?? 'GET' })
         if (url.startsWith('/graphql')) {
-          if (url.includes('GoalsTabGoalsQuery')) {
+          const asked = typeof init?.body === 'string' ? init.body : url
+          if (asked.includes('GoalsTabGoalsQuery')) {
             return gqlGoals([
               gqlGoal({
                 id: 'goal-relayed',
@@ -1337,7 +1354,9 @@ describe('workspaces/work', () => {
       expect(buttonNames).not.toContain('Delete Task')
       expect(buttonNames).not.toContain('Goal 연결')
       expect(calls.some(({ url }) => url.startsWith('/api/v1/verification/requests') || url.startsWith('/api/v1/goals/confirmation'))).toBe(false)
-      expect(calls.every(({ method }) => method === 'GET')).toBe(true)
+      // The goals GraphQL query exceeds the GET URL limit and arrives as a
+      // read-only POST; every other call must stay GET.
+      expect(calls.every(({ url, method }) => method === 'GET' || url.startsWith('/graphql'))).toBe(true)
     },
   )
 
@@ -3047,10 +3066,10 @@ describe('workspaces/work', () => {
     }) => ({
       requestId: `vr-${overrides.revision}`,
       verificationRunId: `vrun-${overrides.revision}`,
-      verificationRun: null,
+      verificationRun: { __typename: 'GoalVerificationReviewRunUnavailable', reason: 'ABSENT' },
       criterion: makeCriterion(overrides.revision, overrides.title),
       actor: overrides.actor,
-      evidence: overrides.evidence,
+      evidence: { __typename: 'EvidenceUnresolvable', reference: overrides.evidence },
       recordedAt: '2026-11-26T06:00:00Z',
     })
 
@@ -3073,10 +3092,9 @@ describe('workspaces/work', () => {
                 operatorId: 'operator',
                 confirmedAt: '2026-11-26T06:02:00Z',
                 timing: {
-                  stage: 'CONFIRMED',
+                  __typename: 'GoalConfirmationCompletedTiming',
                   creationToProofSeconds: 1800,
                   proofToConfirmationSeconds: 120,
-                  provenAt: null,
                 },
                 verdict: makeVerdict({
                   revision: 'crev-1',
@@ -3100,7 +3118,7 @@ describe('workspaces/work', () => {
               completion: {
                 __typename: 'GoalStaleCriterion',
                 historicalCompletion: {
-                  __typename: 'GoalProofProven',
+                  __typename: 'GoalHistoricalProofProven',
                   verdict: makeVerdict({
                     revision: 'crev-old',
                     title: 'Stale Proof Goal',
@@ -3144,9 +3162,8 @@ describe('workspaces/work', () => {
               completion: {
                 __typename: 'GoalProofProven',
                 timing: {
-                  stage: 'AWAITING_OPERATOR',
+                  __typename: 'GoalConfirmationAwaitingTiming',
                   creationToProofSeconds: 0,
-                  proofToConfirmationSeconds: null,
                   provenAt: '2026-11-26T06:00:00Z',
                 },
                 verdict: makeVerdict({
@@ -4040,6 +4057,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
+      const asked = typeof init?.body === 'string' ? init.body : url
       if (url === '/api/v1/dashboard/shell?light=true') {
         return jsonResponse({
           paths: { effective_base_path: '/ws/worker', effective_masc_root: '/ws/worker/.masc' },
@@ -4057,7 +4075,7 @@ describe('workspaces/work', () => {
       }
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       if (url.startsWith('/graphql')) {
-        if (url.includes('GoalsTabGoalsQuery')) {
+        if (asked.includes('GoalsTabGoalsQuery')) {
           return gqlGoals([
             gqlGoal({
               id: 'goal-rbac-1',
@@ -4561,12 +4579,13 @@ describe('workspaces/work', () => {
         return jsonResponse({
           data: {
             verificationRuns: {
+              __typename: 'VerificationRunsSnapshot',
               generatedAt: '2026-12-07T00:00:00Z',
               runs: [{
                 verificationId: 'vr-100',
                 taskId: 'task-goalless-1',
                 producer: 'sangsu',
-                authorityKind: 'verifier',
+                authorityKind: 'SYSTEM_LLM_AGENT',
                 authorityActor: 'verifier-bot',
                 startedAt: 1700000000,
                 state: { __typename: 'VerificationRunRunning', running: true },

@@ -191,7 +191,6 @@ const goalsTabCoreGoalFragment = graphql`
         detail
       }
       ... on GoalVerificationRecord {
-        goalId
         completion {
           __typename
           ... on GoalCompletionIdle {
@@ -217,7 +216,15 @@ const goalsTabCoreGoalFragment = graphql`
               requestId
               verificationRunId
               actor
-              evidence
+              evidence {
+                __typename
+                ... on EvidenceArtifact { reference }
+                ... on EvidenceBoardPost { reference }
+                ... on EvidenceFusionRun { reference }
+                ... on EvidenceNote { reference }
+                ... on EvidenceTask { reference }
+                ... on EvidenceUnresolvable { reference }
+              }
               recordedAt
               criterion {
                 revision
@@ -232,10 +239,15 @@ const goalsTabCoreGoalFragment = graphql`
               }
             }
             timing {
-              stage
-              creationToProofSeconds
-              proofToConfirmationSeconds
-              provenAt
+              __typename
+              ... on GoalConfirmationAwaitingTiming {
+                creationToProofSeconds
+                provenAt
+              }
+              ... on GoalConfirmationCompletedTiming {
+                creationToProofSeconds
+                proofToConfirmationSeconds
+              }
             }
           }
           ... on GoalProofRefuted {
@@ -244,7 +256,15 @@ const goalsTabCoreGoalFragment = graphql`
               requestId
               verificationRunId
               actor
-              evidence
+              evidence {
+                __typename
+                ... on EvidenceArtifact { reference }
+                ... on EvidenceBoardPost { reference }
+                ... on EvidenceFusionRun { reference }
+                ... on EvidenceNote { reference }
+                ... on EvidenceTask { reference }
+                ... on EvidenceUnresolvable { reference }
+              }
               recordedAt
               criterion {
                 revision
@@ -266,7 +286,15 @@ const goalsTabCoreGoalFragment = graphql`
               requestId
               verificationRunId
               actor
-              evidence
+              evidence {
+                __typename
+                ... on EvidenceArtifact { reference }
+                ... on EvidenceBoardPost { reference }
+                ... on EvidenceFusionRun { reference }
+                ... on EvidenceNote { reference }
+                ... on EvidenceTask { reference }
+                ... on EvidenceUnresolvable { reference }
+              }
               recordedAt
               criterion {
                 revision
@@ -281,10 +309,15 @@ const goalsTabCoreGoalFragment = graphql`
               }
             }
             timing {
-              stage
-              creationToProofSeconds
-              proofToConfirmationSeconds
-              provenAt
+              __typename
+              ... on GoalConfirmationAwaitingTiming {
+                creationToProofSeconds
+                provenAt
+              }
+              ... on GoalConfirmationCompletedTiming {
+                creationToProofSeconds
+                proofToConfirmationSeconds
+              }
             }
           }
           ... on GoalStaleCriterion {
@@ -305,12 +338,20 @@ const goalsTabCoreGoalFragment = graphql`
                   }
                 }
               }
-              ... on GoalProofProven {
+              ... on GoalHistoricalProofProven {
                 verdict {
                   requestId
                   verificationRunId
                   actor
-                  evidence
+                  evidence {
+                    __typename
+                    ... on EvidenceArtifact { reference }
+                    ... on EvidenceBoardPost { reference }
+                    ... on EvidenceFusionRun { reference }
+                    ... on EvidenceNote { reference }
+                    ... on EvidenceTask { reference }
+                    ... on EvidenceUnresolvable { reference }
+                  }
                   recordedAt
                   criterion {
                     revision
@@ -331,7 +372,15 @@ const goalsTabCoreGoalFragment = graphql`
                   requestId
                   verificationRunId
                   actor
-                  evidence
+                  evidence {
+                    __typename
+                    ... on EvidenceArtifact { reference }
+                    ... on EvidenceBoardPost { reference }
+                    ... on EvidenceFusionRun { reference }
+                    ... on EvidenceNote { reference }
+                    ... on EvidenceTask { reference }
+                    ... on EvidenceUnresolvable { reference }
+                  }
                   recordedAt
                   criterion {
                     revision
@@ -346,14 +395,22 @@ const goalsTabCoreGoalFragment = graphql`
                   }
                 }
               }
-              ... on GoalHumanConfirmed {
+              ... on GoalHistoricalHumanConfirmed {
                 operatorId
                 confirmedAt
                 verdict {
                   requestId
                   verificationRunId
                   actor
-                  evidence
+                  evidence {
+                    __typename
+                    ... on EvidenceArtifact { reference }
+                    ... on EvidenceBoardPost { reference }
+                    ... on EvidenceFusionRun { reference }
+                    ... on EvidenceNote { reference }
+                    ... on EvidenceTask { reference }
+                    ... on EvidenceUnresolvable { reference }
+                  }
                   recordedAt
                   criterion {
                     revision
@@ -378,13 +435,29 @@ const goalsTabCoreGoalFragment = graphql`
 
 const goalsTabWorkGoalFragment = graphql`
   fragment GoalsTabWorkGoal_goal on Goal @inline {
-    linkedTaskCount
-    linkedTasks {
+    linkedTaskSummary {
+      total
+    }
+    tasks {
+      id
       taskId
       title
-      status
-      assignee
       priority
+      lifecycle {
+        __typename
+        ... on TaskAwaitingVerification {
+          assignee
+        }
+        ... on TaskClaimed {
+          assignee
+        }
+        ... on TaskDone {
+          assignee
+        }
+        ... on TaskInProgress {
+          assignee
+        }
+      }
     }
     pendingApprovalCount
     activity {
@@ -396,6 +469,7 @@ const goalsTabWorkGoalFragment = graphql`
       }
       ... on GoalActivityUnavailable {
         unavailable
+        detail
       }
     }
   }
@@ -1573,7 +1647,7 @@ export function GoalsTab(props: GoalsTabProps) {
                 </div>
                 ${canReadVerificationList && selectedDetailRef && html`<${GoalProofRun} goal=${selectedDetailRef} />`}
                 <${MarkdownContent} class="wk-prose" text=${proof.evidence} />
-                ${proof.state === 'refuted' && html`<${MarkdownContent} class="wk-notice" text=${proof.reason} />`}
+                ${proof.state === 'refuted' && proof.reason && html`<${MarkdownContent} class="wk-notice" text=${proof.reason} />`}
               </div>
             </details>
           `}

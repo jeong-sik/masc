@@ -9,11 +9,17 @@ import type { DashboardShellGroupsQuery } from '../__generated__/DashboardShellG
 const dashboardShellGroupsQuery = graphql`
   query DashboardShellGroupsQuery {
     keeperGroups {
-      groups {
-        name
-        keepers
+      __typename
+      ... on KeeperGroupsSnapshot {
+        groups {
+          name
+          keepers
+        }
+        configuredKeeperNames
       }
-      configuredKeeperNames
+      ... on KeeperGroupsUnavailable {
+        detail
+      }
     }
   }
 `
@@ -48,8 +54,27 @@ export async function fetchConfiguredKeeperGroups(signal?: AbortSignal): Promise
     signal ? { signal } : {},
   )
   if (!res.ok) return res
+  const keeperGroups = res.value.keeperGroups
+  if (keeperGroups.__typename === 'KeeperGroupsUnavailable') {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'keeper_groups_unavailable',
+      message: keeperGroups.detail,
+      retryable: true,
+    })
+  }
+  if (keeperGroups.__typename !== 'KeeperGroupsSnapshot') {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'keeper_groups_unavailable',
+      message: `KeeperGroupsResult has unknown typename ${JSON.stringify(keeperGroups.__typename)}`,
+      retryable: true,
+    })
+  }
   const groups: DashboardShellGroup[] = []
-  for (const row of res.value.keeperGroups.groups) {
+  for (const row of keeperGroups.groups) {
     if (
       row.name === undefined
       || (row.name !== null && row.name.trim().length === 0)
@@ -71,6 +96,6 @@ export async function fetchConfiguredKeeperGroups(signal?: AbortSignal): Promise
   }
   return ok({
     groups,
-    configuredKeeperNames: res.value.keeperGroups.configuredKeeperNames,
+    configuredKeeperNames: keeperGroups.configuredKeeperNames,
   })
 }

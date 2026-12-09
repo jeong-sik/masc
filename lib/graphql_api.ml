@@ -260,14 +260,10 @@ let authority_kind_name = function
   | Ak_system_llm_agent -> "SYSTEM_LLM_AGENT"
   | Ak_human_operator -> "HUMAN_OPERATOR"
 
-type confirmation_stage =
-  | Cs_awaiting_operator
-  | Cs_confirmed
-[@@deriving enumerate]
-
-let confirmation_stage_name = function
-  | Cs_awaiting_operator -> "AWAITING_OPERATOR"
-  | Cs_confirmed -> "CONFIRMED"
+let authority_kind_of_stored_string = function
+  | "system_llm_agent" -> Ok Ak_system_llm_agent
+  | "human_operator" -> Ok Ak_human_operator
+  | other -> Error (Printf.sprintf "unknown stored authority_kind: %s" other)
 
 let goal_phase_kind_name = function
   | Goal_phase.Kind.Executing -> "EXECUTING"
@@ -306,31 +302,6 @@ let graphql_measure_direction_of = function
 let graphql_measure_direction_name = function
   | Gmd_at_least -> "AT_LEAST"
   | Gmd_at_most -> "AT_MOST"
-
-type task_status_kind =
-  | Ts_todo
-  | Ts_claimed
-  | Ts_in_progress
-  | Ts_awaiting_verification
-  | Ts_done
-  | Ts_cancelled
-[@@deriving enumerate]
-
-let task_status_kind_of = function
-  | Masc_domain.Todo -> Ts_todo
-  | Masc_domain.Claimed _ -> Ts_claimed
-  | Masc_domain.InProgress _ -> Ts_in_progress
-  | Masc_domain.AwaitingVerification _ -> Ts_awaiting_verification
-  | Masc_domain.Done _ -> Ts_done
-  | Masc_domain.Cancelled _ -> Ts_cancelled
-
-let task_status_kind_name = function
-  | Ts_todo -> "TODO"
-  | Ts_claimed -> "CLAIMED"
-  | Ts_in_progress -> "IN_PROGRESS"
-  | Ts_awaiting_verification -> "AWAITING_VERIFICATION"
-  | Ts_done -> "DONE"
-  | Ts_cancelled -> "CANCELLED"
 
 type goal_activity_source =
   | Gas_task
@@ -510,6 +481,31 @@ let harness_evaluation_gate_name = function
   | Heg_invalid_verdict -> "INVALID_VERDICT"
   | Heg_evaluator_unavailable -> "EVALUATOR_UNAVAILABLE"
 
+let harness_evaluation_gate_of_stored_string = function
+  | "structured_tool" -> Ok Heg_structured_tool
+  | "invalid_verdict" -> Ok Heg_invalid_verdict
+  | "evaluator_unavailable" -> Ok Heg_evaluator_unavailable
+  | other -> Error (Printf.sprintf "unknown stored gate: %s" other)
+
+type verification_run_unavailable_reason = Vru_absent [@@deriving enumerate]
+
+let verification_run_unavailable_reason_name = function
+  | Vru_absent -> "ABSENT"
+
+type goal_measurement_unavailable_reason =
+  | Gmur_source_unavailable
+  | Gmur_evidence_unresolvable
+[@@deriving enumerate]
+
+let goal_measurement_unavailable_reason_name = function
+  | Gmur_source_unavailable -> "SOURCE_UNAVAILABLE"
+  | Gmur_evidence_unresolvable -> "EVIDENCE_UNRESOLVABLE"
+
+type goal_measurement_unavailable_view = {
+  reason : goal_measurement_unavailable_reason;
+  detail : string;
+}
+
 type harness_verdict_decision =
   | Hvd_approve
   | Hvd_reject
@@ -556,12 +552,19 @@ type criterion_review_view = {
   detail : string option;
 }
 
-type confirmation_timing_view = {
-  stage : confirmation_stage;
+type awaiting_timing_view = {
   creation_to_proof_seconds : float option;
-  proof_to_confirmation_seconds : float option;
   proven_at : string option;
 }
+
+type confirmed_timing_view = {
+  creation_to_proof_seconds : float option;
+  proof_to_confirmation_seconds : float option;
+}
+
+type confirmation_timing_view =
+  | Timing_awaiting_operator of awaiting_timing_view
+  | Timing_confirmed of confirmed_timing_view
 
 type proof_pending_view = {
   request_id : string;
@@ -576,7 +579,7 @@ type proof_proven_view = {
 
 type proof_refuted_view = {
   verdict : Goal_verification.verdict;
-  reason : string;
+  reason : string option;
 }
 
 type human_confirmed_view = {
@@ -589,14 +592,6 @@ type human_confirmed_view = {
 type verification_record_view = {
   goal : Goal_store.goal;
   record : Goal_verification.record;
-}
-
-type goal_linked_task_view = {
-  task_id : string;
-  title : string;
-  status : task_status_kind;
-  assignee : string option;
-  priority : int;
 }
 
 type goal_linked_task_summary_view = {
@@ -612,7 +607,6 @@ type goal_linked_task_summary_view = {
 type goal_links_entry = {
   linked_tasks : Masc_domain.task list;
   linked_approvals : Yojson.Safe.t list;
-  linked_task_views : goal_linked_task_view list;
   summary : goal_linked_task_summary_view;
   pending_approval_count : int;
   linked_keeper_names : string list;
@@ -634,7 +628,7 @@ type goal_activity_observed_view = {
 
 type goal_activity_view =
   | Activity_observed of goal_activity_observed_view
-  | Activity_unavailable
+  | Activity_unavailable of string
 
 type goal_task_links_unavailable_view = {
   detail : string;
@@ -646,8 +640,6 @@ type goals_snapshot = {
   goals : Goal_store.goal list;
   pending_approvals_total : int;
   rollup : Goal_store.rollup;
-  linked_tasks_total : int;
-  linked_tasks_done : int;
 }
 
 type mcp_clients_snapshot = {
@@ -944,7 +936,6 @@ let empty_goal_links_entry =
   {
     linked_tasks = [];
     linked_approvals = [];
-    linked_task_views = [];
     summary =
       {
         total = 0;
@@ -965,22 +956,12 @@ let links_for_goal (table : goal_links_table) (goal_id : string) =
   | None -> empty_goal_links_entry
 
 let summarize_linked_tasks (tasks : Masc_domain.task list) :
-    goal_linked_task_view list * goal_linked_task_summary_view =
-  let rev_views, total, done_count, open_count, terminal, awaiting, cancelled, unassigned =
+    goal_linked_task_summary_view =
+  let total, done_count, open_count, terminal, awaiting, cancelled, unassigned =
     List.fold_left
-      (fun (views, total, done_c, open_c, term_c, await_c, canc_c, unass_c)
+      (fun (total, done_c, open_c, term_c, await_c, canc_c, unass_c)
            (task : Masc_domain.task) ->
         let assignee = Masc_domain.task_performer_of_status task.task_status in
-        let status = task_status_kind_of task.task_status in
-        let view =
-          {
-            task_id = task.id;
-            title = task.title;
-            status;
-            assignee;
-            priority = task.priority;
-          }
-        in
         let done_c =
           if Masc_domain.task_status_is_done task.task_status then done_c + 1
           else done_c
@@ -1009,19 +990,18 @@ let summarize_linked_tasks (tasks : Masc_domain.task list) :
         let unass_c =
           match assignee with None -> unass_c + 1 | Some _ -> unass_c
         in
-        (view :: views, total + 1, done_c, open_c, term_c, await_c, canc_c, unass_c))
-      ([], 0, 0, 0, 0, 0, 0, 0) tasks
+        (total + 1, done_c, open_c, term_c, await_c, canc_c, unass_c))
+      (0, 0, 0, 0, 0, 0, 0) tasks
   in
-  ( List.rev rev_views
-  , {
-      total;
-      done_count;
-      open_count;
-      terminal;
-      awaiting_verification = awaiting;
-      cancelled;
-      unassigned;
-    } )
+  {
+    total;
+    done_count;
+    open_count;
+    terminal;
+    awaiting_verification = awaiting;
+    cancelled;
+    unassigned;
+  }
 
 let approval_goal_ids approval_json =
   let ids = Json_util.get_string_list approval_json "goal_ids" in
@@ -1115,9 +1095,7 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                   Option.value ~default:[]
                     (StringMap.find_opt goal_id approvals_by_goal_id)
                 in
-                let linked_task_views, summary =
-                  summarize_linked_tasks linked_tasks
-                in
+                let summary = summarize_linked_tasks linked_tasks in
                 let linked_keeper_names =
                   linked_tasks
                   |> List.filter_map (fun (task : Masc_domain.task) ->
@@ -1134,7 +1112,6 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                   {
                     linked_tasks;
                     linked_approvals;
-                    linked_task_views;
                     summary;
                     pending_approval_count = List.length linked_approvals;
                     linked_keeper_names;
@@ -1158,7 +1135,7 @@ let read_keeper_runtime_trust_safe ~config
 
 let project_goal_activity config goal_links_lookup =
   match Lazy.force goal_links_lookup with
-  | Error detail -> Error detail
+  | Error detail -> Ok (fun _goal -> Activity_unavailable detail)
   | Ok table ->
       let now_ts = Time_compat.now () in
       let keeper_metas_by_name =
@@ -1254,7 +1231,8 @@ let project_goal_activity config goal_links_lookup =
           |> List.sort (fun (l, _, _) (r, _, _) -> Float.compare r l)
         in
         match candidates with
-        | [] -> Activity_unavailable
+        | [] ->
+            Activity_unavailable "No timestamp candidate parsed for this goal"
         | (latest_ts, raw, src) :: rest ->
             let latest_sources =
               src
@@ -1490,12 +1468,11 @@ let timing_for_proven ~(goal : Goal_store.goal)
              | None, None | Some _, None -> None
            in
            Some
-             {
-               stage = Cs_awaiting_operator;
-               creation_to_proof_seconds = ordered_seconds created proven;
-               proof_to_confirmation_seconds = None;
-               proven_at;
-             }
+             (Timing_awaiting_operator
+                {
+                  creation_to_proof_seconds = ordered_seconds created proven;
+                  proven_at;
+                })
        | Goal_phase.Executing
        | Goal_phase.Verifying
        | Goal_phase.Completed
@@ -1515,13 +1492,12 @@ let timing_for_confirmed ~(goal : Goal_store.goal)
              Goal_verification.confirmed_intervals ~goal verdict confirmation
            in
            Some
-             {
-               stage = Cs_confirmed;
-               creation_to_proof_seconds = times.creation_to_proof_seconds;
-               proof_to_confirmation_seconds =
-                 times.proof_to_confirmation_seconds;
-               proven_at = None;
-             }
+             (Timing_confirmed
+                {
+                  creation_to_proof_seconds = times.creation_to_proof_seconds;
+                  proof_to_confirmation_seconds =
+                    times.proof_to_confirmation_seconds;
+                })
        | Goal_phase.Executing
        | Goal_phase.Verifying
        | Goal_phase.Awaiting_confirmation
@@ -1725,35 +1701,58 @@ let completion_authority_kind_typ =
          (fun v -> Schema.enum_value (authority_kind_name v) ~value:v)
          all_of_authority_kind)
 
-let goal_confirmation_stage_typ =
-  Schema.enum "GoalConfirmationStage"
+let harness_evaluation_gate_typ =
+  Schema.enum "HarnessEvaluationGate"
     ~values:
       (List.map
-         (fun v -> Schema.enum_value (confirmation_stage_name v) ~value:v)
-         all_of_confirmation_stage)
+         (fun v -> Schema.enum_value (harness_evaluation_gate_name v) ~value:v)
+         all_of_harness_evaluation_gate)
 
-let goal_confirmation_timing_typ =
-  Schema.obj "GoalConfirmationTiming"
+let goal_confirmation_timing_typ :
+    (ctx, [ `GoalConfirmationTiming ]) Schema.abstract_typ =
+  Schema.union "GoalConfirmationTiming"
+
+let goal_confirmation_awaiting_timing_typ =
+  Schema.obj "GoalConfirmationAwaitingTiming"
     ~fields:
-      [ Schema.field "stage"
-          ~typ:(Schema.non_null goal_confirmation_stage_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : confirmation_timing_view) -> t.stage)
-      ; Schema.field "creationToProofSeconds"
+      [ Schema.field "creationToProofSeconds"
           ~typ:Schema.float
           ~args:Arg.[]
-          ~resolve:(fun _ (t : confirmation_timing_view) ->
+          ~resolve:(fun _ (t : awaiting_timing_view) ->
+            t.creation_to_proof_seconds)
+      ; Schema.field "provenAt"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : awaiting_timing_view) -> t.proven_at)
+      ]
+
+let goal_confirmation_awaiting_timing_as_timing =
+  Schema.add_type goal_confirmation_timing_typ
+    goal_confirmation_awaiting_timing_typ
+
+let goal_confirmation_completed_timing_typ =
+  Schema.obj "GoalConfirmationCompletedTiming"
+    ~fields:
+      [ Schema.field "creationToProofSeconds"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : confirmed_timing_view) ->
             t.creation_to_proof_seconds)
       ; Schema.field "proofToConfirmationSeconds"
           ~typ:Schema.float
           ~args:Arg.[]
-          ~resolve:(fun _ (t : confirmation_timing_view) ->
+          ~resolve:(fun _ (t : confirmed_timing_view) ->
             t.proof_to_confirmation_seconds)
-      ; Schema.field "provenAt"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : confirmation_timing_view) -> t.proven_at)
       ]
+
+let goal_confirmation_completed_timing_as_timing =
+  Schema.add_type goal_confirmation_timing_typ
+    goal_confirmation_completed_timing_typ
+
+let timing_as_goal_confirmation_timing = function
+  | Timing_awaiting_operator t ->
+      goal_confirmation_awaiting_timing_as_timing t
+  | Timing_confirmed t -> goal_confirmation_completed_timing_as_timing t
 
 let goal_completion_idle_typ =
   Schema.obj "GoalCompletionIdle"
@@ -1810,38 +1809,6 @@ let goal_verification_ledger_error_typ =
 let goal_verification_result_typ :
     (ctx, [ `GoalVerificationResult ]) Schema.abstract_typ =
   Schema.union "GoalVerificationResult"
-
-let task_status_kind_typ =
-  Schema.enum "TaskStatusKind"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (task_status_kind_name v) ~value:v)
-         all_of_task_status_kind)
-
-let goal_linked_task_typ =
-  Schema.obj "GoalLinkedTask"
-    ~fields:
-      [ Schema.field "taskId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : goal_linked_task_view) -> t.task_id)
-      ; Schema.field "title"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : goal_linked_task_view) -> t.title)
-      ; Schema.field "status"
-          ~typ:(Schema.non_null task_status_kind_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : goal_linked_task_view) -> t.status)
-      ; Schema.field "assignee"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : goal_linked_task_view) -> t.assignee)
-      ; Schema.field "priority"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : goal_linked_task_view) -> t.priority)
-      ]
 
 let goal_linked_task_summary_typ =
   Schema.obj "GoalLinkedTaskSummary"
@@ -1919,7 +1886,11 @@ let goal_activity_unavailable_typ =
       [ Schema.field "unavailable"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ () -> true)
+          ~resolve:(fun _ _detail -> true)
+      ; Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ detail -> detail)
       ]
 
 let goal_activity_typ : (ctx, [ `GoalActivity ]) Schema.abstract_typ =
@@ -1948,6 +1919,7 @@ type evidence_reference_form =
   | Evidence_board_post of evidence_reference_target
   | Evidence_fusion_run of evidence_reference_target
   | Evidence_task of evidence_reference_target
+  | Evidence_unresolvable of evidence_reference_target
 
 (* The only place an evidence reference becomes a GraphQL union member, so no
    client reads a prefix. The grammar belongs to the verification store. The
@@ -2019,15 +1991,71 @@ let evidence_as_task =
   Schema.add_type evidence_reference_typ
     (evidence_reference_target_typ "EvidenceTask" ~target_field:"taskId")
 
+let evidence_as_unresolvable =
+  Schema.add_type evidence_reference_typ
+    (evidence_reference_target_typ "EvidenceUnresolvable" ~target_field:"text")
+
 let wrap_evidence_reference = function
   | Evidence_artifact target -> evidence_as_artifact target
   | Evidence_note target -> evidence_as_note target
   | Evidence_board_post target -> evidence_as_board_post target
   | Evidence_fusion_run target -> evidence_as_fusion_run target
   | Evidence_task target -> evidence_as_task target
+  | Evidence_unresolvable target -> evidence_as_unresolvable target
+
+(* A verdict's submitted evidence is free-form: classify it when it resolves,
+   and keep the raw string as an unresolvable member when it does not. The
+   measurement path keeps the refusing classify above. *)
+let evidence_reference_or_unresolvable reference =
+  match classify_evidence_reference reference with
+  | Ok form -> form
+  | Error _ ->
+      Evidence_unresolvable
+        { evt_reference = reference; evt_target = reference }
 
 let goal_measurement_typ : (ctx, [ `GoalMeasurement ]) Schema.abstract_typ =
   Schema.union "GoalMeasurement"
+
+let verification_run_unavailable_reason_typ =
+  Schema.enum "VerificationRunUnavailableReason"
+    ~values:
+      (List.map
+         (fun v ->
+            Schema.enum_value (verification_run_unavailable_reason_name v) ~value:v)
+         all_of_verification_run_unavailable_reason)
+
+let verification_run_unavailable_typ =
+  Schema.obj "VerificationRunUnavailable"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null verification_run_unavailable_reason_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ reason -> reason)
+      ]
+
+let verification_run_result_typ :
+    (ctx, [ `VerificationRunResult ]) Schema.abstract_typ =
+  Schema.union "VerificationRunResult"
+
+let verification_run_unavailable_as_result =
+  Schema.add_type verification_run_result_typ verification_run_unavailable_typ
+
+let goal_verification_review_run_unavailable_typ =
+  Schema.obj "GoalVerificationReviewRunUnavailable"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null verification_run_unavailable_reason_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ reason -> reason)
+      ]
+
+let goal_verification_review_run_result_typ :
+    (ctx, [ `GoalVerificationReviewRunResult ]) Schema.abstract_typ =
+  Schema.union "GoalVerificationReviewRunResult"
+
+let goal_verification_review_run_unavailable_as_result =
+  Schema.add_type goal_verification_review_run_result_typ
+    goal_verification_review_run_unavailable_typ
 
 type reported_measurement = {
   rm_measurement : Goal_measurement.t;
@@ -2081,27 +2109,46 @@ let measurement_as_not_recorded =
                criterion_revision)
          ])
 
+let goal_measurement_unavailable_reason_typ =
+  Schema.enum "GoalMeasurementUnavailableReason"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (goal_measurement_unavailable_reason_name v)
+             ~value:v)
+         all_of_goal_measurement_unavailable_reason)
+
 let measurement_as_unavailable =
   Schema.add_type goal_measurement_typ
     (Schema.obj "GoalMeasurementUnavailable"
        ~fields:
          [ Schema.field "reason"
+             ~typ:(Schema.non_null goal_measurement_unavailable_reason_typ)
+             ~args:Arg.[]
+             ~resolve:(fun _ (u : goal_measurement_unavailable_view) ->
+               u.reason)
+         ; Schema.field "detail"
              ~typ:(Schema.non_null Schema.string)
              ~args:Arg.[]
-             ~resolve:(fun _ (reason : string) -> reason)
+             ~resolve:(fun _ (u : goal_measurement_unavailable_view) ->
+               u.detail)
          ])
 
 (* The latest measurement under the Goal's current criterion revision. *)
 let goal_measurement_of lookup (g : Goal_store.goal) =
   match Goal_measurement.latest_for_goal lookup g with
-  | Error reason -> measurement_as_unavailable reason
+  | Error detail ->
+      measurement_as_unavailable
+        { reason = Gmur_source_unavailable; detail }
   | Ok None -> measurement_as_not_recorded g.criterion_revision
   | Ok (Some measurement) -> (
       match classify_evidence_reference measurement.Goal_measurement.evidence with
       | Ok evidence ->
           measurement_as_reported
             { rm_measurement = measurement; rm_evidence = evidence }
-      | Error reason -> measurement_as_unavailable reason)
+      | Error detail ->
+          measurement_as_unavailable
+            { reason = Gmur_evidence_unresolvable; detail })
 
 (* ------------------------------------------------------------------------- *)
 (* Relay Cursor Connections (https://relay.dev/graphql/connections.htm)      *)
@@ -2354,7 +2401,7 @@ let verification_outcome_not_reviewed_typ =
   Schema.obj "VerificationOutcomeNotReviewed"
     ~fields:
       [ Schema.field "gate"
-          ~typ:(Schema.non_null Schema.string)
+          ~typ:(Schema.non_null harness_evaluation_gate_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (gate, _detail) -> gate)
       ; Schema.field "detail"
@@ -2420,24 +2467,27 @@ let vo_as_superseded =
   Schema.add_type verification_outcome_typ verification_outcome_superseded_typ
 
 let wrap_verification_outcome = function
-  | Verification_run_registry.Approved { reason } -> vo_as_approved reason
-  | Verification_run_registry.Rejected { reason } -> vo_as_rejected reason
+  | Verification_run_registry.Approved { reason } -> Ok (vo_as_approved reason)
+  | Verification_run_registry.Rejected { reason } -> Ok (vo_as_rejected reason)
   | Verification_run_registry.Infrastructure_unavailable { stage; detail } ->
-      vo_as_infrastructure_unavailable
-        (verification_infrastructure_stage_of stage, detail)
-  | Verification_run_registry.Not_reviewed { gate; detail } ->
-      vo_as_not_reviewed (gate, detail)
+      Ok
+        (vo_as_infrastructure_unavailable
+           (verification_infrastructure_stage_of stage, detail))
+  | Verification_run_registry.Not_reviewed { gate; detail } -> (
+      match harness_evaluation_gate_of_stored_string gate with
+      | Error detail -> Error detail
+      | Ok gate -> Ok (vo_as_not_reviewed (gate, detail)))
   | Verification_run_registry.Commit_failed { detail } ->
-      vo_as_commit_failed detail
+      Ok (vo_as_commit_failed detail)
   | Verification_run_registry.Execution_pending { detail } ->
-      vo_as_execution_pending detail
+      Ok (vo_as_execution_pending detail)
   | Verification_run_registry.Execution_repair_required { detail } ->
-      vo_as_execution_repair_required detail
-  | Verification_run_registry.Raised { detail } -> vo_as_raised detail
+      Ok (vo_as_execution_repair_required detail)
+  | Verification_run_registry.Raised { detail } -> Ok (vo_as_raised detail)
   | Verification_run_registry.Review_cancelled { detail } ->
-      vo_as_review_cancelled detail
+      Ok (vo_as_review_cancelled detail)
   | Verification_run_registry.Superseded_by { authority } ->
-      vo_as_superseded authority
+      Ok (vo_as_superseded authority)
 
 let verification_run_running_typ =
   Schema.obj "VerificationRunRunning"
@@ -2451,7 +2501,7 @@ let verification_run_running_typ =
 let verification_run_completed_typ =
   Schema.obj "VerificationRunCompleted"
     ~fields:
-      [ Schema.field "outcome"
+      [ Schema.io_field "outcome"
           ~typ:(Schema.non_null verification_outcome_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (c : verification_run_completed_view) ->
@@ -2876,6 +2926,11 @@ type entity_graph_types = {
     (ctx, Verification_run_registry.run option) Schema.typ;
   eg_goal_verification_review_run_typ :
     (ctx, Goal_verification_run_registry.run option) Schema.typ;
+  eg_verification_run_result_typ :
+    (ctx, [ `VerificationRunResult ]) Schema.abstract_typ;
+  wrap_verification_run_result :
+    Verification_run_registry.run option ->
+    (ctx, [ `VerificationRunResult ]) Schema.abstract_value;
 }
 
 type task_rejection_delivery =
@@ -2938,7 +2993,7 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun _ (v : task_awaiting_verification_view) ->
                   v.tav_verification_id)
             ; Schema.io_field "verificationRun"
-                ~typ:self.eg_verification_run_typ
+                ~typ:(Schema.non_null self.eg_verification_run_result_typ)
                 ~args:Arg.[]
                 ~resolve:(fun info (v : task_awaiting_verification_view) ->
                   match
@@ -2951,7 +3006,10 @@ let entity_graph : entity_graph_types =
                        | Error msg -> Error msg
                        | Ok () ->
                            let vr = load_verification_runs_memoized live in
-                           Ok (StringMap.find_opt v.tav_verification_id vr.mvr_by_id)))
+                           Ok
+                             (self.wrap_verification_run_result
+                                (StringMap.find_opt v.tav_verification_id
+                                   vr.mvr_by_id))))
             ])
       in
       let lifecycle_as_awaiting_verification =
@@ -3212,6 +3270,15 @@ let entity_graph : entity_graph_types =
                                 Ok (StringMap.find_opt r.goal_id mg.mg_by_id))))
             ])
       in
+      let goal_verification_review_run_as_result =
+        Schema.add_type goal_verification_review_run_result_typ
+          eg_goal_verification_review_run_typ
+      in
+      let wrap_goal_verification_review_run_result = function
+        | Some run -> goal_verification_review_run_as_result run
+        | None ->
+            goal_verification_review_run_unavailable_as_result Vru_absent
+      in
       let goal_verification_review_run_connection_typ =
         make_connection_typ ~prefix:"GoalVerificationReviewRun"
           ~total_count_doc:goal_verification_review_run_total_count_doc
@@ -3236,11 +3303,10 @@ let entity_graph : entity_graph_types =
             ; Schema.io_field "verificationRun"
                 ~doc:
                   "The review run that produced this verdict, while the \
-                   verification-run registry holds it. Null once the \
-                   registry's retention has dropped the run. After a restart \
-                   it is also null for a run that was still running, until \
-                   the verifier publishes the run again."
-                ~typ:eg_goal_verification_review_run_typ
+                   verification-run registry holds it, as an unavailable \
+                   member once retention has dropped the run or, after a \
+                   restart, until the verifier publishes it again."
+                ~typ:(Schema.non_null goal_verification_review_run_result_typ)
                 ~args:Arg.[]
                 ~resolve:(fun info (v : Goal_verification.verdict) ->
                   match
@@ -3253,8 +3319,9 @@ let entity_graph : entity_graph_types =
                        | Error msg -> Error msg
                        | Ok () ->
                            Ok
-                             (retained_review_run live
-                                ~run_id:v.verification_run_id)))
+                             (wrap_goal_verification_review_run_result
+                                (retained_review_run live
+                                   ~run_id:v.verification_run_id))))
             ; Schema.field "authorityKind"
                 ~typ:(Schema.non_null completion_authority_kind_typ)
                 ~args:Arg.[]
@@ -3270,9 +3337,11 @@ let entity_graph : entity_graph_types =
                   | Masc_domain.System_llm_agent { agent_run_id } -> agent_run_id
                   | Masc_domain.Human_operator { operator_id } -> operator_id)
             ; Schema.field "evidence"
-                ~typ:(Schema.non_null Schema.string)
+                ~typ:(Schema.non_null evidence_reference_typ)
                 ~args:Arg.[]
-                ~resolve:(fun _ (v : Goal_verification.verdict) -> v.evidence)
+                ~resolve:(fun _ (v : Goal_verification.verdict) ->
+                  wrap_evidence_reference
+                    (evidence_reference_or_unresolvable v.evidence))
             ; Schema.field "recordedAt"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
@@ -3289,7 +3358,8 @@ let entity_graph : entity_graph_types =
             ; Schema.field "timing"
                 ~typ:goal_confirmation_timing_typ
                 ~args:Arg.[]
-                ~resolve:(fun _ (p : proof_proven_view) -> p.timing)
+                ~resolve:(fun _ (p : proof_proven_view) ->
+              Option.map timing_as_goal_confirmation_timing p.timing)
             ]
       in
       let goal_proof_refuted_typ =
@@ -3300,7 +3370,7 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun _ (p : proof_refuted_view) -> p.verdict)
             ; Schema.field "reason"
-                ~typ:(Schema.non_null Schema.string)
+                ~typ:Schema.string
                 ~args:Arg.[]
                 ~resolve:(fun _ (p : proof_refuted_view) -> p.reason)
             ]
@@ -3323,17 +3393,46 @@ let entity_graph : entity_graph_types =
             ; Schema.field "timing"
                 ~typ:goal_confirmation_timing_typ
                 ~args:Arg.[]
-                ~resolve:(fun _ (p : human_confirmed_view) -> p.timing)
+                ~resolve:(fun _ (p : human_confirmed_view) ->
+              Option.map timing_as_goal_confirmation_timing p.timing)
+            ]
+      in
+      let goal_historical_proof_proven_typ =
+        Schema.obj "GoalHistoricalProofProven"
+          ~fields:
+            [ Schema.field "verdict"
+                ~typ:(Schema.non_null goal_proof_verdict_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : proof_proven_view) -> p.verdict)
+            ]
+      in
+      let goal_historical_human_confirmed_typ =
+        Schema.obj "GoalHistoricalHumanConfirmed"
+          ~fields:
+            [ Schema.field "verdict"
+                ~typ:(Schema.non_null goal_proof_verdict_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : human_confirmed_view) -> p.verdict)
+            ; Schema.field "operatorId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : human_confirmed_view) -> p.operator_id)
+            ; Schema.field "confirmedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : human_confirmed_view) -> p.confirmed_at)
             ]
       in
       let hist_as_proven =
-        Schema.add_type goal_historical_completion_typ goal_proof_proven_typ
+        Schema.add_type goal_historical_completion_typ
+          goal_historical_proof_proven_typ
       in
       let hist_as_refuted =
         Schema.add_type goal_historical_completion_typ goal_proof_refuted_typ
       in
       let hist_as_confirmed =
-        Schema.add_type goal_historical_completion_typ goal_human_confirmed_typ
+        Schema.add_type goal_historical_completion_typ
+          goal_historical_human_confirmed_typ
       in
       let wrap_historical_completion = function
         | Goal_verification.Completion_idle -> None
@@ -3344,8 +3443,8 @@ let entity_graph : entity_graph_types =
         | Goal_verification.Proof_refuted verdict ->
             let reason =
               match verdict.outcome with
-              | Goal_verification.Refuted { reason } -> reason
-              | Goal_verification.Proven -> ""
+              | Goal_verification.Refuted { reason } -> Some reason
+              | Goal_verification.Proven -> None
             in
             Some (hist_as_refuted { verdict; reason })
         | Goal_verification.Human_confirmed (verdict, confirmation) ->
@@ -3394,8 +3493,8 @@ let entity_graph : entity_graph_types =
              | Goal_verification.Proof_refuted verdict ->
                  let reason =
                    match verdict.outcome with
-                   | Goal_verification.Refuted { reason } -> reason
-                   | Goal_verification.Proven -> ""
+                   | Goal_verification.Refuted { reason } -> Some reason
+                   | Goal_verification.Proven -> None
                  in
                  comp_as_refuted { verdict; reason }
              | Goal_verification.Human_confirmed (verdict, confirmation) ->
@@ -3410,11 +3509,7 @@ let entity_graph : entity_graph_types =
       let goal_verification_record_typ =
         Schema.obj "GoalVerificationRecord"
           ~fields:
-            [ Schema.field "goalId"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _ (v : verification_record_view) -> v.record.goal_id)
-            ; Schema.field "updatedAt"
+            [ Schema.field "updatedAt"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
                 ~resolve:(fun _ (v : verification_record_view) -> v.record.updated_at)
@@ -3513,14 +3608,6 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun info (g : Goal_store.goal) ->
                   let live = require_live info.ctx in
                   goal_measurement_of (Lazy.force live.measurement_lookup) g)
-            ; Schema.io_field "linkedTaskCount"
-                ~typ:(Schema.non_null Schema.int)
-                ~args:Arg.[]
-                ~resolve:(fun info (g : Goal_store.goal) ->
-                  let live = require_live info.ctx in
-                  Result.map
-                    (fun table -> (links_for_goal table g.id).summary.total)
-                    (Lazy.force live.goal_links_lookup))
             ; Schema.io_field "linkedTaskSummary"
                 ~typ:(Schema.non_null goal_linked_task_summary_typ)
                 ~args:Arg.[]
@@ -3528,16 +3615,6 @@ let entity_graph : entity_graph_types =
                   let live = require_live info.ctx in
                   Result.map
                     (fun table -> (links_for_goal table g.id).summary)
-                    (Lazy.force live.goal_links_lookup))
-            ; Schema.io_field "linkedTasks"
-                ~typ:
-                  (Schema.non_null
-                     (Schema.list (Schema.non_null goal_linked_task_typ)))
-                ~args:Arg.[]
-                ~resolve:(fun info (g : Goal_store.goal) ->
-                  let live = require_live info.ctx in
-                  Result.map
-                    (fun table -> (links_for_goal table g.id).linked_task_views)
                     (Lazy.force live.goal_links_lookup))
             ; Schema.io_field "pendingApprovalCount"
                 ~typ:(Schema.non_null Schema.int)
@@ -3567,7 +3644,8 @@ let entity_graph : entity_graph_types =
                     (fun lookup ->
                       match lookup g with
                       | Activity_observed obs -> activity_as_observed obs
-                      | Activity_unavailable -> activity_as_unavailable ())
+                      | Activity_unavailable detail ->
+                          activity_as_unavailable detail)
                     (Lazy.force live.goal_activity_lookup))
             ; Schema.io_field "tasks"
                 ~typ:
@@ -3683,12 +3761,13 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun _ (r : Verification_run_registry.run) ->
                   r.producer)
-            ; Schema.field "authorityKind"
-                ~typ:(Schema.non_null Schema.string)
+            ; Schema.io_field "authorityKind"
+                ~typ:(Schema.non_null completion_authority_kind_typ)
                 ~args:Arg.[]
                 ~resolve:(fun _ (r : Verification_run_registry.run) ->
-                  Verification_run_registry.authority_kind_to_string
-                    r.authority_kind)
+                  authority_kind_of_stored_string
+                    (Verification_run_registry.authority_kind_to_string
+                       r.authority_kind))
             ; Schema.field "authorityActor"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
@@ -3732,12 +3811,21 @@ let entity_graph : entity_graph_types =
                              (load_tasks_memoized live)))
             ])
       in
+      let verification_run_as_result =
+        Schema.add_type verification_run_result_typ eg_verification_run_typ
+      in
+      let wrap_verification_run_result = function
+        | Some run -> verification_run_as_result run
+        | None -> verification_run_unavailable_as_result Vru_absent
+      in
       {
         eg_goal_typ;
         eg_task_typ;
         eg_task_connection_typ;
         eg_verification_run_typ;
         eg_goal_verification_review_run_typ;
+        eg_verification_run_result_typ = verification_run_result_typ;
+        wrap_verification_run_result;
       })
 
 let goal_typ = entity_graph.eg_goal_typ
@@ -3930,11 +4018,6 @@ let approval_queue_unavailable_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (err : Keeper_approval_queue_result.storage_error) ->
             Keeper_approval_queue_result.storage_error_to_string err)
-      ; Schema.field "severity"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_ : Keeper_approval_queue_result.storage_error) ->
-            Keeper_approval_queue_result.approval_queue_unavailable_severity)
       ]
 
 let goal_task_links_unavailable_typ =
@@ -3969,14 +4052,6 @@ let goals_snapshot_typ =
           ~typ:(Schema.non_null goal_rollup_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (s : goals_snapshot) -> s.rollup)
-      ; Schema.field "linkedTasksTotal"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : goals_snapshot) -> s.linked_tasks_total)
-      ; Schema.field "linkedTasksDone"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : goals_snapshot) -> s.linked_tasks_done)
       ]
 
 let goals_result_typ : (ctx, [ `GoalsResult ]) Schema.abstract_typ =
@@ -4002,6 +4077,11 @@ let keeper_group_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (g : keeper_group_row) ->
             keeper_group_node_id g.group_name)
+      ; Schema.field "groupId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : keeper_group_row) ->
+            keeper_group_domain_id g.group_name)
       ; Schema.field "name"
           ~typ:Schema.string
           ~args:Arg.[]
@@ -4027,6 +4107,25 @@ let keeper_groups_snapshot_typ =
           ~resolve:(fun _ (s : keeper_groups_snapshot) ->
             s.configured_keeper_names)
       ]
+
+let keeper_groups_unavailable_typ =
+  Schema.obj "KeeperGroupsUnavailable"
+    ~fields:
+      [ Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (detail : string) -> detail)
+      ]
+
+let keeper_groups_result_typ :
+    (ctx, [ `KeeperGroupsResult ]) Schema.abstract_typ =
+  Schema.union "KeeperGroupsResult"
+
+let keeper_groups_as_snapshot =
+  Schema.add_type keeper_groups_result_typ keeper_groups_snapshot_typ
+
+let keeper_groups_as_unavailable =
+  Schema.add_type keeper_groups_result_typ keeper_groups_unavailable_typ
 
 (* ------------------------------------------------------------------------- *)
 (* Verification runs & Goal verification runs                                *)
@@ -4077,6 +4176,25 @@ let verification_runs_snapshot_typ =
           ~items:(fun (s : verification_runs_snapshot) -> s.vr_runs)
       ]
 
+let verification_runs_unavailable_typ =
+  Schema.obj "VerificationRunsUnavailable"
+    ~fields:
+      [ Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (detail : string) -> detail)
+      ]
+
+let verification_runs_result_typ :
+    (ctx, [ `VerificationRunsResult ]) Schema.abstract_typ =
+  Schema.union "VerificationRunsResult"
+
+let verification_runs_as_snapshot =
+  Schema.add_type verification_runs_result_typ verification_runs_snapshot_typ
+
+let verification_runs_as_unavailable =
+  Schema.add_type verification_runs_result_typ verification_runs_unavailable_typ
+
 let tasks_snapshot_typ =
   Schema.obj "TasksSnapshot"
     ~fields:
@@ -4084,10 +4202,6 @@ let tasks_snapshot_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (s : tasks_snapshot) -> s.ts_generated_at)
-      ; Schema.field "tasks"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null task_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : tasks_snapshot) -> s.ts_tasks)
       ; Schema.field "currentTasks"
           ~doc:
             "The tasks a screen lists: those that have not ended, in backlog \
@@ -5548,7 +5662,7 @@ type harness_calibration_stats = {
   hcs_labeled_count : int;
   hcs_false_positive_count : int;
   hcs_false_negative_count : int;
-  hcs_agreement_rate : float;
+  hcs_agreement_rate : float option;
   hcs_fallback_count : int;
   hcs_verdicts_with_generator_runtime : int;
   hcs_distinct_runtime_count : int;
@@ -5562,12 +5676,7 @@ type harness_health_overview = {
   hho_evaluator_status : harness_rail_status;
   hho_last_signal_at : float option;
   hho_stale_at : float option;
-  hho_evaluator_last_event_at : float option;
-  hho_fallback_ratio : float;
-  hho_distinct_runtime_rate : float option;
-  hho_distinct_runtime_count : int;
-  hho_verdicts_with_generator_runtime : int;
-  hho_model_identity_observation : harness_model_identity_observation;
+  hho_fallback_ratio : float option;
 }
 
 type harness_verdict_row = {
@@ -5838,8 +5947,8 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
   in
   let labeled_total = false_pos + false_neg + agree in
   let agreement_rate =
-    if labeled_total = 0 then 0.0
-    else float_of_int agree /. float_of_int labeled_total
+    if labeled_total = 0 then None
+    else Some (float_of_int agree /. float_of_int labeled_total)
   in
   let distinct_runtime_rate =
     if verdicts_with_generator = 0 then None
@@ -5996,14 +6105,8 @@ let load_harness_health_snapshot ?since ?until ~base_path () :
         Option.map
           (fun ts -> ts +. harness_evaluator_stale_after_s)
           verdict_last;
-      hho_evaluator_last_event_at = verdict_last;
-      hho_fallback_ratio = fallback_ratio;
-      hho_distinct_runtime_rate = calibration.hcs_distinct_runtime_rate;
-      hho_distinct_runtime_count = calibration.hcs_distinct_runtime_count;
-      hho_verdicts_with_generator_runtime =
-        calibration.hcs_verdicts_with_generator_runtime;
-      hho_model_identity_observation =
-        calibration.hcs_model_identity_observation;
+      hho_fallback_ratio =
+        (if calibration.hcs_total_verdicts = 0 then None else Some fallback_ratio);
     }
   in
   let recent_verdicts =
@@ -6041,13 +6144,6 @@ let harness_rail_status_typ =
       (List.map
          (fun v -> Schema.enum_value (harness_rail_status_name v) ~value:v)
          all_of_harness_rail_status)
-
-let harness_evaluation_gate_typ =
-  Schema.enum "HarnessEvaluationGate"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (harness_evaluation_gate_name v) ~value:v)
-         all_of_harness_evaluation_gate)
 
 let harness_verdict_decision_typ =
   Schema.enum "HarnessVerdictDecision"
@@ -6164,7 +6260,7 @@ let harness_calibration_stats_typ =
           ~resolve:(fun _ (c : harness_calibration_stats) ->
             c.hcs_false_negative_count)
       ; Schema.field "agreementRate"
-          ~typ:(Schema.non_null Schema.float)
+          ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (c : harness_calibration_stats) ->
             c.hcs_agreement_rate)
@@ -6221,35 +6317,10 @@ let harness_health_overview_typ =
           ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (o : harness_health_overview) -> o.hho_stale_at)
-      ; Schema.field "evaluatorLastEventAt"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) ->
-            o.hho_evaluator_last_event_at)
       ; Schema.field "fallbackRatio"
-          ~typ:(Schema.non_null Schema.float)
+          ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (o : harness_health_overview) -> o.hho_fallback_ratio)
-      ; Schema.field "distinctRuntimeRate"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) ->
-            o.hho_distinct_runtime_rate)
-      ; Schema.field "distinctRuntimeCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) ->
-            o.hho_distinct_runtime_count)
-      ; Schema.field "verdictsWithGeneratorRuntime"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) ->
-            o.hho_verdicts_with_generator_runtime)
-      ; Schema.field "modelIdentityObservation"
-          ~typ:(Schema.non_null harness_model_identity_observation_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) ->
-            o.hho_model_identity_observation)
       ]
 
 let harness_verdict_row_typ =
@@ -6589,14 +6660,7 @@ let schema : ctx Schema.schema =
                       | Error detail ->
                           Ok
                             (goals_as_task_links_unavailable { detail; goals })
-                      | Ok table ->
-                          let linked_tasks_total, linked_tasks_done =
-                            List.fold_left
-                              (fun (tot, dn) (g : Goal_store.goal) ->
-                                let s = (links_for_goal table g.id).summary in
-                                (tot + s.total, dn + s.done_count))
-                              (0, 0) goals
-                          in
+                      | Ok _table ->
                           Ok
                             (goals_as_snapshot
                                {
@@ -6605,20 +6669,26 @@ let schema : ctx Schema.schema =
                                  pending_approvals_total =
                                    List.length pending_approvals;
                                  rollup = Goal_store.compute_rollup goals;
-                                 linked_tasks_total;
-                                 linked_tasks_done;
                                })))))
     ; Schema.io_field "keeperGroups"
-        ~typ:(Schema.non_null keeper_groups_snapshot_typ)
+        ~typ:(Schema.non_null keeper_groups_result_typ)
         ~args:Arg.[]
         ~resolve:(fun info () ->
           match
             authorize_entry info.ctx ~parent:"Query" ~field:"keeperGroups"
           with
           | Error msg -> Error msg
-          | Ok live -> Ok (load_keeper_groups_memoized live).mkg_snapshot)
+          | Ok live ->
+              (match
+                 (try
+                    Ok (load_keeper_groups_memoized live).mkg_snapshot
+                  with exn -> Error (Printexc.to_string exn))
+               with
+               | Ok snapshot -> Ok (keeper_groups_as_snapshot snapshot)
+               | Error detail ->
+                   Ok (keeper_groups_as_unavailable detail)))
     ; Schema.io_field "verificationRuns"
-        ~typ:(Schema.non_null verification_runs_snapshot_typ)
+        ~typ:(Schema.non_null verification_runs_result_typ)
         ~args:Arg.[]
         ~resolve:(fun info () ->
           match
@@ -6626,11 +6696,19 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok live ->
-              Ok
-                {
-                  vr_generated_at = Masc_domain.now_iso ();
-                  vr_runs = (load_verification_runs_memoized live).mvr_runs;
-                })
+              (match
+                 (try
+                    Ok
+                      {
+                        vr_generated_at = Masc_domain.now_iso ();
+                        vr_runs =
+                          (load_verification_runs_memoized live).mvr_runs;
+                      }
+                  with exn -> Error (Printexc.to_string exn))
+               with
+               | Ok snapshot -> Ok (verification_runs_as_snapshot snapshot)
+               | Error detail ->
+                   Ok (verification_runs_as_unavailable detail)))
     ; Schema.io_field "goalVerificationRuns"
         ~typ:(Schema.non_null goal_verification_runs_snapshot_typ)
         ~args:Arg.[]

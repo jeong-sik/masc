@@ -63,9 +63,10 @@ function verdict(goalId: string, run: Fixture | null): Fixture {
   return {
     requestId: `vr-${goalId}`,
     verificationRunId: `vrun-${goalId}`,
-    verificationRun: run,
+    verificationRun:
+      run ?? { __typename: 'GoalVerificationReviewRunUnavailable', reason: 'ABSENT' },
     actor: 'verifier-a',
-    evidence: 'All rows counted',
+    evidence: { __typename: 'EvidenceUnresolvable', reference: 'All rows counted' },
     recordedAt: '2026-12-08T01:30:00Z',
     criterion,
   }
@@ -99,10 +100,14 @@ function goal(id: string, parts: { readonly verification?: Fixture }): Fixture {
       goalId: id,
       completion: { __typename: 'GoalCompletionIdle', idle: true },
     },
-    linkedTaskCount: 0,
-    linkedTasks: [],
+    linkedTaskSummary: { total: 0 },
+    tasks: [],
     pendingApprovalCount: 0,
-    activity: { __typename: 'GoalActivityUnavailable', unavailable: true },
+    activity: {
+      __typename: 'GoalActivityUnavailable',
+      unavailable: true,
+      detail: 'No timestamp candidate parsed for this goal',
+    },
     measurement: { __typename: 'GoalMeasurementNotRecorded', criterionRevision: revision },
   }
 }
@@ -146,13 +151,21 @@ async function flushUi(rounds = 6): Promise<void> {
 async function renderGoals(goals: readonly Fixture[], goalId: string, answers: RunAnswers = {}) {
   const graphqlCalls: GraphqlCall[] = []
   let goalsAnswer = goals
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     if (url.startsWith('/graphql')) {
       const params = new URL(url, 'http://dashboard.test').searchParams
-      const operationName = params.get('operationName')
+      const fromBody =
+        typeof init?.body === 'string'
+          ? (JSON.parse(init.body) as { operationName?: unknown; variables?: unknown })
+          : null
+      const operationName =
+        typeof fromBody?.operationName === 'string'
+          ? fromBody.operationName
+          : params.get('operationName')
       const rawVariables = params.get('variables')
-      const variables: unknown = rawVariables === null ? {} : JSON.parse(rawVariables)
+      const variables: unknown =
+        fromBody?.variables ?? (rawVariables === null ? {} : JSON.parse(rawVariables))
       graphqlCalls.push({ operationName, variables })
       if (operationName === 'GoalsTabGoalsQuery') {
         return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals: goalsAnswer } } })
@@ -301,7 +314,7 @@ describe('Goals tab: a verdict reaches its run, and a Goal pages through its own
         goalId: 'g',
         completion: {
           __typename: 'GoalStaleCriterion',
-          historicalCompletion: { __typename: 'GoalProofProven', verdict: verdict('g', run) },
+          historicalCompletion: { __typename: 'GoalHistoricalProofProven', verdict: verdict('g', run) },
         },
       },
     })], 'g')

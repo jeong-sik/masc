@@ -1709,6 +1709,7 @@ candidates = ["safe.model"]
         return jsonResponse({
           data: {
             keeperGroups: {
+              __typename: 'KeeperGroupsSnapshot',
               configuredKeeperNames: ['e-masc-the-leader', 'sangsu', 'code-reviewer-sister'],
               groups: [
                 { name: 'core', keepers: ['e-masc-the-leader', 'sangsu'] },

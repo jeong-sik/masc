@@ -7869,7 +7869,13 @@ let decode_verification_runs json =
     | Yojson.Json_error msg ->
         Error ("verificationRuns GraphQL JSON error: " ^ msg)
   in
-  let snap = root.Verification_runs_graphql_t.verification_runs in
+  let snap =
+    match root.Verification_runs_graphql_t.verification_runs with
+    | Verification_runs_graphql_t.VerificationRunsSnapshot snap -> Ok snap
+    | Verification_runs_graphql_t.VerificationRunsUnavailable { detail } ->
+        Error ("verificationRuns unavailable: " ^ detail)
+  in
+  let* snap = snap in
   let* runs =
     List.fold_left
       (fun acc row ->

@@ -164,6 +164,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
         return jsonResponse({
           data: {
             keeperGroups: {
+              __typename: 'KeeperGroupsSnapshot',
               groups: [
                 { id: 'S2VlcGVyR3JvdXA6bmFtZWQ6R2VuZXJhbA==', name: 'General', keepers: ['k-general'] },
                 { id: 'S2VlcGVyR3JvdXA6bmFtZWQ6YWxwaGE=', name: 'alpha', keepers: ['k-a1', 'k-a2'] },
@@ -423,14 +424,15 @@ describe('Relay schema, artifacts, and transport contract', () => {
       expect(view.container.textContent).toContain('Relay Degraded Goal')
       expect(view.container.textContent).toContain('연결된 태스크 목록을 모두 확인하지 못했습니다.')
     })
-    const gqlCalls = fetched.filter((call) => call.url.startsWith('/graphql?query='))
+    // The goals query outgrew the GET URL budget, so the transport falls
+    // back to POST; the property under test is one request, not the method.
+    const gqlCalls = fetched.filter((call) => call.url.startsWith('/graphql'))
     expect(gqlCalls).toHaveLength(1)
-    expect(gqlCalls[0]?.method).toBe('GET')
     const allowedPrefixes = [
       '/api/v1/goals/confirmation',
       '/api/v1/published-artifacts',
       '/api/v1/verification/requests',
-      '/graphql?query=',
+      '/graphql',
     ]
     expect(
       fetched

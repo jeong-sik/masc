@@ -8,7 +8,6 @@ enum AgentStatus {
 type ApprovalQueueUnavailable {
   title: String!
   operatorDetail: String!
-  severity: String!
 }
 
 enum CompletionAuthorityKind {
@@ -97,11 +96,16 @@ type EvidenceNote {
   text: String!
 }
 
-union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceFusionRun | EvidenceNote | EvidenceTask
+union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceFusionRun | EvidenceNote | EvidenceTask | EvidenceUnresolvable
 
 type EvidenceTask {
   reference: String!
   taskId: String!
+}
+
+type EvidenceUnresolvable {
+  reference: String!
+  text: String!
 }
 
 union GenerateLaneCoverResult = GenerateLaneCoverSuccess | LaneCoverGeneratorUnavailable | LaneCoverValidationFailure
@@ -128,9 +132,7 @@ type Goal implements Node {
   criterionReview: GoalCriterionReview!
   verification: GoalVerificationResult!
   measurement: GoalMeasurement!
-  linkedTaskCount: Int!
   linkedTaskSummary: GoalLinkedTaskSummary!
-  linkedTasks: [GoalLinkedTask!]!
   pendingApprovalCount: Int!
   linkedKeeperNames: [String!]!
   activity: GoalActivity!
@@ -159,6 +161,7 @@ enum GoalActivitySource {
 
 type GoalActivityUnavailable {
   unavailable: Boolean!
+  detail: String!
 }
 
 type GoalCompletionIdle {
@@ -167,17 +170,17 @@ type GoalCompletionIdle {
 
 union GoalCompletionState = GoalCompletionIdle | GoalHumanConfirmed | GoalProofPending | GoalProofProven | GoalProofRefuted | GoalStaleCriterion
 
-enum GoalConfirmationStage {
-  AWAITING_OPERATOR
-  CONFIRMED
-}
-
-type GoalConfirmationTiming {
-  stage: GoalConfirmationStage!
+type GoalConfirmationAwaitingTiming {
   creationToProofSeconds: Float
-  proofToConfirmationSeconds: Float
   provenAt: String
 }
+
+type GoalConfirmationCompletedTiming {
+  creationToProofSeconds: Float
+  proofToConfirmationSeconds: Float
+}
+
+union GoalConfirmationTiming = GoalConfirmationAwaitingTiming | GoalConfirmationCompletedTiming
 
 type GoalCountMeasure {
   noun: String!
@@ -226,21 +229,23 @@ enum GoalEvaluatedVerdictDecision {
   REJECTED
 }
 
-union GoalHistoricalCompletion = GoalHumanConfirmed | GoalProofPending | GoalProofProven | GoalProofRefuted
+union GoalHistoricalCompletion = GoalHistoricalHumanConfirmed | GoalHistoricalProofProven | GoalProofPending | GoalProofRefuted
+
+type GoalHistoricalHumanConfirmed {
+  verdict: GoalProofVerdict!
+  operatorId: String!
+  confirmedAt: String!
+}
+
+type GoalHistoricalProofProven {
+  verdict: GoalProofVerdict!
+}
 
 type GoalHumanConfirmed {
   verdict: GoalProofVerdict!
   operatorId: String!
   confirmedAt: String!
   timing: GoalConfirmationTiming
-}
-
-type GoalLinkedTask {
-  taskId: String!
-  title: String!
-  status: TaskStatusKind!
-  assignee: String
-  priority: Int!
 }
 
 type GoalLinkedTaskSummary {
@@ -276,7 +281,13 @@ type GoalMeasurementReported {
 }
 
 type GoalMeasurementUnavailable {
-  reason: String!
+  reason: GoalMeasurementUnavailableReason!
+  detail: String!
+}
+
+enum GoalMeasurementUnavailableReason {
+  SOURCE_UNAVAILABLE
+  EVIDENCE_UNRESOLVABLE
 }
 
 enum GoalMirrorStatusKind {
@@ -320,17 +331,17 @@ type GoalProofProven {
 
 type GoalProofRefuted {
   verdict: GoalProofVerdict!
-  reason: String!
+  reason: String
 }
 
 type GoalProofVerdict {
   requestId: String!
   criterion: GoalCriterion!
   verificationRunId: String!
-  verificationRun: GoalVerificationReviewRun
+  verificationRun: GoalVerificationReviewRunResult!
   authorityKind: CompletionAuthorityKind!
   actor: String!
-  evidence: String!
+  evidence: EvidenceReference!
   recordedAt: String!
 }
 
@@ -419,7 +430,6 @@ type GoalVerificationOutcomeSuperseded {
 }
 
 type GoalVerificationRecord {
-  goalId: String!
   updatedAt: String!
   completion: GoalCompletionState!
   submittedEvidenceCount: Int!
@@ -453,6 +463,12 @@ type GoalVerificationReviewRunConnection {
 type GoalVerificationReviewRunEdge {
   cursor: String!
   node: GoalVerificationReviewRun!
+}
+
+union GoalVerificationReviewRunResult = GoalVerificationReviewRun | GoalVerificationReviewRunUnavailable
+
+type GoalVerificationReviewRunUnavailable {
+  reason: VerificationRunUnavailableReason!
 }
 
 union GoalVerificationRow = GoalVerificationReviewRun | GoalVerificationScanSkipped
@@ -501,8 +517,6 @@ type GoalsSnapshot {
   goals: [Goal!]!
   pendingApprovalsTotal: Int!
   rollup: GoalRollup!
-  linkedTasksTotal: Int!
-  linkedTasksDone: Int!
 }
 
 type GroupHasMembers {
@@ -518,7 +532,7 @@ type HarnessCalibrationStats {
   labeledCount: Int!
   falsePositiveCount: Int!
   falseNegativeCount: Int!
-  agreementRate: Float!
+  agreementRate: Float
   fallbackCount: Int!
   verdictsWithGeneratorRuntime: Int!
   distinctRuntimeCount: Int!
@@ -543,12 +557,7 @@ type HarnessHealthOverview {
   evaluatorStatus: HarnessRailStatus!
   lastSignalAt: Float
   staleAt: Float
-  evaluatorLastEventAt: Float
-  fallbackRatio: Float!
-  distinctRuntimeRate: Float
-  distinctRuntimeCount: Int!
-  verdictsWithGeneratorRuntime: Int!
-  modelIdentityObservation: HarnessModelIdentityObservation!
+  fallbackRatio: Float
 }
 
 type HarnessHealthSnapshot {
@@ -614,6 +623,7 @@ type HarnessVerdictRow {
 
 type KeeperGroup implements Node {
   id: ID!
+  groupId: String!
   name: String
   keepers: [String!]!
 }
@@ -626,9 +636,15 @@ type KeeperGroupValidationFailure {
   reason: String!
 }
 
+union KeeperGroupsResult = KeeperGroupsSnapshot | KeeperGroupsUnavailable
+
 type KeeperGroupsSnapshot {
   groups: [KeeperGroup!]!
   configuredKeeperNames: [String!]!
+}
+
+type KeeperGroupsUnavailable {
+  detail: String!
 }
 
 type KeeperProfileNotFound {
@@ -1055,7 +1071,7 @@ type PatchbaySnapshot {
   availableAddons: [PatchbayAddonPort!]!
   outJacks: [PatchbayOutJack!]!
   goalThroughput: PatchbayGoalThroughput!
-  stateError: String
+  state: PatchbayStateRead!
   configuredKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
 }
@@ -1068,6 +1084,24 @@ type PatchbayStageBay {
   modules: [PatchbayPlacedModule!]!
 }
 
+type PatchbayStateAbsent {
+  absent: Boolean!
+}
+
+type PatchbayStateLoaded {
+  loaded: Boolean!
+}
+
+type PatchbayStateMalformed {
+  detail: String!
+}
+
+union PatchbayStateRead = PatchbayStateAbsent | PatchbayStateLoaded | PatchbayStateMalformed | PatchbayStateUnreadable
+
+type PatchbayStateUnreadable {
+  detail: String!
+}
+
 type PatchbaySwitchBranch {
   branch: String!
   whenFilter: String!
@@ -1078,9 +1112,33 @@ type PatchbayTemplate {
   patch: PatchbayPatch!
 }
 
+enum PatchbayToolCategory {
+  PLAN
+  OPERATOR
+  RUNTIME
+  RUN
+  AGENT
+  TASK
+  STATE
+  CONTROL
+  TIMELINE
+  SCHEDULE
+  CODE
+  MISC
+  WIKI
+  EXTERNAL
+  INLINE
+  KEEPER_TASK
+  GOAL
+  BOARD
+  KEEPER
+  MCP
+  TOOL
+}
+
 type PatchbayToolPort {
   toolName: String!
-  category: String!
+  category: PatchbayToolCategory!
   outPorts: [String!]!
   outJacks: [PatchbayOutJack!]!
 }
@@ -1132,8 +1190,8 @@ type Query {
   node(id: ID!): Node
   planning: PlanningResult!
   goals: GoalsResult!
-  keeperGroups: KeeperGroupsSnapshot!
-  verificationRuns: VerificationRunsSnapshot!
+  keeperGroups: KeeperGroupsResult!
+  verificationRuns: VerificationRunsResult!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
   runtimeObservables: RuntimeObservablesSnapshot!
   mcpClients: McpClientsSnapshot!
@@ -1314,7 +1372,7 @@ type TaskAwaitingVerification {
   startedAt: String!
   submittedAt: String!
   verificationId: String!
-  verificationRun: VerificationRun
+  verificationRun: VerificationRunResult!
 }
 
 type TaskBacklogCounts {
@@ -1416,15 +1474,6 @@ enum TaskRejectionDelivery {
   DELIVERED
 }
 
-enum TaskStatusKind {
-  TODO
-  CLAIMED
-  IN_PROGRESS
-  AWAITING_VERIFICATION
-  DONE
-  CANCELLED
-}
-
 type TaskTodo {
   todo: Boolean!
 }
@@ -1442,7 +1491,6 @@ union TasksResult = TasksBacklogUnavailable | TasksSnapshot
 
 type TasksSnapshot {
   generatedAt: String!
-  tasks: [Task!]!
   currentTasks: [Task!]!
   backlog: TaskBacklogCounts!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
@@ -1477,7 +1525,7 @@ type VerificationOutcomeInfrastructureUnavailable {
 }
 
 type VerificationOutcomeNotReviewed {
-  gate: String!
+  gate: HarnessEvaluationGate!
   detail: String!
 }
 
@@ -1502,7 +1550,7 @@ type VerificationRun implements Node {
   verificationId: String!
   taskId: String!
   producer: String!
-  authorityKind: String!
+  authorityKind: CompletionAuthorityKind!
   authorityActor: String!
   startedAt: Float!
   state: VerificationRunState!
@@ -1527,16 +1575,32 @@ type VerificationRunEdge {
   node: VerificationRun!
 }
 
+union VerificationRunResult = VerificationRun | VerificationRunUnavailable
+
 type VerificationRunRunning {
   running: Boolean!
 }
 
 union VerificationRunState = VerificationRunCompleted | VerificationRunRunning
 
+type VerificationRunUnavailable {
+  reason: VerificationRunUnavailableReason!
+}
+
+enum VerificationRunUnavailableReason {
+  ABSENT
+}
+
+union VerificationRunsResult = VerificationRunsSnapshot | VerificationRunsUnavailable
+
 type VerificationRunsSnapshot {
   generatedAt: String!
   runs: [VerificationRun!]!
   runsConnection(after: String, before: String, first: Int, last: Int): VerificationRunConnection!
+}
+
+type VerificationRunsUnavailable {
+  detail: String!
 }
 
 enum VerificationToolDisposition {

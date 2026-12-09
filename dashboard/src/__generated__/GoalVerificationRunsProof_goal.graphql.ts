@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c218f9619a0187d0458d156acee4a349>>
+ * @generated SignedSource<<0d5c1e10e83b946ae41870a2cad57ae9>>
  * @lightSyntaxTransform
  */
 
@@ -8,6 +8,7 @@
 // @ts-nocheck
 
 import { ReaderFragment } from 'relay-runtime';
+export type VerificationRunUnavailableReason = "ABSENT" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type GoalVerificationRunsProof_goal$data = {
   readonly verification: {
@@ -16,56 +17,116 @@ export type GoalVerificationRunsProof_goal$data = {
       readonly __typename: "GoalHumanConfirmed";
       readonly verdict: {
         readonly verificationRun: {
+          readonly __typename: "GoalVerificationReviewRun";
+          readonly GoalVerificationRunsRow_run: {
+            readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
+          } | null | undefined;
           readonly runId: string;
-          readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
-        } | null | undefined;
+        } | {
+          readonly __typename: "GoalVerificationReviewRunUnavailable";
+          readonly reason: VerificationRunUnavailableReason;
+        } | {
+          // This will never be '%other', but we need some
+          // value in case none of the concrete values match.
+          readonly __typename: "%other";
+        };
         readonly verificationRunId: string;
       };
     } | {
       readonly __typename: "GoalProofProven";
       readonly verdict: {
         readonly verificationRun: {
+          readonly __typename: "GoalVerificationReviewRun";
+          readonly GoalVerificationRunsRow_run: {
+            readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
+          } | null | undefined;
           readonly runId: string;
-          readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
-        } | null | undefined;
+        } | {
+          readonly __typename: "GoalVerificationReviewRunUnavailable";
+          readonly reason: VerificationRunUnavailableReason;
+        } | {
+          // This will never be '%other', but we need some
+          // value in case none of the concrete values match.
+          readonly __typename: "%other";
+        };
         readonly verificationRunId: string;
       };
     } | {
       readonly __typename: "GoalProofRefuted";
       readonly verdict: {
         readonly verificationRun: {
+          readonly __typename: "GoalVerificationReviewRun";
+          readonly GoalVerificationRunsRow_run: {
+            readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
+          } | null | undefined;
           readonly runId: string;
-          readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
-        } | null | undefined;
+        } | {
+          readonly __typename: "GoalVerificationReviewRunUnavailable";
+          readonly reason: VerificationRunUnavailableReason;
+        } | {
+          // This will never be '%other', but we need some
+          // value in case none of the concrete values match.
+          readonly __typename: "%other";
+        };
         readonly verificationRunId: string;
       };
     } | {
       readonly __typename: "GoalStaleCriterion";
       readonly historicalCompletion: {
-        readonly __typename: "GoalHumanConfirmed";
+        readonly __typename: "GoalHistoricalHumanConfirmed";
         readonly verdict: {
           readonly verificationRun: {
+            readonly __typename: "GoalVerificationReviewRun";
+            readonly GoalVerificationRunsRow_run: {
+              readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
+            } | null | undefined;
             readonly runId: string;
-            readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
-          } | null | undefined;
+          } | {
+            readonly __typename: "GoalVerificationReviewRunUnavailable";
+            readonly reason: VerificationRunUnavailableReason;
+          } | {
+            // This will never be '%other', but we need some
+            // value in case none of the concrete values match.
+            readonly __typename: "%other";
+          };
           readonly verificationRunId: string;
         };
       } | {
-        readonly __typename: "GoalProofProven";
+        readonly __typename: "GoalHistoricalProofProven";
         readonly verdict: {
           readonly verificationRun: {
+            readonly __typename: "GoalVerificationReviewRun";
+            readonly GoalVerificationRunsRow_run: {
+              readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
+            } | null | undefined;
             readonly runId: string;
-            readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
-          } | null | undefined;
+          } | {
+            readonly __typename: "GoalVerificationReviewRunUnavailable";
+            readonly reason: VerificationRunUnavailableReason;
+          } | {
+            // This will never be '%other', but we need some
+            // value in case none of the concrete values match.
+            readonly __typename: "%other";
+          };
           readonly verificationRunId: string;
         };
       } | {
         readonly __typename: "GoalProofRefuted";
         readonly verdict: {
           readonly verificationRun: {
+            readonly __typename: "GoalVerificationReviewRun";
+            readonly GoalVerificationRunsRow_run: {
+              readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
+            } | null | undefined;
             readonly runId: string;
-            readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
-          } | null | undefined;
+          } | {
+            readonly __typename: "GoalVerificationReviewRunUnavailable";
+            readonly reason: VerificationRunUnavailableReason;
+          } | {
+            // This will never be '%other', but we need some
+            // value in case none of the concrete values match.
+            readonly __typename: "%other";
+          };
           readonly verificationRunId: string;
         };
       } | {
@@ -117,22 +178,55 @@ v1 = [
       {
         "alias": null,
         "args": null,
-        "concreteType": "GoalVerificationReviewRun",
+        "concreteType": null,
         "kind": "LinkedField",
         "name": "verificationRun",
         "plural": false,
         "selections": [
+          (v0/*:: as any*/),
           {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "runId",
-            "storageKey": null
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "runId",
+                "storageKey": null
+              },
+              {
+                "fragment": {
+                  "kind": "InlineFragment",
+                  "selections": [
+                    {
+                      "args": null,
+                      "kind": "FragmentSpread",
+                      "name": "GoalVerificationRunsRow_run"
+                    }
+                  ],
+                  "type": "GoalVerificationReviewRun",
+                  "abstractKey": null
+                },
+                "kind": "AliasedInlineFragmentSpread",
+                "name": "GoalVerificationRunsRow_run"
+              }
+            ],
+            "type": "GoalVerificationReviewRun",
+            "abstractKey": null
           },
           {
-            "args": null,
-            "kind": "FragmentSpread",
-            "name": "GoalVerificationRunsRow_run"
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "reason",
+                "storageKey": null
+              }
+            ],
+            "type": "GoalVerificationReviewRunUnavailable",
+            "abstractKey": null
           }
         ],
         "storageKey": null
@@ -144,19 +238,7 @@ v1 = [
 v2 = {
   "kind": "InlineFragment",
   "selections": (v1/*:: as any*/),
-  "type": "GoalProofProven",
-  "abstractKey": null
-},
-v3 = {
-  "kind": "InlineFragment",
-  "selections": (v1/*:: as any*/),
   "type": "GoalProofRefuted",
-  "abstractKey": null
-},
-v4 = {
-  "kind": "InlineFragment",
-  "selections": (v1/*:: as any*/),
-  "type": "GoalHumanConfirmed",
   "abstractKey": null
 };
 return {
@@ -186,9 +268,19 @@ return {
               "plural": false,
               "selections": [
                 (v0/*:: as any*/),
+                {
+                  "kind": "InlineFragment",
+                  "selections": (v1/*:: as any*/),
+                  "type": "GoalProofProven",
+                  "abstractKey": null
+                },
                 (v2/*:: as any*/),
-                (v3/*:: as any*/),
-                (v4/*:: as any*/),
+                {
+                  "kind": "InlineFragment",
+                  "selections": (v1/*:: as any*/),
+                  "type": "GoalHumanConfirmed",
+                  "abstractKey": null
+                },
                 {
                   "kind": "InlineFragment",
                   "selections": [
@@ -201,9 +293,19 @@ return {
                       "plural": false,
                       "selections": [
                         (v0/*:: as any*/),
+                        {
+                          "kind": "InlineFragment",
+                          "selections": (v1/*:: as any*/),
+                          "type": "GoalHistoricalProofProven",
+                          "abstractKey": null
+                        },
                         (v2/*:: as any*/),
-                        (v3/*:: as any*/),
-                        (v4/*:: as any*/)
+                        {
+                          "kind": "InlineFragment",
+                          "selections": (v1/*:: as any*/),
+                          "type": "GoalHistoricalHumanConfirmed",
+                          "abstractKey": null
+                        }
                       ],
                       "storageKey": null
                     }
@@ -227,6 +329,6 @@ return {
 };
 })();
 
-(node as any).hash = "9a6874d242246db950cc7c2aaaa9a18c";
+(node as any).hash = "92f3680f2d0d254eaf48bd9d1b18a1fd";
 
 export default node;

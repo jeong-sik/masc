@@ -715,7 +715,9 @@ let test_goal_reads_follow_task_commits () =
     let gql_path query =
       Uri.with_query (Uri.of_string "/graphql") [ "query", [ query ] ] |> Uri.to_string in
     let goals_path =
-      gql_path "{ goals { ... on GoalsSnapshot { goals { goalId linkedTaskCount linkedTasks { taskId status } } } } }" in
+      gql_path
+        "{ goals { ... on GoalsSnapshot { goals { goalId linkedTaskSummary { total } tasks { taskId lifecycle { __typename } } } } } }"
+      in
     let player_code, _, _ =
       request_with_headers ~token:player ~meth:`GET client goals_path in
     check int "Player is denied on GraphQL goals read" 403 player_code;
@@ -729,11 +731,12 @@ let test_goal_reads_follow_task_commits () =
     let goal_row body =
       body |> member "data" |> member "goals" |> member "goals" |> to_list
       |> List.find (fun row -> member "goalId" row = `String goal.id) in
-    let linked_task_status body =
-      goal_row body |> member "linkedTasks" |> to_list
+    let linked_task_lifecycle_typename body =
+      goal_row body |> member "tasks" |> to_list
       |> List.find (fun row -> member "taskId" row = `String task.task_id)
-      |> member "status" |> to_string in
-    let linked_task_count body = goal_row body |> member "linkedTaskCount" |> to_int in
+      |> member "lifecycle" |> member "__typename" |> to_string in
+    let linked_task_count body =
+      goal_row body |> member "linkedTaskSummary" |> member "total" |> to_int in
     let backlog_field name body =
       body |> member "data" |> member "planning" |> member "taskBacklog" |> member name |> to_int in
     Masc.Workspace_dataset_event.install_store_observers
@@ -744,7 +747,8 @@ let test_goal_reads_follow_task_commits () =
       Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ())) @@ fun () ->
     Masc.Graphql_api.invalidate_planning_cache ~base_path:config.base_path ();
     let goals_tag, goals_body = get goals_path in
-    check string "linked Task starts TODO" "TODO" (linked_task_status goals_body);
+    check string "linked Task starts as TaskTodo" "TaskTodo"
+      (linked_task_lifecycle_typename goals_body);
     check int "goals starts with one link" 1 (linked_task_count goals_body);
     let planning_tag, planning_body = get planning_path in
     check int "planning starts with one todo" 1 (backlog_field "todo" planning_body);
@@ -752,8 +756,8 @@ let test_goal_reads_follow_task_commits () =
     (match Masc.Workspace.cancel_task_as_operator_r config ~operator_id:"operator" ~task_id:task.task_id
              ~reason:"fixture" () with Ok _ -> () | Error _ -> fail "Task cancel failed");
     let goals_tag_after_cancel, cancelled_goals = get ~headers:["if-none-match", goals_tag] goals_path in
-    check string "first conditional Query.goals read observes cancellation" "CANCELLED"
-      (linked_task_status cancelled_goals);
+    check string "first conditional Query.goals read observes cancellation"
+      "TaskCancelled" (linked_task_lifecycle_typename cancelled_goals);
     let _, cancelled_planning = get ~headers:["if-none-match", planning_tag] planning_path in
     check int "first conditional Query.planning read observes cancellation" 1
       (backlog_field "cancelled" cancelled_planning);
@@ -762,7 +766,7 @@ let test_goal_reads_follow_task_commits () =
     let _, unlinked_goals = get ~headers:["if-none-match", goals_tag_after_cancel] goals_path in
     check int "first conditional Query.goals read observes unlink" 0 (linked_task_count unlinked_goals);
     check (list string) "Query.goals no longer includes the unlinked Task" []
-      (goal_row unlinked_goals |> member "linkedTasks" |> to_list
+      (goal_row unlinked_goals |> member "tasks" |> to_list
        |> List.map (fun t -> t |> member "taskId" |> to_string)))
 
 (* The listener a health body names is the protocol the request came on.

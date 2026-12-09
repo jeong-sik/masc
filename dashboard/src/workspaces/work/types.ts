@@ -408,8 +408,8 @@ export type GoalActivity =
   /** `stagnationSeconds` is how long ago that activity was, measured by the
    *  server when it built the payload. */
   | { readonly kind: 'observed'; readonly source: GoalActivitySource; readonly lastActivityAt: string | null; readonly stagnationSeconds: number }
-  /** The server looked and found no timestamped activity. */
-  | { readonly kind: 'unavailable' }
+  /** The server looked and found no timestamped activity, or the lookup failed. */
+  | { readonly kind: 'unavailable'; readonly detail: string | null }
   /** The payload carries no readable activity fields. */
   | { readonly kind: 'unknown' }
 

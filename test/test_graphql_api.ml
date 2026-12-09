@@ -158,8 +158,6 @@ let test_enum_exhaustiveness () =
       , [ "FRESH"; "STALE"; "EXPIRED" ] )
     ; ( "GoalActivitySource"
       , [ "TASK"; "APPROVAL"; "RUNTIME"; "GOAL_METADATA"; "MULTIPLE" ] )
-    ; ( "GoalConfirmationStage"
-      , [ "AWAITING_OPERATOR"; "CONFIRMED" ] )
     ; ( "GoalCriterionReviewState"
       , [ "UNCHECKED"
         ; "PENDING"
@@ -176,6 +174,8 @@ let test_enum_exhaustiveness () =
       , [ "APPROVED"; "REJECTED" ] )
     ; ( "GoalMeasureDirection"
       , [ "AT_LEAST"; "AT_MOST" ] )
+    ; ( "GoalMeasurementUnavailableReason"
+      , [ "SOURCE_UNAVAILABLE"; "EVIDENCE_UNRESOLVABLE" ] )
     ; ( "GoalMirrorStatusKind"
       , [ "MIRROR_ABSENT"
         ; "MIRROR_UNREADABLE"
@@ -221,6 +221,29 @@ let test_enum_exhaustiveness () =
       , [ "GOAL"; "PIPELINE"; "WATCH"; "SOLO" ] )
     ; ( "PatchbayMemberStatus"
       , [ "IDLE"; "BUSY" ] )
+    ; ( "PatchbayToolCategory"
+      , [ "PLAN"
+        ; "OPERATOR"
+        ; "RUNTIME"
+        ; "RUN"
+        ; "AGENT"
+        ; "TASK"
+        ; "STATE"
+        ; "CONTROL"
+        ; "TIMELINE"
+        ; "SCHEDULE"
+        ; "CODE"
+        ; "MISC"
+        ; "WIKI"
+        ; "EXTERNAL"
+        ; "INLINE"
+        ; "KEEPER_TASK"
+        ; "GOAL"
+        ; "BOARD"
+        ; "KEEPER"
+        ; "MCP"
+        ; "TOOL"
+        ] )
     ; ( "PatchbayUnresolvedStatus"
       , [ "MISSING_GROUP"; "INVALID_REFERENCE"; "UNREADABLE_GROUP" ] )
     ; ( "PatchbayUtilityKind"
@@ -235,14 +258,6 @@ let test_enum_exhaustiveness () =
       , [ "DAY"; "WEEK"; "MONTH" ] )
     ; ( "TaskRejectionDelivery"
       , [ "AWAITING_DELIVERY"; "DELIVERED" ] )
-    ; ( "TaskStatusKind"
-      , [ "TODO"
-        ; "CLAIMED"
-        ; "IN_PROGRESS"
-        ; "AWAITING_VERIFICATION"
-        ; "DONE"
-        ; "CANCELLED"
-        ] )
     ; ( "VerificationInfrastructureStage"
       , [ "REVIEW_PREPARATION"; "LOOKUP_SURFACE" ] )
     ; ( "VerificationToolDisposition"
@@ -379,7 +394,6 @@ let test_planning_snapshot_and_node_roundtrip () =
               verification {
                 __typename
                 ... on GoalVerificationRecord {
-                  goalId
                   submittedEvidenceCount
                   completion { __typename }
                 }
@@ -562,7 +576,7 @@ let test_permission_set_narrowing_denies_reads () =
     (List.length goals_errors >= 1);
   let denied_keeper_groups =
     exec_ok ~config ~caller:narrowed_caller
-      "{ keeperGroups { configuredKeeperNames } }"
+      "{ keeperGroups { __typename } }"
   in
   let keeper_groups_errors =
     denied_keeper_groups |> member "errors" |> to_list
@@ -578,7 +592,7 @@ let test_permission_set_narrowing_denies_reads () =
         ("narrowed worker gets " ^ label ^ " error")
         true
         (List.length errs >= 1))
-    [ ("verificationRuns", "{ verificationRuns { generatedAt } }")
+    [ ("verificationRuns", "{ verificationRuns { __typename } }")
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
@@ -666,12 +680,15 @@ let test_pre_execution_validation_and_mutation_gate () =
   assert_bad_request "unknown field inside empty goals list"
     "{ planning { ... on PlanningSnapshot { goals { bogusField } } } }";
   assert_bad_request "unknown field inside empty keeperGroups list"
-    "{ keeperGroups { groups { bogusField } } }";
+    "{ keeperGroups { __typename ... on KeeperGroupsSnapshot { groups { bogusField } } } }";
   assert_bad_request "unknown field inside unvisited union branch"
     "{ planning { ... on GoalStoreUnavailable { bogusField } } }";
   assert_bad_request "mutation disallowed on GET" ~allow_mutations:false
     "mutation M { __typename }";
-  (* Build a deeply nested fragment/selection query exceeding max_query_depth (16). *)
+  (* Fragment nesting is transparent to depth: only field nesting counts
+     toward max_query_depth, so a fragment-wrapped shallow query validates
+     however deep the fragments nest. The selection-visit budget still
+     bounds total expansion below. *)
   let deep_query =
     let rec wrap n inner =
       if n <= 0 then inner else wrap (n - 1) ("... on Query { " ^ inner ^ " }")
@@ -682,8 +699,9 @@ let test_pre_execution_validation_and_mutation_gate () =
    | Error err -> Alcotest.failf "deep_query failed to parse: %s" err
    | Ok doc ->
        (match Graphql_api.validate_document doc with
-        | Error _ -> ()
-        | Ok () -> Alcotest.fail "expected deep query to be rejected"));
+        | Ok () -> ()
+        | Error err ->
+            Alcotest.failf "fragment-nested query should validate: %s" err));
   (* POST JSON body with non-object variables is rejected with Bad_request. *)
   let bad_vars =
     Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
@@ -814,17 +832,22 @@ let test_goals_snapshot_and_linked_tasks () =
           __typename
           ... on GoalsSnapshot {
             pendingApprovalsTotal
-            linkedTasksTotal
-            linkedTasksDone
             rollup { activeCount }
             goals {
               goalId
               title
-              linkedTaskCount
               linkedTaskSummary {
                 total done open terminal awaitingVerification cancelled unassigned
               }
-              linkedTasks { taskId title status assignee priority }
+              tasks {
+                taskId
+                title
+                priority
+                lifecycle {
+                  __typename
+                  ... on TaskTodo { todo }
+                }
+              }
               pendingApprovalCount
               linkedKeeperNames
               activity {
@@ -846,27 +869,23 @@ let test_goals_snapshot_and_linked_tasks () =
     (snap |> member "__typename" |> to_string);
   Alcotest.(check int) "pendingApprovalsTotal" 0
     (snap |> member "pendingApprovalsTotal" |> to_int);
-  Alcotest.(check int) "linkedTasksTotal" 1
-    (snap |> member "linkedTasksTotal" |> to_int);
-  Alcotest.(check int) "linkedTasksDone" 0
-    (snap |> member "linkedTasksDone" |> to_int);
   let row = snap |> member "goals" |> to_list |> List.hd in
   Alcotest.(check string) "goalId" "goal-links"
     (row |> member "goalId" |> to_string);
-  Alcotest.(check int) "linkedTaskCount" 1
-    (row |> member "linkedTaskCount" |> to_int);
   let summary = row |> member "linkedTaskSummary" in
   Alcotest.(check int) "summary.total" 1 (summary |> member "total" |> to_int);
   Alcotest.(check int) "summary.open" 1 (summary |> member "open" |> to_int);
   Alcotest.(check int) "summary.unassigned" 1
     (summary |> member "unassigned" |> to_int);
-  let lt = row |> member "linkedTasks" |> to_list |> List.hd in
+  let lt = row |> member "tasks" |> to_list |> List.hd in
   Alcotest.(check string) "linked taskId" task_res.task_id
     (lt |> member "taskId" |> to_string);
-  Alcotest.(check string) "linked task status enum" "TODO"
-    (lt |> member "status" |> to_string);
-  Alcotest.(check bool) "linked task assignee null" true
-    (lt |> member "assignee" = `Null);
+  Alcotest.(check string) "linked task title" "Implement Query.goals"
+    (lt |> member "title" |> to_string);
+  Alcotest.(check int) "linked task priority" 1
+    (lt |> member "priority" |> to_int);
+  Alcotest.(check string) "linked task lifecycle typename" "TaskTodo"
+    (lt |> member "lifecycle" |> member "__typename" |> to_string);
   let activity = row |> member "activity" in
   Alcotest.(check string) "activity observed" "GoalActivityObserved"
     (activity |> member "__typename" |> to_string);
@@ -981,7 +1000,7 @@ let goal_measurements config =
                     }
                   }
                   ... on GoalMeasurementNotRecorded { criterionRevision }
-                  ... on GoalMeasurementUnavailable { reason }
+                  ... on GoalMeasurementUnavailable { reason detail }
                 }
               }
             }
@@ -1099,15 +1118,17 @@ let test_goal_measurement_unreadable_store () =
     nlen = 0 || loop 0
   in
   let open Yojson.Safe.Util in
-  let unavailable label =
+  let unavailable label expected_reason =
     let measurement = measurement_of (goal_measurements config) goal.id in
     Alcotest.(check string) (label ^ " typename") "GoalMeasurementUnavailable"
       (measurement |> member "__typename" |> to_string);
-    measurement |> member "reason" |> to_string
+    Alcotest.(check string) (label ^ " reason kind") expected_reason
+      (measurement |> member "reason" |> to_string);
+    measurement |> member "detail" |> to_string
   in
   write_raw (Goal_measurement.path config) "not JSON";
   Alcotest.(check bool) "not JSON names the parse failure" true
-    (contains_substr ~needle:"invalid JSON" (unavailable "not JSON"));
+    (contains_substr ~needle:"invalid JSON" (unavailable "not JSON" "SOURCE_UNAVAILABLE"));
   write_raw (Goal_measurement.path config)
     (Yojson.Safe.to_string
        (`Assoc
@@ -1127,7 +1148,7 @@ let test_goal_measurement_unreadable_store () =
           ]));
   Alcotest.(check bool) "unresolvable evidence names the accepted forms" true
     (contains_substr ~needle:"evidence must be one of"
-       (unavailable "unresolvable evidence"))
+       (unavailable "unresolvable evidence" "SOURCE_UNAVAILABLE"))
 
 (* 11. Multi-account RBAC: Player is denied on Query.goals while Worker is allowed. *)
 let test_goals_player_denied_worker_allowed () =
@@ -1153,7 +1174,7 @@ let test_keeper_groups_snapshot_semantics () =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   mkdir_p keepers_dir;
   let query =
-    "{ keeperGroups { groups { name keepers } configuredKeeperNames } }"
+    "{ keeperGroups { __typename ... on KeeperGroupsSnapshot { groups { name keepers } configuredKeeperNames } } }"
   in
   let open Yojson.Safe.Util in
   let read_snapshot () =
@@ -1234,7 +1255,7 @@ let test_keeper_groups_player_denied_worker_allowed () =
   let open Yojson.Safe.Util in
   let ok_resp =
     exec_ok ~config ~caller:worker
-      "{ keeperGroups { groups { name keepers } configuredKeeperNames } }"
+      "{ keeperGroups { __typename ... on KeeperGroupsSnapshot { groups { name keepers } configuredKeeperNames } } }"
   in
   Alcotest.(check (list string))
     "worker allowed on Query.keeperGroups" []
@@ -1242,7 +1263,7 @@ let test_keeper_groups_player_denied_worker_allowed () =
      |> member "configuredKeeperNames" |> to_list |> List.map to_string);
   let denied =
     exec_ok ~config ~caller:player
-      "{ keeperGroups { configuredKeeperNames } }"
+      "{ keeperGroups { __typename } }"
   in
   let errs = denied |> member "errors" |> to_list in
   Alcotest.(check bool)
@@ -1294,6 +1315,8 @@ let test_verification_runs_query () =
   let query =
     {|{
         verificationRuns {
+          __typename
+          ... on VerificationRunsSnapshot {
           generatedAt
           runs {
             verificationId
@@ -1326,6 +1349,7 @@ let test_verification_runs_query () =
                 }
               }
             }
+          }
           }
         }
       }|}
@@ -1639,7 +1663,7 @@ let test_runtime_observables_query_and_coverage () =
           Alcotest.(check bool)
             ("player denied on Query." ^ label)
             true (List.length errs >= 1))
-        [ ("verificationRuns", "{ verificationRuns { generatedAt } }")
+        [ ("verificationRuns", "{ verificationRuns { __typename } }")
         ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
         ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
         ])
@@ -2069,19 +2093,7 @@ let test_harness_health_query () =
             evaluatorStatus
             lastSignalAt
             staleAt
-            evaluatorLastEventAt
             fallbackRatio
-            distinctRuntimeRate
-            distinctRuntimeCount
-            verdictsWithGeneratorRuntime
-            modelIdentityObservation {
-              observedVerdictCount
-              unobservedVerdictCount
-              sameModelIdentityCount
-              distinctModelIdentityCount
-              distinctModelIdentityRate
-              unobservedCauses { producer evaluator both }
-            }
           }
           calibration {
             totalVerdicts
@@ -2133,7 +2145,7 @@ let test_harness_health_query () =
   Alcotest.(check int) "empty totalVerdicts" 0
     (empty_snap |> member "calibration" |> member "totalVerdicts" |> to_int);
   Alcotest.(check bool) "empty distinctRuntimeRate null" true
-    (empty_snap |> member "overview" |> member "distinctRuntimeRate" = `Null);
+    (empty_snap |> member "calibration" |> member "distinctRuntimeRate" = `Null);
   let module Review = Masc.Task.Anti_rationalization in
   let req1 : Review.review_request =
     {
@@ -2204,7 +2216,7 @@ let test_harness_health_query () =
   Alcotest.(check (float 1e-6)) "fallbackRatio 0.5" 0.5
     (overview |> member "fallbackRatio" |> to_float);
   Alcotest.(check (float 1e-6)) "distinctRuntimeRate 0.5" 0.5
-    (overview |> member "distinctRuntimeRate" |> to_float);
+    (cal |> member "distinctRuntimeRate" |> to_float);
   Alcotest.(check int) "totalVerdicts" 2 (cal |> member "totalVerdicts" |> to_int);
   Alcotest.(check int) "approveCount" 1 (cal |> member "approveCount" |> to_int);
   Alcotest.(check int) "rejectCount" 1 (cal |> member "rejectCount" |> to_int);
@@ -2655,7 +2667,9 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
             generatedAt
             backlog { todo claimed inProgress awaitingVerification done cancelled }
             currentTasks { taskId }
-            tasks {
+            tasksConnection(first: 100) {
+              edges {
+                node {
               id
               taskId
               title
@@ -2685,6 +2699,8 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
                 committedAt
                 delivery
               }
+                }
+              }
             }
           }
           ... on TasksBacklogUnavailable { detail }
@@ -2705,7 +2721,10 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
   Alcotest.(check int) "done count" 1 (backlog |> member "done" |> to_int);
   Alcotest.(check int) "cancelled count" 1
     (backlog |> member "cancelled" |> to_int);
-  let rows = snap |> member "tasks" |> to_list in
+  let rows =
+    snap |> member "tasksConnection" |> member "edges" |> to_list
+    |> List.map (fun e -> member "node" e)
+  in
   Alcotest.(check int) "6 tasks returned" 6 (List.length rows);
   Alcotest.(check (list string))
     "currentTasks leaves out the two that ended long ago"
@@ -3107,7 +3126,11 @@ let test_cross_entity_edges_and_per_request_memoization () =
                   __typename
                   ... on TaskAwaitingVerification {
                     verificationId
-                    verificationRun { id verificationId }
+                    verificationRun {
+                      __typename
+                      ... on VerificationRun { id verificationId }
+                      ... on VerificationRunUnavailable { reason }
+                    }
                   }
                 }
               }
@@ -3128,7 +3151,11 @@ let test_cross_entity_edges_and_per_request_memoization () =
                 lifecycle {
                   __typename
                   ... on TaskAwaitingVerification {
-                    verificationRun { id verificationId }
+                    verificationRun {
+                      __typename
+                      ... on VerificationRun { id verificationId }
+                      ... on VerificationRunUnavailable { reason }
+                    }
                   }
                 }
               }
@@ -3442,7 +3469,13 @@ let test_patchbay_query_and_state_error () =
   let query =
     {|{
         patchbay {
-          stateError
+          state {
+            __typename
+            ... on PatchbayStateAbsent { absent }
+            ... on PatchbayStateLoaded { loaded }
+            ... on PatchbayStateMalformed { detail }
+            ... on PatchbayStateUnreadable { detail }
+          }
           groups {
             id name description instructions goals inboxDepth
             members { name status }
@@ -3474,9 +3507,9 @@ let test_patchbay_query_and_state_error () =
     exec_ok ~config ~allow_mutations:false query
     |> gql_member "data" |> gql_member "patchbay"
   in
-  Alcotest.(check (option string))
-    "absent patchbay-state.json yields null stateError" None
-    (gql_string_opt (gql_member "stateError" empty_snap));
+  Alcotest.(check string)
+    "absent patchbay-state.json yields PatchbayStateAbsent" "PatchbayStateAbsent"
+    (gql_string (gql_member "__typename" (gql_member "state" empty_snap)));
   Alcotest.(check int)
     "empty groups" 0 (List.length (gql_list (gql_member "groups" empty_snap)));
   Alcotest.(check int)
@@ -3587,9 +3620,9 @@ let test_patchbay_query_and_state_error () =
     exec_ok ~config ~allow_mutations:false query
     |> gql_member "data" |> gql_member "patchbay"
   in
-  Alcotest.(check (option string))
-    "valid patchbay-state.json yields null stateError" None
-    (gql_string_opt (gql_member "stateError" valid_snap));
+  Alcotest.(check string)
+    "valid patchbay-state.json yields PatchbayStateLoaded" "PatchbayStateLoaded"
+    (gql_string (gql_member "__typename" (gql_member "state" valid_snap)));
   let valid_rev = List.hd (gql_list (gql_member "groups" valid_snap)) in
   Alcotest.(check int)
     "group inboxDepth" 1 (gql_int (gql_member "inboxDepth" valid_rev));
@@ -3627,8 +3660,11 @@ let test_patchbay_query_and_state_error () =
     |> gql_member "data" |> gql_member "patchbay"
   in
   Alcotest.(check bool)
-    "corrupt patchbay-state.json surfaces stateError" true
-    (Option.is_some (gql_string_opt (gql_member "stateError" snap)));
+    "corrupt patchbay-state.json yields PatchbayStateMalformed detail" true
+    (String.equal
+       (gql_string (gql_member "__typename" (gql_member "state" snap)))
+       "PatchbayStateMalformed"
+     && Option.is_some (gql_string_opt (gql_member "detail" (gql_member "state" snap))));
   let groups = gql_list (gql_member "groups" snap) in
   Alcotest.(check int) "1 valid group" 1 (List.length groups);
   let rev = List.hd groups in
@@ -4372,7 +4408,7 @@ run_id = "gql-patchbay-scope-bob"
   let query_for caller =
     let data =
       exec_ok ~config ~caller
-        "{ patchbay { availableAddons { installationId } stateError } }"
+        "{ patchbay { availableAddons { installationId } state { __typename ... on PatchbayStateUnreadable { detail } ... on PatchbayStateMalformed { detail } } } }"
       |> gql_member "data" |> gql_member "patchbay"
     in
     let ids =
@@ -4380,7 +4416,7 @@ run_id = "gql-patchbay-scope-bob"
       |> List.map (fun row -> gql_string (gql_member "installationId" row))
       |> List.sort String.compare
     in
-    let state_err = gql_string_opt (gql_member "stateError" data) in
+    let state_err = gql_string_opt (gql_member "detail" (gql_member "state" data)) in
     (ids, state_err)
   in
   let admin_ids, admin_err = query_for admin in
@@ -4817,7 +4853,7 @@ let test_patchbay_rbac_and_get_mutation_rejection () =
   in
   let player = { read_only_worker with Auth_gate.role = Masc_domain.Player; narrowing = Auth.Unnarrowed } in
   let denied_read =
-    exec_ok ~config ~caller:player "{ patchbay { stateError } }"
+    exec_ok ~config ~caller:player "{ patchbay { state { __typename } } }"
   in
   Alcotest.(check bool)
     "player denied Query.patchbay" true
@@ -4910,7 +4946,13 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
   let read_q =
     {|{
         patchbay {
-          stateError
+          state {
+            __typename
+            ... on PatchbayStateAbsent { absent }
+            ... on PatchbayStateLoaded { loaded }
+            ... on PatchbayStateMalformed { detail }
+            ... on PatchbayStateUnreadable { detail }
+          }
           configuredKeeperNames
           groups { id members { name } }
           patches {
@@ -4924,9 +4966,9 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
     exec_ok ~config ~allow_mutations:false read_q
     |> gql_member "data" |> gql_member "patchbay"
   in
-  Alcotest.(check (option string))
-    "cable_activity state parses cleanly" None
-    (gql_string_opt (gql_member "stateError" snap1));
+  Alcotest.(check string)
+    "cable_activity state parses cleanly" "PatchbayStateLoaded"
+    (gql_string (gql_member "__typename" (gql_member "state" snap1)));
   Alcotest.(check (list string))
     "configuredKeeperNames exposed on PatchbaySnapshot" [ "dev-one" ]
     (List.map gql_string (gql_list (gql_member "configuredKeeperNames" snap1)));

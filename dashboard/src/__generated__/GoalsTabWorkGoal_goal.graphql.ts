@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c10bd3a3838608ce9473aee10e8d9ca3>>
+ * @generated SignedSource<<f78aba169d24c88cf6830babd47382ed>>
  * @lightSyntaxTransform
  */
 
@@ -9,7 +9,6 @@
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
 export type GoalActivitySource = "APPROVAL" | "GOAL_METADATA" | "MULTIPLE" | "RUNTIME" | "TASK" | "%future added value";
-export type TaskStatusKind = "AWAITING_VERIFICATION" | "CANCELLED" | "CLAIMED" | "DONE" | "IN_PROGRESS" | "TODO" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type GoalsTabWorkGoal_goal$data = {
   readonly activity: {
@@ -19,21 +18,40 @@ export type GoalsTabWorkGoal_goal$data = {
     readonly stagnationSeconds: number;
   } | {
     readonly __typename: "GoalActivityUnavailable";
+    readonly detail: string;
     readonly unavailable: boolean;
   } | {
     // This will never be '%other', but we need some
     // value in case none of the concrete values match.
     readonly __typename: "%other";
   };
-  readonly linkedTaskCount: number;
-  readonly linkedTasks: ReadonlyArray<{
-    readonly assignee: string | null | undefined;
+  readonly linkedTaskSummary: {
+    readonly total: number;
+  };
+  readonly pendingApprovalCount: number;
+  readonly tasks: ReadonlyArray<{
+    readonly id: string;
+    readonly lifecycle: {
+      readonly __typename: "TaskAwaitingVerification";
+      readonly assignee: string;
+    } | {
+      readonly __typename: "TaskClaimed";
+      readonly assignee: string;
+    } | {
+      readonly __typename: "TaskDone";
+      readonly assignee: string;
+    } | {
+      readonly __typename: "TaskInProgress";
+      readonly assignee: string;
+    } | {
+      // This will never be '%other', but we need some
+      // value in case none of the concrete values match.
+      readonly __typename: "%other";
+    };
     readonly priority: number;
-    readonly status: TaskStatusKind;
     readonly taskId: string;
     readonly title: string;
   }>;
-  readonly pendingApprovalCount: number;
   readonly " $fragmentType": "GoalsTabWorkGoal_goal";
 };
 export type GoalsTabWorkGoal_goal$key = {
@@ -46,6 +64,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabWorkGoal_goal"
 };
 
-(node as any).hash = "5a063f9acd1d7f58e0be7769d4cfbc1d";
+(node as any).hash = "de9f9125287951e8dabf08897b26b1e2";
 
 export default node;

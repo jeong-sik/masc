@@ -13,7 +13,8 @@
  * The server keeps the latest finished runs across every Goal, so a verdict
  * can outlive its run. After a restart a run that was still running is
  * missing until the verifier publishes it again. In both cases the verdict's
- * `verificationRun` is null, and this module says so instead of showing a run.
+ * `verificationRun` is the unavailable member, and this module says so
+ * instead of showing a run.
  */
 
 import { useState } from 'react'
@@ -128,8 +129,14 @@ const goalVerificationRunsProofFragment = graphql`
             verdict {
               verificationRunId
               verificationRun {
+                __typename
+                ... on GoalVerificationReviewRun {
                 runId
-                ...GoalVerificationRunsRow_run
+                ...GoalVerificationRunsRow_run @alias
+                }
+                ... on GoalVerificationReviewRunUnavailable {
+                  reason
+                }
               }
             }
           }
@@ -137,8 +144,14 @@ const goalVerificationRunsProofFragment = graphql`
             verdict {
               verificationRunId
               verificationRun {
+                __typename
+                ... on GoalVerificationReviewRun {
                 runId
-                ...GoalVerificationRunsRow_run
+                ...GoalVerificationRunsRow_run @alias
+                }
+                ... on GoalVerificationReviewRunUnavailable {
+                  reason
+                }
               }
             }
           }
@@ -146,20 +159,32 @@ const goalVerificationRunsProofFragment = graphql`
             verdict {
               verificationRunId
               verificationRun {
+                __typename
+                ... on GoalVerificationReviewRun {
                 runId
-                ...GoalVerificationRunsRow_run
+                ...GoalVerificationRunsRow_run @alias
+                }
+                ... on GoalVerificationReviewRunUnavailable {
+                  reason
+                }
               }
             }
           }
           ... on GoalStaleCriterion {
             historicalCompletion {
               __typename
-              ... on GoalProofProven {
+              ... on GoalHistoricalProofProven {
                 verdict {
                   verificationRunId
                   verificationRun {
+                    __typename
+                    ... on GoalVerificationReviewRun {
                     runId
-                    ...GoalVerificationRunsRow_run
+                    ...GoalVerificationRunsRow_run @alias
+                    }
+                    ... on GoalVerificationReviewRunUnavailable {
+                      reason
+                    }
                   }
                 }
               }
@@ -167,17 +192,29 @@ const goalVerificationRunsProofFragment = graphql`
                 verdict {
                   verificationRunId
                   verificationRun {
+                    __typename
+                    ... on GoalVerificationReviewRun {
                     runId
-                    ...GoalVerificationRunsRow_run
+                    ...GoalVerificationRunsRow_run @alias
+                    }
+                    ... on GoalVerificationReviewRunUnavailable {
+                      reason
+                    }
                   }
                 }
               }
-              ... on GoalHumanConfirmed {
+              ... on GoalHistoricalHumanConfirmed {
                 verdict {
                   verificationRunId
                   verificationRun {
+                    __typename
+                    ... on GoalVerificationReviewRun {
                     runId
-                    ...GoalVerificationRunsRow_run
+                    ...GoalVerificationRunsRow_run @alias
+                    }
+                    ... on GoalVerificationReviewRunUnavailable {
+                      reason
+                    }
                   }
                 }
               }
@@ -329,9 +366,9 @@ function proofVerdict(goal: GoalVerificationRunsProof_goal$data): { readonly kin
       const historical = completion.historicalCompletion
       if (historical == null) return { kind: 'none' }
       switch (historical.__typename) {
-        case 'GoalProofProven':
+        case 'GoalHistoricalProofProven':
         case 'GoalProofRefuted':
-        case 'GoalHumanConfirmed':
+        case 'GoalHistoricalHumanConfirmed':
           return { kind: 'verdict', verdict: historical.verdict }
         default:
           return { kind: 'none' }
@@ -350,7 +387,7 @@ export function GoalProofRun(props: { readonly goal: GoalVerificationRunsProof_g
   const { verificationRunId, verificationRun: run } = shown.verdict
   // `undefined`: this field is not in the store yet, so nothing is known.
   if (run === undefined) return null
-  if (run === null) {
+  if (run.__typename !== 'GoalVerificationReviewRun') {
     return html`
       <div className="wk-notice wk-notice--warn" role="status" data-testid="goal-proof-run-dropped">
         이 실행 기록은 지금 서버에 없습니다. 서버는 모든 목표를 통틀어 끝난 실행을 최근 것만 보관합니다.
@@ -363,10 +400,12 @@ export function GoalProofRun(props: { readonly goal: GoalVerificationRunsProof_g
   // newer verdict can sit beside the link the Goal list wrote for the older
   // one. Until the Goal list is read again, the run is not drawn.
   if (run.runId !== verificationRunId) return null
+  const rowRun = run.GoalVerificationRunsRow_run
+  if (rowRun == null) return null
   return html`
     <div data-testid="goal-proof-run">
       <div className="wk-muted-sm">이 판정을 낸 실행</div>
-      <${GoalVerificationRunRow} run=${run} />
+      <${GoalVerificationRunRow} run=${rowRun} />
     </div>
   `
 }

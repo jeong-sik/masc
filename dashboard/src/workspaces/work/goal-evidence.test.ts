@@ -30,10 +30,14 @@ function goal(id: string, parts: { readonly measurement: Fixture; readonly phase
       goalId: id,
       completion: { __typename: 'GoalCompletionIdle', idle: true },
     },
-    linkedTaskCount: 0,
-    linkedTasks: [],
+    linkedTaskSummary: { total: 0 },
+    tasks: [],
     pendingApprovalCount: 0,
-    activity: { __typename: 'GoalActivityUnavailable', unavailable: true },
+    activity: {
+      __typename: 'GoalActivityUnavailable',
+      unavailable: true,
+      detail: 'No timestamp candidate parsed for this goal',
+    },
     measurement: parts.measurement,
   }
 }
@@ -55,9 +59,9 @@ function verdict(goalId: string, evidence: string): Fixture {
   return {
     requestId: `vr-${goalId}`,
     verificationRunId: `vrun-${goalId}`,
-    verificationRun: null,
+    verificationRun: { __typename: 'GoalVerificationReviewRunUnavailable', reason: 'ABSENT' },
     actor: 'verifier-a',
-    evidence,
+    evidence: { __typename: 'EvidenceUnresolvable', reference: evidence },
     recordedAt: '2026-12-08T01:30:00Z',
     criterion: {
       revision,
@@ -73,9 +77,10 @@ function text(element: Element | null): string {
 }
 
 async function openGoal(goals: readonly Fixture[], goalId: string) {
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    if (url.startsWith('/graphql') && url.includes('GoalsTabGoalsQuery')) {
+    const body = typeof init?.body === 'string' ? init.body : ''
+    if (url.startsWith('/graphql') && (url.includes('GoalsTabGoalsQuery') || body.includes('GoalsTabGoalsQuery'))) {
       return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals } } })
     }
     if (url.startsWith('/api/v1/verification/requests')) return Response.json({ requests: [] })
@@ -134,7 +139,7 @@ describe('Goals tab: the latest measurement and its evidence', () => {
 
   it('says the measurement record could not be read, with the reason', async () => {
     const { measurement } = await openGoal(
-      [goal('g', { measurement: { __typename: 'GoalMeasurementUnavailable', reason: 'invalid JSON' } })],
+      [goal('g', { measurement: { __typename: 'GoalMeasurementUnavailable', reason: 'SOURCE_UNAVAILABLE', detail: 'invalid JSON' } })],
       'g',
     )
     expect(measurement.getAttribute('role')).toBe('alert')
@@ -157,7 +162,7 @@ describe('Goals tab: the latest measurement and its evidence', () => {
           __typename: 'GoalHumanConfirmed',
           operatorId: 'operator-kim',
           confirmedAt: '2026-12-08T02:00:00Z',
-          timing: { stage: 'CONFIRMED', creationToProofSeconds: 60, proofToConfirmationSeconds: 1800, provenAt: null },
+          timing: { __typename: 'GoalConfirmationCompletedTiming', creationToProofSeconds: 60, proofToConfirmationSeconds: 1800 },
           verdict: verdict('g-done', 'All rows counted'),
         },
       },
@@ -179,7 +184,7 @@ describe('Goals tab: the latest measurement and its evidence', () => {
         goalId: 'g-wait',
         completion: {
           __typename: 'GoalProofProven',
-          timing: { stage: 'AWAITING_OPERATOR', creationToProofSeconds: 60, proofToConfirmationSeconds: null, provenAt: '2026-12-08T01:30:00Z' },
+          timing: { __typename: 'GoalConfirmationAwaitingTiming', creationToProofSeconds: 60, provenAt: '2026-12-08T01:30:00Z' },
           verdict: verdict('g-wait', 'Rows counted by the verifier'),
         },
       },

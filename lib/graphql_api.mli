@@ -134,7 +134,8 @@ val invalidate_harness_health_cache : ?base_path:string -> unit -> unit
 (** {1 Schema SDL & validation} *)
 
 val max_query_depth : int
-(** Maximum allowed selection nesting depth ([16]). *)
+(** Maximum allowed field nesting depth ([16]). Inline fragments and
+    fragment spreads are transparent and do not count toward it. *)
 
 val sdl : unit -> string
 (** Canonical GraphQL Schema Definition Language generated from the live

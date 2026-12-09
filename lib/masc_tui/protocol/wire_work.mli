@@ -828,7 +828,7 @@ type harness_calibration = {
   labeled_count : int;
   false_positive_count : int;
   false_negative_count : int;
-  agreement_rate : float;
+  agreement_rate : float option;
   fallback_count : int;
   distinct_runtime_count : int;
   verdicts_with_generator_runtime : int;
@@ -841,7 +841,7 @@ type harness_health = {
   generated_at : float;
   scope_note : string;
   evaluator_status : string;
-  fallback_ratio : float;
+  fallback_ratio : float option;
   last_signal_at : float option;
   calibration : harness_calibration;
   recent_verdicts : harness_verdict_row list;

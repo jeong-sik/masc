@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d120d0dce7671849ba5294143334ece4>>
+ * @generated SignedSource<<b6962105050687892037eed26c47555a>>
  * @lightSyntaxTransform
  */
 
@@ -8,15 +8,18 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
+export type CompletionAuthorityKind = "HUMAN_OPERATOR" | "SYSTEM_LLM_AGENT" | "%future added value";
+export type HarnessEvaluationGate = "EVALUATOR_UNAVAILABLE" | "INVALID_VERDICT" | "STRUCTURED_TOOL" | "%future added value";
 export type VerificationInfrastructureStage = "LOOKUP_SURFACE" | "REVIEW_PREPARATION" | "%future added value";
 export type VerificationToolDisposition = "COMPLETED" | "DEFERRED" | "FAILED" | "%future added value";
 export type DashboardVerificationRunsQuery$variables = Record<PropertyKey, never>;
 export type DashboardVerificationRunsQuery$data = {
   readonly verificationRuns: {
+    readonly __typename: "VerificationRunsSnapshot";
     readonly generatedAt: string;
     readonly runs: ReadonlyArray<{
       readonly authorityActor: string;
-      readonly authorityKind: string;
+      readonly authorityKind: CompletionAuthorityKind;
       readonly producer: string;
       readonly startedAt: number;
       readonly state: {
@@ -42,7 +45,7 @@ export type DashboardVerificationRunsQuery$data = {
         } | {
           readonly __typename: "VerificationOutcomeNotReviewed";
           readonly detail: string;
-          readonly gate: string;
+          readonly gate: HarnessEvaluationGate;
         } | {
           readonly __typename: "VerificationOutcomeRaised";
           readonly detail: string;
@@ -80,6 +83,13 @@ export type DashboardVerificationRunsQuery$data = {
       readonly taskId: string;
       readonly verificationId: string;
     }>;
+  } | {
+    readonly __typename: "VerificationRunsUnavailable";
+    readonly detail: string;
+  } | {
+    // This will never be '%other', but we need some
+    // value in case none of the concrete values match.
+    readonly __typename: "%other";
   };
 };
 export type DashboardVerificationRunsQuery = {
@@ -92,56 +102,56 @@ var v0 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "generatedAt",
+  "name": "__typename",
   "storageKey": null
 },
 v1 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "verificationId",
+  "name": "generatedAt",
   "storageKey": null
 },
 v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "taskId",
+  "name": "verificationId",
   "storageKey": null
 },
 v3 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "producer",
+  "name": "taskId",
   "storageKey": null
 },
 v4 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "authorityKind",
+  "name": "producer",
   "storageKey": null
 },
 v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "authorityActor",
+  "name": "authorityKind",
   "storageKey": null
 },
 v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "startedAt",
+  "name": "authorityActor",
   "storageKey": null
 },
 v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "__typename",
+  "name": "startedAt",
   "storageKey": null
 },
 v8 = [
@@ -171,7 +181,7 @@ v11 = {
   "name": "state",
   "plural": false,
   "selections": [
-    (v7/*:: as any*/),
+    (v0/*:: as any*/),
     {
       "kind": "InlineFragment",
       "selections": [
@@ -271,7 +281,7 @@ v11 = {
           "name": "outcome",
           "plural": false,
           "selections": [
-            (v7/*:: as any*/),
+            (v0/*:: as any*/),
             {
               "kind": "InlineFragment",
               "selections": (v8/*:: as any*/),
@@ -367,6 +377,12 @@ v11 = {
     }
   ],
   "storageKey": null
+},
+v12 = {
+  "kind": "InlineFragment",
+  "selections": (v10/*:: as any*/),
+  "type": "VerificationRunsUnavailable",
+  "abstractKey": null
 };
 return {
   "fragment": {
@@ -378,30 +394,39 @@ return {
       {
         "alias": null,
         "args": null,
-        "concreteType": "VerificationRunsSnapshot",
+        "concreteType": null,
         "kind": "LinkedField",
         "name": "verificationRuns",
         "plural": false,
         "selections": [
           (v0/*:: as any*/),
           {
-            "alias": null,
-            "args": null,
-            "concreteType": "VerificationRun",
-            "kind": "LinkedField",
-            "name": "runs",
-            "plural": true,
+            "kind": "InlineFragment",
             "selections": [
               (v1/*:: as any*/),
-              (v2/*:: as any*/),
-              (v3/*:: as any*/),
-              (v4/*:: as any*/),
-              (v5/*:: as any*/),
-              (v6/*:: as any*/),
-              (v11/*:: as any*/)
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "VerificationRun",
+                "kind": "LinkedField",
+                "name": "runs",
+                "plural": true,
+                "selections": [
+                  (v2/*:: as any*/),
+                  (v3/*:: as any*/),
+                  (v4/*:: as any*/),
+                  (v5/*:: as any*/),
+                  (v6/*:: as any*/),
+                  (v7/*:: as any*/),
+                  (v11/*:: as any*/)
+                ],
+                "storageKey": null
+              }
             ],
-            "storageKey": null
-          }
+            "type": "VerificationRunsSnapshot",
+            "abstractKey": null
+          },
+          (v12/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -418,53 +443,62 @@ return {
       {
         "alias": null,
         "args": null,
-        "concreteType": "VerificationRunsSnapshot",
+        "concreteType": null,
         "kind": "LinkedField",
         "name": "verificationRuns",
         "plural": false,
         "selections": [
           (v0/*:: as any*/),
           {
-            "alias": null,
-            "args": null,
-            "concreteType": "VerificationRun",
-            "kind": "LinkedField",
-            "name": "runs",
-            "plural": true,
+            "kind": "InlineFragment",
             "selections": [
               (v1/*:: as any*/),
-              (v2/*:: as any*/),
-              (v3/*:: as any*/),
-              (v4/*:: as any*/),
-              (v5/*:: as any*/),
-              (v6/*:: as any*/),
-              (v11/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
-                "kind": "ScalarField",
-                "name": "id",
+                "concreteType": "VerificationRun",
+                "kind": "LinkedField",
+                "name": "runs",
+                "plural": true,
+                "selections": [
+                  (v2/*:: as any*/),
+                  (v3/*:: as any*/),
+                  (v4/*:: as any*/),
+                  (v5/*:: as any*/),
+                  (v6/*:: as any*/),
+                  (v7/*:: as any*/),
+                  (v11/*:: as any*/),
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "id",
+                    "storageKey": null
+                  }
+                ],
                 "storageKey": null
               }
             ],
-            "storageKey": null
-          }
+            "type": "VerificationRunsSnapshot",
+            "abstractKey": null
+          },
+          (v12/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "32b7d637013e610e3cd0b0e62c29924d",
+    "cacheID": "6ef217a958b8fc651646a60bc44e8293",
     "id": null,
     "metadata": {},
     "name": "DashboardVerificationRunsQuery",
     "operationKind": "query",
-    "text": "query DashboardVerificationRunsQuery {\n  verificationRuns {\n    generatedAt\n    runs {\n      verificationId\n      taskId\n      producer\n      authorityKind\n      authorityActor\n      startedAt\n      state {\n        __typename\n        ... on VerificationRunRunning {\n          running\n        }\n        ... on VerificationRunCompleted {\n          evaluatorRuntime\n          elapsedSeconds\n          tools {\n            toolName\n            inputJson\n            disposition\n            outputExcerpt\n            outputTruncated\n            durationMs\n            finishedAt\n          }\n          outcome {\n            __typename\n            ... on VerificationOutcomeApproved {\n              reason\n            }\n            ... on VerificationOutcomeRejected {\n              reason\n            }\n            ... on VerificationOutcomeInfrastructureUnavailable {\n              stage\n              detail\n            }\n            ... on VerificationOutcomeNotReviewed {\n              gate\n              detail\n            }\n            ... on VerificationOutcomeCommitFailed {\n              detail\n            }\n            ... on VerificationOutcomeExecutionPending {\n              detail\n            }\n            ... on VerificationOutcomeExecutionRepairRequired {\n              detail\n            }\n            ... on VerificationOutcomeRaised {\n              detail\n            }\n            ... on VerificationOutcomeReviewCancelled {\n              detail\n            }\n            ... on VerificationOutcomeSuperseded {\n              authority\n            }\n          }\n        }\n      }\n      id\n    }\n  }\n}\n"
+    "text": "query DashboardVerificationRunsQuery {\n  verificationRuns {\n    __typename\n    ... on VerificationRunsSnapshot {\n      generatedAt\n      runs {\n        verificationId\n        taskId\n        producer\n        authorityKind\n        authorityActor\n        startedAt\n        state {\n          __typename\n          ... on VerificationRunRunning {\n            running\n          }\n          ... on VerificationRunCompleted {\n            evaluatorRuntime\n            elapsedSeconds\n            tools {\n              toolName\n              inputJson\n              disposition\n              outputExcerpt\n              outputTruncated\n              durationMs\n              finishedAt\n            }\n            outcome {\n              __typename\n              ... on VerificationOutcomeApproved {\n                reason\n              }\n              ... on VerificationOutcomeRejected {\n                reason\n              }\n              ... on VerificationOutcomeInfrastructureUnavailable {\n                stage\n                detail\n              }\n              ... on VerificationOutcomeNotReviewed {\n                gate\n                detail\n              }\n              ... on VerificationOutcomeCommitFailed {\n                detail\n              }\n              ... on VerificationOutcomeExecutionPending {\n                detail\n              }\n              ... on VerificationOutcomeExecutionRepairRequired {\n                detail\n              }\n              ... on VerificationOutcomeRaised {\n                detail\n              }\n              ... on VerificationOutcomeReviewCancelled {\n                detail\n              }\n              ... on VerificationOutcomeSuperseded {\n                authority\n              }\n            }\n          }\n        }\n        id\n      }\n    }\n    ... on VerificationRunsUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "c897c7a5f557544975a97050f713a5c5";
+(node as any).hash = "037c60ac81442d8bfa507183df12bc67";
 
 export default node;

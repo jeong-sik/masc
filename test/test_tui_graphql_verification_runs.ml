@@ -239,7 +239,7 @@ let test_fail_closed_on_errors_and_blank_ids () =
   | Error msg -> Alcotest.(check string) "gvr error" "denied" msg);
   let blank_vr =
     Yojson.Safe.from_string
-      {|{"data":{"verificationRuns":{"generatedAt":"2026-12-07T00:00:00Z",
+      {|{"data":{"verificationRuns":{"__typename":"VerificationRunsSnapshot","generatedAt":"2026-12-07T00:00:00Z",
          "runs":[{"verificationId":"  ","taskId":"t-1","authorityActor":"v",
                   "startedAt":1.0,"state":{"__typename":"VerificationRunRunning","running":true}}]}}}|}
   in
@@ -256,6 +256,16 @@ let test_fail_closed_on_errors_and_blank_ids () =
   (match Wire_runtime.decode_goal_verification_runs blank_gvr with
   | Ok _ -> Alcotest.fail "expected blank goalId to fail closed"
   | Error _ -> ());
+  let unavailable_vr =
+    Yojson.Safe.from_string
+      {|{"data":{"verificationRuns":{"__typename":"VerificationRunsUnavailable","detail":"registry down"}}}|}
+  in
+  (match Wire_runtime.decode_verification_runs unavailable_vr with
+   | Ok _ -> Alcotest.fail "expected unavailable verificationRuns to fail closed"
+   | Error msg ->
+       Alcotest.(check string)
+         "vr unavailable detail surfaces"
+         "verificationRuns unavailable: registry down" msg);
   let bad_shape = Yojson.Safe.from_string {|{"data":{"verificationRuns":{}}}|} in
   match Wire_runtime.decode_verification_runs bad_shape with
   | Ok _ -> Alcotest.fail "expected malformed verificationRuns to fail closed"

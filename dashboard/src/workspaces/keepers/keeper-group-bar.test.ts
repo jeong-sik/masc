@@ -107,6 +107,7 @@ describe('KeeperGroupBar', () => {
           ? jsonResponse({
             data: {
               keeperGroups: {
+                __typename: 'KeeperGroupsSnapshot',
                 configuredKeeperNames: ['configured-only', 'sangsu', 'dreamer'],
                 groups: [
                   { name: 'General', keepers: ['configured-only'] },
@@ -232,6 +233,7 @@ describe('KeeperGroupBar', () => {
         ? jsonResponse({
             data: {
               keeperGroups: {
+                __typename: 'KeeperGroupsSnapshot',
                 configuredKeeperNames: groups.flatMap((group) => group.keepers),
                 groups,
               },
@@ -303,7 +305,7 @@ describe('KeeperGroupBar', () => {
   it('hides group assignment for Admin when activeKeeper is a Person Keeper (D4)', () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => jsonResponse({ data: { keeperGroups: { groups: [], configuredKeeperNames: [] } } })),
+      vi.fn(async () => jsonResponse({ data: { keeperGroups: { __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: [] } } })),
     )
     const personKeeper = makeKeeper({
       name: 'alice-personal',

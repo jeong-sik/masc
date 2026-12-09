@@ -313,7 +313,7 @@ let verdict_selection =
         completion {
           __typename
           ... on GoalProofProven {
-            verdict { verificationRunId verificationRun { id runId goalId } }
+            verdict { verificationRunId verificationRun { __typename ... on GoalVerificationReviewRun { id runId goalId } ... on GoalVerificationReviewRunUnavailable { reason } } }
           }
         }
       }
@@ -394,7 +394,7 @@ let test_proof_verdict_links_to_its_review_run () =
 
 (* The registry keeps the newest [max_completed_retained] completed review
    runs across every Goal. Runs started after the victim push it out. *)
-let test_verdict_run_after_retention_is_null () =
+let test_verdict_run_after_retention_is_unavailable () =
   with_workspace @@ fun ~config ->
   let goal = make_goal "gvl-retired-goal" in
   let filler_goal = make_goal "gvl-retired-filler-goal" in
@@ -430,9 +430,12 @@ let test_verdict_run_after_retention_is_null () =
   Alcotest.(check string)
     "the verdict still names its run" "gvl-retired-run"
     (verdict |> member "verificationRunId" |> to_string);
-  Alcotest.(check bool)
-    "the run edge reads null" true
-    ((verdict |> member "verificationRun") = `Null);
+  Alcotest.(check string)
+    "the run edge reads as the unavailable member" "GoalVerificationReviewRunUnavailable"
+    (verdict |> member "verificationRun" |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "the unavailable reason is ABSENT" "ABSENT"
+    (verdict |> member "verificationRun" |> member "reason" |> to_string);
   Alcotest.(check int)
     "the Goal has no retained run" 0
     (goal_json |> member "verificationRuns" |> member "totalCount" |> to_int)
@@ -555,7 +558,7 @@ let () =
           Alcotest.test_case "a proof verdict links to its review run" `Quick
             test_proof_verdict_links_to_its_review_run;
           Alcotest.test_case "a verdict whose run left retention reads null"
-            `Quick test_verdict_run_after_retention_is_null;
+            `Quick test_verdict_run_after_retention_is_unavailable;
           Alcotest.test_case "the listed row is the row get re-reads" `Quick
             test_listed_row_is_the_row_get_rereads;
           Alcotest.test_case "a Worker reads every run path" `Quick

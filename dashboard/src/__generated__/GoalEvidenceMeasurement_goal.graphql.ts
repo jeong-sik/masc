@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7729586df40ae3f76e2b32d8d01aaf24>>
+ * @generated SignedSource<<5f2a078036d1dadaff3c2ffb49dc8bcf>>
  * @lightSyntaxTransform
  */
 
@@ -24,7 +24,7 @@ export type GoalEvidenceMeasurement_goal$data = {
     readonly recordedAt: string;
   } | {
     readonly __typename: "GoalMeasurementUnavailable";
-    readonly reason: string;
+    readonly detail: string;
   } | {
     // This will never be '%other', but we need some
     // value in case none of the concrete values match.
@@ -126,7 +126,7 @@ return {
               "alias": null,
               "args": null,
               "kind": "ScalarField",
-              "name": "reason",
+              "name": "detail",
               "storageKey": null
             }
           ],
@@ -142,6 +142,6 @@ return {
 };
 })();
 
-(node as any).hash = "1a3be574fa3b5c573ce9194c38e704be";
+(node as any).hash = "661c6e0124c490793df9dc53e6cb3336";
 
 export default node;

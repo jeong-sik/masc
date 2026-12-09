@@ -32,7 +32,7 @@ const goalEvidenceMeasurementFragment = graphql`
         criterionRevision
       }
       ... on GoalMeasurementUnavailable {
-        reason
+        detail
       }
     }
   }
@@ -140,7 +140,7 @@ export function GoalLatestMeasurement(props: {
     case 'GoalMeasurementUnavailable':
       return html`
         <div className="wk-notice wk-notice--err" role="alert" data-testid="goal-latest-measurement">
-          측정 기록을 읽지 못했습니다 · ${measurement.reason}
+          측정 기록을 읽지 못했습니다 · ${measurement.detail}
         </div>
       `
     default: {

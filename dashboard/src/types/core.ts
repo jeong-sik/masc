@@ -120,7 +120,7 @@ export type GoalProofCompletion =
   | { state: 'pending'; criterion: GoalProofCriterion; requestId: string; requestedAt: string }
   | ({ criterion: GoalProofCriterion; requestId: string; runId: string;
        evidence: string; recordedAt: string; actor: string } &
-       ({ state: 'proven'; confirmation?: { operatorId: string; confirmedAt: string } } | { state: 'refuted'; reason: string }))
+       ({ state: 'proven'; confirmation?: { operatorId: string; confirmedAt: string } } | { state: 'refuted'; reason: string | null }))
 
 export type GoalConfirmationTiming =
   | { stage: 'awaiting_operator'; creationToProofSeconds: number | null; provenAt: string | null }

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<06469b896e529878bad63b5a8050361e>>
+ * @generated SignedSource<<8f22aaeb984ff34e7b185099b26f883d>>
  * @lightSyntaxTransform
  */
 
@@ -81,6 +81,13 @@ v3 = {
 v4 = {
   "alias": null,
   "args": null,
+  "kind": "ScalarField",
+  "name": "total",
+  "storageKey": null
+},
+v5 = {
+  "alias": null,
+  "args": null,
   "concreteType": null,
   "kind": "LinkedField",
   "name": "measure",
@@ -97,13 +104,7 @@ v4 = {
           "name": "noun",
           "storageKey": null
         },
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "total",
-          "storageKey": null
-        }
+        (v4/*:: as any*/)
       ],
       "type": "GoalCountMeasure",
       "abstractKey": null
@@ -153,28 +154,28 @@ v4 = {
   ],
   "storageKey": null
 },
-v5 = {
+v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "procedure",
   "storageKey": null
 },
-v6 = {
+v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "dueDate",
   "storageKey": null
 },
-v7 = {
+v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "priority",
   "storageKey": null
 },
-v8 = {
+v9 = {
   "alias": null,
   "args": null,
   "concreteType": "GoalPhase",
@@ -199,42 +200,42 @@ v8 = {
   ],
   "storageKey": null
 },
-v9 = {
+v10 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "lastReviewNote",
   "storageKey": null
 },
-v10 = {
+v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "createdAt",
   "storageKey": null
 },
-v11 = {
+v12 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "updatedAt",
   "storageKey": null
 },
-v12 = {
+v13 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "reason",
   "storageKey": null
 },
-v13 = {
+v14 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "detail",
   "storageKey": null
 },
-v14 = {
+v15 = {
   "alias": null,
   "args": null,
   "concreteType": "GoalCriterionReview",
@@ -249,21 +250,21 @@ v14 = {
       "name": "state",
       "storageKey": null
     },
-    (v12/*:: as any*/),
-    (v13/*:: as any*/)
+    (v13/*:: as any*/),
+    (v14/*:: as any*/)
   ],
   "storageKey": null
 },
-v15 = [
-  (v13/*:: as any*/)
+v16 = [
+  (v14/*:: as any*/)
 ],
-v16 = {
+v17 = {
   "kind": "InlineFragment",
-  "selections": (v15/*:: as any*/),
+  "selections": (v16/*:: as any*/),
   "type": "GoalVerificationLedgerError",
   "abstractKey": null
 },
-v17 = {
+v18 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -277,14 +278,14 @@ v17 = {
   "type": "GoalCompletionIdle",
   "abstractKey": null
 },
-v18 = {
+v19 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "requestId",
   "storageKey": null
 },
-v19 = {
+v20 = {
   "alias": null,
   "args": null,
   "concreteType": "GoalCriterion",
@@ -300,15 +301,15 @@ v19 = {
       "storageKey": null
     },
     (v3/*:: as any*/),
-    (v5/*:: as any*/),
-    (v4/*:: as any*/)
+    (v6/*:: as any*/),
+    (v5/*:: as any*/)
   ],
   "storageKey": null
 },
-v20 = {
+v21 = {
   "kind": "InlineFragment",
   "selections": [
-    (v18/*:: as any*/),
+    (v19/*:: as any*/),
     {
       "alias": null,
       "args": null,
@@ -316,40 +317,91 @@ v20 = {
       "name": "requestedAt",
       "storageKey": null
     },
-    (v19/*:: as any*/)
+    (v20/*:: as any*/)
   ],
   "type": "GoalProofPending",
   "abstractKey": null
 },
-v21 = {
+v22 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "verificationRunId",
   "storageKey": null
 },
-v22 = {
+v23 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "actor",
   "storageKey": null
 },
-v23 = {
+v24 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "evidence",
+  "name": "reference",
   "storageKey": null
 },
-v24 = {
+v25 = [
+  (v24/*:: as any*/)
+],
+v26 = {
+  "alias": null,
+  "args": null,
+  "concreteType": null,
+  "kind": "LinkedField",
+  "name": "evidence",
+  "plural": false,
+  "selections": [
+    (v0/*:: as any*/),
+    {
+      "kind": "InlineFragment",
+      "selections": (v25/*:: as any*/),
+      "type": "EvidenceArtifact",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": (v25/*:: as any*/),
+      "type": "EvidenceBoardPost",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": (v25/*:: as any*/),
+      "type": "EvidenceFusionRun",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": (v25/*:: as any*/),
+      "type": "EvidenceNote",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": (v25/*:: as any*/),
+      "type": "EvidenceTask",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": (v25/*:: as any*/),
+      "type": "EvidenceUnresolvable",
+      "abstractKey": null
+    }
+  ],
+  "storageKey": null
+},
+v27 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "recordedAt",
   "storageKey": null
 },
-v25 = {
+v28 = {
   "alias": null,
   "args": null,
   "concreteType": "GoalProofVerdict",
@@ -357,85 +409,94 @@ v25 = {
   "name": "verdict",
   "plural": false,
   "selections": [
-    (v18/*:: as any*/),
-    (v21/*:: as any*/),
+    (v19/*:: as any*/),
     (v22/*:: as any*/),
     (v23/*:: as any*/),
-    (v24/*:: as any*/),
-    (v19/*:: as any*/)
+    (v26/*:: as any*/),
+    (v27/*:: as any*/),
+    (v20/*:: as any*/)
   ],
-  "storageKey": null
-},
-v26 = {
-  "alias": null,
-  "args": null,
-  "concreteType": "GoalConfirmationTiming",
-  "kind": "LinkedField",
-  "name": "timing",
-  "plural": false,
-  "selections": [
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "stage",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "creationToProofSeconds",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "proofToConfirmationSeconds",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "provenAt",
-      "storageKey": null
-    }
-  ],
-  "storageKey": null
-},
-v27 = {
-  "kind": "InlineFragment",
-  "selections": [
-    (v12/*:: as any*/),
-    (v25/*:: as any*/)
-  ],
-  "type": "GoalProofRefuted",
-  "abstractKey": null
-},
-v28 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "operatorId",
   "storageKey": null
 },
 v29 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "confirmedAt",
+  "name": "creationToProofSeconds",
   "storageKey": null
 },
 v30 = {
+  "alias": null,
+  "args": null,
+  "concreteType": null,
+  "kind": "LinkedField",
+  "name": "timing",
+  "plural": false,
+  "selections": [
+    (v0/*:: as any*/),
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        (v29/*:: as any*/),
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "provenAt",
+          "storageKey": null
+        }
+      ],
+      "type": "GoalConfirmationAwaitingTiming",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        (v29/*:: as any*/),
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "proofToConfirmationSeconds",
+          "storageKey": null
+        }
+      ],
+      "type": "GoalConfirmationCompletedTiming",
+      "abstractKey": null
+    }
+  ],
+  "storageKey": null
+},
+v31 = {
+  "kind": "InlineFragment",
+  "selections": [
+    (v13/*:: as any*/),
+    (v28/*:: as any*/)
+  ],
+  "type": "GoalProofRefuted",
+  "abstractKey": null
+},
+v32 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "operatorId",
+  "storageKey": null
+},
+v33 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "confirmedAt",
+  "storageKey": null
+},
+v34 = {
   "kind": "InlineDataFragmentSpread",
   "name": "GoalsTabCoreGoal_goal",
   "selections": [
     (v1/*:: as any*/),
     (v2/*:: as any*/),
     (v3/*:: as any*/),
-    (v4/*:: as any*/),
     (v5/*:: as any*/),
     (v6/*:: as any*/),
     (v7/*:: as any*/),
@@ -443,7 +504,8 @@ v30 = {
     (v9/*:: as any*/),
     (v10/*:: as any*/),
     (v11/*:: as any*/),
-    (v14/*:: as any*/),
+    (v12/*:: as any*/),
+    (v15/*:: as any*/),
     {
       "alias": null,
       "args": null,
@@ -453,11 +515,10 @@ v30 = {
       "plural": false,
       "selections": [
         (v0/*:: as any*/),
-        (v16/*:: as any*/),
+        (v17/*:: as any*/),
         {
           "kind": "InlineFragment",
           "selections": [
-            (v1/*:: as any*/),
             {
               "alias": null,
               "args": null,
@@ -467,25 +528,25 @@ v30 = {
               "plural": false,
               "selections": [
                 (v0/*:: as any*/),
-                (v17/*:: as any*/),
-                (v20/*:: as any*/),
-                {
-                  "kind": "InlineFragment",
-                  "selections": [
-                    (v25/*:: as any*/),
-                    (v26/*:: as any*/)
-                  ],
-                  "type": "GoalProofProven",
-                  "abstractKey": null
-                },
-                (v27/*:: as any*/),
+                (v18/*:: as any*/),
+                (v21/*:: as any*/),
                 {
                   "kind": "InlineFragment",
                   "selections": [
                     (v28/*:: as any*/),
-                    (v29/*:: as any*/),
-                    (v25/*:: as any*/),
-                    (v26/*:: as any*/)
+                    (v30/*:: as any*/)
+                  ],
+                  "type": "GoalProofProven",
+                  "abstractKey": null
+                },
+                (v31/*:: as any*/),
+                {
+                  "kind": "InlineFragment",
+                  "selections": [
+                    (v32/*:: as any*/),
+                    (v33/*:: as any*/),
+                    (v28/*:: as any*/),
+                    (v30/*:: as any*/)
                   ],
                   "type": "GoalHumanConfirmed",
                   "abstractKey": null
@@ -502,24 +563,24 @@ v30 = {
                       "plural": false,
                       "selections": [
                         (v0/*:: as any*/),
-                        (v20/*:: as any*/),
+                        (v21/*:: as any*/),
                         {
                           "kind": "InlineFragment",
                           "selections": [
-                            (v25/*:: as any*/)
+                            (v28/*:: as any*/)
                           ],
-                          "type": "GoalProofProven",
+                          "type": "GoalHistoricalProofProven",
                           "abstractKey": null
                         },
-                        (v27/*:: as any*/),
+                        (v31/*:: as any*/),
                         {
                           "kind": "InlineFragment",
                           "selections": [
-                            (v28/*:: as any*/),
-                            (v29/*:: as any*/),
-                            (v25/*:: as any*/)
+                            (v32/*:: as any*/),
+                            (v33/*:: as any*/),
+                            (v28/*:: as any*/)
                           ],
-                          "type": "GoalHumanConfirmed",
+                          "type": "GoalHistoricalHumanConfirmed",
                           "abstractKey": null
                         }
                       ],
@@ -543,57 +604,100 @@ v30 = {
   "args": null,
   "argumentDefinitions": ([]/*:: as any*/)
 },
-v31 = {
+v35 = {
+  "alias": null,
+  "args": null,
+  "concreteType": "GoalLinkedTaskSummary",
+  "kind": "LinkedField",
+  "name": "linkedTaskSummary",
+  "plural": false,
+  "selections": [
+    (v4/*:: as any*/)
+  ],
+  "storageKey": null
+},
+v36 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "linkedTaskCount",
+  "name": "id",
   "storageKey": null
 },
-v32 = {
+v37 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "taskId",
   "storageKey": null
 },
-v33 = {
+v38 = [
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "assignee",
+    "storageKey": null
+  }
+],
+v39 = {
   "alias": null,
   "args": null,
-  "kind": "ScalarField",
-  "name": "status",
-  "storageKey": null
-},
-v34 = {
-  "alias": null,
-  "args": null,
-  "concreteType": "GoalLinkedTask",
+  "concreteType": "Task",
   "kind": "LinkedField",
-  "name": "linkedTasks",
+  "name": "tasks",
   "plural": true,
   "selections": [
-    (v32/*:: as any*/),
+    (v36/*:: as any*/),
+    (v37/*:: as any*/),
     (v3/*:: as any*/),
-    (v33/*:: as any*/),
+    (v8/*:: as any*/),
     {
       "alias": null,
       "args": null,
-      "kind": "ScalarField",
-      "name": "assignee",
+      "concreteType": null,
+      "kind": "LinkedField",
+      "name": "lifecycle",
+      "plural": false,
+      "selections": [
+        (v0/*:: as any*/),
+        {
+          "kind": "InlineFragment",
+          "selections": (v38/*:: as any*/),
+          "type": "TaskAwaitingVerification",
+          "abstractKey": null
+        },
+        {
+          "kind": "InlineFragment",
+          "selections": (v38/*:: as any*/),
+          "type": "TaskClaimed",
+          "abstractKey": null
+        },
+        {
+          "kind": "InlineFragment",
+          "selections": (v38/*:: as any*/),
+          "type": "TaskDone",
+          "abstractKey": null
+        },
+        {
+          "kind": "InlineFragment",
+          "selections": (v38/*:: as any*/),
+          "type": "TaskInProgress",
+          "abstractKey": null
+        }
+      ],
       "storageKey": null
-    },
-    (v7/*:: as any*/)
+    }
   ],
   "storageKey": null
 },
-v35 = {
+v40 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "pendingApprovalCount",
   "storageKey": null
 },
-v36 = {
+v41 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -639,7 +743,8 @@ v36 = {
           "kind": "ScalarField",
           "name": "unavailable",
           "storageKey": null
-        }
+        },
+        (v14/*:: as any*/)
       ],
       "type": "GoalActivityUnavailable",
       "abstractKey": null
@@ -647,25 +752,25 @@ v36 = {
   ],
   "storageKey": null
 },
-v37 = {
+v42 = {
   "args": null,
   "kind": "FragmentSpread",
   "name": "GoalEvidenceMeasurement_goal"
 },
-v38 = {
+v43 = {
   "args": null,
   "kind": "FragmentSpread",
   "name": "GoalVerificationRunsSection_goal"
 },
-v39 = {
+v44 = {
   "args": null,
   "kind": "FragmentSpread",
   "name": "GoalVerificationRunsProof_goal"
 },
-v40 = {
+v45 = {
   "kind": "InlineFragment",
   "selections": [
-    (v12/*:: as any*/),
+    (v13/*:: as any*/),
     {
       "alias": null,
       "args": null,
@@ -688,7 +793,13 @@ v40 = {
       "name": "mirror",
       "plural": false,
       "selections": [
-        (v33/*:: as any*/),
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "status",
+          "storageKey": null
+        },
         {
           "alias": null,
           "args": null,
@@ -710,7 +821,7 @@ v40 = {
   "type": "GoalStoreUnavailable",
   "abstractKey": null
 },
-v41 = {
+v46 = {
   "kind": "InlineFragment",
   "selections": [
     (v3/*:: as any*/),
@@ -725,21 +836,14 @@ v41 = {
   "type": "ApprovalQueueUnavailable",
   "abstractKey": null
 },
-v42 = {
+v47 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "runId",
   "storageKey": null
 },
-v43 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "id",
-  "storageKey": null
-},
-v44 = {
+v48 = {
   "alias": null,
   "args": null,
   "concreteType": "GoalProofVerdict",
@@ -747,168 +851,191 @@ v44 = {
   "name": "verdict",
   "plural": false,
   "selections": [
-    (v18/*:: as any*/),
-    (v21/*:: as any*/),
+    (v19/*:: as any*/),
     (v22/*:: as any*/),
     (v23/*:: as any*/),
-    (v24/*:: as any*/),
-    (v19/*:: as any*/),
+    (v26/*:: as any*/),
+    (v27/*:: as any*/),
+    (v20/*:: as any*/),
     {
       "alias": null,
       "args": null,
-      "concreteType": "GoalVerificationReviewRun",
+      "concreteType": null,
       "kind": "LinkedField",
       "name": "verificationRun",
       "plural": false,
       "selections": [
-        (v42/*:: as any*/),
+        (v0/*:: as any*/),
         {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "authorityActor",
-          "storageKey": null
-        },
-        {
-          "alias": null,
-          "args": null,
-          "concreteType": null,
-          "kind": "LinkedField",
-          "name": "state",
-          "plural": false,
+          "kind": "InlineFragment",
           "selections": [
-            (v0/*:: as any*/),
+            (v47/*:: as any*/),
             {
-              "kind": "InlineFragment",
-              "selections": [
-                {
-                  "alias": null,
-                  "args": null,
-                  "kind": "ScalarField",
-                  "name": "running",
-                  "storageKey": null
-                }
-              ],
-              "type": "GoalVerificationRunRunning",
-              "abstractKey": null
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "authorityActor",
+              "storageKey": null
             },
             {
-              "kind": "InlineFragment",
+              "alias": null,
+              "args": null,
+              "concreteType": null,
+              "kind": "LinkedField",
+              "name": "state",
+              "plural": false,
               "selections": [
+                (v0/*:: as any*/),
                 {
-                  "alias": null,
-                  "args": null,
-                  "kind": "ScalarField",
-                  "name": "evaluatorRuntime",
-                  "storageKey": null
-                },
-                {
-                  "alias": null,
-                  "args": null,
-                  "concreteType": "GoalEvaluatedVerdict",
-                  "kind": "LinkedField",
-                  "name": "evaluatedVerdict",
-                  "plural": false,
+                  "kind": "InlineFragment",
                   "selections": [
                     {
                       "alias": null,
                       "args": null,
                       "kind": "ScalarField",
-                      "name": "decision",
+                      "name": "running",
                       "storageKey": null
-                    },
-                    (v12/*:: as any*/)
-                  ],
-                  "storageKey": null
-                },
-                {
-                  "alias": null,
-                  "args": null,
-                  "concreteType": null,
-                  "kind": "LinkedField",
-                  "name": "outcome",
-                  "plural": false,
-                  "selections": [
-                    (v0/*:: as any*/),
-                    {
-                      "kind": "InlineFragment",
-                      "selections": [
-                        {
-                          "alias": null,
-                          "args": null,
-                          "kind": "ScalarField",
-                          "name": "reviewed",
-                          "storageKey": null
-                        }
-                      ],
-                      "type": "GoalVerificationOutcomeReviewed",
-                      "abstractKey": null
-                    },
-                    {
-                      "kind": "InlineFragment",
-                      "selections": [
-                        {
-                          "alias": null,
-                          "args": null,
-                          "kind": "ScalarField",
-                          "name": "committed",
-                          "storageKey": null
-                        }
-                      ],
-                      "type": "GoalVerificationOutcomeCommitted",
-                      "abstractKey": null
-                    },
-                    {
-                      "kind": "InlineFragment",
-                      "selections": (v15/*:: as any*/),
-                      "type": "GoalVerificationOutcomeDeferred",
-                      "abstractKey": null
-                    },
-                    {
-                      "kind": "InlineFragment",
-                      "selections": (v15/*:: as any*/),
-                      "type": "GoalVerificationOutcomeRaised",
-                      "abstractKey": null
-                    },
-                    {
-                      "kind": "InlineFragment",
-                      "selections": (v15/*:: as any*/),
-                      "type": "GoalVerificationOutcomeSuperseded",
-                      "abstractKey": null
-                    },
-                    {
-                      "kind": "InlineFragment",
-                      "selections": (v15/*:: as any*/),
-                      "type": "GoalVerificationOutcomeReviewCancelled",
-                      "abstractKey": null
                     }
                   ],
-                  "storageKey": null
+                  "type": "GoalVerificationRunRunning",
+                  "abstractKey": null
+                },
+                {
+                  "kind": "InlineFragment",
+                  "selections": [
+                    {
+                      "alias": null,
+                      "args": null,
+                      "kind": "ScalarField",
+                      "name": "evaluatorRuntime",
+                      "storageKey": null
+                    },
+                    {
+                      "alias": null,
+                      "args": null,
+                      "concreteType": "GoalEvaluatedVerdict",
+                      "kind": "LinkedField",
+                      "name": "evaluatedVerdict",
+                      "plural": false,
+                      "selections": [
+                        {
+                          "alias": null,
+                          "args": null,
+                          "kind": "ScalarField",
+                          "name": "decision",
+                          "storageKey": null
+                        },
+                        (v13/*:: as any*/)
+                      ],
+                      "storageKey": null
+                    },
+                    {
+                      "alias": null,
+                      "args": null,
+                      "concreteType": null,
+                      "kind": "LinkedField",
+                      "name": "outcome",
+                      "plural": false,
+                      "selections": [
+                        (v0/*:: as any*/),
+                        {
+                          "kind": "InlineFragment",
+                          "selections": [
+                            {
+                              "alias": null,
+                              "args": null,
+                              "kind": "ScalarField",
+                              "name": "reviewed",
+                              "storageKey": null
+                            }
+                          ],
+                          "type": "GoalVerificationOutcomeReviewed",
+                          "abstractKey": null
+                        },
+                        {
+                          "kind": "InlineFragment",
+                          "selections": [
+                            {
+                              "alias": null,
+                              "args": null,
+                              "kind": "ScalarField",
+                              "name": "committed",
+                              "storageKey": null
+                            }
+                          ],
+                          "type": "GoalVerificationOutcomeCommitted",
+                          "abstractKey": null
+                        },
+                        {
+                          "kind": "InlineFragment",
+                          "selections": (v16/*:: as any*/),
+                          "type": "GoalVerificationOutcomeDeferred",
+                          "abstractKey": null
+                        },
+                        {
+                          "kind": "InlineFragment",
+                          "selections": (v16/*:: as any*/),
+                          "type": "GoalVerificationOutcomeRaised",
+                          "abstractKey": null
+                        },
+                        {
+                          "kind": "InlineFragment",
+                          "selections": (v16/*:: as any*/),
+                          "type": "GoalVerificationOutcomeSuperseded",
+                          "abstractKey": null
+                        },
+                        {
+                          "kind": "InlineFragment",
+                          "selections": (v16/*:: as any*/),
+                          "type": "GoalVerificationOutcomeReviewCancelled",
+                          "abstractKey": null
+                        }
+                      ],
+                      "storageKey": null
+                    }
+                  ],
+                  "type": "GoalVerificationRunCompleted",
+                  "abstractKey": null
                 }
               ],
-              "type": "GoalVerificationRunCompleted",
-              "abstractKey": null
+              "storageKey": null
             }
           ],
-          "storageKey": null
+          "type": "GoalVerificationReviewRun",
+          "abstractKey": null
         },
-        (v43/*:: as any*/)
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            (v13/*:: as any*/)
+          ],
+          "type": "GoalVerificationReviewRunUnavailable",
+          "abstractKey": null
+        },
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            (v36/*:: as any*/)
+          ],
+          "type": "Node",
+          "abstractKey": "__isNode"
+        }
       ],
       "storageKey": null
     }
   ],
   "storageKey": null
 },
-v45 = {
+v49 = {
   "kind": "InlineFragment",
   "selections": [
-    (v12/*:: as any*/),
-    (v44/*:: as any*/)
+    (v13/*:: as any*/),
+    (v48/*:: as any*/)
   ],
   "type": "GoalProofRefuted",
   "abstractKey": null
 },
-v46 = {
+v50 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -917,11 +1044,10 @@ v46 = {
   "plural": false,
   "selections": [
     (v0/*:: as any*/),
-    (v16/*:: as any*/),
+    (v17/*:: as any*/),
     {
       "kind": "InlineFragment",
       "selections": [
-        (v1/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -931,25 +1057,25 @@ v46 = {
           "plural": false,
           "selections": [
             (v0/*:: as any*/),
-            (v17/*:: as any*/),
-            (v20/*:: as any*/),
+            (v18/*:: as any*/),
+            (v21/*:: as any*/),
             {
               "kind": "InlineFragment",
               "selections": [
-                (v44/*:: as any*/),
-                (v26/*:: as any*/)
+                (v48/*:: as any*/),
+                (v30/*:: as any*/)
               ],
               "type": "GoalProofProven",
               "abstractKey": null
             },
-            (v45/*:: as any*/),
+            (v49/*:: as any*/),
             {
               "kind": "InlineFragment",
               "selections": [
-                (v28/*:: as any*/),
-                (v29/*:: as any*/),
-                (v44/*:: as any*/),
-                (v26/*:: as any*/)
+                (v32/*:: as any*/),
+                (v33/*:: as any*/),
+                (v48/*:: as any*/),
+                (v30/*:: as any*/)
               ],
               "type": "GoalHumanConfirmed",
               "abstractKey": null
@@ -966,24 +1092,24 @@ v46 = {
                   "plural": false,
                   "selections": [
                     (v0/*:: as any*/),
-                    (v20/*:: as any*/),
+                    (v21/*:: as any*/),
                     {
                       "kind": "InlineFragment",
                       "selections": [
-                        (v44/*:: as any*/)
+                        (v48/*:: as any*/)
                       ],
-                      "type": "GoalProofProven",
+                      "type": "GoalHistoricalProofProven",
                       "abstractKey": null
                     },
-                    (v45/*:: as any*/),
+                    (v49/*:: as any*/),
                     {
                       "kind": "InlineFragment",
                       "selections": [
-                        (v28/*:: as any*/),
-                        (v29/*:: as any*/),
-                        (v44/*:: as any*/)
+                        (v32/*:: as any*/),
+                        (v33/*:: as any*/),
+                        (v48/*:: as any*/)
                       ],
-                      "type": "GoalHumanConfirmed",
+                      "type": "GoalHistoricalHumanConfirmed",
                       "abstractKey": null
                     }
                   ],
@@ -1003,14 +1129,7 @@ v46 = {
   ],
   "storageKey": null
 },
-v47 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "reference",
-  "storageKey": null
-},
-v48 = {
+v51 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -1030,8 +1149,8 @@ v48 = {
           "name": "observedValue",
           "storageKey": null
         },
-        (v22/*:: as any*/),
-        (v24/*:: as any*/),
+        (v23/*:: as any*/),
+        (v27/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -1048,7 +1167,7 @@ v48 = {
             {
               "kind": "InlineFragment",
               "selections": [
-                (v47/*:: as any*/),
+                (v24/*:: as any*/),
                 {
                   "alias": null,
                   "args": null,
@@ -1063,7 +1182,7 @@ v48 = {
             {
               "kind": "InlineFragment",
               "selections": [
-                (v47/*:: as any*/),
+                (v24/*:: as any*/),
                 {
                   "alias": null,
                   "args": null,
@@ -1078,7 +1197,7 @@ v48 = {
             {
               "kind": "InlineFragment",
               "selections": [
-                (v47/*:: as any*/),
+                (v24/*:: as any*/),
                 {
                   "alias": null,
                   "args": null,
@@ -1093,8 +1212,8 @@ v48 = {
             {
               "kind": "InlineFragment",
               "selections": [
-                (v47/*:: as any*/),
-                (v42/*:: as any*/)
+                (v24/*:: as any*/),
+                (v47/*:: as any*/)
               ],
               "type": "EvidenceFusionRun",
               "abstractKey": null
@@ -1102,8 +1221,8 @@ v48 = {
             {
               "kind": "InlineFragment",
               "selections": [
-                (v47/*:: as any*/),
-                (v32/*:: as any*/)
+                (v24/*:: as any*/),
+                (v37/*:: as any*/)
               ],
               "type": "EvidenceTask",
               "abstractKey": null
@@ -1125,9 +1244,7 @@ v48 = {
     },
     {
       "kind": "InlineFragment",
-      "selections": [
-        (v12/*:: as any*/)
-      ],
+      "selections": (v16/*:: as any*/),
       "type": "GoalMeasurementUnavailable",
       "abstractKey": null
     }
@@ -1161,22 +1278,22 @@ return {
                 "name": "goals",
                 "plural": true,
                 "selections": [
-                  (v30/*:: as any*/),
+                  (v34/*:: as any*/),
                   {
                     "kind": "InlineDataFragmentSpread",
                     "name": "GoalsTabWorkGoal_goal",
                     "selections": [
-                      (v31/*:: as any*/),
-                      (v34/*:: as any*/),
                       (v35/*:: as any*/),
-                      (v36/*:: as any*/)
+                      (v39/*:: as any*/),
+                      (v40/*:: as any*/),
+                      (v41/*:: as any*/)
                     ],
                     "args": null,
                     "argumentDefinitions": []
                   },
-                  (v37/*:: as any*/),
-                  (v38/*:: as any*/),
-                  (v39/*:: as any*/)
+                  (v42/*:: as any*/),
+                  (v43/*:: as any*/),
+                  (v44/*:: as any*/)
                 ],
                 "storageKey": null
               }
@@ -1195,10 +1312,10 @@ return {
                 "name": "goals",
                 "plural": true,
                 "selections": [
-                  (v30/*:: as any*/),
-                  (v37/*:: as any*/),
-                  (v38/*:: as any*/),
-                  (v39/*:: as any*/)
+                  (v34/*:: as any*/),
+                  (v42/*:: as any*/),
+                  (v43/*:: as any*/),
+                  (v44/*:: as any*/)
                 ],
                 "storageKey": null
               }
@@ -1206,8 +1323,8 @@ return {
             "type": "GoalTaskLinksUnavailable",
             "abstractKey": null
           },
-          (v40/*:: as any*/),
-          (v41/*:: as any*/)
+          (v45/*:: as any*/),
+          (v46/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -1244,7 +1361,6 @@ return {
                   (v1/*:: as any*/),
                   (v2/*:: as any*/),
                   (v3/*:: as any*/),
-                  (v4/*:: as any*/),
                   (v5/*:: as any*/),
                   (v6/*:: as any*/),
                   (v7/*:: as any*/),
@@ -1252,14 +1368,15 @@ return {
                   (v9/*:: as any*/),
                   (v10/*:: as any*/),
                   (v11/*:: as any*/),
-                  (v14/*:: as any*/),
-                  (v46/*:: as any*/),
-                  (v31/*:: as any*/),
-                  (v34/*:: as any*/),
+                  (v12/*:: as any*/),
+                  (v15/*:: as any*/),
+                  (v50/*:: as any*/),
                   (v35/*:: as any*/),
-                  (v36/*:: as any*/),
-                  (v48/*:: as any*/),
-                  (v43/*:: as any*/)
+                  (v39/*:: as any*/),
+                  (v40/*:: as any*/),
+                  (v41/*:: as any*/),
+                  (v51/*:: as any*/),
+                  (v36/*:: as any*/)
                 ],
                 "storageKey": null
               }
@@ -1281,7 +1398,6 @@ return {
                   (v1/*:: as any*/),
                   (v2/*:: as any*/),
                   (v3/*:: as any*/),
-                  (v4/*:: as any*/),
                   (v5/*:: as any*/),
                   (v6/*:: as any*/),
                   (v7/*:: as any*/),
@@ -1289,10 +1405,11 @@ return {
                   (v9/*:: as any*/),
                   (v10/*:: as any*/),
                   (v11/*:: as any*/),
-                  (v14/*:: as any*/),
-                  (v46/*:: as any*/),
-                  (v48/*:: as any*/),
-                  (v43/*:: as any*/)
+                  (v12/*:: as any*/),
+                  (v15/*:: as any*/),
+                  (v50/*:: as any*/),
+                  (v51/*:: as any*/),
+                  (v36/*:: as any*/)
                 ],
                 "storageKey": null
               }
@@ -1300,20 +1417,20 @@ return {
             "type": "GoalTaskLinksUnavailable",
             "abstractKey": null
           },
-          (v40/*:: as any*/),
-          (v41/*:: as any*/)
+          (v45/*:: as any*/),
+          (v46/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "8970c3b9b420ecb8d9457e71e9c6ed36",
+    "cacheID": "b4ecefc99d43c07528a5298f64159417",
     "id": null,
     "metadata": {},
     "name": "GoalsTabGoalsQuery",
     "operationKind": "query",
-    "text": "query GoalsTabGoalsQuery {\n  goals {\n    __typename\n    ... on GoalsSnapshot {\n      goals {\n        ...GoalsTabCoreGoal_goal\n        ...GoalsTabWorkGoal_goal\n        ...GoalEvidenceMeasurement_goal\n        ...GoalVerificationRunsSection_goal\n        ...GoalVerificationRunsProof_goal\n        id\n      }\n    }\n    ... on GoalTaskLinksUnavailable {\n      goals {\n        ...GoalsTabCoreGoal_goal\n        ...GoalEvidenceMeasurement_goal\n        ...GoalVerificationRunsSection_goal\n        ...GoalVerificationRunsProof_goal\n        id\n      }\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n    ... on ApprovalQueueUnavailable {\n      title\n      operatorDetail\n    }\n  }\n}\n\nfragment GoalEvidenceMeasurement_goal on Goal {\n  measurement {\n    __typename\n    ... on GoalMeasurementReported {\n      criterionRevision\n      observedValue\n      actor\n      recordedAt\n      evidence {\n        __typename\n        ...GoalEvidenceReference_evidence\n      }\n    }\n    ... on GoalMeasurementNotRecorded {\n      criterionRevision\n    }\n    ... on GoalMeasurementUnavailable {\n      reason\n    }\n  }\n}\n\nfragment GoalEvidenceReference_evidence on EvidenceReference {\n  __isEvidenceReference: __typename\n  __typename\n  ... on EvidenceArtifact {\n    reference\n    path\n  }\n  ... on EvidenceNote {\n    reference\n    text\n  }\n  ... on EvidenceBoardPost {\n    reference\n    postId\n  }\n  ... on EvidenceFusionRun {\n    reference\n    runId\n  }\n  ... on EvidenceTask {\n    reference\n    taskId\n  }\n}\n\nfragment GoalVerificationRunsProof_goal on Goal {\n  verification {\n    __typename\n    ... on GoalVerificationRecord {\n      completion {\n        __typename\n        ... on GoalProofProven {\n          verdict {\n            verificationRunId\n            verificationRun {\n              runId\n              ...GoalVerificationRunsRow_run\n              id\n            }\n          }\n        }\n        ... on GoalProofRefuted {\n          verdict {\n            verificationRunId\n            verificationRun {\n              runId\n              ...GoalVerificationRunsRow_run\n              id\n            }\n          }\n        }\n        ... on GoalHumanConfirmed {\n          verdict {\n            verificationRunId\n            verificationRun {\n              runId\n              ...GoalVerificationRunsRow_run\n              id\n            }\n          }\n        }\n        ... on GoalStaleCriterion {\n          historicalCompletion {\n            __typename\n            ... on GoalProofProven {\n              verdict {\n                verificationRunId\n                verificationRun {\n                  runId\n                  ...GoalVerificationRunsRow_run\n                  id\n                }\n              }\n            }\n            ... on GoalProofRefuted {\n              verdict {\n                verificationRunId\n                verificationRun {\n                  runId\n                  ...GoalVerificationRunsRow_run\n                  id\n                }\n              }\n            }\n            ... on GoalHumanConfirmed {\n              verdict {\n                verificationRunId\n                verificationRun {\n                  runId\n                  ...GoalVerificationRunsRow_run\n                  id\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n\nfragment GoalVerificationRunsRow_run on GoalVerificationReviewRun {\n  runId\n  authorityActor\n  state {\n    __typename\n    ... on GoalVerificationRunRunning {\n      running\n    }\n    ... on GoalVerificationRunCompleted {\n      evaluatorRuntime\n      evaluatedVerdict {\n        decision\n        reason\n      }\n      outcome {\n        __typename\n        ... on GoalVerificationOutcomeReviewed {\n          reviewed\n        }\n        ... on GoalVerificationOutcomeCommitted {\n          committed\n        }\n        ... on GoalVerificationOutcomeDeferred {\n          detail\n        }\n        ... on GoalVerificationOutcomeRaised {\n          detail\n        }\n        ... on GoalVerificationOutcomeSuperseded {\n          detail\n        }\n        ... on GoalVerificationOutcomeReviewCancelled {\n          detail\n        }\n      }\n    }\n  }\n}\n\nfragment GoalVerificationRunsSection_goal on Goal {\n  id\n}\n\nfragment GoalsTabCoreGoal_goal on Goal {\n  goalId\n  criterionRevision\n  title\n  measure {\n    __typename\n    ... on GoalCountMeasure {\n      noun\n      total\n    }\n    ... on GoalQuantityMeasure {\n      unit\n      direction\n      target\n    }\n    ... on GoalDoneWhenMeasure {\n      condition\n    }\n  }\n  procedure\n  dueDate\n  priority\n  phase {\n    kind\n    resumePhase\n  }\n  lastReviewNote\n  createdAt\n  updatedAt\n  criterionReview {\n    state\n    reason\n    detail\n  }\n  verification {\n    __typename\n    ... on GoalVerificationLedgerError {\n      detail\n    }\n    ... on GoalVerificationRecord {\n      goalId\n      completion {\n        __typename\n        ... on GoalCompletionIdle {\n          idle\n        }\n        ... on GoalProofPending {\n          requestId\n          requestedAt\n          criterion {\n            revision\n            title\n            procedure\n            measure {\n              __typename\n              ... on GoalCountMeasure {\n                noun\n                total\n              }\n              ... on GoalQuantityMeasure {\n                unit\n                direction\n                target\n              }\n              ... on GoalDoneWhenMeasure {\n                condition\n              }\n            }\n          }\n        }\n        ... on GoalProofProven {\n          verdict {\n            requestId\n            verificationRunId\n            actor\n            evidence\n            recordedAt\n            criterion {\n              revision\n              title\n              procedure\n              measure {\n                __typename\n                ... on GoalCountMeasure {\n                  noun\n                  total\n                }\n                ... on GoalQuantityMeasure {\n                  unit\n                  direction\n                  target\n                }\n                ... on GoalDoneWhenMeasure {\n                  condition\n                }\n              }\n            }\n          }\n          timing {\n            stage\n            creationToProofSeconds\n            proofToConfirmationSeconds\n            provenAt\n          }\n        }\n        ... on GoalProofRefuted {\n          reason\n          verdict {\n            requestId\n            verificationRunId\n            actor\n            evidence\n            recordedAt\n            criterion {\n              revision\n              title\n              procedure\n              measure {\n                __typename\n                ... on GoalCountMeasure {\n                  noun\n                  total\n                }\n                ... on GoalQuantityMeasure {\n                  unit\n                  direction\n                  target\n                }\n                ... on GoalDoneWhenMeasure {\n                  condition\n                }\n              }\n            }\n          }\n        }\n        ... on GoalHumanConfirmed {\n          operatorId\n          confirmedAt\n          verdict {\n            requestId\n            verificationRunId\n            actor\n            evidence\n            recordedAt\n            criterion {\n              revision\n              title\n              procedure\n              measure {\n                __typename\n                ... on GoalCountMeasure {\n                  noun\n                  total\n                }\n                ... on GoalQuantityMeasure {\n                  unit\n                  direction\n                  target\n                }\n                ... on GoalDoneWhenMeasure {\n                  condition\n                }\n              }\n            }\n          }\n          timing {\n            stage\n            creationToProofSeconds\n            proofToConfirmationSeconds\n            provenAt\n          }\n        }\n        ... on GoalStaleCriterion {\n          historicalCompletion {\n            __typename\n            ... on GoalProofPending {\n              requestId\n              requestedAt\n              criterion {\n                revision\n                title\n                procedure\n                measure {\n                  __typename\n                  ... on GoalCountMeasure {\n                    noun\n                    total\n                  }\n                  ... on GoalQuantityMeasure {\n                    unit\n                    direction\n                    target\n                  }\n                  ... on GoalDoneWhenMeasure {\n                    condition\n                  }\n                }\n              }\n            }\n            ... on GoalProofProven {\n              verdict {\n                requestId\n                verificationRunId\n                actor\n                evidence\n                recordedAt\n                criterion {\n                  revision\n                  title\n                  procedure\n                  measure {\n                    __typename\n                    ... on GoalCountMeasure {\n                      noun\n                      total\n                    }\n                    ... on GoalQuantityMeasure {\n                      unit\n                      direction\n                      target\n                    }\n                    ... on GoalDoneWhenMeasure {\n                      condition\n                    }\n                  }\n                }\n              }\n            }\n            ... on GoalProofRefuted {\n              reason\n              verdict {\n                requestId\n                verificationRunId\n                actor\n                evidence\n                recordedAt\n                criterion {\n                  revision\n                  title\n                  procedure\n                  measure {\n                    __typename\n                    ... on GoalCountMeasure {\n                      noun\n                      total\n                    }\n                    ... on GoalQuantityMeasure {\n                      unit\n                      direction\n                      target\n                    }\n                    ... on GoalDoneWhenMeasure {\n                      condition\n                    }\n                  }\n                }\n              }\n            }\n            ... on GoalHumanConfirmed {\n              operatorId\n              confirmedAt\n              verdict {\n                requestId\n                verificationRunId\n                actor\n                evidence\n                recordedAt\n                criterion {\n                  revision\n                  title\n                  procedure\n                  measure {\n                    __typename\n                    ... on GoalCountMeasure {\n                      noun\n                      total\n                    }\n                    ... on GoalQuantityMeasure {\n                      unit\n                      direction\n                      target\n                    }\n                    ... on GoalDoneWhenMeasure {\n                      condition\n                    }\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n\nfragment GoalsTabWorkGoal_goal on Goal {\n  linkedTaskCount\n  linkedTasks {\n    taskId\n    title\n    status\n    assignee\n    priority\n  }\n  pendingApprovalCount\n  activity {\n    __typename\n    ... on GoalActivityObserved {\n      source\n      lastActivityAt\n      stagnationSeconds\n    }\n    ... on GoalActivityUnavailable {\n      unavailable\n    }\n  }\n}\n"
+    "text": "query GoalsTabGoalsQuery {\n  goals {\n    __typename\n    ... on GoalsSnapshot {\n      goals {\n        ...GoalsTabCoreGoal_goal\n        ...GoalsTabWorkGoal_goal\n        ...GoalEvidenceMeasurement_goal\n        ...GoalVerificationRunsSection_goal\n        ...GoalVerificationRunsProof_goal\n        id\n      }\n    }\n    ... on GoalTaskLinksUnavailable {\n      goals {\n        ...GoalsTabCoreGoal_goal\n        ...GoalEvidenceMeasurement_goal\n        ...GoalVerificationRunsSection_goal\n        ...GoalVerificationRunsProof_goal\n        id\n      }\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n    ... on ApprovalQueueUnavailable {\n      title\n      operatorDetail\n    }\n  }\n}\n\nfragment GoalEvidenceMeasurement_goal on Goal {\n  measurement {\n    __typename\n    ... on GoalMeasurementReported {\n      criterionRevision\n      observedValue\n      actor\n      recordedAt\n      evidence {\n        __typename\n        ...GoalEvidenceReference_evidence\n      }\n    }\n    ... on GoalMeasurementNotRecorded {\n      criterionRevision\n    }\n    ... on GoalMeasurementUnavailable {\n      detail\n    }\n  }\n}\n\nfragment GoalEvidenceReference_evidence on EvidenceReference {\n  __isEvidenceReference: __typename\n  __typename\n  ... on EvidenceArtifact {\n    reference\n    path\n  }\n  ... on EvidenceNote {\n    reference\n    text\n  }\n  ... on EvidenceBoardPost {\n    reference\n    postId\n  }\n  ... on EvidenceFusionRun {\n    reference\n    runId\n  }\n  ... on EvidenceTask {\n    reference\n    taskId\n  }\n}\n\nfragment GoalVerificationRunsProof_goal on Goal {\n  verification {\n    __typename\n    ... on GoalVerificationRecord {\n      completion {\n        __typename\n        ... on GoalProofProven {\n          verdict {\n            verificationRunId\n            verificationRun {\n              __typename\n              ... on GoalVerificationReviewRun {\n                runId\n                ...GoalVerificationRunsRow_run\n              }\n              ... on GoalVerificationReviewRunUnavailable {\n                reason\n              }\n              ... on Node {\n                __isNode: __typename\n                id\n              }\n            }\n          }\n        }\n        ... on GoalProofRefuted {\n          verdict {\n            verificationRunId\n            verificationRun {\n              __typename\n              ... on GoalVerificationReviewRun {\n                runId\n                ...GoalVerificationRunsRow_run\n              }\n              ... on GoalVerificationReviewRunUnavailable {\n                reason\n              }\n              ... on Node {\n                __isNode: __typename\n                id\n              }\n            }\n          }\n        }\n        ... on GoalHumanConfirmed {\n          verdict {\n            verificationRunId\n            verificationRun {\n              __typename\n              ... on GoalVerificationReviewRun {\n                runId\n                ...GoalVerificationRunsRow_run\n              }\n              ... on GoalVerificationReviewRunUnavailable {\n                reason\n              }\n              ... on Node {\n                __isNode: __typename\n                id\n              }\n            }\n          }\n        }\n        ... on GoalStaleCriterion {\n          historicalCompletion {\n            __typename\n            ... on GoalHistoricalProofProven {\n              verdict {\n                verificationRunId\n                verificationRun {\n                  __typename\n                  ... on GoalVerificationReviewRun {\n                    runId\n                    ...GoalVerificationRunsRow_run\n                  }\n                  ... on GoalVerificationReviewRunUnavailable {\n                    reason\n                  }\n                  ... on Node {\n                    __isNode: __typename\n                    id\n                  }\n                }\n              }\n            }\n            ... on GoalProofRefuted {\n              verdict {\n                verificationRunId\n                verificationRun {\n                  __typename\n                  ... on GoalVerificationReviewRun {\n                    runId\n                    ...GoalVerificationRunsRow_run\n                  }\n                  ... on GoalVerificationReviewRunUnavailable {\n                    reason\n                  }\n                  ... on Node {\n                    __isNode: __typename\n                    id\n                  }\n                }\n              }\n            }\n            ... on GoalHistoricalHumanConfirmed {\n              verdict {\n                verificationRunId\n                verificationRun {\n                  __typename\n                  ... on GoalVerificationReviewRun {\n                    runId\n                    ...GoalVerificationRunsRow_run\n                  }\n                  ... on GoalVerificationReviewRunUnavailable {\n                    reason\n                  }\n                  ... on Node {\n                    __isNode: __typename\n                    id\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n\nfragment GoalVerificationRunsRow_run on GoalVerificationReviewRun {\n  runId\n  authorityActor\n  state {\n    __typename\n    ... on GoalVerificationRunRunning {\n      running\n    }\n    ... on GoalVerificationRunCompleted {\n      evaluatorRuntime\n      evaluatedVerdict {\n        decision\n        reason\n      }\n      outcome {\n        __typename\n        ... on GoalVerificationOutcomeReviewed {\n          reviewed\n        }\n        ... on GoalVerificationOutcomeCommitted {\n          committed\n        }\n        ... on GoalVerificationOutcomeDeferred {\n          detail\n        }\n        ... on GoalVerificationOutcomeRaised {\n          detail\n        }\n        ... on GoalVerificationOutcomeSuperseded {\n          detail\n        }\n        ... on GoalVerificationOutcomeReviewCancelled {\n          detail\n        }\n      }\n    }\n  }\n}\n\nfragment GoalVerificationRunsSection_goal on Goal {\n  id\n}\n\nfragment GoalsTabCoreGoal_goal on Goal {\n  goalId\n  criterionRevision\n  title\n  measure {\n    __typename\n    ... on GoalCountMeasure {\n      noun\n      total\n    }\n    ... on GoalQuantityMeasure {\n      unit\n      direction\n      target\n    }\n    ... on GoalDoneWhenMeasure {\n      condition\n    }\n  }\n  procedure\n  dueDate\n  priority\n  phase {\n    kind\n    resumePhase\n  }\n  lastReviewNote\n  createdAt\n  updatedAt\n  criterionReview {\n    state\n    reason\n    detail\n  }\n  verification {\n    __typename\n    ... on GoalVerificationLedgerError {\n      detail\n    }\n    ... on GoalVerificationRecord {\n      completion {\n        __typename\n        ... on GoalCompletionIdle {\n          idle\n        }\n        ... on GoalProofPending {\n          requestId\n          requestedAt\n          criterion {\n            revision\n            title\n            procedure\n            measure {\n              __typename\n              ... on GoalCountMeasure {\n                noun\n                total\n              }\n              ... on GoalQuantityMeasure {\n                unit\n                direction\n                target\n              }\n              ... on GoalDoneWhenMeasure {\n                condition\n              }\n            }\n          }\n        }\n        ... on GoalProofProven {\n          verdict {\n            requestId\n            verificationRunId\n            actor\n            evidence {\n              __typename\n              ... on EvidenceArtifact {\n                reference\n              }\n              ... on EvidenceBoardPost {\n                reference\n              }\n              ... on EvidenceFusionRun {\n                reference\n              }\n              ... on EvidenceNote {\n                reference\n              }\n              ... on EvidenceTask {\n                reference\n              }\n              ... on EvidenceUnresolvable {\n                reference\n              }\n            }\n            recordedAt\n            criterion {\n              revision\n              title\n              procedure\n              measure {\n                __typename\n                ... on GoalCountMeasure {\n                  noun\n                  total\n                }\n                ... on GoalQuantityMeasure {\n                  unit\n                  direction\n                  target\n                }\n                ... on GoalDoneWhenMeasure {\n                  condition\n                }\n              }\n            }\n          }\n          timing {\n            __typename\n            ... on GoalConfirmationAwaitingTiming {\n              creationToProofSeconds\n              provenAt\n            }\n            ... on GoalConfirmationCompletedTiming {\n              creationToProofSeconds\n              proofToConfirmationSeconds\n            }\n          }\n        }\n        ... on GoalProofRefuted {\n          reason\n          verdict {\n            requestId\n            verificationRunId\n            actor\n            evidence {\n              __typename\n              ... on EvidenceArtifact {\n                reference\n              }\n              ... on EvidenceBoardPost {\n                reference\n              }\n              ... on EvidenceFusionRun {\n                reference\n              }\n              ... on EvidenceNote {\n                reference\n              }\n              ... on EvidenceTask {\n                reference\n              }\n              ... on EvidenceUnresolvable {\n                reference\n              }\n            }\n            recordedAt\n            criterion {\n              revision\n              title\n              procedure\n              measure {\n                __typename\n                ... on GoalCountMeasure {\n                  noun\n                  total\n                }\n                ... on GoalQuantityMeasure {\n                  unit\n                  direction\n                  target\n                }\n                ... on GoalDoneWhenMeasure {\n                  condition\n                }\n              }\n            }\n          }\n        }\n        ... on GoalHumanConfirmed {\n          operatorId\n          confirmedAt\n          verdict {\n            requestId\n            verificationRunId\n            actor\n            evidence {\n              __typename\n              ... on EvidenceArtifact {\n                reference\n              }\n              ... on EvidenceBoardPost {\n                reference\n              }\n              ... on EvidenceFusionRun {\n                reference\n              }\n              ... on EvidenceNote {\n                reference\n              }\n              ... on EvidenceTask {\n                reference\n              }\n              ... on EvidenceUnresolvable {\n                reference\n              }\n            }\n            recordedAt\n            criterion {\n              revision\n              title\n              procedure\n              measure {\n                __typename\n                ... on GoalCountMeasure {\n                  noun\n                  total\n                }\n                ... on GoalQuantityMeasure {\n                  unit\n                  direction\n                  target\n                }\n                ... on GoalDoneWhenMeasure {\n                  condition\n                }\n              }\n            }\n          }\n          timing {\n            __typename\n            ... on GoalConfirmationAwaitingTiming {\n              creationToProofSeconds\n              provenAt\n            }\n            ... on GoalConfirmationCompletedTiming {\n              creationToProofSeconds\n              proofToConfirmationSeconds\n            }\n          }\n        }\n        ... on GoalStaleCriterion {\n          historicalCompletion {\n            __typename\n            ... on GoalProofPending {\n              requestId\n              requestedAt\n              criterion {\n                revision\n                title\n                procedure\n                measure {\n                  __typename\n                  ... on GoalCountMeasure {\n                    noun\n                    total\n                  }\n                  ... on GoalQuantityMeasure {\n                    unit\n                    direction\n                    target\n                  }\n                  ... on GoalDoneWhenMeasure {\n                    condition\n                  }\n                }\n              }\n            }\n            ... on GoalHistoricalProofProven {\n              verdict {\n                requestId\n                verificationRunId\n                actor\n                evidence {\n                  __typename\n                  ... on EvidenceArtifact {\n                    reference\n                  }\n                  ... on EvidenceBoardPost {\n                    reference\n                  }\n                  ... on EvidenceFusionRun {\n                    reference\n                  }\n                  ... on EvidenceNote {\n                    reference\n                  }\n                  ... on EvidenceTask {\n                    reference\n                  }\n                  ... on EvidenceUnresolvable {\n                    reference\n                  }\n                }\n                recordedAt\n                criterion {\n                  revision\n                  title\n                  procedure\n                  measure {\n                    __typename\n                    ... on GoalCountMeasure {\n                      noun\n                      total\n                    }\n                    ... on GoalQuantityMeasure {\n                      unit\n                      direction\n                      target\n                    }\n                    ... on GoalDoneWhenMeasure {\n                      condition\n                    }\n                  }\n                }\n              }\n            }\n            ... on GoalProofRefuted {\n              reason\n              verdict {\n                requestId\n                verificationRunId\n                actor\n                evidence {\n                  __typename\n                  ... on EvidenceArtifact {\n                    reference\n                  }\n                  ... on EvidenceBoardPost {\n                    reference\n                  }\n                  ... on EvidenceFusionRun {\n                    reference\n                  }\n                  ... on EvidenceNote {\n                    reference\n                  }\n                  ... on EvidenceTask {\n                    reference\n                  }\n                  ... on EvidenceUnresolvable {\n                    reference\n                  }\n                }\n                recordedAt\n                criterion {\n                  revision\n                  title\n                  procedure\n                  measure {\n                    __typename\n                    ... on GoalCountMeasure {\n                      noun\n                      total\n                    }\n                    ... on GoalQuantityMeasure {\n                      unit\n                      direction\n                      target\n                    }\n                    ... on GoalDoneWhenMeasure {\n                      condition\n                    }\n                  }\n                }\n              }\n            }\n            ... on GoalHistoricalHumanConfirmed {\n              operatorId\n              confirmedAt\n              verdict {\n                requestId\n                verificationRunId\n                actor\n                evidence {\n                  __typename\n                  ... on EvidenceArtifact {\n                    reference\n                  }\n                  ... on EvidenceBoardPost {\n                    reference\n                  }\n                  ... on EvidenceFusionRun {\n                    reference\n                  }\n                  ... on EvidenceNote {\n                    reference\n                  }\n                  ... on EvidenceTask {\n                    reference\n                  }\n                  ... on EvidenceUnresolvable {\n                    reference\n                  }\n                }\n                recordedAt\n                criterion {\n                  revision\n                  title\n                  procedure\n                  measure {\n                    __typename\n                    ... on GoalCountMeasure {\n                      noun\n                      total\n                    }\n                    ... on GoalQuantityMeasure {\n                      unit\n                      direction\n                      target\n                    }\n                    ... on GoalDoneWhenMeasure {\n                      condition\n                    }\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n\nfragment GoalsTabWorkGoal_goal on Goal {\n  linkedTaskSummary {\n    total\n  }\n  tasks {\n    id\n    taskId\n    title\n    priority\n    lifecycle {\n      __typename\n      ... on TaskAwaitingVerification {\n        assignee\n      }\n      ... on TaskClaimed {\n        assignee\n      }\n      ... on TaskDone {\n        assignee\n      }\n      ... on TaskInProgress {\n        assignee\n      }\n    }\n  }\n  pendingApprovalCount\n  activity {\n    __typename\n    ... on GoalActivityObserved {\n      source\n      lastActivityAt\n      stagnationSeconds\n    }\n    ... on GoalActivityUnavailable {\n      unavailable\n      detail\n    }\n  }\n}\n"
   }
 };
 })();

@@ -56,18 +56,8 @@ let test_model_identity_gaps_reach_the_dashboard_without_a_zero_rate () =
       query_harness_health ~base_path:dir
         {|{
             harnessHealth {
-              overview {
-                distinctRuntimeRate
-                modelIdentityObservation {
-                  observedVerdictCount
-                  unobservedVerdictCount
-                  sameModelIdentityCount
-                  distinctModelIdentityCount
-                  distinctModelIdentityRate
-                  unobservedCauses { producer evaluator both }
-                }
-              }
               calibration {
+                distinctRuntimeRate
                 modelIdentityObservation {
                   observedVerdictCount
                   unobservedVerdictCount
@@ -80,19 +70,18 @@ let test_model_identity_gaps_reach_the_dashboard_without_a_zero_rate () =
             }
           }|}
     in
-    let overview = Yojson.Safe.Util.member "overview" json in
     let calibration = Yojson.Safe.Util.member "calibration" json in
-    let observation = Yojson.Safe.Util.member "modelIdentityObservation" overview in
+    let observation =
+      Yojson.Safe.Util.member "modelIdentityObservation" calibration
+    in
     check int "no complete model pair was observed" 0
       Yojson.Safe.Util.(observation |> member "observedVerdictCount" |> to_int);
-    check int "the missing coverage reaches the overview" verdict_count
+    check int "the missing coverage reaches the calibration" verdict_count
       Yojson.Safe.Util.(observation |> member "unobservedVerdictCount" |> to_int);
-    check bool "the overview preserves the ledger's nullable runtime rate" true
-      (Yojson.Safe.Util.member "distinctRuntimeRate" overview = runtime_rate);
-    check bool "the ledger and overview retain the same identity observation" true
-      (observation = Yojson.Safe.Util.member "modelIdentityObservation" calibration);
+    check bool "the ledger preserves the nullable runtime rate" true
+      (Yojson.Safe.Util.member "distinctRuntimeRate" calibration = runtime_rate);
     check bool "the obsolete model-rate claim is absent" false
-      (List.mem_assoc "crossModelRate" (Yojson.Safe.Util.to_assoc overview))
+      (List.mem_assoc "crossModelRate" (Yojson.Safe.Util.to_assoc calibration))
   in
   assert_observation ~verdict_count:0 ~runtime_rate:`Null;
   let req : Review.review_request =

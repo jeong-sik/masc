@@ -6973,7 +6973,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       generated_at = 1795254000.0;
       scope_note = "last 7d";
       evaluator_status = "healthy";
-      fallback_ratio = 0.0;
+      fallback_ratio = Some 0.0;
       last_signal_at = Some 1795253900.0;
       calibration =
         {
@@ -6983,7 +6983,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
           labeled_count = 2;
           false_positive_count = 0;
           false_negative_count = 0;
-          agreement_rate = 1.0;
+          agreement_rate = Some 1.0;
           fallback_count = 0;
           distinct_runtime_count = 1;
           verdicts_with_generator_runtime = 2;

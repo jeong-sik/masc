@@ -3949,10 +3949,11 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
   (* 5. Runtime config raw meta, assignment CAS encoder, setup inventory & keyring_host receipt *)
   let raw_json =
     parse_json
-      {|{
-        "source_revision": "sha-rev-99",
-        "source_text": "[runtime]\ndefault = \"primary\"\n[runtime.assignments]\nalpha = \"ollama_cloud.qwen3-high\"\n\"beta-1\" = \"primary\"\n"
-      }|}
+      {|{"data":{"runtimeConfigRaw":{
+        "path": "/p/runtime.toml",
+        "sourceRevision": "sha-rev-99",
+        "sourceText": "[runtime]\ndefault = \"primary\"\n[runtime.assignments]\nalpha = \"ollama_cloud.qwen3-high\"\n\"beta-1\" = \"primary\"\n"
+      }}}|}
   in
   let meta = expect_ok "runtime_config_raw_meta"
       (Wire_runtime.decode_runtime_config_raw_meta raw_json) in

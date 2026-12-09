@@ -1940,6 +1940,7 @@ type Query {
   keeperTurnRecords(keeper: String!, limit: Int): KeeperTurnRecords!
   keeperCheckpoints(keeper: String!): KeeperCheckpoints!
   publishedArtifactChecks: ArtifactChecksResult!
+  runtimeConfigRaw: RuntimeConfigRaw!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!
@@ -1966,6 +1967,12 @@ type RepositoryPullsEntry {
 }
 
 union RepositoryPullsState = PullsFailed | PullsNotGithub | PullsNotRead | PullsRead
+
+type RuntimeConfigRaw {
+  path: String!
+  sourceRevision: String!
+  sourceText: String!
+}
 
 type RuntimeConsoleSinkMetrics {
   queueDepth: Int

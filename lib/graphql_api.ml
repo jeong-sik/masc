@@ -76,6 +76,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "keeperToolStats", Masc_domain.CanReadState)
   ; ("Query", "keeperTurnRecords", Masc_domain.CanReadState)
   ; ("Query", "keeperCheckpoints", Masc_domain.CanAdmin)
+  ; ("Query", "runtimeConfigRaw", Masc_domain.CanAdmin)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "publishedArtifactChecks", Masc_domain.CanAdmin)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
@@ -8339,6 +8340,27 @@ let keeper_checkpoints_typ =
             t.inventory.history_errors)
       ]
 
+(* The runtime.toml the server reads now: where it is, the revision a save must
+   name, and its text. [Runtime.load_config_observation] reads all three from one
+   read, so the revision belongs to exactly that text. *)
+let runtime_config_raw_typ =
+  Schema.obj "RuntimeConfigRaw"
+    ~fields:
+      [ Schema.field "path"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Runtime.config_observation) -> o.path)
+      ; Schema.field "sourceRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Runtime.config_observation) ->
+            Runtime.config_source_revision_to_string o.source_revision)
+      ; Schema.field "sourceText"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Runtime.config_observation) -> o.source_text)
+      ]
+
 let runtime_defaults_snapshot_typ =
   Schema.obj "RuntimeDefaultsSnapshot"
     ~fields:
@@ -10190,6 +10212,18 @@ let schema : ctx Schema.schema =
                      | Error error ->
                          artifact_checks_as_unavailable
                            (Published_artifact_check_store.error_message error))))
+    ; Schema.io_field "runtimeConfigRaw"
+        ~typ:(Schema.non_null runtime_config_raw_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"runtimeConfigRaw"
+          with
+          | Error msg -> Error msg
+          | Ok _live ->
+              (* Resolves the runtime.toml path and reads the file. *)
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                (fun () -> Runtime.load_config_observation ()))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

@@ -13,11 +13,11 @@
 import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
 import { formatReleaseSummary } from './quota-rest-groups'
 import {
-  unusableReasonLabel,
   utilizationToPct,
   windowDurationSec,
   type EnrichedQuotaScope,
 } from './quota-scope-view'
+import { standingShortLabel } from './standing-view'
 import { runtimeLivenessBlock } from './runtime-liveness'
 import {
   formatCreditBalance,
@@ -671,39 +671,10 @@ function noteChip(
   }
 }
 
-/** Conjunctive recovery time for an unusable account:
- *  - Auth/config/payment refusals never auto-recover on a timer (`null`).
- *  - Across multiple spent gating windows on the same account, ALL must reset (`Math.max`).
- *  - Across distinct runtimes sharing the account, the earliest runtime lifting unblocks (`Math.min`). */
-function accountRecoveryAt(
-  item: EnrichedQuotaScope,
-  gatingChips: readonly Extract<AccountWindowChip, { kind: 'gating_pct' }>[],
-  nowUnix: number,
-): number | null {
-  if (item.usability.kind === 'unusable' && item.usability.reason !== 'exhausted_resting') {
-    return null
-  }
-
-  let runtimeEarliest: number | null = null
-  for (const rt of item.scopeRuntimes) {
-    const rec = runtimeRecoveryAt(rt, nowUnix)
-    if (rec !== null && (runtimeEarliest === null || rec < runtimeEarliest)) {
-      runtimeEarliest = rec
-    }
-  }
-
-  let spentLatest: number | null = null
-  for (const chip of gatingChips) {
-    if (!chip.spent) continue
-    if (chip.resetsAt !== null && Number.isFinite(chip.resetsAt) && chip.resetsAt > nowUnix) {
-      spentLatest = spentLatest === null ? chip.resetsAt : Math.max(spentLatest, chip.resetsAt)
-    }
-  }
-
-  if (runtimeEarliest !== null && spentLatest !== null) {
-    return Math.max(runtimeEarliest, spentLatest)
-  }
-  return spentLatest ?? runtimeEarliest
+/** When the server looks at a held-back account again: the end of the last
+ *  rest that holds it. A block with no rest left has none (`null`). */
+function accountRecoveryAt(item: EnrichedQuotaScope): number | null {
+  return item.usability.kind === 'held_back' ? item.usability.standing.until : null
 }
 
 function buildAccountRow(
@@ -793,18 +764,20 @@ function buildAccountRow(
       chip.kind === 'credit_or_note' && chip.isCredit,
   )
   const hasResetElapsed = windows.some((chip) => chip.kind === 'reset_elapsed')
-  const soonestRecoveryAt = isUsable ? null : accountRecoveryAt(item, gatingChips, nowUnix)
+  const soonestRecoveryAt = isUsable ? null : accountRecoveryAt(item)
 
   let status: AccountEffectiveStatus
   let statusLabel: string
   let effectiveRemainingPct: number | null
   let summaryText: string
 
-  if (!isUsable) {
+  if (item.usability.kind === 'held_back') {
+    const held = item.usability.standing
     status = 'unusable'
     effectiveRemainingPct = bottleneckChip !== null ? 0 : null
-    if (item.usability.kind === 'unusable' && item.usability.reason !== 'exhausted_resting') {
-      statusLabel = unusableReasonLabel(item.usability.reason)
+    // A hold with no rest left does not end on a clock: its cause says why.
+    if (held.until === null) {
+      statusLabel = standingShortLabel(held)
       summaryText = creditChips.length > 0
         ? `${statusLabel} · ${creditChips.map((chip) => chip.text).join(' · ')}`
         : statusLabel
@@ -815,8 +788,8 @@ function buildAccountRow(
       statusLabel = '잔액 소진'
       summaryText = creditChips.map((chip) => chip.text).join(' · ')
     } else {
-      statusLabel = '휴식 중'
-      summaryText = '일시 중지 · 휴식 중'
+      statusLabel = standingShortLabel(held)
+      summaryText = statusLabel
     }
   } else if (bottleneckChip !== null) {
     status = 'usable'
@@ -976,7 +949,7 @@ export function buildProviderPoolView(
     const allAuthOrConfigBlocked =
       status === 'exhausted'
       && accounts.every(
-        (acc) => acc.enriched.usability.kind === 'unusable' && acc.enriched.usability.reason !== 'exhausted_resting',
+        (acc) => acc.enriched.usability.kind === 'held_back' && acc.enriched.usability.standing.until === null,
       )
 
     const statusLabel = isSingle

@@ -748,6 +748,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
           scope: 'provider:xai',
           runtime_ids: ['xai.grok'],
           credential_state: 'missing',
+          standing: standingOf('blocked_account', 'key_missing'),
           providers: [{ id: 'xai', display_name: 'xAI' }],
           state: 'not_reported_since_start',
           windows: [],

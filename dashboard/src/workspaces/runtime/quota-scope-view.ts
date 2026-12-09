@@ -1,7 +1,7 @@
 import { isUtilizationSpent, isWindowCurrentlySpent } from '../../lib/quota-window'
 import { isJsonRecord } from '../../lib/wire-decode'
 import { formatAccountEmailEntry } from './quota-rest-groups'
-import { runtimeLivenessBlock } from './runtime-liveness'
+import { holdsCallsBack } from './standing-view'
 import {
   canonicalizeCurrency,
   classifyQuotaScope,
@@ -17,19 +17,13 @@ import {
   type ProviderUsageWindowKind,
   type RuntimeAssignment,
   type RuntimeCredentialState,
+  type RuntimeStanding,
   type RuntimeLaneSnapshot,
   type RuntimeResolution,
   type SetupAccountEmail,
 } from './types'
 
 export type QuotaGroupKey = 'credits' | 'healthy_sub' | 'api_ready' | 'unusable'
-
-export type UnusableReason =
-  | 'missing_credential'
-  | 'unconfigured'
-  | 'credential_refused'
-  | 'payment_refused'
-  | 'exhausted_resting'
 
 export type ApiUnreportedKind =
   | 'local_runtime'
@@ -43,7 +37,9 @@ export type ScopeUsability =
   | { readonly kind: 'usable_overage'; readonly inUse: boolean }
   | { readonly kind: 'usable_subscription' }
   | { readonly kind: 'usable_api_unreported' }
-  | { readonly kind: 'unusable'; readonly reason: UnusableReason }
+  /** The server's standing blocks the account or defers it (D4): its
+   *  calls go after other candidates' or fail. */
+  | { readonly kind: 'held_back'; readonly standing: RuntimeStanding }
 
 export interface ScopeCreditBalance {
   readonly remaining: number
@@ -58,7 +54,7 @@ export interface CurrencyBalanceTotal {
 }
 
 export function isScopeUsable(usability: ScopeUsability): boolean {
-  return usability.kind !== 'unusable'
+  return usability.kind !== 'held_back'
 }
 
 export function apiUnreportedBadgeLabel(kind: ApiUnreportedKind): string {
@@ -88,21 +84,6 @@ export function apiUnreportedDescription(kind: ApiUnreportedKind): string {
       return '다중 계정 모드에서는 로그인한 사용자별 자격 증명을 사용합니다.'
     case 'spend_only':
       return '남은 잔액 한도 없이 누적 사용 금액만 보고되는 API 키입니다.'
-  }
-}
-
-export function unusableReasonLabel(reason: UnusableReason): string {
-  switch (reason) {
-    case 'missing_credential':
-      return '자격 증명 미설정'
-    case 'unconfigured':
-      return '미구성'
-    case 'credential_refused':
-      return '인증 거부'
-    case 'payment_refused':
-      return '결제 거절'
-    case 'exhausted_resting':
-      return '한도 소진 · 휴식 중'
   }
 }
 
@@ -239,7 +220,6 @@ export interface EnrichedQuotaScope {
   readonly creditHighlights: readonly string[]
   readonly apiUnreportedKind: ApiUnreportedKind | null
   readonly isLocalOnly: boolean
-  readonly isResting: boolean
   readonly maxPct: number | null
   readonly soonestResetSec: number | null
   readonly classification: ReturnType<typeof classifyQuotaScope>
@@ -258,7 +238,6 @@ export interface QuotaFilterCounts {
   readonly api_ready: number
   readonly unusable: number
   readonly all: number
-  readonly resting: number
 }
 
 function finiteNumber(val: unknown): number | null {
@@ -552,16 +531,6 @@ function soonestFutureReset(scope: ProviderUsageScope, nowUnix: number): number 
   return soonest
 }
 
-export function runtimeBlockReason(rt: RuntimeResolution, nowUnix: number): UnusableReason | null {
-  const liveness = runtimeLivenessBlock(rt, nowUnix)
-  if (liveness?.kind === 'credential_refused') return 'credential_refused'
-  if (rt.quota_rest !== null && rt.quota_rest.until > nowUnix) {
-    return rt.quota_rest.cause === 'payment_refused' ? 'payment_refused' : 'exhausted_resting'
-  }
-  if (liveness?.kind === 'rate_limited') return 'exhausted_resting'
-  return null
-}
-
 function extractScopeCreditBalances(
   scope: ProviderUsageScope,
   nowUnix: number,
@@ -600,35 +569,17 @@ function extractCreditFlags(scope: ProviderUsageScope): readonly string[] {
 }
 
 function computeScopeUsability(params: {
-  readonly credentialState: RuntimeCredentialState
+  readonly standing: RuntimeStanding | null
   readonly classification: ReturnType<typeof classifyQuotaScope>
-  readonly scopeRuntimes: readonly RuntimeResolution[]
-  readonly nowUnix: number
 }): ScopeUsability {
-  const { credentialState, classification, scopeRuntimes, nowUnix } = params
-
-  if (credentialState === 'missing') {
-    return { kind: 'unusable', reason: 'missing_credential' }
+  const { standing, classification } = params
+  if (standing !== null && holdsCallsBack(standing)) {
+    return { kind: 'held_back', standing }
   }
-  if (credentialState === 'unconfigured') {
-    return { kind: 'unusable', reason: 'unconfigured' }
-  }
-
-  if (scopeRuntimes.length > 0) {
-    const reasons = scopeRuntimes.map((rt) => runtimeBlockReason(rt, nowUnix))
-    if (reasons.every((r): r is UnusableReason => r !== null)) {
-      if (reasons.includes('credential_refused')) {
-        return { kind: 'unusable', reason: 'credential_refused' }
-      }
-      if (reasons.includes('payment_refused')) {
-        return { kind: 'unusable', reason: 'payment_refused' }
-      }
-      return { kind: 'unusable', reason: 'exhausted_resting' }
-    }
-  }
-
+  // A spent window or balance is a limit the limits tab draws; only the
+  // server's standing says whether calls are held back (D4).
   if (classification.kind === 'exhausted_zero') {
-    return { kind: 'unusable', reason: 'exhausted_resting' }
+    return { kind: 'usable_subscription' }
   }
   if (classification.kind === 'amount') {
     return { kind: 'usable_credit' }
@@ -666,7 +617,7 @@ function usabilityToGroup(usability: ScopeUsability): QuotaGroupKey {
       return 'healthy_sub'
     case 'usable_api_unreported':
       return 'api_ready'
-    case 'unusable':
+    case 'held_back':
       return 'unusable'
   }
 }
@@ -721,16 +672,10 @@ export function enrichQuotaScopes(params: {
     const runtimeIds = new Set(scope.runtime_ids)
     const scopeRuntimes = runtimes.filter((rt) => runtimeIds.has(rt.id))
     const classification = classifyQuotaScope(scope, nowUnix)
-    const isResting = scopeRuntimes.some((rt) => runtimeBlockReason(rt, nowUnix) !== null)
     const maxPct = maxUtilizationPct(scope, nowUnix)
     const credentialState = scope.credential_state
     const sourceLabel = credentialSourceLabel(scope.credential_source)
-    const usability = computeScopeUsability({
-      credentialState,
-      classification,
-      scopeRuntimes,
-      nowUnix,
-    })
+    const usability = computeScopeUsability({ standing: scope.standing, classification })
     const isUsable = isScopeUsable(usability)
     const group = usabilityToGroup(usability)
     const creditBalances = extractScopeCreditBalances(scope, nowUnix)
@@ -776,7 +721,6 @@ export function enrichQuotaScopes(params: {
       creditHighlights,
       apiUnreportedKind,
       isLocalOnly,
-      isResting,
       maxPct,
       soonestResetSec: soonestFutureReset(scope, nowUnix),
       classification,
@@ -796,16 +740,14 @@ export function countQuotaFilters(items: readonly EnrichedQuotaScope[]): QuotaFi
   let healthy_sub = 0
   let api_ready = 0
   let unusable = 0
-  let resting = 0
   for (const item of items) {
     if (item.isUsable) usable += 1
     if (item.group === 'credits') credits += 1
     else if (item.group === 'healthy_sub') healthy_sub += 1
     else if (item.group === 'api_ready') api_ready += 1
     else unusable += 1
-    if (item.isResting) resting += 1
   }
-  return { usable, credits, healthy_sub, api_ready, unusable, all: items.length, resting }
+  return { usable, credits, healthy_sub, api_ready, unusable, all: items.length }
 }
 
 function groupRank(g: QuotaGroupKey): number {

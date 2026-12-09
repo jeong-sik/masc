@@ -37,7 +37,7 @@ import {
   type LaneRunsQuery,
   type LaneRunsResponse,
 } from '../../api/dashboard-exact-lane-runs'
-import { runtimeIsAvailable } from './runtime-liveness'
+import { holdsCallsBack } from './standing-view'
 import type { ProviderAdmissionPool, RuntimeProviderAdmission } from '../../api/schemas/runtime-resolved'
 
 export type { ProviderUsageHistoryPoint, ProviderUsageHistoryResponse } from '../../api/provider-usage-history'
@@ -1081,50 +1081,11 @@ export function maxUtilizationPct(
   return maxPct
 }
 
-/** Provider ids with at least one currently unavailable runtime (active quota
- *  rest, refused credential, or active rate limit). Compared with
- *  `scope.providers[].id`, so it is keyed by `provider_id`, never by the
- *  display name in `provider`. */
-export function restingProviderIds(
-  runtimes: readonly RuntimeResolution[],
-  nowSec: number = Date.now() / 1000,
-): ReadonlySet<string> {
-  const ids = new Set<string>()
-  for (const rt of runtimes) {
-    if (!runtimeIsAvailable(rt, nowSec)) ids.add(rt.provider_id)
-  }
-  return ids
-}
-
-export interface ScopeQuotaRestSummary {
-  readonly rest: RuntimeQuotaRest
-  readonly restingCount: number
-  readonly totalCount: number
-}
-
-/** Active quota rest summary across an account's runtimes (the ones its
- *  `runtime_ids` name), prioritizing `payment_refused` over other causes and
- *  skipping expired rests (`until <= nowSec`). */
-export function quotaRestSummary(
-  runtimes: readonly RuntimeResolution[],
-  nowSec: number = Date.now() / 1000,
-): ScopeQuotaRestSummary | null {
-  let restingCount = 0
-  let chosen: RuntimeQuotaRest | null = null
-  for (const rt of runtimes) {
-    if (rt.quota_rest !== null && rt.quota_rest.until > nowSec) {
-      restingCount += 1
-      if (
-        chosen === null
-        || (rt.quota_rest.cause === 'payment_refused' && chosen.cause !== 'payment_refused')
-        || (rt.quota_rest.cause === chosen.cause && rt.quota_rest.until > chosen.until)
-      ) {
-        chosen = rt.quota_rest
-      }
-    }
-  }
-  if (chosen === null) return null
-  return { rest: chosen, restingCount, totalCount: runtimes.length }
+/** Provider ids with at least one runtime the server's standing holds back
+ *  (blocked or deferred). Compared with `scope.providers[].id`, so it is keyed
+ *  by `provider_id`, never by the display name in `provider`. */
+export function restingProviderIds(runtimes: readonly RuntimeResolution[]): ReadonlySet<string> {
+  return new Set(runtimes.filter((rt) => holdsCallsBack(rt.standing)).map((rt) => rt.provider_id))
 }
 
 // ── Shared Formatting & Honest Observation Helpers ──

@@ -7,7 +7,7 @@ import { decodeRuntimeMetrics24h, enrichQuotaScopes } from './quota-scope-view'
 import { QuotasLimitsOverview, QuotasNowOverview, QuotasUsageOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import type { ProviderUsageScope, RuntimeResolution, RuntimeResolvedPayload, SetupAccountEmail } from './types'
-import { UNVERIFIED } from './runtime-standing.test-fixture'
+import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 
 const NOW = 1_700_000_000
 const DAY = 86_400
@@ -118,7 +118,8 @@ describe('Quotas overview tabs', () => {
         runtime_ids: ['claude_code_f2458adc.opus'],
         credential_state: 'client_managed',
         providers: [{ id: 'claude_code_f2458adc', display_name: 'claude_code_f2458adc' }],
-        standing: UNVERIFIED,
+        // The usage read found the 7d window spent: the server defers the account until its reset.
+        standing: standingOf('deferred', 'window', NOW + 5 * HOUR),
         state: 'reported',
         windows: [{
           limit_id: null,

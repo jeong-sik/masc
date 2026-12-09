@@ -20,7 +20,7 @@ import type {
   RuntimeResolution,
   SetupAccountEmail,
 } from './types'
-import { UNVERIFIED } from './runtime-standing.test-fixture'
+import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 
 const NOW = 1_795_760_000
 
@@ -227,6 +227,7 @@ describe('quota-scope-view', () => {
         scope_id: 's1',
         runtime_ids: ['claude_exhausted.opus'],
         providers: [{ id: 'claude_exhausted', display_name: 'Claude · Exhausted' }],
+        standing: standingOf('deferred', 'window', NOW + 7200),
         windows: [makeWindow({ utilization: { unit: 'fraction', value: 1.0 }, resets_at: NOW + 7200 })],
       }),
       makeScope({
@@ -308,7 +309,6 @@ describe('quota-scope-view', () => {
       api_ready: 1,
       unusable: 1,
       all: 4,
-      resting: 1,
     })
 
     // Impact mapping
@@ -403,20 +403,23 @@ describe('quota-scope-view', () => {
         state: 'not_reported_since_start',
         windows: [],
       }),
-      // Missing API key -> UNUSABLE (missing_credential)
+      // Missing API key: the server blocks the account (key_missing)
       makeScope({
         scope: 'provider:xai',
         scope_id: 's-xai',
         credential_state: 'missing',
+        standing: standingOf('blocked_account', 'key_missing'),
         providers: [{ id: 'xai', display_name: 'xAI' }],
         state: 'not_reported_since_start',
         windows: [],
       }),
-      // OpenRouter zero credit -> UNUSABLE (exhausted_resting)
+      // OpenRouter zero credit: the server blocks the account (window)
       makeScope({
         scope: 'provider:openrouter_empty',
         scope_id: 's-or-empty',
         credential_state: 'configured',
+        // A spent balance without a reset: the server blocks the account and looks again later.
+        standing: standingOf('blocked_account', 'window', NOW + 900, 'masc'),
         providers: [{ id: 'openrouter_empty', display_name: 'OpenRouter Empty' }],
         windows: [
           makeWindow({
@@ -450,8 +453,9 @@ describe('quota-scope-view', () => {
     expect(byId.get('claude_overage')!.usability).toEqual({ kind: 'usable_overage', inUse: true })
     expect(byId.get('openai')!.usability).toEqual({ kind: 'usable_api_unreported' })
     expect(byId.get('openai')!.apiUnreportedKind).toBe('balance_unreported')
-    expect(byId.get('xai')!.usability).toEqual({ kind: 'unusable', reason: 'missing_credential' })
-    expect(byId.get('openrouter_empty')!.usability).toEqual({ kind: 'unusable', reason: 'exhausted_resting' })
+    expect(byId.get('xai')!.usability).toEqual({ kind: 'held_back', standing: standingOf('blocked_account', 'key_missing') })
+    expect(byId.get('openrouter_empty')!.usability)
+      .toEqual({ kind: 'held_back', standing: standingOf('blocked_account', 'window', NOW + 900, 'masc') })
 
     expect(countQuotaFilters(enriched)).toEqual({
       usable: 5,
@@ -460,7 +464,6 @@ describe('quota-scope-view', () => {
       api_ready: 1,
       unusable: 2,
       all: 7,
-      resting: 0,
     })
 
     // Multi-currency totals never sum across currencies
@@ -552,11 +555,12 @@ describe('quota-scope-view', () => {
     ]
 
     const scopes: ProviderUsageScope[] = [
-      // 1. OpenRouter $0 credits + free_model_daily_requests (counts_other_use) -> UNUSABLE ($0 Exhausted)
+      // 1. OpenRouter $0 credits + free_model_daily_requests (counts_other_use) -> the server blocks the account
       makeScope({
         scope: 'provider:or_dead',
         scope_id: 'or_dead',
         credential_state: 'configured',
+        standing: standingOf('blocked_account', 'window', NOW + 900, 'masc'),
         providers: [{ id: 'or_dead', display_name: 'OpenRouter Dead' }],
         windows: [
           makeWindow({
@@ -626,11 +630,12 @@ describe('quota-scope-view', () => {
           }),
         ],
       }),
-      // 5. Kimi 5h 100% + display-only booster credit balance -> UNUSABLE (matches One_spent_window_refuses)
+      // 5. Kimi 5h 100% + display-only booster credit balance -> the server defers the account until the window resets
       makeScope({
         scope: 'provider:kimi_spent',
         scope_id: 'kimi_spent',
         credential_state: 'configured',
+        standing: standingOf('deferred', 'window', NOW + 3600),
         providers: [{ id: 'kimi_spent', display_name: 'Kimi' }],
         windows: [
           makeWindow({ utilization: { unit: 'percent', value: 100 }, role: 'gates_model_calls', source: 'kimi_coding.usages' }),
@@ -699,6 +704,7 @@ describe('quota-scope-view', () => {
         scope_id: 'mixed_bad',
         runtime_ids: ['mixed_bad.a', 'mixed_bad.b'],
         credential_state: 'missing',
+        standing: standingOf('blocked_account', 'key_missing'),
         providers: [{ id: 'mixed_bad', display_name: 'Mixed Bad' }],
         state: 'not_reported_since_start',
         windows: [],
@@ -708,6 +714,7 @@ describe('quota-scope-view', () => {
         scope_id: 'auth_refused',
         runtime_ids: ['auth_refused.m'],
         credential_state: 'configured',
+        standing: standingOf('blocked_account', 'credential'),
         providers: [{ id: 'auth_refused', display_name: 'Auth Refused' }],
         state: 'not_reported_since_start',
         windows: [],
@@ -753,21 +760,22 @@ describe('quota-scope-view', () => {
     })
     const byId = new Map(enriched.map((i) => [i.primaryProviderId, i]))
 
-    expect(byId.get('or_dead')!.usability).toEqual({ kind: 'unusable', reason: 'exhausted_resting' })
+    expect(byId.get('or_dead')!.usability)
+      .toEqual({ kind: 'held_back', standing: standingOf('blocked_account', 'window', NOW + 900, 'masc') })
     expect(byId.get('zai_ok')!.isUsable).toBe(true)
     expect(byId.get('zai_ok')!.maxPct).toBe(4)
     expect(byId.get('or_spend')!.group).toBe('api_ready')
     expect(byId.get('or_spend')!.apiUnreportedKind).toBe('spend_only')
     expect(byId.get('or_cap')!.classification.badge).toBe('$5.00 남음')
-    expect(byId.get('kimi_spent')!.usability).toEqual({ kind: 'unusable', reason: 'exhausted_resting' })
+    expect(byId.get('kimi_spent')!.usability).toEqual({ kind: 'held_back', standing: standingOf('deferred', 'window', NOW + 3600) })
     expect(byId.get('ollama_reset')!.isUsable).toBe(true)
     expect(byId.get('local_token')!.isLocalOnly).toBe(true)
     expect(byId.get('cli_unrep')!.apiUnreportedKind).toBe('client_managed')
     expect(byId.get('person_unrep')!.apiUnreportedKind).toBe('person_scoped')
-    expect(byId.get('mixed_bad')!.usability).toEqual({ kind: 'unusable', reason: 'missing_credential' })
-    expect(byId.get('auth_refused')!.usability).toEqual({ kind: 'unusable', reason: 'credential_refused' })
+    expect(byId.get('mixed_bad')!.usability).toEqual({ kind: 'held_back', standing: standingOf('blocked_account', 'key_missing') })
+    expect(byId.get('auth_refused')!.usability).toEqual({ kind: 'held_back', standing: standingOf('blocked_account', 'credential') })
+    // A rest whose end has passed is gone from the server's standing.
     expect(byId.get('expired_rest')!.isUsable).toBe(true)
-    expect(byId.get('expired_rest')!.isResting).toBe(false)
     expect(byId.get('ds_rmb')!.classification.badge).toBe('CNY 50.00')
     expect(summarizeCreditBalanceEntries([byId.get('ds_rmb')!]).map((entry) => entry.formatted)).toEqual(['CNY 50.00'])
   })
@@ -815,6 +823,8 @@ describe('quota-scope-view', () => {
         scope_id: 'scope-team-b',
         credential_source: { kind: 'file', path: '/srv/keys/openai-team-b' },
         runtime_ids: ['openai.gpt5_team_b'],
+        // An undated payment refusal: the server blocks the account and looks again after the cap.
+        standing: standingOf('blocked_account', 'payment', NOW + 3600, 'masc'),
         providers: [{ id: 'openai', display_name: 'OpenAI' }],
         state: 'not_reported_since_start',
         windows: [],
@@ -846,8 +856,8 @@ describe('quota-scope-view', () => {
     expect(teamA?.scopeRuntimes.map((rt) => rt.id)).toEqual(['openai.gpt5_team_a'])
     expect(teamA?.credentialSourceLabel).toBe('환경 변수 OPENAI_TEAM_A_KEY')
 
-    expect(teamB?.usability).toEqual({ kind: 'unusable', reason: 'payment_refused' })
-    expect(teamB?.isResting).toBe(true)
+    expect(teamB?.usability)
+      .toEqual({ kind: 'held_back', standing: standingOf('blocked_account', 'payment', NOW + 3600, 'masc') })
     expect(teamB?.impact).toEqual({
       runtimeIds: ['openai.gpt5_team_b'],
       laneIds: ['team-b-lane'],
@@ -857,7 +867,6 @@ describe('quota-scope-view', () => {
     // The drawer lists the runtimes the card counts: an id the runtime document
     // does not hold is in neither.
     expect(teamC?.scopeRuntimes).toEqual([])
-    expect(teamC?.isResting).toBe(false)
     expect(teamC?.impact).toEqual({ runtimeIds: [], laneIds: [], keepers: [] })
     expect(teamC?.usability).toEqual({ kind: 'usable_api_unreported' })
     expect(enriched.map((item) => item.key)).toEqual(['scope-team-a', 'scope-team-b', 'scope-team-c'])
@@ -878,6 +887,7 @@ describe('quota-scope-view', () => {
         credential_source: { kind: 'file', path: '/srv/keys/old' },
         credential_state: 'unconfigured',
         providers: [],
+        standing: null,
         state: 'reported_no_windows',
         windows: [],
       })],
@@ -889,7 +899,8 @@ describe('quota-scope-view', () => {
       nowUnix: NOW,
     })
     expect(orphan?.displayName).toBe('키 파일 /srv/keys/old')
-    expect(orphan?.usability).toEqual({ kind: 'unusable', reason: 'unconfigured' })
+    // No runtime uses it, so the server gives it no standing and nothing holds it back.
+    expect(orphan?.usability).toEqual({ kind: 'usable_api_unreported' })
   })
 
   it('retains runtime totals once after an account rebind, including retired runtimes', () => {

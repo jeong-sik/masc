@@ -611,8 +611,8 @@ export function LanesTab(props: WorkspaceViewProps) {
   }, [resolvedData])
 
   const attentionProviders = useMemo(
-    () => restingProviderIds(resolvedData?.runtimes ?? [], nowUnix),
-    [resolvedData, nowUnix],
+    () => restingProviderIds(resolvedData?.runtimes ?? []),
+    [resolvedData],
   )
 
   const probePartition = useMemo(

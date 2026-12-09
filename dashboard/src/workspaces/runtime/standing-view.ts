@@ -12,10 +12,26 @@ import type {
   ProviderUsageScope,
   RuntimeAssignment,
   RuntimeLaneSnapshot,
+  RuntimeLastSuccess,
   RuntimeStanding,
   StandingCause,
   StandingState,
 } from './types'
+
+/** Whether the server's standing holds the calls of a runtime or an account
+ *  back. A blocked or deferred one is still called when a lane has no other
+ *  candidate (D2), so this is not whether it can be called. */
+export function holdsCallsBack(standing: RuntimeStanding): boolean {
+  switch (standing.state) {
+    case 'blocked_account':
+    case 'deferred':
+    case 'blocked':
+      return true
+    case 'verified':
+    case 'unverified':
+      return false
+  }
+}
 
 export function standingStateLabel(state: StandingState): string {
   switch (state) {
@@ -63,6 +79,49 @@ export function untilByLabel(untilBy: 'provider' | 'masc'): string {
       return '제공사가 밝힌 시각'
     case 'masc':
       return 'MASC 가 정한 시각'
+  }
+}
+
+/** A standing in a pill or a table cell: the state, and the cause of a
+ *  block or a deferral. An account block names its cause alone. */
+export function standingShortLabel(standing: RuntimeStanding): string {
+  const cause = standing.cause === null ? null : standingCauseLabel(standing.cause, standing.state)
+  switch (standing.state) {
+    case 'blocked_account':
+      return cause ?? standingStateLabel(standing.state)
+    case 'deferred':
+    case 'blocked':
+      return cause === null ? standingStateLabel(standing.state) : `${standingStateLabel(standing.state)} · ${cause}`
+    case 'verified':
+    case 'unverified':
+      return standingStateLabel(standing.state)
+  }
+}
+
+/** The latest answer among runtimes, or null when none answered. */
+export function latestSuccessAt(runtimes: readonly { readonly last_success: RuntimeLastSuccess | null }[]): number | null {
+  let latest: number | null = null
+  for (const rt of runtimes) {
+    if (rt.last_success !== null && (latest === null || rt.last_success.at > latest)) latest = rt.last_success.at
+  }
+  return latest
+}
+
+/** A standing as one sentence: its state, then what follows it. */
+export function standingSentence(
+  standing: RuntimeStanding,
+  times: { readonly lastSuccessAt: number | null; readonly failedAt: number | null },
+  nowUnix: number,
+): string {
+  const detail = standingDetail(standing, times, nowUnix)
+  switch (standing.state) {
+    case 'verified':
+    case 'unverified':
+      return detail
+    case 'blocked_account':
+    case 'deferred':
+    case 'blocked':
+      return `${standingStateLabel(standing.state)} · ${detail}`
   }
 }
 

@@ -24,7 +24,7 @@ import type {
   RuntimeResolvedPayload,
   SetupAccountEmail,
 } from './types'
-import { UNVERIFIED } from './runtime-standing.test-fixture'
+import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 
 const NOW = 1_794_500_000
 const HOUR = 3600
@@ -199,6 +199,8 @@ describe('provider pool grouping and human naming', () => {
       scope('s1', {
         credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/home/op/.claude-1' },
         providers: [{ id: 'claude_code_f2458adc', display_name: 'claude_code_f2458adc' }],
+        // The usage read found the window spent: the server defers the account until its reset.
+        standing: standingOf('deferred', 'window', NOW + 5 * HOUR),
         windows: [window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 5 * HOUR })],
       }),
       scope('s2', {
@@ -297,6 +299,7 @@ describe('provider pool grouping and human naming', () => {
       scope('codex-b', {
         credential_source: { kind: 'official_client_home', client: 'codex-app-server', home: '/h/b' },
         providers: [{ id: 'codex_b', display_name: 'codex / account-b' }],
+        standing: standingOf('deferred', 'window', NOW + 3 * DAY),
         windows: [
           window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 3 * DAY }),
           window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 0 }, resets_at: NOW + 2 * HOUR }),
@@ -318,9 +321,10 @@ describe('provider pool grouping and human naming', () => {
     expect(codex.accounts[0]!.windows).toHaveLength(2)
   })
 
-  it('does not borrow an unspent 5h window reset as recovery when a spent 7d window has no future reset', () => {
+  it('does not borrow an unspent 5h window reset as recovery when the server names no end for the hold', () => {
     const scopes = [
       scope('anomalous', {
+        standing: standingOf('blocked_account', 'window'),
         windows: [
           window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW - 3600, observed_at: NOW - 60 }),
           window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 10 }, resets_at: NOW + 2 * HOUR }),
@@ -338,6 +342,7 @@ describe('provider pool grouping and human naming', () => {
     const scopes = [
       scope('kimi', {
         providers: [{ id: 'kimi', display_name: 'Kimi Coding' }],
+        standing: standingOf('deferred', 'window', NOW + DAY),
         windows: [
           window({ window: { kind: 'provider_label', label: 'usage (provider)' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + DAY }),
         ],
@@ -351,6 +356,8 @@ describe('provider pool grouping and human naming', () => {
     const scopes = [
       scope('ollama-cloud', {
         providers: [{ id: 'ollama_cloud', display_name: 'Ollama Cloud' }],
+        // A spent balance without a reset: the server blocks the account and looks again later.
+        standing: standingOf('blocked_account', 'window', NOW + 900, 'masc'),
         windows: [
           window({
             window: { kind: 'provider_label', label: 'included credit period' },
@@ -369,9 +376,11 @@ describe('provider pool grouping and human naming', () => {
     expect(pool.primarySummary).toContain('잔액')
   })
 
-  it('uses Math.max across conjunctive spent windows and omits recovery timer on credential refusal', () => {
+  it('takes the recovery time from the server: the last rest to end, and none for a refused credential', () => {
     const scopes = [
       scope('both-spent', {
+        // The server's end is the latest rest that holds the account.
+        standing: standingOf('deferred', 'window', NOW + 5 * DAY),
         windows: [
           window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 2 * HOUR }),
           window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 5 * DAY }),
@@ -379,15 +388,13 @@ describe('provider pool grouping and human naming', () => {
       }),
       scope('refused', {
         runtime_ids: ['ref.one'],
+        standing: standingOf('blocked_account', 'credential'),
         windows: [
           window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + HOUR }),
         ],
       }),
     ]
-    const refusedRt = runtime('ref.one', {
-      credential_refused_at: NOW - 60,
-      quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + HOUR },
-    })
+    const refusedRt = runtime('ref.one', { credential_refused_at: NOW - 60 })
     const view = buildProviderPoolView(enrich(scopes, { runtimes: [refusedRt] }), new Map(), NOW)
     const both = view.pools.find((p) => p.accounts[0]!.scopeId === 'both-spent')!
     const ref = view.pools.find((p) => p.accounts[0]!.scopeId === 'refused')!
@@ -430,6 +437,7 @@ describe('provider pool grouping and human naming', () => {
     const scopes = [
       scope('resting-silent', {
         runtime_ids: ['quota.one'],
+        standing: standingOf('deferred', 'window', NOW + 600),
         providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }],
         state: 'not_reported_since_start',
         windows: [],

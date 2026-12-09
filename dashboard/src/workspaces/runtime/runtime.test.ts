@@ -62,7 +62,8 @@ import { MCP_CLIENTS_TTL_MS, mcpClientsRead, preloadToolsTabMcpClients } from '.
 import { EfficiencyTab } from './efficiency-tab'
 import { CACHE_STATS_TTL_MS, cacheStatsRead } from './cache-stats-reads'
 import { loadRuntimeAccounts, OPERATOR_ACCOUNTS_ADMIN_ONLY } from './operator-accounts-read'
-import { UNVERIFIED } from './runtime-standing.test-fixture'
+import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
+import { standingCauseLabel, standingStateLabel } from './standing-view'
 
 /** The words a server 403 carries; a view that shows the failed read shows them. */
 const ACCOUNTS_REFUSAL = 'operator accounts refused for this session'
@@ -598,6 +599,8 @@ describe('workspaces/runtime', () => {
         runtime_ids: ['claude_sub.sonnet'],
         credential_state: 'client_managed',
         providers: [{ id: 'claude_sub', display_name: 'Claude Sub' }],
+        // The usage read found the 5h window spent: the server defers the account until its reset.
+        standing: standingOf('deferred', 'window', nowSec + 10_800),
         state: 'reported',
         windows: [{
           limit_id: null,
@@ -655,7 +658,7 @@ describe('workspaces/runtime', () => {
               is_local: false,
               is_default: false,
               quota_rest: { cause: 'usage_read', reset_stated: true, until: nowSec + 10_800 },
-              standing: UNVERIFIED,
+              standing: standingOf('deferred', 'window', nowSec + 10_800),
               last_success: null,
             },
             {
@@ -783,7 +786,7 @@ describe('workspaces/runtime', () => {
     expect(overview).not.toContain('CODEX_B_API_KEY')
 
 
-    // The account drawer holds cutoff timing, history, affected Keepers, the rest and where the credential lives.
+    // The account drawer holds cutoff timing, history, affected Keepers, the server's standing and where the credential lives.
     ;(container.querySelector('[data-testid="qo-account-scope-claude"]') as HTMLButtonElement).click()
     const inspectArg = onInspect.mock.calls.at(-1)![0]
     expect(inspectArg.title).toContain('Claude Sub')
@@ -797,7 +800,7 @@ describe('workspaces/runtime', () => {
     expect(drawerHost.textContent).toContain('claude_sub.sonnet')
     expect(drawerHost.textContent).toContain('wkbl-data')
     expect(drawerHost.textContent).toContain('pool-a')
-    expect(drawerHost.querySelector('[data-testid="quota-detail-rest"]')?.textContent).toContain('일시 중지')
+    expect(drawerHost.querySelector('[data-testid="quota-detail-standing"]')?.textContent).toContain(standingStateLabel('deferred'))
     // The drawer names where the credential lives, never the credential.
     expect(drawerHost.querySelector('[data-testid="quota-detail-credential-source"]')?.textContent)
       .toContain('claude_code 로그인 /home/op/.claude-sub')
@@ -4084,19 +4087,19 @@ describe('workspaces/runtime', () => {
         id: 'rt-refused', provider: 'openai', provider_id: 'openai', model: 'gpt-5',
         effective_max_context: 128_000, max_context_source: 'capability', max_output_tokens: null,
         is_local: false, is_default: false, quota_rest: null, credential_refused_at: nowSec - 120,
-        standing: UNVERIFIED, last_success: null,
+        standing: standingOf('blocked_account', 'credential'), last_success: null,
       },
       {
         id: 'rt-limited', provider: 'anthropic', provider_id: 'anthropic', model: 'claude-4',
         effective_max_context: 200_000, max_context_source: 'capability', max_output_tokens: null,
         is_local: false, is_default: false, quota_rest: null, rate_limited: true, rate_limit_resets_at: nowSec + 180,
-        standing: UNVERIFIED, last_success: null,
+        standing: standingOf('deferred', 'rate', nowSec + 180), last_success: null,
       },
       {
         id: 'rt-paused', provider: 'gemini', provider_id: 'gemini', model: 'gemini-2.5',
         effective_max_context: 200_000, max_context_source: 'capability', max_output_tokens: null,
         is_local: false, is_default: false, quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 },
-        standing: UNVERIFIED, last_success: null,
+        standing: standingOf('deferred', 'window', nowSec + 600), last_success: null,
       },
     ]
 
@@ -4979,7 +4982,7 @@ describe('workspaces/runtime', () => {
   })
 
 
-  it('says in the drawer of a resting account that it is paused and why, and in no other drawer', async () => {
+  it('draws in an account drawer the standing the server gave the account and each of its runtimes', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -4989,13 +4992,26 @@ describe('workspaces/runtime', () => {
           default_route: 'default',
           default_runtime: null,
           runtimes: [
-            runtimeRow('quota.one', 'quota_plan', { quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 } }),
+            runtimeRow('quota.one', 'quota_plan', {
+              quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 },
+              standing: standingOf('deferred', 'window', nowSec + 600),
+            }),
             // A second runtime of the same provider carries the same rest.
-            runtimeRow('quota.two', 'quota_plan', { quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 } }),
-            runtimeRow('payment.one', 'payment_plan', { quota_rest: { cause: 'payment_refused', reset_stated: false, until: nowSec + 3600 } }),
-            runtimeRow('spent.one', 'spent_plan'),
-            // The same provider has a separate account whose rest already ended.
-            runtimeRow('over.one', 'quota_plan', { quota_rest: { cause: 'usage_read', reset_stated: true, until: nowSec - 5 } }),
+            runtimeRow('quota.two', 'quota_plan', {
+              quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 },
+              standing: standingOf('deferred', 'window', nowSec + 600),
+            }),
+            runtimeRow('payment.one', 'payment_plan', {
+              quota_rest: { cause: 'payment_refused', reset_stated: false, until: nowSec + 3600 },
+              standing: standingOf('blocked_account', 'payment', nowSec + 3600, 'masc'),
+            }),
+            runtimeRow('spent.one', 'spent_plan', { standing: standingOf('deferred', 'window', nowSec + 86_400) }),
+            // The same provider has a separate account whose rest already ended and that answered since.
+            runtimeRow('over.one', 'quota_plan', {
+              quota_rest: { cause: 'usage_read', reset_stated: true, until: nowSec - 5 },
+              standing: standingOf('verified'),
+              last_success: { started_at: nowSec - 4, at: nowSec - 3 },
+            }),
           ],
           lanes: [],
           assignments: [],
@@ -5004,14 +5020,29 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/runtime/accounts')) {
         // Each account lists the runtimes that use it: two accounts of one provider stay apart.
         return jsonResponse(accountsBody([
-          account({ scope: 'account:1', scope_id: 'scope-quota', runtime_ids: ['quota.one', 'quota.two'], providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }], state: 'not_reported_since_start', windows: [] }),
-          account({ scope: 'account:2', runtime_ids: ['payment.one'], providers: [{ id: 'payment_plan', display_name: 'Payment Plan' }], state: 'not_reported_since_start', windows: [] }),
-          account({ scope: 'account:4', scope_id: 'scope-over', runtime_ids: ['over.one'], providers: [{ id: 'quota_plan', display_name: 'Over Plan' }], state: 'not_reported_since_start', windows: [] }),
-          // In Tier 1 by its usage, not by a rest.
+          account({
+            scope: 'account:1', scope_id: 'scope-quota', runtime_ids: ['quota.one', 'quota.two'],
+            providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }],
+            standing: standingOf('deferred', 'window', nowSec + 600),
+            state: 'not_reported_since_start', windows: [],
+          }),
+          account({
+            scope: 'account:2', runtime_ids: ['payment.one'],
+            providers: [{ id: 'payment_plan', display_name: 'Payment Plan' }],
+            standing: standingOf('blocked_account', 'payment', nowSec + 3600, 'masc'),
+            state: 'not_reported_since_start', windows: [],
+          }),
+          account({
+            scope: 'account:4', scope_id: 'scope-over', runtime_ids: ['over.one'],
+            providers: [{ id: 'quota_plan', display_name: 'Over Plan' }],
+            standing: standingOf('verified'),
+            state: 'not_reported_since_start', windows: [],
+          }),
           account({
             scope: 'account:3',
             runtime_ids: ['spent.one'],
             providers: [{ id: 'spent_plan', display_name: 'Spent Plan' }],
+            standing: standingOf('deferred', 'window', nowSec + 86_400),
             state: 'reported',
             windows: [{
               limit_id: '7d',
@@ -5042,18 +5073,29 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="qo-account-scope-over"]')).not.toBeNull()
     })
-    const restLineOf = (scopeId: string) => {
+    const drawerOf = (scopeId: string) => {
       ;(container.querySelector(`[data-testid="qo-account-${scopeId}"]`) as HTMLButtonElement).click()
       const drawer = document.createElement('div')
       render(onInspect.mock.calls.at(-1)![0].render(), { container: drawer })
-      return drawer.querySelector('[data-testid="quota-detail-rest"]')?.textContent?.replace(/\s+/g, ' ').trim() ?? null
+      const text = (testId: string) => drawer.querySelector(`[data-testid="${testId}"]`)?.textContent?.replace(/\s+/g, ' ').trim() ?? null
+      const runtimes = drawer.querySelector('[data-testid="quota-detail-runtimes"]')?.textContent ?? ''
+      return { standing: text('quota-detail-standing'), runtimes }
     }
-    // The words are the paused panel's words for the cause.
-    expect(restLineOf('scope-quota')).toBe('일시 중지 · 한도 초과')
-    expect(restLineOf('scope-payment_plan')).toBe('일시 중지 · 결제 거절')
-    expect(restLineOf('scope-spent_plan')).toBeNull()
-    // The drawer of the rest that is over says nothing of a pause.
-    expect(restLineOf('scope-over')).toBeNull()
+    // The account line is the server's standing: its state and its cause.
+    const quota = drawerOf('scope-quota')
+    expect(quota.standing).toContain(standingStateLabel('deferred'))
+    expect(quota.standing).toContain(standingCauseLabel('window', 'deferred'))
+    // Each runtime the account lists has its own line; the other account of the same provider has none here.
+    expect(quota.runtimes).toContain('quota.one')
+    expect(quota.runtimes).toContain('quota.two')
+    expect(quota.runtimes).not.toContain('over.one')
+    expect(drawerOf('scope-payment_plan').standing).toContain(standingCauseLabel('payment', 'blocked_account'))
+    // An account the server no longer holds back carries no hold, though a rest is still on its runtime.
+    const over = drawerOf('scope-over')
+    expect(over.standing).not.toBeNull()
+    for (const held of ['blocked_account', 'deferred', 'blocked'] as const) {
+      expect(over.standing).not.toContain(standingStateLabel(held))
+    }
     // The open panel says of that rest, next to its label, that the time has passed,
     // and says it once. The rest's own row keeps its word.
     showTab('now')

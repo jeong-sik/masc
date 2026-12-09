@@ -5,13 +5,10 @@
  */
 
 import { html } from '../../lib/html'
-import { causeBadgeStyle, formatReleaseSummary, quotaRestCauseMeta } from './quota-rest-groups'
 import {
   apiUnreportedBadgeLabel,
   apiUnreportedDescription,
   formatDurationKo,
-  runtimeBlockReason,
-  unusableReasonLabel,
   utilizationToPct,
   type EnrichedQuotaScope,
 } from './quota-scope-view'
@@ -19,31 +16,28 @@ import {
   formatCreditBalance,
   formatResetCountdown,
   formatUsd,
-  quotaRestSummary,
   resolveRuntimeMediaCapabilities,
   type ProviderUsageHistoryPoint,
   type WorkspaceInspectPayload,
 } from './types'
 import { ROUTE } from '../../routes/paths'
+import { latestSuccessAt, standingSentence, standingShortLabel } from './standing-view'
 import { formatPastClock, formatPastInstant, formatQuotaClock, formatQuotaInstant } from './quotas-freshness'
 
 function scopeBadgeSpec(item: EnrichedQuotaScope): {
   readonly label: string
   readonly style: { readonly background: string; readonly border: string; readonly color: string }
 } {
-  if (item.usability.kind === 'unusable') {
-    const label =
-      item.usability.reason === 'exhausted_resting' && item.classification.kind === 'exhausted_zero'
-        ? item.classification.badge
-        : unusableReasonLabel(item.usability.reason)
-    const isMuted =
-      item.usability.reason === 'missing_credential' || item.usability.reason === 'unconfigured'
-    return {
-      label,
-      style: isMuted
-        ? { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' }
-        : { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' },
-    }
+  if (item.usability.kind === 'held_back') {
+    const held = item.usability.standing
+    // A missing key is the operator's to add, and a deferral ends on its own:
+    // neither is a failure.
+    const style = held.cause === 'key_missing'
+      ? { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' }
+      : held.state === 'deferred'
+        ? { background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-fg)' }
+        : { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' }
+    return { label: standingShortLabel(held), style }
   }
   switch (item.classification.kind) {
     case 'amount':
@@ -122,15 +116,11 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
   const { scope, classification, windowBurns, history, impact, scopeRuntimes } = item
   const badge = scopeBadgeSpec(item)
   const pid = item.primaryProviderId
-  // A resting account says so, in the words the paused panel uses for the
-  // cause. A rest that is over on this page's clock is one the panel calls
-  // released until the next read drops it, so it is not called paused here.
-  const restSummary = quotaRestSummary(scopeRuntimes, nowUnix)
-  const restMeta = restSummary !== null ? quotaRestCauseMeta(restSummary.rest.cause) : null
-  const partialRestSuffix =
-    restSummary !== null && restSummary.totalCount > 1 && restSummary.restingCount < restSummary.totalCount
-      ? ` (${restSummary.restingCount}/${restSummary.totalCount})`
-      : ''
+  // The account's standing as the server gave it. An account no runtime uses
+  // has none.
+  const accountStanding = scope.standing === null
+    ? null
+    : standingSentence(scope.standing, { lastSuccessAt: latestSuccessAt(scopeRuntimes), failedAt: null }, nowUnix)
   const capabilities = scopeRuntimes.map(resolveRuntimeMediaCapabilities)
   const scopeVision = capabilities.some((caps) => caps.visionInput)
   const scopeImageGen = capabilities.some((caps) => caps.imageOutput)
@@ -197,9 +187,9 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
               `)}
             </div>
           `}
-          ${restMeta !== null && html`
-            <div data-testid="quota-detail-rest" style=${{ fontSize: 'var(--fs-11)', color: causeBadgeStyle(restMeta.tone).color }}>
-              일시 중지${partialRestSuffix} · ${restMeta.shortLabel}
+          ${accountStanding !== null && html`
+            <div data-testid="quota-detail-standing" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+              ${accountStanding}
             </div>
           `}
           ${canManageProviders && html`
@@ -222,25 +212,19 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
               `}
             </div>
           `}
-          ${scopeRuntimes.some((rt) => runtimeBlockReason(rt, nowUnix) !== null) && html`
-            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', paddingTop: 'var(--sp-1)', borderTop: '1px solid var(--line-1)' }}>
-              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600, color: 'var(--err-fg)' }}>현재 휴식·제한 런타임</div>
-              ${scopeRuntimes.filter((rt) => runtimeBlockReason(rt, nowUnix) !== null).map((rt) => {
-                const reason = runtimeBlockReason(rt, nowUnix)
-                const activeRest = rt.quota_rest !== null && rt.quota_rest.until > nowUnix ? rt.quota_rest : null
-                const rel = activeRest ? formatReleaseSummary(activeRest.until, activeRest.reset_stated, nowUnix) : null
-                const statusText = reason === 'credential_refused'
-                  ? '인증 거부 (401/403)'
-                  : activeRest !== null
-                    ? `${quotaRestCauseMeta(activeRest.cause).shortLabel} · ${rel?.countdown ?? '미정'}${rel?.localTime ? ` (${rel.localTime})` : ''}`
-                    : '429 속도 제한'
-                return html`
-                  <div key=${rt.id} className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                    <span>${rt.id}</span>
-                    <span>${statusText}</span>
-                  </div>
-                `
-              })}
+          ${scopeRuntimes.length > 0 && html`
+            <div data-testid="quota-detail-runtimes" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', paddingTop: 'var(--sp-1)', borderTop: '1px solid var(--line-1)' }}>
+              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600, color: 'var(--fg-2)' }}>런타임 상태</div>
+              ${scopeRuntimes.map((rt) => html`
+                <div key=${rt.id} className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                  <span>${rt.id}</span>
+                  <span>${standingSentence(
+                    rt.standing,
+                    { lastSuccessAt: rt.last_success?.at ?? null, failedAt: rt.failed_attempt?.noted_at ?? null },
+                    nowUnix,
+                  )}</span>
+                </div>
+              `)}
             </div>
           `}
         </section>

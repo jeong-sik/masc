@@ -4433,17 +4433,88 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
         (List.map
            (fun (d : Patchbay_toml.patch_doc) -> d.id)
            (Patchbay_toml.scan_dir ~config_root).active_patches);
+      let names needle msg =
+        let nl = String.length needle and ml = String.length msg in
+        let rec loop i =
+          i + nl <= ml
+          && (String.equal (String.sub msg i nl) needle || loop (i + 1))
+        in
+        loop 0
+      in
       (match
          Patchbay_toml.save_atomic ~config_root
            ~caller:(Patchbay_toml.Keeper "alice") ~existing:None p4
        with
-      | Error _ -> ()
+      | Error (Patchbay_toml.Save_rejected msg) ->
+          Alcotest.(check bool)
+            (Printf.sprintf "the refusal names p1 and p4: %s" msg)
+            true
+            (names "'p1'" msg && names "'p4'" msg)
+      | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
+          Alcotest.failf "p4's cycle came back as a storage failure: %s" detail
       | Ok () ->
           Alcotest.fail
             "save_atomic accepted p4, which closes a cycle with enabled p1");
       Alcotest.(check bool)
         "p4.toml is not written" false
-        (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:"p4")))
+        (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:"p4"));
+      (* A cycle among peers alone stays the scan's to quarantine: an enabled
+         patch that is not on it still saves. *)
+      let p5 =
+        {
+          (addon_patch ~id:"p5" ~from_owner:a ~output:"w" ~to_target:b) with
+          cables =
+            [
+              make_cable ~id:"p5-cable"
+                ~from_owner:Patchbay_first_class.Mod_tasks
+                ~from_port:Patchbay_first_class.Out_task_submitted
+                ~to_target:(Patchbay_first_class.Mod_keeper "alice")
+                ~to_port:Patchbay_first_class.In_keeper_inbox ();
+            ];
+        }
+      in
+      (match
+         Patchbay_toml.save_atomic ~config_root
+           ~caller:(Patchbay_toml.Keeper "alice") ~existing:None p5
+       with
+      | Ok () -> ()
+      | Error (Patchbay_toml.Save_rejected msg) ->
+          Alcotest.failf
+            "an enabled patch off the p1-p2 cycle was refused: %s" msg
+      | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
+          Alcotest.failf
+            "an enabled patch off the p1-p2 cycle hit a storage failure: %s"
+            detail);
+      Alcotest.(check bool)
+        "p5.toml is written" true
+        (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:"p5")))
+
+(* The one-pass parser builds the tree the recursive one built: a canonical
+   gate prints back to the same text, and spaces around tokens read the same.
+   Malformed gates stay refused. *)
+let test_parse_gate_keeps_shape_and_refuses_malformed () =
+  let prints_back ~label raw expected =
+    match Patchbay_toml.parse_gate raw with
+    | Ok gate ->
+        Alcotest.(check string) label expected (Patchbay_toml.gate_to_string gate)
+    | Error msg -> Alcotest.failf "%s: refused: %s" label msg
+  in
+  let canonical =
+    "all(true,not(all(group_has_idle:builders,not(all(goal_phase:g \
+     1=executing,approval_clear,false)))))"
+  in
+  prints_back ~label:"a canonical gate prints back" canonical canonical;
+  prints_back ~label:"spaces around tokens"
+    " not( all( true , false ) ) " "not(all(true,false))";
+  List.iter
+    (fun raw ->
+      Alcotest.(check bool)
+        (Printf.sprintf "gate %S is refused" raw)
+        true
+        (Result.is_error (Patchbay_toml.parse_gate raw)))
+    [ ""; " "; "all()"; "all( )"; "all(,true)"; "all(true,)"; "all(true";
+      "all(true))"; "not()"; "not(true)x"; "(true)"; "all((true))";
+      "true,false"; "not (true)"; "all(true),all(false)" ]
 
 let () =
   Alcotest.run "patchbay_core"
@@ -4536,5 +4607,7 @@ let () =
             `Quick test_parse_gate_work_grows_linearly_with_nesting;
           Alcotest.test_case "save_atomic sees enabled peers in quarantine"
             `Quick test_save_atomic_sees_enabled_peers_in_quarantine;
+          Alcotest.test_case "parse_gate keeps shape and refuses malformed"
+            `Quick test_parse_gate_keeps_shape_and_refuses_malformed;
         ] );
     ]

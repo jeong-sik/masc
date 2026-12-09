@@ -5613,6 +5613,13 @@
  (libraries alcotest masc.patchbay masc.patchbay_stage))
 
 (test
+ (name test_patchbay_example_patches)
+ (modules test_patchbay_example_patches)
+ (deps
+  (source_tree %{workspace_root}/docs/examples/patches))
+ (libraries alcotest masc.patchbay masc.patchbay_stage))
+
+(test
  (name test_patchbay_runtime)
  (modules test_patchbay_runtime)
  (libraries masc_test_deps masc.patchbay masc.patchbay_stage masc_schedule))

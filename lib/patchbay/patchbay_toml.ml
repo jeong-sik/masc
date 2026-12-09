@@ -1571,9 +1571,6 @@ type save_error =
   | Save_rejected of string
   | Save_storage_failed of string
 
-let save_error_to_string = function
-  | Save_rejected msg | Save_storage_failed msg -> msg
-
 let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
   match validate_patch_id doc.id with
   | Error msg -> Error (Save_rejected msg)

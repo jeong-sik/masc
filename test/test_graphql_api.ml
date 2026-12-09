@@ -4062,7 +4062,37 @@ let test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
         ; ("base_path", base_path)
         ; ("base_path realpath", real base_path)
         ])
-    [ ("savePatch", save_response); ("deletePatch", delete_response) ]
+    [ ("savePatch", save_response); ("deletePatch", delete_response) ];
+  (* The operator reads the same refusal with the host path, so the scrub
+     above is about who asks, not about the text. *)
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let admin_save =
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc [ ("id", `String "io-probe"); ("toml", `String toml) ])
+      {|mutation SavePatch($id: String!, $toml: String!) {
+          savePatch(id: $id, toml: $toml) {
+            __typename
+            ... on PatchStorageFailure { reason }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "savePatch"
+  in
+  Alcotest.(check string)
+    "operator savePatch is PatchStorageFailure" "PatchStorageFailure"
+    (gql_string (gql_member "__typename" admin_save));
+  let reason = gql_string (gql_member "reason" admin_save) in
+  let has needle =
+    let nl = String.length needle and rl = String.length reason in
+    let rec loop i =
+      i + nl <= rl
+      && (String.equal (String.sub reason i nl) needle || loop (i + 1))
+    in
+    nl > 0 && loop 0
+  in
+  Alcotest.(check bool)
+    "operator reason keeps the host config_root" true
+    (has config_root || has (real config_root))
 
 let test_patchbay_available_addons_visibility_and_path_sanitization () =
   with_workspace @@ fun ~base_path ~config ->

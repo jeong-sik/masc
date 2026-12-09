@@ -147,8 +147,6 @@ type save_error =
       (** The disk: the patches directory cannot be read or created, or the
           file cannot be written. The text may hold host paths. *)
 
-val save_error_to_string : save_error -> string
-
 val save_atomic :
   config_root:string ->
   caller:caller ->

@@ -3138,8 +3138,8 @@ let make_fields (type ctx)
     Schema.obj "PatchStorageFailure"
       ~doc:
         "The server could not read or write the patches directory, its lock \
-         or a patch file. The request was not at fault, and nothing was \
-         changed."
+         or a patch file, and nothing was changed. The request may not have \
+         been checked yet: these steps run before the TOML is parsed."
       ~fields:
         [ Schema.field "reason"
             ~typ:(Schema.non_null Schema.string)

@@ -1315,6 +1315,11 @@ let test_patchbay_toml_strict_rejections () =
   expect_schema "unknown wake mode"
     "[patch]\nname = \"x\"\n[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.all\"\nto = \"keeper:a.in.inbox\"\nwake = \"later\"\n"
 
+(* The text of a refused save, for a failure message. *)
+let save_error_text = function
+  | Patchbay_toml.Save_rejected msg | Patchbay_toml.Save_storage_failed msg ->
+      msg
+
 let test_patchbay_two_tier_authority () =
   let base_doc : Patchbay_toml.patch_doc =
     {
@@ -1477,7 +1482,7 @@ let test_patchbay_two_tier_authority () =
       | Ok () -> ()
       | Error err ->
           Alcotest.failf "save_atomic failed: %s"
-            (Patchbay_toml.save_error_to_string err));
+            (save_error_text err));
       let path =
         Patchbay_toml.patch_file_path ~config_root ~id:"group-patch"
       in
@@ -2960,7 +2965,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       | Ok () -> ()
       | Error err ->
           Alcotest.failf "save p1 failed: %s"
-            (Patchbay_toml.save_error_to_string err));
+            (save_error_text err));
       (* Enabled p2 closing cycle with p1 is refused naming 'p1' *)
       (match
          Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None p2
@@ -2984,7 +2989,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       | Ok () -> ()
       | Error err ->
           Alcotest.failf "save disabled p2 failed: %s"
-            (Patchbay_toml.save_error_to_string err));
+            (save_error_text err));
       (* Toggling p2 enabled = false -> true is refused naming 'p1' *)
       (match
          Patchbay_toml.save_atomic ~config_root ~caller:keeper
@@ -3004,7 +3009,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       | Ok () -> ()
       | Error err ->
           Alcotest.failf "save p3 failed: %s"
-            (Patchbay_toml.save_error_to_string err));
+            (save_error_text err));
       (match
          Fs_compat.save_file_atomic
            (Patchbay_toml.patch_file_path ~config_root ~id:"p2")

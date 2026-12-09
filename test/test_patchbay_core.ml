@@ -1509,6 +1509,9 @@ let woke_keepers effects =
       | _ -> None)
     effects
 
+let empty_progress_json : Yojson.Safe.t =
+  `Assoc [ ("keepers", `List []); ("tasks", `List []) ]
+
 let test_engine_dispatch_one_exclude_actor_and_work_stealing () =
   let builders = must_id "builders" in
   let reviewers = must_id "reviewers" in
@@ -1812,6 +1815,15 @@ exclude_actor = true
       Alcotest.fail
         "expected duplicate roster entry to deduplicate and report Quorum_understaffed before S&H"
 
+let stalled_sources effects =
+  List.filter_map
+    (function
+      | Patchbay_engine.Emit_derived_trigger
+          { fact = Patchbay_signal.Patch_stalled; source; _ } ->
+          Some (Patchbay_first_class.module_addr_to_string source)
+      | _ -> None)
+    effects
+
 let test_engine_sample_and_hold_dual_point () =
   let builders = must_id "builders" in
   let reviewers = must_id "reviewers" in
@@ -1832,7 +1844,7 @@ exclude_actor = true
 
 [[cables]]
 id = "stalled-to-architects"
-from = "group:builders.out.stalled"
+from = "group:reviewers.out.stalled"
 to = "group:architects.in.dispatch_one"
 wake = "now"
 when = "any"
@@ -1854,6 +1866,14 @@ exclude_actor = false
       };
     ]
   in
+  let step st env =
+    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+      st env
+  in
+  let held st =
+    Patchbay_engine.last_sample_hold_digest st ~patch_id:"feedback-loop"
+      ~cable_id:"submit-to-review" ~subject_key:"t1"
+  in
   let submit_d1 : Patchbay_signal.trigger_envelope =
     {
       event_id = "s1";
@@ -1864,91 +1884,59 @@ exclude_actor = false
       actor = Some "bob";
     }
   in
-  (* 1. Initial submit d1 wakes rev-1 *)
-  let st1, fx1 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
-      Patchbay_engine.empty_state submit_d1
-  in
+  let submit_d2 = { submit_d1 with refs = [ task_ref "t1" "d2" ] } in
+  (* 1. The first submit wakes rev-1. *)
+  let st1, fx1 = step Patchbay_engine.empty_state submit_d1 in
   Alcotest.(check (list string)) "initial submit wakes rev-1" [ "rev-1" ]
     (woke_keepers fx1);
-  (* 2. Re-submitting UNCHANGED d1 suppresses rev-1 and auto-routes Out_stalled -> arch-1 *)
-  let st2, fx2 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
-      st1 { submit_d1 with event_id = "s2" }
-  in
-  Alcotest.(check (list string))
-    "duplicate d1 escalates to arch-1 instead of rev-1" [ "arch-1" ]
-    (woke_keepers fx2);
-  let emitted_stalled =
-    List.exists
-      (function
-        | Patchbay_engine.Emit_derived_trigger
-            { fact = Patchbay_signal.Patch_stalled; _ } ->
-            true
-        | _ -> false)
-      fx2
-  in
-  Alcotest.(check bool) "emitted Patch_stalled" true emitted_stalled;
-  (* 3. Submitting NEW revision d2 advances and wakes rev-1 *)
-  let st3, fx3 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
-      st2 { submit_d1 with event_id = "s3"; refs = [ task_ref "t1" "d2" ] }
-  in
+  (* 2. Until rev-1's turn starts, the cable sends nothing more, not even a new
+        revision, and it is not a stall. *)
+  let st2, fx2 = step st1 { submit_d2 with event_id = "s2" } in
+  Alcotest.(check (list string)) "pending wake coalesces" [] (woke_keepers fx2);
+  Alcotest.(check (list string)) "coalescing is not a stall" []
+    (stalled_sources fx2);
+  Alcotest.(check (option string)) "coalescing keeps the held value" (held st1)
+    (held st2);
+  (* 3. rev-1's turn starts. The unchanged d1 blocks at group:reviewers and
+        escalates to arch-1. *)
+  let st3 = Patchbay_engine.release_keeper_wakes st2 ~keeper_name:"rev-1" in
+  let st4, fx4 = step st3 { submit_d1 with event_id = "s3" } in
+  Alcotest.(check (list string)) "stall from the target group" [ "group:reviewers" ]
+    (stalled_sources fx4);
+  Alcotest.(check (list string)) "unchanged d1 escalates to arch-1" [ "arch-1" ]
+    (woke_keepers fx4);
+  (* 4. The same block again announces nothing. *)
+  let st5, fx5 = step st4 { submit_d1 with event_id = "s4" } in
+  Alcotest.(check (list string)) "second block is quiet" [] (stalled_sources fx5);
+  Alcotest.(check (list string)) "second block wakes nobody" [] (woke_keepers fx5);
+  (* 5. A new revision wakes rev-1 again. *)
+  let st6, fx6 = step st5 { submit_d2 with event_id = "s5" } in
   Alcotest.(check (list string)) "new rev d2 wakes rev-1" [ "rev-1" ]
-    (woke_keepers fx3);
-  (* 4. Turn-boundary evaluate_turn_feedback uses separate turn_feedback_digests:
-        advancing on outbound cable_id 'submit-to-review' must NOT pre-stall step_trigger! *)
-  let d3_env =
-    { submit_d1 with event_id = "s4"; refs = [ task_ref "t1" "d3" ] }
-  in
-  let d3_digest = Patchbay_signal.envelope_revision_digest d3_env in
-  let st4, fb1 =
-    Patchbay_engine.evaluate_turn_feedback ~actor:"bob"
-      ~group_id_opt:(Some builders) ~patch_id:"feedback-loop"
-      ~cable_id:"submit-to-review" ~subject_key:"t1" ~consumed_digest:"d2"
-      ~produced_digest_opt:(Some d3_digest) st3
-  in
-  (match fb1 with
-  | Patchbay_engine.Feedback_advance { next_digest } ->
-      Alcotest.(check string) "advanced digest" d3_digest next_digest
-  | _ -> Alcotest.fail "expected Feedback_advance d3");
-  Alcotest.(check (option string))
-    "recorded in turn_feedback_digests" (Some d3_digest)
-    (Patchbay_engine.last_turn_feedback_digest st4 ~patch_id:"feedback-loop"
-       ~cable_id:"submit-to-review" ~subject_key:"t1");
-  let st4 =
-    let j = Patchbay_engine.state_to_yojson st4 in
+    (woke_keepers fx6);
+  (* 6. The pending wake survives a JSON round trip. *)
+  let restored =
+    let j = Patchbay_engine.state_to_yojson st6 in
     match Patchbay_engine.state_of_yojson j with
     | Ok restored ->
         Alcotest.(check string)
-          "turn_feedback_digests JSON stable" (Yojson.Safe.to_string j)
+          "state JSON stable" (Yojson.Safe.to_string j)
           (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored));
         restored
-    | Error msg -> Alcotest.failf "turn_feedback state_of_yojson failed: %s" msg
+    | Error msg -> Alcotest.failf "state_of_yojson failed: %s" msg
   in
-  let st4b, fx4b =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
-      st4 d3_env
-  in
-  Alcotest.(check (list string))
-    "outbound step_trigger not pre-stalled by turn_feedback_digests" [ "rev-1" ]
-    (woke_keepers fx4b);
-  let st5, fb2 =
-    Patchbay_engine.evaluate_turn_feedback ~actor:"bob"
-      ~group_id_opt:(Some builders) ~patch_id:"feedback-loop"
-      ~cable_id:"submit-to-review" ~subject_key:"t1" ~consumed_digest:d3_digest
-      ~produced_digest_opt:(Some d3_digest) st4b
-  in
-  match fb2 with
-  | Patchbay_engine.Feedback_stalled stalled_env ->
-      let _, fx_esc =
-        Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters
-          ~owner_of_subject st5 stalled_env
-      in
-      Alcotest.(check (list string))
-        "turn stall escalates to arch-1" [ "arch-1" ] (woke_keepers fx_esc)
-  | Patchbay_engine.Feedback_advance _ ->
-      Alcotest.fail "expected Feedback_stalled on unchanged d3"
+  let submit_d3 = { submit_d1 with event_id = "s6"; refs = [ task_ref "t1" "d3" ] } in
+  let _, fx7 = step restored submit_d3 in
+  Alcotest.(check (list string)) "restored pending wake still coalesces" []
+    (woke_keepers fx7);
+  (* 7. Only a turn of the Keeper the wake went to releases the cable. *)
+  let st8 = Patchbay_engine.release_keeper_wakes restored ~keeper_name:"arch-1" in
+  let _, fx8 = step st8 submit_d3 in
+  Alcotest.(check (list string)) "another Keeper's turn releases nothing" []
+    (woke_keepers fx8);
+  let st9 = Patchbay_engine.release_keeper_wakes st8 ~keeper_name:"rev-1" in
+  let _, fx9 = step st9 submit_d3 in
+  Alcotest.(check (list string)) "rev-1's turn releases the cable" [ "rev-1" ]
+    (woke_keepers fx9)
 
 let test_engine_join_gate_switch_and_json_round_trip () =
   let reviewers = must_id "reviewers" in
@@ -2752,6 +2740,7 @@ wake = "now"
                   ("cable_id", `String "c1");
                   ("subject_key", `String "s1");
                   ("digest", `String "d1");
+                  ("announced", `Bool false);
                 ];
               `Assoc
                 [
@@ -2759,9 +2748,11 @@ wake = "now"
                   ("cable_id", `String "c1");
                   ("subject_key", `String "s1");
                   ("digest", `String "d2");
+                  ("announced", `Bool false);
                 ];
             ] );
-        ("turn_feedback_digests", `List []);
+        ("pending_wakes", `List []);
+        ("progress", empty_progress_json);
         ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
@@ -2776,8 +2767,7 @@ wake = "now"
         ("version", `Int Patchbay_engine.state_version);
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
-        ("sample_hold_digests", `List []);
-        ( "turn_feedback_digests",
+        ( "sample_hold_digests",
           `List
             [
               `Assoc
@@ -2786,8 +2776,11 @@ wake = "now"
                   ("cable_id", `String "  ");
                   ("subject_key", `String "s1");
                   ("digest", `String "d1");
+                  ("announced", `Bool false);
                 ];
             ] );
+        ("pending_wakes", `List []);
+        ("progress", empty_progress_json);
         ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
@@ -2795,7 +2788,7 @@ wake = "now"
   in
   (match Patchbay_engine.state_of_yojson blank_digest_json with
   | Error _ -> ()
-  | Ok _ -> Alcotest.fail "expected blank cable_id in turn_feedback_digests rejected");
+  | Ok _ -> Alcotest.fail "expected blank cable_id in sample_hold_digests rejected");
   (* save_atomic validates canonical TOML round-trip before touching
      filesystem. Only the round-trip parse checks a cover, so an external
      cover URL reaches it; a blank insert id no longer does, because a patch
@@ -3421,7 +3414,8 @@ wake = "now"
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
-        ("turn_feedback_digests", `List []);
+        ("pending_wakes", `List []);
+        ("progress", empty_progress_json);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
       ]
@@ -3437,7 +3431,8 @@ wake = "now"
         ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
-        ("turn_feedback_digests", `List []);
+        ("pending_wakes", `List []);
+        ("progress", empty_progress_json);
         ("cable_activity", `List rows);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
@@ -3537,7 +3532,9 @@ wake = "now"
       ~rosters:rosters_busy ~owner_of_subject ~now_unix:1700001000.0
       Patchbay_engine.empty_state env_r1
   in
-  (* Step 2: Only patch-a receives r2 (task-1): hold(patch-a,c,task-1)=d2; inbox holds r1, r2 *)
+  (* Step 2: Only patch-a receives r2 (task-1) while r1 still waits in the
+     inbox. The queued wake has not turned into a turn, so r2 is not queued:
+     the member who takes r1 reads task-1 as it is then. *)
   let env_r2 =
     { env_r1 with event_id = "ev-r2"; refs = [ task_ref "task-1" "r2" ] }
   in
@@ -3546,7 +3543,7 @@ wake = "now"
       ~rosters:rosters_busy ~owner_of_subject ~now_unix:1700001100.0 st1 env_r2
   in
   Alcotest.(check int)
-    "patch-a inbox holds r1 and r2" 2
+    "patch-a inbox holds only r1" 1
     (List.length (Patchbay_engine.group_inbox st2 ~group_id:reviewers));
   (* Step 3: drain pops r1 with t_drain -> updates patch-a/c, leaves patch-b/c untouched! *)
   let st2_json = Patchbay_engine.state_to_yojson st2 in
@@ -3604,7 +3601,8 @@ wake = "now"
         ("next_seq", `Int 2);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
-        ("turn_feedback_digests", `List []);
+        ("pending_wakes", `List []);
+        ("progress", empty_progress_json);
         ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
         ( "group_inboxes",
@@ -4110,8 +4108,8 @@ let test_heard_at_address_sets_and_wake_deduplication () =
     "keeper stalled heard at keeper and group"
     [ "keeper:alice"; "group:builders" ]
     (heard_strings stalled_alice);
-  (* 6. Single-routing wake merge upgrades Wake_carry + Wake_now -> single Wake_now
-        and cable-owner stall_source escalates keeper:alice.out.stalled -> group:builders.out.stalled *)
+  (* 6. Single-routing wake merge upgrades Wake_carry + Wake_now -> single Wake_now,
+        and a blocked Keeper cable stalls at its target Keeper *)
   let patch =
     must_parse_patch ~id:"heard-merge"
       {|
@@ -4138,7 +4136,7 @@ wake = "at_tick"
 
 [[cables]]
 id = "c-stall-esc"
-from = "group:builders.out.stalled"
+from = "keeper:watcher.out.stalled"
 to = "keeper:arch.in.inbox"
 wake = "now"
 |}
@@ -4161,16 +4159,20 @@ wake = "now"
     "merged single Wake_now for (watcher, e-sub-a)"
     [ ("now", "c-group-now") ]
     watcher_wakes;
-  (* Duplicate submit_alice stalls c-keeper-carry (owner keeper:alice), whose
-     Patch_stalled is heard at group:builders.out.stalled -> wakes arch once! *)
+  (* After watcher's turn starts, a duplicate submit_alice blocks c-group-now
+     at keeper:watcher, which escalates to arch. The carry cable blocks
+     without a notice. *)
   let st2, fx2 =
     Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
-      ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) st1
+      ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None)
+      (Patchbay_engine.release_keeper_wakes st1 ~keeper_name:"watcher")
       { submit_alice with event_id = "e-sub-a-dup" }
   in
   Alcotest.(check (list string))
-    "stalled keeper cable escalates via group:builders.out.stalled to arch"
-    [ "arch" ] (woke_keepers fx2);
+    "one stall, from the target Keeper" [ "keeper:watcher" ]
+    (stalled_sources fx2);
+  Alcotest.(check (list string))
+    "watcher's stall escalates to arch" [ "arch" ] (woke_keepers fx2);
   (* The verdict is heard at group:builders (producer=alice), so both the
      group out.all cable (-> watcher) and out.verdict_approved (-> lead) ring. *)
   let _, fx3 =

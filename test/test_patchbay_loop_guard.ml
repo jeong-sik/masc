@@ -80,7 +80,7 @@ let counted st ~keeper ~task ~content =
   | _, Patchbay_wake_laws.Skip_progress ->
       Alcotest.failf "expected %s %s %s to count" keeper task content
 
-let started st keeper = Patchbay_engine.keeper_turn_started st ~keeper_name:keeper
+let started st keeper = Patchbay_engine.release_keeper_wakes st ~keeper_name:keeper
 let names = Alcotest.(list string)
 
 let tool_loop_patch =

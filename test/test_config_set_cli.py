@@ -11,8 +11,7 @@ and so do web-search-setup's section, voice-local-setup's changes and
 runtime-default-set's edit. Which process that server is, the kernel says: a
 helper holds the lease of the workspace and announces the port, and a stand-in
 answers readiness and runtime.toml on that port the way the real server does.
-So the command's side of that exchange is checked here; the server's side is
-test_dashboard_http_core's.
+So the command's side of that exchange is checked here.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path

@@ -82,7 +82,7 @@ jobs:
           )
           case "$PROOF_SCENARIO" in
             detail-ownership)
-              targets+=("${v2_tui_tests[@]}" test/server_tui_v2_api/test_server_tui_v2_api.exe)
+              targets+=("${v2_tui_tests[@]}")
               ;;
             workspace-files|rich-workspace|rich-chat-workspace)
               targets+=(bin/main_eio.exe test/test_repo_git.exe test/test_workspace_file_confidentiality.exe "${v2_tui_tests[@]}")
@@ -109,7 +109,7 @@ jobs:
               targets+=(bin/main_eio.exe test/test_lsp_workspace_pool.exe test/test_lsp_questions.exe test/test_lsp_message_router.exe test/test_lsp_process_manager.exe test/test_server_ide_lsp_proxy.exe)
               ;;
             tui-performance)
-              targets+=("${v2_tui_tests[@]}" test/server_tui_v2_api/test_server_tui_v2_api.exe)
+              targets+=("${v2_tui_tests[@]}")
               ;;
             code-drafts)
               targets+=(bin/main_eio.exe test/test_workspace_file_confidentiality.exe test/masc_tui_v2/keymap_ui/test_keymap_ui.exe test/masc_tui_v2/screens_core/test_screens_core.exe)

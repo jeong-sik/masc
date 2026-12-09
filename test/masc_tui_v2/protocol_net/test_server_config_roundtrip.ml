@@ -1,7 +1,4 @@
-(** End-to-end server -> TUI protocol round-trip tests for `/api/v1/config/schema`.
-
-    Lives in Layer 3 (`test/masc_tui_v2/protocol_net/`) so Layer 1
-    (`test/server_tui_v2_api/`) stays 100% independent of `lib/masc_tui/*`. *)
+(** End-to-end server -> TUI protocol round-trip tests for `/api/v1/config/schema`. *)
 
 open Masc
 

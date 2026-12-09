@@ -786,6 +786,7 @@ let references_in_file ?context ~mode ~ownership_root path =
                   else try
                     references_in_json
                       ~mode
+                      ?context
                       ~path
                       ~line:line_number
                       references
@@ -838,7 +839,7 @@ let references_in_payload_file ~mode ~ownership_root path =
             (fun (line_number, result) line ->
                let next = Result.bind result (fun references ->
                  match Yojson.Safe.from_string line with
-                 | json -> references_in_json ~mode ?context ~path ~line:line_number references json
+                 | json -> references_in_json ~mode ~path ~line:line_number references json
                  | exception Yojson.Json_error _ ->
                    add_references ~mode ~path ~line:line_number references line)
                in

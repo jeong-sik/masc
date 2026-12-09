@@ -2589,6 +2589,69 @@ let test_a_name_the_catalog_lacks_is_refused_before_the_preflight () =
     check int "refused before the preflight" 0 !probes
 ;;
 
+(* [group] names a group file the way [sandbox_image] names a catalog entry:
+   Patchbay delivers a group's cables through that file. A name with no file
+   behind it, or a text that is no id, is refused before anything is written
+   and before the profile's preflight runs. The same name is admitted once the
+   file exists, and clearing the group names nothing, so it needs no file. *)
+let test_a_group_with_no_group_file_is_refused () =
+  with_test_context
+  @@ fun ctx ->
+  let probes = ref 0 in
+  let preflight ~image:_ ~timeout_sec:_ () =
+    incr probes;
+    None
+  in
+  let parse group =
+    let args =
+      match docker_args ~profile:"docker" with
+      | `Assoc fields -> `Assoc (fields @ [ "group", group ])
+      | other -> other
+    in
+    Keeper_turn_up_args.parse ~docker_preflight:preflight ctx args
+  in
+  let refused label group expected =
+    match parse group with
+    | Ok _ -> failf "%s was admitted" label
+    | Error result ->
+      let body = Keeper_types_profile.tool_result_body result in
+      check bool label true (contains expected body)
+  in
+  refused "a group with no group file is refused" (`String "reviewers")
+    "group 'reviewers' has no group file";
+  refused "a text that is no id is refused" (`String "Reviewers") "Reviewers";
+  check int "refused before the preflight" 0 !probes;
+  let groups_dir =
+    Filename.concat
+      (Config_dir_resolver.config_root_path_for_base_path
+         ~base_path:ctx.config.Workspace.base_path)
+      "groups"
+  in
+  Fs_compat.mkdir_p groups_dir;
+  let channel = open_out_bin (Filename.concat groups_dir "reviewers.toml") in
+  Fun.protect
+    ~finally:(fun () -> close_out channel)
+    (fun () -> output_string channel "[group]\nname = \"Reviewers\"\n");
+  (match parse (`String "reviewers") with
+   | Ok parsed ->
+     check bool "the group the call stores is the id" true
+       (parsed.group_present && parsed.group_opt = Some "reviewers");
+     check bool "an admitted call reaches the preflight" true (!probes > 0)
+   | Error result ->
+     failf "a group with a group file was refused: %s"
+       (Keeper_types_profile.tool_result_body result));
+  List.iter
+    (fun clear ->
+      match parse clear with
+      | Ok parsed ->
+        check bool "a clear stores no group" true
+          (parsed.group_present && parsed.group_opt = None)
+      | Error result ->
+        failf "clearing the group was refused: %s"
+          (Keeper_types_profile.tool_result_body result))
+    [ `Null; `String "  " ]
+;;
+
 (* A microvm guest starts from its runtime's own image store, so a build
    promoted only in Docker's does not admit it. The same name promoted in the
    runtime's store does. *)
@@ -3349,6 +3412,8 @@ let () =
             "a name the catalog lacks is refused before the preflight"
             `Quick
             test_a_name_the_catalog_lacks_is_refused_before_the_preflight
+        ; test_case "a group with no group file is refused" `Quick
+            test_a_group_with_no_group_file_is_refused
         ; test_case
             "a microvm keeper needs its name promoted in its runtime's store"
             `Quick

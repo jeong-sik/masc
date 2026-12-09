@@ -78,6 +78,10 @@
   masc.embedded_config
   ;; GET /graphql loads its script and stylesheet from the binary.
   masc.embedded_playground
+  ;; POST /api/v1/config/patch refuses a keeper.group that names no group
+  ;; file. The reader is Keeper_group_config; dune does not re-export it
+  ;; through the masc dep, so masc_server lists masc.patchbay explicitly.
+  masc.patchbay
   masc.keeper_chat_operations
   masc.keeper_approval
   ;; Attaching a Keeper to a work service: the exchange lives in

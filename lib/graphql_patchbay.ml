@@ -2312,23 +2312,21 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
                     (`Validation
                       "groupId must not be blank; pass null to unassign")
                 else (
-                  match Patchbay_first_class.validate_slug raw with
-                  | Error reason -> Error (`Validation reason)
-                  | Ok gid -> (
-                      match Keeper_group_config.load_one ~config_root ~id:gid with
-                      | Ok None ->
-                          Error (`Group_not_found (Patchbay_first_class.slug_to_string gid))
-                      | Error err ->
-                          Error
-                            (`Validation
-                              (Keeper_group_config.read_error_to_string err))
-                      | Ok (Some _) ->
-                          let gid_str = Patchbay_first_class.slug_to_string gid in
-                          Ok
-                            ( ( "group"
-                              , Keeper_toml_loader.Set
-                                  (Keeper_toml_loader.Toml_string gid_str) )
-                            , Some gid_str )))
+                  match Keeper_group_config.resolve_stored_group ~config_root raw with
+                  | Error (Keeper_group_config.No_group_file gid) ->
+                      Error
+                        (`Group_not_found (Patchbay_first_class.slug_to_string gid))
+                  | Error error ->
+                      Error
+                        (`Validation
+                          (Keeper_group_config.stored_group_error_to_string error))
+                  | Ok gid ->
+                      let gid_str = Patchbay_first_class.slug_to_string gid in
+                      Ok
+                        ( ( "group"
+                          , Keeper_toml_loader.Set
+                              (Keeper_toml_loader.Toml_string gid_str) )
+                        , Some gid_str ))
           in
           match edit_res with
           | Error (`Group_not_found missing_id) ->

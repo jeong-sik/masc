@@ -918,7 +918,7 @@ let validate_dashboard_config_field field value =
        | other -> dashboard_field_type_error key "a string or null" other)
   | Field_group ->
     (* Shape only. A blank string clears the group, like [null]; the apply
-       path trims and refuses only non-string, non-null values. *)
+       path trims it and refuses a group that names no group file. *)
     persisted
       (match value with
        | `String _ -> Ok ()

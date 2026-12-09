@@ -69,6 +69,7 @@ type 'a publication =
 type declaration_error =
   | Invalid_keeper_name of string
   | Invalid_declaration of Keeper_types_profile.keeper_toml_load_error
+  | Invalid_group of Keeper_group_config.stored_group_error
   | Configuration_error of error
 
 let revision_to_yojson = function
@@ -169,6 +170,7 @@ let error_to_string = function
 let declaration_error_to_string = function
   | Invalid_keeper_name detail -> detail
   | Invalid_declaration error -> keeper_toml_load_error_to_string error
+  | Invalid_group error -> Keeper_group_config.stored_group_error_to_string error
   | Configuration_error error -> error_to_string error
 
 let warning_to_yojson = function
@@ -816,23 +818,39 @@ let commit_declaration_at_base_path
     let path = manifest_path ~base_path ~keeper_name in
     match materialization_defaults_of_content ~path content with
     | Error error -> Error (Invalid_declaration error)
-    | Ok _ ->
-      persist_manifest_with_publication_using
-        ~write_manifest:(fun ~created:_ path ->
-          true, Fs_compat.save_file_atomic_strict_staged path content)
-        ~with_lock:with_manifest_lock
-        ~restore_snapshot:restore_snapshot_unlocked
-        ~restore_runtime:Runtime.restore_keeper_assignment_transaction
-        ~read_revision:revision_of_path_unlocked
-        ~expected_revision ~base_path ~keeper_name ~instructions_result:(Ok ())
-        ~publish:(fun transaction outcome ->
-          let revision : config_revision =
-            { manifest = outcome.revision
-            ; runtime_assignment = Runtime.keeper_assignment_revision transaction
-            }
-          in
-          Commit_then_publish ([], fun () -> publish outcome revision)) ()
-      |> Result.map_error (fun error -> Configuration_error error)
+    | Ok defaults -> (
+        (* The declaration is the whole file this commit stores, so its group
+           is a group this commit stores. *)
+        let group_check =
+          match defaults.group with
+          | None -> Ok ()
+          | Some group ->
+              Result.map
+                (fun (_ : Patchbay_first_class.slug) -> ())
+                (Keeper_group_config.resolve_stored_group
+                   ~config_root:
+                     (Config_dir_resolver.config_root_path_for_base_path ~base_path)
+                   group)
+        in
+        match group_check with
+        | Error group_error -> Error (Invalid_group group_error)
+        | Ok () ->
+          persist_manifest_with_publication_using
+            ~write_manifest:(fun ~created:_ path ->
+              true, Fs_compat.save_file_atomic_strict_staged path content)
+            ~with_lock:with_manifest_lock
+            ~restore_snapshot:restore_snapshot_unlocked
+            ~restore_runtime:Runtime.restore_keeper_assignment_transaction
+            ~read_revision:revision_of_path_unlocked
+            ~expected_revision ~base_path ~keeper_name ~instructions_result:(Ok ())
+            ~publish:(fun transaction outcome ->
+              let revision : config_revision =
+                { manifest = outcome.revision
+                ; runtime_assignment = Runtime.keeper_assignment_revision transaction
+                }
+              in
+              Commit_then_publish ([], fun () -> publish outcome revision)) ()
+          |> Result.map_error (fun error -> Configuration_error error))
 ;;
 
 let commit_declaration ~expected_revision ~(config : Workspace.config) ~keeper_name

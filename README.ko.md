@@ -336,13 +336,14 @@ Keeper 하나의 지침과 운영 설정은 `.masc/config/keepers/<name>.toml`�
 활성화 상태이며, 모델과 샌드박스를 설정한 뒤 시작합니다. Keeper를 더 만들면
 각자 역할, Board 관심사, 일정과 모델 연결을 가질 수 있습니다.
 
-팀을 늘리려면 `masc keeper-create --help`에서 생성 옵션을 확인하세요.
+Keeper 를 더 만들려면 `masc keeper-create --help`에서 생성 옵션을 확인하세요.
 `instructions`에 구체적인 역할을 적고, 샌드박스와 네트워크 접근을 선택하고,
 `runtime.toml`에서 모델이나 레인을 연결합니다. 생성하면 바로 시작하며, 이미 있는
 이름을 지정하면 해당 Keeper의 설정을 바꿉니다. `manual`은 명시적으로 시작하고,
 `autonomous`는 주기적으로 턴을 돕니다. `[keeper]` 아래의 선택 항목 `group`은
-**펄스(Pulse)**, **키퍼(Keepers)**, **런타임(Runtime)** 지출 화면에서 Keeper를 묶는
-배포 중립적 그룹 라벨입니다(비우거나 생략하면 기본값 `"ungrouped"`). 화면 분류 전용이며
+그룹 파일(`config/groups/<id>.toml`)의 id 입니다. **펄스(Pulse)**,
+**키퍼(Keepers)**, **런타임(Runtime)** 지출 화면이 이 값으로 Keeper를 묶고, 비우거나
+생략하면 그룹 없음으로 표시합니다. 서버는 그룹 파일이 있는 id 만 저장합니다.
 Board 라우팅과는 별개입니다. Board의 직접 멘션은 `mention_targets`로,
 수신자가 지정되지 않은 글의 관련성 판단은 `board_interests`로 설정합니다. 관심사
 목록이 비어 있어도 직접 멘션과 이미 참여한 대화의 답글은 받을 수 있습니다.

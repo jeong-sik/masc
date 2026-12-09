@@ -467,6 +467,24 @@ let parse
     let max_context_override_res = parse_max_context_override args in
     let remote_endpoint_res = parse_remote_endpoint args in
     let group_res = parse_group args in
+    (* The group this call stores has to name a group file that exists and
+       reads. Whether the name resolves is decided here, like a
+       [remote_endpoint] name below, and not again by the callers. *)
+    let group_res =
+      match group_res with
+      | Ok (true, Some group) -> (
+          match
+            Keeper_group_config.resolve_stored_group
+              ~config_root:
+                (Config_dir_resolver.config_root_path_for_base_path
+                   ~base_path:ctx.config.base_path)
+                group
+          with
+          | Ok _ -> Ok (true, Some group)
+          | Error error ->
+              Error (Keeper_group_config.stored_group_error_to_string error))
+      | (Ok (true, None) | Ok (false, _) | Error _) as other -> other
+    in
     let egress_allow_opt_res = parse_present_string_list_opt args "egress_allow" in
     match parse_microvm_backend_patch args with
     | Error message -> Error (tool_result_error ~class_:Tool_result.Policy_rejection message)
@@ -607,10 +625,13 @@ let parse
        (an endpoint on a non-SSH profile, a missing one on SSH), then the
        profile's own preflight where one exists. *)
     let sandbox_dispatch_error =
-      match sandbox_profile_error, remote_endpoint_res with
-      | Some _, _ -> None
-      | None, Error error -> Some error
-      | None, Ok (remote_endpoint_present, remote_endpoint_opt) ->
+      match sandbox_profile_error, remote_endpoint_res, group_res with
+      | Some _, _, _ -> None
+      | None, Error error, _ -> Some error
+      (* A group that names no group file refuses the call below. Nothing is
+         dispatched for it, so the profile's preflight is not consulted. *)
+      | None, Ok _, Error _ -> None
+      | None, Ok (remote_endpoint_present, remote_endpoint_opt), Ok _ ->
         (* [sandbox_profile_error] is [None] only when a profile was stated,
            so [effective_profile] is a [Some] every time control reaches
            here. Naming the other arm rather than defaulting keeps it that

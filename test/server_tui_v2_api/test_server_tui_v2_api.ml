@@ -2639,6 +2639,11 @@ let test_dashboard_24h_rollup_and_groups () =
   | _ -> Alcotest.fail "expected list of groups"
 ;;
 
+(* A [keeper.group] a patch stores is a group id, so it has to name a group
+   file. The id is kept as written across TOML layouts. A text that is no id,
+   or an id with no file, is refused with the file untouched, and clearing the
+   group needs no file. A group already in the file that the patch leaves
+   alone is not stored by the patch, so another field is still editable. *)
 let test_keeper_group_patch_roundtrips_toml_layouts () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
@@ -2650,7 +2655,7 @@ let test_keeper_group_patch_roundtrips_toml_layouts () =
       | Error error ->
         Alcotest.fail (Keeper_types_profile.keeper_toml_load_error_to_string error)
     in
-    let patch op =
+    let patch changes =
       let before = read_file_raw path in
       let body_str =
         Yojson.Safe.to_string
@@ -2658,40 +2663,110 @@ let test_keeper_group_patch_roundtrips_toml_layouts () =
              [ "target", `String "keeper:alpha"
              ; "expected_sha256", `String (Env.sha256_hex before)
              ; "dry_run", `Bool false
-             ; "changes", `List [ `Assoc (("full_key", `String "keeper.group") :: op) ]
+             ; "changes", `List changes
              ])
       in
-      let result =
-        Candle_cfg_api.config_patch_json ~config ~actor:"tester" ~body_str ()
-        |> ok_or_fail "PATCH keeper.group"
-      in
-      Alcotest.(check bool) "writes the requested change" true
-        (json_bool_exn "changed" (json_member_exn "data" result))
+      Candle_cfg_api.config_patch_json ~config ~actor:"tester" ~body_str ()
     in
+    let set table key value =
+      `Assoc
+        [ "table", `String table; "key", `String key
+        ; "op", `String "set_string"; "value", `String value ]
+    in
+    let applied label changes =
+      let data = json_member_exn "data" (ok_or_fail label (patch changes)) in
+      Alcotest.(check bool) (label ^ " writes the change") true
+        (json_bool_exn "changed" data)
+    in
+    (* [patch changes] runs inside, so the before-image is read first. *)
+    let refused label changes =
+      let before = read_file_raw path in
+      match patch changes with
+      | Ok _ -> Alcotest.fail (label ^ " was applied")
+      | Error (status, body) ->
+        let error = json_member_exn "error" body in
+        Alcotest.(check int) (label ^ " answers 422") 422 (Httpun.Status.to_code status);
+        Alcotest.(check string) (label ^ " is a validation failure") "validation_failed"
+          (json_string_exn "code" error);
+        Alcotest.(check bool) (label ^ " names keeper.group") true
+          (contains_substr ~needle:"keeper.group" (json_string_exn "message" error));
+        Alcotest.(check string) (label ^ " leaves the file untouched") before
+          (read_file_raw path)
+    in
+    write_file_raw (Filename.concat base_path ".masc/config/groups/general.toml")
+      "[group]\nname = \"General\"\n";
     List.iter
       (fun source ->
         write_file_raw path source;
         Alcotest.(check (option string)) "recognized initial group"
-          (Some "Old") (profile ()).group;
-        patch [ "op", `String "set_string"; "value", `String "General" ];
-        Alcotest.(check (option string)) "retains exact configured name"
-          (Some "General") (profile ()).group;
-        patch [ "op", `String "remove" ];
+          (Some "old-group") (profile ()).group;
+        (* The file's own group names no file. A patch that stores another
+           field does not store the group. *)
+        applied "another field's patch" [ set "keeper" "instructions" "Edited" ];
+        Alcotest.(check (option string)) "another field's patch leaves the group alone"
+          (Some "old-group") (profile ()).group;
+        refused "a group with no group file" [ set "keeper" "group" "ghost" ];
+        refused "a text that is no group id" [ set "keeper" "group" "General" ];
+        applied "the group id" [ set "keeper" "group" "general" ];
+        Alcotest.(check (option string)) "stores the group id"
+          (Some "general") (profile ()).group;
+        applied "clearing the group"
+          [ `Assoc [ "table", `String "keeper"; "key", `String "group"; "op", `String "remove" ] ];
         Alcotest.(check (option string)) "unsets the group" None (profile ()).group;
         Alcotest.(check (option string)) "preserves other fields"
-          (Some "Keep this") (profile ()).instructions)
+          (Some "Edited") (profile ()).instructions)
       [ {|[keeper]
 name = "alpha"
-group = "Old"
+group = "old-group"
 instructions = "Keep this"
 |}
       ; {|keeper.name = "alpha"
-keeper.group = "Old"
+keeper.group = "old-group"
 keeper.instructions = "Keep this"
 |}
-      ; {|keeper = { name = "alpha", group = "Old", instructions = "Keep this" }
+      ; {|keeper = { name = "alpha", group = "old-group", instructions = "Keep this" }
 |}
-      ])
+      ];
+    (* The writer reads a quoted table segment as the table the bare spelling
+       names, so a quoted spelling is judged like the bare one. *)
+    refused "a quoted table name" [ set "\"keeper\"" "group" "ghost" ];
+    refused "a literal-quoted table name" [ set "'keeper'" "group" "ghost" ];
+    refused "a quoted full key"
+      [ `Assoc
+          [ "full_key", `String "\"keeper\".group"
+          ; "op", `String "set_string"; "value", `String "ghost" ] ];
+    (* A group file that exists but does not read is not a group either. *)
+    write_file_raw (Filename.concat base_path ".masc/config/groups/broken.toml")
+      "[group\nname = \"broken\"";
+    refused "a group file that does not read" [ set "keeper" "group" "broken" ];
+    (* A create writes the whole file, so its group is stored by the call. *)
+    let created = Filename.concat base_path ".masc/config/keepers/newbie.toml" in
+    let create value =
+      Yojson.Safe.to_string
+        (`Assoc
+           [ "target", `String "keeper_create"
+           ; "keeper_name", `String "newbie"
+           ; "dry_run", `Bool false
+           ; "changes", `List [ set "keeper" "group" value ]
+           ])
+    in
+    let create_refused =
+      Candle_cfg_api.config_patch_json ~config ~actor:"tester" ~body_str:(create "ghost") ()
+    in
+    (match create_refused with
+     | Ok _ -> Alcotest.fail "a create naming a group with no group file was applied"
+     | Error (status, body) ->
+       Alcotest.(check int) "a create naming a group with no group file answers 422" 422
+         (Httpun.Status.to_code status);
+       Alcotest.(check string) "its refusal names keeper.group" "validation_failed"
+         (json_string_exn "code" (json_member_exn "error" body)));
+    Alcotest.(check bool) "no file is created for a refused create" false
+      (Sys.file_exists created);
+    ignore
+      (Candle_cfg_api.config_patch_json ~config ~actor:"tester" ~body_str:(create "general") ()
+       |> ok_or_fail "create naming a group file" : Yojson.Safe.t);
+    Alcotest.(check bool) "the created file stores the group id" true
+      (contains_substr ~needle:"group = \"general\"" (read_file_raw created)))
 ;;
 
 let test_configured_keeper_groups_read_past_stale_shell () =

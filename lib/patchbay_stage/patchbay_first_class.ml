@@ -316,6 +316,7 @@ type out_port =
   | Out_all
   | Out_turn_closed
   | Out_task_submitted
+  | Out_task_created
   | Out_task_claimed
   | Out_task_started
   | Out_task_done
@@ -357,6 +358,7 @@ let out_port_to_string = function
   | Out_all -> "all"
   | Out_turn_closed -> "turn_closed"
   | Out_task_submitted -> "task_submitted"
+  | Out_task_created -> "task_created"
   | Out_task_claimed -> "task_claimed"
   | Out_task_started -> "task_started"
   | Out_task_done -> "task_done"
@@ -398,6 +400,7 @@ let out_port_sort_key = function
   | Out_all -> "01"
   | Out_turn_closed -> "02"
   | Out_task_submitted -> "03"
+  | Out_task_created -> "39"
   | Out_task_claimed -> "04"
   | Out_task_started -> "05"
   | Out_task_done -> "06"
@@ -526,6 +529,7 @@ let produced_ref_kinds = function
   | Out_switch_branch _ ->
       all_payload_ref_kinds
   | Out_task_submitted
+  | Out_task_created
   | Out_task_claimed
   | Out_task_started
   | Out_task_done
@@ -710,6 +714,7 @@ let parse_out_port_for_owner owner port_raw =
         | "all" -> Ok Out_all
         | "turn_closed" -> Ok Out_turn_closed
         | "task_submitted" -> Ok Out_task_submitted
+        | "task_created" -> Ok Out_task_created
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
         | "artifact_published" -> Ok Out_artifact_published
@@ -720,6 +725,7 @@ let parse_out_port_for_owner owner port_raw =
         match port_raw with
         | "all" -> Ok Out_all
         | "task_submitted" -> Ok Out_task_submitted
+        | "task_created" -> Ok Out_task_created
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
         | "artifact_published" -> Ok Out_artifact_published
@@ -745,6 +751,7 @@ let parse_out_port_for_owner owner port_raw =
         match port_raw with
         | "all" -> Ok Out_all
         | "task_submitted" -> Ok Out_task_submitted
+        | "task_created" -> Ok Out_task_created
         | "task_claimed" -> Ok Out_task_claimed
         | "task_started" -> Ok Out_task_started
         | "task_done" -> Ok Out_task_done
@@ -1031,6 +1038,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_artifact_published
@@ -1073,6 +1081,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         match j.port with
         | Out_all
         | Out_task_submitted
+        | Out_task_created
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_artifact_published
@@ -1127,6 +1136,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1159,6 +1169,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         match j.port with
         | Out_all
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1204,6 +1215,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all | Out_verdict_approved | Out_verdict_rejected -> []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1245,6 +1257,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all | Out_fusion_settled | Out_fusion_degraded -> []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1289,6 +1302,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1332,6 +1346,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1375,6 +1390,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1436,6 +1452,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             validate_plain_ident_err ~context:"addon action_id" action_id
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1476,6 +1493,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all | Out_tool_called | Out_tool_succeeded | Out_tool_failed -> []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1515,6 +1533,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all | Out_artifact_published -> []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1557,6 +1576,7 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_all | Out_candle_payout_recorded -> []
         | Out_turn_closed
         | Out_task_submitted
+        | Out_task_created
         | Out_task_claimed
         | Out_task_started
         | Out_task_done
@@ -1604,6 +1624,7 @@ let validate_out_jack ?utilities (j : out_jack) =
             | Out_all
             | Out_turn_closed
             | Out_task_submitted
+            | Out_task_created
             | Out_task_claimed
             | Out_task_started
             | Out_task_done
@@ -1649,6 +1670,7 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_all
                 | Out_turn_closed
                 | Out_task_submitted
+                | Out_task_created
                 | Out_task_claimed
                 | Out_task_started
                 | Out_task_done
@@ -1703,6 +1725,7 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_all
                 | Out_turn_closed
                 | Out_task_submitted
+                | Out_task_created
                 | Out_task_claimed
                 | Out_task_started
                 | Out_task_done

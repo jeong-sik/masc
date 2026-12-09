@@ -72,7 +72,8 @@ val set_task_goal :
 (** Goal-bound creation validates each Goal's identity and open phase under
     the same Goal -> backlog -> links boundary as assignment. A batch checks
     every referenced Goal before writing any Task. Goalless creation never
-    reads the Goal store. *)
+    reads the Goal store. Task-creation observers hear of each new Task after
+    the Goal lock is released. *)
 val add_task_with_result :
   ?contract:Masc_domain.task_contract -> ?goal_id:string -> ?created_by:string ->
   ?creation_request_id:Masc_domain.task_creation_request_id ->

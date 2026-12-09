@@ -47,7 +47,7 @@ let producers : P.t list =
       { event_id = "ev-tool"; tool_name = "t"; outcome; actor = Some "k" }
   in
   List.map task
-    (P.Submitted
+    (P.Created { goal_id = None } :: P.Created { goal_id = Some "g1" } :: P.Submitted
     :: List.map
          (fun transition -> P.Transitioned transition)
          S.[ Task_claimed; Task_started; Task_done; Task_cancelled; Task_released ]
@@ -102,6 +102,7 @@ let ports =
       Out_all;
       Out_turn_closed;
       Out_task_submitted;
+      Out_task_created;
       Out_task_claimed;
       Out_task_started;
       Out_task_done;
@@ -243,6 +244,51 @@ let test_every_produced_jack_is_rung_by_a_producer () =
           (List.mem_assoc id rung))
     cabled
 
+(* Only a creation knows its Goal. A Task created under one carries a [goal]
+   pointer at it, so a goal filter on a created Task's jack hears that Task
+   and no other. *)
+let test_a_task_created_under_a_goal_points_at_it () =
+  let created goal_id =
+    P.envelope
+      (P.Task_moved
+         {
+           event_id = "ev-created";
+           task_id = "task-1";
+           move = P.Created { goal_id };
+           revision_digest = "rev-1";
+           actor = Some "k";
+         })
+  in
+  let pointers (env : S.trigger_envelope) =
+    List.map
+      (fun (r : FC.payload_ref) ->
+        FC.payload_ref_kind_to_string r.kind ^ " " ^ r.id)
+      env.refs
+  in
+  let under_goal = created (Some "goal-1") in
+  let loose = created None in
+  Alcotest.(check (list string))
+    "a Task created under goal-1" [ "task task-1"; "goal goal-1" ]
+    (pointers under_goal);
+  Alcotest.(check (list string))
+    "a Task created under no Goal" [ "task task-1" ] (pointers loose);
+  let hears filter env = S.filter_matches_envelope filter env in
+  Alcotest.(check bool)
+    "goal:goal-1 hears the Task created under goal-1" true
+    (hears (S.Filter_goal_id "goal-1") under_goal);
+  Alcotest.(check bool)
+    "goal:goal-2 does not" false
+    (hears (S.Filter_goal_id "goal-2") under_goal);
+  Alcotest.(check bool)
+    "goal:goal-1 does not hear a Task created under no Goal" false
+    (hears (S.Filter_goal_id "goal-1") loose);
+  Alcotest.(check bool)
+    "has_ref:goal hears the Task created under goal-1" true
+    (hears (S.Filter_has_ref FC.Goal_ref) under_goal);
+  Alcotest.(check bool)
+    "has_ref:goal does not hear a Task created under no Goal" false
+    (hears (S.Filter_has_ref FC.Goal_ref) loose)
+
 let () =
   Alcotest.run "Patchbay_producer"
     [
@@ -252,5 +298,10 @@ let () =
             test_every_jack_a_producer_rings_is_produced;
           Alcotest.test_case "every produced jack is rung by a producer" `Quick
             test_every_produced_jack_is_rung_by_a_producer;
+        ] );
+      ( "pointers",
+        [
+          Alcotest.test_case "a Task created under a Goal points at it" `Quick
+            test_a_task_created_under_a_goal_points_at_it;
         ] );
     ]

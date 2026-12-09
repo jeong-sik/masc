@@ -91,10 +91,25 @@ val chain_task_transition :
 (** [chain_task_transition prev] is the task-transition hook {!install} puts
     in place of [prev]: it runs [prev], then routes the transition. *)
 
+val chain_task_created :
+  (Workspace.config ->
+  created_by:string option ->
+  task_id:string ->
+  goal_id:string option ->
+  unit) ->
+  Workspace.config ->
+  created_by:string option ->
+  task_id:string ->
+  goal_id:string option ->
+  unit
+(** [chain_task_created prev] is the task-creation hook {!install} puts in
+    place of [prev]: it runs [prev], then routes the creation. *)
+
 val install : unit -> unit
 (** Idempotently chain workspace lifecycle hooks
     ({!Workspace_hooks.observe_task_transition_fn} with
-    {!chain_task_transition},
+    {!chain_task_transition}, {!Workspace_hooks.observe_task_created_fn} with
+    {!chain_task_created},
     {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously
     installed hooks first, register the {!Tool_dispatch} dispatch observer, and
     install the Lane add-on runtime's action-settled and observation-committed

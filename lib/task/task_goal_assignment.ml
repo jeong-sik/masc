@@ -90,14 +90,15 @@ let set_task_goal config ~task_id ~goal_id : (unit, set_task_goal_error) result 
 
 (* Workspace is the persistence layer and Goal depends on it. This task-domain
    boundary joins Goal authority to that existing backlog/link transaction
-   without introducing a workspace-to-Goal dependency cycle. *)
+   without introducing a workspace-to-Goal dependency cycle. Observers hear of
+   the new Tasks after the Goal lock is released. *)
 let add_task_with_result ?contract ?goal_id ?created_by ?creation_request_id ?predecessor_task_id
     config ~title ~priority ~description =
   let goal_id = Workspace_task_classify.trim_opt goal_id in
   match Goal_store.with_assignable_goals config ~goal_ids:(Option.to_list goal_id) (fun () ->
-    Workspace_task.add_task_with_result ?contract ?goal_id ?created_by ?creation_request_id
-      ?predecessor_task_id config ~title ~priority ~description) with
-  | Ok result -> result
+    Workspace_task.add_task_unannounced_with_result ?contract ?goal_id ?created_by
+      ?creation_request_id ?predecessor_task_id config ~title ~priority ~description) with
+  | Ok result -> Result.map (Workspace_task.announce_created config) result
   | Error (Goal_store.Assignment_goal_missing id) -> Error (Workspace_task.Unknown_goal id)
   | Error (Goal_store.Assignment_goal_ambiguous id) -> Error (Workspace_task.Ambiguous_goal id)
   | Error (Goal_store.Assignment_goal_closed { goal_id; phase = _ }) -> Error (Workspace_task.Goal_closed goal_id)
@@ -112,8 +113,8 @@ let batch_add_tasks_with_contracts_result ?created_by config tasks =
     title, priority, description, contract, Workspace_task_classify.trim_opt goal_id) tasks in
   let goal_ids = List.filter_map (fun (_, _, _, _, goal_id) -> goal_id) tasks in
   match Goal_store.with_assignable_goals config ~goal_ids (fun () ->
-    Workspace_task.batch_add_tasks_with_contracts_result ?created_by config tasks) with
-  | Ok result -> result
+    Workspace_task.batch_add_tasks_unannounced_with_result ?created_by config tasks) with
+  | Ok result -> Result.map (Workspace_task.announce_created config) result
   | Error (Goal_store.Assignment_goal_missing id) -> Error (Workspace_task.Batch_unknown_goal id)
   | Error (Goal_store.Assignment_goal_ambiguous id) -> Error (Workspace_task.Batch_ambiguous_goal id)
   | Error (Goal_store.Assignment_goal_closed { goal_id; phase = _ }) -> Error (Workspace_task.Batch_goal_closed goal_id)

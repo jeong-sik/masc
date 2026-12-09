@@ -164,6 +164,7 @@ const CATEGORY_TABS: readonly { readonly id: PatchbayCategoryFilter; readonly la
 
 const GROUP_DEFAULT_OUT_PORTS: readonly string[] = [
   'task_submitted',
+  'task_created',
   'verdict_approved',
   'verdict_rejected',
   'artifact_published',

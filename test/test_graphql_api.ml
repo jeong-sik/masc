@@ -4685,7 +4685,7 @@ tool = "lane_act"
 [world.tools]
 export = ["lookup"]
 |}
-            Lane_addon_types.exact_protocol));
+            Masc.Lane_addon_types.exact_protocol));
   let exporting = Filename.concat base_path "exporting.toml" in
   write_raw exporting
     (package ~id:"exporting-pkg" ~contributions:{|"observe"|}

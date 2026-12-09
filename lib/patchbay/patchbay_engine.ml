@@ -184,6 +184,7 @@ let is_patch_stalled_fact = function
   | Patchbay_signal.Task_submitted
   | Patchbay_signal.Task_transitioned _
   | Patchbay_signal.Goal_phase_changed _
+  | Patchbay_signal.Goal_criterion_reviewed
   | Patchbay_signal.Verification_verdict _
   | Patchbay_signal.Artifact_published
   | Patchbay_signal.Addon_output_committed _
@@ -1449,6 +1450,8 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
           ("kind", `String "goal_phase_changed");
           ("to_phase", `String (Patchbay_signal.goal_phase_to_string phase));
         ]
+  | Patchbay_signal.Goal_criterion_reviewed ->
+      `Assoc [ ("kind", `String "goal_criterion_reviewed") ]
   | Patchbay_signal.Verification_verdict { verdict; producer } ->
       let base =
         [
@@ -1568,6 +1571,8 @@ let trigger_fact_of_yojson ~ctx j =
       in
       let+ action_id = require_non_blank_string ~ctx fields "action_id" in
       Patchbay_signal.Addon_action_completed { action_id }
+  | "goal_criterion_reviewed" ->
+      only_kind fields Patchbay_signal.Goal_criterion_reviewed
   | "group_all_idle" -> only_kind fields Patchbay_signal.Group_all_idle
   | "patch_stalled" -> only_kind fields Patchbay_signal.Patch_stalled
   | "barrier_released" -> only_kind fields Patchbay_signal.Barrier_released

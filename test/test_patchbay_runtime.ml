@@ -596,6 +596,18 @@ let test_wake_and_carry_read_one_event_the_same () =
 module S = Patchbay_signal
 module FC = Patchbay_first_class
 
+(* A new trigger_fact constructor stops this match from compiling. Give it a
+   row in [cases] below: the row checks that its label reads back and how
+   the Keeper reads it. *)
+let _every_fact_has_a_row : S.trigger_fact -> unit = function
+  | S.Turn_opened | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _
+  | S.Turn_closed | S.Task_submitted | S.Task_transitioned _
+  | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
+  | S.Verification_verdict _ | S.Artifact_published
+  | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Group_all_idle
+  | S.Patch_stalled | S.Barrier_released | S.Quorum_settled ->
+      ()
+
 (* Every fact as a Keeper reads it, from a receipt the runtime wrote: the
    Work it is about, what happened and who did it. A Task or Goal change says
    what changed; any other event says what happened and asks the Keeper to
@@ -641,7 +653,9 @@ let test_every_fact_reads_as_work () =
         ; (S.Goal_paused, "paused")
         ; (S.Goal_blocked, "blocked")
         ]
-    @ [ (S.Turn_opened, "gamma", [], Some "gamma", "gamma started a turn." ^ look)
+    @ [ (S.Goal_criterion_reviewed, "goal-1", [ (FC.Goal_ref, "goal-1") ], None,
+         "Goal goal-1 had its criterion reviewed.")
+      ; (S.Turn_opened, "gamma", [], Some "gamma", "gamma started a turn." ^ look)
       ; (S.Turn_closed, "gamma", [], Some "gamma", "gamma finished a turn." ^ look)
       ; (S.Tool_called { tool_name = "masc_transition" }, "masc_transition", [],
          Some "ana", "A masc_transition call by ana started." ^ look)

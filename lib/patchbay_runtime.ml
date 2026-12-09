@@ -539,6 +539,12 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
           work = named_goal ~refs ~subject;
           change = "moved to " ^ goal_phase_words phase ^ by;
         }
+  | Patchbay_signal.Goal_criterion_reviewed ->
+      Work_changed
+        {
+          work = named_goal ~refs ~subject;
+          change = "had its criterion reviewed" ^ by;
+        }
   | Patchbay_signal.Turn_opened -> seen (subject ^ " started a turn")
   | Patchbay_signal.Turn_closed -> seen (subject ^ " finished a turn")
   | Patchbay_signal.Tool_called { tool_name } ->

@@ -56,6 +56,7 @@ val criterion_of_yojson : Yojson.Safe.t -> (criterion, string) result
 
 val event_kind_to_string : event_kind -> string
 val pending_event_to_yojson : pending_event -> Yojson.Safe.t
+val pending_event_of_yojson : Yojson.Safe.t -> (pending_event, schema_rejection) result
 val goal_fields : goal -> (string * Yojson.Safe.t) list
 (** The members of {!goal_to_yojson}, in order. *)
 

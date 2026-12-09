@@ -431,6 +431,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
   | FC.Mod_goal _ ->
       [
         opt FC.Out_goal_phase_changed "단계 변경 (phase_changed)";
+        opt FC.Out_goal_executing "실행으로 돌아옴 (executing)";
         opt FC.Out_goal_verifying "검증 진입 (verifying)";
         opt FC.Out_goal_awaiting_confirmation "사람 확인 대기 (awaiting_confirmation)";
         opt FC.Out_goal_completed "목표 완료 (completed)";

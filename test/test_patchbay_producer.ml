@@ -112,6 +112,7 @@ let ports =
       Out_group_all_idle;
       Out_stalled;
       Out_goal_phase_changed;
+      Out_goal_executing;
       Out_goal_verifying;
       Out_goal_awaiting_confirmation;
       Out_goal_completed;

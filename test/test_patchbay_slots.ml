@@ -21,6 +21,7 @@ let woke effects =
     (function
       | Patchbay_engine.Wake_keeper { keeper_name; _ } -> Some keeper_name
       | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Announce_stall _
       | Patchbay_engine.Emit_derived_trigger _
       | Patchbay_engine.Quorum_understaffed _
       | Patchbay_engine.Trigger_addon_refresh _
@@ -32,8 +33,7 @@ let woke effects =
 let stalls effects =
   List.filter_map
     (function
-      | Patchbay_engine.Emit_derived_trigger
-          { fact = Patchbay_signal.Patch_stalled; source; _ } ->
+      | Patchbay_engine.Announce_stall { envelope = { source; _ }; _ } ->
           Some (Patchbay_first_class.module_addr_to_string source)
       | Patchbay_engine.Emit_derived_trigger _
       | Patchbay_engine.Wake_keeper _
@@ -45,12 +45,86 @@ let stalls effects =
           None)
     effects
 
-let stepper ?(rosters = []) patch =
+(* Where each wake the engine sent stands, as the runtime reads it from
+   schedules and Keeper queues ([Patchbay_wake_guard.wake_fates]). A [now]
+   wake waits in its Keeper's queue and an [at_tick] wake waits for the tick
+   that queues it. A turn takes what the queue holds. A pair the world never
+   saw has no wake. *)
+type wake_world = {
+  scheduled : (string * string, unit) Hashtbl.t;
+  queued : (string * string, unit) Hashtbl.t;
+  taken : (string * string, unit) Hashtbl.t;
+}
+
+let wake_world () =
+  {
+    scheduled = Hashtbl.create 8;
+    queued = Hashtbl.create 8;
+    taken = Hashtbl.create 8;
+  }
+
+let world_fates w : Patchbay_wake_guard.wake_fates =
+ fun ~keeper_name ~event_id ->
+  let key = (keeper_name, event_id) in
+  if Hashtbl.mem w.taken key then Patchbay_wake_guard.Wake_taken
+  else if Hashtbl.mem w.queued key || Hashtbl.mem w.scheduled key then
+    Patchbay_wake_guard.Wake_waits
+  else Patchbay_wake_guard.Wake_gone
+
+let world_sent w effects =
+  List.iter
+    (function
+      | Patchbay_engine.Wake_keeper { keeper_name; wake; envelope; _ } -> (
+          let key = (keeper_name, envelope.event_id) in
+          match wake with
+          | Patchbay_first_class.Wake_now -> Hashtbl.replace w.queued key ()
+          | Patchbay_first_class.Wake_at_tick -> Hashtbl.replace w.scheduled key ()
+          | Patchbay_first_class.Wake_carry -> ())
+      | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Announce_stall _
+      | Patchbay_engine.Emit_derived_trigger _
+      | Patchbay_engine.Quorum_understaffed _
+      | Patchbay_engine.Trigger_addon_refresh _
+      | Patchbay_engine.Trigger_addon_act _
+      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          ())
+    effects
+
+(* Each pair of [keeper] in [src] leaves it, for [dst] if there is one. *)
+let move ~src ~dst keeper =
+  Hashtbl.fold
+    (fun ((name, _) as key) () acc ->
+      if String.equal name keeper then key :: acc else acc)
+    src []
+  |> List.iter (fun key ->
+         Hashtbl.remove src key;
+         Option.iter (fun dst -> Hashtbl.replace dst key ()) dst)
+
+(* A turn of [keeper] starts and takes every wake its queue holds. *)
+let turn_starts w keeper = move ~src:w.queued ~dst:(Some w.taken) keeper
+
+(* The state a step reads as [keeper]'s turn starts. The state itself does
+   not change: the next step reads the world. *)
+let started w st keeper =
+  turn_starts w keeper;
+  st
+
+let stepper ~world ?(rosters = []) ?(owner = fun ~subject_key:_ -> None) patch =
   fun st env ->
-    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
-      ~rosters
-      ~owner_of_subject:(fun ~subject_key:_ -> None)
-      st env
+    let st', fx =
+      Patchbay_engine.step_trigger ~wakes:(world_fates world) ~patches:[ patch ]
+        ~eval_gate:(fun _ -> true) ~rosters ~owner_of_subject:owner st env
+    in
+    world_sent world fx;
+    (st', fx)
+
+let drain ~world ~group_id ~keeper_name st =
+  let st', drained =
+    Patchbay_engine.drain_group_on_member_idle ~wakes:(world_fates world)
+      ~group_id ~keeper_name st
+  in
+  world_sent world (Option.to_list drained);
+  (st', drained)
 
 let tool_succeeded ~n ~keeper =
   Patchbay_producer.envelope
@@ -77,7 +151,6 @@ let counted st ~keeper ~task ~content =
       Alcotest.failf "expected %s %s %s to count" keeper task content
   | Error msg -> Alcotest.failf "record_progress failed: %s" msg
 
-let started st keeper = Patchbay_engine.release_keeper_wakes st ~keeper_name:keeper
 let names = Alcotest.(list string)
 let idle = Patchbay_engine.Member_idle
 let busy = Patchbay_engine.Member_busy
@@ -103,9 +176,9 @@ exclude_actor = true
 
 (* Whoever the cable wakes starts a turn and calls the tool again, until a
    call wakes nobody. Returns the rounds and the state after the last call. *)
-let ping_pong ~first st0 ~from_call =
+let ping_pong ~world ~first st0 ~from_call =
   let step =
-    stepper ~rosters:(pair_rosters ~a:idle ~b:idle)
+    stepper ~world ~rosters:(pair_rosters ~a:idle ~b:idle)
       (call_wakes_the_other ~port:"dispatch_one")
   in
   let rec go st n caller rounds =
@@ -115,7 +188,7 @@ let ping_pong ~first st0 ~from_call =
       let st', fx = step st (tool_succeeded ~n ~keeper:caller) in
       match woke fx with
       | [ next ] ->
-          go (started st' next) (n + 1) next
+          go (started world st' next) (n + 1) next
             (Printf.sprintf "%s wakes %s" caller next :: rounds)
       | [] ->
           ( List.rev
@@ -132,7 +205,10 @@ let ping_pong ~first st0 ~from_call =
   go st0 from_call first []
 
 let test_a_ping_pong_stops_after_each_side_sends_once () =
-  let rounds, _ = ping_pong ~first:"a" Patchbay_engine.empty_state ~from_call:1 in
+  let world = wake_world () in
+  let rounds, _ =
+    ping_pong ~world ~first:"a" Patchbay_engine.empty_state ~from_call:1
+  in
   Alcotest.check names "without earlier progress"
     [ "a wakes b"; "b wakes a"; "a stalls at group:pair" ]
     rounds;
@@ -142,14 +218,14 @@ let test_a_ping_pong_stops_after_each_side_sends_once () =
          ~content:"a-old")
       ~keeper:"b" ~task:"task-b" ~content:"b-old"
   in
-  let rounds, stopped = ping_pong ~first:"a" with_history ~from_call:1 in
+  let rounds, stopped = ping_pong ~world ~first:"a" with_history ~from_call:1 in
   Alcotest.check names "each side with its own earlier progress"
     [ "a wakes b"; "b wakes a"; "a stalls at group:pair" ]
     rounds;
   (* Progress on b's side alone changes what both senders compare: b is
      part of the group either way. *)
   let moved = counted stopped ~keeper:"b" ~task:"task-b" ~content:"b-new" in
-  let rounds, _ = ping_pong ~first:"a" moved ~from_call:10 in
+  let rounds, _ = ping_pong ~world ~first:"a" moved ~from_call:10 in
   Alcotest.check names "b's progress lets both directions deliver once more"
     [ "a wakes b"; "b wakes a"; "a stalls at group:pair" ]
     rounds
@@ -157,23 +233,23 @@ let test_a_ping_pong_stops_after_each_side_sends_once () =
 let test_a_queued_call_does_not_hold_back_the_other_sender () =
   let pair = slug "pair" in
   let patch = call_wakes_the_other ~port:"dispatch_one" in
-  let both_busy = stepper ~rosters:(pair_rosters ~a:busy ~b:busy) patch in
+  let world = wake_world () in
+  let both_busy = stepper ~world ~rosters:(pair_rosters ~a:busy ~b:busy) patch in
   let st1, fx1 = both_busy Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"a") in
   Alcotest.check names "a's call waits in the inbox" [] (woke fx1);
-  let st2, drained =
-    Patchbay_engine.drain_group_on_member_idle ~group_id:pair ~keeper_name:"a"
-      st1
-  in
+  let st2, drained = drain ~world ~group_id:pair ~keeper_name:"a" st1 in
   Alcotest.check names "a cannot take its own call" []
     (woke (Option.to_list drained));
   let st3 = counted st2 ~keeper:"b" ~task:"task-b" ~content:"b-work" in
-  let a_idle = stepper ~rosters:(pair_rosters ~a:idle ~b:busy) patch in
+  let a_idle = stepper ~world ~rosters:(pair_rosters ~a:idle ~b:busy) patch in
   let _, fx4 = a_idle st3 (tool_succeeded ~n:2 ~keeper:"b") in
   Alcotest.check names "b's call wakes the idle a" [ "a" ] (woke fx4)
 
 let test_a_broadcast_wake_does_not_hold_back_the_woken_sender () =
   let patch = call_wakes_the_other ~port:"broadcast" in
-  let step = stepper ~rosters:(pair_rosters ~a:idle ~b:busy) patch in
+  let step =
+    stepper ~world:(wake_world ()) ~rosters:(pair_rosters ~a:idle ~b:busy) patch
+  in
   let st1, fx1 = step Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"a") in
   Alcotest.check names "a's call wakes b" [ "b" ] (woke fx1);
   (* b's current turn began before that wake, so the wake is still
@@ -203,8 +279,8 @@ wake = "now"
 
 (* a closes a turn, which wakes b; b closes one, which wakes a; and so on
    until a close wakes nobody. *)
-let close_in_turn st0 ~from_close =
-  let step = stepper two_cable_loop in
+let close_in_turn ~world st0 ~from_close =
+  let step = stepper ~world two_cable_loop in
   let rec go st n closer rounds =
     if n > from_close + 6 then
       (List.rev ("still running" :: rounds), st)
@@ -212,7 +288,7 @@ let close_in_turn st0 ~from_close =
       let st', fx = step st (turn_closed ~n ~keeper:closer) in
       match woke fx with
       | [ next ] ->
-          go (started st' next) (n + 1) next
+          go (started world st' next) (n + 1) next
             (Printf.sprintf "%s wakes %s" closer next :: rounds)
       | [] ->
           ( List.rev
@@ -229,12 +305,15 @@ let close_in_turn st0 ~from_close =
   go st0 from_close "a" []
 
 let test_a_loop_over_two_cables_stops_and_progress_restarts_it () =
-  let rounds, stopped = close_in_turn Patchbay_engine.empty_state ~from_close:1 in
+  let world = wake_world () in
+  let rounds, stopped =
+    close_in_turn ~world Patchbay_engine.empty_state ~from_close:1
+  in
   Alcotest.check names "without progress"
     [ "a wakes b"; "b wakes a"; "a stalls at keeper:b" ]
     rounds;
   let moved = counted stopped ~keeper:"a" ~task:"task-a" ~content:"a-work" in
-  let rounds, _ = close_in_turn moved ~from_close:10 in
+  let rounds, _ = close_in_turn ~world moved ~from_close:10 in
   Alcotest.check names "a's progress alone opens both cables once"
     [ "a wakes b"; "b wakes a"; "a stalls at keeper:b" ]
     rounds
@@ -247,11 +326,13 @@ let test_a_loop_over_two_cables_stops_and_progress_restarts_it () =
    decisions folded through Patchbay_wake_laws.hold_update_of and
    pending_after, and after every step the engine's slots must equal them,
    with no slot missing and none extra. A held value is compared by whether
-   it changed: Store_new_value must change it, the other updates must not. *)
+   it changed: Store_new_value must change it, the other updates must not.
+   A sent wake stays written until the next decision on its slot. Whether it
+   still waits then is read from the world, as the engine reads it. *)
 
 type awaiting =
   | Turn of string list  (** keepers, in name order *)
-  | Inbox of string * string  (** group, item id *)
+  | Inbox of string * string  (** group, envelope of the queued item *)
 
 type slot_key = string * string * string option  (** cable, subject, actor *)
 
@@ -259,18 +340,16 @@ type judgment = {
   key : slot_key;
   wake : Patchbay_wake_laws.wake_mode;
   decision : Patchbay_wake_laws.decision;
-  waits_on : awaiting option;
-      (** What a pending wake the decision turns on waits on. *)
+  waits_on : awaiting option;  (** What a wake the decision sends waits on. *)
 }
 
 type step =
   | Arrive of Patchbay_signal.trigger_envelope * judgment list
   | Turn_starts of string
   | Progress of string * string * string  (** keeper, task, content *)
-  | Drain of { group : string; member : string; item : string }
-  | Boot
+  | Drain of { group : string; member : string; envelope : string }
 
-type slot = { version : int; announced : bool; pending : awaiting option }
+type slot = { version : int; announced : bool; sent : awaiting option }
 
 let show_actor = function
   | Some actor -> actor
@@ -282,13 +361,13 @@ let show_key (cable, subject, actor) =
 let show_awaiting = function
   | None -> "none"
   | Some (Turn keepers) -> "turn:" ^ String.concat "+" keepers
-  | Some (Inbox (group, item)) -> "inbox:" ^ group ^ ":" ^ item
+  | Some (Inbox (group, envelope)) -> "inbox:" ^ group ^ ":" ^ envelope
 
 let show_slots slots =
   List.map
     (fun (key, s) ->
-      Printf.sprintf "%s v%d announced=%b pending=%s" (show_key key) s.version
-        s.announced (show_awaiting s.pending))
+      Printf.sprintf "%s v%d announced=%b sent=%s" (show_key key) s.version
+        s.announced (show_awaiting s.sent))
     slots
 
 let row_key row : slot_key =
@@ -297,28 +376,41 @@ let row_key row : slot_key =
       row |> member "subject_key" |> to_string,
       row |> member "actor" |> to_string_option )
 
-let row_awaiting row =
+let queued_item st ~group ~matches =
+  List.find_opt matches (Patchbay_engine.group_inbox st ~group_id:(slug group))
+
+(* A sent row, and the envelope a wake to Keepers went out with: what the
+   world is asked about. A queued item is named by its envelope. *)
+let row_awaiting st row =
   let open Yojson.Safe.Util in
   let awaiting = member "awaiting" row in
   match member "kind" awaiting |> to_string with
   | "turn" ->
-      Turn
-        (member "keepers" awaiting |> to_list |> List.map to_string
-        |> List.sort String.compare)
-  | "inbox" ->
-      Inbox
-        ( member "group_id" awaiting |> to_string,
-          member "item_id" awaiting |> to_string )
+      ( Turn
+          (member "keepers" awaiting |> to_list |> List.map to_string
+          |> List.sort String.compare),
+        Some (member "event_id" awaiting |> to_string) )
+  | "inbox" -> (
+      let group = member "group_id" awaiting |> to_string in
+      let item_id = member "item_id" awaiting |> to_string in
+      match
+        queued_item st ~group
+          ~matches:(fun (item : Patchbay_engine.group_inbox_item) ->
+            String.equal item.item_id item_id)
+      with
+      | Some item -> (Inbox (group, item.envelope.event_id), None)
+      | None ->
+          Alcotest.failf "a sent wake waits on %s item %s, which is not queued"
+            group item_id)
   | other -> Alcotest.failf "unknown awaiting kind %s" other
 
 (* The engine's slots, versioned against [digests], the digest each slot held
-   after the previous step. *)
+   after the previous step, and the envelope each wake to Keepers went out
+   with. *)
 let engine_slots st ~digests =
   let state = Patchbay_engine.state_to_yojson st in
   let rows field = Yojson.Safe.Util.(state |> member field |> to_list) in
-  let pending =
-    List.map (fun row -> (row_key row, row_awaiting row)) (rows "pending_wakes")
-  in
+  let sent = List.map (fun row -> (row_key row, row_awaiting st row)) (rows "sent_wakes") in
   let slots, digests' =
     List.fold_left
       (fun (slots, digests') row ->
@@ -334,7 +426,7 @@ let engine_slots st ~digests =
             {
               version;
               announced = Yojson.Safe.Util.(member "announced" row |> to_bool);
-              pending = List.assoc_opt key pending;
+              sent = Option.map fst (List.assoc_opt key sent);
             } )
           :: slots,
           (key, (digest, version)) :: digests' ))
@@ -343,16 +435,44 @@ let engine_slots st ~digests =
   List.iter
     (fun (key, _) ->
       if not (List.mem_assoc key slots) then
-        Alcotest.failf "pending wake on %s with no held value" (show_key key))
-    pending;
-  (List.sort compare slots, digests')
+        Alcotest.failf "a sent wake on %s with no held value" (show_key key))
+    sent;
+  let envelopes =
+    List.filter_map
+      (fun (key, (_, envelope)) -> Option.map (fun e -> (key, e)) envelope)
+      sent
+  in
+  (List.sort compare slots, digests', envelopes)
 
-let judged slots (j : judgment) =
+(* Whether a written wake still waits, from what the engine is told: a
+   queued item waits while it is queued, and a wake sent to Keepers waits
+   while none of their turns took it and one of them still may. *)
+let still_waits ~world st ~envelope = function
+  | Inbox (group, event) ->
+      Option.is_some
+        (queued_item st ~group
+           ~matches:(fun (item : Patchbay_engine.group_inbox_item) ->
+             String.equal item.envelope.event_id event))
+  | Turn keepers -> (
+      match envelope with
+      | None -> Alcotest.fail "a wake to Keepers without its envelope"
+      | Some event_id ->
+          let fates =
+            List.map
+              (fun keeper_name -> world_fates world ~keeper_name ~event_id)
+              keepers
+          in
+          (not (List.mem Patchbay_wake_guard.Wake_taken fates))
+          && List.mem Patchbay_wake_guard.Wake_waits fates)
+
+let judged ~world ~envelopes st slots (j : judgment) =
   let previous = List.assoc_opt j.key slots in
+  let previous_sent = Option.bind previous (fun s -> s.sent) in
   let was_pending =
-    match previous with
-    | Some { pending = Some _; _ } -> true
-    | Some { pending = None; _ } | None -> false
+    match previous_sent with
+    | Some awaiting ->
+        still_waits ~world st ~envelope:(List.assoc_opt j.key envelopes) awaiting
+    | None -> false
   in
   let version, announced =
     match (Patchbay_wake_laws.hold_update_of j.decision, previous) with
@@ -364,67 +484,55 @@ let judged slots (j : judgment) =
         Alcotest.failf "%s: a decision that keeps a hold on a slot with none"
           (show_key j.key)
   in
-  let pending =
-    match
-      ( Patchbay_wake_laws.pending_after j.wake Patchbay_wake_laws.Turn_bearing
-          j.decision was_pending,
-        previous )
-    with
-    | false, _ -> None
-    | true, Some { pending = Some _ as kept; _ } -> kept
-    | true, (Some { pending = None; _ } | None) -> (
-        match j.waits_on with
-        | Some _ as waits_on -> waits_on
-        | None ->
-            Alcotest.failf "%s: a pending wake that waits on nothing"
-              (show_key j.key))
+  let sent =
+    if
+      not
+        (Patchbay_wake_laws.pending_after j.wake Patchbay_wake_laws.Turn_bearing
+           j.decision was_pending)
+    then None
+    else if was_pending then previous_sent
+    else
+      match j.waits_on with
+      | Some _ as waits_on -> waits_on
+      | None -> Alcotest.failf "%s: a sent wake that waits on nothing" (show_key j.key)
   in
-  (j.key, { version; announced; pending }) :: List.remove_assoc j.key slots
+  (j.key, { version; announced; sent }) :: List.remove_assoc j.key slots
   |> List.sort compare
 
-let expected_after slots = function
-  | Arrive (_, judgments) -> List.fold_left judged slots judgments
-  | Turn_starts keeper ->
+(* [st] and the world are as they were before [step]. *)
+let expected_after ~world ~envelopes st slots = function
+  | Arrive (_, judgments) ->
+      List.fold_left (judged ~world ~envelopes st) slots judgments
+  | Turn_starts _ | Progress _ -> slots
+  | Drain { group; member; envelope } ->
       List.map
         (fun (key, s) ->
-          match s.pending with
-          | Some (Turn keepers) when List.mem keeper keepers ->
-              (key, { s with pending = None })
+          match s.sent with
+          | Some (Inbox (g, e)) when String.equal g group && String.equal e envelope ->
+              (key, { s with sent = Some (Turn [ member ]) })
           | Some (Turn _ | Inbox _) | None -> (key, s))
         slots
-  | Progress _ -> slots
-  | Drain { group; member; item } ->
-      List.map
-        (fun (key, s) ->
-          match s.pending with
-          | Some (Inbox (g, i)) when String.equal g group && String.equal i item ->
-              (key, { s with pending = Some (Turn [ member ]) })
-          | Some (Turn _ | Inbox _) | None -> (key, s))
-        slots
-  | Boot -> List.map (fun (key, s) -> (key, { s with pending = None })) slots
 
-let run_engine ~rosters patch st = function
-  | Arrive (env, _) -> fst (stepper ~rosters patch st env)
-  | Turn_starts keeper -> started st keeper
+let run_engine ~world ~rosters patch st = function
+  | Arrive (env, _) -> fst (stepper ~world ~rosters patch st env)
+  | Turn_starts keeper -> started world st keeper
   | Progress (keeper, task, content) -> counted st ~keeper ~task ~content
-  | Drain { group; member; item = _ } ->
-      fst
-        (Patchbay_engine.drain_group_on_member_idle ~group_id:(slug group)
-           ~keeper_name:member st)
-  | Boot -> Patchbay_engine.release_all_wakes st
+  | Drain { group; member; envelope = _ } ->
+      fst (drain ~world ~group_id:(slug group) ~keeper_name:member st)
 
 let trace ~label ?(rosters = []) patch steps =
+  let world = wake_world () in
   ignore
     (List.fold_left
-       (fun (n, st, expected, digests) step ->
-         let st' = run_engine ~rosters patch st step in
-         let expected' = expected_after expected step in
-         let actual, digests' = engine_slots st' ~digests in
+       (fun (n, st, expected, digests, envelopes) step ->
+         let expected' = expected_after ~world ~envelopes st expected step in
+         let st' = run_engine ~world ~rosters patch st step in
+         let actual, digests', envelopes' = engine_slots st' ~digests in
          Alcotest.check names
            (Printf.sprintf "%s, step %d" label n)
            (show_slots expected') (show_slots actual);
-         (n + 1, st', expected', digests'))
-       (1, Patchbay_engine.empty_state, [], [])
+         (n + 1, st', expected', digests', envelopes'))
+       (1, Patchbay_engine.empty_state, [], [], [])
        steps)
 
 let judge ?waits_on ?(wake = Patchbay_wake_laws.Wake_now) key decision =
@@ -576,15 +684,16 @@ let test_each_decision_lands_in_its_own_slot () =
     ]
   in
   let k_calls = ("tool-to-reviewers", "masc_tasks", Some "k") in
-  trace ~label:"two items for one slot" ~rosters:reviewers to_reviewers
+  trace ~label:"an item, then the member who drains it" ~rosters:reviewers
+    to_reviewers
     [
-      Arrive (call 1, [ deliver k_calls (Inbox ("reviewers", "ginbox-1")) ]);
-      Boot;
+      Arrive (call 1, [ deliver k_calls (Inbox ("reviewers", "tool-1")) ]);
       Progress ("k", "task-1", "rev-a");
-      Arrive (call 2, [ deliver k_calls (Inbox ("reviewers", "ginbox-2")) ]);
-      Drain { group = "reviewers"; member = "r1"; item = "ginbox-1" };
-      Drain { group = "reviewers"; member = "r2"; item = "ginbox-2" };
-      Turn_starts "r2";
+      Arrive (call 2, [ judge k_calls Coalesce ]);
+      Drain { group = "reviewers"; member = "r1"; envelope = "tool-1" };
+      Arrive (call 3, [ judge k_calls Coalesce ]);
+      Turn_starts "r1";
+      Arrive (call 4, [ deliver k_calls (Inbox ("reviewers", "tool-4")) ]);
     ]
 
 let () =

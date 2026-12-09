@@ -1,3 +1,73 @@
+(* Where each wake the engine sent stands, as the runtime reads it from
+   schedules and Keeper queues ([Patchbay_wake_guard.wake_fates]). A [now]
+   wake waits in its Keeper's queue and an [at_tick] wake waits for the tick
+   that queues it. A turn takes what the queue holds. A pair the world never
+   saw has no wake. *)
+type wake_world = {
+  scheduled : (string * string, unit) Hashtbl.t;
+  queued : (string * string, unit) Hashtbl.t;
+  taken : (string * string, unit) Hashtbl.t;
+}
+
+let wake_world () =
+  {
+    scheduled = Hashtbl.create 8;
+    queued = Hashtbl.create 8;
+    taken = Hashtbl.create 8;
+  }
+
+let world_fates w : Patchbay_wake_guard.wake_fates =
+ fun ~keeper_name ~event_id ->
+  let key = (keeper_name, event_id) in
+  if Hashtbl.mem w.taken key then Patchbay_wake_guard.Wake_taken
+  else if Hashtbl.mem w.queued key || Hashtbl.mem w.scheduled key then
+    Patchbay_wake_guard.Wake_waits
+  else Patchbay_wake_guard.Wake_gone
+
+let world_sent w effects =
+  List.iter
+    (function
+      | Patchbay_engine.Wake_keeper { keeper_name; wake; envelope; _ } -> (
+          let key = (keeper_name, envelope.event_id) in
+          match wake with
+          | Patchbay_first_class.Wake_now -> Hashtbl.replace w.queued key ()
+          | Patchbay_first_class.Wake_at_tick -> Hashtbl.replace w.scheduled key ()
+          | Patchbay_first_class.Wake_carry -> ())
+      | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Announce_stall _
+      | Patchbay_engine.Emit_derived_trigger _
+      | Patchbay_engine.Quorum_understaffed _
+      | Patchbay_engine.Trigger_addon_refresh _
+      | Patchbay_engine.Trigger_addon_act _
+      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          ())
+    effects
+
+(* Each pair of [keeper] in [src] leaves it, for [dst] if there is one. *)
+let move ~src ~dst keeper =
+  Hashtbl.fold
+    (fun ((name, _) as key) () acc ->
+      if String.equal name keeper then key :: acc else acc)
+    src []
+  |> List.iter (fun key ->
+         Hashtbl.remove src key;
+         Option.iter (fun dst -> Hashtbl.replace dst key ()) dst)
+
+(* A turn of [keeper] starts and takes every wake its queue holds. *)
+let turn_starts w keeper = move ~src:w.queued ~dst:(Some w.taken) keeper
+
+(* No turn ever starts and the world records nothing: every wake the engine
+   asks about waits. A Keeper it asks about so seems to hold every envelope
+   already and is handed no inbox item; a test that drains an inbox keeps a
+   [wake_world]. *)
+let no_turns : Patchbay_wake_guard.wake_fates =
+ fun ~keeper_name:_ ~event_id:_ -> Patchbay_wake_guard.Wake_waits
+
+(* The world knows of no wake: a Keeper holds no envelope, so it may take any
+   inbox item. *)
+let no_wakes : Patchbay_wake_guard.wake_fates =
+ fun ~keeper_name:_ ~event_id:_ -> Patchbay_wake_guard.Wake_gone
+
 let must_id raw =
   match Patchbay_first_class.validate_slug raw with
   | Ok id -> id
@@ -1516,6 +1586,10 @@ let empty_progress_json : Yojson.Safe.t =
    The jack can name another module than the envelope's source: a member's
    submission leaves domain:tasks and is heard at its group. A queued item
    keeps both, so the member that drains it is woken with them. *)
+let only_source label = function
+  | ((src : Patchbay_engine.cable_source), []) -> src
+  | (_, _ :: _) -> Alcotest.failf "%s: expected one cable" label
+
 let test_a_wake_names_its_patch_and_the_jack_its_cable_leaves () =
   let builders = must_id "builders" in
   let reviewers = must_id "reviewers" in
@@ -1560,22 +1634,24 @@ wake = "now"
     }
   in
   let st1, fx1 =
-    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ patch ] ~eval_gate:(fun _ -> true)
       ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None)
       Patchbay_engine.empty_state env
   in
   let check_wake label ~keeper ~cable = function
     | Patchbay_engine.Wake_keeper wake ->
         Alcotest.(check string) (label ^ ": keeper") keeper wake.keeper_name;
-        Alcotest.(check string) (label ^ ": patch") "wake-names" wake.patch_id;
-        Alcotest.(check string) (label ^ ": cable") cable wake.cable_id;
+        let src = only_source label wake.sources in
+        Alcotest.(check string) (label ^ ": patch") "wake-names" src.patch_id;
+        Alcotest.(check string) (label ^ ": cable") cable src.cable_id;
         Alcotest.(check string) (label ^ ": from jack")
           "group:builders.out.task_submitted"
-          (Patchbay_first_class.out_jack_to_string wake.from_jack);
+          (Patchbay_first_class.out_jack_to_string src.from_jack);
         Alcotest.(check string) (label ^ ": the envelope keeps its source")
           "domain:tasks"
           (Patchbay_first_class.module_addr_to_string wake.envelope.source)
     | Patchbay_engine.Enqueued_group_inbox _
+    | Patchbay_engine.Announce_stall _
     | Patchbay_engine.Emit_derived_trigger _
     | Patchbay_engine.Quorum_understaffed _
     | Patchbay_engine.Trigger_addon_refresh _
@@ -1588,6 +1664,7 @@ wake = "now"
        (function
          | Patchbay_engine.Wake_keeper _ -> true
          | Patchbay_engine.Enqueued_group_inbox _
+         | Patchbay_engine.Announce_stall _
          | Patchbay_engine.Emit_derived_trigger _
          | Patchbay_engine.Quorum_understaffed _
          | Patchbay_engine.Trigger_addon_refresh _
@@ -1602,7 +1679,8 @@ wake = "now"
   | [ item ] ->
       Alcotest.(check string) "the queued item keeps the jack"
         (Patchbay_first_class.out_jack_to_string from_builders)
-        (Patchbay_first_class.out_jack_to_string item.from_jack)
+        (Patchbay_first_class.out_jack_to_string
+           (only_source "the queued item" item.sources).from_jack)
   | items -> Alcotest.failf "expected one queued item, got %d" (List.length items));
   let reloaded =
     match
@@ -1612,7 +1690,7 @@ wake = "now"
     | Error detail -> Alcotest.fail detail
   in
   match
-    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+    Patchbay_engine.drain_group_on_member_idle ~wakes:no_wakes ~group_id:reviewers
       ~keeper_name:"r1" reloaded
   with
   | _, Some wake ->
@@ -1666,7 +1744,7 @@ exclude_actor = true
     }
   in
   let st1, fx1 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject Patchbay_engine.empty_state env1
   in
   Alcotest.(check (list string))
@@ -1682,7 +1760,7 @@ exclude_actor = true
     }
   in
   let st2, fx2 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject st1 env2
   in
   Alcotest.(check (list string)) "round-robin picks r3" [ "r3" ] (woke_keepers fx2);
@@ -1710,12 +1788,13 @@ exclude_actor = true
     }
   in
   let st3, fx3 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_busy
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_busy
       ~owner_of_subject st2 env3
   in
   (match fx3 with
   | [ Patchbay_engine.Enqueued_group_inbox item ] ->
-      Alcotest.(check string) "queued patch_id" "review-dispatch" item.patch_id;
+      Alcotest.(check string) "queued patch_id" "review-dispatch"
+        (only_source "queued" item.sources).patch_id;
       Alcotest.(check string) "queued task-3" "task-3" item.envelope.subject_key;
       Alcotest.(check (option string))
         "exclude_actor preserved" (Some "r1") item.exclude_actor
@@ -1737,19 +1816,20 @@ exclude_actor = true
   in
   (* Excluded author r1 turning idle must NOT steal own review *)
   let st3b, drained_author =
-    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+    Patchbay_engine.drain_group_on_member_idle ~wakes:no_wakes ~group_id:reviewers
       ~keeper_name:"r1" st3
   in
   Alcotest.(check bool) "author gets None" true (Option.is_none drained_author);
   (* Eligible r3 finishing first steals task-3 *)
   let st4, drained_r3 =
-    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+    Patchbay_engine.drain_group_on_member_idle ~wakes:no_wakes ~group_id:reviewers
       ~keeper_name:"r3" st3b
   in
   (match drained_r3 with
-  | Some
-      (Patchbay_engine.Wake_keeper
-        { keeper_name = "r3"; cable_id = "submit-to-review"; envelope; _ }) ->
+  | Some (Patchbay_engine.Wake_keeper { keeper_name = "r3"; sources; envelope; _ })
+    ->
+      Alcotest.(check string) "from submit-to-review" "submit-to-review"
+        (only_source "drained" sources).cable_id;
       Alcotest.(check string) "stole task-3" "task-3" envelope.subject_key
   | _ -> Alcotest.fail "expected Wake_keeper for r3");
   Alcotest.(check int)
@@ -1826,7 +1906,7 @@ exclude_actor = true
     }
   in
   let st1, fx_owner =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> Some "b2")
       Patchbay_engine.empty_state rej_env
   in
@@ -1834,7 +1914,7 @@ exclude_actor = true
   (* Missing owner falls back to dispatch_one (picks idle b1) *)
   let rej_env2 = { rej_env with event_id = "r2"; subject_key = "task-10" } in
   let st2, fx_fb =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> Some "outsider")
       st1 rej_env2
   in
@@ -1851,7 +1931,7 @@ exclude_actor = true
     }
   in
   let st3, fx_bc =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       st2 bcast_env
   in
@@ -1868,7 +1948,7 @@ exclude_actor = true
     }
   in
   let st4, fx_q =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       st3 q_env
   in
@@ -1880,7 +1960,7 @@ exclude_actor = true
   in
   let q_env2 = { q_env with event_id = "q2"; subject_key = "qt-2" } in
   let st5, fx_under =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:small_roster
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:small_roster
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       st4 q_env2
   in
@@ -1909,7 +1989,7 @@ exclude_actor = true
     ]
   in
   let _, fx_dup =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:dup_roster
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:dup_roster
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       st5 { q_env with event_id = "q3"; subject_key = "qt-1" }
   in
@@ -1926,8 +2006,7 @@ exclude_actor = true
 let stalled_sources effects =
   List.filter_map
     (function
-      | Patchbay_engine.Emit_derived_trigger
-          { fact = Patchbay_signal.Patch_stalled; source; _ } ->
+      | Patchbay_engine.Announce_stall { envelope = { source; _ }; _ } ->
           Some (Patchbay_first_class.module_addr_to_string source)
       | _ -> None)
     effects
@@ -1974,9 +2053,14 @@ exclude_actor = false
       };
     ]
   in
+  let world = wake_world () in
   let step st env =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
-      st env
+    let st', fx =
+      Patchbay_engine.step_trigger ~wakes:(world_fates world) ~patches
+        ~eval_gate ~rosters ~owner_of_subject st env
+    in
+    world_sent world fx;
+    (st', fx)
   in
   let held st =
     Patchbay_engine.last_sample_hold_digest st ~patch_id:"feedback-loop"
@@ -2007,8 +2091,8 @@ exclude_actor = false
     (held st2);
   (* 3. rev-1's turn starts. The unchanged d1 blocks at group:reviewers and
         escalates to arch-1. *)
-  let st3 = Patchbay_engine.release_keeper_wakes st2 ~keeper_name:"rev-1" in
-  let st4, fx4 = step st3 { submit_d1 with event_id = "s3" } in
+  turn_starts world "rev-1";
+  let st4, fx4 = step st2 { submit_d1 with event_id = "s3" } in
   Alcotest.(check (list string)) "stall from the target group" [ "group:reviewers" ]
     (stalled_sources fx4);
   Alcotest.(check (list string)) "unchanged d1 escalates to arch-1" [ "arch-1" ]
@@ -2037,12 +2121,12 @@ exclude_actor = false
   Alcotest.(check (list string)) "restored pending wake still coalesces" []
     (woke_keepers fx7);
   (* 7. Only a turn of the Keeper the wake went to releases the cable. *)
-  let st8 = Patchbay_engine.release_keeper_wakes restored ~keeper_name:"arch-1" in
-  let _, fx8 = step st8 submit_d3 in
+  turn_starts world "arch-1";
+  let _, fx8 = step restored submit_d3 in
   Alcotest.(check (list string)) "another Keeper's turn releases nothing" []
     (woke_keepers fx8);
-  let st9 = Patchbay_engine.release_keeper_wakes st8 ~keeper_name:"rev-1" in
-  let _, fx9 = step st9 submit_d3 in
+  turn_starts world "rev-1";
+  let _, fx9 = step restored submit_d3 in
   Alcotest.(check (list string)) "rev-1's turn releases the cable" [ "rev-1" ]
     (woke_keepers fx9)
 
@@ -2135,20 +2219,20 @@ wake = "now"
   in
   check_prog "initial 0/3" Patchbay_engine.empty_state (0, 3);
   let st1, fx1 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters ~owner_of_subject
       Patchbay_engine.empty_state (mk_art "ci-bot" "e1" "build-pkg")
   in
   Alcotest.(check int) "no fire at 1/3" 0 (List.length fx1);
   check_prog "after build 1/3" st1 (1, 3);
   let st2, fx2 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters ~owner_of_subject
       st1 (mk_art "qa-bot" "e2" "qa-report")
   in
   Alcotest.(check int) "no fire at 2/3" 0 (List.length fx2);
   check_prog "after qa 2/3" st2 (2, 3);
   (* Switch routes rejected verdict to fixer *)
   let st2b, fx_sw =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters ~owner_of_subject
       st2
       {
         event_id = "v-rej";
@@ -2186,7 +2270,7 @@ wake = "now"
   | _ -> Alcotest.fail "expected JSON object");
   (* 3rd slot completes barrier, emits bundled Barrier_released with all 3 refs, passes Gate -> release-mgr *)
   let st3, fx3 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters ~owner_of_subject
       st_restored (mk_art "doc-bot" "e3" "release-notes")
   in
   check_prog "cleared after release 0/3" st3 (0, 3);
@@ -2436,7 +2520,7 @@ exclude_actor = false
     }
   in
   let st1, fx1 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_busy
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_busy
       ~owner_of_subject Patchbay_engine.empty_state tool_ok_env
   in
   let has_refresh fx =
@@ -2457,16 +2541,14 @@ exclude_actor = false
        ~cable_id:"tool-refresh" ~subject_key:"task-42" ~actor:(Some "bob"));
   (* 2. Duplicate digest on tool-refresh suppresses Trigger_addon_refresh and emits Patch_stalled *)
   let st2, fx2 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_busy
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_busy
       ~owner_of_subject st1 { tool_ok_env with event_id = "te-2" }
   in
   Alcotest.(check bool) "duplicate refresh suppressed" false (has_refresh fx2);
   let has_stalled fx =
     List.exists
       (function
-        | Patchbay_engine.Emit_derived_trigger
-            { fact = Patchbay_signal.Patch_stalled; _ } ->
-            true
+        | Patchbay_engine.Announce_stall _ -> true
         | _ -> false)
       fx
   in
@@ -2474,7 +2556,7 @@ exclude_actor = false
     (has_stalled fx2);
   (* 3. Advancing digest re-enables Trigger_addon_refresh *)
   let st3, fx3 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject st2
       { tool_ok_env with event_id = "te-3"; refs = [ task_ref "task-42" "rev-2" ] }
   in
@@ -2492,7 +2574,7 @@ exclude_actor = false
     }
   in
   let st4, fx4 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject st3 art_env
   in
   let extract_acts fx =
@@ -2523,6 +2605,7 @@ exclude_actor = false
                 cable_id )
         | Patchbay_engine.Wake_keeper _
         | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Announce_stall _
         | Patchbay_engine.Emit_derived_trigger _
         | Patchbay_engine.Quorum_understaffed _
         | Patchbay_engine.Trigger_fusion_deliberate _
@@ -2563,7 +2646,7 @@ exclude_actor = false
           (List.length other)
   in
   let _, fx4_fresh =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject Patchbay_engine.empty_state
       { art_env with event_id = "ae-replay-after-restart" }
   in
@@ -2575,7 +2658,7 @@ exclude_actor = false
       Alcotest.failf "expected 1 fresh Trigger_addon_act, got %d"
         (List.length other));
   let _, fx4_next_rev =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject Patchbay_engine.empty_state
       { art_env with event_id = "ae-rev2"; refs = [ artifact_ref "card-7" "sha-2" ] }
   in
@@ -2589,7 +2672,7 @@ exclude_actor = false
         (List.length other));
   let has_act fx = extract_acts fx <> [] in
   let st5, fx5 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject st4 { art_env with event_id = "ae-2" }
   in
   Alcotest.(check bool) "duplicate addon act suppressed" false (has_act fx5);
@@ -2624,7 +2707,7 @@ wake = "now"
 |}
   in
   let _, fx_stall_addon =
-    Patchbay_engine.step_trigger ~patches:[ stall_guard_patch ] ~eval_gate
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ stall_guard_patch ] ~eval_gate
       ~rosters:rosters_idle ~owner_of_subject Patchbay_engine.empty_state
       {
         event_id = "st-addon";
@@ -2640,7 +2723,7 @@ wake = "now"
     "re-injected Patch_stalled does not fire addon out.all -> in.act" 0
     (List.length fx_stall_addon);
   let _, fx_stall_group =
-    Patchbay_engine.step_trigger ~patches:[ stall_guard_patch ] ~eval_gate
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ stall_guard_patch ] ~eval_gate
       ~rosters:rosters_idle ~owner_of_subject Patchbay_engine.empty_state
       {
         event_id = "st-group";
@@ -2674,7 +2757,7 @@ wake = "now"
     }
   in
   let st5b, fx_other =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject st5 act_other_env
   in
   Alcotest.(check int) "other action_id ignored" 0 (List.length fx_other);
@@ -2687,7 +2770,7 @@ wake = "now"
     }
   in
   let st6, fx6 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_idle
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_idle
       ~owner_of_subject st5b act_done_env
   in
   Alcotest.(check (list string))
@@ -2704,11 +2787,11 @@ wake = "now"
     }
   in
   let st7, _ =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_busy
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_busy
       ~owner_of_subject st6 tool_fail_env
   in
   let st8, _ =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_busy
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:rosters_busy
       ~owner_of_subject st7
       {
         act_done_env with
@@ -2756,7 +2839,7 @@ wake = "now"
     }
   in
   let _, fx_noop =
-    Patchbay_engine.step_trigger ~patches:[ tool_target_patch ] ~eval_gate
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ tool_target_patch ] ~eval_gate
       ~rosters:[] ~owner_of_subject Patchbay_engine.empty_state tool_ok_env
   in
   Alcotest.(check int) "Mod_tool target is no-op" 0 (List.length fx_noop)
@@ -2804,7 +2887,7 @@ wake = "now"
     }
   in
   let st1, fx1 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:[]
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:[]
       ~owner_of_subject Patchbay_engine.empty_state env
   in
   (* Both enabled patches record join/activity independently while merging
@@ -2826,7 +2909,7 @@ wake = "now"
        ~utility_id:(must_id "j") ~subject_key:"s1");
   (* Derived Patch_stalled does NOT re-wake Out_all cable 'c-all' *)
   let _, fx_dup =
-    Patchbay_engine.step_trigger ~patches:[ p1 ] ~eval_gate ~rosters:[]
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ p1 ] ~eval_gate ~rosters:[]
       ~owner_of_subject st1 { env with event_id = "e2" }
   in
   Alcotest.(check (list string))
@@ -2837,7 +2920,6 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
-        ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ( "sample_hold_digests",
           `List
@@ -2861,7 +2943,7 @@ wake = "now"
                   ("announced", `Bool false);
                 ];
             ] );
-        ("pending_wakes", `List []);
+        ("sent_wakes", `List []);
         ("progress", empty_progress_json);
         ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
@@ -2875,7 +2957,6 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
-        ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ( "sample_hold_digests",
           `List
@@ -2890,7 +2971,7 @@ wake = "now"
                   ("announced", `Bool false);
                 ];
             ] );
-        ("pending_wakes", `List []);
+        ("sent_wakes", `List []);
         ("progress", empty_progress_json);
         ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
@@ -3203,7 +3284,7 @@ let test_cross_patch_union_save_scan_and_engine () =
   let eval_gate _ = true in
   let owner_of_subject ~subject_key:_ = None in
   let _, fx_cyc =
-    Patchbay_engine.step_trigger ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
       ~owner_of_subject Patchbay_engine.empty_state
       {
         event_id = "ev-cyc";
@@ -3217,7 +3298,7 @@ let test_cross_patch_union_save_scan_and_engine () =
   Alcotest.(check int)
     "step_trigger excludes cyclic p1/p2" 0 (List.length fx_cyc);
   let _, fx_ok =
-    Patchbay_engine.step_trigger ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ p1; p2; p3 ] ~eval_gate ~rosters:[]
       ~owner_of_subject Patchbay_engine.empty_state
       {
         event_id = "ev-ok";
@@ -3246,7 +3327,7 @@ let test_cross_patch_union_save_scan_and_engine () =
     }
   in
   let _, fx_unflagged =
-    Patchbay_engine.step_trigger ~patches:[ unflagged_act ] ~eval_gate
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ unflagged_act ] ~eval_gate
       ~rosters:[] ~owner_of_subject Patchbay_engine.empty_state
       {
         event_id = "ev-unflagged";
@@ -3299,7 +3380,7 @@ let test_cross_patch_union_save_scan_and_engine () =
     }
   in
   let _, fx_dup =
-    Patchbay_engine.step_trigger ~patches:[ dup_a; dup_b; p3 ] ~eval_gate
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ dup_a; dup_b; p3 ] ~eval_gate
       ~rosters:[] ~owner_of_subject Patchbay_engine.empty_state dup_env
   in
   Alcotest.(check (list string))
@@ -3387,7 +3468,7 @@ wake = "now"
     [ { group_id = reviewers; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
   in
   let st1, _ =
-    Patchbay_engine.step_trigger ~patches:[ patch_a; patch_b ]
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ patch_a; patch_b ]
       ~eval_gate:(fun _ -> false) ~rosters:rosters_busy ~owner_of_subject
       Patchbay_engine.empty_state env1
   in
@@ -3422,7 +3503,7 @@ wake = "now"
     { env1 with event_id = "act-e2"; actor = Some "erin" }
   in
   let st2, _ =
-    Patchbay_engine.step_trigger ~patches:[ patch_a; patch_b ]
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ patch_a; patch_b ]
       ~eval_gate:(fun _ -> true) ~rosters:rosters_busy ~owner_of_subject
       ~now_unix:1700000100.5 st1 env2
   in
@@ -3451,7 +3532,7 @@ wake = "now"
        ~cable_id:"c-direct");
   (* 3. Sample-hold suppression on act-alpha/c-direct at later time does NOT overwrite timestamp *)
   let st3, _ =
-    Patchbay_engine.step_trigger ~patches:[ patch_a ]
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ patch_a ]
       ~eval_gate:(fun _ -> true) ~rosters:rosters_busy ~owner_of_subject
       ~now_unix:1700000999.0 st2 { env2 with event_id = "act-e3" }
   in
@@ -3462,7 +3543,7 @@ wake = "now"
        ~cable_id:"c-direct");
   (* 4. drain_group_on_member_idle updates fired_at when ~now_unix is supplied, preserves when omitted *)
   let st4, drained_opt =
-    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+    Patchbay_engine.drain_group_on_member_idle ~wakes:no_wakes ~group_id:reviewers
       ~keeper_name:"rev-1" ~now_unix:1700000250.25 st3
   in
   Alcotest.(check bool) "drained queued task-1" true (Option.is_some drained_opt);
@@ -3484,12 +3565,12 @@ wake = "now"
   in
   let d2 = Patchbay_signal.envelope_revision_digest env_t2 in
   let st5, _ =
-    Patchbay_engine.step_trigger ~patches:[ patch_a ]
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ patch_a ]
       ~eval_gate:(fun _ -> false) ~rosters:rosters_busy ~owner_of_subject
       ~now_unix:1700000300.0 st4 env_t2
   in
   let st6, drained2 =
-    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+    Patchbay_engine.drain_group_on_member_idle ~wakes:no_wakes ~group_id:reviewers
       ~keeper_name:"rev-1" st5
   in
   Alcotest.(check bool) "drained queued task-2" true (Option.is_some drained2);
@@ -3524,10 +3605,9 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
-        ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
-        ("pending_wakes", `List []);
+        ("sent_wakes", `List []);
         ("progress", empty_progress_json);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
@@ -3541,10 +3621,9 @@ wake = "now"
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
-        ("next_seq", `Int 1);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
-        ("pending_wakes", `List []);
+        ("sent_wakes", `List []);
         ("progress", empty_progress_json);
         ("cable_activity", `List rows);
         ("group_rr_cursor", `List []);
@@ -3641,7 +3720,7 @@ wake = "now"
   let d1 = Patchbay_signal.envelope_revision_digest env_r1 in
   (* Step 1: Both patch-a and patch-b receive r1 (task-1): A queues, B dispatches to dave *)
   let st1, _ =
-    Patchbay_engine.step_trigger ~patches:[ patch_a; patch_b ] ~eval_gate
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ patch_a; patch_b ] ~eval_gate
       ~rosters:rosters_busy ~owner_of_subject ~now_unix:1700001000.0
       Patchbay_engine.empty_state env_r1
   in
@@ -3652,7 +3731,7 @@ wake = "now"
     { env_r1 with event_id = "ev-r2"; refs = [ task_ref "task-1" "r2" ] }
   in
   let st2, _ =
-    Patchbay_engine.step_trigger ~patches:[ patch_a ] ~eval_gate
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ patch_a ] ~eval_gate
       ~rosters:rosters_busy ~owner_of_subject ~now_unix:1700001100.0 st1 env_r2
   in
   Alcotest.(check int)
@@ -3667,11 +3746,14 @@ wake = "now"
   in
   let t_drain = 1700001500.5 in
   let st3, drained =
-    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+    Patchbay_engine.drain_group_on_member_idle ~wakes:no_wakes ~group_id:reviewers
       ~keeper_name:"rev-1" ~now_unix:t_drain st2_restored
   in
   (match drained with
-  | Some (Patchbay_engine.Wake_keeper { envelope; cable_id = "c"; _ }) ->
+  | Some
+      (Patchbay_engine.Wake_keeper
+        { envelope; sources = ({ patch_id = "patch-a"; cable_id = "c"; _ }, []); _ })
+    ->
       Alcotest.(check string) "popped r1 first" "ev-r1" envelope.event_id
   | _ -> Alcotest.fail "expected Wake_keeper for r1");
   Alcotest.check activity_testable
@@ -3684,7 +3766,18 @@ wake = "now"
     (Patchbay_engine.cable_last_activity st3 ~patch_id:"patch-b" ~cable_id:"c");
   (* Reject blank or missing patch_id in group_inboxes JSON *)
   let bad_inbox_item ~with_patch_id : Yojson.Safe.t =
-    let base_fields =
+    let source_fields =
+      [
+        ("cable_id", `String "c");
+        ("from_jack", `String "domain:tasks.out.task_submitted");
+      ]
+    in
+    let source_fields =
+      match with_patch_id with
+      | None -> source_fields
+      | Some pid -> ("patch_id", `String pid) :: source_fields
+    in
+    let item_fields =
       [
         ("item_id", `String "ginbox-1");
         ("group_id", `String "reviewers");
@@ -3700,22 +3793,15 @@ wake = "now"
             ] );
         ("wake", `String "now");
         ("exclude_actor", `Null);
-        ("cable_id", `String "c");
-        ("from_jack", `String "domain:tasks.out.task_submitted");
+        ("sources", `List [ `Assoc source_fields ]);
       ]
-    in
-    let item_fields =
-      match with_patch_id with
-      | None -> base_fields
-      | Some pid -> ("patch_id", `String pid) :: base_fields
     in
     `Assoc
       [
         ("version", `Int Patchbay_engine.state_version);
-        ("next_seq", `Int 2);
         ("join_arrivals", `List []);
         ("sample_hold_digests", `List []);
-        ("pending_wakes", `List []);
+        ("sent_wakes", `List []);
         ("progress", empty_progress_json);
         ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
@@ -3730,14 +3816,23 @@ wake = "now"
             ] );
       ]
   in
-  (match Patchbay_engine.state_of_yojson (bad_inbox_item ~with_patch_id:None) with
-  | Error _ -> ()
-  | Ok _ -> Alcotest.fail "expected missing inbox item patch_id rejected");
-  match
-    Patchbay_engine.state_of_yojson (bad_inbox_item ~with_patch_id:(Some "  "))
-  with
-  | Error _ -> ()
-  | Ok _ -> Alcotest.fail "expected blank inbox item patch_id rejected"
+  let refused label json =
+    match Patchbay_engine.state_of_yojson json with
+    | Error detail ->
+        let mentions_patch_id =
+          let needle = "patch_id" in
+          let n = String.length needle in
+          let rec scan i =
+            i + n <= String.length detail
+            && (String.equal (String.sub detail i n) needle || scan (i + 1))
+          in
+          scan 0
+        in
+        Alcotest.(check bool) (label ^ " names patch_id") true mentions_patch_id
+    | Ok _ -> Alcotest.failf "expected %s rejected" label
+  in
+  refused "a missing source patch_id" (bad_inbox_item ~with_patch_id:None);
+  refused "a blank source patch_id" (bad_inbox_item ~with_patch_id:(Some "  "))
 
 let test_patchbay_toml_archetype_and_cover () =
   (* All 4 closed-sum lane_archetype constructors round-trip *)
@@ -3966,6 +4061,7 @@ let test_first_class_modules_parse_route_and_persist () =
                 cable_id )
         | Patchbay_engine.Wake_keeper _
         | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Announce_stall _
         | Patchbay_engine.Emit_derived_trigger _
         | Patchbay_engine.Quorum_understaffed _
         | Patchbay_engine.Trigger_addon_refresh _
@@ -3985,13 +4081,13 @@ let test_first_class_modules_parse_route_and_persist () =
   in
   (* A started Task does not fire out.task_done. *)
   let st0, fx0 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:busy
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:busy
       ~owner_of_subject Patchbay_engine.empty_state
       (task_env Patchbay_signal.Task_started)
   in
   Alcotest.(check int) "task_started fires nothing" 0 (List.length fx0);
   let st1, fx1 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:busy
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:busy
       ~owner_of_subject st0
       (task_env Patchbay_signal.Task_done)
   in
@@ -4008,7 +4104,7 @@ let test_first_class_modules_parse_route_and_persist () =
         (List.length other));
   (* The same revision again is held and reported as stalled. *)
   let st2, fx2 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:busy
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:busy
       ~owner_of_subject st1
       { (task_env Patchbay_signal.Task_done) with event_id = "te-2" }
   in
@@ -4019,9 +4115,7 @@ let test_first_class_modules_parse_route_and_persist () =
     "same revision reports Patch_stalled" true
     (List.exists
        (function
-         | Patchbay_engine.Emit_derived_trigger
-             { fact = Patchbay_signal.Patch_stalled; _ } ->
-             true
+         | Patchbay_engine.Announce_stall _ -> true
          | _ -> false)
        fx2);
   (* goal:g-1.out.verifying hears that Goal entering Verifying, not Paused. *)
@@ -4036,19 +4130,20 @@ let test_first_class_modules_parse_route_and_persist () =
     }
   in
   let st3, fx3 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:busy
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:busy
       ~owner_of_subject st2
       (goal_env Patchbay_signal.Goal_paused)
   in
   Alcotest.(check int) "paused does not fire out.verifying" 0 (List.length fx3);
   let st4, fx4 =
-    Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:busy
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches ~eval_gate ~rosters:busy
       ~owner_of_subject st3
       (goal_env Patchbay_signal.Goal_verifying)
   in
   (match fx4 with
   | [ Patchbay_engine.Enqueued_group_inbox item ] ->
-      Alcotest.(check string) "goal cable queued" "goal-group" item.cable_id
+      Alcotest.(check string) "goal cable queued" "goal-group"
+        (only_source "goal" item.sources).cable_id
   | _ -> Alcotest.fail "expected the busy group to queue the goal signal");
   (* The state file keeps the goal address and the typed facts. *)
   let wire = Patchbay_engine.state_to_yojson st4 in
@@ -4141,7 +4236,6 @@ let test_heard_at_address_sets_and_wake_deduplication () =
            event_id = "e-sub-a";
            task_id = "t-1";
            move = Patchbay_producer.Submitted;
-           revision_digest = "rev-1";
            actor = Some "alice";
          })
   in
@@ -4156,7 +4250,6 @@ let test_heard_at_address_sets_and_wake_deduplication () =
            event_id = "e-sub-s";
            task_id = "t-2";
            move = Patchbay_producer.Submitted;
-           revision_digest = "rev-1";
            actor = Some "solo";
          })
   in
@@ -4172,7 +4265,6 @@ let test_heard_at_address_sets_and_wake_deduplication () =
            task_id = "t-1";
            move =
              Patchbay_producer.Transitioned Patchbay_signal.Task_done;
-           revision_digest = "rev-2";
            actor = Some "alice";
          })
   in
@@ -4255,32 +4347,42 @@ to = "keeper:arch.in.inbox"
 wake = "now"
 |}
   in
+  let world = wake_world () in
   let st1, fx1 =
-    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
-      ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None)
+    Patchbay_engine.step_trigger ~wakes:(world_fates world) ~patches:[ patch ]
+      ~eval_gate:(fun _ -> true) ~rosters
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
       Patchbay_engine.empty_state submit_alice
   in
+  world_sent world fx1;
   let watcher_wakes =
     List.filter_map
       (function
-        | Patchbay_engine.Wake_keeper { keeper_name; wake; cable_id; _ }
+        | Patchbay_engine.Wake_keeper { keeper_name; wake; sources; _ }
           when String.equal keeper_name "watcher" ->
-            Some (FC.wake_mode_to_string wake, cable_id)
+            let first, rest = sources in
+            Some
+              ( FC.wake_mode_to_string wake,
+                List.sort String.compare
+                  (List.map
+                     (fun (src : Patchbay_engine.cable_source) -> src.cable_id)
+                     (first :: rest)) )
         | _ -> None)
       fx1
   in
-  Alcotest.(check (list (pair string string)))
-    "merged single Wake_now for (watcher, e-sub-a)"
-    [ ("now", "c-group-now") ]
+  Alcotest.(check (list (pair string (list string))))
+    "one Wake_now for (watcher, e-sub-a) that names both cables"
+    [ ("now", [ "c-group-now"; "c-keeper-carry" ]) ]
     watcher_wakes;
-  (* After watcher's turn starts, a duplicate submit_alice blocks c-group-now
-     at keeper:watcher, which escalates to arch. The carry cable blocks
-     without a notice. *)
+  (* After watcher's turn takes the wake, submit_alice read again blocks
+     c-group-now at keeper:watcher, which escalates to arch. The carry cable
+     blocks without a notice. *)
+  turn_starts world "watcher";
   let st2, fx2 =
-    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
-      ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None)
-      (Patchbay_engine.release_keeper_wakes st1 ~keeper_name:"watcher")
-      { submit_alice with event_id = "e-sub-a-dup" }
+    Patchbay_engine.step_trigger ~wakes:(world_fates world) ~patches:[ patch ]
+      ~eval_gate:(fun _ -> true) ~rosters
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      st1 submit_alice
   in
   Alcotest.(check (list string))
     "one stall, from the target Keeper" [ "keeper:watcher" ]
@@ -4290,7 +4392,7 @@ wake = "now"
   (* The verdict is heard at group:builders (producer=alice), so both the
      group out.all cable (-> watcher) and out.verdict_approved (-> lead) ring. *)
   let _, fx3 =
-    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ patch ] ~eval_gate:(fun _ -> true)
       ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) st2 verdict_env
   in
   Alcotest.(check (list string))
@@ -4306,7 +4408,7 @@ wake = "now"
       "[patch]\nname = \"Q\"\n[[cables]]\nid = \"qv\"\nfrom = \"domain:verifier.out.verdict_approved\"\nto = \"group:builders.in.dispatch_one\"\nexclude_actor = false\n"
   in
   let st_q, _ =
-    Patchbay_engine.step_trigger ~patches:[ q_patch ]
+    Patchbay_engine.step_trigger ~wakes:no_turns ~patches:[ q_patch ]
       ~eval_gate:(fun _ -> true) ~rosters:busy_rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       Patchbay_engine.empty_state verdict_env
@@ -4654,10 +4756,16 @@ let audit_patch ?(utilities = []) ~id cables : Patchbay_toml.patch_doc =
     inserts = [];
   }
 
-let audit_step ?(rosters = []) patches st env =
-  Patchbay_engine.step_trigger ~patches ~eval_gate:(fun _ -> true) ~rosters
-    ~owner_of_subject:(fun ~subject_key:_ -> None)
-    st env
+(* With [world], the step reads it and hands its wakes over; without, no
+   turn ever starts. *)
+let audit_step ?(rosters = []) ?world patches st env =
+  let wakes = Option.fold ~none:no_turns ~some:world_fates world in
+  let st', fx =
+    Patchbay_engine.step_trigger ~wakes ~patches ~eval_gate:(fun _ -> true)
+      ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) st env
+  in
+  Option.iter (fun w -> world_sent w fx) world;
+  (st', fx)
 
 let audit_task_submitted ~event_id ~rev : Patchbay_signal.trigger_envelope =
   {
@@ -4679,11 +4787,11 @@ let audit_tool ~event_id ~outcome : Patchbay_signal.trigger_envelope =
     (Patchbay_producer.Tool_settled
        { event_id; tool_name = "masc_tasks"; outcome; actor = Some "k" })
 
-let after_turns patches st keepers =
+let after_turns ~world patches st keepers =
   List.fold_left
     (fun st keeper ->
-      let st = Patchbay_engine.release_keeper_wakes st ~keeper_name:keeper in
-      fst (audit_step patches st (audit_turn_closed keeper)))
+      turn_starts world keeper;
+      fst (audit_step ~world patches st (audit_turn_closed keeper)))
     st keepers
 
 (* §6.2-2: a carry cable never sends Patch_stalled; carry wakes nobody. *)
@@ -4717,6 +4825,7 @@ let test_engine_carry_cable_never_sends_stalled () =
 (* §6.2-1: a blocked cable into keeper:K or group:G sends Patch_stalled from
    that module. §6.2-2: once per stored value. *)
 let test_engine_stall_comes_from_the_target_once () =
+  let world = wake_world () in
   let rev = must_id "rev" in
   let patches =
     [
@@ -4739,19 +4848,19 @@ let test_engine_stall_comes_from_the_target_once () =
     [ { group_id = rev; members = [ ("rev-1", Patchbay_engine.Member_idle) ] } ]
   in
   let st1, fx1 =
-    audit_step ~rosters patches Patchbay_engine.empty_state
+    audit_step ~rosters ~world patches Patchbay_engine.empty_state
       (audit_task_submitted ~event_id:"e1" ~rev:"d1")
   in
   Alcotest.(check (list string))
     "the first submit wakes k and rev-1" [ "k"; "rev-1" ]
     (List.sort String.compare (woke_keepers fx1));
-  let st1 = after_turns patches st1 [ "k"; "rev-1" ] in
+  let st1 = after_turns ~world patches st1 [ "k"; "rev-1" ] in
   let st2, fx2 =
-    audit_step ~rosters patches st1
+    audit_step ~rosters ~world patches st1
       (audit_task_submitted ~event_id:"e2" ~rev:"d1")
   in
   let _, fx3 =
-    audit_step ~rosters patches st2
+    audit_step ~rosters ~world patches st2
       (audit_task_submitted ~event_id:"e3" ~rev:"d1")
   in
   Alcotest.(check (list string))
@@ -4767,6 +4876,7 @@ let test_engine_stall_comes_from_the_target_once () =
    loop and a Join of ref-less envelopes stop after one round when nothing
    new was left. *)
 let test_engine_refless_loops_stop_without_progress () =
+  let world = wake_world () in
   let tool_loop =
     [
       audit_patch ~id:"tool-loop"
@@ -4781,14 +4891,14 @@ let test_engine_refless_loops_stop_without_progress () =
     ]
   in
   let st1, fx1 =
-    audit_step tool_loop Patchbay_engine.empty_state
+    audit_step ~world tool_loop Patchbay_engine.empty_state
       (audit_tool ~event_id:"tool-1" ~outcome:Patchbay_producer.Succeeded)
   in
   Alcotest.(check (list string)) "the first tool event wakes k" [ "k" ]
     (woke_keepers fx1);
-  let st1 = after_turns tool_loop st1 [ "k" ] in
+  let st1 = after_turns ~world tool_loop st1 [ "k" ] in
   let _, fx2 =
-    audit_step tool_loop st1
+    audit_step ~world tool_loop st1
       (audit_tool ~event_id:"tool-2" ~outcome:Patchbay_producer.Succeeded)
   in
   Alcotest.(check (list string))
@@ -4825,11 +4935,11 @@ let test_engine_refless_loops_stop_without_progress () =
   in
   let round st ~ok_id ~failed_id =
     let st, fx_ok =
-      audit_step join_loop st
+      audit_step ~world join_loop st
         (audit_tool ~event_id:ok_id ~outcome:Patchbay_producer.Succeeded)
     in
     let st, fx_failed =
-      audit_step join_loop st
+      audit_step ~world join_loop st
         (audit_tool ~event_id:failed_id ~outcome:Patchbay_producer.Failed)
     in
     (st, fx_ok @ fx_failed)
@@ -4839,7 +4949,7 @@ let test_engine_refless_loops_stop_without_progress () =
   in
   Alcotest.(check (list string)) "the first Join release wakes k" [ "k" ]
     (woke_keepers fx1);
-  let st1 = after_turns join_loop st1 [ "k" ] in
+  let st1 = after_turns ~world join_loop st1 [ "k" ] in
   let _, fx2 = round st1 ~ok_id:"join-ok-2" ~failed_id:"join-failed-2" in
   Alcotest.(check (list string))
     "a second ref-less Join release with no progress does not wake k again" []

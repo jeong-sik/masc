@@ -27,7 +27,6 @@ let producers : P.t list =
         event_id = "ev-task";
         task_id = "task-1";
         move;
-        revision_digest = "rev-1";
         actor = Some "k";
       }
   in
@@ -187,22 +186,34 @@ let rosters : Patchbay_engine.group_roster list =
   [ { group_id = slug "g"; members = [ ("k", Patchbay_engine.Member_idle) ] } ]
 
 (* The cables that woke the listener for [producer]'s envelope, each with the
-   jack it starts from. *)
+   jack it starts from. The listener is woken once per envelope, with every
+   cable that rang it. *)
 let rung_by producer =
   let _state, effects =
-    Patchbay_engine.step_trigger ~patches:[ patch ]
+    Patchbay_engine.step_trigger
+      ~wakes:(fun ~keeper_name:_ ~event_id:_ -> Patchbay_wake_guard.Wake_gone)
+      ~patches:[ patch ]
       ~eval_gate:(fun (_ : S.gate_condition) -> true)
       ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       Patchbay_engine.empty_state (P.envelope producer)
   in
-  List.map
+  List.concat_map
     (function
-      | Patchbay_engine.Wake_keeper { cable_id; _ } -> (
-          match List.assoc_opt cable_id cabled with
-          | Some jack -> (cable_id, jack)
-          | None -> Alcotest.failf "unknown cable %s" cable_id)
+      | Patchbay_engine.Wake_keeper { sources = first, rest; _ } ->
+          List.map
+            (fun (src : Patchbay_engine.cable_source) ->
+              match List.assoc_opt src.cable_id cabled with
+              | Some jack ->
+                  Alcotest.(check string)
+                    (src.cable_id ^ " names the jack it leaves")
+                    (FC.out_jack_to_string jack)
+                    (FC.out_jack_to_string src.from_jack);
+                  (src.cable_id, jack)
+              | None -> Alcotest.failf "unknown cable %s" src.cable_id)
+            (first :: rest)
       | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Announce_stall _
       | Patchbay_engine.Emit_derived_trigger _
       | Patchbay_engine.Quorum_understaffed _
       | Patchbay_engine.Trigger_addon_refresh _

@@ -20,6 +20,7 @@ let woke effects =
     (function
       | Patchbay_engine.Wake_keeper { keeper_name; _ } -> Some keeper_name
       | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Announce_stall _
       | Patchbay_engine.Emit_derived_trigger _
       | Patchbay_engine.Quorum_understaffed _
       | Patchbay_engine.Trigger_addon_refresh _
@@ -31,8 +32,7 @@ let woke effects =
 let stalls effects =
   List.filter_map
     (function
-      | Patchbay_engine.Emit_derived_trigger
-          { fact = Patchbay_signal.Patch_stalled; source; _ } ->
+      | Patchbay_engine.Announce_stall { envelope = { source; _ }; _ } ->
           Some (Patchbay_first_class.module_addr_to_string source)
       | Patchbay_engine.Emit_derived_trigger _
       | Patchbay_engine.Wake_keeper _
@@ -44,12 +44,89 @@ let stalls effects =
           None)
     effects
 
-let stepper ?(rosters = []) patch =
+(* Where each wake the engine sent stands, as the runtime reads it from
+   schedules and Keeper queues ([Patchbay_wake_guard.wake_fates]). A [now]
+   wake waits in its Keeper's queue and an [at_tick] wake waits for the tick
+   that queues it. A turn takes what the queue holds. A pair the world never
+   saw has no wake. *)
+type wake_world = {
+  scheduled : (string * string, unit) Hashtbl.t;
+  queued : (string * string, unit) Hashtbl.t;
+  taken : (string * string, unit) Hashtbl.t;
+}
+
+let wake_world () =
+  {
+    scheduled = Hashtbl.create 8;
+    queued = Hashtbl.create 8;
+    taken = Hashtbl.create 8;
+  }
+
+let world_fates w : Patchbay_wake_guard.wake_fates =
+ fun ~keeper_name ~event_id ->
+  let key = (keeper_name, event_id) in
+  if Hashtbl.mem w.taken key then Patchbay_wake_guard.Wake_taken
+  else if Hashtbl.mem w.queued key || Hashtbl.mem w.scheduled key then
+    Patchbay_wake_guard.Wake_waits
+  else Patchbay_wake_guard.Wake_gone
+
+let world_sent w effects =
+  List.iter
+    (function
+      | Patchbay_engine.Wake_keeper { keeper_name; wake; envelope; _ } -> (
+          let key = (keeper_name, envelope.event_id) in
+          match wake with
+          | Patchbay_first_class.Wake_now -> Hashtbl.replace w.queued key ()
+          | Patchbay_first_class.Wake_at_tick -> Hashtbl.replace w.scheduled key ()
+          | Patchbay_first_class.Wake_carry -> ())
+      | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Announce_stall _
+      | Patchbay_engine.Emit_derived_trigger _
+      | Patchbay_engine.Quorum_understaffed _
+      | Patchbay_engine.Trigger_addon_refresh _
+      | Patchbay_engine.Trigger_addon_act _
+      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          ())
+    effects
+
+(* Each pair of [keeper] in [src] leaves it, for [dst] if there is one. *)
+let move ~src ~dst keeper =
+  Hashtbl.fold
+    (fun ((name, _) as key) () acc ->
+      if String.equal name keeper then key :: acc else acc)
+    src []
+  |> List.iter (fun key ->
+         Hashtbl.remove src key;
+         Option.iter (fun dst -> Hashtbl.replace dst key ()) dst)
+
+(* A turn of [keeper] starts and takes every wake its queue holds. *)
+let turn_starts w keeper = move ~src:w.queued ~dst:(Some w.taken) keeper
+
+(* The tick comes for [keeper]: its at_tick wakes join its queue. *)
+let tick w keeper = move ~src:w.scheduled ~dst:(Some w.queued) keeper
+
+(* The state a step reads as [keeper]'s turn starts. The state itself does
+   not change: the next step reads the world. *)
+let started w st keeper =
+  turn_starts w keeper;
+  st
+
+let stepper ~world ?(rosters = []) ?(owner = fun ~subject_key:_ -> None) patch =
   fun st env ->
-    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
-      ~rosters
-      ~owner_of_subject:(fun ~subject_key:_ -> None)
-      st env
+    let st', fx =
+      Patchbay_engine.step_trigger ~wakes:(world_fates world) ~patches:[ patch ]
+        ~eval_gate:(fun _ -> true) ~rosters ~owner_of_subject:owner st env
+    in
+    world_sent world fx;
+    (st', fx)
+
+let drain ~world ~group_id ~keeper_name st =
+  let st', drained =
+    Patchbay_engine.drain_group_on_member_idle ~wakes:(world_fates world)
+      ~group_id ~keeper_name st
+  in
+  world_sent world (Option.to_list drained);
+  (st', drained)
 
 let tool_succeeded ~n ~keeper =
   Patchbay_producer.envelope
@@ -80,7 +157,6 @@ let counted st ~keeper ~task ~content =
   | _, Patchbay_wake_laws.Skip_progress ->
       Alcotest.failf "expected %s %s %s to count" keeper task content
 
-let started st keeper = Patchbay_engine.release_keeper_wakes st ~keeper_name:keeper
 let names = Alcotest.(list string)
 
 let tool_loop_patch =
@@ -103,18 +179,19 @@ wake = "now"
 |}
 
 let test_tool_loop_blocks_at_second_wake () =
-  let step = stepper tool_loop_patch in
+  let world = wake_world () in
+  let step = stepper ~world tool_loop_patch in
   let st1, fx1 = step Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
   Alcotest.check names "first call wakes k" [ "k" ] (woke fx1);
   Alcotest.check names "no stall yet" [] (stalls fx1);
-  let st2, fx2 = step (started st1 "k") (tool_succeeded ~n:2 ~keeper:"k") in
+  let st2, fx2 = step (started world st1 "k") (tool_succeeded ~n:2 ~keeper:"k") in
   Alcotest.check names "second call without progress stalls at keeper:k"
     [ "keeper:k" ] (stalls fx2);
   Alcotest.check names "only the stall listener wakes" [ "ops" ] (woke fx2);
   let rec quiet st n =
     if n > 5 then st
     else
-      let st', fx = step (started st "k") (tool_succeeded ~n ~keeper:"k") in
+      let st', fx = step (started world st "k") (tool_succeeded ~n ~keeper:"k") in
       Alcotest.check names (Printf.sprintf "call %d: no stall again" n) [] (stalls fx);
       Alcotest.check names (Printf.sprintf "call %d: nobody wakes" n) [] (woke fx);
       quiet st' (n + 1)
@@ -125,19 +202,20 @@ let test_tool_loop_blocks_at_second_wake () =
   Alcotest.check names "progress wakes k again" [ "k" ] (woke fx7)
 
 let test_progress_before_the_event_keeps_looping () =
-  let step = stepper tool_loop_patch in
+  let world = wake_world () in
+  let step = stepper ~world tool_loop_patch in
   let st1, _ = step Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
-  let st2 = counted (started st1 "k") ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
+  let st2 = counted (started world st1 "k") ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
   let st3, fx3 = step st2 (tool_succeeded ~n:2 ~keeper:"k") in
   Alcotest.check names "new Task content wakes k" [ "k" ] (woke fx3);
-  let st4, skipped = progress (started st3 "k") ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
+  let st4, skipped = progress (started world st3 "k") ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
   Alcotest.(check bool) "the same content is not counted twice" true
     (match skipped with
     | Patchbay_wake_laws.Skip_progress -> true
     | Patchbay_wake_laws.Count_progress -> false);
   let st5, fx5 = step st4 (tool_succeeded ~n:3 ~keeper:"k") in
   Alcotest.check names "repeated content stalls" [ "keeper:k" ] (stalls fx5);
-  let st6 = counted (started st5 "k") ~keeper:"k" ~task:"task-1" ~content:"rev-b" in
+  let st6 = counted (started world st5 "k") ~keeper:"k" ~task:"task-1" ~content:"rev-b" in
   let _, fx6 = step st6 (tool_succeeded ~n:4 ~keeper:"k") in
   Alcotest.check names "changed content wakes k" [ "k" ] (woke fx6)
 
@@ -182,27 +260,29 @@ to = "keeper:c.in.inbox"
 wake = "now"
 |}
   in
-  let step = stepper patch in
+  let world = wake_world () in
+  let step = stepper ~world patch in
   let st1, fx1 = step Patchbay_engine.empty_state (turn_closed ~n:1 ~keeper:"c") in
   Alcotest.check names "the released pair wakes c" [ "c" ] (woke fx1);
-  let st2, fx2 = step (started st1 "c") (turn_closed ~n:2 ~keeper:"c") in
+  let st2, fx2 = step (started world st1 "c") (turn_closed ~n:2 ~keeper:"c") in
   Alcotest.check names "an empty round stalls at keeper:c" [ "keeper:c" ] (stalls fx2);
   Alcotest.check names "nobody wakes" [] (woke fx2);
-  let st3, fx3 = step (started st2 "c") (turn_closed ~n:3 ~keeper:"c") in
+  let st3, fx3 = step (started world st2 "c") (turn_closed ~n:3 ~keeper:"c") in
   Alcotest.check names "the stall is announced once" [] (stalls fx3);
   Alcotest.check names "still nobody wakes" [] (woke fx3);
-  let st4 = counted (started st3 "c") ~keeper:"c" ~task:"task-9" ~content:"rev-1" in
+  let st4 = counted (started world st3 "c") ~keeper:"c" ~task:"task-9" ~content:"rev-1" in
   let _, fx4 = step st4 (turn_closed ~n:4 ~keeper:"c") in
   Alcotest.check names "progress releases the pair into c again" [ "c" ] (woke fx4)
 
-let task_submitted ~n ~task ~rev =
+(* Submit number [n] of [task]. Its Task pointer's revision is the event
+   id: only submit [n] read again repeats a value. *)
+let task_submitted ~n ~task =
   Patchbay_producer.envelope
     (Patchbay_producer.Task_moved
        {
          event_id = Printf.sprintf "submit-%d" n;
          task_id = task;
          move = Patchbay_producer.Submitted;
-         revision_digest = rev;
          actor = Some "author";
        })
 
@@ -249,29 +329,29 @@ to = "keeper:lead.in.inbox"
 wake = "now"
 |}
   in
-  let step = stepper patch in
-  let pair st ~n ~task ~rev ~verification =
-    let st, fx1 = step st (task_submitted ~n ~task ~rev) in
+  let world = wake_world () in
+  let step = stepper ~world patch in
+  let pair st ~n ~task ~verification =
+    let st, fx1 = step st (task_submitted ~n ~task) in
     let st, fx2 = step st (approved ~n ~task ~verification) in
     (st, fx1 @ fx2)
   in
   let st1, fx1 =
-    pair Patchbay_engine.empty_state ~n:1 ~task:"task-1" ~rev:"r1"
-      ~verification:"v1"
+    pair Patchbay_engine.empty_state ~n:1 ~task:"task-1" ~verification:"v1"
   in
   Alcotest.check names "task-1 submitted and approved wakes lead" [ "lead" ]
     (woke fx1);
-  let st2, fx2 = pair st1 ~n:2 ~task:"task-2" ~rev:"r1" ~verification:"v2" in
+  let st2, fx2 = pair st1 ~n:2 ~task:"task-2" ~verification:"v2" in
   Alcotest.check names "task-2 wakes lead too: another subject, another hold"
     [ "lead" ] (woke fx2);
   let st3, fx3 =
-    pair (started st2 "lead") ~n:3 ~task:"task-1" ~rev:"r1" ~verification:"v1"
+    pair (started world st2 "lead") ~n:1 ~task:"task-1" ~verification:"v1"
   in
-  Alcotest.check names "the same pair again stalls at keeper:lead"
+  Alcotest.check names "the same pair read again stalls at keeper:lead"
     [ "keeper:lead" ] (stalls fx3);
   Alcotest.check names "and wakes nobody" [] (woke fx3);
-  let _, fx4 = pair st3 ~n:4 ~task:"task-1" ~rev:"r2" ~verification:"v3" in
-  Alcotest.check names "a new revision approved again wakes lead" [ "lead" ]
+  let _, fx4 = pair st3 ~n:4 ~task:"task-1" ~verification:"v3" in
+  Alcotest.check names "a new submit approved again wakes lead" [ "lead" ]
     (woke fx4)
 
 let kept_rows st =
@@ -356,10 +436,11 @@ wake = "now"
       };
     ]
   in
-  let step = stepper ~rosters patch in
+  let world = wake_world () in
+  let step = stepper ~world ~rosters patch in
   let st1, fx1 = step Patchbay_engine.empty_state (turn_closed ~n:1 ~keeper:"a") in
   Alcotest.check names "a's close wakes b once" [ "b" ] (woke fx1);
-  let st2, fx2 = step (started st1 "b") (turn_closed ~n:2 ~keeper:"a") in
+  let st2, fx2 = step (started world st1 "b") (turn_closed ~n:2 ~keeper:"a") in
   Alcotest.check names "both cables block, one notice" [ "keeper:b" ] (stalls fx2);
   Alcotest.(check int) "one ops member wakes" 1 (List.length (woke fx2));
   let _, fx3 = step st2 (turn_closed ~n:3 ~keeper:"a") in
@@ -395,14 +476,15 @@ to = "keeper:ops.in.inbox"
 wake = "now"
 |}
   in
-  let step = stepper patch in
+  let world = wake_world () in
+  let step = stepper ~world patch in
   let st1, fx1 = step Patchbay_engine.empty_state (turn_closed ~n:0 ~keeper:"c") in
   Alcotest.check names "the first close wakes c" [ "c" ] (woke fx1);
   let rec count st n =
     if n > 5 then st
     else
       let st_measured =
-        counted (started st "c") ~keeper:"c" ~task:"count"
+        counted (started world st "c") ~keeper:"c" ~task:"count"
           ~content:(Printf.sprintf "measured-%d" n)
       in
       let st', fx = step st_measured (turn_closed ~n ~keeper:"c") in
@@ -411,11 +493,11 @@ wake = "now"
       count st' (n + 1)
   in
   let st6 = count st1 1 in
-  let st7, fx7 = step (started st6 "c") (turn_closed ~n:6 ~keeper:"c") in
+  let st7, fx7 = step (started world st6 "c") (turn_closed ~n:6 ~keeper:"c") in
   Alcotest.check names "a round without a measurement stalls once" [ "keeper:c" ]
     (stalls fx7);
   Alcotest.check names "ops hears the stall" [ "ops" ] (woke fx7);
-  let _, fx8 = step (started st7 "c") (turn_closed ~n:7 ~keeper:"c") in
+  let _, fx8 = step (started world st7 "c") (turn_closed ~n:7 ~keeper:"c") in
   Alcotest.check names "no second notice" [] (stalls fx8);
   Alcotest.check names "no wake either" [] (woke fx8)
 
@@ -439,7 +521,8 @@ to = "keeper:ops.in.inbox"
 wake = "now"
 |}
   in
-  let step = stepper patch in
+  let world = wake_world () in
+  let step = stepper ~world patch in
   let held st =
     Patchbay_engine.last_sample_hold_digest st ~patch_id:"pending"
       ~cable_id:"tool-to-k" ~subject_key:"masc_tasks" ~actor:(Some "k")
@@ -453,8 +536,13 @@ wake = "now"
   Alcotest.(check (option string)) "the held value stays" (held st1) (held st3);
   let st4, fx4 = step st3 (tool_succeeded ~n:3 ~keeper:"k") in
   Alcotest.check names "still waiting" [] (woke fx4 @ stalls fx4);
-  let _, fx5 = step (started st4 "k") (tool_succeeded ~n:4 ~keeper:"k") in
-  Alcotest.check names "after k's turn starts the new value wakes k" [ "k" ] (woke fx5)
+  let st5, fx5 = step (started world st4 "k") (tool_succeeded ~n:4 ~keeper:"k") in
+  Alcotest.check names "a turn before the tick leaves the wake waiting" []
+    (woke fx5 @ stalls fx5);
+  tick world "k";
+  let _, fx6 = step (started world st5 "k") (tool_succeeded ~n:5 ~keeper:"k") in
+  Alcotest.check names "after the tick's turn the new value wakes k" [ "k" ]
+    (woke fx6)
 
 let test_carry_blocks_without_announcing () =
   let patch =
@@ -476,7 +564,8 @@ to = "keeper:ops.in.inbox"
 wake = "now"
 |}
   in
-  let step = stepper patch in
+  let world = wake_world () in
+  let step = stepper ~world patch in
   let st1, fx1 = step Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
   Alcotest.check names "the first call leaves a receipt for k" [ "k" ] (woke fx1);
   let st2, fx2 = step st1 (tool_succeeded ~n:2 ~keeper:"k") in
@@ -500,13 +589,14 @@ to = "keeper:b.in.inbox"
 wake = "now"
 |}
   in
-  let step = stepper patch in
+  let world = wake_world () in
+  let step = stepper ~world patch in
   let st1, fx1 = step Patchbay_engine.empty_state (turn_closed ~n:1 ~keeper:"a") in
   Alcotest.check names "a's close wakes b" [ "b" ] (woke fx1);
-  let st2, fx2 = step (started st1 "b") (turn_closed ~n:2 ~keeper:"a") in
+  let st2, fx2 = step (started world st1 "b") (turn_closed ~n:2 ~keeper:"a") in
   Alcotest.check names "nothing new on either side stalls at keeper:b" [ "keeper:b" ]
     (stalls fx2);
-  let st3 = counted (started st2 "b") ~keeper:"a" ~task:"task-1" ~content:"rev-a" in
+  let st3 = counted (started world st2 "b") ~keeper:"a" ~task:"task-1" ~content:"rev-a" in
   let _, fx3 = step st3 (turn_closed ~n:3 ~keeper:"a") in
   Alcotest.check names "a's progress wakes b without b's progress" [ "b" ] (woke fx3)
 
@@ -524,12 +614,13 @@ to = "keeper:b.in.inbox"
 wake = "now"
 |}
   in
-  let step = stepper patch in
+  let world = wake_world () in
+  let step = stepper ~world patch in
   let st1, fx1 = step Patchbay_engine.empty_state (turn_closed ~n:1 ~keeper:"a") in
   Alcotest.check names "a's close wakes b" [ "b" ] (woke fx1);
-  let st2, fx2 = step (started st1 "b") (turn_closed ~n:2 ~keeper:"a") in
+  let st2, fx2 = step (started world st1 "b") (turn_closed ~n:2 ~keeper:"a") in
   Alcotest.check names "nothing new stalls at keeper:b" [ "keeper:b" ] (stalls fx2);
-  let st3 = counted (started st2 "b") ~keeper:"b" ~task:"task-1" ~content:"rev-b" in
+  let st3 = counted (started world st2 "b") ~keeper:"b" ~task:"task-1" ~content:"rev-b" in
   let _, fx3 = step st3 (turn_closed ~n:3 ~keeper:"a") in
   Alcotest.check names "b's own progress wakes b without a's" [ "b" ] (woke fx3)
 
@@ -557,7 +648,8 @@ to = "keeper:lead.in.inbox"
 wake = "now"
 |}
   in
-  let step = stepper ~rosters patch in
+  let world = wake_world () in
+  let step = stepper ~world ~rosters patch in
   let all_idle n =
     Patchbay_producer.envelope
       (Patchbay_producer.Group_all_idle
@@ -565,10 +657,10 @@ wake = "now"
   in
   let st1, fx1 = step Patchbay_engine.empty_state (all_idle 1) in
   Alcotest.check names "all_idle wakes lead" [ "lead" ] (woke fx1);
-  let st2, fx2 = step (started st1 "lead") (all_idle 2) in
+  let st2, fx2 = step (started world st1 "lead") (all_idle 2) in
   Alcotest.check names "an idle group with nothing new stalls at keeper:lead"
     [ "keeper:lead" ] (stalls fx2);
-  let st3 = counted (started st2 "lead") ~keeper:"m2" ~task:"task-1" ~content:"rev-a" in
+  let st3 = counted (started world st2 "lead") ~keeper:"m2" ~task:"task-1" ~content:"rev-a" in
   let _, fx3 = step st3 (all_idle 3) in
   Alcotest.check names "a member's progress wakes lead again" [ "lead" ] (woke fx3)
 
@@ -590,28 +682,26 @@ to = "group:reviewers.in.dispatch_one"
 wake = "now"
 |}
   in
-  let busy = stepper ~rosters:(roster Patchbay_engine.Member_busy) patch in
+  let world = wake_world () in
+  let busy = stepper ~world ~rosters:(roster Patchbay_engine.Member_busy) patch in
   let st1, fx1 = busy Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
   Alcotest.check names "everyone busy: nobody woken yet" [] (woke fx1);
   Alcotest.(check int) "one item queued" 1
     (List.length (Patchbay_engine.group_inbox st1 ~group_id:reviewers));
   let st2 = counted st1 ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
-  let st3, fx3 = busy (started st2 "r1") (tool_succeeded ~n:2 ~keeper:"k") in
+  let st3, fx3 = busy (started world st2 "r1") (tool_succeeded ~n:2 ~keeper:"k") in
   Alcotest.check names "the queued item still waits" [] (woke fx3);
   Alcotest.(check int) "nothing more is queued" 1
     (List.length (Patchbay_engine.group_inbox st3 ~group_id:reviewers));
-  let st4, drained =
-    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
-      ~keeper_name:"r2" st3
-  in
+  let st4, drained = drain ~world ~group_id:reviewers ~keeper_name:"r2" st3 in
   Alcotest.check names "r2 takes the item" [ "r2" ]
     (woke (Option.to_list drained));
-  let st5, fx5 = busy (started st4 "r1") (tool_succeeded ~n:3 ~keeper:"k") in
+  let st5, fx5 = busy (started world st4 "r1") (tool_succeeded ~n:3 ~keeper:"k") in
   Alcotest.check names "r1's turn does not release r2's wake" [] (woke fx5);
   Alcotest.(check int) "and queues nothing for it" 0
     (List.length (Patchbay_engine.group_inbox st5 ~group_id:reviewers));
-  let idle = stepper ~rosters:(roster Patchbay_engine.Member_idle) patch in
-  let _, fx6 = idle (started st5 "r2") (tool_succeeded ~n:4 ~keeper:"k") in
+  let idle = stepper ~world ~rosters:(roster Patchbay_engine.Member_idle) patch in
+  let _, fx6 = idle (started world st5 "r2") (tool_succeeded ~n:4 ~keeper:"k") in
   Alcotest.(check int) "r2's turn releases the cable" 1 (List.length (woke fx6))
 
 let reviewers_tool_patch =
@@ -627,7 +717,7 @@ to = "group:reviewers.in.dispatch_one"
 wake = "now"
 |}
 
-let busy_reviewers () =
+let busy_reviewers ~world =
   let reviewers = slug "reviewers" in
   let rosters : Patchbay_engine.group_roster list =
     [
@@ -638,25 +728,96 @@ let busy_reviewers () =
       };
     ]
   in
-  (reviewers, stepper ~rosters reviewers_tool_patch)
+  (reviewers, rosters, stepper ~world ~rosters reviewers_tool_patch)
 
-let test_a_drained_item_releases_only_the_wait_on_it () =
-  let reviewers, busy = busy_reviewers () in
+let twice_to_reviewers =
+  parse_patch ~id:"twice"
+    {|
+[patch]
+name = "Twice"
+
+[[cables]]
+id = "tick-to-reviewers"
+from = "tool:masc_tasks.out.succeeded"
+to = "group:reviewers.in.dispatch_one"
+wake = "at_tick"
+
+[[cables]]
+id = "now-to-reviewers"
+from = "tool:masc_tasks.out.succeeded"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+|}
+
+let cable_ids sources =
+  let first, rest = sources in
+  List.map (fun (src : Patchbay_engine.cable_source) -> src.cable_id) (first :: rest)
+
+(* Two cables carry one envelope into one busy group. The group queues one
+   item that names both cables and takes the more urgent wake, so no member
+   is woken twice with the envelope. The member that drains it is woken once,
+   and both cables then wait on that member's turn. *)
+let test_one_item_carries_every_cable_that_queued_its_envelope () =
+  let world = wake_world () in
+  let reviewers, rosters, _ = busy_reviewers ~world in
+  let busy = stepper ~world ~rosters twice_to_reviewers in
   let inbox st = List.length (Patchbay_engine.group_inbox st ~group_id:reviewers) in
+  let st1, fx1 = busy Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
+  (match fx1 with
+  | [ Patchbay_engine.Enqueued_group_inbox item ] ->
+      Alcotest.check names "the item names both cables"
+        [ "tick-to-reviewers"; "now-to-reviewers" ] (cable_ids item.sources);
+      Alcotest.(check string) "and takes the more urgent wake" "now"
+        (Patchbay_first_class.wake_mode_to_string item.wake)
+  | _ -> Alcotest.failf "expected one queued item, got %d effects" (List.length fx1));
+  let st2, drained = drain ~world ~group_id:reviewers ~keeper_name:"r1" st1 in
+  (match drained with
+  | Some (Patchbay_engine.Wake_keeper { keeper_name = "r1"; sources; _ }) ->
+      Alcotest.check names "r1 is woken once, for both cables"
+        [ "tick-to-reviewers"; "now-to-reviewers" ] (cable_ids sources)
+  | Some _ | None -> Alcotest.fail "r1 drains nothing");
+  Alcotest.(check int) "the inbox is empty" 0 (inbox st2);
+  let st3 = counted st2 ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
+  let st4, fx4 = busy st3 (tool_succeeded ~n:2 ~keeper:"k") in
+  Alcotest.check names "both cables wait on r1's turn" [] (woke fx4 @ stalls fx4);
+  Alcotest.(check int) "so nothing is queued" 0 (inbox st4);
+  let st5, _ = busy (started world st4 "r1") (tool_succeeded ~n:3 ~keeper:"k") in
+  Alcotest.(check int) "after r1's turn the new value queues one item" 1 (inbox st5)
+
+(* A member that already holds an envelope leaves an item for it to the
+   next member: a second wake for the same envelope would be refused as the
+   same wake. *)
+let test_a_member_that_holds_the_envelope_leaves_the_item () =
+  let world = wake_world () in
+  let reviewers, _, busy = busy_reviewers ~world in
   let st1, _ = busy Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
-  (* A restart forgets the wait on the first item and keeps the item. *)
-  let st2 = counted (Patchbay_engine.release_all_wakes st1) ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
-  let st3, _ = busy st2 (tool_succeeded ~n:2 ~keeper:"k") in
-  Alcotest.(check int) "two items wait for the same cable and subject" 2 (inbox st3);
-  let st4, drained =
-    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
-      ~keeper_name:"r1" st3
-  in
-  Alcotest.check names "r1 takes the first item" [ "r1" ] (woke (Option.to_list drained));
-  let st5 = counted (started st4 "r1") ~keeper:"k" ~task:"task-2" ~content:"rev-b" in
-  let st6, fx6 = busy st5 (tool_succeeded ~n:3 ~keeper:"k") in
-  Alcotest.check names "the cable still waits on the second item" [] (woke fx6);
-  Alcotest.(check int) "so nothing more is queued" 1 (inbox st6)
+  world_sent world
+    [
+      Patchbay_engine.Wake_keeper
+        {
+          keeper_name = "r1";
+          wake = Patchbay_first_class.Wake_now;
+          envelope = tool_succeeded ~n:1 ~keeper:"k";
+          sources =
+            ( {
+                patch_id = "elsewhere";
+                cable_id = "direct";
+                from_jack =
+                  (match
+                     Patchbay_first_class.parse_out_jack
+                       "tool:masc_tasks.out.succeeded"
+                   with
+                  | Ok jack -> jack
+                  | Error msg -> Alcotest.fail msg);
+              },
+              [] );
+        };
+    ];
+  let st2, by_r1 = drain ~world ~group_id:reviewers ~keeper_name:"r1" st1 in
+  Alcotest.check names "r1, already woken with it, leaves the item" []
+    (woke (Option.to_list by_r1));
+  let _, by_r2 = drain ~world ~group_id:reviewers ~keeper_name:"r2" st2 in
+  Alcotest.check names "r2 takes it" [ "r2" ] (woke (Option.to_list by_r2))
 
 let mentions ~fragment msg =
   let n = String.length fragment and m = String.length msg in
@@ -664,7 +825,7 @@ let mentions ~fragment msg =
   at 0
 
 let test_the_decoder_refuses_waits_nothing_can_end () =
-  let _, busy = busy_reviewers () in
+  let _, _, busy = busy_reviewers ~world:(wake_world ()) in
   let st, _ = busy Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
   let fields =
     match Patchbay_engine.state_to_yojson st with
@@ -693,10 +854,6 @@ let test_the_decoder_refuses_waits_nothing_can_end () =
     (with_field "group_inboxes" (`List []));
   refused "the same item queued twice" ~fragment:"duplicate item_id"
     (with_field "group_inboxes" queued_twice);
-  (* The next item takes number next_seq, so a next_seq at or below a queued
-     item's number would queue a second item under that item's id. *)
-  refused "a next_seq that does not pass a queued item" ~fragment:"next_seq 1"
-    (with_field "next_seq" (`Int 1));
   let renamed =
     match List.assoc_opt "group_inboxes" fields with
     | Some
@@ -722,16 +879,18 @@ let test_the_decoder_refuses_waits_nothing_can_end () =
           ]
     | Some _ | None -> Alcotest.fail "expected one inbox with one item"
   in
-  let released =
-    match Patchbay_engine.state_to_yojson (Patchbay_engine.release_all_wakes st) with
-    | `Assoc released_fields ->
-        `Assoc
-          (List.map
-             (fun (k, v) -> if String.equal k "group_inboxes" then (k, renamed) else (k, v))
-             released_fields)
-    | _ -> Alcotest.fail "the state is not an object"
+  (* Without the wake on it, the renamed item is refused for its id alone. *)
+  let renamed_only =
+    `Assoc
+      (List.map
+         (fun (k, v) ->
+           if String.equal k "group_inboxes" then (k, renamed)
+           else if String.equal k "sent_wakes" then (k, `List [])
+           else (k, v))
+         fields)
   in
-  refused "an item id the engine never writes" ~fragment:"not an id" released
+  refused "an item id the engine never writes"
+    ~fragment:"is not the id of its envelope" renamed_only
 
 (* A kept row carries its kind as a tag, so a kind added later reads without
    a new state version. A kind whose content is never kept has no row. *)
@@ -770,7 +929,8 @@ let test_a_kept_row_names_a_kind_that_keeps_content () =
     (progress [ row "goal_measurement" ])
 
 let test_state_v3_round_trip_and_v2_refusal () =
-  let step = stepper tool_loop_patch in
+  let world = wake_world () in
+  let step = stepper ~world tool_loop_patch in
   let st1, _ = step Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
   let st2 = counted st1 ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
   let wire = Patchbay_engine.state_to_yojson st2 in
@@ -827,8 +987,10 @@ let () =
             test_one_way_flow_wakes_on_source_progress;
           Alcotest.test_case "the target's own progress wakes it again" `Quick
             test_the_targets_own_progress_wakes_it_again;
-          Alcotest.test_case "a drained item releases only the wait on it"
-            `Quick test_a_drained_item_releases_only_the_wait_on_it;
+          Alcotest.test_case "one item carries every cable that queued it"
+            `Quick test_one_item_carries_every_cable_that_queued_its_envelope;
+          Alcotest.test_case "a member holding the envelope leaves the item"
+            `Quick test_a_member_that_holds_the_envelope_leaves_the_item;
           Alcotest.test_case "the decoder refuses waits nothing can end"
             `Quick test_the_decoder_refuses_waits_nothing_can_end;
           Alcotest.test_case "all_idle compares the group progress" `Quick

@@ -656,9 +656,9 @@ let handle_get_graphql_playground _request reqd =
 let with_graphql_caller reqd f =
   match Server_auth_context.current () with
   | Some (ctx : Server_auth_context.caller_context) ->
-      (* Built from the bound context here, on the request fiber: the POST
-         handler reads its body in a callback that no longer sees the
-         fiber-local binding. *)
+      (* The judge holds the admitted caller and the authz snapshot of this
+         request by value, so it answers for that caller wherever the query
+         runs. *)
       let reads_keeper keeper =
         Server_auth_context.can_read_keeper_private ~state:ctx.state ctx.caller
           ~keeper

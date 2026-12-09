@@ -7514,7 +7514,7 @@ max-context = 1024
 default = "local.sample"
 [browser.live.ego]
 command = "/fixture/ego-browser"
-space = "fixture"
+space = { name = "fixture", profile = "fixture-profile" }
 [machines.msx]
 enabled = %b
 [machines.dos]

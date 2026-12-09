@@ -630,7 +630,7 @@ describe('patchbay-model', () => {
     expect(encodeHookPoint(parseHookPoint('after_turn'))).toBe('after_turn')
     expect(humanHookPointLabel('before_tool:masc_transition')).toBe('도구 실행 전 · transition')
     expect(humanHookScopeLabel('all')).toBe('전체 워크스페이스')
-    expect(humanHookScopeLabel('group:builders', new Map([['builders', '개발팀']]))).toBe('개발팀')
+    expect(humanHookScopeLabel('group:builders', new Map([['builders', '개발 그룹']]))).toBe('개발 그룹')
   })
 
   it('classifies honest 4-state temporal flow (live / warm / standby / blocked / stalled) without 24/7 fake beads', () => {
@@ -1436,7 +1436,7 @@ describe('PatchbayRack DOM integration', () => {
     })
 
     expect(container.querySelector('[data-testid="pb-mod-group-writers-desk"]')?.textContent).toContain('집필 데스크')
-    expect(container.querySelector('[data-testid="pb-mod-group-copy-edit"]')?.textContent).toContain('교열·교정팀')
+    expect(container.querySelector('[data-testid="pb-mod-group-copy-edit"]')?.textContent).toContain('교열·교정 그룹')
     expect(container.querySelector('[data-testid="pb-mod-group-art-layout"]')?.textContent).toContain('조판·디자인')
     expect(container.querySelector('[data-testid="pb-mod-group-chief-press"]')?.textContent).toContain('편집장')
 
@@ -2239,7 +2239,7 @@ describe('PatchbayRack DOM integration', () => {
 describe('patchbay-presets cartridge invariants', () => {
   it('validates all 10 categorized presets across all 4 archetypes: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
     expect(PATCHBAY_PRESETS.map((p) => [p.code, p.id, p.category, p.shortLabel])).toEqual([
-      ['01', 'preset-starter-handoff', 'starter', '입문 · 팀 바통 터치'],
+      ['01', 'preset-starter-handoff', 'starter', '입문 · 그룹 바통 터치'],
       ['02', 'preset-solo-workbench', 'starter', '단독 · 개인 작업대'],
       ['03', 'preset-tool-tapout-rescue', 'tools_addons', '도구 감지 · 실패 구조'],
       ['04', 'preset-tool-safety-audit', 'tools_addons', '도구 감사 · 승인 게이트'],
@@ -3573,7 +3573,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     })
     const errText = container.querySelector('[data-testid="pb-preset-sheet-error"]')?.textContent ?? ''
     expect(errText).toContain('disk_full')
-    expect(errText).toContain('팀 생성 3개')
+    expect(errText).toContain('그룹 생성 3개')
     expect(errText).toContain('키퍼 배정 1명')
 
     // Snapshot was updated with the newly created groups and reassigned keeper b-1
@@ -4563,10 +4563,10 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
 
   it('tells who can make the missing teams', () => {
     expect(walkthroughKeepBlockedCopy(['builders', 'reviewers'], true)).toContain('builders, reviewers')
-    expect(walkthroughKeepBlockedCopy(['release-team'], true)).toContain('「새 팀」')
+    expect(walkthroughKeepBlockedCopy(['release-team'], true)).toContain('「새 그룹」')
     const member = walkthroughKeepBlockedCopy(['release-team'], false)
     expect(member).toContain('관리자')
-    expect(member).not.toContain('「새 팀」')
+    expect(member).not.toContain('「새 그룹」')
   })
 
   async function finishWalkthrough(container: HTMLElement, trackTestId: string, autofillClicks: number): Promise<void> {

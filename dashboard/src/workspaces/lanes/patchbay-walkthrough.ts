@@ -88,19 +88,19 @@ export interface WalkthroughAutofillResult {
 const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
   id: 'track-basic-handoff',
   code: '01',
-  title: '코스 1 · 첫 팀 바통 터치 꽂기',
-  shortLabel: '첫 팀 바통 터치',
+  title: '코스 1 · 첫 그룹 바통 터치 꽂기',
+  shortLabel: '첫 그룹 바통 터치',
   durationLabel: '약 2분 · 4단계',
-  summary: '도구 지정 없이 작업 제출 신호를 구현팀 → 리뷰팀으로 넘기고 본인 제외와 신호 흐름을 확인합니다.',
+  summary: '도구 지정 없이 작업 제출 신호를 구현 그룹 → 리뷰 그룹으로 넘기고 본인 제외와 신호 흐름을 확인합니다.',
   archetype: 'pipeline',
   cover: 'design-atelier',
   patchId: 'walkthrough-basic-handoff',
-  patchName: '연습 · 첫 팀 바통 터치',
+  patchName: '연습 · 첫 그룹 바통 터치',
   patchDescription: 'Task submitted -> builders -> reviewers handoff with exclude_actor',
   groups: [
     {
       id: 'builders',
-      name: '구현팀',
+      name: '구현 그룹',
       role: '작업 구현·제출',
       description: '작업 구현·제출',
       instructions: '자율적으로 도구를 선택해 작업을 구현하고 검증에 제출합니다',
@@ -108,7 +108,7 @@ const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
     },
     {
       id: 'reviewers',
-      name: '리뷰팀',
+      name: '리뷰 그룹',
       role: '교차 검토',
       description: '교차 검토',
       instructions: '작성자 본인을 제외하고 제출된 작업을 교차 검토합니다',
@@ -125,21 +125,21 @@ const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
     },
     {
       id: 'wire-builders',
-      title: '구현팀에 연결',
-      instruction: '하단「구현팀」카드의 빈 담당 1명 입력(↓) 포트를 클릭해 첫 신호선을 꽂으세요.',
+      title: '구현 그룹에 연결',
+      instruction: '하단「구현 그룹」카드의 빈 담당 1명 입력(↓) 포트를 클릭해 첫 신호선을 꽂으세요.',
       rationale: 'dispatch_one은 쉬고 있는 키퍼 1명만 깨워 중복 작업을 막습니다.',
     },
     {
       id: 'wire-reviewers-excl',
-      title: '리뷰팀 교차 검토 + 본인 제외',
-      instruction: '「구현팀」작업 제출(↑) → 「리뷰팀」빈 담당 1명(↓)을 연결하고, 작성자 본인 제외가 켜져 있는지 확인하세요.',
+      title: '리뷰 그룹 교차 검토 + 본인 제외',
+      instruction: '「구현 그룹」작업 제출(↑) → 「리뷰 그룹」빈 담당 1명(↓)을 연결하고, 작성자 본인 제외가 켜져 있는지 확인하세요.',
       rationale: 'exclude_actor = true를 켜면 작업을 제출한 키퍼가 스스로 리뷰하는 루프를 차단합니다.',
     },
     {
       id: 'pulse-basic',
       title: '신호 흘려보기',
       instruction: '상단 두 번째 바의「신호 흘려보기」를 누르거나 작업 제출(↑)을 Shift+클릭하세요.',
-      rationale: '실제 키퍼를 깨우지 않고도 어느 케이블과 팀으로 신호가 전파되는지 즉시 시뮬레이션합니다.',
+      rationale: '실제 키퍼를 깨우지 않고도 어느 케이블과 그룹으로 신호가 전파되는지 즉시 시뮬레이션합니다.',
     },
   ],
 }
@@ -150,7 +150,7 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
   title: '코스 2 · Tools 이벤트 감지 패치',
   shortLabel: 'Tools 이벤트 감지',
   durationLabel: '약 2분 · 4단계',
-  summary: '키퍼의 도구 선택을 강제하지 않고, 도구 실패·성공 결과만 출력 전용(↑)으로 감지해 구조·기록 팀에 연결합니다.',
+  summary: '키퍼의 도구 선택을 강제하지 않고, 도구 실패·성공 결과만 출력 전용(↑)으로 감지해 구조·기록 그룹에 연결합니다.',
   archetype: 'watch',
   cover: 'incident-rescue',
   patchId: 'walkthrough-tools-tapout',
@@ -159,7 +159,7 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
   groups: [
     {
       id: 'incident-team',
-      name: '장애 구조팀',
+      name: '장애 구조 그룹',
       role: '실패 즉시 대응',
       description: '실패 즉시 대응',
       instructions: '도구 실행 실패 신호를 받으면 원인을 진단하고 복구합니다',
@@ -167,7 +167,7 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
     },
     {
       id: 'ops-chronicle',
-      name: '운영 기록팀',
+      name: '운영 기록 그룹',
       role: '성공 이력 적재',
       description: '성공 이력 적재',
       instructions: '상태 전이 성공 결과를 모아 회고 기록을 남깁니다',
@@ -195,14 +195,14 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
     },
     {
       id: 'wire-tool-failed',
-      title: '실패 신호 → 장애 구조팀',
-      instruction: 'lane_act 실패(↑) 포트를 하단「장애 구조팀」빈 담당 1명(↓) 포트에 연결하세요.',
-      rationale: '실패 이벤트에만 NOW(즉시) 케이블을 달아 정상 실행 때는 방해하지 않고 이상 시에만 대응 팀을 깨웁니다.',
+      title: '실패 신호 → 장애 구조 그룹',
+      instruction: 'lane_act 실패(↑) 포트를 하단「장애 구조 그룹」빈 담당 1명(↓) 포트에 연결하세요.',
+      rationale: '실패 이벤트에만 NOW(즉시) 케이블을 달아 정상 실행 때는 방해하지 않고 이상 시에만 대응 그룹을 깨웁니다.',
     },
     {
       id: 'wire-tool-carry',
-      title: '성공 신호 → 기록팀 (CARRY)',
-      instruction: 'transition 성공(↑) → 「운영 기록팀」팀 전체(↓)를 연결한 뒤 전달 시점을「다음 턴에 동봉」으로 바꾸세요.',
+      title: '성공 신호 → 기록 그룹 (CARRY)',
+      instruction: 'transition 성공(↑) → 「운영 기록 그룹」그룹 전체(↓)를 연결한 뒤 전달 시점을「다음 턴에 동봉」으로 바꾸세요.',
       rationale: 'CARRY(carry) 모드는 별도 턴을 깨우지 않고 신호를 기록으로만 남겨 턴 비용을 아낍니다.',
     },
     {
@@ -220,7 +220,7 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
   title: '코스 3 · 합류 대기(JOIN) 조립',
   shortLabel: '합류 대기(JOIN)',
   durationLabel: '약 2분 · 3단계',
-  summary: '산출물 게시와 승인 판정이 모두 도착한 뒤에만 배포팀을 깨우는 JOIN 동기화 장치를 직접 조립합니다.',
+  summary: '산출물 게시와 승인 판정이 모두 도착한 뒤에만 배포 그룹을 깨우는 JOIN 동기화 장치를 직접 조립합니다.',
   archetype: 'goal',
   cover: 'goal-campaign',
   patchId: 'walkthrough-logic-join',
@@ -229,7 +229,7 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
   groups: [
     {
       id: 'builders',
-      name: '구현팀',
+      name: '구현 그룹',
       role: '산출물 게시',
       description: '산출물 게시',
       instructions: '구현 완료 후 검증 가능한 산출물을 게시합니다',
@@ -237,7 +237,7 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
     },
     {
       id: 'release-team',
-      name: '배포팀',
+      name: '배포 그룹',
       role: '합류 후 배포',
       description: '합류 후 배포',
       instructions: '산출물과 검증 승인이 모두 모이면 배포를 진행합니다',
@@ -255,13 +255,13 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
     {
       id: 'wire-join-slots',
       title: '두 입력 슬롯 연결',
-      instruction: '「구현팀」산출물 게시(↑) → 첫째 슬롯(↓), 「기본 이벤트」승인(↑) → 둘째 슬롯(↓)에 각각 꽂으세요.',
-      rationale: '어느 쪽이 먼저 끝나더라도 나머지 한쪽이 도착하기 전에는 배포팀이 조기 기동되지 않습니다.',
+      instruction: '「구현 그룹」산출물 게시(↑) → 첫째 슬롯(↓), 「기본 이벤트」승인(↑) → 둘째 슬롯(↓)에 각각 꽂으세요.',
+      rationale: '어느 쪽이 먼저 끝나더라도 나머지 한쪽이 도착하기 전에는 배포 그룹이 조기 기동되지 않습니다.',
     },
     {
       id: 'wire-join-fire-and-pulse',
-      title: '배포팀 연결 + 신호 흘려보기',
-      instruction: 'JOIN 통과(↑) → 「배포팀」빈 담당 1명(↓)을 연결한 뒤「신호 흘려보기」로 확인하세요.',
+      title: '배포 그룹 연결 + 신호 흘려보기',
+      instruction: 'JOIN 통과(↑) → 「배포 그룹」빈 담당 1명(↓)을 연결한 뒤「신호 흘려보기」로 확인하세요.',
       rationale: '모두 모였을 때만 fire 출력이 열리며, 통과 경로를 미리 시뮬레이션해 볼 수 있습니다.',
     },
   ],
@@ -346,9 +346,9 @@ export const WALKTHROUGH_AI_COVER_NOTE = '연습 중에는 AI 커버를 만들 �
 /** Why 「연습 패치 남기기」 is off: the teams the practice patch wires do not exist yet. */
 export function walkthroughKeepBlockedCopy(teamIds: readonly string[], isAdmin: boolean): string {
   const next = isAdmin
-    ? '「연습 종료」로 이전 작업 상태로 돌아간 뒤 「새 팀」으로 팀을 만들고 다시 연습하면 남길 수 있습니다.'
-    : '팀은 관리자가 만들 수 있습니다. 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
-  return `이 작업공간에 없는 팀이 있어 연습 패치를 남길 수 없습니다: ${teamIds.join(', ')}. 남겨서 저장하면 그 팀에 닿지 않고 케이블도 그려지지 않습니다. ${next}`
+    ? '「연습 종료」로 이전 작업 상태로 돌아간 뒤 「새 그룹」으로 그룹을 만들고 다시 연습하면 남길 수 있습니다.'
+    : '그룹은 관리자가 만들 수 있습니다. 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
+  return `이 작업공간에 없는 그룹이 있어 연습 패치를 남길 수 없습니다: ${teamIds.join(', ')}. 남겨서 저장하면 그 그룹에 닿지 않고 케이블도 그려지지 않습니다. ${next}`
 }
 
 export function mergeWalkthroughTools(

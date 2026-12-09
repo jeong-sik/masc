@@ -144,7 +144,7 @@ const CATEGORY_TABS: readonly { readonly id: PatchbayCategoryFilter; readonly la
   { id: 'goals', label: '목표' },
   { id: 'tools', label: '도구' },
   { id: 'plugins', label: '플러그인' },
-  { id: 'groups', label: '팀' },
+  { id: 'groups', label: '그룹' },
 ]
 
 const GROUP_DEFAULT_OUT_PORTS: readonly string[] = [
@@ -173,7 +173,7 @@ const FILTER_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedFilterKind, '
 
 const GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
   { kind: 'always_open', label: '항상 통과' },
-  { kind: 'group_has_idle', label: '팀에 빈 담당자 있을 때' },
+  { kind: 'group_has_idle', label: '그룹에 빈 담당자 있을 때' },
   { kind: 'approval_clear', label: '승인 대기 없을 때' },
   { kind: 'goal_phase', label: '목표 단계 일치' },
   { kind: 'always_closed', label: '항상 차단' },
@@ -181,7 +181,7 @@ const GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'cust
 
 const CABLE_GATE_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedGateKind, 'custom'>; readonly label: string }[] = [
   { kind: 'always_open', label: '조건 없음' },
-  { kind: 'group_has_idle', label: '팀 빈 담당자' },
+  { kind: 'group_has_idle', label: '그룹 빈 담당자' },
   { kind: 'approval_clear', label: '승인 대기 없음' },
   { kind: 'goal_phase', label: '목표 단계 일치' },
   { kind: 'always_closed', label: '항상 차단' },
@@ -451,7 +451,7 @@ function mergeGroupAndRoleProgress(
 
 function formatPartialAppliedSuffix(createdCount: number, assignedCount: number): string {
   const parts: string[] = []
-  if (createdCount > 0) parts.push(`팀 생성 ${createdCount}개`)
+  if (createdCount > 0) parts.push(`그룹 생성 ${createdCount}개`)
   if (assignedCount > 0) parts.push(`키퍼 배정 ${assignedCount}명`)
   return parts.length > 0 ? ` — 이미 반영됨: ${parts.join(', ')}` : ''
 }
@@ -1477,7 +1477,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       const missingSpecs = activePreset.groups.filter((s) => !existingIds.has(s.id))
       for (let i = 0; i < missingSpecs.length; i += 1) {
         const spec = missingSpecs[i]!
-        setPresetProgress(`팀 생성 중 (${i + 1}/${missingSpecs.length})…`)
+        setPresetProgress(`그룹 생성 중 (${i + 1}/${missingSpecs.length})…`)
         const gRes = await transport.saveGroup({
           id: spec.id,
           name: spec.name,
@@ -1785,7 +1785,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (!props.isAdmin || saving) return
     const gid = newGroupId.trim().toLowerCase()
     if (!validatePatchSlug(gid)) {
-      setOpError('팀 ID는 영소문자·숫자·하이픈만 가능합니다')
+      setOpError('그룹 ID는 영소문자·숫자·하이픈만 가능합니다')
       return
     }
     const goalsList = newGroupGoals
@@ -1823,7 +1823,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       setNewGroupId('')
       setNewGroupName('')
       setNewGroupGoals('')
-      pushShellToast(`팀 추가됨: ${saved.name || saved.id}`, 'success')
+      pushShellToast(`그룹 추가됨: ${saved.name || saved.id}`, 'success')
     } else {
       setOpError(res.value.reason)
     }
@@ -1843,7 +1843,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     switch (res.value.kind) {
       case 'deleted':
         setSnapshot((prev) => (prev ? { ...prev, groups: prev.groups.filter((g) => g.id !== groupId) } : prev))
-        pushShellToast(`팀 삭제됨: ${groupId}`, 'success')
+        pushShellToast(`그룹 삭제됨: ${groupId}`, 'success')
         return
       case 'group_has_members':
         setOpError(`소속 키퍼가 남아 있습니다: ${res.value.members.join(', ')}`)
@@ -2210,7 +2210,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           <select
             className="pb-dsl-select"
             data-testid=${`${opts.idPrefix}-group`}
-            aria-label="대상 팀"
+            aria-label="대상 그룹"
             disabled=${opts.disabled}
             value=${parsed.groupId}
             onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
@@ -2857,7 +2857,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const allIn: BayPort[] = [
       { jack: `${key}.in.dispatch_one`, label: '빈 담당 1명', tone: 'orange', wired: wiredJacks.has(`${key}.in.dispatch_one`), dir: 'in' },
       { jack: `${key}.in.route_owner`, label: '원 작성자', tone: 'orange', wired: wiredJacks.has(`${key}.in.route_owner`), dir: 'in' },
-      { jack: `${key}.in.broadcast`, label: '팀 전체', tone: 'orange', wired: wiredJacks.has(`${key}.in.broadcast`), dir: 'in' },
+      { jack: `${key}.in.broadcast`, label: '그룹 전체', tone: 'orange', wired: wiredJacks.has(`${key}.in.broadcast`), dir: 'in' },
       ...quorumKs.map((k) => ({
         jack: `${key}.in.quorum:${k}`,
         label: `${k}명 합동`,
@@ -2899,7 +2899,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
         <div className="pb-strip-body" data-pb-zone="bot-voice">
           <div className="pb-strip-kicker-row">
-            <span className="pb-kicker">팀</span>
+            <span className="pb-kicker">그룹</span>
             <div className="pb-strip-head-actions">
               ${hasQueue && html`
                 <span className="pb-queue-tag tnum" title=${inboxTip}>
@@ -2921,8 +2921,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   type="button"
                   className="pb-icon-x"
                   disabled=${saving}
-                  aria-label=${`${titleText} 팀 삭제`}
-                  title="팀 삭제"
+                  aria-label=${`${titleText} 그룹 삭제`}
+                  title="그룹 삭제"
                   onClick=${() => void handleDeleteGroup(group.id)}
                 >
                   ×
@@ -3159,7 +3159,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       { value: 'all', label: '전체 워크스페이스' },
     ]
     for (const g of groups) {
-      list.push({ value: `group:${g.id}`, label: `팀 · ${g.name || g.id}` })
+      list.push({ value: `group:${g.id}`, label: `그룹 · ${g.name || g.id}` })
     }
     return list
   }, [groups])
@@ -3188,11 +3188,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (creatingGroup && props.isAdmin) {
       return html`
         <form className="pb-bar2 pb-bar2--active" data-testid="pb-group-form" onSubmit=${(e: SyntheticEvent) => void handleCreateGroup(e)}>
-          <span className="pb-bar-label">새 팀</span>
+          <span className="pb-bar-label">새 그룹</span>
           <input
             type="text"
             className="pb-quiet-input mono"
-            aria-label="팀 ID"
+            aria-label="그룹 ID"
             placeholder="reviewers"
             value=${newGroupId}
             onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroupId(e.currentTarget.value)}
@@ -3200,8 +3200,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
           <input
             type="text"
             className="pb-quiet-input"
-            aria-label="팀 이름"
-            placeholder="코드 리뷰팀"
+            aria-label="그룹 이름"
+            placeholder="코드 리뷰 그룹"
             value=${newGroupName}
             onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroupName(e.currentTarget.value)}
           />
@@ -3213,7 +3213,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             value=${newGroupGoals}
             onInput=${(e: SyntheticEvent<HTMLInputElement>) => setNewGroupGoals(e.currentTarget.value)}
           />
-          <button type="submit" className="pb-btn pb-btn--primary" disabled=${saving}>팀 저장</button>
+          <button type="submit" className="pb-btn pb-btn--primary" disabled=${saving}>그룹 저장</button>
           <button type="button" className="pb-btn" onClick=${() => setCreatingGroup(false)}>취소</button>
         </form>
       `
@@ -3987,7 +3987,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     onClick=${() => handleAddUtility('GATE')}
                   >
                     <span className="pb-pop-title">통과 조건</span>
-                    <span className="pb-pop-desc">팀 대기·승인·목표 단계 확인</span>
+                    <span className="pb-pop-desc">그룹 대기·승인·목표 단계 확인</span>
                   </button>
                   <button
                     type="button"
@@ -4026,7 +4026,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                         setCreatingGroup(true)
                       }}
                     >
-                      <span className="pb-pop-title">새 팀</span>
+                      <span className="pb-pop-title">새 그룹</span>
                       <span className="pb-pop-desc">담당 키퍼 그룹 생성</span>
                     </button>
                   `}
@@ -4158,9 +4158,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
               <dd className="mono tnum">${throughput.activeGoalCount}</dd>
               <dt>목표</dt>
             </div>
-            <div className="pb-metric" data-testid="pb-meter-groups" title="연결된 팀 / 전체 팀">
+            <div className="pb-metric" data-testid="pb-meter-groups" title="연결된 그룹 / 전체 그룹">
               <dd className="mono tnum">${displayedPatchedGroups}/${groups.length}</dd>
-              <dt>팀</dt>
+              <dt>그룹</dt>
             </div>
             <div className="pb-metric" title="연결된 신호선">
               <dd className="mono tnum">${displayedActiveCables}</dd>
@@ -4171,7 +4171,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               <dt>대기/작업</dt>
             </div>
             ${displayedStealQ > 0 && html`
-              <div className="pb-metric" data-warn="true" title="팀 대기열">
+              <div className="pb-metric" data-warn="true" title="그룹 대기열">
                 <dd className="mono tnum">${displayedStealQ}</dd>
                 <dt>대기열</dt>
               </div>
@@ -4256,8 +4256,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   </div>
                   <p className="pb-sheet-sub">
                     ${props.isAdmin
-                      ? '각 팀에 배정할 워크스페이스 키퍼를 선택하거나, 빈 팀으로 먼저 적용할 수 있습니다.'
-                      : '팀 생성과 키퍼 배정은 운영자 전용입니다. 패치 연결만 저장합니다.'}
+                      ? '각 그룹에 배정할 워크스페이스 키퍼를 선택하거나, 빈 그룹으로 먼저 적용할 수 있습니다.'
+                      : '그룹 생성과 키퍼 배정은 운영자 전용입니다. 패치 연결만 저장합니다.'}
                   </p>
                 </div>
               </div>
@@ -4335,13 +4335,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       <div className="pb-sheet-role">
                         <span className="pb-sheet-role-name">
                           ${spec.name}
-                          ${alreadyExists && html`<span className="pb-tpl-note">기존 팀</span>`}
+                          ${alreadyExists && html`<span className="pb-tpl-note">기존 그룹</span>`}
                         </span>
                         <span className="pb-sheet-role-desc">${spec.role}</span>
                       </div>
                       <div className="pb-sheet-keepers">
                         ${workspaceKeeperNames.length === 0
-                          ? html`<span className="pb-empty-note">등록된 키퍼 없음 · 빈 팀으로 생성</span>`
+                          ? html`<span className="pb-empty-note">등록된 키퍼 없음 · 빈 그룹으로 생성</span>`
                           : workspaceKeeperNames.map((kName) => {
                               const assignedHere = presetRoleMap[kName] === spec.id
                               const assignedOther = presetRoleMap[kName] !== undefined && !assignedHere
@@ -4400,7 +4400,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     disabled=${saving}
                     onClick=${() => void executeApplyPreset(false)}
                   >
-                    빈 팀으로 적용
+                    빈 그룹으로 적용
                   </button>
                 `}
                 <button
@@ -4610,7 +4610,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           `}
         </div>
 
-        <div className="pb-shelf pb-shelf--bot" data-pb-shelf-scroll="bot" aria-label="담당 팀 및 실행 모듈">
+        <div className="pb-shelf pb-shelf--bot" data-pb-shelf-scroll="bot" aria-label="담당 그룹 및 실행 모듈">
           ${((showGroups && groups.length > 0) || (showPlugins && botAddons.length > 0) || renderKeepers) && html`
             <div className="pb-zone pb-zone--bot pb-zone--voices" data-testid="pb-zone-voices">
               <div className="pb-zone-cards">
@@ -4619,7 +4619,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 ${renderKeepers && renderKeepersStrip()}
               </div>
               <div className="pb-zone-head pb-zone-head--bot">
-                <span>실행 팀 · 담당자 구획</span>
+                <span>실행 그룹 · 담당자 구획</span>
               </div>
             </div>
           `}

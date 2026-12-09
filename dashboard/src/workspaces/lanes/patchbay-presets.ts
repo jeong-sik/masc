@@ -36,7 +36,7 @@ export const PATCHBAY_PRESET_CATEGORIES: readonly PatchbayPresetCategoryMeta[] =
   { id: 'starter', label: '입문 · 1~2선 기본 흐름' },
   { id: 'tools_addons', label: '도구 감지 · 플러그인 패치' },
   { id: 'operations', label: '목표 캠페인 · 정기 관측' },
-  { id: 'pipeline', label: '팀 파이프라인 (심화 8선)' },
+  { id: 'pipeline', label: '그룹 파이프라인 (심화 8선)' },
 ] as const
 
 export interface PatchbayPreset {
@@ -81,15 +81,15 @@ const STARTER_HANDOFF_PRESET: PatchbayPreset = {
   id: 'preset-starter-handoff',
   code: '01',
   category: 'starter',
-  shortLabel: '입문 · 팀 바통 터치',
-  name: '입문 · 팀 바통 터치 (2선)',
+  shortLabel: '입문 · 그룹 바통 터치',
+  name: '입문 · 그룹 바통 터치 (2선)',
   summary: '도구 지정 없이 작업 제출 시 빈 리뷰어 1명을 깨우고, 반려 시 원 작성자에게 되돌립니다.',
   archetype: 'pipeline',
   cover: 'design-atelier',
   groups: [
     {
       id: 'builders',
-      name: '구현팀',
+      name: '구현 그룹',
       role: '작업 구현·제출',
       description: '작업 구현·제출',
       instructions: '자율적으로 도구를 선택해 작업을 구현하고 검증에 제출',
@@ -97,7 +97,7 @@ const STARTER_HANDOFF_PRESET: PatchbayPreset = {
     },
     {
       id: 'reviewers',
-      name: '리뷰팀',
+      name: '리뷰 그룹',
       role: '교차 검토',
       description: '교차 검토',
       instructions: '작성자 본인을 제외하고 제출된 작업을 교차 검토',
@@ -106,7 +106,7 @@ const STARTER_HANDOFF_PRESET: PatchbayPreset = {
   ],
   patch: buildPatch({
     id: 'preset-starter-handoff',
-    name: '입문 · 팀 바통 터치 (2선)',
+    name: '입문 · 그룹 바통 터치 (2선)',
     description: 'BUILD -> REVIEW work-stealing handoff + rejection owner return',
     archetype: 'pipeline',
     cover: 'design-atelier',
@@ -193,13 +193,13 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
   category: 'tools_addons',
   shortLabel: '도구 감지 · 실패 구조',
   name: '도구 감지 · 실패 즉시 구조 + 성공 기록 동봉',
-  summary: '키퍼의 도구 선택은 강제하지 않고, 도구 실행 실패 시 즉시 구조팀을 깨우며 성공 기록은 키퍼를 깨우지 않고 기록으로만 남깁니다.',
+  summary: '키퍼의 도구 선택은 강제하지 않고, 도구 실행 실패 시 즉시 구조 그룹을 깨우며 성공 기록은 키퍼를 깨우지 않고 기록으로만 남깁니다.',
   archetype: 'watch',
   cover: 'incident-rescue',
   groups: [
     {
       id: 'incident-team',
-      name: '장애 구조팀',
+      name: '장애 구조 그룹',
       role: '실패 즉시 대응',
       description: '실패 즉시 대응',
       instructions: 'masc_lane_act 실패 이벤트 수신 시 원인 점검 및 복구',
@@ -207,7 +207,7 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
     },
     {
       id: 'ops-chronicle',
-      name: '운영 기록팀',
+      name: '운영 기록 그룹',
       role: '이력 동봉 기록',
       description: '이력 동봉 기록',
       instructions: '상태 전이 성공 신호를 요약 기록',
@@ -271,13 +271,13 @@ const TOOL_SAFETY_AUDIT_PRESET: PatchbayPreset = {
   category: 'tools_addons',
   shortLabel: '도구 감사 · 승인 게이트',
   name: '도구 감사 · 주기 수집 + 승인 통과',
-  summary: '외부 게시 도구 호출을 주기마다 모아 감사팀에 전달하고, 승인 조건 통과 시 배포 데스크로 넘깁니다.',
+  summary: '외부 게시 도구 호출을 주기마다 모아 감사 그룹에 전달하고, 승인 조건 통과 시 배포 데스크로 넘깁니다.',
   archetype: 'watch',
   cover: 'security-vault',
   groups: [
     {
       id: 'security-auditors',
-      name: '보안 감사팀',
+      name: '보안 감사 그룹',
       role: '주기 호출 검수',
       description: '주기 호출 검수',
       instructions: '게시 도구 호출 내역을 주기 단위로 검토하고 판정',
@@ -349,13 +349,13 @@ const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
   category: 'tools_addons',
   shortLabel: '플러그인 · 양방향 관측',
   name: '플러그인 · 이상 감지 → 판정 → 재관측',
-  summary: '플러그인 이상 신호로 분석팀을 깨우고, 판정 분기에 따라 플러그인 관측을 새로고침하거나 재점검합니다.',
+  summary: '플러그인 이상 신호로 분석 그룹을 깨우고, 판정 분기에 따라 플러그인 관측을 새로고침하거나 재점검합니다.',
   archetype: 'watch',
   cover: 'data-prism',
   groups: [
     {
       id: 'triage-analysts',
-      name: '관측 분석팀',
+      name: '관측 분석 그룹',
       role: '이상 원인 판정',
       description: '이상 원인 판정',
       instructions: 'metrics-probe 이상 출력 검토 후 승인/반려 판정',
@@ -435,7 +435,7 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
   groups: [
     {
       id: 'campaign-squad',
-      name: '캠페인 실행팀',
+      name: '캠페인 실행 그룹',
       role: '목표 작업 수행',
       description: '목표 작업 수행',
       instructions: '목표 참조가 붙은 작업을 실행하고 산출물을 발행',
@@ -549,7 +549,7 @@ const WATCH_RADAR_PRESET: PatchbayPreset = {
   groups: [
     {
       id: 'radar-patrol',
-      name: '레이더 순찰팀',
+      name: '레이더 순찰 그룹',
       role: '주기 보드 순찰',
       description: '주기 보드 순찰',
       instructions: '새 보드 글을 주기마다 묶어 확인하고 이상 여부 판단',
@@ -618,7 +618,7 @@ const IT_DEV_PRESET: PatchbayPreset = {
   groups: [
     {
       id: 'app-builders',
-      name: '앱 개발팀',
+      name: '앱 개발 그룹',
       role: '기능 구현·제출',
       description: '기능 구현·제출',
       instructions: '구현 및 태스크 제출',
@@ -626,7 +626,7 @@ const IT_DEV_PRESET: PatchbayPreset = {
     },
     {
       id: 'code-review',
-      name: '코드 리뷰팀',
+      name: '코드 리뷰 그룹',
       role: '교차 검수',
       description: '교차 검수',
       instructions: '자기 PR 제외 work-stealing 리뷰 및 판정',
@@ -634,7 +634,7 @@ const IT_DEV_PRESET: PatchbayPreset = {
     },
     {
       id: 'sre-release',
-      name: '배포팀',
+      name: '배포 그룹',
       role: '릴리스·정체 대응',
       description: '릴리스·정체 대응',
       instructions: '릴리스 게이트 통과 후 배포 및 정체 에스컬레이션',
@@ -786,7 +786,7 @@ const PRESS_PRESET: PatchbayPreset = {
     },
     {
       id: 'copy-edit',
-      name: '교열·교정팀',
+      name: '교열·교정 그룹',
       role: '팩트체크·교정',
       description: '팩트체크·교정',
       instructions: '팩트체크·교정·교열 work-stealing',

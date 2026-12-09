@@ -134,12 +134,15 @@ let reconcile_keepalive_keepers
            judgment also records a refusal where
            [Keeper_runtime.boot_meta_failure_for] reads it. A keeper the sweep
            already owns is not judged: this path does not stop a running
-           keeper. *)
+           keeper. The judged meta is authoritative: the boot judgment
+           overlays current TOML declarations onto the stored meta, so a
+           TOML activation_mode edit must reach [supervise_keepalive]
+           instead of the stale stored mode. *)
         if dominated_by_sweep meta
         then ()
         else (
           match boot_judgment name with
-          | Ok (Some _), _ -> reconcile_meta meta
+          | Ok (Some judged_meta), _ -> reconcile_meta judged_meta
           | Ok None, _ ->
             Log.Keeper.debug
               "reconcile: keeper %s lost its meta before its boot judgment"

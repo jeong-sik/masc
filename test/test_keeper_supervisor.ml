@@ -857,6 +857,58 @@ let test_reconcile_does_not_double_start_materialized_keeper () =
   check bool "materialized keeper registered" true
     (Reg.is_registered ~base_path:config.base_path name)
 
+let test_reconcile_supervises_boot_judged_activation_mode () =
+  with_config_dir @@ fun config_dir ->
+  Eio_main.run @@ fun env ->
+  ensure_test_runtime ();
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let base_dir = Filename.dirname config_dir in
+  let name = "toml-on-demand-owner" in
+  write_empty_keeper_toml config_dir ~name;
+  Eio.Switch.on_release sw (fun () ->
+      Reg.For_testing.clear ();
+      KR.reset_test_state base_dir);
+  let config = Masc.Workspace.default_config base_dir in
+  let _init_msg = Masc.Workspace.init config ~agent_name:(Some supervisor_agent_name) in
+  Masc_test_deps.with_server_root_switch ~sw @@ fun () ->
+  let ctx = keeper_runtime_context env sw config in
+  let stored =
+    { (make_meta name) with
+      activation_mode = Masc.Keeper_activation_mode.Manual
+    }
+  in
+  (match Keeper_meta_store.replace_snapshot config stored with
+   | Ok () -> ()
+   | Error err -> fail err);
+  let supervised_modes = ref [] in
+  let publish_lifecycle ~event:_ _name _detail () = () in
+  let supervise_keepalive ~proactive_warmup_sec:_ _ctx
+      (meta : Keeper_meta_contract.keeper_meta) =
+    supervised_modes :=
+      Masc.Keeper_activation_mode.to_string meta.activation_mode
+      :: !supervised_modes
+  in
+  (* The boot judgment re-reads the declaration at launch time; here it
+     returns manual (the declaration flipped back during the tick) while
+     the pre-judgment effective read still says on_demand. The judged
+     meta is the admitted boot meta, so it is the one supervised. *)
+  let load_or_materialize_keeper_meta _ctx requested =
+    Ok
+      (Some
+         { (make_meta requested) with
+           activation_mode = Masc.Keeper_activation_mode.Manual
+         })
+  in
+  KSR.reconcile_keepalive_keepers
+    ~publish_lifecycle
+    ~supervise_keepalive
+    ~load_or_materialize_keeper_meta
+    ctx;
+  check (list string) "reconcile supervises the boot-judged activation_mode"
+    [ "manual" ]
+    (List.rev !supervised_modes)
+
  let test_reconcile_keeps_manual_paused_task_owner () =
   with_config_dir @@ fun config_dir ->
   Eio_main.run @@ fun env ->
@@ -2773,6 +2825,8 @@ let () =
         test_reconcile_materializes_configured_keeper_without_meta;
       test_case "reconcile does not double-start materialized keeper" `Quick
         test_reconcile_does_not_double_start_materialized_keeper;
+      test_case "reconcile supervises boot-judged activation_mode" `Quick
+        test_reconcile_supervises_boot_judged_activation_mode;
       test_case "reconcile keeps manual paused task owner" `Quick
         test_reconcile_keeps_manual_paused_task_owner;
       test_case "reconcile materialize failure is isolated and metriced" `Quick

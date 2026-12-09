@@ -1,4 +1,5 @@
 import { computed } from '@preact/signals-react'
+import type { KeeperActivationMode } from '../../lib/keeper-activation-mode'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 /**
@@ -867,6 +868,29 @@ export function resumeKeeperAction(name: string) {
   return apiMutate<Record<string, unknown>>('POST', `/api/v1/keepers/${encodeURIComponent(name)}/directive`, {
     action: 'resume',
     operator_operation_id: `dashboard-resume-${randomUuid()}`,
+  })
+}
+
+export async function updateKeeperActivationModeAction(
+  name: string,
+  activationMode: KeeperActivationMode,
+) {
+  const configPath = `/api/v1/keepers/${encodeURIComponent(name)}/config`
+  const config = await apiGet<Record<string, unknown>>(configPath)
+  if (!config.ok) return config
+  const expectedRevision = config.value['config_revision']
+  if (expectedRevision === undefined) {
+    return err({
+      kind: 'decode',
+      status: null,
+      code: null,
+      message: 'Keeper 설정 개정 정보를 읽지 못했습니다.',
+      retryable: false,
+    })
+  }
+  return apiMutate<Record<string, unknown>>('POST', configPath, {
+    activation_mode: activationMode,
+    expected_config_revision: expectedRevision,
   })
 }
 

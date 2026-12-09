@@ -262,7 +262,7 @@ export interface RelayVerdictShape {
   readonly criterion: RelayCriterionShape
   readonly verificationRunId: string
   readonly actor: string
-  readonly evidence: string
+  readonly evidence: { readonly reference: string }
   readonly recordedAt: string
 }
 
@@ -348,7 +348,7 @@ function mapHistoricalCompletion(
         requestId: proven.verdict.requestId,
         runId: proven.verdict.verificationRunId,
         actor: proven.verdict.actor,
-        evidence: proven.verdict.evidence,
+        evidence: proven.verdict.evidence.reference,
         recordedAt: proven.verdict.recordedAt,
       }
     }
@@ -360,7 +360,7 @@ function mapHistoricalCompletion(
         requestId: confirmed.verdict.requestId,
         runId: confirmed.verdict.verificationRunId,
         actor: confirmed.verdict.actor,
-        evidence: confirmed.verdict.evidence,
+        evidence: confirmed.verdict.evidence.reference,
         recordedAt: confirmed.verdict.recordedAt,
         confirmation: {
           operatorId: confirmed.operatorId,
@@ -376,7 +376,7 @@ function mapHistoricalCompletion(
         requestId: refuted.verdict.requestId,
         runId: refuted.verdict.verificationRunId,
         actor: refuted.verdict.actor,
-        evidence: refuted.verdict.evidence,
+        evidence: refuted.verdict.evidence.reference,
         recordedAt: refuted.verdict.recordedAt,
         reason: refuted.reason ?? null,
       }

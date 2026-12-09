@@ -61,7 +61,7 @@ function verdict(goalId: string, evidence: string): Fixture {
     verificationRunId: `vrun-${goalId}`,
     verificationRun: null,
     actor: 'verifier-a',
-    evidence,
+    evidence: { __typename: 'EvidenceUnresolvable', reference: evidence },
     recordedAt: '2026-12-08T01:30:00Z',
     criterion: {
       revision,
@@ -77,9 +77,10 @@ function text(element: Element | null): string {
 }
 
 async function openGoal(goals: readonly Fixture[], goalId: string) {
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    if (url.startsWith('/graphql') && url.includes('GoalsTabGoalsQuery')) {
+    const body = typeof init?.body === 'string' ? init.body : ''
+    if (url.startsWith('/graphql') && (url.includes('GoalsTabGoalsQuery') || body.includes('GoalsTabGoalsQuery'))) {
       return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals } } })
     }
     if (url.startsWith('/api/v1/verification/requests')) return Response.json({ requests: [] })

@@ -1309,7 +1309,8 @@ describe('workspaces/work', () => {
         const url = String(input)
         calls.push({ url, method: init?.method ?? 'GET' })
         if (url.startsWith('/graphql')) {
-          if (url.includes('GoalsTabGoalsQuery')) {
+          const asked = typeof init?.body === 'string' ? init.body : url
+          if (asked.includes('GoalsTabGoalsQuery')) {
             return gqlGoals([
               gqlGoal({
                 id: 'goal-relayed',
@@ -1353,7 +1354,9 @@ describe('workspaces/work', () => {
       expect(buttonNames).not.toContain('Delete Task')
       expect(buttonNames).not.toContain('Goal 연결')
       expect(calls.some(({ url }) => url.startsWith('/api/v1/verification/requests') || url.startsWith('/api/v1/goals/confirmation'))).toBe(false)
-      expect(calls.every(({ method }) => method === 'GET')).toBe(true)
+      // The goals GraphQL query exceeds the GET URL limit and arrives as a
+      // read-only POST; every other call must stay GET.
+      expect(calls.every(({ url, method }) => method === 'GET' || url.startsWith('/graphql'))).toBe(true)
     },
   )
 
@@ -3066,7 +3069,7 @@ describe('workspaces/work', () => {
       verificationRun: null,
       criterion: makeCriterion(overrides.revision, overrides.title),
       actor: overrides.actor,
-      evidence: overrides.evidence,
+      evidence: { __typename: 'EvidenceUnresolvable', reference: overrides.evidence },
       recordedAt: '2026-11-26T06:00:00Z',
     })
 
@@ -4056,6 +4059,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
+      const asked = typeof init?.body === 'string' ? init.body : url
       if (url === '/api/v1/dashboard/shell?light=true') {
         return jsonResponse({
           paths: { effective_base_path: '/ws/worker', effective_masc_root: '/ws/worker/.masc' },
@@ -4073,7 +4077,7 @@ describe('workspaces/work', () => {
       }
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       if (url.startsWith('/graphql')) {
-        if (url.includes('GoalsTabGoalsQuery')) {
+        if (asked.includes('GoalsTabGoalsQuery')) {
           return gqlGoals([
             gqlGoal({
               id: 'goal-rbac-1',

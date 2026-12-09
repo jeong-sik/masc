@@ -96,11 +96,16 @@ type EvidenceNote {
   text: String!
 }
 
-union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceFusionRun | EvidenceNote | EvidenceTask
+union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceFusionRun | EvidenceNote | EvidenceTask | EvidenceUnresolvable
 
 type EvidenceTask {
   reference: String!
   taskId: String!
+}
+
+type EvidenceUnresolvable {
+  reference: String!
+  text: String!
 }
 
 union GenerateLaneCoverResult = GenerateLaneCoverSuccess | LaneCoverGeneratorUnavailable | LaneCoverValidationFailure
@@ -330,7 +335,7 @@ type GoalProofVerdict {
   verificationRun: GoalVerificationReviewRun
   authorityKind: CompletionAuthorityKind!
   actor: String!
-  evidence: String!
+  evidence: EvidenceReference!
   recordedAt: String!
 }
 

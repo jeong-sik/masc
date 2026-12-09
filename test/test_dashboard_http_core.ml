@@ -2748,12 +2748,12 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
      ... on GoalVerificationRecord { updatedAt submittedEvidenceCount completion { __typename \
        ... on GoalCompletionIdle { idle } \
        ... on GoalProofPending { requestId requestedAt } \
-       ... on GoalProofProven { verdict { requestId verificationRunId actor evidence recordedAt } timing { stage proofToConfirmationSeconds provenAt } } \
+       ... on GoalProofProven { verdict { requestId verificationRunId actor evidence { __typename ... on EvidenceArtifact { reference } ... on EvidenceBoardPost { reference } ... on EvidenceFusionRun { reference } ... on EvidenceNote { reference } ... on EvidenceTask { reference } ... on EvidenceUnresolvable { reference } } recordedAt } timing { stage proofToConfirmationSeconds provenAt } } \
        ... on GoalProofRefuted { reason verdict { requestId recordedAt } } \
-       ... on GoalHumanConfirmed { operatorId confirmedAt verdict { requestId verificationRunId actor evidence recordedAt } timing { stage proofToConfirmationSeconds provenAt } } \
+       ... on GoalHumanConfirmed { operatorId confirmedAt verdict { requestId verificationRunId actor evidence { __typename ... on EvidenceArtifact { reference } ... on EvidenceBoardPost { reference } ... on EvidenceFusionRun { reference } ... on EvidenceNote { reference } ... on EvidenceTask { reference } ... on EvidenceUnresolvable { reference } } recordedAt } timing { stage proofToConfirmationSeconds provenAt } } \
        ... on GoalStaleCriterion { historicalCompletion { __typename \
-         ... on GoalHistoricalHumanConfirmed { operatorId confirmedAt verdict { requestId verificationRunId actor evidence recordedAt } } \
-         ... on GoalHistoricalProofProven { verdict { requestId verificationRunId actor evidence recordedAt } } \
+         ... on GoalHistoricalHumanConfirmed { operatorId confirmedAt verdict { requestId verificationRunId actor evidence { __typename ... on EvidenceArtifact { reference } ... on EvidenceBoardPost { reference } ... on EvidenceFusionRun { reference } ... on EvidenceNote { reference } ... on EvidenceTask { reference } ... on EvidenceUnresolvable { reference } } recordedAt } } \
+         ... on GoalHistoricalProofProven { verdict { requestId verificationRunId actor evidence { __typename ... on EvidenceArtifact { reference } ... on EvidenceBoardPost { reference } ... on EvidenceFusionRun { reference } ... on EvidenceNote { reference } ... on EvidenceTask { reference } ... on EvidenceUnresolvable { reference } } recordedAt } } \
          ... on GoalProofPending { requestId requestedAt } \
          ... on GoalProofRefuted { reason verdict { requestId recordedAt } } } } } } }"
   in

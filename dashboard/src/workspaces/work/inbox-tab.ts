@@ -443,7 +443,15 @@ const inboxGoalConfirmationFragment = graphql`
               requestId
               verificationRunId
               actor
-              evidence
+              evidence {
+                __typename
+                ... on EvidenceArtifact { reference }
+                ... on EvidenceBoardPost { reference }
+                ... on EvidenceFusionRun { reference }
+                ... on EvidenceNote { reference }
+                ... on EvidenceTask { reference }
+                ... on EvidenceUnresolvable { reference }
+              }
               recordedAt
               criterion {
                 revision
@@ -470,7 +478,15 @@ const inboxGoalConfirmationFragment = graphql`
               requestId
               verificationRunId
               actor
-              evidence
+              evidence {
+                __typename
+                ... on EvidenceArtifact { reference }
+                ... on EvidenceBoardPost { reference }
+                ... on EvidenceFusionRun { reference }
+                ... on EvidenceNote { reference }
+                ... on EvidenceTask { reference }
+                ... on EvidenceUnresolvable { reference }
+              }
               recordedAt
               criterion {
                 revision
@@ -492,7 +508,15 @@ const inboxGoalConfirmationFragment = graphql`
               requestId
               verificationRunId
               actor
-              evidence
+              evidence {
+                __typename
+                ... on EvidenceArtifact { reference }
+                ... on EvidenceBoardPost { reference }
+                ... on EvidenceFusionRun { reference }
+                ... on EvidenceNote { reference }
+                ... on EvidenceTask { reference }
+                ... on EvidenceUnresolvable { reference }
+              }
               recordedAt
               criterion {
                 revision
@@ -536,7 +560,15 @@ const inboxGoalConfirmationFragment = graphql`
                   requestId
                   verificationRunId
                   actor
-                  evidence
+                  evidence {
+                    __typename
+                    ... on EvidenceArtifact { reference }
+                    ... on EvidenceBoardPost { reference }
+                    ... on EvidenceFusionRun { reference }
+                    ... on EvidenceNote { reference }
+                    ... on EvidenceTask { reference }
+                    ... on EvidenceUnresolvable { reference }
+                  }
                   recordedAt
                   criterion {
                     revision
@@ -557,7 +589,15 @@ const inboxGoalConfirmationFragment = graphql`
                   requestId
                   verificationRunId
                   actor
-                  evidence
+                  evidence {
+                    __typename
+                    ... on EvidenceArtifact { reference }
+                    ... on EvidenceBoardPost { reference }
+                    ... on EvidenceFusionRun { reference }
+                    ... on EvidenceNote { reference }
+                    ... on EvidenceTask { reference }
+                    ... on EvidenceUnresolvable { reference }
+                  }
                   recordedAt
                   criterion {
                     revision
@@ -579,7 +619,15 @@ const inboxGoalConfirmationFragment = graphql`
                   requestId
                   verificationRunId
                   actor
-                  evidence
+                  evidence {
+                    __typename
+                    ... on EvidenceArtifact { reference }
+                    ... on EvidenceBoardPost { reference }
+                    ... on EvidenceFusionRun { reference }
+                    ... on EvidenceNote { reference }
+                    ... on EvidenceTask { reference }
+                    ... on EvidenceUnresolvable { reference }
+                  }
                   recordedAt
                   criterion {
                     revision

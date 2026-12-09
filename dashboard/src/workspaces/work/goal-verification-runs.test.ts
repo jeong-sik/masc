@@ -65,7 +65,7 @@ function verdict(goalId: string, run: Fixture | null): Fixture {
     verificationRunId: `vrun-${goalId}`,
     verificationRun: run,
     actor: 'verifier-a',
-    evidence: 'All rows counted',
+    evidence: { __typename: 'EvidenceUnresolvable', reference: 'All rows counted' },
     recordedAt: '2026-12-08T01:30:00Z',
     criterion,
   }
@@ -150,13 +150,21 @@ async function flushUi(rounds = 6): Promise<void> {
 async function renderGoals(goals: readonly Fixture[], goalId: string, answers: RunAnswers = {}) {
   const graphqlCalls: GraphqlCall[] = []
   let goalsAnswer = goals
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     if (url.startsWith('/graphql')) {
       const params = new URL(url, 'http://dashboard.test').searchParams
-      const operationName = params.get('operationName')
+      const fromBody =
+        typeof init?.body === 'string'
+          ? (JSON.parse(init.body) as { operationName?: unknown; variables?: unknown })
+          : null
+      const operationName =
+        typeof fromBody?.operationName === 'string'
+          ? fromBody.operationName
+          : params.get('operationName')
       const rawVariables = params.get('variables')
-      const variables: unknown = rawVariables === null ? {} : JSON.parse(rawVariables)
+      const variables: unknown =
+        fromBody?.variables ?? (rawVariables === null ? {} : JSON.parse(rawVariables))
       graphqlCalls.push({ operationName, variables })
       if (operationName === 'GoalsTabGoalsQuery') {
         return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals: goalsAnswer } } })

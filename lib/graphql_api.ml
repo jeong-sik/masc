@@ -1888,6 +1888,7 @@ type evidence_reference_form =
   | Evidence_board_post of evidence_reference_target
   | Evidence_fusion_run of evidence_reference_target
   | Evidence_task of evidence_reference_target
+  | Evidence_unresolvable of evidence_reference_target
 
 (* The only place an evidence reference becomes a GraphQL union member, so no
    client reads a prefix. The grammar belongs to the verification store. The
@@ -1959,12 +1960,27 @@ let evidence_as_task =
   Schema.add_type evidence_reference_typ
     (evidence_reference_target_typ "EvidenceTask" ~target_field:"taskId")
 
+let evidence_as_unresolvable =
+  Schema.add_type evidence_reference_typ
+    (evidence_reference_target_typ "EvidenceUnresolvable" ~target_field:"text")
+
 let wrap_evidence_reference = function
   | Evidence_artifact target -> evidence_as_artifact target
   | Evidence_note target -> evidence_as_note target
   | Evidence_board_post target -> evidence_as_board_post target
   | Evidence_fusion_run target -> evidence_as_fusion_run target
   | Evidence_task target -> evidence_as_task target
+  | Evidence_unresolvable target -> evidence_as_unresolvable target
+
+(* A verdict's submitted evidence is free-form: classify it when it resolves,
+   and keep the raw string as an unresolvable member when it does not. The
+   measurement path keeps the refusing classify above. *)
+let evidence_reference_or_unresolvable reference =
+  match classify_evidence_reference reference with
+  | Ok form -> form
+  | Error _ ->
+      Evidence_unresolvable
+        { evt_reference = reference; evt_target = reference }
 
 let goal_measurement_typ : (ctx, [ `GoalMeasurement ]) Schema.abstract_typ =
   Schema.union "GoalMeasurement"
@@ -3213,9 +3229,11 @@ let entity_graph : entity_graph_types =
                   | Masc_domain.System_llm_agent { agent_run_id } -> agent_run_id
                   | Masc_domain.Human_operator { operator_id } -> operator_id)
             ; Schema.field "evidence"
-                ~typ:(Schema.non_null Schema.string)
+                ~typ:(Schema.non_null evidence_reference_typ)
                 ~args:Arg.[]
-                ~resolve:(fun _ (v : Goal_verification.verdict) -> v.evidence)
+                ~resolve:(fun _ (v : Goal_verification.verdict) ->
+                  wrap_evidence_reference
+                    (evidence_reference_or_unresolvable v.evidence))
             ; Schema.field "recordedAt"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]

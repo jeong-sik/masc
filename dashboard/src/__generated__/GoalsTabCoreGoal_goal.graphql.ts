@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f0298d230a4ccf5f4aa3c6b89a3e5e0e>>
+ * @generated SignedSource<<b446c93c7840b964744fc5388a0419b0>>
  * @lightSyntaxTransform
  */
 
@@ -92,7 +92,29 @@ export type GoalsTabCoreGoal_goal$data = {
           readonly revision: string;
           readonly title: string;
         };
-        readonly evidence: string;
+        readonly evidence: {
+          readonly __typename: "EvidenceArtifact";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceBoardPost";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceFusionRun";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceNote";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceTask";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceUnresolvable";
+          readonly reference: string;
+        } | {
+          // This will never be '%other', but we need some
+          // value in case none of the concrete values match.
+          readonly __typename: "%other";
+        };
         readonly recordedAt: string;
         readonly requestId: string;
         readonly verificationRunId: string;
@@ -155,7 +177,29 @@ export type GoalsTabCoreGoal_goal$data = {
           readonly revision: string;
           readonly title: string;
         };
-        readonly evidence: string;
+        readonly evidence: {
+          readonly __typename: "EvidenceArtifact";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceBoardPost";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceFusionRun";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceNote";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceTask";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceUnresolvable";
+          readonly reference: string;
+        } | {
+          // This will never be '%other', but we need some
+          // value in case none of the concrete values match.
+          readonly __typename: "%other";
+        };
         readonly recordedAt: string;
         readonly requestId: string;
         readonly verificationRunId: string;
@@ -187,7 +231,29 @@ export type GoalsTabCoreGoal_goal$data = {
           readonly revision: string;
           readonly title: string;
         };
-        readonly evidence: string;
+        readonly evidence: {
+          readonly __typename: "EvidenceArtifact";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceBoardPost";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceFusionRun";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceNote";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceTask";
+          readonly reference: string;
+        } | {
+          readonly __typename: "EvidenceUnresolvable";
+          readonly reference: string;
+        } | {
+          // This will never be '%other', but we need some
+          // value in case none of the concrete values match.
+          readonly __typename: "%other";
+        };
         readonly recordedAt: string;
         readonly requestId: string;
         readonly verificationRunId: string;
@@ -222,7 +288,29 @@ export type GoalsTabCoreGoal_goal$data = {
             readonly revision: string;
             readonly title: string;
           };
-          readonly evidence: string;
+          readonly evidence: {
+            readonly __typename: "EvidenceArtifact";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceBoardPost";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceFusionRun";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceNote";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceTask";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceUnresolvable";
+            readonly reference: string;
+          } | {
+            // This will never be '%other', but we need some
+            // value in case none of the concrete values match.
+            readonly __typename: "%other";
+          };
           readonly recordedAt: string;
           readonly requestId: string;
           readonly verificationRunId: string;
@@ -253,7 +341,29 @@ export type GoalsTabCoreGoal_goal$data = {
             readonly revision: string;
             readonly title: string;
           };
-          readonly evidence: string;
+          readonly evidence: {
+            readonly __typename: "EvidenceArtifact";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceBoardPost";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceFusionRun";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceNote";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceTask";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceUnresolvable";
+            readonly reference: string;
+          } | {
+            // This will never be '%other', but we need some
+            // value in case none of the concrete values match.
+            readonly __typename: "%other";
+          };
           readonly recordedAt: string;
           readonly requestId: string;
           readonly verificationRunId: string;
@@ -311,7 +421,29 @@ export type GoalsTabCoreGoal_goal$data = {
             readonly revision: string;
             readonly title: string;
           };
-          readonly evidence: string;
+          readonly evidence: {
+            readonly __typename: "EvidenceArtifact";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceBoardPost";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceFusionRun";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceNote";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceTask";
+            readonly reference: string;
+          } | {
+            readonly __typename: "EvidenceUnresolvable";
+            readonly reference: string;
+          } | {
+            // This will never be '%other', but we need some
+            // value in case none of the concrete values match.
+            readonly __typename: "%other";
+          };
           readonly recordedAt: string;
           readonly requestId: string;
           readonly verificationRunId: string;
@@ -343,6 +475,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabCoreGoal_goal"
 };
 
-(node as any).hash = "f9ed9783e6deac3c5199a03f8a3a8b23";
+(node as any).hash = "04f01199bcd93c375523f2e0e36a8b6b";
 
 export default node;

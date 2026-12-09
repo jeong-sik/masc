@@ -1094,10 +1094,13 @@ let test_config_bootstrap_mode_parses_env () =
   check "auto" None;
   check "auto" (Some "");
   check "auto" (Some "auto");
+  check "auto" (Some "AUTO");
   check "empty" (Some "empty");
   check "empty" (Some "EMPTY");
   check "skip" (Some "skip");
-  check "skip" (Some "SKIP")
+  check "skip" (Some "SKIP");
+  (* A misspelled mode seeds nothing. *)
+  check "skip" (Some "emptyy")
 
 let test_bootstrap_empty_mode_creates_scaffold_without_files () =
   with_temp_dir "startup-empty-mode" (fun dir ->

@@ -155,16 +155,16 @@ let copy_missing_prompt_seed ~src_config_root ~dst_config_root =
 
 let config_bootstrap_mode () =
   match Sys.getenv_opt "MASC_CONFIG_BOOTSTRAP" |> Env_config_core.trim_opt with
+  | None | Some ("auto" | "AUTO") -> `Auto
   | Some ("empty" | "EMPTY") -> `Empty
   | Some ("skip" | "SKIP") -> `Skip
-  | None -> `Auto
   | Some raw ->
     (* A misspelled mode must not silently seed a config root: refuse to
        bootstrap (the [Skip] arm) and say so, instead of reading a typo
        like [emptyy] as [Auto]. *)
     Log.Server.error
-      "MASC_CONFIG_BOOTSTRAP=%S is not a known bootstrap mode (empty|skip); \
-       refusing to seed the config root"
+      "MASC_CONFIG_BOOTSTRAP=%S is not a known bootstrap mode \
+       (auto|empty|skip); refusing to seed the config root"
       raw;
     `Skip
 ;;

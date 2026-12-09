@@ -2185,7 +2185,7 @@ max_reply_bytes = 4096
                  [ ( "sources"
                    , `List
                        [ `Assoc
-                           [ "id", `String "s1"
+                           [ "source_id", `String "s1"
                            ; "kind", `String "fusion_run"
                            ; "run_id", `String fusion_run_id
                            ]

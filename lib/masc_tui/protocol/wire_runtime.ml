@@ -10,7 +10,7 @@ let runtime_config_raw_path = "/api/v1/runtime/config/raw"
 let runtime_config_raw_read_path = Runtime_config_raw_graphql_query.get_path
 let runtime_assignment_path = "/api/v1/runtime/config/assignment"
 let runtime_routing_path = "/api/v1/runtime/config/routing"
-let setup_inventory_path = "/api/v1/setup/inventory"
+let setup_inventory_read_path = Setup_inventory_graphql_query.get_path
 let setup_credential_path = "/api/v1/setup/credential"
 type setup_login_owner = Setup_login_person | Setup_login_operator
 
@@ -4917,47 +4917,64 @@ type setup_inventory = {
   account_emails : setup_account_email list;
 }
 
-let decode_setup_integration json =
-  let* id = required_nonblank_string json "id" in
-  let* display_name = required_nonblank_string json "display_name" in
-  let* protocol = optional_nonblank_string json "protocol" in
-  let* origin = required_nonblank_string json "origin" in
-  let* setup_support = required_nonblank_string json "setup_support" in
-  let* enabled =
-    match optional_bool_field json "enabled" with
-    | Ok (Some b) -> Ok b
-    | Ok None -> Ok true
-    | Error _ as err -> err
-  in
-  let* credential_kind = optional_nonblank_string json "credential_kind" in
-  let* configured_runtime_ids =
-    optional_string_list json "configured_runtime_ids"
+(* The strings below are the words the TUI's [setup_integration] has always
+   carried; [classify_setup_support] reads [setup_support] back. *)
+let setup_support_word = function
+  | Setup_inventory_graphql_t.EXISTING_BINDING -> "existing_binding"
+  | Setup_inventory_graphql_t.NEW_CONNECTION -> "new_connection"
+  | Setup_inventory_graphql_t.UNSUPPORTED -> "unsupported"
+
+let setup_origin_word = function
+  | Setup_inventory_graphql_t.RUNTIME_CONFIG -> "runtime_config"
+  | Setup_inventory_graphql_t.AGENT_CORE_CATALOG -> "agent_core_catalog"
+  | Setup_inventory_graphql_t.MASC_INTEGRATION -> "masc_integration"
+
+let setup_credential_kind_word = function
+  | Setup_inventory_graphql_t.ENV -> "env"
+  | Setup_inventory_graphql_t.FILE -> "file"
+  | Setup_inventory_graphql_t.INLINE -> "inline"
+  | Setup_inventory_graphql_t.NONE -> "none"
+
+let require_nonblank_setup_field field s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then
+    Error (Printf.sprintf "setup inventory %s must not be blank" field)
+  else Ok trimmed
+
+(* [enabled] is declared for a provider in the runtime config only. An
+   integration the config does not declare is offered as enabled. *)
+let decode_setup_integration (row : Setup_inventory_graphql_t.setup_integration)
+    =
+  let* id = require_nonblank_setup_field "id" row.id in
+  let* display_name =
+    require_nonblank_setup_field "displayName" row.display_name
   in
   Ok
     {
       id;
       display_name;
-      protocol;
-      origin;
-      setup_support;
-      enabled;
-      credential_kind;
-      configured_runtime_ids;
+      protocol = nonblank_opt_str row.protocol;
+      origin = setup_origin_word row.origin;
+      setup_support = setup_support_word row.setup_support;
+      enabled = Option.value row.enabled ~default:true;
+      credential_kind =
+        Option.map setup_credential_kind_word row.credential_kind;
+      configured_runtime_ids = row.configured_runtime_ids;
     }
 
-let decode_setup_account_email json =
-  let* integration_id = required_nonblank_string json "integration_id" in
-  let* state = required_nonblank_string json "state" in
+let decode_setup_account_email
+    (row : Setup_inventory_graphql_t.setup_account_email) =
+  let* integration_id =
+    require_nonblank_setup_field "integrationId" row.integration_id
+  in
   let* account =
-    match state with
-    | "read" ->
-        let* email = required_nonblank_string json "email" in
-        let* plan = optional_string_list json "plan" in
-        Ok (Account_read { email; plan })
-    | "not_read" ->
-        let* cause = required_nonblank_string json "cause" in
+    match row.account with
+    | Setup_inventory_graphql_t.SetupAccountRead read ->
+        let* email = require_nonblank_setup_field "email" read.email in
+        Ok (Account_read { email; plan = read.plan })
+    | Setup_inventory_graphql_t.SetupAccountNotRead not_read ->
+        let* cause = require_nonblank_setup_field "cause" not_read.cause in
         Ok (Account_not_read { cause })
-    | other -> Error (Printf.sprintf "unknown account_emails state %S" other)
   in
   Ok { integration_id; account }
 
@@ -4966,15 +4983,35 @@ let setup_account_line = function
   | Account_not_read { cause } -> "? " ^ cause
 
 let decode_setup_inventory json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* default_runtime_id = optional_nonblank_string body "default_runtime_id" in
-  let* items = optional_list_field body "integrations" in
-  let* integrations = decode_list "integrations" decode_setup_integration items in
-  let* account_items = optional_list_field body "account_emails" in
-  let* account_emails =
-    decode_list "account_emails" decode_setup_account_email account_items
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Setup_inventory_graphql_t.query_root) =
+    try
+      Ok
+        (Setup_inventory_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("setupInventory GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("setupInventory GraphQL JSON error: " ^ msg)
   in
-  Ok { default_runtime_id; integrations; account_emails }
+  let inventory = root.Setup_inventory_graphql_t.setup_inventory in
+  let* integrations =
+    decode_list "integrations" decode_setup_integration
+      inventory.Setup_inventory_graphql_t.integrations
+  in
+  let* account_emails =
+    decode_list "accountEmails" decode_setup_account_email
+      inventory.Setup_inventory_graphql_t.account_emails
+  in
+  Ok
+    {
+      default_runtime_id =
+        nonblank_opt_str
+          inventory.Setup_inventory_graphql_t.default_runtime_id;
+      integrations;
+      account_emails;
+    }
 
 type setup_login_receipt = {
   login_id : string;

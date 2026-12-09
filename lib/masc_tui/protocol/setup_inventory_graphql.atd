@@ -1,0 +1,70 @@
+(* TUI read model for GraphQL [Query.setupInventory].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [setup_inventory_graphql_query.ml] and
+   [setup_inventory_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type setup_support = [
+  | EXISTING_BINDING <json name="EXISTING_BINDING">
+  | NEW_CONNECTION <json name="NEW_CONNECTION">
+  | UNSUPPORTED <json name="UNSUPPORTED">
+] <ocaml repr="classic">
+
+type setup_integration_origin = [
+  | RUNTIME_CONFIG <json name="RUNTIME_CONFIG">
+  | AGENT_CORE_CATALOG <json name="AGENT_CORE_CATALOG">
+  | MASC_INTEGRATION <json name="MASC_INTEGRATION">
+] <ocaml repr="classic">
+
+type setup_credential_kind = [
+  | ENV <json name="ENV">
+  | FILE <json name="FILE">
+  | INLINE <json name="INLINE">
+  | NONE <json name="NONE">
+] <ocaml repr="classic">
+
+type setup_integration = {
+  id : string;
+  display_name <json name="displayName"> : string;
+  protocol : string nullable;
+  origin : setup_integration_origin;
+  setup_support <json name="setupSupport"> : setup_support;
+  enabled : bool nullable;
+  credential_kind <json name="credentialKind"> : setup_credential_kind nullable;
+  configured_runtime_ids <json name="configuredRuntimeIds"> : string list;
+}
+
+type setup_account_read = {
+  email : string;
+  plan : string list;
+}
+
+type setup_account_not_read = {
+  cause : string;
+}
+
+type setup_account_state = [
+  | SetupAccountRead <json name="SetupAccountRead"> of setup_account_read
+  | SetupAccountNotRead <json name="SetupAccountNotRead"> of setup_account_not_read
+] <ocaml repr="classic">
+
+type setup_account_email = {
+  integration_id <json name="integrationId"> : string;
+  account : setup_account_state;
+}
+
+type setup_inventory = {
+  default_runtime_id <json name="defaultRuntimeId"> : string nullable;
+  integrations : setup_integration list;
+  account_emails <json name="accountEmails"> : setup_account_email list;
+}
+
+type query_root = {
+  setup_inventory <json name="setupInventory"> : setup_inventory;
+}

@@ -7,11 +7,53 @@ let http_fields provider = match Runtime_adapter.http_protocol_metadata provider
 
 type setup_support = Existing_binding | New_connection | Unsupported
 
-let setup_support_json = function
-  | Existing_binding -> `String "existing_binding"
-  | New_connection -> `String "new_connection"
-  | Unsupported -> `String "unsupported"
+let setup_support_name = function
+  | Existing_binding -> "existing_binding"
+  | New_connection -> "new_connection"
+  | Unsupported -> "unsupported"
 ;;
+
+let setup_support_json support = `String (setup_support_name support)
+
+type integration_origin = Runtime_config | Agent_core_catalog | Masc_integration
+
+let integration_origin_name = function
+  | Runtime_config -> "runtime_config"
+  | Agent_core_catalog -> "agent_core_catalog"
+  | Masc_integration -> "masc_integration"
+;;
+
+type credential_kind = Credential_env | Credential_file | Credential_inline | Credential_none
+
+let credential_kind_of = function
+  | Some (Runtime_schema.Env _) -> Credential_env
+  | Some (Runtime_schema.File _) -> Credential_file
+  | Some (Runtime_schema.Inline _) -> Credential_inline
+  | None -> Credential_none
+;;
+
+let credential_kind_name = function
+  | Credential_env -> "env"
+  | Credential_file -> "file"
+  | Credential_inline -> "inline"
+  | Credential_none -> "none"
+;;
+
+(* One row of [integrations]. The typed fields are what a typed reader (the
+   GraphQL [setupInventory] field) selects; [detail] is the transport,
+   credential-location and prototype fields only the JSON projection sends. *)
+type integration =
+  { id : string
+  ; display_name : string
+  ; protocol : string option
+  ; origin : integration_origin
+  ; configured_runtime_ids : string list
+  ; setup_support : setup_support
+  ; verification_supported : bool
+  ; enabled : bool option
+  ; credential_kind : credential_kind option
+  ; detail : (string * Yojson.Safe.t) list
+  }
 
 let endpoint_fields endpoint =
   let uri = Uri.of_string endpoint in
@@ -24,25 +66,45 @@ let configured_runtime_ids (config : Runtime_schema.config) provider_id =
   config.bindings
   |> List.filter_map (fun (binding : Runtime_schema.binding) ->
     if String.equal binding.provider_id provider_id
-    then Some (`String (Runtime_schema.binding_key binding)) else None)
+    then Some (Runtime_schema.binding_key binding) else None)
 ;;
 
-let integration_json config ~id ~display_name ~protocol ~origin ~supported ~verification_supported fields =
+let make_integration config ~id ~display_name ~protocol ~origin ~supported ~verification_supported
+    ?enabled ?credential_kind detail =
   let configured = configured_runtime_ids config id in
   let setup_support =
     if not supported then Unsupported
     else if configured = [] then New_connection else Existing_binding
   in
+  { id
+  ; display_name
+  ; protocol
+  ; origin
+  ; configured_runtime_ids = configured
+  ; setup_support
+  ; verification_supported
+  ; enabled
+  ; credential_kind
+  ; detail
+  }
+;;
+
+let integration_to_json (row : integration) =
   `Assoc
-    ([ "id", `String id
-     ; "display_name", `String display_name
-     ; "protocol", (match protocol with Some value -> `String value | None -> `Null)
-     ; "origin", `String origin
-     ; "configured_runtime_ids", `List configured
-     ; "setup_support", setup_support_json setup_support
-     ; "verification_support", `String (if verification_supported then "response_tool" else "unsupported")
+    ([ "id", `String row.id
+     ; "display_name", `String row.display_name
+     ; "protocol", (match row.protocol with Some value -> `String value | None -> `Null)
+     ; "origin", `String (integration_origin_name row.origin)
+     ; "configured_runtime_ids", `List (List.map (fun id -> `String id) row.configured_runtime_ids)
+     ; "setup_support", setup_support_json row.setup_support
+     ; "verification_support", `String (if row.verification_supported then "response_tool" else "unsupported")
      ; "account_availability_verified", `Bool false
-     ] @ fields)
+     ]
+     @ (match row.credential_kind with
+        | Some kind -> [ "credential_kind", `String (credential_kind_name kind) ]
+        | None -> [])
+     @ (match row.enabled with Some enabled -> [ "enabled", `Bool enabled ] | None -> [])
+     @ row.detail)
 ;;
 
 let protocol_of_catalog_kind = function
@@ -52,14 +114,15 @@ let protocol_of_catalog_kind = function
   | Gemini -> Some "gemini-http"
 ;;
 
-let credential_fields ~include_credential_references = function
-  | Some (Runtime_schema.Env name) ->
-    [ "credential_kind", `String "env"; "api_key_env", `String name ]
+let credential_detail_fields ~include_credential_references = function
+  | Some (Runtime_schema.Env name) -> [ "api_key_env", `String name ]
   | Some (Runtime_schema.File path) ->
-    [ "credential_kind", `String "file" ]
-    @ (if include_credential_references then [ "credential_file", `String path ] else [])
-  | Some (Runtime_schema.Inline _) -> [ "credential_kind", `String "inline" ]
-  | None -> [ "credential_kind", `String "none" ]
+    if include_credential_references then [ "credential_file", `String path ] else []
+  | Some (Runtime_schema.Inline _) | None -> []
+
+let credential_fields ~include_credential_references credentials =
+  ("credential_kind", `String (credential_kind_name (credential_kind_of credentials)))
+  :: credential_detail_fields ~include_credential_references credentials
 
 let account_fields ~include_credential_references account_home =
   ["account_configured", `Bool (Option.is_some account_home)]
@@ -67,7 +130,7 @@ let account_fields ~include_credential_references account_home =
      | Some home when include_credential_references -> ["account_home", `String home]
      | Some _ | None -> [])
 
-let integrations_json ~include_credential_references (config : Runtime_schema.config) =
+let integrations ~include_credential_references (config : Runtime_schema.config) =
   let catalog = Catalog_binding.all () in
   let configured =
     List.map (fun (provider : Runtime_schema.provider) ->
@@ -80,11 +143,12 @@ let integrations_json ~include_credential_references (config : Runtime_schema.co
         | Runtime_schema.Http endpoint -> endpoint_fields endpoint
         | Cli command -> [ "command", `String command ]
       in
-      let credential = credential_fields ~include_credential_references provider.credentials in
-      integration_json config ~id:provider.id ~display_name:provider.display_name
-        ~protocol:(Some provider.protocol) ~origin:"runtime_config" ~supported
-        ~verification_supported:true
-        (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider @ [ "enabled", `Bool provider.enabled ])) config.providers
+      let credential = credential_detail_fields ~include_credential_references provider.credentials in
+      make_integration config ~id:provider.id ~display_name:provider.display_name
+        ~protocol:(Some provider.protocol) ~origin:Runtime_config ~supported
+        ~verification_supported:true ~enabled:provider.enabled
+        ~credential_kind:(credential_kind_of provider.credentials)
+        (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
   in
   let declared id =
     List.exists (fun (provider : Runtime_schema.provider) -> String.equal provider.id id)
@@ -105,8 +169,8 @@ let integrations_json ~include_credential_references (config : Runtime_schema.co
            | Some capabilities -> capabilities.task)
       in
       let supported = protocol <> None && task = None in
-      Some (integration_json config ~id:entry.id ~display_name:entry.id ~protocol
-        ~origin:"agent_core_catalog" ~supported ~verification_supported:supported
+      Some (make_integration config ~id:entry.id ~display_name:entry.id ~protocol
+        ~origin:Agent_core_catalog ~supported ~verification_supported:supported
         (endpoint_fields entry.base_url
          @ [ "request_path", `String entry.request_path
            ; "requires_api_key", `Bool entry.requires_api_key
@@ -130,11 +194,15 @@ let integrations_json ~include_credential_references (config : Runtime_schema.co
     |> List.filter_map (fun (id, display_name, protocol, command, supported) ->
       if declared id || List.exists (fun (entry : Catalog_binding.t) -> entry.id = id) catalog
       then None else
-      Some (integration_json config ~id ~display_name ~protocol:(Some protocol)
-        ~origin:"masc_integration" ~supported ~verification_supported:supported
+      Some (make_integration config ~id ~display_name ~protocol:(Some protocol)
+        ~origin:Masc_integration ~supported ~verification_supported:supported
         (match command with None -> [] | Some command -> [ "command", `String command ])))
   in
-  `List (configured @ prototypes @ clients)
+  configured @ prototypes @ clients
+;;
+
+let integrations_json ~include_credential_references (config : Runtime_schema.config) =
+  `List (List.map integration_to_json (integrations ~include_credential_references config))
 ;;
 
 (* Reuse the runtime's selected credential location, never a display name or

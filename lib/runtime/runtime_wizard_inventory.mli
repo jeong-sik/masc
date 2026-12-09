@@ -24,6 +24,37 @@ val to_json : ?include_credential_references:bool -> Runtime_schema.config -> Yo
     file references, never secret values, so new model bindings can preserve
     protected credentials. HTTP callers leave it false. *)
 
+type setup_support = Existing_binding | New_connection | Unsupported
+(** [New_connection] and [Existing_binding] are the supported integrations:
+    one with a binding already declared is [Existing_binding]. *)
+
+type integration_origin = Runtime_config | Agent_core_catalog | Masc_integration
+
+type credential_kind = Credential_env | Credential_file | Credential_inline | Credential_none
+
+(** One row of [integrations] in {!to_json}. [enabled] and [credential_kind] are
+    declared only for a provider in [Runtime_config]; the catalog prototypes and
+    named integrations carry neither. [detail] is the transport, credential
+    location and prototype fields that only the JSON projection sends. *)
+type integration =
+  { id : string
+  ; display_name : string
+  ; protocol : string option
+  ; origin : integration_origin
+  ; configured_runtime_ids : string list
+  ; setup_support : setup_support
+  ; verification_supported : bool
+  ; enabled : bool option
+  ; credential_kind : credential_kind option
+  ; detail : (string * Yojson.Safe.t) list
+  }
+
+val integrations
+  :  include_credential_references:bool
+  -> Runtime_schema.config
+  -> integration list
+(** The rows [to_json] projects as [integrations], in the same order. *)
+
 val binding_for_provider
   :  Runtime_schema.config
   -> Runtime_schema.provider

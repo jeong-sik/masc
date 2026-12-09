@@ -473,6 +473,9 @@ Exact lane  확인된 계정 없음 e
   - 앞의 것은 built-in lane 만 싣고, 남은 run 을 모두 합쳐 읽는다. Add-on 의 Exact lane 은 뒤의 것에만 있다.
   - 지금 탭은 이미 응답 셋을 합친다(D11). lane 목록 하나를 위해 읽기를 둘 늘리면, 신선도 계산과 실패 처리도 같이 늘어난다.
 - Exact lane 의 run 이 지금 도는지는 이 결정에 넣지 않는다. 일함(D2·D3)은 Keeper 턴만 센다.
+  - run 목록(`GET /api/v1/dashboard/exact-lane-runs`)은 `limit`·`before_started_at`·`before_run_id`·`lane`·`run_kind` 만 받는다. 상태로 거르지 못한다.
+  - 최근 run 한 쪽을 읽어 도는 것만 고르면 오래 도는 run 이 쪽 밖으로 밀린다. 그러면 Librarian 이 도는데도 목록이 빈다.
+  - 넣으려면 서버가 도는 run 만 내주는 읽기를 먼저 더한다. 그 층은 따로 연다.
 
 ## 4. 열린 질문
 

@@ -8,6 +8,7 @@ import {
   humanRuntimeLabel,
   keeperRuntimeIds,
   parseOfficialClient,
+  poolState,
   poolView,
   runtimeStanding,
   splitStandings,
@@ -482,5 +483,22 @@ describe('requests running now', () => {
     expect(view.busy.map((r) => r.pool)).toEqual(['pool:waiting', 'pool:busy', 'pool:unread'])
     expect(view.idle.map((r) => r.pool)).toEqual(['pool:idle-a', 'pool:idle-b'])
     expect(view.busy.length + view.idle.length).toBe(view.rows.length)
+  })
+
+  it('calls a pool running while a request runs in it, even with a queue behind it', () => {
+    const states = poolView([
+      pool('pool:full', { max_slots: 2, active: 2, available: 0, queue_length: 3 }),
+      pool('pool:one', { max_slots: 4, active: 1, available: 3, queue_length: 0 }),
+      pool('pool:waiting', { max_slots: 2, active: 0, available: 2, queue_length: 1 }),
+      pool('pool:idle', { max_slots: 4, active: 0, available: 4, queue_length: 0 }),
+      pool('pool:unread', null),
+    ]).rows.map((row) => [row.pool, poolState(row)])
+    expect(states).toEqual([
+      ['pool:full', 'running'],
+      ['pool:waiting', 'queued'],
+      ['pool:one', 'running'],
+      ['pool:idle', 'idle'],
+      ['pool:unread', 'unread'],
+    ])
   })
 })

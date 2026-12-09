@@ -66,7 +66,6 @@ describe('Quotas overview tabs', () => {
       <${QuotasNowOverview}
         resolved=${resolved(pools)}
         accounts=${{ kind: 'loading' }}
-        accountsRefreshNote=${null}
         metrics=${{ kind: 'loading' }}
         nowUnix=${NOW}
         onInspect=${() => {}}
@@ -85,6 +84,16 @@ describe('Quotas overview tabs', () => {
     act(() => toggle.click())
     expect(shown()).toEqual(['qo-pool-pool:d', 'qo-pool-pool:b', 'qo-pool-pool:a', 'qo-pool-pool:c'])
     expect(toggle.textContent?.trim()).toBe('접기')
+  })
+
+  it('marks each pool row with what it does, and only a running row carries the turning ring', () => {
+    drawPools([pool('pool:a', 0, 0), pool('pool:b', 2, 1), pool('pool:d', 0, 1)])
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="qo-pools-idle"]')!.click())
+
+    const state = (name: string) => host.querySelector(`[data-testid="qo-pool-${name}"]`)?.getAttribute('data-state')
+    expect([state('pool:b'), state('pool:d'), state('pool:a')]).toEqual(['running', 'queued', 'idle'])
+    expect(host.querySelectorAll('.qo-live-dot')).toHaveLength(1)
+    expect(host.querySelector('[data-testid="qo-pool-pool:b"] .qo-live-dot')).not.toBeNull()
   })
 
   it('says nothing runs when every pool is idle and keeps them one press away', () => {
@@ -190,7 +199,6 @@ describe('Quotas overview tabs', () => {
           <${QuotasLimitsOverview}
             resolved=${resolved([], runtimes)}
             accounts=${{ kind: 'ready', data: enriched }}
-            accountsRefreshNote=${null}
             accountEmails=${emails}
             metrics=${{ kind: 'ready', data: metrics }}
             keeperCosts=${keeperCosts}
@@ -201,7 +209,6 @@ describe('Quotas overview tabs', () => {
           <${QuotasUsageOverview}
             resolved=${resolved([], runtimes)}
             accounts=${{ kind: 'ready', data: enriched }}
-            accountsRefreshNote=${null}
             accountEmails=${emails}
             metrics=${{ kind: 'ready', data: metrics }}
             keeperCosts=${keeperCosts}
@@ -297,7 +304,6 @@ describe('Quotas overview tabs', () => {
         <${QuotasUsageOverview}
           resolved=${resolved([], runtimes)}
           accounts=${{ kind: 'ready', data: enriched }}
-          accountsRefreshNote=${null}
           metrics=${{ kind: 'ready', data: metrics }}
           keeperCosts=${null}
           keeperCostsError="HTTP 503"

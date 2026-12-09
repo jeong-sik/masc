@@ -12,11 +12,39 @@
     in a group's seat is refused when a cable uses a port a Keeper does not
     have, and taken when every port fits.
 
+    One thing the parser cannot see is refused here. A gate, a filter or an
+    insert scope calls a module by a bare name of one kind: a group's slug, a
+    Keeper's name, a goal id, a tool name. When the occupant has no name of
+    that kind, such a place would keep the seat's name, the patch would still
+    parse, and the cable would wait on a module that is not there. The
+    reseat is refused and the places are named.
+
     @stability Evolving *)
+
+(** A place that calls a module by a bare name. *)
+type place =
+  | Cable_gate of string  (** By cable id. *)
+  | Cable_filter of string
+  | Gate_utility of Patchbay_first_class.slug
+  | Switch_branch of
+      { utility : Patchbay_first_class.slug
+      ; branch : string
+      }
+  | Insert_scope of string  (** By insert id. *)
+  | Insert_gate of string
+
+val place_to_string : place -> string
 
 type refusal =
   | Seat_not_on_patch of Patchbay_first_class.module_addr
       (** Nothing in the patch names the seat. *)
+  | Seat_named_where_occupant_cannot_go of
+      { seat : Patchbay_first_class.module_addr
+      ; occupant : Patchbay_first_class.module_addr
+      ; places : place list
+      }
+      (** [places] call the seat by a bare name, and the occupant has no name
+          of that kind to put there. *)
   | Result_not_a_patch of string
       (** {!Patchbay_toml.parse_toml} refuses the document after the change. *)
 

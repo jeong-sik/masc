@@ -112,10 +112,10 @@ let test_group_takes_a_group_seat_and_its_gates () =
 
 let test_keeper_takes_a_group_seat_when_every_port_fits () =
   (* A group that only hands on verdicts can be one Keeper: a Keeper has
-     out.verdict_approved. Its gate still names a group, and stays. *)
+     out.verdict_approved. A gate on another group is not about the seat. *)
   let doc =
     patch_of
-      (cable ~gate:"group_has_idle:workers" "approved"
+      (cable ~gate:"group_has_idle:reviewers" "approved"
          "group:workers.out.verdict_approved" "keeper:coordinator.in.inbox")
   in
   let next = reseated ~seat:"group:workers" ~occupant:"keeper:bob" doc in
@@ -123,7 +123,67 @@ let test_keeper_takes_a_group_seat_when_every_port_fits () =
     "the Keeper sends the verdict"
     [ ("keeper:bob.out.verdict_approved", "keeper:coordinator.in.inbox") ]
     (ends next);
-  check_has "the gate keeps the group it named" "group_has_idle:workers" next
+  check_has "the gate on the other group is kept" "group_has_idle:reviewers" next
+
+let places_left ~seat ~occupant doc =
+  match Patchbay_reseat.reseat ~seat:(addr seat) ~occupant:(addr occupant) doc with
+  | Error
+      (Patchbay_reseat.Seat_named_where_occupant_cannot_go
+         { seat = named; occupant = put; places }) ->
+      Alcotest.(check string) "names the seat" seat (FC.module_addr_to_string named);
+      Alcotest.(check string) "names the occupant" occupant (FC.module_addr_to_string put);
+      List.map Patchbay_reseat.place_to_string places
+  | Error (Patchbay_reseat.Seat_not_on_patch _) ->
+      Alcotest.fail "the seat is on the patch: a gate or a filter names it"
+  | Error (Patchbay_reseat.Result_not_a_patch reason) -> Alcotest.fail reason
+  | Ok next ->
+      Alcotest.failf "the seat's name was left behind:\n%s" (text next)
+
+let test_seat_name_is_not_left_in_a_gate_or_a_filter () =
+  (* Every port fits a Keeper, and the patch would parse. The gates would go
+     on naming a group that is only a seat, and never open. *)
+  let doc =
+    patch_of
+      ("\n[[utilities]]\nid = \"free-hands\"\nkind = \"gate\"\n\
+        gate = \"group_has_idle:workers\"\n"
+      ^ cable "submitted" "domain:tasks.out.task_submitted" "utility:free-hands.in.trigger"
+      ^ cable "wake" "utility:free-hands.out.fire" "keeper:coordinator.in.inbox"
+      ^ cable ~gate:"group_has_idle:workers" "approved"
+          "group:workers.out.verdict_approved" "keeper:coordinator.in.inbox")
+  in
+  Alcotest.(check (list string))
+    "the gate utility and the cable gate are named"
+    [ "the gate utility free-hands"; "the gate of cable approved" ]
+    (places_left ~seat:"group:workers" ~occupant:"keeper:bob" doc);
+  (* The seat is named by a gate alone: it is on the patch all the same. *)
+  let gate_only =
+    patch_of
+      (cable ~gate:"group_has_idle:workers" "submitted"
+         "domain:tasks.out.task_submitted" "keeper:coordinator.in.inbox")
+  in
+  Alcotest.(check (list string))
+    "a seat only a gate names"
+    [ "the gate of cable submitted" ]
+    (places_left ~seat:"group:workers" ~occupant:"keeper:bob" gate_only);
+  (* A filter names a tool the same way. *)
+  let filtered =
+    patch_of
+      (cable ~when_:"tool:masc_transition" "moved"
+         "keeper:coordinator.out.turn_closed" "keeper:reader.in.inbox")
+  in
+  Alcotest.(check (list string))
+    "a filter that names the seat"
+    [ "the filter of cable moved" ]
+    (places_left ~seat:"tool:masc_transition" ~occupant:"keeper:bob" filtered);
+  Alcotest.(check string)
+    "said in words"
+    "keeper:bob cannot be put where this patch names group:workers: the gate of cable submitted"
+    (match
+       Patchbay_reseat.reseat ~seat:(addr "group:workers")
+         ~occupant:(addr "keeper:bob") gate_only
+     with
+     | Error refusal -> Patchbay_reseat.refusal_to_string refusal
+     | Ok _ -> "seated")
 
 let test_seat_is_refused_when_a_port_does_not_fit () =
   let doc = patch_of make_and_review in
@@ -137,6 +197,8 @@ let test_seat_is_refused_when_a_port_does_not_fit () =
         (String.length reason > 0)
   | Error (Patchbay_reseat.Seat_not_on_patch _) ->
       Alcotest.fail "the seat is on the patch"
+  | Error (Patchbay_reseat.Seat_named_where_occupant_cannot_go _) ->
+      Alcotest.fail "no gate or filter names the seat"
   | Ok _ -> Alcotest.fail "a group has no in.inbox and was seated"
 
 let test_seat_not_on_the_patch () =
@@ -151,6 +213,8 @@ let test_seat_not_on_the_patch () =
         "says so in words" "nothing in this patch names keeper:nobody"
         (Patchbay_reseat.refusal_to_string (Patchbay_reseat.Seat_not_on_patch seat))
   | Error (Patchbay_reseat.Result_not_a_patch reason) -> Alcotest.fail reason
+  | Error (Patchbay_reseat.Seat_named_where_occupant_cannot_go _) ->
+      Alcotest.fail "nothing names the seat"
   | Ok _ -> Alcotest.fail "a seat the patch does not name was filled"
 
 let test_same_module_changes_nothing () =
@@ -199,6 +263,9 @@ let () =
             `Quick test_group_takes_a_group_seat_and_its_gates
         ; Alcotest.test_case "a Keeper takes a group's seat when every port fits"
             `Quick test_keeper_takes_a_group_seat_when_every_port_fits
+        ; Alcotest.test_case
+            "a seat's name is not left behind in a gate or a filter" `Quick
+            test_seat_name_is_not_left_in_a_gate_or_a_filter
         ; Alcotest.test_case "a seat is refused when a port does not fit" `Quick
             test_seat_is_refused_when_a_port_does_not_fit
         ; Alcotest.test_case "a seat the patch does not name" `Quick

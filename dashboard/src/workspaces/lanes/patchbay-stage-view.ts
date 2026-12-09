@@ -7,21 +7,9 @@
  * from the answer, so this file holds no copy of the layout rules.
  */
 
-import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { html } from '../../lib/html'
-import {
-  shortJackLabel,
-  shortPortLabel,
-  type PatchbayGroup,
-  type PatchbayGroupMember,
-  type PatchbayPatch,
-} from './patchbay-model'
-import {
-  KeeperNowCard,
-  keeperCardFacts,
-  type InboundCables,
-  type KeeperNowIndex,
-} from './patchbay-keeper-card'
+import { shortJackLabel, shortPortLabel, type PatchbayPatch } from './patchbay-model'
 import type { DockAnswer, DockTemplate } from './patchbay-dock'
 import { PatchbayDockQuestions } from './patchbay-dock-questions'
 import {
@@ -33,8 +21,17 @@ import {
   type DropPlace,
 } from './patchbay-stage-docking'
 import { useStageDrag } from './patchbay-stage-drag'
+import {
+  openMemberOn,
+  openOnOwnCard,
+  StageCardKeeper,
+  StageCardMembers,
+  StageKeeperTitle,
+  type StageRoster,
+} from './patchbay-stage-keepers'
 import { STAGE_FLOOR_ROOM_PX, STAGE_ROW_GAP_PX, useStageGeometry } from './patchbay-stage-geometry'
 import type { PatchbayTransport } from './patchbay-relay'
+import { StageCardReseat, useStageReseat, type SeatOccupant } from './patchbay-stage-reseat'
 import { useStageReading } from './patchbay-stage-reading'
 import {
   buildStageModel,
@@ -47,28 +44,6 @@ import {
   type StageSocket,
 } from './patchbay-stage-model'
 import './patchbay-stage.css'
-
-/** Who the Keepers on the stages are, as the rack lists them. The maps are
- *  keyed by module address, the way the rack keys its own cards, so this view
- *  builds no address. The open card is the rack's: the shelf and the stages
- *  show the same Keeper's card. */
-export interface StageRoster {
-  /** The group behind each group card. */
-  readonly groups: ReadonlyMap<string, PatchbayGroup>
-  /** The group and member behind each Keeper card. A Keeper in no group is
-   *  not here: the rack knows no turn status for it. */
-  readonly keepers: ReadonlyMap<string, { readonly group: PatchbayGroup; readonly member: PatchbayGroupMember }>
-  readonly keeperNow: KeeperNowIndex | null | undefined
-  /** `<group id>:<name>` of the member whose card is open. */
-  readonly openKeeperKey: string | null
-  readonly onToggleKeeper: (key: string) => void
-  /** The cables of the patch on the rack that end at a group, by the group's address. */
-  readonly inboundFor: (groupAddress: string) => InboundCables
-  readonly groupAddressOf: (group: PatchbayGroup) => string
-  /** The rack's key of a member's status card: what `openKeeperKey` holds. */
-  readonly memberKeyOf: (group: PatchbayGroup, member: PatchbayGroupMember) => string
-  readonly onOpenLane?: (laneId: string) => void
-}
 
 export interface PatchbayStageViewProps {
   /** The patch on the rack, as the reader has edited it. */
@@ -90,6 +65,12 @@ export interface PatchbayStageViewProps {
   readonly onDocked?: (patch: PatchbayPatch, what: string) => void
   /** With it absent the cards name their modules and show no Keeper. */
   readonly roster?: StageRoster
+  /** Asks the server to put another module in a card's seat. */
+  readonly reseat?: PatchbayTransport['reseat']
+  /** The Keepers and groups the rack knows: who can take a Keeper's or a
+   *  group's seat. A Keeper or group card that is none of them is an empty
+   *  seat. With it absent no seat is offered. */
+  readonly seatOccupants?: readonly SeatOccupant[]
 }
 
 /** The modules a reader can put on the rack, in the order the drawer lists
@@ -255,10 +236,32 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     )
     card?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [arrived, content, signature])
+  // ── Another module in a card's seat ─────────────────────────────
+  const reseating = useStageReseat({
+    patch: props.patch,
+    enabled: canConnect,
+    reseat: props.reseat,
+    onReseated:
+      onDocked === undefined
+        ? undefined
+        : (patch, seat, occupant) => {
+            setArrived({ patchId: patch.id, address: occupant.address })
+            onDocked(patch, `자리를 바꿨습니다: ${cardTitle(seat)} → ${occupant.label}`)
+          },
+  })
+  const seatOccupants = props.seatOccupants
+  // Closing the form by hand puts the focus back on the button that opened it.
+  const reseatButtons = useRef(new Map<string, HTMLButtonElement>())
+  const closeReseat = () => {
+    const seat = reseating.open?.seat
+    reseating.cancel()
+    if (seat !== undefined) reseatButtons.current.get(seat)?.focus()
+  }
   const pickUp = (carried: Carried) => {
     if (!canConnect || model === null) return
     setDrawerOpen(false)
     setArrived(null)
+    reseating.cancel()
     docking.pickUp(carried, carried.kind === 'cable' ? cablePlaces(model) : modulePlaces(model))
   }
   // A press that moves carries the thing to where the pointer is let go.
@@ -295,29 +298,9 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   `
 
   // The Keeper whose status card is open has a card of its own on the stages.
-  const openOnOwnCard =
+  const ownCardOpen =
     props.roster !== undefined
-    && (model?.columns ?? []).some((column) =>
-      column.cards.some((card) => {
-        const seated = props.roster?.keepers.get(card.address)
-        return seated !== undefined && props.roster?.memberKeyOf(seated.group, seated.member) === props.roster?.openKeeperKey
-      }),
-    )
-  /** The member whose status card is open under this card: the Keeper itself
-   *  on its own card, or one of a group's who has no card of its own. The
-   *  status card is shown in one place. */
-  const openMemberOn = (
-    roster: StageRoster,
-    group: PatchbayGroup | null,
-    seated: { readonly group: PatchbayGroup; readonly member: PatchbayGroupMember } | null,
-  ) => {
-    if (seated !== null) {
-      return roster.memberKeyOf(seated.group, seated.member) === roster.openKeeperKey ? seated : null
-    }
-    if (group === null || openOnOwnCard) return null
-    const member = group.members.find((m) => roster.memberKeyOf(group, m) === roster.openKeeperKey)
-    return member === undefined ? null : { group, member }
-  }
+    && openOnOwnCard(props.roster, (model?.columns ?? []).flatMap((column) => column.cards.map((card) => card.address)))
 
   const renderCard = (card: StageCard) => {
     const name = stageCardName(card, props.groupNameById, utilities)
@@ -334,7 +317,12 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     const roster = props.roster
     const group = roster?.groups.get(card.address) ?? null
     const seated = roster?.keepers.get(card.address) ?? null
-    const openHere = roster === undefined ? null : openMemberOn(roster, group, seated)
+    const openHere = roster === undefined ? null : openMemberOn(roster, group, seated, ownCardOpen)
+    // A Keeper's or a group's seat takes one of the Keepers and groups the rack knows.
+    const takesSeat = seatOccupants !== undefined && (card.kind === 'KEEPER' || card.kind === 'GROUP')
+    const emptySeat = takesSeat && !seatOccupants.some((occupant) => occupant.address === card.address)
+    const others = takesSeat ? seatOccupants.filter((occupant) => occupant.address !== card.address) : []
+    const reseatHere = reseating.open !== null && reseating.open.seat === card.address ? reseating.open : null
     return html`
       <article
         key=${card.address}
@@ -358,23 +346,27 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
           <span className="pb-kicker">${kind}</span>
           <h3 className="pb-stage-title">
             ${roster !== undefined && seated !== null
-              ? html`
-                  <button
-                    type="button"
-                    className="pb-stage-title-btn"
-                    data-testid=${`pb-stage-keeper-${card.address}`}
-                    data-status=${seated.member.status.toLowerCase()}
-                    aria-expanded=${openHere !== null}
-                    title=${`${seated.member.name} · ${seated.member.status === 'BUSY' ? '작업 중' : '대기 중'} · 눌러서 자세히 봐요`}
-                    onClick=${() => roster.onToggleKeeper(roster.memberKeyOf(seated.group, seated.member))}
-                  >
-                    <span className="pb-dot" data-state=${seated.member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>
-                    ${name.title}
-                  </button>
-                `
+              ? html`<${StageKeeperTitle}
+                  roster=${roster}
+                  seated=${seated}
+                  open=${openHere !== null}
+                  address=${card.address}
+                  title=${name.title}
+                />`
               : name.title}
           </h3>
           ${name.sub !== null && html`<p className="pb-stage-sub mono">${name.sub}</p>`}
+          ${emptySeat && html`
+            <span
+              className="pb-stage-seat-note"
+              data-testid=${`pb-stage-seat-${card.address}`}
+              title=${reseating.available && others.length > 0
+                ? '읽어 온 Keeper·그룹 가운데 이 이름이 없습니다. 「바꾸기」로 실제 Keeper·그룹을 앉히세요'
+                : '읽어 온 Keeper·그룹 가운데 이 이름이 없습니다'}
+            >
+              빈 자리
+            </span>
+          `}
         </div>
         ${card.outSockets.length > 0 && html`
           <ul className="pb-stage-sockets pb-stage-sockets--out" aria-label="내보내는 포트">
@@ -382,41 +374,9 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
           </ul>
         `}
         ${roster !== undefined && group !== null && html`
-          <div className="pb-stage-members" aria-label=${`${name.title} 구성원`}>
-            ${group.members.length === 0
-              ? html`<span className="pb-empty-note">배정된 담당자 없음</span>`
-              : group.members.map((member) => {
-                  const key = roster.memberKeyOf(group, member)
-                  return html`
-                    <button
-                      type="button"
-                      key=${member.name}
-                      className="pb-member"
-                      data-status=${member.status.toLowerCase()}
-                      data-testid=${`pb-stage-member-${key}`}
-                      aria-expanded=${roster.openKeeperKey === key}
-                      title=${`${member.name} · ${member.status === 'BUSY' ? '작업 중' : '대기 중'} · 눌러서 자세히 봐요`}
-                      onClick=${() => roster.onToggleKeeper(key)}
-                    >
-                      <span className="pb-dot" data-state=${member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>
-                      <span className="pb-member-name">${member.name}</span>
-                    </button>
-                  `
-                })}
-          </div>
+          <${StageCardMembers} roster=${roster} group=${group} title=${name.title} />
         `}
-        ${roster !== undefined && openHere !== null && html`
-          <div className="pb-stage-keeper">
-            <${KeeperNowCard}
-              name=${openHere.member.name}
-              facts=${keeperCardFacts(openHere.member.name, roster.keeperNow)}
-              turn=${openHere.member.status}
-              inbound=${roster.inboundFor(roster.groupAddressOf(openHere.group))}
-              onOpenLane=${roster.onOpenLane}
-              onClose=${() => roster.onToggleKeeper(roster.memberKeyOf(openHere.group, openHere.member))}
-            />
-          </div>
-        `}
+        ${roster !== undefined && openHere !== null && html`<${StageCardKeeper} roster=${roster} open=${openHere} />`}
         ${canConnect && asked === null && html`
           <div className="pb-stage-card-actions">
             ${held === null && html`
@@ -440,6 +400,22 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               >
                 옮기기
               </button>
+              ${reseating.available && others.length > 0 && html`
+                <button
+                  type="button"
+                  className="pb-stage-link"
+                  data-testid=${`pb-stage-reseat-btn-${card.address}`}
+                  ref=${(el: HTMLButtonElement | null) => {
+                    if (el === null) reseatButtons.current.delete(card.address)
+                    else reseatButtons.current.set(card.address, el)
+                  }}
+                  aria-expanded=${reseatHere !== null}
+                  title="이 카드의 모듈을 다른 Keeper·그룹으로 바꿉니다. 케이블과 조건이 함께 따라갑니다"
+                  onClick=${() => (reseatHere !== null ? reseating.cancel() : reseating.begin(card.address))}
+                >
+                  바꾸기
+                </button>
+              `}
             `}
             ${held !== null && held.checks === null && carriedFrom && html`
               <span className="pb-stage-held-note">놓을 수 있는 자리를 읽는 중…</span>
@@ -459,6 +435,17 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               ${!takes.takes && html`<span className="pb-stage-held-note" data-testid=${`pb-stage-refusal-${card.address}`}>${takes.detail}</span>`}
             `}
           </div>
+        `}
+        ${asked === null && held === null && reseatHere !== null && html`
+          <${StageCardReseat}
+            seat=${card.address}
+            seatTitle=${name.title}
+            occupants=${others}
+            busy=${reseatHere.busy}
+            refusal=${reseatHere.refusal}
+            onSubmit=${reseating.submit}
+            onCancel=${closeReseat}
+          />
         `}
       </article>
     `

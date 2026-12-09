@@ -35,6 +35,7 @@ import patchbayPatchFragment, {
   type PatchbayRelayPatch_patch$key,
 } from '../../__generated__/PatchbayRelayPatch_patch.graphql'
 import type { PatchbayRelayQuery } from '../../__generated__/PatchbayRelayQuery.graphql'
+import type { PatchbayRelayReseatQuery } from '../../__generated__/PatchbayRelayReseatQuery.graphql'
 import type { PatchbayRelaySaveKeeperGroupMutation } from '../../__generated__/PatchbayRelaySaveKeeperGroupMutation.graphql'
 import type { PatchbayRelaySavePatchMutation } from '../../__generated__/PatchbayRelaySavePatchMutation.graphql'
 import type { PatchbayRelaySetKeeperGroupMutation } from '../../__generated__/PatchbayRelaySetKeeperGroupMutation.graphql'
@@ -161,6 +162,15 @@ export interface PatchbayTransport {
   /** Reads an unsaved document as a patch, laid out on its stages. Nothing is
    *  stored. A transport without it can show only what is already stored. */
   readonly viewDraft?: (id: string, toml: string, signal: AbortSignal) => Promise<Result<DraftViewOutcome, ApiError>>
+  /** Puts the module `occupant` in every place the unsaved document `draft`
+   *  names the module `seat`. Nothing is stored: the answer is the document
+   *  after the change, or why the server does not read it as a patch. */
+  readonly reseat?: (
+    draft: PatchbayDraftDocument,
+    seat: string,
+    occupant: string,
+    signal: AbortSignal,
+  ) => Promise<Result<DraftViewOutcome, ApiError>>
   /** Works out one drop on the unsaved document `draft`. Nothing is stored:
    *  a docked answer carries the document after the drop. `answers` are the
    *  answers to the questions an earlier call for the same drop came back with. */
@@ -281,9 +291,51 @@ const patchbayRelayPatchFragment = graphql`
   }
 `
 
+/** A `PatchbayDraftResult` as a query hands it over. */
+type DraftResultPayload =
+  | { readonly __typename: 'PatchbayDraftView'; readonly patch: PatchbayRelayPatch_patch$key }
+  | { readonly __typename: 'PatchValidationFailure'; readonly reason: string }
+  | { readonly __typename: '%other' }
+
+/** Reads a `PatchbayDraftResult`: the document as a patch, or why it is not
+ *  one. `field` names the query field in the error of a payload that cannot be read. */
+function draftViewOutcome(payload: DraftResultPayload, field: string): Result<DraftViewOutcome, ApiError> {
+  try {
+    switch (payload.__typename) {
+      case 'PatchbayDraftView':
+        return ok({
+          kind: 'viewed',
+          patch: mapPatch(readInlineData<PatchbayRelayPatch_patch$key>(patchbayPatchFragment, payload.patch)),
+        })
+      case 'PatchValidationFailure':
+        return ok({ kind: 'validation_failure', reason: payload.reason })
+      default:
+        return err(failClosedDecode(`Unknown PatchbayDraftResult: ${payload.__typename}`))
+    }
+  } catch (cause) {
+    return err(failClosedDecode(cause instanceof Error ? cause.message : `Invalid ${field} payload`, cause))
+  }
+}
+
 const patchbayRelayDraftQuery = graphql`
   query PatchbayRelayDraftQuery($patchId: String!, $toml: String!) {
     patchbayDraft(patchId: $patchId, toml: $toml) {
+      __typename
+      ... on PatchbayDraftView {
+        patch {
+          ...PatchbayRelayPatch_patch
+        }
+      }
+      ... on PatchValidationFailure {
+        reason
+      }
+    }
+  }
+`
+
+const patchbayRelayReseatQuery = graphql`
+  query PatchbayRelayReseatQuery($patchId: String!, $toml: String!, $seat: String!, $occupant: String!) {
+    patchbayReseat(patchId: $patchId, toml: $toml, seat: $seat, occupant: $occupant) {
       __typename
       ... on PatchbayDraftView {
         patch {
@@ -1060,22 +1112,17 @@ export const defaultPatchbayTransport: PatchbayTransport = {
       { signal, environment: getPatchbayEnvironment() },
     )
     if (!res.ok) return res
-    const payload = res.value.patchbayDraft
-    try {
-      switch (payload.__typename) {
-        case 'PatchbayDraftView':
-          return ok({
-            kind: 'viewed',
-            patch: mapPatch(readInlineData<PatchbayRelayPatch_patch$key>(patchbayPatchFragment, payload.patch)),
-          })
-        case 'PatchValidationFailure':
-          return ok({ kind: 'validation_failure', reason: payload.reason })
-        default:
-          return err(failClosedDecode(`Unknown PatchbayDraftResult: ${payload.__typename}`))
-      }
-    } catch (cause) {
-      return err(failClosedDecode(cause instanceof Error ? cause.message : 'Invalid patchbayDraft payload', cause))
-    }
+    return draftViewOutcome(res.value.patchbayDraft, 'patchbayDraft')
+  },
+
+  async reseat(draft, seat, occupant, signal) {
+    const res = await fetchRelayQuery<PatchbayRelayReseatQuery>(
+      patchbayRelayReseatQuery,
+      { patchId: draft.id, toml: draft.toml, seat, occupant },
+      { signal, environment: getPatchbayEnvironment() },
+    )
+    if (!res.ok) return res
+    return draftViewOutcome(res.value.patchbayReseat, 'patchbayReseat')
   },
 
   async dock(draft, subject, target, answers, signal) {

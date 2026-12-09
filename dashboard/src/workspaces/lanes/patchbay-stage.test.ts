@@ -16,7 +16,8 @@ import type { DockAnswer, DockOutcome, DockSubject, DockTarget, DockTargetsOutco
 import type { DraftViewOutcome, PatchbayDraftDocument } from './patchbay-relay'
 import { cablePlaces, dockSubjectOf, dropPlace, modulePlaces } from './patchbay-stage-docking'
 import { buildStageModel, stageCardName, stageWirePath } from './patchbay-stage-model'
-import { PatchbayStageView, type PatchbayStageViewProps, type StageRoster } from './patchbay-stage-view'
+import type { StageRoster } from './patchbay-stage-keepers'
+import { PatchbayStageView, type PatchbayStageViewProps } from './patchbay-stage-view'
 import type { KeeperNowIndex } from './patchbay-keeper-card'
 
 function cable(id: string, fromJack: string, toJack: string): PatchbayCable {
@@ -738,6 +739,21 @@ describe('PatchbayStageView', () => {
     expect(q('pb-stage-held')).toBeNull()
     expect(container.querySelector('button[data-testid^="pb-stage-drop-"]')).toBeNull()
     await dockCalls[0]!.answer(ok({ kind: 'docked', patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), focusModule: null }))
+    expect(onDocked).not.toHaveBeenCalled()
+
+    // The first document comes back as the same object, as when a preview
+    // ends: what was held over it is not held again, and its drop is not taken.
+    const first = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)
+    await view.rerender({ patch: first, ...docking })
+    await click('pb-stage-link-keeper:a')
+    await targetCalls[1]!.answer(ok({ kind: 'checked', checks: [TAKES, TAKES, TAKES, TAKES] }))
+    await click('pb-stage-drop-keeper:b')
+    await view.rerender({ patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT), ...docking })
+    await view.rerender({ patch: first, ...docking })
+    expect(q('pb-stage-held')).toBeNull()
+    expect(container.querySelectorAll('[data-testid^="pb-stage-link-"]')).toHaveLength(4)
+    expect(dockCalls[1]!.signal.aborted).toBe(true)
+    await dockCalls[1]!.answer(ok({ kind: 'docked', patch: first, focusModule: null }))
     expect(onDocked).not.toHaveBeenCalled()
   })
 

@@ -509,3 +509,44 @@
   outline: 2px solid var(--pb-green);
   outline-offset: 2px;
 }
+
+/* Another module in a card's seat: the form under the card, and the mark on
+ * a Keeper or group card whose name the rack does not know. */
+.pb-stage-reseat {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 6px;
+}
+
+.pb-stage-reseat-label {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: var(--pb-muted);
+}
+
+.pb-stage-reseat .pb-select {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.pb-stage-reseat-refusal {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 11px;
+  color: var(--pb-orange);
+  overflow-wrap: anywhere;
+}
+
+.pb-stage-seat-note {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 0 6px;
+  border: 1px dashed var(--pb-orange);
+  border-radius: 4px;
+  font-size: 10px;
+  color: var(--pb-orange);
+}

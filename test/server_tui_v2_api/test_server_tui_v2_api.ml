@@ -8,6 +8,25 @@ module Memory_api = Server_dashboard_http_memory_v2
 module Candle_cfg_api = Server_dashboard_http_candle_config
 module Board_http = Server_board_list_http
 
+(* The operator caller {!Masc_test_deps.operator_caller} builds. This suite
+   does not link masc_test_deps, whose start publishes a test access. *)
+let operator_caller () : Auth_gate.authenticated =
+  let id label = function
+    | Ok id -> id
+    | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
+  in
+  { Auth_gate.principal =
+      Authz_types.Principal.Human
+        (id "user id" (Authz_types.User_id.of_string "test-operator"))
+  ; binding =
+      Auth_gate.Session
+        (id "session id" (Authz_types.Session_id.of_string "test-operator-session"))
+  ; pat_binding = Authz_types.Pat_binding.Not_pat
+  ; role = Masc_domain.Admin
+  ; narrowing = Auth.Unnarrowed
+  }
+;;
+
 (* ── Temp workspace helpers ────────────────────────────────────────────── *)
 
 let rec rm_rf path =
@@ -2682,7 +2701,8 @@ let test_configured_keeper_groups_read_past_stale_shell () =
     write_file_raw (Filename.concat keepers_dir "unreadable.toml") "[keeper\n";
     let read_groups () =
       let resp =
-        Graphql_api.handle_query ~config ~allow_mutations:false
+        Graphql_api.handle_query ~config ~caller:(operator_caller ())
+          ~allow_mutations:false
           ~query:"{ keeperGroups { groups { name keepers } configuredKeeperNames } }"
           ()
       in

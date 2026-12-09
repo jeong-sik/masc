@@ -594,6 +594,26 @@ let sse_credential ?(role = Masc_domain.Worker) agent_name =
     Admin holds every permission. *)
 let operator_principal = gate_principal ~role:Masc_domain.Admin "test-operator"
 
+(** The caller the gate admits for an operator's browser session: an Admin,
+    not a PAT, with no permission set narrowing it, so it holds [CanAdmin].
+    A GraphQL request names its caller; a test that does not test who calls
+    names this one. *)
+let operator_caller () : Masc.Auth_gate.authenticated =
+  let id label = function
+    | Ok id -> id
+    | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
+  in
+  { Masc.Auth_gate.principal =
+      Authz_types.Principal.Human
+        (id "user id" (Authz_types.User_id.of_string "test-operator"))
+  ; binding =
+      Masc.Auth_gate.Session
+        (id "session id" (Authz_types.Session_id.of_string "test-operator-session"))
+  ; pat_binding = Authz_types.Pat_binding.Not_pat
+  ; role = Masc_domain.Admin
+  ; narrowing = Auth.Unnarrowed
+  }
+
 (* Which sandbox a fixture's keeper runs in.
 
    Nothing used to answer this, so the profile came from the placeholder

@@ -7,6 +7,7 @@ let query_harness_health ~base_path query =
   let resp =
     Masc.Graphql_api.handle_query
       ~config:(Masc.Workspace.default_config base_path)
+      ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false ~query ()
   in
   (match resp.status with

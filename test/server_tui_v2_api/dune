@@ -28,6 +28,7 @@
   masc.keeper_runtime
   masc.runtime
   masc.agent_core.llm_provider
+  masc.auth
   masc_board
   masc.board_handlers
   masc_workspace

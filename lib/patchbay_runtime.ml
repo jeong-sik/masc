@@ -52,7 +52,7 @@ let config_root_of (config : Workspace.config) =
     .path
 
 let state_file_path ~config_root =
-  Filename.concat config_root "patchbay-state.json"
+  Filename.concat config_root Patchbay_engine.state_file_name
 
 let carry_dir_path ~config_root =
   Filename.concat config_root "patchbay-carry"
@@ -211,7 +211,9 @@ let load_state_unlocked ~config_root : (Patchbay_engine.state, string) result =
   | Absent -> Ok Patchbay_engine.empty_state
   | Read_failed detail -> Error detail
   | Present content -> (
-      match Safe_ops.parse_json_safe ~context:"patchbay-state.json" content with
+      match
+        Safe_ops.parse_json_safe ~context:Patchbay_engine.state_file_name content
+      with
       | Error detail -> Error detail
       | Ok json -> Patchbay_engine.state_of_yojson json)
 

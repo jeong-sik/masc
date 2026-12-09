@@ -537,7 +537,7 @@ let read_regular_file path =
             if is_enoent_path path then File_absent else File_read_error msg)
 
 let state_file_path ~config_root =
-  Filename.concat config_root "patchbay-state.json"
+  Filename.concat config_root Patchbay_engine.state_file_name
 
 let load_engine_state ~config_root : Patchbay_engine.state * string option =
   let path = state_file_path ~config_root in
@@ -546,7 +546,7 @@ let load_engine_state ~config_root : Patchbay_engine.state * string option =
   | File_read_error detail -> (Patchbay_engine.empty_state, Some detail)
   | File_contents content -> (
       match
-        Safe_ops.parse_json_safe ~context:"patchbay-state.json" content
+        Safe_ops.parse_json_safe ~context:Patchbay_engine.state_file_name content
       with
       | Error detail -> (Patchbay_engine.empty_state, Some detail)
       | Ok json -> (

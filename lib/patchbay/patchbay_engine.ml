@@ -1628,6 +1628,7 @@ let check_inbox_waits ~guard ~group_inboxes =
    origin digest, and the state carries Keeper progress. Turn feedback digests
    are gone. *)
 let state_version = 3
+let state_file_name = "patchbay-state.json"
 
 let state_to_yojson (st : state) : Yojson.Safe.t =
   let joins =

@@ -212,5 +212,9 @@ val state_version : int
     {!state_of_yojson} reads. A state file with another version is an [Error]:
     no older layout is read. *)
 
+val state_file_name : string
+(** The state file's name under the config root: [patchbay-state.json]. The
+    runtime writes it, and the rack and [validate-stores] read it. *)
+
 val state_to_yojson : state -> Yojson.Safe.t
 val state_of_yojson : Yojson.Safe.t -> (state, string) result

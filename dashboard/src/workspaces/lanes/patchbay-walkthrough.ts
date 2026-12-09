@@ -203,7 +203,7 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
       id: 'wire-tool-carry',
       title: '성공 신호 → 기록 그룹 (CARRY)',
       instruction: 'transition 성공(↑) → 「운영 기록 그룹」그룹 전체(↓)를 연결한 뒤 전달 시점을「다음 턴에 동봉」으로 바꾸세요.',
-      rationale: 'CARRY(carry) 모드는 따로 턴을 깨우지 않습니다. 받는 키퍼의 다음 턴 문맥에 신호를 한 줄로 싣습니다.',
+      rationale: 'CARRY(carry) 모드는 따로 턴을 깨우지 않습니다. 받는 키퍼의 다음 턴에 무슨 일이 있었는지 한 문장으로 싣습니다.',
     },
     {
       id: 'pulse-tools',

@@ -194,7 +194,7 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
   category: 'tools_addons',
   shortLabel: '도구 감지 · 실패 구조',
   name: '도구 감지 · 실패 즉시 구조 + 성공 기록 동봉',
-  summary: '키퍼의 도구 선택은 강제하지 않고, 도구 실행 실패 시 즉시 구조 그룹을 깨우며 성공 기록은 키퍼를 깨우지 않고 기록으로만 남깁니다.',
+  summary: '키퍼의 도구 선택은 강제하지 않고, 도구 실행 실패 시 즉시 구조 그룹을 깨우며 성공 기록은 키퍼를 깨우지 않고 받는 키퍼의 다음 턴에 동봉합니다.',
   archetype: 'watch',
   cover: 'incident-rescue',
   groups: [

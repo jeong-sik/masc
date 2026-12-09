@@ -471,24 +471,32 @@ cursor:
 ### 7.6 사건 id
 
 - 사건에 원래 id 가 있으면 그 id 를 쓴다.
-  - Goal 원장 봉투는 원장의 `event_id` 다.
+  - Goal 원장 봉투는 Goal 생산자가 생기면 원장의 `event_id` 를 쓴다.
   - 검증 판정은 검증 id(`verification_id`)다. 판정은 그 검증을 기다리는 task 에만 받아서, 검증 하나에 판정이 하나다.
   - 턴이 끝난 사건은 그 턴의 ref(`<trace>#<n>`)다. 턴 기록이 같은 ref 로 이어진다.
   - 패치베이는 턴이 첫 요청을 만들 때 ref 를 받는다. 그 전에 끝난 턴의 사건은 ref 대신 새로 뽑은 id 를 쓴다.
-- Add-on 사건과 엔진이 만드는 사건은 id 를 자기 내용에서 만든다.
+- Add-on 사건은 id 를 자기 내용에서 만든다.
   - Add-on 동작 완료는 `pb-addon-act-<요청 id 의 digest>` 다. 같은 요청은 재시작 뒤에도 같은 id 다.
   - Add-on 출력 확정은 `pb-addon-out-<instance·sequence·output id 의 digest>` 다.
-  - 막힘(`patch_stalled`)은 `stalled-…`, Join 해제는 `barrier-…` 다.
+- 엔진이 만드는 사건 가운데 케이블 막힘만 id 를 내용에서 만든다.
+  - 케이블 막힘(`patch_stalled`)은 `stalled-<patch>-<subject>-<revision digest>` 다. 같은 봉투에서 막힌 케이블 여럿은 사건 하나가 된다.
+  - Join 해제(`barrier-<patch>-<utility>-<n>`)와 턴 피드백 막힘(`stalled-<patch>-<cable>-<n>`)은 엔진 상태의 `next_seq` 로 번호를 매긴다.
 - 나머지 사건은 패치베이가 `pb-<부팅 nonce>-<prefix>-<n>` 을 뽑는다. nonce 는 부팅마다 새로 뽑는 16자리 hex 다. 재시작해도 같은 id 가 다시 나오지 않는다.
 
 ### 7.7 carry 전달
 
 - `wake = "carry"` 케이블이 남긴 영수증은 대상 Keeper 의 다음 턴 문맥이 읽는다. carry 는 턴도 schedule 도 만들지 않는다.
-- 문맥에는 포인터만 넣는다. 케이블 id, 사건 이름, 출발 모듈, 사건을 일으킨 쪽(있을 때), 사건 id(줄마다 다르게 하려고), ref 의 `kind`·`id`·`revision_digest` 다. 원문은 넣지 않는다(§3 의 「원문 금지」).
-- 깨움 schedule 의 글도 이 줄과 같은 함수로 만든다. 한 사건을 깨움으로 받든 carry 로 받든 같은 값을 읽는다.
-- 출발 잭은 출발 모듈과 사건 이름으로 알아낸다. `out.all` 케이블은 잭 하나를 가리키지 않는다.
-- 자율 턴과 대화 턴 모두 첫 요청에 포인터를 싣는다. 자율 턴은 `patchbay_carry` 칸에, 대화 턴은 `direct_turn` 칸 끝에 싣는다.
-- 이어 쓰는 공식 클라이언트 세션에는 포인터가 든 칸이 바뀌었을 때만 그 칸을 다시 보낸다. 세션이 그 칸을 가졌다고 보는 때는 그것을 보낸 턴이 정산된 뒤다.
+- Keeper 가 읽는 글은 일만 말한다. 어느 Task·Goal 에 무엇이 바뀌었는지, 누가 했는지다.
+  - Task·Goal 참조가 있으면 그 이름을 쓴다. 예: `Task task-42 was submitted for verification by builder-a.`
+  - Task·Goal 이 바뀐 사건이 아니면 무슨 일이 있었는지 말하고, 할 일이 있는지 보라고 덧붙인다.
+  - 참조가 없으면 사건의 subject 를 문장 안에 그대로 쓴다. 예: `Add-on action lint finished for task-42. Check whether there is work for you.`
+- 케이블 id, 잭, 출발 모듈 주소, 패치, 사건 id, digest 는 Keeper 글에 넣지 않는다. Keeper 가 일하려고 패치베이 구조를 해석하지 않게 한다. 이 값은 영수증에 남는다. 원문도 넣지 않는다(§3 의 「원문 금지」).
+- 깨움 schedule 의 제목·글과 carry 줄은 같은 함수로 만든다. 한 사건을 깨움으로 받든 carry 로 받든 같은 문장을 읽는다.
+- 영수증은 출발 모듈과 사건 이름을 남긴다. 출발 잭은 이 둘에서 나온다. `out.all` 케이블은 잭 하나를 가리키지 않는다.
+- 자율 턴과 대화 턴 모두 첫 요청에 `--- Since your last turn ---` 제목과 문장을 싣는다. 자율 턴은 `patchbay_carry` 칸에, 대화 턴은 `direct_turn` 칸 끝에 싣는다.
+- 이어 쓰는 공식 클라이언트 세션에는 `patchbay_carry` 칸을 resume 마다 다시 보낸다. 영수증 둘이 같은 문장으로 읽힐 수 있다. 그래서 세션이 같은 글을 가졌어도 지금 대기 중인 영수증을 받았다는 뜻이 아니다.
+- 읽을 수 없는 영수증(예: 모르는 사건 이름)은 글에서 빼고 경고 로그를 남긴다. 그 영수증은 대기로 남는다.
+- 패치베이를 쓰지 않는 workspace 의 턴은 그대로 돈다. carry 파일을 읽지 못하거나 읽다 예외가 나면 경고 로그만 남기고, 턴은 carry 없이 돈다. 취소(`Eio.Cancel.Cancelled`)는 다시 던진다.
 - 영수증은 그것을 실은 턴이 `Turn_substantive` 로 끝날 때만 소비했다고 표시한다. 표시한 영수증은 다시 싣지 않는다.
 - `Turn_rested`·`Turn_deferred`·`Turn_failed` 로 끝나거나 결과가 없는 턴은 표시하지 않는다. 영수증은 대기로 남아 다음 턴에 다시 실린다.
 - 소비 표시는 턴이 끝날 때 그 턴 안에서 한다. 같은 Keeper 의 다음 턴은 표시가 끝난 뒤에 영수증을 읽는다.

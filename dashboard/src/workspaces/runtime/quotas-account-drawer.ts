@@ -18,7 +18,6 @@ import {
 import {
   formatCreditBalance,
   formatResetCountdown,
-  formatUnixTime,
   formatUsd,
   quotaRestSummary,
   resolveRuntimeMediaCapabilities,
@@ -26,6 +25,7 @@ import {
   type WorkspaceInspectPayload,
 } from './types'
 import { ROUTE } from '../../routes/paths'
+import { formatPastClock, formatPastInstant, formatQuotaClock, formatQuotaInstant } from './quotas-freshness'
 
 function scopeBadgeSpec(item: EnrichedQuotaScope): {
   readonly label: string
@@ -314,8 +314,8 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                                   </div>
                                 `}
                         <div className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                          ${burn.windowStartSec !== null && html`<span>추정 시작 ${formatUnixTime(burn.windowStartSec)}</span>`}
-                          <span>마지막 관측 ${formatUnixTime(burn.observedAtSec)}</span>
+                          ${burn.windowStartSec !== null && html`<span>추정 시작 ${formatPastInstant(burn.windowStartSec, nowUnix)}</span>`}
+                          <span>마지막 관측 ${formatPastInstant(burn.observedAtSec, nowUnix)}</span>
                           <span>출처 ${burn.source}</span>
                         </div>
                       </div>
@@ -357,12 +357,12 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                         const ptPct = utilizationToPct(pt.utilization)
                         return html`
                           <tr key=${`${pt.observed_at}-${pt.kind}-${pt.limit_id ?? pIdx}`}>
-                            <td className="mono tnum">${formatUnixTime(pt.observed_at)}</td>
+                            <td className="mono tnum" style=${{ whiteSpace: 'nowrap' }} title=${formatPastInstant(pt.observed_at, nowUnix)}>${formatPastClock(pt.observed_at, nowUnix)}</td>
                             <td className="mono">${pt.kind}${pt.limit_id ? ` (${pt.limit_id})` : ''}</td>
                             <td className="mono tnum" style=${{ color: ptPct !== null && ptPct >= 100 ? 'var(--err-fg)' : 'var(--fg-1)' }}>
                               ${historyPointValueLabel(pt)}
                             </td>
-                            <td className="mono tnum">${pt.resets_at ? formatUnixTime(pt.resets_at) : '—'}</td>
+                            <td className="mono tnum" style=${{ whiteSpace: 'nowrap' }} title=${formatQuotaInstant(pt.resets_at, nowUnix)}>${formatQuotaClock(pt.resets_at, nowUnix)}</td>
                           </tr>
                         `
                       })}

@@ -64,8 +64,6 @@ import './quotas-overview.css'
 export interface QuotasOverviewProps {
   readonly resolved: OverviewRead<RuntimeResolvedPayload>
   readonly accounts: OverviewRead<readonly EnrichedQuotaScope[]>
-  /** The accounts shown are an older read: why the last one failed. */
-  readonly accountsRefreshNote: string | null
   readonly accountEmails?: ReadonlyMap<string, SetupAccountEmail>
   readonly history?: ProviderUsageHistoryResponse | null
   readonly metrics: OverviewRead<RuntimeMetrics24hSnapshot>
@@ -306,6 +304,10 @@ function ReadinessCard(props: {
         ? '등록된 런타임이 없어요'
         : readiness.verdict === 'blocked'
           ? '가용 런타임이 없어 대기 중이에요'
+          // A failed accounts read is a ✕ in the pool slot, not a line that
+          // leaves the pools out (D11); the limits tab says why it failed.
+          : props.overviewProps.accounts.kind === 'failed'
+            ? '제공사 풀 ✕ 읽기 실패'
           : poolViewData !== null && poolViewData.totalPoolCount > 0
             ? `제공사 풀 ${poolViewData.usablePoolCount}/${poolViewData.totalPoolCount} 가용`
             : readiness.totalKeepers > 0
@@ -905,7 +907,6 @@ function accountTableColumns(nowUnix: number): readonly DataTableColumn<FlatAcco
 
 function LimitsSection(props: {
   readonly accountsRead: OverviewRead<readonly EnrichedQuotaScope[]>
-  readonly accountsRefreshNote: string | null
   readonly view: ProviderPoolQuotaView | null
   readonly nowUnix: number
   readonly onOpenAccount: (scopeId: string) => void
@@ -923,11 +924,8 @@ function LimitsSection(props: {
     })
   }
 
-  const refreshNote = props.accountsRefreshNote !== null && html`
-    <p className="qo-note" role="status" data-testid="quota-accounts-refresh-failed">${props.accountsRefreshNote}</p>
-  `
   if (read.kind !== 'ready' || view === null) {
-    return html`<${Section} title="제공사별 가용 상태 및 한도" testId="qo-limits">${read.kind !== 'ready' ? readNotice(read) : null}${refreshNote}<//>`
+    return html`<${Section} title="제공사별 가용 상태 및 한도" testId="qo-limits">${read.kind !== 'ready' ? readNotice(read) : null}<//>`
   }
 
   const flatRows: FlatAccountTableRow[] = view.pools.flatMap((pool) =>
@@ -959,7 +957,6 @@ function LimitsSection(props: {
         <${TableToggle} open=${table} onToggle=${() => setTable(!table)} testId="qo-limits-table-toggle" />
       `}
     >
-      ${refreshNote}
       ${view.pools.length === 0 && view.silent.length === 0
         && html`<p className="qo-note">사용량을 보고하는 계정이 없어요.</p>`}
 
@@ -1158,7 +1155,6 @@ export function QuotasLimitsOverview(props: QuotasOverviewProps & {
     <div className="qo" data-testid="quotas-overview">
       <${LimitsSection}
         accountsRead=${props.accounts}
-        accountsRefreshNote=${props.accountsRefreshNote}
         view=${poolViewData}
         nowUnix=${props.nowUnix}
         onOpenAccount=${props.onOpenAccount}

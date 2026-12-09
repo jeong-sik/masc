@@ -268,27 +268,30 @@ let task_pointer ?(cable = "c-carry") task_id =
     "cable %s from domain:tasks event task_submitted refs:[task:%s@rev-1]"
     cable task_id
 
-(* The pointer lines a turn's context names, without the block header. *)
-let carry_lines presentation =
-  match Patchbay_runtime.carry_block presentation with
+(* The pointer lines of a carry block, without its header. *)
+let carry_lines = function
   | None -> []
   | Some block -> (
       match String.split_on_char '\n' block with
       | "--- Patchbay carry ---" :: lines -> lines
       | _ -> Alcotest.failf "carry block without its header: %S" block)
 
-let present ~config keeper_name =
-  Patchbay_runtime.present_carry ~config ~keeper_name
+(* A turn of [keeper_name] starting: what it carries, and its pointer lines. *)
+let start ~config keeper_name =
+  let started, block =
+    Patchbay_runtime.on_keeper_turn_started ~config ~keeper_name
+  in
+  (started, carry_lines block)
 
-let settle ~config ~now keeper_name outcome carry =
-  match
-    Patchbay_runtime.settle_carry ~config ~keeper_name ~outcome ~carry ~now
-  with
-  | Ok () -> ()
-  | Error err -> Alcotest.failf "settle_carry failed: %s" err
+(* The pointer lines a turn starting now would carry. *)
+let pending_lines ~config keeper_name = snd (start ~config keeper_name)
 
-let check_lines label expected presentation =
-  Alcotest.(check (list string)) label expected (carry_lines presentation)
+let finish ~config keeper_name outcome started =
+  Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name
+    ~started:(Some started) ~outcome
+
+let check_lines label expected lines =
+  Alcotest.(check (list string)) label expected lines
 
 let schedule_count config = List.length (read_schedules config)
 
@@ -310,13 +313,12 @@ let test_carry_receipts_ride_one_turn () =
         (task_submitted ~event_id:(Printf.sprintf "ev-%d" (i + 1)) ~task_id))
     tasks;
   Alcotest.(check int) "carry makes no schedule" 0 (schedule_count config);
-  let turn = present ~config "gamma" in
+  let turn, lines = start ~config "gamma" in
   check_lines "the next turn carries all four, in order"
-    (List.map task_pointer tasks) turn;
-  Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:"gamma"
-    ~outcome:(Some Audit.Turn_substantive) ~carry:turn;
+    (List.map task_pointer tasks) lines;
+  finish ~config "gamma" (Some Audit.Turn_substantive) turn;
   check_lines "the finished turn consumed all four" []
-    (present ~config "gamma");
+    (pending_lines ~config "gamma");
   Alcotest.(check int) "settling makes no schedule" 0 (schedule_count config)
 
 (* A turn that rested on a provider limit did not do the work, nor did a
@@ -328,18 +330,18 @@ let test_carry_rested_turn_leaves_the_receipt () =
   emit ~config ~now:t0 (task_submitted ~event_id:"ev-1" ~task_id:"task-1");
   List.iter
     (fun (label, outcome) ->
-      let turn = present ~config "gamma" in
-      settle ~config ~now:t0 "gamma" outcome turn;
-      check_lines label [ task_pointer "task-1" ] (present ~config "gamma"))
+      let turn, _ = start ~config "gamma" in
+      finish ~config "gamma" outcome turn;
+      check_lines label [ task_pointer "task-1" ] (pending_lines ~config "gamma"))
     [
       ("a rested turn leaves it for the next turn once", Some Audit.Turn_rested);
       ("a deferred turn leaves it", Some Audit.Turn_deferred);
       ("a turn with no outcome leaves it", None);
     ];
-  let next = present ~config "gamma" in
-  settle ~config ~now:t0 "gamma" (Some Audit.Turn_substantive) next;
+  let next, _ = start ~config "gamma" in
+  finish ~config "gamma" (Some Audit.Turn_substantive) next;
   check_lines "the turn that did the work consumes it" []
-    (present ~config "gamma")
+    (pending_lines ~config "gamma")
 
 (* After a failed turn the receipt rides the next turn exactly once, and once
    that turn consumes it, it does not come back. *)
@@ -347,37 +349,37 @@ let test_carry_failed_turn_rides_again_once () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   write_carry_patch ~config_root ~name:"carry" [ task_carry_cable ];
   emit ~config ~now:t0 (task_submitted ~event_id:"ev-1" ~task_id:"task-1");
-  let failed = present ~config "gamma" in
-  settle ~config ~now:t0 "gamma" (Some Audit.Turn_failed) failed;
-  let next = present ~config "gamma" in
-  check_lines "the next turn carries it once" [ task_pointer "task-1" ] next;
-  settle ~config ~now:(t0 +. 1.0) "gamma" (Some Audit.Turn_substantive) next;
+  let failed, _ = start ~config "gamma" in
+  finish ~config "gamma" (Some Audit.Turn_failed) failed;
+  let next, lines = start ~config "gamma" in
+  check_lines "the next turn carries it once" [ task_pointer "task-1" ] lines;
+  finish ~config "gamma" (Some Audit.Turn_substantive) next;
   check_lines "a consumed receipt does not ride again" []
-    (present ~config "gamma");
+    (pending_lines ~config "gamma");
   (* Without engine state the engine routes the same event again. The carry
      file still holds the consumed receipt, so it is not recorded twice. *)
   Sys.remove (Patchbay_runtime.state_file_path ~config_root);
   emit ~config ~now:(t0 +. 2.0)
     (task_submitted ~event_id:"ev-1" ~task_id:"task-1");
   check_lines "routing the same event again adds no receipt" []
-    (present ~config "gamma")
+    (pending_lines ~config "gamma")
 
 (* Which receipts a turn carried lives only in that turn's memory. A restart
-   drops the turn before it settles, which leaves what this test leaves: a
-   presentation nobody settles. The receipt is still pending, and the first
-   turn after the restart carries it. *)
+   drops the turn before it finishes, which leaves what this test leaves: a
+   started turn that never finishes. The receipt is still pending, and the
+   first turn after the restart carries it. *)
 let test_carry_unsettled_turn_leaves_the_receipt () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   write_carry_patch ~config_root ~name:"carry" [ task_carry_cable ];
   emit ~config ~now:t0 (task_submitted ~event_id:"ev-1" ~task_id:"task-1");
-  let (_cut_off : Patchbay_runtime.carry_presentation) =
-    present ~config "gamma"
+  let (_cut_off : Patchbay_runtime.started_turn), (_ : string list) =
+    start ~config "gamma"
   in
-  let after_restart = present ~config "gamma" in
+  let after_restart, lines = start ~config "gamma" in
   check_lines "the first turn after the restart carries it"
-    [ task_pointer "task-1" ] after_restart;
-  settle ~config ~now:t0 "gamma" (Some Audit.Turn_substantive) after_restart;
-  check_lines "that turn consumes it" [] (present ~config "gamma")
+    [ task_pointer "task-1" ] lines;
+  finish ~config "gamma" (Some Audit.Turn_substantive) after_restart;
+  check_lines "that turn consumes it" [] (pending_lines ~config "gamma")
 
 (* A carry cable from a Keeper's own turn_closed back to its inbox. Finishing
    the turn settles what the turn carried and records one receipt for the
@@ -391,7 +393,7 @@ let test_carry_turn_closed_to_self_makes_no_turn () =
         ~to_:"keeper:gamma.in.inbox";
     ];
   emit ~config ~now:t0 (task_submitted ~event_id:"ev-1" ~task_id:"task-1");
-  let turn = present ~config "gamma" in
+  let turn, _ = start ~config "gamma" in
   let eio_snap = Eio_context.snapshot_state () in
   let saved_task = ref None in
   let saved_verdict = ref None in
@@ -414,14 +416,12 @@ let test_carry_turn_closed_to_self_makes_no_turn () =
          [Switch.run] returns once the forked routing finished. *)
       Eio.Switch.run (fun sw ->
           Eio_context.set_switch sw;
-          Patchbay_runtime.on_keeper_turn_finished ~config
-            ~keeper_name:"gamma" ~outcome:(Some Audit.Turn_substantive)
-            ~carry:turn));
+          finish ~config "gamma" (Some Audit.Turn_substantive) turn));
   Alcotest.(check int) "finishing the turn makes no schedule" 0
     (schedule_count config);
   check_lines "only the turn_closed receipt waits for the next turn"
     [ "cable c-self from keeper:gamma event turn_closed" ]
-    (present ~config "gamma")
+    (pending_lines ~config "gamma")
 
 (* A carry cable into a group's broadcast jack gives each member a receipt of
    its own. Each member's next turn carries it, and one member's turn
@@ -449,15 +449,15 @@ let test_carry_group_broadcast_rides_each_member () =
   Alcotest.(check int) "a carry broadcast makes no schedule" 0
     (schedule_count config);
   let pointer = task_pointer ~cable:"c-all" "task-1" in
-  let turn_a = present ~config "builder-a" in
-  check_lines "builder-a's next turn carries it" [ pointer ] turn_a;
+  let turn_a, lines_a = start ~config "builder-a" in
+  check_lines "builder-a's next turn carries it" [ pointer ] lines_a;
   check_lines "builder-b's next turn carries it" [ pointer ]
-    (present ~config "builder-b");
-  settle ~config ~now:t0 "builder-a" (Some Audit.Turn_substantive) turn_a;
+    (pending_lines ~config "builder-b");
+  finish ~config "builder-a" (Some Audit.Turn_substantive) turn_a;
   check_lines "builder-a's turn consumed its own receipt" []
-    (present ~config "builder-a");
+    (pending_lines ~config "builder-a");
   check_lines "builder-b's receipt still waits for builder-b's turn" [ pointer ]
-    (present ~config "builder-b")
+    (pending_lines ~config "builder-b")
 
 (* A receipt recorded while a turn runs is not in that turn's context. The
    turn consumes only what it carried, so the newer receipt rides the next
@@ -466,25 +466,25 @@ let test_carry_receipt_arriving_mid_turn_waits () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   write_carry_patch ~config_root ~name:"carry" [ task_carry_cable ];
   emit ~config ~now:t0 (task_submitted ~event_id:"ev-1" ~task_id:"task-1");
-  let turn = present ~config "gamma" in
+  let turn, _ = start ~config "gamma" in
   emit ~config ~now:(t0 +. 1.0)
     (task_submitted ~event_id:"ev-2" ~task_id:"task-2");
-  settle ~config ~now:(t0 +. 2.0) "gamma" (Some Audit.Turn_substantive) turn;
+  finish ~config "gamma" (Some Audit.Turn_substantive) turn;
   check_lines "the turn consumed only what it carried"
-    [ task_pointer "task-2" ] (present ~config "gamma")
+    [ task_pointer "task-2" ] (pending_lines ~config "gamma")
 
 (* A Keeper with no carry file has nothing pending, and reading it makes no
    directory. A carry file that cannot be read carries nothing, and settling
    and routing refuse it instead of writing over it. *)
 let test_carry_file_missing_or_unreadable () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
-  check_lines "no carry file: nothing pending" [] (present ~config "gamma");
+  check_lines "no carry file: nothing pending" [] (pending_lines ~config "gamma");
   Alcotest.(check bool) "reading made no carry directory" false
     (Sys.file_exists (Filename.concat config_root "patchbay-carry"));
   write_carry_patch ~config_root ~name:"carry" [ task_carry_cable ];
   emit ~config ~now:t0 (task_submitted ~event_id:"ev-1" ~task_id:"task-1");
-  let turn = present ~config "gamma" in
-  check_lines "the receipt is pending" [ task_pointer "task-1" ] turn;
+  let turn, lines = start ~config "gamma" in
+  check_lines "the receipt is pending" [ task_pointer "task-1" ] lines;
   let path =
     match Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"gamma" with
     | Ok path -> path
@@ -492,13 +492,9 @@ let test_carry_file_missing_or_unreadable () =
   in
   let unreadable = "{\"items\": [" in
   write_raw path unreadable;
-  check_lines "an unreadable file carries nothing" [] (present ~config "gamma");
-  (match
-     Patchbay_runtime.settle_carry ~config ~keeper_name:"gamma"
-       ~outcome:(Some Audit.Turn_substantive) ~carry:turn ~now:t0
-   with
-  | Error _ -> ()
-  | Ok () -> Alcotest.fail "settled a carry file it could not read");
+  check_lines "an unreadable file carries nothing" []
+    (pending_lines ~config "gamma");
+  finish ~config "gamma" (Some Audit.Turn_substantive) turn;
   emit ~config ~now:(t0 +. 1.0)
     (task_submitted ~event_id:"ev-2" ~task_id:"task-2");
   Alcotest.(check string) "neither settling nor routing wrote over it"

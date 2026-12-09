@@ -93,51 +93,46 @@ val register_active_config : Workspace.config -> unit
 (** Record the active server workspace configuration observed by process-wide
     tool-dispatch and turn-finished observers. *)
 
-type carry_presentation
-(** The [Wake_carry] receipts one turn's context names, with the pointer block
-    that names them. Only the turn that built it holds it: a restart drops it
-    and the receipts stay pending (stages RFC §7.7). *)
+(** {2 Keeper turns}
 
-val no_carry : carry_presentation
-(** Names no receipt. *)
+    A Keeper turn calls the patchbay twice: {!on_keeper_turn_started} while it
+    builds its first request, and {!on_keeper_turn_finished} as it ends. What
+    a turn carried, when that is consumed, and what a read error does are
+    decided here. *)
 
-val present_carry :
-  config:Workspace.config -> keeper_name:string -> carry_presentation
-(** The Keeper's pending receipts in recorded order, one pointer line each:
-    the cable id, the module and the event name, and the ref pointers. The
-    referenced text is never included. A Keeper with no carry file has nothing
-    pending. A carry file that cannot be read logs a warning and gives
-    {!no_carry}. Carry never reserves a wake. *)
+type started_turn
+(** One Keeper turn as the patchbay saw it start: the [Wake_carry] receipts
+    its first request names, none when nothing was pending. Only that turn
+    holds it, so a restart drops it and the receipts stay pending (stages RFC
+    §7.7). *)
 
-val carry_block : carry_presentation -> string option
-(** The pointer block, or [None] when the presentation names no receipt. *)
-
-val settle_carry :
-  config:Workspace.config ->
-  keeper_name:string ->
-  outcome:Keeper_transition_audit.completed_turn_outcome option ->
-  carry:carry_presentation ->
-  now:float ->
-  (unit, string) result
-(** Marks the receipts [carry] names consumed at [now] when [outcome] is
-    [Some Turn_substantive]. Any other outcome, or none, leaves them pending
-    for the next turn. Receipts recorded after [carry] was built stay
-    pending. [Error] when the carry file cannot be read or written, or [now]
-    is not finite. *)
+val on_keeper_turn_started :
+  config:Workspace.config -> keeper_name:string -> started_turn * string option
+(** Called once per turn, while it builds its first request. Returns the
+    carry block for that request: the Keeper's pending receipts in recorded
+    order, one pointer line each with the cable id, the module, the event name
+    and the ref pointers. The referenced text is never included. [None] when
+    nothing is pending: the Keeper has no carry file, or the file cannot be
+    read, which is logged. Carry never reserves a wake. *)
 
 val on_keeper_turn_finished :
   config:Workspace.config ->
   keeper_name:string ->
+  started:started_turn option ->
   outcome:Keeper_transition_audit.completed_turn_outcome option ->
-  carry:carry_presentation ->
   unit
 (** Called by the finishing turn after {!Keeper_registry.mark_turn_finished},
-    with its config, its outcome and the carry its prompt named ({!no_carry}
-    when it built none). Settles [carry] with {!settle_carry} on the calling
-    fiber, so the Keeper's next turn reads the carry file after the settle.
-    A failed settle is logged and leaves the receipts pending.
-    [Eio.Cancel.Cancelled] propagates. Then, when {!install} has run and an
-    Eio root switch is live, forks a fiber that yields, emits [Turn_closed]
-    and calls {!on_keeper_idle} with the registered config of [config]'s
-    workspace. That part is skipped when uninstalled, shutting down, or the
-    workspace is not the registered one. *)
+    with its config, what {!on_keeper_turn_started} returned for it ([None]
+    when it ended before building its first request) and its outcome.
+
+    When {!install} has run and an Eio root switch is live, first forks a
+    fiber that yields, emits [Turn_closed] and calls {!on_keeper_idle} with
+    the registered config of [config]'s workspace. That part is skipped when
+    uninstalled, shutting down, or the workspace is not the registered one.
+
+    Then, on the calling fiber, marks the receipts [started] names consumed
+    when [outcome] is [Some Turn_substantive]. Any other outcome, or none,
+    leaves them pending for the next turn, as do receipts recorded after the
+    turn's first request was built. The Keeper's next turn reads the carry
+    file after this returns. A settle that fails is logged and leaves the
+    receipts pending. [Eio.Cancel.Cancelled] propagates. *)

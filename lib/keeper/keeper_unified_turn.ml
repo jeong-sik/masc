@@ -287,9 +287,9 @@ let run_keeper_cycle
 
      State-aware runtime routing resumes inside [main_path]. *)
   let observation_token = Keeper_turn_observation_token.fresh () in
-  (* The carry receipts this turn's prompt names. [build_turn_prompt] sets it,
+  (* What the patchbay saw of this turn's start. [build_turn_prompt] sets it,
      so a turn that never built its prompt settles nothing. *)
-  let carried = ref Patchbay_runtime.no_carry in
+  let patchbay_turn = ref None in
   let finish_observation outcome =
     (* The final turn result owns the audit. The registry's token check also
        makes cleanup safe when the main path raised before installing it. *)
@@ -309,7 +309,7 @@ let run_keeper_cycle
          ~labels:[ "keeper", meta.name; "site", Keeper_turn_cleanup_failure_site.(to_label Mark_turn_finished) ]
          ());
     Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:meta.name
-      ~outcome ~carry:!carried
+      ~started:!patchbay_turn ~outcome
   in
   let main_path (turn_state : Keeper_unified_turn_execution.turn_state)
     : (turn_success, Agent_core.Error.t) result
@@ -631,13 +631,12 @@ let run_keeper_cycle
                     (943/945 identical frames in one live checkpoint, #25193)
                     and exhausted the request window. Persisted user content is utterances
                     only (wake marker, answered Asks, and HITL resolutions). *)
-                 let carry =
-                   Patchbay_runtime.present_carry
+                 let turn_started, carry_block =
+                   Patchbay_runtime.on_keeper_turn_started
                      ~config
                      ~keeper_name:meta.name
                  in
-                 carried := carry;
-                 let carry_block = Patchbay_runtime.carry_block carry in
+                 patchbay_turn := Some turn_started;
                  (* The first request of a turn sends the projection whenever
                     there is one, so the carry rides there too. *)
                  let with_carry world =

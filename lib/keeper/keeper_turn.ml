@@ -386,7 +386,7 @@ let run_direct_turn_with_fsm ~(keeper_name : string) ~(turn_id : int) f =
    reaching this function. *)
 let run_keeper_invocation_turn_admitted_inner
       ~on_continuation_committed
-      ~on_carry_presented
+      ~on_patchbay_turn_started
       ~observation_token
       ~keeper_turn_id
       ~operation_id
@@ -767,23 +767,14 @@ let run_keeper_invocation_turn_admitted_inner
                           ""))
                 | Some false | None -> ""
               in
-              let carry =
-                Cancel_safe.protect
-                  ~on_exn:(fun exn ->
-                    Log.Keeper.warn
-                      "%s: carry context render failed: %s"
-                      meta.name (Printexc.to_string exn);
-                    Patchbay_runtime.no_carry)
-                  (fun () ->
-                    Patchbay_runtime.present_carry
-                      ~config:ctx.config
-                      ~keeper_name:meta.name)
+              let turn_started, carry_block =
+                Patchbay_runtime.on_keeper_turn_started
+                  ~config:ctx.config
+                  ~keeper_name:meta.name
               in
-              on_carry_presented carry;
+              on_patchbay_turn_started turn_started;
               (* [prepare] leaves out blank fragments. *)
-              let carry_text =
-                Option.value (Patchbay_runtime.carry_block carry) ~default:""
-              in
+              let carry_text = Option.value carry_block ~default:"" in
               let prepared_context =
                 Keeper_direct_turn_context.prepare
                   ~direct_input_source
@@ -1332,10 +1323,10 @@ let run_keeper_invocation_turn_admitted
      raises. The tool result may carry a visible question for the same wait. *)
   let continuation_committed = ref false in
   let on_continuation_committed () = continuation_committed := true in
-  (* The carry receipts this turn's prompt names. The prompt builder sets it,
+  (* What the patchbay saw of this turn's start. The prompt builder sets it,
      so a turn that never built its prompt settles nothing. *)
-  let carried = ref Patchbay_runtime.no_carry in
-  let on_carry_presented carry = carried := carry in
+  let patchbay_turn = ref None in
+  let on_patchbay_turn_started turn = patchbay_turn := Some turn in
   let finish outcome =
     let outcome =
       if !continuation_committed then Keeper_transition_audit.Turn_deferred else outcome
@@ -1347,12 +1338,12 @@ let run_keeper_invocation_turn_admitted
      | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
        Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn);
     Patchbay_runtime.on_keeper_turn_finished ~config:ctx.config ~keeper_name:name
-      ~outcome:(Some outcome) ~carry:!carried
+      ~started:!patchbay_turn ~outcome:(Some outcome)
   in
   match
     run_keeper_invocation_turn_admitted_inner
       ~on_continuation_committed
-      ~on_carry_presented
+      ~on_patchbay_turn_started
       ~observation_token
       ~keeper_turn_id
       ~operation_id

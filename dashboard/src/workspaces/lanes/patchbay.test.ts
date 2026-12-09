@@ -79,8 +79,10 @@ import {
   type PatchbayInsert,
   type PatchbayPatch,
   type PatchbaySnapshot,
+  type PatchbayTemplate,
   type PatchbayUtility,
   nextFreePatchId,
+  patchFromTemplate,
 } from './patchbay-model'
 import {
   missingWalkthroughGroupIds,
@@ -270,6 +272,8 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
     unresolvedKeepers: [],
     patches: [{ ...patch, toml: renderPatchToml(patch) }],
     refusedPatches: [],
+    templates: [],
+    refusedTemplates: [],
     availableTools: [
       { toolName: 'masc_transition', category: 'task', outPorts: ['called', 'succeeded', 'failed', 'all'] },
       { toolName: 'masc_lane_act', category: 'lane', outPorts: ['called', 'succeeded', 'failed'] },
@@ -2492,6 +2496,133 @@ describe('PatchbayRack DOM integration', () => {
     expect(onRack('pb-keeper-card-b-2')).toBeNull()
   })
 
+  /* ── Templates the server ships ─────────────────────────────────── */
+
+  const makeAndReview = (): PatchbayTemplate => {
+    const patch: PatchbayPatch = {
+      id: 'make-and-review',
+      name: '만들고 검수하기',
+      description: 'coordinator 는 조정자 Keeper 자리, workers 는 일꾼 그룹 자리예요.',
+      enabled: false,
+      operatorAuthority: false,
+      archetype: 'pipeline',
+      cover: null,
+      toml: '# the server\'s own text\n[patch]\n',
+      utilities: [],
+      cables: [{
+        id: 'approved-to-coordinator',
+        fromJack: 'group:workers.out.verdict_approved',
+        toJack: 'keeper:coordinator.in.inbox',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      }],
+      inserts: [],
+      layout: { bays: [], cables: [] },
+    }
+    return { templateId: 'make-and-review', patch }
+  }
+  const openPresetMenu = async () => {
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+  }
+  const templateItem = (id: string) =>
+    container.querySelector<HTMLButtonElement>(`[data-testid="pb-template-${id}"]`)
+  const selectedPatch = () =>
+    (container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement).value
+
+  it('opens a template under its own id when the id is free, and under the next one when it is taken', () => {
+    const template = makeAndReview()
+    const first = patchFromTemplate(template, ['other'])
+    expect(first.id).toBe('make-and-review')
+    expect(first.enabled).toBe(false)
+    expect(first.layout).toBeUndefined()
+    // The text is this screen's rendering of the opened patch, not the template file's.
+    expect(first.toml).toBe(renderPatchToml(first))
+    expect(first.toml).toContain('from = "group:workers.out.verdict_approved"')
+    expect(first.toml).not.toContain('the server')
+    expect(patchFromTemplate(template, ['make-and-review']).id).toBe('make-and-review-1')
+    expect(patchFromTemplate(template, ['make-and-review', 'make-and-review-1']).id).toBe('make-and-review-2')
+    // A template file that is switched on still opens off: its modules are role seats.
+    const on = patchFromTemplate({ ...template, patch: { ...template.patch, enabled: true } }, [])
+    expect(on.enabled).toBe(false)
+    expect(on.toml).toContain('enabled = false')
+  })
+
+  it('lists the server\'s templates in the preset menu and opens one as an unsaved patch that is off', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...blankRackSnapshot(), templates: [makeAndReview()] }, { savedCalls })
+    await openPresetMenu()
+    const item = templateItem('make-and-review')!
+    expect(item.textContent).toContain('만들고 검수하기')
+    expect(item.textContent).toContain('1선')
+    expect(item.textContent).toContain('조정자 Keeper 자리')
+    expect(item.disabled).toBe(false)
+
+    const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+    await act(async () => {
+      fireEvent.click(item)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-deck"]')).toBeNull()
+    expect(selectedPatch()).toBe('make-and-review')
+    expect(container.querySelector('[data-testid="patchbay-toggle-enabled"]')?.getAttribute('data-active')).toBe('false')
+    expect(shellToasts.peek().filter((t) => t.id > toastMark).map((t) => t.message).join(' ')).toContain('꺼진 초안 make-and-review')
+
+    const saveBtn = container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(false)
+    await act(async () => {
+      fireEvent.click(saveBtn)
+    })
+    await waitFor(() => {
+      expect(savedCalls).toHaveLength(1)
+    })
+    expect(savedCalls[0]!.id).toBe('make-and-review')
+    expect(savedCalls[0]!.toml).toContain('enabled = false')
+    expect(savedCalls[0]!.toml).toContain('from = "group:workers.out.verdict_approved"')
+    expect(savedCalls[0]!.toml).toContain('to = "keeper:coordinator.in.inbox"')
+  })
+
+  it('opens a template under a free id when a patch already has the template\'s id', async () => {
+    const base = blankRackSnapshot()
+    await mountRack({
+      ...base,
+      patches: [{ ...base.patches[0]!, id: 'make-and-review', name: 'mine' }],
+      refusedPatches: [{ idOrFile: 'make-and-review-1', reason: 'invalid_toml', detail: null }],
+      templates: [makeAndReview()],
+    })
+    await openPresetMenu()
+    await act(async () => {
+      fireEvent.click(templateItem('make-and-review')!)
+    })
+    expect(selectedPatch()).toBe('make-and-review-2')
+  })
+
+  it('shows templates to a reader who cannot write, and opens none', async () => {
+    await mountRack({ ...blankRackSnapshot(), templates: [makeAndReview()] }, { canWrite: false })
+    await openPresetMenu()
+    expect(templateItem('make-and-review')!.disabled).toBe(true)
+    expect(templateItem('make-and-review')!.title).toContain('쓰기 권한')
+    await act(async () => {
+      fireEvent.click(templateItem('make-and-review')!)
+    })
+    expect(container.querySelector('[data-testid="pb-preset-deck"]')).not.toBeNull()
+    expect(selectedPatch()).toBe('blank-rack')
+  })
+
+  it('has no template section when the server ships none, and names a template file it could not read', async () => {
+    await mountRack({
+      ...blankRackSnapshot(),
+      refusedTemplates: [{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: 'line 3' }],
+    })
+    await openPresetMenu()
+    expect(container.querySelector('[data-testid="pb-template-list"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-fault-template-broken.toml"]')?.textContent).toContain('템플릿 broken.toml')
+    expect(container.querySelector('[data-testid="pb-mod-faults"]')?.textContent).toContain('1건')
+  })
+
   /* ── An unsaved patch outlives the rack ─────────────────────────── */
 
   const leaveRack = async () => {
@@ -2720,11 +2851,74 @@ describe('PatchbayRack DOM integration', () => {
     expect(patchSelect().value).toBe('blank-rack')
     expect(cableCount()).toBe(1)
 
+    const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
     await act(async () => {
       fireEvent.click(q('patchbay-unsaved-discard')!)
     })
     expect(patchSelect().value).toBe('patch-1')
     expect(cableCount()).toBe(0)
+    // An empty patch has nothing to be told about.
+    expect(shellToasts.peek().filter((t) => t.id > toastMark)).toEqual([])
+  })
+
+  it('asks before a template replaces unsaved edits, and says what it opened once it has', async () => {
+    await mountRack({ ...twoPatchSnapshot(), templates: [makeAndReview()] })
+    await connectByDrag()
+    await openPresetMenu()
+    const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+    await act(async () => {
+      fireEvent.click(templateItem('make-and-review')!)
+    })
+    // The edits stay on the rack and nothing is said to be open yet.
+    expect(q('patchbay-unsaved-ask')?.textContent).toContain('템플릿을 새 패치로 열기 전에')
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+    expect(shellToasts.peek().filter((t) => t.id > toastMark)).toEqual([])
+
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-cancel')!)
+    })
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(shellToasts.peek().filter((t) => t.id > toastMark)).toEqual([])
+
+    await openPresetMenu()
+    await act(async () => {
+      fireEvent.click(templateItem('make-and-review')!)
+    })
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-discard')!)
+    })
+    expect(patchSelect().value).toBe('make-and-review')
+    expect(shellToasts.peek().filter((t) => t.id > toastMark).map((t) => t.message).join(' ')).toContain('꺼진 초안 make-and-review')
+  })
+
+  it('opens a template under the next id when the edits it asked about were saved under its own', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...blankRackSnapshot(), templates: [makeAndReview()] }, { savedCalls })
+    // The template is on the rack, unsaved, under its own id. It is asked for again.
+    await openPresetMenu()
+    await act(async () => {
+      fireEvent.click(templateItem('make-and-review')!)
+    })
+    expect(patchSelect().value).toBe('make-and-review')
+    await openPresetMenu()
+    const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+    await act(async () => {
+      fireEvent.click(templateItem('make-and-review')!)
+    })
+    expect(q('patchbay-unsaved-ask')).not.toBeNull()
+
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-save')!)
+    })
+    await waitFor(() => {
+      expect(savedCalls.map((call) => call.id)).toEqual(['make-and-review'])
+    })
+    // The first is stored under the template's id, so the second takes the next one.
+    await waitFor(() => {
+      expect(patchSelect().value).toBe('make-and-review-1')
+    })
+    expect(shellToasts.peek().filter((t) => t.id > toastMark).map((t) => t.message).join(' ')).toContain('꺼진 초안 make-and-review-1')
   })
 
   const previewPreset = async () => {
@@ -2736,6 +2930,45 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(q('pb-preset-exit')).not.toBeNull()
   }
+
+  it('asks about the edited patch a preset preview set aside before a template or a new patch replaces it', async () => {
+    await mountRack({ ...twoPatchSnapshot(), templates: [makeAndReview()] })
+    await connectByDrag()
+    await previewPreset()
+    await openPresetMenu()
+    await act(async () => {
+      fireEvent.click(templateItem('make-and-review')!)
+    })
+    // The preview is left and the edited patch is back on the rack, with the question.
+    expect(q('pb-preset-exit')).toBeNull()
+    expect(q('patchbay-unsaved-ask')?.textContent).toContain('템플릿을 새 패치로 열기 전에')
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-cancel')!)
+    })
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(cableCount()).toBe(1)
+
+    // A new patch made during a preview asks the same way.
+    await previewPreset()
+    await act(async () => {
+      fireEvent.click(q('pb-add-menu-btn')!)
+    })
+    await act(async () => {
+      fireEvent.click(q('patchbay-new-patch-btn')!)
+    })
+    await act(async () => {
+      fireEvent.submit(q('patchbay-new-patch-input')!.closest('form')!)
+    })
+    expect(q('pb-preset-exit')).toBeNull()
+    expect(q('patchbay-unsaved-ask')?.textContent).toContain('새 패치를 만들기 전에')
+    expect(cableCount()).toBe(1)
+    await act(async () => {
+      fireEvent.click(q('patchbay-unsaved-discard')!)
+    })
+    expect(patchSelect().value).toBe('patch-1')
+  })
 
   it('asks about the edited patch a preset preview set aside before another patch replaces it', async () => {
     await mountRack(twoPatchSnapshot())
@@ -3538,6 +3771,41 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                 },
               ],
               refusedPatches: [{ idOrFile: 'bad.toml', reason: 'invalid_toml', detail: 'line 1' }],
+              templates: [
+                {
+                  templateId: 'make-and-review',
+                  patch: {
+                    id: 'make-and-review',
+                    name: '만들고 검수하기',
+                    description: 'coordinator 는 조정자 Keeper 자리예요.',
+                    enabled: false,
+                    operatorAuthority: false,
+                    archetype: 'PIPELINE',
+                    cover: null,
+                    mounted: [],
+                    bays: [],
+                    layout: null,
+                    toml: '[patch]\nname = "만들고 검수하기"\n',
+                    utilities: [],
+                    cables: [
+                      {
+                        id: 'approved-to-coordinator',
+                        fromJack: 'group:workers.out.verdict_approved',
+                        toJack: 'keeper:coordinator.in.inbox',
+                        wake: 'NOW',
+                        whenFilter: 'any',
+                        excludeActor: false,
+                        gate: null,
+                        lastDigest: null,
+                        lastSubjectKey: null,
+                        lastFiredAt: null,
+                      },
+                    ],
+                    inserts: [],
+                  },
+                },
+              ],
+              refusedTemplates: [{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: '' }],
               availableTools: [
                 {
                   toolName: 'masc_transition',
@@ -3627,6 +3895,13 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.patches[0]?.cables[0]?.lastSubjectKey).toBe('task-42')
     expect(res.value.patches[0]?.cables[0]?.lastFiredAt).toBe(1700000123.5)
     expect(res.value.configuredKeeperNames).toEqual(['b-1', 'b-2', 'stray'])
+    expect(res.value.templates?.map((t) => [t.templateId, t.patch.name, t.patch.enabled, t.patch.archetype])).toEqual([
+      ['make-and-review', '만들고 검수하기', false, 'pipeline'],
+    ])
+    expect(res.value.templates?.[0]?.patch.cables.map((c) => [c.fromJack, c.toJack])).toEqual([
+      ['group:workers.out.verdict_approved', 'keeper:coordinator.in.inbox'],
+    ])
+    expect(res.value.refusedTemplates).toEqual([{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: null }])
     expect(res.value.aiCoverAvailable).toBe(true)
     expect(res.value.patches[1]?.cables[0]?.fromJack).toBe('domain:tasks.out.task_submitted')
     expect(res.value.patches[1]?.utilities[0]?.joinProgress[0]).toEqual({

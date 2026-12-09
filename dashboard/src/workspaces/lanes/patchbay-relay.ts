@@ -322,6 +322,17 @@ const patchbayRelayQuery = graphql`
         reason
         detail
       }
+      templates {
+        templateId
+        patch {
+          ...PatchbayRelayPatch_patch
+        }
+      }
+      refusedTemplates {
+        idOrFile
+        reason
+        detail
+      }
       availableTools {
         toolName
         category
@@ -775,6 +786,11 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     unresolvedKeepers,
     patches,
     refusedPatches: data.refusedPatches.map(mapRefused),
+    templates: data.templates.map((template) => ({
+      templateId: template.templateId,
+      patch: mapPatch(readInlineData<PatchbayRelayPatch_patch$key>(patchbayPatchFragment, template.patch)),
+    })),
+    refusedTemplates: data.refusedTemplates.map(mapRefused),
     availableTools,
     availableAddons,
     configuredKeeperNames: [...data.configuredKeeperNames],

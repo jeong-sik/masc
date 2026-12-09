@@ -30,10 +30,10 @@ import type { GoalsTabCoreGoal_goal$key } from '../../__generated__/GoalsTabCore
 import type { GoalsTabWorkGoal_goal$key } from '../../__generated__/GoalsTabWorkGoal_goal.graphql'
 import type { GoalsTabGoalsQuery } from '../../__generated__/GoalsTabGoalsQuery.graphql'
 import type { GoalEvidenceMeasurement_goal$key } from '../../__generated__/GoalEvidenceMeasurement_goal.graphql'
-import type { GoalVerificationRunsList_goal$key } from '../../__generated__/GoalVerificationRunsList_goal.graphql'
+import type { GoalVerificationRunsSection_goal$key } from '../../__generated__/GoalVerificationRunsSection_goal.graphql'
 import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
 import { GoalLatestMeasurement } from './goal-evidence'
-import { GoalProofRun, GoalVerificationRunList } from './goal-verification-runs'
+import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem } from './planning-relay'
 import {
   activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent,
@@ -108,7 +108,7 @@ interface GoalListRead {
 
 /** A Goal as its measurement, its verifier runs and its verdict's run read it. */
 type GoalDetailRef = GoalEvidenceMeasurement_goal$key
-  & GoalVerificationRunsList_goal$key
+  & GoalVerificationRunsSection_goal$key
   & GoalVerificationRunsProof_goal$key
 
 type ConfirmationRead = {
@@ -410,7 +410,7 @@ const goalsTabGoalsQuery = graphql`
           ...GoalsTabCoreGoal_goal
           ...GoalsTabWorkGoal_goal
           ...GoalEvidenceMeasurement_goal
-          ...GoalVerificationRunsList_goal
+          ...GoalVerificationRunsSection_goal
           ...GoalVerificationRunsProof_goal
         }
       }
@@ -418,7 +418,7 @@ const goalsTabGoalsQuery = graphql`
         goals {
           ...GoalsTabCoreGoal_goal
           ...GoalEvidenceMeasurement_goal
-          ...GoalVerificationRunsList_goal
+          ...GoalVerificationRunsSection_goal
           ...GoalVerificationRunsProof_goal
         }
       }
@@ -1700,7 +1700,7 @@ export function GoalsTab(props: GoalsTabProps) {
                   `})}
                 `}
             ${canReadVerificationList && selectedDetailRef && html`
-              <${GoalVerificationRunList} key=${selectedGoal.id} goal=${selectedDetailRef} />
+              <${GoalVerificationRuns} key=${selectedGoal.id} goal=${selectedDetailRef} />
             `}
           </section>
         </div>

@@ -35,7 +35,6 @@ function goal(id: string, parts: { readonly measurement: Fixture; readonly phase
     pendingApprovalCount: 0,
     activity: { __typename: 'GoalActivityUnavailable', unavailable: true },
     measurement: parts.measurement,
-    verificationRuns: { totalCount: 0, edges: [], pageInfo: { endCursor: null, hasNextPage: false } },
   }
 }
 

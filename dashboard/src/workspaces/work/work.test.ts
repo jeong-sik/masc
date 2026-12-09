@@ -101,7 +101,6 @@ function gqlGoal(opts: {
     pendingApprovalCount: opts.pendingApprovalCount ?? 0,
     activity: opts.activity ?? { __typename: 'GoalActivityUnavailable', unavailable: true },
     measurement: opts.measurement ?? { __typename: 'GoalMeasurementNotRecorded', criterionRevision },
-    verificationRuns: { totalCount: 0, edges: [], pageInfo: { endCursor: null, hasNextPage: false } },
   }
 }
 

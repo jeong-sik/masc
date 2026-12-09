@@ -1,19 +1,32 @@
 /**
  * A Goal's verifier runs and the run behind its proof verdict.
  *
- * The Goals tab's query spreads both Goal fragments, so the first page of
- * runs and the verdict's run come with the Goal list. Further pages come
- * from the server, one Goal at a time (`GoalVerificationRunsListPaginationQuery`).
+ * The Goals tab's query spreads `GoalVerificationRunsSection_goal` and
+ * `GoalVerificationRunsProof_goal`, so the Goal's id and its verdict's run
+ * come with the Goal list. The run list does not. The Goal list is read again
+ * on every goal change, and a read without a cursor puts a connection back to
+ * its first page, so pages already loaded would vanish. The run list is its
+ * own query (`GoalVerificationRunsQuery`), started by the button. Further
+ * pages come from the server, one Goal at a time
+ * (`GoalVerificationRunsListPaginationQuery`).
  *
- * The server keeps the latest finished runs only, so a verdict can outlive
- * its run. After a restart a run that was still running is missing until the
- * verifier publishes it again. In both cases the verdict's `verificationRun`
- * is null, and this module says so instead of showing a run.
+ * The server keeps the latest finished runs across every Goal, so a verdict
+ * can outlive its run. After a restart a run that was still running is
+ * missing until the verifier publishes it again. In both cases the verdict's
+ * `verificationRun` is null, and this module says so instead of showing a run.
  */
 
 import { useState } from 'react'
-import { useFragment, usePaginationFragment } from 'react-relay'
+import {
+  useFragment,
+  usePaginationFragment,
+  usePreloadedQuery,
+  useQueryLoader,
+  useRelayEnvironment,
+  type PreloadedQuery,
+} from 'react-relay'
 import { graphql } from 'relay-runtime'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import type {
   GoalVerificationRunsRow_run$data,
@@ -21,6 +34,8 @@ import type {
 } from '../../__generated__/GoalVerificationRunsRow_run.graphql'
 import type { GoalVerificationRunsList_goal$key } from '../../__generated__/GoalVerificationRunsList_goal.graphql'
 import type { GoalVerificationRunsListPaginationQuery } from '../../__generated__/GoalVerificationRunsListPaginationQuery.graphql'
+import type { GoalVerificationRunsQuery } from '../../__generated__/GoalVerificationRunsQuery.graphql'
+import type { GoalVerificationRunsSection_goal$key } from '../../__generated__/GoalVerificationRunsSection_goal.graphql'
 import type {
   GoalVerificationRunsProof_goal$data,
   GoalVerificationRunsProof_goal$key,
@@ -87,6 +102,21 @@ const goalVerificationRunsListFragment = graphql`
   }
 `
 
+const goalVerificationRunsSectionFragment = graphql`
+  fragment GoalVerificationRunsSection_goal on Goal {
+    id
+  }
+`
+
+const goalVerificationRunsQuery = graphql`
+  query GoalVerificationRunsQuery($id: ID!) {
+    node(id: $id) {
+      __typename
+      ...GoalVerificationRunsList_goal @alias(as: "goal")
+    }
+  }
+`
+
 const goalVerificationRunsProofFragment = graphql`
   fragment GoalVerificationRunsProof_goal on Goal {
     verification {
@@ -96,21 +126,27 @@ const goalVerificationRunsProofFragment = graphql`
           __typename
           ... on GoalProofProven {
             verdict {
+              verificationRunId
               verificationRun {
+                runId
                 ...GoalVerificationRunsRow_run
               }
             }
           }
           ... on GoalProofRefuted {
             verdict {
+              verificationRunId
               verificationRun {
+                runId
                 ...GoalVerificationRunsRow_run
               }
             }
           }
           ... on GoalHumanConfirmed {
             verdict {
+              verificationRunId
               verificationRun {
+                runId
                 ...GoalVerificationRunsRow_run
               }
             }
@@ -120,21 +156,27 @@ const goalVerificationRunsProofFragment = graphql`
               __typename
               ... on GoalProofProven {
                 verdict {
+                  verificationRunId
                   verificationRun {
+                    runId
                     ...GoalVerificationRunsRow_run
                   }
                 }
               }
               ... on GoalProofRefuted {
                 verdict {
+                  verificationRunId
                   verificationRun {
+                    runId
                     ...GoalVerificationRunsRow_run
                   }
                 }
               }
               ... on GoalHumanConfirmed {
                 verdict {
+                  verificationRunId
                   verificationRun {
+                    runId
                     ...GoalVerificationRunsRow_run
                   }
                 }
@@ -231,7 +273,7 @@ function GoalVerificationRunRow(props: { readonly run: GoalVerificationRunsRow_r
 }
 
 /** The Goal's verifier runs the server still holds, newest first. */
-export function GoalVerificationRunList(props: { readonly goal: GoalVerificationRunsList_goal$key }) {
+function GoalVerificationRunList(props: { readonly goal: GoalVerificationRunsList_goal$key }) {
   const { data, loadNext, hasNext, isLoadingNext } = usePaginationFragment<
     GoalVerificationRunsListPaginationQuery,
     GoalVerificationRunsList_goal$key
@@ -247,7 +289,7 @@ export function GoalVerificationRunList(props: { readonly goal: GoalVerification
     })
   }
   return html`
-    <div className="wk-mt-1" data-testid="goal-verification-runs">
+    <div className="wk-mt-1">
       <div className="wk-muted-sm">목표 검증기 실행 기록 (${runs.totalCount})</div>
       ${runs.edges.length === 0
         ? html`<p className="wk-muted-sm wk-mt-1">서버가 보관 중인 이 목표의 검증기 실행 기록이 없습니다.</p>`
@@ -266,23 +308,23 @@ export function GoalVerificationRunList(props: { readonly goal: GoalVerification
   `
 }
 
-type ProofVerdictRun = Extract<
+type ProofVerdict = Extract<
   Extract<GoalVerificationRunsProof_goal$data['verification'], { readonly __typename: 'GoalVerificationRecord' }>['completion'],
   { readonly __typename: 'GoalProofProven' }
->['verdict']['verificationRun']
+>['verdict']
 
 /**
- * The run behind the verdict the screen shows: the current completion's, or
- * the historical one of a stale criterion. `none` when there is no verdict.
+ * The verdict the screen shows: the current completion's, or the historical
+ * one of a stale criterion. `none` when there is no verdict.
  */
-function proofVerdictRun(goal: GoalVerificationRunsProof_goal$data): { readonly kind: 'verdict'; readonly run: ProofVerdictRun } | { readonly kind: 'none' } {
+function proofVerdict(goal: GoalVerificationRunsProof_goal$data): { readonly kind: 'verdict'; readonly verdict: ProofVerdict } | { readonly kind: 'none' } {
   if (goal.verification.__typename !== 'GoalVerificationRecord') return { kind: 'none' }
   const completion = goal.verification.completion
   switch (completion.__typename) {
     case 'GoalProofProven':
     case 'GoalProofRefuted':
     case 'GoalHumanConfirmed':
-      return { kind: 'verdict', run: completion.verdict.verificationRun }
+      return { kind: 'verdict', verdict: completion.verdict }
     case 'GoalStaleCriterion': {
       const historical = completion.historicalCompletion
       if (historical == null) return { kind: 'none' }
@@ -290,7 +332,7 @@ function proofVerdictRun(goal: GoalVerificationRunsProof_goal$data): { readonly 
         case 'GoalProofProven':
         case 'GoalProofRefuted':
         case 'GoalHumanConfirmed':
-          return { kind: 'verdict', run: historical.verdict.verificationRun }
+          return { kind: 'verdict', verdict: historical.verdict }
         default:
           return { kind: 'none' }
       }
@@ -303,22 +345,90 @@ function proofVerdictRun(goal: GoalVerificationRunsProof_goal$data): { readonly 
 /** The run that produced the Goal's proof verdict, or why it is not shown. */
 export function GoalProofRun(props: { readonly goal: GoalVerificationRunsProof_goal$key }) {
   const goal = useFragment(goalVerificationRunsProofFragment, props.goal)
-  const verdict = proofVerdictRun(goal)
-  if (verdict.kind === 'none') return null
+  const shown = proofVerdict(goal)
+  if (shown.kind === 'none') return null
+  const { verificationRunId, verificationRun: run } = shown.verdict
   // `undefined`: this field is not in the store yet, so nothing is known.
-  if (verdict.run === undefined) return null
-  if (verdict.run === null) {
+  if (run === undefined) return null
+  if (run === null) {
     return html`
       <div className="wk-notice wk-notice--warn" role="status" data-testid="goal-proof-run-dropped">
-        이 실행 기록은 지금 서버에 없습니다. 서버는 끝난 실행을 최근 것만 보관합니다.
+        이 실행 기록은 지금 서버에 없습니다. 서버는 모든 목표를 통틀어 끝난 실행을 최근 것만 보관합니다.
         서버가 다시 시작한 뒤에는 검증기가 기록을 다시 올릴 때까지 비어 있을 수 있습니다.
       </div>
     `
   }
+  // The verdict has no id of its own, so its record is shared with every
+  // query that reads it. The Inbox reads the verdict without this link, so a
+  // newer verdict can sit beside the link the Goal list wrote for the older
+  // one. Until the Goal list is read again, the run is not drawn.
+  if (run.runId !== verificationRunId) return null
   return html`
     <div data-testid="goal-proof-run">
       <div className="wk-muted-sm">이 판정을 낸 실행</div>
-      <${GoalVerificationRunRow} run=${verdict.run} />
+      <${GoalVerificationRunRow} run=${run} />
+    </div>
+  `
+}
+
+/**
+ * Where the run list's read stands. The list is drawn once the store holds
+ * an answer of this Goal's runs query; a reread or a failed reread keeps it.
+ */
+type RunsRead =
+  | { readonly kind: 'not_asked' }
+  | { readonly kind: 'reading'; readonly answered: boolean }
+  | { readonly kind: 'answered' }
+  | { readonly kind: 'failed'; readonly answered: boolean; readonly message: string }
+
+function runsAnswered(read: RunsRead): boolean {
+  switch (read.kind) {
+    case 'not_asked':
+      return false
+    case 'answered':
+      return true
+    case 'reading':
+    case 'failed':
+      return read.answered
+  }
+}
+
+function GoalVerificationRunsAnswer(props: { readonly queryRef: PreloadedQuery<GoalVerificationRunsQuery> }) {
+  const node = usePreloadedQuery<GoalVerificationRunsQuery>(goalVerificationRunsQuery, props.queryRef).node
+  // `undefined`: the store lost the answer, so nothing is known.
+  if (node === undefined) return null
+  if (node === null) return html`<p className="wk-muted-sm wk-mt-1">서버가 이 목표를 찾지 못했습니다.</p>`
+  // `goal` is null when the id names something other than a Goal.
+  if (node.goal == null) {
+    return html`<p className="wk-muted-sm wk-mt-1">서버가 목표 대신 다른 것을 돌려주었습니다 (${node.__typename}).</p>`
+  }
+  return html`<${GoalVerificationRunList} goal=${node.goal} />`
+}
+
+/** The run list of one Goal, read from the server when asked. */
+export function GoalVerificationRuns(props: { readonly goal: GoalVerificationRunsSection_goal$key }) {
+  const goal = useFragment(goalVerificationRunsSectionFragment, props.goal)
+  const environment = useRelayEnvironment()
+  const [queryRef, loadRunsQuery] = useQueryLoader<GoalVerificationRunsQuery>(goalVerificationRunsQuery)
+  const [read, setRead] = useState<RunsRead>({ kind: 'not_asked' })
+  const answered = runsAnswered(read)
+  const readRuns = () => {
+    // `store-only`: the reference retains the query before the read writes
+    // the store. The network read is `fetchRelayQuery`, so the list is drawn
+    // only after the store holds an answer.
+    if (queryRef == null) loadRunsQuery({ id: goal.id }, { fetchPolicy: 'store-only' })
+    setRead({ kind: 'reading', answered })
+    void fetchRelayQuery<GoalVerificationRunsQuery>(goalVerificationRunsQuery, { id: goal.id }, { environment }).then((res) => {
+      setRead(res.ok ? { kind: 'answered' } : { kind: 'failed', answered, message: res.error.message })
+    })
+  }
+  return html`
+    <div className="wk-mt-1" data-testid="goal-verification-runs">
+      <button type="button" className="btn-ghost" disabled=${read.kind === 'reading'} onClick=${readRuns}>
+        ${read.kind === 'reading' ? '실행 기록 불러오는 중…' : (answered ? '목표 검증기 실행 기록 새로고침' : '목표 검증기 실행 기록 조회')}
+      </button>
+      ${read.kind === 'failed' && html`<div className="wk-notice wk-notice--err wk-mt-1" role="alert">${read.message}</div>`}
+      ${answered && queryRef != null && html`<${GoalVerificationRunsAnswer} queryRef=${queryRef} />`}
     </div>
   `
 }

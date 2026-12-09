@@ -405,11 +405,6 @@ describe('Relay schema, artifacts, and transport contract', () => {
                       completion: { __typename: 'GoalCompletionIdle', idle: true },
                     },
                     measurement: { __typename: 'GoalMeasurementNotRecorded', criterionRevision: 'rev-deg-1' },
-                    verificationRuns: {
-                      totalCount: 0,
-                      edges: [],
-                      pageInfo: { endCursor: null, hasNextPage: false },
-                    },
                   },
                 ],
               },

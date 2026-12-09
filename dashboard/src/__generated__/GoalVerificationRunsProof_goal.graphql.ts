@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<53ff2752176569ffc25637af8ab48db1>>
+ * @generated SignedSource<<c218f9619a0187d0458d156acee4a349>>
  * @lightSyntaxTransform
  */
 
@@ -16,22 +16,28 @@ export type GoalVerificationRunsProof_goal$data = {
       readonly __typename: "GoalHumanConfirmed";
       readonly verdict: {
         readonly verificationRun: {
+          readonly runId: string;
           readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
         } | null | undefined;
+        readonly verificationRunId: string;
       };
     } | {
       readonly __typename: "GoalProofProven";
       readonly verdict: {
         readonly verificationRun: {
+          readonly runId: string;
           readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
         } | null | undefined;
+        readonly verificationRunId: string;
       };
     } | {
       readonly __typename: "GoalProofRefuted";
       readonly verdict: {
         readonly verificationRun: {
+          readonly runId: string;
           readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
         } | null | undefined;
+        readonly verificationRunId: string;
       };
     } | {
       readonly __typename: "GoalStaleCriterion";
@@ -39,22 +45,28 @@ export type GoalVerificationRunsProof_goal$data = {
         readonly __typename: "GoalHumanConfirmed";
         readonly verdict: {
           readonly verificationRun: {
+            readonly runId: string;
             readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
           } | null | undefined;
+          readonly verificationRunId: string;
         };
       } | {
         readonly __typename: "GoalProofProven";
         readonly verdict: {
           readonly verificationRun: {
+            readonly runId: string;
             readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
           } | null | undefined;
+          readonly verificationRunId: string;
         };
       } | {
         readonly __typename: "GoalProofRefuted";
         readonly verdict: {
           readonly verificationRun: {
+            readonly runId: string;
             readonly " $fragmentSpreads": FragmentRefs<"GoalVerificationRunsRow_run">;
           } | null | undefined;
+          readonly verificationRunId: string;
         };
       } | {
         // This will never be '%other', but we need some
@@ -98,11 +110,25 @@ v1 = [
       {
         "alias": null,
         "args": null,
+        "kind": "ScalarField",
+        "name": "verificationRunId",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
         "concreteType": "GoalVerificationReviewRun",
         "kind": "LinkedField",
         "name": "verificationRun",
         "plural": false,
         "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "runId",
+            "storageKey": null
+          },
           {
             "args": null,
             "kind": "FragmentSpread",
@@ -201,6 +227,6 @@ return {
 };
 })();
 
-(node as any).hash = "442cda89079b00fe6a1bac6a3f28cf3a";
+(node as any).hash = "9a6874d242246db950cc7c2aaaa9a18c";
 
 export default node;

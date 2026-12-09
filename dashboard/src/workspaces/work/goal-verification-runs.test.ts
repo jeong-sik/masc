@@ -5,6 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { refreshGoalList } from './goals-tab-reads'
 
 type Fixture = Record<string, unknown>
 
@@ -76,7 +77,7 @@ function refuted(goalId: string, run: Fixture | null): Fixture {
   }
 }
 
-function goal(id: string, parts: { readonly verification?: Fixture; readonly verificationRuns?: Fixture }): Fixture {
+function goal(id: string, parts: { readonly verification?: Fixture }): Fixture {
   return {
     id: goalGid(id),
     goalId: id,
@@ -101,8 +102,12 @@ function goal(id: string, parts: { readonly verification?: Fixture; readonly ver
     pendingApprovalCount: 0,
     activity: { __typename: 'GoalActivityUnavailable', unavailable: true },
     measurement: { __typename: 'GoalMeasurementNotRecorded', criterionRevision: revision },
-    verificationRuns: parts.verificationRuns ?? noRuns,
   }
+}
+
+/** The answer of `node(id:)` for Goal `id`, holding one page of its runs. */
+function goalRuns(id: string, page: Fixture): Fixture {
+  return { __typename: 'Goal', id: goalGid(id), verificationRuns: page }
 }
 
 function text(element: Element | null): string {
@@ -114,7 +119,13 @@ interface GraphqlCall {
   readonly variables: unknown
 }
 
-async function openGoal(goals: readonly Fixture[], goalId: string, nextPage?: (variables: unknown) => Fixture) {
+interface RunAnswers {
+  /** Answers the Goal's runs query; `undefined` answers it with an error. */
+  readonly runs?: (variables: unknown) => Fixture | undefined
+  readonly nextPage?: (variables: unknown) => Fixture
+}
+
+async function openGoal(goals: readonly Fixture[], goalId: string, answers: RunAnswers = {}) {
   const graphqlCalls: GraphqlCall[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
@@ -127,8 +138,12 @@ async function openGoal(goals: readonly Fixture[], goalId: string, nextPage?: (v
       if (operationName === 'GoalsTabGoalsQuery') {
         return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals } } })
       }
-      if (operationName === 'GoalVerificationRunsListPaginationQuery' && nextPage) {
-        return Response.json({ data: { node: nextPage(variables) } })
+      if (operationName === 'GoalVerificationRunsQuery' && answers.runs) {
+        const node = answers.runs(variables)
+        if (node !== undefined) return Response.json({ data: { node } })
+      }
+      if (operationName === 'GoalVerificationRunsListPaginationQuery' && answers.nextPage) {
+        return Response.json({ data: { node: answers.nextPage(variables) } })
       }
       return Response.json({ errors: [{ message: `unexpected operation ${String(operationName)}` }] })
     }
@@ -172,10 +187,7 @@ describe('Goals tab: a verdict reaches its run, and a Goal pages through its own
 
   it('shows the run that produced the verdict', async () => {
     const run = reviewRun('vrun-g', completed(committed, 'REJECTED', 'Two rows missing'))
-    const { view } = await openGoal([goal('g', {
-      verification: refuted('g', run),
-      verificationRuns: runsPage([run], { totalCount: 1, hasNextPage: false }),
-    })], 'g')
+    const { view } = await openGoal([goal('g', { verification: refuted('g', run) })], 'g')
     const disclosure = view.getByTestId('goal-verification-evidence-disclosure')
     const proofRun = within(disclosure).getByTestId('goal-proof-run')
     expect(text(proofRun)).toContain('이 판정을 낸 실행')
@@ -193,14 +205,25 @@ describe('Goals tab: a verdict reaches its run, and a Goal pages through its own
     const disclosure = view.getByTestId('goal-verification-evidence-disclosure')
     expect(text(within(disclosure).getByTestId('goal-verification-run-id'))).toBe('vrun-g')
     expect(text(within(disclosure).getByTestId('goal-proof-run-dropped'))).toBe(
-      '이 실행 기록은 지금 서버에 없습니다. 서버는 끝난 실행을 최근 것만 보관합니다. '
+      '이 실행 기록은 지금 서버에 없습니다. 서버는 모든 목표를 통틀어 끝난 실행을 최근 것만 보관합니다. '
         + '서버가 다시 시작한 뒤에는 검증기가 기록을 다시 올릴 때까지 비어 있을 수 있습니다.',
     )
     expect(within(disclosure).queryByTestId('goal-proof-run')).toBeNull()
   })
 
+  it("does not draw a run that is not the verdict's run", async () => {
+    // The verdict record is shared with the Inbox query, which reads the
+    // verdict without its run, so a newer verdict can sit beside an older link.
+    const older = reviewRun('vrun-older', completed(committed, 'APPROVED', 'Counted before'))
+    const { view } = await openGoal([goal('g', { verification: refuted('g', older) })], 'g')
+    const disclosure = view.getByTestId('goal-verification-evidence-disclosure')
+    expect(text(within(disclosure).getByTestId('goal-verification-run-id'))).toBe('vrun-g')
+    expect(within(disclosure).queryByTestId('goal-proof-run')).toBeNull()
+    expect(within(disclosure).queryByTestId('goal-proof-run-dropped')).toBeNull()
+  })
+
   it("shows the run of a stale criterion's historical verdict", async () => {
-    const run = reviewRun('vrun-old', completed(committed, 'APPROVED', 'Counted under the old criterion'))
+    const run = reviewRun('vrun-g', completed(committed, 'APPROVED', 'Counted under the old criterion'))
     const { view } = await openGoal([goal('g', {
       verification: {
         __typename: 'GoalVerificationRecord',
@@ -214,40 +237,52 @@ describe('Goals tab: a verdict reaches its run, and a Goal pages through its own
     const disclosure = view.getByTestId('goal-verification-evidence-disclosure')
     const proofRun = within(disclosure).getByTestId('goal-proof-run')
     expect(rowParts(within(proofRun).getByTestId('goal-verification-run'))).toEqual({
-      runId: 'vrun-old',
+      runId: 'vrun-g',
       status: 'committed',
       line: 'verifier-a · runtime-x · approved',
       note: 'Counted under the old criterion',
     })
   })
 
-  it("reads the Goal's runs with the Goal list, then asks the server for the next page of that Goal", async () => {
-    const newest = reviewRun('run-3', running)
-    const second = reviewRun('run-2', completed({ __typename: 'GoalVerificationOutcomeDeferred', detail: 'store busy' }))
-    const oldest = reviewRun('run-1', completed({ __typename: 'GoalVerificationOutcomeFuture' }))
+  const newest = reviewRun('run-3', running)
+  const second = reviewRun('run-2', completed({ __typename: 'GoalVerificationOutcomeDeferred', detail: 'store busy' }))
+  const oldest = reviewRun('run-1', completed({ __typename: 'GoalVerificationOutcomeFuture' }))
+
+  /** Opens Goal g, asks for its runs, and loads the second page. */
+  async function openTwoPages() {
+    const runsVariables: unknown[] = []
     const pageVariables: unknown[] = []
-    const { runs, graphqlCalls } = await openGoal(
-      [goal('g', { verificationRuns: runsPage([newest, second], { totalCount: 3, hasNextPage: true }) })],
-      'g',
-      (variables) => {
-        pageVariables.push(variables)
-        return {
-          __typename: 'Goal',
-          id: goalGid('g'),
-          verificationRuns: runsPage([oldest], { totalCount: 3, hasNextPage: false }),
-        }
+    const opened = await openGoal([goal('g', {})], 'g', {
+      runs: (variables) => {
+        runsVariables.push(variables)
+        return goalRuns('g', runsPage([newest, second], { totalCount: 3, hasNextPage: true }))
       },
-    )
+      nextPage: (variables) => {
+        pageVariables.push(variables)
+        return goalRuns('g', runsPage([oldest], { totalCount: 3, hasNextPage: false }))
+      },
+    })
+    const { runs, graphqlCalls } = opened
+    expect(runIds(runs)).toEqual([])
+    expect(graphqlCalls.map((call) => call.operationName)).toEqual(['GoalsTabGoalsQuery'])
+
+    fireEvent.click(within(runs).getByRole('button', { name: '목표 검증기 실행 기록 조회' }))
+    await waitFor(() => expect(runIds(runs)).toEqual(['run-3', 'run-2']))
+    expect(runsVariables).toEqual([{ id: goalGid('g') }])
     expect(text(runs)).toContain('목표 검증기 실행 기록 (3)')
-    expect(runIds(runs)).toEqual(['run-3', 'run-2'])
     const rows = within(runs).getAllByTestId('goal-verification-run')
     expect(rowParts(rows[0])).toEqual({ runId: 'run-3', status: 'running', line: 'verifier-a', note: '' })
     expect(rowParts(rows[1])).toEqual({ runId: 'run-2', status: 'deferred', line: 'verifier-a · runtime-x', note: 'store busy' })
-    expect(graphqlCalls.map((call) => call.operationName)).toEqual(['GoalsTabGoalsQuery'])
+    expect(within(runs).getByRole('button', { name: '목표 검증기 실행 기록 새로고침' })).toBeTruthy()
 
     fireEvent.click(within(runs).getByRole('button', { name: '실행 기록 더 보기' }))
     await waitFor(() => expect(runIds(runs)).toEqual(['run-3', 'run-2', 'run-1']))
     expect(pageVariables).toEqual([{ count: 5, cursor: 'cursor-run-2', id: goalGid('g') }])
+    return opened
+  }
+
+  it("reads a Goal's runs when asked, then asks the server for the next page of that Goal", async () => {
+    const { runs, graphqlCalls } = await openTwoPages()
     expect(rowParts(within(runs).getAllByTestId('goal-verification-run')[2])).toEqual({
       runId: 'run-1',
       status: '이 화면이 모르는 결과 (GoalVerificationOutcomeFuture)',
@@ -257,15 +292,37 @@ describe('Goals tab: a verdict reaches its run, and a Goal pages through its own
     expect(within(runs).queryByRole('button', { name: '실행 기록 더 보기' })).toBeNull()
     expect(graphqlCalls.map((call) => call.operationName)).toEqual([
       'GoalsTabGoalsQuery',
+      'GoalVerificationRunsQuery',
       'GoalVerificationRunsListPaginationQuery',
     ])
   })
 
+  it('keeps the loaded pages when the Goal list is read again', async () => {
+    const { runs, graphqlCalls } = await openTwoPages()
+    await refreshGoalList('manual')
+    expect(graphqlCalls.map((call) => call.operationName)).toEqual([
+      'GoalsTabGoalsQuery',
+      'GoalVerificationRunsQuery',
+      'GoalVerificationRunsListPaginationQuery',
+      'GoalsTabGoalsQuery',
+    ])
+    expect(runIds(runs)).toEqual(['run-3', 'run-2', 'run-1'])
+  })
+
   it('says so when the server holds no run of the Goal', async () => {
-    const { runs } = await openGoal([goal('g', {})], 'g')
-    expect(text(runs)).toContain('목표 검증기 실행 기록 (0)')
+    const { runs } = await openGoal([goal('g', {})], 'g', { runs: () => goalRuns('g', noRuns) })
+    fireEvent.click(within(runs).getByRole('button', { name: '목표 검증기 실행 기록 조회' }))
+    await waitFor(() => expect(text(runs)).toContain('목표 검증기 실행 기록 (0)'))
     expect(text(runs)).toContain('서버가 보관 중인 이 목표의 검증기 실행 기록이 없습니다.')
     expect(runIds(runs)).toEqual([])
-    expect(within(runs).queryByRole('button')).toBeNull()
+    expect(within(runs).queryByRole('button', { name: '실행 기록 더 보기' })).toBeNull()
+  })
+
+  it('says why a read failed and lets the user ask again', async () => {
+    const { runs } = await openGoal([goal('g', {})], 'g', { runs: () => undefined })
+    fireEvent.click(within(runs).getByRole('button', { name: '목표 검증기 실행 기록 조회' }))
+    expect(text(await within(runs).findByRole('alert'))).not.toBe('')
+    expect(runIds(runs)).toEqual([])
+    expect(within(runs).getByRole('button', { name: '목표 검증기 실행 기록 조회' })).toBeTruthy()
   })
 })

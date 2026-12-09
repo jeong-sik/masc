@@ -14,7 +14,7 @@
 
 import { html } from '../../lib/html'
 import type { SpotlightActor } from './lanes-model'
-import type { PatchbayWakeMode } from './patchbay-model'
+import type { PatchbayMemberStatus, PatchbayWakeMode } from './patchbay-model'
 
 /** The parts of a Lanes list row the card shows. */
 export type KeeperNow = Pick<
@@ -78,6 +78,21 @@ export function wakeModeText(mode: PatchbayWakeMode): string {
   }
 }
 
+/**
+ * The words for the chip's own status. The server calls a member BUSY while a model turn is running or waiting
+ * for inference, which is not the same as having work on the list: a Keeper with a claimed task and no turn
+ * running reads 대기 중 on the chip and 작업 진행 in the list row, and the card shows both so they do not look
+ * like a contradiction. A status added to the type is a compile error here.
+ */
+export function turnText(status: PatchbayMemberStatus): string {
+  switch (status) {
+    case 'BUSY':
+      return '턴이 진행 중이에요'
+    case 'IDLE':
+      return '진행 중인 턴이 없어요'
+  }
+}
+
 /** A cable that ends at the group, in words, with how it wakes the Keepers and when it last passed a signal. */
 export interface InboundCableLine {
   readonly id: string
@@ -96,6 +111,8 @@ export type InboundCables =
 export interface KeeperNowCardProps {
   readonly name: string
   readonly facts: KeeperCardFacts
+  /** The status the chip shows; not shown for an example member, whose status is not a Keeper's. */
+  readonly turn: PatchbayMemberStatus
   readonly inbound: InboundCables
   readonly onOpenLane?: (laneId: string) => void
   readonly onClose: () => void
@@ -134,6 +151,12 @@ export function KeeperNowCard(props: KeeperNowCardProps) {
         </button>
       </div>
 
+      ${facts.kind !== 'template' && html`
+        <dl className="pb-keeper-card-row" data-testid=${`pb-keeper-card-turn-${name}`}>
+          <dt>모델 턴</dt>
+          <dd>${turnText(props.turn)}</dd>
+        </dl>
+      `}
       ${facts.kind === 'template' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.template}</p>`}
       ${facts.kind === 'unread' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.unread}</p>`}
       ${facts.kind === 'quiet' && html`<p className="pb-keeper-card-note">${KEEPER_CARD_TEXT.quiet}</p>`}

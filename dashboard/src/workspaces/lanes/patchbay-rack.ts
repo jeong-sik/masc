@@ -3023,7 +3023,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       data-testid=${`pb-member-${memberKey}`}
                       aria-expanded=${openKeeperKey === memberKey}
                       title=${isTpl ? `${member.name} · 예시 구성원` : `${member.name} · ${member.status === 'BUSY' ? '작업 중' : '대기 중'} · 눌러서 자세히 봐요`}
-                      onClick=${() => setOpenKeeperKey((open) => (open === memberKey ? null : memberKey))}
+                      onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+                        // A press on a member is not a press on empty rack: the chassis would drop an armed
+                        // out jack and the selection. A popover is still an outside click for it, so close it.
+                        e.stopPropagation()
+                        if (openPopover !== null) setOpenPopover(null)
+                        setOpenKeeperKey((open) => (open === memberKey ? null : memberKey))
+                      }}
                     >
                       <span className="pb-dot" data-state=${member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>
                       <span className="pb-member-name">${member.name}</span>
@@ -3041,6 +3047,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 templateKeeperKeys?.has(`${group.id}:${openMember.name}`) ?? false,
                 props.keeperNow,
               )}
+              turn=${openMember.status}
               inbound=${inboundCables(key)}
               onOpenLane=${props.onOpenLane}
               onClose=${() => setOpenKeeperKey(null)}

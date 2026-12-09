@@ -2370,6 +2370,58 @@ describe('PatchbayRack DOM integration', () => {
       expect(text).not.toContain('하는 일이 없어요')
     })
 
+    it('shows the chip status beside the list row, so an idle chip with a task is not read as a contradiction', async () => {
+      await mountWithKeeperNow(
+        new Map([
+          [
+            'r-1',
+            [{
+              name: 'r-1',
+              laneId: 'lane-review',
+              laneTitle: '리뷰 레인',
+              statusLabel: '작업 진행',
+              tone: 'ok' as const,
+              whatText: 'task-42 검토 중',
+              whyText: null,
+              whereText: '로컬 · reviewers',
+            }],
+          ],
+        ]),
+      )
+      // r-1 is IDLE in the group snapshot and the list says it has a task in progress.
+      expect(memberEl('reviewers:r-1').dataset.status).toBe('idle')
+      await click(memberEl('reviewers:r-1'))
+      expect(cardText('r-1')).toContain('task-42 검토 중')
+      expect(cardText('r-1')).toContain('진행 중인 턴이 없어요')
+      // b-1 is BUSY and has no list row: the chip's own word stays, and the list's absence is said apart from it.
+      await click(memberEl('builders:b-1'))
+      expect(cardText('b-1')).toContain('턴이 진행 중이에요')
+      expect(cardText('b-1')).toContain('Lanes 목록에 이 Keeper 의 진행 중인 일이 올라와 있지 않아요')
+    })
+
+    it('keeps an armed out jack when a member is pressed, because a member is not empty rack', async () => {
+      await mountWithKeeperNow(new Map())
+      const outJack = container.querySelector('button.pb-sock--out[data-readonly="false"]') as HTMLButtonElement
+      expect(outJack).not.toBeNull()
+      await click(outJack)
+      expect(outJack.dataset.armed).toBe('true')
+      expect(container.querySelector('[data-testid="patchbay-armed-strip"]')).not.toBeNull()
+
+      await click(memberEl('builders:b-2'))
+      expect(cardText('b-2')).not.toBeNull()
+      expect(outJack.dataset.armed).toBe('true')
+      expect(container.querySelector('[data-testid="patchbay-armed-strip"]')).not.toBeNull()
+    })
+
+    it('still closes an open popover when a member is pressed', async () => {
+      await mountWithKeeperNow(new Map())
+      await click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+      expect(container.querySelector('[data-testid="pb-preset-deck"]')).not.toBeNull()
+      await click(memberEl('builders:b-2'))
+      expect(container.querySelector('[data-testid="pb-preset-deck"]')).toBeNull()
+      expect(cardText('b-2')).not.toBeNull()
+    })
+
     it('closes the card when its member leaves the rack and does not reopen it when the name returns', async () => {
       const withoutR1 = (): PatchbaySnapshot => {
         const snapshot = makeFixtureSnapshot()

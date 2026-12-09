@@ -8,6 +8,7 @@ import {
   KeeperNowCard,
   keeperCardFacts,
   keeperNowIndex,
+  turnText,
   wakeModeText,
 } from './patchbay-keeper-card'
 
@@ -90,6 +91,7 @@ describe('KeeperNowCard', () => {
       h(KeeperNowCard, {
         name: 'ada',
         facts: { kind: 'rows', rows },
+        turn: 'IDLE',
         inbound: { kind: 'patch', enabled: true, lines: [] },
         onClose: () => undefined,
         ...props,
@@ -152,6 +154,35 @@ describe('KeeperNowCard', () => {
       },
     })
     expect(container.textContent).toContain(KEEPER_CARD_TEXT.patchOff)
+  })
+
+  it('shows the chip status as its own line, so a task on the list with no turn running is not a contradiction', () => {
+    const idle = renderCard({ turn: 'IDLE' })
+    // The list row says the Keeper is working a task; the chip says no turn is running. Both are shown.
+    expect(idle.container.textContent).toContain('T-12 · 로그인 오류 고치기')
+    expect(idle.container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(
+      turnText('IDLE'),
+    )
+    idle.unmount()
+    const busy = renderCard({ turn: 'BUSY' })
+    expect(busy.container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')?.textContent).toContain(
+      turnText('BUSY'),
+    )
+  })
+
+  it('shows the chip status when the list has no row or is not read, and not for an example member', () => {
+    for (const facts of [{ kind: 'quiet' }, { kind: 'unread' }] as const) {
+      const { container, unmount } = renderCard({ facts, turn: 'BUSY' })
+      expect(container.textContent).toContain(turnText('BUSY'))
+      unmount()
+    }
+    const { container } = renderCard({ facts: { kind: 'template' }, turn: 'BUSY' })
+    expect(container.querySelector('[data-testid="pb-keeper-card-turn-ada"]')).toBeNull()
+    expect(container.textContent).not.toContain('모델 턴')
+  })
+
+  it('has a word for every member status', () => {
+    expect([turnText('BUSY'), turnText('IDLE')]).toEqual(['턴이 진행 중이에요', '진행 중인 턴이 없어요'])
   })
 
   it('has a word for every wake mode', () => {

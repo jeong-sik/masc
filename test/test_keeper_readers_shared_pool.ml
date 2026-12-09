@@ -1123,6 +1123,8 @@ let call_stdio ~env ~sw ~state (fx : Masc_test_rbac_fixture.t) ~pat req_json =
   let line = Eio.Buf_read.of_flow output ~max_size:(1024 * 1024) |> Eio.Buf_read.line in
   Eio.Flow.close input_writer;
   Eio.Promise.await finished;
+  (* DIAGNOSTIC (temporary): the response line call_stdio got back. *)
+  Printf.eprintf "[stdio-response] %s\n%!" line;
   Yojson.Safe.from_string line
 ;;
 

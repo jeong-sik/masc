@@ -36,9 +36,10 @@
       replayed in this model; [decisions_depend_only_on_value_equality] shows
       the numbering does not change a decision.
     - Progress digests, sha256 collisions, the Goal ledger, and state-file I/O.
-    - Clearing [pending] when the delivered wake starts a turn, or when
-      scheduling it fails or is cancelled ([Turn_started] in the trace
-      model). *)
+    - Keying [pending] like the slot, [(patch_id, cable_id, subject_key)],
+      and clearing it when a turn of any woken Keeper starts, when the wake
+      could not be created or was dropped, and at boot ([Turn_started] in the
+      trace model). *)
 
 From Coq Require Import Bool List Arith Lia.
 Import ListNotations.
@@ -76,8 +77,9 @@ Definition all_holds : list hold :=
   [ No_hold; Held_same false; Held_same true; Held_other ].
 
 (** [Deliver]: send the envelope and store its comparison value.
-    [Coalesce]: an earlier wake on this cable has not started its turn yet;
-    send nothing, announce nothing, keep the stored value.
+    [Coalesce]: a wake was delivered from this slot and no turn of a woken
+    Keeper has started since; send no new wake, announce nothing, keep the
+    stored value.
     [Block_announce]: blocked; emit [Patch_stalled] once for this stored value.
     [Block_quiet]: blocked; emit nothing. *)
 Inductive decision : Set :=
@@ -330,7 +332,8 @@ Qed.
 
 (** * 4. Proof-only trace model of one cable's Sample & Hold slot *)
 
-(** The slot kept for one [(patch_id, cable_id, subject_key)].
+(** The slot kept for one [(patch_id, cable_id, subject_key)]. The engine keys
+    [pending] the same way, so all three fields share one key.
 
     Comparison values are [nat]. The decision reads a comparison value only
     through [hold_of], that is, only through equality with the stored value,
@@ -346,10 +349,10 @@ Record cable_state : Set := mk_cable_state {
 }.
 
 (** [Arrive v]: an envelope whose comparison value is [v] reaches this slot.
-    [Turn_started]: the turn that takes the delivered wake has started, or
-    scheduling that wake failed or was cancelled; either way the caller clears
-    [pending]. It may appear anywhere in a trace, including when no wake is
-    pending. *)
+    [Turn_started]: a turn of a woken Keeper started, whatever started it; the
+    wake could not be created or was dropped; or the server booted. Each
+    clears [pending]. It may appear anywhere in a trace, including when no
+    wake is pending. *)
 Inductive event : Set :=
 | Arrive (v : nat)
 | Turn_started.

@@ -12,7 +12,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
 
 - 상태: **초안.** 2026-12-07 설계 인터뷰(`/grill-me`)에서 8개 핵심 결정과 6단계 롤아웃 순서를 운영자와 확정했고(#57807), 같은 날 후속 개정으로 **6종 모듈 우주(`Tool` 1급 `Tap Out` + 양방향 `Addon` 잭)** 와 **Signal-Flow Eurorack 패치베이 UI(Zero-Bloat Task/Goal 원칙)** 를 반영했다.
 - **2026-12-08 개정**: §6.2 Sample & Hold 를 깨울 때 한 번 보는 검사로 바꾸고 턴 끝 검사를 지운다. ref 가 없는 봉투는 사건 id 가 아니라 진척으로 견준다. 구성원 사건은 다시 내지 않고 주소 집합으로 그룹 잭에서 들린다(§5.3). 생산자가 없는 Artifacts 모듈과 `artifact_published` 포트를 지운다. 자세한 결정은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7 에 있다.
-- **2026-12-09 개정**: §6.2-2 의 carry 규칙을 턴 있는 대상으로 좁힌다. 앞 깨우기 표시를 `(patch_id, cable_id, subject_key)` 마다 두고, 지우는 때를 정한다. §6.2-5 의 Join 예시를 실제로 만나는 모양으로 고친다. §6.2 의 깨움 판정은 Rocq 로 증명했다. 판정표와 증명한 것은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.14 에 있다.
+- **2026-12-09 개정**: §6.2-2 의 carry 규칙을 턴 있는 대상으로 좁힌다. 앞 깨우기 표시를 저장 칸마다 두고, 지우는 때를 정한다. 저장 칸은 `(patch_id, cable_id, subject_key, actor)` 다. 진척이 없으면 케이블과 보낸 쪽마다 한 번 전한 뒤 멈춘다(사용자 결정, §6.2-1). §6.2-5 의 Join 예시를 실제로 만나는 모양으로 고친다. §6.2 의 깨움 판정은 Rocq 로 증명했다. 판정표와 증명한 것은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.14 에 있다.
 - 코드 좌표는 최초 초안 `origin/main` `0383298e759` 에서 읽었으며, 후속 개정 좌표(`config/tools/masc_lane_act.toml`, `schema.graphql`)는 `origin/main` `9c9361e79c6` 에서 확인했다.
 - 이 RFC 는 `RFC-keeper-group-is-a-config-file-that-names-its-goals.md` 의 D1~D5(단일 그룹 소속, `<config_root>/groups/<id>.toml`, Goal 무소유, 프롬프트 블록)와 D6 의 권한·삭제 가드(`CanAdmin`, 구성원 존재 시 409 거절)를 유지하면서, D6 의 API 전송 경로를 GraphQL 로 정렬하고 D7 의 「실행 순서·대기 없음」 및 §7 의 「그룹 사이의 메시지 경로」를 **모듈러 패치베이의 Group In/Out 잭과 폴리포닉 분배 계약**으로 개정한다. (Stage 1 에서는 기존 모듈과 충돌을 피하기 위해 `lib/types/keeper_group.ml(i)` 대신 독립 라이브러리 `lib/patchbay/keeper_group_config.ml(i)` 로 시작한다.)
 
@@ -96,7 +96,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
   - `origin/main` `0383298e759` 기준 `Keeper_event_queue.stimulus` 는 `{ post_id; urgency; arrived_at; payload }` 만 가지며 `Now | At_tick | Carry` 는 `Keeper_stimulus_wake_policy` (`lib/keeper/keeper_stimulus_wake_policy.mli:30-33`)에서 평가한다. 따라서 **Stage 2** 에서 패치베이 전용 `stimulus_payload` variant (`lib/keeper_runtime/keeper_event_queue.mli:107`) 와 영속 `wake_mode` 필드를 기존 큐에 추가한다.
 - Stage 1 `Patchbay_engine.state` (`patchbay-state.json`)가 자체 영속 상태로 관리하는 것은 **단일 Keeper 에 귀속되지 않는 네 가지 테이블**뿐이며, Stage 2 호스트 디스패치 계층은 여기에 더해 `(request_id, target_incarnation)` 영수증 테이블을 별도로 영속 관리한다(§2 3항).
   1. `join_arrivals`: `(utility_id, subject_key)` 별 도착한 슬롯과 봉투
-  2. `sample_hold_digests`: `(cable_id, subject_key)` 별 마지막 전달 리비전 다이제스트
+  2. `sample_hold_digests`: `(patch_id, cable_id, subject_key, actor)` 별 마지막 전달 값(§6.2-1)
   3. `group_rr_cursor`: 그룹별 round-robin 커서
   4. `group_inboxes`: 모든 적격 구성원이 `Member_busy` 일 때 보관하는 그룹 단위 work-stealing 대기열
 
@@ -338,14 +338,17 @@ type insert_decision =
      - 그룹 `all_idle`: 그 그룹의 진척 digest 다.
      - Join 해제: 슬롯마다 도착한 봉투의 출발 digest 를 슬롯 이름순으로 묶은 digest 다. Gate·Switch 는 받은 봉투의 출발 digest 를 그대로 쓴다.
    - 대상 진척 digest: 깨울 Keeper 의 진척이다. 대상이 그룹이면 그룹 진척이다.
-   - 비교 값이 `(patch_id, cable_id, subject_key)` 에 저장된 값과 같으면 전하지 않는다. 출발 쪽에 새 내용이 없고, 대상도 지난번 뒤로 남긴 것이 없다는 뜻이다. 대상 모듈(`keeper:K` 또는 `group:G`)에서 `Patch_stalled` 를 낸다(2 참고).
+   - 비교 값이 저장 칸 `(patch_id, cable_id, subject_key, actor)` 의 값과 같으면 전하지 않는다. 출발 쪽에 새 내용이 없고, 대상도 지난번 뒤로 남긴 것이 없다는 뜻이다. 대상 모듈(`keeper:K` 또는 `group:G`)에서 `Patch_stalled` 를 낸다(2 참고).
+   - 저장 칸은 보낸 쪽마다 따로다. 보낸 쪽은 봉투의 `actor`, 곧 그 사건을 만든 Keeper 다. Add-on 출력이나 그룹 `all_idle` 처럼 Keeper 가 만들지 않은 봉투는 보낸 쪽이 없다. 진척이 없으면 케이블과 보낸 쪽마다 한 번 전한 뒤 멈춘다(사용자 결정 2026-12-09).
+     - 예: `a` 와 `b` 가 `exclude_actor = true` 인 도구 케이블 하나로 서로를 깨운다. 진척이 없으면 `a`→`b`, `b`→`a` 로 두 번 전하고, `a` 의 다음 호출에서 막혀 `Patch_stalled` 가 한 번 울린다.
+     - 칸을 보낸 쪽마다 나누지 않으면 `a` 와 `b` 의 출발 digest 가 한 칸에 번갈아 들어온다. 둘의 진척이 다르면 늘 「다름」이라서 멈추지 않는다.
    - 다르면 전하고 저장 값을 바꾼다.
    - 진척은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.5 의 넷이다. 내용이 같으면 두 번 세지 않는다.
 2. **막힘 알림은 저장 값마다 한 번이다.** 막혀서 `Patch_stalled` 를 내면 그 저장 값에 「알렸다」 표시를 한다.
    - 같은 저장 값에서 다시 막히면 `Patch_stalled` 를 또 내지 않는다. 그 케이블로 다음에 전하면 표시를 지운다.
    - 턴 있는 대상으로 가는 `wake = "carry"` 케이블은 막혀도 `Patch_stalled` 를 내지 않는다. carry 는 깨우지 않아서 고리를 돌리지 않는다. 턴 없는 대상은 `wake` 를 보지 않고 3을 따른다.
-   - 같은 `(patch_id, cable_id, subject_key)` 로 보낸 앞 깨우기가 아직 턴으로 돌지 않았으면 새 깨우기는 보내지 않는다. 예: `at_tick` 대기, 그룹 `dispatch_one` 대기열. 앞 깨우기가 돌 때 지금 상태를 읽기 때문이다. 이것은 막힘이 아니라서 `Patch_stalled` 를 내지 않고 저장 값도 그대로 둔다.
-     - 이 표시(`pending`)의 열쇠는 Sample & Hold 와 같다. subject 가 여럿인 케이블에서 다른 Task 가 합쳐져 묻히지 않게 한다. 예: Task 제출 → 리뷰 그룹 `dispatch_one`.
+   - 같은 저장 칸으로 보낸 앞 깨우기가 아직 턴으로 돌지 않았으면 새 깨우기는 보내지 않는다. 예: `at_tick` 대기, 그룹 `dispatch_one` 대기열. 앞 깨우기가 돌 때 지금 상태를 읽기 때문이다. 이것은 막힘이 아니라서 `Patch_stalled` 를 내지 않고 저장 값도 그대로 둔다.
+     - 이 표시(`pending`)의 열쇠는 Sample & Hold 와 같다. 다른 Task 나 다른 보낸 쪽의 도착이 합쳐져 묻히지 않게 한다. 예: Task 제출 → 리뷰 그룹 `dispatch_one`. `a` 를 깨우려는 `b` 의 호출이, `a` 가 `b` 에게 보낸 깨우기 뒤에 합쳐지지 않는다.
      - 표시는 아래 때 지운다.
        - 깨운 Keeper 가운데 누구든 턴이 시작될 때. 까닭은 묻지 않는다.
        - 깨우기를 만들지 못했을 때, 깨우기가 버려졌을 때, 부팅할 때.

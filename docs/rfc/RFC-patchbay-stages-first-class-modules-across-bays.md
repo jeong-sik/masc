@@ -13,7 +13,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-
 - 상태: **초안.** [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) 의 후속 확장 계약이다.
 - 기준 코드 좌표: 처음 초안은 `origin/main` `97525d0aa29` 에서 읽었다.
 - **2026-12-08 개정(§2.2, §7)**: 생산자가 없는 `Schedule`·`Connector`·`Artifact`·`Candle` 모듈과 ref kind 를 지우고, 사건이 들리는 주소 집합, Goal `out.executing`, 깨울 때 진척을 보는 Sample & Hold, 서버가 내는 패치 템플릿, Goal 판정 알림과 측정 사건을 정한다. 기준 좌표는 `origin/main` `b75b585eff3` 다.
-- **2026-12-09 개정(§7.8, §7.12, §7.14)**: [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2 의 깨움 판정을 Rocq 로 증명한다. 엔진은 그 추출본을 부른다. 앞 깨우기 표시는 Sample & Hold 항목마다 둔다. 기준 좌표는 `origin/main` `ce019b5dcdd` 다.
+- **2026-12-09 개정(§7.8, §7.12, §7.14)**: [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2 의 깨움 판정을 Rocq 로 증명한다. 엔진은 그 추출본을 부른다. 앞 깨우기 표시는 Sample & Hold 항목마다 둔다. 항목의 열쇠는 `(patch_id, cable_id, subject_key, actor)` 다. 진척이 없으면 케이블과 보낸 쪽마다 한 번 전한 뒤 멈춘다(사용자 결정). v3 는 진척과 Sample & Hold 표시만 더한다. Goal cursor 는 Goal 생산자의 파일에 둔다(§7.3, §7.8). 기준 좌표는 `origin/main` `ce019b5dcdd` 다.
 - 독립 구현 코어: `lib/patchbay_stage/` (`masc.patchbay_stage`: `Patchbay_first_class`, `Patchbay_bay_layout`) 는 순수 OCaml 코어다. 형제 Native Stack `#57829` (`lib/patchbay/`, `dashboard/src/workspaces/lanes/patchbay-*`)와 파일이 겹치지 않는다. 두 쪽 모두 2026-12-08 에 `main` 에 병합됐다(`#57825`~`#57828`, `#57868`).
 
 ## 0. 요약
@@ -174,7 +174,7 @@ type payload_ref_kind =
      - `Emitted`: 완료됨 — 무시(모델 재호출·신호 재방출 모두 없음).
      - `Dispatched` (`unknown outcome`): **다중 모델 심의를 절대 재실행하지 않고**, `Fusion_evidence_store` 에 `Interrupted_unknown_outcome` degrade 봉투를 기록한 뒤 `Terminal_pending_emit { port = `Degraded; ... }` 로 전이하고 아래 재방출 규칙을 따른다.
      - `Terminal_pending_emit` (종단 영수증 저장 후 케이블 방출 전 크래시): 모델 호출 없이 저장된 `Fusion_run_ref { id = run_id; revision_digest }` 를 해당 포트(`out.settled` \| `out.degraded`)로 **재방출**한 뒤 `Emitted` 로 전이해 신호 유실을 막는다.
-6. **케이블 발화 시점 Sample & Hold 대상에 `Mod_fusion` 포함**: `RFC-a-patch-cable-connects-named-jacks-across-modules.md` §6.2 1항의 per-cable Sample & Hold (`sample_hold_digests[(patch_id, cable_id, subject_key)]`) 적용 대상을 `Mod_keeper`, `Mod_group`, `Mod_addon`, **`Mod_fusion`** 네 종류로 명시한다. 이미 전달한 `revision_digest` 가 같은 케이블로 다시 도착하면 중복 심의를 즉시 억제하고 `Patch_stalled` 관측 봉투만 발행한다(`Mod_fusion` 은 `out.stalled` 포트가 없고 `out.all` 은 `Patch_stalled` 를 매칭하지 않으므로 재발화 순환이 생기지 않는다).
+6. **케이블 발화 시점 Sample & Hold 대상에 `Mod_fusion` 포함**: `RFC-a-patch-cable-connects-named-jacks-across-modules.md` §6.2 1항의 per-cable Sample & Hold (`sample_hold_digests[(patch_id, cable_id, subject_key, actor)]`) 적용 대상을 `Mod_keeper`, `Mod_group`, `Mod_addon`, **`Mod_fusion`** 네 종류로 명시한다. 이미 전달한 `revision_digest` 가 같은 케이블로 다시 도착하면 중복 심의를 즉시 억제하고 `Patch_stalled` 관측 봉투만 발행한다(`Mod_fusion` 은 `out.stalled` 포트가 없고 `out.all` 은 `Patch_stalled` 를 매칭하지 않으므로 재발화 순환이 생기지 않는다).
 
 ## 3. 개별 1급 페이스플레이트 법칙 (Un-Bucketing Law)
 
@@ -408,7 +408,8 @@ modules = ["keeper:na"]
 
 cursor:
 
-- cursor 는 마지막으로 다 읽은 행 바로 뒤의 byte 위치와 그 행의 `event_id` 다. 엔진 상태와 같은 쓰기로 저장한다. 그래서 라우팅한 행을 다시 읽거나 건너뛰지 않는다.
+- cursor 는 마지막으로 다 읽은 행 바로 뒤의 byte 위치와 그 행의 `event_id` 다. 엔진 상태가 아니라 Goal 생산자의 파일에 둔다. 엔진 상태를 저장한 뒤에 쓴다(2026-12-09 결정).
+  - 그래서 라우팅한 행을 건너뛰지 않는다. 두 쓰기 사이에 서버가 죽으면 행 몇 개를 한 번 더 라우팅한다. 깨우기가 한 번 더 갈 수 있다. 엔진은 Goal 을 모르는 채로 둔다.
 - 읽을 때 둘을 같이 맞춰 본다. 그 위치 바로 앞 행의 `event_id` 가 다르면 파일이 바뀌었거나 잘린 것이다. 이때는 짐작하지 않고 엔진 상태 오류로 멈춘다.
 - cursor 가 파일 끝을 넘어도 엔진 상태 오류다. 백업으로 되돌린 파일이나 잘린 파일이 그렇다.
 - 줄바꿈 없이 덜 쓰인 마지막 행은 읽지 않는다. cursor 는 다 쓴 행 뒤에만 선다.
@@ -457,9 +458,9 @@ cursor:
   - Board 글은 줄을 두지 않고 늘 센다. 글 id 가 늘 새것이라 같은 줄을 다시 만날 일이 없다. 그래서 글은 만들 때 한 번만 넣는다.
 - 진척으로 세는 것은 넷이다.
   1. `K` 가 제출·완료한 Task(`task_submitted`, `task_done`). 내용은 `Task_ref.revision_digest` 다. 이 값은 전이 내용의 Task 메모(notes)까지 묶으므로 메모만 바꿔도 센다.
-  2. `K` 가 기록한 Goal 측정. 내용은 측정값과 증거다.
+  2. `K` 가 기록한 Goal 측정. 내용은 측정값과 증거다. 넣는 곳이 생길 때 종류를 더한다. 진척 줄의 종류가 JSON 태그라서 상태 버전은 그대로다(§7.8).
   3. `K` 가 쓴 Board 글. 내용은 글 행의 `sha256` 이다.
-  4. `K` 의 `request_complete`. 그 Goal 에 대한 `K` 의 바로 앞 요청과 증거가 다를 때만 센다.
+  4. `K` 의 `request_complete`. 그 Goal 에 대한 `K` 의 바로 앞 요청과 증거가 다를 때만 센다. 2와 같이 넣는 곳이 생길 때 더한다.
 - Board 댓글, 도구 호출, 턴 시작·끝, 그 밖의 Goal 단계 전이는 진척이 아니다.
 - 그룹 `G` 의 진척은 구성원 진척을 Keeper 이름순으로 묶은 digest 다.
 - 이 목록 밖에만 결과를 남기는 Keeper 도 있다. 예: GitHub 에만 커밋과 PR 을 남기는 Keeper. 이 Keeper 는 `turn_closed` 고리에서 한 바퀴 뒤 막힌다. 고리를 계속 돌리려면 Task 메모나 측정을 남긴다.
@@ -509,12 +510,12 @@ cursor:
 
 - `patchbay-state.json` 은 v3 이다.
 - 더하는 칸:
-  - Keeper 진척과, `(Keeper, 종류, ref id)` 마다 마지막 내용 digest(§7.5). Board 글은 두지 않고, Task 줄은 Task 가 끝나면 지운다.
-  - Goal 마다 사람이 낸 마지막 단계 행의 `event_id`(§7.3).
-  - Goal 원장 cursor: byte 위치와 마지막 행의 `event_id`(§7.3).
-  - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2).
-  - Sample & Hold 항목마다 아직 턴으로 돌지 않은 깨우기 표시(같은 §6.2). 열쇠는 저장 값과 같은 `(patch_id, cable_id, subject_key)` 다. 지우는 때는 §7.14 에 있다.
-  - 라우팅이 만들고 아직 보내지 않은 효과. cursor 와 같은 쓰기로 저장하고, 보낸 뒤 지운다. 그래서 cursor 를 옮긴 뒤 죽어도 깨우기를 잃지 않는다.
+  - Keeper 진척과, `(Keeper, 종류, ref id)` 마다 마지막 내용 digest(§7.5). 종류는 줄의 `kind` 칸이다. 종류를 더해도 버전을 올리지 않는다. Board 글은 두지 않고, Task 줄은 Task 가 끝나면 지운다.
+  - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2). 항목의 열쇠는 `(patch_id, cable_id, subject_key, actor)` 다. `actor` 는 봉투를 만든 Keeper 이고, 없으면 `null` 이다.
+  - Sample & Hold 항목마다 아직 턴으로 돌지 않은 깨우기 표시(같은 §6.2). 열쇠는 저장 값과 같다. 지우는 때는 §7.14 에 있다.
+- v3 에 두지 않는 것(2026-12-09 결정):
+  - Goal 원장 cursor 와 Goal 마다 사람이 낸 마지막 단계 행의 `event_id`. Goal 생산자가 자기 파일에 둔다(§7.3). 엔진 라이브러리는 Goal·Keeper 를 모른다.
+  - 라우팅이 만들고 아직 보내지 않은 효과. 라우팅한 뒤 효과를 보내기 전에 서버가 죽으면 그 깨우기는 사라진다. v3 앞에도 있던 틈이다.
 - 지우는 칸: `turn_feedback_digests`.
 - v2 파일은 읽지 않고 오류로 거절한다(hard cut). changelog 에 Fresh state required 로 적는다.
 - v2 와 같이 버리는 것: 대기 중인 `group_inboxes` 와 반쯤 찬 `join_arrivals` 도 사라진다. carry 영수증 파일(`<config_root>/patchbay-carry/`)도 끊는다. 영수증에 소비 표시가 생기므로 빈 상태에서 시작한다.
@@ -582,7 +583,7 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 - P 의 §6.2 층 시험은 ref 없는 봉투가 닫는 고리 둘을 돈다.
   - 도구 `succeeded` 가 그 도구를 부른 Keeper 를 다시 깨우는 고리.
   - 같은 Keeper 의 `turn_closed` 를 두 갈래로 받는 Join 이 풀려 그 Keeper 를 깨우는 고리. Join 은 도착을 `(patch, utility, subject)` 로 묶는다. 그래서 `turn_closed`(subject 는 Keeper 이름)와 도구 사건(subject 는 도구 이름)은 한 Join 에서 만나지 않는다.
-  - 진척이 없으면 한 바퀴 뒤 막히고 `out.stalled` 는 한 번만 울린다. 사건보다 먼저 진척을 남기면 계속 돈다.
+  - 진척이 없으면 케이블과 보낸 쪽마다 한 번 전한 뒤 막히고(사용자 결정 2026-12-09), `out.stalled` 는 막힌 칸마다 한 번만 울린다. 사건보다 먼저 진척을 남기면 계속 돈다.
 - 잭 삭제 층은 task-4486 1층 위로 rebase 해서 넣는다. Add-on 사슬은 `schedule:` 를 쓰지 않게 바뀌었다(§7.4).
 
 ### 7.13 남는 것
@@ -603,7 +604,7 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 
 - `wake`: 케이블의 `now`·`at_tick`·`carry` 다.
 - 대상 종류: 턴 있는 대상(`Mod_keeper`·`Mod_group`)과 턴 없는 대상(`Mod_addon`·`Mod_fusion`)이다.
-- `pending`: 이 저장 칸으로 깨우기를 보낸 뒤, 깨운 Keeper 의 턴이 아직 시작되지 않았다는 표시다. 열쇠는 저장 칸과 같은 `(patch_id, cable_id, subject_key)` 다.
+- `pending`: 이 저장 칸으로 깨우기를 보낸 뒤, 깨운 Keeper 의 턴이 아직 시작되지 않았다는 표시다. 열쇠는 저장 칸과 같은 `(patch_id, cable_id, subject_key, actor)` 다.
 - 저장 값과 견준 결과: 저장 값이 없거나, 이번 비교 값과 같거나, 다르다. 같으면 알렸는지 표시도 본다.
 
 | 대상 | `wake` | `pending` | 저장 값 없음·다름 | 같음, 안 알림 | 같음, 알림 |
@@ -655,8 +656,10 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 
 - 저장 값과 이번 비교 값이 같은지만 보고 `hold` 를 만든다. 저장 값이 없으면 `No_hold`, 같으면 `Held_same <알렸는가>`, 다르면 `Held_other` 다.
 - 판정 뒤 `hold_update_of` 대로 저장 칸을 바꾸고 `pending_after` 를 저장한다. 모델의 한 걸음처럼 둘을 한 쓰기로 저장한다.
-- `pending` 은 저장 칸과 같은 열쇠 `(patch_id, cable_id, subject_key)` 로 둔다.
+- 저장 칸과 `pending` 은 같은 열쇠 `(patch_id, cable_id, subject_key, actor)` 로 둔다. 모델의 한 칸이 코드의 이 열쇠 하나다.
   - 모델은 저장 값·알림 표시·`pending` 을 한 칸에 둔다. 그래서 정리는 이 열쇠일 때 엔진으로 옮겨진다.
+  - 빈 고리 정리는 한 칸에 한 보낸 쪽의 값만 들어올 때 고리를 멈춘다. 보낸 쪽을 열쇠에서 빼면, 서로를 깨우는 두 Keeper 의 출발 digest 가 한 칸에 번갈아 들어온다. 그러면 늘 「다름」이라서 멈추지 않는다. 그래서 진척이 없으면 케이블과 보낸 쪽마다 한 번 전한 뒤 멈춘다(사용자 결정 2026-12-09).
+  - 보낸 쪽을 빼면 다른 보낸 쪽의 도착도 합쳐져 묻힌다. 예: `exclude_actor` 케이블에서 `a` 가 `b` 를 깨운 뒤, `a` 를 깨우려는 `b` 의 호출이 그 깨우기 뒤에 합쳐진다. 그 깨우기는 `b` 의 턴을 기다리므로 `a` 는 깨지 않는다.
   - 케이블마다 두면 다른 subject 의 도착이 합쳐져 묻힌다. 예: `In_group_route_owner` 는 Task 마다 그 주인을 깨운다(`lib/patchbay/patchbay_engine.ml:667-691`). task-1 로 X 를 깨운 뒤 온 task-2 가 합쳐지면, task-2 의 주인 Y 는 깨지 않는다.
   - 대가: 대상이 고정된 케이블에 subject 가 여럿이면, 첫 턴 전에 같은 Keeper 를 여러 번 깨울 수 있다.
 - `pending` 은 아래 때 지운다. 모델에서는 모두 `Turn_started` 다.

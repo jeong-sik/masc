@@ -6,8 +6,9 @@ of one patch cable in Rocq (Coq 8.20.1). The decision comes from
 §6.2; [RFC-patchbay-stages-first-class-modules-across-bays.md](../rfc/RFC-patchbay-stages-first-class-modules-across-bays.md)
 §7.14 records the proof and the engine's duties. The decision table is extracted to
 `lib/patchbay/patchbay_wake_laws.{ml,mli}`. The engine keeps no copy of the
-table: `Patchbay_wake_guard.judge` and `settle` call `decide`, `hold_update_of`
-and `pending_after`, and `Patchbay_progress.record` calls `progress_of`.
+table: `Patchbay_wake_guard.judge` calls `decide`, `settle_delivered` and
+`settle_withheld` call `hold_update_of` and `pending_after`, and
+`Patchbay_progress.record` calls `progress_of`.
 [The rule before state v3](#the-rule-before-state-v3) describes the rule they
 replaced.
 
@@ -38,10 +39,10 @@ this and removes the wake path that #58061 added.
 
 | Model value | Engine meaning |
 | --- | --- |
-| `cable_state` | The Sample & Hold slot of one `(patch_id, cable_id, subject_key)` in engine state v3 (stages RFC §7.8). |
+| `cable_state` | The Sample & Hold slot of one `(patch_id, cable_id, subject_key, actor)` in engine state v3 (stages RFC §7.8). `actor` is the envelope's sender, the Keeper whose act made it, or none. |
 | `stored` | The stored comparison value; `None` before the first delivery. |
 | `announced` | The v3 "stall already announced for this stored value" mark. |
-| `pending` | The v3 mark that a wake was delivered from this slot and no turn of a woken Keeper has started since. Its key is the slot's `(patch_id, cable_id, subject_key)` (stages RFC §7.8). |
+| `pending` | The v3 mark that a wake was delivered from this slot and no turn of a woken Keeper has started since. Its key is the slot's `(patch_id, cable_id, subject_key, actor)` (stages RFC §7.8). |
 | `Arrive v` | An envelope whose comparison value is `v` reaches the cable: sha256 of the origin digest and the target progress digest for a turn-bearing target, `envelope_revision_digest` for a turnless one. |
 | `Turn_started` | Any of these: a turn of a woken Keeper starts, whatever started it; the wake could not be created; the wake was dropped; the server boots. Each clears `pending`. It may appear anywhere in a trace. |
 | `hold_of` | The comparison the engine performs before calling `decide`. |
@@ -63,17 +64,19 @@ correspondence review, even when `bash proofs/verify.sh` still passes.
 | --- | --- |
 | Build `hold` exactly as `hold_of`: `No_hold` with no stored value, `Held_same announced` when equal, `Held_other` otherwise. | Every theorem reads the comparison through `hold_of`. |
 | Apply `hold_update_of` and store `pending_after` in the same state write as the decision. | `step` changes the slot and `pending` together. A crash between two writes can repeat a wake or lose the pending mark. |
-| Key `pending` like the hold: one mark per `(patch_id, cable_id, subject_key)`. | The model keeps `stored`, `announced` and `pending` in one slot, so the theorems transfer only under that key. A mark shared by the subjects of a cable buries another subject's arrival: `In_group_route_owner` wakes the owner of each task (that branch of `deliver_cable` in `lib/patchbay/patchbay_engine.ml`), and a task-2 arrival coalesced behind task-1's wake never wakes task-2's owner. The cost: a fixed-target cable carrying several subjects can wake the same Keeper several times before its first turn. |
+| Key the hold and `pending` by `(patch_id, cable_id, subject_key, actor)`: one model slot per cable, subject and sender (user decision 2026-12-09). | The model keeps `stored`, `announced` and `pending` in one slot, so the theorems transfer only under that key. The empty-loop theorem needs each slot to see the values of one sender: two Keepers that wake each other through one cable send two origins, and a slot shared by both sees a new value at every arrival and never blocks. A mark shared by the subjects or senders of a cable buries another arrival: `In_group_route_owner` wakes the owner of each task (that branch of `deliver_cable` in `lib/patchbay/patchbay_engine.ml`), and a task-2 arrival coalesced behind task-1's wake never wakes task-2's owner; with `exclude_actor`, b's call coalesced behind a's wake waits for a turn only b would run. The cost: without progress a cable delivers once per sender before it stops, and a fixed-target cable carrying several subjects can wake the same Keeper several times before its first turn. |
 | Clear `pending` when a turn of any woken Keeper starts, whatever started it (`broadcast` and quorum included); when the wake could not be created; when it was dropped; and at boot. | The model reads each as `Turn_started`, so every theorem still holds. Clearing early loses no wake: the turn that started and the earlier wake both read the current state. Each early clear lets at most one extra wake out, because the next delivery sets `pending` again and arrivals never clear it (`step_state_laws`, `decide_coalesce_iff`). Clearing late lets a Keeper that already started miss a coalesced arrival. A mark that is never cleared leaves every later arrival coalesced, with no stall announcement. |
 | Compare new progress content with the last content digest kept for `(Keeper, kind, ref id)` and count it with `progress_of`. The engine keeps that digest for a Task while it is open and drops it when the Task ends or is deleted. A Board post id is new every time, so a post is counted without a kept digest and must be reported once, when it is created. | Same content must not change the progress digest, or an empty loop gets a new comparison value. The cost of dropping an ended Task's digest: the same Task content reported again after that counts once more, and lets an empty loop run one more round. |
 
 Where the engine meets them:
 
+- `Patchbay_wake_guard.key_of` builds every slot key, from the cable and the
+  envelope's subject and actor.
 - `Patchbay_wake_guard.judge` builds the hold from the stored value and its
   announced mark, by equality alone.
-- `Patchbay_wake_guard.settle` returns the new slot and the new pending mark as
-  one value, and `Patchbay_runtime.emit_trigger` writes the state file once per
-  trigger.
+- `Patchbay_wake_guard.settle_delivered` and `settle_withheld` return the new
+  slot and the new pending mark as one value, and
+  `Patchbay_runtime.emit_trigger` writes the state file once per trigger.
 - `Patchbay_engine.release_keeper_wakes` clears the marks that wait on one
   Keeper: for a turn start, a wake schedule that could not be created, or a
   deleted Keeper. `discard_group_inbox` clears the marks of a thrown-away group

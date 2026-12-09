@@ -218,6 +218,19 @@ let inbox_drained t key ~group_id ~event_id ~woke =
       }
   | Some (Awaiting_inbox _ | Awaiting_turn _) | None -> t
 
+let inbox_dropped t ~group_id ~event_id =
+  let waited_on key =
+    match Key_map.find_opt key t.sent with
+    | Some (Awaiting_inbox { group_id = waiting_in; event_id = waiting_on }) ->
+        Patchbay_first_class.equal_slug waiting_in group_id
+        && String.equal waiting_on event_id
+    | Some (Awaiting_turn _) | None -> false
+  in
+  {
+    holds = Key_map.filter (fun key _ -> not (waited_on key)) t.holds;
+    sent = Key_map.filter (fun key _ -> not (waited_on key)) t.sent;
+  }
+
 let inbox_waits t =
   Key_map.fold
     (fun key awaiting acc ->

@@ -1291,6 +1291,52 @@ wake = "now"
        (Patchbay_engine.cable_last_activity st4 ~patch_id:"tool-loop"
           ~cable_id:"tool-to-k"))
 
+(* §7.8: an item no member of its group can take does not stay. g lost its
+   only member while the submit waited there: the item leaves the inbox with
+   its cable's wait and value. When w joins g, the next submit reaches w as
+   itself, not behind the old item. *)
+let test_an_item_no_member_can_take_leaves_with_its_wait () =
+  let g = slug "g" in
+  let patch =
+    parse_patch ~id:"rev"
+      {|
+[patch]
+name = "rev"
+
+[[cables]]
+id = "x-to-g"
+from = "keeper:x.out.task_submitted"
+to = "group:g.in.dispatch_one"
+wake = "now"
+|}
+  in
+  let world = wake_world () in
+  let step rosters = stepper ~world ~rosters patch in
+  let submit n = submitted_by ~n ~task:"task-1" ~actor:"x" in
+  let st1, _ =
+    step [ roster g [ ("y", Patchbay_engine.Member_busy) ] ]
+      Patchbay_engine.empty_state (submit 1)
+  in
+  Alcotest.(check int) "the submit waits in g's inbox" 1
+    (List.length (Patchbay_engine.group_inbox st1 ~group_id:g));
+  Alcotest.check names "and its cable waits on it" [ "rev/x-to-g/task-1" ]
+    (sent_keys st1);
+  let st2, fx2 = step [] st1 (submit 2) in
+  Alcotest.check names "with no one in g, nothing is delivered" []
+    (woke fx2 @ stalls fx2);
+  Alcotest.(check int) "the item no one can take leaves the inbox" 0
+    (List.length (Patchbay_engine.group_inbox st2 ~group_id:g));
+  Alcotest.check names "and its cable waits on nothing" [] (sent_keys st2);
+  Alcotest.check names "and holds no value" [] (held_keys st2);
+  let st3, fx3 =
+    step [ roster g [ ("w", Patchbay_engine.Member_idle) ] ] (read_back st2)
+      (submit 3)
+  in
+  Alcotest.check names "w takes the new submit itself" [ "w<submit-3>" ]
+    (woke_with fx3);
+  Alcotest.(check int) "and nothing waits in g" 0
+    (List.length (Patchbay_engine.group_inbox st3 ~group_id:g))
+
 let () =
   Alcotest.run "patchbay_pending_wake"
     [
@@ -1303,6 +1349,9 @@ let () =
             (test_any_woken_member_turn_clears_a_fan_out "broadcast");
           Alcotest.test_case "any woken member's turn clears a quorum" `Quick
             (test_any_woken_member_turn_clears_a_fan_out "quorum:2");
+          Alcotest.test_case
+            "an item no member can take leaves with its wait" `Quick
+            test_an_item_no_member_can_take_leaves_with_its_wait;
           Alcotest.test_case
             "a cable redefined under the same id starts with no record" `Quick
             test_a_cable_redefined_under_the_same_id_starts_with_no_record;

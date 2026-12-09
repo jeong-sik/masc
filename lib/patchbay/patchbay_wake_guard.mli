@@ -204,6 +204,13 @@ val inbox_drained :
     through which it already held the envelope. The wake of [key], if it
     waited on that item, now waits on [woke]. *)
 
+val inbox_dropped :
+  t -> group_id:Patchbay_first_class.slug -> event_id:string -> t
+(** [group_id]'s item for the envelope [event_id] left the inbox with no one
+    to take it. Every key whose sent wake waited on that item forgets its
+    wake and its value: the value reached no one, so the next one is a first
+    delivery, not a repeat. *)
+
 val inbox_waits : t -> (key * Patchbay_first_class.slug * string) list
 (** Every sent wake that waits in a group inbox: its key, the group and the
     envelope's event id. *)

@@ -376,6 +376,43 @@ let find_roster rosters group_id =
   | Some r -> dedup_roster_members r.members
   | None -> []
 
+(* An item some member of its group can take: one that does not leave that
+   member out. A member busy now takes it at its idle drain. *)
+let someone_can_take ~members (item : group_inbox_item) =
+  List.exists
+    (fun name ->
+      match item.exclude_actor with
+      | None -> true
+      | Some excluded -> not (String.equal excluded name))
+    members
+
+(* An item no member of its group can take would wait for good, and every
+   wake waiting on it would hold its cable: the group was deleted, its
+   members all left, or the only members left are the one the item leaves
+   out. Such an item leaves the inbox, and so do the wait and the value of
+   every cable that waited on it (RFC §7.8). *)
+let drop_items_no_member_can_take ~rosters st =
+  Group_map.fold
+    (fun gid items st ->
+      let members = List.map fst (find_roster rosters gid) in
+      match List.partition (someone_can_take ~members) items with
+      | _, [] -> st
+      | kept, (_ :: _ as dropped) ->
+          {
+            st with
+            guard =
+              List.fold_left
+                (fun guard (item : group_inbox_item) ->
+                  Patchbay_wake_guard.inbox_dropped guard ~group_id:gid
+                    ~event_id:item.envelope.event_id)
+                st.guard dropped;
+            group_inboxes =
+              (match kept with
+              | [] -> Group_map.remove gid st.group_inboxes
+              | _ :: _ -> Group_map.add gid kept st.group_inboxes);
+          })
+    st.group_inboxes st
+
 let groups_of_keeper rosters keeper_name =
   let rec loop seen acc = function
     | [] -> List.rev acc
@@ -797,7 +834,10 @@ let take_waiting_item ~(wakes : Patchbay_wake_guard.wake_fates) ~sent_now
 let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
     ~(wakes : Patchbay_wake_guard.wake_fates) ?now_unix initial_state
     (initial_env : Patchbay_signal.trigger_envelope) =
-  let initial_state = forget_changed_cables ~patches initial_state in
+  let initial_state =
+    forget_changed_cables ~patches initial_state
+    |> drop_items_no_member_can_take ~rosters
+  in
   let fired_at = sanitize_now_unix now_unix in
   (* Wakes this step sends, by Keeper and wake id. The caller schedules them
      after the step, so the caller cannot show them yet: to the rest of the

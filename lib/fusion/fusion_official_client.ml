@@ -470,9 +470,12 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
       claude_config ~base_dir ~system_prompt
         ~output_schema ~autocompact_window:(Some autocompact_window) execution
     in
+    (* A deadline that fires before the subscription probe answered is an
+       admission failure, as the probe's own errors are: no turn started. *)
+    let subscription_admitted = ref false in
     within_declared_deadline
       ~expired:(fun secs ->
-        claude_failed ~admission:false
+        claude_failed ~admission:(not !subscription_admitted)
           (Runtime_claude_code.Timeout (Runtime_timeout_payload.of_seconds secs)))
     @@ fun () ->
     (match
@@ -485,6 +488,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
      with
      | Error error -> claude_failed ~admission:true error
      | Ok admitted_subscription ->
+       subscription_admitted := true;
        (match
           Runtime_claude_code.run_turn
             ?reasoning_effort:(Option.map Runtime_claude_code.cli_admitted_reasoning_effort
@@ -533,7 +537,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
     let counter_replaced = ref false in
     (* Whether the complete [turn/start] write happened before a declared
        deadline cancelled the call: the dispatch fence the client's own
-       [Timeout] carries. *)
+       [Timeout] carries, set by the same submission notice. *)
     let turn_written = ref false in
     within_declared_deadline
       ~expired:(fun seconds ->
@@ -543,7 +547,11 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
     @@ fun () ->
     (match Runtime_codex_app_server.run_turn
        ~thread:Runtime_codex_app_server.Ephemeral
-       ~on_prompt_sent:(fun () -> turn_written := true)
+       ~on_context_submission:(function
+         | Runtime_codex_app_server.Turn_start -> turn_written := true
+         | Runtime_codex_app_server.Thread_start | Runtime_codex_app_server.Thread_resume
+         | Runtime_codex_app_server.Thread_inject_items
+         | Runtime_codex_app_server.Dynamic_tool_response -> ())
        ?reasoning_effort:runtime.model.reasoning_effort
        ~on_stream_event:(function
          | Runtime_codex_app_server.Usage_reported {frame=Counted {thread_total; _}; _}

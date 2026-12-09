@@ -22,11 +22,13 @@ let shell_quote text =
 ;;
 
 (* Each controlled host completes admission, receives the model input and
-   pauses before it answers. A preset deadline shorter than the call cancels
-   it; without one the call waits for the answer. *)
+   pauses for the seconds its wrapper names before it answers. A preset
+   deadline shorter than the call cancels it; without one the call waits for
+   the answer. *)
 let host_script = {|import json, sys, time
 MODE = sys.argv[1]
-ARGS = sys.argv[2:]
+PAUSE_S = float(sys.argv[2])
+ARGS = sys.argv[3:]
 ANSWER = "FUSION_SELECTED_TIMEOUT"
 
 def send(frame):
@@ -38,7 +40,7 @@ def read():
     return json.loads(line)
 
 def pause_after_input():
-    time.sleep(0.4)
+    time.sleep(PAUSE_S)
 
 if MODE == "claude":
     if "auth" in ARGS and "status" in ARGS:
@@ -118,7 +120,21 @@ let in_eio_context f =
       ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw f))
 ;;
 
-let test_preset_deadline ~client ~override_s ~expect_timeout () =
+(* A deadline that fires after the host took the input is a failure of the
+   turn, not of admission: Claude reports [Claude_failure], and Codex sets the
+   [turn/start] dispatch fence. *)
+let check_cancelled_after_input ~client failure =
+  match client, failure with
+  | Claude, Masc.Fusion_official_client.Claude_failure (Runtime_claude_code.Timeout _) -> ()
+  | Codex, Masc.Fusion_official_client.Codex_failure
+      (Runtime_codex_app_server.Timeout
+         { Runtime_timeout_payload.turn_accepted = Some true; _ }) -> ()
+  | (Claude | Codex), _ ->
+    fail ("the deadline must cancel the call after the input: "
+          ^ Masc.Fusion_official_client.failure_detail ~runtime_id:"native.fixture" failure)
+;;
+
+let test_preset_deadline ~client ~pause_s ~override_s ~expect_timeout () =
   let root = Filename.temp_dir "fusion-preset-deadline-" "" |> Unix.realpath in
   let runtime_snapshot = Runtime.For_testing.snapshot () in
   let eio_snapshot = Eio_context.snapshot_state () in
@@ -134,7 +150,8 @@ let test_preset_deadline ~client ~override_s ~expect_timeout () =
   Fs_compat.mkdir_p account_home;
   write_file ~path:host ~perm:0o600 host_script;
   write_file ~path:cli_path ~perm:0o700 (Printf.sprintf
-    "#!/bin/sh\nexec python3 %s %s \"$@\"\n" (shell_quote host) (shell_quote (client_mode client)));
+    "#!/bin/sh\nexec python3 %s %s %s \"$@\"\n" (shell_quote host)
+    (shell_quote (client_mode client)) (shell_quote (Printf.sprintf "%.1f" pause_s)));
   write_file ~path:config_path ~perm:0o600 (runtime_fixture ~client ~cli_path ~account_home);
   (match Runtime.init_default ~config_path with
    | Ok () -> () | Error detail -> failf "native fixture must initialize: %s" detail);
@@ -146,7 +163,7 @@ let test_preset_deadline ~client ~override_s ~expect_timeout () =
   (match result with
    | Error failure when expect_timeout ->
      (match Masc.Fusion_official_client.panel_failure ~runtime_id:"native.fixture" failure with
-      | Fusion_types.Timeout -> ()
+      | Fusion_types.Timeout -> check_cancelled_after_input ~client failure
       | _ -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id:"native.fixture" failure))
    | Ok response when not expect_timeout ->
      check string "native terminal marker" "FUSION_SELECTED_TIMEOUT" response.text
@@ -154,16 +171,16 @@ let test_preset_deadline ~client ~override_s ~expect_timeout () =
    | Error failure -> fail (Masc.Fusion_official_client.failure_detail ~runtime_id:"native.fixture" failure))
 ;;
 
-(* The host pauses 0.4 s after it takes the input. The long deadline sits far
-   above the whole call, two child starts included, so only a missing answer
-   could end it. *)
+(* The short deadline sits above two child starts and below the host's
+   pause after the input, so it fires while the turn runs. The long deadline
+   sits far above the whole call, so only a missing answer could end it. *)
 let cases client =
-  List.map (fun (name, override_s, expect_timeout) ->
+  List.map (fun (name, pause_s, override_s, expect_timeout) ->
     test_case (client_name client ^ " " ^ name) `Quick
-      (test_preset_deadline ~client ~override_s ~expect_timeout))
-    ["a short preset deadline cancels the call", Some 0.1, true;
-     "a long preset deadline lets the answer through", Some 30.0, false;
-     "no preset deadline waits for the answer", None, false]
+      (test_preset_deadline ~client ~pause_s ~override_s ~expect_timeout))
+    ["a short preset deadline cancels the running turn", 6.0, Some 3.0, true;
+     "a long preset deadline lets the answer through", 0.4, Some 30.0, false;
+     "no preset deadline waits for the answer", 0.4, None, false]
 ;;
 
 let () =

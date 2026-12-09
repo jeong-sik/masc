@@ -6,7 +6,9 @@
     cannot drift from the executable resolvers. *)
 
 val max_query_depth : int
-(** Maximum allowed selection nesting depth ([16]). *)
+(** Maximum allowed field nesting depth ([16]): the number of selection sets
+    that fields open on the way down. Inline fragments and fragment spreads
+    open no level; their nesting is bounded by {!max_selection_visits}. *)
 
 val max_selection_visits : int
 (** Maximum selection visits per document validation pass ([1024]), bounding

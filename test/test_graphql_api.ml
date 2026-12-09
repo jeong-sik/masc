@@ -671,19 +671,6 @@ let test_pre_execution_validation_and_mutation_gate () =
     "{ planning { ... on GoalStoreUnavailable { bogusField } } }";
   assert_bad_request "mutation disallowed on GET" ~allow_mutations:false
     "mutation M { __typename }";
-  (* Build a deeply nested fragment/selection query exceeding max_query_depth (16). *)
-  let deep_query =
-    let rec wrap n inner =
-      if n <= 0 then inner else wrap (n - 1) ("... on Query { " ^ inner ^ " }")
-    in
-    "{ " ^ wrap (Graphql_api.max_query_depth + 2) "__typename" ^ " }"
-  in
-  (match Graphql_parser.parse deep_query with
-   | Error err -> Alcotest.failf "deep_query failed to parse: %s" err
-   | Ok doc ->
-       (match Graphql_api.validate_document doc with
-        | Error _ -> ()
-        | Ok () -> Alcotest.fail "expected deep query to be rejected"));
   (* POST JSON body with non-object variables is rejected with Bad_request. *)
   let bad_vars =
     Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())

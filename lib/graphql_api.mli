@@ -134,7 +134,10 @@ val invalidate_harness_health_cache : ?base_path:string -> unit -> unit
 (** {1 Schema SDL & validation} *)
 
 val max_query_depth : int
-(** Maximum allowed selection nesting depth ([16]). *)
+(** Maximum allowed field nesting depth ([16]): the number of selection sets
+    that fields open on the way down. Inline fragments and fragment spreads
+    open no level; their nesting is bounded by the per-document selection
+    visit budget. *)
 
 val sdl : unit -> string
 (** Canonical GraphQL Schema Definition Language generated from the live
@@ -147,7 +150,7 @@ val validate_document :
   Graphql_parser.document ->
   (unit, string) result
 (** Validate a parsed GraphQL document against the schema before execution:
-    operation kind and name resolution, selection depth ceiling, fragment
+    operation kind and name resolution, field depth ceiling, fragment
     existence / acyclicity / type-condition compatibility, field existence on
     parent object or interface (even inside empty lists or unvisited union
     branches), leaf vs. composite selection sets, and known arguments on fields

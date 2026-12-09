@@ -1,0 +1,4 @@
+; Relay writes the operation artifacts to __generated__, a name dune skips.
+; test/stanzas/test_graphql_query_limits.inc reads them to check every
+; operation the Dashboard sends against the server's query limits.
+(dirs :standard __generated__)

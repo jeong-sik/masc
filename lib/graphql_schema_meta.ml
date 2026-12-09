@@ -1376,6 +1376,12 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
              max_selection_visits)
       else Ok ()
     in
+    (* [depth] counts the selection sets that fields open, which is how deep
+       the response nests. An inline fragment or a fragment spread opens no
+       level of its own: Relay wraps every union member and every component
+       fragment in one, so counting them rejected a query whose response was
+       nine levels deep. Their nesting stays bounded by [consume_visit], and a
+       cyclic spread by [visiting]. *)
     let rec validate_selection_set ~visiting ~depth ~(parent : type_meta)
         (selections : Graphql_parser.selection list) =
       if depth > max_query_depth then
@@ -1492,8 +1498,8 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
                              type %s"
                             cond_name parent.type_name))
           in
-          validate_selection_set ~visiting ~depth:(depth + 1)
-            ~parent:next_parent inf.selection_set
+          validate_selection_set ~visiting ~depth ~parent:next_parent
+            inf.selection_set
       | Graphql_parser.FragmentSpread spread ->
           let* () =
             validate_selection_directives ~index ~var_env ~used_vars
@@ -1515,7 +1521,7 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
                       if type_condition_compatible ~parent ~cond then
                         validate_selection_set
                           ~visiting:(StringSet.add spread.name visiting)
-                          ~depth:(depth + 1) ~parent:cond frag.selection_set
+                          ~depth ~parent:cond frag.selection_set
                       else
                         Error
                           (Printf.sprintf

@@ -34,7 +34,7 @@ related: ["0441", "0377", "event-queue-admit-all-ready", "keeper-recall-reaches-
 | 10-26 ~ 10-29 02:54Z (3.1일) | 13,319 | 2,570 | 1,245 | 28.6% | 22.2% | 40.1% |
 
 - 10-26 안에서 보면 06~11Z 여섯 시간은 자율 턴이 멈춘 비율이 0.0~8.1% 이고, 12Z 부터 16.9~33.7% 다(`before-fleet-hourly-1026.txt`). 11:47Z 에 #46133 과 #46134 가 병합됐다.
-- 합계를 낸 건 전체 Keeper 다. 늘어난 `durable` 의 87% 는 여섯 Keeper 에서 났다(10-26 ~ 10-28 `durable` 2,431개 중 `ocaml-agent-ic` 489, `context-reviewer` 437, `code-reviewer` 384, `ocaml-refactor-woman` 361, `pr-updater` 235, `you-never-change` 215).
+- 합계를 낸 건 전체 Keeper 다. 늘어난 `durable` 의 87% 는 여섯 Keeper 에서 났다(10-26 ~ 10-28 `durable` 2,431개 중 `ocaml-agent-ic` 489, `context-reviewer` 437, `code-reviewer` 384, `ocaml-refactor-woman` 361, 다른 Keeper 하나 235, `you-never-change` 215).
 - 체크포인트나 `completed` 로 끝난 턴 중 도구를 쓴 10,022개에서 3,770개(38%)가 체크포인트로 끝났다.
 
 **[사실]** 같은 증상이 두 모양으로 보인다.
@@ -85,7 +85,7 @@ related: ["0441", "0377", "event-queue-admit-all-ready", "keeper-recall-reaches-
 | C | 직접 턴 ↔ 자율 턴 | 직접 턴은 시각이 된 예약에, 자율 턴은 기다리는 채팅 작업에 | 직접 턴의 예약 멈춤은 #46133 | `keeper_chat_yield_request.ml:17`, `:31` | 로그를 남기지 않는다 |
 | D | admit 한 행이 있는 자율 턴 | B 에 해당하는 행이 없을 때, intake 뒤에 시각이 된 예약(어느 예약이든)이 도착하면. Owner 가 받아들일 때만 | #46133 | `keeper_unified_turn.ml:500-518` | 로그를 남기지 않는다 |
 
-유형 A·B 의 head 는 양보 로그에 적힌 첫 대기 행이다. 380건을 센 값이고, `tool_result_ready` 는 `pr-updater` 100, `code-reviewer` 53, `context-reviewer` 34건이 많다.
+유형 A·B 의 head 는 양보 로그에 적힌 첫 대기 행이다. 380건을 센 값이고, `tool_result_ready` 는 한 Keeper 가 100, `code-reviewer` 53, `context-reviewer` 34건이 많다.
 유형 C·D 는 로그가 없어서 건수를 모른다. 1.4 의 두 사례는 간접 증거다.
 
 이 RFC 가 바꾸지 않는 멈춤도 있다.

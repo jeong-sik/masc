@@ -72,7 +72,7 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
 
 - 기본값은 마지막 태그의 patch 를 하나 올린 번호다.
 - minor 이상은 `workflow_dispatch` 의 `version` 입력으로 운영자나 리더가 정한다. 그 번호는 컷이 끝날 때까지 쓴다.
-- 조각 분류로 정하지 않는 이유: `CHANGELOG.md` 의 0.83.1~0.83.6 여섯 절에는 모두 `Added` 와 `Changed` 가 있었지만, 여섯 번 모두 patch 였다(pr-updater 대조, 2026-11-27).
+- 조각 분류로 정하지 않는 이유: `CHANGELOG.md` 의 0.83.1~0.83.6 여섯 절에는 모두 `Added` 와 `Changed` 가 있었지만, 여섯 번 모두 patch 였다(2026-11-27 대조).
 
 #### D1.2 토큰
 
@@ -180,4 +180,3 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
 
 - `docs/guides/RELEASE-FREEZE.md`: 절차를 D1~D4 로 바꾼다. 비상 브레이크 절은 남긴다.
 - 리더(`e-masc-the-leader`) 지시문: 릴리즈를 자르는 일이 릴리즈 PR 병합이라는 사실을 덧붙인다.
-- `pr-updater` 순찰: 동결 해제를 사건으로 보고하지 않고, `release/next` PR 을 24시간 초과 알림에서 뺀다(pr-updater 가 Board 상의 글에서 그렇게 바꾸겠다고 답함).

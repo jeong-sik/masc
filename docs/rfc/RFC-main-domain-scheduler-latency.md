@@ -764,7 +764,7 @@ P4m 은 `Fs_compat.load_file`·`save_file`·`append_lines` 의 Eio 분기를 Uni
 | `keeper code-reviewer cycle > with_open_in` | 7 | 371 ms | 143 ms | 같음, 그리고 `openat → switch` 102·58 ms |
 | `keeper edgar.a.poe cycle` | 4 | 254 ms | 191 ms | 같음 |
 | `keeper lane-smith cycle > both` | 5 | 243 ms | 178 ms | 같음 |
-| `keeper pr-updater cycle > both` | 5 | 239 ms | 170 ms | 같음 |
+| `keeper <다른 Keeper> cycle > both` | 5 | 239 ms | 170 ms | 같음 |
 | `execution refresh` (대시보드) | 1 | 56 ms | 56 ms | `Promise.await → load` |
 | `Buf_write.with_flow` (HTTP 응답 fiber) | 13 | 253 ms | 45 ms | `atomic-replace →` |
 
@@ -783,7 +783,7 @@ P4o(#33623)는 turn 의 단계에 이름을 붙인다: `turn:prompt`(프롬프�
 | `-` (이름 없는 boot fiber 28006) | 11 | 10,464 ms | 7,672 ms |
 | `keeper rondo cycle > turn:provider` | 11 | 2,977 ms | 2,275 ms |
 | `keeper polisher cycle > turn:provider` | 11 | 2,601 ms | 1,370 ms |
-| `keeper pr-updater cycle > turn:provider` | 11 | 1,956 ms | 694 ms |
+| `keeper <다른 Keeper> cycle > turn:provider` | 11 | 1,956 ms | 694 ms |
 | `Buf_write.with_flow` | 38 | 1,810 ms | 174 ms |
 | `Process.parse_out > spawn_unix` | 10 | 1,506 ms | 615 ms |
 
@@ -828,7 +828,7 @@ keeper 쪽 긴 실행은 전부 `turn:provider` 안이고 여전히 `append-file
 | `fs-compat-atomic-replace → (없음)` | 25 | 1,029 ms | 238 ms |
 | `fs-compat-load-file → switch` | 49 | 864 ms | 97 ms |
 
-11 개 실행이 전부 `keeper <이름> cycle > turn:provider` 안이고, 다섯 keeper(rondo·polisher·edgar.a.poe·pr-updater·geek-scout)가 같은 모양을 낸다. 어떤 파일을 붙이고 어떤 파일을 읽는지는 라벨에 없다.
+11 개 실행이 전부 `keeper <이름> cycle > turn:provider` 안이고, 다섯 keeper(rondo·polisher·edgar.a.poe·geek-scout 와 하나 더)가 같은 모양을 낸다. 어떤 파일을 붙이고 어떤 파일을 읽는지는 라벨에 없다.
 
 #### P4q — 파일 I/O 라벨이 파일 이름을 말하게 (#33673)
 

@@ -117,7 +117,6 @@ export function lanesTouchedByPatch(patch: PatchReachFields, lanes: readonly Lan
   return lanes.filter((lane) => patchTouchesLane(patch, lane))
 }
 
-/** Where a cable runs as one lane sees it. */
 /**
  * What the patches that are switched on wire: every Keeper and group at either end of one of their
  * cables. A patch that is switched off wakes no one, so it wires nothing. An end the patchbay parsers
@@ -146,6 +145,7 @@ export function patchWiringOf(
   return { keepers, groups }
 }
 
+/** Where a cable runs as one lane sees it. */
 export type LaneCableDirection = 'in' | 'out' | 'within'
 
 /** A cable that reaches a lane, with the patch that holds it. */
@@ -160,10 +160,11 @@ export interface LaneCableLink<P, C> {
    */
   readonly peer: KeeperOrGroupAddr | null
   /**
-   * Whom of the lane the cable wakes: its sink when the cable comes in or stays within and that sink is
-   * a Keeper or a group. Null for a cable that goes out, and when the sink is an Add-on module.
+   * The Keeper or group of the lane the cable ends at: its sink when the cable comes in or stays within
+   * and that sink is a Keeper or a group. Null for a cable that leaves, and when the sink is an Add-on
+   * module. Whether the cable wakes that receiver or only tells it is the cable's wake mode.
    */
-  readonly wakes: KeeperOrGroupAddr | null
+  readonly receiver: KeeperOrGroupAddr | null
 }
 
 type KeeperOrGroupAddr = Extract<ParsedModuleAddr, { readonly kind: 'keeper' | 'group' }>
@@ -172,18 +173,27 @@ function keeperOrGroupOf(addr: ParsedModuleAddr | null): KeeperOrGroupAddr | nul
   return addr !== null && (addr.kind === 'keeper' || addr.kind === 'group') ? addr : null
 }
 
-/** Whether the cable wakes this Keeper: by its own name, or through the group it belongs to. */
-export function cableWakesKeeper(
-  link: Pick<LaneCableLink<unknown, unknown>, 'wakes'>,
+/**
+ * Which name of this Keeper the cable ends at: `'keeper'` when it names the Keeper, `'group'` when it
+ * names the group the Keeper belongs to, null when it does neither. The two are told apart because a
+ * cable to a group reaches whoever the engine picks inside it, which may be another member.
+ *
+ * The group is compared with the group the Keeper list gives. The engine reads its own roster of the
+ * group file, so a group file it cannot read leaves a Keeper out there while this still answers `'group'`.
+ */
+export function cableReceiverOf(
+  link: Pick<LaneCableLink<unknown, unknown>, 'receiver'>,
   keeper: { readonly name: string; readonly group: string | null },
-): boolean {
-  if (link.wakes === null) return false
-  return link.wakes.kind === 'keeper' ? link.wakes.name === keeper.name : link.wakes.id === keeper.group
+): 'keeper' | 'group' | null {
+  if (link.receiver === null) return null
+  if (link.receiver.kind === 'keeper') return link.receiver.name === keeper.name ? 'keeper' : null
+  return link.receiver.id === keeper.group ? 'group' : null
 }
 
 /**
- * The cables that reach the lane, in the order the patches hold them. A cable whose two ends are both
- * outside the lane is left out, as is an end the patchbay parsers cannot read.
+ * The cables that reach the lane, in the order the patches hold them. A cable is left out when neither
+ * end is a module of the lane; an end the patchbay parsers cannot read counts as outside the lane, so a
+ * cable with one such end still makes a row when its other end is in the lane.
  */
 export function cablesReachingLane<
   P extends { readonly cables: readonly Pick<PatchbayCable, 'fromJack' | 'toJack'>[] },
@@ -197,11 +207,11 @@ export function cablesReachingLane<
       const fromLane = source !== null && laneHasModule(lane, source)
       const toLane = sink !== null && laneHasModule(lane, sink)
       if (fromLane && toLane) {
-        out.push({ patch, cable, direction: 'within', peer: null, wakes: keeperOrGroupOf(sink) })
+        out.push({ patch, cable, direction: 'within', peer: null, receiver: keeperOrGroupOf(sink) })
       } else if (toLane) {
-        out.push({ patch, cable, direction: 'in', peer: keeperOrGroupOf(source), wakes: keeperOrGroupOf(sink) })
+        out.push({ patch, cable, direction: 'in', peer: keeperOrGroupOf(source), receiver: keeperOrGroupOf(sink) })
       } else if (fromLane) {
-        out.push({ patch, cable, direction: 'out', peer: keeperOrGroupOf(sink), wakes: null })
+        out.push({ patch, cable, direction: 'out', peer: keeperOrGroupOf(sink), receiver: null })
       }
     }
   }

@@ -126,9 +126,14 @@ import {
   type LaneHeadOverrideMap,
   type ResolvedLaneIdentity,
 } from './lane-identity'
-import { LaneCableBand, LaneCableSummary, type LaneCableRow } from './lane-cable-band'
 import {
-  cableWakesKeeper,
+  keeperCableInputLabel,
+  LaneCableBand,
+  laneCableCounts,
+  LaneCableSummary,
+  type LaneCableRow,
+} from './lane-cable-band'
+import {
   cablesReachingLane,
   laneReachOf,
   patchWiringOf,
@@ -320,16 +325,9 @@ interface WorkflowsTabBoardState {
   readonly setOpenHeadEditorId: Dispatch<SetStateAction<string | null>>
   readonly headOverrides: LaneHeadOverrideMap
   readonly updateLaneHeadPick: (card: WorkflowLaneCard, change: LaneHeadPickChange) => void
-  readonly knownPatchbay: {
-    readonly patches: readonly LanePatchLink[]
-    readonly aiCoverAvailable: boolean
-    /** What the last read of the patch list missed; null when it read every patch. */
-    readonly gap: PatchListGap | null
-    /** Whether `patches` comes from a read that ran to its end; false before the first read and after one that failed. */
-    readonly read: boolean
-  }
-  /** What the patches in `knownPatchbay` wire; null while they are not read. */
-  readonly patchWiring: PatchWiring | null
+  readonly knownPatchbay: KnownPatchbay
+  /** Who the patches in `knownPatchbay` wire. */
+  readonly patchWiring: PatchWiringState
   /** The card the page address asks for (`#/lanes?lane=<id>`); null when it asks for none. */
   readonly requestedLaneId: string | null
   readonly aiQuotaExhausted: boolean
@@ -875,8 +873,8 @@ function WorkflowsTabPatchbayHost(props: {
   readonly firstLoadSettled: boolean
   readonly onOpenLane: (laneId: string) => void
   readonly onSnapshotChange: (snapshot: PatchbaySnapshot) => void
-  /** What the patches the rack last handed over wire; null until it hands over a read. */
-  readonly patchWiring: PatchWiring | null
+  /** Who the patches the tab knows wire, from the list's read or the rack's. */
+  readonly patchWiring: PatchWiringState
 }) {
   const keeperNames = useKeeperNamesBesideBoard()
   const goals = useGoalsBesideBoard(props.isAnswered, props.relayStoreRev)
@@ -884,9 +882,13 @@ function WorkflowsTabPatchbayHost(props: {
   // The rack names the lanes the list draws, so it builds them from the same wiring.
   const laneData = useWorkflowLaneData(props.isAdmin, props.turnPreviews, graphql, props.patchWiring)
   // The rack names the lanes a patch touches. Until the list's lanes are read whole it gets null, so it
-  // says nothing rather than "no lane".
+  // says nothing rather than "no lane". Lanes built without the wiring are not whole: a patch that only
+  // wires Keepers standing by would name none.
   const lanesReadWhole =
-    props.firstLoadSettled && !laneData.anyInitialLoading && laneData.sourceWarnings.length === 0
+    props.firstLoadSettled
+    && !laneData.anyInitialLoading
+    && laneData.sourceWarnings.length === 0
+    && props.patchWiring.kind === 'read'
   const lanes = useMemo(
     () => (lanesReadWhole ? laneData.snapshot.lanes.map(laneReachOf) : null),
     [lanesReadWhole, laneData.snapshot.lanes],
@@ -932,11 +934,70 @@ function lanesViewPath(view: LanesViewMode): string {
 
 /**
  * What a read of the patch list missed, so a card without chips never reads as touched by no patch:
- * the whole list, or patch files the server refused (the folder itself when it could not list it).
+ * the whole list when no read of it has ended well (`unread`), a later read that failed while the
+ * patches of the read before it stay drawn (`stale`), or patch files the server refused (the folder
+ * itself when it could not list it).
  */
 type PatchListGap =
   | { readonly kind: 'unread'; readonly message: string }
+  | { readonly kind: 'stale'; readonly message: string }
   | { readonly kind: 'refused'; readonly files: readonly string[] }
+
+function patchListGapNote(gap: PatchListGap): string {
+  switch (gap.kind) {
+    case 'unread':
+      return `패치 목록을 읽지 못해 케이블로 이어진 레인과 카드의 패치·케이블을 표시하지 않았어요: ${gap.message}`
+    case 'stale':
+      return `패치 목록을 다시 읽지 못했어요. 패치와 케이블은 마지막으로 읽은 내용이에요: ${gap.message}`
+    case 'refused':
+      return `읽지 못한 패치 파일이 있어 그 패치는 카드에 나오지 않아요: ${gap.files.join(', ')}`
+  }
+}
+
+/** What the tab knows of the patch list. */
+interface KnownPatchbay {
+  readonly patches: readonly LanePatchLink[]
+  readonly aiCoverAvailable: boolean
+  /** What the last read of the patch list missed; null when it read every patch. */
+  readonly gap: PatchListGap | null
+  /**
+   * Whether `patches` comes from a read that ran to its end; false until the first such read. A later
+   * read that fails leaves them in place and says so in `gap`.
+   */
+  readonly read: boolean
+  /** Why the server could not read what the cables last fired for; null when it could. */
+  readonly firingsError: string | null
+}
+
+const NO_KNOWN_PATCHBAY: KnownPatchbay = { patches: [], aiCoverAvailable: false, gap: null, read: false, firingsError: null }
+
+/**
+ * What the tab knows after a read of the patch list failed. The patches of an earlier read stay, with the
+ * failure beside them: they decide which Keepers are drawn as lanes, and a failure that may pass (the
+ * server restarting) must not move every cable-wired lane to the idle Keepers. The other sources of the
+ * list keep their last value the same way. Before any read there is nothing to keep.
+ */
+function afterFailedPatchRead(prev: KnownPatchbay, message: string): KnownPatchbay {
+  return prev.read
+    ? { ...prev, gap: { kind: 'stale', message } }
+    : { ...prev, patches: [], gap: { kind: 'unread', message }, read: false }
+}
+
+/**
+ * What the tab knows of who the patchbay wires. `pending` is the time before the first read of the patch
+ * list ends: the lanes are not whole yet, as while any other source of the list loads. `unread` is a first
+ * read that failed: the lanes are built without cables and the note above the list says so.
+ */
+type PatchWiringState =
+  | { readonly kind: 'pending' }
+  | { readonly kind: 'unread' }
+  | { readonly kind: 'read'; readonly wiring: PatchWiring }
+
+/**
+ * Cables fire on the events that refresh the list, so those events read the patch list again: at most
+ * once in this many milliseconds, the time the schedule ledger's read is kept for.
+ */
+const PATCH_LIST_REREAD_MS = 10_000
 
 function patchListGapOf(refused: readonly { readonly idOrFile: string; readonly reason: string }[]): PatchListGap | null {
   return refused.length === 0 ? null : { kind: 'refused', files: refused.map((file) => `${file.idOrFile} (${file.reason})`) }
@@ -1024,13 +1085,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [expandedSlimLanes, setExpandedSlimLanes] = useState<Readonly<Record<string, boolean>>>({})
   const [openHeadEditorId, setOpenHeadEditorId] = useState<string | null>(null)
   const [headOverrides, setHeadOverrides] = useState<LaneHeadOverrideMap>(() => loadLaneHeadOverrides(workspaceId))
-  const [knownPatchbay, setKnownPatchbay] = useState<{
-    readonly patches: readonly LanePatchLink[]
-    readonly aiCoverAvailable: boolean
-    readonly gap: PatchListGap | null
-    readonly read: boolean
-  }>({ patches: [], aiCoverAvailable: false, gap: null, read: false })
+  const [knownPatchbay, setKnownPatchbay] = useState<KnownPatchbay>(NO_KNOWN_PATCHBAY)
   const [knownPatchbayLoaded, setKnownPatchbayLoaded] = useState(false)
+  const patchListReadStartedAtRef = useRef(0)
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiGeneratingLaneId, setAiGeneratingLaneId] = useState<string | null>(null)
   const [aiNoteByLaneId, setAiNoteByLaneId] = useState<Readonly<Record<string, string>>>({})
@@ -1051,12 +1108,14 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [openHeadEditorId])
 
-  // The list reads the patches while it holds no read of them, so each card can name the patches that
-  // touch it: on first showing and after a refresh. A read the rack made counts as the list's read.
+  // The list reads the patches while it holds no read of its own, so each card can name the patches and
+  // cables that reach it: on first showing, after a refresh, after an event that may have fired a cable,
+  // and when it comes back from the rack.
   useEffect(() => {
     if (viewMode !== 'flows' || !isMember || knownPatchbayLoaded) return undefined
     const controller = new AbortController()
     const startEpoch = epoch
+    patchListReadStartedAtRef.current = Date.now()
     void (async () => {
       try {
         const res = await readLanePatchLinks(controller.signal)
@@ -1067,19 +1126,17 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             aiCoverAvailable: res.value.aiCoverAvailable,
             gap: patchListGapOf(res.value.refused),
             read: true,
+            firingsError: res.value.firingsError,
           })
           setAiQuotaExhausted(isAiCoverQuotaExhausted())
         } else {
-          // A failed read draws no chip at all, and the note says so: a card must not keep the chips
-          // of an older read, nor read as touched by no patch.
-          const gap: PatchListGap = { kind: 'unread', message: res.error.message }
-          setKnownPatchbay((prev) => ({ ...prev, patches: [], gap, read: false }))
+          setKnownPatchbay((prev) => afterFailedPatchRead(prev, res.error.message))
         }
         setKnownPatchbayLoaded(true)
       } catch (cause) {
         if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
-        const gap: PatchListGap = { kind: 'unread', message: cause instanceof Error ? cause.message : String(cause) }
-        setKnownPatchbay((prev) => ({ ...prev, patches: [], gap, read: false }))
+        const message = cause instanceof Error ? cause.message : String(cause)
+        setKnownPatchbay((prev) => afterFailedPatchRead(prev, message))
         setKnownPatchbayLoaded(true)
       }
     })()
@@ -1099,19 +1156,22 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     [workspaceId],
   )
 
-  // Until the patch list is read to its end the tab does not know who stands by for a cable.
-  const patchWiring = useMemo(
-    () => (knownPatchbay.read ? patchWiringOf(knownPatchbay.patches) : null),
-    [knownPatchbay.read, knownPatchbay.patches],
-  )
+  // Until a read of the patch list ends well the tab does not know who stands by for a cable.
+  const patchWiring = useMemo<PatchWiringState>(() => {
+    if (knownPatchbay.read) return { kind: 'read', wiring: patchWiringOf(knownPatchbay.patches) }
+    return knownPatchbay.gap === null ? { kind: 'pending' } : { kind: 'unread' }
+  }, [knownPatchbay.read, knownPatchbay.patches, knownPatchbay.gap])
   const handlePatchbaySnapshotChange = useCallback((snap: PatchbaySnapshot) => {
     setKnownPatchbay({
       patches: snap.patches,
       aiCoverAvailable: Boolean(snap.aiCoverAvailable),
       gap: patchListGapOf(snap.refusedPatches),
       read: true,
+      firingsError: snap.stateError,
     })
-    setKnownPatchbayLoaded(true)
+    // The rack's read is drawn at once when the list comes back. It does not ask whether a cable's jack
+    // can ring, so the list still reads the patches itself when it is next shown.
+    setKnownPatchbayLoaded(false)
     setAiQuotaExhausted(isAiCoverQuotaExhausted())
   }, [])
 
@@ -1294,7 +1354,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setExpandedTaskBuckets({})
     setExpandedSlimLanes({})
     setOpenHeadEditorId(null)
-    setKnownPatchbay({ patches: [], aiCoverAvailable: false, gap: null, read: false })
+    setKnownPatchbay(NO_KNOWN_PATCHBAY)
     setKnownPatchbayLoaded(false)
     setFocusedLaneId(null)
     setSettledLoad(null)
@@ -1309,6 +1369,17 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
 
     let timer: ReturnType<typeof setTimeout> | null = null
     let pendingFullResync = false
+    // The patch list is read again once the time since its last read began reaches PATCH_LIST_REREAD_MS;
+    // events that come before that share the one read at the end of it.
+    let patchRereadTimer: ReturnType<typeof setTimeout> | null = null
+    const rereadPatchList = () => {
+      if (patchRereadTimer !== null) return
+      const waitMs = Math.max(0, PATCH_LIST_REREAD_MS - (Date.now() - patchListReadStartedAtRef.current))
+      patchRereadTimer = setTimeout(() => {
+        patchRereadTimer = null
+        if (isEpochCurrent(epoch)) setKnownPatchbayLoaded(false)
+      }, waitMs)
+    }
     const scheduleRefresh = (fullResync = false) => {
       if (fullResync) pendingFullResync = true
       if (timer !== null) return
@@ -1318,6 +1389,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         pendingFullResync = false
         if (isEpochCurrent(epoch)) {
           void loadAll(resync ? 'manual' : 'sse', resync ? 'manual' : null)
+          rereadPatchList()
         }
       }, 250)
     }
@@ -1346,6 +1418,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       unsubReconnect()
       unsubResync()
       if (timer !== null) clearTimeout(timer)
+      if (patchRereadTimer !== null) clearTimeout(patchRereadTimer)
     }
   }, [epoch, isMember, loadAll])
 
@@ -1517,7 +1590,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             </button>
             <${RefreshButton}
               onRefresh=${() => {
-                // The rack hands the list its new read; when that read fails, the list reads on its own.
+                // The rack reads again and hands the list that read; the list reads the patches itself
+                // when it is shown, whether or not the rack's read answered.
                 if (isPatchbayView) setPatchbayRefreshToken((n) => n + 1)
                 setKnownPatchbayLoaded(false)
                 return loadAll('manual')
@@ -1588,7 +1662,7 @@ function useWorkflowLaneData(
   isAdmin: boolean,
   turnPreviews: FleetTurnPreviews,
   graphql: ResolvedWorkflowsGraphql,
-  patchWiring: PatchWiring | null,
+  patchWiring: PatchWiringState,
 ) {
   // A refresh that fails for a reason that may pass (the server restarting, a
   // gateway in front of it) leaves the lanes the tab drew: each of the five REST
@@ -1631,12 +1705,16 @@ function useWorkflowLaneData(
   const goals = graphql.goals
   const tasks: readonly TaskItem[] = execTasksObs.kind === 'value' ? execTasksObs.data.tasks : EMPTY_TASKS
 
+  // The patch list is a source of the lanes too: until its first read ends, a Keeper only cables wire
+  // would be missing from them.
   const anyInitialLoading =
     addonsObs.kind === 'loading'
     || schedObs.kind === 'loading'
     || graphql.goalsInitialLoading
     || execTasksObs.kind === 'loading'
     || listingObs.kind === 'loading'
+    || patchWiring.kind === 'pending'
+  const wiring = patchWiring.kind === 'read' ? patchWiring.wiring : null
   const goalsKnown = graphql.goalsKnown
 
   // A source the tab holds no value for is unread. A source whose last value
@@ -1685,7 +1763,7 @@ function useWorkflowLaneData(
         goals,
         tasks,
         turns: turnView,
-        patchWiring,
+        patchWiring: wiring,
       }),
     [
       schedules,
@@ -1698,7 +1776,7 @@ function useWorkflowLaneData(
       goals,
       tasks,
       turnView,
-      patchWiring,
+      wiring,
     ],
   )
 
@@ -2078,9 +2156,10 @@ function WorkflowsTabBoard(
       jumpToLane(requestedLaneId)
       return
     }
-    // A source that did not answer may hold the lane (a Goal lane needs the Goals): the request waits
-    // for a later read, and the warning above the list already names the missing source.
-    if (sourceWarningCount > 0) return
+    // A source that did not answer may hold the lane (a Goal lane needs the Goals, a lane only cables
+    // wire needs the patch list): the request waits for a later read, and the note above the list already
+    // names the missing source.
+    if (sourceWarningCount > 0 || patchWiring.kind === 'unread') return
     appliedLaneRequestRef.current = requestedLaneId
     pushShellToast('고른 레인이 지금 목록에 없어요.', 'info')
   }, [
@@ -2089,6 +2168,7 @@ function WorkflowsTabBoard(
     anyInitialLoading,
     snapshot.lanes,
     sourceWarningCount,
+    patchWiring.kind,
     jumpToLane,
     appliedLaneRequestRef,
   ])
@@ -2380,10 +2460,8 @@ function WorkflowsTabBoard(
       k.waitingUnavailable !== null || k.queuedHoldingCount > 0 || k.waitingHeads.length > 0
     const hasAnyInput =
       k.inboundSchedules.length > 0 || k.subscriptions.length > 0 || hasQueueDisplay
-    // The cables that wake this Keeper are its triggers too; the band at the top of the card lists them.
-    const wakingCableCount = (cablesByLane.get(card.id) ?? []).filter(
-      (row) => row.patch.enabled && cableWakesKeeper(row, k),
-    ).length
+    // The cables that can wake this Keeper are its triggers too; the band at the top of the card lists them.
+    const cableInputLabel = keeperCableInputLabel(cablesByLane.get(card.id) ?? [], k)
     const emptyInputLabel =
       k.actorKind === 'external_agent'
         ? k.externalConnection === 'disconnected'
@@ -2391,9 +2469,7 @@ function WorkflowsTabBoard(
           : '외부 도구 세션'
         : k.actorKind === 'unknown'
           ? 'Keeper 확인 중'
-          : wakingCableCount > 0
-            ? `케이블 ${wakingCableCount}개가 깨워요`
-            : '직접 지시 · 자율'
+          : cableInputLabel ?? '직접 지시 · 자율'
 
     return html`
       <div
@@ -2787,6 +2863,7 @@ function WorkflowsTabBoard(
         laneTitle=${card.title}
         rows=${cablesByLane.get(card.id) ?? []}
         patchesPartlyRead=${knownPatchbay.gap?.kind === 'refused'}
+        firingsUnread=${knownPatchbay.firingsError !== null}
         peerLaneOf=${(row: LaneCableRow) => {
           if (row.peer === null) return null
           const peerLaneId = row.peer.kind === 'keeper'
@@ -3245,12 +3322,15 @@ function WorkflowsTabBoard(
     const isSlimExpanded = Boolean(expandedSlimLanes[card.id]) || hasSearch
     const primarySchedule = card.laneSchedules[0] ?? card.schedules[0] ?? null
     const cableRows = cablesByLane.get(card.id) ?? []
-    // A lane a cable reaches is not left to itself: the cable line says what moves it.
+    const cableCounts = laneCableCounts(cableRows)
+    // A lane a cable can come into is not left to itself: the cable line says what moves it. A lane whose
+    // cables only leave it, or cannot fire now, still runs on its own.
+    const movedByCable = cableCounts.waking + cableCounts.telling + cableCounts.entering > 0
     const cadenceLabel = primarySchedule !== null
       ? scheduleRepeatText(primarySchedule)
       : card.modules.length > 0
         ? `플러그인 ${card.modules.length}`
-        : cableRows.length > 0
+        : movedByCable
           ? null
           : '자율'
 
@@ -3383,9 +3463,7 @@ function WorkflowsTabBoard(
 
       ${knownPatchbay.gap !== null && html`
         <div className="ap-error sev-warn" role="status" data-testid="lanes-patch-list-gap" data-gap=${knownPatchbay.gap.kind}>
-          ${knownPatchbay.gap.kind === 'unread'
-            ? `패치 목록을 읽지 못해 카드에 걸린 패치를 표시하지 않았어요: ${knownPatchbay.gap.message}`
-            : `읽지 못한 패치 파일이 있어 그 패치는 카드에 나오지 않아요: ${knownPatchbay.gap.files.join(', ')}`}
+          ${patchListGapNote(knownPatchbay.gap)}
         </div>
       `}
 

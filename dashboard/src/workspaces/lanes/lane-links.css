@@ -156,10 +156,15 @@
   color: var(--fg-1);
 }
 
-.ln-cable[data-direction="in"] .ln-cable-dir,
-.ln-cable[data-direction="within"] .ln-cable-dir {
+/* Only a cable that wakes the lane is lit; one that tells, enters or leaves keeps the plain pill. */
+.ln-cable[data-effect="wakes"] .ln-cable-dir {
   border-color: var(--info-border, var(--line-2));
   color: var(--info-fg, var(--fg-1));
+}
+
+.ln-cables-note {
+  font-size: var(--fs-11);
+  color: var(--warn-fg, var(--fg-2));
 }
 
 .ln-cable-flow {
@@ -261,8 +266,10 @@
 }
 
 /* The cables of a lane in one line, on a quiet lane's row. */
+/* The line wraps inside its cell: a lane with every kind of cable prints a long one. */
 .ln-cable-summary {
   font-size: var(--fs-11);
   color: var(--fg-2);
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

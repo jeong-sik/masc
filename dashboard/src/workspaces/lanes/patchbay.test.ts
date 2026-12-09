@@ -5888,7 +5888,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       if (url.startsWith('/graphql')) {
         if (url.includes('LanesPatchLinksQuery')) {
           patchLinkReads += 1
-          return jsonResp({ data: { patchbay: { aiCoverAvailable: true, refusedPatches: [], patches: [] } } })
+          return jsonResp({ data: { patchbay: { aiCoverAvailable: true, refusedPatches: [], patches: [], state: { __typename: 'PatchbayStateLoaded', loaded: true } } } })
         }
         return jsonResp({ data: { planning: { __typename: 'PlanningSnapshotUnavailable', reason: 'stub' } } })
       }

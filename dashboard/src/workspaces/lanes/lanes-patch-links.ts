@@ -42,6 +42,11 @@ export interface LanePatchLinks {
   /** Patch files the server could not read, and the folder itself when it could not list it. */
   readonly refused: readonly Pick<PatchbayRefusedFile, 'idOrFile' | 'reason'>[]
   readonly aiCoverAvailable: boolean
+  /**
+   * Why the server could not read the record of what each cable last fired for; null when it read the
+   * record or there is none yet. With an error every cable answers as never fired, which then says nothing.
+   */
+  readonly firingsError: string | null
 }
 
 const lanesPatchLinksQuery = graphql`
@@ -66,6 +71,21 @@ const lanesPatchLinksQuery = graphql`
           wake
           lastSubjectKey
           lastFiredAt
+        }
+      }
+      state {
+        __typename
+        ... on PatchbayStateAbsent {
+          absent
+        }
+        ... on PatchbayStateLoaded {
+          loaded
+        }
+        ... on PatchbayStateMalformed {
+          detail
+        }
+        ... on PatchbayStateUnreadable {
+          detail
         }
       }
     }
@@ -105,6 +125,21 @@ function decodeWake(raw: WireWake): Result<PatchbayWakeMode, string> {
   }
 }
 
+type WireState = LanesPatchLinksQuery['response']['patchbay']['state']
+
+function decodeFiringsError(state: WireState): Result<string | null, string> {
+  switch (state.__typename) {
+    case 'PatchbayStateMalformed':
+    case 'PatchbayStateUnreadable':
+      return ok(state.detail)
+    case 'PatchbayStateAbsent':
+    case 'PatchbayStateLoaded':
+      return ok(null)
+    default:
+      return err(`Unknown PatchbayStateRead: ${state.__typename}`)
+  }
+}
+
 export async function readLanePatchLinks(signal: AbortSignal): Promise<Result<LanePatchLinks, ApiError>> {
   const res = await fetchRelayQuery<LanesPatchLinksQuery>(lanesPatchLinksQuery, {}, {
     signal,
@@ -141,5 +176,12 @@ export async function readLanePatchLinks(signal: AbortSignal): Promise<Result<La
     })
   }
   const refused = res.value.patchbay.refusedPatches.map((file) => ({ idOrFile: file.idOrFile, reason: file.reason }))
-  return ok({ patches, refused, aiCoverAvailable: res.value.patchbay.aiCoverAvailable })
+  const firingsError = decodeFiringsError(res.value.patchbay.state)
+  if (!firingsError.ok) return decodeFailed(firingsError.error)
+  return ok({
+    patches,
+    refused,
+    aiCoverAvailable: res.value.patchbay.aiCoverAvailable,
+    firingsError: firingsError.value,
+  })
 }

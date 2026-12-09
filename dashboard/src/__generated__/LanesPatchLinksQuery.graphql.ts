@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<2559f459fc0ff7d01eee5281c3d22516>>
+ * @generated SignedSource<<e323f2423b2e78fde71e341b9b118278>>
  * @lightSyntaxTransform
  */
 
@@ -34,6 +34,23 @@ export type LanesPatchLinksQuery$data = {
       readonly idOrFile: string;
       readonly reason: string;
     }>;
+    readonly state: {
+      readonly __typename: "PatchbayStateAbsent";
+      readonly absent: boolean;
+    } | {
+      readonly __typename: "PatchbayStateLoaded";
+      readonly loaded: boolean;
+    } | {
+      readonly __typename: "PatchbayStateMalformed";
+      readonly detail: string;
+    } | {
+      readonly __typename: "PatchbayStateUnreadable";
+      readonly detail: string;
+    } | {
+      // This will never be '%other', but we need some
+      // value in case none of the concrete values match.
+      readonly __typename: "%other";
+    };
   };
 };
 export type LanesPatchLinksQuery = {
@@ -50,6 +67,15 @@ var v0 = {
   "storageKey": null
 },
 v1 = [
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "detail",
+    "storageKey": null
+  }
+],
+v2 = [
   {
     "alias": null,
     "args": null,
@@ -183,6 +209,64 @@ v1 = [
           }
         ],
         "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": null,
+        "kind": "LinkedField",
+        "name": "state",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "__typename",
+            "storageKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "absent",
+                "storageKey": null
+              }
+            ],
+            "type": "PatchbayStateAbsent",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "loaded",
+                "storageKey": null
+              }
+            ],
+            "type": "PatchbayStateLoaded",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": (v1/*:: as any*/),
+            "type": "PatchbayStateMalformed",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": (v1/*:: as any*/),
+            "type": "PatchbayStateUnreadable",
+            "abstractKey": null
+          }
+        ],
+        "storageKey": null
       }
     ],
     "storageKey": null
@@ -194,7 +278,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "LanesPatchLinksQuery",
-    "selections": (v1/*:: as any*/),
+    "selections": (v2/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -203,19 +287,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "LanesPatchLinksQuery",
-    "selections": (v1/*:: as any*/)
+    "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "1b5649e1f46171503678d11c289ad94f",
+    "cacheID": "e9f52ac720f04f55c93fa528707fc3b8",
     "id": null,
     "metadata": {},
     "name": "LanesPatchLinksQuery",
     "operationKind": "query",
-    "text": "query LanesPatchLinksQuery {\n  patchbay {\n    aiCoverAvailable\n    refusedPatches {\n      idOrFile\n      reason\n    }\n    patches {\n      id\n      name\n      enabled\n      archetype\n      mounted\n      cables {\n        id\n        fromJack\n        fromJackProduced\n        toJack\n        wake\n        lastSubjectKey\n        lastFiredAt\n      }\n    }\n  }\n}\n"
+    "text": "query LanesPatchLinksQuery {\n  patchbay {\n    aiCoverAvailable\n    refusedPatches {\n      idOrFile\n      reason\n    }\n    patches {\n      id\n      name\n      enabled\n      archetype\n      mounted\n      cables {\n        id\n        fromJack\n        fromJackProduced\n        toJack\n        wake\n        lastSubjectKey\n        lastFiredAt\n      }\n    }\n    state {\n      __typename\n      ... on PatchbayStateAbsent {\n        absent\n      }\n      ... on PatchbayStateLoaded {\n        loaded\n      }\n      ... on PatchbayStateMalformed {\n        detail\n      }\n      ... on PatchbayStateUnreadable {\n        detail\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "600eaf0b78039213f7aa604db8c499ca";
+(node as any).hash = "05c6446e522f53470bd39ae099008d7f";
 
 export default node;

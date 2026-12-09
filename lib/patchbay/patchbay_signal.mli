@@ -54,7 +54,10 @@ type trigger_fact =
   | Task_submitted
   | Task_transitioned of task_transition
   | Goal_phase_changed of goal_phase
-  | Verification_verdict of verdict
+  | Verification_verdict of {
+      verdict : verdict;
+      producer : string option;
+    }
   | Artifact_published
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }
@@ -154,6 +157,13 @@ val out_port_matches_fact : Patchbay_first_class.out_port -> trigger_fact -> boo
     [Out_stalled] alone. Any other port matches the facts whose
     {!out_ports_of_fact} name it. [Out_switch_branch _] matches none:
     [Patchbay_engine] forwards a switch branch itself. *)
+
+val heard_at :
+  groups_of_keeper:(string -> Patchbay_first_class.slug list) ->
+  trigger_envelope ->
+  Patchbay_first_class.module_addr list
+(** Ordered deduplicated module addresses where [trigger_envelope] is heard
+    ([RFC-patchbay-stages-first-class-modules-across-bays] §2.2). *)
 
 val filter_matches_envelope : cable_filter -> trigger_envelope -> bool
 

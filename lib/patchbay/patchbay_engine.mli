@@ -122,6 +122,13 @@ val cable_last_activity :
     dispatched (blocked, filtered-out, excluded, understaffed, or Sample & Hold
     suppressed attempts are not recorded). *)
 
+val heard_at :
+  rosters:group_roster list ->
+  Patchbay_signal.trigger_envelope ->
+  Patchbay_first_class.module_addr list
+(** Ordered deduplicated module addresses where [trigger_envelope] is heard
+    ([RFC-patchbay-stages-first-class-modules-across-bays] §2.2). *)
+
 val step_trigger :
   patches:Patchbay_toml.patch_doc list ->
   eval_gate:(Patchbay_signal.gate_condition -> bool) ->

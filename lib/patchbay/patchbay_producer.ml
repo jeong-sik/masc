@@ -22,6 +22,7 @@ type t =
       task_id : string;
       verification_id : string;
       verdict : S.verdict;
+      producer : string option;
       actor : string option;
     }
   | Tool_settled of {
@@ -62,7 +63,14 @@ let task_voice move =
   in
   (FC.Mod_tasks, fact)
 
-let verdict_voice verdict = (FC.Mod_verifier, S.Verification_verdict verdict)
+let normalize_producer = function
+  | None -> None
+  | Some raw ->
+      let trimmed = String.trim raw in
+      if String.equal trimmed "" then None else Some trimmed
+
+let verdict_voice ~producer verdict =
+  (FC.Mod_verifier, S.Verification_verdict { verdict; producer })
 
 let tool_voice ~tool_name outcome =
   let fact =
@@ -96,8 +104,10 @@ let envelope : t -> S.trigger_envelope = function
         refs = [ pointer FC.Task_ref ~id:task_id ~revision_digest ];
         actor;
       }
-  | Verdict_given { event_id; task_id; verification_id; verdict; actor } ->
-      let source, fact = verdict_voice verdict in
+  | Verdict_given { event_id; task_id; verification_id; verdict; producer; actor }
+    ->
+      let producer = normalize_producer producer in
+      let source, fact = verdict_voice ~producer verdict in
       {
         event_id;
         source;
@@ -179,32 +189,121 @@ let addon_port_id : FC.out_port -> string option = function
   | FC.Out_switch_branch _ ->
       None
 
-(* Every voice a constructor has from [jack]'s module, named with the jack's
-   names. Another name would give the same answer, except an add-on's output
-   or action id: an add-on port names the one it rings for. [out.all] rings
-   for any id, so the installation's own name stands in. *)
-let voices_from ({ owner; port } : FC.out_jack) =
-  match owner with
-  | FC.Mod_tasks -> List.map task_voice task_moves
-  | FC.Mod_verifier -> List.map verdict_voice verdicts
-  | FC.Mod_tool tool_name -> List.map (tool_voice ~tool_name) tool_outcomes
-  | FC.Mod_keeper keeper_name -> [ turn_voice ~keeper_name ]
-  | FC.Mod_addon { run_id; installation_id } ->
-      let id = Option.value (addon_port_id port) ~default:installation_id in
-      [
-        addon_output_voice ~run_id ~installation_id ~output_id:id;
-        addon_action_voice ~run_id ~installation_id ~action_id:id;
+(* Witness envelopes spanning every constructor, instantiated with [jack]'s own
+   module names so [produces] asks the exact same [heard_at] and
+   [out_port_matches_fact] questions the engine asks. *)
+let witness_producers_for ({ owner; port } : FC.out_jack) =
+  let keeper_name =
+    match owner with
+    | FC.Mod_keeper k -> k
+    | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+    | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+    | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
+    | FC.Mod_candle | FC.Mod_utility _ ->
+        "witness-keeper"
+  in
+  let tool_name =
+    match owner with
+    | FC.Mod_tool t -> t
+    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+    | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_artifacts | FC.Mod_candle
+    | FC.Mod_utility _ ->
+        "witness-tool"
+  in
+  let run_id, installation_id, addon_id =
+    match owner with
+    | FC.Mod_addon { run_id; installation_id } ->
+        ( run_id,
+          installation_id,
+          Option.value (addon_port_id port) ~default:installation_id )
+    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+    | FC.Mod_connector _ | FC.Mod_tool _ | FC.Mod_artifacts | FC.Mod_candle
+    | FC.Mod_utility _ ->
+        ("witness-run", "witness-addon", "witness-addon")
+  in
+  let groups_of_keeper k =
+    match owner with
+    | FC.Mod_group gid when String.equal k keeper_name -> [ gid ]
+    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+    | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
+    | FC.Mod_candle | FC.Mod_utility _ ->
+        []
+  in
+  let witnesses =
+    List.map
+      (fun move ->
+        Task_moved
+          {
+            event_id = "w-task";
+            task_id = "task-1";
+            move;
+            revision_digest = "rev-1";
+            actor = Some keeper_name;
+          })
+      task_moves
+    @ List.map
+        (fun verdict ->
+          Verdict_given
+            {
+              event_id = "w-verdict";
+              task_id = "task-1";
+              verification_id = "ver-1";
+              verdict;
+              producer = Some keeper_name;
+              actor = Some "witness-verifier";
+            })
+        verdicts
+    @ List.map
+        (fun outcome ->
+          Tool_settled
+            {
+              event_id = "w-tool";
+              tool_name;
+              outcome;
+              actor = Some keeper_name;
+            })
+        tool_outcomes
+    @ [
+        Keeper_turn_closed { event_id = "w-turn"; keeper_name };
+        Addon_output_committed
+          {
+            event_id = "w-out";
+            run_id;
+            installation_id;
+            output_id = addon_id;
+            output_ref =
+              pointer FC.Addon_output_ref
+                ~id:(Printf.sprintf "%s/%s:%s" run_id installation_id addon_id)
+                ~revision_digest:"rev-1";
+          };
+        Addon_action_completed
+          {
+            event_id = "w-act";
+            run_id;
+            installation_id;
+            action_id = addon_id;
+            subject_key = "task-1";
+            output_ref =
+              pointer FC.Addon_output_ref
+                ~id:
+                  (Printf.sprintf "%s/%s:act:%s" run_id installation_id addon_id)
+                ~revision_digest:"rev-1";
+          };
       ]
-  | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_fusion _ | FC.Mod_board _
-  | FC.Mod_schedule _ | FC.Mod_connector _ | FC.Mod_artifacts | FC.Mod_candle
-  | FC.Mod_utility _ ->
-      []
+  in
+  (groups_of_keeper, witnesses)
 
 (* The engine's match before a cable's filter and gate. *)
-let rings (jack : FC.out_jack) (source, fact) =
-  FC.equal_module_addr jack.owner source
-  && S.out_port_matches_fact jack.port fact
+let rings ~groups_of_keeper (jack : FC.out_jack) (env : S.trigger_envelope) =
+  List.exists (FC.equal_module_addr jack.owner)
+    (S.heard_at ~groups_of_keeper env)
+  && S.out_port_matches_fact jack.port env.fact
 
 let produces jack =
   Result.is_ok (FC.validate_out_jack jack)
-  && List.exists (rings jack) (voices_from jack)
+  &&
+  let groups_of_keeper, witnesses = witness_producers_for jack in
+  List.exists (fun p -> rings ~groups_of_keeper jack (envelope p)) witnesses

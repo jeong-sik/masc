@@ -3638,25 +3638,70 @@ let commit_keeper_assignment ?egress_allow transaction ~runtime_id =
     transaction ~runtime_id
 ;;
 
-let commit_keeper_removal transaction =
+let keeper_endpoint_removal_to_string = function
+  | Keeper_endpoint_not_named -> "no endpoint named"
+  | Keeper_endpoint_undeclared endpoint ->
+    Printf.sprintf "endpoint %s is not declared in [exec.ssh.endpoints]" endpoint
+  | Keeper_endpoint_removed endpoint -> Printf.sprintf "removed endpoint %s" endpoint
+  | Keeper_endpoint_kept { endpoint; reason } ->
+    Printf.sprintf "kept endpoint %s: %s" endpoint (own_endpoint_kept_to_string reason)
+;;
+
+(* The registry is read from the text the assignment and egress edits left,
+   so the endpoint's table is located in the same bytes it is removed from. *)
+let remove_own_endpoint ~path content = function
+  | None -> Ok (content, Keeper_endpoint_not_named)
+  | Some endpoint ->
+    let* config =
+      Runtime_toml.parse_string content
+      |> Result.map_error (fun errors ->
+        Printf.sprintf
+          "runtime config parse failed (%s): %s"
+          path
+          (runtime_parse_errors_to_string errors))
+    in
+    let* edit =
+      remove_own_exec_ssh_endpoint_text content config ~endpoint_name:endpoint |> closed_edit
+    in
+    (match edit with
+     | Own_endpoint_removed next -> Ok (next, Keeper_endpoint_removed endpoint)
+     | Own_endpoint_undeclared -> Ok (content, Keeper_endpoint_undeclared endpoint)
+     | Own_endpoint_kept reason -> Ok (content, Keeper_endpoint_kept { endpoint; reason }))
+;;
+
+let commit_keeper_removal ~own_endpoint transaction =
   match transaction with
-  | Missing_runtime_config _ -> Ok (Assignment_unchanged Runtime_config_missing)
+  | Missing_runtime_config _ ->
+    let endpoint_removal =
+      match own_endpoint with
+      | None -> Keeper_endpoint_not_named
+      | Some endpoint -> Keeper_endpoint_undeclared endpoint
+    in
+    Ok { assignment_write = Assignment_unchanged Runtime_config_missing; endpoint_removal }
   | Present_runtime_config transaction ->
     let* unassigned =
       edit_runtime_assignment_text transaction.source_text
         ~keeper_name:transaction.keeper_name ~runtime_id:None
     in
-    let* next =
+    let* without_egress =
       remove_egress_allow_text unassigned ~keeper_name:transaction.keeper_name |> closed_edit
     in
+    let* next, endpoint_removal =
+      remove_own_endpoint ~path:transaction.path without_egress own_endpoint
+    in
     if String.equal next transaction.source_text
-    then Ok (Assignment_unchanged transaction.revision)
+    then
+      Ok { assignment_write = Assignment_unchanged transaction.revision; endpoint_removal }
     else
       let* receipt = commit_runtime_config_text ~path:transaction.path next in
-      Ok (Assignment_committed { receipt;
-        revision = Runtime_config_present {
-          source_revision = receipt.observation.source_revision;
-          assignment = Assignment_missing } })
+      Ok
+        { assignment_write =
+            Assignment_committed { receipt;
+              revision = Runtime_config_present {
+                source_revision = receipt.observation.source_revision;
+                assignment = Assignment_missing } }
+        ; endpoint_removal
+        }
 ;;
 
 let restore_keeper_assignment_transaction_using ~commit_text transaction =

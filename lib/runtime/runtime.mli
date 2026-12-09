@@ -115,6 +115,27 @@ type keeper_assignment_write =
       ; revision : keeper_assignment_revision
       }
 
+(** What a Keeper's removal did with the SSH endpoint its declaration named. *)
+type keeper_endpoint_removal =
+  | Keeper_endpoint_not_named  (** The caller named no endpoint. *)
+  | Keeper_endpoint_undeclared of string
+      (** The registry has no such name, or there is no runtime.toml: a
+          repeated removal finds the endpoint already gone. *)
+  | Keeper_endpoint_removed of string
+      (** The endpoint's [\[exec.ssh.endpoints.<name>\]] table went in the
+          same source commit. *)
+  | Keeper_endpoint_kept of
+      { endpoint : string
+      ; reason : Runtime_config_text.own_endpoint_kept
+      }
+
+type keeper_removal =
+  { assignment_write : keeper_assignment_write
+  ; endpoint_removal : keeper_endpoint_removal
+  }
+
+val keeper_endpoint_removal_to_string : keeper_endpoint_removal -> string
+
 type keeper_assignment_transaction
 
 type 'a config_lock_receipt = private
@@ -216,9 +237,16 @@ val restore_keeper_assignment_transaction :
     callback, so no other admitted runtime writer can interleave. *)
 
 val commit_keeper_removal :
-  keeper_assignment_transaction -> (keeper_assignment_write, string) result
+  own_endpoint:string option ->
+  keeper_assignment_transaction -> (keeper_removal, string) result
 (** Remove this exact Keeper's runtime assignment and egress override in one
-    source commit, preserving other Keepers' settings. *)
+    source commit, preserving other Keepers' settings. [own_endpoint] is the
+    SSH endpoint the Keeper's declaration names and no other Keeper's does;
+    its registry table goes in the same commit when the registry declares it
+    [private_home = true] under the only name for its account, and stays
+    otherwise. [None] leaves the registry as it is. That no other Keeper
+    names the endpoint is the caller's claim and is not checked here: the
+    registry does not hold declarations. *)
 
 val observe_keeper_assignment :
   ?runtime_config_path:string ->

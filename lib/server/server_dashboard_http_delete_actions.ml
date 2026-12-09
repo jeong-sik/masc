@@ -422,6 +422,33 @@ let purge_keeper_root_logs config keeper_name =
   Result.bind entries remove
 ;;
 
+(* What the purge did with the Keeper's SSH endpoint, and why when it stayed.
+   The operation record carries no field for it, so this line is where an
+   operator reads it. *)
+let log_keeper_endpoint_outcome ~keeper_name claim removal =
+  let say detail =
+    Log.Keeper.info "Keeper runtime configuration cleanup: keeper=%s %s" keeper_name detail
+  in
+  match claim with
+  | Keeper_sandbox_ssh.No_endpoint_named -> ()
+  | Keeper_sandbox_ssh.Own_declaration_unread unread ->
+    say
+      (Printf.sprintf
+         "no endpoint removed: the Keeper's declaration does not read (%s)"
+         unread)
+  | Keeper_sandbox_ssh.Endpoint_also_named_by { endpoint; keeper } ->
+    say (Printf.sprintf "kept endpoint %s: Keeper %s also names it" endpoint keeper)
+  | Keeper_sandbox_ssh.Endpoint_maybe_named_by { endpoint; keeper; unread } ->
+    say
+      (Printf.sprintf
+         "kept endpoint %s: the declaration of Keeper %s does not read and may name it (%s)"
+         endpoint
+         keeper
+         unread)
+  | Keeper_sandbox_ssh.Endpoint_named_alone _ ->
+    say (Runtime.keeper_endpoint_removal_to_string removal)
+;;
+
 let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
   let open Keeper_shutdown_types in
   (* The Librarian lane is the server's and outlives the Keeper, so a unit for
@@ -444,14 +471,48 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
       | [] -> Ok ()
       | Keeper_configuration_artifact :: rest when not remove_configuration -> remove rest
       | Keeper_runtime_configuration_artifact :: rest ->
+        (* The declarations are read inside the runtime.toml write lock, so
+           a Keeper save in flight ([Keeper_turn_up_config_persistence] holds
+           the same lock across its declaration write) is seen whole or not
+           yet. That save checks the endpoint name before it takes the lock,
+           and two writers hold no runtime.toml lock for a declaration: the
+           config editor, for a patch that leaves the assignment alone, and
+           [Sandbox_readiness]. So a declaration written beside this step can
+           still name the endpoint removed here. That Keeper then names an
+           undeclared endpoint, which the config editor can already write and
+           dispatch refuses as [remote_ssh_endpoint_unknown].
+
+           They are read before this Keeper's own declaration goes: the plan
+           removes it after this step, and configuration removal after the
+           whole plan. *)
+        let remove_from_runtime_config transaction =
+          let claim =
+            Keeper_sandbox_ssh.own_endpoint_claim
+              ~base_path:config.Workspace.base_path ~keeper_name
+          in
+          let own_endpoint =
+            match claim with
+            | Keeper_sandbox_ssh.Endpoint_named_alone endpoint -> Some endpoint
+            | Keeper_sandbox_ssh.No_endpoint_named
+            | Keeper_sandbox_ssh.Own_declaration_unread _
+            | Keeper_sandbox_ssh.Endpoint_also_named_by _
+            | Keeper_sandbox_ssh.Endpoint_maybe_named_by _ -> None
+          in
+          claim, Runtime.commit_keeper_removal ~own_endpoint transaction
+        in
         (match Runtime.with_keeper_assignment_transaction
           ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.Workspace.base_path)
-          ~keeper_name:keeper_name Runtime.commit_keeper_removal with
+          ~keeper_name:keeper_name remove_from_runtime_config with
          | Error _ as error -> error
          | Ok receipt ->
            List.iter (fun warning -> Log.Keeper.warn "Keeper runtime configuration cleanup: %s"
              (Yojson.Safe.to_string (Runtime.config_lock_warning_to_yojson warning))) receipt.warnings;
-           (match receipt.value with Error _ as error -> error | Ok _ -> remove rest))
+           let claim, removal = receipt.value in
+           (match removal with
+            | Error _ as error -> error
+            | Ok removal ->
+              log_keeper_endpoint_outcome ~keeper_name claim removal.Runtime.endpoint_removal;
+              remove rest))
       | Keeper_root_logs_artifact :: rest ->
         (match purge_keeper_root_logs config keeper_name with
          | Error _ as error -> error

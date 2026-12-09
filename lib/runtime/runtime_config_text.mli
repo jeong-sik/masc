@@ -50,6 +50,34 @@ val update_runtime_scalar_text :
   (string, Toml_line_editor.refusal) result
 val table_path_under : string -> string -> string
 val lane_table_path : string -> string
+
+(** Why an endpoint stayed in the registry when its Keeper was removed. *)
+type own_endpoint_kept =
+  | Endpoint_account_shared
+      (** It is not declared [private_home = true]: any Keeper's call may name
+          a shared account, so nothing here says it is unused. *)
+  | Endpoint_account_named_again of string
+      (** Another registry name reaches the same host, port and Unix user. *)
+  | Endpoint_without_table_header
+      (** It is declared inline or by dotted keys; the line editor removes
+          only a table that has its own header. *)
+
+type own_endpoint_edit =
+  | Own_endpoint_removed of string  (** The text without the endpoint's table. *)
+  | Own_endpoint_undeclared  (** [\[exec.ssh.endpoints\]] has no such name. *)
+  | Own_endpoint_kept of own_endpoint_kept
+
+val own_endpoint_kept_to_string : own_endpoint_kept -> string
+
+val remove_own_exec_ssh_endpoint_text :
+  string -> Runtime_schema.config -> endpoint_name:string ->
+  (own_endpoint_edit, Toml_line_editor.refusal) result
+(** runtime.toml text without [\[exec.ssh.endpoints.<endpoint_name>\]], when
+    the registry declares that endpoint [private_home = true] under the only
+    name for its account. [config] is the parse of the given text. Whether
+    another Keeper's declaration names the endpoint is the caller's to know:
+    the registry does not hold it. Pure. *)
+
 val validated_lane_id : string -> (string, string) result
 val validated_lane_candidates : string list -> (string list, string) result
 val lane_is_declared : Runtime_schema.config -> string -> bool

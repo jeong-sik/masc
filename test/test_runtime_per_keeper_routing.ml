@@ -1068,9 +1068,12 @@ let test_an_assignment_held_in_an_inline_table_can_be_removed () =
          |> Result.map (fun receipt -> receipt.Runtime.value))
     ; (fun path ->
          match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
-           ~keeper_name:"routingtest" Runtime.commit_keeper_removal with
+           ~keeper_name:"routingtest" (Runtime.commit_keeper_removal ~own_endpoint:None) with
          | Error detail -> Error detail
-         | Ok receipt -> receipt.value)
+         | Ok receipt ->
+           Result.map
+             (fun (removal : Runtime.keeper_removal) -> removal.assignment_write)
+             receipt.value)
     ]
 ;;
 
@@ -1135,7 +1138,7 @@ let test_deleted_keeper_loses_assignment_and_egress_together () =
       |> Result.get_ok in
     write_file path source;
     (match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
-       ~keeper_name:"routingtest" Runtime.commit_keeper_removal with
+       ~keeper_name:"routingtest" (Runtime.commit_keeper_removal ~own_endpoint:None) with
      | Ok { value = Ok _; _ } -> ()
      | Ok { value = Error detail; _ } | Error detail -> fail detail);
     check (option string) "deleted Keeper is no longer assigned in the running process"
@@ -1146,6 +1149,154 @@ let test_deleted_keeper_loses_assignment_and_egress_together () =
       (Option.is_none (Egress_allowlist.for_keeper loaded.egress_allowlists ~keeper_name:"routingtest"));
     check bool "other Keeper egress override survives" true
       (Option.is_some (Egress_allowlist.for_keeper loaded.egress_allowlists ~keeper_name:"other")))
+;;
+
+(* A Keeper's removal also takes the SSH endpoint its declaration named, in
+   the commit that removes its assignment, when the registry says the account
+   is that Keeper's alone. Which endpoint that is, and that no other Keeper's
+   declaration names it, is the caller's knowledge; the registry decides the
+   rest. An endpoint that stays never fails the removal. *)
+let ssh_endpoint_table ?(private_home = true) ?(host = "solo.example") ?(user = "k-routingtest") name =
+  Printf.sprintf
+    "\n[exec.ssh.endpoints.%s]\nhost = %S\nuser = %S\nport = 22268\nremote_root = \"/masc-work\"\nprivate_home = %b\n"
+    name host user private_home
+;;
+
+let remove_routingtest path ~own_endpoint =
+  match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
+    ~keeper_name:"routingtest" (Runtime.commit_keeper_removal ~own_endpoint) with
+  | Ok { value = Ok removal; _ } -> removal
+  | Ok { value = Error detail; _ } | Error detail -> fail detail
+;;
+
+let declared_ssh_endpoint_names path =
+  match Runtime_toml.parse_string (read_file path) with
+  | Ok config ->
+    config.exec_ssh_endpoints
+    |> List.map (fun (endpoint : Exec_ssh_endpoint.t) -> endpoint.name)
+    |> List.sort String.compare
+  | Error _ -> fail "the removal wrote a runtime configuration that does not parse"
+;;
+
+let endpoint_removal : Runtime.keeper_endpoint_removal Alcotest.testable =
+  Alcotest.testable
+    (fun ppf removal ->
+       Format.pp_print_string ppf (Runtime.keeper_endpoint_removal_to_string removal))
+    ( = )
+;;
+
+let test_deleted_keeper_private_endpoint_goes_with_its_assignment () =
+  with_runtime_text
+    (runtime_config
+     ^ ssh_endpoint_table "solo-routingtest"
+     ^ ssh_endpoint_table ~host:"other.example" ~user:"k-other" "solo-other")
+    (fun path ->
+       write_file path
+         (Runtime_config_text.update_egress_allow_text (read_file path)
+            ~keeper_name:"routingtest" ~allow:[ "api.github.com" ]
+          |> Result.get_ok);
+       let removal = remove_routingtest path ~own_endpoint:(Some "solo-routingtest") in
+       check endpoint_removal "the private endpoint goes"
+         (Runtime.Keeper_endpoint_removed "solo-routingtest") removal.endpoint_removal;
+       (match removal.assignment_write with
+        | Runtime.Assignment_committed _ -> ()
+        | Runtime.Assignment_unchanged _ -> fail "the removal must commit");
+       check (list string) "only the removed Keeper's endpoint left the registry"
+         [ "solo-other" ] (declared_ssh_endpoint_names path);
+       check (option string) "the assignment went in the same commit"
+         None (Runtime.runtime_id_for_keeper "routingtest");
+       check (option string) "the neighbour's route is preserved"
+         (Some "openai.gpt") (Runtime.runtime_id_for_keeper "budgettest");
+       (match Runtime_toml.parse_string (read_file path) with
+        | Ok loaded ->
+          check bool "the egress override went in the same commit" true
+            (Option.is_none
+               (Egress_allowlist.for_keeper loaded.egress_allowlists ~keeper_name:"routingtest"))
+        | Error _ -> fail "the removal wrote a runtime configuration that does not parse");
+       check_no_table_is_defined_twice "the file a strict reader gets" path;
+       (* A repeated removal finds nothing left and changes nothing. *)
+       let before_repeat = read_file path in
+       let repeat = remove_routingtest path ~own_endpoint:(Some "solo-routingtest") in
+       check endpoint_removal "a repeat finds the endpoint gone"
+         (Runtime.Keeper_endpoint_undeclared "solo-routingtest") repeat.endpoint_removal;
+       (match repeat.assignment_write with
+        | Runtime.Assignment_unchanged _ -> ()
+        | Runtime.Assignment_committed _ -> fail "a repeat must not commit");
+       check string "a repeat leaves the file as it is" before_repeat (read_file path))
+;;
+
+(* With no runtime.toml there is no registry to declare the endpoint. *)
+let test_deleted_keeper_endpoint_without_a_runtime_config () =
+  with_temp_dir "runtime-per-keeper-routing-absent" @@ fun dir ->
+  let removal =
+    remove_routingtest (Filename.concat dir "runtime.toml")
+      ~own_endpoint:(Some "solo-routingtest")
+  in
+  check endpoint_removal "no registry declares it"
+    (Runtime.Keeper_endpoint_undeclared "solo-routingtest") removal.endpoint_removal
+;;
+
+(* The endpoint went though the Keeper had no assignment or egress override
+   left to remove: the registry edit alone is a commit. *)
+let test_deleted_keeper_private_endpoint_goes_without_an_assignment () =
+  with_runtime_text
+    (runtime_config ^ ssh_endpoint_table ~user:"k-unassigned" "solo-unassigned")
+    (fun path ->
+       match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
+         ~keeper_name:"unassigned"
+         (Runtime.commit_keeper_removal ~own_endpoint:(Some "solo-unassigned")) with
+       | Ok { value = Ok removal; _ } ->
+         check endpoint_removal "the private endpoint goes"
+           (Runtime.Keeper_endpoint_removed "solo-unassigned") removal.endpoint_removal;
+         (match removal.assignment_write with
+          | Runtime.Assignment_committed _ -> ()
+          | Runtime.Assignment_unchanged _ -> fail "the registry edit must commit");
+         check (list string) "the registry is empty" [] (declared_ssh_endpoint_names path);
+         check (option string) "the neighbour's route is preserved"
+           (Some "openai.gpt") (Runtime.runtime_id_for_keeper "routingtest")
+       | Ok { value = Error detail; _ } | Error detail -> fail detail)
+;;
+
+let test_deleted_keeper_endpoint_stays_unless_the_registry_says_it_was_its_alone () =
+  let kept reason = Runtime.Keeper_endpoint_kept { endpoint = "solo-routingtest"; reason } in
+  List.iter
+    (fun (label, tables, own_endpoint, expected, names) ->
+       with_runtime_text (runtime_config ^ String.concat "" tables) (fun path ->
+         let removal = remove_routingtest path ~own_endpoint in
+         check endpoint_removal label expected removal.endpoint_removal;
+         check (list string) (label ^ ": the registry is as it was")
+           names (declared_ssh_endpoint_names path);
+         check (option string) (label ^ ": the assignment still goes")
+           None (Runtime.runtime_id_for_keeper "routingtest")))
+    [ ( "a shared account"
+      , [ ssh_endpoint_table ~private_home:false "solo-routingtest" ]
+      , Some "solo-routingtest"
+      , kept Runtime_config_text.Endpoint_account_shared
+      , [ "solo-routingtest" ] )
+    ; ( "a second name for the account"
+      , [ ssh_endpoint_table "solo-routingtest"
+        ; ssh_endpoint_table ~private_home:false ~host:"SOLO.EXAMPLE" "solo-alias"
+        ]
+      , Some "solo-routingtest"
+      , kept (Runtime_config_text.Endpoint_account_named_again "solo-alias")
+      , [ "solo-alias"; "solo-routingtest" ] )
+    ; ( "a name the registry does not declare"
+      , [ ssh_endpoint_table ~user:"k-other" "solo-other" ]
+      , Some "solo-routingtest"
+      , Runtime.Keeper_endpoint_undeclared "solo-routingtest"
+      , [ "solo-other" ] )
+    ; ( "an endpoint written inline in its parent"
+      , [ "\n[exec.ssh.endpoints]\nsolo-routingtest = { host = \"solo.example\", user = \"k-routingtest\", port = 22268, remote_root = \"/masc-work\", private_home = true }\n"
+        ]
+      , Some "solo-routingtest"
+      , kept Runtime_config_text.Endpoint_without_table_header
+      , [ "solo-routingtest" ] )
+    ; ( "no endpoint named"
+      , [ ssh_endpoint_table "solo-routingtest" ]
+      , None
+      , Runtime.Keeper_endpoint_not_named
+      , [ "solo-routingtest" ] )
+    ]
 ;;
 
 let test_runtime_assignment_cas_admits_exactly_one_concurrent_writer () =
@@ -4854,6 +5005,14 @@ let () =
             test_a_save_is_not_refused_for_what_the_file_already_has
         ; test_case "deleted Keeper loses assignment and egress together" `Quick
             test_deleted_keeper_loses_assignment_and_egress_together
+        ; test_case "deleted Keeper's private endpoint goes with its assignment" `Quick
+            test_deleted_keeper_private_endpoint_goes_with_its_assignment
+        ; test_case "deleted Keeper's private endpoint goes without an assignment" `Quick
+            test_deleted_keeper_private_endpoint_goes_without_an_assignment
+        ; test_case "deleted Keeper's endpoint without a runtime config" `Quick
+            test_deleted_keeper_endpoint_without_a_runtime_config
+        ; test_case "deleted Keeper's endpoint stays unless it was its alone" `Quick
+            test_deleted_keeper_endpoint_stays_unless_the_registry_says_it_was_its_alone
         ; Alcotest.test_case
             "concurrent assignment CAS admits exactly one writer"
             `Quick

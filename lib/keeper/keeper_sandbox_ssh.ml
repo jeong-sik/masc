@@ -100,15 +100,73 @@ let resolve_endpoint ~base_path ~keeper_name =
   resolve_endpoint_name ~base_path ~name:endpoint_name
 ;;
 
+type own_endpoint_claim =
+  | No_endpoint_named
+  | Own_declaration_unread of string
+  | Endpoint_named_alone of string
+  | Endpoint_also_named_by of
+      { endpoint : string
+      ; keeper : string
+      }
+  | Endpoint_maybe_named_by of
+      { endpoint : string
+      ; keeper : string
+      ; unread : string
+      }
+
+(* A declaration that does not read may name the endpoint, so it stands
+   against the claim. A Keeper known to name it is reported first: that one
+   is a fact, the unread one a possibility. *)
+let own_endpoint_claim ~base_path ~keeper_name =
+  let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  let declared name =
+    Keeper_types_profile.snapshot_profile_defaults snapshot name
+    |> Result.map (fun (defaults : Keeper_types_profile.keeper_profile_defaults) ->
+      Keeper_types_profile.normalize_remote_endpoint defaults.remote_endpoint)
+  in
+  let unread_text = Keeper_types_profile.keeper_toml_load_error_to_string in
+  match declared keeper_name with
+  (* A Keeper with no declaration names nothing. A repeated purge reads this
+     once the first attempt has removed the declaration. *)
+  | Ok None
+  | Error { Keeper_types_profile.kind = Keeper_types_profile.Declaration_not_found _; _ } ->
+    No_endpoint_named
+  | Error
+      ({ Keeper_types_profile.kind =
+           ( Keeper_types_profile.Read_error
+           | Keeper_types_profile.Parse_error
+           | Keeper_types_profile.Profile_error
+           | Keeper_types_profile.Invalid_name
+           | Keeper_types_profile.Unknown_deny_tool _ )
+       ; _
+       } as error) -> Own_declaration_unread (unread_text error)
+  | Ok (Some endpoint) ->
+    let others =
+      Keeper_types_profile.snapshot_configured_keeper_names snapshot
+      |> List.filter (fun other -> not (String.equal other keeper_name))
+      |> List.map (fun other -> other, declared other)
+    in
+    let names_it (_, declaration) =
+      match declaration with
+      | Ok (Some named) -> String.equal named endpoint
+      | Ok None | Error (_ : Keeper_types_profile.keeper_toml_load_error) -> false
+    in
+    let unread (other, declaration) =
+      match declaration with
+      | Error error -> Some (other, unread_text error)
+      | Ok (_ : string option) -> None
+    in
+    (match List.find_opt names_it others with
+     | Some (keeper, _) -> Endpoint_also_named_by { endpoint; keeper }
+     | None ->
+       (match List.find_map unread others with
+        | Some (keeper, unread) -> Endpoint_maybe_named_by { endpoint; keeper; unread }
+        | None -> Endpoint_named_alone endpoint))
+;;
+
 type call_endpoint_error =
   | Endpoint_unavailable of string
   | Endpoint_refused of string
-
-let same_account (left : Exec_ssh_endpoint.t) (right : Exec_ssh_endpoint.t) =
-  String.equal (String.lowercase_ascii left.host) (String.lowercase_ascii right.host)
-  && left.port = right.port
-  && String.equal left.user right.user
-;;
 
 (* A call that names an endpoint reaches no account the Keeper does not
    already run on. An account is private when any registry name for it
@@ -128,12 +186,12 @@ let named_endpoint ~runtime_config ~keeper_name ~home requested =
     let account_is_private =
       List.exists
         (fun (candidate : Exec_ssh_endpoint.t) ->
-          candidate.private_home && same_account candidate endpoint)
+          candidate.private_home && Exec_ssh_endpoint.same_account candidate endpoint)
         runtime_config.Runtime_schema.exec_ssh_endpoints
     in
     let keeper_runs_there =
       Runtime_schema.exec_ssh_endpoint runtime_config home
-      |> Option.exists (same_account endpoint)
+      |> Option.exists (Exec_ssh_endpoint.same_account endpoint)
     in
     if account_is_private && not keeper_runs_there
     then

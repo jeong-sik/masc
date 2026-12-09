@@ -286,6 +286,56 @@ let table_path_under prefix id =
 
 let lane_table_path lane_id = table_path_under (runtime_table ^ ".lanes") lane_id
 
+let exec_ssh_endpoints_table = Runtime_toml_namespace.(path Exec) "ssh.endpoints"
+
+type own_endpoint_kept =
+  | Endpoint_account_shared
+  | Endpoint_account_named_again of string
+  | Endpoint_without_table_header
+
+type own_endpoint_edit =
+  | Own_endpoint_removed of string
+  | Own_endpoint_undeclared
+  | Own_endpoint_kept of own_endpoint_kept
+
+let own_endpoint_kept_to_string = function
+  | Endpoint_account_shared -> "it is not declared private_home = true"
+  | Endpoint_account_named_again other ->
+    Printf.sprintf "endpoint %s names the same account" other
+  | Endpoint_without_table_header -> "it has no table header of its own"
+;;
+
+(* The account is one Keeper's alone only by the operator's declaration, so
+   that declaration decides. A second registry name for the account keeps
+   this one: with the private entry gone the account would read as shared,
+   and the name left behind would open it to every Keeper's call. *)
+let remove_own_exec_ssh_endpoint_text content (config : Runtime_schema.config) ~endpoint_name =
+  match Runtime_schema.exec_ssh_endpoint config endpoint_name with
+  | None -> Ok Own_endpoint_undeclared
+  | Some endpoint when not endpoint.private_home ->
+    Ok (Own_endpoint_kept Endpoint_account_shared)
+  | Some endpoint ->
+    let named_again =
+      List.find_opt
+        (fun (other : Exec_ssh_endpoint.t) ->
+          (not (String.equal other.name endpoint.name))
+          && Exec_ssh_endpoint.same_account other endpoint)
+        config.exec_ssh_endpoints
+    in
+    (match named_again with
+     | Some other -> Ok (Own_endpoint_kept (Endpoint_account_named_again other.name))
+     | None ->
+       (match
+          Toml_line_editor.remove_table
+            content
+            ~path:(table_path_under exec_ssh_endpoints_table endpoint.name)
+        with
+        | Toml_line_editor.Table_removed next -> Ok (Own_endpoint_removed next)
+        | Toml_line_editor.Table_absent ->
+          Ok (Own_endpoint_kept Endpoint_without_table_header)
+        | Toml_line_editor.Table_removal_refused refusal -> Error refusal))
+;;
+
 let validated_lane_id lane_id =
   let lane_id = String.trim lane_id in
   if String.equal lane_id ""

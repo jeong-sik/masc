@@ -91,6 +91,13 @@ type t =
         refuses anything else. Default [[]]. *)
   }
 [@@deriving show, eq]
+
+let same_account (left : t) (right : t) =
+  String.equal (String.lowercase_ascii left.host) (String.lowercase_ascii right.host)
+  && left.port = right.port
+  && String.equal left.user right.user
+;;
+
 let string_array values = Otoml.TomlArray (List.map (fun s -> Otoml.TomlString s) values)
 
 (** R00 serialization contract: derive the fixture/roundtrip TOML form from

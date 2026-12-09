@@ -107,22 +107,3 @@ export function patchesTouchingLane<P extends PatchReachFields>(
 export function lanesTouchedByPatch(patch: PatchReachFields, lanes: readonly LaneReach[]): readonly LaneReach[] {
   return lanes.filter((lane) => patchTouchesLane(patch, lane))
 }
-
-/** Whether two readings of the list name the same lanes with the same modules, so a re-read can keep the old value. */
-export function sameLaneReaches(a: readonly LaneReach[] | null, b: readonly LaneReach[] | null): boolean {
-  if (a === null || b === null) return a === b
-  if (a.length !== b.length) return false
-  const sameList = (x: readonly string[], y: readonly string[]) =>
-    x.length === y.length && x.every((value, i) => value === y[i])
-  const sameModules = (x: readonly LaneAddonModule[], y: readonly LaneAddonModule[]) =>
-    x.length === y.length
-    && x.every((module, i) => module.runId === y[i]!.runId && module.installationId === y[i]!.installationId)
-  return a.every((lane, i) => {
-    const other = b[i]!
-    return lane.laneId === other.laneId
-      && lane.title === other.title
-      && sameList(lane.keeperNames, other.keeperNames)
-      && sameList(lane.groups, other.groups)
-      && sameModules(lane.addonModules, other.addonModules)
-  })
-}

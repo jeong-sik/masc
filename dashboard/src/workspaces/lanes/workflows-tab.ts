@@ -124,7 +124,7 @@ import {
   type LaneHeadOverrideMap,
   type ResolvedLaneIdentity,
 } from './lane-identity'
-import { laneReachOf, patchesTouchingLane, sameLaneReaches, type LaneReach } from './lane-patch-reach'
+import { laneReachOf, patchesTouchingLane } from './lane-patch-reach'
 import { LanesComposer } from './lanes-composer'
 import { readLanePatchLinks, type LanePatchLink } from './lanes-patch-links'
 import type { PatchbaySnapshot } from './patchbay-model'
@@ -318,8 +318,6 @@ interface WorkflowsTabBoardState {
   }
   /** The card the page address asks for (`#/lanes?lane=<id>`); null when it asks for none. */
   readonly requestedLaneId: string | null
-  /** Hands the lanes the board drew to the patchbay; null while the board is still reading them. */
-  readonly publishLaneReaches: (lanes: readonly LaneReach[] | null) => void
   readonly aiQuotaExhausted: boolean
   readonly aiGeneratingLaneId: string | null
   readonly aiNoteByLaneId: Readonly<Record<string, string>>
@@ -769,6 +767,21 @@ function useKeeperNamesBesideBoard(): readonly string[] {
   )
 }
 
+// The same reading of the Lanes query the board makes, for a screen drawn beside it.
+function useWorkflowsGraphqlBesideBoard(isAnswered: boolean, relayStoreRev: number): ResolvedWorkflowsGraphql {
+  const environment = useRelayEnvironment()
+  const rawObs = resourceCache.observe<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
+  const keptObs = resourceCache.observeKeepingLastValue<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
+  return useMemo(() => {
+    void relayStoreRev
+    if (!isAnswered || environment.check(workflowsTabOperation).status !== 'available') {
+      return UNANSWERED_LOADING_GRAPHQL
+    }
+    const snapshot = environment.lookup(workflowsTabOperation.fragment)
+    return extractWorkflowsGraphqlFromStore(snapshot.data as WorkflowsTabQueryData, rawObs, keptObs)
+  }, [isAnswered, relayStoreRev, environment, rawObs, keptObs])
+}
+
 function useGoalsBesideBoard(isAnswered: boolean, relayStoreRev: number): readonly GoalItem[] {
   const environment = useRelayEnvironment()
   const graphqlKeptObs = resourceCache.observeKeepingLastValue<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
@@ -842,12 +855,24 @@ function WorkflowsTabPatchbayHost(props: {
   readonly refreshToken: number
   readonly transport: PatchbayTransport
   readonly requestedPatchId: string | null
-  readonly lanes: readonly LaneReach[] | null
+  readonly turnPreviews: FleetTurnPreviews
+  /** This mount's first load of the list's sources ran to its end. */
+  readonly firstLoadSettled: boolean
   readonly onOpenLane: (laneId: string) => void
   readonly onSnapshotChange: (snapshot: PatchbaySnapshot) => void
 }) {
   const keeperNames = useKeeperNamesBesideBoard()
   const goals = useGoalsBesideBoard(props.isAnswered, props.relayStoreRev)
+  const graphql = useWorkflowsGraphqlBesideBoard(props.isAnswered, props.relayStoreRev)
+  const laneData = useWorkflowLaneData(props.isAdmin, props.turnPreviews, graphql)
+  // The rack names the lanes a patch touches. Until the list's lanes are read whole it gets null, so it
+  // says nothing rather than "no lane".
+  const lanesReadWhole =
+    props.firstLoadSettled && !laneData.anyInitialLoading && laneData.sourceWarnings.length === 0
+  const lanes = useMemo(
+    () => (lanesReadWhole ? laneData.snapshot.lanes.map(laneReachOf) : null),
+    [lanesReadWhole, laneData.snapshot.lanes],
+  )
 
   return html`
     <${PatchbayRack}
@@ -858,7 +883,7 @@ function WorkflowsTabPatchbayHost(props: {
       refreshToken=${props.refreshToken}
       transport=${props.transport}
       requestedPatchId=${props.requestedPatchId}
-      lanes=${props.lanes}
+      lanes=${lanes}
       onOpenLane=${props.onOpenLane}
       onSnapshotChange=${props.onSnapshotChange}
     />
@@ -947,10 +972,6 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     readonly readError: string | null
   }>({ patches: [], aiCoverAvailable: false, readError: null })
   const [knownPatchbayLoaded, setKnownPatchbayLoaded] = useState(false)
-  const [laneReaches, setLaneReaches] = useState<readonly LaneReach[] | null>(null)
-  const publishLaneReaches = useCallback((next: readonly LaneReach[] | null) => {
-    setLaneReaches((prev) => (sameLaneReaches(prev, next) ? prev : next))
-  }, [])
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(() => isAiCoverQuotaExhausted())
   const [aiGeneratingLaneId, setAiGeneratingLaneId] = useState<string | null>(null)
   const [aiNoteByLaneId, setAiNoteByLaneId] = useState<Readonly<Record<string, string>>>({})
@@ -1214,7 +1235,6 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setOpenHeadEditorId(null)
     setKnownPatchbay({ patches: [], aiCoverAvailable: false, readError: null })
     setKnownPatchbayLoaded(false)
-    setLaneReaches(null)
     setFocusedLaneId(null)
     setSettledLoad(null)
     pendingScrollLaneRef.current = null
@@ -1308,7 +1328,6 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       updateLaneHeadOverride,
       knownPatchbay,
       requestedLaneId,
-      publishLaneReaches,
       aiQuotaExhausted,
       aiGeneratingLaneId,
       aiNoteByLaneId,
@@ -1335,7 +1354,6 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       updateLaneHeadOverride,
       knownPatchbay,
       requestedLaneId,
-      publishLaneReaches,
       aiQuotaExhausted,
       aiGeneratingLaneId,
       aiNoteByLaneId,
@@ -1451,7 +1469,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             refreshToken=${patchbayRefreshToken}
             transport=${patchbayTransport}
             requestedPatchId=${requestedPatchId}
-            lanes=${laneReaches}
+            turnPreviews=${turnPreviews}
+            firstLoadSettled=${settledLoad !== null && settledLoad.epoch === epoch}
             onOpenLane=${(laneId: string) => props.onNavigate(laneCardPath(laneId))}
             onSnapshotChange=${handlePatchbaySnapshotChange}
           />
@@ -1491,80 +1510,16 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   `
 }
 
-function WorkflowsTabBoard(
-  props: WorkspaceViewProps & {
-    readonly graphql: ResolvedWorkflowsGraphql
-    readonly state: WorkflowsTabBoardState
-    readonly suppressSyncMark?: boolean
-  },
+/**
+ * The lanes the list draws and the sources they come from. The board reads them with the GraphQL answer it
+ * is handed, and the Patchbay host with the same answer read beside the board, so both build one set of
+ * lanes in render.
+ */
+function useWorkflowLaneData(
+  isAdmin: boolean,
+  turnPreviews: FleetTurnPreviews,
+  graphql: ResolvedWorkflowsGraphql,
 ) {
-  const { graphql, state } = props
-  const {
-    mountedRef,
-    savingWakeOwnerRef,
-    pendingScrollLaneRef,
-    laneCardElsRef,
-    searchInputRef,
-    searchFocusedRef,
-    searchSelectionRef,
-    turnPreviews,
-    savingWake,
-    setSavingWake,
-    setComposerInit,
-    lens,
-    setLens,
-    searchQuery,
-    setSearchQuery,
-    teamFilter,
-    setTeamFilter,
-    showAllSpotlight,
-    setShowAllSpotlight,
-    showAllDisconnected,
-    setShowAllDisconnected,
-    expandedTaskBuckets,
-    setExpandedTaskBuckets,
-    focusedLaneId,
-    setFocusedLaneId,
-    settledLoad,
-    loadAll,
-    viewMode,
-    patchbayTransport,
-    archetypeFilter,
-    setArchetypeFilter,
-    expandedSlimLanes,
-    setExpandedSlimLanes,
-    openHeadEditorId,
-    setOpenHeadEditorId,
-    headOverrides,
-    updateLaneHeadOverride,
-    knownPatchbay,
-    requestedLaneId,
-    publishLaneReaches,
-    aiQuotaExhausted,
-    aiGeneratingLaneId,
-    aiNoteByLaneId,
-    handleGenerateLaneAiCover,
-  } = state
-  const session = authSession.value
-  const epoch = sessionEpoch.value
-  const isAdmin = canAccessAdmin(session)
-  const canWrite = canWriteWorkspaceContent(session)
-
-  useLayoutEffect(() => {
-    const input = searchInputRef.current
-    if (searchFocusedRef.current && input && document.activeElement !== input) {
-      input.focus()
-      const sel = searchSelectionRef.current
-      if (sel && sel.start !== null && sel.end !== null) {
-        try {
-          input.setSelectionRange(sel.start, sel.end)
-        } catch {
-          // Ignore input types that disallow programmatic selection range.
-        }
-      }
-    }
-  }, [searchFocusedRef, searchInputRef, searchSelectionRef])
-
   // A refresh that fails for a reason that may pass (the server restarting, a
   // gateway in front of it) leaves the lanes the tab drew: each of the five REST
   // sources below (plus `Goal 목록` via `graphqlKeptObs`) is read with its last
@@ -1576,15 +1531,8 @@ function WorkflowsTabBoard(
   const subsObs = resourceCache.observeKeepingLastValue<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   const schedObs = resourceCache.observeKeepingLastValue<ScheduleProjection>(SCHEDULES_CACHE_KEY).value
   const execTasksObs = resourceCache.observeKeepingLastValue<ExecutionTasks>(executionKey).value
-  // A save starts from what the last read of the configuration answered; a kept value is drawn only.
-  const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
-  const editableSubConfig = isAdmin && subsRead.kind === 'value' ? subsRead.data : null
   const { roster: listingObs, turns: turnsObs } = readKeeperRosterSources()
 
-  const turnsObservation = useMemo(
-    () => (turnsObs.kind === 'value' ? { observedAt: turnsObs.updatedAt, live: !turnsObs.stale } : null),
-    [turnsObs],
-  )
   const turnView = turnViewOf(turnsObs)
 
   const mergedKeepers = useMemo(() => {
@@ -1652,21 +1600,6 @@ function WorkflowsTabBoard(
     }
   }
 
-  // A load that ran to its end leaves the page caught up, unless the page
-  // still draws a value it could not read again or is rendering a loading fallback.
-  const drawsKeptReading = retainedSources.length > 0
-  useEffect(() => {
-    if (
-      !props.suppressSyncMark
-      && !graphql.goalsInitialLoading
-      && settledLoad !== null
-      && settledLoad.epoch === epoch
-      && !drawsKeptReading
-    ) {
-      markViewSynced()
-    }
-  }, [props.suppressSyncMark, graphql.goalsInitialLoading, settledLoad, epoch, drawsKeptReading])
-
   const rosterKnown = listingObs.kind === 'value'
   const activeAgentNames = graphql.activeAgentNames
   const snapshot = useMemo(
@@ -1686,18 +1619,136 @@ function WorkflowsTabBoard(
     [schedules, rack, subConfig, mergedKeepers, rosterKnown, goalsKnown, activeAgentNames, goals, tasks, turnView],
   )
 
+  return {
+    addonsObs,
+    schedObs,
+    execTasksObs,
+    listingObs,
+    turnsObs,
+    turnView,
+    anyInitialLoading,
+    goalsKnown,
+    sourceWarnings,
+    retainedSources,
+    rosterKnown,
+    snapshot,
+  }
+}
+
+function WorkflowsTabBoard(
+  props: WorkspaceViewProps & {
+    readonly graphql: ResolvedWorkflowsGraphql
+    readonly state: WorkflowsTabBoardState
+    readonly suppressSyncMark?: boolean
+  },
+) {
+  const { graphql, state } = props
+  const {
+    mountedRef,
+    savingWakeOwnerRef,
+    pendingScrollLaneRef,
+    laneCardElsRef,
+    searchInputRef,
+    searchFocusedRef,
+    searchSelectionRef,
+    turnPreviews,
+    savingWake,
+    setSavingWake,
+    setComposerInit,
+    lens,
+    setLens,
+    searchQuery,
+    setSearchQuery,
+    teamFilter,
+    setTeamFilter,
+    showAllSpotlight,
+    setShowAllSpotlight,
+    showAllDisconnected,
+    setShowAllDisconnected,
+    expandedTaskBuckets,
+    setExpandedTaskBuckets,
+    focusedLaneId,
+    setFocusedLaneId,
+    settledLoad,
+    loadAll,
+    viewMode,
+    patchbayTransport,
+    archetypeFilter,
+    setArchetypeFilter,
+    expandedSlimLanes,
+    setExpandedSlimLanes,
+    openHeadEditorId,
+    setOpenHeadEditorId,
+    headOverrides,
+    updateLaneHeadOverride,
+    knownPatchbay,
+    requestedLaneId,
+    aiQuotaExhausted,
+    aiGeneratingLaneId,
+    aiNoteByLaneId,
+    handleGenerateLaneAiCover,
+  } = state
+  const session = authSession.value
+  const epoch = sessionEpoch.value
+  const isAdmin = canAccessAdmin(session)
+  const canWrite = canWriteWorkspaceContent(session)
+
+  useLayoutEffect(() => {
+    const input = searchInputRef.current
+    if (searchFocusedRef.current && input && document.activeElement !== input) {
+      input.focus()
+      const sel = searchSelectionRef.current
+      if (sel && sel.start !== null && sel.end !== null) {
+        try {
+          input.setSelectionRange(sel.start, sel.end)
+        } catch {
+          // Ignore input types that disallow programmatic selection range.
+        }
+      }
+    }
+  }, [searchFocusedRef, searchInputRef, searchSelectionRef])
+
+  const {
+    addonsObs,
+    schedObs,
+    execTasksObs,
+    listingObs,
+    turnsObs,
+    turnView,
+    anyInitialLoading,
+    goalsKnown,
+    sourceWarnings,
+    retainedSources,
+    rosterKnown,
+    snapshot,
+  } = useWorkflowLaneData(isAdmin, turnPreviews, graphql)
+  // A save starts from what the last read of the configuration answered; a kept value is drawn only.
+  const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
+  const editableSubConfig = isAdmin && subsRead.kind === 'value' ? subsRead.data : null
+
+  const turnsObservation = useMemo(
+    () => (turnsObs.kind === 'value' ? { observedAt: turnsObs.updatedAt, live: !turnsObs.stale } : null),
+    [turnsObs],
+  )
+
+  // A load that ran to its end leaves the page caught up, unless the page
+  // still draws a value it could not read again or is rendering a loading fallback.
+  const drawsKeptReading = retainedSources.length > 0
+  useEffect(() => {
+    if (
+      !props.suppressSyncMark
+      && !graphql.goalsInitialLoading
+      && settledLoad !== null
+      && settledLoad.epoch === epoch
+      && !drawsKeptReading
+    ) {
+      markViewSynced()
+    }
+  }, [props.suppressSyncMark, graphql.goalsInitialLoading, settledLoad, epoch, drawsKeptReading])
+
   // This mount's first load ran to its end: a value drawn before it may come from a cache the reset
   // that starts the load throws away with the focus.
   const firstLoadSettled = settledLoad !== null && settledLoad.epoch === epoch
-  const sourcesReadable = sourceWarnings.length === 0
-
-  // The rack names the lanes a patch touches from the lanes this board draws. Until the lanes are read
-  // whole it gets null, so it says nothing rather than "no lane".
-  useEffect(() => {
-    publishLaneReaches(
-      firstLoadSettled && !anyInitialLoading && sourcesReadable ? snapshot.lanes.map(laneReachOf) : null,
-    )
-  }, [firstLoadSettled, anyInitialLoading, sourcesReadable, snapshot.lanes, publishLaneReaches])
 
   const patchesByLane = useMemo(() => {
     const map = new Map<string, readonly LanePatchLink[]>()

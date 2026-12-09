@@ -138,12 +138,23 @@ val scan_dir : config_root:string -> scan_result
     cycle's patch IDs and witness path; unaffected and disabled patches stay in
     [active_patches]. *)
 
+(** Why {!save_atomic} did not write. *)
+type save_error =
+  | Save_rejected of string
+      (** The patch: its id, name, authority, graph, a canonical round-trip
+          or a cross-patch cycle. *)
+  | Save_storage_failed of string
+      (** The disk: the patches directory cannot be read or created, or the
+          file cannot be written. The text may hold host paths. *)
+
+val save_error_to_string : save_error -> string
+
 val save_atomic :
   config_root:string ->
   caller:caller ->
   existing:patch_doc option ->
   patch_doc ->
-  (unit, string) result
+  (unit, save_error) result
 (** Validate patch id, 2-tier authority, static graph, canonical TOML round-trip
     via {!parse_toml}, and — when [doc.enabled = true] — absence of cross-patch
     turnless cycles against active enabled peer patches via {!scan_dir} and

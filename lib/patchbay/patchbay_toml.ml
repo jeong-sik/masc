@@ -1564,33 +1564,44 @@ let scan_dir ~config_root =
           @ sort_refused (cycle_refused @ !refused_ids);
       }
 
+(* Why a save did not write. [Save_rejected] is about the patch the caller
+   sent; [Save_storage_failed] is about the disk under the patches
+   directory. *)
+type save_error =
+  | Save_rejected of string
+  | Save_storage_failed of string
+
+let save_error_to_string = function
+  | Save_rejected msg | Save_storage_failed msg -> msg
+
 let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
   match validate_patch_id doc.id with
-  | Error _ as err -> err
+  | Error msg -> Error (Save_rejected msg)
   | Ok valid_id -> (
       let trimmed_name = String.trim doc.name in
       if String.equal trimmed_name "" then
-        Error "[patch].name must not be blank"
+        Error (Save_rejected "[patch].name must not be blank")
       else
         match authorize_write ~caller ~existing ~candidate:doc with
-        | Error err -> Error (auth_error_to_string err)
+        | Error err -> Error (Save_rejected (auth_error_to_string err))
         | Ok () -> (
             match check_unique_insert_ids doc.inserts with
-            | Error err -> Error (parse_error_to_string err)
+            | Error err -> Error (Save_rejected (parse_error_to_string err))
             | Ok () -> (
                 match
                   Patchbay_signal.validate_graph ~patch_id:valid_id
                     ~utilities:doc.utilities ~cables:doc.cables
                 with
                 | Error errs ->
-                    Error (parse_error_to_string (Invalid_graph errs))
+                    Error
+                      (Save_rejected (parse_error_to_string (Invalid_graph errs)))
                 | Ok () -> (
                     let normalized =
                       { doc with id = valid_id; name = trimmed_name }
                     in
                     let rendered = to_toml_string normalized in
                     match parse_toml ~id:valid_id rendered with
-                    | Error err -> Error (parse_error_to_string err)
+                    | Error err -> Error (Save_rejected (parse_error_to_string err))
                     | Ok _ -> (
                         let union_check =
                           if not normalized.enabled then
@@ -1609,7 +1620,7 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
                                       false)
                                 scan.refused_patches
                             with
-                            | Some dir_err -> Error dir_err.detail
+                            | Some dir_err -> Error (Save_storage_failed dir_err.detail)
                             | None -> (
                                 let peer_enabled =
                                   List.filter
@@ -1631,7 +1642,8 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
                                   Patchbay_first_class.validate_turnless_cycles union_edges
                                 with
                                 | Ok () -> Ok ()
-                                | Error cycles -> Error (cycles_to_string cycles))
+                                | Error cycles ->
+                                    Error (Save_rejected (cycles_to_string cycles)))
                         in
                         match union_check with
                         | Error _ as err -> err
@@ -1640,11 +1652,15 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
                             match Fs_compat.mkdir_p dir with
                             | exception Unix.Unix_error (code, _, _) ->
                                 Error
-                                  (Printf.sprintf "mkdir %s: %s" dir
-                                     (Unix.error_message code))
-                            | exception Sys_error msg -> Error msg
+                                  (Save_storage_failed
+                                     (Printf.sprintf "mkdir %s: %s" dir
+                                        (Unix.error_message code)))
+                            | exception Sys_error msg ->
+                                Error (Save_storage_failed msg)
                             | () ->
                                 let path =
                                   patch_file_path ~config_root ~id:valid_id
                                 in
-                                Fs_compat.save_file_atomic path rendered))))))
+                                Result.map_error
+                                  (fun msg -> Save_storage_failed msg)
+                                  (Fs_compat.save_file_atomic path rendered)))))))

@@ -3978,7 +3978,10 @@ let test_patchbay_save_and_delete_patch_authority () =
 (* #58023: the TOML is valid, but the existing patch file cannot be read (a
    directory sits where <id>.toml should be). That is a storage failure, not
    a fault in the caller's input, and a non-operator caller must not see the
-   host's config_root or workspace path in the answer. *)
+   host's config_root or workspace path in the answer. deletePatch reads the
+   same file and answers the same way. The typename is checked by name: a
+   query that only leaves PatchValidationFailure out would also pass on a
+   server that has no PatchStorageFailure. *)
 let test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
     () =
   with_workspace @@ fun ~base_path ~config ->
@@ -3995,7 +3998,7 @@ let test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
      to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
      exclude_actor = false\n"
   in
-  let response =
+  let save_response =
     exec_ok ~config ~caller:worker
       ~variables_json:
         (`Assoc [ ("id", `String "io-probe"); ("toml", `String toml) ])
@@ -4004,41 +4007,62 @@ let test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
             __typename
             ... on PatchValidationFailure { reason }
             ... on PatchAuthorityDenied { reason }
+            ... on PatchStorageFailure { reason }
           }
         }|}
   in
-  let typename =
+  let delete_response =
+    exec_ok ~config ~caller:worker
+      ~variables_json:(`Assoc [ ("id", `String "io-probe") ])
+      {|mutation DeletePatch($id: String!) {
+          deletePatch(id: $id) {
+            __typename
+            ... on PatchNotFound { id }
+            ... on PatchValidationFailure { reason }
+            ... on PatchAuthorityDenied { reason }
+            ... on PatchStorageFailure { reason }
+          }
+        }|}
+  in
+  let typename_of ~field response =
     match gql_member "data" response with
     | `Assoc _ as data -> (
-        match gql_member "savePatch" data with
-        | `Assoc _ as save -> gql_string_opt (gql_member "__typename" save)
+        match gql_member field data with
+        | `Assoc _ as result -> gql_string_opt (gql_member "__typename" result)
         | _ -> None)
     | _ -> None
   in
-  Alcotest.(check bool)
-    "an unreadable stored patch is not reported as PatchValidationFailure"
-    false
-    (Option.equal String.equal typename (Some "PatchValidationFailure"));
-  let body = Yojson.Safe.to_string response in
-  let contains needle =
-    let nlen = String.length needle and blen = String.length body in
-    let rec loop i =
-      i <= blen - nlen
-      && (String.equal (String.sub body i nlen) needle || loop (i + 1))
-    in
-    nlen > 0 && loop 0
-  in
+  Alcotest.(check (option string))
+    "savePatch over an unreadable stored patch is PatchStorageFailure"
+    (Some "PatchStorageFailure")
+    (typename_of ~field:"savePatch" save_response);
+  Alcotest.(check (option string))
+    "deletePatch of an unreadable stored patch is PatchStorageFailure"
+    (Some "PatchStorageFailure")
+    (typename_of ~field:"deletePatch" delete_response);
   let real p = try Unix.realpath p with Unix.Unix_error _ -> p in
   List.iter
-    (fun (label, path) ->
-      Alcotest.(check bool)
-        (Printf.sprintf "worker answer omits host %s" label)
-        false (contains path))
-    [ ("config_root", config_root)
-    ; ("config_root realpath", real config_root)
-    ; ("base_path", base_path)
-    ; ("base_path realpath", real base_path)
-    ]
+    (fun (mutation, response) ->
+      let body = Yojson.Safe.to_string response in
+      let contains needle =
+        let nlen = String.length needle and blen = String.length body in
+        let rec loop i =
+          i <= blen - nlen
+          && (String.equal (String.sub body i nlen) needle || loop (i + 1))
+        in
+        nlen > 0 && loop 0
+      in
+      List.iter
+        (fun (label, path) ->
+          Alcotest.(check bool)
+            (Printf.sprintf "worker %s answer omits host %s" mutation label)
+            false (contains path))
+        [ ("config_root", config_root)
+        ; ("config_root realpath", real config_root)
+        ; ("base_path", base_path)
+        ; ("base_path realpath", real base_path)
+        ])
+    [ ("savePatch", save_response); ("deletePatch", delete_response) ]
 
 let test_patchbay_available_addons_visibility_and_path_sanitization () =
   with_workspace @@ fun ~base_path ~config ->
@@ -5853,7 +5877,9 @@ let () =
             `Quick test_patchbay_save_and_delete_patch_authority
         ; test_case "savePatch createOnly refuses an id a file already holds"
             `Quick test_patchbay_save_create_only
-        ; test_case "savePatch storage failure is not validation and hides host paths"
+        ; test_case
+            "savePatch and deletePatch storage failure is PatchStorageFailure \
+             without host paths"
             `Quick
             test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
         ; test_case "Query.patchbay availableAddons visibility and path sanitization"

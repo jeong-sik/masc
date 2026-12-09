@@ -1,0 +1,395 @@
+/**
+ * The drawer of one account on Quotas · 한도: its badge, what it has left in
+ * each window, when it was last spent, its history, the runtimes, lanes and
+ * Keepers that use it, and where its credential lives (never the credential).
+ */
+
+import { html } from '../../lib/html'
+import { causeBadgeStyle, formatReleaseSummary, quotaRestCauseMeta } from './quota-rest-groups'
+import {
+  apiUnreportedBadgeLabel,
+  apiUnreportedDescription,
+  formatDurationKo,
+  runtimeBlockReason,
+  unusableReasonLabel,
+  utilizationToPct,
+  type EnrichedQuotaScope,
+} from './quota-scope-view'
+import {
+  formatCreditBalance,
+  formatResetCountdown,
+  formatUnixTime,
+  formatUsd,
+  quotaRestSummary,
+  resolveRuntimeMediaCapabilities,
+  type ProviderUsageHistoryPoint,
+  type WorkspaceInspectPayload,
+} from './types'
+import { ROUTE } from '../../routes/paths'
+
+function scopeBadgeSpec(item: EnrichedQuotaScope): {
+  readonly label: string
+  readonly style: { readonly background: string; readonly border: string; readonly color: string }
+} {
+  if (item.usability.kind === 'unusable') {
+    const label =
+      item.usability.reason === 'exhausted_resting' && item.classification.kind === 'exhausted_zero'
+        ? item.classification.badge
+        : unusableReasonLabel(item.usability.reason)
+    const isMuted =
+      item.usability.reason === 'missing_credential' || item.usability.reason === 'unconfigured'
+    return {
+      label,
+      style: isMuted
+        ? { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' }
+        : { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' },
+    }
+  }
+  switch (item.classification.kind) {
+    case 'amount':
+      return {
+        label: item.classification.badge,
+        style: { background: 'var(--info-soft)', border: '1px solid var(--info-border)', color: 'var(--info-fg)' },
+      }
+    case 'overage':
+      return {
+        label: item.classification.badge,
+        style: { background: 'var(--brass-soft)', border: '1px solid var(--brass-border)', color: 'var(--brass-1)' },
+      }
+    case 'subscription_zero':
+      return {
+        label: item.classification.badge,
+        style: item.maxPct !== null && item.maxPct >= 90
+          ? { background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-fg)' }
+          : { background: 'var(--ok-soft)', border: '1px solid var(--ok-border)', color: 'var(--ok-fg)' },
+      }
+    case 'exhausted_zero':
+      return {
+        label: item.classification.badge,
+        style: { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' },
+      }
+    case 'spend':
+      return {
+        label: item.classification.badge,
+        style: { background: 'var(--bg-2)', border: '1px solid var(--line-2)', color: 'var(--fg-2)' },
+      }
+    case 'unreported':
+      if (item.apiUnreportedKind !== null) {
+        return {
+          label: apiUnreportedBadgeLabel(item.apiUnreportedKind),
+          style: item.apiUnreportedKind === 'local_runtime'
+            ? { background: 'var(--ok-soft)', border: '1px solid var(--ok-border)', color: 'var(--ok-fg)' }
+            : { background: 'var(--bg-2)', border: '1px solid var(--line-2)', color: 'var(--fg-2)' },
+        }
+      }
+      return {
+        label: item.classification.badge,
+        style: { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' },
+      }
+  }
+}
+
+function historyPointValueLabel(pt: ProviderUsageHistoryPoint): string {
+  const u = pt.utilization
+  switch (u.unit) {
+    case 'fraction':
+      return `${Math.min(100, Math.max(0, u.value * 100)).toFixed(1)}%`
+    case 'percent':
+      return `${Math.min(100, Math.max(0, u.value)).toFixed(0)}%`
+    case 'usd':
+      return u.limit !== null ? `${formatUsd(u.value)} / ${formatUsd(u.limit)}` : formatUsd(u.value)
+    case 'credit_balance':
+      return formatCreditBalance(u.remaining, u.total, u.currency)
+    case 'credit_unlimited':
+      return '무제한 크레딧'
+    case 'credit_overage':
+      return u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성'
+  }
+}
+
+export interface AccountDrawerContext {
+  readonly nowUnix: number
+  readonly canManageProviders: boolean
+  readonly adminLocked: boolean
+  /** Where this session manages provider credentials. */
+  readonly credentialsHref: string
+  readonly onInspect: (payload: WorkspaceInspectPayload) => void
+  readonly onNavigate: (path: string) => void
+}
+
+export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerContext): void {
+  const { nowUnix, canManageProviders, adminLocked } = ctx
+  const { scope, classification, windowBurns, history, impact, scopeRuntimes } = item
+  const badge = scopeBadgeSpec(item)
+  const pid = item.primaryProviderId
+  // A resting account says so, in the words the paused panel uses for the
+  // cause. A rest that is over on this page's clock is one the panel calls
+  // released until the next read drops it, so it is not called paused here.
+  const restSummary = quotaRestSummary(scopeRuntimes, nowUnix)
+  const restMeta = restSummary !== null ? quotaRestCauseMeta(restSummary.rest.cause) : null
+  const partialRestSuffix =
+    restSummary !== null && restSummary.totalCount > 1 && restSummary.restingCount < restSummary.totalCount
+      ? ` (${restSummary.restingCount}/${restSummary.totalCount})`
+      : ''
+  const capabilities = scopeRuntimes.map(resolveRuntimeMediaCapabilities)
+  const scopeVision = capabilities.some((caps) => caps.visionInput)
+  const scopeImageGen = capabilities.some((caps) => caps.imageOutput)
+
+  ctx.onInspect({
+    title: `할당량 상세 · ${item.displayName}`,
+    subtitle: `${item.credentialSourceLabel} · ${badge.label}`,
+    kind: 'quota_scope_detail',
+    data: {
+      scope: scope.scope,
+      scope_id: scope.scope_id,
+      credential_source: scope.credential_source,
+      usability: item.usability,
+      classification,
+      creditHighlights: item.creditHighlights,
+      windowBurns,
+      history,
+      impact,
+    },
+    render: () => html`
+      <div data-testid="quota-scope-detail" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+        <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+            <div>
+              <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap', fontWeight: 600, fontSize: 'var(--fs-14)', color: 'var(--fg-1)' }}>
+                <span>${item.displayName}</span>
+                ${scopeVision && html`<span className="mono rt-cap-chip" data-testid=${`scope-${pid}-cap-vision`}>Vision</span>`}
+                ${scopeImageGen && html`<span className="mono rt-cap-chip rt-cap-chip--gen" data-testid=${`scope-${pid}-cap-image-gen`}>Image Gen</span>`}
+              </div>
+              <div className="mono" data-testid="quota-detail-credential-source" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${item.credentialSourceLabel}</div>
+            </div>
+            <span
+              className="mono tnum"
+              style=${{
+                ...badge.style,
+                padding: 'var(--sp-0) var(--sp-2)',
+                borderRadius: 'var(--radius-pill)',
+                fontSize: 'var(--fs-11)',
+                fontWeight: 600,
+              }}
+            >
+              ${badge.label}
+            </span>
+          </div>
+          ${item.creditBalances.length > 0 && html`
+            <div className="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--info-fg)', fontWeight: 600 }}>
+              잔액: ${item.creditBalances.map((b) => b.label).join(' · ')}
+            </div>
+          `}
+          ${item.creditFlags.length > 0 && html`
+            <div className="mono" style=${{ fontSize: 'var(--fs-12)', color: 'var(--ok-fg)', fontWeight: 600 }}>
+              ${item.creditFlags.join(' · ')}
+            </div>
+          `}
+          ${item.apiUnreportedKind !== null && html`
+            <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
+              ${apiUnreportedDescription(item.apiUnreportedKind)}
+            </div>
+          `}
+          ${item.accountLines.length > 0 && html`
+            <div style=${{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+              ${item.accountLines.map((line, index) => html`
+                <div key=${index} className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${line}</div>
+              `)}
+            </div>
+          `}
+          ${restMeta !== null && html`
+            <div data-testid="quota-detail-rest" style=${{ fontSize: 'var(--fs-11)', color: causeBadgeStyle(restMeta.tone).color }}>
+              일시 중지${partialRestSuffix} · ${restMeta.shortLabel}
+            </div>
+          `}
+          ${canManageProviders && html`
+            <div data-testid="quota-detail-actions" style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick=${() => ctx.onNavigate(ctx.credentialsHref)}
+              >
+                자격 증명 관리
+              </button>
+              ${!adminLocked && html`
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick=${() => ctx.onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(pid)}`)}
+                >
+                  Open Config Key
+                </button>
+              `}
+            </div>
+          `}
+          ${scopeRuntimes.some((rt) => runtimeBlockReason(rt, nowUnix) !== null) && html`
+            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', paddingTop: 'var(--sp-1)', borderTop: '1px solid var(--line-1)' }}>
+              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600, color: 'var(--err-fg)' }}>현재 휴식·제한 런타임</div>
+              ${scopeRuntimes.filter((rt) => runtimeBlockReason(rt, nowUnix) !== null).map((rt) => {
+                const reason = runtimeBlockReason(rt, nowUnix)
+                const activeRest = rt.quota_rest !== null && rt.quota_rest.until > nowUnix ? rt.quota_rest : null
+                const rel = activeRest ? formatReleaseSummary(activeRest.until, activeRest.reset_stated, nowUnix) : null
+                const statusText = reason === 'credential_refused'
+                  ? '인증 거부 (401/403)'
+                  : activeRest !== null
+                    ? `${quotaRestCauseMeta(activeRest.cause).shortLabel} · ${rel?.countdown ?? '미정'}${rel?.localTime ? ` (${rel.localTime})` : ''}`
+                    : '429 속도 제한'
+                return html`
+                  <div key=${rt.id} className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                    <span>${rt.id}</span>
+                    <span>${statusText}</span>
+                  </div>
+                `
+              })}
+            </div>
+          `}
+        </section>
+
+        <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>창별 잔액 · 소진 · 지속 시간 분석</h4>
+          ${windowBurns.length === 0
+            ? html`<div className="dtable-absent">${item.apiUnreportedKind !== null ? apiUnreportedDescription(item.apiUnreportedKind) : '보고된 할당량 창이 없습니다.'}</div>`
+            : html`
+                <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                  ${windowBurns.map((burn, bIdx) => {
+                    const rawWindow = scope.windows[bIdx]
+                    const u = rawWindow?.utilization
+                    const auxTag =
+                      burn.role === 'counts_other_use'
+                      && (u?.unit === 'fraction' || u?.unit === 'percent')
+                        ? ' (보조)'
+                        : ''
+                    const valueText = u?.unit === 'credit_balance'
+                      ? formatCreditBalance(u.remaining, u.total, u.currency)
+                      : u?.unit === 'credit_unlimited'
+                        ? '무제한 크레딧'
+                        : u?.unit === 'credit_overage'
+                          ? (u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성')
+                          : u?.unit === 'usd'
+                            ? (u.limit !== null ? `${formatUsd(u.value)} / ${formatUsd(u.limit)}` : `${formatUsd(u.value)} 사용`)
+                            : (burn.utilizationPct !== null ? `${burn.utilizationPct.toFixed(1)}%` : '미보고')
+                    const resetText = burn.resetsAtSec !== null
+                      ? ` · 리셋 ${formatResetCountdown(burn.resetsAtSec, nowUnix)}`
+                      : ''
+                    return html`
+                      <div
+                        key=${`${burn.label}-${burn.limitId ?? bIdx}`}
+                        style=${{
+                          padding: 'var(--sp-2)',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--bg-2)',
+                          border: `1px solid ${burn.spent ? 'var(--err-border)' : 'var(--line-1)'}`,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '4px',
+                        }}
+                      >
+                        <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-12)' }}>
+                          <span className="mono" style=${{ fontWeight: 600 }}>
+                            ${burn.label}${burn.limitId ? ` (${burn.limitId})` : ''}${auxTag}
+                          </span>
+                          <span className="mono tnum" style=${{ color: burn.spent ? 'var(--err-fg)' : 'var(--fg-2)', fontWeight: 600 }}>
+                            ${valueText}${resetText}
+                          </span>
+                        </div>
+                        ${burn.spent && burn.elapsedSinceStartSec !== null
+                          ? html`
+                              <div className="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)', fontWeight: 600 }}>
+                                ⏱ 창 시작 후 ${formatDurationKo(burn.elapsedSinceStartSec)} 시점에 마지막 소진 관측
+                              </div>
+                            `
+                          : burn.elapsedSinceStartSec !== null
+                            ? html`
+                                <div className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+                                  창 경과 ${formatDurationKo(burn.elapsedSinceStartSec)}${burn.projectedTotalSec !== null
+                                    ? ` · 현재 페이스 기준 약 ${formatDurationKo(burn.projectedTotalSec)} 지속 예상`
+                                    : ''}
+                                </div>
+                              `
+                            : (u?.unit === 'credit_balance' || u?.unit === 'credit_unlimited' || u?.unit === 'credit_overage')
+                              ? null
+                              : html`
+                                  <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                                    창 길이 또는 리셋 시각 미보고 — 소진 경과 계산 불가
+                                  </div>
+                                `}
+                        <div className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                          ${burn.windowStartSec !== null && html`<span>추정 시작 ${formatUnixTime(burn.windowStartSec)}</span>`}
+                          <span>마지막 관측 ${formatUnixTime(burn.observedAtSec)}</span>
+                          <span>출처 ${burn.source}</span>
+                        </div>
+                      </div>
+                    `
+                  })}
+                  <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                    ※ 소진 경과는 창 추정 시작 시각(리셋 시각 − 창 길이)부터 마지막 소진 관측 시각 기준입니다.
+                  </div>
+                </div>
+              `}
+        </section>
+
+        <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>
+            최근 이력 통계${history ? ` (${history.days}일)` : ''}
+          </h4>
+          ${history === null || history.points.length === 0
+            ? html`<div className="dtable-absent">선택 기간 내 이 스코프의 저장된 사용량 이력이 없습니다.</div>`
+            : html`
+                <div className="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)', display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                  <span>관측 일수 ${history.observedDays}일</span>
+                  <span style=${{ color: history.exhaustedDays > 0 ? 'var(--err-fg)' : 'var(--ok-fg)', fontWeight: 600 }}>
+                    소진 일수 ${history.exhaustedDays}일
+                  </span>
+                  ${history.peakPct !== null && html`<span>최고 사용률 ${history.peakPct.toFixed(1)}%</span>`}
+                </div>
+                <div style=${{ overflowX: 'auto' }}>
+                  <table className="dtable" style=${{ width: '100%', fontSize: 'var(--fs-11)' }}>
+                    <thead>
+                      <tr>
+                        <th>관측 시각</th>
+                        <th>창</th>
+                        <th>사용량</th>
+                        <th>리셋</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${history.points.slice(0, 14).map((pt, pIdx) => {
+                        const ptPct = utilizationToPct(pt.utilization)
+                        return html`
+                          <tr key=${`${pt.observed_at}-${pt.kind}-${pt.limit_id ?? pIdx}`}>
+                            <td className="mono tnum">${formatUnixTime(pt.observed_at)}</td>
+                            <td className="mono">${pt.kind}${pt.limit_id ? ` (${pt.limit_id})` : ''}</td>
+                            <td className="mono tnum" style=${{ color: ptPct !== null && ptPct >= 100 ? 'var(--err-fg)' : 'var(--fg-1)' }}>
+                              ${historyPointValueLabel(pt)}
+                            </td>
+                            <td className="mono tnum">${pt.resets_at ? formatUnixTime(pt.resets_at) : '—'}</td>
+                          </tr>
+                        `
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              `}
+        </section>
+
+        <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+          <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>이 계정을 쓰는 런타임 · 레인 · Keeper</h4>
+          <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+            <div>
+              <span style=${{ color: 'var(--fg-3)' }}>런타임 (${impact.runtimeIds.length}): </span>
+              <span className="mono">${impact.runtimeIds.length > 0 ? impact.runtimeIds.join(', ') : '없음'}</span>
+            </div>
+            <div>
+              <span style=${{ color: 'var(--fg-3)' }}>레인 (${impact.laneIds.length}): </span>
+              <span className="mono">${impact.laneIds.length > 0 ? impact.laneIds.join(', ') : '없음'}</span>
+            </div>
+            <div>
+              <span style=${{ color: 'var(--fg-3)' }}>Keeper (${impact.keepers.length}): </span>
+              <span className="mono">${impact.keepers.length > 0 ? impact.keepers.join(', ') : '직접 연결 없음'}</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    `,
+  })
+}

@@ -67,9 +67,7 @@ import {
 } from '../../core'
 import { DataTable, RefreshButton, UPlotChart, type DataTableColumn, type UPlotSeriesSpec } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
-import {
-  buildUsageHistoryChartData,
-} from './quotas-tab'
+import { buildUsageHistoryChartData } from './quotas-usage-view'
 import {
   canReadOperatorAccounts,
   loadProviderUsageHistory,

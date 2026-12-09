@@ -1,14 +1,16 @@
 /**
- * Runtime · Quotas overview:
- * 1. Top 3-card operational strip: immediate work readiness (Keeper & runtime
- *    standings), observed 24h per-turn token consumption, and bottleneck-aware
- *    7-day sustainable concurrent Keeper capacity.
- * 2. Provider-pool grouped quota availability: collapses multi-account official
- *    client logins without raw connection-hash spam, keeps each account's 5h/7d
- *    and credit windows together so exhausted accounts never look available, and
- *    provides 1-click inline per-account inspection (`개별 확인`) plus drawer access.
- * 3. 24h hourly token chart & per-runtime turn efficiency (`quotas-tokens.ts`).
- * 4. Live requests & admission slot pools.
+ * The parts of Quotas's three tabs (RFC
+ * quotas-says-who-works-what-is-usable-and-when-limits-free, D1):
+ * - QuotasNowOverview (지금): work readiness from the Keeper and runtime
+ *   standings, and the live requests in each admission slot pool.
+ * - QuotasLimitsOverview (한도): quota availability grouped by provider pool.
+ *   Official client logins of many accounts fold into one row without raw
+ *   connection hashes, each account keeps its 5h/7d and credit windows
+ *   together so a spent account never looks available, and a row opens the
+ *   account drawer.
+ * - QuotasUsageOverview (사용량): observed 24h tokens per turn, the 7-day
+ *   concurrent Keeper capacity, and the 24h hourly token chart with
+ *   per-runtime turns (quotas-tokens.ts).
  */
 
 import { html } from '../../lib/html'
@@ -71,7 +73,6 @@ export interface QuotasOverviewProps {
   readonly keeperCostsError?: string | null
   readonly nowUnix: number
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
-  readonly onOpenAccount: (scopeId: string) => void
 }
 
 const STANDING_LABEL: Record<RuntimeStanding, string> = {
@@ -1077,23 +1078,22 @@ function PoolsSection(props: {
   `
 }
 
-export function QuotasOverview(props: QuotasOverviewProps) {
-  const [standingsTableOpen, setStandingsTableOpen] = useState(false)
+/** The provider pools the accounts read describes, or null until it is read. */
+function usePoolView(props: QuotasOverviewProps): ProviderPoolQuotaView | null {
   const emails = props.accountEmails ?? EMPTY_EMAILS
-
-  const readiness = useMemo(
-    () => (props.resolved.kind === 'ready' ? computeFleetReadiness(props.resolved.data, props.nowUnix) : null),
-    [props.resolved, props.nowUnix],
-  )
-
-  const poolViewData = useMemo(
+  return useMemo(
     () => (props.accounts.kind === 'ready' ? buildProviderPoolView(props.accounts.data, emails, props.nowUnix) : null),
     [props.accounts, emails, props.nowUnix],
   )
+}
 
+/** A runtime id in the words the pools use for its provider. */
+function useRuntimeNames(
+  props: QuotasOverviewProps,
+  poolViewData: ProviderPoolQuotaView | null,
+): (runtimeId: string) => string {
   const providerTitleById = poolViewData?.providerTitleById ?? EMPTY_TITLES
   const runtimeProviderTitleById = poolViewData?.runtimeProviderTitleById ?? EMPTY_TITLES
-
   const runtimeById = useMemo(
     () =>
       props.resolved.kind === 'ready'
@@ -1101,12 +1101,76 @@ export function QuotasOverview(props: QuotasOverviewProps) {
         : new Map<string, RuntimeResolution>(),
     [props.resolved],
   )
-
-  const formatRuntimeName = useMemo(
+  return useMemo(
     () => (runtimeId: string) =>
       humanRuntimeLabel(runtimeId, runtimeById, providerTitleById, runtimeProviderTitleById),
     [runtimeById, providerTitleById, runtimeProviderTitleById],
   )
+}
+
+/** The now tab: whether Keepers can work, and the requests running now. */
+export function QuotasNowOverview(props: QuotasOverviewProps) {
+  const [standingsTableOpen, setStandingsTableOpen] = useState(false)
+  const readiness = useMemo(
+    () => (props.resolved.kind === 'ready' ? computeFleetReadiness(props.resolved.data, props.nowUnix) : null),
+    [props.resolved, props.nowUnix],
+  )
+  const poolViewData = usePoolView(props)
+  const formatRuntimeName = useRuntimeNames(props, poolViewData)
+
+  return html`
+    <div className="qo" data-testid="quotas-overview">
+      <div className="qo-section qo-summary-wrap">
+        <div className="qo-summary-grid qo-summary-grid-1">
+          <${ReadinessCard}
+            overviewProps=${props}
+            readiness=${readiness}
+            poolViewData=${poolViewData}
+            tableOpen=${standingsTableOpen}
+            onToggleTable=${() => setStandingsTableOpen(!standingsTableOpen)}
+          />
+        </div>
+        ${standingsTableOpen && props.resolved.kind === 'ready' && readiness !== null && html`
+          <${DataTable}
+            caption="런타임 상태"
+            data=${props.resolved.data.runtimes}
+            getRowId=${(rt: RuntimeResolution) => rt.id}
+            columns=${standingColumns(readiness.keeperIds, props.nowUnix)}
+            initialSort=${{ id: 'standing' }}
+          />
+        `}
+      </div>
+
+      <${PoolsSection}
+        resolved=${props.resolved}
+        formatRuntimeName=${formatRuntimeName}
+      />
+    </div>
+  `
+}
+
+/** The limits tab: what each provider and account has left. */
+export function QuotasLimitsOverview(props: QuotasOverviewProps & {
+  readonly onOpenAccount: (scopeId: string) => void
+}) {
+  const poolViewData = usePoolView(props)
+  return html`
+    <div className="qo" data-testid="quotas-overview">
+      <${LimitsSection}
+        accountsRead=${props.accounts}
+        accountsRefreshNote=${props.accountsRefreshNote}
+        view=${poolViewData}
+        nowUnix=${props.nowUnix}
+        onOpenAccount=${props.onOpenAccount}
+      />
+    </div>
+  `
+}
+
+/** The usage tab: tokens per turn, the capacity estimate and tokens by runtime. */
+export function QuotasUsageOverview(props: QuotasOverviewProps) {
+  const poolViewData = usePoolView(props)
+  const formatRuntimeName = useRuntimeNames(props, poolViewData)
 
   const readyMetrics =
     props.metrics.kind === 'ready' && props.metrics.data.state === 'ready'
@@ -1131,25 +1195,11 @@ export function QuotasOverview(props: QuotasOverviewProps) {
     [poolViewData, readyMetrics, props.history, economics, props.nowUnix],
   )
 
-  const showAdminCards = props.metrics.kind !== 'admin_only'
-  const showCapacityCard = showAdminCards && props.accounts.kind !== 'admin_only'
-  const gridClass = showCapacityCard
-    ? 'qo-summary-grid'
-    : showAdminCards
-      ? 'qo-summary-grid qo-summary-grid-2'
-      : 'qo-summary-grid qo-summary-grid-1'
-
+  // Only an Admin has this tab (quotas-tab.ts), so both cards always draw.
   return html`
     <div className="qo" data-testid="quotas-overview">
       <div className="qo-section qo-summary-wrap">
-        <div className=${gridClass}>
-          <${ReadinessCard}
-            overviewProps=${props}
-            readiness=${readiness}
-            poolViewData=${poolViewData}
-            tableOpen=${standingsTableOpen}
-            onToggleTable=${() => setStandingsTableOpen(!standingsTableOpen)}
-          />
+        <div className="qo-summary-grid qo-summary-grid-2">
           <${TurnEconomicsCard}
             metricsRead=${props.metrics}
             economics=${economics}
@@ -1162,32 +1212,10 @@ export function QuotasOverview(props: QuotasOverviewProps) {
             keeperCostsError=${props.keeperCostsError}
           />
         </div>
-        ${standingsTableOpen && props.resolved.kind === 'ready' && readiness !== null && html`
-          <${DataTable}
-            caption="런타임 상태"
-            data=${props.resolved.data.runtimes}
-            getRowId=${(rt: RuntimeResolution) => rt.id}
-            columns=${standingColumns(readiness.keeperIds, props.nowUnix)}
-            initialSort=${{ id: 'standing' }}
-          />
-        `}
       </div>
-
-      <${LimitsSection}
-        accountsRead=${props.accounts}
-        accountsRefreshNote=${props.accountsRefreshNote}
-        view=${poolViewData}
-        nowUnix=${props.nowUnix}
-        onOpenAccount=${props.onOpenAccount}
-      />
 
       <${TokensSection}
         metrics=${props.metrics}
-        formatRuntimeName=${formatRuntimeName}
-      />
-
-      <${PoolsSection}
-        resolved=${props.resolved}
         formatRuntimeName=${formatRuntimeName}
       />
     </div>

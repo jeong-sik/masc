@@ -4,7 +4,7 @@ import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
 import { decodeRuntimeMetrics24h, enrichQuotaScopes } from './quota-scope-view'
-import { QuotasOverview } from './quotas-overview'
+import { QuotasLimitsOverview, QuotasNowOverview, QuotasUsageOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import type { ProviderUsageScope, RuntimeResolution, RuntimeResolvedPayload, SetupAccountEmail } from './types'
 
@@ -48,7 +48,7 @@ const runtimeRow = (id: string, providerId: string, model: string): RuntimeResol
   quota_rest: null,
 })
 
-describe('QuotasOverview', () => {
+describe('Quotas overview tabs', () => {
   let host: HTMLElement
 
   beforeEach(() => {
@@ -63,14 +63,13 @@ describe('QuotasOverview', () => {
 
   const drawPools = (pools: readonly ProviderAdmissionPool[]) => act(() => {
     render(html`
-      <${QuotasOverview}
+      <${QuotasNowOverview}
         resolved=${resolved(pools)}
         accounts=${{ kind: 'loading' }}
         accountsRefreshNote=${null}
         metrics=${{ kind: 'loading' }}
         nowUnix=${NOW}
         onInspect=${() => {}}
-        onOpenAccount=${() => {}}
       />
     `, { container: host })
   })
@@ -169,34 +168,47 @@ describe('QuotasOverview', () => {
       },
     })
 
+    const keeperCosts = {
+      window_minutes: 1440,
+      keepers: [{
+        keeper_name: 'k1',
+        total_cost_usd: 0,
+        cost_reported_samples: 0,
+        cost_unreported_samples: 100,
+        total_input_tokens: 100_000_000,
+        total_output_tokens: 500_000,
+        total_tokens: 100_500_000,
+        tokens_reported_samples: 100,
+        p50_latency_ms: 500,
+        p95_latency_ms: 900,
+        sample_count: 100,
+      }],
+    }
     act(() => {
       render(html`
-        <${QuotasOverview}
-          resolved=${resolved([], runtimes)}
-          accounts=${{ kind: 'ready', data: enriched }}
-          accountsRefreshNote=${null}
-          accountEmails=${emails}
-          metrics=${{ kind: 'ready', data: metrics }}
-          keeperCosts=${{
-            window_minutes: 1440,
-            keepers: [{
-              keeper_name: 'k1',
-              total_cost_usd: 0,
-              cost_reported_samples: 0,
-              cost_unreported_samples: 100,
-              total_input_tokens: 100_000_000,
-              total_output_tokens: 500_000,
-              total_tokens: 100_500_000,
-              tokens_reported_samples: 100,
-              p50_latency_ms: 500,
-              p95_latency_ms: 900,
-              sample_count: 100,
-            }],
-          }}
-          nowUnix=${NOW}
-          onInspect=${() => {}}
-          onOpenAccount=${onOpenAccount}
-        />
+        <div>
+          <${QuotasLimitsOverview}
+            resolved=${resolved([], runtimes)}
+            accounts=${{ kind: 'ready', data: enriched }}
+            accountsRefreshNote=${null}
+            accountEmails=${emails}
+            metrics=${{ kind: 'ready', data: metrics }}
+            keeperCosts=${keeperCosts}
+            nowUnix=${NOW}
+            onInspect=${() => {}}
+            onOpenAccount=${onOpenAccount}
+          />
+          <${QuotasUsageOverview}
+            resolved=${resolved([], runtimes)}
+            accounts=${{ kind: 'ready', data: enriched }}
+            accountsRefreshNote=${null}
+            accountEmails=${emails}
+            metrics=${{ kind: 'ready', data: metrics }}
+            keeperCosts=${keeperCosts}
+            nowUnix=${NOW}
+            onInspect=${() => {}}
+          />
+        </div>
       `, { container: host })
     })
 
@@ -282,7 +294,7 @@ describe('QuotasOverview', () => {
 
     act(() => {
       render(html`
-        <${QuotasOverview}
+        <${QuotasUsageOverview}
           resolved=${resolved([], runtimes)}
           accounts=${{ kind: 'ready', data: enriched }}
           accountsRefreshNote=${null}
@@ -291,7 +303,6 @@ describe('QuotasOverview', () => {
           keeperCostsError="HTTP 503"
           nowUnix=${NOW}
           onInspect=${() => {}}
-          onOpenAccount=${() => {}}
         />
       `, { container: host })
     })

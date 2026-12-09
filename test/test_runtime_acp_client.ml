@@ -1404,7 +1404,7 @@ default = "muse_test.m_muse"
      check bool "quota is scoped per ACP driver" true
        (Runtime_quota_window.scope_equal
           (Runtime_instance.quota_scope_of_runtime runtime)
-          (Runtime_quota_window.scope_of_acp_driver ~driver:"muse_code"))
+          (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Muse_code))
    | _ -> fail "expected a single materialized muse_code runtime");
   let with_effort =
     {|
@@ -4647,15 +4647,15 @@ default = "agy_scope.m"
   check bool "agy uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "agy_scope.m")
-       (Runtime_quota_window.scope_of_acp_driver ~driver:"antigravity"));
+       (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Antigravity));
   check bool "kimi uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "kimi_scope.m")
-       (Runtime_quota_window.scope_of_acp_driver ~driver:"kimi_code"));
+       (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Kimi_code));
   check bool "vibe uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "vibe_scope.m")
-       (Runtime_quota_window.scope_of_acp_driver ~driver:"mistral_vibe"));
+       (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Mistral_vibe));
   check bool "kimi and vibe ACP scopes are distinct" false
     (Runtime_quota_window.scope_equal (scope_of "kimi_scope.m") (scope_of "vibe_scope.m"))
 ;;

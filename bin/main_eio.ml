@@ -2558,22 +2558,10 @@ let keeper_create_flags_term =
     match selected_skills with
     | Error message -> Error message
     | Ok skills ->
-      let flags : Masc_cli_keeper_create.flags =
-        { name
-        ; instructions
-        ; sandbox_profile
-        ; sandbox_image
-        ; network_mode
-        ; microvm_backend
-        ; remote_endpoint
-        ; mention_targets
-        ; board_interests
-        ; skills
-        ; max_context_override
-        ; activation_mode
-        }
-      in
-      Ok flags
+      Masc_cli_keeper_create.flags_of_strings
+        ~name ~instructions ~sandbox_profile ~sandbox_image ~network_mode
+        ~microvm_backend ~remote_endpoint ~mention_targets ~board_interests
+        ~skills ~max_context_override ~activation_mode
   in
   Term.(
     const build
@@ -2598,7 +2586,7 @@ let keeper_create_flags_term =
 let keeper_create_flags_are_absent (flags : Masc_cli_keeper_create.flags) =
   String.equal (String.trim flags.name) ""
   && String.equal (String.trim flags.instructions) ""
-  && String.equal (String.trim flags.sandbox_profile) ""
+  && Option.is_none flags.sandbox_profile
   && Option.is_none flags.sandbox_image
   && Option.is_none flags.network_mode
   && Option.is_none flags.microvm_backend

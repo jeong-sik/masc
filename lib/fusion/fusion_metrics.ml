@@ -12,12 +12,7 @@ let metric_fusion_invocations_total =
 let metric_fusion_judge_executions_total =
   Otel_metric_store_core.declare_counter "masc_fusion_judge_executions_total"
 
-let topology_label = function
-  | Simple -> "simple"
-  | Refine -> "refine"
-  | Conditional -> "conditional"
-  | Judge_of_judges -> "judge_of_judges"
-  | Staged_judge_of_judges -> "staged_judge_of_judges"
+let topology_label = fusion_topology_to_string
 
 let judge_role_of_outcome = function
   | Synthesized node -> node.role

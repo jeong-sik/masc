@@ -207,7 +207,7 @@ let source ~base_path (name : W.custom_name) : (source, string) result =
          ; E.Tool_approval_settled
              { tool_call_id = Agui_frame_cases.occurrence_id
              ; approval_id = "approval-1"
-             ; outcome = "approved"
+             ; outcome = E.Answered_approve
              }
          ])
   | Keeper_tool_call_admitted ->

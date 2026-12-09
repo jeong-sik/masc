@@ -177,12 +177,47 @@ let test_exact_turn_round_trip () =
     (match manifest.mf_parts with
      | [ { part_index = 0; part_kind = Snapshot.System_prompt; _ }
        ; { part_index = 1
-         ; part_kind = Snapshot.Message { role = "user"; origin = Some Conversation }
+         ; part_kind =
+             Snapshot.Message
+               { role = Agent_core.Types.User; origin = Some Conversation }
          ; _
          }
        ; { part_index = 2; part_kind = Snapshot.Tool_schema { name = "masc_status" }; _ }
        ] -> ()
      | parts -> failf "expected prompt, message, schema; got %d parts" (List.length parts));
+    let forged_role json =
+      match json with
+      | `Assoc fields ->
+        `Assoc
+          (List.map
+             (fun (key, value) ->
+                if String.equal key "messages" then
+                  ( key
+                  , match value with
+                    | `List (message :: rest) -> (
+                        match message with
+                        | `Assoc message_fields ->
+                          `List
+                            ( (`Assoc
+                                 (List.map
+                                    (fun (field, field_value) ->
+                                       if String.equal field "role" then
+                                         (field, `String "narrator")
+                                       else (field, field_value))
+                                    message_fields))
+                              :: rest )
+                        | other -> `List (other :: rest) )
+                    | other -> other )
+                else (key, value))
+             fields)
+      | other -> other
+    in
+    check
+      bool
+      "a stored role no reader knows is refused at decode"
+      true
+      (Result.is_error
+         (Snapshot.of_json (forged_role (Snapshot.to_json manifest.mf_snapshot))));
     List.iter
       (fun (part : Snapshot.part) ->
          match read_part config 7 part.part_index with
@@ -337,11 +372,15 @@ let test_the_list_reads_no_blob () =
     (match (read config 7).mf_parts with
      | [ { part_kind = Snapshot.System_prompt; _ }
        ; { part_index = 1
-         ; part_kind = Snapshot.Message { role = "user"; origin = Some Conversation }
+         ; part_kind =
+             Snapshot.Message
+               { role = Agent_core.Types.User; origin = Some Conversation }
          ; _
          }
        ; { part_index = 2
-         ; part_kind = Snapshot.Message { role = "user"; origin = Some System_context }
+         ; part_kind =
+             Snapshot.Message
+               { role = Agent_core.Types.User; origin = Some System_context }
          ; _
          }
        ; { part_kind = Snapshot.Tool_schema _; _ }

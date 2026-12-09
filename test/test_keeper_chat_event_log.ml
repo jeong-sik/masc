@@ -149,7 +149,7 @@ let all_events : E.keeper_chat_event list =
       ; question = "allow?"
       ; because = "policy"
       }
-  ; E.Tool_approval_settled { tool_call_id = "tc-2"; approval_id; outcome = "approved" }
+  ; E.Tool_approval_settled { tool_call_id = "tc-2"; approval_id; outcome = E.Answered_approve }
   ; E.Tool_result_ready
       { occurrence
       ; tool_call_id = Some "tc-1"
@@ -239,7 +239,7 @@ let test_codec_round_trip_all_constructors () =
       (L.keeper_chat_event_of_json encoded = Ok event))
     [E.Tool_approval_requested {tool_call_id = "identity-call"; approval_id;
         tool_call_name = "Edit"; args = "{}"; question = "edit?"; because = "policy"};
-     E.Tool_approval_settled {tool_call_id = "identity-call"; approval_id; outcome = "approve"}]
+     E.Tool_approval_settled {tool_call_id = "identity-call"; approval_id; outcome = E.Answered_approve}]
 
 let test_approval_codec_requires_one_nonblank_identity () =
   let approval_id = Random_id.uuid_v7 () in
@@ -263,7 +263,7 @@ let test_approval_codec_requires_one_nonblank_identity () =
        {tool_call_id = "identity-call"; approval_id; tool_call_name = "Edit";
         args = "{}"; question = "edit?"; because = "policy"};
      "settled", E.Tool_approval_settled
-       {tool_call_id = "identity-call"; approval_id; outcome = "approve"}]
+       {tool_call_id = "identity-call"; approval_id; outcome = E.Answered_approve}]
 
 (* Native ends written before the writer kept a completion have none
    (11,865 rows in the live keeper_turn_events on 2026-10-10). Whether the
@@ -1271,7 +1271,7 @@ let golden_events : E.keeper_chat_event list =
       ; question = "allow read?"
       ; because = "policy: fs read"
       }
-  ; E.Tool_approval_settled { tool_call_id = "tc-1"; approval_id; outcome = "approved" }
+  ; E.Tool_approval_settled { tool_call_id = "tc-1"; approval_id; outcome = E.Answered_approve }
   ; E.Tool_result_ready
       { occurrence
       ; tool_call_id = Some "tc-1"

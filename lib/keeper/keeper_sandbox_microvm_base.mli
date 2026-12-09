@@ -50,3 +50,15 @@ val unsupported_docker_flags : string list
 val work_volume_guest_root : string
 
 val output_for_log : stdout:string -> stderr:string -> string
+
+type microsandbox_state =
+  | Microsandbox_running
+  | Microsandbox_stopped
+
+val microsandbox_state_of_string : string -> microsandbox_state option
+(** Strict decode of a guest status word, case-insensitive (msb inspect
+    prints ["Running"], the Apple container runtime prints ["running"]).
+    [None] for any word outside [{running, stopped}]: an unknown state is
+    never read as stopped, because a live guest misread as stopped would
+    boot a second guest beside it. Missing/non-string status is the
+    caller's [None] input, not this decoder's. *)

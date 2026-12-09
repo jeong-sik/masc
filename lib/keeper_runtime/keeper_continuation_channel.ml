@@ -147,6 +147,38 @@ let is_routable = function
   | Unrouted _ -> false
   | Dashboard _ | Discord _ | Slack _ | Imessage _ | Telegram _ | Gate _ | Keeper _ -> true
 
+type kind =
+  | Kind_dashboard
+  | Kind_discord
+  | Kind_slack
+  | Kind_telegram
+  | Kind_imessage
+  | Kind_keeper
+  | Kind_gate_label of string
+  | Kind_blank
+
+let kind_of_channel_word word =
+  let trimmed = String.trim word in
+  match String.lowercase_ascii trimmed with
+  | "" -> Kind_blank
+  | "dashboard" -> Kind_dashboard
+  | "discord" -> Kind_discord
+  | "slack" -> Kind_slack
+  | "telegram" -> Kind_telegram
+  | "imessage" -> Kind_imessage
+  | "keeper" -> Kind_keeper
+  | _ -> Kind_gate_label trimmed
+
+let channel_word_of_kind = function
+  | Kind_dashboard -> "dashboard"
+  | Kind_discord -> "discord"
+  | Kind_slack -> "slack"
+  | Kind_telegram -> "telegram"
+  | Kind_imessage -> "imessage"
+  | Kind_keeper -> "keeper"
+  | Kind_gate_label label -> label
+  | Kind_blank -> ""
+
 let kind_label = function
   | Dashboard _ -> "dashboard"
   | Discord _ -> "discord"

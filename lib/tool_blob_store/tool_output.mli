@@ -107,6 +107,9 @@ val normalized_artifact_refs_in_json_strict :
 
 val artifact_manifest_mime : string
 
+val is_artifact_manifest_ref : artifact_ref -> bool
+(** Whether a reference names a durable result manifest blob. *)
+
 val artifact_manifest_to_json :
   content:string -> structured_content:Yojson.Safe.t -> Yojson.Safe.t
 

@@ -34,7 +34,7 @@ type user_input_block =
 let attachment_to_yojson (att : Keeper_chat_store.attachment) =
   `Assoc
     [ ("id", `String att.Keeper_chat_store.id);
-      ("type", `String att.att_type);
+      ("type", `String (Attachment_store.media_kind_to_string att.att_type));
       ("name", `String att.name);
       ("size", `Int att.size);
       ("mime_type", `String att.mime_type);
@@ -129,10 +129,15 @@ let parse_attachment ~index json =
   in
   let* att_type_raw = optional_string_or_null ~field "type" fields in
   let* kind_raw = optional_string_or_null ~field "kind" fields in
-  let att_type =
-    match String.trim att_type_raw, String.trim kind_raw with
-    | "", v -> v
-    | v, _ -> v
+  let* att_type =
+    let raw =
+      match String.trim att_type_raw, String.trim kind_raw with
+      | "", v -> v
+      | v, _ -> v
+    in
+    match Attachment_store.media_kind_of_string raw with
+    | Some kind -> Ok kind
+    | None -> Error (field ^ ".type must be a known media kind")
   in
   let* name_raw = optional_string_or_null ~field "name" fields in
   let* filename_raw = optional_string_or_null ~field "filename" fields in
@@ -462,11 +467,7 @@ let fallback_message_of_attachments attachments =
   | _ ->
       attachments
       |> List.map (fun (att : Keeper_chat_store.attachment) ->
-        let kind =
-          match String.trim att.att_type with
-          | "" -> "file"
-          | att_type -> att_type
-        in
+        let kind = Attachment_store.media_kind_to_string att.att_type in
         let label =
           match String.trim att.name with
           | "" -> att.id
@@ -530,13 +531,15 @@ let user_block_of_attachment (att : Keeper_chat_store.attachment) =
     ; size = if att.size > 0 then Some att.size else None
     }
   in
-  let att_type = String.lowercase_ascii (String.trim att.att_type) in
   let mime = String.lowercase_ascii (String.trim att.mime_type) in
-  if String.equal att_type "image" || String.starts_with ~prefix:"image/" mime
+  if att.att_type = Attachment_store.Image
+     || String.starts_with ~prefix:"image/" mime
   then User_image (Attached media)
-  else if String.equal att_type "audio" || String.starts_with ~prefix:"audio/" mime
+  else if
+    att.att_type = Attachment_store.Audio
+    || String.starts_with ~prefix:"audio/" mime
   then User_audio media
-  else if String.equal att_type "document" || String.equal att_type "file" || mime <> ""
+  else if att.att_type = Attachment_store.Document || mime <> ""
   then User_document media
   else User_attachment media
 
@@ -674,7 +677,7 @@ let attachment_of_store_meta ?(fallback_name = "") (meta : Attachment_store.meta
       if String.trim fallback_name <> "" then fallback_name else meta.id
   in
   { Keeper_chat_store.id = meta.id
-  ; att_type = Attachment_store.media_kind_to_string meta.kind
+  ; att_type = meta.kind
   ; name
   ; size = meta.bytes
   ; mime_type = meta.mime_type

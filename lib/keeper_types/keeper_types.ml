@@ -20,6 +20,7 @@ type keeper_health =
   | KH_idle (** Phase Running, no turn recorded yet *)
   | KH_failing (** Phase Running with a turn or heartbeat failure observation *)
   | KH_offline (** Keepalive not running: the phase admits no turn *)
+  | KH_unknown (** Diagnostic health word absent or not in the closed set *)
 
 (** Per-tool usage entry for keeper tool tracking.
     Defined here so Keeper_registry can embed it without depending

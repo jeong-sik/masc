@@ -237,8 +237,8 @@ let format_scheduled_automation_item
   in
   format_prompt_row
     [ "schedule_id", item.schedule_id
-    ; "action", item.action
-    ; "status", item.status
+    ; "action", Keeper_world_observation.scheduled_automation_action_to_string item.action
+    ; "status", Schedule_domain.schedule_status_to_string item.status
     ; "payload", payload_kind
     ; "recurrence", item.recurrence_summary
     ; "due_at", Masc_domain.iso8601_of_unix_seconds item.due_at

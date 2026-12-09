@@ -10,7 +10,7 @@ type artifact =
 
 type message =
   { msg_index : int
-  ; msg_role : string
+  ; msg_role : Agent_core.Types.role
   ; msg_origin : Agent_core.Types.message_origin option
   ; msg_artifact : artifact
   ; msg_media : (string * Agent_core.History.stored) list
@@ -115,7 +115,7 @@ type t =
 type part_kind =
   | System_prompt
   | Message of
-      { role : string
+      { role : Agent_core.Types.role
       ; origin : Agent_core.Types.message_origin option
       }
   | Tool_schema of { name : string }
@@ -219,7 +219,7 @@ let message_to_json message =
   in
   `Assoc
     ([ "index", `Int message.msg_index
-     ; "role", `String message.msg_role
+     ; "role", `String (Agent_core.Types.role_to_string message.msg_role)
      ; "artifact", artifact_to_json message.msg_artifact
      ; "media", `List media
      ]
@@ -441,7 +441,12 @@ let message_of_json = function
     let* index_json = field "index" fields in
     let* index = nonnegative_int "message.index" index_json in
     let* role_json = field "role" fields in
-    let* role = nonempty_string "message.role" role_json in
+    let* role_text = nonempty_string "message.role" role_json in
+    let* role =
+      match Agent_core.Types.role_of_string role_text with
+      | Some role -> Ok role
+      | None -> Error "message.role is not a known provider role"
+    in
     let* origin = message_origin_of_fields fields in
     let* artifact_json = field "artifact" fields in
     let* artifact = artifact_of_json artifact_json in
@@ -696,16 +701,24 @@ let of_json = function
       | None -> Ok ()
       | Some digest ->
         (match List.nth_opt messages digest.captured_message_index with
-         | Some message when String.equal message.msg_role "user" -> Ok ()
-         | Some _ | None -> Error "automatic digest must name a captured user message")
+         | Some message -> (
+             match message.msg_role with
+             | Agent_core.Types.User -> Ok ()
+             | System | Assistant | Tool ->
+               Error "automatic digest must name a captured user message")
+         | None -> Error "automatic digest must name a captured user message")
     in
     let* () =
       match automatic_world_recall with
       | None -> Ok ()
       | Some recall ->
         (match List.nth_opt messages recall.world_message_index with
-         | Some message when String.equal message.msg_role "user" -> Ok ()
-         | Some _ | None -> Error "World recall must name a captured user message")
+         | Some message -> (
+             match message.msg_role with
+             | Agent_core.Types.User -> Ok ()
+             | System | Assistant | Tool ->
+               Error "World recall must name a captured user message")
+         | None -> Error "World recall must name a captured user message")
     in
     let* tool_schemas = list_field "tool_schemas" tool_schema_of_json fields in
     Ok
@@ -908,7 +921,7 @@ let write_best_effort
            in
            ( (reusable, index + 1)
            , { msg_index = index
-             ; msg_role = Agent_core.Types.role_to_string message.role
+             ; msg_role = message.role
              ; msg_origin = Some message.origin
              ; msg_artifact = artifact
              ; msg_media = List.concat_map Agent_core.History.stored_media message.content
@@ -1184,7 +1197,10 @@ let part_to_json ~include_message_origin part =
     match part.part_kind with
     | System_prompt -> [ "kind", `String "system_prompt" ]
     | Message { role; origin } ->
-      [ "kind", `String "message"; "role", `String role ]
+      [
+        "kind", `String "message"
+      ; "role", `String (Agent_core.Types.role_to_string role)
+      ]
       @ (if include_message_origin then message_origin_fields origin else [])
     | Tool_schema { name } -> [ "kind", `String "tool_schema"; "name", `String name ]
   in

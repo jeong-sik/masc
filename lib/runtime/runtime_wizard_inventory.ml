@@ -163,12 +163,12 @@ let account_scope (provider : Runtime_schema.provider) =
        | Some (Runtime_schema.File _) ->
            Some (Runtime_quota_window.scope_of_credential ~provider_id:provider.id provider.credentials)
        | Some (Env _ | Inline _) | None ->
-           let driver =
-             match provider.acp with
-             | Some opts -> Runtime_acp_client.driver_to_string opts.driver
-             | None -> provider.id
-           in
-           Some (Runtime_quota_window.scope_of_acp_driver ~driver))
+           Some
+             (match provider.acp with
+              | Some opts ->
+                Runtime_quota_window.scope_of_acp_driver ~driver:opts.driver
+              | None ->
+                Runtime_quota_window.scope_of_provider_row ~provider_id:provider.id))
   | Chat_completions_api | Messages_api | Ollama_api | Gemini_api | Vertex_gemini_api -> None
 ;;
 

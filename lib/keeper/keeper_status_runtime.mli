@@ -147,16 +147,17 @@ val keeper_health_to_string : keeper_health -> string
 val keeper_health_of_string_opt : string -> keeper_health option
 (** Strict inverse of {!keeper_health_to_string}; [None] outside the published
     vocabulary. Callers that must resolve a value anyway go through
-    {!keeper_diagnostic_health}, which falls to [KH_offline] with a warning. *)
+    {!keeper_diagnostic_health}, which resolves to [KH_unknown] with a warning. *)
 
 val keeper_diagnostic_health :
   diagnostic:Yojson.Safe.t -> source:string -> keeper_health
 (** Health as the diagnostic reports it.
 
-    An unreadable [health_state] resolves to [KH_offline] with a warning, not
-    to a healthy-looking value: the reader could not tell, and a keeper that
-    cannot be read is not a keeper that is fine. [source] names the caller in
-    that warning. *)
+    An unreadable [health_state] (missing, or a word outside the closed
+    set) resolves to [KH_unknown] with a warning, distinct from the known
+    [KH_offline] reading: the reader could not tell, and that stays visible
+    instead of masquerading as offline. [source] names the caller in that
+    warning. *)
 
 val keeper_surface_status :
   diagnostic:Yojson.Safe.t ->

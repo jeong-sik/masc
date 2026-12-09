@@ -188,6 +188,9 @@ let normalized_artifact_refs_in_json_strict json =
 ;;
 
 let artifact_manifest_mime = "application/vnd.masc.tool-result-manifest+json"
+
+let is_artifact_manifest_ref reference =
+  String.equal reference.mime artifact_manifest_mime
 let artifact_manifest_schema = "masc.tool-result-artifact-manifest.v1"
 
 let artifact_manifest_to_json ~content ~structured_content =

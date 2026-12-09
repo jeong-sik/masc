@@ -178,10 +178,15 @@ val is_task_cancellation_event : pending_board_event -> bool
     at and no schedule behind it. *)
 
 (** Read-only projection of one schedule row that needs keeper attention. *)
+type scheduled_automation_action =
+  | Dispatch_ready
+
+val scheduled_automation_action_to_string : scheduled_automation_action -> string
+
 type scheduled_automation_item = {
   schedule_id : string;
-  action : string;
-  status : string;
+  action : scheduled_automation_action;
+  status : Schedule_domain.schedule_status;
   payload_kind : string option;
   recurrence_summary : string;
   due_at : float;

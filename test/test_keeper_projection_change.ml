@@ -435,7 +435,7 @@ let snapshot_parts ?(tools = fixture_tools) messages =
   let message_part (message : Agent_core.Types.message) =
     let bytes, sha256 = sized (Snapshot.message_payload message) in
     ( Snapshot.Message
-        { role = Agent_core.Types.role_to_string message.role; origin = Some message.origin }
+        { role = message.role; origin = Some message.origin }
     , bytes
     , sha256 )
   in
@@ -491,20 +491,11 @@ let test_snapshot_parts_digest_as_their_request () =
     (Change.tool_schemas_differ
        ~previous:(digests_of_snapshot (snapshot_parts previous))
        ~current:(digest ~tools:(fixture_tools @ [ tool "masc_board" ]) current));
-  let unknown_role =
-    List.map
-      (fun (part : Snapshot.part) ->
-         match part.part_kind with
-         | Snapshot.Message { origin; role = _ } ->
-           { part with Snapshot.part_kind = Snapshot.Message { role = "narrator"; origin } }
-         | Snapshot.System_prompt | Snapshot.Tool_schema _ -> part)
-      (snapshot_parts previous)
-  in
-  check
-    bool
-    "a stored role no reader knows is refused"
-    true
-    (Result.is_error (Change.digests_of_parts unknown_role))
+  (* An unknown stored role cannot be constructed here any more: the role
+     is the provider variant, and the snapshot decoder is where an
+     unrecognised spelling is refused (pinned in
+     test_keeper_provider_input_snapshot). *)
+  ()
 ;;
 
 let () =

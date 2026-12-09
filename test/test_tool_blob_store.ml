@@ -1198,7 +1198,7 @@ let test_maintenance_preserves_sole_snapshot_media_owner () =
        wire=Llm_provider.Request_wire_observer.observation ~capture_id:None
          ~provider:"fixture" ~model:"fixture" ~http_codec:"fixture" ~stream:false ~body:"{}";
        system_prompt=None;tool_schemas=[];
-       messages=[{msg_index=0;msg_role="user";msg_origin=None;
+       messages=[{msg_index=0;msg_role=Agent_core.Types.User;msg_origin=None;
          msg_artifact={art_bytes=message.bytes;art_content_ref=O.encode_for_agent_core (O.Stored message)};
          msg_media=["image/png",media]}]} in
     ignore (save_maintenance_source base_path "keepers/reviewer/provider-input.jsonl" (Snapshot.to_json snapshot));

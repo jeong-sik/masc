@@ -33,6 +33,11 @@ type mode =
 
 let finder_metadata_name = ".DS_Store"
 
+let is_skippable_scan_name basename =
+  Fs_compat.is_unpublished_write_name basename
+  || Fs_compat.is_lock_name basename
+  || String.equal basename finder_metadata_name
+
 type error =
   | Durable_source_stat_failed of
       { path : string
@@ -422,16 +427,23 @@ type reference_scan_context =
   ; history_media : bool
   ; official : official_scan_context
   ; record_kind_is_receipt : string -> bool
+  ; official_envelope_recognizer : (string * Yojson.Safe.t) list -> bool
+  ; submitted_evidence_blob_of_yojson :
+      Yojson.Safe.t -> Tool_output.artifact_ref option
   }
 
-(* The default context recognizes no receipt kinds: receipt payload fields
-   stay scanned (their blobs stay live) unless a scope injects the keeper
-   layer's recognizer. Fail-closed by construction. *)
+(* The default context recognizes no receipt kinds, no official envelopes,
+   and no submitted-evidence items: receipt payload fields stay scanned
+   (their blobs stay live) unless a scope injects the keeper layer's
+   recognizers. Fail-closed by construction. *)
 let durable_context =
   { route = Durable_value
   ; history_media = true
   ; official = Other_value
-  ; record_kind_is_receipt = (fun _ -> false) }
+  ; record_kind_is_receipt = (fun _ -> false)
+  ; official_envelope_recognizer = (fun _ -> false)
+  ; submitted_evidence_blob_of_yojson = (fun _ -> None)
+  }
 ;;
 
 let exact_fields names fields =
@@ -490,20 +502,23 @@ let captured_tool_payload_fields fields =
 let history_tool_payload_fields fields =
   let decode fields =
     Agent_core_base.History.content_block_of_json (`Assoc fields) in
-  let decoded = match string_field "type" fields with
-    | Some "tool_use" -> Some (decode fields)
+  (* The Keeper history codec keeps the ToolResult's arbitrary JSON in a
+     companion field outside the History codec. Strip only that field; the
+     typed decode below is the dispatch, not a string pre-filter. *)
+  let stripped =
+    match string_field "type" fields with
     | Some "tool_result" when unique_fields fields ->
-      (* The Keeper history codec keeps the ToolResult's arbitrary JSON in a
-         companion field outside the History codec. Strip only that field. *)
-      Some (decode (List.remove_assoc "tool_result_json" fields))
-    | Some _ | None -> None in
-  match decoded with
-  | Some (Ok (Agent_core_base.Types.ToolUse _)) -> ["input"]
-  | Some (Ok (Agent_core_base.Types.ToolResult _)) -> ["tool_result_json"]
-  | Some (Ok (Agent_core_base.Types.ToolReference _)) -> []
-  | Some (Ok (Agent_core_base.Types.Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _
-       | Image _ | Document _ | Audio _))
-  | Some (Error _) | None -> []
+      List.remove_assoc "tool_result_json" fields
+    | _ -> fields
+  in
+  match decode stripped with
+  | Ok (Agent_core_base.Types.ToolUse _) -> ["input"]
+  | Ok (Agent_core_base.Types.ToolResult _) -> ["tool_result_json"]
+  | Ok
+      (Agent_core_base.Types.ToolReference _ | Text _ | Thinking _ | ReasoningDetails _
+      | RedactedThinking _ | Image _ | Document _ | Audio _) ->
+    []
+  | Error _ -> []
 ;;
 
 let tool_receipt_payload_fields ~record_kind_is_receipt fields =
@@ -529,15 +544,6 @@ let tool_receipt_payload_fields ~record_kind_is_receipt fields =
          | Some kind -> record_kind_is_receipt kind
          | None -> false)
   then ["input"; "execution_evidence"; "route_evidence"] else []
-;;
-
-(* The schema Keeper_official_client_context_codec writes. This library sits
-   below keeper and cannot read that module's [schema]; the official-envelope
-   cases in test_tool_blob_store encode through the codec, so a schema the two
-   disagree on fails there. *)
-let official_envelope fields =
-  exact_fields ["schema";"message"] fields
-  && string_field "schema" fields = Some "masc.official-client-context-message.v5"
 ;;
 
 let official_message fields =
@@ -587,7 +593,7 @@ let official_tool_result fields =
 
 let child_reference_scan_context context fields payload_fields key =
   let official = match context.official, key with
-    | Other_value, "message" when official_envelope fields -> Official_message
+    | Other_value, "message" when context.official_envelope_recognizer fields -> Official_message
     | Official_message, "content_blocks" when official_message fields -> Official_blocks
     | Official_blocks, "content" when official_tool_result fields -> Official_blocks
     | (Other_value | Official_message | Official_blocks), _ -> Other_value in
@@ -595,6 +601,8 @@ let child_reference_scan_context context fields payload_fields key =
   ; history_media = context.history_media && not (List.mem key payload_fields)
   ; official
   ; record_kind_is_receipt = context.record_kind_is_receipt
+  ; official_envelope_recognizer = context.official_envelope_recognizer
+  ; submitted_evidence_blob_of_yojson = context.submitted_evidence_blob_of_yojson
   }
 ;;
 
@@ -872,7 +880,7 @@ let sqlite_companions_absent path =
    submission stored whole, so only that is read. A string elsewhere in the
    record that begins like a marker is text, and a reference-shaped object
    elsewhere in the record names nothing. *)
-let request_record_bodies json =
+let request_record_bodies ~submitted_evidence_blob_of_yojson json =
   match json with
   | `Assoc fields ->
     (match List.assoc_opt "output" fields with
@@ -881,27 +889,17 @@ let request_record_bodies json =
        (match List.assoc_opt "submitted_evidence" output with
         | None -> Ok []
         | Some (`List items) ->
-          List.fold_left
-            (fun bodies item ->
-               Result.bind bodies (fun bodies ->
-                   match item with
-                   | `Assoc item_fields
-                     when List.assoc_opt "kind" item_fields = Some (`String "artifact_body") ->
-                     (match List.assoc_opt "blob" item_fields with
-                      | Some blob -> Ok (blob :: bodies)
-                      | None -> Error "a stored body item holds no reference")
-                   | `Assoc _ | `List _ | `Null | `Bool _ | `Int _ | `Intlit _
-                   | `Float _ | `String _ ->
-                     Ok bodies))
-            (Ok []) items
-          |> Result.map List.rev
+          Ok
+            (List.filter_map
+               (fun item -> submitted_evidence_blob_of_yojson item)
+               items)
         | Some _ -> Error "submitted_evidence is not a list")
      | Some _ -> Error "output is not an object")
   | `List _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ ->
     Error "request record is not an object"
 ;;
 
-let references_in_request_record ~ownership_root path =
+let references_in_request_record ~context ~ownership_root path =
   match Fs_compat.load_owned_regular_file ~ownership_root path with
   | Error error ->
     Error
@@ -918,27 +916,20 @@ let references_in_request_record ~ownership_root path =
       try Ok (Yojson.Safe.from_string payload)
       with Yojson.Json_error detail ->
         Error (Durable_source_parse_failed { path; line = 1; detail }) in
-    Result.bind
-      (Result.bind parsed (fun json ->
-           match request_record_bodies json with
-           | Ok bodies -> Ok bodies
-           | Error detail -> Error (Durable_source_parse_failed { path; line = 1; detail })))
-      (List.fold_left
-         (fun references blob ->
-            Result.bind references (fun references ->
-                match Tool_output.normalized_artifact_ref_of_json blob with
-                | Tool_output.Decoded_normalized_artifact_ref reference ->
-                  Ok (Live_reference_set.add (Artifact reference) references)
-                | Tool_output.Invalid_normalized_artifact_ref { detail } ->
-                  Error (Malformed_structured_artifact_reference { path; line = 1; detail })
-                | Tool_output.Not_normalized_artifact_ref ->
-                  Error
-                    (Malformed_structured_artifact_reference
-                       { path
-                       ; line = 1
-                       ; detail = "a stored body item does not hold a blob reference"
-                       })))
-         (Ok Live_reference_set.empty))
+    Result.bind parsed (fun json ->
+      match
+        request_record_bodies
+          ~submitted_evidence_blob_of_yojson:context.submitted_evidence_blob_of_yojson
+          json
+      with
+      | Ok bodies ->
+        Ok
+          (List.fold_left
+             (fun references reference ->
+                Live_reference_set.add (Artifact reference) references)
+             Live_reference_set.empty
+             bodies)
+      | Error detail -> Error (Durable_source_parse_failed { path; line = 1; detail }))
 ;;
 
 let references_in_chat_operation_store ~mode ~ownership_root path =
@@ -1107,6 +1098,9 @@ type scope =
   ; config_keepers : entry list
   ; derived : derived_name list
   ; record_kind_is_receipt : string -> bool
+  ; official_envelope_recognizer : (string * Yojson.Safe.t) list -> bool
+  ; submitted_evidence_blob_of_yojson :
+      Yojson.Safe.t -> Tool_output.artifact_ref option
   }
 
 (* Where blob references live, as data. Every durable consumer writes under
@@ -1452,11 +1446,7 @@ let scan_tree_references ~mode ~base_path ~root =
       | Unix.S_DIR -> scan_directory read_file path references
       | Unix.S_REG ->
         let basename = Filename.basename path in
-        if Fs_compat.is_unpublished_write_name basename
-        then Ok references
-        else if Fs_compat.is_lock_name basename
-        then Ok references
-        else if String.equal basename finder_metadata_name
+        if is_skippable_scan_name basename
         then Ok references
         else if Common.is_tool_call_read_index_file basename
         then Ok references
@@ -1565,15 +1555,10 @@ let scan_live_references ~mode ~base_path ~scope =
            Leftover [.atomic_*.tmp] staging bytes are unpublished, rather
            than authoritative durable-source rows; an incomplete payload
            must not fail their JSONL scan. This skip does not synchronize
-           online writers or rescan a target renamed after [read_directory]. *)
-        if Fs_compat.is_unpublished_write_name basename
-        then Ok references
-        (* A lock holds no record. A private JSONL lock holds one ready
-           marker byte, which no row codec decodes. *)
-        else if Fs_compat.is_lock_name basename
-        then Ok references
-        (* The Finder writes it in any directory it opens below a store. *)
-        else if String.equal basename finder_metadata_name
+           online writers or rescan a target renamed after [read_directory].
+           A lock holds no record, and the Finder writes its metadata file
+           in any directory it opens below a store. *)
+        if is_skippable_scan_name basename
         then Ok references
         else if Common.is_tool_call_read_index_file basename
         then Ok references
@@ -1655,12 +1640,17 @@ let scan_live_references ~mode ~base_path ~scope =
            (Ok references)
   in
   let context =
-    { durable_context with record_kind_is_receipt = scope.record_kind_is_receipt }
+    { durable_context with
+      record_kind_is_receipt = scope.record_kind_is_receipt
+    ; official_envelope_recognizer = scope.official_envelope_recognizer
+    ; submitted_evidence_blob_of_yojson = scope.submitted_evidence_blob_of_yojson
+    }
   in
   let scan_source references = function
     | Tree_source root -> scan_directory (references_in_file ~mode ~context) root references
     | Payload_tree_source root -> scan_directory (references_in_payload_file ~mode) root references
-    | Request_records_source root -> scan_directory references_in_request_record root references
+    | Request_records_source root ->
+      scan_directory (references_in_request_record ~context) root references
     | Optional_file path ->
       (match Unix.lstat path with
        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok references
@@ -1689,11 +1679,7 @@ let expand_artifact_manifests
   =
   let rec expand expanded references = function
     | [] -> Ok (expanded, references)
-    | reference :: rest
-      when not
-             (String.equal
-                reference.Tool_output.mime
-                Tool_output.artifact_manifest_mime) ->
+    | reference :: rest when not (Tool_output.is_artifact_manifest_ref reference) ->
       expand expanded references rest
     | reference :: rest
       when String_set.mem reference.Tool_output.sha256 expanded ->

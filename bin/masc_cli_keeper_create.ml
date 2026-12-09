@@ -1,19 +1,22 @@
 (** Implementation of the [masc keeper-create] declaration and its answer. See
     the interface for what each value promises. *)
 
+module Keeper_microvm_backend = Masc.Keeper_microvm_backend
+module Keeper_activation_mode = Masc.Keeper_activation_mode
+
 type flags =
   { name : string
   ; instructions : string
-  ; sandbox_profile : string
+  ; sandbox_profile : Keeper_types_profile_sandbox.sandbox_profile option
   ; sandbox_image : string option
-  ; network_mode : string option
-  ; microvm_backend : string option
+  ; network_mode : Keeper_types_profile_sandbox.network_mode option
+  ; microvm_backend : Keeper_microvm_backend.t option
   ; remote_endpoint : string option
   ; mention_targets : string list
   ; board_interests : string list
   ; skills : string list option
   ; max_context_override : int option
-  ; activation_mode : string option
+  ; activation_mode : Keeper_activation_mode.t option
   }
 
 let trimmed_nonempty raw =
@@ -22,6 +25,96 @@ let trimmed_nonempty raw =
 ;;
 
 let spellings values = String.concat ", " values
+
+let flags_of_strings ~name ~instructions ~sandbox_profile ~sandbox_image
+    ~network_mode ~microvm_backend ~remote_endpoint ~mention_targets
+    ~board_interests ~skills ~max_context_override ~activation_mode =
+  let profile_opt =
+    match trimmed_nonempty sandbox_profile with
+    | None -> Ok None
+    | Some raw ->
+      (match Keeper_types_profile_sandbox.sandbox_profile_of_string raw with
+       | Some profile -> Ok (Some profile)
+       | None ->
+         Error
+           (Printf.sprintf
+              "masc keeper-create: unknown --sandbox-profile %S (%s). \
+               Nothing was created."
+              raw
+              (spellings
+                 Keeper_types_profile_sandbox.valid_sandbox_profile_strings)))
+  in
+  let network_mode_opt =
+    match Option.bind network_mode trimmed_nonempty with
+    | None -> Ok None
+    | Some raw ->
+      (match Keeper_types_profile_sandbox.network_mode_of_string raw with
+       | Some mode -> Ok (Some mode)
+       | None ->
+         Error
+           (Printf.sprintf
+              "masc keeper-create: unknown --network-mode %S (%s). \
+               Nothing was created."
+              raw
+              (spellings Keeper_types_profile_sandbox.valid_network_mode_strings)))
+  in
+  let microvm_backend_opt =
+    match Option.bind microvm_backend trimmed_nonempty with
+    | None -> Ok None
+    | Some raw ->
+      (match Keeper_microvm_backend.of_string raw with
+       | Some backend -> Ok (Some backend)
+       | None ->
+         Error
+           (Printf.sprintf
+              "masc keeper-create: unknown --microvm-backend %S (%s). \
+               Nothing was created."
+              raw
+              (spellings Keeper_microvm_backend.valid_strings)))
+  in
+  let activation_mode_opt =
+    match Option.bind activation_mode trimmed_nonempty with
+    | None -> Ok None
+    | Some raw ->
+      (match Keeper_activation_mode.of_string raw with
+       | Some mode -> Ok (Some mode)
+       | None ->
+         Error
+           (Printf.sprintf
+              "masc keeper-create: unknown --activation-mode %S (%s). \
+               Nothing was created."
+              raw
+              (spellings
+                 (List.map
+                    Keeper_activation_mode.to_string
+                    Keeper_activation_mode.all))))
+  in
+  match profile_opt with
+  | Error message -> Error message
+  | Ok sandbox_profile ->
+    (match network_mode_opt with
+     | Error message -> Error message
+     | Ok network_mode ->
+       (match microvm_backend_opt with
+        | Error message -> Error message
+        | Ok microvm_backend ->
+          (match activation_mode_opt with
+           | Error message -> Error message
+           | Ok activation_mode ->
+             Ok
+               { name
+               ; instructions
+               ; sandbox_profile
+               ; sandbox_image
+               ; network_mode
+               ; microvm_backend
+               ; remote_endpoint
+               ; mention_targets
+               ; board_interests
+               ; skills
+               ; max_context_override
+               ; activation_mode
+               })))
 
 (* One sentence per mode, exhaustive on the variant: a mode the typed owner
    gains has no sentence here until someone writes it, and the compiler says
@@ -139,7 +232,7 @@ let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
   match trimmed_nonempty flags.name with
   | None -> Error missing_name_message
   | Some name ->
-    (match trimmed_nonempty flags.sandbox_profile with
+    (match flags.sandbox_profile with
      | None -> Error missing_sandbox_profile_message
      | Some sandbox_profile ->
        (match flags.network_mode with
@@ -161,7 +254,8 @@ let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
           let microvm_backend =
             match flags.microvm_backend with
             | None -> []
-            | Some backend -> [ "microvm_backend", `String backend ]
+            | Some backend ->
+              [ "microvm_backend", `String (Keeper_microvm_backend.to_string backend) ]
           in
           let remote_endpoint =
             match flags.remote_endpoint with
@@ -191,13 +285,20 @@ let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
           let activation_mode =
             match flags.activation_mode with
             | None -> []
-            | Some value -> [ "activation_mode", `String value ]
+            | Some value ->
+              [ "activation_mode", `String (Keeper_activation_mode.to_string value) ]
           in
           Ok
             (`Assoc
                 ([ "name", `String name
-                 ; "sandbox_profile", `String sandbox_profile
-                 ; "network_mode", `String network_mode
+                 ; ( "sandbox_profile"
+                   , `String
+                       (Keeper_types_profile_sandbox.sandbox_profile_to_string
+                          sandbox_profile) )
+                 ; ( "network_mode"
+                   , `String
+                       (Keeper_types_profile_sandbox.network_mode_to_string
+                          network_mode) )
                  ]
                  @ instructions
                  @ sandbox_image

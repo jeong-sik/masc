@@ -390,6 +390,18 @@ let secret_root_json loaded =
     ]
 ;;
 
+type dashboard_secret_status =
+  | Absent
+  | Empty
+  | Ready
+  | Read_error
+
+let dashboard_secret_status_to_string = function
+  | Absent -> "absent"
+  | Empty -> "empty"
+  | Ready -> "ready"
+  | Read_error -> "error"
+
 let status_json
       ~root
       ~source
@@ -402,7 +414,7 @@ let status_json
       ~next_action
   =
   `Assoc
-    [ "status", `String status
+    [ "status", `String (dashboard_secret_status_to_string status)
     ; "configured", `Bool configured
     ; "root", `String root
     ; "source", `String source
@@ -425,7 +437,7 @@ let dashboard_status_json ~base_path ~keeper_name =
       ~root
       ~source
       ~effective_roots:[]
-      ~status:"error"
+      ~status:Read_error
       ~configured:true
       ~env_names:[]
       ~file_entries:[]
@@ -436,22 +448,22 @@ let dashboard_status_json ~base_path ~keeper_name =
     let file_entries = merge_file_entries roots in
     let status =
       if not (any_configured roots)
-      then "absent"
+      then Absent
       else if env_entries = [] && file_entries = []
-      then "empty"
-      else "ready"
+      then Empty
+      else Ready
     in
     let next_action =
       match status with
-      | "ready" -> "none"
-      | "absent" ->
+      | Ready -> "none"
+      | Absent ->
         "create "
         ^ root
         ^ "/env and/or "
         ^ root
         ^ "/files, or configure "
         ^ (base_secret_root_info ~base_path).root
-      | _ -> "add entries under env/ and/or files/"
+      | Empty | Read_error -> "add entries under env/ and/or files/"
     in
     status_json
       ~root

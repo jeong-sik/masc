@@ -8,26 +8,48 @@
 type flags =
   { name : string
   ; instructions : string
-  ; sandbox_profile : string
+  ; sandbox_profile : Keeper_types_profile_sandbox.sandbox_profile option
   ; sandbox_image : string option
-  ; network_mode : string option
-  ; microvm_backend : string option
+  ; network_mode : Keeper_types_profile_sandbox.network_mode option
+  ; microvm_backend : Masc.Keeper_microvm_backend.t option
   ; remote_endpoint : string option
   ; mention_targets : string list
   ; board_interests : string list
   ; skills : string list option
   ; max_context_override : int option
-  ; activation_mode : string option
+  ; activation_mode : Masc.Keeper_activation_mode.t option
   }
 (** One invocation's flags, before any of them is judged.
 
-    [name], [instructions] and [sandbox_profile] are plain strings because
-    cmdliner cannot mark a flag required on a term that also accepts [--edit];
-    the emptiness of each is decided in {!declaration_of_flags} instead.
+    [name] and [instructions] are plain strings because cmdliner cannot mark
+    a flag required on a term that also accepts [--edit]; the emptiness of
+    each is decided in {!declaration_of_flags} instead. The profile, mode,
+    backend and activation spellings are decoded once by
+    {!flags_of_strings}; [None] there is the flag absent (or blank), which
+    {!declaration_of_flags} refuses where the declaration needs the value.
 
     [skills] separates the two selections a repeatable flag cannot: [None] is
     [--skill] never passed, which leaves the keeper's selection unchanged, and
     [Some []] is [--no-skills], which selects none. *)
+
+val flags_of_strings :
+  name:string ->
+  instructions:string ->
+  sandbox_profile:string ->
+  sandbox_image:string option ->
+  network_mode:string option ->
+  microvm_backend:string option ->
+  remote_endpoint:string option ->
+  mention_targets:string list ->
+  board_interests:string list ->
+  skills:string list option ->
+  max_context_override:int option ->
+  activation_mode:string option ->
+  (flags, string) result
+(** Decode the plain flag spellings into typed {!flags} through the owners'
+    parsers. A blank profile/mode/backend/activation spelling is [None]
+    (absent); an unrecognised non-blank spelling is an [Error] refusal
+    naming what would have been taken. *)
 
 val network_mode_behaviours : (string * string) list
 (** Each network mode's spelling and what a keeper in it can reach, one

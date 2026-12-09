@@ -16,10 +16,10 @@ let address ~bot_user_id ~chat_id ~message_thread_id ~direct_messages_topic_id ~
     @ (match direct_messages_topic_id with None -> [] | Some topic -> ["direct_messages_topic_id",Int64.to_string topic]))
   |> List.sort compare_string_pair
 let surface ~bot_user_id ~chat_id ~message_thread_id ~direct_messages_topic_id ~reply_to_message_id =
-  Surface_ref.Gate {label="telegram";address=address ~bot_user_id ~chat_id ~message_thread_id ~direct_messages_topic_id ~reply_to_message_id}
+  Surface_ref.Gate {label=Keeper_continuation_channel.channel_word_of_kind Keeper_continuation_channel.Kind_telegram;address=address ~bot_user_id ~chat_id ~message_thread_id ~direct_messages_topic_id ~reply_to_message_id}
 let matches_surface ~bot_user_id ~chat_id ~message_thread_id ~direct_messages_topic_id ~reply_to_message_id = function
   | Surface_ref.Gate {label;address=actual} ->
-    String.equal label "telegram"
+    Keeper_continuation_channel.kind_of_channel_word label = Keeper_continuation_channel.Kind_telegram
     && List.equal equal_string_pair
          (List.sort compare_string_pair actual)
          (address ~bot_user_id ~chat_id ~message_thread_id ~direct_messages_topic_id ~reply_to_message_id)

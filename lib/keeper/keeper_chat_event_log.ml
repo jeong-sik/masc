@@ -351,7 +351,10 @@ let keeper_chat_event_to_json event =
   | Tool_approval_settled { tool_call_id; approval_id; outcome } ->
     type_tag
       "tool_approval_settled"
-      [ "tool_call_id", `String tool_call_id; "approval_id", `String approval_id; "outcome", `String outcome ]
+      [ "tool_call_id", `String tool_call_id
+      ; "approval_id", `String approval_id
+      ; "outcome", `String (Keeper_chat_events.approval_settlement_to_string outcome)
+      ]
   | Tool_result_ready { occurrence; tool_call_id; execution_id; is_error } ->
     type_tag
       "tool_result_ready"
@@ -663,12 +666,15 @@ let keeper_chat_event_of_json json =
       let* approval_id =
         Option.to_result ~none:(tag ^ ": missing approval_id") approval_id
       in
-      Ok
-        (Tool_approval_settled
-           { approval_id
-           ; tool_call_id = json |> member "tool_call_id" |> to_string
-           ; outcome = json |> member "outcome" |> to_string
-           })
+      let* outcome =
+        let outcome_label = json |> member "outcome" |> to_string in
+        match Keeper_chat_events.approval_settlement_of_string outcome_label with
+        | Some outcome -> Ok outcome
+        | None ->
+          Error
+            (Printf.sprintf "tool_approval_settled: unknown outcome %S" outcome_label)
+      in
+      Ok (Tool_approval_settled { approval_id; tool_call_id = json |> member "tool_call_id" |> to_string; outcome })
     | "tool_result_ready" ->
       let* occurrence = occurrence_of_json (json |> member "occurrence") in
       Ok

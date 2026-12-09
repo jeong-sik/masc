@@ -60,7 +60,7 @@ let continuity_liveness_of_keeper keeper =
     | Some other -> Error (Printf.sprintf "paused is not a boolean: %s" (Yojson.Safe.to_string other))
   in
   Ok (if paused then Cl_paused else match health with
-    | Keeper_types.KH_offline -> Cl_offline
+    | Keeper_types.KH_offline | KH_unknown -> Cl_offline
     | KH_failing -> Cl_failing
     | KH_healthy | KH_idle -> Cl_live)
 ;;

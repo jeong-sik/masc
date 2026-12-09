@@ -167,7 +167,7 @@ let record_keeper_tool_duration_metric
     [label_keeper, keeper_name
     ; label_provider, summary.provider
     ; label_tool, summary.tool_name
-    ; label_outcome, summary.outcome
+    ; label_outcome, tool_outcome_label summary.outcome
     ; "tool_type", Tool_telemetry.tool_type_of_name summary.tool_name
     ]
   in

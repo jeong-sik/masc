@@ -279,26 +279,28 @@ let scope_of_codex_home =
 ;;
 
 let scope_of_acp_driver ~driver =
-  let client = "acp:" ^ driver in
+  let client = "acp:" ^ Runtime_acp_client.driver_to_string driver in
   let home_opt =
     match driver with
-    | "mistral_vibe" ->
+    | Runtime_acp_client.Mistral_vibe ->
       (match Env_config_core.raw_value_opt "VIBE_HOME" with
        | Some path when String.trim path <> "" -> Some path
        | Some _ | None ->
          Option.map (fun home -> Filename.concat home ".vibe") (Env_config_core.raw_value_opt "HOME"))
-    | "kimi_code" ->
+    | Runtime_acp_client.Kimi_code ->
       Option.map (fun home -> Filename.concat home ".kimi") (Env_config_core.raw_value_opt "HOME")
-    | "antigravity" ->
+    | Runtime_acp_client.Antigravity ->
       Option.map
         (fun home -> Filename.concat home ".gemini/antigravity-cli")
         (Env_config_core.raw_value_opt "HOME")
-    | _ -> None
+    | Runtime_acp_client.Muse_code | Runtime_acp_client.Grok_build -> None
   in
   match Option.bind home_opt (fun p -> Result.to_option (Runtime_account_home.of_string p)) with
   | Some home -> Official_client_home (client, home)
   | None -> Provider_row client
 ;;
+
+let scope_of_provider_row ~provider_id = Provider_row ("acp:" ^ provider_id)
 
 let scope_of_key_file path = Credential_file path
 

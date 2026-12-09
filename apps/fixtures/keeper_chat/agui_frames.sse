@@ -140,7 +140,7 @@ id: 47:0
 data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp"}},"name":"masc.KEEPER_TOOL_APPROVAL_REQUESTED","timestamp":1795821563250,"type":"CUSTOM","value":{"approval_id":"approval-1","args":"{\"cmd\":\"ls\"}","because":"The policy asks before a shell command.","question":"Run ls?","tool_call_id":"toolu_01","tool_call_name":"shell"}}
 
 id: 48:0
-data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp"}},"name":"masc.KEEPER_TOOL_APPROVAL_SETTLED","timestamp":1795821563250,"type":"CUSTOM","value":{"approval_id":"approval-1","outcome":"approved","tool_call_id":"toolu_01"}}
+data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp"}},"name":"masc.KEEPER_TOOL_APPROVAL_SETTLED","timestamp":1795821563250,"type":"CUSTOM","value":{"approval_id":"approval-1","outcome":"approve","tool_call_id":"toolu_01"}}
 
 id: 49:0
 data: {"metadata":{"masc":{"runId":"keeper-operation-run-op-1","threadId":"keeper:imp"}},"name":"masc.KEEPER_TOOL_CALL_ADMITTED","timestamp":1795821563250,"type":"CUSTOM","value":{"providerMessageId":"msg_01","providerToolName":"shell1","toolCallBlockIndex":1,"toolCallId":"toolu_01","toolCallName":"shell","toolStreamScope":3}}

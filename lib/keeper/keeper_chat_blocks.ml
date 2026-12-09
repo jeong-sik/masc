@@ -29,8 +29,24 @@ type text_block = { html : string }
 
 type list_block = { items : string list }
 
+type callout_severity =
+  | Severity_info
+  | Severity_warn
+  | Severity_bad
+
+let callout_severity_to_string = function
+  | Severity_info -> "info"
+  | Severity_warn -> "warn"
+  | Severity_bad -> "bad"
+
+let callout_severity_of_string = function
+  | "info" -> Some Severity_info
+  | "warn" -> Some Severity_warn
+  | "bad" -> Some Severity_bad
+  | _ -> None
+
 type callout_block = {
-  severity : string option;
+  severity : callout_severity option;
   html : string;
 }
 
@@ -752,7 +768,9 @@ let block_to_yojson = function
       ]
   | Callout { severity; html } ->
     `Assoc ([ ("t", `String "callout"); ("html", `String html) ]
-            @ Json_util.string_field_if_present "severity" severity)
+            @ Json_util.string_field_if_present
+                "severity"
+                (Option.map callout_severity_to_string severity))
   | Table { head; rows } ->
     `Assoc
       [ ("t", `String "table")
@@ -980,9 +998,7 @@ let block_of_yojson json : chat_block option =
      | Some "callout" ->
        Option.bind (get_string "html") (fun html ->
          let severity =
-           match get_string "severity" with
-           | Some ("info" | "warn" | "bad" as severity) -> Some severity
-           | _ -> None
+           Option.bind (get_string "severity") callout_severity_of_string
          in
          Some (Callout { severity; html }))
      | Some "table" ->

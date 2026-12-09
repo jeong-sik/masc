@@ -22,7 +22,7 @@ let parts = function
   | Blocks.Text {html} -> [Plain(text_of_html html)]
   | Heading {html} -> [Bold(text_of_html html)]
   | Unordered_list {items} -> [Plain(String.concat "\n" (List.map(fun s -> "- " ^ text_of_html s) items))]
-  | Callout {severity;html} -> [Bold("Callout" ^ Option.fold ~none:"" ~some:(fun s -> " ("^s^")") severity ^ ": ");Plain(text_of_html html)]
+  | Callout {severity;html} -> [Bold("Callout" ^ Option.fold ~none:"" ~some:(fun s -> " ("^Keeper_chat_blocks.callout_severity_to_string s^")") severity ^ ": ");Plain(text_of_html html)]
   | Table {head;rows} -> [Pre(String.concat "\n" (List.map(fun row -> String.concat " | " (List.map cell row)) (head::rows)))]
   | Code {cap;html;source} -> [Bold(optional cap); Pre(Option.value ~default:(text_of_html html) source)]
   | Mermaid {source;caption} -> [Bold("Mermaid "^optional caption);Pre source]

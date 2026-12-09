@@ -749,11 +749,7 @@ type attachment_reachability =
   ; scanned_files : int
   }
 
-let is_skippable_scan_name name =
-  String.equal name Tool_blob_maintenance.finder_metadata_name
-  || Fs_compat.is_unpublished_write_name name
-  || Fs_compat.is_lock_name name
-;;
+let is_skippable_scan_name = Tool_blob_maintenance.is_skippable_scan_name
 
 (* A scanned text keeps an attachment blob alive when it names the blob as a
    canonical [att_<64hex>] anywhere, or by the bare [/api/v1/media/<64hex>] or

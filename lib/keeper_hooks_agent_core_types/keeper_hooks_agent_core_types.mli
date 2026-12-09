@@ -161,10 +161,17 @@ val runtime_lane_label : string
     provider/model identity should not surface (consumed by many call sites
     in keeper_hooks_agent_core.ml). *)
 
+type tool_outcome =
+  | Outcome_ok
+  | Outcome_error
+
+val tool_outcome_label : tool_outcome -> string
+(** The metric/log label of a tool outcome; the only spelling site. *)
+
 type tool_execution_summary = {
   tool_name : string;
   provider : string;
-  outcome : string;
+  outcome : tool_outcome;
   duration_ms : float;
 }
 (** Per-tool-call record persisted in the keeper's trajectory. *)

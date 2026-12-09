@@ -354,29 +354,50 @@ let receipt_timeline_event receipt =
           json_string_opt_member "completion_contract_result" receipt
           |> Option.value ~default:"unknown"
         in
+        (* A missing [runtime.outcome] means no runtime attempt was observed;
+           a present spelling the strict decoder rejects stays [None] here
+           and takes the visible "warn" severity below, never "ok". The raw
+           spelling is kept for the summary line only. *)
+        let runtime_outcome_raw =
+          receipt |> json_member "runtime" |> json_string_opt_member "outcome"
+        in
         let runtime_outcome =
-          receipt |> json_member "runtime"
-          |> json_string_opt_member "outcome"
-          |> Option.value ~default:"not_observed"
+          match runtime_outcome_raw with
+          | None ->
+            Some Keeper_execution_receipt_types.Runtime_not_observed
+          | Some raw ->
+            Keeper_execution_receipt_types.runtime_outcome_of_string raw
         in
         let error_kind =
           match json_member "error" receipt with
           | `Assoc _ as error -> json_string_opt_member "kind" error
           | _ -> None
         in
+        let fallback_applied =
+          receipt |> json_member "runtime"
+          |> json_bool_opt_member "fallback_applied"
+          |> Option.value ~default:false
+        in
         let severity =
-          match error_kind with
-          | Some _ -> "bad"
-          | None ->
-              if String.equal runtime_outcome "failed"
-              then "bad"
-              else if
-                String.equal runtime_outcome "passed_to_next_model"
-                || (receipt |> json_member "runtime"
-                    |> json_bool_opt_member "fallback_applied"
-                    |> Option.value ~default:false)
-              then "warn"
-              else "ok"
+          match error_kind, runtime_outcome with
+          | Some _, _ -> "bad"
+          | None, Some Keeper_execution_receipt_types.Runtime_failed -> "bad"
+          | None, Some Keeper_execution_receipt_types.Runtime_passed_to_next_model ->
+            "warn"
+          | ( None
+            , Some
+                ( Keeper_execution_receipt_types.Runtime_completed
+                | Runtime_not_observed
+                | Runtime_not_dispatched ) )
+            when fallback_applied ->
+            "warn"
+          | ( None
+            , Some
+                ( Keeper_execution_receipt_types.Runtime_completed
+                | Runtime_not_observed
+                | Runtime_not_dispatched ) ) ->
+            "ok"
+          | None, None -> "warn"
         in
         Some
           (timeline_event_json
@@ -388,7 +409,9 @@ let receipt_timeline_event receipt =
              ~title:"Execution Receipt"
              ~summary:
                (Printf.sprintf "%s · completion_observation=%s · runtime=%s"
-                  outcome completion_contract_result runtime_outcome)
+                  outcome
+                  completion_contract_result
+                  (Option.value ~default:"not_observed" runtime_outcome_raw))
              ~severity ()))
 
 let blocker_timeline_event ?task_id ?(goal_ids = []) ?trace_id

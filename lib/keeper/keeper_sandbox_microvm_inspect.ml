@@ -24,8 +24,11 @@ let running_of_microsandbox_inspect_json raw =
   match Yojson.Safe.from_string raw with
   | `Assoc fields ->
     (match List.assoc_opt "status" fields with
-     | Some (`String status) ->
-       Ok (String.equal (String.lowercase_ascii status) "running")
+     | Some (`String status) -> (
+         match microsandbox_state_of_string status with
+         | Some Microsandbox_running -> Ok true
+         | Some Microsandbox_stopped -> Ok false
+         | None -> Error "msb inspect: unknown status")
      | Some _ | None -> Error "msb inspect: status missing")
   | _ -> Error "msb inspect: unparseable JSON"
   | exception Yojson.Json_error _ -> Error "msb inspect: unparseable JSON"

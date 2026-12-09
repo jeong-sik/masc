@@ -118,7 +118,11 @@ let event_labels events =
        | Events.Tool_approval_settled { tool_call_id; approval_id; outcome } ->
            check (option string) "the answer names the published approval"
              (Some approval_id) (Hashtbl.find_opt requested tool_call_id);
-           Some (Printf.sprintf "settled(%s,%s)" tool_call_id outcome)
+           Some
+             (Printf.sprintf
+                "settled(%s,%s)"
+                tool_call_id
+                (Events.approval_settlement_to_string outcome))
        | _ -> None)
 
 let edit_input file = `Assoc [ "file_path", `String file ]
@@ -138,7 +142,8 @@ let time_out gate ~events ~tool_call_id ~tool_name ~input =
       check bool "the timed-out gate published its identity" true (approval_id <> "");
       let settled = List.filter_map (function
         | Events.Tool_approval_settled { tool_call_id = id; approval_id; outcome }
-          when id = tool_call_id -> Some (approval_id, outcome)
+          when id = tool_call_id ->
+          Some (approval_id, Events.approval_settlement_to_string outcome)
         | _ -> None) published in
       check (list (pair string string)) "timeout closes the same published approval"
         [approval_id, "timed_out"] settled;

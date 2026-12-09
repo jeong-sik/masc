@@ -227,10 +227,16 @@ let is_task_cancellation_event (event : pending_board_event) =
   | Task_outcome _ -> false
 ;;
 
+type scheduled_automation_action =
+  | Dispatch_ready
+
+let scheduled_automation_action_to_string = function
+  | Dispatch_ready -> "dispatch_ready"
+
 type scheduled_automation_item =
   { schedule_id : string
-  ; action : string
-  ; status : string
+  ; action : scheduled_automation_action
+  ; status : Schedule_domain.schedule_status
   ; payload_kind : string option
   ; recurrence_summary : string
   ; due_at : float
@@ -487,8 +493,8 @@ let schedule_effectively_active ~now (request : Schedule_domain.schedule_request
 (* Every item is a due schedule that is ready to dispatch. *)
 let schedule_attention_item (request : Schedule_domain.schedule_request) =
   { schedule_id = request.schedule_id
-  ; action = "dispatch_ready"
-  ; status = Schedule_domain.schedule_status_to_string request.status
+  ; action = Dispatch_ready
+  ; status = request.status
   ; payload_kind = schedule_payload_kind request
   ; recurrence_summary = Schedule_domain.recurrence_summary request.recurrence
   ; due_at = request.due_at

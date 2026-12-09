@@ -2255,7 +2255,7 @@ let handle_surface_post_with_outcome
         (Keeper_surface_post.error_json message)
     | Ok () ->
     match
-      (if String.equal surface Keeper_surface_post.discord_label then
+      (if (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_discord) then
          Channel_gate_discord_state.bound_targets_result ~keeper_name:meta.name
        else Ok { Channel_gate_discord_state.channels = []; servers = [] })
     with
@@ -2276,7 +2276,7 @@ let handle_surface_post_with_outcome
             (fun channel_id ->
               Channel_gate_discord_state.server_covers ~servers ~channel_id)
       in
-      (match (if String.equal surface Keeper_surface_post.slack_label then
+      (match (if (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_slack) then
                 Channel_gate_slack_state.bound_channels ~keeper_name:meta.name
               else Ok []) with
        | Error detail ->
@@ -2296,8 +2296,8 @@ let handle_surface_post_with_outcome
        let channel_id =
          match channel_id with
          | Some requested
-           when String.equal surface Keeper_surface_post.slack_label
-                || String.equal surface Keeper_surface_post.discord_label ->
+           when (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_slack)
+                || (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_discord) ->
            let names =
              Keeper_connector_names.entries
                ~base_dir:config.Workspace.base_path
@@ -2305,7 +2305,7 @@ let handle_surface_post_with_outcome
                ~scope:Keeper_connector_names.Channel
            in
            let bound =
-             if String.equal surface Keeper_surface_post.slack_label
+             if (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_slack)
              then bound_slack_channels
              else
                (* A named channel of a bound server resolves too. *)

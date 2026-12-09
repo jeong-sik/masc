@@ -22,7 +22,7 @@ type artifact =
 
 type message =
   { msg_index : int
-  ; msg_role : string
+  ; msg_role : Agent_core.Types.role
   ; msg_origin : Agent_core.Types.message_origin option
     (** [None] when the capture recorded only the role. *)
   ; msg_artifact : artifact
@@ -106,7 +106,7 @@ type t =
 type part_kind =
   | System_prompt
   | Message of
-      { role : string
+      { role : Agent_core.Types.role
       ; origin : Agent_core.Types.message_origin option
       }
   | Tool_schema of { name : string }

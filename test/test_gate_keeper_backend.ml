@@ -542,7 +542,7 @@ let test_keeper_chat_operation_input_rejects_orphan_attachment () =
     [
       {
         K.id = "att-img";
-        att_type = "image";
+        att_type = Attachment_store.Image;
         name = "screen.png";
         size = 1024;
         mime_type = "image/png";
@@ -569,7 +569,7 @@ let test_keeper_chat_operation_input_accepts_referenced_attachment () =
     [
       {
         K.id = "att-img";
-        att_type = "image";
+        att_type = Attachment_store.Image;
         name = "screen.png";
         size = 1024;
         mime_type = "image/png";
@@ -606,7 +606,7 @@ let test_keeper_chat_operation_input_accepts_referenced_attachment () =
    errors and the operation fails as a store failure, not as bad input. *)
 let test_keeper_multimodal_input_separates_bad_payloads_from_store_failures () =
   let attachment data =
-    { K.id = "att-img"; att_type = "image"; name = "screen.png"; size = 1024
+    { K.id = "att-img"; att_type = Attachment_store.Image; name = "screen.png"; size = 1024
     ; mime_type = "image/png"; data; width = None; height = None }
   in
   let media =
@@ -639,7 +639,7 @@ let test_keeper_multimodal_input_converts_user_blocks_to_agent_core_blocks () =
     [
       {
         K.id = "att-img";
-        att_type = "image";
+        att_type = Attachment_store.Image;
         name = "screen.png";
         size = 1024;
         mime_type = "image/png";
@@ -869,7 +869,7 @@ let test_keeper_multimodal_reference_falls_back_to_a_text_line () =
 let test_keeper_multimodal_reference_does_not_satisfy_attachment_referencing () =
   let attachment =
     { K.id = "att-img"
-    ; att_type = "image"
+    ; att_type = Attachment_store.Image
     ; name = "screen.png"
     ; size = 1024
     ; mime_type = "image/png"
@@ -907,7 +907,7 @@ let document_input ~mime_type ~payload =
     [
       {
         K.id = attachment_id;
-        att_type = "file";
+        att_type = Attachment_store.Document;
         name;
         size = String.length payload;
         mime_type;
@@ -1020,7 +1020,7 @@ let test_keeper_multimodal_input_accepts_mixed_case_data_url () =
     [
       {
         K.id = "att-img";
-        att_type = "image";
+        att_type = Attachment_store.Image;
         name = "screen.png";
         size = 1024;
         mime_type = "image/png";
@@ -1055,7 +1055,7 @@ let test_keeper_multimodal_input_normalizes_inferred_data_url_mime () =
     [
       {
         K.id = "att-img";
-        att_type = "image";
+        att_type = Attachment_store.Image;
         name = "screen.png";
         size = 1024;
         mime_type = "";
@@ -1090,7 +1090,7 @@ let test_keeper_multimodal_input_rejects_mismatched_data_url_mime () =
     [
       {
         K.id = "att-img";
-        att_type = "image";
+        att_type = Attachment_store.Image;
         name = "screen.png";
         size = 1024;
         mime_type = "image/png";
@@ -1123,7 +1123,7 @@ let test_keeper_multimodal_input_rejects_malformed_data_url () =
     [
       {
         K.id = "att-img";
-        att_type = "image";
+        att_type = Attachment_store.Image;
         name = "screen.png";
         size = 1024;
         mime_type = "image/png";
@@ -1167,7 +1167,7 @@ let test_keeper_stream_args_preserve_user_blocks () =
   in
   let attachments =
     [ { K.id = "att-img"
-      ; att_type = "image"
+      ; att_type = Attachment_store.Image
       ; name = "screen.png"
       ; size = 1024
       ; mime_type = "image/png"
@@ -3888,7 +3888,7 @@ let test_keeper_chat_history_persists_attachment_refs_not_raw_media () =
           [
             {
               K.id = "att-img";
-              att_type = "image";
+              att_type = Attachment_store.Image;
               name = "screen.png";
               size = String.length raw_bytes;
               mime_type = "image/png";
@@ -3931,7 +3931,7 @@ let test_keeper_chat_user_only_persists_attachment_refs_not_raw_media () =
           [
             {
               K.id = "att-img";
-              att_type = "image";
+              att_type = Attachment_store.Image;
               name = "screen.png";
               size = String.length raw_bytes;
               mime_type = "image/png";

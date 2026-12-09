@@ -541,7 +541,8 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
              (`Assoc
                 [ "tool_call_id", `String tool_call_id
                 ; "approval_id", `String approval_id
-                ; "outcome", `String outcome
+                ; "outcome"
+                  , `String (Keeper_chat_events.approval_settlement_to_string outcome)
                 ]) ] )
   | Tool_result_ready { occurrence; tool_call_id; execution_id; is_error } ->
       ( state

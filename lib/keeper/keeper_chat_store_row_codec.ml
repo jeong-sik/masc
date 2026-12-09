@@ -321,7 +321,7 @@ let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_cal
         let att_json = List.map (fun (att : attachment) ->
           `Assoc ([
             ("id", `String att.id);
-            ("type", `String att.att_type);
+            ("type", `String (Attachment_store.media_kind_to_string att.att_type));
             ("name", `String att.name);
             ("size", `Int att.size);
             ("mime_type", `String att.mime_type);

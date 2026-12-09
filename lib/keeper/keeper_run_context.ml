@@ -142,7 +142,9 @@ let issue_system ~config ~profile_defaults ~(meta : keeper_meta) ~runtime_id ~he
      | None ->
        Keeper_turn_system.issue ~held
          ~lane:(first_request_lane ~config ~meta ~runtime_id history)
-         ~render:(Keeper_unified_prompt.render_system_prompt ~workspace_root ~meta ~profile_defaults)
+         ~render:
+           (Keeper_unified_prompt.render_system_prompt ~workspace_root ~meta ~profile_defaults
+              ~group:(Keeper_unified_prompt.member_group ~config ~profile_defaults ()))
          ~current ~status:projection.World_constitution_store.status ~at ~articles_at
        |> Result.map (fun (system, held) -> system, Some held))
     |> Result.map_error (fun error -> Constitution_unreadable error)

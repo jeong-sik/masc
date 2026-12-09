@@ -36,6 +36,21 @@ let run_post_commit ~task_id ~agent_name ~action label f =
       action task_id agent_name label (Printexc.to_string exn)
 ;;
 
+let plain_move ~action ~agent_name ~task_id ~from_status ~to_status =
+  Workspace_hooks.Task_moved
+    { task_id
+    ; agent_name
+    ; action
+    ; from_status
+    ; to_status
+    ; notes = None
+    ; reason = None
+    ; handoff = None
+    ; duration_ms = None
+    ; authority = None
+    }
+;;
+
 let emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_status =
   let run label f = run_post_commit ~task_id ~agent_name ~action:"start" label f in
   run "broadcast" (fun () ->
@@ -54,18 +69,6 @@ let emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_st
       ~task_id
       ~kind:(Event_kind.Task.to_string Event_kind.Task.Started)
       ~payload:(`Assoc [ "task_id", `String task_id ]));
-  run "observe_transition" (fun () ->
-    Workspace_task_classify.observe_task_transition
-      config
-      ~agent_name
-      ~task_id
-      ~transition:Masc_domain.Start
-      ~details:
-        (Workspace_task_classify.task_transition_details
-           ~from_status
-           ~to_status
-           ~handoff:None
-           ()));
   run "push_task_event" (fun () ->
     (Atomic.get Workspace_hooks.push_task_event_fn)
       ~event_type:"masc/task_transition"
@@ -84,7 +87,8 @@ let emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_st
          ~to_status
          ~action:(Masc_domain.task_action_to_string Masc_domain.Start)
          ~assignee:agent_name
-         ()))
+         ()));
+  plain_move ~action:Masc_domain.Start ~agent_name ~task_id ~from_status ~to_status
 ;;
 
 let claim_broadcast_content ~task_id = Printf.sprintf "Claimed %s" task_id
@@ -127,26 +131,25 @@ let emit_claim_side_effects
       ~kind:(Event_kind.Task.to_string Event_kind.Task.Claimed)
       ~payload:activity_payload);
   run log_label (fun () -> log_event config log_payload);
-  run "observe_transition" (fun () ->
-    Workspace_task_classify.observe_task_transition
-      config
+  let claimed =
+    plain_move
+      ~action:Masc_domain.Claim
       ~agent_name
       ~task_id
-      ~transition:Masc_domain.Claim
-      ~details:
-        (Workspace_task_classify.task_transition_details
-           ~from_status
-           ~to_status:claimed_status
-           ~handoff:None
-           ()));
+      ~from_status
+      ~to_status:claimed_status
+  in
   if auto_start
   then
-    emit_auto_start_side_effects
-      config
-      ~agent_name
-      ~task_id
-      ~from_status:claimed_status
-      ~to_status:final_status
+    [ claimed
+    ; emit_auto_start_side_effects
+        config
+        ~agent_name
+        ~task_id
+        ~from_status:claimed_status
+        ~to_status:final_status
+    ]
+  else [ claimed ]
 ;;
 
 (** Claim [task_id] for [agent_name]. *)
@@ -166,8 +169,7 @@ let claim_task_with_details_r
     | _, Error e -> Error e
     | Ok _, Ok _ -> Ok ()
   in
-  let lock_path = backlog_lock_path config in
-  with_file_lock_r config lock_path (fun () ->
+  Workspace_task_observation.with_backlog_lock config (fun () ->
     match read_prepared_backlog_r config with
     | Error msg -> Error (Masc_domain.System (Masc_domain.System_error.IoError msg))
     | Ok prepared ->
@@ -307,7 +309,7 @@ let claim_task_with_details_r
               no [Claimed -> InProgress] transition occurred: report the existing
               claim without claiming an auto-start happened. *)
            let msg = Printf.sprintf "Task %s is already claimed by you" task_id in
-           Ok (existing_task, msg)
+           Ok ((existing_task, msg), [])
          | `Already_mine_started (started_task, from_status, to_status) ->
            let new_backlog = { backlog with tasks = new_tasks } in
            write_backlog
@@ -320,13 +322,15 @@ let claim_task_with_details_r
            run_claim_post_commit "agent_state" (fun () ->
              Workspace_task_classify.update_local_agent_state config ~agent_name (fun agent ->
                { agent with status = Busy; current_task = Some task_id }));
-           emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_status;
+           let started =
+             emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_status
+           in
            let msg =
              Printf.sprintf
                "Task %s is already claimed by you. Task auto-started — begin work now."
                task_id
            in
-           Ok (started_task, msg)
+           Ok ((started_task, msg), [ started ])
          | `Claimed_ok (claimed_task, claimed_status) ->
            (* [write_backlog] stamps version/last_updated at the commit point. *)
            let new_backlog = { backlog with tasks = new_tasks } in
@@ -337,39 +341,42 @@ let claim_task_with_details_r
                  ~agent_name ~task_id ~status:claimed_task.task_status
                  ~module_name:"claim_task_r.claimed_ok")
              config new_backlog;
-           emit_claim_side_effects
-             config
-             ~action:"claim"
-             ~agent_name
-             ~task_id
-             ~from_status:Masc_domain.Todo
-             ~claimed_status
-             ~final_status:claimed_task.task_status
-             ~auto_start
-             ~activity_payload:(`Assoc [ "task_id", `String task_id ])
-             ~log_label:"claim_log"
-             ~log_payload:
-               (`Assoc
-                   [ "type", `String "task_claim"
-                   ; "agent", `String agent_name
-                   ; ( "actor_kind"
-                     , `String
-                         (Workspace_task_classify.task_actor_kind_to_string
-                            Workspace_task_classify.Agent) )
-                   ; "task", `String task_id
-                   ; "ts", `String now
-                   ]);
+           let moves =
+             emit_claim_side_effects
+               config
+               ~action:"claim"
+               ~agent_name
+               ~task_id
+               ~from_status:Masc_domain.Todo
+               ~claimed_status
+               ~final_status:claimed_task.task_status
+               ~auto_start
+               ~activity_payload:(`Assoc [ "task_id", `String task_id ])
+               ~log_label:"claim_log"
+               ~log_payload:
+                 (`Assoc
+                     [ "type", `String "task_claim"
+                     ; "agent", `String agent_name
+                     ; ( "actor_kind"
+                       , `String
+                           (Workspace_task_classify.task_actor_kind_to_string
+                              Workspace_task_classify.Agent) )
+                     ; "task", `String task_id
+                     ; "ts", `String now
+                     ])
+           in
            let base_msg = Printf.sprintf "%s claimed %s" agent_name task_id in
            let claim_msg =
              if auto_start
              then base_msg ^ " Task auto-started — begin work now."
              else base_msg
            in
-           Ok (claimed_task, claim_msg)
+           Ok ((claimed_task, claim_msg), moves)
        with
        | Eio.Cancel.Cancelled _ as e -> raise e
        | e -> Error (Masc_domain.System (Masc_domain.System_error.IoError (Printexc.to_string e)))))
-  |> Workspace_task_verification.flatten_lock_result
+  (* An observer failure is logged where it ran; the committed claim stands. *)
+  |> Result.map fst
 ;;
 
 let claim_task_r config ~agent_name ~task_id ?(auto_start = false) ()

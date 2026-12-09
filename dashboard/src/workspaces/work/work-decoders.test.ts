@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   decodeGatePayload,
-  decodeToolApprovals,
   gateDispositionText,
   gatePhaseLabel,
   toolApprovalTimeoutText,
@@ -186,14 +185,6 @@ describe('Inbox › tool approval timeout', () => {
     expect(toolApprovalTimeout({ askedAt: null, timeoutSec: 300 }, 0)).toEqual({ kind: 'unknown' })
     expect(toolApprovalTimeout({ askedAt, timeoutSec: null }, 0)).toEqual({ kind: 'unknown' })
     expect(toolApprovalTimeoutText({ askedAt: null, timeoutSec: 300 }, 0)).toBe('대기 한도 확인 불가')
-  })
-
-  it('keeps a missing asked_at as null instead of the epoch', () => {
-    const [row] = decodeToolApprovals({
-      pending: [{ keeper: 'k', tool_call_id: 'c1', approval_id: 'a1', tool: 'bash', args: '{}', question: 'q', because: '', timeout_sec: 120 }],
-    })
-    expect(row?.askedAt).toBeNull()
-    expect(row?.timeoutSec).toBe(120)
   })
 })
 

@@ -4,26 +4,21 @@ import { findNodeAtLocation, getNodeValue, parseTree, visit, type ParseError } f
 import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 
 /** Capture the raw input token before the ordinary row decoder reads numbers. */
-export function readApprovalPayloads(text: unknown, source: 'tool_approval' | 'channel_gate'): unknown {
+export function readGatePayload(text: unknown): unknown {
   if (typeof text !== 'string') throw new Error('승인 응답 원문을 읽을 수 없습니다.')
   const errors: ParseError[] = []
   const root = parseTree(text, errors, { disallowComments: true })
   if (!root || errors.length) throw new Error('승인 응답 JSON을 읽을 수 없습니다.')
   const raw: unknown = getNodeValue(root)
-  const group = source === 'tool_approval' ? 'pending' : 'approval_queue'
-  const field = source === 'tool_approval' ? 'args' : 'input'
-  const rows = findNodeAtLocation(root, [group])
+  const rows = findNodeAtLocation(root, ['approval_queue'])
   if (raw && typeof raw === 'object' && rows?.type === 'array') {
-    const values = (raw as Record<string, unknown>)[group]
+    const values = (raw as Record<string, unknown>).approval_queue
     if (Array.isArray(values)) {
       rows.children?.forEach((row, i) => {
         const item = values[i]
-        const input = findNodeAtLocation(row, [field])
+        const input = findNodeAtLocation(row, ['input'])
         if (!input || !item || typeof item !== 'object') return
-        // Tool approval args may already carry the original source as a string.
-        if (source === 'tool_approval' && input.type === 'string') return
-        item[source === 'tool_approval' ? 'args' : 'input_preview'] =
-          text.slice(input.offset, input.offset + input.length)
+        item.input_preview = text.slice(input.offset, input.offset + input.length)
       })
     }
   }

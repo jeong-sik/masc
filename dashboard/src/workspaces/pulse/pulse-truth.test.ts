@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { observedValue } from '../../core/resource-cache'
 import { GoalSourceUnavailableError } from '../../api/dashboard-goals'
-import { decodeApprovals, decodeProviderUsage, mapRelayPulseGoals } from './pulse-data'
+import { decodeProviderUsage, mapRelayPulseGoals, pulseApprovalsOf } from './pulse-data'
 import { buildAttentionQueue, classifySpendStatus, formatApprovalExpiry } from './pulse-model'
 import { quotaWindowStanding, summarizeQuotaWindows } from './pulse-quota'
 import type { PulseProviderUsagePoint, PulseProviderUsageSnapshot } from './types'
@@ -239,14 +239,12 @@ describe('mapRelayPulseGoals', () => {
 })
 
 describe('tool approvals', () => {
-  it('decodes because and timeout_sec, and an empty because as null', () => {
-    const decoded = decodeApprovals({
-      pending: [
-        { keeper: 'k', tool_call_id: 'tc', approval_id: 'ap', tool: 'bash', args: '{}', question: 'Run?', because: 'writes outside sandbox', asked_at: NOW - 30, timeout_sec: 300 },
-        { keeper: 'k', tool_call_id: 'tc2', approval_id: 'ap2', tool: 'bash', args: '{}', question: 'Run?', because: '', asked_at: NOW - 30 },
-      ],
-    })
-    expect(decoded.map((d) => [d.because, d.timeout_sec])).toEqual([['writes outside sandbox', 300], [null, null]])
+  it('keeps because and timeout, and an empty because as null', () => {
+    const decoded = pulseApprovalsOf([
+      { approvalId: 'ap', toolCallId: 'tc', keeper: 'k', tool: 'bash', args: '{}', question: 'Run?', because: 'writes outside sandbox', askedAt: NOW - 30, timeoutSec: 300, revision: 'ap:1' },
+      { approvalId: 'ap2', toolCallId: 'tc2', keeper: 'k', tool: 'bash', args: '{}', question: 'Run?', because: '', askedAt: NOW - 30, timeoutSec: 600, revision: 'ap2:1' },
+    ])
+    expect(decoded.map((d) => [d.because, d.timeout_sec])).toEqual([['writes outside sandbox', 300], [null, 600]])
   })
 
   it('shows why a call was held and when it times out', () => {

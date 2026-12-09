@@ -534,7 +534,6 @@ bindings and lanes.
 | `temperature`, `top-p`, `top-k`, `min-p` | float/int | absent | sampling; `top-k`/`min-p` are validated against the declared capabilities |
 | `reasoning-effort` | `low`\|`medium`\|`high`\|`xhigh`\|`max` | absent | |
 | `reasoning-uncontrolled` | bool | `false` | send no reasoning control, including the enable or disable `thinking-support` would ask for; **cannot** coexist with `reasoning-effort` (load error) |
-| `turn-timeout-s` | non-negative float | absent | per-turn bound; `0` removes the deadline (the spawned client owns it), absent keeps the adapter default. Negative/non-finite is a load error |
 
 ### `[models.<id>.capabilities]`
 
@@ -728,7 +727,6 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `healthcheck` with both `path` and `url`, or another key | one probe target, and a misspelled key must not fall back to the model list |
 | `reasoning-effort` + `reasoning-uncontrolled` together | two contradictory requests |
 | `max-concurrent` ≤ 0, `max-tokens` ≤ 0, non-positive `max-context` | meaningless values are rejected, not downgraded |
-| negative/non-finite `turn-timeout-s` | only absent (adapter default) or ≥ 0 (0 removes the deadline) |
 | `admission-priority-run-limit` on an official-client provider, or with no `max-concurrent` binding | nothing waits in the permit queue it would order |
 | exact-output lane with both slot lists empty, while enabled | nothing to run |
 | `cli_slots` entry of an enabled exact-output lane whose official-client binding declares no `max-concurrent` | `Exact_lane_cli_slot_unservable`, reason `Seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane or for the same runtime listed in `slots` |

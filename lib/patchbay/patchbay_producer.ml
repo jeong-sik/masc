@@ -14,7 +14,6 @@ type t =
       event_id : string;
       task_id : string;
       move : task_move;
-      revision_digest : string;
       actor : string option;
     }
   | Verdict_given of {
@@ -100,14 +99,14 @@ let pointer kind ~id ~revision_digest : FC.payload_ref =
   { kind; id; revision_digest }
 
 let envelope : t -> S.trigger_envelope = function
-  | Task_moved { event_id; task_id; move; revision_digest; actor } ->
+  | Task_moved { event_id; task_id; move; actor } ->
       let source, fact = task_voice move in
       {
         event_id;
         source;
         subject_key = task_id;
         fact;
-        refs = [ pointer FC.Task_ref ~id:task_id ~revision_digest ];
+        refs = [ pointer FC.Task_ref ~id:task_id ~revision_digest:event_id ];
         actor;
       }
   | Verdict_given { event_id; task_id; verification_id; verdict; producer; actor }
@@ -256,7 +255,6 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
             event_id = "w-task";
             task_id = "task-1";
             move;
-            revision_digest = "rev-1";
             actor = Some keeper_name;
           })
       task_moves

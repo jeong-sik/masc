@@ -7,7 +7,7 @@
     [progress K := sha256 (progress K, kind, ref id, content digest)].
 
     The content last counted is kept for each [(Keeper, kind, ref id)], so
-    the same Task content sent again is not counted twice
+    the same Task move read again is not counted twice
     ({!Patchbay_wake_laws.progress_of}). A Board post is always counted and
     never kept: its id is new every time. A Task's entries go when the Task
     ends ({!forget_task}), so what is kept stays bounded by the Tasks still
@@ -18,8 +18,9 @@
 type kind =
   | Task
       (** A Task the Keeper submitted for verification or finished. The
-          content is the transition's [Task_ref.revision_digest], which binds
-          the transition's notes too: changed notes count again. *)
+          content is the move's [Task_ref.revision_digest], which is the
+          move's event id: every submission and every finish counts, and
+          only the same move read again does not. *)
   | Board_post
       (** A Board post the Keeper wrote. The content is the sha256 of the post
           row. The ref id is the post id. *)

@@ -16,6 +16,7 @@
   patchbay_strict_json
   patchbay_progress
   patchbay_wake_guard
+  patchbay_wake_fate
   patchbay_engine)
  (libraries
   yojson

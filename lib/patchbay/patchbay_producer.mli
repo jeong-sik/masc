@@ -30,12 +30,12 @@ type t =
       event_id : string;
       task_id : string;
       move : task_move;
-      revision_digest : string;
-          (** Of the transition: its action and its details without the
-              fields that change on every write. *)
       actor : string option;  (** The agent that moved the Task. *)
     }
-      (** From [domain:tasks], with one [task] pointer. *)
+      (** From [domain:tasks], with one [task] pointer whose revision is
+          [event_id]. Each move is a new revision, so only the same event
+          read again repeats a held value; whether a loop of moves made
+          progress is the loop guard's to judge, as for a Goal. *)
   | Verdict_given of {
       event_id : string;
       task_id : string;

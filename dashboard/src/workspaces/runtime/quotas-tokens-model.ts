@@ -1,6 +1,6 @@
 /**
- * The tokens part of the Quotas overview (RFC
- * runtime-and-infra-screens-lead-with-counts-and-spend D4): each hour's input
+ * The tokens part of the Quotas usage tab (RFC
+ * quotas-says-who-works-what-is-usable-and-when-limits-free D7): each hour's input
  * as cache reads, the rest of the input whose rows reported cache reads, and
  * input it cannot divide; the day's totals; and the runtimes ranked by
  * input. Every function here is pure.

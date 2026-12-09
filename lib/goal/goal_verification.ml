@@ -640,34 +640,30 @@ type reopen_outcome =
   | Proof_unchanged of record option
   | Proof_reset of record
 
-let reopened_proof_payload ~actor completion =
-  `Assoc
-    [ "phase", Goal_phase.to_yojson Goal_phase.Executing
-    ; "actor", `String actor
-    ; "previous_completion", completion_state_to_yojson completion
-    ]
-;;
-
-let reopen_goal ?effects config ~goal_id ~actor ~note =
-  let combined_effects reopened (outcome, archived_completion, phase_changed) : Goal_store.transition_effects =
-    let archive_events =
-      match archived_completion with
-      | None -> []
-      | Some completion ->
-        [ Goal_store.Proof_reopened, reopened_proof_payload ~actor completion ]
-    in
-    let caller_effects =
-      match effects with
-      | None -> { Goal_store.events = [] }
-      | Some make -> make reopened (outcome, phase_changed)
-    in
-    { Goal_store.events = archive_events @ caller_effects.events }
+(* A reopen that moves the phase archives the proof it resets, then records
+   its phase move, in the one Goal write that moves it. A Goal that already
+   executes keeps its proof and adds no row. *)
+let reopen_rows ~actor _reopened (_outcome, archived_completion, phase_changed) =
+  let archive =
+    Option.map
+      (fun completion ->
+        Goal_event_row.Proof_reopened
+          { by = actor; previous_completion = completion_state_to_yojson completion })
+      archived_completion
   in
+  Option.to_list archive
+  @
+  if phase_changed then
+    [ Goal_event_row.Phase_changed
+        (Goal_event_row.Public_action { action = Goal_phase.Public_action.Reopen; by = actor }) ]
+  else []
+
+let reopen_goal config ~goal_id ~actor ~note =
   let* goal, (outcome, _archived_completion, phase_changed) =
     (* The reopen chain is a string [let*]; the store's typed refusal is
        rendered here at its end. *)
     Result.map_error Goal_store.write_error_to_string @@
-    Goal_store.transact_goal ~effects:combined_effects config ~goal_id (fun goal ->
+    Goal_store.transact_goal ~effects:(reopen_rows ~actor) config ~goal_id (fun goal ->
       let* transition = Goal_phase.decide_transition ~phase:goal.Goal_store.phase
           ~action:Goal_phase.Reopen in
       let phase_changed, updated_goal = match transition with

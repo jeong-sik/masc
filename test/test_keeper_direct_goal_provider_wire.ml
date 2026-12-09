@@ -78,7 +78,7 @@ let install_catalog ~sw =
   | Error detail -> fail detail
 
 let create_goal config =
-  match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Inspect both independent results"
+  match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Inspect both independent results"
       ~measure:(Goal_measure_fixture.done_when "2/2") ~procedure:"independently inspected persisted results" () with
   | Ok (goal, _, _) -> goal
   | Error error -> fail (Goal_store.write_error_to_string error)
@@ -108,7 +108,7 @@ let run_case source () =
   let original = prepare config in
   let goal = match source, goal with
     | Revised, Some goal ->
-      (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal.id ~measure:(Goal_measure_fixture.done_when "3/3") () with
+      (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal.id ~measure:(Goal_measure_fixture.done_when "3/3") () with
        | Ok (changed, _, _) -> Some changed
        | Error error -> fail (Goal_store.write_error_to_string error))
     | (Current | Measurement_unavailable | Goal_unavailable | Empty), _ -> goal

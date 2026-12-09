@@ -384,7 +384,7 @@ let test_status_field_no_longer_decodes () =
      the next upsert would overwrite goals.json AND its .last-good mirror with an
      empty state, turning one undecodable row into permanent loss. *)
   (match
-     Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"phase only" ~measure:(Goal_measure_fixture.done_when "1")
+     Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"phase only" ~measure:(Goal_measure_fixture.done_when "1")
        ~procedure:"m" ()
    with
    | Ok _ -> fail "Goal upsert wrote over an undecodable store"
@@ -404,7 +404,7 @@ let test_status_field_no_longer_decodes () =
 let test_serializer_omits_status () =
   with_workspace @@ fun config ->
   match
-    Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"phase only" ~measure:(Goal_measure_fixture.done_when "1")
+    Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"phase only" ~measure:(Goal_measure_fixture.done_when "1")
       ~procedure:"m" ()
   with
   | Error error -> fail (write_error_msg error)
@@ -589,8 +589,7 @@ let test_duplicate_document_members_refuse_writes () =
              (List.assoc_opt "reset_step" fields = Some (`String "repair_field"))
        | _ -> fail "unavailable envelope was not an object");
       let called = ref false and projected = ref false in
-      let effects _ _ : Goal_store.transition_effects =
-        projected := true; { events = [] } in
+      let effects _ _ = projected := true; [] in
       (match Goal_store.transact_goal ~effects config ~goal_id:independent.id
           (fun current -> called := true; Ok ({ current with title = "changed" }, ())) with
        | Error (Goal_store.Store_unavailable
@@ -600,7 +599,7 @@ let test_duplicate_document_members_refuse_writes () =
        | Ok _ -> fail "duplicate document licensed a write");
       check bool "writer callback not entered" false !called;
       check bool "writer effects not projected" false !projected;
-      (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"new goal" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
+      (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"new goal" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
        | Error (Goal_store.Store_unavailable _) -> ()
        | Error other -> fail ("wrong upsert refusal: " ^ write_error_msg other)
        | Ok _ -> fail "duplicate document licensed an upsert");
@@ -731,7 +730,7 @@ let test_out_of_range_priority_row_does_not_decode () =
 (* A goal in [phase], for fixtures. Creation makes Executing goals; the
    phase is then seeded through a Goal transaction. *)
 let upsert_goal_in_phase config ~title phase =
-  match Goal_store.upsert_goal_with_events ~actor:"test" config ~title ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
+  match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
   | Error error -> Error error
   | Ok (goal, _, _) when goal.Goal_store.phase = phase -> Ok goal
   | Ok (goal, _, _) ->
@@ -831,7 +830,7 @@ let test_goal_publication_uses_local_authority backend_kind () =
        fail "backend-only documents changed the local Goal source");
   let generation = Goal_projection_generation.current () in
   let goal, events =
-    match Goal_store.upsert_goal_with_events config ~actor:"local-author"
+    match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "local-author")
             ~title:"Local authority" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with
     | Ok (goal, `created, events) -> goal, events
     | Ok (_, `updated _, _) -> fail "expected local Goal creation"
@@ -859,7 +858,7 @@ let test_goal_publication_uses_local_authority backend_kind () =
 let test_blocked_goal_primary_preserves_publication backend_kind () =
   with_goal_publication_backend backend_kind @@ fun config ->
   let goal =
-    match Goal_store.upsert_goal_with_events config ~actor:"original-author"
+    match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "original-author")
             ~title:"Preserved local Goal" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with
     | Ok (goal, `created, _) -> goal
     | Ok (_, `updated _, _) -> fail "expected initial Goal creation"
@@ -937,7 +936,7 @@ let test_write_state_result_keeps_primary_commit_when_recovery_write_fails
   check_goal_filesystem_alias config
 
 let upsert_exn config ?id ?title ?measure ?procedure ?due_date ?priority () =
-  match Goal_store.upsert_goal_with_events ~actor:"test" config ?id ?title ?measure ?procedure ?due_date ?priority () with
+  match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ?id ?title ?measure ?procedure ?due_date ?priority () with
   | Ok (goal, _, _) -> goal
   | Error error -> fail (write_error_msg error)
 
@@ -954,10 +953,10 @@ let test_out_of_range_priority_write_is_refused () =
   List.iter (fun priority ->
     let attempts =
       [ "an update", (fun () ->
-          Goal_store.upsert_goal_with_events config ~actor:"editor"
+          Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "editor")
             ~id:created.id ~priority ());
         "a creation", (fun () ->
-          Goal_store.upsert_goal_with_events config ~actor:"editor"
+          Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "editor")
             ~title:"Another service" ~measure ~procedure:"p99" ~priority ()) ] in
     List.iter (fun (label, attempt) ->
       (match attempt () with
@@ -984,7 +983,7 @@ let test_out_of_range_priority_write_is_refused () =
 let test_blank_criterion_edits_preserve_store_and_outbox () =
   List.iter (fun phase ->
     with_workspace @@ fun config ->
-    let created = match Goal_store.upsert_goal_with_events config ~actor:"creator"
+    let created = match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "creator")
         ~title:"Measured service" ~measure:(Goal_measure_fixture.done_when "400ms") ~procedure:"p99" () with
       | Ok (goal, `created, _) -> goal
       | Ok (_, `updated _, _) -> fail "expected a creation"
@@ -1000,9 +999,9 @@ let test_blank_criterion_edits_preserve_store_and_outbox () =
     let generation = Goal_projection_generation.current () in
     List.iter (fun blank ->
       let attempts =
-        [ (fun () -> Goal_store.upsert_goal_with_events config ~actor:"editor"
+        [ (fun () -> Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "editor")
               ~id:created.id ~title:blank ());
-          (fun () -> Goal_store.upsert_goal_with_events config ~actor:"editor"
+          (fun () -> Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "editor")
               ~id:created.id ~procedure:blank ()) ] in
       List.iter (fun attempt ->
         (match attempt () with
@@ -1062,7 +1061,7 @@ let test_upsert_refuses_a_due_date_that_is_not_a_calendar_day () =
   List.iter
     (fun raw ->
       match
-        Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Dated" ~measure:(Goal_measure_fixture.done_when "1")
+        Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Dated" ~measure:(Goal_measure_fixture.done_when "1")
           ~procedure:"m" ~due_date:(Goal_store.Set_due_date raw) ()
       with
       | Error (Goal_store.Rejected message) ->
@@ -1103,20 +1102,20 @@ let test_upsert_refuses_a_blank_title_at_creation () =
   in
   (* A whitespace title states nothing, on the id-less path (refused before
      the lock, beside the pre-existing missing-title check) … *)
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"   " ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"   " ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
    | Error (Goal_store.Rejected _) -> ()
    | Error other -> fail ("blank title was not Rejected: " ^ write_error_msg other)
    | Ok _ -> fail "a goal with a blank title was created");
   (* … and an explicit unknown id no longer defaults to "Untitled goal". *)
   rejected_naming "non-blank title"
-    (Goal_store.upsert_goal_with_events ~actor:"test" config ~id:"goal-explicit-no-title" ~measure:(Goal_measure_fixture.done_when "1")
+    (Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:"goal-explicit-no-title" ~measure:(Goal_measure_fixture.done_when "1")
        ~procedure:"m" ());
   (* Blank or whitespace-padded Goal IDs are refused so Goal store rows and
      trimmed goal_task_links keys cannot diverge (#39964). *)
   List.iter
     (fun bad_id ->
        match
-         Goal_store.upsert_goal_with_events ~actor:"test" config ~id:bad_id ~title:"Padded id" ~measure:(Goal_measure_fixture.done_when "1")
+         Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:bad_id ~title:"Padded id" ~measure:(Goal_measure_fixture.done_when "1")
            ~procedure:"m" ()
        with
        | Error (Goal_store.Rejected _) -> ()
@@ -1142,7 +1141,7 @@ let test_upsert_keeps_the_stored_due_date_when_the_new_one_is_refused () =
       ~due_date:(Goal_store.Set_due_date "2026-09-23") ()
   in
   let before = available config in
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal.id ~due_date:(Goal_store.Set_due_date "TBD") () with
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal.id ~due_date:(Goal_store.Set_due_date "TBD") () with
    | Error (Goal_store.Rejected _) -> ()
    | Error other -> fail ("TBD refused as " ^ write_error_msg other)
    | Ok _ -> fail "an update to TBD was accepted");
@@ -1163,7 +1162,7 @@ let test_upsert_returns_the_row_as_it_was_before_an_update () =
       ~due_date:(Goal_store.Set_due_date "2026-09-23") ~priority:2 ()
   in
   match
-    Goal_store.upsert_goal_with_events ~actor:"test" config ~id:created.id ~due_date:(Goal_store.Set_due_date "2026-10-15") ~priority:5 ()
+    Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:created.id ~due_date:(Goal_store.Set_due_date "2026-10-15") ~priority:5 ()
   with
   | Ok (updated, `updated previous, _) ->
     check (option string) "the due date it held" (Some "2026-09-23") previous.due_date;
@@ -1232,15 +1231,14 @@ let test_duplicate_identity_refuses_goal_writers () =
     | Ok _ -> fail (label ^ ": duplicate Goal was accepted") in
   let entered = ref false in
   let projected = ref false in
-  let effects _ _ : Goal_store.transition_effects =
-    projected := true; { events = [] } in
+  let effects _ _ = projected := true; [] in
   expect_ambiguous "no-op transaction rejects duplicate" (Goal_store.transact_goal ~effects config ~goal_id:first.id
     (fun goal -> entered := true; Ok (goal, ())));
   expect_ambiguous "changing transaction rejects duplicate" (Goal_store.transact_goal ~effects config ~goal_id:first.id
     (fun goal -> entered := true; Ok ({ goal with phase = Goal_phase.Dropped }, ())));
   check bool "transaction callbacks not entered" false !entered;
   check bool "transaction effects not projected" false !projected;
-  expect_ambiguous "audited upsert rejects duplicate" (Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:first.id ~priority:1 ());
+  expect_ambiguous "audited upsert rejects duplicate" (Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id:first.id ~priority:1 ());
   (match Goal_verification.bind_review config ~goal_id:first.id with
    | Error (Goal_verification.Binding_unavailable _) -> ()
    | Error (Goal_verification.No_current_review _) -> fail "ambiguous binding was called ended"
@@ -1252,7 +1250,7 @@ let test_duplicate_identity_refuses_goal_writers () =
     | Error (Goal_store.Rejected _) -> unchanged ()
     | Error error -> fail ("identity replacement returned wrong error: " ^ write_error_msg error)
     | Ok _ -> fail "transaction replaced Goal identity") [first.id; "missing-goal"];
-  let events = match Goal_store.upsert_goal_with_events config ~actor:"tester" ~id:other.id ~priority:1 () with
+  let events = match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester") ~id:other.id ~priority:1 () with
     | Ok (_, `updated _, events) -> events
     | Ok (_, `created, _) -> fail "independent Goal was recreated"
     | Error error -> fail (write_error_msg error) in
@@ -1494,7 +1492,7 @@ let fifo_primary_case dir =
     | u -> fail ("expected an unreadable FIFO: " ^ Goal_store.unavailable_to_string u)
   in
   expect_unavailable ();
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"new" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"count" () with
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"new" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"count" () with
    | Error (Goal_store.Store_unavailable _) -> ()
    | Error error -> fail (write_error_msg error)
    | Ok _ -> fail "upsert accepted a FIFO primary");
@@ -1536,7 +1534,7 @@ let fifo_mirror_link_case dir =
        mirror = Goal_store.Mirror_nonregular Goal_store.Nonregular_fifo;
        reset_step = Goal_store.Inspect_path; _ } -> ()
    | u -> fail ("expected FIFO mirror inspection: " ^ Goal_store.unavailable_to_string u));
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"new" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"count" () with
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"new" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"count" () with
    | Error (Goal_store.Store_unavailable _) -> ()
    | Error error -> fail (write_error_msg error)
    | Ok _ -> fail "upsert accepted a FIFO mirror");
@@ -1639,7 +1637,7 @@ let test_dangling_primary_is_not_uninitialized () =
    | { reason = Goal_store.Unreadable Unix.ENOENT; mirror = Goal_store.Mirror_absent;
        reset_step = Goal_store.Inspect_path; _ } -> ()
    | u -> fail ("expected unreadable dangling primary: " ^ Goal_store.unavailable_to_string u));
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"new" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"count" () with
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"new" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"count" () with
    | Error (Goal_store.Store_unavailable _) -> ()
    | Error error -> fail (write_error_msg error)
    | Ok _ -> fail "upsert replaced a dangling primary link");
@@ -1655,7 +1653,7 @@ let test_dangling_mirror_is_evidence_of_prior_store () =
    | { reason = Goal_store.Missing_after_init;
        mirror = Goal_store.Mirror_unreadable Unix.ENOENT; reset_step = Goal_store.Inspect_path; _ } -> ()
    | u -> fail ("expected unreadable dangling mirror: " ^ Goal_store.unavailable_to_string u));
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"new" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"count" () with
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"new" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"count" () with
    | Error (Goal_store.Store_unavailable _) -> ()
    | Error error -> fail (write_error_msg error)
    | Ok _ -> fail "upsert treated a dangling mirror as an absent store");
@@ -1678,7 +1676,7 @@ let test_store_root_symlink_paths () =
        | Goal_store.Uninitialized -> ()
        | Goal_store.Available _ -> fail "new linked workspace was already initialized"
        | Goal_store.Unavailable u -> fail (Goal_store.unavailable_to_string u));
-      (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"linked root" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"count" () with
+      (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"linked root" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"count" () with
        | Ok _ -> () | Error error -> fail (write_error_msg error));
       check_goal_file_link root (Filename.basename saved);
       ignore (available config)))
@@ -1976,7 +1974,7 @@ let test_writers_refuse_unavailable_and_keep_bytes () =
         { reason = Goal_store.Schema_rejected { field = "criterion_revision"; _ }; _ } -> ()
     | other -> fail (label ^ ": refusal was not Store_unavailable: " ^ write_error_msg other)
   in
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"new" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"new" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
    | Ok _ -> fail "upsert wrote over an unavailable store"
    | Error error -> refused "upsert_goal_with_events" error);
   unchanged "upsert_goal_with_events";
@@ -2051,7 +2049,7 @@ let test_first_write_creates_the_store () =
   with_workspace @@ fun config ->
   let primary = Goal_store.goals_path config in
   (* A refused create commits nothing, so the source stays Uninitialized. *)
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"no condition" () with
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"no condition" () with
    | Error (Goal_store.Rejected _) -> ()
    | Error other -> fail ("B1 refusal was not Rejected: " ^ write_error_msg other)
    | Ok _ -> fail "a goal without a success condition was created");
@@ -2071,7 +2069,7 @@ let test_first_write_creates_the_store () =
    | Error (Goal_store.Goal_lock_failed error) -> fail (Masc_domain.masc_error_to_string error)
    | Ok () -> fail "uninitialized store admitted a goal reference");
   check bool "refused writers created no goals.json" false (Sys.file_exists primary);
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"first" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"first" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
    | Ok (_, `created, _) -> ()
    | Ok (_, `updated _, _) -> fail "first write reported an update"
    | Error error -> fail (write_error_msg error));
@@ -2093,9 +2091,9 @@ let test_refused_audited_upserts_preserve_store_and_outbox () =
     | Error error -> fail (write_error_msg error)
     | Ok _ -> fail "an invalid audited upsert was accepted" in
   let attempts =
-    [ (fun () -> Goal_store.upsert_goal_with_events config ~actor:"rejected"
+    [ (fun () -> Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "rejected")
           ~id:"unknown-goal" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" ());
-      (fun () -> Goal_store.upsert_goal_with_events config ~actor:"rejected"
+      (fun () -> Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "rejected")
           ~title:"No condition" ()) ] in
   List.iter (fun attempt ->
     refused (attempt ());
@@ -2106,7 +2104,7 @@ let test_refused_audited_upserts_preserve_store_and_outbox () =
     List.iter (fun path ->
       check bool "refused creation writes no store, mirror or ledger" false
         (Sys.file_exists path)) [primary; mirror; ledger]) attempts;
-  let goal = match Goal_store.upsert_goal_with_events config ~actor:"creator"
+  let goal = match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "creator")
       ~title:"Keep attribution" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m" () with
     | Ok (goal, `created, _) -> goal
     | Ok (_, `updated _, _) -> fail "expected the first accepted creation"
@@ -2116,7 +2114,7 @@ let test_refused_audited_upserts_preserve_store_and_outbox () =
   let primary_bytes = Fs_compat.load_file primary in
   let mirror_bytes = Fs_compat.load_file mirror in
   let invalid_update () =
-    Goal_store.upsert_goal_with_events config ~actor:"rejected"
+    Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "rejected")
       ~id:goal.id ~due_date:(Goal_store.Set_due_date "TBD") () in
   List.iter (fun attempt ->
     refused (attempt ());
@@ -2129,7 +2127,7 @@ let test_refused_audited_upserts_preserve_store_and_outbox () =
 
 let test_identical_audited_upsert_still_commits () =
   with_workspace ~now:calendar_fixture_now @@ fun config ->
-  let created = match Goal_store.upsert_goal_with_events config ~actor:"creator"
+  let created = match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "creator")
       ~title:"Confirmed criterion" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m"
       ~due_date:(Goal_store.Set_due_date "2026-09-23") ~priority:2 () with
     | Ok (goal, `created, _) -> goal
@@ -2143,9 +2141,9 @@ let test_identical_audited_upsert_still_commits () =
   let event_ids events =
     List.map (fun (event : Goal_store.pending_event) -> event.event_id) events in
   let attempts =
-    [ (fun () -> Goal_store.upsert_goal_with_events config ~actor:"editor"
+    [ (fun () -> Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "editor")
           ~id:created.id ());
-      (fun () -> Goal_store.upsert_goal_with_events config ~actor:"editor"
+      (fun () -> Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "editor")
           ~id:created.id ~title:"Confirmed criterion" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"m"
           ~due_date:(Goal_store.Set_due_date "2026-09-23") ~priority:2 ()) ] in
   List.iter (fun attempt ->
@@ -2180,7 +2178,7 @@ let test_audit_outbox_retains_creation_and_deduplicates_retry () =
   with_workspace @@ fun config ->
   let path = Filename.concat (Filename.dirname (Goal_store.goals_path config)) "goal_events.jsonl" in
   Unix.mkdir path 0o700;
-  let goal, events = match Goal_store.upsert_goal_with_events config ~actor:"original-creator"
+  let goal, events = match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "original-creator")
       ~title:"durable attribution" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with
     | Ok (goal, `created, events) -> goal, events
     | Ok _ -> fail "expected a creation"
@@ -2192,7 +2190,7 @@ let test_audit_outbox_retains_creation_and_deduplicates_retry () =
   check int "failed append keeps the intent" 1 (List.length retained.pending_events);
   let event = List.hd retained.pending_events in
   check string "creator survives a disk reload" "original-creator"
-    Yojson.Safe.Util.(event.payload |> member "actor" |> to_string);
+    Yojson.Safe.Util.(event.payload |> member "actor" |> member "id" |> to_string);
   check string "pending snapshot belongs to committed Goal" goal.id event.goal_id;
   check int "revision is assigned by the Goal commit" retained.version event.store_revision;
   check int "strict snapshot reader receives that same committed witness" retained.version
@@ -2244,7 +2242,7 @@ let test_audit_outbox_preserves_malformed_complete_rows () =
     Fun.protect ~finally:(fun () -> close_out channel)
       (fun () -> output_string channel contents) in
   write prefix;
-  let events = match Goal_store.upsert_goal_with_events config ~actor:"creator"
+  let events = match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "creator")
       ~title:"audit continues" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with
     | Ok (_, _, events) -> events
     | Error error -> fail (write_error_msg error) in
@@ -2312,7 +2310,7 @@ let test_audit_ledger_writes_after_a_torn_tail () =
     (complete ^ Yojson.Safe.to_string phase ^ "\n") (Fs_compat.load_file path);
   let before_delivery = Fs_compat.load_file path in
   write (before_delivery ^ fragment);
-  let events = match Goal_store.upsert_goal_with_events config ~actor:"creator"
+  let events = match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "creator")
       ~title:"delivery after a torn tail" ~measure:(Goal_measure_fixture.done_when "1")
       ~procedure:"proof" () with
     | Ok (_, _, events) -> events
@@ -2338,7 +2336,7 @@ let test_pending_phase_precedes_drop_and_survives_retry () =
   let state = available config in
   Goal_store.write_state config
     { state with goals = [{ goal with phase = Goal_phase.Verifying }] };
-  let events = match Goal_store.upsert_goal_with_events config ~actor:"editor"
+  let events = match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "editor")
       ~id:goal.id ~measure:(Goal_measure_fixture.done_when "2") () with
     | Ok (updated, _, events) ->
         check bool "criterion edit returns to execution" true
@@ -2392,7 +2390,7 @@ let test_pending_phase_precedes_drop_and_survives_retry () =
 
 let test_audit_intents_survive_other_goal_mutations () =
   with_workspace @@ fun config ->
-  let goal, initial = match Goal_store.upsert_goal_with_events config ~actor:"creator"
+  let goal, initial = match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "creator")
       ~title:"retained" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with
     | Ok (goal, _, events) -> goal, events
     | Error error -> fail (write_error_msg error) in

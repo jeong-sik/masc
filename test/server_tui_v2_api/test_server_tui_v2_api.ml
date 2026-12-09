@@ -2907,8 +2907,9 @@ goals = []
     in
     let goal_id =
       match
-        Goal_store.upsert_goal_with_events config ~actor:"operator" ~title:"Ship it"
-          ~priority:1 ~measure:(Goal_measure.done_when ~condition) ~procedure:"check" ()
+        Goal_store.upsert_goal_with_events config
+          ~actor:(Goal_event_row.Person "operator") ~title:"Ship it" ~priority:1
+          ~measure:(Goal_measure.done_when ~condition) ~procedure:"check" ()
       with
       | Ok (goal, _, _) -> goal.Goal_store.id
       | Error _ -> Alcotest.fail "upsert_goal_with_events failed"
@@ -3883,7 +3884,7 @@ let test_track_a_task_goal_link_and_strict_claim () =
       match
         Goal_store.upsert_goal_with_events
           config
-          ~actor:"operator"
+          ~actor:(Goal_event_row.Person "operator")
           ~title
           ~priority:1
           ~measure:(Goal_measure.done_when ~condition)

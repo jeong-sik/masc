@@ -22,7 +22,13 @@ type criterion = Criterion of {
   procedure : string;
 }
 
-type event_kind = Created | Updated | Phase | Edited | Proof_reopened
+type event_kind =
+  | Created
+  | Updated
+  | Phase
+  | Edited
+  | Proof_reopened
+  | Criterion_reviewed
 
 type pending_event = {
   event_id : string;
@@ -49,6 +55,9 @@ val criterion_of_yojson : Yojson.Safe.t -> (criterion, string) result
 
 val event_kind_to_string : event_kind -> string
 val pending_event_to_yojson : pending_event -> Yojson.Safe.t
+val goal_fields : goal -> (string * Yojson.Safe.t) list
+(** The members of {!goal_to_yojson}, in order. *)
+
 val goal_to_yojson : goal -> Yojson.Safe.t
 
 val state_to_yojson : state -> Yojson.Safe.t

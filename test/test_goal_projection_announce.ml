@@ -113,7 +113,7 @@ let test_every_source_announces_after_dropping_planning () =
   let before_goals = read_snapshot full_query |> member "goals" |> to_list in
   check int "initial planning cache holds 0 goals" 0 (List.length before_goals);
   let goal, _, _ =
-    match Goal_store.upsert_goal_with_events config ~actor:"dashboard"
+    match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "dashboard")
             ~title:"Announced Goal" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"goals" () with
     | Ok result -> result
     | Error error -> fail (Goal_store.write_error_to_string error)

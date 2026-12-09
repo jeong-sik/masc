@@ -965,7 +965,7 @@ let strip_criterion_revision path =
    line that starts with the counted literal. Two cycles, two of each. *)
 let test_skipped_scan_records_one_row_and_one_warn_per_cycle () =
   with_workspace @@ fun config ->
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Rows without criterion_revision"
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Rows without criterion_revision"
       ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"cases" () with
    | Ok _ -> () | Error error -> fail (Goal_store.write_error_to_string error));
   let path = Goal_store.goals_path config in
@@ -1017,7 +1017,7 @@ let test_healthy_store_scan_records_no_skipped_row () =
 
 let test_scan_preserves_source_failure () =
   with_workspace @@ fun config ->
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Review source"
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Review source"
       ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"cases" () with
    | Ok _ -> () | Error error -> fail (Goal_store.write_error_to_string error));
   let path = Goal_store.goals_path config in
@@ -1309,7 +1309,7 @@ let test_a_clean_scan_replaces_the_unreconciled_list () =
      check bool "the server row names the re-arm step" true
        (List.assoc_opt "step" fields = Some (`String "rearm_proof"))
    | _ -> fail "the stuck goal is not marked on the server's planning row");
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "4") () with
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal_id ~measure:(Goal_measure_fixture.done_when "4") () with
    | Ok _ -> ()
    | Error e -> fail (Goal_store.write_error_to_string e));
   (* The edit takes the request back to Executing; submitting again puts the
@@ -1539,7 +1539,7 @@ let retain_daemon_original config store ~title ~priority =
   let module Worker = Goal_verifier_worker in
   let ctx = workspace_ctx config in
   let goal_id = create_goal ctx title in
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal_id ~priority () with
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal_id ~priority () with
    | Ok _ -> () | Error error -> fail (Goal_store.write_error_to_string error));
   ignore (must_succeed "request daemon verification" (transition ctx goal_id "request_complete"));
   let authority = match Verification_authority_tools.create_goal_review ~config ~goal_id with

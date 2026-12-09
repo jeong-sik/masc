@@ -2562,7 +2562,7 @@ let test_a_verification_ledger_write_reaches_the_goal_observer () =
     (fun () ->
       ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
       let goal, _, _ =
-        match Goal_store.upsert_goal_with_events config ~actor:"dashboard"
+        match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "dashboard")
                 ~title:"Ledger Goal" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"goals" () with
         | Ok result -> result
         | Error error -> fail (Goal_store.write_error_to_string error)
@@ -2609,7 +2609,7 @@ let test_goal_source_failure_is_not_empty () =
   in
   check int "fresh store is empty on Query.goals" 0
     (query_goals () |> member "goals" |> to_list |> List.length);
-  (match Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Source availability"
+  (match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Source availability"
       ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"visible goals" () with
    | Ok _ -> () | Error error -> fail (Goal_store.write_error_to_string error));
   let primary = Goal_store.goals_path config in
@@ -2674,7 +2674,7 @@ let test_goal_link_source_failure_preserves_unrelated_planning () =
   ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
   let get_ok = function Ok value -> value | Error detail -> fail detail in
   let goal, _, _ = get_ok (Result.map_error Goal_store.write_error_to_string
-      (Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Linked source"
+      (Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Linked source"
          ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"tasks" ())) in
   let created = match Workspace.add_task_with_result ~goal_id:goal.id config
       ~title:"Linked task" ~priority:3 ~description:"evidence" with
@@ -2738,7 +2738,7 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
   ignore (Lib.Workspace.init config ~agent_name:(Some "dashboard"));
   let get_ok = function Ok value -> value | Error detail -> fail detail in
   let goal, _, _ = get_ok (Result.map_error Goal_store.write_error_to_string
-      (Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Measured dashboard Goal"
+      (Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Measured dashboard Goal"
          ~measure:(Goal_measure_fixture.done_when "10") ~procedure:"passing cases" ())) in
   let goal_id = goal.Goal_store.id in
   let open Yojson.Safe.Util in
@@ -2840,7 +2840,7 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
   check bool "duration from proof through confirmation observed" true
     ((confirmed |> member "proofToConfirmationSeconds" |> to_number) >= 0.);
   ignore (get_ok (Result.map_error Goal_store.write_error_to_string
-    (Goal_store.upsert_goal_with_events ~actor:"test" config ~id:goal_id
+    (Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~id:goal_id
        ~title:"Measured dashboard Goal" ~measure:(Goal_measure_fixture.done_when "20") ())));
   let stale = check_surfaces ~phase:"EXECUTING" ~proof_state:"GoalStaleCriterion" in
   let historical = stale |> member "completion" |> member "historicalCompletion" in

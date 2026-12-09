@@ -1,0 +1,109 @@
+(** Rows of the Goal event ledger ([goal_events.jsonl]).
+
+    A Goal write names the rows it adds with these values, and this module is
+    the one place that spells a row's payload. A phase row reads on its own:
+    it carries the phase the Goal moved to, the phase it left, the criterion
+    revision, the actor with its kind, and the cause. The store fills the two
+    phases and the revision from the commit, so a row cannot disagree with
+    the Goal it describes. *)
+
+(** Who asked for a lifecycle action or edited a criterion. The entry point
+    decides it from the credential the call came with: its role, its
+    principal, and whether a Keeper meta file names its owner. *)
+type caller =
+  | Person of string
+      (** A credential of a human principal that no Keeper owns: the
+          dashboard, the TUI, or an MCP client. *)
+  | Keeper of string
+      (** A Keeper's own turn, or a Worker credential whose owner a Keeper
+          meta file names. *)
+  | Service of string
+      (** A credential of a service principal that no Keeper owns. Only an
+          entry point that knows the authenticated principal can tell; an
+          MCP call whose transport passes no authenticated caller reads its
+          principal as a person. *)
+
+type proof_outcome =
+  | Proven
+  | Refuted of { reason : string }
+
+(** Why the phase moved. Each cause names its own actor, so a verdict can
+    only come from a verification run (its id) and a confirmation only from
+    a person (the operator). A row writes the actor as
+    [{"kind": "person" | "keeper" | "service" | "verification_run", "id": …}]
+    and the cause as the action name ({!Goal_phase.action_to_string}) or
+    ["criterion_edit"]. A criterion review row names its request with the
+    kind ["criterion_review"]. *)
+type cause =
+  | Public_action of { action : Goal_phase.Public_action.t; by : caller }
+  | Criterion_edit of { by : caller }
+  | Proof_recorded of
+      { verification_run_id : string
+      ; request_id : string
+      ; criterion : Goal_document.criterion
+      ; evidence : string
+      ; recorded_at : string
+      ; outcome : proof_outcome
+      }
+  | Completion_confirmed of
+      { operator_id : string
+      ; request_id : string
+      ; verification_run_id : string
+      }
+
+(** How a criterion review ended when its judgment was published. *)
+type criterion_verdict =
+  | Viable of { reason : string }
+  | Needs_revision of { reason : string }
+  | Deferred
+      (** The reviewer gave no reasoned verdict. *)
+  | Superseded
+      (** The criterion changed before the judgment was published. *)
+
+(** A row a Goal transaction adds. *)
+type t =
+  | Phase_changed of cause
+  | Proof_reopened of { by : caller; previous_completion : Yojson.Safe.t }
+      (** The proof a reopen archived, as the verification ledger encodes
+          it. It precedes the reopen's phase row. *)
+  | Criterion_reviewed of
+      { request_id : string
+      ; criterion_revision : string
+      ; verdict : criterion_verdict
+      }
+      (** The row also names the Goal's phase at the commit, so a reader
+          knows the revision the review left without reading goals.json. *)
+
+val phase_changed :
+  previous:Goal_document.goal -> Goal_document.goal -> cause ->
+  (Goal_document.event_kind * Yojson.Safe.t) option
+(** The phase row of a commit that moved [previous] to the goal, or [None]
+    when both share a phase: nothing moved. *)
+
+val encode :
+  previous:Goal_document.goal ->
+  Goal_document.goal ->
+  t ->
+  (Goal_document.event_kind * Yojson.Safe.t, string) result
+(** The event kind and payload of a row added by the commit that moved
+    [previous] to the goal. A [Phase_changed] row is refused when both share
+    a phase ({!phase_changed} is [None]): it would record a move that did not
+    happen. *)
+
+(** {1 Upsert rows}
+
+    The store writes these itself when it creates or updates a Goal. *)
+
+val created :
+  by:caller -> store_version:int -> Goal_document.goal ->
+  Goal_document.event_kind * Yojson.Safe.t
+
+val updated :
+  by:caller -> store_version:int -> Goal_document.goal ->
+  Goal_document.event_kind * Yojson.Safe.t
+
+val edited :
+  by:caller -> previous:Goal_document.goal -> Goal_document.goal ->
+  (Goal_document.event_kind * Yojson.Safe.t) option
+(** The due date and priority the update changed, or [None] when it changed
+    neither. *)

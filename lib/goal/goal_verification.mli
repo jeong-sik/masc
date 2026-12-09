@@ -140,18 +140,18 @@ type reopen_outcome =
   | Proof_reset of record
 
 val reopen_goal :
-  ?effects:(Goal_store.goal -> reopen_outcome * bool -> Goal_store.transition_effects) ->
-  Workspace_utils.config -> goal_id:string -> actor:string -> note:string option ->
+  Workspace_utils.config -> goal_id:string -> actor:Goal_event_row.caller -> note:string option ->
   (Goal_store.goal * reopen_outcome * bool, string) result
 (** Re-evaluates Reopen under the Goal lock, resets proof under the
-    verification ledger lock, then writes the phase (queueing
-    [goal_proof_reopened] in the Goal outbox ahead of any [effects] events
-    in that single store revision) before releasing the Goal lock. The bool
-    reports an actual phase change.
-    Already-Executing preserves every existing proof and pending request. Call outside an existing Goal transaction. Verification reset followed by later Goal persistence failure may leave the proof idle; this is serialized across the two stores, not a cross-file atomic filesystem write.
-
-    [effects] goes to {!Goal_store.transact_goal}: it runs only when the phase
-    is written, and its events commit in that same write. *)
+    verification ledger lock, then writes the phase before releasing the
+    Goal lock. That single store revision queues [goal_proof_reopened] for
+    the reset proof, then the reopen's [goal_phase] row naming [actor], in
+    the Goal outbox. The bool reports an actual phase change.
+    Already-Executing preserves every existing proof and pending request and
+    queues no row. Call outside an existing Goal transaction. Verification
+    reset followed by later Goal persistence failure may leave the proof
+    idle; this is serialized across the two stores, not a cross-file atomic
+    filesystem write. *)
 
 val mark_proof_pending :
   ?submitted_evidence:Workspace_verification_store.submitted_evidence_item list ->

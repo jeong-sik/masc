@@ -699,7 +699,7 @@ let test_goal_reads_follow_task_commits () =
   with_gateway ~make_routes:production (fun ~player ~reader client ->
     let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
     let config = Masc.Mcp_server.workspace_config state in
-    let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:"test" config
+    let goal, _, _ = match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config
         ~title:"Linked Task" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"read the Task" () with
       | Ok result -> result | Error error -> fail (Goal_store.write_error_to_string error) in
     let task = match Masc.Workspace.add_task_with_result config ~goal_id:goal.id

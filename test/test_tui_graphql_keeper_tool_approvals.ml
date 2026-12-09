@@ -37,6 +37,24 @@ let contains_substring ~needle haystack =
   in
   nlen = 0 || loop 0
 
+(* A selected field name counts only as a whole name: "keeper" and "tool"
+   are substrings of "keeperToolApprovals" and "toolCallId", so a substring
+   test finds them whether or not the field is selected. *)
+let is_name_char = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
+  | _ -> false
+
+let contains_name ~name text =
+  let n = String.length name and len = String.length text in
+  let rec at i =
+    i + n <= len
+    && ((String.equal (String.sub text i n) name
+         && (i = 0 || not (is_name_char text.[i - 1]))
+         && (i + n = len || not (is_name_char text.[i + n])))
+        || at (i + 1))
+  in
+  n > 0 && at 0
+
 let read_first_existing candidates =
   match List.find_opt Sys.file_exists candidates with
   | Some path -> In_channel.with_open_bin path In_channel.input_all
@@ -64,10 +82,10 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
     (fun tok ->
       Alcotest.(check bool)
         ("atd mentions " ^ tok) true
-        (contains_substring ~needle:tok atd);
+        (contains_name ~name:tok atd);
       Alcotest.(check bool)
         ("generated query selects " ^ tok) true
-        (contains_substring ~needle:tok Approvals_query.query))
+        (contains_name ~name:tok Approvals_query.query))
     [ "keeperToolApprovals"
     ; "approvalId"
     ; "toolCallId"
@@ -179,7 +197,8 @@ let test_live_graphql_roundtrip_via_atdgen () =
   Alcotest.(check (option string))
     "because" (Some "fs tools change something outside this turn") one.because;
   Alcotest.(check bool) "asked_at is a real time" true (one.asked_at > 0.0);
-  Alcotest.(check bool) "timeout is carried" true (one.timeout_sec > 0.0);
+  Alcotest.(check (float 0.0))
+    "the registered timeout is carried, not askedAt" 5.0 one.timeout_sec;
   Alcotest.(check (option string))
     "a blank because decodes as none" None (by_id "ap-2").because;
   let only_one =
@@ -238,7 +257,10 @@ let check_rejected label json =
 
 let test_a_malformed_answer_is_rejected () =
   (match Wire_work.decode_tool_approvals (answer ()) with
-   | Ok [ row ] -> Alcotest.(check string) "baseline row decodes" "ap-1" row.approval_id
+   | Ok [ row ] ->
+       Alcotest.(check string) "baseline row decodes" "ap-1" row.approval_id;
+       Alcotest.(check (float 0.0)) "askedAt" 1795252000.0 row.asked_at;
+       Alcotest.(check (float 0.0)) "timeoutSec" 60.0 row.timeout_sec
    | Ok rows -> Alcotest.failf "baseline: expected one row, got %d" (List.length rows)
    | Error msg -> Alcotest.failf "baseline: %s" msg);
   check_rejected "blank approvalId" (answer ~approval_id:"  " ());

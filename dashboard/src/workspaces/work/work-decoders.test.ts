@@ -27,7 +27,7 @@ const relayCoreGoal: RelayGoalFullShape = {
   lastReviewNote: null,
   createdAt: '2026-11-26T00:00:00Z',
   updatedAt: '2026-11-26T00:00:00Z',
-  criterionReview: { state: 'UNCHECKED', reason: null, detail: null },
+  criterionReview: { __typename: 'GoalCriterionReviewUnchecked', unchecked: true },
   verification: {
     __typename: 'GoalVerificationRecord',
     completion: { __typename: 'GoalCompletionIdle', idle: true },

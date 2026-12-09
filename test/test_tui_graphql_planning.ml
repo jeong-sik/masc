@@ -105,7 +105,8 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
     ; "createdAt"
     ; "updatedAt"
     ; "criterionReview"
-    ; "state"
+    ; "GoalCriterionReviewUnchecked"
+    ; "GoalCriterionReviewViable"
     ; "reason"
     ; "detail"
     ; "taskBacklog"
@@ -315,11 +316,8 @@ let test_atdgen_denormalize_roundtrip () =
       created_at = "2026-11-20T00:00:00Z";
       updated_at = "2026-11-20T00:00:00Z";
       criterion_review =
-        {
-          Planning_t.state = Planning_t.UNCHECKED;
-          reason = None;
-          detail = None;
-        };
+        Planning_t.GoalCriterionReviewUnchecked
+          { Planning_t.unchecked = true };
     }
   in
   let executing =

@@ -78,7 +78,7 @@ let test_every_source_announces_after_dropping_planning () =
             goals {
               goalId
               title
-              criterionReview { state }
+              criterionReview { __typename }
               verification {
                 __typename
                 ... on GoalVerificationRecord {
@@ -99,7 +99,7 @@ let test_every_source_announces_after_dropping_planning () =
             goals {
               goalId
               title
-              criterionReview { state }
+              criterionReview { __typename }
             }
             taskBacklog { todo claimed inProgress awaitingVerification done cancelled }
           }
@@ -128,8 +128,8 @@ let test_every_source_announces_after_dropping_planning () =
   check string "Work retains goalId" goal.id (work_goal |> member "goalId" |> to_string);
   check string "Work retains title" goal.title (work_goal |> member "title" |> to_string);
   check bool "Work carries the same criterion state" true
-    (member "state" (member "criterionReview" full_goal)
-     = member "state" (member "criterionReview" work_goal));
+    (member "__typename" (member "criterionReview" full_goal)
+     = member "__typename" (member "criterionReview" work_goal));
   check bool "Work carries the same Task counts" true
     (member "taskBacklog" full = member "taskBacklog" work);
   check bool "the full query carries verification" true

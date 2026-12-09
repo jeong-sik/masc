@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<3c46836c85ff5cf944417d5922f6564a>>
+ * @generated SignedSource<<e1cf2309d2e955e08eca4baf0ecba391>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,6 @@
 // @ts-nocheck
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
-export type GoalCriterionReviewState = "DEFERRED" | "DISPATCHING" | "EXECUTION_UNKNOWN" | "JUDGMENT_PENDING" | "NEEDS_REVISION" | "PENDING" | "SUPERSEDED" | "UNAVAILABLE" | "UNCHECKED" | "VIABLE" | "%future added value";
 export type GoalMeasureDirection = "AT_LEAST" | "AT_MOST" | "%future added value";
 export type GoalPhaseKind = "AWAITING_CONFIRMATION" | "BLOCKED" | "COMPLETED" | "DROPPED" | "EXECUTING" | "PAUSED" | "VERIFYING" | "%future added value";
 export type GoalResumablePhase = "AWAITING_CONFIRMATION" | "EXECUTING" | "VERIFYING" | "%future added value";
@@ -16,9 +15,39 @@ import { FragmentRefs } from "relay-runtime";
 export type GoalsTabCoreGoal_goal$data = {
   readonly createdAt: string;
   readonly criterionReview: {
+    readonly __typename: "GoalCriterionReviewDeferred";
     readonly detail: string | null | undefined;
-    readonly reason: string | null | undefined;
-    readonly state: GoalCriterionReviewState;
+  } | {
+    readonly __typename: "GoalCriterionReviewDispatching";
+    readonly dispatching: boolean;
+  } | {
+    readonly __typename: "GoalCriterionReviewExecutionUnknown";
+    readonly detail: string | null | undefined;
+  } | {
+    readonly __typename: "GoalCriterionReviewJudgmentPending";
+    readonly judgmentPending: boolean;
+  } | {
+    readonly __typename: "GoalCriterionReviewNeedsRevision";
+    readonly reason: string;
+  } | {
+    readonly __typename: "GoalCriterionReviewPending";
+    readonly detail: string | null | undefined;
+  } | {
+    readonly __typename: "GoalCriterionReviewSuperseded";
+    readonly superseded: boolean;
+  } | {
+    readonly __typename: "GoalCriterionReviewUnavailable";
+    readonly detail: string | null | undefined;
+  } | {
+    readonly __typename: "GoalCriterionReviewUnchecked";
+    readonly unchecked: boolean;
+  } | {
+    readonly __typename: "GoalCriterionReviewViable";
+    readonly reason: string;
+  } | {
+    // This will never be '%other', but we need some
+    // value in case none of the concrete values match.
+    readonly __typename: "%other";
   };
   readonly criterionRevision: string;
   readonly dueDate: string | null | undefined;
@@ -488,6 +517,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabCoreGoal_goal"
 };
 
-(node as any).hash = "068d810ae48d78ff3e0c55f2201d6e7b";
+(node as any).hash = "8834cafae166c9959de2d16662c456ff";
 
 export default node;

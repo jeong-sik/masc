@@ -226,30 +226,6 @@ let reset_step_kind_name = function
   | Rs_restore_permission -> "RESTORE_PERMISSION"
   | Rs_inspect_path -> "INSPECT_PATH"
 
-type criterion_review_state =
-  | Cr_unchecked
-  | Cr_pending
-  | Cr_dispatching
-  | Cr_judgment_pending
-  | Cr_viable
-  | Cr_needs_revision
-  | Cr_deferred
-  | Cr_execution_unknown
-  | Cr_superseded
-  | Cr_unavailable
-[@@deriving enumerate]
-
-let criterion_review_state_name = function
-  | Cr_unchecked -> "UNCHECKED"
-  | Cr_pending -> "PENDING"
-  | Cr_dispatching -> "DISPATCHING"
-  | Cr_judgment_pending -> "JUDGMENT_PENDING"
-  | Cr_viable -> "VIABLE"
-  | Cr_needs_revision -> "NEEDS_REVISION"
-  | Cr_deferred -> "DEFERRED"
-  | Cr_execution_unknown -> "EXECUTION_UNKNOWN"
-  | Cr_superseded -> "SUPERSEDED"
-  | Cr_unavailable -> "UNAVAILABLE"
 
 type authority_kind =
   | Ak_system_llm_agent
@@ -544,13 +520,23 @@ type cached_entry = {
   snapshot : planning_snapshot;
 }
 
-type criterion_review_view = {
-  state : criterion_review_state;
-  request_id : string option;
-  criterion_revision : string option;
-  reason : string option;
-  detail : string option;
+type criterion_review_payload = {
+  request_id : string;
+  criterion_revision : string;
+  text : string option;
 }
+
+type criterion_review_view =
+  | Criterion_review_unavailable of string
+  | Criterion_review_unchecked
+  | Criterion_review_pending of criterion_review_payload
+  | Criterion_review_dispatching of criterion_review_payload
+  | Criterion_review_execution_unknown of criterion_review_payload
+  | Criterion_review_judgment_pending of criterion_review_payload
+  | Criterion_review_deferred of criterion_review_payload
+  | Criterion_review_superseded of criterion_review_payload
+  | Criterion_review_viable of criterion_review_payload
+  | Criterion_review_needs_revision of criterion_review_payload
 
 type awaiting_timing_view = {
   creation_to_proof_seconds : float option;
@@ -866,59 +852,61 @@ let load_planning_cached (config : Workspace_utils.config) =
 let project_criterion_review records =
   match records with
   | Error err ->
-      let detail = Some (Goal_criterion_review.error_to_string err) in
-      fun _goal ->
-        {
-          state = Cr_unavailable;
-          request_id = None;
-          criterion_revision = None;
-          reason = None;
-          detail;
-        }
+      let detail = Goal_criterion_review.error_to_string err in
+      fun _goal -> Criterion_review_unavailable detail
   | Ok rows ->
       let lookup = Goal_criterion_review.current_lookup rows in
       fun (goal : Goal_store.goal) ->
         (match lookup goal with
-         | None ->
-             {
-               state = Cr_unchecked;
-               request_id = None;
-               criterion_revision = None;
-               reason = None;
-               detail = None;
-             }
+         | None -> Criterion_review_unchecked
          | Some record ->
              let (Goal_store.Criterion { revision; _ }) = record.criterion in
-             let state, reason, detail =
-               match record.phase with
-               | Goal_criterion_review.Pending detail ->
-                   (Cr_pending, None, detail)
-               | Goal_criterion_review.Dispatching _ ->
-                   (Cr_dispatching, None, None)
-               | Goal_criterion_review.Execution_unknown { detail; _ } ->
-                   (Cr_execution_unknown, None, Some detail)
-               | Goal_criterion_review.Judged _ ->
-                   (Cr_judgment_pending, None, None)
-               | Goal_criterion_review.Deferred receipt ->
-                   (Cr_deferred, None, receipt.result.fallback_reason)
-               | Goal_criterion_review.Superseded _ ->
-                   (Cr_superseded, None, None)
-               | Goal_criterion_review.Reviewed receipt ->
-                   (match receipt.result.verdict with
-                    | Some (Task.Anti_rationalization.Approve r) ->
-                        (Cr_viable, Some r, Some r)
-                    | Some (Task.Anti_rationalization.Reject r) ->
-                        (Cr_needs_revision, Some r, Some r)
-                    | None ->
-                        (Cr_deferred, None, receipt.result.fallback_reason))
-             in
-             {
-               state;
-               request_id = Some record.request_id;
-               criterion_revision = Some revision;
-               reason;
-               detail;
-             })
+             let base = record.request_id, revision in
+             (match record.phase with
+              | Goal_criterion_review.Pending detail ->
+                  let request_id, criterion_revision = base in
+                  Criterion_review_pending
+                    { request_id; criterion_revision; text = detail }
+              | Goal_criterion_review.Dispatching _ ->
+                  let request_id, criterion_revision = base in
+                  Criterion_review_dispatching
+                    { request_id; criterion_revision; text = None }
+              | Goal_criterion_review.Execution_unknown { detail; _ } ->
+                  let request_id, criterion_revision = base in
+                  Criterion_review_execution_unknown
+                    { request_id; criterion_revision; text = Some detail }
+              | Goal_criterion_review.Judged _ ->
+                  let request_id, criterion_revision = base in
+                  Criterion_review_judgment_pending
+                    { request_id; criterion_revision; text = None }
+              | Goal_criterion_review.Deferred receipt ->
+                  let request_id, criterion_revision = base in
+                  Criterion_review_deferred
+                    {
+                      request_id;
+                      criterion_revision;
+                      text = receipt.result.fallback_reason;
+                    }
+              | Goal_criterion_review.Superseded _ ->
+                  let request_id, criterion_revision = base in
+                  Criterion_review_superseded
+                    { request_id; criterion_revision; text = None }
+              | Goal_criterion_review.Reviewed receipt -> (
+                  let request_id, criterion_revision = base in
+                  match receipt.result.verdict with
+                  | Some (Task.Anti_rationalization.Approve r) ->
+                      Criterion_review_viable
+                        { request_id; criterion_revision; text = Some r }
+                  | Some (Task.Anti_rationalization.Reject r) ->
+                      Criterion_review_needs_revision
+                        { request_id; criterion_revision; text = Some r }
+                  | None ->
+                      Criterion_review_deferred
+                        {
+                          request_id;
+                          criterion_revision;
+                          text = receipt.result.fallback_reason;
+                        })))
 
 let project_verification config =
   match Goal_verification.load_records_by_goal_id_authoritative config with
@@ -1662,37 +1650,257 @@ let goal_criterion_typ =
           ~resolve:(fun _ (Goal_store.Criterion { procedure; _ }) -> procedure)
       ]
 
-let goal_criterion_review_state_typ =
-  Schema.enum "GoalCriterionReviewState"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (criterion_review_state_name v) ~value:v)
-         all_of_criterion_review_state)
+let goal_criterion_review_typ :
+    (ctx, [ `GoalCriterionReview ]) Schema.abstract_typ =
+  Schema.union "GoalCriterionReview"
 
-let goal_criterion_review_typ =
-  Schema.obj "GoalCriterionReview"
+
+let goal_criterion_review_unavailable_typ =
+  Schema.obj "GoalCriterionReviewUnavailable"
     ~fields:
-      [ Schema.field "state"
-          ~typ:(Schema.non_null goal_criterion_review_state_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : criterion_review_view) -> r.state)
-      ; Schema.field "requestId"
+      [ Schema.field "detail"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (r : criterion_review_view) -> r.request_id)
+          ~resolve:(fun _ (detail : string) -> Some detail)
+      ]
+
+let goal_criterion_review_unavailable_as_review =
+  Schema.add_type goal_criterion_review_typ
+    goal_criterion_review_unavailable_typ
+
+
+let goal_criterion_review_unchecked_typ =
+  Schema.obj "GoalCriterionReviewUnchecked"
+    ~fields:
+      [ Schema.field "unchecked"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let goal_criterion_review_unchecked_as_review =
+  Schema.add_type goal_criterion_review_typ
+    goal_criterion_review_unchecked_typ
+
+
+let goal_criterion_review_deferred_typ =
+  Schema.obj "GoalCriterionReviewDeferred"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) -> r.request_id)
       ; Schema.field "criterionRevision"
-          ~typ:Schema.string
+          ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : criterion_review_view) -> r.criterion_revision)
-      ; Schema.field "reason"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : criterion_review_view) -> r.reason)
+          ~resolve:(fun _ (r : criterion_review_payload) ->
+            r.criterion_revision)
+
       ; Schema.field "detail"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (r : criterion_review_view) -> r.detail)
+          ~resolve:(fun _ (r : criterion_review_payload) -> r.text)
+
       ]
+
+let goal_criterion_review_deferred_as_review =
+  Schema.add_type goal_criterion_review_typ goal_criterion_review_deferred_typ
+
+
+let goal_criterion_review_dispatching_typ =
+  Schema.obj "GoalCriterionReviewDispatching"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) -> r.request_id)
+      ; Schema.field "criterionRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) ->
+            r.criterion_revision)
+
+      ; Schema.field "dispatching"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_r : criterion_review_payload) -> true)
+
+      ]
+
+let goal_criterion_review_dispatching_as_review =
+  Schema.add_type goal_criterion_review_typ goal_criterion_review_dispatching_typ
+
+
+let goal_criterion_review_executionunknown_typ =
+  Schema.obj "GoalCriterionReviewExecutionUnknown"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) -> r.request_id)
+      ; Schema.field "criterionRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) ->
+            r.criterion_revision)
+
+      ; Schema.field "detail"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) -> r.text)
+
+      ]
+
+let goal_criterion_review_executionunknown_as_review =
+  Schema.add_type goal_criterion_review_typ goal_criterion_review_executionunknown_typ
+
+
+let goal_criterion_review_judgmentpending_typ =
+  Schema.obj "GoalCriterionReviewJudgmentPending"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) -> r.request_id)
+      ; Schema.field "criterionRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) ->
+            r.criterion_revision)
+
+      ; Schema.field "judgmentPending"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_r : criterion_review_payload) -> true)
+
+      ]
+
+let goal_criterion_review_judgmentpending_as_review =
+  Schema.add_type goal_criterion_review_typ goal_criterion_review_judgmentpending_typ
+
+
+let goal_criterion_review_needsrevision_typ =
+  Schema.obj "GoalCriterionReviewNeedsRevision"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) -> r.request_id)
+      ; Schema.field "criterionRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) ->
+            r.criterion_revision)
+
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) ->
+            match r.text with
+            | Some text -> text
+            | None -> failwith "criterion review text missing for GoalCriterionReviewNeedsRevision")
+
+      ]
+
+let goal_criterion_review_needsrevision_as_review =
+  Schema.add_type goal_criterion_review_typ goal_criterion_review_needsrevision_typ
+
+
+let goal_criterion_review_pending_typ =
+  Schema.obj "GoalCriterionReviewPending"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) -> r.request_id)
+      ; Schema.field "criterionRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) ->
+            r.criterion_revision)
+
+      ; Schema.field "detail"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) -> r.text)
+
+      ]
+
+let goal_criterion_review_pending_as_review =
+  Schema.add_type goal_criterion_review_typ goal_criterion_review_pending_typ
+
+
+let goal_criterion_review_superseded_typ =
+  Schema.obj "GoalCriterionReviewSuperseded"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) -> r.request_id)
+      ; Schema.field "criterionRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) ->
+            r.criterion_revision)
+
+      ; Schema.field "superseded"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_r : criterion_review_payload) -> true)
+
+      ]
+
+let goal_criterion_review_superseded_as_review =
+  Schema.add_type goal_criterion_review_typ goal_criterion_review_superseded_typ
+
+
+let goal_criterion_review_viable_typ =
+  Schema.obj "GoalCriterionReviewViable"
+    ~fields:
+      [ Schema.field "requestId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) -> r.request_id)
+      ; Schema.field "criterionRevision"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) ->
+            r.criterion_revision)
+
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : criterion_review_payload) ->
+            match r.text with
+            | Some text -> text
+            | None -> failwith "criterion review text missing for GoalCriterionReviewViable")
+
+      ]
+
+let goal_criterion_review_viable_as_review =
+  Schema.add_type goal_criterion_review_typ goal_criterion_review_viable_typ
+
+
+let criterion_review_as_goal_criterion_review = function
+  | Criterion_review_unavailable detail ->
+      goal_criterion_review_unavailable_as_review detail
+  | Criterion_review_unchecked ->
+      goal_criterion_review_unchecked_as_review ()
+  | Criterion_review_pending r ->
+      goal_criterion_review_pending_as_review r
+  | Criterion_review_dispatching r ->
+      goal_criterion_review_dispatching_as_review r
+  | Criterion_review_execution_unknown r ->
+      goal_criterion_review_executionunknown_as_review r
+  | Criterion_review_judgment_pending r ->
+      goal_criterion_review_judgmentpending_as_review r
+  | Criterion_review_deferred r ->
+      goal_criterion_review_deferred_as_review r
+  | Criterion_review_superseded r ->
+      goal_criterion_review_superseded_as_review r
+  | Criterion_review_viable r -> goal_criterion_review_viable_as_review r
+  | Criterion_review_needs_revision r ->
+      goal_criterion_review_needsrevision_as_review r
 
 let completion_authority_kind_typ =
   Schema.enum "CompletionAuthorityKind"
@@ -3593,7 +3801,8 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun info (g : Goal_store.goal) ->
                   let live = require_live info.ctx in
-                  (Lazy.force live.criterion_review_lookup) g)
+                  criterion_review_as_goal_criterion_review
+                    ((Lazy.force live.criterion_review_lookup) g))
             ; Schema.field "verification"
                 ~typ:(Schema.non_null goal_verification_result_typ)
                 ~args:Arg.[]

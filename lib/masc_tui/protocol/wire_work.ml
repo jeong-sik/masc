@@ -244,31 +244,29 @@ let map_graphql_measure : Planning_graphql_t.goal_measure -> (string, string) re
       else Ok cond
 
 let map_graphql_criterion_review (cr : Planning_graphql_t.goal_criterion_review) =
-  let first_note primary secondary fallback =
+  let first_note primary fallback =
     match nonblank_opt primary with
     | Some s -> s
-    | None -> (
-        match nonblank_opt secondary with
-        | Some s -> s
-        | None -> fallback)
+    | None -> fallback
   in
-  match cr.Planning_graphql_t.state with
-  | Planning_graphql_t.UNCHECKED
-  | Planning_graphql_t.PENDING
-  | Planning_graphql_t.DISPATCHING
-  | Planning_graphql_t.JUDGMENT_PENDING
-  | Planning_graphql_t.DEFERRED
-  | Planning_graphql_t.SUPERSEDED ->
+  match cr with
+  | Planning_graphql_t.GoalCriterionReviewUnchecked _
+  | Planning_graphql_t.GoalCriterionReviewPending _
+  | Planning_graphql_t.GoalCriterionReviewDispatching _
+  | Planning_graphql_t.GoalCriterionReviewJudgmentPending _
+  | Planning_graphql_t.GoalCriterionReviewDeferred _
+  | Planning_graphql_t.GoalCriterionReviewSuperseded _ ->
       Criterion_pending
-  | Planning_graphql_t.VIABLE -> Criterion_valid
-  | Planning_graphql_t.NEEDS_REVISION ->
+  | Planning_graphql_t.GoalCriterionReviewViable _ -> Criterion_valid
+  | Planning_graphql_t.GoalCriterionReviewNeedsRevision r ->
       Criterion_invalid
-        (first_note cr.Planning_graphql_t.reason cr.Planning_graphql_t.detail
-           "criterion rejected")
-  | Planning_graphql_t.UNAVAILABLE | Planning_graphql_t.EXECUTION_UNKNOWN ->
+        (first_note (Some r.Planning_graphql_t.reason) "criterion rejected")
+  | Planning_graphql_t.GoalCriterionReviewUnavailable r ->
       Criterion_unavailable
-        (first_note cr.Planning_graphql_t.detail cr.Planning_graphql_t.reason
-           "unavailable")
+        (first_note (Some r.Planning_graphql_t.detail) "unavailable")
+  | Planning_graphql_t.GoalCriterionReviewExecutionUnknown r ->
+      Criterion_unavailable
+        (first_note (Some r.Planning_graphql_t.detail) "unavailable")
 
 let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
   let* id = require_nonblank_str "goalId" g.Planning_graphql_t.goal_id in

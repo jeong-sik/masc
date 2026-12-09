@@ -594,6 +594,7 @@ let child_reference_scan_context context fields payload_fields key =
   { route = child_route_scan_context context.route key
   ; history_media = context.history_media && not (List.mem key payload_fields)
   ; official
+  ; record_kind_is_receipt = context.record_kind_is_receipt
   }
 ;;
 

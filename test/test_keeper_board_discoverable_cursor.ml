@@ -1190,8 +1190,8 @@ let test_existing_durable_comment_candidates_respect_parent_visibility () =
          | Error detail -> fail detail
        in
        (match delivered.status, expected_delivery with
-        | KBAC.Consumed { delivery = KBAC.Enqueued_to_keeper_lane; _ }, 1 -> ()
-        | KBAC.Consumed { delivery = KBAC.Not_relevant; _ }, 0 -> ()
+        | KBAC.Consumed { resolution = KBAC.Judged_and_delivered { delivery = KBAC.Enqueued_to_keeper_lane; _ }; _ }, 1 -> ()
+        | KBAC.Consumed { resolution = KBAC.Judged_and_delivered { delivery = KBAC.Not_relevant; _ }; _ }, 0 -> ()
         | _ -> fail (label ^ ": unexpected durable candidate consumption outcome"));
        check int (label ^ ": durable candidate queue delivery") expected_delivery
          (queue_length config meta.name);
@@ -1301,7 +1301,7 @@ let test_unavailable_posts_retain_a_judged_comment () =
   List.iter (fun candidate ->
     match KBAC.apply_judgment_and_deliver ~base_path:config.base_path
       ~keeper_name:meta.name ~candidate_id:candidate.KBAC.candidate_id ~judgment with
-    | Ok (KBAC.Delivered { status = KBAC.Consumed { delivery = KBAC.Enqueued_to_keeper_lane; _ }; _ }) -> ()
+    | Ok (KBAC.Delivered { status = KBAC.Consumed { resolution = KBAC.Judged_and_delivered { delivery = KBAC.Enqueued_to_keeper_lane; _ }; _ }; _ }) -> ()
     | Ok _ -> fail "recovered source did not deliver the retained judgment"
     | Error detail -> fail detail) [candidate; post_candidate];
   check int "recovery delivers both retained judgments" 2 (queue_length config meta.name)

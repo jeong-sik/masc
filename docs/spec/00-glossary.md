@@ -869,7 +869,8 @@ status: reference
   저장되고, 생애가 `Pending → Judged → Consumed`다. 판정 레인의 걸음이 입력 탓일 수
   있는 실패로 끝나면 `Judgment_failed`가 되고, 마지막으로 부른 슬롯의 방문을 같이
   적는다. 서버는 이 후보를 다시 판정하지 않고, `Pending`으로 돌아가는 전이도 없다.
-  레인이 거친 모든 슬롯이 쉬는 상태(쿼터 소진, 속도 제한, 자리 참, 결제 거절, 보내기 전
+  그 실패는 판정 결과 대신 그 Keeper에게 한 번 전달되고, 후보는 `Consumed`가 된다.
+  Keeper가 쓴 사건의 실패는 전달하지 않는다. 레인이 거친 모든 슬롯이 쉬는 상태(쿼터 소진, 속도 제한, 자리 참, 결제 거절, 보내기 전
   네트워크 실패)라서 거절했으면 후보는 `Pending`으로 남아 다음 판정을 기다린다. masc가
   자기 기록을 남기지 못해 파티션이 `Blocked`가 되어도 후보는 `Pending`이다. 후보는 글쓴이가
   Keeper인지 사람인지(`author`)를 만들 때 한 번 정해 적는다. 판정은 소유 lane이 그 후보
@@ -890,12 +891,14 @@ status: reference
   - `Completed`: 판정 결과(`item : completed_item`)를 확보한 상태.
   - `Failed`: 걸음이 모든 슬롯을 지났고 그중 쉬지 않는 슬롯이 있었던 상태. 입력 탓일 수
     있는 실패다. 마지막으로 부른 슬롯의 방문을 적고, 후보도 같은 실패를
-    `Judgment_failed`로 적는다.
-  - `Settled`: **판정이 원장에 기록된 끝 상태**. `Settled`를 떠나는 전이는 없다.
-    판정 기록 없이는 이 상태에 올 수 없다.
+    `Judgment_failed`로 적는다. 후보가 그 실패를 소비한 뒤 `settle_failed`로만
+    `Settled`가 된다.
+  - `Settled`: **판정이나 판정 실패의 전달이 원장에 기록된 끝 상태**. `Settled`를
+    떠나는 전이는 없다. 판정 기록이나 소비된 실패 없이는 이 상태에 올 수 없다.
   - `Blocked`: masc가 자기 기록을 남기지 못해 멈춘 상태. 후보 상태는 그대로다.
-    `Failed`와 `Blocked`를 떠나는 전이는 없고, 운영자가 다시 넣는 명령도 없다.
-    두 루트는 후보를 계속 붙잡으므로 `ensure_roots`가 그 후보에 새 루트를 만들지 않는다.
+    `Blocked`를 떠나는 전이는 없고, 운영자가 다시 넣는 명령도 없다.
+    `Failed`와 `Blocked` 루트는 후보를 붙잡으므로 `ensure_roots`가 그 후보에 새 루트를
+    만들지 않는다.
   - `Running`에서 `Ready`로 돌아가는 길은 둘이다. 재시작 복구는 진행 정도와 상관없이
     끊긴 실행을 모두 돌려보낸다. 레인이 거친 모든 슬롯이 쓸 수 없는 상태 때문에 거절하면 워커가
     `defer`로 돌려보낸다. 판정은 읽기만 하는 모델 호출이라 다시 보내도 토큰만 더 쓴다.
@@ -913,7 +916,10 @@ status: reference
     유지보수 pulse 간격으로 지연 wake를 예약해 새 Board 신호가 없어도 다시 살핀다.
   - 입력 탓일 수 있음(`Not_every_slot_resting`): 쉬지 않는 슬롯의 실패가 하나 이상이다.
     파티션은 `Failed`, 후보는 `Judgment_failed`가 되고 마지막으로 부른 슬롯의 방문을
-    적는다. 다시 판정하지 않는다.
+    적는다. 다시 판정하지 않는다. 실패 사실은 판정 결과 대신 그 Keeper 큐에 한 번
+    들어가고(`admission = Judgment_failed`), 후보는 `Consumed`, 파티션은 `Settled`가
+    된다. Keeper가 쓴 사건이거나 부모 글을 찾아볼 수 없으면 사건 없이 끝난다. 큐가
+    받지 않으면 후보가 그 실패를 증거로 남기고 다음 drain이 다시 넣는다.
   - masc 기록 고장(`Walk_stopped`와 걷기 밖의 기록 실패): 파티션은 `Blocked`, 후보는
     상태 그대로다. 원인은 `Candidate_membership_conflict`·`Durable_partition_invariant`·
     `Exact_flow_replayed`·`Exact_flow_bookkeeping_failed`·`Exact_completion_failed`·

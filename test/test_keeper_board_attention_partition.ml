@@ -321,7 +321,7 @@ let test_a_reconstructed_candidate_reuses_its_settled_root () =
     { original with
       recorded_at = 99.0
     ; status =
-        A.Consumed { judgment = judgment proof; delivery = A.Not_relevant; consumed_at = 5.0 }
+        A.Consumed { resolution = A.Judged_and_delivered { judgment = judgment proof; delivery = A.Not_relevant }; consumed_at = 5.0 }
     }
   in
   Alcotest.(check int)
@@ -1991,9 +1991,9 @@ let test_progress_transition_table_names_every_pair () =
 ;;
 
 (* Every pair of partition states, with the path that writes each legal one.
-   [Failed], [Blocked] and [Settled] have no exit: a failed walk is never
-   walked again, and masc's own record failure waits for an operator who
-   only reads it. *)
+   [Failed] leaves only for [Settled], once its failure is delivered: a
+   failed walk is never walked again. [Blocked] and [Settled] have no exit:
+   masc's own record failure waits for an operator who only reads it. *)
 let test_state_transition_table_names_every_pair () =
   with_temp_base "board-attention-partition-state-table" @@ fun base_path ->
   let candidates =
@@ -2098,6 +2098,8 @@ let test_state_transition_table_names_every_pair () =
     ; "running bound http a", "blocked" (* block *)
     ; "running advancing none to http b", "blocked" (* block *)
     ; "completed http a", "settled" (* settle *)
+    ; "failed http a", "settled" (* settle_failed *)
+    ; "failed none", "settled" (* settle_failed *)
     ]
   in
   let base =
@@ -2146,8 +2148,9 @@ let test_state_transition_table_names_every_pair () =
 ;;
 
 (* A failed walk names the last slot it called and keeps its candidate: the
-   root is not settled, not walked again, and a replay of the same Board event
-   makes no second root. *)
+   root is not walked again, a replay of the same Board event makes no second
+   root, and it settles only against the candidate that consumed exactly its
+   failure. *)
 let test_a_failed_root_names_its_last_visit_and_holds_its_candidate () =
   with_temp_base "board-attention-partition-failed-root" @@ fun base_path ->
   let pending = candidate ~id:"candidate-failed-root" ~recorded_at:1.0 () in
@@ -2208,16 +2211,69 @@ let test_a_failed_root_names_its_last_visit_and_holds_its_candidate () =
           ~base_path
           ~keeper_name:"alpha"
           [ candidate ~id:"candidate-failed-elsewhere" ~recorded_at:5.0 ()
-            |> fun row -> { row with status = A.Judgment_failed failure }
+            |> fun row ->
+            { row with
+              status = A.Judgment_failed { failure; last_delivery_failure = None }
+            }
           ]));
   ignore
     (ok
        "restart over a Failed root"
        (P.recover_for_process_start ~now:6.0 ~base_path ~keeper_name:"alpha")
      : int);
-  match ok "load after restart" (P.load ~base_path ~keeper_name:"alpha") with
-  | [ only ] when only = failed -> ()
-  | _ -> Alcotest.fail "a restart or a replay moved the Failed root"
+  (match ok "load after restart" (P.load ~base_path ~keeper_name:"alpha") with
+   | [ only ] when only = failed -> ()
+   | _ -> Alcotest.fail "a restart or a replay moved the Failed root");
+  let consumed failure =
+    { pending with
+      status =
+        A.Consumed
+          { resolution =
+              A.Failed_and_delivered
+                { failure; delivery = A.Failure_enqueued_to_keeper_lane }
+          ; consumed_at = 7.0
+          }
+    }
+  in
+  expect_error
+    "a candidate that only recorded the failure does not settle the root"
+    (P.settle_failed
+       ~now:8.0
+       ~base_path
+       ~partition:failed
+       { pending with
+         status = A.Judgment_failed { failure; last_delivery_failure = None }
+       });
+  expect_error
+    "another root's failure does not settle this root"
+    (P.settle_failed
+       ~now:8.0
+       ~base_path
+       ~partition:failed
+       (consumed { failure with partition_id = "ba-root-another" }));
+  expect_error
+    "a failure of another generation does not settle this root"
+    (P.settle_failed
+       ~now:8.0
+       ~base_path
+       ~partition:failed
+       (consumed
+          { failure with
+            partition_generation = ok "next generation" (P.Generation.next failed.generation)
+          }));
+  let settled =
+    ok "settle the delivered failure"
+      (P.settle_failed ~now:8.0 ~base_path ~partition:failed (consumed failure))
+  in
+  (match settled.state with
+   | P.Settled _ -> ()
+   | P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _ ->
+     Alcotest.fail "settle_failed did not settle the Failed root");
+  Alcotest.(check bool)
+    "settling again changes nothing"
+    true
+    (ok "settle again" (P.settle_failed ~now:9.0 ~base_path ~partition:failed (consumed failure))
+     = settled)
 ;;
 
 (* masc's own record failure stops the root for good. No settle, no new

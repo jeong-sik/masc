@@ -174,7 +174,9 @@ let test_a_judgment_failure_round_trips_with_its_last_visit () =
     (fun (label, last_visit) ->
        let original =
          { (candidate (signal ("post-failed-" ^ label))) with
-           status = A.Judgment_failed (judgment_failure ~last_visit ())
+           status =
+             A.Judgment_failed
+               { failure = judgment_failure ~last_visit (); last_delivery_failure = None }
          }
        in
        match A.candidate_of_json (A.candidate_to_json original) with
@@ -182,6 +184,63 @@ let test_a_judgment_failure_round_trips_with_its_last_visit () =
        | Ok _ -> Alcotest.failf "%s judgment failure changed in the round trip" label
        | Error detail -> Alcotest.failf "%s judgment failure did not decode: %s" label detail)
     [ "http", Some http_visit; "cli", Some cli_visit; "none", None ]
+;;
+
+(* A failure waiting for its delivery keeps the refusal it met, and a
+   consumed failure keeps how it left: each shape survives the ledger. A
+   candidate that consumed a failure takes no judgment. *)
+let test_a_delivered_failure_round_trips_and_takes_no_judgment () =
+  let failure = judgment_failure ~last_visit:(Some http_visit) () in
+  let refused : A.delivery_failure =
+    { kind = A.Durable_delivery_unavailable; detail = "queue held"; failed_at = 4.0 }
+  in
+  let states =
+    ( "refused"
+    , A.Judgment_failed { failure; last_delivery_failure = Some refused } )
+    :: List.map
+         (fun (label, delivery) ->
+            ( label
+            , A.Consumed
+                { resolution = A.Failed_and_delivered { failure; delivery }
+                ; consumed_at = 5.0
+                } ))
+         [ "enqueued", A.Failure_enqueued_to_keeper_lane
+         ; "parent", A.Parent_not_discoverable
+         ; "keeper", A.Keeper_authored_not_forwarded
+         ]
+  in
+  List.iter
+    (fun (label, status) ->
+       let original =
+         { (candidate (signal ("post-delivered-failure-" ^ label))) with status }
+       in
+       match A.candidate_of_json (A.candidate_to_json original) with
+       | Ok decoded when decoded = original -> ()
+       | Ok _ -> Alcotest.failf "%s failure changed in the round trip" label
+       | Error detail -> Alcotest.failf "%s failure did not decode: %s" label detail)
+    states;
+  with_temp_base "board-attention-delivered-failure" (fun base_path ->
+    let consumed =
+      { (candidate (signal "post-consumed-failure")) with
+        status =
+          A.Consumed
+            { resolution =
+                A.Failed_and_delivered
+                  { failure; delivery = A.Failure_enqueued_to_keeper_lane }
+            ; consumed_at = 5.0
+            }
+      }
+    in
+    (match A.record ~base_path consumed with
+     | A.Recorded _ -> ()
+     | A.Duplicate _ | A.Record_error _ -> Alcotest.fail "fixture was not recorded");
+    (match A.record_judgment ~base_path consumed (judgment J.Relevant) with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "a candidate that consumed a failure took a judgment");
+    match A.record_judgment_failure ~base_path ~candidate:consumed failure with
+    | Ok repeated when repeated = consumed -> ()
+    | Ok _ -> Alcotest.fail "repeating a consumed failure changed the candidate"
+    | Error detail -> Alcotest.failf "repeating a consumed failure failed: %s" detail)
 ;;
 
 (* Nothing moves a failed candidate back to Pending: a judgment for it is
@@ -200,7 +259,8 @@ let test_a_failed_candidate_is_not_judged_again () =
         (A.record_judgment_failure ~base_path ~candidate:original failure)
     in
     (match failed.status with
-     | A.Judgment_failed recorded when recorded = failure -> ()
+     | A.Judgment_failed { failure = recorded; last_delivery_failure = None }
+       when recorded = failure -> ()
      | A.Judgment_failed _ | A.Pending _ | A.Judged _ | A.Consumed _ ->
        Alcotest.fail "the candidate did not keep the failure it was given");
     (match A.record_judgment_failure ~base_path ~candidate:original failure with
@@ -228,7 +288,8 @@ let test_a_failed_candidate_is_not_judged_again () =
      | Error _ -> ()
      | Ok _ -> Alcotest.fail "a failed candidate took a judgment delivery");
     (match A.load_candidates ~base_path ~keeper_name:original.keeper_name with
-     | Ok [ { status = A.Judgment_failed recorded; _ } ] when recorded = failure -> ()
+     | Ok [ { status = A.Judgment_failed { failure = recorded; _ }; _ } ]
+       when recorded = failure -> ()
      | Ok _ | Error _ -> Alcotest.fail "the ledger does not hold the first failure");
     let judged_original = candidate (signal "post-judged-before-failure") in
     (match A.record ~base_path judged_original with
@@ -889,11 +950,14 @@ let test_judgment_write_invariant_rejects_blank_provenance () =
     { terminal with
       status =
         A.Consumed
-          { judgment =
-              { valid with
-                verdict = { valid.verdict with rationale = " " }
-              }
-          ; delivery = A.Not_relevant
+          { resolution =
+              A.Judged_and_delivered
+                { judgment =
+                    { valid with
+                      verdict = { valid.verdict with rationale = " " }
+                    }
+                ; delivery = A.Not_relevant
+                }
           ; consumed_at = 3.0
           }
     }
@@ -1054,8 +1118,7 @@ let test_non_finite_lifecycle_times_are_rejected () =
     { valid with
       status =
         A.Consumed
-          { judgment = judgment J.Not_relevant
-          ; delivery = A.Not_relevant
+          { resolution = A.Judged_and_delivered { judgment = judgment J.Not_relevant; delivery = A.Not_relevant }
           ; consumed_at = Float.neg_infinity
           }
     };
@@ -1357,7 +1420,7 @@ let test_not_relevant_delivery_is_idempotent () =
          ~judgment:verdict)
   in
   (match consumed.status with
-   | A.Consumed { delivery = A.Not_relevant; _ } -> ()
+   | A.Consumed { resolution = A.Judged_and_delivered { delivery = A.Not_relevant; _ }; _ } -> ()
    | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
      Alcotest.fail "not-relevant judgment did not reach Consumed");
   let replayed =
@@ -1416,7 +1479,7 @@ let test_relevant_delivery_uses_exact_candidate_identity () =
          ~judgment:(judgment J.Relevant))
   in
   (match consumed.status with
-   | A.Consumed { delivery = A.Enqueued_to_keeper_lane; _ } -> ()
+   | A.Consumed { resolution = A.Judged_and_delivered { delivery = A.Enqueued_to_keeper_lane; _ }; _ } -> ()
    | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
      Alcotest.fail "relevant judgment consumed without durable enqueue");
   match
@@ -1592,8 +1655,7 @@ let test_prune_compares_comment_by_parent_post_id () =
     { (candidate comment_signal) with
       status =
         A.Consumed
-          { judgment = judgment J.Not_relevant
-          ; delivery = A.Not_relevant
+          { resolution = A.Judged_and_delivered { judgment = judgment J.Not_relevant; delivery = A.Not_relevant }
           ; consumed_at = 11.0
           }
     }
@@ -1633,8 +1695,7 @@ let test_prune_consumed_behind_cursor () =
       ~post_id:"prune-behind"
       ~ts:10.0
       (A.Consumed
-         { judgment = judged
-         ; delivery = A.Not_relevant
+         { resolution = A.Judged_and_delivered { judgment = judged; delivery = A.Not_relevant }
          ; consumed_at = 11.0
          })
   in
@@ -1643,8 +1704,7 @@ let test_prune_consumed_behind_cursor () =
       ~post_id:"prune-ahead"
       ~ts:99.0
       (A.Consumed
-         { judgment = judged
-         ; delivery = A.Not_relevant
+         { resolution = A.Judged_and_delivered { judgment = judged; delivery = A.Not_relevant }
          ; consumed_at = 100.0
          })
   in
@@ -1665,8 +1725,7 @@ let test_prune_consumed_behind_cursor () =
     { (candidate vote_signal) with
       status =
         A.Consumed
-          { judgment = judged
-          ; delivery = A.Not_relevant
+          { resolution = A.Judged_and_delivered { judgment = judged; delivery = A.Not_relevant }
           ; consumed_at = 11.0
           }
     }
@@ -1896,6 +1955,10 @@ let () =
             "a failed candidate is not judged again"
             `Quick
             test_a_failed_candidate_is_not_judged_again
+        ; Alcotest.test_case
+            "a delivered failure round-trips and takes no judgment"
+            `Quick
+            test_a_delivered_failure_round_trips_and_takes_no_judgment
         ; Alcotest.test_case
             "judgment requests project only current signal and keeper role"
             `Quick

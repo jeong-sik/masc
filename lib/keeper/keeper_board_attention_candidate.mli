@@ -3,15 +3,16 @@
     A candidate is persisted before any model call. Its lifecycle is
     [Pending -> Judged -> Consumed]. A walk of the judgment lane that ends on
     a failure that can be about the input leaves it [Judgment_failed], with
-    the last slot visit the walk bound. Nothing moves a failed candidate back
-    to [Pending]: the server never judges it again and no operator command
-    requeues it. A walk whose every passed slot rested leaves it [Pending];
-    masc's own record failure leaves it [Pending] under a [Blocked]
-    partition. Relevant judgments cross the owner lane only when the owner
-    durably applies and consumes the exact candidate judgment; delivery
-    failures retain the latest failure evidence and never consume the
-    candidate. Pending work has no wall-clock expiry: it remains durable until
-    judgment and delivery succeed. *)
+    the last slot visit the walk bound, and the failure then goes to the
+    owner lane once in place of a judgment: [Judgment_failed -> Consumed].
+    Nothing moves a failed candidate back to [Pending]: the server never
+    judges it again and no operator command requeues it. A walk whose every
+    passed slot rested leaves it [Pending]; masc's own record failure leaves
+    it [Pending] under a [Blocked] partition. A judgment or a judgment
+    failure crosses the owner lane only when the owner durably applies and
+    consumes it; delivery failures retain the latest failure evidence and
+    never consume the candidate. Pending work has no wall-clock expiry: it
+    remains durable until judgment, or the failure, is delivered. *)
 
 module Partition_generation = Keeper_board_attention_partition_generation
 
@@ -82,12 +83,6 @@ type judged_state =
   ; last_delivery_failure : delivery_failure option
   }
 
-type consumed_state =
-  { judgment : judgment
-  ; delivery : delivery
-  ; consumed_at : float
-  }
-
 type author = Keeper_world_observation_board_signal.author =
   | Keeper_author
   | Human_author
@@ -128,10 +123,42 @@ type judgment_failure =
   ; failed_at : float
   }
 
+type failed_state =
+  { failure : judgment_failure
+  ; last_delivery_failure : delivery_failure option
+      (** The owner queue refused the failure fact; the next drain puts it
+          in again. *)
+  }
+
+(** How a judgment failure left the candidate (RFC D1, R4). *)
+type failure_delivery =
+  | Failure_enqueued_to_keeper_lane
+      (** The fact is in the owner's queue under the candidate id. *)
+  | Parent_not_discoverable
+      (** The parent post is Unlisted or Direct, or gone: no event. *)
+  | Keeper_authored_not_forwarded
+      (** A Keeper wrote the event: no event, so a failing lane cannot turn
+          Keeper replies into more failures. *)
+
+type consumed_resolution =
+  | Judged_and_delivered of
+      { judgment : judgment
+      ; delivery : delivery
+      }
+  | Failed_and_delivered of
+      { failure : judgment_failure
+      ; delivery : failure_delivery
+      }
+
+type consumed_state =
+  { resolution : consumed_resolution
+  ; consumed_at : float
+  }
+
 type status =
   | Pending of pending_state
   | Judged of judged_state
-  | Judgment_failed of judgment_failure
+  | Judgment_failed of failed_state
       (** The walk passed every slot and not every slot it passed rested
           ({!Exact_lane_walk.Not_every_slot_resting}). *)
   | Consumed of consumed_state
@@ -343,10 +370,11 @@ val record : base_path:string -> candidate -> record_result
 (** Validate the complete current candidate invariant before changing the
     durable ledger. *)
 
-(* [record_delivery_failure] is called from [consume_judged] in this module, on
-   the branch where the event queue answers [Identity_conflict] or
-   [Storage_error]. That is the only place a [delivery_failure] is constructed,
-   so a caller outside holds none to record. *)
+(* [record_delivery_failure] is called from [consume_judged] and
+   [consume_failed] in this module, on the branch where the event queue
+   answers [Identity_conflict] or [Storage_error]. Those are the only places a
+   [delivery_failure] is constructed, so a caller outside holds none to
+   record. *)
 
 type judgment_record =
   | Judgment_on_record of candidate
@@ -370,10 +398,10 @@ val record_judgment_failure :
   judgment_failure ->
   (candidate, string) result
 (** Record the failure of the walk that judged a [Pending] candidate.
-    Repeating the same failure changes nothing. Another failure, a judged or
-    consumed candidate, or a missing one is an [Error]: a failed candidate is
-    never walked again, and no transition leaves [Judgment_failed] for
-    [Pending]. *)
+    Repeating the same failure changes nothing, also after it was consumed.
+    Another failure, a judged candidate, or a missing one is an [Error]: a
+    failed candidate is never walked again, and no transition leaves
+    [Judgment_failed] for [Pending]. *)
 
 type comment_parent_visibility_filter =
   | Keep_discoverable_comment
@@ -443,6 +471,32 @@ val apply_judgment_and_deliver :
     function's read and its write is reported the same way. A non-terminal
     delivery result against a candidate that does exist remains an
     [Error]. *)
+
+type failure_consumption =
+  | Failure_consumed of
+      { candidate : candidate
+      ; wake : Keeper_stimulus_wake_policy.stimulus_wake_policy option
+          (** The laws' timing for the event put in the owner's queue
+              ([Board_attention_ambient] from [System_sender]); [None] when
+              no event was put in. The caller applies it. *)
+      }
+      (** The candidate is [Consumed (Failed_and_delivered _)]. *)
+  | Failure_delivery_failed of delivery_failure
+      (** The owner queue refused the event. The candidate stays
+          [Judgment_failed] and records this as its [last_delivery_failure]. *)
+  | Failure_parent_unreadable of string
+      (** The parent post could not be read. Nothing was written. *)
+
+val consume_failed :
+  base_path:string -> candidate -> failed_state -> (failure_consumption, string) result
+(** Deliver a judgment failure in place of a judgment (RFC R4). A
+    Keeper-written event is consumed as [Keeper_authored_not_forwarded]
+    before the parent post is read; a parent no Keeper may discover is
+    consumed as [Parent_not_discoverable]. Otherwise a Board-attention event
+    with [Judgment_failed] admission goes to the owner's queue under the
+    candidate id, at the urgency the laws give, and the candidate is
+    consumed after it. This function never requests an owner wake. An
+    [Error] is a candidate-ledger failure. *)
 
 val record_and_wake :
   base_path:string -> candidate -> (record_acceptance, string) result

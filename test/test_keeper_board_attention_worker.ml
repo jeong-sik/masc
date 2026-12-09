@@ -113,6 +113,7 @@ let candidate ?(id = "candidate-worker") ?(recorded_at = 1.0) () : A.candidate =
   ; keeper_name
   ; signal
   ; audience = Masc.Board.Discoverable
+  ; author = A.Human_author
   ; recorded_at
   ; keeper_context =
       `Assoc
@@ -213,12 +214,8 @@ let process ~base_path ~prepare ~execute =
   process_at ~now:(fun () -> 3.0) ~base_path ~prepare ~execute
 ;;
 
-let reconcile ~now ~base_path =
-  W.For_testing.reconcile_quarantines
-    ~now
-    ~worker_epoch:(P.Worker_epoch.generate ())
-    ~base_path
-    ~keeper_name:"alpha"
+let reconcile ~base_path =
+  W.For_testing.reconcile_failures ~base_path ~keeper_name:"alpha"
 ;;
 
 let test_worker_exact_callback_integration_and_owner_settlement () =
@@ -289,6 +286,7 @@ let test_worker_exact_callback_integration_and_owner_settlement () =
    | W.Candidate_already_consumed _
    | W.Judgment_deferred _
    | W.Partition_blocked _
+   | W.Partition_failed _
    | W.Registry_fenced ->
      Alcotest.fail "worker exact callback chain did not complete");
   Alcotest.(check (list string))
@@ -300,7 +298,7 @@ let test_worker_exact_callback_integration_and_owner_settlement () =
    | A.Pending { last_delivery_failure = Some _ }
    | A.Judged _
    | A.Consumed _
-   | A.Quarantine _ ->
+   | A.Judgment_failed _ ->
      Alcotest.fail "background worker crossed the owner settlement boundary");
   (match load_one_partition ~base_path with
    | { state = P.Completed { item = { judgment = observed; _ }; completed_at }; _ } ->
@@ -372,6 +370,8 @@ let test_a_cli_answer_after_every_http_slot_was_rejected_completes () =
      Alcotest.fail "the CLI answer step returned Candidate_already_consumed"
    | W.Judgment_deferred _ ->
      Alcotest.fail "the CLI answer step returned Judgment_deferred"
+   | W.Partition_failed _ ->
+     Alcotest.fail "the CLI answer step returned Partition_failed"
    | W.Registry_fenced ->
      Alcotest.fail "the CLI answer step returned Registry_fenced");
   match (load_one_partition ~base_path).state with
@@ -414,13 +414,14 @@ let test_a_not_relevant_judgment_settles_without_an_owner_turn () =
    | W.Candidate_already_consumed _
    | W.Judgment_deferred _
    | W.Partition_blocked _
+   | W.Partition_failed _
    | W.Registry_fenced ->
      Alcotest.fail "fixture did not complete the discard's judgment");
   (match (load_one_candidate ~base_path).status, (load_one_partition ~base_path).state with
    | A.Consumed { delivery = A.Not_relevant; _ }, P.Settled _ -> ()
    | A.Consumed { delivery = A.Not_relevant; _ }, (P.Ready | P.Running _ | P.Completed _ | P.Blocked _) ->
      Alcotest.fail "candidate consumed but its partition never settled"
-   | (A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _), _ ->
+   | (A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _), _ ->
      Alcotest.fail "a Not_relevant verdict waited for an owner turn it never got");
   Alcotest.(check int)
     "nothing was enqueued for the owner"
@@ -455,6 +456,7 @@ let test_discards_do_not_hold_the_owner_delivery_slot () =
     | W.Candidate_already_consumed _
     | W.Judgment_deferred _
     | W.Partition_blocked _
+    | W.Partition_failed _
     | W.Registry_fenced -> Alcotest.fail "fixture did not complete a judgment"
   in
   let first = judge_next J.Not_relevant in
@@ -913,7 +915,7 @@ let test_setup_error_stops_before_claim_without_hot_retry () =
    | A.Pending { last_delivery_failure = Some _ }
    | A.Judged _
    | A.Consumed _
-   | A.Quarantine _ ->
+   | A.Judgment_failed _ ->
      Alcotest.fail "setup failure changed the Pending candidate");
   match (load_one_partition ~base_path).state with
   | P.Ready -> ()
@@ -954,7 +956,7 @@ let test_registry_fence_parks_drain_before_claim () =
    | A.Pending { last_delivery_failure = Some _ }
    | A.Judged _
    | A.Consumed _
-   | A.Quarantine _ ->
+   | A.Judgment_failed _ ->
      Alcotest.fail "fenced setup changed the Pending candidate");
   match (load_one_partition ~base_path).state with
   | P.Ready -> ()
@@ -1025,6 +1027,7 @@ let test_claim_generation_change_discards_without_sibling_selection () =
    | W.Candidate_already_consumed _
    | W.Judgment_deferred _
    | W.Partition_blocked _
+   | W.Partition_failed _
    | W.Registry_fenced ->
      Alcotest.fail "claim retry exhaustion produced a terminal step");
   Alcotest.(check int) "selected target is prepared once" 1 !prepare_calls;
@@ -1039,7 +1042,7 @@ let test_claim_generation_change_discards_without_sibling_selection () =
             | P.Running _
             | P.Completed _
             | P.Settled _
-            | P.Abandoned _
+            | P.Failed _
             | P.Blocked _ -> running, ready)
          (0, 0)
   in
@@ -1131,6 +1134,7 @@ let test_exact_claim_retry_exhaustion_has_no_self_wake () =
    | W.Candidate_already_consumed _
    | W.Judgment_deferred _
    | W.Partition_blocked _
+   | W.Partition_failed _
    | W.Registry_fenced ->
      Alcotest.fail "exact claim exhaustion reported quiescent or terminal");
   Alcotest.(check int) "one prepared target" 1 !prepare_calls;
@@ -1145,7 +1149,7 @@ let test_exact_claim_retry_exhaustion_has_no_self_wake () =
             | P.Running _
             | P.Completed _
             | P.Settled _
-            | P.Abandoned _
+            | P.Failed _
             | P.Blocked _ -> count)
          0
   in
@@ -1658,7 +1662,7 @@ let test_drain_prunes_consumed_rows_behind_the_board_cursor () =
    | W.Idle -> ()
    | W.Contended _ | W.Rescan_later _
    | W.Judgment_completed _ | W.Candidate_already_consumed _
-   | W.Judgment_deferred _ | W.Partition_blocked _
+   | W.Judgment_deferred _ | W.Partition_blocked _ | W.Partition_failed _
    | W.Registry_fenced ->
      Alcotest.fail "a consumed-only ledger produced partition work");
   let kept =
@@ -1676,7 +1680,7 @@ let test_drain_prunes_consumed_rows_behind_the_board_cursor () =
    | W.Idle -> ()
    | W.Contended _ | W.Rescan_later _
    | W.Judgment_completed _ | W.Candidate_already_consumed _
-   | W.Judgment_deferred _ | W.Partition_blocked _
+   | W.Judgment_deferred _ | W.Partition_blocked _ | W.Partition_failed _
    | W.Registry_fenced ->
      Alcotest.fail "a pruned ledger produced partition work");
   let remaining =
@@ -1703,17 +1707,17 @@ let test_drain_drops_the_settled_receipt_of_a_consumed_candidate () =
    | W.Judgment_completed { candidate_id; _ }
      when String.equal candidate_id discarded.candidate_id -> ()
    | W.Judgment_completed _ | W.Idle | W.Contended _ | W.Rescan_later _
-   | W.Candidate_already_consumed _ | W.Judgment_deferred _ | W.Partition_blocked _
+   | W.Candidate_already_consumed _ | W.Judgment_deferred _ | W.Partition_blocked _ | W.Partition_failed _
    | W.Registry_fenced ->
      Alcotest.fail "fixture did not complete the discard's judgment");
   (match (load_one_candidate ~base_path).status, (load_one_partition ~base_path).state with
    | A.Consumed _, P.Settled _ -> ()
-   | (A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _), _ ->
+   | (A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _), _ ->
      Alcotest.fail "fixture did not settle the consumed candidate");
   (match ok "next wake" (process ~base_path ~prepare ~execute) with
    | W.Idle -> ()
    | W.Contended _ | W.Rescan_later _ | W.Judgment_completed _
-   | W.Candidate_already_consumed _ | W.Judgment_deferred _ | W.Partition_blocked _
+   | W.Candidate_already_consumed _ | W.Judgment_deferred _ | W.Partition_blocked _ | W.Partition_failed _
    | W.Registry_fenced ->
      Alcotest.fail "a settled-only ledger produced partition work");
   Alcotest.(check int) "the candidate was judged once" 1 !judged;
@@ -1922,7 +1926,7 @@ let test_owner_settlement_before_the_prunes_does_not_mint_a_ready_root () =
        | A.Pending _ -> "Pending"
        | A.Judged _ -> "Judged"
        | A.Consumed _ -> "Consumed"
-       | A.Quarantine _ -> "Quarantine"
+       | A.Judgment_failed _ -> "Judgment_failed"
      in
      Alcotest.failf "the pruned candidate's row survived the wake: status=%s" label
    | _ -> Alcotest.fail "unexpected duplicate rows");
@@ -2009,12 +2013,12 @@ let test_owner_settlement_between_the_prunes_does_not_mint_a_ready_root () =
           | A.Pending _ -> "Pending"
           | A.Judged _ -> "Judged"
           | A.Consumed _ -> "Consumed"
-          | A.Quarantine _ -> "Quarantine"
+          | A.Judgment_failed _ -> "Judgment_failed"
         in
         Alcotest.failf
           "the settled candidate's stale row survived the wake: status=%s"
           label
-      | A.Consumed _ | A.Quarantine _ -> ())
+      | A.Consumed _ | A.Judgment_failed _ -> ())
    | _ -> Alcotest.fail "unexpected duplicate rows");
   List.iter
     (fun (partition : P.t) ->
@@ -2027,8 +2031,12 @@ let test_owner_settlement_between_the_prunes_does_not_mint_a_ready_root () =
     partitions
 ;;
 
-let test_execution_error_preserves_bound_progress_without_hot_retry () =
-  with_temp_base "board-attention-worker-execution-error" @@ fun base_path ->
+(* Not every slot the walk passed rested, so a failure can be about this
+   input. The root is [Failed] with the last visit the walk bound, the
+   candidate records the same failure, nothing reaches the Keeper queue, and
+   the next drain does not walk the candidate again. *)
+let test_a_walk_that_can_fail_on_its_input_fails_the_candidate_once () =
+  with_temp_base "board-attention-worker-judgment-failed" @@ fun base_path ->
   let persisted = record ~base_path (candidate ()) in
   let exact = provenance "terminal" in
   let calls = ref 0 in
@@ -2038,7 +2046,7 @@ let test_execution_error_preserves_bound_progress_without_hot_retry () =
     Error
       (E.Lane_exhausted
          { standing = Masc.Exact_lane_walk.Not_every_slot_resting
-         ; detail = "provider exhausted"
+         ; detail = "provider refused the request"
          })
   in
   (match
@@ -2046,24 +2054,40 @@ let test_execution_error_preserves_bound_progress_without_hot_retry () =
        "execution error"
        (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
    with
-   | W.Partition_blocked
-       { candidate_id
-       ; reason =
-           P.Exact_lane_exhausted
-             { detail; progress = Some (P.Bound (P.Http_visit durable)) }
-       }
+   | W.Partition_failed { candidate_id; detail }
      when String.equal candidate_id persisted.candidate_id
-          && same_provenance durable exact
-          && String.equal detail "provider exhausted" -> ()
-   | _ -> Alcotest.fail "execution error lost its durable bound progress");
+          && String.equal detail "provider refused the request" -> ()
+   | _ -> Alcotest.fail "a walk that can fail on its input did not fail its root");
+  let failed = load_one_partition ~base_path in
+  (match failed.state with
+   | P.Failed { last_visit = Some (P.Http_visit durable); _ }
+     when same_provenance durable exact -> ()
+   | _ -> Alcotest.fail "the Failed root lost the visit the walk bound");
+  (match (load_one_candidate ~base_path).status with
+   | A.Judgment_failed
+       { last_visit = Some (A.Http_visit recorded); partition_id; partition_generation; _ }
+     when same_provenance recorded exact
+          && String.equal partition_id failed.partition_id
+          && P.Generation.equal partition_generation failed.generation -> ()
+   | A.Pending _ | A.Judged _ | A.Judgment_failed _ | A.Consumed _ ->
+     Alcotest.fail "the candidate does not record the failure of its root");
+  Alcotest.(check int)
+    "nothing reaches the Keeper queue"
+    0
+    (relevant_delivery_count ~base_path ~candidate_id:persisted.candidate_id);
+  (* The same Board event recorded again is the same candidate. *)
+  (match A.record ~base_path (candidate ()) with
+   | A.Duplicate { status = A.Judgment_failed _; _ } -> ()
+   | A.Duplicate _ | A.Recorded _ | A.Record_error _ ->
+     Alcotest.fail "recording the same event again did not return the failed candidate");
   (match
      ok
-       "execution error is not retried"
+       "the failed candidate is not walked again"
        (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
    with
    | W.Idle -> ()
-   | _ -> Alcotest.fail "terminal exact execution became claimable");
-  Alcotest.(check int) "one exact execution" 1 !calls
+   | _ -> Alcotest.fail "a failed candidate became claimable");
+  Alcotest.(check int) "one walk" 1 !calls
 ;;
 
 let test_bookkeeping_failure_keeps_its_cause_and_the_flow_sentence () =
@@ -2092,13 +2116,12 @@ let test_bookkeeping_failure_keeps_its_cause_and_the_flow_sentence () =
    | _ ->
      Alcotest.fail
        "bookkeeping failure lost its own cause, the flow sentence, or its progress");
+  (* masc's own record failure stays on the partition; the candidate keeps
+     its status. *)
   match (load_one_candidate ~base_path).status with
-  | A.Quarantine
-      { quarantine = { failure_category = A.Exact_flow_bookkeeping_failed; _ }
-      ; _
-      } -> ()
-  | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
-    Alcotest.fail "bookkeeping failure did not read as its own category"
+  | A.Pending _ -> ()
+  | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
+    Alcotest.fail "a bookkeeping failure changed the candidate"
 ;;
 
 let test_completion_failure_preserves_bound_provenance () =
@@ -2133,19 +2156,11 @@ let test_completion_failure_preserves_bound_provenance () =
        ; _
        }
      when same_provenance durable bound -> ()
-   | _ -> Alcotest.fail "completion failure did not persist the Bound quarantine");
+   | _ -> Alcotest.fail "completion failure did not persist its Bound progress");
   match (load_one_candidate ~base_path).status with
-  | A.Quarantine
-      { quarantine =
-          { failure_category = A.Exact_completion_failed
-          ; attempt_provenance = Some _
-          ; _
-          }
-      ; phase = A.Quarantined
-      } ->
-    ()
-  | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
-    Alcotest.fail "failed completion did not quarantine the candidate"
+  | A.Pending _ -> ()
+  | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
+    Alcotest.fail "a failed completion changed the candidate"
 ;;
 
 let test_flow_already_started_blocks_unbound_without_hot_retry () =
@@ -2178,8 +2193,8 @@ let test_flow_already_started_blocks_unbound_without_hot_retry () =
 ;;
 
 (* A Pending candidate the lane could not judge because every slot the walk
-   passed rested. On main this quarantined the candidate as
-   [Exact_lane_exhausted]; on 2026-09-25 that happened 1,459 times while every
+   passed rested. Before the walk read its standing, such a candidate stopped
+   instead of waiting; on 2026-09-25 that happened 1,459 times while every
    slot of the lane was in quota rest: every HTTP slot answered 429, then
    Codex reported its usage limit and Claude its quota blocked. *)
 let spent_walk () : W.record_failure E.execution_error =
@@ -2227,7 +2242,7 @@ let test_a_spent_lane_defers_and_the_next_drain_judges_the_candidate () =
     !calls;
   (match (load_one_candidate ~base_path).status with
    | A.Pending { last_delivery_failure = None } -> ()
-   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
+   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
      Alcotest.fail "a spent lane moved the candidate out of Pending");
   (match load_one_partition ~base_path, !running_generation with
    | { state = P.Ready; generation; _ }, Some previous ->
@@ -2249,7 +2264,7 @@ let test_a_spent_lane_defers_and_the_next_drain_judges_the_candidate () =
      Alcotest.fail "the next drain did not judge the deferred candidate");
   (match (load_one_candidate ~base_path).status with
    | A.Consumed { delivery = A.Not_relevant; _ } -> ()
-   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
+   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
      Alcotest.fail "the deferred candidate was not judged and consumed");
   (* The drain's next wake drops the settled receipt of the consumed
      candidate, so no partition is left behind. *)
@@ -2294,7 +2309,7 @@ let test_a_held_lane_defers_without_binding () =
   Alcotest.(check int) "the lane ran once" 1 !calls;
   (match (load_one_candidate ~base_path).status with
    | A.Pending { last_delivery_failure = None } -> ()
-   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
+   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
      Alcotest.fail "a held lane moved the candidate out of Pending");
   match (load_one_partition ~base_path).state with
   | P.Ready -> ()
@@ -2327,8 +2342,8 @@ let test_a_payment_refusal_on_the_last_slot_defers () =
    | _ -> Alcotest.fail "a payment refusal on the last slot did not defer");
   match (load_one_candidate ~base_path).status with
   | A.Pending _ -> ()
-  | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
-    Alcotest.fail "a payment refusal quarantined the candidate"
+  | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
+    Alcotest.fail "a payment refusal changed the candidate"
 ;;
 
 (* The older candidate's lane is spent; the newer one was already consumed,
@@ -2386,7 +2401,7 @@ let test_a_root_that_needs_no_lane_is_not_held_behind_a_spent_one () =
      receipt because its candidate is Consumed. Either way it did not wait. *)
   (match state_of consumed.candidate_id with
    | Some (P.Settled _) | None -> ()
-   | Some (P.Ready | P.Running _ | P.Completed _ | P.Abandoned _ | P.Blocked _) ->
+   | Some (P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _) ->
      Alcotest.fail "the lane-free root waited behind the spent one");
   match state_of waiting.candidate_id with
   | Some P.Ready -> ()
@@ -2396,7 +2411,7 @@ let test_a_root_that_needs_no_lane_is_not_held_behind_a_spent_one () =
 let test_restart_returns_a_cut_bound_run_to_ready () =
   (* A restart that cuts a bound run is not a judgment about its candidate.
      Each claim starts a fresh AGENT_CORE flow, so the next claim judges the
-     candidate without an operator requeue. *)
+     candidate without an operator. *)
   with_temp_base "board-attention-worker-interrupted-ready" @@ fun base_path ->
   let persisted = record ~base_path (candidate ()) in
   let exact = provenance "interrupted-bound" in
@@ -2616,13 +2631,8 @@ let test_terminal_root_does_not_strand_ready_sibling () =
     |> Option.map (fun (partition : P.t) -> partition.state)
   in
   (match state_for first.candidate_id with
-   | Some
-       (P.Blocked
-          { reason =
-              P.Exact_lane_exhausted { detail = "provider exhausted"; _ }
-          ; _
-          }) -> ()
-   | Some _ | None -> Alcotest.fail "first terminal root did not remain Blocked");
+   | Some (P.Failed _) -> ()
+   | Some _ | None -> Alcotest.fail "first terminal root did not remain Failed");
   match state_for sibling.candidate_id with
   | Some (P.Completed _) -> ()
   | Some _ | None -> Alcotest.fail "Ready sibling did not complete after terminal root"
@@ -2757,7 +2767,7 @@ let test_consumed_completed_crash_settles_without_duplicate_delivery () =
   in
   (match consumed.status with
    | A.Consumed { delivery = A.Enqueued_to_keeper_lane; _ } -> ()
-   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
+   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
      Alcotest.fail "Relevant candidate was not durably Consumed");
   Alcotest.(check int)
     "one Relevant delivery before crash"
@@ -2915,241 +2925,233 @@ let test_deferred_lane_retries_without_another_board_signal () =
   Alcotest.(check int) "later deferral can rearm" 3 !wakes
 ;;
 
-let candidate_by_id ~base_path candidate_id =
-  match
-    List.find_opt
-      (fun (candidate : A.candidate) -> String.equal candidate.candidate_id candidate_id)
-      (ok "load candidates" (A.load_candidates ~base_path ~keeper_name:"alpha"))
-  with
-  | Some candidate -> candidate
-  | None -> Alcotest.failf "candidate %s is missing" candidate_id
+(* RFC board-attention-failure-reaches-the-keeper R1: each typed result of a
+   walk that judged nothing, and each record failure outside the walk, takes
+   exactly one of three ways. Only the typed value decides.
+
+   - The lane's own state: the root is [Ready] again, the candidate stays
+     [Pending], and the next drain walks it again.
+   - A failure that can be about the input: the root is [Failed] and the
+     candidate is [Judgment_failed]. It is never walked again.
+   - masc's own record failure: the root is [Blocked] and the candidate keeps
+     its status. It is never walked again.
+
+   No way puts anything in the Keeper queue. *)
+type three_way_row =
+  { label : string
+  ; absent_candidate : bool
+      (* the candidate ledger lacks the root's member *)
+  ; execute :
+      before_visit:(P.visit -> (unit, W.record_failure) result) ->
+      A.candidate ->
+      (A.judgment, W.record_failure E.execution_error) result
+  ; partition : string
+  ; candidate_status : string
+  ; walks : int
+      (* walks after two drains: the first one and any the next drain makes *)
+  }
+
+let partition_kind (partition : P.t) =
+  match partition.state with
+  | P.Ready -> "ready"
+  | P.Running _ -> "running"
+  | P.Completed _ -> "completed"
+  | P.Failed _ -> "failed"
+  | P.Settled _ -> "settled"
+  | P.Blocked _ -> "blocked"
 ;;
 
-let partition_of ~base_path candidate_id =
-  match
-    List.find_opt
-      (fun (partition : P.t) -> String.equal partition.candidate_id candidate_id)
-      (ok "load partitions" (P.load ~base_path ~keeper_name:"alpha"))
-  with
-  | Some partition -> partition
-  | None -> Alcotest.failf "partition of %s is missing" candidate_id
+let candidate_kind ~base_path =
+  match ok "load candidates" (A.load_candidates ~base_path ~keeper_name:"alpha") with
+  | [] -> "absent"
+  | [ { status = A.Pending _; _ } ] -> "pending"
+  | [ { status = A.Judged _; _ } ] -> "judged"
+  | [ { status = A.Judgment_failed _; _ } ] -> "judgment_failed"
+  | [ { status = A.Consumed _; _ } ] -> "consumed"
+  | _ :: _ :: _ -> Alcotest.fail "expected at most one candidate"
 ;;
 
-let quarantine_of ~base_path candidate_id =
-  match (candidate_by_id ~base_path candidate_id).status with
-  | A.Quarantine state -> state
-  | A.Pending _ | A.Judged _ | A.Consumed _ ->
-    Alcotest.failf "candidate %s is not quarantined" candidate_id
-;;
+let stopped stop = Error (E.Walk_stopped { stop; detail = "walk stopped" })
 
-(* The worker's own failed run blocks the partition and quarantines the
-   candidate at that Blocked generation. *)
-let quarantine_through_failed_run ~base_path =
-  let execute ~before_visit:_ ~on_advance:_ _candidate =
-    raise (Failure "injected exact worker exception")
+let three_way_rows : three_way_row list =
+  let bound ~before_visit =
+    walk_recorded "bind the walked slot" (before_visit (P.Http_visit (provenance "walked")))
   in
-  match
-    ok
-      "quarantine through a failed run"
-      (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
-  with
-  | W.Partition_blocked _ -> ()
-  | _ -> Alcotest.fail "failed run did not block the partition"
-;;
-
-(* The partition row leaves Blocked although the candidate never recorded a
-   finished requeue: the order a lost candidate write leaves behind. *)
-let ready_without_candidate_requeue ~base_path candidate_id =
-  match
-    ok
-      "move the Blocked row to Ready"
-      (P.requeue_blocked ~base_path ~partition:(partition_of ~base_path candidate_id))
-  with
-  | P.Requeued _ -> ()
-  | P.Cursor_conflict detail | P.Generation_conflict detail ->
-    Alcotest.failf "fixture requeue conflicted: %s" detail
-;;
-
-let request_requeue ~base_path candidate_id =
-  let state = quarantine_of ~base_path candidate_id in
-  ignore
-    (ok
-       "persist the operator requeue request"
-       (A.request_quarantine_requeue
-          ~base_path
-          ~candidate:(candidate_by_id ~base_path candidate_id)
-          ~partition_id:state.quarantine.partition_id
-          ~expected_quarantine_id:state.quarantine.quarantine_id
-          ~requested_at:40.0
-          ~requested_by:"operator-test")
-     : A.candidate)
-;;
-
-let finish_requeue ~base_path candidate_id =
-  let state = quarantine_of ~base_path candidate_id in
-  ignore
-    (ok
-       "persist the finished requeue"
-       (A.finish_quarantine_requeue
-          ~base_path
-          ~candidate:(candidate_by_id ~base_path candidate_id)
-          ~partition_id:state.quarantine.partition_id
-          ~expected_quarantine_id:state.quarantine.quarantine_id
-          ~requeued_at:41.0)
-     : A.candidate)
-;;
-
-let ready_with_unacknowledged_quarantine ~base_path candidate_id =
-  quarantine_through_failed_run ~base_path;
-  ready_without_candidate_requeue ~base_path candidate_id
-;;
-
-let ready_before_requeue_recorded ~base_path candidate_id =
-  quarantine_through_failed_run ~base_path;
-  request_requeue ~base_path candidate_id;
-  ready_without_candidate_requeue ~base_path candidate_id
-;;
-
-(* A finished requeue that names the Ready row's own generation: the row
-   never reached the Blocked generation the quarantine claims. *)
-let ready_at_requeued_generation ~base_path candidate_id =
-  let candidate = candidate_by_id ~base_path candidate_id in
-  ignore
-    (ok "create the Ready root" (P.ensure_roots ~base_path ~keeper_name:"alpha" [ candidate ])
-     : int);
-  let ready = partition_of ~base_path candidate_id in
-  ignore
-    (ok
-       "quarantine at the Ready generation"
-       (A.quarantine
-          ~base_path
-          ~candidate
-          ~partition_id:ready.partition_id
-          ~partition_generation:ready.generation
-          ~failure_category:A.Unexpected_worker_failure
-          ~attempt_provenance:None
-          ~quarantined_at:2.0)
-     : A.candidate);
-  request_requeue ~base_path candidate_id;
-  finish_requeue ~base_path candidate_id
-;;
-
-let judge_not_relevant
-      ~(before_visit : P.visit -> (unit, W.record_failure) result)
-      ~on_advance:_
-      (judged : A.candidate)
-  =
-  let exact = provenance judged.candidate_id in
-  walk_recorded "bind the judgment call" (before_visit (P.Http_visit exact));
-  Ok (judgment exact J.Not_relevant)
-;;
-
-let expect_judged ~base_path label candidate_id =
-  match
-    ok label (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute:judge_not_relevant)
-  with
-  | W.Judgment_completed { candidate_id = judged; _ } when String.equal judged candidate_id -> ()
-  | _ -> Alcotest.failf "%s: the expected candidate was not judged" label
-;;
-
-(* Each pair used to fail process-start recovery, which stopped this Keeper's
-   whole Board attention worker until the next restart hit it again. *)
-let test_contradicting_quarantine_blocks_only_its_partition make_pair () =
-  with_temp_base "board-attention-worker-contradicting-quarantine" @@ fun base_path ->
-  let contradicted = record ~base_path (candidate ~id:"candidate-contradicted" ()) in
-  make_pair ~base_path contradicted.candidate_id;
-  (match (partition_of ~base_path contradicted.candidate_id).state with
-   | P.Ready -> ()
-   | _ -> Alcotest.fail "fixture partition is not Ready");
-  let contradicting = quarantine_of ~base_path contradicted.candidate_id in
-  let sibling =
-    record ~base_path (candidate ~id:"candidate-sibling" ~recorded_at:2.0 ())
+  let lane standing ~before_visit (_ : A.candidate) =
+    bound ~before_visit;
+    Error (E.Lane_exhausted { standing; detail = "every slot answered" })
   in
-  ok "process-start reconciliation" (reconcile ~now:50.0 ~base_path);
-  let blocked = partition_of ~base_path contradicted.candidate_id in
-  (match blocked.state with
-   | P.Blocked { reason = P.Durable_partition_invariant _; _ } -> ()
-   | _ -> Alcotest.fail "contradicted partition was not blocked on its own");
-  let confined = quarantine_of ~base_path contradicted.candidate_id in
-  (match confined.phase, confined.quarantine.failure_category, confined.quarantine.prior_status with
-   | A.Quarantined, A.Durable_partition_invariant, A.Resumable_pending _ -> ()
-   | _ -> Alcotest.fail "new quarantine lost its category or the prior domain status");
-  Alcotest.(check bool)
-    "candidate names the new Blocked generation"
-    true
-    (P.Generation.equal confined.quarantine.partition_generation blocked.generation);
-  Alcotest.(check bool)
-    "the contradicting quarantine is replaced"
-    false
-    (String.equal confined.quarantine.quarantine_id contradicting.quarantine.quarantine_id);
-  ok "repeat process-start reconciliation" (reconcile ~now:50.5 ~base_path);
-  Alcotest.(check bool)
-    "a second pass leaves the Blocked row alone"
-    true
-    (P.Generation.equal blocked.generation (partition_of ~base_path contradicted.candidate_id).generation);
-  expect_judged ~base_path "the sibling drains" sibling.candidate_id
+  [ { label = "every passed slot rested"
+    ; absent_candidate = false
+    ; execute = lane Masc.Exact_lane_walk.Every_slot_resting
+    ; partition = "ready"
+    ; candidate_status = "pending"
+    ; walks = 2
+    }
+  ; { label = "not every passed slot rested"
+    ; absent_candidate = false
+    ; execute = lane Masc.Exact_lane_walk.Not_every_slot_resting
+    ; partition = "failed"
+    ; candidate_status = "judgment_failed"
+    ; walks = 1
+    }
+  ; { label = "a slot's flow was replayed"
+    ; absent_candidate = false
+    ; execute = (fun ~before_visit:_ _ -> stopped E.Flow_replayed)
+    ; partition = "blocked"
+    ; candidate_status = "pending"
+    ; walks = 1
+    }
+  ; { label = "a slot's flow could not keep its bookkeeping"
+    ; absent_candidate = false
+    ; execute =
+        (fun ~before_visit _ ->
+          bound ~before_visit;
+          stopped E.Flow_bookkeeping_failed)
+    ; partition = "blocked"
+    ; candidate_status = "pending"
+    ; walks = 1
+    }
+  ; { label = "the ledger refused a walk record"
+    ; absent_candidate = false
+    ; execute =
+        (fun ~before_visit:_ _ -> stopped (E.Record_failed (W.Record_refused "refused")))
+    ; partition = "blocked"
+    ; candidate_status = "pending"
+    ; walks = 1
+    }
+  ; { label = "a walk record is visible and unconfirmed"
+    ; absent_candidate = false
+    ; execute =
+        (fun ~before_visit _ ->
+          bound ~before_visit;
+          stopped (E.Record_failed (W.Record_unconfirmed "unconfirmed")))
+    ; partition = "blocked"
+    ; candidate_status = "pending"
+    ; walks = 1
+    }
+  ; { label = "the completion could not be recorded"
+    ; absent_candidate = false
+    ; execute =
+        (fun ~before_visit _ ->
+          bound ~before_visit;
+          Ok (judgment (provenance "another") J.Relevant))
+    ; partition = "blocked"
+    ; candidate_status = "pending"
+    ; walks = 1
+    }
+  ; { label = "the worker raised"
+    ; absent_candidate = false
+    ; execute = (fun ~before_visit:_ _ -> raise (Failure "injected worker failure"))
+    ; partition = "blocked"
+    ; candidate_status = "pending"
+    ; walks = 1
+    }
+  ; { label = "the candidate ledger lacks the member"
+    ; absent_candidate = true
+    ; execute = (fun ~before_visit:_ _ -> Alcotest.fail "an absent member reached the lane")
+    ; partition = "blocked"
+    ; candidate_status = "absent"
+    ; walks = 0
+    }
+  ]
 ;;
 
-(* Without a restart, the drain claims the same pair first because it needs
-   no lane, and used to stop the whole worker there. *)
-let test_drain_blocks_a_claimed_partition_whose_candidate_is_quarantined () =
-  with_temp_base "board-attention-worker-claimed-quarantine" @@ fun base_path ->
-  let contradicted = record ~base_path (candidate ~id:"candidate-contradicted" ()) in
-  ready_with_unacknowledged_quarantine ~base_path contradicted.candidate_id;
-  let sibling =
-    record ~base_path (candidate ~id:"candidate-sibling" ~recorded_at:2.0 ())
-  in
-  (match
-     ok
-       "drain claims the contradicted partition"
-       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute:judge_not_relevant)
-   with
-   | W.Partition_blocked { candidate_id; reason = P.Durable_partition_invariant _ }
-     when String.equal candidate_id contradicted.candidate_id -> ()
-   | _ -> Alcotest.fail "claimed quarantined candidate was not blocked on its own");
-  let blocked = partition_of ~base_path contradicted.candidate_id in
-  (match quarantine_of ~base_path contradicted.candidate_id with
-   | { A.phase = A.Quarantined; quarantine }
-     when P.Generation.equal quarantine.partition_generation blocked.generation -> ()
-   | _ -> Alcotest.fail "candidate does not name the new Blocked generation");
-  expect_judged ~base_path "the sibling drains" sibling.candidate_id
-;;
-
-let test_late_quarantine_preserves_newer_generation () =
-  with_temp_base "board-attention-worker-late-quarantine" @@ fun base_path ->
-  let original = record ~base_path (candidate ~id:"candidate-late" ()) in
-  quarantine_through_failed_run ~base_path;
-  let held = quarantine_of ~base_path original.candidate_id in
-  let stale = candidate_by_id ~base_path original.candidate_id in
-  let generation =
-    ok "advance quarantine generation"
-      (P.Generation.next held.quarantine.partition_generation)
-  in
-  let write ~partition_generation ~quarantined_at =
-    A.quarantine ~base_path ~candidate:stale
-      ~partition_id:held.quarantine.partition_id ~partition_generation
-      ~failure_category:held.quarantine.failure_category
-      ~attempt_provenance:held.quarantine.attempt_provenance ~quarantined_at
-  in
-  ignore (ok "record newer quarantine"
-    (write ~partition_generation:generation ~quarantined_at:60.0) : A.candidate);
+let test_each_typed_walk_result_takes_one_of_three_ways () =
   List.iter
-    (fun requested ->
-      if requested then request_requeue ~base_path original.candidate_id;
-      let before = candidate_by_id ~base_path original.candidate_id in
-      List.iter
-        (fun partition_generation ->
-          (match write ~partition_generation ~quarantined_at:61.0 with
-           | Error _ -> ()
-           | Ok _ -> Alcotest.fail "late or same-generation write replaced quarantine");
-          Alcotest.(check bool) "durable quarantine and operator phase preserved"
-            true (before = candidate_by_id ~base_path original.candidate_id))
-        [ held.quarantine.partition_generation; generation ];
-      ignore (ok "identical quarantine retry remains idempotent"
-        (write ~partition_generation:generation ~quarantined_at:60.0) : A.candidate);
-      Alcotest.(check bool) "identical retry preserves operator phase"
-        true (before = candidate_by_id ~base_path original.candidate_id))
-    [ false; true ]
+    (fun row ->
+       with_temp_base "board-attention-worker-three-ways" @@ fun base_path ->
+       let pending = candidate ~id:"candidate-three-ways" () in
+       let candidate_id =
+         if row.absent_candidate
+         then (
+           ignore
+             (ok "mint a root" (P.ensure_roots ~base_path ~keeper_name:"alpha" [ pending ])
+              : int);
+           pending.candidate_id)
+         else (record ~base_path pending).candidate_id
+       in
+       let walks = ref 0 in
+       let execute ~before_visit ~on_advance:_ candidate =
+         incr walks;
+         row.execute ~before_visit candidate
+       in
+       ignore
+         (ok (row.label ^ ": first drain")
+            (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
+          : W.step);
+       Alcotest.(check string)
+         (row.label ^ ": partition")
+         row.partition
+         (partition_kind (load_one_partition ~base_path));
+       Alcotest.(check string)
+         (row.label ^ ": candidate")
+         row.candidate_status
+         (candidate_kind ~base_path);
+       Alcotest.(check int)
+         (row.label ^ ": Keeper queue")
+         0
+         (relevant_delivery_count ~base_path ~candidate_id);
+       ignore
+         (ok (row.label ^ ": next drain")
+            (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
+          : W.step);
+       Alcotest.(check int) (row.label ^ ": walks") row.walks !walks)
+    three_way_rows
+;;
+
+(* A crash between the two writes leaves the root [Failed] and the candidate
+   [Pending]. Process start records the failure once; a ledger that no
+   longer holds the candidate leaves the root as it is. *)
+let test_process_start_records_the_failure_a_crash_left_on_its_root () =
+  with_temp_base "board-attention-worker-reconcile-failure" @@ fun base_path ->
+  let persisted = record ~base_path (candidate ()) in
+  ignore (ok "mint a root" (P.ensure_roots ~base_path ~keeper_name:"alpha" [ persisted ]) : int);
+  let owner = P.Worker_epoch.generate () in
+  let ready = load_one_partition ~base_path in
+  let claimed =
+    match
+      ok
+        "claim"
+        (P.claim_ready_exact
+           ~now:2.0
+           ~worker_epoch:owner
+           ~base_path
+           ~keeper_name:"alpha"
+           ~partition_id:ready.partition_id
+           ~generation:ready.generation)
+    with
+    | Some claimed -> claimed
+    | None -> Alcotest.fail "the Ready root was not claimed"
+  in
+  let failed =
+    match (ok "fail the walk" (P.fail ~now:3.0 ~worker_epoch:owner ~base_path ~partition:claimed)) with
+    | { P.partition; write_outcome = P.Fsync_completed; _ } -> partition
+    | { write_outcome = P.Visible_sync_unconfirmed detail; _ } -> Alcotest.fail detail
+  in
+  (match (load_one_candidate ~base_path).status with
+   | A.Pending _ -> ()
+   | A.Judged _ | A.Judgment_failed _ | A.Consumed _ ->
+     Alcotest.fail "fixture recorded the failure on the candidate");
+  ok "process-start reconciliation" (reconcile ~base_path);
+  let recorded = load_one_candidate ~base_path in
+  (match recorded.status with
+   | A.Judgment_failed { last_visit = None; partition_id; partition_generation; failed_at }
+     when String.equal partition_id failed.partition_id
+          && P.Generation.equal partition_generation failed.generation ->
+     Alcotest.(check (float 0.0)) "the root's failure time" 3.0 failed_at
+   | A.Pending _ | A.Judged _ | A.Judgment_failed _ | A.Consumed _ ->
+     Alcotest.fail "process start did not record the root's failure");
+  ok "repeat process-start reconciliation" (reconcile ~base_path);
+  Alcotest.(check bool)
+    "a second pass changes nothing"
+    true
+    (load_one_candidate ~base_path = recorded);
+  Sys.remove (A.ledger_path ~base_path ~keeper_name:"alpha");
+  ok "reconcile with the candidate gone" (reconcile ~base_path);
+  match load_one_partition ~base_path with
+  | partition when partition = failed -> ()
+  | _ -> Alcotest.fail "a gone candidate moved its Failed root"
 ;;
 
 let test_cross_domain_wake_is_coalesced_and_rearmed () =
@@ -3396,74 +3398,12 @@ let test_undrained_outcomes_are_not_routine () =
     (level_name (W.Lane_deferred { candidate_id = "c"; progress = no_progress }))
 ;;
 
-(* task-336 sibling defect (masc, 2026-08-16): before this fix,
-   settle_completed_snapshot's Error propagated all the way up whenever the
-   candidate a Completed item named had been retired — the whole per-keeper
-   candidate store moved aside as one directory, per
-   scripts/check-runtime-deployment-preflight.sh, with no tombstone left for
-   a later re-check. The partition never advanced past Completed, so the
-   identical error repeated on every heartbeat forever (alpha 170x one day,
-   beta 13x/25min the next, before both were data-cut by hand). This pins
-   that the finalizer now abandons such a partition once and never
-   revisits it. *)
-let test_reconcile_quarantines_abandons_a_blocked_partition_whose_candidate_was_retired
-  ()
-  =
-  with_temp_base "board-attention-worker-quarantine-retired" @@ fun base_path ->
-  let persisted = record ~base_path (candidate ()) in
-  let attempt = provenance "quarantine-retired" in
-  let execute ~before_visit ~on_advance:_ _prepared =
-    walk_recorded "bind quarantine attempt" (before_visit (P.Http_visit attempt));
-    Error
-      (E.Lane_exhausted
-         { standing = Masc.Exact_lane_walk.Not_every_slot_resting
-         ; detail = "provider exhausted"
-         })
-  in
-  (match
-     ok
-       "fail to Blocked"
-       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
-   with
-   | W.Partition_blocked { candidate_id; _ }
-     when String.equal candidate_id persisted.candidate_id -> ()
-   | _ -> Alcotest.fail "fixture did not reach Blocked");
-  (* Same retire simulation as
-     test_settle_completed_snapshot_terminalizes_a_partition_whose_candidate_was_retired:
-     move the whole per-keeper candidate ledger aside; the partition journal
-     still names the candidate. *)
-  let ledger_path =
-    Filename.concat
-      (Filename.concat
-         (Common.masc_dir_from_base_path ~base_path)
-         "board_attention_candidates")
-      "alpha.jsonl"
-  in
-  Sys.remove ledger_path;
-  (* Before the fix this returned Error "partition candidate is absent during
-     quarantine reconciliation: ..." and fataled the worker at process start.
-     Since task-1676 the give-up is [Abandoned]: no judgment is on record, so
-     a still-[Resumable_pending] candidate can still reopen the root later. *)
-  ok
-    "reconcile abandons the orphaned quarantine instead of failing"
-    (reconcile ~now:10.0 ~base_path);
-  (match (load_one_partition ~base_path).state with
-   | P.Abandoned { abandoned_at } ->
-     Alcotest.(check (float 0.0)) "give-up time recorded" 10.0 abandoned_at
-   | P.Settled _ -> Alcotest.fail "give-up recorded as a judgment (Settled)"
-   | _ -> Alcotest.fail "blocked partition with a retired candidate did not get abandoned");
-  ok
-    "second reconciliation pass stays a no-op"
-    (reconcile ~now:11.0 ~base_path)
-;;
-
 (* #48785: the drain claimed a Ready root whose candidate the ledger did not
-   hold, blocked it, found no candidate to quarantine and returned that as an
-   [Error]. The worker ended with [Durable_drain], and that Keeper's Board
-   judgment stayed stopped until its lane restarted (three hours on
-   2026-11-10). The drain gives such a root up the way process start does
+   hold and returned that as an [Error]. The worker ended with
+   [Durable_drain], and that Keeper's Board judgment stayed stopped until its
+   lane restarted (three hours on 2026-11-10). The drain blocks such a root
    and goes on to the candidate behind it. *)
-let test_drain_abandons_a_root_whose_candidate_is_gone_and_judges_the_next () =
+let test_drain_blocks_a_root_whose_candidate_is_gone_and_judges_the_next () =
   with_temp_base "board-attention-worker-drain-absent-candidate" @@ fun base_path ->
   (* A root over a candidate list the ledger does not back: what a list read
      before the candidate was consumed and pruned leaves behind. *)
@@ -3496,33 +3436,31 @@ let test_drain_abandons_a_root_whose_candidate_is_gone_and_judges_the_next () =
    | W.Drained { judgments = 1; steps = 2 } -> ()
    | W.Drained _ | W.Retry_later _ | W.Lane_deferred _
    | W.Awaiting_registry_fence _ ->
-     Alcotest.fail "the drain did not give up one root and judge the other");
+     Alcotest.fail "the drain did not block one root and judge the other");
   Alcotest.(check (list string))
     "only the live candidate reached the lane"
     [ live.candidate_id ]
     !reached_the_lane;
   (* The step that finds nothing left to judge drops the settled receipt of
-     the judged candidate, so the abandoned root is the one partition left. *)
+     the judged candidate, so the blocked root is the one partition left. *)
   (match load_one_partition ~base_path with
-   | { candidate_id; state = P.Abandoned { abandoned_at }; _ } ->
+   | { candidate_id; state = P.Blocked { reason = P.Candidate_membership_conflict _; _ }; _ } ->
      Alcotest.(check string)
        "the root left is the one without a candidate"
        unbacked.candidate_id
-       candidate_id;
-     Alcotest.(check (float 0.0)) "give-up time recorded" 3.0 abandoned_at
-   | { state = P.Ready | P.Running _ | P.Completed _ | P.Settled _ | P.Blocked _
+       candidate_id
+   | { state = P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Settled _ | P.Blocked _
      ; _
-     } -> Alcotest.fail "the root without a candidate was not abandoned");
+     } -> Alcotest.fail "the root without a candidate was not blocked on its membership");
   match (load_one_candidate ~base_path).status with
   | A.Consumed { delivery = A.Not_relevant; _ } -> ()
-  | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
-    Alcotest.fail "the candidate behind the abandoned root was not judged"
+  | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
+    Alcotest.fail "the candidate behind the blocked root was not judged"
 ;;
 
 (* A row the decoder refused may be the candidate a root names, with a
-   judgment or a quarantine this build cannot read. The ledger then cannot
-   say that candidate is gone, so the root is not given up: it stays Blocked
-   and the drain goes on to the candidate behind it. *)
+   judgment or a judgment failure this build cannot read. The root stays
+   Blocked and the drain goes on to the candidate behind it. *)
 let test_drain_keeps_a_root_blocked_when_the_ledger_holds_an_unreadable_row () =
   with_temp_base "board-attention-worker-drain-unreadable-row" @@ fun base_path ->
   let unbacked = candidate ~id:"candidate-unbacked" () in
@@ -3572,7 +3510,7 @@ let test_drain_keeps_a_root_blocked_when_the_ledger_holds_an_unreadable_row () =
   with
   | Some { state = P.Blocked _; _ } -> ()
   | Some
-      { state = P.Ready | P.Running _ | P.Completed _ | P.Settled _ | P.Abandoned _
+      { state = P.Ready | P.Running _ | P.Completed _ | P.Settled _ | P.Failed _
       ; _
       } ->
     Alcotest.fail
@@ -3718,9 +3656,9 @@ let () =
             `Quick
             test_contention_raised_request_keeps_inflight_until_reset
         ; Alcotest.test_case
-            "execution error preserves bound progress"
+            "a walk that can fail on its input fails the candidate once"
             `Quick
-            test_execution_error_preserves_bound_progress_without_hot_retry
+            test_a_walk_that_can_fail_on_its_input_fails_the_candidate_once
         ; Alcotest.test_case
             "drain prunes consumed rows behind the board cursor"
             `Quick
@@ -3822,28 +3760,13 @@ let () =
             `Quick
             test_deferred_lane_retries_without_another_board_signal
         ; Alcotest.test_case
-            "startup blocks only a Ready row with an unacknowledged quarantine"
+            "each typed walk result takes one of three ways"
             `Quick
-            (test_contradicting_quarantine_blocks_only_its_partition
-               ready_with_unacknowledged_quarantine)
+            test_each_typed_walk_result_takes_one_of_three_ways
         ; Alcotest.test_case
-            "startup blocks only a Ready row that preceded requeue authorization"
+            "process start records the failure a crash left on its root"
             `Quick
-            (test_contradicting_quarantine_blocks_only_its_partition
-               ready_before_requeue_recorded)
-        ; Alcotest.test_case
-            "startup blocks only a Ready row at the requeued generation"
-            `Quick
-            (test_contradicting_quarantine_blocks_only_its_partition
-               ready_at_requeued_generation)
-        ; Alcotest.test_case
-            "drain blocks only a claimed row whose candidate is quarantined"
-            `Quick
-            test_drain_blocks_a_claimed_partition_whose_candidate_is_quarantined
-        ; Alcotest.test_case
-            "late quarantine preserves newer generation and operator request"
-            `Quick
-            test_late_quarantine_preserves_newer_generation
+            test_process_start_records_the_failure_a_crash_left_on_its_root
         ; Alcotest.test_case
             "cross-domain wake coalesces and rearms"
             `Quick
@@ -3895,13 +3818,9 @@ let () =
             `Quick
             test_settle_completed_snapshot_terminalizes_a_partition_whose_candidate_was_retired
         ; Alcotest.test_case
-            "reconcile_quarantines abandons a blocked partition whose candidate was retired"
+            "the drain blocks a root whose candidate is gone and judges the next"
             `Quick
-            test_reconcile_quarantines_abandons_a_blocked_partition_whose_candidate_was_retired
-        ; Alcotest.test_case
-            "the drain abandons a root whose candidate is gone and judges the next"
-            `Quick
-            test_drain_abandons_a_root_whose_candidate_is_gone_and_judges_the_next
+            test_drain_blocks_a_root_whose_candidate_is_gone_and_judges_the_next
         ; Alcotest.test_case
             "the drain keeps a root blocked when the ledger holds an unreadable row"
             `Quick

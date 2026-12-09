@@ -100,33 +100,14 @@ let registry_setup_error = function
 ;;
 
 let prepare ~base_path ~net candidate =
-  match
-    ( Keeper_board_attention_candidate.status_view
-        candidate.Keeper_board_attention_candidate.status
-    , net )
-  with
-  | ( Keeper_board_attention_candidate.Suspended_quarantine _
-    | Keeper_board_attention_candidate.Direct_resumable
-        (Keeper_board_attention_candidate.Resumable_judged _
-        | Keeper_board_attention_candidate.Resumable_consumed _)
-    | Keeper_board_attention_candidate.Requeued_resumable
-        { resumable =
-            (Keeper_board_attention_candidate.Resumable_judged _
-            | Keeper_board_attention_candidate.Resumable_consumed _)
-        ; _
-        } ), _ ->
+  match candidate.Keeper_board_attention_candidate.status, net with
+  | ( ( Keeper_board_attention_candidate.Judged _
+      | Keeper_board_attention_candidate.Judgment_failed _
+      | Keeper_board_attention_candidate.Consumed _ )
+    , _ ) ->
     Error Candidate_not_pending
-  | ( Keeper_board_attention_candidate.Direct_resumable
-        (Keeper_board_attention_candidate.Resumable_pending _)
-    | Keeper_board_attention_candidate.Requeued_resumable
-        { resumable = Keeper_board_attention_candidate.Resumable_pending _; _ }
-    ), None ->
-    Error Network_unavailable
-  | ( Keeper_board_attention_candidate.Direct_resumable
-        (Keeper_board_attention_candidate.Resumable_pending _)
-    | Keeper_board_attention_candidate.Requeued_resumable
-        { resumable = Keeper_board_attention_candidate.Resumable_pending _; _ }
-    ), Some net ->
+  | Keeper_board_attention_candidate.Pending _, None -> Error Network_unavailable
+  | Keeper_board_attention_candidate.Pending _, Some net ->
     let* request =
       Keeper_board_attention_candidate.judgment_request candidate
       |> Result.map_error (fun detail -> Prompt_contract_unavailable detail)
@@ -491,8 +472,8 @@ type jev_first =
           front of a lane with an HTTP slot (RFC exact-lane-walks-one-slot-list
           3.4). *)
   | Jev_not_pending
-      (** Jev is on, but the candidate is neither pending nor a durably
-          requeued pending one, so it is not eligible for a new judgment. *)
+      (** Jev is on, but the candidate is not pending, so it is not
+          eligible for a new judgment. *)
   | Jev_decided of
       { provenance : Keeper_board_attention_candidate.system_one_provenance
       ; verdict : Keeper_board_attention_judgment.t
@@ -539,27 +520,13 @@ let ask_jev ~clock prepared =
     if not (declares_http_slot prepared.slots)
     then Jev_cli_only
     else
-      (* The same view [prepare] admits by: a durably requeued pending
-         candidate is judged like a pending one, so Jev is asked first for
-         both. *)
-      (match
-         Keeper_board_attention_candidate.status_view
-           prepared.candidate.Keeper_board_attention_candidate.status
-       with
-       | Keeper_board_attention_candidate.Suspended_quarantine _
-       | Keeper_board_attention_candidate.Direct_resumable
-           ( Keeper_board_attention_candidate.Resumable_judged _
-           | Keeper_board_attention_candidate.Resumable_consumed _ )
-       | Keeper_board_attention_candidate.Requeued_resumable
-           { resumable =
-               ( Keeper_board_attention_candidate.Resumable_judged _
-               | Keeper_board_attention_candidate.Resumable_consumed _ )
-           ; _
-           } -> Jev_not_pending
-       | Keeper_board_attention_candidate.Direct_resumable
-           (Keeper_board_attention_candidate.Resumable_pending _)
-       | Keeper_board_attention_candidate.Requeued_resumable
-           { resumable = Keeper_board_attention_candidate.Resumable_pending _; _ } ->
+      (* [prepare] admits only a pending candidate; Jev is asked for the
+         same one. *)
+      (match prepared.candidate.Keeper_board_attention_candidate.status with
+       | Keeper_board_attention_candidate.Judged _
+       | Keeper_board_attention_candidate.Judgment_failed _
+       | Keeper_board_attention_candidate.Consumed _ -> Jev_not_pending
+       | Keeper_board_attention_candidate.Pending _ ->
          (* A direct-style Eio request on this keeper's board-attention
             worker fiber: the wait suspends that fiber alone, as the
             [Exact_output] request does, so it delays this candidate's

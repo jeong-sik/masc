@@ -111,6 +111,7 @@ let candidate ?(context = keeper_context ()) signal :
   ; keeper_name
   ; signal
   ; audience = Masc.Board.Discoverable
+  ; author = A.Human_author
   ; keeper_context = context
   ; recorded_at = 1.0
   ; status = A.Pending { last_delivery_failure = None }
@@ -130,46 +131,117 @@ let judgment decision : A.judgment =
   }
 ;;
 
-let quarantine_state ~phase prior_status : A.quarantine_state =
-  { quarantine =
-      { quarantine_id = "ba-quarantine-status-view"
-      ; partition_id = "ba-partition-status-view"
-      ; partition_generation =
-          Masc.Keeper_board_attention_partition_generation.initial
-      ; failure_category = A.Unexpected_worker_failure
-      ; attempt_provenance = None
-      ; quarantined_at = 3.0
-      ; prior_status
-      }
-  ; phase
+let judgment_failure ?(last_visit = None) ?(generation = 1) () : A.judgment_failure =
+  let rec advance remaining current =
+    if remaining = 0
+    then current
+    else
+      advance
+        (remaining - 1)
+        (ok
+           "advance partition generation"
+           (Masc.Keeper_board_attention_partition_generation.next current))
+  in
+  { last_visit
+  ; partition_id = "ba-root-judgment-failure"
+  ; partition_generation =
+      advance generation Masc.Keeper_board_attention_partition_generation.initial
+  ; failed_at = 3.0
   }
 ;;
 
-let test_status_view_preserves_resumability_and_quarantine () =
-  let pending = A.Resumable_pending { last_delivery_failure = None } in
-  (match A.status_view (A.Pending { last_delivery_failure = None }) with
-   | A.Direct_resumable observed when observed = pending -> ()
-   | A.Direct_resumable _
-   | A.Requeued_resumable _
-   | A.Suspended_quarantine _ ->
-     Alcotest.fail "direct Pending status lost its typed resumable value");
-  let suspended = quarantine_state ~phase:A.Quarantined pending in
-  (match A.status_view (A.Quarantine suspended) with
-   | A.Suspended_quarantine observed when observed = suspended -> ()
-   | A.Direct_resumable _
-   | A.Requeued_resumable _
-   | A.Suspended_quarantine _ ->
-     Alcotest.fail "active quarantine was not classified as suspended");
-  let requeued =
-    quarantine_state ~phase:(A.Requeued { requeued_at = 4.0; requested_by = "operator-test" }) pending
-  in
-  match A.status_view (A.Quarantine requeued) with
-  | A.Requeued_resumable { resumable; quarantine }
-    when resumable = pending && quarantine = requeued -> ()
-  | A.Direct_resumable _
-  | A.Requeued_resumable _
-  | A.Suspended_quarantine _ ->
-    Alcotest.fail "requeued quarantine lost resumability or quarantine identity"
+let http_visit : A.visit =
+  A.Http_visit
+    { slot_id = "board-attention-primary"
+    ; call_id = "call-board-attention"
+    ; plan_fingerprint = "plan-board-attention"
+    ; request_body_sha256 = "request-board-attention"
+    }
+;;
+
+let cli_visit : A.visit =
+  A.Cli_visit
+    { runtime_id = "claude_code.claude-sonnet-5"
+    ; call_id = "masc-cli-call"
+    ; prompt_sha256 = "prompt-board-attention"
+    }
+;;
+
+(* A failed candidate keeps the last visit the walk bound, of either kind, or
+   none when the walk called no slot. Each shape survives the ledger. *)
+let test_a_judgment_failure_round_trips_with_its_last_visit () =
+  List.iter
+    (fun (label, last_visit) ->
+       let original =
+         { (candidate (signal ("post-failed-" ^ label))) with
+           status = A.Judgment_failed (judgment_failure ~last_visit ())
+         }
+       in
+       match A.candidate_of_json (A.candidate_to_json original) with
+       | Ok decoded when decoded = original -> ()
+       | Ok _ -> Alcotest.failf "%s judgment failure changed in the round trip" label
+       | Error detail -> Alcotest.failf "%s judgment failure did not decode: %s" label detail)
+    [ "http", Some http_visit; "cli", Some cli_visit; "none", None ]
+;;
+
+(* Nothing moves a failed candidate back to Pending: a judgment for it is
+   refused, the same failure again is a no-op, and another failure or a
+   judged candidate refuses the record. *)
+let test_a_failed_candidate_is_not_judged_again () =
+  with_temp_base "board-attention-judgment-failed" (fun base_path ->
+    let original = candidate (signal "post-judgment-failed") in
+    (match A.record ~base_path original with
+     | A.Recorded _ -> ()
+     | A.Duplicate _ | A.Record_error _ -> Alcotest.fail "fixture was not recorded");
+    let failure = judgment_failure ~last_visit:(Some http_visit) () in
+    let failed =
+      ok
+        "record the judgment failure"
+        (A.record_judgment_failure ~base_path ~candidate:original failure)
+    in
+    (match failed.status with
+     | A.Judgment_failed recorded when recorded = failure -> ()
+     | A.Judgment_failed _ | A.Pending _ | A.Judged _ | A.Consumed _ ->
+       Alcotest.fail "the candidate did not keep the failure it was given");
+    (match A.record_judgment_failure ~base_path ~candidate:original failure with
+     | Ok repeated when repeated = failed -> ()
+     | Ok _ -> Alcotest.fail "repeating the same failure changed the candidate"
+     | Error detail -> Alcotest.failf "repeating the same failure failed: %s" detail);
+    (match
+       A.record_judgment_failure
+         ~base_path
+         ~candidate:original
+         (judgment_failure ~last_visit:None ~generation:2 ())
+     with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "a second, different failure replaced the first");
+    (match A.record_judgment ~base_path original (judgment J.Relevant) with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "a failed candidate took a judgment");
+    (match
+       A.apply_judgment_and_deliver
+         ~base_path
+         ~keeper_name:original.keeper_name
+         ~candidate_id:original.candidate_id
+         ~judgment:(judgment J.Relevant)
+     with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "a failed candidate took a judgment delivery");
+    (match A.load_candidates ~base_path ~keeper_name:original.keeper_name with
+     | Ok [ { status = A.Judgment_failed recorded; _ } ] when recorded = failure -> ()
+     | Ok _ | Error _ -> Alcotest.fail "the ledger does not hold the first failure");
+    let judged_original = candidate (signal "post-judged-before-failure") in
+    (match A.record ~base_path judged_original with
+     | A.Recorded _ -> ()
+     | A.Duplicate _ | A.Record_error _ -> Alcotest.fail "judged fixture was not recorded");
+    let (_ : A.candidate) =
+      recorded
+        "judge the second fixture"
+        (A.record_judgment ~base_path judged_original (judgment J.Relevant))
+    in
+    match A.record_judgment_failure ~base_path ~candidate:judged_original failure with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.fail "a judged candidate recorded a judgment failure")
 ;;
 
 let invalid_judgment_fixtures () =
@@ -340,6 +412,32 @@ let test_codec_and_context_identity_are_strict () =
   (match A.candidate_of_json old_schema with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "candidate schema v6 was accepted");
+  (* v9 is a hard cut: a v8 row, or a row that does not name its author, is
+     a rejected row. *)
+  let rewritten rewrite =
+    match encoded with
+    | `Assoc fields -> `Assoc (rewrite fields)
+    | _ -> Alcotest.fail "candidate codec did not produce an object"
+  in
+  (match
+     A.candidate_of_json
+       (rewritten
+          (List.map (fun (name, value) ->
+             if String.equal name "schema_version" then name, `Int 8 else name, value)))
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "candidate schema v8 was accepted");
+  (match A.candidate_of_json (rewritten (List.remove_assoc "author")) with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a candidate without an author was accepted");
+  (match
+     A.candidate_of_json
+       (rewritten
+          (List.map (fun (name, value) ->
+             if String.equal name "author" then name, `String "operator" else name, value)))
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "an unknown candidate author was accepted");
   (* The audience is the event-time audience pinned at record. A row that
      omits it or carries null is not a candidate. *)
   let with_audience_rewritten rewrite =
@@ -808,8 +906,8 @@ let test_judgment_write_invariant_rejects_blank_provenance () =
   | A.Pending { last_delivery_failure = None } -> ()
   | A.Pending { last_delivery_failure = Some _ }
   | A.Judged _
-  | A.Consumed _
-  | A.Quarantine _ ->
+  | A.Judgment_failed _
+  | A.Consumed _ ->
     Alcotest.fail "rejected judgment changed the durable Pending candidate"
 ;;
 
@@ -1190,7 +1288,7 @@ let test_delivery_behind_an_unreadable_row_is_not_absence () =
   let consumed = delivered "deliver after repair" (deliver ()) in
   match consumed.status with
   | A.Consumed _ -> ()
-  | A.Pending _ | A.Judged _ | A.Quarantine _ ->
+  | A.Pending _ | A.Judged _ | A.Judgment_failed _ ->
     Alcotest.fail "the repaired candidate did not reach Consumed"
 ;;
 
@@ -1217,7 +1315,7 @@ let test_record_requests_worker_without_invoking_judgment () =
       | A.Pending { last_delivery_failure = Some _ }
       | A.Judged _
       | A.Consumed _
-      | A.Quarantine _ ->
+      | A.Judgment_failed _ ->
         Alcotest.fail "producer performed judgment work")
    | _ -> Alcotest.fail "candidate returned the wrong worker-wake acceptance");
   match Wake.await registration with
@@ -1260,7 +1358,7 @@ let test_not_relevant_delivery_is_idempotent () =
   in
   (match consumed.status with
    | A.Consumed { delivery = A.Not_relevant; _ } -> ()
-   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
+   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
      Alcotest.fail "not-relevant judgment did not reach Consumed");
   let replayed =
     delivered
@@ -1319,7 +1417,7 @@ let test_relevant_delivery_uses_exact_candidate_identity () =
   in
   (match consumed.status with
    | A.Consumed { delivery = A.Enqueued_to_keeper_lane; _ } -> ()
-   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
+   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _ ->
      Alcotest.fail "relevant judgment consumed without durable enqueue");
   match
     Event_queue_persistence.load
@@ -1791,9 +1889,13 @@ let () =
             `Quick
             test_vote_signal_codec_round_trips_without_widening_other_rows
         ; Alcotest.test_case
-            "status view preserves resumability and quarantine"
+            "a judgment failure round-trips with its last visit"
             `Quick
-            test_status_view_preserves_resumability_and_quarantine
+            test_a_judgment_failure_round_trips_with_its_last_visit
+        ; Alcotest.test_case
+            "a failed candidate is not judged again"
+            `Quick
+            test_a_failed_candidate_is_not_judged_again
         ; Alcotest.test_case
             "judgment requests project only current signal and keeper role"
             `Quick

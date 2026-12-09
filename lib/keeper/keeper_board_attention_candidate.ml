@@ -53,80 +53,44 @@ type consumed_state = Keeper_board_attention_candidate_wire.consumed_state =
   ; consumed_at : float
   }
 
-type resumable_status = Keeper_board_attention_candidate_wire.resumable_status =
-  | Resumable_pending of pending_state
-  | Resumable_judged of judged_state
-  | Resumable_consumed of consumed_state
+type author = Keeper_board_attention_candidate_wire.author =
+  | Keeper_author
+  | Human_author
 
-type quarantine_failure_category = Keeper_board_attention_candidate_wire.quarantine_failure_category =
-  | Candidate_membership_conflict
-  | Durable_partition_invariant
-  | Exact_setup_unavailable
-  | Exact_flow_replayed
-  | Exact_lane_exhausted
-  | Exact_flow_bookkeeping_failed
-  | Exact_completion_failed
-  | Domain_output_invalid
-  | Execution_provenance_mismatch
-  | Unexpected_worker_failure
-  | Exact_execution_quarantined
-  | Exact_execution_interrupted
-
-type attempt_provenance = Keeper_board_attention_candidate_wire.attempt_provenance =
+type exact_provenance = Keeper_board_attention_candidate_wire.exact_provenance =
   { slot_id : string
   ; call_id : string
   ; plan_fingerprint : string
   ; request_body_sha256 : string
   }
 
-type quarantine = Keeper_board_attention_candidate_wire.quarantine =
-  { quarantine_id : string
+type visit = Keeper_board_attention_candidate_wire.visit =
+  | Http_visit of exact_provenance
+  | Cli_visit of
+      { runtime_id : string
+      ; call_id : string
+      ; prompt_sha256 : string
+      }
+
+type judgment_failure = Keeper_board_attention_candidate_wire.judgment_failure =
+  { last_visit : visit option
   ; partition_id : string
   ; partition_generation : Partition_generation.t
-  ; failure_category : quarantine_failure_category
-  ; attempt_provenance : attempt_provenance option
-  ; quarantined_at : float
-  ; prior_status : resumable_status
-  }
-
-type quarantine_phase = Keeper_board_attention_candidate_wire.quarantine_phase =
-  | Quarantined
-  | Requeue_requested of
-      { requested_at : float
-      ; requested_by : string
-        (** The authenticated principal that asked for the requeue. *)
-      }
-  | Requeued of
-      { requeued_at : float
-      ; requested_by : string
-        (** Carried from [Requeue_requested]: finishing the requeue does not
-            change who asked for it. *)
-      }
-
-type quarantine_state = Keeper_board_attention_candidate_wire.quarantine_state =
-  { quarantine : quarantine
-  ; phase : quarantine_phase
+  ; failed_at : float
   }
 
 type status = Keeper_board_attention_candidate_wire.status =
   | Pending of pending_state
   | Judged of judged_state
+  | Judgment_failed of judgment_failure
   | Consumed of consumed_state
-  | Quarantine of quarantine_state
-
-type status_view = Keeper_board_attention_candidate_wire.status_view =
-  | Direct_resumable of resumable_status
-  | Requeued_resumable of
-      { resumable : resumable_status
-      ; quarantine : quarantine_state
-      }
-  | Suspended_quarantine of quarantine_state
 
 type candidate = Keeper_board_attention_candidate_wire.candidate =
   { candidate_id : string
   ; keeper_name : string
   ; signal : Board_dispatch.board_signal
   ; audience : Board.audience
+  ; author : author
   ; keeper_context : Yojson.Safe.t
         (* 후보가 속한 파티션의 정체성이다 ([Context_key]). 소비된 뒤에도
            소속을 확인하므로 상태와 함께 사라지지 않는다. *)
@@ -183,14 +147,11 @@ include
        and type pending_state := pending_state
        and type judged_state := judged_state
        and type consumed_state := consumed_state
-       and type resumable_status := resumable_status
-       and type quarantine_failure_category := quarantine_failure_category
-       and type attempt_provenance := attempt_provenance
-       and type quarantine := quarantine
-       and type quarantine_phase := quarantine_phase
-       and type quarantine_state := quarantine_state
+       and type author := author
+       and type exact_provenance := exact_provenance
+       and type visit := visit
+       and type judgment_failure := judgment_failure
        and type status := status
-       and type status_view := status_view
        and type candidate := candidate
        and module Partition_generation := Partition_generation)
 
@@ -665,7 +626,7 @@ let removable_consumed ~cursor candidate =
         (fst cursor, Option.value ~default:"" (snd cursor))
       <= 0
     | None -> false)
-  | Pending _ | Judged _ | Quarantine _ -> false
+  | Pending _ | Judged _ | Judgment_failed _ -> false
 ;;
 
 (* Under the ledger lock. A prune rewrites the whole store instead of
@@ -818,42 +779,31 @@ let same_judgment left right =
   && Float.equal left.judged_at right.judged_at
 ;;
 
-let replace_resumable_status status resumable =
-  match status with
-  | Pending _ | Judged _ | Consumed _ -> status_of_resumable resumable
-  | Quarantine ({ quarantine; phase = Requeued _ } as state) ->
-    Quarantine
-      { state with
-        quarantine = { quarantine with prior_status = resumable }
-      }
-  | Quarantine ({ phase = (Quarantined | Requeue_requested _); _ } as state) ->
-    Quarantine state
+(* [None] when [existing] already records [failure]; the next failure to keep
+   otherwise. *)
+let next_delivery_failure existing failure =
+  match existing with
+  | Some recorded when same_delivery_failure recorded failure -> None
+  | Some _ | None -> Some failure
 ;;
 
-let resumable_with_delivery_failure resumable failure =
-  match resumable with
-  | Resumable_pending pending ->
-    (match pending.last_delivery_failure with
-     | Some existing when same_delivery_failure existing failure -> resumable
-     | Some _ | None ->
-       Resumable_pending { last_delivery_failure = Some failure })
-  | Resumable_judged judged ->
-    (match judged.last_delivery_failure with
-     | Some existing when same_delivery_failure existing failure -> resumable
-     | Some _ | None ->
-       Resumable_judged { judged with last_delivery_failure = Some failure })
-  | Resumable_consumed _ -> resumable
-;;
-
+(* Delivery failures are evidence on a candidate still waiting for delivery.
+   A failed or consumed candidate has no delivery left to fail. *)
 let candidate_with_delivery_failure current failure =
-  match status_view current.status with
-  | Suspended_quarantine _ -> current
-  | Direct_resumable resumable
-  | Requeued_resumable { resumable; _ } ->
-    let updated = resumable_with_delivery_failure resumable failure in
-    if updated = resumable
-    then current
-    else { current with status = replace_resumable_status current.status updated }
+  match current.status with
+  | Pending pending ->
+    (match next_delivery_failure pending.last_delivery_failure failure with
+     | None -> current
+     | Some failure ->
+       { current with status = Pending { last_delivery_failure = Some failure } })
+  | Judged judged ->
+    (match next_delivery_failure judged.last_delivery_failure failure with
+     | None -> current
+     | Some failure ->
+       { current with
+         status = Judged { judged with last_delivery_failure = Some failure }
+       })
+  | Judgment_failed _ | Consumed _ -> current
 ;;
 
 let record_delivery_failure ~base_path candidate failure =
@@ -879,6 +829,11 @@ let compare_with_recorded current ~recorded ~offered =
   else Judgment_refused { recorded }
 ;;
 
+let judgment_failed_detail candidate_id =
+  "Board attention candidate whose judgment failed is not judged again: "
+  ^ candidate_id
+;;
+
 (* The decision runs under the ledger lock, so a judgment another writer
    committed since the caller read the candidate is compared here too. *)
 let record_judgment ~base_path candidate judgment =
@@ -890,40 +845,29 @@ let record_judgment ~base_path candidate judgment =
            "Board attention candidate not found: %s"
            candidate.candidate_id)
     | Some current ->
-      (match status_view current.status with
-       | Direct_resumable (Resumable_pending _)
-       | Requeued_resumable { resumable = Resumable_pending _; _ } ->
+      (match current.status with
+       | Pending _ ->
          let updated =
            { current with
-             status =
-               status_of_resumable
-                 (Resumable_judged
-                    { judgment; last_delivery_failure = None })
+             status = Judged { judgment; last_delivery_failure = None }
            }
          in
          Ok (Some updated, Judgment_on_record updated)
-       | Direct_resumable (Resumable_judged judged)
-       | Requeued_resumable
-           { resumable = Resumable_judged judged; _ } ->
+       | Judged judged ->
          Ok
            ( None
            , compare_with_recorded
                current
                ~recorded:judged.judgment
                ~offered:judgment )
-       | Direct_resumable (Resumable_consumed consumed)
-       | Requeued_resumable
-           { resumable = Resumable_consumed consumed; _ } ->
+       | Consumed consumed ->
          Ok
            ( None
            , compare_with_recorded
                current
                ~recorded:consumed.judgment
                ~offered:judgment )
-       | Suspended_quarantine _ ->
-         Error
-           ("Quarantined Board attention candidate cannot be judged: "
-            ^ candidate.candidate_id)))
+       | Judgment_failed _ -> Error (judgment_failed_detail candidate.candidate_id)))
 ;;
 
 let mark_consumed ~base_path candidate judgment delivery =
@@ -935,261 +879,59 @@ let mark_consumed ~base_path candidate judgment delivery =
            "Board attention candidate not found: %s"
            candidate.candidate_id)
     | Some current ->
-      (match status_view current.status with
-       | Direct_resumable (Resumable_judged judged)
-       | Requeued_resumable
-           { resumable = Resumable_judged judged; _ }
-         when same_judgment judged.judgment judgment ->
+      (match current.status with
+       | Judged judged when same_judgment judged.judgment judgment ->
          let updated =
            { current with
              status =
-               status_of_resumable
-                 (Resumable_consumed
-                    { judgment; delivery; consumed_at = Time_compat.now () })
+               Consumed { judgment; delivery; consumed_at = Time_compat.now () }
            }
          in
          Ok (Some updated, updated)
-       | Direct_resumable (Resumable_consumed consumed)
-       | Requeued_resumable
-           { resumable = Resumable_consumed consumed; _ }
+       | Consumed consumed
          when same_judgment consumed.judgment judgment
               && consumed.delivery = delivery -> Ok (None, current)
-       | Direct_resumable (Resumable_pending _)
-       | Requeued_resumable { resumable = Resumable_pending _; _ } ->
+       | Pending _ ->
          Error
            ("Pending Board attention candidate cannot be consumed: "
             ^ candidate.candidate_id)
-       | Direct_resumable (Resumable_judged _ | Resumable_consumed _)
-       | Requeued_resumable
-           { resumable = (Resumable_judged _ | Resumable_consumed _); _ } ->
+       | Judged _ | Consumed _ ->
          Error
            ("Board attention candidate consumption conflict: "
             ^ candidate.candidate_id)
-       | Suspended_quarantine _ ->
-         Error
-           ("Quarantined Board attention candidate cannot be consumed: "
-            ^ candidate.candidate_id)))
+       | Judgment_failed _ -> Error (judgment_failed_detail candidate.candidate_id)))
 ;;
 
-let quarantine_id
-      ~candidate_id
-      ~partition_id
-      ~partition_generation
-      ~failure_category
-      ~attempt_provenance
-      ~quarantined_at
-  =
-  let provenance =
-    match attempt_provenance with
-    | None -> [ "" ]
-    | Some provenance ->
-      [ provenance.slot_id
-      ; provenance.call_id
-      ; provenance.plan_fingerprint
-      ; provenance.request_body_sha256
-      ]
-  in
-  String.concat
-    "\000"
-    ([ candidate_id
-     ; partition_id
-     ; Yojson.Safe.to_string
-         (Partition_generation.to_yojson partition_generation)
-     ; quarantine_failure_category_to_string failure_category
-     ; Printf.sprintf "%.17g" quarantined_at
-     ]
-     @ provenance)
-  |> Agent_core_sha256.digest_string
-  |> Agent_core_sha256.to_hex
-  |> ( ^ ) "ba-quarantine-"
-;;
-
-let normalize_requeued_consumed ~base_path ~keeper_name ~candidate_id =
-  update_ledger ~base_path ~keeper_name (fun candidates ->
-    match find_candidate candidates candidate_id with
-    | None -> Error ("Board attention candidate not found: " ^ candidate_id)
-    | Some current ->
-      (match current.status with
-       | Consumed _ -> Ok (None, current)
-       | Quarantine
-           { quarantine = { prior_status = Resumable_consumed consumed; _ }
-           ; phase = Requeued _
-           } ->
-         let updated = { current with status = Consumed consumed } in
-         Ok (Some updated, updated)
-       | Pending _
-       | Judged _
-       | Quarantine
-           { quarantine = { prior_status = Resumable_consumed _; _ }
-           ; phase = Quarantined | Requeue_requested _
-           }
-       | Quarantine
-           { quarantine =
-               { prior_status = Resumable_pending _ | Resumable_judged _; _ }
-           ; phase = Quarantined | Requeue_requested _ | Requeued _
-           } ->
-         Error
-           ("Board attention candidate is not requeued-consumed: "
-            ^ candidate_id)))
-;;
-
-let same_quarantine_identity left right =
-  String.equal left.quarantine_id right.quarantine_id
+let same_judgment_failure (left : judgment_failure) (right : judgment_failure) =
+  left.last_visit = right.last_visit
   && String.equal left.partition_id right.partition_id
-  && Partition_generation.equal
-       left.partition_generation
-       right.partition_generation
+  && Partition_generation.equal left.partition_generation right.partition_generation
+  && Float.equal left.failed_at right.failed_at
 ;;
 
-let quarantine
-      ~base_path
-      ~(candidate : candidate)
-      ~partition_id
-      ~partition_generation
-      ~failure_category
-      ~attempt_provenance
-      ~quarantined_at
-  =
-  let quarantine_id =
-    quarantine_id
-      ~candidate_id:candidate.candidate_id
-      ~partition_id
-      ~partition_generation
-      ~failure_category
-      ~attempt_provenance
-      ~quarantined_at
-  in
-  update_ledger ~base_path ~keeper_name:candidate.keeper_name (fun candidates ->
-    match find_candidate candidates candidate.candidate_id with
-    | None ->
-      Error ("Board attention candidate not found: " ^ candidate.candidate_id)
-    | Some current ->
-      let prior_status =
-        match status_view current.status with
-        | Direct_resumable status
-        | Requeued_resumable { resumable = status; _ } -> status
-        | Suspended_quarantine state -> state.quarantine.prior_status
-      in
-      let requested =
-        { quarantine_id
-        ; partition_id
-        ; partition_generation
-        ; failure_category
-        ; attempt_provenance
-        ; quarantined_at
-        ; prior_status
-        }
-      in
-      (match current.status with
-       | Quarantine state
-         when same_quarantine_identity state.quarantine requested ->
-         Ok (None, current)
-       (* The same partition is Blocked again at a strictly later generation. Only
-          that newest block can be requeued, so it replaces the unfinished
-          quarantine, and the prior domain status carries over. *)
-       | Quarantine
-           { quarantine = held; phase = (Quarantined | Requeue_requested _) }
-         when String.equal held.partition_id partition_id
-              && Partition_generation.is_later
-                   ~previous:held.partition_generation partition_generation ->
-         let updated =
-           { current with
-             status = Quarantine { quarantine = requested; phase = Quarantined }
-           }
-         in
-         Ok (Some updated, updated)
-       | Quarantine { phase = (Quarantined | Requeue_requested _); _ } ->
-         Error
-           ("candidate quarantine conflicts with partition or generation: "
-            ^ current.candidate_id)
-       | Pending _ | Judged _ | Consumed _ | Quarantine { phase = Requeued _; _ } ->
-         let updated =
-           { current with
-             status = Quarantine { quarantine = requested; phase = Quarantined }
-           }
-         in
-         Ok (Some updated, updated)))
-;;
-
-let request_quarantine_requeue
-      ~base_path
-      ~(candidate : candidate)
-      ~partition_id
-      ~expected_quarantine_id
-      ~requested_at
-      ~requested_by
-  =
+(* A Pending candidate takes the failure of the walk that judged it. The same
+   failure again changes nothing. Nothing moves a failed candidate back to
+   Pending, so a second walk never reaches this candidate. *)
+let record_judgment_failure ~base_path ~(candidate : candidate) failure =
   update_ledger ~base_path ~keeper_name:candidate.keeper_name (fun candidates ->
     match find_candidate candidates candidate.candidate_id with
     | None ->
       Error ("Board attention candidate not found: " ^ candidate.candidate_id)
     | Some current ->
       (match current.status with
-       | Quarantine ({ quarantine; phase = Quarantined } as state)
-         when String.equal quarantine.partition_id partition_id
-              && String.equal quarantine.quarantine_id expected_quarantine_id ->
-         let updated =
-           { current with
-             status =
-               Quarantine
-                 { state with
-                   phase = Requeue_requested { requested_at; requested_by }
-                 }
-           }
-         in
+       | Pending _ ->
+         let updated = { current with status = Judgment_failed failure } in
          Ok (Some updated, updated)
-       | Quarantine
-           { quarantine
-           ; phase = (Requeue_requested _ | Requeued _)
-           }
-         when String.equal quarantine.partition_id partition_id
-              && String.equal quarantine.quarantine_id expected_quarantine_id ->
+       | Judgment_failed recorded when same_judgment_failure recorded failure ->
          Ok (None, current)
-       | Pending _
-       | Judged _
-       | Consumed _
-       | Quarantine { phase = Quarantined | Requeue_requested _ | Requeued _; _ } ->
+       | Judgment_failed _ ->
          Error
-           ("candidate quarantine generation does not match operator request: "
-            ^ current.candidate_id)))
-;;
-
-let finish_quarantine_requeue
-      ~base_path
-      ~(candidate : candidate)
-      ~partition_id
-      ~expected_quarantine_id
-      ~requeued_at
-  =
-  update_ledger ~base_path ~keeper_name:candidate.keeper_name (fun candidates ->
-    match find_candidate candidates candidate.candidate_id with
-    | None ->
-      Error ("Board attention candidate not found: " ^ candidate.candidate_id)
-    | Some current ->
-      (match current.status with
-       | Quarantine
-           ({ quarantine; phase = Requeue_requested { requested_by; _ } } as state)
-         when String.equal quarantine.partition_id partition_id
-              && String.equal quarantine.quarantine_id expected_quarantine_id ->
-         let updated =
-           { current with
-             status =
-               Quarantine
-                 { state with phase = Requeued { requeued_at; requested_by } }
-           }
-         in
-         Ok (Some updated, updated)
-       | Quarantine { quarantine; phase = Requeued _ }
-         when String.equal quarantine.partition_id partition_id
-              && String.equal quarantine.quarantine_id expected_quarantine_id ->
-         Ok (None, current)
-       | Pending _
-       | Judged _
-       | Consumed _
-       | Quarantine { phase = Quarantined | Requeue_requested _ | Requeued _; _ } ->
+           ("Board attention candidate records another judgment failure: "
+            ^ candidate.candidate_id)
+       | Judged _ | Consumed _ ->
          Error
-           ("candidate is not in the requested requeue generation: "
-            ^ current.candidate_id)))
+           ("judged Board attention candidate cannot record a judgment failure: "
+            ^ candidate.candidate_id)))
 ;;
 
 let delivery_failure ~kind detail =
@@ -1323,6 +1065,17 @@ let consume_judged ~base_path candidate (judged : judged_state) =
          (delivery_failure ~kind:Durable_delivery_unavailable detail))
 ;;
 
+let author_of_signal ~base_path (signal : Board_dispatch.board_signal) =
+  let* persisted =
+    Keeper_meta_store.persisted_keeper_names_in_base_path_read_only_result ~base_path
+  in
+  Ok
+    (Board_signal.author_of_name
+       ~registered:(Keeper_registry.all ~base_path ())
+       ~persisted
+       signal.author)
+;;
+
 let record_and_wake ~base_path candidate =
   let request_worker persisted =
     let* wake =
@@ -1339,14 +1092,9 @@ let record_and_wake ~base_path candidate =
     Ok { candidate = persisted; persistence = Candidate_recorded; wake }
   | Duplicate persisted ->
     let* wake =
-      match status_view persisted.status with
-      | Direct_resumable (Resumable_pending _ | Resumable_judged _)
-      | Requeued_resumable
-          { resumable = (Resumable_pending _ | Resumable_judged _); _ } ->
-        request_worker persisted
-      | Direct_resumable (Resumable_consumed _)
-      | Requeued_resumable { resumable = Resumable_consumed _; _ }
-      | Suspended_quarantine _ -> Ok Wake_not_required
+      match persisted.status with
+      | Pending _ | Judged _ -> request_worker persisted
+      | Judgment_failed _ | Consumed _ -> Ok Wake_not_required
     in
     Ok
       { candidate = persisted
@@ -1392,39 +1140,21 @@ let candidate_unreadable_detail ~candidate_id ~rejected_rows =
     candidate_id
 ;;
 
-let deliver_recorded_judgment ~base_path ~keeper_name ~candidate_id judged_candidate =
-  let* delivered_candidate =
-    match status_view judged_candidate.status with
-    | Direct_resumable (Resumable_consumed _)
-    | Requeued_resumable { resumable = Resumable_consumed _; _ } ->
-      normalize_requeued_consumed ~base_path ~keeper_name ~candidate_id
-    | Direct_resumable (Resumable_pending _)
-    | Requeued_resumable { resumable = Resumable_pending _; _ } ->
-      Error ("Board attention candidate remained Pending after judgment commit: " ^ candidate_id)
-    | Direct_resumable (Resumable_judged judged)
-    | Requeued_resumable
-        { resumable = Resumable_judged judged; _ } ->
-      let* delivered = consume_judged ~base_path judged_candidate judged in
-      (match status_view delivered.status with
-       | Direct_resumable (Resumable_consumed _)
-       | Requeued_resumable { resumable = Resumable_consumed _; _ } ->
-         normalize_requeued_consumed ~base_path ~keeper_name ~candidate_id
-       | Direct_resumable (Resumable_pending _ | Resumable_judged _)
-       | Requeued_resumable
-           { resumable = (Resumable_pending _ | Resumable_judged _); _ } ->
-         Error
-           ("Board attention candidate delivery did not reach Consumed: "
-            ^ candidate_id)
-       | Suspended_quarantine _ ->
-         Error
-           ("Board attention candidate became quarantined during delivery: "
-            ^ candidate_id))
-    | Suspended_quarantine _ ->
-      Error
-        ("Quarantined or requeue-requested Board attention candidate cannot be settled: "
-         ^ candidate_id)
-  in
-  Ok (Delivered delivered_candidate)
+let deliver_recorded_judgment ~base_path ~candidate_id judged_candidate =
+  match judged_candidate.status with
+  | Consumed _ -> Ok (Delivered judged_candidate)
+  | Pending _ ->
+    Error ("Board attention candidate remained Pending after judgment commit: " ^ candidate_id)
+  | Judged judged ->
+    let* delivered = consume_judged ~base_path judged_candidate judged in
+    (match delivered.status with
+     | Consumed _ -> Ok (Delivered delivered)
+     | Pending _ | Judged _ ->
+       Error
+         ("Board attention candidate delivery did not reach Consumed: "
+          ^ candidate_id)
+     | Judgment_failed _ -> Error (judgment_failed_detail candidate_id))
+  | Judgment_failed _ -> Error (judgment_failed_detail candidate_id)
 ;;
 
 let apply_judgment_and_deliver ~base_path ~keeper_name ~candidate_id ~judgment =
@@ -1434,38 +1164,25 @@ let apply_judgment_and_deliver ~base_path ~keeper_name ~candidate_id ~judgment =
   | Behind_rejected_rows { rejected_rows } -> Ok (Candidate_unreadable { rejected_rows })
   | In_ledger candidate ->
     let* record =
-      match status_view candidate.status with
-      | Direct_resumable (Resumable_pending _)
-      | Requeued_resumable { resumable = Resumable_pending _; _ } ->
-        record_judgment ~base_path candidate judgment
-      | Direct_resumable (Resumable_judged judged)
-      | Requeued_resumable
-          { resumable = Resumable_judged judged; _ } ->
+      match candidate.status with
+      | Pending _ -> record_judgment ~base_path candidate judgment
+      | Judged judged ->
         Ok
           (compare_with_recorded
              candidate
              ~recorded:judged.judgment
              ~offered:judgment)
-      | Direct_resumable (Resumable_consumed consumed)
-      | Requeued_resumable
-          { resumable = Resumable_consumed consumed; _ } ->
+      | Consumed consumed ->
         Ok
           (compare_with_recorded
              candidate
              ~recorded:consumed.judgment
              ~offered:judgment)
-      | Suspended_quarantine _ ->
-        Error
-          ("Quarantined or requeue-requested Board attention candidate cannot be settled: "
-           ^ candidate_id)
+      | Judgment_failed _ -> Error (judgment_failed_detail candidate_id)
     in
     (match record with
      | Judgment_refused { recorded } ->
        Ok (Judgment_conflict { recorded; offered = judgment })
      | Judgment_on_record judged_candidate ->
-       deliver_recorded_judgment
-         ~base_path
-         ~keeper_name
-         ~candidate_id
-         judged_candidate)
+       deliver_recorded_judgment ~base_path ~candidate_id judged_candidate)
 ;;

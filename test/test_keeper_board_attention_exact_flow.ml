@@ -86,6 +86,7 @@ let candidate post_id : Candidate.candidate =
   ; keeper_name
   ; signal
   ; audience = Board.Discoverable
+  ; author = Candidate.Human_author
   ; recorded_at = 1.0
   ; keeper_context =
       `Assoc
@@ -385,48 +386,50 @@ let test_missing_lane_is_setup_error_without_dispatch () =
       Alcotest.(check int) "missing lane performs no provider POST" 0 (Fixture.post_count server)))
 ;;
 
-let test_prepare_resumable_status_gate () =
+let test_prepare_admits_only_a_pending_candidate () =
   let pending = candidate "board-attention-gate" in
-  let quarantine : Candidate.quarantine =
-    { quarantine_id = "ba-quarantine-gate"
-    ; partition_id = "ba-root-gate"
-    ; partition_generation =
-        Masc.Keeper_board_attention_partition_generation.initial
-    ; failure_category = Candidate.Unexpected_worker_failure
-    ; attempt_provenance = None
-    ; quarantined_at = 2.0
-    ; prior_status =
-        Candidate.Resumable_pending { last_delivery_failure = None }
+  let failed =
+    { pending with
+      status =
+        Candidate.Judgment_failed
+          { last_visit = None
+          ; partition_id = "ba-root-gate"
+          ; partition_generation =
+              Masc.Keeper_board_attention_partition_generation.initial
+          ; failed_at = 2.0
+          }
     }
   in
-  let quarantined phase =
-    { pending with status = Candidate.Quarantine { quarantine; phase } }
+  let judged =
+    { pending with
+      status =
+        Candidate.Judged
+          { judgment =
+              { verdict =
+                  { Masc.Keeper_board_attention_judgment.decision =
+                      Masc.Keeper_board_attention_judgment.Relevant
+                  ; rationale = "already judged"
+                  }
+              ; slot_id = "slot-judged"
+              ; source = Candidate.Cli_lane_slot
+              ; judged_at = 2.0
+              }
+          ; last_delivery_failure = None
+          }
+    }
   in
   let expect_candidate_not_pending label candidate =
     match prepare_exact ~net:None candidate with
     | Error Exact_flow.Candidate_not_pending -> ()
     | Error _ -> Alcotest.failf "%s returned a different setup error" label
-    | Ok _ -> Alcotest.failf "%s was admitted before requeue authorization" label
+    | Ok _ -> Alcotest.failf "%s was admitted to a walk" label
   in
-  let expect_network_unavailable label candidate =
-    match prepare_exact ~net:None candidate with
-    | Error Exact_flow.Network_unavailable -> ()
-    | Error _ -> Alcotest.failf "%s did not reach the network gate" label
-    | Ok _ -> Alcotest.failf "%s unexpectedly prepared without a network" label
-  in
-  expect_candidate_not_pending
-    "quarantined candidate"
-    (quarantined Candidate.Quarantined);
-  expect_candidate_not_pending
-    "requeue-requested candidate"
-    (quarantined
-       (Candidate.Requeue_requested
-          { requested_at = 3.0; requested_by = "operator-test" }));
-  expect_network_unavailable "normal pending candidate" pending;
-  expect_network_unavailable
-    "authorized requeued candidate"
-    (quarantined
-       (Candidate.Requeued { requeued_at = 4.0; requested_by = "operator-test" }))
+  expect_candidate_not_pending "failed candidate" failed;
+  expect_candidate_not_pending "judged candidate" judged;
+  match prepare_exact ~net:None pending with
+  | Error Exact_flow.Network_unavailable -> ()
+  | Error _ -> Alcotest.fail "a pending candidate did not reach the network gate"
+  | Ok _ -> Alcotest.fail "a pending candidate unexpectedly prepared without a network"
 ;;
 
 
@@ -540,13 +543,13 @@ let test_worker_callback_durability_blocks_http fault () =
             Alcotest.(check string) "blocked binding is exact" first_target.id (visit_slot_id bound)
           | Advance_unconfirmed, Partition.Advancing {next; _} ->
             Alcotest.(check string) "blocked advance is exact" next_target.id (slot_name next)
-          | _ -> Alcotest.fail "wrong durable callback progress quarantined");
+          | _ -> Alcotest.fail "wrong durable callback progress blocked");
          Alcotest.(check int) "only selected callback fault injected" 1 !injected;
          let candidates = Candidate.load_candidates ~base_path ~keeper_name:candidate.keeper_name
            |> Result.get_ok in
          (match candidates with
-          | [{Candidate.status=Candidate.Quarantine {phase=Candidate.Quarantined; _}; _}] -> ()
-          | _ -> Alcotest.fail "uncertain callback did not retain candidate quarantine");
+          | [{Candidate.status=Candidate.Pending _; _}] -> ()
+          | _ -> Alcotest.fail "uncertain callback changed the candidate");
          let queue = Keeper_event_queue_persistence.load_result
              ~base_path ~keeper_name:candidate.keeper_name |> Result.get_ok in
          Alcotest.(check int) "no owner delivery after uncertainty" 0 (Keeper_event_queue.length queue);
@@ -961,8 +964,8 @@ let test_mixed_cli_failure_keeps_http_evidence () =
           (Exact_flow.Lane_exhausted
              { standing = Exact_lane_walk.Not_every_slot_resting; detail }) ->
         (* The HTTP slot answered text that is not JSON. It answered, so the walk
-           is not a resting one and the worker quarantines instead of
-           waiting. *)
+           is not a resting one and the worker fails the candidate instead
+           of waiting. *)
         Alcotest.(check (list string))
           "the walk bound the HTTP slot before the CLI slot"
           [ http.id; Fixture.cli_primary_runtime ]
@@ -1656,41 +1659,16 @@ type jev_run =
 
 (* Runs the exact flow with Jev switched on and answering [jev_choice], in
    front of one LLM slot that answers relevant. *)
-(* [candidate] after an operator requeued it from a quarantine: the durable
-   requeue the worker executes like a pending candidate. *)
-let requeued_after_quarantine (pending : Candidate.candidate) : Candidate.candidate =
-  let quarantine : Candidate.quarantine =
-    { quarantine_id = "ba-quarantine-" ^ pending.candidate_id
-    ; partition_id = "ba-root-" ^ pending.candidate_id
-    ; partition_generation = Masc.Keeper_board_attention_partition_generation.initial
-    ; failure_category = Candidate.Exact_lane_exhausted
-    ; attempt_provenance = None
-    ; quarantined_at = 2.0
-    ; prior_status = Candidate.Resumable_pending { last_delivery_failure = None }
-    }
-  in
-  { pending with
-    status =
-      Candidate.Quarantine
-        { quarantine
-        ; phase = Candidate.Requeued { requeued_at = 4.0; requested_by = "operator-test" }
-        }
-  }
-;;
-
 let execute_behind_jev
       ?(jev_confidence = 0.6)
       ?jev_probabilities
-      ?(requeued = false)
       ~name
       ~jev_choice
       ()
   =
   with_prompt_registry (fun () ->
     run_eio_with_http_pool (fun ~sw ~net ~clock ->
-      let candidate =
-        if requeued then requeued_after_quarantine (candidate name) else candidate name
-      in
+      let candidate = candidate name in
       let jev =
         Fixture.start_server
           ~sw
@@ -1905,30 +1883,6 @@ let settle_floor =
 ;;
 
 let below_the_settle_floor = settle_floor /. 2.0
-
-(* A requeued quarantine is executed like a pending candidate, so Jev is asked
-   first for it too; before, it skipped Jev and went to the LLM lane. *)
-let test_jev_settles_a_requeued_candidate () =
-  let run =
-    execute_behind_jev
-      ~requeued:true
-      ~name:"board-attention-jev-requeued"
-      ~jev_choice:"not_relevant"
-      ~jev_confidence:0.9
-      ~jev_probabilities:[ "relevant", 0.05; "not_relevant", 0.95; "uncertain", 0. ]
-      ()
-  in
-  check_terminal_jev "requeued" ~answer:"not_relevant" ~rejudged:None run;
-  Alcotest.(check int) "Jev is asked for the requeued candidate" 1 run.jev_posts;
-  Alcotest.(check int) "the LLM lane is not asked" 0 run.llm_posts;
-  match run.result with
-  | Ok judgment ->
-    (match judgment.Candidate.source with
-     | Candidate.Vendor_system_one _ -> ()
-     | Candidate.Exact_attempt _ | Candidate.Cli_lane_slot ->
-       Alcotest.fail "the requeued candidate's judgment must be Jev's")
-  | Error _ -> Alcotest.fail "the requeued candidate did not complete the flow"
-;;
 
 (* Either decision below the floor goes to the LLM lane, and the terminal entry
    keeps what Jev decided next to what the lane decided. *)
@@ -2151,7 +2105,7 @@ let test_normal_discoverable_producer_batches_owner_cursor_catchup () =
             request_signal := Some signal;
             (* A recovered prior judgment with a Ready root must stay with
                ordinary delivery; stable-id duplicates are not fresh work. *)
-            let candidate = Candidate.of_board_signal ~meta:judged_meta ~recorded_at:1. addressed in
+            let candidate = Candidate.of_board_signal ~meta:judged_meta ~author:Candidate.Human_author ~recorded_at:1. addressed in
             ignore (Candidate.record ~base_path:config.base_path candidate);
             let judgment : Candidate.judgment =
               { verdict = { Judgment.decision = Judgment.Not_relevant; rationale = "already judged" }
@@ -2365,7 +2319,7 @@ let test_normal_duplicate_payloads_use_persisted_signal_groups () =
             let persisted_signal = { signal with Board_dispatch.content = "older durable source evidence" } in
             let persisted_addressed = { addressed with Board_dispatch.signal = persisted_signal } in
             ignore (Candidate.record ~base_path:config.base_path
-              (Candidate.of_board_signal ~meta:first ~recorded_at:1. persisted_addressed));
+              (Candidate.of_board_signal ~meta:first ~author:Candidate.Human_author ~recorded_at:1. persisted_addressed));
             Keeper_keepalive_signal.wakeup_relevant_keeper_for_board_signal ~config
               ~dispatch_discoverable_post:(Keeper_board_attention_fanout.enqueue_discoverable_post ~sw:batch_sw ~clock ~config) addressed);
           ignore (admission_post ~author:"external" ~title:"payload research"));
@@ -3088,7 +3042,7 @@ let () =
             test_batch_rejection_names_the_answer_shape
         ] )
     ; ( "callback durability"
-      , [ Alcotest.test_case "unconfirmed bind sends no HTTP and retains quarantine" `Quick
+      , [ Alcotest.test_case "unconfirmed bind sends no HTTP and blocks on its progress" `Quick
             (test_worker_callback_durability_blocks_http Dispatch_unconfirmed)
         ; Alcotest.test_case "unconfirmed advance never dispatches successor" `Quick
             (test_worker_callback_durability_blocks_http Advance_unconfirmed)
@@ -3110,9 +3064,9 @@ let () =
             "CLI domain mismatch advances with correct provenance"
             `Quick test_cli_tail_advances_after_wrong_candidate
         ; Alcotest.test_case
-            "resumable status gate requires durable requeue authorization"
+            "prepare admits only a pending candidate"
             `Quick
-            test_prepare_resumable_status_gate
+            test_prepare_admits_only_a_pending_candidate
         ; Alcotest.test_case
             "explicit lane failover preserves projection order and success provenance"
             `Quick
@@ -3237,10 +3191,6 @@ let () =
             "a Jev decision at the settle floor is kept"
             `Quick
             test_jev_confidence_at_the_floor_settles
-        ; Alcotest.test_case
-            "a requeued candidate asks Jev first"
-            `Quick
-            test_jev_settles_a_requeued_candidate
         ; Alcotest.test_case "invalid confidence delegates to the LLM lane" `Quick
             test_jev_invalid_confidence_is_judged_again
         ; Alcotest.test_case

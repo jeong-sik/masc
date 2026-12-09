@@ -130,15 +130,27 @@ type wake_reason =
     relatedness is intentionally absent: it must enter through an LLM/Judge
     attention boundary, not through board-publish keyword matching. *)
 
+type author =
+  | Keeper_author
+  | Human_author
+
+val author_of_name :
+  registered:Keeper_registry.registry_entry list ->
+  persisted:string list ->
+  string ->
+  author
+(** Who wrote a Board event. [Keeper_author] when the author equals, ignoring
+    case and surrounding blanks, the name of a row in [registered] or a name
+    in [persisted]; [Human_author] otherwise. The shape of the name is not
+    read. *)
+
 val sender_kind_of_author :
   registered:Keeper_registry.registry_entry list ->
   persisted:string list ->
   string ->
   Keeper_stimulus_wake_policy.sender_kind
-(** Who wrote a Board event, for the wake table. [Keeper_sender] when the
-    author equals, ignoring case and surrounding blanks, the name of a row in
-    [registered] or a name in [persisted]; [Human_sender] otherwise. The shape
-    of the name is not read. *)
+(** {!author_of_name} for the wake table: [Keeper_sender] or
+    [Human_sender]. *)
 
 val wake_policy :
   sender_kind:Keeper_stimulus_wake_policy.sender_kind ->

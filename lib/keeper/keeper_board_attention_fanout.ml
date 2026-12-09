@@ -31,8 +31,8 @@ let claim ~base_path ~worker_epoch candidate =
        String.equal p.candidate_id candidate.candidate_id
        && match p.state with
           | Partition.Ready -> true
-          | Partition.Running _ | Partition.Completed _ | Partition.Settled _
-          | Partition.Abandoned _ | Partition.Blocked _ -> false) partitions with
+          | Partition.Running _ | Partition.Completed _ | Partition.Failed _
+          | Partition.Settled _ | Partition.Blocked _ -> false) partitions with
      | None -> Ok None
      | Some partition ->
        Partition.claim_ready_exact ~now:(Time_compat.now ()) ~worker_epoch
@@ -185,6 +185,8 @@ let enqueue_discoverable_post ~sw ~clock ~(config : Workspace.config) signal =
         Keeper_lane.Id.equal (Keeper_lane.id current.lane) (Keeper_lane.id entry.lane)
         && not (Keeper_state_machine.is_terminal current.phase) -> Some current
     | Some _ | None -> None in
+  (* Who wrote the post is read once, and only when a Keeper judges it. *)
+  let author = lazy (Candidate.author_of_signal ~base_path signal) in
   let recorded = ref [] in
   let released = Atomic.make false in
   let release_hook = ref Eio.Switch.null_hook in
@@ -231,27 +233,30 @@ let enqueue_discoverable_post ~sw ~clock ~(config : Workspace.config) signal =
           let addressed : Board_dispatch.addressed_board_signal =
             { signal; audience = Board.Discoverable }
           in
-          let candidate = Candidate.of_board_signal ~meta ~recorded_at:(Time_compat.now ()) addressed in
+          (match Lazy.force author with
+           | Error detail ->
+             failure ~keeper_name:entry.name ~phase:"board_attention_candidate_record";
+             Log.Keeper.warn ~keeper_name:entry.name
+               "board event candidate author unavailable: %s" detail
+           | Ok author ->
+          let candidate =
+            Candidate.of_board_signal ~meta ~author ~recorded_at:(Time_compat.now ()) addressed
+          in
           let observe persistence = Otel_metric_store.inc_counter
             Keeper_metrics.(to_string BoardSignalAttentionCandidateTotal)
             ~labels:["keeper", meta.name; "kind", "post_created";
                      "audience", "discoverable"; "persistence", persistence] () in
           let include_pending persisted =
             if not paused then
-              match Candidate.status_view persisted.Candidate.status with
-              | Candidate.Direct_resumable (Candidate.Resumable_pending _)
-              | Candidate.Requeued_resumable { resumable = Candidate.Resumable_pending _; _ } ->
-                  recorded := persisted :: !recorded
-              | Candidate.Direct_resumable (Candidate.Resumable_judged _ | Candidate.Resumable_consumed _)
-              | Candidate.Requeued_resumable
-                  { resumable = (Candidate.Resumable_judged _ | Candidate.Resumable_consumed _); _ }
-              | Candidate.Suspended_quarantine _ -> () in
+              match persisted.Candidate.status with
+              | Candidate.Pending _ -> recorded := persisted :: !recorded
+              | Candidate.Judged _ | Candidate.Judgment_failed _ | Candidate.Consumed _ -> () in
           (match Candidate.record ~base_path candidate with
            | Candidate.Recorded persisted -> observe "recorded"; include_pending persisted
            | Candidate.Duplicate persisted -> observe "duplicate"; include_pending persisted
            | Candidate.Record_error detail ->
                failure ~keeper_name:entry.name ~phase:"board_attention_candidate_record";
-               report candidate detail)
+               report candidate detail))
         | Keeper_world_observation_board_signal.Available Keeper_board_audience.Ignore -> ()
         | Keeper_world_observation_board_signal.Available (Keeper_board_audience.Deliver _) ->
             Log.Keeper.error ~keeper_name:entry.name "discoverable admission returned direct delivery"

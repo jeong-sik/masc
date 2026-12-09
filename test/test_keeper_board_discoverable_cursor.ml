@@ -161,7 +161,7 @@ let test_direct_readership_precedes_delivery_and_judgment () =
   let addressed : Board_dispatch.addressed_board_signal = {signal; audience=Board.Discoverable} in
   KKS.wakeup_relevant_keeper_for_board_signal ~config addressed;
   check int "a forced discoverable signal creates no nonreader candidate" 0 (attention_count config outsider.name);
-  let retained = KBAC.of_board_signal ~meta:outsider ~recorded_at:post.created_at addressed in
+  let retained = KBAC.of_board_signal ~meta:outsider ~author:KBAC.Human_author ~recorded_at:post.created_at addressed in
   check bool "a retained Direct candidate never invokes semantic judgment" true
     (match KBAC.candidate_parent_visibility_filter retained with
      | Ok KBAC.Skip_non_discoverable_comment -> true
@@ -1148,7 +1148,7 @@ let test_existing_durable_comment_candidates_respect_parent_visibility () =
        let addressed_comment : Board_dispatch.addressed_board_signal =
          { signal = comment_signal; audience = Board.Thread_participants }
        in
-       let candidate = KBAC.of_board_signal ~meta ~recorded_at:comment.created_at addressed_comment in
+       let candidate = KBAC.of_board_signal ~meta ~author:KBAC.Human_author ~recorded_at:comment.created_at addressed_comment in
        let persisted =
          match KBAC.record ~base_path:config.base_path candidate with
          | KBAC.Recorded persisted | KBAC.Duplicate persisted -> persisted
@@ -1242,14 +1242,14 @@ let test_unavailable_posts_retain_a_judged_comment () =
     { kind = Board_comment_added { comment_id = comment.id; parent_id = comment.parent_id }
     ; post_id; author = "comment-author"; title = post.title; content = comment.content
     ; hearth = post.hearth; updated_at = Some comment.created_at } in
-  let candidate = KBAC.of_board_signal ~meta ~recorded_at:comment.created_at
+  let candidate = KBAC.of_board_signal ~meta ~author:KBAC.Human_author ~recorded_at:comment.created_at
       { signal; audience = Board.Thread_participants } in
   let candidate = match KBAC.record ~base_path:config.base_path candidate with
     | KBAC.Recorded candidate | KBAC.Duplicate candidate -> candidate
     | KBAC.Record_error detail -> fail detail in
   let post_signal : Board_dispatch.board_signal =
     { signal with kind = Board_post_created; author = "thread-author"; content = post.body } in
-  let post_candidate = KBAC.of_board_signal ~meta ~recorded_at:post.created_at
+  let post_candidate = KBAC.of_board_signal ~meta ~author:KBAC.Human_author ~recorded_at:post.created_at
       { signal = post_signal; audience = Board.Discoverable } in
   let post_candidate = match KBAC.record ~base_path:config.base_path post_candidate with
     | KBAC.Recorded candidate | KBAC.Duplicate candidate -> candidate

@@ -10,6 +10,7 @@ type ready_confirmation =
   }
 
 val state_to_string : state -> string
+val blocked_reason_to_yojson : blocked_reason -> Yojson.Safe.t
 val to_yojson : t -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result
 val confirmed_ready_to_yojson : t -> ready_confirmation -> Yojson.Safe.t

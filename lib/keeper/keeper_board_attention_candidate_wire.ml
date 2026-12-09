@@ -54,81 +54,44 @@ type consumed_state =
   ; consumed_at : float
   }
 
-type resumable_status =
-  | Resumable_pending of pending_state
-  | Resumable_judged of judged_state
-  | Resumable_consumed of consumed_state
+type author = Board_signal.author =
+  | Keeper_author
+  | Human_author
 
-type quarantine_failure_category =
-  | Candidate_membership_conflict
-  | Durable_partition_invariant
-  | Exact_setup_unavailable
-  | Exact_flow_replayed
-  | Exact_lane_exhausted
-  | Exact_flow_bookkeeping_failed
-  | Exact_completion_failed
-  | Domain_output_invalid
-  | Execution_provenance_mismatch
-  | Unexpected_worker_failure
-  | Exact_execution_quarantined
-  | Exact_execution_interrupted
-[@@deriving enumerate]
-
-type attempt_provenance =
+type exact_provenance =
   { slot_id : string
   ; call_id : string
   ; plan_fingerprint : string
   ; request_body_sha256 : string
   }
 
-type quarantine =
-  { quarantine_id : string
+type visit =
+  | Http_visit of exact_provenance
+  | Cli_visit of
+      { runtime_id : string
+      ; call_id : string
+      ; prompt_sha256 : string
+      }
+
+type judgment_failure =
+  { last_visit : visit option
   ; partition_id : string
   ; partition_generation : Partition_generation.t
-  ; failure_category : quarantine_failure_category
-  ; attempt_provenance : attempt_provenance option
-  ; quarantined_at : float
-  ; prior_status : resumable_status
-  }
-
-type quarantine_phase =
-  | Quarantined
-  | Requeue_requested of
-      { requested_at : float
-      ; requested_by : string
-        (** The authenticated principal that asked for the requeue. *)
-      }
-  | Requeued of
-      { requeued_at : float
-      ; requested_by : string
-        (** Carried from [Requeue_requested]: finishing the requeue does not
-            change who asked for it. *)
-      }
-
-type quarantine_state =
-  { quarantine : quarantine
-  ; phase : quarantine_phase
+  ; failed_at : float
   }
 
 type status =
   | Pending of pending_state
   | Judged of judged_state
+  | Judgment_failed of judgment_failure
   | Consumed of consumed_state
-  | Quarantine of quarantine_state
-
-type status_view =
-  | Direct_resumable of resumable_status
-  | Requeued_resumable of
-      { resumable : resumable_status
-      ; quarantine : quarantine_state
-      }
-  | Suspended_quarantine of quarantine_state
 
 type candidate =
   { candidate_id : string
   ; keeper_name : string
   ; signal : Board_dispatch.board_signal
   ; audience : Board.audience
+  ; author : author
   ; keeper_context : Yojson.Safe.t
         (* 후보가 속한 파티션의 정체성이다 ([Context_key]). 소비된 뒤에도
            소속을 확인하므로 상태와 함께 사라지지 않는다. *)
@@ -136,46 +99,22 @@ type candidate =
   ; status : status
   }
 
-(* v8 is a hard cut: pending rows do not retain Board thread snapshots,
-   [keeper_context] contains only lane identity and normalized interests,
-   comment identity is the producer-supplied comment id, and every row carries
-   the event-time [audience]. The deployment preflight rejects a ledger that
-   holds any non-v8 row, so older rows are never decoded as v8. *)
-let schema_version = 8
+(* v9 is a hard cut: every row names who wrote its Board event ([author]),
+   and a walk that ends on a failure that can be about the input leaves its
+   candidate [Judgment_failed] with the last visit the walk bound. The
+   deployment preflight rejects a ledger that holds any non-v9 row, so older
+   rows are never decoded as v9. *)
+let schema_version = 9
 
-let quarantine_failure_category_to_string = function
-  | Candidate_membership_conflict -> "candidate_membership_conflict"
-  | Durable_partition_invariant -> "durable_partition_invariant"
-  | Exact_setup_unavailable -> "exact_setup_unavailable"
-  | Exact_flow_replayed -> "exact_flow_replayed"
-  | Exact_lane_exhausted -> "exact_lane_exhausted"
-  | Exact_flow_bookkeeping_failed -> "exact_flow_bookkeeping_failed"
-  | Exact_completion_failed -> "exact_completion_failed"
-  | Domain_output_invalid -> "domain_output_invalid"
-  | Execution_provenance_mismatch -> "execution_provenance_mismatch"
-  | Unexpected_worker_failure -> "unexpected_worker_failure"
-  | Exact_execution_quarantined -> "exact_execution_quarantined"
-  | Exact_execution_interrupted -> "exact_execution_interrupted"
-
-let quarantine_failure_category_of_string s =
-  List.find_opt
-    (fun v -> String.equal (quarantine_failure_category_to_string v) s)
-    all_of_quarantine_failure_category
-
-let status_view = function
-  | Pending pending -> Direct_resumable (Resumable_pending pending)
-  | Judged judged -> Direct_resumable (Resumable_judged judged)
-  | Consumed consumed -> Direct_resumable (Resumable_consumed consumed)
-  | Quarantine ({ quarantine; phase = Requeued _ } as state) ->
-    Requeued_resumable { resumable = quarantine.prior_status; quarantine = state }
-  | Quarantine ({ phase = (Quarantined | Requeue_requested _); _ } as state) ->
-    Suspended_quarantine state
+let author_to_string = function
+  | Keeper_author -> "keeper"
+  | Human_author -> "human"
 ;;
 
-let status_of_resumable = function
-  | Resumable_pending pending -> Pending pending
-  | Resumable_judged judged -> Judged judged
-  | Resumable_consumed consumed -> Consumed consumed
+let author_of_string = function
+  | "keeper" -> Some Keeper_author
+  | "human" -> Some Human_author
+  | _ -> None
 ;;
 
 let delivery_failure_kind_to_string = function
@@ -360,7 +299,8 @@ let signal_identity_equal
 
 let of_board_signal
       ~(meta : Keeper_meta_contract.keeper_meta)
-  ~recorded_at
+      ~author
+      ~recorded_at
       (addressed : Board_dispatch.addressed_board_signal)
   =
   let keeper_context = keeper_context_to_yojson meta in
@@ -369,6 +309,7 @@ let of_board_signal
   ; keeper_name = meta.name
   ; signal = addressed.signal
   ; audience = addressed.audience
+  ; author
   ; keeper_context
   ; recorded_at
   ; status = Pending { last_delivery_failure = None }
@@ -418,8 +359,26 @@ let judgment_to_yojson judgment =
     ]
 ;;
 
-let resumable_status_to_yojson = function
-  | Resumable_pending pending ->
+let visit_to_yojson = function
+  | Http_visit (provenance : exact_provenance) ->
+    `Assoc
+      [ "kind", `String "http"
+      ; "slot_id", `String provenance.slot_id
+      ; "call_id", `String provenance.call_id
+      ; "plan_fingerprint", `String provenance.plan_fingerprint
+      ; "request_body_sha256", `String provenance.request_body_sha256
+      ]
+  | Cli_visit { runtime_id; call_id; prompt_sha256 } ->
+    `Assoc
+      [ "kind", `String "cli"
+      ; "runtime_id", `String runtime_id
+      ; "call_id", `String call_id
+      ; "prompt_sha256", `String prompt_sha256
+      ]
+;;
+
+let status_to_yojson = function
+  | Pending pending ->
     `Assoc
       [ "kind", `String "pending"
       ; ( "last_delivery_failure"
@@ -427,7 +386,7 @@ let resumable_status_to_yojson = function
             delivery_failure_to_yojson
             pending.last_delivery_failure )
       ]
-  | Resumable_judged judged ->
+  | Judged judged ->
     `Assoc
       [ "kind", `String "judged"
       ; "judgment", judgment_to_yojson judged.judgment
@@ -436,63 +395,21 @@ let resumable_status_to_yojson = function
             delivery_failure_to_yojson
             judged.last_delivery_failure )
       ]
-  | Resumable_consumed consumed ->
+  | Judgment_failed failure ->
+    `Assoc
+      [ "kind", `String "judgment_failed"
+      ; "last_visit", Json_util.option_to_yojson visit_to_yojson failure.last_visit
+      ; "partition_id", `String failure.partition_id
+      ; ( "partition_generation"
+        , Partition_generation.to_yojson failure.partition_generation )
+      ; "failed_at", `Float failure.failed_at
+      ]
+  | Consumed consumed ->
     `Assoc
       [ "kind", `String "consumed"
       ; "judgment", judgment_to_yojson consumed.judgment
       ; "delivery", `String (delivery_to_string consumed.delivery)
       ; "consumed_at", `Float consumed.consumed_at
-      ]
-;;
-
-let attempt_provenance_to_yojson provenance =
-  `Assoc
-    [ "slot_id", `String provenance.slot_id
-    ; "call_id", `String provenance.call_id
-    ; "plan_fingerprint", `String provenance.plan_fingerprint
-    ; "request_body_sha256", `String provenance.request_body_sha256
-    ]
-;;
-
-let quarantine_to_yojson quarantine =
-  `Assoc
-    [ "quarantine_id", `String quarantine.quarantine_id
-    ; "partition_id", `String quarantine.partition_id
-    ; ( "partition_generation"
-      , Partition_generation.to_yojson quarantine.partition_generation )
-    ; ( "failure_category"
-      , `String
-          (quarantine_failure_category_to_string quarantine.failure_category) )
-    ; ( "attempt_provenance"
-      , Json_util.option_to_yojson attempt_provenance_to_yojson quarantine.attempt_provenance )
-    ; "quarantined_at", `Float quarantine.quarantined_at
-    ; "prior_status", resumable_status_to_yojson quarantine.prior_status
-    ]
-;;
-
-let status_to_yojson = function
-  | Pending pending -> resumable_status_to_yojson (Resumable_pending pending)
-  | Judged judged -> resumable_status_to_yojson (Resumable_judged judged)
-  | Consumed consumed -> resumable_status_to_yojson (Resumable_consumed consumed)
-  | Quarantine { quarantine; phase = Quarantined } ->
-    `Assoc
-      [ "kind", `String "quarantined"
-      ; "quarantine", quarantine_to_yojson quarantine
-      ]
-  | Quarantine
-      { quarantine; phase = Requeue_requested { requested_at; requested_by } } ->
-    `Assoc
-      [ "kind", `String "requeue_requested"
-      ; "quarantine", quarantine_to_yojson quarantine
-      ; "requested_at", `Float requested_at
-      ; "requested_by", `String requested_by
-      ]
-  | Quarantine { quarantine; phase = Requeued { requeued_at; requested_by } } ->
-    `Assoc
-      [ "kind", `String "requeued"
-      ; "quarantine", quarantine_to_yojson quarantine
-      ; "requeued_at", `Float requeued_at
-      ; "requested_by", `String requested_by
       ]
 ;;
 
@@ -503,6 +420,7 @@ let candidate_to_json candidate =
     ; "keeper_name", `String candidate.keeper_name
     ; "signal", signal_to_yojson candidate.signal
     ; "audience", Board.to_yojson candidate.audience
+    ; "author", `String (author_to_string candidate.author)
     ; "keeper_context", candidate.keeper_context
     ; "recorded_at", `Float candidate.recorded_at
     ; "status", status_to_yojson candidate.status
@@ -701,98 +619,57 @@ let validate_judgment ~context (judgment : judgment) =
 
 let validate_optional_delivery_failure = function
   | None -> Ok ()
-  | Some failure ->
+  | Some (failure : delivery_failure) ->
     finite_time
       ~context:"candidate.status.last_delivery_failure.failed_at"
       failure.failed_at
 ;;
 
-let validate_resumable_state = function
-  | Resumable_pending pending ->
-    validate_optional_delivery_failure pending.last_delivery_failure
-  | Resumable_judged judged ->
+let validate_visit ~context = function
+  | Http_visit (provenance : exact_provenance) ->
+    let* () = nonblank_string ~context:(context ^ ".slot_id") provenance.slot_id in
+    let* () = nonblank_string ~context:(context ^ ".call_id") provenance.call_id in
     let* () =
-      validate_judgment ~context:"candidate.status.judgment" judged.judgment
+      nonblank_string
+        ~context:(context ^ ".plan_fingerprint")
+        provenance.plan_fingerprint
     in
-    validate_optional_delivery_failure judged.last_delivery_failure
-  | Resumable_consumed consumed ->
-    let* () =
-      validate_judgment ~context:"candidate.status.judgment" consumed.judgment
-    in
-    finite_time ~context:"candidate.status.consumed_at" consumed.consumed_at
+    nonblank_string
+      ~context:(context ^ ".request_body_sha256")
+      provenance.request_body_sha256
+  | Cli_visit { runtime_id; call_id; prompt_sha256 } ->
+    let* () = nonblank_string ~context:(context ^ ".runtime_id") runtime_id in
+    let* () = nonblank_string ~context:(context ^ ".call_id") call_id in
+    nonblank_string ~context:(context ^ ".prompt_sha256") prompt_sha256
 ;;
 
-let nonblank_quarantine_field context value =
-  if String.equal (String.trim value) ""
-  then Error (context ^ " must not be blank")
-  else Ok ()
-;;
-
-let validate_attempt_provenance provenance =
-  let* () = nonblank_quarantine_field "candidate quarantine slot_id" provenance.slot_id in
-  let* () = nonblank_quarantine_field "candidate quarantine call_id" provenance.call_id in
+let validate_judgment_failure (failure : judgment_failure) =
   let* () =
-    nonblank_quarantine_field
-      "candidate quarantine plan_fingerprint"
-      provenance.plan_fingerprint
-  in
-  nonblank_quarantine_field
-    "candidate quarantine request_body_sha256"
-    provenance.request_body_sha256
-;;
-
-let validate_quarantine quarantine =
-  let* () =
-    nonblank_quarantine_field
-      "candidate quarantine quarantine_id"
-      quarantine.quarantine_id
-  in
-  let* () =
-    nonblank_quarantine_field
-      "candidate quarantine partition_id"
-      quarantine.partition_id
-  in
-  let* () =
-    match quarantine.attempt_provenance with
+    match failure.last_visit with
+    | Some visit -> validate_visit ~context:"candidate.status.last_visit" visit
     | None -> Ok ()
-    | Some provenance -> validate_attempt_provenance provenance
   in
   let* () =
-    finite_time
-      ~context:"candidate.status.quarantine.quarantined_at"
-      quarantine.quarantined_at
+    nonblank_string ~context:"candidate.status.partition_id" failure.partition_id
   in
-  validate_resumable_state quarantine.prior_status
+  finite_time ~context:"candidate.status.failed_at" failure.failed_at
 ;;
 
 let validate_candidate_state (candidate : candidate) =
   let* () = finite_time ~context:"candidate.recorded_at" candidate.recorded_at in
   match candidate.status with
-  | Pending pending -> validate_resumable_state (Resumable_pending pending)
-  | Judged judged -> validate_resumable_state (Resumable_judged judged)
-  | Consumed consumed -> validate_resumable_state (Resumable_consumed consumed)
-  | Quarantine { quarantine; phase } ->
-    let* () = validate_quarantine quarantine in
-    (match phase with
-     | Quarantined -> Ok ()
-     | Requeue_requested { requested_at; requested_by } ->
-       let* () =
-         finite_time
-           ~context:"candidate.status.quarantine.requested_at"
-           requested_at
-       in
-       nonblank_string
-         ~context:"candidate.status.quarantine.requested_by"
-         requested_by
-     | Requeued { requeued_at; requested_by } ->
-       let* () =
-         finite_time
-           ~context:"candidate.status.quarantine.requeued_at"
-           requeued_at
-       in
-       nonblank_string
-         ~context:"candidate.status.quarantine.requested_by"
-         requested_by)
+  | Pending pending -> validate_optional_delivery_failure pending.last_delivery_failure
+  | Judged judged ->
+    let* () =
+      validate_judgment ~context:"candidate.status.judgment" judged.judgment
+    in
+    validate_optional_delivery_failure judged.last_delivery_failure
+  | Judgment_failed failure -> validate_judgment_failure failure
+  | Consumed consumed ->
+    let* () =
+      validate_judgment ~context:"candidate.status.judgment" consumed.judgment
+    in
+    finite_time ~context:"candidate.status.consumed_at" consumed.consumed_at
 ;;
 
 let optional_json parser = function
@@ -1081,7 +958,57 @@ let judgment_of_yojson json =
   Ok judgment
 ;;
 
-let resumable_status_of_yojson json =
+(* Every string of a visit names a call masc bound, so an empty one is
+   refused at decode as the partition ledger refuses it. *)
+let visit_string_json ~context = function
+  | `String value when not (String.equal value "") -> Ok value
+  | `String _ -> Error (context ^ " must not be empty")
+  | _ -> Error (context ^ " must be a string")
+;;
+
+let visit_of_yojson json =
+  let context = "Board attention visit" in
+  let* fields = assoc ~context json in
+  let* kind_json = field ~context "kind" fields in
+  let* kind = visit_string_json ~context:(context ^ ".kind") kind_json in
+  match kind with
+  | "http" ->
+    let* () =
+      exact_fields
+        ~context
+        [ "kind"; "slot_id"; "call_id"; "plan_fingerprint"; "request_body_sha256" ]
+        fields
+    in
+    let* slot_json = field ~context "slot_id" fields in
+    let* slot_id = visit_string_json ~context:(context ^ ".slot_id") slot_json in
+    let* call_json = field ~context "call_id" fields in
+    let* call_id = visit_string_json ~context:(context ^ ".call_id") call_json in
+    let* fingerprint_json = field ~context "plan_fingerprint" fields in
+    let* plan_fingerprint =
+      visit_string_json ~context:(context ^ ".plan_fingerprint") fingerprint_json
+    in
+    let* body_json = field ~context "request_body_sha256" fields in
+    let* request_body_sha256 =
+      visit_string_json ~context:(context ^ ".request_body_sha256") body_json
+    in
+    Ok (Http_visit { slot_id; call_id; plan_fingerprint; request_body_sha256 })
+  | "cli" ->
+    let* () =
+      exact_fields ~context [ "kind"; "runtime_id"; "call_id"; "prompt_sha256" ] fields
+    in
+    let* runtime_json = field ~context "runtime_id" fields in
+    let* runtime_id = visit_string_json ~context:(context ^ ".runtime_id") runtime_json in
+    let* call_json = field ~context "call_id" fields in
+    let* call_id = visit_string_json ~context:(context ^ ".call_id") call_json in
+    let* prompt_json = field ~context "prompt_sha256" fields in
+    let* prompt_sha256 =
+      visit_string_json ~context:(context ^ ".prompt_sha256") prompt_json
+    in
+    Ok (Cli_visit { runtime_id; call_id; prompt_sha256 })
+  | value -> Error (Printf.sprintf "unknown Board attention visit kind %S" value)
+;;
+
+let status_of_yojson json =
   let context = "candidate.status" in
   let* fields = assoc ~context json in
   let* kind_json = field ~context "kind" fields in
@@ -1093,7 +1020,7 @@ let resumable_status_of_yojson json =
     let* last_delivery_failure =
       optional_json delivery_failure_of_yojson failure_json
     in
-    Ok (Resumable_pending { last_delivery_failure })
+    Ok (Pending { last_delivery_failure })
   | "judged" ->
     let* () =
       exact_fields
@@ -1107,7 +1034,27 @@ let resumable_status_of_yojson json =
     let* last_delivery_failure =
       optional_json delivery_failure_of_yojson failure_json
     in
-    Ok (Resumable_judged { judgment; last_delivery_failure })
+    Ok (Judged { judgment; last_delivery_failure })
+  | "judgment_failed" ->
+    let* () =
+      exact_fields
+        ~context
+        [ "kind"; "last_visit"; "partition_id"; "partition_generation"; "failed_at" ]
+        fields
+    in
+    let* visit_json = field ~context "last_visit" fields in
+    let* last_visit = optional_json visit_of_yojson visit_json in
+    let* partition_json = field ~context "partition_id" fields in
+    let* partition_id =
+      string_json ~context:(context ^ ".partition_id") partition_json
+    in
+    let* generation_json = field ~context "partition_generation" fields in
+    let* partition_generation = Partition_generation.of_yojson generation_json in
+    let* failed_json = field ~context "failed_at" fields in
+    let* failed_at =
+      finite_float_json ~context:(context ^ ".failed_at") failed_json
+    in
+    Ok (Judgment_failed { last_visit; partition_id; partition_generation; failed_at })
   | "consumed" ->
     let* () =
       exact_fields
@@ -1128,147 +1075,7 @@ let resumable_status_of_yojson json =
     let* consumed_at =
       finite_float_json ~context:(context ^ ".consumed_at") consumed_at_json
     in
-    Ok (Resumable_consumed { judgment; delivery; consumed_at })
-  | value ->
-    Error (Printf.sprintf "unknown resumable Board attention status %S" value)
-;;
-
-let attempt_provenance_of_yojson json =
-  let context = "candidate quarantine attempt provenance" in
-  let* fields = assoc ~context json in
-  let* () =
-    exact_fields
-      ~context
-      [ "slot_id"; "call_id"; "plan_fingerprint"; "request_body_sha256" ]
-      fields
-  in
-  let* slot_id_json = field ~context "slot_id" fields in
-  let* slot_id = string_json ~context:(context ^ ".slot_id") slot_id_json in
-  let* call_id_json = field ~context "call_id" fields in
-  let* call_id = string_json ~context:(context ^ ".call_id") call_id_json in
-  let* plan_json = field ~context "plan_fingerprint" fields in
-  let* plan_fingerprint =
-    string_json ~context:(context ^ ".plan_fingerprint") plan_json
-  in
-  let* request_json = field ~context "request_body_sha256" fields in
-  let* request_body_sha256 =
-    string_json ~context:(context ^ ".request_body_sha256") request_json
-  in
-  Ok { slot_id; call_id; plan_fingerprint; request_body_sha256 }
-;;
-
-let quarantine_of_yojson json =
-  let context = "candidate quarantine" in
-  let* fields = assoc ~context json in
-  let* () =
-    exact_fields
-      ~context
-      [ "quarantine_id"
-      ; "partition_id"
-      ; "partition_generation"
-      ; "failure_category"
-      ; "attempt_provenance"
-      ; "quarantined_at"
-      ; "prior_status"
-      ]
-      fields
-  in
-  let* quarantine_id_json = field ~context "quarantine_id" fields in
-  let* quarantine_id =
-    string_json ~context:(context ^ ".quarantine_id") quarantine_id_json
-  in
-  let* partition_id_json = field ~context "partition_id" fields in
-  let* partition_id =
-    string_json ~context:(context ^ ".partition_id") partition_id_json
-  in
-  let* generation_json = field ~context "partition_generation" fields in
-  let* partition_generation = Partition_generation.of_yojson generation_json in
-  let* category_json = field ~context "failure_category" fields in
-  let* category_raw =
-    string_json ~context:(context ^ ".failure_category") category_json
-  in
-  let* failure_category =
-    match quarantine_failure_category_of_string category_raw with
-    | Some category -> Ok category
-    | None -> Error ("unknown candidate quarantine failure category: " ^ category_raw)
-  in
-  let* provenance_json = field ~context "attempt_provenance" fields in
-  let* attempt_provenance =
-    optional_json attempt_provenance_of_yojson provenance_json
-  in
-  let* quarantined_at_json = field ~context "quarantined_at" fields in
-  let* quarantined_at =
-    finite_float_json
-      ~context:(context ^ ".quarantined_at")
-      quarantined_at_json
-  in
-  let* prior_json = field ~context "prior_status" fields in
-  let* prior_status = resumable_status_of_yojson prior_json in
-  Ok
-    { quarantine_id
-    ; partition_id
-    ; partition_generation
-    ; failure_category
-    ; attempt_provenance
-    ; quarantined_at
-    ; prior_status
-    }
-;;
-
-let requested_by_of_fields ~context fields =
-  let* requested_by_json = field ~context "requested_by" fields in
-  let context = context ^ ".requested_by" in
-  let* requested_by = string_json ~context requested_by_json in
-  let* () = nonblank_string ~context requested_by in
-  Ok requested_by
-;;
-
-let status_of_yojson json =
-  let context = "candidate.status" in
-  let* fields = assoc ~context json in
-  let* kind_json = field ~context "kind" fields in
-  let* kind = string_json ~context:(context ^ ".kind") kind_json in
-  match kind with
-  | "pending" | "judged" | "consumed" ->
-    let* resumable = resumable_status_of_yojson json in
-    Ok (status_of_resumable resumable)
-  | "quarantined" ->
-    let* () = exact_fields ~context [ "kind"; "quarantine" ] fields in
-    let* quarantine_json = field ~context "quarantine" fields in
-    let* quarantine = quarantine_of_yojson quarantine_json in
-    Ok (Quarantine { quarantine; phase = Quarantined })
-  | "requeue_requested" ->
-    let* () =
-      exact_fields
-        ~context
-        [ "kind"; "quarantine"; "requested_at"; "requested_by" ]
-        fields
-    in
-    let* quarantine_json = field ~context "quarantine" fields in
-    let* quarantine = quarantine_of_yojson quarantine_json in
-    let* requested_json = field ~context "requested_at" fields in
-    let* requested_at =
-      finite_float_json ~context:(context ^ ".requested_at") requested_json
-    in
-    let* requested_by = requested_by_of_fields ~context fields in
-    Ok
-      (Quarantine
-         { quarantine; phase = Requeue_requested { requested_at; requested_by } })
-  | "requeued" ->
-    let* () =
-      exact_fields
-        ~context
-        [ "kind"; "quarantine"; "requeued_at"; "requested_by" ]
-        fields
-    in
-    let* quarantine_json = field ~context "quarantine" fields in
-    let* quarantine = quarantine_of_yojson quarantine_json in
-    let* requeued_json = field ~context "requeued_at" fields in
-    let* requeued_at =
-      finite_float_json ~context:(context ^ ".requeued_at") requeued_json
-    in
-    let* requested_by = requested_by_of_fields ~context fields in
-    Ok (Quarantine { quarantine; phase = Requeued { requeued_at; requested_by } })
+    Ok (Consumed { judgment; delivery; consumed_at })
   | value -> Error (Printf.sprintf "unknown Board attention candidate status %S" value)
 ;;
 
@@ -1418,6 +1225,7 @@ let candidate_of_json json =
       ; "keeper_name"
       ; "signal"
       ; "audience"
+      ; "author"
       ; "keeper_context"
       ; "recorded_at"
       ; "status"
@@ -1447,6 +1255,13 @@ let candidate_of_json json =
     | Some audience -> Ok audience
     | None -> Error (context ^ ".audience has unknown shape")
   in
+  let* author_json = field ~context "author" fields in
+  let* author_raw = string_json ~context:(context ^ ".author") author_json in
+  let* author =
+    match author_of_string author_raw with
+    | Some author -> Ok author
+    | None -> Error (Printf.sprintf "unknown Board attention candidate author %S" author_raw)
+  in
   let expected_id = candidate_id_of_signal ~keeper_name signal in
   let* () =
     if String.equal candidate_id expected_id
@@ -1461,7 +1276,15 @@ let candidate_of_json json =
   let* status_json = field ~context "status" fields in
   let* status = status_of_yojson status_json in
   let candidate =
-    { candidate_id; keeper_name; signal; audience; keeper_context; recorded_at; status }
+    { candidate_id
+    ; keeper_name
+    ; signal
+    ; audience
+    ; author
+    ; keeper_context
+    ; recorded_at
+    ; status
+    }
   in
   let* () = validate_candidate_for_persistence candidate in
   Ok candidate

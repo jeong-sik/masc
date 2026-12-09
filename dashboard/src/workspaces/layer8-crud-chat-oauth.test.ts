@@ -39,6 +39,8 @@ import { KeeperChatTab } from './keepers/keeper-chat-tab'
 import { KeeperConfigTab } from './keepers/keeper-config-tab'
 import type { ChatTranscriptEntry, KeeperRosterItem } from './keepers/types'
 import { AccountWorkspace } from './account/index'
+import { ProviderAccountsTab } from './account/provider-accounts-tab'
+import { HostProvidersPanel } from './settings/host-providers-panel'
 
 vi.mock('uplot', () => {
   class MockUPlot {
@@ -610,7 +612,7 @@ candidates = ["safe.model"]
     expect(container.textContent).toContain(source.source_revision.slice(0, 12))
   })
 
-  it.each(['confirmed', 'response lost'] as const)('invalidates a lane preview after Quotas unmounts with credential save %s', async outcome => {
+  it.each(['confirmed', 'response lost'] as const)('invalidates a lane preview after the host provider panel unmounts with credential save %s', async outcome => {
     const path = '/fixture/runtime.toml'
     const originalRevision = 'a'.repeat(64)
     const newRevision = 'b'.repeat(64)
@@ -663,7 +665,7 @@ candidates = ["safe.model"]
     document.body.appendChild(quota)
     try {
       render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-      render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container: quota })
+      render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container: quota })
       await vi.waitFor(() => expect(reads).toContain(originalRevision))
       await vi.waitFor(() => expect(container.querySelector('[data-testid="lane-config-toggle"]')).not.toBeNull())
       container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')!.click()
@@ -1007,6 +1009,12 @@ candidates = ["safe.model"]
           provider_accounts: [{ provider_account_id: 'acct-ref-77', integration_id: 'codex_subscription', display_name: 'Codex Personal' }],
         })
       }
+      if (url === '/api/v1/auth/integrations') {
+        // The model an account is checked against is one the server lists for the integration.
+        return jsonResponse({
+          integrations: [{ integration_id: 'codex_subscription', display_name: 'Codex Subscription', connect: ['login'], models: ['gpt-5-codex'] }],
+        })
+      }
       if (url === '/api/v1/runtime/config/raw') {
         return jsonResponse({ source_revision: 'b'.repeat(64) })
       }
@@ -1056,13 +1064,8 @@ candidates = ["safe.model"]
 
     // 1) Host CLI OAuth (Admin): routes through /api/v1/setup/host-accounts/login* and skips /api/v1/setup/accounts/verify
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-123' })
-    render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
     await flushUi(50)
-    ;(container.querySelector('[data-testid="provider-inventory-toggle"]') as HTMLButtonElement).click()
-    await flushUi(15)
 
     const hostSection = container.querySelector('[data-testid="host-provider-inventory-section"]')!
     expect([...hostSection.querySelectorAll('button')].some((b) => b.textContent?.trim() === '검증')).toBe(false)
@@ -1100,13 +1103,8 @@ candidates = ["safe.model"]
       csrfToken: 'csrf-123',
       workspaceId: 'ws-default',
     })
-    render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
+    render(html`<${ProviderAccountsTab} />`, { container })
     await flushUi(50)
-    ;(container.querySelector('[data-testid="provider-inventory-toggle"]') as HTMLButtonElement).click()
-    await flushUi(15)
 
     const reAuthBtn = [...container.querySelectorAll('button')].find((b) =>
       b.textContent?.trim() === 'Re-auth',
@@ -1272,16 +1270,11 @@ candidates = ["safe.model"]
     }) as typeof fetch
 
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
     const button = (label: string) =>
       [...container.querySelectorAll('button')].find((node) => node.textContent?.trim() === label)
     const panel = () => container.querySelector('[data-testid="setup-login-panel"]')?.textContent
     await vi.waitFor(() => {
-      const invToggle = container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')
-      if (invToggle?.getAttribute('aria-expanded') === 'false') invToggle.click()
       expect(button('CLI OAuth')).toBeDefined()
     })
     button('CLI OAuth')!.click()
@@ -1337,12 +1330,10 @@ candidates = ["safe.model"]
     }) as typeof fetch
 
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
     const panel = () => container.querySelector('[data-testid="setup-login-panel"]')
     let loginButton!: HTMLButtonElement
     await vi.waitFor(() => {
-      const toggle = container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')
-      if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click()
       loginButton = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'CLI OAuth')!
       expect(loginButton).toBeDefined()
     })

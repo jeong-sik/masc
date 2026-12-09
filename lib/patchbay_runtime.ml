@@ -1953,8 +1953,7 @@ let observe_task_created config ~created_by ~task_id ~goal_id =
           ~action_tag:task_created_action_tag ~details:`Null;
       actor;
     }
-  |> Patchbay_producer.envelope
-  |> emit_best_effort ~label:"task_created" ~config
+  |> emit_produced ~label:"task_created" ~config
 
 let observe_verification_verdict config ~task_id ~producer ~authority
     ~verification_id ~decision =

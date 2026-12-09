@@ -267,7 +267,7 @@ let test_every_produced_jack_is_rung_by_a_producer () =
    and no other. *)
 let test_a_task_created_under_a_goal_points_at_it () =
   let created goal_id =
-    P.envelope
+    envelope_of
       (P.Task_moved
          {
            event_id = "ev-created";

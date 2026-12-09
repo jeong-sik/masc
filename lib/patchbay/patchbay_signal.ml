@@ -448,10 +448,10 @@ let all_idle_group (env : trigger_envelope) =
       | FC.Mod_candle | FC.Mod_utility _ ->
           None)
   | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
-  | Turn_closed | Task_submitted | Task_transitioned _ | Goal_phase_changed _
-  | Goal_criterion_reviewed | Verification_verdict _ | Artifact_published
-  | Addon_output_committed _ | Addon_action_completed _ | Patch_stalled
-  | Barrier_released | Quorum_settled ->
+  | Turn_closed | Task_submitted | Task_created | Task_transitioned _
+  | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
+  | Artifact_published | Addon_output_committed _ | Addon_action_completed _
+  | Patch_stalled | Barrier_released | Quorum_settled ->
       None
 
 let work_refs (refs : FC.payload_ref list) =

@@ -1019,7 +1019,9 @@ let with_mcp_workspace publication use =
           suites that drive the same store install it the same way. *)
        (match Masc.Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
         | Ok _ -> ()
-        | Error detail -> failf "install owner inventory: %s" detail);
+        | Error detail ->
+          failf "install owner inventory: %s"
+            (Masc.Keeper_owner_registry.install_error_to_string detail));
        Masc.Keeper_chat_store.append_user_message
          ~base_dir:workspace ~keeper_name:member_keeper ~content:"secret-member-chat" ();
        Masc.Keeper_chat_store.append_user_message

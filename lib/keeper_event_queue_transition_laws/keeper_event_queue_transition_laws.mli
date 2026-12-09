@@ -1,0 +1,56 @@
+
+type transition_kind =
+| TK_Cancel
+| TK_Transfer
+| TK_Ack_terminal
+
+val all_transition_kinds : transition_kind list
+
+type prior_disposition_kind =
+| PD_None
+| PD_Current_exact
+| PD_Current_other
+| PD_Projected_exact
+| PD_Projected_other
+
+val all_prior_disposition_kinds : prior_disposition_kind list
+
+type replay_decision =
+| RD_Fresh
+| RD_Already
+| RD_Conflict
+
+val replay_decide :
+  transition_kind -> prior_disposition_kind -> replay_decision
+
+type count_class =
+| CC_Zero
+| CC_One
+| CC_Many
+
+val all_count_classes : count_class list
+
+type stimuli_decision =
+| SD_Accept
+| SD_Source_mismatch
+| SD_Count_error
+
+val stimuli_decide :
+  transition_kind -> count_class -> bool -> stimuli_decision
+
+type selection_decision =
+| SEL_Exact
+| SEL_Incarnation_changed
+| SEL_Not_pending
+| SEL_Ambiguous
+
+val selection_decide : count_class -> bool -> selection_decision
+
+type validate_decision =
+| PV_Exact
+| PV_Snapshot_changed
+| PV_Incarnation_changed
+| PV_Not_present
+| PV_Duplicated
+
+val validate_decide : count_class -> bool -> bool -> validate_decision

@@ -1,0 +1,93 @@
+
+type transition_kind =
+| TK_Cancel
+| TK_Transfer
+| TK_Ack_terminal
+
+(** val all_transition_kinds : transition_kind list **)
+
+let all_transition_kinds =
+  TK_Cancel :: (TK_Transfer :: (TK_Ack_terminal :: []))
+
+type prior_disposition_kind =
+| PD_None
+| PD_Current_exact
+| PD_Current_other
+| PD_Projected_exact
+| PD_Projected_other
+
+(** val all_prior_disposition_kinds : prior_disposition_kind list **)
+
+let all_prior_disposition_kinds =
+  PD_None :: (PD_Current_exact :: (PD_Current_other :: (PD_Projected_exact :: (PD_Projected_other :: []))))
+
+type replay_decision =
+| RD_Fresh
+| RD_Already
+| RD_Conflict
+
+(** val replay_decide :
+    transition_kind -> prior_disposition_kind -> replay_decision **)
+
+let replay_decide _ = function
+| PD_None -> RD_Fresh
+| PD_Current_exact -> RD_Already
+| PD_Current_other -> RD_Conflict
+| PD_Projected_exact -> RD_Already
+| PD_Projected_other -> RD_Conflict
+
+type count_class =
+| CC_Zero
+| CC_One
+| CC_Many
+
+(** val all_count_classes : count_class list **)
+
+let all_count_classes =
+  CC_Zero :: (CC_One :: (CC_Many :: []))
+
+type stimuli_decision =
+| SD_Accept
+| SD_Source_mismatch
+| SD_Count_error
+
+(** val stimuli_decide :
+    transition_kind -> count_class -> bool -> stimuli_decision **)
+
+let stimuli_decide _ count source_matches =
+  match count with
+  | CC_Zero -> SD_Count_error
+  | CC_One -> if source_matches then SD_Accept else SD_Source_mismatch
+  | CC_Many -> SD_Count_error
+
+type selection_decision =
+| SEL_Exact
+| SEL_Incarnation_changed
+| SEL_Not_pending
+| SEL_Ambiguous
+
+(** val selection_decide : count_class -> bool -> selection_decision **)
+
+let selection_decide count incarnation_equal =
+  match count with
+  | CC_Zero -> SEL_Not_pending
+  | CC_One -> if incarnation_equal then SEL_Exact else SEL_Incarnation_changed
+  | CC_Many -> SEL_Ambiguous
+
+type validate_decision =
+| PV_Exact
+| PV_Snapshot_changed
+| PV_Incarnation_changed
+| PV_Not_present
+| PV_Duplicated
+
+(** val validate_decide : count_class -> bool -> bool -> validate_decision **)
+
+let validate_decide count entry_equal source_equal =
+  match count with
+  | CC_Zero -> PV_Not_present
+  | CC_One ->
+    if entry_equal
+    then PV_Exact
+    else if source_equal then PV_Incarnation_changed else PV_Snapshot_changed
+  | CC_Many -> PV_Duplicated

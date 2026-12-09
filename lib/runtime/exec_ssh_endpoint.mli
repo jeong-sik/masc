@@ -76,6 +76,11 @@ type t =
   }
 [@@deriving show, eq]
 
+val same_account : t -> t -> bool
+(** Whether two registry entries reach one remote account: the same host,
+    compared without case, the same port and the same Unix user. The registry
+    may hold two names for one account. *)
+
 val to_toml : t -> string
 (** Serialize one endpoint as the standard TOML text of its
     [exec.ssh.endpoints.<name>] table, ready to be a section of runtime.toml.

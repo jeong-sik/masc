@@ -459,6 +459,53 @@ and works in the Keeper's folder there, `remote_root/<keeper>`. A call without
   under that endpoint's `allowed_paths` asks the Gate. The approval names the
   endpoint, and the approved write runs on that endpoint.
 
+### When a keeper is deleted
+
+Deleting a Keeper removes its runtime assignment and egress override from
+`runtime.toml`. The same save removes `[exec.ssh.endpoints.<name>]` for the
+endpoint the Keeper's `remote_endpoint` names when all of these hold:
+
+- the Keeper's own declaration and every other Keeper's declaration load,
+  and no other declaration names that endpoint;
+- the entry declares `private_home = true`;
+- no other entry reaches the same account (host, port and Unix user).
+
+Otherwise the entry stays and the deletion still completes. A Keeper whose
+declaration names an endpoint leaves one server log line that starts
+`Keeper runtime configuration cleanup: keeper=<name>` and ends in one of:
+
+- `removed endpoint <name>`;
+- `kept endpoint <name>: ...` with the reason: another Keeper names it, a
+  declaration that does not load may name it, the entry is not
+  `private_home = true`, another entry names the same account, or the entry
+  is an inline table and only a table with its own header is removed;
+- `no endpoint removed: the Keeper's declaration does not read (...)`;
+- `endpoint <name> is not declared in [exec.ssh.endpoints]`, when the
+  registry had no such entry.
+
+A shared entry stays because any Keeper's call can name it.
+
+What goes is the entry as written, with its `allowed_paths`, `env_allowlist`
+and `note`. A later Keeper on the same account needs the entry declared
+again. Comment lines above the removed header stay in the file. So do
+comment lines at the end of the removed entry, such as commented-out keys:
+they then sit above the next header.
+
+Only the registry entry goes. The remote account and the Keeper's folder
+under `remote_root` are left as they are, and so are the key and
+`known_hosts` files under `.masc/ssh/`. Remove those files by hand when the
+account is retired: bootstrap reuses a key it finds at the endpoint name's
+path.
+
+Two cases the deletion does not see:
+
+- Only declarations under the same base path are read. A Keeper declared
+  under another base path that falls back to this `runtime.toml` is not
+  seen, so do not point such a Keeper at another Keeper's private entry.
+- A Keeper saved onto the entry while its last Keeper is being deleted can
+  be written after the entry is gone. Its calls then end in
+  `remote_ssh_endpoint_unknown` until the entry is declared again.
+
 ## 5. Verify and upgrade
 
 Run the live transport proof from the exact source head:

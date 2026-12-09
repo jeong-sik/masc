@@ -34,6 +34,33 @@ val is_own_endpoint : base_path:string -> keeper_name:string -> string -> bool
     whose manifest cannot be read, or that declares no endpoint of its own,
     has no own endpoint to match, so the answer is [false]. *)
 
+(** Whether the endpoint a Keeper's declaration names is that Keeper's alone,
+    among the Keepers declared under one base path. *)
+type own_endpoint_claim =
+  | No_endpoint_named
+      (** The declaration names no endpoint, or the Keeper has no
+          declaration. *)
+  | Own_declaration_unread of string
+      (** The Keeper's own declaration is there and does not read. *)
+  | Endpoint_named_alone of string
+      (** Every other declaration reads and none names this endpoint. *)
+  | Endpoint_also_named_by of
+      { endpoint : string
+      ; keeper : string
+      }  (** Another Keeper's declaration names the same endpoint. *)
+  | Endpoint_maybe_named_by of
+      { endpoint : string
+      ; keeper : string
+      ; unread : string
+      }
+      (** No readable declaration names it, and [keeper]'s declaration does
+          not read, so it may. *)
+
+val own_endpoint_claim : base_path:string -> keeper_name:string -> own_endpoint_claim
+(** Read from the declarations under [base_path] alone. A Keeper declared
+    under another base path that reads the same runtime.toml is not seen,
+    and whether runtime.toml declares the name is not answered here. *)
+
 type call_endpoint_error =
   | Endpoint_unavailable of string
       (** runtime.toml or the Keeper's own manifest could not be read, or a

@@ -752,6 +752,44 @@ let test_a_private_account_stays_private_under_another_name () =
     (resolve ~keeper_name:"keeper-b" ~requested:(Some "mac-builder"))
 ;;
 
+(* Removing a Keeper takes its endpoint out of the registry only when that
+   Keeper's declaration is the one that names it. A declaration that does not
+   read may name it, so it stands against the claim; a Keeper known to name
+   it is reported before one that may. *)
+let test_the_endpoint_a_keeper_alone_names () =
+  let base_path = call_endpoint_fixture () in
+  let claim ~keeper_name =
+    match Keeper_sandbox_ssh.own_endpoint_claim ~base_path ~keeper_name with
+    | Keeper_sandbox_ssh.No_endpoint_named -> "no endpoint named"
+    | Keeper_sandbox_ssh.Own_declaration_unread (_ : string) -> "own declaration unread"
+    | Keeper_sandbox_ssh.Endpoint_named_alone endpoint -> "alone: " ^ endpoint
+    | Keeper_sandbox_ssh.Endpoint_also_named_by { endpoint; keeper } ->
+      Printf.sprintf "%s also named by %s" endpoint keeper
+    | Keeper_sandbox_ssh.Endpoint_maybe_named_by { endpoint; keeper; unread = (_ : string) } ->
+      Printf.sprintf "%s maybe named by %s" endpoint keeper
+  in
+  save
+    (Filename.concat base_path ".masc/config/keepers/keeper-local.toml")
+    "[keeper]\ninstructions = \"a Keeper with no endpoint\"\n";
+  check string "one Keeper names the endpoint" "alone: solo-box" (claim ~keeper_name:"keeper-b");
+  check string "a Keeper that names no endpoint" "no endpoint named"
+    (claim ~keeper_name:"keeper-local");
+  check string "a name with no declaration" "no endpoint named"
+    (claim ~keeper_name:"keeper-missing");
+  save_call_endpoint_home ~base_path "keeper-c" "solo-box";
+  check string "a second Keeper names the same endpoint" "solo-box also named by keeper-c"
+    (claim ~keeper_name:"keeper-b");
+  check string "another endpoint is still one Keeper's" "alone: build-box"
+    (claim ~keeper_name:"keeper-a");
+  save (Filename.concat base_path ".masc/config/keepers/keeper-d.toml") "[keeper\n";
+  check string "a declaration that does not read may name it" "build-box maybe named by keeper-d"
+    (claim ~keeper_name:"keeper-a");
+  check string "a Keeper known to name it is reported first" "solo-box also named by keeper-c"
+    (claim ~keeper_name:"keeper-b");
+  check string "a Keeper whose own declaration does not read" "own declaration unread"
+    (claim ~keeper_name:"keeper-d")
+;;
+
 (* The list a Keeper reads is its own endpoint and the endpoints a call of
    its may name, in the order the registry declares them, each with the note
    the operator wrote. A name the call rule refuses is not listed, so the
@@ -1076,6 +1114,8 @@ let () =
               test_a_call_cannot_name_an_unknown_or_private_endpoint
           ; test_case "a private account stays private under another name" `Quick
               test_a_private_account_stays_private_under_another_name
+          ; test_case "the endpoint a Keeper alone names" `Quick
+              test_the_endpoint_a_keeper_alone_names
           ; test_case "a named endpoint refuses delegated tools before preflight" `Quick
               test_named_endpoint_refuses_delegation_before_preflight
           ; test_case "a Keeper lists its own endpoint and the ones it can name" `Quick

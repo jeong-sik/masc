@@ -204,6 +204,89 @@ let test_purge_forgets_the_kept_decision_row () =
   check (option string) "and the kept row with it" None (newest ())
 ;;
 
+(* The purge takes the SSH endpoint the purged Keeper's declaration named out
+   of the registry with its assignment, when the registry says the account is
+   that Keeper's alone. An endpoint another Keeper's declaration names stays. *)
+let private_endpoint_table name =
+  Printf.sprintf
+    "\n[exec.ssh.endpoints.%s]\nhost = \"127.0.0.1\"\nuser = \"k-%s\"\nport = 22268\nremote_root = \"/masc-work\"\nprivate_home = true\n"
+    name
+    name
+;;
+
+let write_remote_keeper base_path name ~endpoint =
+  let path = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun channel ->
+    Out_channel.output_string
+      channel
+      (Printf.sprintf
+         "[keeper]\ninstructions = \"fixture\"\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = %S\n"
+         endpoint))
+;;
+
+let declared_endpoint_names base_path =
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  match
+    Runtime_toml.parse_string (In_channel.with_open_bin path In_channel.input_all)
+  with
+  | Ok config ->
+    config.exec_ssh_endpoints
+    |> List.map (fun (endpoint : Exec_ssh_endpoint.t) -> endpoint.name)
+    |> List.sort String.compare
+  | Error _ -> fail "the purge left a runtime.toml that does not parse"
+;;
+
+let test_purge_takes_the_endpoint_only_the_purged_keeper_names () =
+  List.iter
+    (fun (label, neighbour, remove_configuration, expected) ->
+      with_base_path @@ fun config base_path ->
+      let oauth_source = Filename.concat base_path "operator-oauth.json" in
+      let account_home = Filename.concat base_path "unused-account" in
+      write_runtime_toml
+        base_path
+        (runtime_toml ~oauth_source ~account_home
+           ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "agy.gemini")
+         ^ private_endpoint_table "solo-purged"
+         ^ private_endpoint_table "solo-neighbour");
+      write_remote_keeper base_path keeper_name ~endpoint:"solo-purged";
+      neighbour base_path;
+      (match
+         Server_dashboard_http_delete_actions.For_testing.purge_keeper_artifacts
+           config
+           ~keeper_name
+           ~remove_configuration
+           { Shutdown.requested_name = keeper_name }
+       with
+       | Ok () -> ()
+       | Error detail -> failf "%s: artifact purge: %s" label detail);
+      check (list string) label expected (declared_endpoint_names base_path);
+      (* The declaration is read before the purge removes it. *)
+      check bool (label ^ ": the declaration") (not remove_configuration)
+        (Sys.file_exists
+           (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name)))
+    [ ( "the purged Keeper's own endpoint goes"
+      , (fun base_path -> write_remote_keeper base_path "neighbour-keeper" ~endpoint:"solo-neighbour")
+      , false
+      , [ "solo-neighbour" ] )
+    ; ( "it goes when the purge also removes the declaration"
+      , (fun base_path -> write_remote_keeper base_path "neighbour-keeper" ~endpoint:"solo-neighbour")
+      , true
+      , [ "solo-neighbour" ] )
+    ; ( "an endpoint another Keeper names stays"
+      , (fun base_path -> write_remote_keeper base_path "neighbour-keeper" ~endpoint:"solo-purged")
+      , false
+      , [ "solo-neighbour"; "solo-purged" ] )
+    ; ( "an endpoint a declaration that does not read may name stays"
+      , (fun base_path ->
+          Out_channel.with_open_bin
+            (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "neighbour-keeper")
+            (fun channel -> Out_channel.output_string channel "[keeper\n"))
+      , false
+      , [ "solo-neighbour"; "solo-purged" ] )
+    ]
+;;
+
 (* The purge runs in the server, the process that writes the stores and
    keeps their facts in memory. *)
 let () =
@@ -218,6 +301,10 @@ let () =
             test_purge_forgets_the_kept_decision_row
         ; test_case "purge forgets the kept tool audit" `Quick
             test_purge_forgets_the_kept_tool_audit
+        ] )
+    ; ( "runtime configuration"
+      , [ test_case "purge takes the endpoint only the purged Keeper names" `Quick
+            test_purge_takes_the_endpoint_only_the_purged_keeper_names
         ] )
     ]
 ;;

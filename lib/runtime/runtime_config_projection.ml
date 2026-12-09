@@ -88,6 +88,20 @@ type keeper_assignment_write =
       ; revision : keeper_assignment_revision
       }
 
+type keeper_endpoint_removal =
+  | Keeper_endpoint_not_named
+  | Keeper_endpoint_undeclared of string
+  | Keeper_endpoint_removed of string
+  | Keeper_endpoint_kept of
+      { endpoint : string
+      ; reason : Runtime_config_text.own_endpoint_kept
+      }
+
+type keeper_removal =
+  { assignment_write : keeper_assignment_write
+  ; endpoint_removal : keeper_endpoint_removal
+  }
+
 type keeper_assignment_transaction =
   | Missing_runtime_config of { keeper_name : string }
   | Present_runtime_config of

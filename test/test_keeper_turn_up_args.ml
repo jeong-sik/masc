@@ -1864,7 +1864,7 @@ let test_retained_journal_protects_all_config_writers () =
         (fun text -> incr calls; text) |> Result.map ignore)
     ; "assignment removal", (fun () -> Runtime.with_keeper_assignment_transaction
         ~runtime_config_path ~keeper_name:"guarded"
-        (fun transaction -> incr calls; Runtime.commit_keeper_removal transaction)
+        (fun transaction -> incr calls; Runtime.commit_keeper_removal ~own_endpoint:None transaction)
         |> function Error detail -> Error detail
            | Ok receipt -> Result.map ignore receipt.Runtime.value)
     ; "setup activation", (fun () -> Runtime.with_config_lock ~runtime_config_path

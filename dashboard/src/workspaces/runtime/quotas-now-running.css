@@ -7,8 +7,11 @@
   padding: 0;
   list-style: none;
   display: grid;
-  grid-template-columns: minmax(8ch, max-content) minmax(10ch, 1fr) minmax(12ch, 1.2fr) minmax(12ch, 1.2fr) max-content;
-  column-gap: var(--sp-3);
+  /* Each column as wide as its longest cell, so a row reads left to right
+     without gaps the width of the pane. */
+  grid-template-columns: repeat(5, minmax(0, max-content));
+  justify-content: start;
+  column-gap: var(--sp-5);
   row-gap: var(--sp-1);
   font-size: var(--fs-12);
 }
@@ -55,9 +58,15 @@
 .qo-now-turn-moved { color: var(--fg-2); white-space: nowrap; }
 .qo-now-turn-ago { color: var(--fg-3); }
 
-/* A narrow pane stacks each turn: the Keeper and what it does, then where it
-   runs and when it moved. */
+/* A narrow pane gives each turn its own block: the Keeper and what it does,
+   then the account and the model, then when it moved. */
 @media (max-width: 640px) {
-  .qo-now-running-list { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .qo-now-turn-moved { white-space: normal; }
+  .qo-now-running-list { display: flex; flex-direction: column; gap: var(--sp-2); }
+  .qo-now-turn {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: var(--sp-3);
+    row-gap: 2px;
+  }
+  .qo-now-turn-moved { grid-column: 1 / -1; white-space: normal; }
 }

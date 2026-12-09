@@ -94,7 +94,7 @@ function RunningTurnLine(props: {
       >${row.model ?? row.runtimeId ?? UNKNOWN_TIME}</span>
       <span className="qo-now-turn-moved tnum" title=${formatQuotaInstant(row.movedAt, nowSec)}>
         ${formatQuotaClock(row.movedAt, nowSec)}
-        <span className="qo-now-turn-ago"> (${formatRelativeSec(nowSec - row.movedAt)})</span>
+        <span className="qo-now-turn-ago"> (${formatRelativeSec(Math.round(nowSec - row.movedAt))})</span>
       </span>
     </li>
   `
@@ -111,7 +111,8 @@ export function NowRunningTurns(props: NowRunningTurnsProps) {
     () => (turns.kind === 'value' ? runningTurnsView(turns.data, previews, runtimes, accountByRuntime) : null),
     [turns, previews, runtimes, accountByRuntime],
   )
-  // "n초 전" counts each second while a turn runs.
+  // "n초 전" counts each second while a turn runs; the page clock carries
+  // fractions of a second, and whole seconds are what a person reads.
   const nowSec = useNowMs(view !== null && view.rows.length > 0) / 1000
 
   return html`

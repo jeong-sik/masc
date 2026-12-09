@@ -77,6 +77,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "keeperTurnRecords", Masc_domain.CanReadState)
   ; ("Query", "keeperCheckpoints", Masc_domain.CanAdmin)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
+  ; ("Query", "publishedArtifactChecks", Masc_domain.CanAdmin)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
   ; ("Query", "tasks", Masc_domain.CanReadState)
@@ -2373,6 +2374,120 @@ let goal_measurement_of lookup (g : Goal_store.goal) =
       | Error detail ->
           measurement_as_unavailable
             { reason = Gmur_evidence_unresolvable; detail })
+
+(* ------------------------------------------------------------------------- *)
+(* Published artifact checks: who confirmed which report revision            *)
+(* ------------------------------------------------------------------------- *)
+
+let artifact_check_state_name = function
+  | Published_artifact_check.Checked -> "CHECKED"
+  | Published_artifact_check.Unchecked -> "UNCHECKED"
+
+let artifact_check_state_typ =
+  Schema.enum "ArtifactCheckState"
+    ~doc:
+      "Unchecking persists a new record with a new change id, so a check is \
+       never deleted."
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (artifact_check_state_name v) ~value:v)
+         [ Published_artifact_check.Checked; Published_artifact_check.Unchecked ])
+
+let artifact_check_typ =
+  Schema.obj "ArtifactCheck"
+    ~doc:
+      "One workspace-wide human confirmation of one immutable report \
+       revision."
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Published_artifact_check.t) ->
+            c.Published_artifact_check.target.Published_artifact_check.id)
+      ; Schema.field "revision"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Published_artifact_check.t) ->
+            c.Published_artifact_check.target.Published_artifact_check.revision)
+      ; Schema.field "bodySha256"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Published_artifact_check.t) ->
+            c.Published_artifact_check.target
+              .Published_artifact_check.body_sha256)
+      ; Schema.field "state"
+          ~typ:(Schema.non_null artifact_check_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Published_artifact_check.t) ->
+            c.Published_artifact_check.state)
+      ; Schema.field "changeId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Published_artifact_check.t) ->
+            c.Published_artifact_check.change_id)
+      ; Schema.field "changedBy"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Published_artifact_check.t) ->
+            c.Published_artifact_check.changed_by)
+      ; Schema.field "changedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Published_artifact_check.t) ->
+            c.Published_artifact_check.changed_at)
+      ]
+
+let artifact_check_diagnostic_typ =
+  Schema.obj "ArtifactCheckDiagnostic"
+    ~doc:"A check record file the listing could not read, and why."
+    ~fields:
+      [ Schema.field "file"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((file, _error) : string * string) -> file)
+      ; Schema.field "error"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_file, error) : string * string) -> error)
+      ]
+
+let artifact_checks_result_typ :
+    (ctx, [ `ArtifactChecksResult ]) Schema.abstract_typ =
+  Schema.union "ArtifactChecksResult"
+
+let artifact_checks_as_listing =
+  Schema.add_type artifact_checks_result_typ
+    (Schema.obj "ArtifactChecksListing"
+       ~doc:
+         "Every check record. A listing with no diagnostics is authoritative \
+          for a missing record; with diagnostics it is partial."
+       ~fields:
+         [ Schema.field "checks"
+             ~typ:
+               (Schema.non_null
+                  (Schema.list (Schema.non_null artifact_check_typ)))
+             ~args:Arg.[]
+             ~resolve:(fun _ (l : Published_artifact_check_store.listing) ->
+               l.Published_artifact_check_store.checks)
+         ; Schema.field "diagnostics"
+             ~typ:
+               (Schema.non_null
+                  (Schema.list (Schema.non_null artifact_check_diagnostic_typ)))
+             ~args:Arg.[]
+             ~resolve:(fun _ (l : Published_artifact_check_store.listing) ->
+               l.Published_artifact_check_store.diagnostics)
+         ])
+
+let artifact_checks_as_unavailable =
+  Schema.add_type artifact_checks_result_typ
+    (Schema.obj "ArtifactChecksUnavailable"
+       ~doc:"The check store could not be listed."
+       ~fields:
+         [ Schema.field "detail"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ (detail : string) -> detail)
+         ])
 
 (* ------------------------------------------------------------------------- *)
 (* Relay Cursor Connections (https://relay.dev/graphql/connections.htm)      *)
@@ -9964,6 +10079,27 @@ let schema : ctx Schema.schema =
                        -> Error msg
                      | Error Keeper_checkpoint_inventory.Keeper_not_found ->
                          Error (Printf.sprintf "keeper %S not found" keeper))))
+    ; Schema.io_field "publishedArtifactChecks"
+        ~typ:(Schema.non_null artifact_checks_result_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query"
+              ~field:"publishedArtifactChecks"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (* Listing reads every check record file, so it runs on the
+                 I/O pool. *)
+              Ok
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     match Published_artifact_check_store.list ~base_path with
+                     | Ok listing -> artifact_checks_as_listing listing
+                     | Error error ->
+                         artifact_checks_as_unavailable
+                           (Published_artifact_check_store.error_message error))))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

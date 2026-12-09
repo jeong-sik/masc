@@ -7232,7 +7232,9 @@ let test_wave2_live_wire_codecs () =
 
   let checks_json =
     parse_json
-      {|{ "checks": [{ "id": "art-1", "revision": 2, "body_sha256": "abc123", "checked": true, "change_id": "chg-9", "changed_by": "operator", "changed_at": "2026-11-23T05:00:00Z" }] }|}
+      {|{ "data": { "publishedArtifactChecks": { "__typename": "ArtifactChecksListing",
+           "checks": [{ "id": "art-1", "revision": 2, "bodySha256": "abc123", "state": "CHECKED",
+                        "changeId": "chg-9", "changedBy": "alice", "changedAt": "2026-12-10T00:00:00Z" }] } } }|}
   in
   let checks =
     expect_ok "decode_artifact_checks"

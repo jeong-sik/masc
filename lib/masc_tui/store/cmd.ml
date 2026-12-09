@@ -832,7 +832,7 @@ let get_request_path = function
   | Get_artifacts _ -> Wire_knowledge.published_artifacts_path
   | Get_artifact_detail { id; revision } ->
       Wire_knowledge.published_artifact_detail_path ~id ?revision ()
-  | Get_artifact_checks -> Wire_knowledge.published_artifact_checks_path
+  | Get_artifact_checks -> Wire_knowledge.published_artifact_checks_read_path
   | Get_world_memory -> Wire_knowledge.world_memory_path
   | Get_memory_diff { keeper; window } -> (
       match window with

@@ -91,6 +91,8 @@ let published_artifact_detail_path ~id ?revision () =
   | Some _ | None -> base
 
 let published_artifact_checks_path = "/api/v1/published-artifact-checks"
+let published_artifact_checks_read_path =
+  Published_artifact_checks_graphql_query.get_path
 let published_artifact_shares_path = "/api/v1/published-artifact-shares"
 
 let world_memory_path = "/api/v1/memory/world"
@@ -1907,10 +1909,48 @@ let decode_artifact_check_entry json =
   let* changed_at = required_nonblank_string json "changed_at" in
   Ok { id; revision; body_sha256; checked; change_id; changed_by; changed_at }
 
+let decode_artifact_check_row (row : Published_artifact_checks_graphql_t.artifact_check) :
+    (artifact_check, string) result =
+  let require_nonblank field value =
+    if String.equal (String.trim value) "" then
+      Error (Printf.sprintf "publishedArtifactChecks.checks[].%s must not be blank" field)
+    else Ok value
+  in
+  let* id = require_nonblank "id" row.id in
+  let* body_sha256 = require_nonblank "bodySha256" row.body_sha256 in
+  let* change_id = require_nonblank "changeId" row.change_id in
+  let* changed_by = require_nonblank "changedBy" row.changed_by in
+  let* changed_at = require_nonblank "changedAt" row.changed_at in
+  let checked =
+    match row.state with
+    | Published_artifact_checks_graphql_t.CHECKED -> true
+    | Published_artifact_checks_graphql_t.UNCHECKED -> false
+  in
+  Ok { id; revision = row.revision; body_sha256; checked; change_id; changed_by; changed_at }
+
 let decode_artifact_checks json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "checks" in
-  decode_list "checks" decode_artifact_check_entry items
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Published_artifact_checks_graphql_t.query_root) =
+    try
+      Ok
+        (Published_artifact_checks_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("artifact checks GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("artifact checks GraphQL JSON error: " ^ msg)
+  in
+  match root.Published_artifact_checks_graphql_t.published_artifact_checks with
+  | ArtifactChecksUnavailable u -> Error ("artifact checks unavailable: " ^ u.detail)
+  | ArtifactChecksListing l ->
+      List.fold_left
+        (fun acc row ->
+          let* xs = acc in
+          let* decoded = decode_artifact_check_row row in
+          Ok (decoded :: xs))
+        (Ok []) l.checks
+      |> Result.map List.rev
 
 let decode_artifact_check_reply json =
   let* _, body = unwrap_v2_or_raw json in

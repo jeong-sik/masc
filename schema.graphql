@@ -10,6 +10,37 @@ type ApprovalQueueUnavailable {
   operatorDetail: String!
 }
 
+type ArtifactCheck {
+  id: String!
+  revision: Int!
+  bodySha256: String!
+  state: ArtifactCheckState!
+  changeId: String!
+  changedBy: String!
+  changedAt: String!
+}
+
+type ArtifactCheckDiagnostic {
+  file: String!
+  error: String!
+}
+
+enum ArtifactCheckState {
+  CHECKED
+  UNCHECKED
+}
+
+type ArtifactChecksListing {
+  checks: [ArtifactCheck!]!
+  diagnostics: [ArtifactCheckDiagnostic!]!
+}
+
+union ArtifactChecksResult = ArtifactChecksListing | ArtifactChecksUnavailable
+
+type ArtifactChecksUnavailable {
+  detail: String!
+}
+
 enum CheckpointErrorKind {
   NOT_FOUND
   SUPERSEDED_VERSION
@@ -1891,6 +1922,7 @@ type Query {
   keeperToolStats(keeper: String!, windowHours: Int): KeeperToolStats!
   keeperTurnRecords(keeper: String!, limit: Int): KeeperTurnRecords!
   keeperCheckpoints(keeper: String!): KeeperCheckpoints!
+  publishedArtifactChecks: ArtifactChecksResult!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!

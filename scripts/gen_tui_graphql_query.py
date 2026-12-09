@@ -159,6 +159,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiRepositoryPullsQuery",
         description="repository pull requests",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/published_artifact_checks_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/published_artifact_checks_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/published_artifact_checks_graphql_query.ml",
+        operation_name="TuiPublishedArtifactChecksQuery",
+        description="published artifact checks",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

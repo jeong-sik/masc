@@ -31,6 +31,7 @@ const resolved = (
     default_runtime: null,
     runtimes,
     lanes: [],
+    exact_lanes: { state: 'read', lanes: [] },
     assignments: [],
     provider_admission_pools: pools,
   },

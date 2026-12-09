@@ -206,7 +206,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
         return jsonResponse({ path: '/fixture/runtime.toml', source_revision: revision, source_text: SAMPLE_RUNTIME_TOML })
       }
       if (url === '/api/v1/runtime/resolved') {
-        return jsonResponse({ config_path: '/fixture/runtime.toml', default_route: 'coding', default_runtime: null, lanes: [], runtimes: [], assignments: [] })
+        return jsonResponse({ config_path: '/fixture/runtime.toml', default_route: 'coding', default_runtime: null, lanes: [], exact_lanes: { state: 'read', lanes: [] }, runtimes: [], assignments: [] })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -997,6 +997,7 @@ candidates = ["safe.model"]
             standing: { state: 'unverified', cause: null, until: null, until_by: null }, last_success: null,
           }],
           lanes: [],
+          exact_lanes: { state: 'read', lanes: [] },
           assignments: [],
         })
       }

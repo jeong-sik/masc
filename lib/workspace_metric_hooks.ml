@@ -246,7 +246,10 @@ let record_telemetry_observe_failure kind =
 let record_anti_rationalization_outcome ~outcome ~runtime =
   Otel_metric_store.inc_counter
     Otel_metric_store.metric_anti_rationalization_outcome
-    ~labels:[ "outcome", outcome; "runtime", runtime ]
+    ~labels:
+      [ "outcome", Task.Anti_rationalization.observer_outcome_to_string outcome
+      ; "runtime", runtime
+      ]
     ()
 ;;
 

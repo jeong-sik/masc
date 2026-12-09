@@ -71,8 +71,16 @@ type execution_owner =
   ; on_execution_ready : runtime_id:string -> execution:Types_core.verifier_execution_reference -> (unit, string) result
   }
 
+type observer_outcome =
+  | Outcome_unavailable
+  | Outcome_invalid_verdict
+
+let observer_outcome_to_string = function
+  | Outcome_unavailable -> "unavailable"
+  | Outcome_invalid_verdict -> "invalid_verdict"
+
 let outcome_observer_fn
-  : (outcome:string -> runtime:string -> unit) Atomic.t
+  : (outcome:observer_outcome -> runtime:string -> unit) Atomic.t
   = Atomic.make (fun ~outcome:_ ~runtime:_ -> ())
 
 let run_llm_reviewer_fn
@@ -104,12 +112,22 @@ let run_llm_reviewer_fn
     in [verdict_constructor_name]. The [report_review_verdict] tool schema in
     [config/tools/report_review_verdict.toml] declares the same enum as a
     literal, and [test_anti_rationalization_empty_reject] mirrors the two. *)
-let verdict_constructor_name = function
-  | Approve _ -> "APPROVE"
-  | Reject _ -> "REJECT"
-;;
+type verdict_tag =
+  | Approve_tag
+  | Reject_tag
+[@@deriving enumerate]
 
-let valid_verdict_strings = [ "APPROVE"; "REJECT" ]
+let verdict_tag_to_string = function
+  | Approve_tag -> "APPROVE"
+  | Reject_tag -> "REJECT"
+
+let verdict_constructor_name verdict =
+  verdict_tag_to_string
+    (match verdict with
+     | Approve _ -> Approve_tag
+     | Reject _ -> Reject_tag)
+
+let valid_verdict_strings = List.map verdict_tag_to_string all_of_verdict_tag
 
 type gate =
   | Structured_tool
@@ -667,7 +685,7 @@ let run_with_execution_policy ~execution_policy
   match resolve_evaluator_slots evaluator_runtime with
   | Error reason ->
     (Atomic.get outcome_observer_fn)
-      ~outcome:"unavailable"
+      ~outcome:Outcome_unavailable
       ~runtime:unresolved_evaluator_runtime;
     task_warn "%s; no verdict committed" reason;
     emit_admission
@@ -684,7 +702,7 @@ let run_with_execution_policy ~execution_policy
     (* [resolve_evaluator_slots] never yields an empty list; this arm keeps the
        match total without inventing a runtime. *)
     (Atomic.get outcome_observer_fn)
-      ~outcome:"unavailable"
+      ~outcome:Outcome_unavailable
       ~runtime:unresolved_evaluator_runtime;
     let reason = "verifier_exact exact-output lane resolved to no admitted slots" in
     task_warn "%s; no verdict committed" reason;
@@ -702,7 +720,7 @@ let run_with_execution_policy ~execution_policy
     (match render_prompt () with
      | Error detail ->
        (Atomic.get outcome_observer_fn)
-         ~outcome:"unavailable"
+         ~outcome:Outcome_unavailable
          ~runtime:first_slot;
        task_warn
          "prompt unavailable runtime=%s: %s"
@@ -917,7 +935,7 @@ let run_with_execution_policy ~execution_policy
              "evaluator did not call report_review_verdict exactly once"
            in
            (Atomic.get outcome_observer_fn)
-             ~outcome:"invalid_verdict"
+             ~outcome:Outcome_invalid_verdict
              ~runtime:slot;
            (match remaining with
             | next :: rest ->
@@ -973,7 +991,7 @@ let run_with_execution_policy ~execution_policy
              append_unique model_absent_runtimes (append_unique nested_model_absent slot_model_absent)
            in
            (Atomic.get outcome_observer_fn)
-             ~outcome:"unavailable"
+             ~outcome:Outcome_unavailable
              ~runtime:slot;
            (match remaining with
             | next :: rest ->

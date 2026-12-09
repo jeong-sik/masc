@@ -376,7 +376,13 @@ val step_verdict_call : verdict_call -> Yojson.Safe.t -> verdict_call * verdict_
     resend after an unreadable refusal, and any call after a recorded verdict
     keep or set the violation. Only the latest refusal counts. *)
 
-val outcome_observer_fn : (outcome:string -> runtime:string -> unit) Atomic.t
+type observer_outcome =
+  | Outcome_unavailable
+  | Outcome_invalid_verdict
+
+val observer_outcome_to_string : observer_outcome -> string
+
+val outcome_observer_fn : (outcome:observer_outcome -> runtime:string -> unit) Atomic.t
 
 val run_llm_reviewer_fn
   :  (base_path:string

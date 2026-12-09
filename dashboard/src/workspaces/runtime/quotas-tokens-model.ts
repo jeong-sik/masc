@@ -1,6 +1,6 @@
 /**
- * The tokens part of the Quotas overview (RFC
- * runtime-and-infra-screens-lead-with-counts-and-spend D4): each hour's input
+ * The tokens part of Quotas (RFC
+ * quotas-says-who-works-what-is-usable-and-when-limits-free D7): each hour's input
  * as cache reads, the rest of the input whose rows reported cache reads, and
  * input it cannot divide; the day's totals; and the runtimes ranked by
  * input. Every function here is pure.
@@ -24,8 +24,9 @@ export interface InputParts {
 export function inputParts(input: number | null, paired: PairedCacheInput | null): InputParts {
   const total = input ?? 0
   if (paired === null) return { cacheRead: 0, fresh: 0, unsplit: total, inconsistent: false }
-  // masc reports every input with its cache reads inside it (RFC §2.3). A
-  // pair whose cache read exceeds its input, or whose input exceeds the
+  // masc reports every input with its cache reads inside it (RFC
+  // runtime-and-infra-screens §2.3). A pair whose cache read exceeds its
+  // input, or whose input exceeds the
   // bucket's, cannot be divided either; its input stays whole and is counted.
   if (paired.cache_read_tokens > paired.input_tokens || paired.input_tokens > total) {
     return { cacheRead: 0, fresh: 0, unsplit: total, inconsistent: true }

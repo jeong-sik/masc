@@ -462,18 +462,66 @@ let build_wake_payload_parts ~keeper_name ~title ~message =
           Error
             (Schedule_payload_projection.creation_rejection_message rej))
 
+(* A routed event as a Keeper reads it, in a wake's message and in a carry
+   block alike: the cable, the event's name, the module it left and who caused
+   it, then the event's id and the refs, as labelled fields. A cable that
+   listens on [out.all] names no single jack, and the module with the event
+   name finds it (stages RFC §7.7). The event id keeps two events of one
+   cable, module, event name and refs on different lines. *)
+type pointer_line = {
+  line_cable_id : string;
+  line_fact : string;
+  line_source : string;
+  line_actor : string option;
+  line_event_id : string;
+  line_refs : string list;
+}
+
+let ref_pointer ~kind ~id ~revision_digest =
+  Printf.sprintf "%s:%s@%s" kind id revision_digest
+
+let render_pointer_line line =
+  let actor =
+    match line.line_actor with Some actor -> [ "actor=" ^ actor ] | None -> []
+  in
+  let refs =
+    match line.line_refs with
+    | [] -> []
+    | _ :: _ -> [ "refs=[" ^ String.concat "; " line.line_refs ^ "]" ]
+  in
+  String.concat " "
+    ([ "cable=" ^ line.line_cable_id
+     ; "fact=" ^ line.line_fact
+     ; "source=" ^ line.line_source
+     ]
+    @ actor
+    @ [ "event=" ^ line.line_event_id ]
+    @ refs)
+
+let envelope_pointer_line ~cable_id
+    (envelope : Patchbay_signal.trigger_envelope) =
+  {
+    line_cable_id = cable_id;
+    line_fact = Patchbay_signal.trigger_fact_to_string envelope.fact;
+    line_source = Patchbay_first_class.module_addr_to_string envelope.source;
+    line_actor = envelope.actor;
+    line_event_id = envelope.event_id;
+    line_refs =
+      List.map
+        (fun (r : Patchbay_first_class.payload_ref) ->
+          ref_pointer
+            ~kind:(Patchbay_first_class.payload_ref_kind_to_string r.kind)
+            ~id:r.id ~revision_digest:r.revision_digest)
+        envelope.refs;
+  }
+
 let build_wake_payload ~keeper_name ~cable_id
     ~(envelope : Patchbay_signal.trigger_envelope) =
-  let source_str = Patchbay_first_class.module_addr_to_string envelope.source in
-  let fact_str = Patchbay_signal.trigger_fact_to_string envelope.fact in
-  let digest = Patchbay_signal.envelope_revision_digest envelope in
-  let title = Printf.sprintf "Patchbay signal: %s (%s)" cable_id fact_str in
-  let message =
-    Printf.sprintf
-      "Patchbay cable %s routed %s from %s for subject %s (event_id=%s, \
-       digest=%s)."
-      cable_id fact_str source_str envelope.subject_key envelope.event_id digest
+  let title =
+    Printf.sprintf "Patchbay signal: %s (%s)" cable_id
+      (Patchbay_signal.trigger_fact_to_string envelope.fact)
   in
+  let message = render_pointer_line (envelope_pointer_line ~cable_id envelope) in
   build_wake_payload_parts ~keeper_name ~title ~message
 
 let schedule_id_for_wake ~keeper_name ~cable_id ~event_id ~due_at =
@@ -659,33 +707,24 @@ let carry_assoc_set entry name value =
       in
       `Assoc ((name, value) :: fields)
 
-let carry_refs_pointers entry =
+let carry_ref_pointers entry =
   match json_assoc_opt entry with
-  | None -> ""
+  | None -> []
   | Some fields -> (
       match Option.bind (List.assoc_opt "refs" fields) json_list_opt with
-      | None | Some [] -> ""
+      | None -> []
       | Some refs ->
-          let rendered =
-            List.filter_map
-              (fun r ->
-                match json_assoc_opt r with
-                | None -> None
-                | Some rf -> (
-                    match
-                      ( Option.bind (List.assoc_opt "kind" rf) json_string_opt
-                      , Option.bind (List.assoc_opt "id" rf) json_string_opt
-                      , Option.bind
-                          (List.assoc_opt "revision_digest" rf)
-                          json_string_opt )
-                    with
-                    | Some kind, Some id, Some digest ->
-                        Some (Printf.sprintf "%s:%s@%s" kind id digest)
-                    | _ -> None))
-              refs
-          in
-          if rendered = [] then ""
-          else Printf.sprintf " refs=[%s]" (String.concat "; " rendered))
+          List.filter_map
+            (fun r ->
+              match
+                ( carry_field_string r "kind"
+                , carry_field_string r "id"
+                , carry_field_string r "revision_digest" )
+              with
+              | Some kind, Some id, Some revision_digest ->
+                  Some (ref_pointer ~kind ~id ~revision_digest)
+              | (Some _ | None), (Some _ | None), (Some _ | None) -> None)
+            refs)
 
 type carry_key = { carried_cable_id : string; carried_event_id : string }
 
@@ -706,13 +745,11 @@ let carry_entry_key entry =
       Some { carried_cable_id = cable_id; carried_event_id = event_id }
   | Some _, None | None, Some _ | None, None -> None
 
-(* One pending receipt as its pointer line: the cable, the event's name, the
-   module it left and who caused it, then the event's id and the refs. A cable
-   that listens on [out.all] names no single jack, and the module with the
-   event name finds it (stages RFC §7.7). The event id keeps two receipts of
-   one cable, module, event name and refs on different lines, so a resumed
-   session that holds the first line is still sent the second. An entry
-   [persist_carry_receipt] could not have written has no line. *)
+(* One pending receipt as the line its event's wake would carry. The event id
+   keeps two receipts of one cable, module, event name and refs on different
+   lines, so a resumed session that holds the first line is still sent the
+   second. An entry [persist_carry_receipt] could not have written has no
+   line. *)
 let carry_pointer entry =
   match
     ( carry_entry_key entry
@@ -720,16 +757,17 @@ let carry_pointer entry =
     , carry_field_string entry "fact" )
   with
   | Some key, Some source, Some fact ->
-      let actor =
-        match carry_field_string entry "actor" with
-        | Some actor -> " actor=" ^ actor
-        | None -> ""
-      in
       Some
         ( key
-        , Printf.sprintf "cable=%s fact=%s source=%s%s event=%s%s"
-            key.carried_cable_id fact source actor key.carried_event_id
-            (carry_refs_pointers entry) )
+        , render_pointer_line
+            {
+              line_cable_id = key.carried_cable_id;
+              line_fact = fact;
+              line_source = source;
+              line_actor = carry_field_string entry "actor";
+              line_event_id = key.carried_event_id;
+              line_refs = carry_ref_pointers entry;
+            } )
   | (Some _ | None), (Some _ | None), (Some _ | None) -> None
 
 (* The Keeper's pending receipts with their pointer lines, in recorded order.

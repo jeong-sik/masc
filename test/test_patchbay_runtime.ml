@@ -496,6 +496,62 @@ let test_verdict_event_is_named_by_its_verification () =
     ]
     (pending_lines ~config "lead")
 
+(* A wake's message and a carry receipt of one event come from one renderer:
+   the Keeper woken for a group member's task submission and the Keeper that
+   carries it read the same module, submitter, event and refs. *)
+let test_wake_and_carry_read_one_event_the_same () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  write_raw
+    (Filename.concat (Filename.concat config_root "groups") "builders.toml")
+    "[group]\nname = \"Builders\"\ndescription = \"\"\ninstructions = \"\"\n\
+     goals = []\n";
+  write_raw (Filename.concat keepers_dir "builder-a.toml")
+    "[keeper]\nname = \"builder-a\"\ngroup = \"builders\"\ninstructions = \"build\"\n";
+  write_carry_patch ~config_root ~name:"heard"
+    [
+      "[[cables]]\nid = \"c-wake\"\nfrom = \"group:builders.out.task_submitted\"\n\
+       to = \"keeper:reviewer.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+       exclude_actor = false\n";
+      carry_cable ~id:"c-carry" ~from:"group:builders.out.task_submitted"
+        ~to_:"keeper:lead.in.inbox";
+    ];
+  with_installed_runtime ~config (fun () ->
+      (Atomic.get Workspace_hooks.observe_task_transition_fn)
+        config ~agent_name:"builder-a" ~task_id:"task-g1"
+        ~transition:Masc_domain.Submit_for_verification
+        ~details:(`Assoc [ ("notes", `String "ship") ]));
+  let wake_message =
+    match read_schedules config with
+    | [ (schedule : Schedule_domain.schedule_request) ] ->
+        Schedule_domain.payload_to_yojson schedule.payload
+        |> json_member "body" |> json_member "message" |> json_string
+    | schedules ->
+        Alcotest.failf "expected one wake, got %d" (List.length schedules)
+  in
+  let carry_line =
+    match pending_lines ~config "lead" with
+    | [ line ] -> line
+    | lines ->
+        Alcotest.failf "expected one carry line, got %d" (List.length lines)
+  in
+  (* Each line names its own cable first. The rest is the event. *)
+  let event_part ~cable line =
+    let prefix = "cable=" ^ cable ^ " " in
+    if String.starts_with ~prefix line then
+      String.sub line (String.length prefix)
+        (String.length line - String.length prefix)
+    else Alcotest.failf "%S does not start with %S" line prefix
+  in
+  let woken = event_part ~cable:"c-wake" wake_message in
+  Alcotest.(check string) "the carry line reads the wake's event" woken
+    (event_part ~cable:"c-carry" carry_line);
+  Alcotest.(check bool) "it names the tasks module and the submitting Keeper"
+    true
+    (String.starts_with
+       ~prefix:"fact=task_submitted source=domain:tasks actor=builder-a event="
+       woken)
+
 (* A carry cable into a group's broadcast jack gives each member a receipt of
    its own. Each member's next turn carries it, and one member's turn
    consumes only that member's receipt. *)
@@ -1119,6 +1175,8 @@ let () =
             test_turn_closed_before_the_first_request_gets_a_minted_id
         ; Alcotest.test_case "a verdict event is named by its verification"
             `Quick test_verdict_event_is_named_by_its_verification
+        ; Alcotest.test_case "a wake and a carry line read one event the same"
+            `Quick test_wake_and_carry_read_one_event_the_same
         ; Alcotest.test_case "carry: a group broadcast rides each member" `Quick
             test_carry_group_broadcast_rides_each_member
         ; Alcotest.test_case "carry: a receipt arriving mid-turn waits" `Quick

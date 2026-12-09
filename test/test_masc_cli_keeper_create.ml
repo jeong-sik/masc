@@ -24,9 +24,9 @@ let contains needle haystack =
 let minimal_flags : C.flags =
   { name = "scout"
   ; instructions = "Search the web."
-  ; sandbox_profile = "docker"
+  ; sandbox_profile = Some Keeper_types_profile_sandbox.Docker
   ; sandbox_image = Some "base"
-  ; network_mode = Some "inherit"
+  ; network_mode = Some Keeper_types_profile_sandbox.Network_inherit
   ; microvm_backend = None
   ; remote_endpoint = None
   ; mention_targets = []
@@ -40,16 +40,16 @@ let minimal_flags : C.flags =
 let every_flag : C.flags =
   { name = "scout"
   ; instructions = "Search the web."
-  ; sandbox_profile = "remote_ssh"
+  ; sandbox_profile = Some Keeper_types_profile_sandbox.Remote_ssh
   ; sandbox_image = Some "ocaml"
-  ; network_mode = Some "inherit"
+  ; network_mode = Some Keeper_types_profile_sandbox.Network_inherit
   ; microvm_backend = None
   ; remote_endpoint = Some "gondolin"
   ; mention_targets = [ "scout" ]
   ; board_interests = [ "web research" ]
   ; skills = Some [ "web-search" ]
   ; max_context_override = Some 120_000
-  ; activation_mode = Some "on_demand"
+  ; activation_mode = Some Masc.Keeper_activation_mode.On_demand
   }
 ;;
 
@@ -135,8 +135,9 @@ let test_behaviours_cover_every_network_mode () =
    caught here rather than by an operator. *)
 let test_declaration_carries_explicit_microvm_backend () =
   let json = declaration_exn "microvm backend"
-      { minimal_flags with sandbox_profile = "microvm";
-                           microvm_backend = Some "nerdctl_kata" } in
+      { minimal_flags with
+        sandbox_profile = Some Keeper_types_profile_sandbox.Micro_vm;
+        microvm_backend = Some Masc.Keeper_microvm_backend.Nerdctl_kata } in
   check (option string) "backend is passed explicitly" (Some "nerdctl_kata")
     (match field "backend" "microvm_backend" json with
      | Some (`String value) -> Some value | _ -> None);
@@ -199,19 +200,29 @@ let test_declaration_omits_unset_activation_mode () =
     [ "activation_mode" ]
 ;;
 
-(* A second copy of the profile enum in this command is how the descriptor and
-   [known_turn_up_args] drifted apart. The spelling is the server's to judge. *)
-let test_declaration_passes_an_unrecognised_sandbox_profile_through () =
-  let declaration =
-    declaration_exn "vm" { minimal_flags with sandbox_profile = "vm" }
-  in
-  check
-    (option string)
-    "the unrecognised profile reaches the declaration unchanged"
-    (Some "vm")
-    (match field "vm" "sandbox_profile" declaration with
-     | Some (`String value) -> Some value
-     | Some _ | None -> None)
+(* The variant spellings are decoded once at the flag boundary through the
+   typed owner's parser, so an unrecognised profile is refused here instead
+   of reaching the declaration for the server to judge. *)
+let test_flags_of_strings_refuses_an_unrecognised_sandbox_profile () =
+  match
+    C.flags_of_strings
+      ~name:"scout"
+      ~instructions:"Search the web."
+      ~sandbox_profile:"vm"
+      ~sandbox_image:None
+      ~network_mode:None
+      ~microvm_backend:None
+      ~remote_endpoint:None
+      ~mention_targets:[]
+      ~board_interests:[]
+      ~skills:None
+      ~max_context_override:None
+      ~activation_mode:None
+  with
+  | Error message ->
+    check bool "unknown profile refused at the flag boundary" true
+      (contains "\"vm\"" message && contains "Nothing was created." message)
+  | Ok _ -> fail "an unrecognised sandbox profile must be refused"
 ;;
 
 (* Built by the producer, not by hand. The create-or-reconfigure reading below
@@ -454,9 +465,9 @@ let () =
             `Quick
             test_declaration_omits_unset_activation_mode
         ; test_case
-            "an unrecognised sandbox profile passes through"
+            "an unrecognised sandbox profile is refused at the flag boundary"
             `Quick
-            test_declaration_passes_an_unrecognised_sandbox_profile_through
+            test_flags_of_strings_refuses_an_unrecognised_sandbox_profile
         ] )
     ; ( "response"
       , [ test_case "creation receipt checks envelope and exact target" `Quick

@@ -103,15 +103,15 @@ let addons_the_patch_expects (doc : Toml.patch_doc) :
          { Patchbay_jack_rings.run_id; installation_id; outputs; acts = true })
 
 let test_every_cable_starts_from_a_jack_something_rings dir () =
+  let docs = List.map (fun name -> (name, parse_patch dir name)) (patch_names dir) in
+  let others = List.map snd docs in
   let silent =
     List.concat_map
-      (fun name ->
-        let doc = parse_patch dir name in
+      (fun (name, doc) ->
         let rings =
           Patchbay_jack_rings.can_ring
             ~installed:(addons_the_patch_expects doc)
-            (Patchbay_jack_rings.In_patch
-               { utilities = doc.Toml.utilities; cables = doc.Toml.cables })
+            (Patchbay_jack_rings.In_patch { patch = doc; others })
         in
         List.filter_map
           (fun (cable : Patchbay_signal.cable) ->
@@ -121,7 +121,7 @@ let test_every_cable_starts_from_a_jack_something_rings dir () =
                 (Printf.sprintf "%s: cable %s starts from %s" name cable.id
                    (FC.out_jack_to_string cable.from_jack)))
           doc.Toml.cables)
-      (patch_names dir)
+      docs
   in
   Alcotest.(check (list string))
     "cables that start from a jack nothing rings" [] silent

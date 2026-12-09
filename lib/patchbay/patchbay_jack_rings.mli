@@ -12,7 +12,10 @@
       it, on [out.fire] or [out.branch:<name>].
     - An add-on's observer publishes it, and only for an add-on the server
       runs that announces the output or takes actions. Inside a patch an
-      action completes only when a cable of that patch asks for it.
+      action completes only when a cable asks for it.
+
+    The answer may say a jack rings when it never does. It does not say a
+    jack is silent when the engine rings it.
 
     A jack the cable grammar refuses does not ring. *)
 
@@ -51,9 +54,13 @@ type place =
       (** An offered jack no patch holds yet. No utility is declared there,
           and an add-on's action completes whenever the add-on acts. *)
   | In_patch of {
-      utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
-      cables : Patchbay_signal.cable list;
-    }  (** The utilities and cables of the patch the jack is in. *)
+      patch : Patchbay_toml.patch_doc;
+          (** The patch the jack is in, read as if it were on: a patch that
+              is off answers what could ring once it is on. *)
+      others : Patchbay_toml.patch_doc list;
+          (** The patches stored beside it. An entry with [patch]'s id is
+              its stored copy and is not read. *)
+    }
 
 val can_ring :
   installed:installed_addon list -> place -> Patchbay_first_class.out_jack -> bool
@@ -69,10 +76,13 @@ val can_ring :
     - An add-on source: {!Patchbay_producer.produces}, and an [installed]
       add-on with the jack's run id and installation id announces the
       output or takes actions. In a patch, [out.action_completed:<id>] also
-      needs a cable of the patch that rings into the add-on's [in.act:<id>],
-      and {!Addon_any} counts the add-on's actions only then.
+      needs a cable into the add-on's [in.act:<id>], and {!Addon_any} counts
+      the add-on's actions only then. The cable is one of [patch], or of an
+      enabled patch in [others]; its patch has operator authority, since
+      the engine sends an act only from such a patch, and every patch the
+      engine runs hears the completion. Whether the cable's start rings is
+      not asked.
 
-    The patch's answers are the least ones: everything starts silent and a
-    jack rings once a cable that rings reaches it, so utilities that only
-    feed one another stay silent. Apply [can_ring] to a place once and ask
-    it about every jack there: the patch is walked once per application. *)
+    Apply [can_ring] to a place once and ask it about every jack there: the
+    patch is walked once per application, in time linear in its utilities
+    and cables. *)

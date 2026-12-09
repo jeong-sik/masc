@@ -1000,11 +1000,11 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
         (utility_slug, Patchbay_signal.utility_kind_of_spec spec))
       doc.utilities
   in
-  (* One walk of this patch's cables answers every jack in it. *)
+  (* One walk of this patch's cables answers every jack in it. An add-on
+     action also completes when another running patch asks for it. *)
   let rings =
     Patchbay_jack_rings.can_ring ~installed
-      (Patchbay_jack_rings.In_patch
-         { utilities = doc.utilities; cables = doc.cables })
+      (Patchbay_jack_rings.In_patch { patch = doc; others = all_patches })
   in
   let utility_out_jacks utility_slug ports =
     List.filter_map
@@ -1016,6 +1016,10 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
     List.map
       (fun (utility_slug, spec) ->
         let utility_id = Patchbay_first_class.slug_to_string utility_slug in
+        let out_jacks =
+          utility_out_jacks utility_slug
+            (Patchbay_signal.utility_out_ports spec)
+        in
         match spec with
         | `Join slots ->
             let progress_entries =
@@ -1047,9 +1051,7 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
               utility_gate = None;
               branches = [];
               join_progress = progress_entries;
-              utility_out_jacks =
-                utility_out_jacks utility_slug
-                  [ Patchbay_first_class.Out_utility_fire ];
+              utility_out_jacks = out_jacks;
             }
         | `Gate cond ->
             {
@@ -1059,9 +1061,7 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
               utility_gate = Some (Patchbay_toml.gate_to_string cond);
               branches = [];
               join_progress = [];
-              utility_out_jacks =
-                utility_out_jacks utility_slug
-                  [ Patchbay_first_class.Out_utility_fire ];
+              utility_out_jacks = out_jacks;
             }
         | `Switch branch_specs ->
             let branches =
@@ -1080,12 +1080,7 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
               utility_gate = None;
               branches;
               join_progress = [];
-              utility_out_jacks =
-                utility_out_jacks utility_slug
-                  (List.map
-                     (fun (branch, _filter) ->
-                       Patchbay_first_class.Out_switch_branch branch)
-                     branch_specs);
+              utility_out_jacks = out_jacks;
             })
       doc.utilities
   in
@@ -1266,18 +1261,27 @@ let load_addon_declarations ~base_path ~config_root =
   (Lane_addon_config.load ~packages ~workspace:base_path ~directory)
     .declarations
 
-let declared_outputs (decl : Lane_addon_config.declaration) =
-  (List.map fst decl.package.outputs
-  @ List.map
-      (fun (eo : Lane_addon_types.exact_output) -> eo.name)
-      decl.package.exact_outputs)
-  |> List.filter (fun s -> not (String.equal (String.trim s) ""))
+(* A package's names as a jack names them: blank ones dropped, each once,
+   sorted. *)
+let jack_names names =
+  names
+  |> List.filter (fun name -> not (String.equal (String.trim name) ""))
   |> List.sort_uniq String.compare
 
+(* The outputs whose commits the runtime announces: the package's outputs,
+   not its exact outputs ([Lane_addon_runtime] [notify_observation_committed]). *)
+let announced_outputs (decl : Lane_addon_config.declaration) =
+  jack_names (List.map fst decl.package.outputs)
+
+let declared_outputs (decl : Lane_addon_config.declaration) =
+  jack_names
+    (announced_outputs decl
+    @ List.map
+        (fun (eo : Lane_addon_types.exact_output) -> eo.name)
+        decl.package.exact_outputs)
+
 let declared_actions (decl : Lane_addon_config.declaration) =
-  (Option.to_list decl.package.action_tool @ decl.package.exported_tools)
-  |> List.filter (fun s -> not (String.equal (String.trim s) ""))
-  |> List.sort_uniq String.compare
+  jack_names (Option.to_list decl.package.action_tool @ decl.package.exported_tools)
 
 (* The declarations the reader's access lets it read, narrowed once for a
    request. The add-ons the reader is told about and the ones that ring for
@@ -1291,11 +1295,9 @@ let visible_declarations ~(access : Lane_addon_sources.access) declarations =
 (* The add-ons the server runs that the reader may see: an enabled visible
    declaration. A disabled one has no worker and refuses its actions, so its
    jacks do not ring. Narrowing to the reader keeps a draft from asking
-   whether an add-on it cannot see is installed. [outputs] are those whose
-   commits the runtime announces, the package's outputs and not its exact
-   outputs ([Lane_addon_runtime] [notify_observation_committed]); [acts] is
-   whether the package names an action tool, without which every act is
-   refused. *)
+   whether an add-on it cannot see is installed. [outputs] are its
+   [announced_outputs]; [acts] is whether the package names an action tool,
+   without which every act is refused. *)
 let installed_addons (Visible declarations) :
     Patchbay_jack_rings.installed_addon list =
   declarations
@@ -1305,10 +1307,7 @@ let installed_addons (Visible declarations) :
              {
                Patchbay_jack_rings.run_id = decl.run_id;
                installation_id = decl.id;
-               outputs =
-                 List.map fst decl.package.outputs
-                 |> List.filter (fun s -> not (String.equal (String.trim s) ""))
-                 |> List.sort_uniq String.compare;
+               outputs = announced_outputs decl;
                acts = Option.is_some decl.package.action_tool;
              }
          else None)

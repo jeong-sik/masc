@@ -49,8 +49,8 @@ let source ({ owner; port } : FC.out_jack) =
 type place =
   | Outside_patch
   | In_patch of {
-      utilities : (FC.slug * S.utility_spec) list;
-      cables : S.cable list;
+      patch : Patchbay_toml.patch_doc;
+      others : Patchbay_toml.patch_doc list;
     }
 
 (* A gate decided by its constants alone. Every other condition reads the
@@ -95,128 +95,182 @@ let declares ~installed (jack : FC.out_jack) wanted =
   | None -> false
   | Some addon -> wanted addon
 
-let same_jack (a : FC.out_jack) (b : FC.out_jack) =
-  FC.equal_module_addr a.owner b.owner && FC.equal_out_port a.port b.port
+(* Which add-on actions a cable asks for, as add-on and action id. The
+   engine delivers an [in.act] cable only from a patch with operator
+   authority, and every patch it runs gets the completion. Whether the
+   cable's start rings, or its gate is shut, is not asked: saying an action
+   may complete when it never does costs the screen little. *)
+type asks =
+  | Any_act
+  | Asked of (FC.module_addr * string) list
 
-(* What the patch's own cables have been shown to reach: utility outputs
-   and add-on action completions. Outside a patch no utility is declared and
-   no cable is known, so an add-on's action completes whenever it acts. *)
-type reached =
-  | Any_action
-  | Reached of FC.out_jack list
+let acts_asked_by (patch : Patchbay_toml.patch_doc) =
+  if not patch.operator_authority then []
+  else
+    List.filter_map
+      (fun (cable : S.cable) ->
+        match cable.to_jack.port with
+        | FC.In_addon_act action_id -> Some (cable.to_jack.target, action_id)
+        | FC.In_keeper_inbox | FC.In_group_dispatch_one
+        | FC.In_group_route_owner | FC.In_group_broadcast
+        | FC.In_group_quorum _ | FC.In_fusion_deliberate | FC.In_addon_refresh
+        | FC.In_utility_slot _ | FC.In_utility_trigger ->
+            None)
+      patch.cables
 
-let rings ~installed ~kinds ~reached (jack : FC.out_jack) =
-  let was_reached () =
-    match reached with
-    | Any_action -> false
-    | Reached jacks -> List.exists (same_jack jack) jacks
-  in
+(* The patch's own cables count even while it is off, so its answers say
+   what could ring once it is on. Another patch counts when the engine runs
+   it. A stored copy of the patch itself is left out. *)
+let asks_around ~(patch : Patchbay_toml.patch_doc) ~others =
+  acts_asked_by patch
+  @ List.concat_map
+      (fun (other : Patchbay_toml.patch_doc) ->
+        if other.enabled && not (String.equal other.id patch.id) then
+          acts_asked_by other
+        else [])
+      others
+
+let asked asks owner wanted =
+  match asks with
+  | Any_act -> true
+  | Asked pairs ->
+      List.exists
+        (fun (target, action_id) ->
+          FC.equal_module_addr target owner && wanted action_id)
+        pairs
+
+let rings ~installed ~kinds ~asks ~fired (jack : FC.out_jack) =
   Result.is_ok (FC.validate_out_jack ~utilities:kinds jack)
   &&
   match source jack with
   | Observer -> Patchbay_producer.produces jack
   | Stall_notice -> true
-  | Utility_output -> was_reached ()
+  | Utility_output -> fired jack
   | Addon_output output_id ->
       declares ~installed jack (fun addon ->
           List.exists (String.equal output_id) addon.outputs)
-  | Addon_action _ ->
+  | Addon_action action_id ->
       declares ~installed jack (fun addon -> addon.acts)
-      && (match reached with Any_action -> true | Reached _ -> was_reached ())
+      && asked asks jack.owner (String.equal action_id)
   | Addon_any ->
-      let acted_on () =
-        match reached with
-        | Any_action -> true
-        | Reached jacks ->
-            List.exists
-              (fun (reached_jack : FC.out_jack) ->
-                FC.equal_module_addr reached_jack.owner jack.owner)
-              jacks
-      in
       declares ~installed jack (fun addon ->
-          (not (List.is_empty addon.outputs)) || (addon.acts && acted_on ()))
+          (not (List.is_empty addon.outputs))
+          || (addon.acts && asked asks jack.owner (fun (_ : string) -> true)))
 
-(* The least set of jacks the patch's cables reach. It starts empty and
-   grows until a round adds nothing, so utilities that only feed one another
-   stay silent: a loop rings only when a cable from outside it does. *)
-let reached_in_patch ~installed ~kinds ~utilities ~cables =
-  let round jacks =
-    let rings_now = rings ~installed ~kinds ~reached:(Reached jacks) in
-    let carries (cable : S.cable) =
-      may_open cable.gate && rings_now cable.from_jack
-    in
-    let fed target port =
-      List.exists
-        (fun (cable : S.cable) ->
-          FC.equal_module_addr cable.to_jack.target target
-          && FC.equal_in_port cable.to_jack.port port
-          && carries cable)
-        cables
-    in
-    let utility_outputs =
-      List.concat_map
-        (fun (utility_id, (spec : S.utility_spec)) ->
-          let owner = FC.Mod_utility utility_id in
-          let out port = { FC.owner; port } in
-          match spec with
-          | `Gate condition ->
-              if fed owner FC.In_utility_trigger && may_open (Some condition)
-              then [ out FC.Out_utility_fire ]
-              else []
-          | `Switch branches ->
-              if fed owner FC.In_utility_trigger then
-                List.map
-                  (fun (branch, (_ : S.cable_filter)) ->
-                    out (FC.Out_switch_branch branch))
-                  branches
-              else []
-          | `Join slots ->
-              if
-                (not (List.is_empty slots))
-                && List.for_all
-                     (fun slot -> fed owner (FC.In_utility_slot slot))
-                     slots
-              then [ out FC.Out_utility_fire ]
-              else [])
-        utilities
-    in
-    let completions =
-      List.filter_map
-        (fun (cable : S.cable) ->
-          match cable.to_jack.port with
-          | FC.In_addon_act action_id ->
-              if carries cable then
-                Some
-                  {
-                    FC.owner = cable.to_jack.target;
-                    port = FC.Out_addon_action_completed action_id;
-                  }
-              else None
-          | FC.In_keeper_inbox | FC.In_group_dispatch_one
-          | FC.In_group_route_owner | FC.In_group_broadcast
-          | FC.In_group_quorum _ | FC.In_fusion_deliberate
-          | FC.In_addon_refresh | FC.In_utility_slot _ | FC.In_utility_trigger ->
-              None)
-        cables
-    in
-    utility_outputs @ completions
+(* Whether [port] is one the utility rings on once it passes something on. *)
+let passes_on (spec : S.utility_spec) (port : FC.out_port) =
+  List.exists (FC.equal_out_port port) (S.utility_out_ports spec)
+
+let utility_id_of (addr : FC.module_addr) =
+  match addr with
+  | FC.Mod_utility utility_id -> Some (FC.slug_to_string utility_id)
+  | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+  | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
+  | FC.Mod_candle ->
+      None
+
+(* The utilities of the patch that pass something on: the least answer,
+   where a utility passes something on only once a cable that rings brings
+   it what it waits for. The walk starts from the cables whose start rings
+   without a utility, and a utility that starts passing things on sends its
+   outgoing cables down the walk once. Each cable enters the walk at most
+   once, so the walk is linear in the patch's utilities and cables.
+
+   A saved patch closes no utility loop: [Patchbay_signal.validate_graph]
+   refuses one, and the engine leaves out every patch whose cables close
+   one. A draft may still hold a loop. The walk then answers [true] for a
+   loop a ringing cable feeds; the engine would ring nothing in that
+   patch. *)
+let utilities_that_fire ~rings_alone ~utilities ~cables =
+  let specs = Hashtbl.create (List.length utilities) in
+  List.iter
+    (fun (utility_id, spec) ->
+      Hashtbl.replace specs (FC.slug_to_string utility_id) spec)
+    utilities;
+  let outgoing = Hashtbl.create (List.length cables) in
+  let walk = Queue.create () in
+  List.iter
+    (fun (cable : S.cable) ->
+      match (source cable.from_jack, utility_id_of cable.from_jack.owner) with
+      | Utility_output, Some utility_id -> Hashtbl.add outgoing utility_id cable
+      | Utility_output, None -> ()
+      | ( ( Observer | Stall_notice | Addon_output _ | Addon_action _
+          | Addon_any ),
+          (Some _ | None) ) ->
+          if may_open cable.gate && rings_alone cable.from_jack then
+            Queue.add cable walk)
+    cables;
+  let triggered = Hashtbl.create (List.length utilities) in
+  let filled = Hashtbl.create (List.length cables) in
+  let fired = Hashtbl.create (List.length utilities) in
+  let passes_something utility_id (spec : S.utility_spec) =
+    match spec with
+    | `Gate condition ->
+        Hashtbl.mem triggered utility_id && may_open (Some condition)
+    | `Switch (_ : (string * S.cable_filter) list) ->
+        Hashtbl.mem triggered utility_id
+    | `Join slots ->
+        (not (List.is_empty slots))
+        && List.for_all (fun slot -> Hashtbl.mem filled (utility_id, slot)) slots
   in
-  let rec grow jacks =
-    let next = round jacks in
-    if List.for_all (fun jack -> List.exists (same_jack jack) jacks) next then
-      jacks
-    else grow next
+  let arrive (cable : S.cable) =
+    match utility_id_of cable.to_jack.target with
+    | None -> ()
+    | Some utility_id -> (
+        match Hashtbl.find_opt specs utility_id with
+        | None -> ()
+        | Some spec ->
+            (match cable.to_jack.port with
+            | FC.In_utility_trigger -> Hashtbl.replace triggered utility_id ()
+            | FC.In_utility_slot slot ->
+                Hashtbl.replace filled (utility_id, slot) ()
+            | FC.In_keeper_inbox | FC.In_group_dispatch_one
+            | FC.In_group_route_owner | FC.In_group_broadcast
+            | FC.In_group_quorum _ | FC.In_fusion_deliberate
+            | FC.In_addon_refresh | FC.In_addon_act _ ->
+                ());
+            if
+              (not (Hashtbl.mem fired utility_id))
+              && passes_something utility_id spec
+            then begin
+              Hashtbl.replace fired utility_id ();
+              List.iter
+                (fun (out : S.cable) ->
+                  if may_open out.gate && passes_on spec out.from_jack.port then
+                    Queue.add out walk)
+                (Hashtbl.find_all outgoing utility_id)
+            end)
   in
-  grow []
+  while not (Queue.is_empty walk) do
+    arrive (Queue.pop walk)
+  done;
+  fun (jack : FC.out_jack) ->
+    match utility_id_of jack.owner with
+    | None -> false
+    | Some utility_id -> (
+        Hashtbl.mem fired utility_id
+        &&
+        match Hashtbl.find_opt specs utility_id with
+        | Some spec -> passes_on spec jack.port
+        | None -> false)
+
+let no_utility_fires (_ : FC.out_jack) = false
 
 let can_ring ~installed place =
   match place with
-  | Outside_patch -> rings ~installed ~kinds:[] ~reached:Any_action
-  | In_patch { utilities; cables } ->
+  | Outside_patch ->
+      rings ~installed ~kinds:[] ~asks:Any_act ~fired:no_utility_fires
+  | In_patch { patch; others } ->
       let kinds =
         List.map
           (fun (utility_id, spec) -> (utility_id, S.utility_kind_of_spec spec))
-          utilities
+          patch.utilities
       in
-      let reached = reached_in_patch ~installed ~kinds ~utilities ~cables in
-      rings ~installed ~kinds ~reached:(Reached reached)
+      let asks = Asked (asks_around ~patch ~others) in
+      let fired =
+        utilities_that_fire
+          ~rings_alone:(rings ~installed ~kinds ~asks ~fired:no_utility_fires)
+          ~utilities:patch.utilities ~cables:patch.cables
+      in
+      rings ~installed ~kinds ~asks ~fired

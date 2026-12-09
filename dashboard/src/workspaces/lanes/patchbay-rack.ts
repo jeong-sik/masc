@@ -244,9 +244,16 @@ export function storageFailureMessage(reason: string): string {
   return `서버 디스크 오류로 바뀐 것이 없습니다: ${reason}`
 }
 
-/** The server refuses to save a patch that declares `[[inserts]]` until RFC-a-patch-cable Stage 3 runs them (#58026). */
+/**
+ * The server refuses to save a patch that declares `[[inserts]]` until RFC-a-patch-cable Stage 3 runs them (#58026).
+ * This note is for a user who sees 「훅 제거」: an operator who can edit the patch.
+ */
 export const HOOKS_BLOCK_SAVE_MESSAGE =
   '중간 훅은 아직 실행되지 않아 이 패치를 저장할 수 없습니다. 훅을 골라 「훅 제거」를 누른 뒤 저장하세요.'
+
+/** The same refusal for a user who has no 「훅 제거」 button. */
+export const HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE =
+  '중간 훅은 아직 실행되지 않아 이 패치를 저장할 수 없습니다. 운영자가 훅을 지운 뒤에 저장할 수 있습니다.'
 
 /**
  * The scopes the hook builder offers. The server parses an insert scope as `all`, `group:<id>` or
@@ -1053,6 +1060,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
     draft !== null && patchRequiresOperatorAuthority(draft) && !props.isAdmin,
   )
   const isReadOnly = inWalkthrough ? draft === null : (!props.canWrite || isLocked || draft === null)
+  // 「훅 제거」 renders only for an operator who can edit the patch, so the save note names it only then.
+  const canRemoveHooks = props.isAdmin && !isReadOnly
+  const hooksBlockSaveMessage = canRemoveHooks ? HOOKS_BLOCK_SAVE_MESSAGE : HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE
   // With no patch yet, the first cable starts an unsaved one.
   const canStartDraft = draft === null && props.canWrite && !inWalkthrough && snapshot !== null && !loading
   const canBeginCable = !isReadOnly || canStartDraft
@@ -1771,7 +1781,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const handleSavePatch = async () => {
     if (draft === null || isReadOnly || inWalkthrough || saving) return
     if (hooksBlockSave) {
-      setOpError(HOOKS_BLOCK_SAVE_MESSAGE)
+      setOpError(hooksBlockSaveMessage)
       return
     }
     setSaving(true)
@@ -3466,13 +3476,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (selectedInsert !== null) {
       const parsedPt = parseHookPoint(selectedInsert.point)
       const ptNeedsTool = parsedPt.kind === 'before_tool' || parsedPt.kind === 'after_tool'
-      const hookDisabled = !props.isAdmin || isReadOnly
+      const hookDisabled = !canRemoveHooks
       // Nothing runs [[inserts]] until RFC-a-patch-cable Stage 3 and the server does not save them,
       // so the editors only show the hook's values; 「훅 제거」 is the one change that can be saved.
       return html`
         <div className="pb-bar2 pb-bar2--active" data-testid="patchbay-hook-strip" role="region" aria-label="선택한 중간 훅">
           <span className="pb-bar-label">중간 훅</span>
-          <span className="pb-lock-tag pb-lock-tag--inline" data-testid="pb-hook-not-running" title=${HOOKS_BLOCK_SAVE_MESSAGE}>
+          <span className="pb-lock-tag pb-lock-tag--inline" data-testid="pb-hook-not-running" title=${hooksBlockSaveMessage}>
             아직 실행 안 됨
           </span>
           <span className="pb-route-text" title=${`${selectedInsert.scope} @ ${selectedInsert.point}`}>
@@ -4306,14 +4316,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
               disabled=${inWalkthrough || isReadOnly || saving || hooksBlockSave || (!dirty && !isNewPatch)}
               title=${inWalkthrough
                 ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.'
-                : hooksBlockSave ? HOOKS_BLOCK_SAVE_MESSAGE : undefined}
+                : hooksBlockSave ? hooksBlockSaveMessage : undefined}
               onClick=${() => void handleSavePatch()}
             >
               ${saving ? '저장 중…' : dirty ? '저장 *' : '저장'}
             </button>
             ${hooksBlockSave && !inWalkthrough && html`
               <span className="pb-lock-tag pb-lock-tag--inline" data-testid="patchbay-save-blocked" role="note">
-                ${HOOKS_BLOCK_SAVE_MESSAGE}
+                ${hooksBlockSaveMessage}
               </span>
             `}
             <button

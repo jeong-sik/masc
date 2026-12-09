@@ -91,6 +91,7 @@ import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
 import { forgetUnsavedPatch, keepUnsavedPatch } from './patchbay-drafts'
 import {
   HOOKS_BLOCK_SAVE_MESSAGE,
+  HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE,
   PatchbayRack,
   hookScopeOptionsFor,
   initialHookDraft,
@@ -1601,6 +1602,7 @@ describe('PatchbayRack DOM integration', () => {
     snapshot: PatchbaySnapshot,
     options: {
       readonly canWrite?: boolean
+      readonly isAdmin?: boolean
       readonly savedCalls?: Array<{ id: string; toml: string }>
       readonly transport?: PatchbayTransport
     } = {},
@@ -1608,7 +1610,7 @@ describe('PatchbayRack DOM integration', () => {
     await act(async () => {
       render(
         h(PatchbayRack, {
-          isAdmin: true,
+          isAdmin: options.isAdmin ?? true,
           canWrite: options.canWrite ?? true,
           initialSnapshot: snapshot,
           transport: options.transport ?? makeMockTransport(options.savedCalls ?? []),
@@ -1808,6 +1810,37 @@ describe('PatchbayRack DOM integration', () => {
     })
     expect(savedCalls[0]!.id).toBe('hooked')
     expect(savedCalls[0]!.toml).not.toContain('[[inserts]]')
+  })
+
+  it('tells a user without 「훅 제거」 that an operator must remove the hook', async () => {
+    const blank = blankRackSnapshot()
+    const hookedSnapshot: PatchbaySnapshot = {
+      ...blank,
+      patches: [{
+        ...blank.patches[0]!,
+        id: 'hooked',
+        name: 'hooked',
+        operatorAuthority: true,
+        inserts: [{ id: 'ins-1', scope: 'all', point: 'before_turn', addon: null, gate: 'approval_clear' }],
+      }],
+    }
+    for (const options of [{ isAdmin: false }, { isAdmin: true, canWrite: false }] as const) {
+      await mountRack(hookedSnapshot, options)
+      const save = container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
+      expect(save.disabled).toBe(true)
+      expect(save.title).toBe(HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE)
+      const note = container.querySelector('[data-testid="patchbay-save-blocked"]')?.textContent ?? ''
+      expect(note).toContain('운영자가 훅을 지운 뒤에')
+      expect(note).not.toContain('훅 제거')
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-hook-pill-ins-1"]') as HTMLButtonElement)
+      })
+      expect(container.querySelector('[data-testid="pb-hook-not-running"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="pb-hook-remove"]')).toBeNull()
+      await act(async () => {
+        render(null, { container })
+      })
+    }
   })
 
   it('starts an unsaved patch for the first cable when the workspace has none', async () => {

@@ -130,7 +130,7 @@ type payload_ref_kind =
 | 생성자 | wire 태그 | `id` 형식 | 권위 있는 저장소 좌표 | `revision_digest` 정의 |
 |---|---|---|---|---|
 | `Task_ref` | `"task"` | `task_id` | `lib/types/types_core.mli` (backlog) | `전이 ^ ":" ^ sha256(task_id, 전이, 전이 내용)`. 전이 내용은 앞뒤 상태, 그 상태가 적은 사람(맡은·제출한·끝낸 사람), 메모, 이유, 이 전이가 쓴 `handoff_context`(결과·증거)의 digest 다. 판정이 낸 완료는 판정한 주체도 묶는다. 시각과 verification id 는 넣지 않는다(§7.5) |
-| `Goal_ref` | `"goal"` | `goal_id` | `lib/goal/goal_phase.mli` / `goal_store.mli` | `sha256(goal_id, Goal_phase, criterion_revision, 사람이 낸 마지막 단계 행의 event_id)` (§7.3) |
+| `Goal_ref` | `"goal"` | `goal_id` | `lib/goal/goal_phase.mli` / `goal_store.mli` | `sha256(goal_id, Goal_phase, criterion_revision, 고리 밖 주체가 낸 마지막 단계 행의 event_id)` (§7.3) |
 | `Verification_ref` | `"verification"` | `verification_id` | `lib/completion_authority_agent.mli` | `verdict_tag ^ ":" ^ verification_id` (`approved` \| `rejected`) |
 | `Addon_output_ref` | `"addon_output"` | `run_id ^ "/" ^ installation_id ^ ":" ^ (output_id \| "act:" ^ action_id)` | `lib/lane_addon/` | 관측 fingerprint 또는 액션 영수증 `sha256` |
 | `Board_post_ref` | `"board_post"` | `post_id` (댓글 `post_id ^ "#c:" ^ comment_id`, 추천 `post_id ^ "#v:" ^ voter`) | `lib/board/` | 원장 행 내용 `sha256` |
@@ -397,6 +397,7 @@ modules = ["keeper:na"]
 - Goal 출력 포트에 `executing`(`Out_goal_executing`)을 더한다. 지금은 `executing` 으로 돌아오는 전이(검증 거절, 재개, 기준 수정)가 `phase_changed` 로만 울린다.
 - Goal 사건은 `goal_events.jsonl` 원장 행에서 만든다(`Patchbay_goal_source`). 원장 행 하나가 봉투 하나다. 봉투의 `event_id` 는 원장 행의 `event_id` 다.
 - 생산자가 라우팅하는 행은 단계 행과 `goal_criterion_reviewed` 행이다. `measured` 행은 라우팅하지 않는다. 측정은 기록한 호출이 §7.5 진척으로 바로 넣는다.
+  - `superseded` 로 끝난 검토 행은 울리지 않는다. Goal 이 더는 갖지 않은 기준을 판정한 행이라 그 Goal 의 revision 을 밝히지 못한다. 새 기준의 검토가 끝나면 그 행이 울린다. 그 검토도 `superseded` 면 울리지 않는다.
 - 단계 행은 스스로 읽힌다. 행마다 `phase`, `previous_phase`, `criterion_revision`, `actor`, `cause` 가 있다. `actor` 에는 주체의 종류(사람, Keeper, 서비스, 검증 실행)도 적는다. 기준 검토가 끝나면 `goal_criterion_reviewed` 행이 붙는다.
 - 서버는 주체의 종류를 이름이 아니라 자격 증명으로 정한다.
   - Keeper 의 자기 턴은 Keeper 다. Worker 자격 증명은 그 주인을 Keeper meta 파일이 가리키면 Keeper 다.
@@ -406,13 +407,15 @@ modules = ["keeper:na"]
 - `goal_criterion_reviewed` 행은 남은 판정(`Judged`)을 게시해 검토가 끝날 때 붙는다. 끝 상태는 `Reviewed`(`viable`·`needs_revision`), `Deferred`, `Superseded` 다.
   - 이미 끝난 검토를 다시 게시하거나 `Execution_unknown` 으로 끝난 검토에는 붙지 않는다.
   - 이 행의 주체 종류는 `criterion_review` 이고, id 는 검토 요청이다.
-  - 이 행에는 검토가 끝난 때의 Goal 단계(`phase`)도 적는다. 생산자는 이 행만 읽고 `Goal_ref.revision_digest` 를 만든다.
+  - 이 행에는 검토가 끝난 때의 Goal 단계(`phase`)도 적는다. 생산자는 이 행과 그 Goal 의 바깥 주체 행(아래)으로 `Goal_ref.revision_digest` 를 만든다. goals.json 은 읽지 않는다.
 - 기준 검토는 검토 장부를 먼저 쓰고 goals.json 을 쓴다.
   - 두 쓰기 사이에 서버가 죽거나 goals.json 쓰기가 실패하면, 검토는 끝난 채로 남고 그 행만 빠진다. §7.11 이 `measured` 행에 받아들인 것과 같은 창이다.
   - 빠진 행을 같은 `event_id` 로 다시 내지 않는다. 다시 낸 행은 시각과 store revision 이 달라서, outbox 가 같은 id·다른 내용으로 거절한다.
-- `Goal_ref.revision_digest` 는 `sha256(goal_id, Goal_phase, criterion_revision, 사람이 낸 마지막 단계 행의 event_id)` 다(§2.3).
-  - Keeper 와 검증 실행만 오간 전이는 같은 단계로 돌아오면 같은 값이다. 그 사이의 진척은 §7.5 가 따로 본다.
-  - 운영자가 Resume·Unblock 하면 값이 바뀐다. 그래서 Keeper 진척이 없어도 그 Goal 의 케이블은 Keeper 를 다시 깨운다.
+- `Goal_ref.revision_digest` 는 `sha256(goal_id, Goal_phase, criterion_revision, 고리 밖 주체가 낸 마지막 단계 행의 event_id)` 다(§2.3).
+  - 고리 밖 주체는 사람과 서비스다. Keeper, 검증 실행, 기준 검토는 고리 안이다.
+  - 고리 안 주체만 오간 전이는 같은 단계로 돌아오면 같은 값이다. 그 사이의 진척은 §7.5 가 따로 본다.
+  - 사람이나 서비스가 Resume·Unblock 하면 값이 바뀐다. 그래서 Keeper 진척이 없어도 그 Goal 의 케이블은 Keeper 를 다시 깨운다.
+- 봉투의 `actor` 는 Keeper 가 낸 행에만 그 Keeper 이름을 넣는다. `exclude_actor` 는 `actor` 를 Keeper 이름과 견주므로, 이름이 같은 사람 때문에 Keeper 가 빠지지 않게 한다.
 
 원장에 붙는 때:
 
@@ -421,12 +424,17 @@ modules = ["keeper:na"]
 
 cursor:
 
-- cursor 는 마지막으로 다 읽은 행 바로 뒤의 byte 위치와 그 행의 `event_id` 다. 엔진 상태와 같은 쓰기로 저장한다. 그래서 라우팅한 행을 다시 읽거나 건너뛰지 않는다.
-- 읽을 때 둘을 같이 맞춰 본다. 그 위치 바로 앞 행의 `event_id` 가 다르면 파일이 바뀌었거나 잘린 것이다. 이때는 짐작하지 않고 엔진 상태 오류로 멈춘다.
-- cursor 가 파일 끝을 넘어도 엔진 상태 오류다. 백업으로 되돌린 파일이나 잘린 파일이 그렇다.
-- 줄바꿈 없이 덜 쓰인 마지막 행은 읽지 않는다. cursor 는 다 쓴 행 뒤에만 선다.
-- 다 쓴 행이 JSON 으로 읽히지 않으면 건너뛰고 엔진 상태 오류로 남긴다.
-- cursor 가 없으면 마지막으로 다 쓴 행 뒤에서 시작한다. 처음 켤 때 지난 사건을 다시 울리지 않는다.
+- cursor 는 마지막으로 다 읽은 줄 바로 뒤의 byte 위치와 그 줄의 `sha256` 이다. 원장에 다 쓴 줄이 없으면 파일 처음이다.
+- cursor 와 Goal 마다 고리 밖 주체가 낸 마지막 단계 행은 Goal 생산자가 자기 파일에 둔다. 엔진 상태에는 넣지 않는다. 엔진은 Goal 을 몰라도 된다.
+  - 생산자는 엔진이 사건을 처리하고 상태를 저장한 뒤에 cursor 를 쓴다.
+  - 두 쓰기 사이에 서버가 죽으면 행 몇 개를 다시 읽고, 깨움이 한 번 더 갈 수 있다. 받아들인다.
+- 읽을 때 그 위치 바로 앞 줄의 `sha256` 을 맞춰 본다. 다르거나 cursor 가 파일 끝을 넘으면, 누가 원장을 손으로 바꾸거나 자른 것이다.
+  - 이때 생산자는 로그를 한 번 남기고 cursor 를 그때 파일 끝으로 옮긴 뒤 계속한다. Goal 잭은 멈추지 않는다.
+  - 처음부터 다시 읽지 않는다. 옛 사건이 한꺼번에 깨움으로 쏟아진다.
+- 줄바꿈 없이 덜 쓰인 마지막 행은 읽지 않는다. cursor 는 다 쓴 줄 뒤에만 선다.
+- 다 쓴 줄이 원장 행으로 읽히지 않으면 경고 로그를 한 번 남기고 넘어간다. cursor 는 그 줄 뒤로 간다.
+- 읽기는 cursor 가 가리키는 줄에서 시작해 파일 끝 쪽으로만 간다. cursor 앞의 줄은 읽지 않는다.
+- cursor 가 없으면 마지막으로 다 쓴 줄 뒤에서 시작한다. 처음 켤 때 지난 사건을 다시 울리지 않는다.
 - `main` 에는 원장을 돌려 쓰는(rotate) 코드가 없다.
 
 깨어나기와 잠금:
@@ -724,11 +732,10 @@ cursor:
 - `patchbay-state.json` 은 v3 이다.
 - 더하는 칸:
   - Keeper 진척과, `(Keeper, 종류, ref id)` 마다 마지막 내용 digest(§7.5).
-  - Goal 마다 사람이 낸 마지막 단계 행의 `event_id`(§7.3).
-  - Goal 원장 cursor: byte 위치와 마지막 행의 `event_id`(§7.3).
   - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2).
   - Sample & Hold 항목마다 아직 턴으로 돌지 않은 깨우기 표시(같은 §6.2). 열쇠는 저장 값과 같은 `(patch_id, cable_id, subject_key)` 다. 지우는 때는 §7.14 에 있다.
-  - 라우팅이 만들고 아직 보내지 않은 효과. cursor 와 같은 쓰기로 저장하고, 보낸 뒤 지운다. 그래서 cursor 를 옮긴 뒤 죽어도 깨우기를 잃지 않는다.
+  - 라우팅이 만들고 아직 보내지 않은 효과. 엔진 상태와 같은 쓰기로 저장하고, 보낸 뒤 지운다. 그래서 저장한 뒤 죽어도 깨우기를 잃지 않는다.
+- Goal 원장 cursor 와 Goal 마다 고리 밖 주체가 낸 마지막 단계 행은 엔진 상태에 두지 않는다. Goal 생산자의 파일에 둔다(§7.3).
 - 지우는 칸: `turn_feedback_digests`.
 - v2 파일은 읽지 않고 오류로 거절한다(hard cut). changelog 에 Fresh state required 로 적는다.
 - v2 와 같이 버리는 것: 대기 중인 `group_inboxes` 와 반쯤 찬 `join_arrivals` 도 사라진다. carry 영수증 파일(`<config_root>/patchbay-carry/`)은 §7.7 뒤로 읽지 않는다.

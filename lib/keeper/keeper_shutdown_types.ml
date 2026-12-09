@@ -46,6 +46,18 @@ type completion_action =
   | Supervisor_cleaned
   | Dashboard_keeper_purged
 
+(* Per-Keeper stores outside the Keeper's runtime directory that a purge
+   removes by path alone. Each is keyed by the Keeper's name, so a same-name
+   successor would read what is left as its own. *)
+type keeper_path_store =
+  | Tool_usage_file
+  | Memory_digest_file
+  | Memory_search_index
+  | Memory_archive_file
+  | Compaction_store
+  | Ask_log
+  | External_attention_log
+
 type dashboard_purge_artifact =
   | Keeper_metrics_store_artifact
   | Keeper_root_logs_artifact
@@ -65,6 +77,8 @@ type dashboard_purge_artifact =
   | Keeper_chat_store_artifact
   | Keeper_board_attention_candidates_artifact
   | Keeper_board_attention_partitions_artifact
+  | Keeper_path_store_artifact of keeper_path_store
+  | Keeper_tool_approval_artifact
   | Agent_artifact_bundle of string list
 
 type completion_receipt =
@@ -625,6 +639,22 @@ let dashboard_purge_artifact_plan ~keeper_name context =
        keeper's queue as its own. *)
   ; Keeper_board_attention_candidates_artifact
   ; Keeper_board_attention_partitions_artifact
+    (* Stores keyed by the Keeper's name that sit outside the runtime
+       directory. A same-name successor restores the tool counts at launch,
+       sees the old asks as its own and is woken by their answers, reads the
+       old Memory history and compaction anchor, and reads the old attention
+       items. The digest and the search index are rebuilt, and hold the old
+       claims until then. *)
+  ; Keeper_path_store_artifact Tool_usage_file
+  ; Keeper_path_store_artifact Memory_digest_file
+  ; Keeper_path_store_artifact Memory_search_index
+  ; Keeper_path_store_artifact Memory_archive_file
+  ; Keeper_path_store_artifact Compaction_store
+  ; Keeper_path_store_artifact Ask_log
+  ; Keeper_path_store_artifact External_attention_log
+    (* Turns read the tool approval stance by Keeper name. Left behind, a
+       successor of a Keeper that ran without approval runs without it too. *)
+  ; Keeper_tool_approval_artifact
   ; Agent_artifact_bundle agent_aliases
     (* The official-client owner homes (Antigravity keeper HOME plus its
        prepare lock) are

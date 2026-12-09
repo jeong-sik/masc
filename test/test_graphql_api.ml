@@ -4995,8 +4995,8 @@ let gql_float_opt = function
         (Yojson.Safe.to_string other)
 
 (* Query.patchbay shows why the Goal ledger producer does not read on: null
-   while it reads, the row the engine refused, or that its file cannot be
-   read. *)
+   while it reads, the row the engine refused, a ledger it could not read, a
+   pass that raised, or that its file cannot be read. *)
 let test_patchbay_goal_producer_hold () =
   with_workspace @@ fun ~base_path ~config ->
   let path =
@@ -5008,6 +5008,8 @@ let test_patchbay_goal_producer_hold () =
     exec_ok ~config ~allow_mutations:false
       {|{ patchbay { goalProducerHold { __typename
           ... on PatchbayGoalProducerRefused { eventId refusal detail since }
+          ... on PatchbayGoalProducerLedgerUnreadable { detail since }
+          ... on PatchbayGoalProducerPassRaised { detail since }
           ... on PatchbayGoalProducerFileUnreadable { detail } } } }|}
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "goalProducerHold"
   in
@@ -5020,7 +5022,7 @@ let test_patchbay_goal_producer_hold () =
    | `Null -> ()
    | other -> Alcotest.failf "expected null while reading, got %s" (Yojson.Safe.to_string other));
   write_raw path
-    {|{"cursor":{"kind":"start_of_file"},"goals":{},"held":{"event_id":"row-7","refusal":"state_malformed","detail":"bad state","since":1700000000.5}}|};
+    {|{"cursor":{"kind":"start_of_file"},"goals":{},"held":{"kind":"engine_refused_row","event_id":"row-7","refusal":"state_malformed","detail":"bad state","since":1700000000.5}}|};
   let refused = hold () in
   Alcotest.(check string) "the refused row" "PatchbayGoalProducerRefused"
     (gql_string (gql_member "__typename" refused));
@@ -5029,6 +5031,19 @@ let test_patchbay_goal_producer_hold () =
   Alcotest.(check string) "the detail" "bad state" (gql_string (gql_member "detail" refused));
   Alcotest.(check (option (float 0.))) "since" (Some 1700000000.5)
     (gql_float_opt (gql_member "since" refused));
+  List.iter
+    (fun (kind, typename) ->
+      write_raw path
+        (Printf.sprintf
+           {|{"cursor":{"kind":"start_of_file"},"goals":{},"held":{"kind":"%s","detail":"why","since":1700000001.0}}|}
+           kind);
+      let stop = hold () in
+      Alcotest.(check string) kind typename (gql_string (gql_member "__typename" stop));
+      Alcotest.(check string) (kind ^ " detail") "why" (gql_string (gql_member "detail" stop));
+      Alcotest.(check (option (float 0.))) (kind ^ " since") (Some 1700000001.0)
+        (gql_float_opt (gql_member "since" stop)))
+    [ ("ledger_unreadable", "PatchbayGoalProducerLedgerUnreadable")
+    ; ("pass_raised", "PatchbayGoalProducerPassRaised") ];
   write_raw path "not json";
   let unreadable = hold () in
   Alcotest.(check string) "an unreadable file" "PatchbayGoalProducerFileUnreadable"

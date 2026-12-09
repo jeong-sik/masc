@@ -229,10 +229,11 @@ let test_the_cursor_moves_only_after_the_engine_saves () = with_workspace (fun _
    | Ok _ -> fail "the engine could not read its state");
   check cursor_testable "the cursor stays before the row" start (cursor_in config);
   (match Producer.stopped ~config with
-   | Some (Producer.Refused held) ->
-     check string "the file names the row" paused_row.event_id held.event_id;
-     check refusal_testable "and why" Patchbay_runtime.State_malformed held.error.refusal
-   | Some (Producer.Unreadable detail) -> fail ("the file is unreadable: " ^ detail)
+   | Some (Producer.Held { reason = Producer.Engine_refused_row row; since = _ }) ->
+     check string "the file names the row" paused_row.event_id row.event_id;
+     check refusal_testable "and why" Patchbay_runtime.State_malformed row.error.refusal
+   | Some (Producer.Held { reason = Producer.Ledger_unreadable detail | Producer.Pass_raised detail; _ })
+   | Some (Producer.Unreadable detail) -> fail ("another stop: " ^ detail)
    | None -> fail "the file holds no refusal");
   check (option string) "the engine state is not rewritten" (Some "{ not the engine state")
     (read_text state_path);
@@ -316,7 +317,7 @@ let test_a_malformed_file_is_refused () =
       check bool "shown as unreadable" true
         (match Producer.stopped ~config with
          | Some (Producer.Unreadable _) -> true
-         | Some (Producer.Refused _) | None -> false)))
+         | Some (Producer.Held _) | None -> false)))
     [ "not json"
     ; Printf.sprintf {|{"cursor":%s}|} start
     ; Printf.sprintf {|{"cursor":%s,"goals":{"g":7},"held":null}|} start
@@ -326,8 +327,12 @@ let test_a_malformed_file_is_refused () =
         {|{"cursor":%s,"goals":{"g":{"outside_move":null,"last_review":{"criterion_revision":"r","verdict":"superseded"}}},"held":null}|}
         start
     ; Printf.sprintf
-        {|{"cursor":%s,"goals":{},"held":{"event_id":"e","refusal":"gone","detail":"","since":1.0}}|}
-        start ]
+        {|{"cursor":%s,"goals":{},"held":{"kind":"engine_refused_row","event_id":"e","refusal":"gone","detail":"","since":1.0}}|}
+        start
+    ; Printf.sprintf
+        {|{"cursor":%s,"goals":{},"held":{"kind":"ledger_unreadable","detail":"","event_id":"e","since":1.0}}|}
+        start
+    ; Printf.sprintf {|{"cursor":%s,"goals":{},"held":{"kind":"gone","detail":"","since":1.0}}|} start ]
 
 (* The file takes back every id the Goal ledger writes, a blank one too: the
    producer must not stop on a value it wrote itself. *)
@@ -455,6 +460,33 @@ let test_reading_a_row_again_does_not_wake_twice () = with_workspace (fun _ conf
   check int "one wake in all" 1 (schedule_count config);
   check cursor_testable "the cursor is at the end again" (ledger_end config) (cursor_in config))
 
+(* A ledger that cannot be read stops the pass, and the file says so until a
+   pass reads to the end again. The same failure again writes nothing. *)
+let test_a_ledger_that_cannot_be_read_is_shown () = with_workspace (fun _ config ->
+  ignore (create config);
+  ignore (catch_up config);
+  let ledger = ledger_path config in
+  let aside = ledger ^ ".aside" in
+  Unix.rename ledger aside;
+  Unix.mkdir ledger 0o700;
+  (match Producer.catch_up ~config () with
+   | Error (Producer.Ledger_unusable _) -> ()
+   | Error (Producer.File_unusable _ | Producer.Engine_refused _ as error) ->
+     fail ("another error: " ^ Producer.error_to_string error)
+   | Ok _ -> fail "the ledger is a directory");
+  check bool "the file says the ledger could not be read" true
+    (match Producer.stopped ~config with
+     | Some (Producer.Held { reason = Producer.Ledger_unreadable _; since = _ }) -> true
+     | Some (Producer.Held { reason = Producer.Engine_refused_row _ | Producer.Pass_raised _; _ })
+     | Some (Producer.Unreadable _) | None -> false);
+  let noted = read_text (producer_path config) in
+  ignore (Producer.catch_up ~config ());
+  check (option string) "the same failure writes nothing" noted (read_text (producer_path config));
+  Unix.rmdir ledger;
+  Unix.rename aside ledger;
+  check (list string) "the restored ledger has no new row" [] (event_ids (catch_up config));
+  check bool "the stop is gone" true (Option.is_none (Producer.stopped ~config)))
+
 (* Holds the producer file's lock in its own fiber until [release] resolves. *)
 let hold_lock ~sw config ~release body =
   let locked, lock = Eio.Promise.create () in
@@ -560,6 +592,8 @@ let () =
         ; test_case "a dropped goal leaves the file" `Quick test_a_dropped_goal_leaves_the_file
         ; test_case "reading a row again does not wake twice" `Quick
             test_reading_a_row_again_does_not_wake_twice
+        ; test_case "a ledger that cannot be read is shown" `Quick
+            test_a_ledger_that_cannot_be_read_is_shown
         ; test_case "a pass without new rows takes no lock" `Quick
             test_a_pass_without_new_rows_takes_no_lock
         ; test_case "a pass reads again after another reader moved the file" `Quick

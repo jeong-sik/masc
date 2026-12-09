@@ -9,9 +9,10 @@
       (absent [ENOENT] falls back to [empty_state] with [stateError = None];
       any read, JSON, or schema error surfaces explicitly in [stateError])
     - [<config_root>/patchbay-goal-producer.json] via
-      {!Patchbay_goal_producer.stopped} ([goalProducerHold]: the Goal ledger
-      row the engine refused, or why the file cannot be read; [null] while
-      the producer reads on)
+      {!Patchbay_goal_producer.stopped} ([goalProducerHold]: why the last
+      pass stopped, as the Goal ledger row the engine refused, a ledger that
+      could not be read or a pass that raised, or why the file cannot be
+      read; [null] while the producer reads on)
     - [<config_root>/lane-addons/*.toml] via {!Lane_addon_config.load}
       (declarative read-only; never starts workers)
     - MCP tool names from {!Config.all_tool_names} and

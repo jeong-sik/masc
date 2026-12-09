@@ -960,7 +960,17 @@ type PatchbayGoalProducerFileUnreadable {
   detail: String!
 }
 
-union PatchbayGoalProducerHold = PatchbayGoalProducerFileUnreadable | PatchbayGoalProducerRefused
+union PatchbayGoalProducerHold = PatchbayGoalProducerFileUnreadable | PatchbayGoalProducerLedgerUnreadable | PatchbayGoalProducerPassRaised | PatchbayGoalProducerRefused
+
+type PatchbayGoalProducerLedgerUnreadable {
+  detail: String!
+  since: Float!
+}
+
+type PatchbayGoalProducerPassRaised {
+  detail: String!
+  since: Float!
+}
 
 type PatchbayGoalProducerRefused {
   eventId: String!

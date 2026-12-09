@@ -10,17 +10,29 @@
     What it has read lives in its own file,
     {!Patchbay_runtime.goal_producer_file_path}: the cursor, what
     {!Patchbay_goal_source.route} carries for each Goal (its last outside
-    move and its last review), and the row the engine refused, if any. The
-    engine state holds none of these. A Goal leaves the file when a row
+    move and its last review), and why the last pass stopped, if it did.
+    The engine state holds none of these. A Goal leaves the file when a row
     leaves it Completed or Dropped. *)
 
-(** A row whose event the engine refused. The cursor stands before it. *)
-type held = {
+type refused_row = {
   event_id : string;
   error : Patchbay_runtime.emit_error;
+}
+
+(** Why the last pass stopped. *)
+type hold_reason =
+  | Engine_refused_row of refused_row
+      (** The engine refused this row's event. The cursor stands before it. *)
+  | Ledger_unreadable of string
+      (** The ledger could not be read, or changed between two reads of one
+          step. *)
+  | Pass_raised of string  (** The pass raised this exception. *)
+
+type held = {
+  reason : hold_reason;
   since : float;
-      (** Unix seconds when the engine first refused this row. A later
-          refusal of the same row keeps it. *)
+      (** Unix seconds when the pass first stopped this way. A later stop on
+          the same row, or of the same kind, keeps it. *)
 }
 
 type error =
@@ -57,11 +69,15 @@ val catch_up :
       ledger's end. Rows before that end never ring.
     - Bytes after the last line break are not read.
     - A pass that finds no new row takes no lock of the producer's or the
-      engine's, and writes nothing.
+      engine's, and writes nothing, unless the file held why an earlier pass
+      stopped.
 
     [Engine_refused] stops the pass before the row: the file keeps the cursor
     there and holds the refusal ({!stopped}). The next pass reads that row
-    again. The other errors stop the pass without writing.
+    again. [Ledger_unusable] stops the pass and the file holds why, if there
+    is a file. [File_unusable] stops the pass without writing. A pass that
+    reaches the end of the ledger clears what the file held, writing once if
+    it held something.
 
     A server that stops between the engine's save and the file's save reads
     the row again too. The engine's Sample & Hold then sees the Goal revision
@@ -69,12 +85,12 @@ val catch_up :
 
 (** Why the producer does not read on, as its file says. *)
 type stopped =
-  | Refused of held
+  | Held of held
   | Unreadable of string
       (** Its file cannot be read or is not one this module writes. *)
 
 val stopped : config:Workspace.config -> stopped option
-(** [None] when there is no file yet or the file holds no refusal. Reads the
+(** [None] when there is no file yet or the last pass did not stop. Reads the
     file without its lock: what a reader sees, not what a pass decides by. *)
 
 type t
@@ -84,7 +100,8 @@ val start : sw:Eio.Switch.t -> config:Workspace.config -> t
 (** Forks the producer's fiber on [sw] and asks it for a pass at once. Every
     Goal ledger write ({!Goal_event_observation.subscribe}) asks for another;
     the subscription ends when [sw] does. A pass that fails is logged and the
-    fiber waits for the next ask. *)
+    fiber waits for the next ask; a pass that raises is also noted in the
+    file as {!Pass_raised}. *)
 
 val wake : t -> unit
 (** Asks the fiber for a pass. Never blocks and never yields. Asks that

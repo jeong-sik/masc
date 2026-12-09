@@ -3975,16 +3975,36 @@ let test_patchbay_save_and_delete_patch_authority () =
     "admin deletes operator patch" "DeletePatchSuccess"
     (gql_string (gql_member "__typename" r_admin_del))
 
+(* A workspace whose path holds [component], so a test can see a host path
+   that Printexc escapes (it writes a path with %S). *)
+let with_workspace_under component f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let root = temp_dir () in
+  let base_path = Filename.concat root component in
+  Unix.mkdir base_path 0o755;
+  Fun.protect
+    ~finally:(fun () ->
+      Graphql_api.invalidate_planning_cache ~base_path ();
+      Graphql_api.invalidate_harness_health_cache ~base_path ();
+      cleanup_dir root)
+    (fun () ->
+      let config = Workspace_utils.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None);
+      f ~base_path ~config)
+
 (* #58023: the TOML is valid, but the existing patch file cannot be read (a
    directory sits where <id>.toml should be). That is a storage failure, not
-   a fault in the caller's input, and a non-operator caller must not see the
-   host's config_root or workspace path in the answer. deletePatch reads the
-   same file and answers the same way. The typename is checked by name: a
-   query that only leaves PatchValidationFailure out would also pass on a
-   server that has no PatchStorageFailure. *)
+   a fault in the caller's input. A caller who is not the operator reads the
+   step and the patch id only: neither the host path nor its %S-escaped form
+   (the workspace path holds Korean letters). deletePatch reads the same file
+   and answers the same way. The operator reads the system error for both.
+   The typename is checked by name: a query that only leaves
+   PatchValidationFailure out would also pass on a server that has no
+   PatchStorageFailure. *)
 let test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
     () =
-  with_workspace @@ fun ~base_path ~config ->
+  with_workspace_under "\xec\xa0\x95\xec\x8b\x9d" @@ fun ~base_path ~config ->
   let config_root =
     Config_dir_resolver.config_root_path_for_base_path ~base_path
   in
@@ -4041,6 +4061,27 @@ let test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
     (Some "PatchStorageFailure")
     (typename_of ~field:"deletePatch" delete_response);
   let real p = try Unix.realpath p with Unix.Unix_error _ -> p in
+  let escaped p =
+    let quoted = Printf.sprintf "%S" p in
+    String.sub quoted 1 (String.length quoted - 2)
+  in
+  Alcotest.(check bool)
+    "Printexc would escape this workspace path" true
+    (not (String.equal (escaped base_path) base_path));
+  let reason_of ~field response =
+    response |> gql_member "data" |> gql_member field |> gql_member "reason"
+    |> gql_string
+  in
+  Alcotest.(check string)
+    "worker savePatch reads the step and the patch id"
+    "the server could not read the stored patch file, so patch 'io-probe' \
+     was not saved"
+    (reason_of ~field:"savePatch" save_response);
+  Alcotest.(check string)
+    "worker deletePatch reads the step and the patch id"
+    "the server could not read the stored patch file, so patch 'io-probe' \
+     was not deleted"
+    (reason_of ~field:"deletePatch" delete_response);
   List.iter
     (fun (mutation, response) ->
       let body = Yojson.Safe.to_string response in
@@ -4057,14 +4098,17 @@ let test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
           Alcotest.(check bool)
             (Printf.sprintf "worker %s answer omits host %s" mutation label)
             false (contains path))
-        [ ("config_root", config_root)
-        ; ("config_root realpath", real config_root)
-        ; ("base_path", base_path)
-        ; ("base_path realpath", real base_path)
-        ])
+        (List.concat_map
+           (fun (label, path) ->
+             [ (label, path); (label ^ " escaped", escaped path) ])
+           [ ("config_root", config_root)
+           ; ("config_root realpath", real config_root)
+           ; ("base_path", base_path)
+           ; ("base_path realpath", real base_path)
+           ]))
     [ ("savePatch", save_response); ("deletePatch", delete_response) ];
-  (* The operator reads the same refusal with the host path, so the scrub
-     above is about who asks, not about the text. *)
+  (* The operator reads the same refusals with the system error, so what a
+     writer reads depends on who asks, not on the text. *)
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let admin_save =
     exec_ok ~config ~caller:admin
@@ -4092,7 +4136,33 @@ let test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
   in
   Alcotest.(check bool)
     "operator reason keeps the host config_root" true
-    (has config_root || has (real config_root))
+    (has config_root || has (real config_root));
+  let admin_delete =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("id", `String "io-probe") ])
+      {|mutation DeletePatch($id: String!) {
+          deletePatch(id: $id) {
+            __typename
+            ... on PatchStorageFailure { reason }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "deletePatch"
+  in
+  Alcotest.(check string)
+    "operator deletePatch is PatchStorageFailure" "PatchStorageFailure"
+    (gql_string (gql_member "__typename" admin_delete));
+  let delete_reason = gql_string (gql_member "reason" admin_delete) in
+  let delete_has needle =
+    let nl = String.length needle and rl = String.length delete_reason in
+    let rec loop i =
+      i + nl <= rl
+      && (String.equal (String.sub delete_reason i nl) needle || loop (i + 1))
+    in
+    nl > 0 && loop 0
+  in
+  Alcotest.(check bool)
+    "operator deletePatch reason keeps the host config_root" true
+    (delete_has config_root || delete_has (real config_root))
 
 let test_patchbay_available_addons_visibility_and_path_sanitization () =
   with_workspace @@ fun ~base_path ~config ->

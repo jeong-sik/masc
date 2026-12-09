@@ -1567,9 +1567,11 @@ let scan_dir ~config_root =
 (* Why a save did not write. [Save_rejected] is about the patch the caller
    sent; [Save_storage_failed] is about the disk under the patches
    directory. *)
+type storage_step = Read_patches_dir | Make_patches_dir | Write_patch_file
+
 type save_error =
   | Save_rejected of string
-  | Save_storage_failed of string
+  | Save_storage_failed of { step : storage_step; detail : string }
 
 let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
   match validate_patch_id doc.id with
@@ -1617,7 +1619,10 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
                                       false)
                                 scan.refused_patches
                             with
-                            | Some dir_err -> Error (Save_storage_failed dir_err.detail)
+                            | Some dir_err ->
+                                Error
+                                  (Save_storage_failed
+                                     { step = Read_patches_dir; detail = dir_err.detail })
                             | None -> (
                                 let peer_enabled =
                                   List.filter
@@ -1650,14 +1655,22 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
                             | exception Unix.Unix_error (code, _, _) ->
                                 Error
                                   (Save_storage_failed
-                                     (Printf.sprintf "mkdir %s: %s" dir
-                                        (Unix.error_message code)))
+                                     {
+                                       step = Make_patches_dir;
+                                       detail =
+                                         Printf.sprintf "mkdir %s: %s" dir
+                                           (Unix.error_message code);
+                                     })
                             | exception Sys_error msg ->
-                                Error (Save_storage_failed msg)
+                                Error
+                                  (Save_storage_failed
+                                     { step = Make_patches_dir; detail = msg })
                             | () ->
                                 let path =
                                   patch_file_path ~config_root ~id:valid_id
                                 in
                                 Result.map_error
-                                  (fun msg -> Save_storage_failed msg)
+                                  (fun detail ->
+                                    Save_storage_failed
+                                      { step = Write_patch_file; detail })
                                   (Fs_compat.save_file_atomic path rendered)))))))

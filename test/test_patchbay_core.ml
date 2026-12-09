@@ -1317,8 +1317,8 @@ let test_patchbay_toml_strict_rejections () =
 
 (* The text of a refused save, for a failure message. *)
 let save_error_text = function
-  | Patchbay_toml.Save_rejected msg | Patchbay_toml.Save_storage_failed msg ->
-      msg
+  | Patchbay_toml.Save_rejected msg -> msg
+  | Patchbay_toml.Save_storage_failed { detail; step = _ } -> detail
 
 let test_patchbay_two_tier_authority () =
   let base_doc : Patchbay_toml.patch_doc =
@@ -2829,7 +2829,7 @@ wake = "now"
           Alcotest.(check bool)
             "patches dir not created on rejected save" false
             (Sys.file_exists (Patchbay_toml.patches_dir ~config_root))
-      | Error (Patchbay_toml.Save_storage_failed msg) ->
+      | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
           Alcotest.failf "a blank insert id is a rejection, not a disk failure: %s"
             msg
       | Ok () -> Alcotest.fail "expected blank insert id rejected by save_atomic")
@@ -2879,6 +2879,49 @@ let test_save_atomic_storage_failure_is_not_a_rejection () =
               Alcotest.failf "enabled=%b: a save over a patches file succeeded"
                 enabled)
         [ true; false ])
+
+(* #58023: the write step itself fails. A directory sits where
+   patches/<id>.toml belongs, so the atomic rename cannot replace it. The
+   disabled save skips the cycle scan and reaches the write. *)
+let test_save_atomic_write_failure_names_the_write_step () =
+  with_temp_dir (fun config_root ->
+      let path = Patchbay_toml.patch_file_path ~config_root ~id:"disk" in
+      Fs_compat.mkdir_p path;
+      let doc : Patchbay_toml.patch_doc =
+        {
+          id = "disk";
+          name = "Disk";
+          description = "";
+          enabled = false;
+          operator_authority = false;
+          archetype = None;
+          cover = None;
+          mounted = [];
+          bays = [];
+          utilities = [];
+          cables = [];
+          inserts = [];
+        }
+      in
+      (match
+         Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+           ~existing:None doc
+       with
+      | Error
+          (Patchbay_toml.Save_storage_failed
+             { step = Patchbay_toml.Write_patch_file; detail = _ }) ->
+          ()
+      | Error
+          (Patchbay_toml.Save_storage_failed
+             { step = Patchbay_toml.(Read_patches_dir | Make_patches_dir); detail })
+        ->
+          Alcotest.failf "the failure should name the write step: %s" detail
+      | Error (Patchbay_toml.Save_rejected msg) ->
+          Alcotest.failf "a failed write came back as a rejection: %s" msg
+      | Ok () -> Alcotest.fail "a save over a directory at <id>.toml succeeded");
+      Alcotest.(check bool)
+        "the directory at <id>.toml is still a directory" true
+        (Sys.is_directory path))
 
 let test_cross_patch_union_save_scan_and_engine () =
   let has_sub ~sub text =
@@ -2971,7 +3014,7 @@ let test_cross_patch_union_save_scan_and_engine () =
          Patchbay_toml.save_atomic ~config_root ~caller:keeper ~existing:None p2
        with
       | Ok () -> Alcotest.fail "expected cross-patch cycle save p2 to fail"
-      | Error (Patchbay_toml.Save_storage_failed msg) ->
+      | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
           Alcotest.failf "a cross-patch cycle is a rejection, not a disk failure: %s"
             msg
       | Error (Patchbay_toml.Save_rejected msg) ->
@@ -2996,7 +3039,7 @@ let test_cross_patch_union_save_scan_and_engine () =
            ~existing:(Some p2_disabled) p2
        with
       | Ok () -> Alcotest.fail "expected re-enable p2 to fail"
-      | Error (Patchbay_toml.Save_storage_failed msg) ->
+      | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
           Alcotest.failf "a cross-patch cycle is a rejection, not a disk failure: %s"
             msg
       | Error (Patchbay_toml.Save_rejected msg) ->
@@ -4211,6 +4254,8 @@ let () =
           Alcotest.test_case
             "save_atomic storage failure is not a rejection" `Quick
             test_save_atomic_storage_failure_is_not_a_rejection;
+          Alcotest.test_case "save_atomic write failure names the write step"
+            `Quick test_save_atomic_write_failure_names_the_write_step;
           Alcotest.test_case
             "per-cable last activity, ?now_unix, strict cable_activity" `Quick
             test_engine_cable_last_activity_and_json_compat;

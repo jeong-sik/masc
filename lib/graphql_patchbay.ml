@@ -357,6 +357,24 @@ type generate_cover_outcome =
   | Generate_cover_unavailable of string
   | Generate_cover_validation_failure of string
 
+(* The disk step a save or delete could not finish. *)
+type storage_step =
+  | Make_config_dir
+  | Check_config_root
+  | Take_patches_lock
+  | Read_patch_file
+  | Save_step of Patchbay_toml.storage_step
+  | Remove_patch_file
+
+(* [detail] is the system error. It names host paths, and Printexc writes a
+   path with %S, so no substring rule finds every form of it: only the
+   operator reads [detail]. *)
+type storage_failure = {
+  step : storage_step;
+  patch_id : string;
+  detail : string;
+}
+
 (* [*_storage_failure] is the server's disk: the patches directory, its lock
    or a patch file could not be read or written. [*_validation_failure] is the
    request: the id or the TOML the caller sent. *)
@@ -365,14 +383,14 @@ type save_patch_outcome =
   | Save_patch_validation_failure of string
   | Save_patch_authority_denied of string
   | Save_patch_already_exists of string
-  | Save_patch_storage_failure of string
+  | Save_patch_storage_failure of storage_failure
 
 type delete_patch_outcome =
   | Delete_patch_ok of string
   | Delete_patch_not_found of string
   | Delete_patch_authority_denied of string
   | Delete_patch_validation_failure of string
-  | Delete_patch_storage_failure of string
+  | Delete_patch_storage_failure of storage_failure
 
 type save_group_outcome =
   | Save_group_ok of group_view
@@ -1237,18 +1255,36 @@ let sanitize_host_paths ~base_path ~config_root ~access text =
         replace_substring ~needle ~replacement acc)
       text roots
 
-(* A save or delete answer goes back to whoever wrote. Its reason may name a
-   path on the server's disk (a lock, mkdir or unlink error), so a writer who
-   is not the operator reads it with those paths replaced. *)
-let scrub_reason_for ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) reason =
-  let access =
-    match caller with
-    | Patchbay_toml.Operator -> Lane_addon_sources.Operator_configuration
-    | Patchbay_toml.Keeper actor -> Lane_addon_sources.Keeper actor
+let storage_step_to_string = function
+  | Make_config_dir -> "could not create its configuration directory"
+  | Check_config_root -> "could not read its configuration directory"
+  | Take_patches_lock -> "could not lock the patches directory"
+  | Read_patch_file -> "could not read the stored patch file"
+  | Save_step Patchbay_toml.Read_patches_dir ->
+      "could not read the patches directory"
+  | Save_step Patchbay_toml.Make_patches_dir ->
+      "could not create the patches directory"
+  | Save_step Patchbay_toml.Write_patch_file -> "could not write the patch file"
+  | Remove_patch_file -> "could not remove the patch file"
+
+(* The answer a writer reads. A writer who is not the operator reads a
+   sentence built from the step and the patch id only. The detail goes to
+   the operator and to the server log once. *)
+let storage_failure_reason ~mutation ~(caller : Patchbay_toml.caller)
+    ~(outcome : [ `Saved | `Deleted ]) (failure : storage_failure) =
+  Log.Keeper.warn "graphql_patchbay: %s storage failure patch=%s step=%s: %s"
+    mutation failure.patch_id
+    (storage_step_to_string failure.step)
+    failure.detail;
+  let sentence =
+    Printf.sprintf "the server %s, so patch '%s' was not %s"
+      (storage_step_to_string failure.step)
+      failure.patch_id
+      (match outcome with `Saved -> "saved" | `Deleted -> "deleted")
   in
-  sanitize_host_paths ~base_path:config.base_path
-    ~config_root:(config_root_of config) ~access reason
+  match caller with
+  | Patchbay_toml.Operator -> sentence ^ ": " ^ failure.detail
+  | Patchbay_toml.Keeper _ -> sentence
 
 let sanitize_refused ~base_path ~config_root ~access ~dir_label
     (item : refused_file_view) : refused_file_view =
@@ -1850,8 +1886,11 @@ let save_patch ~(config : Workspace_utils.config)
   match Patchbay_toml.validate_patch_id id with
   | Error reason -> Save_patch_validation_failure reason
   | Ok valid_id -> (
+      let storage step detail =
+        { step; patch_id = valid_id; detail }
+      in
       match ensure_dir config_root with
-      | Error reason -> Save_patch_storage_failure reason
+      | Error detail -> Save_patch_storage_failure (storage Make_config_dir detail)
       | Ok () -> (
           let write_res =
             with_patches_lock ~config_root (fun () ->
@@ -1861,7 +1900,8 @@ let save_patch ~(config : Workspace_utils.config)
                   | Ok (Some existing) ->
                       if create_only then Error `Already_exists
                       else Ok (Some existing)
-                  | Error (Patch_io_error detail) -> Error (`Storage detail)
+                  | Error (Patch_io_error detail) ->
+                      Error (`Storage (storage Read_patch_file detail))
                   | Error (Patch_parse_error err) -> (
                       if create_only then Error `Already_exists
                       else
@@ -1879,8 +1919,8 @@ let save_patch ~(config : Workspace_utils.config)
                 match existing_res with
                 | Error `Already_exists ->
                     Error (Save_patch_already_exists valid_id)
-                | Error (`Storage reason) ->
-                    Error (Save_patch_storage_failure reason)
+                | Error (`Storage failure) ->
+                    Error (Save_patch_storage_failure failure)
                 | Error (`Authority reason) ->
                     Error (Save_patch_authority_denied reason)
                 | Ok existing -> (
@@ -1922,13 +1962,17 @@ let save_patch ~(config : Workspace_utils.config)
                             with
                             | Error (Patchbay_toml.Save_rejected reason) ->
                                 Error (Save_patch_validation_failure reason)
-                            | Error (Patchbay_toml.Save_storage_failed reason)
+                            | Error
+                                (Patchbay_toml.Save_storage_failed { step; detail })
                               ->
-                                Error (Save_patch_storage_failure reason)
+                                Error
+                                  (Save_patch_storage_failure
+                                     (storage (Save_step step) detail))
                             | Ok () -> Ok candidate))))
           in
           match write_res with
-          | Error lock_err -> Save_patch_storage_failure lock_err
+          | Error lock_err ->
+              Save_patch_storage_failure (storage Take_patches_lock lock_err)
           | Ok (Error outcome) -> outcome
           | Ok (Ok candidate) ->
               let normalized =
@@ -2108,7 +2152,12 @@ let unlink_patch_file ~config_root ~id : delete_patch_outcome =
       if code = Unix.ENOENT then Delete_patch_not_found id
       else
         Delete_patch_storage_failure
-          (Printf.sprintf "unlink %s: %s" path (Unix.error_message code))
+          {
+            step = Remove_patch_file;
+            patch_id = id;
+            detail =
+              Printf.sprintf "unlink %s: %s" path (Unix.error_message code);
+          }
 
 let delete_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~id : delete_patch_outcome =
@@ -2116,23 +2165,25 @@ let delete_patch ~(config : Workspace_utils.config)
   match Patchbay_toml.validate_patch_id id with
   | Error reason -> Delete_patch_validation_failure reason
   | Ok valid_id -> (
+      let storage step detail =
+        Delete_patch_storage_failure { step; patch_id = valid_id; detail }
+      in
       match Unix.lstat config_root with
       | exception Unix.Unix_error (code, _, _) ->
           if code = Unix.ENOENT then Delete_patch_not_found valid_id
           else
-            Delete_patch_storage_failure
+            storage Check_config_root
               (Printf.sprintf "stat %s: %s" config_root
                  (Unix.error_message code))
       | st when st.Unix.st_kind <> Unix.S_DIR ->
-          Delete_patch_storage_failure
+          storage Check_config_root
             (Printf.sprintf "%s is not a directory" config_root)
       | (_ : Unix.stats) -> (
           match
             with_patches_lock ~config_root (fun () ->
                 match load_patch_one ~config_root ~id:valid_id with
                 | Ok None -> Delete_patch_not_found valid_id
-                | Error (Patch_io_error detail) ->
-                    Delete_patch_storage_failure detail
+                | Error (Patch_io_error detail) -> storage Read_patch_file detail
                 | Error (Patch_parse_error err) -> (
                     match caller with
                     | Patchbay_toml.Operator ->
@@ -2151,7 +2202,7 @@ let delete_patch ~(config : Workspace_utils.config)
                           (Patchbay_toml.auth_error_to_string auth_err)
                     | Ok () -> unlink_patch_file ~config_root ~id:valid_id))
           with
-          | Error lock_err -> Delete_patch_storage_failure lock_err
+          | Error lock_err -> storage Take_patches_lock lock_err
           | Ok outcome -> outcome))
 
 let keeper_references_for_group ~exact_slug ~base_path
@@ -3137,9 +3188,14 @@ let make_fields (type ctx)
   let patch_storage_failure_typ =
     Schema.obj "PatchStorageFailure"
       ~doc:
-        "The server could not read or write the patches directory, its lock \
-         or a patch file, and nothing was changed. The request may not have \
-         been checked yet: these steps run before the TOML is parsed."
+        "The server's disk failed at one step: creating or reading its \
+         configuration directory, locking or reading the patches directory, \
+         reading the stored patch file, creating the patches directory, \
+         writing the patch file or removing it. The patch file is as it was; \
+         a patches directory created before a failed write stays. Steps \
+         before the TOML is parsed fail before the request is checked. Only \
+         the operator reads the system error; other writers read the step \
+         and the patch id."
       ~fields:
         [ Schema.field "reason"
             ~typ:(Schema.non_null Schema.string)
@@ -3445,18 +3501,19 @@ let make_fields (type ctx)
                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                   (fun () -> save_patch ~config ~caller ~create_only ~id ~toml)
               in
-              let scrub = scrub_reason_for ~config ~caller in
               Ok
                 (match outcome with
                 | Save_patch_ok patch -> save_patch_as_success patch
                 | Save_patch_validation_failure reason ->
-                    save_patch_as_validation_failure (scrub reason)
+                    save_patch_as_validation_failure reason
                 | Save_patch_authority_denied reason ->
-                    save_patch_as_authority_denied (scrub reason)
+                    save_patch_as_authority_denied reason
                 | Save_patch_already_exists taken_id ->
                     save_patch_as_already_exists taken_id
-                | Save_patch_storage_failure reason ->
-                    save_patch_as_storage_failure (scrub reason)))
+                | Save_patch_storage_failure failure ->
+                    save_patch_as_storage_failure
+                      (storage_failure_reason ~mutation:"savePatch" ~caller
+                         ~outcome:`Saved failure)))
     ; Schema.io_field "deletePatch"
         ~typ:(Schema.non_null delete_patch_result_typ)
         ~args:Arg.[ arg "id" ~typ:(non_null string) ]
@@ -3468,7 +3525,6 @@ let make_fields (type ctx)
                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                   (fun () -> delete_patch ~config ~caller ~id)
               in
-              let scrub = scrub_reason_for ~config ~caller in
               Ok
                 (match outcome with
                 | Delete_patch_ok deleted_id ->
@@ -3476,11 +3532,13 @@ let make_fields (type ctx)
                 | Delete_patch_not_found missing_id ->
                     delete_patch_as_not_found missing_id
                 | Delete_patch_authority_denied reason ->
-                    delete_patch_as_authority_denied (scrub reason)
+                    delete_patch_as_authority_denied reason
                 | Delete_patch_validation_failure reason ->
-                    delete_patch_as_validation_failure (scrub reason)
-                | Delete_patch_storage_failure reason ->
-                    delete_patch_as_storage_failure (scrub reason)))
+                    delete_patch_as_validation_failure reason
+                | Delete_patch_storage_failure failure ->
+                    delete_patch_as_storage_failure
+                      (storage_failure_reason ~mutation:"deletePatch" ~caller
+                         ~outcome:`Deleted failure)))
     ; Schema.io_field "saveKeeperGroup"
         ~typ:(Schema.non_null save_keeper_group_result_typ)
         ~args:

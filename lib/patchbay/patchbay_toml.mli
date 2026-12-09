@@ -138,14 +138,21 @@ val scan_dir : config_root:string -> scan_result
     cycle's patch IDs and witness path; unaffected and disabled patches stay in
     [active_patches]. *)
 
+(** The disk step {!save_atomic} could not finish. *)
+type storage_step =
+  | Read_patches_dir
+      (** Listing the patches directory for the cross-patch cycle check. *)
+  | Make_patches_dir  (** Creating the patches directory. *)
+  | Write_patch_file  (** Writing [<id>.toml] in place. *)
+
 (** Why {!save_atomic} did not write. *)
 type save_error =
   | Save_rejected of string
       (** The patch: its id, name, authority, graph, a canonical round-trip
           or a cross-patch cycle. *)
-  | Save_storage_failed of string
-      (** The disk: the patches directory cannot be read or created, or the
-          file cannot be written. The text may hold host paths. *)
+  | Save_storage_failed of { step : storage_step; detail : string }
+      (** The disk. [detail] is the system error and names host paths, some
+          of them escaped by [Printexc]; only the operator may read it. *)
 
 val save_atomic :
   config_root:string ->

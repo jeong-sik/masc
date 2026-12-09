@@ -2048,6 +2048,36 @@ let keeper_references_for_group ~exact_slug ~base_path
   |> fun (refs, unreadable) ->
   (List.sort_uniq String.compare refs, List.sort_uniq String.compare unreadable)
 
+type group_goal_check =
+  | Group_goals_exist
+  | Group_goals_missing of string list
+  | Group_goals_unverifiable of Goal_store.unavailable
+
+(* RFC keeper-group-is-a-config-file-that-names-its-goals D4: a group save
+   refuses a goal id the Goal store does not hold. A store that cannot be read
+   refuses it too, because nothing then shows the ids exist. A save that names
+   no goal reads nothing. Blank ids are left to [Keeper_group_config.save_atomic],
+   which refuses them. *)
+let check_group_goals ~(config : Workspace_utils.config) goals =
+  let named =
+    goals |> List.map String.trim
+    |> List.filter (fun goal_id -> not (String.equal goal_id ""))
+  in
+  match named with
+  | [] -> Group_goals_exist
+  | _ :: _ -> (
+      match Goal_store.load_goals_by_id_result config with
+      | Error err -> Group_goals_unverifiable err
+      | Ok goals_by_id -> (
+          match
+            named
+            |> List.filter (fun goal_id ->
+                   not (Goal_store.Goal_id_map.mem goal_id goals_by_id))
+            |> List.sort_uniq String.compare
+          with
+          | [] -> Group_goals_exist
+          | missing -> Group_goals_missing missing))
+
 let save_keeper_group ~(config : Workspace_utils.config) ~id ~name ~description
     ~instructions ~goals : save_group_outcome =
   let base_path = config.base_path in
@@ -2055,31 +2085,41 @@ let save_keeper_group ~(config : Workspace_utils.config) ~id ~name ~description
   match Patchbay_first_class.validate_slug id with
   | Error reason -> Save_group_validation_failure reason
   | Ok valid_id -> (
-      let group =
-        {
-          Keeper_group_config.id = valid_id;
-          name;
-          description;
-          instructions;
-          goals;
-        }
-      in
-      match Keeper_group_config.save_atomic ~config_root group with
-      | Error reason -> Save_group_validation_failure reason
-      | Ok () ->
-          let normalized =
+      match check_group_goals ~config goals with
+      | Group_goals_unverifiable err ->
+          Save_group_validation_failure
+            (Printf.sprintf "cannot verify [group].goals: %s"
+               (Goal_store.unavailable_to_string err))
+      | Group_goals_missing missing ->
+          Save_group_validation_failure
+            (Printf.sprintf "[group].goals names goal ids that do not exist: %s"
+               (String.concat ", " missing))
+      | Group_goals_exist -> (
+          let group =
             {
-              group with
-              Keeper_group_config.name = String.trim name;
-              goals = List.map String.trim goals;
+              Keeper_group_config.id = valid_id;
+              name;
+              description;
+              instructions;
+              goals;
             }
           in
-          let state, _ = load_engine_state ~config_root in
-          let member_names, _ =
-            keeper_references_for_group ~exact_slug:true ~base_path valid_id
-          in
-          Save_group_ok
-            (project_group ~base_path ~state ~member_names normalized))
+          match Keeper_group_config.save_atomic ~config_root group with
+          | Error reason -> Save_group_validation_failure reason
+          | Ok () ->
+              let normalized =
+                {
+                  group with
+                  Keeper_group_config.name = String.trim name;
+                  goals = List.map String.trim goals;
+                }
+              in
+              let state, _ = load_engine_state ~config_root in
+              let member_names, _ =
+                keeper_references_for_group ~exact_slug:true ~base_path valid_id
+              in
+              Save_group_ok
+                (project_group ~base_path ~state ~member_names normalized)))
 
 let delete_keeper_group ~(config : Workspace_utils.config) ~id :
     delete_group_outcome =

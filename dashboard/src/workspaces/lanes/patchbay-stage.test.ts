@@ -7,6 +7,7 @@ import { err, ok, type Result } from '../../lib/result'
 import {
   renderPatchToml,
   type PatchbayCable,
+  type PatchbayGroup,
   type PatchbayPatch,
   type PatchbayRackLayout,
   type PatchbayUtility,
@@ -15,7 +16,8 @@ import type { DockAnswer, DockOutcome, DockSubject, DockTarget, DockTargetsOutco
 import type { DraftViewOutcome, PatchbayDraftDocument } from './patchbay-relay'
 import { cablePlaces, dockSubjectOf, dropPlace, modulePlaces } from './patchbay-stage-docking'
 import { buildStageModel, stageCardName, stageWirePath } from './patchbay-stage-model'
-import { PatchbayStageView, type PatchbayStageViewProps } from './patchbay-stage-view'
+import { PatchbayStageView, type PatchbayStageViewProps, type StageRoster } from './patchbay-stage-view'
+import type { KeeperNowIndex } from './patchbay-keeper-card'
 
 function cable(id: string, fromJack: string, toJack: string): PatchbayCable {
   return { id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null }
@@ -974,6 +976,170 @@ describe('PatchbayStageView', () => {
     await mount({ patch: patchOf('blank', [], { bays: [], cables: [] }) })
     expect(q('pb-stage-empty')?.textContent).toContain('선반 보기')
     expect(q('pb-stage-add')).toBeNull()
+  })
+
+  /* ── The Keepers on the cards ───────────────────────────────────── */
+
+  const BUILDERS: PatchbayGroup = {
+    id: 'builders',
+    name: 'App Builders',
+    description: '',
+    instructions: '',
+    goals: [],
+    members: [
+      { name: 'b-1', status: 'BUSY' },
+      { name: 'b-2', status: 'IDLE' },
+    ],
+    inboxDepth: 0,
+    inboxItems: [],
+  }
+  /** Tasks go to the builders; one builder, b-1, also has a card of its own, and so does a Keeper in no group. */
+  const CREW_CABLES: readonly PatchbayCable[] = [
+    cable('to-builders', 'domain:tasks.out.task_submitted', 'group:builders.in.dispatch_one'),
+    cable('to-b1', 'domain:tasks.out.task_submitted', 'keeper:b-1.in.inbox'),
+    cable('to-loner', 'domain:tasks.out.task_submitted', 'keeper:loner.in.inbox'),
+  ]
+  const CREW_LAYOUT: PatchbayRackLayout = {
+    bays: [
+      { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'domain:tasks', kind: 'TASKS', slotIndex: 0 }] },
+      {
+        index: 1,
+        bayId: 'stage-2',
+        title: '2단',
+        pinned: false,
+        modules: [
+          { address: 'group:builders', kind: 'GROUP', slotIndex: 0 },
+          { address: 'keeper:b-1', kind: 'KEEPER', slotIndex: 1 },
+          { address: 'keeper:loner', kind: 'KEEPER', slotIndex: 2 },
+        ],
+      },
+    ],
+    cables: [
+      { cableId: 'to-builders', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 },
+      { cableId: 'to-b1', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 1 },
+      { cableId: 'to-loner', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 2 },
+    ],
+  }
+  const KEEPER_NOW: KeeperNowIndex = new Map([
+    ['b-2', [{
+      name: 'b-2',
+      laneId: 'lane-7',
+      laneTitle: '결제 화면',
+      statusLabel: '작업 진행',
+      tone: 'ok',
+      whatText: '결제 버튼을 고치는 중',
+      whyText: null,
+      whereText: 'worktree pay-button',
+    }]],
+  ])
+  function rosterWith(overrides: Partial<StageRoster> = {}): StageRoster {
+    return {
+      groups: new Map([['group:builders', BUILDERS]]),
+      keepers: new Map(BUILDERS.members.map((member) => [`keeper:${member.name}`, { group: BUILDERS, member }])),
+      templateKeeperKeys: null,
+      keeperNow: KEEPER_NOW,
+      openKeeperKey: null,
+      onToggleKeeper: () => {},
+      inboundFor: (groupAddress) => ({
+        kind: 'patch',
+        enabled: true,
+        lines: [{ id: 'to-builders', flowText: `작업 제출 → ${groupAddress}`, wakeText: '즉시 깨움', activityText: null }],
+      }),
+      groupAddressOf: (group) => `group:${group.id}`,
+      memberKeyOf: (group, member) => `${group.id}:${member.name}`,
+      ...overrides,
+    }
+  }
+  const crew = () => patchOf('crew', CREW_CABLES, CREW_LAYOUT)
+
+  it('shows no Keeper when the rack gives no roster', async () => {
+    await mount({ patch: crew() })
+    expect(container.querySelector('.pb-stage-members')).toBeNull()
+    expect(q('pb-stage-keeper-keeper:b-1')).toBeNull()
+    expect(q('pb-stage-card-keeper:b-1')?.querySelector('.pb-stage-title')?.textContent?.trim()).toBe('b-1')
+  })
+
+  it('lists a group card\'s members and asks the rack to open the one that is pressed', async () => {
+    const onToggleKeeper = vi.fn()
+    await mount({ patch: crew(), roster: rosterWith({ onToggleKeeper }) })
+    const members = [...q('pb-stage-card-group:builders')!.querySelectorAll<HTMLButtonElement>('.pb-member')]
+    expect(members.map((el) => [el.textContent?.trim(), el.dataset.status, el.getAttribute('aria-expanded')])).toEqual([
+      ['b-1', 'busy', 'false'],
+      ['b-2', 'idle', 'false'],
+    ])
+    // No card is open until the rack says which.
+    expect(container.querySelector('.pb-keeper-card')).toBeNull()
+
+    await click('pb-stage-member-builders:b-2')
+    expect(onToggleKeeper.mock.calls).toEqual([['builders:b-2']])
+  })
+
+  it('opens the status card of the member the rack names, under its group card', async () => {
+    const onToggleKeeper = vi.fn()
+    const onOpenLane = vi.fn()
+    // b-2 has no card of its own on the stages.
+    await mount({ patch: crew(), roster: rosterWith({ openKeeperKey: 'builders:b-2', onToggleKeeper, onOpenLane }) })
+    const groupCard = q('pb-stage-card-group:builders')!
+    const card = groupCard.querySelector('[data-testid="pb-keeper-card-b-2"]')!
+    expect(q('pb-stage-member-builders:b-2')?.getAttribute('aria-expanded')).toBe('true')
+    expect(q('pb-stage-member-builders:b-1')?.getAttribute('aria-expanded')).toBe('false')
+    expect(card.textContent).toContain('결제 버튼을 고치는 중')
+    expect(card.textContent).toContain('진행 중인 턴이 없어요')
+    // The cables are the ones that end at the member's group.
+    expect(card.textContent).toContain('작업 제출 → group:builders')
+
+    await act(async () => {
+      fireEvent.click(card.querySelector('[data-testid="pb-keeper-card-open-lane-7"]')!)
+    })
+    expect(onOpenLane.mock.calls).toEqual([['lane-7']])
+    await act(async () => {
+      fireEvent.click(card.querySelector('.pb-icon-x')!)
+    })
+    expect(onToggleKeeper.mock.calls).toEqual([['builders:b-2']])
+  })
+
+  it('opens the same card from a Keeper\'s own card, when the Keeper is in a group', async () => {
+    const onToggleKeeper = vi.fn()
+    const view = await mount({ patch: crew(), roster: rosterWith({ onToggleKeeper }) })
+    const title = q('pb-stage-keeper-keeper:b-1') as HTMLButtonElement
+    expect(title.textContent?.trim()).toBe('b-1')
+    expect(title.dataset.status).toBe('busy')
+    expect(title.getAttribute('aria-expanded')).toBe('false')
+    await click('pb-stage-keeper-keeper:b-1')
+    expect(onToggleKeeper.mock.calls).toEqual([['builders:b-1']])
+
+    await view.rerender({ patch: crew(), roster: rosterWith({ openKeeperKey: 'builders:b-1', onToggleKeeper }) })
+    expect(q('pb-stage-keeper-keeper:b-1')?.getAttribute('aria-expanded')).toBe('true')
+    const ownCard = q('pb-stage-card-keeper:b-1')!.querySelector('[data-testid="pb-keeper-card-b-1"]')
+    // The cables it lists end at the Keeper's group, as on the group card.
+    expect(ownCard?.textContent).toContain('작업 제출 → group:builders')
+    expect(ownCard?.textContent).toContain('턴이 진행 중이에요')
+    // The status card is in one place: the group's card marks the member and does not repeat it.
+    expect(container.querySelectorAll('[data-testid="pb-keeper-card-b-1"]')).toHaveLength(1)
+    expect(q('pb-stage-member-builders:b-1')?.getAttribute('aria-expanded')).toBe('true')
+
+    // A Keeper in no group has no turn status the rack knows: its title is not pressed.
+    expect(q('pb-stage-keeper-keeper:loner')).toBeNull()
+    expect(q('pb-stage-card-keeper:loner')?.querySelector('.pb-stage-title')?.textContent?.trim()).toBe('loner')
+  })
+
+  it('marks an example member, and says it is not a Keeper', async () => {
+    await mount({
+      patch: crew(),
+      roster: rosterWith({ templateKeeperKeys: new Set(['builders:b-2']), openKeeperKey: 'builders:b-2' }),
+    })
+    expect(q('pb-stage-member-builders:b-2')?.getAttribute('data-template')).toBe('true')
+    expect(q('pb-stage-member-builders:b-2')?.textContent).toContain('예시')
+    expect(q('pb-keeper-card-b-2')?.textContent).toContain('예시 구성원이에요')
+    expect(q('pb-stage-member-builders:b-1')?.getAttribute('data-template')).toBe('false')
+  })
+
+  it('says a group card has nobody when the group has no member', async () => {
+    await mount({
+      patch: crew(),
+      roster: rosterWith({ groups: new Map([['group:builders', { ...BUILDERS, members: [] }]]), keepers: new Map() }),
+    })
+    expect(q('pb-stage-card-group:builders')?.querySelector('.pb-stage-members')?.textContent).toContain('배정된 담당자 없음')
   })
 
   it('stops waiting for an answer when it is taken off the screen', async () => {

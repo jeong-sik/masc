@@ -426,3 +426,36 @@
 .pb-stage[data-carrying="true"] .pb-stage-wire-hit {
   pointer-events: none;
 }
+
+/* The Keepers on a card: a group's members, and the status card of the one
+ * that is open. The chips and the card are the shelf's own (patchbay.css). */
+.pb-stage-members,
+.pb-stage-keeper {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.pb-stage-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+}
+
+.pb-stage-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pb-stage-title-btn:hover,
+.pb-stage-title-btn[aria-expanded="true"] {
+  text-decoration: underline;
+}

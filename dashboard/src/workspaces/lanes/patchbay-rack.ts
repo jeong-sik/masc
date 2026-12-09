@@ -81,6 +81,7 @@ import {
   humanGateLabel,
   humanHookPointLabel,
   humanHookScopeLabel,
+  moduleAddrKey,
   nextFreePatchId,
   nextUniqueSlug,
   parseFilterExpr,
@@ -143,7 +144,7 @@ import {
   traceSignalFlow,
   type SignalWave,
 } from './patchbay-signal-flow'
-import { PatchbayStageView } from './patchbay-stage-view'
+import { PatchbayStageView, type StageRoster } from './patchbay-stage-view'
 import './patchbay.css'
 
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'] as const
@@ -3146,6 +3147,42 @@ export function PatchbayRack(props: PatchbayRackProps) {
     `
   }
 
+  /** The cables of the patch on the rack that end at a group, for a Keeper's status card. */
+  const inboundCables = (groupKey: string): InboundCables =>
+    draft === null
+      ? { kind: 'no_patch' }
+      : {
+          kind: 'patch',
+          enabled: draft.enabled,
+          lines: draft.cables
+            .filter((c) => c.toJack.startsWith(`${groupKey}.in.`))
+            .map((c) => ({
+              id: c.id,
+              flowText: describeCableFlow(c, groupNameById, utilById),
+              wakeText: wakeModeText(c.wake),
+              activityText: formatLastActivityKo(c, nowSec),
+            })),
+        }
+  const groupAddressOf = (group: PatchbayGroup) => moduleAddrKey({ kind: 'group', id: group.id })
+  // Who the Keepers on the stages are, by the address of their cards.
+  const stageRoster: StageRoster = {
+    groups: new Map(groups.map((g) => [groupAddressOf(g), g])),
+    keepers: new Map(
+      groups.flatMap((g) => g.members.map((m) => [moduleAddrKey({ kind: 'keeper', name: m.name }), { group: g, member: m }] as const)),
+    ),
+    templateKeeperKeys,
+    keeperNow: props.keeperNow,
+    openKeeperKey,
+    onToggleKeeper: (key: string) => {
+      if (openPopover !== null) setOpenPopover(null)
+      setOpenKeeperKey((open) => (open === key ? null : key))
+    },
+    inboundFor: inboundCables,
+    groupAddressOf,
+    memberKeyOf: (group, member) => `${group.id}:${member.name}`,
+    onOpenLane: props.onOpenLane,
+  }
+
   const renderGroupStrip = (group: PatchbayGroup) => {
     const key = `group:${group.id}`
     const isExpanded = expandedStrips.has(key)
@@ -3158,21 +3195,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
       : '대기 중인 작업 없음'
     const attachedHooks = insertsByOwner.byGroup.get(group.id) ?? []
     const openMember = group.members.find((m) => `${group.id}:${m.name}` === openKeeperKey) ?? null
-    const inboundCables = (groupKey: string): InboundCables =>
-      draft === null
-        ? { kind: 'no_patch' }
-        : {
-            kind: 'patch',
-            enabled: draft.enabled,
-            lines: draft.cables
-              .filter((c) => c.toJack.startsWith(`${groupKey}.in.`))
-              .map((c) => ({
-                id: c.id,
-                flowText: describeCableFlow(c, groupNameById, utilById),
-                wakeText: wakeModeText(c.wake),
-                activityText: formatLastActivityKo(c, nowSec),
-              })),
-          }
 
     const allIn: BayPort[] = [
       { jack: `${key}.in.dispatch_one`, label: '빈 담당 1명', tone: 'orange', wired: wiredJacks.has(`${key}.in.dispatch_one`), dir: 'in' },
@@ -5143,6 +5165,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           selectedCableId=${selectedCableId}
           dock=${transport.dock}
           dockTargets=${transport.dockTargets}
+          roster=${stageRoster}
           connectBlockedReason=${editBlockedReason
             ?? (activePreset !== null
               ? '프리셋 미리보기에서는 선반에서 이어요.'

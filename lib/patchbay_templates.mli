@@ -10,16 +10,16 @@
 type scan_result = {
   templates : Patchbay_toml.patch_doc list;  (** Sorted by id. *)
   refused : Patchbay_toml.refused_patch list;
-      (** Templates that cannot be offered, with the reason a saved patch
-          would get. A broken template is reported here, never dropped. *)
+      (** In file path order, with the reason a saved patch would get. A
+          broken template is reported here, never dropped. *)
 }
 
 val scan : files:string list -> read:(string -> string option) -> scan_result
-(** [scan ~files ~read] reads every [.toml] file under
-    {!Common.patch_templates_dirname} among [files], paths relative to the
-    embedded [config/] tree, through [read]. Other files are not templates. A
-    file whose name is not a patch id, including one in a nested directory, is
-    refused with [Refused_invalid_filename]. *)
+(** [scan ~files ~read] reads every file under {!Common.patch_templates_dirname}
+    among [files], paths relative to the embedded [config/] tree, through
+    [read]. Each such file is offered or refused. A file that is not
+    [<id>.toml] directly in that directory is refused with
+    [Refused_invalid_filename]. *)
 
 val shipped : unit -> scan_result
 (** {!scan} over this build's embedded [config/] tree. *)

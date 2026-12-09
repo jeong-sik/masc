@@ -74,6 +74,7 @@
   masc_log
   masc_process
   masc.agent_core.digest
+  masc.keeper_event_queue_transition_laws
   masc.secret_patterns
   time_compat
   uri

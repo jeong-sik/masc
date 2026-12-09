@@ -1,0 +1,24 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascEventQueueTransition Require Import EventQueueTransitionLaws.
+
+Print Assumptions replay_none_is_fresh.
+Print Assumptions replay_exact_is_already.
+Print Assumptions replay_other_is_conflict.
+Print Assumptions replay_fresh_only_without_prior.
+Print Assumptions replay_already_only_on_exact.
+Print Assumptions replay_conflict_only_on_other.
+Print Assumptions replay_kind_independent.
+Print Assumptions stimuli_accept_only_from_one_match.
+Print Assumptions stimuli_mismatch_only_from_one_other.
+Print Assumptions stimuli_count_error_only_from_wrong_count.
+Print Assumptions stimuli_decide_cases.
+Print Assumptions selection_exact_only_from_singleton_equal.
+Print Assumptions selection_incarnation_changed_only_from_singleton_other.
+Print Assumptions selection_absent_and_ambiguous_only_from_count.
+Print Assumptions validate_exact_only_from_equal_entry.
+Print Assumptions validate_snapshot_changed_only_from_changed_source.
+Print Assumptions validate_incarnation_changed_only_from_fenced_entry.
+Print Assumptions validate_absent_and_duplicated_only_from_count.
+Print Assumptions transition_enumerations_complete_and_nodup.

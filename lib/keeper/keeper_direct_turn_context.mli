@@ -16,6 +16,7 @@ val prepare :
   worktree_text:string ->
   telemetry_feedback_text:string ->
   turn_instructions_text:string ->
+  carry_text:string ->
   unit ->
   t
 (** Eagerly render the admitted operation source and common Goal, Task, Skills

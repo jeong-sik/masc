@@ -128,6 +128,12 @@ type keeper_endpoint_removal =
       { endpoint : string
       ; reason : Runtime_config_text.own_endpoint_kept
       }
+  | Keeper_endpoint_not_released of
+      { endpoint : string
+      ; detail : string
+      }
+      (** The entry could leave, and [release_endpoint] answered [Error]
+          with this text. The entry stays in the registry. *)
 
 type keeper_removal =
   { assignment_write : keeper_assignment_write
@@ -238,6 +244,8 @@ val restore_keeper_assignment_transaction :
 
 val commit_keeper_removal :
   own_endpoint:string option ->
+  release_endpoint:
+    (Exec_ssh_endpoint.t -> remaining:Exec_ssh_endpoint.t list -> (unit, string) result) ->
   keeper_assignment_transaction -> (keeper_removal, string) result
 (** Remove this exact Keeper's runtime assignment and egress override in one
     source commit, preserving other Keepers' settings. [own_endpoint] is the
@@ -246,7 +254,16 @@ val commit_keeper_removal :
     [private_home = true] under the only name for its account, and stays
     otherwise. [None] leaves the registry as it is. That no other Keeper
     names the endpoint is the caller's claim and is not checked here: the
-    registry does not hold declarations. *)
+    registry does not hold declarations.
+
+    [release_endpoint] is called with an entry that is about to leave and
+    the entries that stay, before the commit and inside the caller's lock.
+    It is where the caller lets go of what only that entry used. The text
+    without the entry is validated first, so a text the commit would refuse
+    costs nothing. On [Error] the entry stays and the rest of the removal
+    goes on: an entry never leaves the registry with its release undone, and
+    a release that cannot be done does not hold the Keeper's removal back.
+    It is not called when no entry leaves. *)
 
 val observe_keeper_assignment :
   ?runtime_config_path:string ->

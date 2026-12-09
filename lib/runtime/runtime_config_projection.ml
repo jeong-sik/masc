@@ -96,6 +96,10 @@ type keeper_endpoint_removal =
       { endpoint : string
       ; reason : Runtime_config_text.own_endpoint_kept
       }
+  | Keeper_endpoint_not_released of
+      { endpoint : string
+      ; detail : string
+      }
 
 type keeper_removal =
   { assignment_write : keeper_assignment_write

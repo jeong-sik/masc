@@ -239,36 +239,64 @@ let judgment_provenance (judgment : Candidate.judgment) =
 (* One walk's steps between two [Running] rows (RFC
    exact-lane-walks-one-slot-list 3.8). Every pair is written, with the path
    that appends it or why no path does. *)
+let progress_kind_of = function
+  | Unbound -> Keeper_board_attention_laws.PG_Unbound
+  | Bound _ -> Keeper_board_attention_laws.PG_Bound
+  | Advancing _ -> Keeper_board_attention_laws.PG_Advancing
+;;
+
+let progress_flags_of previous next =
+  let pf_last_bound_none =
+    match next with
+    | Advancing { last_bound; next = _ } -> Option.is_none last_bound
+    | Unbound | Bound _ -> false
+  in
+  let pf_kept_eq =
+    match previous, next with
+    | Bound visit, Advancing { last_bound = Some kept; next = _ } ->
+        visit_equal visit kept
+    | Advancing { last_bound = left; next = _ }
+      , Advancing { last_bound = kept; next = _ } ->
+        Option.equal visit_equal left kept
+    | Unbound, (Unbound | Bound _ | Advancing _)
+    | Bound _, (Unbound | Bound _ | Advancing { last_bound = None; next = _ })
+    | Advancing _, (Unbound | Bound _) ->
+        false
+  in
+  let pf_next_diff =
+    match previous, next with
+    | Bound visit, Advancing { last_bound = _; next } ->
+        not (slot_equal (slot_of_visit visit) next)
+    | Advancing { last_bound = _; next = left }
+      , Advancing { last_bound = _; next } ->
+        not (slot_equal left next)
+    | Unbound, (Unbound | Bound _ | Advancing _)
+    | Bound _, (Unbound | Bound _)
+    | Advancing _, (Unbound | Bound _) ->
+        false
+  in
+  let pf_next_eq =
+    match previous, next with
+    | Advancing { last_bound = _; next }, Bound visit ->
+        slot_equal next (slot_of_visit visit)
+    | Unbound, (Unbound | Bound _ | Advancing _)
+    | Bound _, (Unbound | Bound _ | Advancing _)
+    | Advancing _, (Unbound | Advancing _) ->
+        false
+  in
+  {
+    Keeper_board_attention_laws.pf_last_bound_none;
+    pf_kept_eq;
+    pf_next_diff;
+    pf_next_eq;
+  }
+;;
+
 let legal_progress_step previous next =
-  match previous, next with
-  (* [bind_visit] on a fresh claim: the first slot the walk calls. *)
-  | Unbound, Bound (_ : visit) -> true
-  (* [record_advance] on a fresh claim: the first slot the walk reached failed
-     before it was called (an HTTP slot rejected before dispatch, a CLI slot
-     that runs no client), so the walk has bound nothing. *)
-  | Unbound, Advancing { last_bound; next = _ } -> Option.is_none last_bound
-  (* No path: a claim is [Ready -> Running Unbound], never a step inside a
-     walk. *)
-  | Unbound, Unbound -> false
-  (* No path: a walk records its move after a bound slot fails, before the
-     next bind. *)
-  | Bound (_ : visit), Bound (_ : visit) -> false
-  (* [record_advance] after the bound slot failed: the move keeps that visit
-     and names another slot. *)
-  | Bound visit, Advancing { last_bound; next } ->
-    (match last_bound with
-     | Some kept -> visit_equal visit kept && not (slot_equal (slot_of_visit visit) next)
-     | None -> false)
-  (* No path: a walk never forgets the slot it called. *)
-  | Bound (_ : visit), Unbound -> false
-  (* [bind_visit] of the slot the move named, kind and id. *)
-  | Advancing { last_bound = _; next }, Bound visit -> slot_equal next (slot_of_visit visit)
-  (* [record_advance] after the named slot failed before it was called: the
-     move keeps the last bound visit and names another slot. *)
-  | Advancing { last_bound; next = left }, Advancing { last_bound = kept; next } ->
-    Option.equal visit_equal last_bound kept && not (slot_equal left next)
-  (* No path: a walk never forgets a move it recorded. *)
-  | Advancing _, Unbound -> false
+  Keeper_board_attention_laws.progress_legal
+    (progress_kind_of previous)
+    (progress_kind_of next)
+    (progress_flags_of previous next)
 ;;
 
 (* Which durable progress a judgment may complete from. Every pair of
@@ -310,49 +338,52 @@ let last_bound = function
 
 (* Every pair of partition states is written, with the path that appends it
    or why no path does. *)
+let partition_kind_of = function
+  | Ready -> Keeper_board_attention_laws.PK_Ready
+  | Running _ -> Keeper_board_attention_laws.PK_Running
+  | Completed _ -> Keeper_board_attention_laws.PK_Completed
+  | Failed _ -> Keeper_board_attention_laws.PK_Failed
+  | Settled _ -> Keeper_board_attention_laws.PK_Settled
+  | Blocked _ -> Keeper_board_attention_laws.PK_Blocked
+;;
+
+let progress_of_state = function
+  | Running { progress; _ } -> progress
+  | Ready | Completed _ | Failed _ | Settled _ | Blocked _ -> Unbound
+;;
+
+(* Every pair of partition states is written, with the path that appends it
+   or why no path does. The pair table itself is the Rocq-extracted
+   [Keeper_board_attention_laws.partition_legal]; this wrapper only computes
+   the payload verdicts it branches on: the progress step inside a walk, the
+   completion provenance, and the fail row naming the last bound visit. *)
 let legal_transition previous next =
-  match previous, next with
-  (* [claim_ready_exact]: a claim starts a walk that has called no slot. *)
-  | Ready, Running { progress = Unbound; _ } -> true
-  (* No path: a claim never starts on a called slot. *)
-  | Ready, Running { progress = Bound _ | Advancing _; _ } -> false
-  (* No path: a Ready root moves only by a claim. *)
-  | Ready, (Ready | Completed _ | Failed _ | Settled _ | Blocked _) -> false
-  (* [recover_for_process_start] returns a run a restart cut, whatever its
-     progress, and [defer] returns a walk whose every passed slot rested. The
-     judgment is a read-only model call, so a new claim that dispatches again
-     spends tokens and nothing else. *)
-  | Running _, Ready -> true
-  (* [bind_visit] and [record_advance]: one step of the same walk. *)
-  | Running { progress = previous; _ }, Running { progress = next; _ } ->
-    legal_progress_step previous next
-  (* [complete] and [complete_existing_judgment]. *)
-  | Running { progress; _ }, Completed { item; _ } -> legal_completion progress item.judgment
-  (* [fail]: the walk passed every slot and not every slot it passed rested.
-     The failure names the last visit the durable progress holds. *)
-  | Running { progress; _ }, Failed { last_visit; failed_at = _ } ->
-    Option.equal visit_equal (last_bound progress) last_visit
-  (* [block]: masc could not record its own fact. *)
-  | Running _, Blocked _ -> true
-  (* No path: a run settles only after its judgment is delivered. *)
-  | Running _, Settled _ -> false
-  (* [settle] after the candidate applied the judgment. *)
-  | Completed _, Settled _ -> true
-  (* No path: a completed judgment only waits for its delivery. *)
-  | Completed _, (Ready | Running _ | Completed _ | Failed _ | Blocked _) -> false
-  (* [settle_failed] once the candidate consumed the failure this root
-     records. *)
-  | Failed _, Settled _ -> true
-  (* No path: a failed walk is never walked again, and its failure only waits
-     for its delivery. *)
-  | Failed _, (Ready | Running _ | Completed _ | Failed _ | Blocked _) -> false
-  (* No path: masc stopped on its own record. An operator reads the root and
-     no command moves it. *)
-  | Blocked _, (Ready | Running _ | Completed _ | Failed _ | Settled _ | Blocked _) ->
-    false
-  (* No path: [Settled] is terminal. *)
-  | Settled _, (Ready | Running _ | Completed _ | Failed _ | Settled _ | Blocked _) ->
-    false
+  let next_progress = progress_of_state next in
+  Keeper_board_attention_laws.partition_legal
+    (partition_kind_of previous)
+    (partition_kind_of next)
+    (progress_kind_of next_progress)
+    (legal_progress_step (progress_of_state previous) next_progress)
+    (match previous, next with
+     | Running { progress; _ }, Completed { item; _ } ->
+         legal_completion progress item.judgment
+     | Ready, (Ready | Running _ | Completed _ | Failed _ | Settled _ | Blocked _)
+     | Running _, (Ready | Running _ | Failed _ | Settled _ | Blocked _)
+     | Completed _, _
+     | Failed _, _
+     | Settled _, _
+     | Blocked _, _ ->
+         false)
+    (match previous, next with
+     | Running { progress; _ }, Failed { last_visit; failed_at = _ } ->
+         Option.equal visit_equal (last_bound progress) last_visit
+     | Ready, (Ready | Running _ | Completed _ | Failed _ | Settled _ | Blocked _)
+     | Running _, (Ready | Running _ | Completed _ | Settled _ | Blocked _)
+     | Completed _, _
+     | Failed _, _
+     | Settled _, _
+     | Blocked _, _ ->
+         false)
 ;;
 
 let validate_root_identity partition =

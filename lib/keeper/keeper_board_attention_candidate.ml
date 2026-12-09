@@ -866,6 +866,16 @@ let judgment_failed_detail candidate_id =
 
 (* The decision runs under the ledger lock, so a judgment another writer
    committed since the caller read the candidate is compared here too. *)
+let candidate_kind_of_status = function
+  | Pending _ -> Keeper_board_attention_laws.CK_Pending
+  | Judged _ -> Keeper_board_attention_laws.CK_Judged
+  | Judgment_failed _ -> Keeper_board_attention_laws.CK_Judgment_failed
+  | Consumed { resolution = Judged_and_delivered _; _ } ->
+      Keeper_board_attention_laws.CK_Consumed_judged
+  | Consumed { resolution = Failed_and_delivered _; _ } ->
+      Keeper_board_attention_laws.CK_Consumed_failed
+;;
+
 let record_judgment ~base_path candidate judgment =
   update_ledger ~base_path ~keeper_name:candidate.keeper_name (fun candidates ->
     match find_candidate candidates candidate.candidate_id with
@@ -875,25 +885,57 @@ let record_judgment ~base_path candidate judgment =
            "Board attention candidate not found: %s"
            candidate.candidate_id)
     | Some current ->
-      (match current.status with
-       | Pending _ ->
-         let updated =
-           { current with
-             status = Judged { judgment; last_delivery_failure = None }
-           }
-         in
-         Ok (Some updated, Judgment_on_record updated)
-       | Judged judged ->
-         Ok
-           ( None
-           , compare_with_recorded
-               current
-               ~recorded:judged.judgment
-               ~offered:judgment )
-       | Consumed { resolution = Judged_and_delivered { judgment = recorded; _ }; _ } ->
-         Ok (None, compare_with_recorded current ~recorded ~offered:judgment)
-       | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
-         Error (judgment_failed_detail candidate.candidate_id)))
+        let same =
+          match current.status with
+          | Judged judged -> same_judgment judged.judgment judgment
+          | Consumed
+              { resolution = Judged_and_delivered { judgment = recorded; _ }
+              ; _
+              } ->
+              same_judgment recorded judgment
+          | Pending _ | Judgment_failed _
+          | Consumed { resolution = Failed_and_delivered _; _ } ->
+              false
+        in
+        (match
+           Keeper_board_attention_laws.candidate_decide
+             (candidate_kind_of_status current.status)
+             Keeper_board_attention_laws.CA_Record_judgment same false
+         with
+        | Keeper_board_attention_laws.CD_Write -> (
+            match current.status with
+            | Pending _ ->
+                let updated =
+                  { current with
+                    status = Judged { judgment; last_delivery_failure = None }
+                  }
+                in
+                Ok (Some updated, Judgment_on_record updated)
+            | Judged _ | Judgment_failed _
+            | Consumed { resolution = Judged_and_delivered _; _ }
+            | Consumed { resolution = Failed_and_delivered _; _ } ->
+                Error (judgment_failed_detail candidate.candidate_id))
+        | Keeper_board_attention_laws.CD_Already_same
+        | Keeper_board_attention_laws.CD_Refused_other -> (
+            match current.status with
+            | Judged judged ->
+                Ok
+                  ( None
+                  , compare_with_recorded
+                      current
+                      ~recorded:judged.judgment
+                      ~offered:judgment )
+            | Consumed
+                { resolution = Judged_and_delivered { judgment = recorded; _ }
+                ; _
+                } ->
+                Ok
+                  (None, compare_with_recorded current ~recorded ~offered:judgment)
+            | Pending _ | Judgment_failed _
+            | Consumed { resolution = Failed_and_delivered _; _ } ->
+                Error (judgment_failed_detail candidate.candidate_id))
+        | Keeper_board_attention_laws.CD_Error_kind ->
+            Error (judgment_failed_detail candidate.candidate_id)))
 ;;
 
 let mark_consumed ~base_path candidate judgment delivery =
@@ -905,34 +947,82 @@ let mark_consumed ~base_path candidate judgment delivery =
            "Board attention candidate not found: %s"
            candidate.candidate_id)
     | Some current ->
-      (match current.status with
-       | Judged judged when same_judgment judged.judgment judgment ->
-         let updated =
-           { current with
-             status =
-               Consumed
-                 { resolution = Judged_and_delivered { judgment; delivery }
-                 ; consumed_at = Time_compat.now ()
-                 }
-           }
-         in
-         Ok (Some updated, updated)
-       | Consumed
-           { resolution = Judged_and_delivered { judgment = recorded; delivery = recorded_delivery }
-           ; _
-           }
-         when same_judgment recorded judgment && recorded_delivery = delivery ->
-         Ok (None, current)
-       | Pending _ ->
-         Error
-           ("Pending Board attention candidate cannot be consumed: "
-            ^ candidate.candidate_id)
-       | Judged _ | Consumed { resolution = Judged_and_delivered _; _ } ->
-         Error
-           ("Board attention candidate consumption conflict: "
-            ^ candidate.candidate_id)
-       | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
-         Error (judgment_failed_detail candidate.candidate_id)))
+        let same =
+          match current.status with
+          | Judged judged -> same_judgment judged.judgment judgment
+          | Consumed
+              { resolution = Judged_and_delivered { judgment = recorded; _ }
+              ; _
+              } ->
+              same_judgment recorded judgment
+          | Pending _ | Judgment_failed _
+          | Consumed { resolution = Failed_and_delivered _; _ } ->
+              false
+        in
+        let same_delivery =
+          match current.status with
+          | Consumed
+              { resolution = Judged_and_delivered { delivery = recorded; _ }
+              ; _
+              } ->
+              recorded = delivery
+          | Pending _ | Judged _ | Judgment_failed _
+          | Consumed { resolution = Failed_and_delivered _; _ } ->
+              false
+        in
+        (match
+           Keeper_board_attention_laws.candidate_decide
+             (candidate_kind_of_status current.status)
+             Keeper_board_attention_laws.CA_Consume_judged same same_delivery
+         with
+        | Keeper_board_attention_laws.CD_Write -> (
+            match current.status with
+            | Judged _ ->
+                let updated =
+                  { current with
+                    status =
+                      Consumed
+                        { resolution = Judged_and_delivered { judgment; delivery }
+                        ; consumed_at = Time_compat.now ()
+                        }
+                  }
+                in
+                Ok (Some updated, updated)
+            | Pending _ | Judgment_failed _
+            | Consumed { resolution = Judged_and_delivered _; _ }
+            | Consumed { resolution = Failed_and_delivered _; _ } ->
+                Error
+                  ("Board attention candidate consumption conflict: "
+                   ^ candidate.candidate_id))
+        | Keeper_board_attention_laws.CD_Already_same -> Ok (None, current)
+        | Keeper_board_attention_laws.CD_Refused_other -> (
+            match current.status with
+            | Judged judged when same_judgment judged.judgment judgment ->
+                Error
+                  ("Board attention candidate consumption conflict: "
+                   ^ candidate.candidate_id)
+            | Judged _ | Consumed { resolution = Judged_and_delivered _; _ } ->
+                Error
+                  ("Board attention candidate consumption conflict: "
+                   ^ candidate.candidate_id)
+            | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
+                Error (judgment_failed_detail candidate.candidate_id)
+            | Pending _ ->
+                Error
+                  ("Pending Board attention candidate cannot be consumed: "
+                   ^ candidate.candidate_id))
+        | Keeper_board_attention_laws.CD_Error_kind -> (
+            match current.status with
+            | Pending _ ->
+                Error
+                  ("Pending Board attention candidate cannot be consumed: "
+                   ^ candidate.candidate_id)
+            | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
+                Error (judgment_failed_detail candidate.candidate_id)
+            | Judged _ | Consumed { resolution = Judged_and_delivered _; _ } ->
+                Error
+                  ("Board attention candidate consumption conflict: "
+                   ^ candidate.candidate_id))))
 ;;
 
 let same_judgment_failure (left : judgment_failure) (right : judgment_failure) =
@@ -952,25 +1042,68 @@ let record_judgment_failure ~base_path ~(candidate : candidate) failure =
     | None ->
       Error ("Board attention candidate not found: " ^ candidate.candidate_id)
     | Some current ->
-      (match current.status with
-       | Pending _ ->
-         let updated =
-           { current with
-             status = Judgment_failed { failure; last_delivery_failure = None }
-           }
-         in
-         Ok (Some updated, updated)
-       | Judgment_failed { failure = recorded; _ }
-       | Consumed { resolution = Failed_and_delivered { failure = recorded; _ }; _ }
-         when same_judgment_failure recorded failure -> Ok (None, current)
-       | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
-         Error
-           ("Board attention candidate records another judgment failure: "
-            ^ candidate.candidate_id)
-       | Judged _ | Consumed { resolution = Judged_and_delivered _; _ } ->
-         Error
-           ("judged Board attention candidate cannot record a judgment failure: "
-            ^ candidate.candidate_id)))
+        let same_failure =
+          match current.status with
+          | Judgment_failed { failure = recorded; _ } ->
+              same_judgment_failure recorded failure
+          | Consumed
+              { resolution = Failed_and_delivered { failure = recorded; _ }
+              ; _
+              } ->
+              same_judgment_failure recorded failure
+          | Pending _ | Judged _
+          | Consumed { resolution = Judged_and_delivered _; _ } ->
+              false
+        in
+        (match
+           Keeper_board_attention_laws.candidate_decide
+             (candidate_kind_of_status current.status)
+             Keeper_board_attention_laws.CA_Record_failure
+             same_failure false
+         with
+        | Keeper_board_attention_laws.CD_Write -> (
+            match current.status with
+            | Pending _ ->
+                let updated =
+                  { current with
+                    status =
+                      Judgment_failed { failure; last_delivery_failure = None }
+                  }
+                in
+                Ok (Some updated, updated)
+            | Judgment_failed _
+            | Consumed { resolution = Judged_and_delivered _; _ }
+            | Consumed { resolution = Failed_and_delivered _; _ }
+            | Judged _ ->
+                Error
+                  ("judged Board attention candidate cannot record a judgment failure: "
+                   ^ candidate.candidate_id))
+        | Keeper_board_attention_laws.CD_Already_same -> Ok (None, current)
+        | Keeper_board_attention_laws.CD_Refused_other -> (
+            match current.status with
+            | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
+                Error
+                  ("Board attention candidate records another judgment failure: "
+                   ^ candidate.candidate_id)
+            | Judged _ | Consumed { resolution = Judged_and_delivered _; _ } ->
+                Error
+                  ("judged Board attention candidate cannot record a judgment failure: "
+                   ^ candidate.candidate_id)
+            | Pending _ ->
+                Error
+                  ("judged Board attention candidate cannot record a judgment failure: "
+                   ^ candidate.candidate_id))
+        | Keeper_board_attention_laws.CD_Error_kind -> (
+            match current.status with
+            | Judged _ | Consumed { resolution = Judged_and_delivered _; _ } ->
+                Error
+                  ("judged Board attention candidate cannot record a judgment failure: "
+                   ^ candidate.candidate_id)
+            | Pending _ | Judgment_failed _
+            | Consumed { resolution = Failed_and_delivered _; _ } ->
+                Error
+                  ("Board attention candidate records another judgment failure: "
+                   ^ candidate.candidate_id))))
 ;;
 
 (* A failed candidate consumes its failure once, with the delivery that
@@ -981,34 +1114,78 @@ let mark_failure_consumed ~base_path (candidate : candidate) failure delivery =
     | None ->
       Error ("Board attention candidate not found: " ^ candidate.candidate_id)
     | Some current ->
-      (match current.status with
-       | Judgment_failed { failure = recorded; _ }
-         when same_judgment_failure recorded failure ->
-         let updated =
-           { current with
-             status =
-               Consumed
-                 { resolution = Failed_and_delivered { failure; delivery }
-                 ; consumed_at = Time_compat.now ()
-                 }
-           }
-         in
-         Ok (Some updated, updated)
-       | Consumed
-           { resolution =
-               Failed_and_delivered { failure = recorded; delivery = recorded_delivery }
-           ; _
-           }
-         when same_judgment_failure recorded failure && recorded_delivery = delivery ->
-         Ok (None, current)
-       | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
-         Error
-           ("Board attention judgment failure consumption conflict: "
-            ^ candidate.candidate_id)
-       | Pending _ | Judged _ | Consumed { resolution = Judged_and_delivered _; _ } ->
-         Error
-           ("Board attention candidate whose judgment did not fail cannot consume a failure: "
-            ^ candidate.candidate_id)))
+        let same_failure =
+          match current.status with
+          | Judgment_failed { failure = recorded; _ } ->
+              same_judgment_failure recorded failure
+          | Consumed
+              { resolution = Failed_and_delivered { failure = recorded; _ }
+              ; _
+              } ->
+              same_judgment_failure recorded failure
+          | Pending _ | Judged _
+          | Consumed { resolution = Judged_and_delivered _; _ } ->
+              false
+        in
+        let same_delivery =
+          match current.status with
+          | Consumed
+              { resolution = Failed_and_delivered { delivery = recorded; _ }
+              ; _
+              } ->
+              recorded = delivery
+          | Pending _ | Judged _ | Judgment_failed _
+          | Consumed { resolution = Judged_and_delivered _; _ } ->
+              false
+        in
+        (match
+           Keeper_board_attention_laws.candidate_decide
+             (candidate_kind_of_status current.status)
+             Keeper_board_attention_laws.CA_Consume_failed
+             same_failure same_delivery
+         with
+        | Keeper_board_attention_laws.CD_Write -> (
+            match current.status with
+            | Judgment_failed _ ->
+                let updated =
+                  { current with
+                    status =
+                      Consumed
+                        { resolution = Failed_and_delivered { failure; delivery }
+                        ; consumed_at = Time_compat.now ()
+                        }
+                  }
+                in
+                Ok (Some updated, updated)
+            | Pending _ | Judged _
+            | Consumed { resolution = Judged_and_delivered _; _ }
+            | Consumed { resolution = Failed_and_delivered _; _ } ->
+                Error
+                  ("Board attention judgment failure consumption conflict: "
+                   ^ candidate.candidate_id))
+        | Keeper_board_attention_laws.CD_Already_same -> Ok (None, current)
+        | Keeper_board_attention_laws.CD_Refused_other ->
+          (match current.status with
+          | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
+              Error
+                ("Board attention judgment failure consumption conflict: "
+                 ^ candidate.candidate_id)
+          | Pending _ | Judged _
+          | Consumed { resolution = Judged_and_delivered _; _ } ->
+              Error
+                ("Board attention candidate whose judgment did not fail cannot consume a failure: "
+                 ^ candidate.candidate_id))
+        | Keeper_board_attention_laws.CD_Error_kind ->
+          (match current.status with
+          | Pending _ | Judged _
+          | Consumed { resolution = Judged_and_delivered _; _ } ->
+              Error
+                ("Board attention candidate whose judgment did not fail cannot consume a failure: "
+                 ^ candidate.candidate_id)
+          | Judgment_failed _ | Consumed { resolution = Failed_and_delivered _; _ } ->
+              Error
+                ("Board attention judgment failure consumption conflict: "
+                 ^ candidate.candidate_id))))
 ;;
 
 let delivery_failure ~kind detail =

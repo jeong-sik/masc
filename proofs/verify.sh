@@ -73,6 +73,8 @@ SUITES=(
   "proofs/runtime_concurrency|MascRuntimeConcurrency|RuntimeConcurrencyLaws.v|runtime_concurrency_laws|lib/runtime_concurrency_laws|22"
   "proofs/keeper_scheduling|MascKeeperScheduling|KeeperSchedulingLaws.v|keeper_scheduling_laws|lib/keeper_scheduling_laws|24"
   "proofs/patchbay_heard_at|MascPatchbayHeardAt|PatchbayHeardAtLaws.v|patchbay_heard_at_laws|lib/patchbay_heard_at_laws|8"
+  "proofs/board_attention|MascBoardAttention|BoardAttentionLaws.v|keeper_board_attention_laws|lib/keeper_board_attention_laws|21"
+  "proofs/event_queue_transition|MascEventQueueTransition|EventQueueTransitionLaws.v|keeper_event_queue_transition_laws|lib/keeper_event_queue_transition_laws|19"
 )
 
 WORK="$(mktemp -d)"

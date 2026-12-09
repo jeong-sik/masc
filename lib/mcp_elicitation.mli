@@ -46,11 +46,12 @@ type pending = private {
 
 val needs_confirmation : string -> bool
 (** [true] exactly for the destructive tools this server asks about before
-    executing: [masc_board_delete], [masc_board_sub_board_delete],
-    [masc_file_delete], [masc_board_cleanup] and [masc_keeper_clear].
-    Anything else is [false]; the set is closed and exact-name. A cleanup
-    whose [dry_run] is not false does not ask, although its name is in the
-    set; [evaluate] reads that argument. *)
+    executing: the operations the owning name vocabularies mark
+    [Tool_name.Board_name.is_destructive], [Tool_name.File_name.is_destructive]
+    or [Keeper_tool_name.is_destructive]. A name in no vocabulary is [false]
+    (dispatch refuses unknown tools itself). A cleanup whose [dry_run] is
+    not false does not ask, although its operation is in the set;
+    [evaluate] reads that argument. *)
 
 val confirmation_message : tool_name:string -> string
 (** The user-facing question for [tool_name]. *)

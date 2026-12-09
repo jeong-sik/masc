@@ -52,11 +52,25 @@ let decision_of_string = function
   | "cancel" -> Ok Cancel
   | value -> Error ("unknown elicitation action: " ^ value)
 
-let needs_confirmation = function
-  | "masc_board_delete" | "masc_board_sub_board_delete" | "masc_file_delete"
-  | "masc_board_cleanup" | "masc_keeper_clear" ->
-      true
-  | _ -> false
+(* Exactly the operations the owning name vocabularies mark
+   [is_destructive] (board deletes, file delete and keeper clear are
+   irreversible, and a landed delete cannot be undone by resuming). The
+   name is decoded once into its closed vocabulary and the predicates are
+   exhaustive matches, so a new operation is a compile error there until
+   it is judged. A name in no vocabulary is not this gate's to ask about:
+   dispatch refuses unknown tools itself. [masc_board_cleanup] is
+   destructive only when it would actually delete (see [dry_cleanup] in
+   [evaluate] below). *)
+let needs_confirmation tool_name =
+  match Tool_name.Board_name.of_string tool_name with
+  | Some name -> Tool_name.Board_name.is_destructive name
+  | None ->
+      (match Tool_name.File_name.of_string tool_name with
+       | Some name -> Tool_name.File_name.is_destructive name
+       | None ->
+           (match Keeper_tool_name.of_string tool_name with
+            | Some name -> Keeper_tool_name.is_destructive name
+            | None -> false))
 
 (* [masc_board_cleanup] deletes in bulk unless it is a dry run, which is
    the default. Only an explicit false asks for confirmation. *)
@@ -144,7 +158,12 @@ let decode_responses ~request_id responses =
 let evaluate ~stateless ~supports_form_elicitation ~owner ~tool_name ~arguments
     ~request_state ~input_responses =
   let dry_cleanup =
-    String.equal tool_name "masc_board_cleanup" && cleanup_is_dry arguments
+    (match Tool_name.Board_name.of_string tool_name with
+     | Some name ->
+         Tool_name.Board_name.is_destructive name
+         && name = Tool_name.Board_name.Board_cleanup
+     | None -> false)
+    && cleanup_is_dry arguments
   in
   if not stateless
   then Proceed false

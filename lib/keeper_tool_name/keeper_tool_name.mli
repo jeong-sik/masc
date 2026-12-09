@@ -28,4 +28,6 @@ type t =
 
 val to_string : t -> string
 val of_string : string -> t option
+val is_destructive : t -> bool
+(** Irreversible deletes that require confirmation before execution. *)
 val pp : Format.formatter -> t -> unit

@@ -130,6 +130,33 @@ module Board_name = struct
     | Board_sub_board_list -> false
   ;;
 
+  (* Irreversible deletes the MCP elicitation gate asks about first.
+     Exhaustive on purpose: a new board operation is a compile error
+     here until it is judged destructive or not. *)
+  let is_destructive = function
+    | Board_cleanup | Board_delete | Board_sub_board_delete -> true
+    | Board_close
+    | Board_comment
+    | Board_comment_vote
+    | Board_curation_read
+    | Board_curation_submit
+    | Board_hearths
+    | Board_list
+    | Board_post
+    | Board_post_get
+    | Board_post_update
+    | Board_profile
+    | Board_reaction
+    | Board_reopen
+    | Board_search
+    | Board_stats
+    | Board_sub_board_create
+    | Board_sub_board_get
+    | Board_sub_board_list
+    | Board_sub_board_update
+    | Board_vote -> false
+  ;;
+
   let pp fmt t = Format.pp_print_string fmt (to_string t)
 end
 
@@ -176,6 +203,32 @@ module Operator_name = struct
 
   let of_string value =
     List.find_opt (fun name -> String.equal value (to_string name)) all
+  ;;
+
+  let pp fmt t = Format.pp_print_string fmt (to_string t)
+end
+
+module File_name = struct
+  type t =
+    | File_delete
+    | File_list
+    | File_upload
+  [@@deriving enumerate]
+
+  let to_string = function
+    | File_delete -> "masc_file_delete"
+    | File_list -> "masc_file_list"
+    | File_upload -> "masc_file_upload"
+  ;;
+
+  let of_string value =
+    List.find_opt (fun name -> String.equal value (to_string name)) all
+  ;;
+
+  (* Exhaustive for the same reason as [Board_name.is_destructive]. *)
+  let is_destructive = function
+    | File_delete -> true
+    | File_list | File_upload -> false
   ;;
 
   let pp fmt t = Format.pp_print_string fmt (to_string t)

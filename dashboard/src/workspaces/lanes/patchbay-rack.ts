@@ -1616,6 +1616,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         return
       case 'validation_failure':
       case 'authority_denied':
+      case 'storage_failure':
         failPresetApply(presetSave.reason, '')
         return
     }
@@ -1769,6 +1770,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
       }
       case 'validation_failure':
       case 'authority_denied':
+      case 'storage_failure':
         setOpError(res.value.reason)
         pushShellToast(res.value.reason, 'error')
         return
@@ -1830,6 +1832,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         return
       case 'authority_denied':
       case 'validation_failure':
+      case 'storage_failure':
         setOpError(res.value.reason)
         return
     }

@@ -74,6 +74,8 @@ export type SavePatchOutcome =
   | { readonly kind: 'authority_denied'; readonly reason: string }
   /** `createOnly` found a patch file that already holds the id. Nothing was written. */
   | { readonly kind: 'already_exists'; readonly id: string }
+  /** The server could not read or write its patches directory or file. Nothing was written. */
+  | { readonly kind: 'storage_failure'; readonly reason: string }
 
 /** The editor's unsaved document as the server reads it. */
 export type DraftViewOutcome =
@@ -85,6 +87,7 @@ export type DeletePatchOutcome =
   | { readonly kind: 'not_found'; readonly id: string }
   | { readonly kind: 'authority_denied'; readonly reason: string }
   | { readonly kind: 'validation_failure'; readonly reason: string }
+  | { readonly kind: 'storage_failure'; readonly reason: string }
 
 export type SaveGroupOutcome =
   | { readonly kind: 'saved'; readonly group: PatchbayGroup }
@@ -330,6 +333,9 @@ const patchbaySavePatchMutation = graphql`
       ... on PatchAuthorityDenied {
         reason
       }
+      ... on PatchStorageFailure {
+        reason
+      }
     }
   }
 `
@@ -348,6 +354,9 @@ const patchbayDeletePatchMutation = graphql`
         reason
       }
       ... on PatchValidationFailure {
+        reason
+      }
+      ... on PatchStorageFailure {
         reason
       }
     }
@@ -834,6 +843,8 @@ export const defaultPatchbayTransport: PatchbayTransport = {
           return ok({ kind: 'authority_denied', reason: payload.reason })
         case 'PatchAlreadyExists':
           return ok({ kind: 'already_exists', id: payload.id })
+        case 'PatchStorageFailure':
+          return ok({ kind: 'storage_failure', reason: payload.reason })
         default:
           return err(failClosedDecode(`Unknown SavePatchResult: ${payload.__typename}`))
       }
@@ -855,6 +866,8 @@ export const defaultPatchbayTransport: PatchbayTransport = {
         return ok({ kind: 'authority_denied', reason: payload.reason })
       case 'PatchValidationFailure':
         return ok({ kind: 'validation_failure', reason: payload.reason })
+      case 'PatchStorageFailure':
+        return ok({ kind: 'storage_failure', reason: payload.reason })
       default:
         return err(failClosedDecode(`Unknown DeletePatchResult: ${payload.__typename}`))
     }

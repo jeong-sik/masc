@@ -17,6 +17,8 @@ import {
   type GraphQLTaggedNode,
   type MutationParameters,
 } from 'relay-runtime'
+import type { PatchbayDockQuery } from '../../__generated__/PatchbayDockQuery.graphql'
+import type { PatchbayDockTargetsQuery } from '../../__generated__/PatchbayDockTargetsQuery.graphql'
 import type { PatchbayRelayDeleteKeeperGroupMutation } from '../../__generated__/PatchbayRelayDeleteKeeperGroupMutation.graphql'
 import type { PatchbayRelayDeletePatchMutation } from '../../__generated__/PatchbayRelayDeletePatchMutation.graphql'
 import type { PatchbayRelayDraftQuery } from '../../__generated__/PatchbayRelayDraftQuery.graphql'
@@ -44,6 +46,20 @@ import {
 } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import {
+  decodeDockOutcome,
+  decodeDockTargetsOutcome,
+  dockAnswerInput,
+  dockSubjectInput,
+  dockTargetInput,
+  patchbayDockQuery,
+  patchbayDockTargetsQuery,
+  type DockAnswer,
+  type DockOutcome,
+  type DockSubject,
+  type DockTarget,
+  type DockTargetsOutcome,
+} from './patchbay-dock'
 import type {
   LaneArchetype,
   PatchbayAddonPort,
@@ -76,6 +92,12 @@ export type SavePatchOutcome =
   | { readonly kind: 'already_exists'; readonly id: string }
   /** The server could not read or write its patches directory or file. Nothing was written. */
   | { readonly kind: 'storage_failure'; readonly reason: string }
+
+/** The editor's unsaved patch document, as it is sent to the server. */
+export interface PatchbayDraftDocument {
+  readonly id: string
+  readonly toml: string
+}
 
 /** The editor's unsaved document as the server reads it. */
 export type DraftViewOutcome =
@@ -139,6 +161,23 @@ export interface PatchbayTransport {
   /** Reads an unsaved document as a patch, laid out on its stages. Nothing is
    *  stored. A transport without it can show only what is already stored. */
   readonly viewDraft?: (id: string, toml: string, signal: AbortSignal) => Promise<Result<DraftViewOutcome, ApiError>>
+  /** Works out one drop on the unsaved document `draft`. Nothing is stored:
+   *  a docked answer carries the document after the drop. `answers` are the
+   *  answers to the questions an earlier call for the same drop came back with. */
+  readonly dock?: (
+    draft: PatchbayDraftDocument,
+    subject: DockSubject,
+    target: DockTarget,
+    answers: readonly DockAnswer[],
+    signal: AbortSignal,
+  ) => Promise<Result<DockOutcome, ApiError>>
+  /** Says which of `targets` take what is dragged over `draft`, in the order sent. */
+  readonly dockTargets?: (
+    draft: PatchbayDraftDocument,
+    subject: DockSubject,
+    targets: readonly DockTarget[],
+    signal: AbortSignal,
+  ) => Promise<Result<DockTargetsOutcome, ApiError>>
 }
 
 const patchbayRelayGroupFragment = graphql`
@@ -993,5 +1032,44 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     } catch (cause) {
       return err(failClosedDecode(cause instanceof Error ? cause.message : 'Invalid patchbayDraft payload', cause))
     }
+  },
+
+  async dock(draft, subject, target, answers, signal) {
+    const res = await fetchRelayQuery<PatchbayDockQuery>(
+      patchbayDockQuery,
+      {
+        patchId: draft.id,
+        toml: draft.toml,
+        subject: dockSubjectInput(subject),
+        target: dockTargetInput(target),
+        answers: answers.map(dockAnswerInput),
+      },
+      { signal, environment: getPatchbayEnvironment() },
+    )
+    if (!res.ok) return res
+    try {
+      const outcome = decodeDockOutcome(res.value.patchbayDock, (patch) =>
+        mapPatch(readInlineData<PatchbayRelayPatch_patch$key>(patchbayPatchFragment, patch)),
+      )
+      return outcome.ok ? outcome : err(failClosedDecode(outcome.error))
+    } catch (cause) {
+      return err(failClosedDecode(cause instanceof Error ? cause.message : 'Invalid patchbayDock payload', cause))
+    }
+  },
+
+  async dockTargets(draft, subject, targets, signal) {
+    const res = await fetchRelayQuery<PatchbayDockTargetsQuery>(
+      patchbayDockTargetsQuery,
+      {
+        patchId: draft.id,
+        toml: draft.toml,
+        subject: dockSubjectInput(subject),
+        targets: targets.map(dockTargetInput),
+      },
+      { signal, environment: getPatchbayEnvironment() },
+    )
+    if (!res.ok) return res
+    const outcome = decodeDockTargetsOutcome(res.value.patchbayDockTargets)
+    return outcome.ok ? outcome : err(failClosedDecode(outcome.error))
   },
 }

@@ -97,6 +97,7 @@ import {
 } from './patchbay-presets'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import type { KeeperNowIndex } from './patchbay-keeper-card'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 import { WorkflowsTab } from './workflows-tab'
 
@@ -2281,6 +2282,149 @@ describe('PatchbayRack DOM integration', () => {
 
       await pressEscape()
       expect(rootEl().dataset.fullscreen).toBe('false')
+    })
+  })
+
+  describe('Keeper 상태 카드', () => {
+    const memberEl = (key: string) => container.querySelector(`[data-testid="pb-member-${key}"]`) as HTMLButtonElement
+    const cardText = (name: string) =>
+      container.querySelector(`[data-testid="pb-keeper-card-${name}"]`)?.textContent ?? null
+    const mountWithKeeperNow = async (keeperNow: KeeperNowIndex | null) => {
+      await act(async () => {
+        render(
+          h(PatchbayRack, {
+            isAdmin: true,
+            canWrite: true,
+            initialSnapshot: makeFixtureSnapshot(),
+            transport: makeMockTransport([]),
+            keeperNow,
+          }),
+          { container },
+        )
+      })
+    }
+    const click = async (el: Element) => {
+      await act(async () => {
+        fireEvent.click(el)
+      })
+    }
+
+    it('opens under the member the person pressed, answers from the list row, and closes on a second press', async () => {
+      await mountWithKeeperNow(
+        new Map([
+          [
+            'r-1',
+            [{
+              name: 'r-1',
+              laneId: 'lane-review',
+              laneTitle: '리뷰 레인',
+              statusLabel: '턴 진행 중',
+              tone: 'ok' as const,
+              whatText: 'task-42 검토 중',
+              whyText: 'Patchbay: gate-to-review',
+              whereText: '로컬 · reviewers',
+            }],
+          ],
+        ]),
+      )
+      expect(cardText('r-1')).toBeNull()
+      await click(memberEl('reviewers:r-1'))
+      expect(memberEl('reviewers:r-1').getAttribute('aria-expanded')).toBe('true')
+      const text = cardText('r-1') ?? ''
+      expect(text).toContain('task-42 검토 중')
+      expect(text).toContain('Patchbay: gate-to-review')
+      expect(text).toContain('로컬 · reviewers')
+      // The list's why text is shown as the situation; it is not called the reason the Keeper woke.
+      expect(text).not.toContain('깨운 이유')
+
+      await click(memberEl('reviewers:r-1'))
+      expect(cardText('r-1')).toBeNull()
+    })
+
+    it('shows one card at a time and closes it with Esc', async () => {
+      await mountWithKeeperNow(new Map())
+      await click(memberEl('reviewers:r-1'))
+      await click(memberEl('builders:b-1'))
+      expect(cardText('r-1')).toBeNull()
+      expect(cardText('b-1')).not.toBeNull()
+
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'Escape' })
+      })
+      expect(cardText('b-1')).toBeNull()
+    })
+
+    it('says it cannot tell while the list has not read its lanes', async () => {
+      await mountWithKeeperNow(null)
+      await click(memberEl('builders:b-2'))
+      expect(cardText('b-2')).toContain('Lanes 목록을 아직 다 읽지 못해서')
+    })
+
+    it('says only that the list holds no row for a Keeper, even beside a chip that reads busy', async () => {
+      await mountWithKeeperNow(new Map())
+      // b-1 is BUSY in the group snapshot; the card does not call it idle on the strength of a missing row.
+      await click(memberEl('builders:b-1'))
+      expect(memberEl('builders:b-1').dataset.status).toBe('busy')
+      const text = cardText('b-1') ?? ''
+      expect(text).toContain('Lanes 목록에 이 Keeper 의 진행 중인 일이 올라와 있지 않아요')
+      expect(text).not.toContain('하는 일이 없어요')
+    })
+
+    it('closes the card when its member leaves the rack and does not reopen it when the name returns', async () => {
+      const withoutR1 = (): PatchbaySnapshot => {
+        const snapshot = makeFixtureSnapshot()
+        return {
+          ...snapshot,
+          groups: snapshot.groups.map((g) =>
+            g.id === 'reviewers' ? { ...g, members: g.members.filter((m) => m.name !== 'r-1') } : g),
+        }
+      }
+      let next: () => PatchbaySnapshot = makeFixtureSnapshot
+      const transport: PatchbayTransport = { ...makeMockTransport([]), loadSnapshot: vi.fn(async () => ok(next())) }
+      const mount = async (refreshToken: number) => {
+        await act(async () => {
+          render(
+            h(PatchbayRack, {
+              isAdmin: true,
+              canWrite: true,
+              initialSnapshot: makeFixtureSnapshot(),
+              transport,
+              keeperNow: new Map(),
+              refreshToken,
+            }),
+            { container },
+          )
+        })
+      }
+      await mount(0)
+      await click(memberEl('reviewers:r-1'))
+      expect(cardText('r-1')).not.toBeNull()
+
+      next = withoutR1
+      await mount(1)
+      await waitFor(() => expect(memberEl('reviewers:r-1')).toBeNull())
+      expect(cardText('r-1')).toBeNull()
+
+      next = makeFixtureSnapshot
+      await mount(2)
+      await waitFor(() => expect(memberEl('reviewers:r-1')).not.toBeNull())
+      expect(cardText('r-1')).toBeNull()
+    })
+
+    it('names the cables that end at the group with their wake mode and says which has never passed a signal', async () => {
+      await mountWithKeeperNow(new Map())
+      await click(memberEl('builders:b-1'))
+      const lines = container.querySelectorAll('[data-testid="pb-keeper-card-b-1"] .pb-keeper-card-inbound li')
+      // Only `reject-to-builders` ends at group:builders, and it has never fired.
+      expect(lines).toHaveLength(1)
+      expect(lines[0]?.textContent).toContain('아직 신호가 지나가지 않았어요')
+      expect(lines[0]?.textContent).toContain('즉시 깨움')
+
+      await click(memberEl('reviewers:r-1'))
+      const reviewerLines = container.querySelectorAll('[data-testid="pb-keeper-card-r-1"] .pb-keeper-card-inbound li')
+      // `gate-to-review` and `stalled-escalate` end at group:reviewers; both have fired before.
+      expect(reviewerLines).toHaveLength(2)
+      for (const line of reviewerLines) expect(line.textContent).toContain('통과 이력 있음')
     })
   })
 })

@@ -126,6 +126,7 @@ import {
   type ResolvedLaneIdentity,
 } from './lane-identity'
 import { laneReachOf, patchesTouchingLane } from './lane-patch-reach'
+import { keeperNowIndex } from './patchbay-keeper-card'
 import { LanesComposer } from './lanes-composer'
 import { readLanePatchLinks, type LanePatchLink } from './lanes-patch-links'
 import type { PatchbaySnapshot } from './patchbay-model'
@@ -877,6 +878,11 @@ function WorkflowsTabPatchbayHost(props: {
     () => (lanesReadWhole ? laneData.snapshot.lanes.map(laneReachOf) : null),
     [lanesReadWhole, laneData.snapshot.lanes],
   )
+  // The same rows `목록` draws for each Keeper, so a member's status card on the rack and its card in the list agree.
+  const keeperNow = useMemo(
+    () => (lanesReadWhole ? keeperNowIndex(laneData.snapshot.spotlight) : null),
+    [lanesReadWhole, laneData.snapshot.spotlight],
+  )
 
   return html`
     <${PatchbayRack}
@@ -889,6 +895,7 @@ function WorkflowsTabPatchbayHost(props: {
       requestedPatchId=${props.requestedPatchId}
       onShownPatchChange=${props.onShownPatchChange}
       lanes=${lanes}
+      keeperNow=${keeperNow}
       onOpenLane=${props.onOpenLane}
       onSnapshotChange=${props.onSnapshotChange}
     />

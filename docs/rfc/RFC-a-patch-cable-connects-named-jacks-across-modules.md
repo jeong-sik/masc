@@ -497,7 +497,7 @@ gate = "approval_clear"
 | 호출자 | 일반 `Trigger` / `Group` / `Utility` / `in.refresh` 패치 생성·수정·삭제 | `[[inserts]]` 또는 `in.act:<action_id>` 포함 패치 저장 | `operator_authority = true` 지정 / 기존 보호 패치 수정·삭제 |
 |---|---|---|---|
 | `Keeper of string` | 허용 (`enabled`, `[[utilities]]`, `in.act` 없는 `[[cables]]`) | 거절 (`Operator_authority_required`) | 거절 (`Operator_authority_required` / `Protected_patch_immutable_by_keeper`) |
-| `Operator` (`CanAdmin`) | 허용 | 허용 (**단 `operator_authority = true` 필수**, 미지정 시 `Invalid_schema` 로 거절) | 허용 |
+| `Operator` (`CanAdmin`) | 허용 | `in.act` 포함 패치는 허용 (**단 `operator_authority = true` 필수**, 미지정 시 `Invalid_schema` 로 거절). `[[inserts]]` 포함 패치는 Stage 3 실행기 전까지 `save_atomic` 이 거절한다(#58026) | 허용 |
 
 - **우회 방지 (Option (a))**: `[[inserts]]` 가 비어 있지 않거나 `In_addon_act` (`in.act:<action_id>`) 케이블을 선언한 파일에 `operator_authority = false` 를 두면 `Patchbay_toml.parse_toml` (`Invalid_schema`), `Patchbay_toml.authorize_write`, GraphQL `Mutation.savePatch` 모두에서 거절하고 UI `isLocked` / `canConnectJacks` 도 잠근다. 또한 `is_protected` (`operator_authority = true || inserts <> [] || has_operator_authority_cable`) 가 참인 기존 패치에 대해 `authorize_write` / `authorize_delete` 는 `Keeper` 의 비활성화(`enabled = false`)·덮어쓰기·삭제를 모두 `Protected_patch_immutable_by_keeper` 로 차단한다.
 

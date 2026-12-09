@@ -281,31 +281,51 @@ function relayPatch(
   }
 }
 
+/** How many GraphQL requests the stubbed server got for `queryName`. */
+function graphqlReads(queryName: string): number {
+  return vi.mocked(globalThis.fetch).mock.calls.filter(([input, init]) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    return url.startsWith('/graphql') && `${url} ${typeof init?.body === 'string' ? init.body : ''}`.includes(queryName)
+  }).length
+}
+
 type PatchListAnswer = readonly ReturnType<typeof relayPatch>[] | 'unreadable'
+type RefusedPatchFile = { readonly idOrFile: string; readonly reason: string }
 
 /**
  * A server with one Keeper `k-solo` holding one Task: the list draws a single lane for it, moving while the
- * Task is in progress and quiet while it waits (`todo`). `patchList` answers each read of the patch list
- * (a function answers each read anew); `refused` lists the patch files the server could not read.
+ * Task is in progress and quiet while it waits (`todo`).
  */
-function stubSingleKeeperLaneServer(
-  patchList: PatchListAnswer | (() => PatchListAnswer) = [],
-  refused: ReadonlyArray<{ readonly idOrFile: string; readonly reason: string }> = [],
-  taskStatus: 'in_progress' | 'todo' = 'in_progress',
-): void {
+function stubSingleKeeperLaneServer(server: {
+  /** Answers each read of the patches, the list's and the rack's; a function answers each read anew. */
+  readonly patches?: PatchListAnswer | (() => PatchListAnswer)
+  /** The patch files the list's read reports as refused. */
+  readonly listRefused?: readonly RefusedPatchFile[]
+  /** The patch files the rack's read reports as refused. */
+  readonly rackRefused?: readonly RefusedPatchFile[]
+  readonly taskStatus?: 'in_progress' | 'todo'
+  /** Whether each read of the schedule ledger answers; a ledger that does not answer warns above the list. */
+  readonly scheduleAnswers?: () => boolean
+} = {}): void {
+  const readPatches = (): PatchListAnswer => {
+    const answer = server.patches ?? []
+    return typeof answer === 'function' ? answer() : answer
+  }
+  const refusedOf = (files: readonly RefusedPatchFile[] | undefined) => (files ?? []).map((file) => ({ ...file }))
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (url.startsWith('/graphql')) {
       const bodyText = typeof init?.body === 'string' ? init.body : ''
       const asked = `${url} ${bodyText}`
-      const patches = typeof patchList === 'function' ? patchList() : patchList
       if (asked.includes('LanesPatchLinksQuery')) {
+        const patches = readPatches()
         if (patches === 'unreadable') return jsonResponse({ error: 'patch store unavailable' }, 503)
         return jsonResponse({
-          data: { patchbay: { aiCoverAvailable: false, refusedPatches: refused.map((file) => ({ ...file })), patches } },
+          data: { patchbay: { aiCoverAvailable: false, refusedPatches: refusedOf(server.listRefused), patches } },
         })
       }
       if (asked.includes('PatchbayRelayQuery')) {
+        const patches = readPatches()
         if (patches === 'unreadable') return jsonResponse({ error: 'patch store unavailable' }, 503)
         return jsonResponse({
           data: {
@@ -314,7 +334,8 @@ function stubSingleKeeperLaneServer(
               refusedGroups: [],
               unresolvedKeepers: [],
               patches,
-              refusedPatches: [],
+              // The rack's query also reads why a file was refused.
+              refusedPatches: refusedOf(server.rackRefused).map((file) => ({ ...file, detail: '' })),
               availableTools: [],
               availableAddons: [],
               goalThroughput: {
@@ -344,9 +365,12 @@ function stubSingleKeeperLaneServer(
       return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: 'r1', subscriptions: [], reader_states: [] })
     }
     if (url.startsWith('/api/v1/dashboard/execution')) {
-      return jsonResponse({ tasks: [{ id: 't-1', title: 'Ship', priority: 1, status: taskStatus, assignee: 'k-solo', goal_id: null }] })
+      return jsonResponse({ tasks: [{ id: 't-1', title: 'Ship', priority: 1, status: server.taskStatus ?? 'in_progress', assignee: 'k-solo', goal_id: null }] })
     }
     if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+      if (server.scheduleAnswers !== undefined && !server.scheduleAnswers()) {
+        return jsonResponse({ error: 'schedule store unavailable' }, 503)
+      }
       return jsonResponse({ status: 'ok', schedule_store_known: true, requests: [], total_count: 0, truncated: false, next_cursor: null, keeper_targets: [], counts: { active: 0, due: 0, delivered: 0, terminal_without_success: 0 } })
     }
     if (url.startsWith('/api/v1/gate/keepers')) {
@@ -5122,10 +5146,12 @@ describe('WorkflowsTab DOM integration', () => {
 
   it('names the patches that touch a lane on its card and opens one on the rack from its chip', async () => {
     forgetUnsavedPatch()
-    stubSingleKeeperLaneServer([
-      relayPatch('elsewhere', { enabled: false, cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo-2.in.inbox']] }),
-      relayPatch('solo-wake', { archetype: 'PIPELINE', cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] }),
-    ])
+    stubSingleKeeperLaneServer({
+      patches: [
+        relayPatch('elsewhere', { enabled: false, cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo-2.in.inbox']] }),
+        relayPatch('solo-wake', { archetype: 'PIPELINE', cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] }),
+      ],
+    })
     await act(async () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
     })
@@ -5170,12 +5196,12 @@ describe('WorkflowsTab DOM integration', () => {
   })
 
   it('drops the chips and says why when a later read of the patch list fails', async () => {
-    let reads = 0
-    stubSingleKeeperLaneServer(() => {
-      reads += 1
-      return reads === 1
-        ? [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })]
-        : 'unreadable'
+    let patchesReadable = true
+    stubSingleKeeperLaneServer({
+      patches: () =>
+        patchesReadable
+          ? [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })]
+          : 'unreadable',
     })
     await act(async () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
@@ -5186,6 +5212,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelector('[data-testid="lanes-patch-list-gap"]')).toBeNull()
 
     // A refresh reads the patch list again and fails: no chip from the older read stays.
+    patchesReadable = false
     await act(async () => {
       fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
     })
@@ -5196,10 +5223,10 @@ describe('WorkflowsTab DOM integration', () => {
   })
 
   it('names the patch files the server refused while drawing the chips of the patches it read', async () => {
-    stubSingleKeeperLaneServer(
-      [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
-      [{ idOrFile: 'broken.toml', reason: 'invalid_toml' }],
-    )
+    stubSingleKeeperLaneServer({
+      patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+      listRefused: [{ idOrFile: 'broken.toml', reason: 'invalid_toml' }],
+    })
     await act(async () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
     })
@@ -5213,11 +5240,40 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelector('.ln-patch-chip[data-testid$="-solo-wake"]')).not.toBeNull()
   })
 
+  it('names the patch files the rack could not read once the list is back, without reading the patches again', async () => {
+    forgetUnsavedPatch()
+    stubSingleKeeperLaneServer({
+      patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+      rackRefused: [{ idOrFile: 'broken.toml', reason: 'invalid_toml' }],
+    })
+    navigate(`${ROUTE.lanes}?view=patchbay`)
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect((container.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement | null)?.value).toBe('solo-wake')
+    })
+    await act(async () => {
+      navigate(ROUTE.lanes)
+    })
+    const note = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lanes-patch-list-gap"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect(note.getAttribute('data-gap')).toBe('refused')
+    expect(note.textContent).toContain('broken.toml')
+    expect(container.querySelector('.ln-patch-chip[data-testid$="-solo-wake"]')).not.toBeNull()
+    // The rack's read is the list's read: the list did not ask for the patches itself.
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(0)
+    forgetUnsavedPatch()
+  })
+
   it('names the lanes a patch touches on the rack head and brings that card into view in the list', async () => {
     forgetUnsavedPatch()
-    stubSingleKeeperLaneServer([
-      relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] }),
-    ])
+    stubSingleKeeperLaneServer({
+      patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+    })
     navigate(`${ROUTE.lanes}?view=patchbay`)
     await act(async () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
@@ -5243,9 +5299,9 @@ describe('WorkflowsTab DOM integration', () => {
 
   it('brings the card back into view when the list reopens from the address with every source cached', async () => {
     forgetUnsavedPatch()
-    stubSingleKeeperLaneServer([
-      relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] }),
-    ])
+    stubSingleKeeperLaneServer({
+      patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+    })
     const tab = () => h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() })
     const focusedCard = (laneId: string) =>
       [...container.querySelectorAll('[data-testid="lane-workflow-card"]')]
@@ -5346,11 +5402,10 @@ describe('WorkflowsTab DOM integration', () => {
 
   it('opens a quiet lane reached from the rack as a card that stays among the quiet lanes', async () => {
     forgetUnsavedPatch()
-    stubSingleKeeperLaneServer(
-      [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
-      [],
-      'todo',
-    )
+    stubSingleKeeperLaneServer({
+      patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+      taskStatus: 'todo',
+    })
     navigate(`${ROUTE.lanes}?view=patchbay`)
     await act(async () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })

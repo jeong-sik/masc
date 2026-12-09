@@ -1066,19 +1066,13 @@ let test_install_chains_prior_task_transition_hook () =
   in
   Alcotest.(check int) "the submission wrote 1 receipt" 1
     (List.length (read_carry_items carry_path));
-  (* Each move is a new value, so the same notes submitted again deliver
-     again under their own event: whether a loop of moves went anywhere is
-     the loop guard's to judge. *)
+  (* A move's revision is what the move says, not its event (stages RFC
+     §7.5). The same notes submitted again are the same value, and the first
+     submission's wake still waits: the second is held back. *)
   submit ();
   Alcotest.(check int) "prior hook invoked twice" 2 !prior_calls;
-  let items = read_carry_items carry_path in
-  Alcotest.(check int) "the same notes submitted again deliver again" 2
-    (List.length items);
-  let revision n =
-    json_string (json_member "revision_digest" (List.nth items n))
-  in
-  Alcotest.(check bool) "each receipt names its own move" false
-    (String.equal (revision 0) (revision 1));
+  Alcotest.(check int) "the same notes submitted again are held back" 1
+    (List.length (read_carry_items carry_path));
   (* Tool_result.Deferred must NOT collapse into Tool_succeeded. *)
   let tool_carry_path =
     match
@@ -2125,7 +2119,7 @@ let () =
         ; Alcotest.test_case "concurrent Eio fibers serialize without deadlock"
             `Quick test_concurrent_emit_trigger_fibers
         ; Alcotest.test_case
-            "install chains hooks, each Task move is a new value, ignores Deferred"
+            "install chains hooks, holds back a repeated Task move, ignores Deferred"
             `Quick test_install_chains_prior_task_transition_hook
         ; Alcotest.test_case
             "observe_tool_dispatch drains asynchronously under Eio root switch"

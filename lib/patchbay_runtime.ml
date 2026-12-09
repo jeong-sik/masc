@@ -274,6 +274,12 @@ let record_progress ~config_root ~keeper_name ~kind ~ref_id ~content_digest
        (fun detail ->
          Printf.sprintf "%s %s: %s" (progress_kind_label kind) ref_id detail)
        outcome);
+  (* The count and the forget are one write: when it fails, the ended Task's
+     content stays too. *)
+  Option.iter
+    (fun task_id ->
+      note_progress_outcome ~config_root (Not_forgotten task_id) outcome)
+    forget_task;
   match outcome with
   | Ok () -> ()
   | Error detail ->

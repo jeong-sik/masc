@@ -1346,7 +1346,7 @@ let test_world_promotions_join_their_ledger_claim () =
   check bool "an unclassified promotion of the claim's text joins the claim's fact" true
     (List.mem "keeper-delta" (keepers (get nightly)));
   promote ~now:400.0 solo;
-  let reviews = WM_types.fact_id_of_shared_claim ~scope ~claim_id:(claim_id "Reviews name the head they read") in
+  let reviews = WM_types.fact_id_of_shared_claim ~scope:scope_v ~claim_id:(claim_id "Reviews name the head they read") in
   check string "a corroborated claim one Keeper proposed is Consolidated" "consolidated"
     (WM_types.lifecycle_to_string (get reviews).lifecycle)
 

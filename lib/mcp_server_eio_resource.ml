@@ -198,14 +198,15 @@ let authorize_world_memory_caller ~require_admin ~resource_label ~caller =
     else Ok ()
 ;;
 
-let world_scope_visible_to_caller ~caller (scope : string) =
+let world_scope_visible_to_caller ~caller (scope : World_memory_types.scope) =
   match caller with
   | Operator_admin -> true
   | Anonymous_reader -> false
   | Authenticated_reader { agent_name; _ } ->
     (match World_memory_types.private_scope_owner scope with
      | None -> true
-     | Some owner -> owner <> "" && String.equal owner agent_name)
+     | Some owner ->
+         String.equal (Keeper_id.Keeper_name.to_string owner) agent_name)
 ;;
 
 let scrub_fact_for_caller ~caller (fact : World_memory_types.world_fact) =

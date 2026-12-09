@@ -307,7 +307,9 @@ let world_fact_of_payload (json : Yojson.Safe.t) : World_store.captured_fact_ver
     | Some (`String fact_id), Some (`String claim), Some (`Int revision),
       Some (`Int updated_seq), Some (`String scope), Some (`String lifecycle), Some (`List _)
       when World_memory_types.is_world_fact_id fact_id
-           && not (World_memory_types.is_private_scope scope)
+           && (match World_memory_types.scope_of_string scope with
+               | Ok (World_memory_types.Shared _) -> true
+               | Ok (World_memory_types.Private _) | Error _ -> false)
            && Option.exists World_memory_types.is_active_lifecycle
                 (World_memory_types.lifecycle_of_string lifecycle)
            && revision > 0 && updated_seq > 0 ->

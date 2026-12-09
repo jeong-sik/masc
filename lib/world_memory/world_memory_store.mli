@@ -75,7 +75,7 @@ val read_snapshot
     are withheld within the same MVCC read transaction. *)
 val read_fact_with_edges
   :  ?include_inactive:bool
-  -> ?visible_scope:(string -> bool)
+  -> ?visible_scope:(scope -> bool)
   -> base_path:string
   -> fact_id:string
   -> unit

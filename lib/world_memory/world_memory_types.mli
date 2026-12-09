@@ -71,12 +71,20 @@ val add_proposal : provenance -> proposal -> provenance
 val provenance_to_json : provenance -> Yojson.Safe.t
 val provenance_of_json : Yojson.Safe.t -> (provenance, string) result
 
+type scope =
+  | Private of Keeper_id.Keeper_name.t
+      (** Keeper-private: excluded from workspace-shared digests, FTS
+          indices and sibling Keeper views by construction, never by
+          re-reading a string prefix. *)
+  | Shared of string
+      (** A workspace-shared scope name (validated, non-empty, bounded). *)
+
 type world_fact =
   { fact_id : string
   ; claim : string
   ; category : category
   ; facets : string list
-  ; scope : string
+  ; scope : scope
   ; provenance : provenance
   ; lifecycle : lifecycle
   ; revision : int
@@ -92,19 +100,24 @@ val max_facets_per_fact : int
 val max_promotion_batch_size : int
 val max_change_log_summary_bytes : int
 
-(** Validate and normalize [scope]: non-empty, at most {!max_scope_bytes}, and
-    free of ASCII control characters including ['\n'], ['\r'], and ['\000']. *)
-val validate_scope : string -> (string, string) result
+(** Decode a scope string: non-empty, at most {!max_scope_bytes}, free of
+    ASCII control characters including ['\n'], ['\r'], and ['\000']. A
+    [keeper:]/[private:] prefix (case-insensitive, after trimming) decodes
+    to [Private] and its remainder must be a valid Keeper name, otherwise
+    the whole scope is refused. Any other scope is [Shared]. *)
+val scope_of_string : string -> (scope, string) result
 
-(** Extract the owning keeper ID when [scope] is keeper-private (prefixed with
-    [keeper:] or [private:], case-insensitively after trimming). Returns
-    [None] for shared workspace scopes. *)
-val private_scope_owner : string -> string option
+(** Render a scope for storage and wire. [Private] always renders with the
+    canonical [keeper:] prefix, so the legacy [private:] spelling decodes
+    once and is never re-emitted. *)
+val scope_to_string : scope -> string
 
-(** True when [scope] is keeper-private (i.e. {!private_scope_owner} returns
-    [Some _]) and must never be leaked into workspace-shared digests, FTS
-    indices, or sibling Keeper views. *)
-val is_private_scope : string -> bool
+(** The owning Keeper when [scope] is [Private], [None] for [Shared]. *)
+val private_scope_owner : scope -> Keeper_id.Keeper_name.t option
+
+(** True exactly for [Private] scopes, which must never leak into
+    workspace-shared digests, FTS indices, or sibling Keeper views. *)
+val is_private_scope : scope -> bool
 
 (** True when [id] is a World Memory fact identifier ([wf-...]), as opposed to
     a Keeper-local Memory OS fact ID. *)
@@ -132,11 +145,11 @@ val validate_claim : string -> (string, string) result
 
 (** Deterministic content-addressed world fact ID derived unambiguously from
     [(scope, claim)] via JSON array encoding (immune to delimiter collisions). *)
-val fact_id_of_claim : scope:string -> claim:string -> string
+val fact_id_of_claim : scope:scope -> claim:string -> string
 
 (** The fact ID of a shared ledger claim within [scope] (RFC
     world-promotion-joins-the-ledger-claim §3.1). *)
-val fact_id_of_shared_claim : scope:string -> claim_id:string -> string
+val fact_id_of_shared_claim : scope:scope -> claim_id:string -> string
 
 (** The shared ledger claim a promotion's source facts were classified into.
     [corroborated] is true when the ledger counts more than one Keeper
@@ -203,7 +216,7 @@ val change_event_kind_to_string : change_event_kind -> string
 val change_event_kind_of_string : string -> change_event_kind option
 
 type fact_version =
-  { version_scope : string
+  { version_scope : scope
   ; version_text : string
   ; version_lifecycle : lifecycle
   ; version_revision : int
@@ -213,9 +226,9 @@ type change_evidence =
   | Fact_written of { previous : fact_version option; current : fact_version }
   | Edge_written of
       { from_fact_id : string
-      ; from_scope : string
+      ; from_scope : scope
       ; to_fact_id : string
-      ; to_scope : string
+      ; to_scope : scope
       }
 
 val fact_version : world_fact -> fact_version

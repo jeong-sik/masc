@@ -104,8 +104,8 @@ let test_live_verification_runs_roundtrip () =
   List.iter
     (fun (label, query_text) ->
       let resp =
-        Graphql_api.handle_query ~config ~allow_mutations:false
-          ~query:query_text ()
+        Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+          ~allow_mutations:false ~query:query_text ()
       in
       (match resp.status with
       | `OK -> ()
@@ -187,8 +187,8 @@ let test_live_goal_verification_runs_roundtrip () =
   List.iter
     (fun (label, query_text) ->
       let resp =
-        Graphql_api.handle_query ~config ~allow_mutations:false
-          ~query:query_text ()
+        Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+          ~allow_mutations:false ~query:query_text ()
       in
       (match resp.status with
       | `OK -> ()

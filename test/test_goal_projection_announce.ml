@@ -58,7 +58,10 @@ let changes_heard stream =
   drain 0
 
 let graphql_planning ~config query =
-  let resp = Masc.Graphql_api.handle_query ~config ~allow_mutations:false ~query () in
+  let resp =
+    Masc.Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~allow_mutations:false ~query ()
+  in
   (match resp.status with
    | `OK -> ()
    | `Bad_request -> fail ("GraphQL planning query returned 400: " ^ resp.body));

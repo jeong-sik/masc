@@ -91,8 +91,8 @@ let test_generated_path_and_omitted_fields () =
 let test_live_harness_health_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
   let empty_resp =
-    Graphql_api.handle_query ~config ~allow_mutations:false
-      ~query:Hh_query.query ()
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~allow_mutations:false ~query:Hh_query.query ()
   in
   let empty =
     ok_or_fail "empty harnessHealth"
@@ -181,8 +181,8 @@ let test_live_harness_health_roundtrip () =
   List.iter
     (fun (label, query_text) ->
       let resp =
-        Graphql_api.handle_query ~config ~allow_mutations:false
-          ~query:query_text ()
+        Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+          ~allow_mutations:false ~query:query_text ()
       in
       (match resp.status with
       | `OK -> ()

@@ -206,8 +206,8 @@ let test_live_graphql_snapshot_roundtrip () =
   List.iter
     (fun (label, query_text) ->
       let resp =
-        Graphql_api.handle_query ~config ~allow_mutations:false
-          ~query:query_text ()
+        Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+          ~allow_mutations:false ~query:query_text ()
       in
       (match resp.status with
       | `OK -> ()
@@ -250,8 +250,8 @@ let test_live_graphql_unavailable_roundtrip () =
   Out_channel.with_open_bin goals_file (fun oc -> output_string oc "{broken");
   Graphql_api.invalidate_planning_cache ~base_path ();
   let resp =
-    Graphql_api.handle_query ~config ~allow_mutations:false
-      ~query:Planning_query.compact_query ()
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~allow_mutations:false ~query:Planning_query.compact_query ()
   in
   (match resp.status with
   | `OK -> ()

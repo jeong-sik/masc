@@ -25,7 +25,8 @@ let query =
 let run_query () =
   let config = Masc.Workspace.default_config (Filename.get_temp_dir_name ()) in
   let resp =
-    Masc.Graphql_api.handle_query ~config ~allow_mutations:false ~query ()
+    Masc.Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~allow_mutations:false ~query ()
   in
   (match resp.status with
    | `OK -> ()

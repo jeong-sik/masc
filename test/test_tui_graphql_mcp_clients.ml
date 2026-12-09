@@ -135,8 +135,8 @@ let test_live_graphql_roundtrip_via_atdgen () =
   Workspace.write_state config
     { ws_state with Masc_domain.active_agents = [ "alpha-state" ] };
   let resp =
-    Graphql_api.handle_query ~config ~allow_mutations:false
-      ~query:Mcp_query.compact_query ()
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~allow_mutations:false ~query:Mcp_query.compact_query ()
   in
   (match resp.status with
    | `OK -> ()

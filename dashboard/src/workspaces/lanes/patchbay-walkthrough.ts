@@ -28,6 +28,7 @@ export type WalkthroughTrackId =
   | 'track-basic-handoff'
   | 'track-tools-tapout'
   | 'track-logic-join'
+  | 'track-verdict-loop'
 
 export interface WalkthroughStep {
   readonly id: string
@@ -120,19 +121,19 @@ const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
     {
       id: 'arm-task-submitted',
       title: '출력 포트 집기',
-      instruction: '상단「기본 이벤트」카드의 작업 제출 출력(↑) 포트를 클릭하세요.',
-      rationale: '패치 케이블은 항상 내보냄(↑) 포트에서 시작해 받음(↓) 포트로 연결됩니다.',
+      instruction: '상단「기본 이벤트」카드의 작업 제출 출력(↑) 잭을 누른 채 끌기 시작하세요. 눌렀다 떼면 잭이 집힙니다.',
+      rationale: '패치 케이블은 항상 내보냄(↑) 잭에서 시작해 받음(↓) 잭으로 연결됩니다.',
     },
     {
       id: 'wire-builders',
       title: '구현 그룹에 연결',
-      instruction: '하단「구현 그룹」카드의 빈 담당 1명 입력(↓) 포트를 클릭해 첫 신호선을 꽂으세요.',
+      instruction: '하단「구현 그룹」카드의 빈 담당 1명 입력(↓) 잭에 놓아 첫 신호선을 꽂으세요. 집은 잭이 있으면 그 잭을 눌러도 됩니다.',
       rationale: 'dispatch_one은 쉬고 있는 키퍼 1명만 깨워 중복 작업을 막습니다.',
     },
     {
       id: 'wire-reviewers-excl',
       title: '리뷰 그룹 교차 검토 + 본인 제외',
-      instruction: '「구현 그룹」작업 제출(↑) → 「리뷰 그룹」빈 담당 1명(↓)을 연결하고, 작성자 본인 제외가 켜져 있는지 확인하세요.',
+      instruction: '「구현 그룹」작업 제출(↑) 잭을 「리뷰 그룹」빈 담당 1명(↓) 잭으로 끌어 잇고, 작성자 본인 제외가 켜져 있는지 확인하세요.',
       rationale: 'exclude_actor = true를 켜면 작업을 제출한 키퍼가 스스로 리뷰하는 루프를 차단합니다.',
     },
     {
@@ -155,7 +156,7 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
   cover: 'incident-rescue',
   patchId: 'walkthrough-tools-tapout',
   patchName: '연습 · Tools 이벤트 감지',
-  patchDescription: 'Optional output-only tool tap-out: failure rescue + CARRY audit log',
+  patchDescription: 'Output-only tool tap-out: a failure wakes the rescue group, a success rides the next turn',
   groups: [
     {
       id: 'incident-group',
@@ -178,12 +179,12 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
     {
       toolName: 'masc_lane_act',
       category: 'lane',
-      outPorts: ['called', 'succeeded', 'failed', 'all'],
+      outPorts: ['succeeded', 'failed', 'all'],
     },
     {
       toolName: 'masc_transition',
       category: 'task',
-      outPorts: ['called', 'succeeded', 'failed', 'all'],
+      outPorts: ['succeeded', 'failed', 'all'],
     },
   ],
   steps: [
@@ -191,18 +192,18 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
       id: 'expand-tools',
       title: '도구 포트 펼치기',
       instruction: '상단「도구 실행」카드의 +포트 펼치기 버튼을 클릭하세요.',
-      rationale: 'tool:* 모듈은 출력 전용(↑) 탭아웃입니다. 키퍼의 도구 선택은 자율이며, 실행 결과 신호만 선택 감지합니다.',
+      rationale: 'tool:* 모듈은 출력 전용(↑) 탭아웃입니다. 키퍼의 도구 선택은 자율이며, 실행이 끝난 결과(성공·실패) 신호만 감지합니다.',
     },
     {
       id: 'wire-tool-failed',
       title: '실패 신호 → 장애 구조 그룹',
-      instruction: 'lane_act 실패(↑) 포트를 하단「장애 구조 그룹」빈 담당 1명(↓) 포트에 연결하세요.',
+      instruction: 'lane_act 실패(↑) 잭을 하단「장애 구조 그룹」빈 담당 1명(↓) 잭으로 끌어 이으세요.',
       rationale: '실패 이벤트에만 NOW(즉시) 케이블을 달아 정상 실행 때는 방해하지 않고 이상 시에만 대응 그룹을 깨웁니다.',
     },
     {
       id: 'wire-tool-carry',
       title: '성공 신호 → 기록 그룹 (CARRY)',
-      instruction: 'transition 성공(↑) → 「운영 기록 그룹」그룹 전체(↓)를 연결한 뒤 전달 시점을「다음 턴에 동봉」으로 바꾸세요.',
+      instruction: 'transition 성공(↑) 잭을 「운영 기록 그룹」그룹 전체(↓) 잭으로 끌어 이은 뒤 전달 시점을「다음 턴에 동봉」으로 바꾸세요.',
       rationale: 'CARRY(carry) 모드는 따로 턴을 깨우지 않습니다. 받는 키퍼의 다음 턴에 무슨 일이 있었는지 한 문장으로 싣습니다.',
     },
     {
@@ -220,19 +221,19 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
   title: '코스 3 · 합류 대기(JOIN) 조립',
   shortLabel: '합류 대기(JOIN)',
   durationLabel: '약 2분 · 3단계',
-  summary: '산출물 게시와 승인 판정이 모두 도착한 뒤에만 배포 그룹을 깨우는 JOIN 동기화 장치를 직접 조립합니다.',
+  summary: '작업 제출과 승인 판정이 모두 도착한 뒤에만 배포 그룹을 깨우는 JOIN 동기화 장치를 직접 조립합니다.',
   archetype: 'pipeline',
   cover: 'it-studio',
   patchId: 'walkthrough-logic-join',
   patchName: '연습 · 합류 대기(JOIN)',
-  patchDescription: 'Join artifact_published and verdict_approved before waking release-group',
+  patchDescription: 'Join task_submitted and verdict_approved before waking release-group',
   groups: [
     {
       id: 'builders',
       name: '구현 그룹',
-      role: '산출물 게시',
-      description: '산출물 게시',
-      instructions: '구현 완료 후 검증 가능한 산출물을 게시합니다',
+      role: '작업 제출',
+      description: '작업 제출',
+      instructions: '구현을 마치면 작업을 검증에 제출합니다',
       templateKeepers: ['dev-minji'],
     },
     {
@@ -255,14 +256,64 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
     {
       id: 'wire-join-slots',
       title: '두 입력 슬롯 연결',
-      instruction: '「구현 그룹」산출물 게시(↑) → 첫째 슬롯(↓), 「기본 이벤트」승인(↑) → 둘째 슬롯(↓)에 각각 꽂으세요.',
+      instruction: '「구현 그룹」작업 제출(↑) → 첫째 슬롯(↓), 「기본 이벤트」승인(↑) → 둘째 슬롯(↓)으로 각각 끌어 꽂으세요.',
       rationale: '어느 쪽이 먼저 끝나더라도 나머지 한쪽이 도착하기 전에는 배포 그룹이 조기 기동되지 않습니다.',
     },
     {
       id: 'wire-join-fire-and-pulse',
       title: '배포 그룹 연결 + 신호 흘려보기',
-      instruction: 'JOIN 통과(↑) → 「배포 그룹」빈 담당 1명(↓)을 연결한 뒤「신호 흘려보기」로 확인하세요.',
+      instruction: 'JOIN 통과(↑) 잭을 「배포 그룹」빈 담당 1명(↓) 잭으로 끌어 이은 뒤「신호 흘려보기」로 확인하세요.',
       rationale: '모두 모였을 때만 fire 출력이 열리며, 통과 경로를 미리 시뮬레이션해 볼 수 있습니다.',
+    },
+  ],
+}
+
+/** Course 4's loop: the writer's rejected verdict wakes the writer again. */
+const WRITER_REJECTED = 'keeper:writer.out.verdict_rejected'
+const WRITER_INBOX = 'keeper:writer.in.inbox'
+
+const VERDICT_LOOP_TRACK: WalkthroughTrack = {
+  id: 'track-verdict-loop',
+  code: '04',
+  title: '코스 4 · 글이 통과할 때까지',
+  shortLabel: '글이 통과할 때까지',
+  durationLabel: '약 2분 · 3단계',
+  summary:
+    'writer 가 쓴 릴리스 노트 한 문단을 Task 검증기(LLM)가 두 기준으로 판정합니다. 처음 보는 사람이 무엇이 바뀌었는지 아는지, 과장 표현이 없는지입니다. 반려되면 writer 를 다시 깨워 고치게 하고, 통과하면 케이블이 울리지 않아 고리가 닫힙니다.',
+  archetype: 'solo',
+  cover: 'publishing-house',
+  patchId: 'walkthrough-verdict-loop',
+  patchName: '연습 · 글이 통과할 때까지',
+  patchDescription: 'A rejected verdict wakes the writer again until the Task verifier approves',
+  groups: [
+    {
+      id: 'writers',
+      name: '글쓰기 그룹',
+      role: '연습용 글쓴이',
+      description: '연습용 글쓴이',
+      instructions: '릴리스 노트 한 문단을 쓰고 검증에 제출합니다',
+      templateKeepers: ['writer'],
+    },
+  ],
+  sandboxTools: [],
+  steps: [
+    {
+      id: 'expand-keepers',
+      title: 'writer 의 포트 펼치기',
+      instruction: '「개인 키퍼」카드의 +포트 펼치기 버튼을 누르세요. writer 의 반려(↑) 잭이 보입니다.',
+      rationale: '판정은 그 Task 를 만든 Keeper 에게 돌아갑니다. writer 가 쓴 글이 반려되면 writer 의 반려 잭이 울립니다. writer 는 연습용 「글쓰기 그룹」에 들어 있지만, 케이블은 그룹이 아니라 writer 에게 바로 꽂습니다.',
+    },
+    {
+      id: 'wire-verdict-loop',
+      title: '반려 → writer 받은함',
+      instruction: 'writer 반려(↑) 잭을 끌어 writer 받은함(↓) 잭에 놓으세요. 전달 시점은 즉시(now)로 둡니다.',
+      rationale: '반려되면 writer 가 바로 깨어납니다. 깨움에는 그 판정의 검증 id 를 가리키는 포인터가 실리고, writer 는 그 id 로 반려 이유를 읽어 글을 고친 뒤 다시 제출합니다. 통과하면 이 케이블은 울리지 않아 고리가 닫힙니다.',
+    },
+    {
+      id: 'pulse-verdict-loop',
+      title: '신호 흘려보기',
+      instruction: '「신호 흘려보기」를 누르거나 writer 반려(↑) 잭을 Shift+클릭하세요.',
+      rationale: '검증기가 계속 반려하고 writer 가 매번 다르게 고치면, 그것은 진척이라서 브레이크가 멈추지 않습니다. 이 고리는 끝나지 않을 수 있습니다. 이 패치에는 횟수 한도가 없습니다.',
     },
   ],
 }
@@ -271,6 +322,7 @@ export const PATCHBAY_WALKTHROUGH_TRACKS: readonly WalkthroughTrack[] = [
   BASIC_HANDOFF_TRACK,
   TOOLS_TAPOUT_TRACK,
   LOGIC_JOIN_TRACK,
+  VERDICT_LOOP_TRACK,
 ]
 
 export function findWalkthroughTrack(id: string): WalkthroughTrack | null {
@@ -443,6 +495,9 @@ function appendCable(
   return { nextDraft: { ...updated, toml: renderPatchToml(updated) }, cableId: id }
 }
 
+/** The builders' task submission: course 3's first JOIN slot. */
+const BUILDERS_SUBMITTED = 'group:builders.out.task_submitted'
+
 function findJoinUtility(utilities: readonly PatchbayUtility[]): PatchbayUtility | undefined {
   return utilities.find((u) => u.kind === 'JOIN' && u.slots.length >= 2)
 }
@@ -451,26 +506,25 @@ function findWiredJoinSlotCables(
   cables: readonly PatchbayCable[],
   util: PatchbayUtility,
 ): {
-  readonly artifactCable: PatchbayCable | undefined
+  readonly submittedCable: PatchbayCable | undefined
   readonly approvedCable: PatchbayCable | undefined
   readonly slot0: string
   readonly slot1: string
 } {
   const slot0 = util.slots[0]!
   const slot1 = util.slots[1]!
-  const artifactFrom = 'group:builders.out.artifact_published'
   const approvedFrom = 'domain:verifier.out.verdict_approved'
   const slotPrefix = `utility:${util.id}.in.slot:`
-  const artifactCable = cables.find(
-    (c) => c.fromJack === artifactFrom && c.toJack.startsWith(slotPrefix),
+  const submittedCable = cables.find(
+    (c) => c.fromJack === BUILDERS_SUBMITTED && c.toJack.startsWith(slotPrefix),
   )
   const approvedCable = cables.find(
     (c) =>
       c.fromJack === approvedFrom
       && c.toJack.startsWith(slotPrefix)
-      && (artifactCable === undefined || c.toJack !== artifactCable.toJack),
+      && (submittedCable === undefined || c.toJack !== submittedCable.toJack),
   )
-  return { artifactCable, approvedCable, slot0, slot1 }
+  return { submittedCable, approvedCable, slot0, slot1 }
 }
 
 export function evaluateWalkthroughProgress(
@@ -575,7 +629,7 @@ export function evaluateWalkthroughProgress(
       const s1 = joinUtil !== undefined
       const slotInfo = joinUtil ? findWiredJoinSlotCables(cables, joinUtil) : null
       const s2 = slotInfo !== null
-        && slotInfo.artifactCable !== undefined
+        && slotInfo.submittedCable !== undefined
         && slotInfo.approvedCable !== undefined
       const fireJack = joinUtil ? `utility:${joinUtil.id}.out.fire` : null
       const releaseIn = 'group:release-group.in.dispatch_one'
@@ -591,18 +645,17 @@ export function evaluateWalkthroughProgress(
       if (activeStepIndex === 0) {
         targetTestId = input.openPopover === 'add' ? 'pb-add-join' : 'pb-add-menu-btn'
       } else if (activeStepIndex === 1 && joinUtil && slotInfo) {
-        const artifactFrom = 'group:builders.out.artifact_published'
         const approvedFrom = 'domain:verifier.out.verdict_approved'
-        const targetSlotForArtifact = `utility:${joinUtil.id}.in.slot:${slotInfo.slot0}`
-        const takenSlot = slotInfo.artifactCable?.toJack
+        const targetSlotForSubmitted = `utility:${joinUtil.id}.in.slot:${slotInfo.slot0}`
+        const takenSlot = slotInfo.submittedCable?.toJack
         const fallbackSlot =
-          takenSlot === targetSlotForArtifact
+          takenSlot === targetSlotForSubmitted
             ? `utility:${joinUtil.id}.in.slot:${slotInfo.slot1}`
-            : targetSlotForArtifact
-        if (slotInfo.artifactCable === undefined) {
-          targetTestId = input.armedOutJack === artifactFrom
-            ? `pb-jack-${targetSlotForArtifact}`
-            : `pb-jack-${artifactFrom}`
+            : targetSlotForSubmitted
+        if (slotInfo.submittedCable === undefined) {
+          targetTestId = input.armedOutJack === BUILDERS_SUBMITTED
+            ? `pb-jack-${targetSlotForSubmitted}`
+            : `pb-jack-${BUILDERS_SUBMITTED}`
         } else {
           targetTestId = input.armedOutJack === approvedFrom
             ? `pb-jack-${fallbackSlot}`
@@ -625,7 +678,38 @@ export function evaluateWalkthroughProgress(
         targetTestId,
         wiringReadyForPulse,
         pulseCableId: cFire?.id ?? null,
-        pulseFromJack: 'group:builders.out.artifact_published',
+        pulseFromJack: BUILDERS_SUBMITTED,
+      }
+    }
+
+    case 'track-verdict-loop': {
+      const loop = findCable(cables, WRITER_REJECTED, WRITER_INBOX)
+      const s1 = input.expandedStrips.has('keepers') || input.armedOutJack === WRITER_REJECTED || loop !== undefined
+      const s2 = loop !== undefined && loop.wake === 'NOW' && !loop.excludeActor
+      const wiringReadyForPulse = s2
+      const s3 = wiringReadyForPulse && input.pulsedAfterWiring
+
+      const completedSteps = [s1, s2, s3] as const
+      const activeIdx = completedSteps.findIndex((done) => !done)
+      const activeStepIndex = activeIdx === -1 ? null : activeIdx
+
+      let targetTestId: string | null = null
+      if (activeStepIndex === 0) {
+        targetTestId = 'pb-expand-keepers'
+      } else if (activeStepIndex === 1) {
+        targetTestId = input.armedOutJack === WRITER_REJECTED ? `pb-jack-${WRITER_INBOX}` : `pb-jack-${WRITER_REJECTED}`
+      } else if (activeStepIndex === 2) {
+        targetTestId = input.selectedCableId !== null ? 'pb-cable-pulse' : `pb-jack-${WRITER_REJECTED}`
+      }
+
+      return {
+        completedSteps,
+        activeStepIndex,
+        allDone: activeStepIndex === null,
+        targetTestId,
+        wiringReadyForPulse,
+        pulseCableId: loop?.id ?? null,
+        pulseFromJack: WRITER_REJECTED,
       }
     }
   }
@@ -761,10 +845,10 @@ export function applyWalkthroughStepAutofill(
         const s1 = `utility:${joinUtil.id}.in.slot:${slotInfo.slot1}`
         let cur = draft
         let lastCableId: string | null = null
-        if (slotInfo.artifactCable === undefined) {
+        if (slotInfo.submittedCable === undefined) {
           const target = slotInfo.approvedCable?.toJack === s0 ? s1 : s0
           const res = appendCable(cur, {
-            fromJack: 'group:builders.out.artifact_published',
+            fromJack: BUILDERS_SUBMITTED,
             toJack: target,
             wake: 'NOW',
             excludeActor: false,
@@ -774,7 +858,7 @@ export function applyWalkthroughStepAutofill(
         }
         const refreshed = findWiredJoinSlotCables(cur.cables, joinUtil)
         if (refreshed.approvedCable === undefined) {
-          const target = refreshed.artifactCable?.toJack === s0 ? s1 : s0
+          const target = refreshed.submittedCable?.toJack === s0 ? s1 : s0
           const res = appendCable(cur, {
             fromJack: 'domain:verifier.out.verdict_approved',
             toJack: target,
@@ -805,6 +889,32 @@ export function applyWalkthroughStepAutofill(
         selectedCableId: res.cableId,
         closePopover: true,
         triggerPulse: { kind: 'cable', cableId: res.cableId },
+      }
+    }
+
+    case 'track-verdict-loop': {
+      if (progress.activeStepIndex === 0) {
+        return { nextDraft: null, expandStripKey: 'keepers', closePopover: true }
+      }
+      if (progress.activeStepIndex === 1) {
+        // The writer is the actor of its own verdict, so leaving it out of the wake would wake no one.
+        const { nextDraft, cableId } = appendCable(draft, {
+          fromJack: WRITER_REJECTED,
+          toJack: WRITER_INBOX,
+          wake: 'NOW',
+          excludeActor: false,
+        })
+        return {
+          nextDraft,
+          armedOutJack: null,
+          selectedCableId: cableId,
+          expandStripKey: 'keepers',
+          closePopover: true,
+        }
+      }
+      return {
+        nextDraft: null,
+        triggerPulse: { kind: 'jack', fromJack: WRITER_REJECTED },
       }
     }
   }

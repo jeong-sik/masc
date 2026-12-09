@@ -1,0 +1,15 @@
+[patch]
+name = "글이 통과할 때까지 · 반려되면 writer 다시 깨우기"
+description = "A rejected verdict wakes the writer again until the Task verifier approves"
+enabled = false
+operator_authority = false
+archetype = "solo"
+cover = "publishing-house"
+
+[[cables]]
+id = "c-rejected-to-writer"
+from = "keeper:writer.out.verdict_rejected"
+to = "keeper:writer.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false

@@ -90,13 +90,28 @@ type scan =
   ; skipping : bool (** The first row is the one read before. *)
   }
 
-(* The rows of [path] that start inside [range], each as [entry] makes it,
-   and the part of the range the file does not hold. After an item, the scan
-   starts at that item's row and finds where the next row starts by its line
-   break; that row is not decoded. A range that does not start a row of the
-   file is not held at all. A read whose budget is spent says nothing about
-   the rows after: the next read reads them. *)
-let byte_rows path (range : Unit.range) start ~budget ~entry ~lacking =
+(* What a row is to a read of a byte range: past the range, the row an
+   earlier read ended on (its next row's start, not decoded again), or a
+   decoded row with the offsets it spans. *)
+type 'decoded byte_row =
+  | Past_range
+  | Read_before of int
+  | Row of
+      { at : int
+      ; next : int
+      ; decoded : 'decoded
+      }
+
+(* The rows of [path] that start inside [range], each as [entry] makes it of
+   what [decode] made of it, and the part of the range the file does not
+   hold. After an item, the scan starts at that item's row and finds where
+   the next row starts by its line break; that row is not decoded. A range
+   that does not start a row of the file is not held at all. A read whose
+   budget is spent says nothing about the rows after: the next read reads
+   them. The scan decodes the rows ({!Private_jsonl_scan}); a row's offset
+   alone says whether it is decoded, so rows past the range and the row read
+   before are not. [entry] runs on the caller. *)
+let byte_rows path (range : Unit.range) start ~budget ~decode ~entry ~lacking =
   let first =
     match start with
     | Passed -> None
@@ -116,19 +131,26 @@ let byte_rows path (range : Unit.range) start ~budget ~entry ~lacking =
       in
       Ok { entries = List.rev found @ lacking; budget = left }
     in
+    let decode_row ~at row =
+      if at >= range.until
+      then Past_range
+      else (
+        let next = at + String.length row + 1 in
+        if skipping && at = from then Read_before next else Row { at; next; decoded = decode ~at row })
+    in
     (match
-       Scan.fold_from path ~from ~rows_per_read ~init:{ found = []; left = budget; reached = from; skipping }
-         ~f:(fun scan ~at row ->
-           if at >= range.until then Scan.Stop scan
-           else (
-             let reached = at + String.length row + 1 in
-             if scan.skipping then Scan.Continue { scan with reached; skipping = false }
-             else (
-               match entry ~at row with
-               | None -> Scan.Continue { scan with reached; skipping = false }
-               | Some one ->
-                 let scan = { found = one :: scan.found; left = counted scan.left one; reached; skipping = false } in
-                 if spent scan.left then Scan.Stop scan else Scan.Continue scan)))
+       Scan.fold_from_decoded path ~from ~rows_per_read ~decode:decode_row
+         ~init:{ found = []; left = budget; reached = from; skipping }
+         ~f:(fun scan row ->
+           match row with
+           | Past_range -> Scan.Stop scan
+           | Read_before reached -> Scan.Continue { scan with reached; skipping = false }
+           | Row { at; next = reached; decoded } ->
+             (match entry ~at decoded with
+              | None -> Scan.Continue { scan with reached; skipping = false }
+              | Some one ->
+                let scan = { found = one :: scan.found; left = counted scan.left one; reached; skipping = false } in
+                if spent scan.left then Scan.Stop scan else Scan.Continue scan))
      with
      | Ok (Stopped scan | Reached_end scan) -> ended scan
      | Error (Not_a_row_start { from = (_ : int); length = (_ : int) }) ->
@@ -137,8 +159,8 @@ let byte_rows path (range : Unit.range) start ~budget ~entry ~lacking =
 ;;
 
 let official_rows path file store range start ~budget =
-  let entry ~at row =
-    match Keeper_turn_fragments.decode_line row with
+  let entry ~at decoded =
+    match decoded with
     | Ok line -> Some (Item ({ store; at }, Read_unit.Fragment { file; line }))
     | Error (_ : Keeper_turn_fragments.read_error) -> (
       match (file : Keeper_turn_fragments.file) with
@@ -150,13 +172,15 @@ let official_rows path file store range start ~budget =
     | Main -> History_bytes range
     | Internal -> Internal_bytes range
   in
-  byte_rows path range start ~budget ~entry ~lacking
+  byte_rows path range start ~budget
+    ~decode:(fun ~at:(_ : int) row -> Keeper_turn_fragments.decode_line row)
+    ~entry ~lacking
 ;;
 
 let chat_rows ~keep path range start ~budget =
   byte_rows path range start ~budget
-    ~entry:(fun ~at row ->
-      let parsed = Keeper_chat_store_line_decode.parse_line_decoded ~file_path:path row in
+    ~decode:(fun ~at:(_ : int) row -> Keeper_chat_store_line_decode.parse_line_decoded ~file_path:path row)
+    ~entry:(fun ~at parsed ->
       if keep parsed then Some (Item ({ store = Chat; at }, Read_unit.Chat_row parsed)) else None)
     ~lacking:(fun range -> Unit.Chat_bytes range)
 ;;
@@ -176,7 +200,10 @@ let external_entry ~row text =
 ;;
 
 (* The external store is counted in rows from its first, so its rows are
-   found by counting from there. *)
+   found by counting from there. A row's place in that count is not its
+   byte offset, so the scan cannot tell a row before the range from one in
+   it: it hands the rows over undecoded, and the rows in the range decode
+   here. *)
 let external_rows path (range : Unit.range) start ~budget =
   let range =
     match start with
@@ -187,8 +214,9 @@ let external_rows path (range : Unit.range) start ~budget =
   if is_empty range then Ok (nothing budget)
   else (
     match
-      Scan.fold_from path ~from:0 ~rows_per_read ~init:(0, [], budget)
-        ~f:(fun (count, found, left) ~at:(_ : int) text ->
+      Scan.fold_from_decoded path ~from:0 ~rows_per_read ~decode:(fun ~at:(_ : int) text -> text)
+        ~init:(0, [], budget)
+        ~f:(fun (count, found, left) text ->
           if count >= range.until then Scan.Stop (count, found, left)
           else if count < range.from then Scan.Continue (count + 1, found, left)
           else (

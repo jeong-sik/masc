@@ -304,8 +304,10 @@ let scan_row ~requested ~snapshot_sha256 ~snapshot_revision scan row =
 
 let read_log_line path offset =
   match
-    Private_jsonl_scan.fold_from path ~from:offset ~rows_per_read:1 ~init:()
-      ~f:(fun () ~at:_ raw -> Private_jsonl_scan.Stop (decode Keeper_turn_log_codec.of_json raw))
+    Private_jsonl_scan.fold_from_decoded path ~from:offset ~rows_per_read:1
+      ~decode:(fun ~at:_ raw -> decode Keeper_turn_log_codec.of_json raw)
+      ~init:()
+      ~f:(fun () line -> Private_jsonl_scan.Stop line)
   with
   | Ok (Stopped line) -> line
   | Ok (Reached_end ()) | Error _ -> None

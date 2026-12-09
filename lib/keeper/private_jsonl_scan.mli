@@ -1,10 +1,21 @@
 (** Every complete row of a private JSONL store, from the first or from a
-    given row.
+    given row, decoded.
 
     The file is read a window of rows at a time, each under the store's
     lock ({!Fs_compat.read_private_jsonl_window_locked_result}). Rows
     appended while the scan runs are seen, and nothing is held between
-    windows. Bytes after the last line break are not a row. *)
+    windows. Bytes after the last line break are not a row.
+
+    The reader hands a [decode] for one row, with the byte offset it starts
+    at, and folds what it returns. The scan decodes the rows in chunks: a
+    chunk of at most {!inline_chunk_bytes} where the scan runs, a larger one
+    in one job of the CPU pool ({!Domain_pool_ref.submit_cpu_or_inline}), so
+    a fiber of the main domain waits instead of holding its domain (#57923).
+    The first chunk is {!inline_chunk_bytes}; each next one doubles, up to
+    {!max_chunk_bytes}. A chunk is decoded whole, so [f] stopping inside it
+    wastes at most that chunk. [decode] may run on another domain: it must
+    not use Eio or domain-local state, and shared state it touches must be
+    safe across domains. *)
 
 type error =
   | Read_failed of
@@ -17,15 +28,18 @@ type error =
 
 val error_to_string : error -> string
 
-(** [f] gets each row without its line break, with the byte offset it starts
-    at. [rows_per_read] is how many rows one locked read takes. No file is
-    no row. A file that goes away after the first read is [Moved], not a
-    scan that ended. *)
-val fold
+val inline_chunk_bytes : int
+val max_chunk_bytes : int
+
+(** [f] gets [decode ~at row] for each row, in order. [rows_per_read] is how
+    many rows one locked read takes. No file is no row. A file that goes
+    away after the first read is [Moved], not a scan that ended. *)
+val fold_decoded
   :  string
   -> rows_per_read:int
+  -> decode:(at:int -> string -> 'row)
   -> init:'acc
-  -> f:('acc -> at:int -> string -> 'acc)
+  -> f:('acc -> 'row -> 'acc)
   -> ('acc, error) result
 
 (** What [f] says after a row: read on, or stop with a value. *)
@@ -45,45 +59,10 @@ type from_error =
   (** [from] is past the last row, or not just after a line break. *)
   | Scan_failed of error
 
-(** As {!fold}, from the row that starts at [from] until [f] stops. A reader
+(** As {!fold_decoded}, from the row that starts at [from] until [f] stops. A reader
     that saved where it stopped starts there: the rows before [from] are not
     read. No file is no row when [from] is 0. Raises [Invalid_argument] for
     a negative [from], as the window reader does. *)
-val fold_from
-  :  string
-  -> from:int
-  -> rows_per_read:int
-  -> init:'acc
-  -> f:('acc -> at:int -> string -> ('acc, 'stop) step)
-  -> (('acc, 'stop) folded, from_error) result
-
-(** {2 Decoding rows}
-
-    A reader whose rows cost CPU to decode hands the scan a [decode] for one
-    row and folds what it returns. The scan decodes the rows in chunks: a
-    chunk of at most {!inline_chunk_bytes} where the scan runs, a larger one
-    in one job of the CPU pool ({!Domain_pool_ref.submit_cpu_or_inline}), so
-    a fiber of the main domain waits instead of holding its domain. The
-    first chunk is {!inline_chunk_bytes}; each next one doubles, up to
-    {!max_chunk_bytes}. A chunk is decoded whole, so [f] stopping inside it
-    wastes at most that chunk. [decode] may run on another domain: it must
-    not use Eio or domain-local state, and shared state it touches must be
-    safe across domains. *)
-
-val inline_chunk_bytes : int
-val max_chunk_bytes : int
-
-(** As {!fold}, folding [decode ~at row] for each row. *)
-val fold_decoded
-  :  string
-  -> rows_per_read:int
-  -> decode:(at:int -> string -> 'row)
-  -> init:'acc
-  -> f:('acc -> 'row -> 'acc)
-  -> ('acc, error) result
-
-(** As {!fold_from}, folding [decode ~at row] for each row until [f]
-    stops. *)
 val fold_from_decoded
   :  string
   -> from:int

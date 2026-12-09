@@ -345,20 +345,28 @@ let find_observed_version ~keepers_dir ~keeper_id ~retrieval_id ~memory_id =
            | _ -> false)
          fields
   in
-  let scan found ~at:_ row : (_, receipt_lookup_error) Private_jsonl_scan.step =
+  (* A blank row is [None]; any other row is its JSON or why it is not JSON. *)
+  let decode ~at:_ row =
     if not (non_blank row)
-    then Continue found
+    then None
     else
-      match Yojson.Safe.from_string row with
-      | `Assoc fields as json when matches fields ->
-        (match event_of_json json, found with
-         | Error error, _ -> Stop (Malformed_receipt (Malformed error))
-         | Ok event, None -> Continue (Some event)
-         | Ok _, Some _ -> Stop Duplicate_receipt)
-      | _ -> Continue found
-      | exception Yojson.Json_error reason -> Stop (Malformed_receipt (Not_json reason))
+      Some
+        (match Yojson.Safe.from_string row with
+         | json -> Ok json
+         | exception Yojson.Json_error reason -> Error reason)
   in
-  match Private_jsonl_scan.fold_from path ~from:0 ~rows_per_read:256 ~init:None ~f:scan with
+  let scan found row : (_, receipt_lookup_error) Private_jsonl_scan.step =
+    match row with
+    | None -> Continue found
+    | Some (Error reason) -> Stop (Malformed_receipt (Not_json reason))
+    | Some (Ok (`Assoc fields as json)) when matches fields ->
+      (match event_of_json json, found with
+       | Error error, _ -> Stop (Malformed_receipt (Malformed error))
+       | Ok event, None -> Continue (Some event)
+       | Ok _, Some _ -> Stop Duplicate_receipt)
+    | Some (Ok _) -> Continue found
+  in
+  match Private_jsonl_scan.fold_from_decoded path ~from:0 ~rows_per_read:256 ~decode ~init:None ~f:scan with
   | Error error -> Error (Receipt_scan_failed error)
   | Ok (Reached_end found) -> Ok found
   | Ok (Stopped error) -> Error error

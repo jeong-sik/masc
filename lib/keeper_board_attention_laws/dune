@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for Board attention candidate and partition
+;; lifecycles (proofs/board_attention/BoardAttentionLaws.v).
+
+(library
+ (name masc_keeper_board_attention_laws)
+ (public_name masc.keeper_board_attention_laws)
+ (wrapped false))

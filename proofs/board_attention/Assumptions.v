@@ -1,0 +1,26 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascBoardAttention Require Import BoardAttentionLaws.
+
+Print Assumptions candidate_consumed_judged_never_writes.
+Print Assumptions candidate_consumed_failed_never_writes.
+Print Assumptions record_judgment_writes_only_from_pending.
+Print Assumptions record_failure_writes_only_from_pending.
+Print Assumptions consume_judged_writes_only_from_judged.
+Print Assumptions consume_failed_writes_only_from_judgment_failed.
+Print Assumptions judged_family_actions_reject_failed_family.
+Print Assumptions failed_family_actions_reject_judged_family.
+Print Assumptions pending_records_both_ways.
+Print Assumptions candidate_enumerations_complete_and_nodup.
+Print Assumptions partition_settled_absorbing.
+Print Assumptions partition_blocked_absorbing.
+Print Assumptions partition_completed_only_settles.
+Print Assumptions partition_failed_only_settles.
+Print Assumptions partition_ready_only_claims_unbound.
+Print Assumptions partition_running_never_settles.
+Print Assumptions progress_unbound_never_stays_unbound.
+Print Assumptions progress_bound_never_rebinds_bound.
+Print Assumptions progress_bound_or_advancing_never_forgets.
+Print Assumptions progress_advancing_to_bound_is_slot_equality.
+Print Assumptions partition_enumerations_complete_and_nodup.

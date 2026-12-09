@@ -72,6 +72,7 @@ SUITES=(
   "proofs/tool_dispatch|MascToolDispatch|ToolDispatchLaws.v|tool_dispatch_laws|lib/tool_dispatch_laws|15"
   "proofs/runtime_concurrency|MascRuntimeConcurrency|RuntimeConcurrencyLaws.v|runtime_concurrency_laws|lib/runtime_concurrency_laws|22"
   "proofs/keeper_scheduling|MascKeeperScheduling|KeeperSchedulingLaws.v|keeper_scheduling_laws|lib/keeper_scheduling_laws|24"
+  "proofs/board_attention|MascBoardAttention|BoardAttentionLaws.v|keeper_board_attention_laws|lib/keeper_board_attention_laws|21"
 )
 
 WORK="$(mktemp -d)"

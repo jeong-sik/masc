@@ -1,0 +1,56 @@
+
+type wake_mode =
+| Wake_now
+| Wake_at_tick
+| Wake_carry
+
+val all_wake_modes : wake_mode list
+
+type target_kind =
+| Turn_bearing
+| Turnless
+
+val all_target_kinds : target_kind list
+
+type hold =
+| No_hold
+| Held_same of bool
+| Held_other
+
+val all_holds : hold list
+
+type decision =
+| Deliver
+| Coalesce
+| Block_announce
+| Block_quiet
+
+val all_decisions : decision list
+
+type hold_update =
+| Store_new_value
+| Keep_hold
+| Mark_announced
+
+val all_hold_updates : hold_update list
+
+type content_seen =
+| Content_unseen
+| Content_same
+| Content_changed
+
+val all_content_seen : content_seen list
+
+type progress_step =
+| Count_progress
+| Skip_progress
+
+val all_progress_steps : progress_step list
+
+val decide : wake_mode -> target_kind -> bool -> hold -> decision
+
+val hold_update_of : decision -> hold_update
+
+val pending_after : wake_mode -> target_kind -> decision -> bool -> bool
+
+val progress_of : content_seen -> progress_step

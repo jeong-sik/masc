@@ -159,6 +159,16 @@ val http_protocol_version : http_protocol -> string
 (** The HTTP version a protocol carries, spelled as OpenTelemetry's
     [network.protocol.version]: ["1.1"] or ["2"]. *)
 
+type listener_mode =
+  | Mode_h1
+  | Mode_h2
+  | Mode_auto
+  | Mode_tls
+
+val listener_mode_to_string : listener_mode -> string
+(** The label a listener mode carries in metrics and log lines: ["h1"],
+    ["h2"], ["auto"], or ["tls"]. *)
+
 type http_rate_limit_scope =
   | Client_ip
   | Agent
@@ -177,28 +187,27 @@ val record_http_rate_limit_response
   -> scope:http_rate_limit_scope
   -> unit
 
-(** Marks the primary HTTP accept loop as listening.  [mode] is one of
-    ["h1"], ["h2"], or ["auto"]. *)
-val record_http_listener_started : mode:string -> unit
+(** Marks the primary HTTP accept loop as listening. *)
+val record_http_listener_started : mode:listener_mode -> unit
 
 (** Marks the primary HTTP accept loop as stopped during shutdown. *)
-val record_http_listener_stopped : mode:string -> unit
+val record_http_listener_stopped : mode:listener_mode -> unit
 
 (** Records one accepted TCP connection and increments the active
     connection gauge. *)
-val record_http_accept : mode:string -> unit
+val record_http_accept : mode:listener_mode -> unit
 
 (** Records release of one accepted TCP connection. *)
-val record_http_connection_closed : mode:string -> unit
+val record_http_connection_closed : mode:listener_mode -> unit
 
 (** Records an accept-loop error without using the error text as a
     metric label. *)
-val record_http_accept_error : mode:string -> error:string -> unit
+val record_http_accept_error : mode:listener_mode -> error:string -> unit
 
 (** Records the wall-clock time [Eio.Net.accept] took for a single
     connection.  Observes into [masc_http_accept_latency_seconds]
     histogram (self-registered on first call). *)
-val record_http_accept_latency : mode:string -> float -> unit
+val record_http_accept_latency : mode:listener_mode -> float -> unit
 
 (** Snapshot of primary HTTP accept-loop status and writer-accepted HTTP 429
     counters for [/health] and dashboard transport health. *)

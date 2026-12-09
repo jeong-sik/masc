@@ -139,8 +139,8 @@ let test_http_listener_state_json () =
   let errors_before =
     Otel_metric_store.metric_total Otel_metric_store.metric_http_accept_errors
   in
-  TM.record_http_listener_started ~mode:"auto";
-  TM.record_http_accept ~mode:"auto";
+  TM.record_http_listener_started ~mode:TM.Mode_auto;
+  TM.record_http_accept ~mode:TM.Mode_auto;
   let accepted = TM.http_listener_json () in
   check_assoc_keys
     "http listener exact keys"
@@ -169,7 +169,7 @@ let test_http_listener_state_json () =
     (match accepted |> U.member "last_accept_age_seconds" with
     | `Float _ | `Int _ -> true
     | _ -> false);
-  TM.record_http_accept_error ~mode:"auto" ~error:"accept failed";
+  TM.record_http_accept_error ~mode:TM.Mode_auto ~error:"accept failed";
   let errored = TM.http_listener_json () in
   check string "http listener accept error status" "accept_error"
     (errored |> U.member "status" |> U.to_string);
@@ -178,8 +178,8 @@ let test_http_listener_state_json () =
   check bool "http listener accept error total advanced" true
     (float_of_int (errored |> U.member "accept_errors_total" |> U.to_int)
      >= errors_before +. 1.0);
-  TM.record_http_connection_closed ~mode:"auto";
-  TM.record_http_listener_stopped ~mode:"auto";
+  TM.record_http_connection_closed ~mode:TM.Mode_auto;
+  TM.record_http_listener_stopped ~mode:TM.Mode_auto;
   let stopped = TM.http_listener_json () in
   check string "http listener stopped" "stopped"
     (stopped |> U.member "status" |> U.to_string);
@@ -522,32 +522,32 @@ let test_source_lifecycle_and_mirror_boundary () =
   let remove = TM.subscribe_source_changed (fun () ->
     received := TM.http_listener_json () :: !received) in
   Fun.protect ~finally:remove (fun () ->
-    TM.record_http_listener_started ~mode:"h1";
+    TM.record_http_listener_started ~mode:TM.Mode_h1;
     check string "committed listener state precedes the notification" "listening"
       (List.hd !received |> U.member "status" |> U.to_string);
     (* Ends any accept error an earlier case left on this process's listener. *)
-    TM.record_http_accept ~mode:"h1";
+    TM.record_http_accept ~mode:TM.Mode_h1;
     let before = List.length !received in
     let accepted () = TM.http_listener_json () |> U.member "accepted_total" |> U.to_int in
     let accepted_before = accepted () in
-    TM.record_http_accept ~mode:"h1";
+    TM.record_http_accept ~mode:TM.Mode_h1;
     check int "a connection on a listening listener is a count, not a source" before
       (List.length !received);
     check int "the next read sees the acceptance" (accepted_before + 1) (accepted ());
-    TM.record_http_accept_error ~mode:"h1" ~error:"accept failed";
+    TM.record_http_accept_error ~mode:TM.Mode_h1 ~error:"accept failed";
     check int "the listener leaving its listening state is a source" (before + 1)
       (List.length !received);
     check string "the notification sees the committed accept error" "accept_error"
       (List.hd !received |> U.member "status" |> U.to_string);
-    TM.record_http_accept_error ~mode:"h1" ~error:"accept failed";
+    TM.record_http_accept_error ~mode:TM.Mode_h1 ~error:"accept failed";
     check int "the same accept error again is a count, not a source" (before + 1)
       (List.length !received);
-    TM.record_http_accept ~mode:"h1";
+    TM.record_http_accept ~mode:TM.Mode_h1;
     check int "the acceptance that ends the error state is a source" (before + 2)
       (List.length !received);
-    TM.record_http_connection_closed ~mode:"h1";
-    TM.record_http_connection_closed ~mode:"h1";
-    TM.record_http_connection_closed ~mode:"h1";
+    TM.record_http_connection_closed ~mode:TM.Mode_h1;
+    TM.record_http_connection_closed ~mode:TM.Mode_h1;
+    TM.record_http_connection_closed ~mode:TM.Mode_h1;
     TM.inc_mcp_auth_reject ~endpoint:"/mcp" ~reason:"invalid_token";
     check int "closed connections and authentication rejects are counts, not sources"
       (before + 2) (List.length !received);

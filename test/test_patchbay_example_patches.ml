@@ -64,6 +64,13 @@ let is_event_source (addr : FC.module_addr) =
   | FC.Mod_candle ->
       true
 
+(* [stalled] is raised by the engine when a delivery makes no progress
+   ([Patchbay_engine.route_envelope ~stalled_only]), not by a producer, so the
+   producer table has no entry for it either. *)
+let rung_by_the_engine (jack : FC.out_jack) =
+  (not (is_event_source jack.FC.owner))
+  || FC.equal_out_port jack.FC.port FC.Out_stalled
+
 let test_every_cable_starts_from_a_jack_something_rings () =
   let silent =
     List.concat_map
@@ -72,7 +79,7 @@ let test_every_cable_starts_from_a_jack_something_rings () =
         List.filter_map
           (fun (cable : Patchbay_signal.cable) ->
             if
-              (not (is_event_source cable.from_jack.FC.owner))
+              rung_by_the_engine cable.from_jack
               || Patchbay_producer.produces cable.from_jack
             then None
             else

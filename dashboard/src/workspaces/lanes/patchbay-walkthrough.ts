@@ -28,7 +28,6 @@ export type WalkthroughTrackId =
   | 'track-basic-handoff'
   | 'track-tools-tapout'
   | 'track-logic-join'
-  | 'track-verdict-loop'
 
 export interface WalkthroughStep {
   readonly id: string
@@ -163,7 +162,7 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
       name: '장애 구조 그룹',
       role: '실패 즉시 대응',
       description: '실패 즉시 대응',
-      instructions: '도구 실행 실패 신호를 받으면 원인을 진단하고 복구합니다',
+      instructions: '실패한 도구 실행의 원인을 진단하고 복구합니다',
       templateKeepers: ['ops-han'],
     },
     {
@@ -242,7 +241,7 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
       name: '배포 그룹',
       role: '합류 후 배포',
       description: '합류 후 배포',
-      instructions: '산출물과 검증 승인이 모두 모이면 배포를 진행합니다',
+      instructions: '제출된 작업이 승인되면 배포를 진행합니다',
       templateKeepers: ['rel-tae'],
     },
   ],
@@ -269,61 +268,10 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
   ],
 }
 
-/** Course 4's loop: the writer's rejected verdict wakes the writer again. */
-const WRITER_REJECTED = 'keeper:writer.out.verdict_rejected'
-const WRITER_INBOX = 'keeper:writer.in.inbox'
-
-const VERDICT_LOOP_TRACK: WalkthroughTrack = {
-  id: 'track-verdict-loop',
-  code: '04',
-  title: '코스 4 · 글이 통과할 때까지',
-  shortLabel: '글이 통과할 때까지',
-  durationLabel: '약 2분 · 3단계',
-  summary:
-    'writer 가 쓴 릴리스 노트 한 문단을 Task 검증기(LLM)가 두 기준으로 판정합니다. 처음 보는 사람이 무엇이 바뀌었는지 아는지, 과장 표현이 없는지입니다. 반려되면 writer 를 다시 깨워 고치게 하고, 통과하면 케이블이 울리지 않아 고리가 닫힙니다.',
-  archetype: 'solo',
-  cover: 'publishing-house',
-  patchId: 'walkthrough-verdict-loop',
-  patchName: '연습 · 글이 통과할 때까지',
-  patchDescription: 'A rejected verdict wakes the writer again until the Task verifier approves',
-  groups: [
-    {
-      id: 'writers',
-      name: '글쓰기 그룹',
-      role: '연습용 글쓴이',
-      description: '연습용 글쓴이',
-      instructions: '릴리스 노트 한 문단을 쓰고 검증에 제출합니다',
-      templateKeepers: ['writer'],
-    },
-  ],
-  sandboxTools: [],
-  steps: [
-    {
-      id: 'expand-keepers',
-      title: 'writer 의 포트 펼치기',
-      instruction: '「개인 키퍼」카드의 +포트 펼치기 버튼을 누르세요. writer 의 반려(↑) 잭이 보입니다.',
-      rationale: '판정은 그 Task 를 맡아 제출한 Keeper 에게 돌아갑니다. writer 가 제출한 글이 반려되면 writer 의 반려 잭이 울립니다. writer 는 연습용 「글쓰기 그룹」에 들어 있지만, 케이블은 그룹이 아니라 writer 에게 바로 꽂습니다.',
-    },
-    {
-      id: 'wire-verdict-loop',
-      title: '반려 → writer 받은함',
-      instruction: 'writer 반려(↑) 잭을 끌어 writer 받은함(↓) 잭에 놓으세요. 전달 시점은 즉시(now)로 둡니다.',
-      rationale: '반려되면 writer 가 바로 깨어납니다. 깨움에는 그 판정의 검증 id 를 가리키는 포인터가 실리고, writer 는 그 id 로 반려 이유를 읽어 글을 고친 뒤 다시 제출합니다. 통과하면 이 케이블은 울리지 않아 고리가 닫힙니다.',
-    },
-    {
-      id: 'pulse-verdict-loop',
-      title: '신호 흘려보기',
-      instruction: '「신호 흘려보기」를 누르거나 writer 반려(↑) 잭을 Shift+클릭하세요.',
-      rationale: '브레이크(stalled)는 같은 신호가 되풀이될 때 멈춥니다. 판정은 매번 새 기록이라, 같은 글이 다시 반려되어도 브레이크가 멈추지 않습니다. 그래서 이 고리는 끝나지 않을 수 있습니다. 이 패치에는 횟수 한도가 없습니다.',
-    },
-  ],
-}
-
 export const PATCHBAY_WALKTHROUGH_TRACKS: readonly WalkthroughTrack[] = [
   BASIC_HANDOFF_TRACK,
   TOOLS_TAPOUT_TRACK,
   LOGIC_JOIN_TRACK,
-  VERDICT_LOOP_TRACK,
 ]
 
 export function findWalkthroughTrack(id: string): WalkthroughTrack | null {
@@ -682,37 +630,6 @@ export function evaluateWalkthroughProgress(
         pulseFromJack: BUILDERS_SUBMITTED,
       }
     }
-
-    case 'track-verdict-loop': {
-      const loop = findCable(cables, WRITER_REJECTED, WRITER_INBOX)
-      const s1 = input.expandedStrips.has('keepers') || input.armedOutJack === WRITER_REJECTED || loop !== undefined
-      const s2 = loop !== undefined && loop.wake === 'NOW'
-      const wiringReadyForPulse = s2
-      const s3 = wiringReadyForPulse && input.pulsedAfterWiring
-
-      const completedSteps = [s1, s2, s3] as const
-      const activeIdx = completedSteps.findIndex((done) => !done)
-      const activeStepIndex = activeIdx === -1 ? null : activeIdx
-
-      let targetTestId: string | null = null
-      if (activeStepIndex === 0) {
-        targetTestId = 'pb-expand-keepers'
-      } else if (activeStepIndex === 1) {
-        targetTestId = input.armedOutJack === WRITER_REJECTED ? `pb-jack-${WRITER_INBOX}` : `pb-jack-${WRITER_REJECTED}`
-      } else if (activeStepIndex === 2) {
-        targetTestId = input.selectedCableId !== null ? 'pb-cable-pulse' : `pb-jack-${WRITER_REJECTED}`
-      }
-
-      return {
-        completedSteps,
-        activeStepIndex,
-        allDone: activeStepIndex === null,
-        targetTestId,
-        wiringReadyForPulse,
-        pulseCableId: loop?.id ?? null,
-        pulseFromJack: WRITER_REJECTED,
-      }
-    }
   }
 }
 
@@ -890,31 +807,6 @@ export function applyWalkthroughStepAutofill(
         selectedCableId: res.cableId,
         closePopover: true,
         triggerPulse: { kind: 'cable', cableId: res.cableId },
-      }
-    }
-
-    case 'track-verdict-loop': {
-      if (progress.activeStepIndex === 0) {
-        return { nextDraft: null, expandStripKey: 'keepers', closePopover: true }
-      }
-      if (progress.activeStepIndex === 1) {
-        const { nextDraft, cableId } = appendCable(draft, {
-          fromJack: WRITER_REJECTED,
-          toJack: WRITER_INBOX,
-          wake: 'NOW',
-          excludeActor: false,
-        })
-        return {
-          nextDraft,
-          armedOutJack: null,
-          selectedCableId: cableId,
-          expandStripKey: 'keepers',
-          closePopover: true,
-        }
-      }
-      return {
-        nextDraft: null,
-        triggerPulse: { kind: 'jack', fromJack: WRITER_REJECTED },
       }
     }
   }

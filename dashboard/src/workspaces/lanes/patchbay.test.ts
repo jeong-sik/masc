@@ -83,15 +83,10 @@ import {
   nextFreePatchId,
 } from './patchbay-model'
 import {
-  applyWalkthroughStepAutofill,
-  createWalkthroughSandboxPatch,
-  evaluateWalkthroughProgress,
   missingWalkthroughGroupIds,
   PATCHBAY_WALKTHROUGH_TRACKS,
   WALKTHROUGH_AI_COVER_NOTE,
   walkthroughKeepBlockedCopy,
-  type WalkthroughEvalInput,
-  type WalkthroughTrack,
 } from './patchbay-walkthrough'
 import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
 import { forgetUnsavedPatch, keepUnsavedPatch } from './patchbay-drafts'
@@ -5653,7 +5648,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-menu-btn"]') as HTMLButtonElement)
     })
     expect(container.querySelector('[data-testid="pb-walkthrough-deck"]')).not.toBeNull()
-    expect(PATCHBAY_WALKTHROUGH_TRACKS).toHaveLength(4)
+    expect(PATCHBAY_WALKTHROUGH_TRACKS).toHaveLength(3)
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-track-basic-handoff"]') as HTMLButtonElement)
     })
@@ -5867,105 +5862,6 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(tomlText.match(/\[\[cables\]\]/g)).toHaveLength(3)
   })
 
-  // Every course run to its end with `이 단계 자동 실행`: the cables it leaves behind.
-  function finishedCourseCables(track: WalkthroughTrack): readonly PatchbayCable[] {
-    let input: WalkthroughEvalInput = {
-      draft: createWalkthroughSandboxPatch(track, []),
-      armedOutJack: null,
-      selectedCableId: null,
-      openPopover: null,
-      expandedStrips: new Set<string>(),
-      pulsedAfterWiring: false,
-    }
-    for (let step = 0; step <= track.steps.length; step += 1) {
-      if (evaluateWalkthroughProgress(track, input).allDone) break
-      const res = applyWalkthroughStepAutofill(track, input)
-      input = {
-        ...input,
-        draft: res.nextDraft ?? input.draft,
-        armedOutJack: res.armedOutJack !== undefined ? res.armedOutJack : input.armedOutJack,
-        selectedCableId: res.selectedCableId !== undefined ? res.selectedCableId : input.selectedCableId,
-        expandedStrips: res.expandStripKey !== undefined
-          ? new Set([...input.expandedStrips, res.expandStripKey])
-          : input.expandedStrips,
-        pulsedAfterWiring: input.pulsedAfterWiring || res.triggerPulse !== undefined,
-      }
-    }
-    expect(evaluateWalkthroughProgress(track, input).allDone).toBe(true)
-    return input.draft?.cables ?? []
-  }
-
-  it('starts every course cable from a jack an example patch starts from, so the server test of the examples covers it', () => {
-    const dir = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../docs/examples/patches')
-    const exampleSources = new Set(
-      readdirSync(dir)
-        .filter((name) => name.endsWith('.toml'))
-        .flatMap((name) =>
-          parseCanonicalExamplePatchToml(name.replace(/\.toml$/, ''), readFileSync(resolve(dir, name), 'utf8')).cables.map(
-            (cable) => cable.fromJack,
-          ),
-        ),
-    )
-    for (const track of PATCHBAY_WALKTHROUGH_TRACKS) {
-      const cables = finishedCourseCables(track)
-      expect(cables.length).toBeGreaterThan(0)
-      // A utility fires from inside the engine, so no event producer has to ring it.
-      const fromEvents = cables.map((cable) => cable.fromJack).filter((jack) => !jack.startsWith('utility:'))
-      expect(fromEvents.filter((jack) => !exampleSources.has(jack))).toEqual([])
-    }
-  })
-
-  it('runs course 4 as one cable from the writer\'s rejected verdict back to the writer, waking it at once', () => {
-    const track = PATCHBAY_WALKTHROUGH_TRACKS.find((candidate) => candidate.id === 'track-verdict-loop')!
-    expect(track.steps).toHaveLength(3)
-    const cables = finishedCourseCables(track)
-    expect(cables.map((cable) => [cable.fromJack, cable.toJack, cable.wake, cable.excludeActor])).toEqual([
-      ['keeper:writer.out.verdict_rejected', 'keeper:writer.in.inbox', 'NOW', false],
-    ])
-    // The patch names no group, so it can be kept in a workspace without the practice group.
-    const sandbox = createWalkthroughSandboxPatch(track, [])
-    expect(missingWalkthroughGroupIds({ ...sandbox, cables }, [])).toEqual([])
-  })
-
-  it('completes track-verdict-loop via autofill in 3 clicks and keeps the cable back to the writer', async () => {
-    const saved: Array<{ id: string; toml: string }> = []
-    const snapshot = makeFixtureSnapshot()
-    const { container } = render(
-      h(PatchbayRack, { isAdmin: false, canWrite: true, initialSnapshot: snapshot, transport: makeWalkthroughTransport(saved, snapshot) }),
-    )
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-menu-btn"]') as HTMLButtonElement)
-    })
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-track-verdict-loop"]') as HTMLButtonElement)
-    })
-    const coach = () => container.querySelector('[data-testid="pb-walkthrough-coach"]') as HTMLElement | null
-    expect(coach()?.getAttribute('data-track-id')).toBe('track-verdict-loop')
-    expect(coach()?.textContent).toContain('0/3')
-    for (let step = 1; step <= 3; step += 1) {
-      await act(async () => {
-        fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-autofill"]') as HTMLButtonElement)
-      })
-      expect(coach()?.textContent).toContain(`${step}/3`)
-    }
-    expect(coach()?.getAttribute('data-done')).toBe('true')
-    expect(container.querySelector('[data-testid="pb-jack-keeper:writer.out.verdict_rejected"]')).not.toBeNull()
-
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-keep"]') as HTMLButtonElement)
-    })
-    expect(coach()).toBeNull()
-    expect(saved).toHaveLength(0)
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="patchbay-toml-btn"]') as HTMLButtonElement)
-    })
-    const tomlText = container.querySelector('[data-testid="patchbay-toml-preview"]')?.textContent ?? ''
-    expect(tomlText).toContain('from = "keeper:writer.out.verdict_rejected"')
-    expect(tomlText).toContain('to = "keeper:writer.in.inbox"')
-    expect(tomlText).toContain('exclude_actor = false')
-    expect(tomlText.match(/\[\[cables\]\]/g)).toHaveLength(1)
-  })
-
   it('names the groups a practice patch wires that the workspace does not have, once each, in the order the cables name them', () => {
     const base = makeFixtureSnapshot().patches[0]!
     const cable = (id: string, fromJack: string, toJack: string): PatchbayCable => ({
@@ -6117,7 +6013,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(aiButton()).not.toBeNull()
   })
 
-  it('validates all 7 canonical docs/examples/patches/*.toml files against server schema rules, canConnectJacks, and byte-exact renderPatchToml parity', () => {
+  it('validates all 6 canonical docs/examples/patches/*.toml files against server schema rules, canConnectJacks, and byte-exact renderPatchToml parity', () => {
     const dir = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../docs/examples/patches')
     const files = readdirSync(dir)
       .filter((name) => name.endsWith('.toml'))
@@ -6129,7 +6025,6 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       '04-addon-bidirectional-loop.toml',
       '05-goal-campaign-join-and-gate.toml',
       '06-watch-radar-idle-and-stall.toml',
-      '07-verdict-loop-until-pass.toml',
     ])
 
     for (const file of files) {

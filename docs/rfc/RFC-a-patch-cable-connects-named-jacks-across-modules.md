@@ -12,6 +12,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
 
 - 상태: **초안.** 2026-12-07 설계 인터뷰(`/grill-me`)에서 8개 핵심 결정과 6단계 롤아웃 순서를 운영자와 확정했고(#57807), 같은 날 후속 개정으로 **6종 모듈 우주(`Tool` 1급 `Tap Out` + 양방향 `Addon` 잭)** 와 **Signal-Flow Eurorack 패치베이 UI(Zero-Bloat Task/Goal 원칙)** 를 반영했다.
 - **2026-12-08 개정**: §6.2 Sample & Hold 를 깨울 때 한 번 보는 검사로 바꾸고 턴 끝 검사를 지운다. ref 가 없는 봉투는 사건 id 가 아니라 진척으로 견준다. 구성원 사건은 다시 내지 않고 주소 집합으로 그룹 잭에서 들린다(§5.3). 생산자가 없는 Artifacts 모듈과 `artifact_published` 포트를 지운다. 자세한 결정은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7 에 있다.
+- **2026-12-09 개정**: §6.2-2 의 carry 규칙을 턴 있는 대상으로 좁힌다. §6.2 의 깨움 판정은 Rocq 로 증명했다. 판정표와 증명한 것은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.14 에 있다.
 - 코드 좌표는 최초 초안 `origin/main` `0383298e759` 에서 읽었으며, 후속 개정 좌표(`config/tools/masc_lane_act.toml`, `schema.graphql`)는 `origin/main` `9c9361e79c6` 에서 확인했다.
 - 이 RFC 는 `RFC-keeper-group-is-a-config-file-that-names-its-goals.md` 의 D1~D5(단일 그룹 소속, `<config_root>/groups/<id>.toml`, Goal 무소유, 프롬프트 블록)와 D6 의 권한·삭제 가드(`CanAdmin`, 구성원 존재 시 409 거절)를 유지하면서, D6 의 API 전송 경로를 GraphQL 로 정렬하고 D7 의 「실행 순서·대기 없음」 및 §7 의 「그룹 사이의 메시지 경로」를 **모듈러 패치베이의 Group In/Out 잭과 폴리포닉 분배 계약**으로 개정한다. (Stage 1 에서는 기존 모듈과 충돌을 피하기 위해 `lib/types/keeper_group.ml(i)` 대신 독립 라이브러리 `lib/patchbay/keeper_group_config.ml(i)` 로 시작한다.)
 
@@ -342,7 +343,7 @@ type insert_decision =
    - 진척은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.5 의 넷이다. 내용이 같으면 두 번 세지 않는다.
 2. **막힘 알림은 저장 값마다 한 번이다.** 막혀서 `Patch_stalled` 를 내면 그 저장 값에 「알렸다」 표시를 한다.
    - 같은 저장 값에서 다시 막히면 `Patch_stalled` 를 또 내지 않는다. 그 케이블로 다음에 전하면 표시를 지운다.
-   - `wake = "carry"` 케이블은 막혀도 `Patch_stalled` 를 내지 않는다. carry 는 깨우지 않아서 고리를 돌리지 않는다.
+   - 턴 있는 대상으로 가는 `wake = "carry"` 케이블은 막혀도 `Patch_stalled` 를 내지 않는다. carry 는 깨우지 않아서 고리를 돌리지 않는다. 턴 없는 대상은 `wake` 를 보지 않고 3을 따른다.
    - 같은 케이블로 보낸 앞 깨우기가 아직 턴으로 돌지 않았으면 새 깨우기는 보내지 않는다. 예: `at_tick` 대기, 그룹 `dispatch_one` 대기열. 앞 깨우기가 돌 때 지금 상태를 읽기 때문이다. 이것은 막힘이 아니라서 `Patch_stalled` 를 내지 않고 저장 값도 그대로 둔다.
 3. **턴 없는 대상(`Mod_addon`, `Mod_fusion`)**: 비교 값은 `envelope_revision_digest` 다. 같은 값이 이미 그 케이블로 전해졌으면 막고 봉투 출처에서 `Patch_stalled` 를 낸다. 같은 리비전으로 Add-on 갱신·액션이나 심의를 두 번 돌리지 않는다.
 4. **`Patch_stalled` 격리 (`out.all` 제외)**: `Patch_stalled` 는 `out.stalled` 에만 매칭되고 `out.all` 에는 매칭되지 않는다. 다시 들어온 `Patch_stalled` 봉투는 `stalled_only = true`, `allow_stall_route = false` 로 라우팅한다. 그래서 stall 봉투가 재발화 순환의 동력이 되지 않는다.

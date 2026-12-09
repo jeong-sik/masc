@@ -13,7 +13,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-
 - 상태: **초안.** [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) 의 후속 확장 계약이다.
 - 기준 코드 좌표: 처음 초안은 `origin/main` `97525d0aa29` 에서 읽었다.
 - **2026-12-08 개정(§2.2, §7)**: 생산자가 없는 `Schedule`·`Connector`·`Artifact`·`Candle` 모듈과 ref kind 를 지우고, 사건이 들리는 주소 집합, Goal `out.executing`, 깨울 때 진척을 보는 Sample & Hold, 서버가 내는 패치 템플릿, Goal 판정 알림과 측정 사건을 정한다. 기준 좌표는 `origin/main` `b75b585eff3` 다.
-- **2026-12-09 개정(§7.12, §7.14)**: [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2 의 깨움 판정을 Rocq 로 증명하고, 엔진은 추출본을 부른다. 기준 좌표는 `origin/main` `ce019b5dcdd` 다.
+- **2026-12-09 개정(§7.12, §7.14)**: [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2 의 깨움 판정을 Rocq 로 증명한다. 엔진은 그 추출본을 부른다. 기준 좌표는 `origin/main` `ce019b5dcdd` 다.
 - 독립 구현 코어: `lib/patchbay_stage/` (`masc.patchbay_stage`: `Patchbay_first_class`, `Patchbay_bay_layout`) 는 순수 OCaml 코어다. 형제 Native Stack `#57829` (`lib/patchbay/`, `dashboard/src/workspaces/lanes/patchbay-*`)와 파일이 겹치지 않는다. 두 쪽 모두 2026-12-08 에 `main` 에 병합됐다(`#57825`~`#57828`, `#57868`).
 
 ## 0. 요약
@@ -568,7 +568,7 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 
 ### 7.14 증명
 
-[RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2 의 깨움 판정은 Rocq suite `patchbay_wake` 가 증명한다.
+[RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md)(아래 「케이블 RFC」) §6.2 의 깨움 판정은 Rocq suite `patchbay_wake` 가 증명한다.
 
 - 증명 원본은 `proofs/patchbay_wake/PatchbayWakeLaws.v` 다. `bash proofs/verify.sh` 가 `proofs/README.md` 의 다섯 관문으로 검사한다.
 - 추출본은 `lib/patchbay/patchbay_wake_laws.{ml,mli}` 다. 엔진은 `decide`·`hold_update_of`·`pending_after`·`progress_of` 를 부른다. 판정을 엔진 코드에 다시 쓰지 않는다.
@@ -579,7 +579,7 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 - `wake`: 케이블의 `now`·`at_tick`·`carry` 다.
 - 대상 종류: 턴 있는 대상(`Mod_keeper`·`Mod_group`)과 턴 없는 대상(`Mod_addon`·`Mod_fusion`)이다.
 - `pending`: 이 케이블로 보낸 앞 깨우기가 아직 턴을 시작하지 않았다는 표시다.
-- 저장 값: 이번 비교 값과 견준 결과다. 없거나, 같거나, 다르다. 같으면 알렸는지 표시도 본다.
+- 저장 값과 견준 결과: 저장 값이 없거나, 이번 비교 값과 같거나, 다르다. 같으면 알렸는지 표시도 본다.
 
 | 대상 | `wake` | `pending` | 저장 값 없음·다름 | 같음, 안 알림 | 같음, 알림 |
 |---|---|---|---|---|---|
@@ -588,16 +588,16 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 | 턴 있음 | `carry` | 보지 않음 | 전함 | 막고 조용히 | 막고 조용히 |
 | 턴 없음 | 보지 않음 | 보지 않음 | 전함 | 막고 알림 | 막고 조용히 |
 
-- 합침(`Coalesce`)은 보내지도 알리지도 않는다. 저장 값도 그대로 둔다(§6.2-2).
+- 합침(`Coalesce`)은 새 깨우기를 보내지 않고 막힘도 알리지 않는다. 저장 값도 그대로 둔다(케이블 RFC §6.2-2).
 - 전하면 저장 값을 이번 비교 값으로 바꾸고 알림 표시를 지운다. 막고 알리면 알림 표시를 켠다. 나머지는 저장 칸을 그대로 둔다.
 - `pending` 은 턴 있는 대상에 `now`·`at_tick` 으로 전할 때만 켠다. 판정은 `pending` 을 끄지 않는다.
-- 진척(§7.5)은 처음 보는 내용과 바뀐 내용만 센다. 같은 내용은 세지 않는다.
-- 턴 없는 대상은 `wake` 를 보지 않는다. 엔진이 Add-on·Fusion 으로 가는 케이블의 `wake` 를 쓰지 않기 때문이다. 그래서 §6.2-2 의 「carry 는 막혀도 알리지 않는다」는 턴 있는 대상에만 해당한다.
+- 진척(§7.5)은 `(Keeper, 종류, ref id)` 의 마지막 내용과 견준다. 처음 보는 내용과 바뀐 내용은 센다. 마지막 내용과 같으면 세지 않는다.
+- 턴 없는 대상은 `wake` 를 보지 않는다. 엔진이 Add-on·Fusion 으로 가는 케이블의 `wake` 를 쓰지 않기 때문이다. 그래서 케이블 RFC §6.2-2 의 carry 규칙은 턴 있는 대상에만 해당한다.
 
 증명한 것:
 
 1. 열거가 빠짐없고 겹치지 않는다.
-2. 네 판정마다 그 판정이 나오는 조건을 필요충분 조건으로 적었다.
+2. 판정마다 그 판정이 나오는 입력을 모두 적고 증명했다. 적은 입력이면 늘 그 판정이고, 다른 입력에서는 나오지 않는다.
 3. 턴 있는 대상의 carry 는 합치지도 알리지도 않는다. `pending` 도 보지 않는다.
 4. 턴 없는 대상은 합치지 않는다. `wake` 와 `pending` 은 판정을 바꾸지 않는다.
 5. 전하면 알림 표시가 지워진다. 알림 표시는 막고 알릴 때만 켜진다. `pending` 은 턴 있는 대상에 `now`·`at_tick` 으로 전할 때만 켜진다.
@@ -605,26 +605,34 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 7. 한 케이블의 저장 칸에 도착과 턴 시작이 아무 순서로 들어오는 모델에서 아래가 성립한다.
    - 빈 고리에서 멈춘다. 모든 도착의 비교 값이 같으면 전하는 것은 많아야 한 번이다. 그 값이 처음부터 저장돼 있으면 한 번도 전하지 않는다.
    - 같은 조건에서 막힘 알림도 많아야 한 번이다.
-   - 알림이 빠지지 않는다. carry 가 아니면 전한 뒤 같은 값으로 처음 막힐 때 알린다.
-   - 진척이 다시 연다. `pending` 이 꺼져 있고 비교 값이 저장 값과 다르면 전한다.
-   - 진척이 있으면 멈추지 않는다. 바퀴마다 비교 값이 바뀌면 몇 바퀴든 바퀴마다 전한다. 숫자 홉 상한이 없다(§6.2-6).
-   - 깨움을 잃지 않는다. 합친 도착 앞에는 `pending` 을 켠 전함이 있고, 그 사이에 턴 시작이 없다. 그래서 합친 도착은 아직 시작하지 않은 그 턴이 읽는다.
-   - 비교 값은 같은지로만 쓰인다. 모든 비교 값을 서로 다른 값으로 바꿔 불러도 판정이 그대로다.
-8. v3 앞의 엔진 규칙은 이 성질을 깬다. 그 규칙은 ref 없는 봉투를 사건 id 로 견주고, `pending` 이 없고, 막힐 때마다 알린다. 그래서 빈 고리를 몇 바퀴든 전하고, 막힘 알림을 몇 번이든 낸다.
+   - 알림이 빠지지 않는다. 턴 있는 대상의 carry 가 아니면, 전한 뒤 같은 값이 와서 처음 막힐 때 알린다.
+   - 진척이 다시 연다. 비교 값이 저장 값과 다르면 전한다. 턴 있는 대상에 `now`·`at_tick` 깨우기가 걸려 있을 때만 합친다.
+   - 진척이 있으면 멈추지 않는다. 한 바퀴는 도착 하나와 그 깨우기의 턴 시작이다. `pending` 이 꺼진 채 시작하고 바퀴마다 비교 값이 바뀌면, 몇 바퀴든 바퀴마다 전한다. 숫자 홉 상한이 없다(케이블 RFC §6.2-6).
+   - 합친 도착은 아직 시작하지 않은 턴을 기다린다. `pending` 이 꺼진 채 시작하면, 합친 도착마다 그 앞에 `pending` 을 켠 전함이 있다. 그 전함 뒤로는 턴 시작이 없다.
+   - 비교 값은 같은지로만 쓰인다. 비교 값을 다른 번호로 바꿔도, 다른 두 값이 같은 번호가 되지 않으면 판정이 그대로다.
+8. v3 앞의 엔진 규칙은 7의 처음 두 성질을 깬다. 두 경우는 들어오는 봉투가 다르다.
+   - ref 없는 봉투는 사건 id 로 견준다. 사건 id 는 사건마다 새로 생겨서, 빈 고리를 몇 바퀴 돌든 바퀴마다 전한다.
+   - 막힐 때마다 알린다. 같은 리비전의 봉투가 거듭 오면 막힘 알림을 몇 번이든 낸다.
+   - 같은 봉투를 v3 판정에 넣으면 두 경우 모두 많아야 한 번이다. 두 정리가 이것도 함께 증명한다.
 
 모델 밖에 남는 것:
 
 - 비교 값 계산. sha256 충돌, 진척 digest 계산, `envelope_revision_digest` 는 모델이 다루지 않는다.
-  - 모델은 비교 값을 자연수로 둔다. 한 trace 에 나오는 sha256 값은 유한해서 서로 다른 자연수로 옮길 수 있다. 판정은 같은지로만 비교 값을 쓰므로(7의 마지막 항목) 옮겨도 판정이 같다.
+  - 모델은 비교 값을 자연수로 둔다. 엔진이 `hold` 를 같은지로만 만든다고 하자(「엔진이 지킬 것」 첫 항목). 그러면 한 trace 의 sha256 값마다 서로 다른 번호를 붙여 모델에 넣을 수 있다. 어떤 번호를 붙여도 판정이 같다는 것은 7의 마지막 항목이 증명한다.
 - Goal 원장과 `patchbay-state.json` 읽기·쓰기, 재시작, 잠금.
-- 깨우기 전송과 턴 실행. 모델은 앞 깨우기가 언젠가 턴을 시작한다고 둔다.
-  - 깨우기가 턴 없이 사라지면 `pending` 이 남는다. 그러면 그 케이블은 계속 합친다.
-- `Patch_stalled` 봉투 라우팅(§6.2-4), 알림을 낼 모듈 고르기, Join·Gate·Switch, 그룹 구성원 고르기.
+- 깨우기 전송과 턴 실행. 정리는 끝이 있는 trace 에서 판정을 셀 뿐이다. 깨운 턴이 언젠가 시작된다는 것은 증명하지 않는다.
+  - 깨우기가 턴 없이 사라지고 `pending` 도 남으면, 그 뒤 도착은 모두 합쳐진다. 막힘 알림도 나오지 않는다. 그래서 「엔진이 지킬 것」에 예약 실패 때 `pending` 을 지우는 일을 둔다.
+- `Patch_stalled` 봉투 라우팅(케이블 RFC §6.2-4), 알림을 낼 모듈 고르기, Join·Gate·Switch, 그룹 구성원 고르기.
+- `Patch_stalled` 봉투가 판정을 거치는지. 지금 엔진은 그 봉투를 Sample & Hold 없이 전한다(`check_sample_hold`).
 
 엔진이 지킬 것:
 
-- 같은 비교 값이면 같은 결과를 만든다. 저장 값이 없으면 `No_hold`, 같으면 `Held_same <알렸는가>`, 다르면 `Held_other` 다.
+- 저장 값과 이번 비교 값이 같은지만 보고 `hold` 를 만든다. 저장 값이 없으면 `No_hold`, 같으면 `Held_same <알렸는가>`, 다르면 `Held_other` 다.
 - 판정 뒤 `hold_update_of` 대로 저장 칸을 바꾸고 `pending_after` 를 저장한다. 모델의 한 걸음처럼 둘을 한 쓰기로 저장한다.
 - `pending` 은 그 깨우기로 턴이 하나라도 시작되면 지운다. 여럿을 깨우는 케이블(`broadcast`·quorum)도 첫 턴에서 지운다.
   - 늦게 지우면 이미 턴을 시작한 Keeper 는 합친 도착을 읽지 못한다.
-- 진척을 넣을 때는 `(Keeper, 종류, ref id)` 의 마지막 내용 digest 와 견주고 `progress_of` 로 셀지 정한다.
+  - 대신 다른 구성원이 아직 시작하지 않았어도, 같은 값이 다시 오면 막고 알린다.
+- 깨우기 예약이 실패하거나 취소되면, 그 일을 적는 쓰기에서 `pending` 을 지운다.
+  - 모델에서는 턴 시작과 같은 걸음이라 정리가 그대로 성립한다.
+  - 지우지 않으면 그 뒤 도착은 알림 없이 계속 합쳐진다.
+- 진척을 넣을 때는 `(Keeper, 종류, ref id)` 의 마지막 내용 digest 와 견준다. 그 결과를 `progress_of` 에 넣어 셀지 정한다.

@@ -6,7 +6,8 @@
     - [wake_mode] (3), [target_kind] (2), [hold] (4 values), [decision] (4),
       [hold_update] (3), [content_seen] (3), [progress_step] (2), and their
       canonical finite enumerations.
-    - [decide]: the total wildcard-free 3 x 2 x 2 x 4 = 48-cell decision table.
+    - [decide]: the total 3 x 2 x 2 x 4 = 48-cell decision table, with no
+      catch-all over a constructor.
     - [hold_update_of] and [pending_after]: what the caller writes back after
       a decision.
     - [progress_of]: whether newly committed content counts as progress
@@ -21,7 +22,7 @@
       is progress, and coalesced arrivals waiting on a delivered wake whose
       turn has not started.
     - Decisions are unchanged by any injective renaming of comparison values,
-      which is why [nat] stands in for sha256 digests.
+      so the numbering chosen for the digests of a trace does not matter.
     - Refutation of the rule the engine used before state v3: comparing a
       ref-less envelope by its fresh event id, with no pending wake and a stall
       announcement on every block.
@@ -30,12 +31,14 @@
     - Computing the comparison value (sha256 of the origin digest and the
       target progress digest for turn-bearing targets,
       [envelope_revision_digest] for turnless targets) and comparing it with
-      the stored value to build [hold]. The model treats comparison values as
-      [nat] because the decision reads them only through equality with the
-      stored value (see [hold_of]).
+      the stored value to build [hold]. If the engine builds [hold] by
+      equality alone, the digests of a trace can be numbered injectively and
+      replayed in this model; [decisions_depend_only_on_value_equality] shows
+      the numbering does not change a decision.
     - Progress digests, sha256 collisions, the Goal ledger, and state-file I/O.
-    - Clearing [pending] when the delivered wake starts a turn
-      ([Turn_started] in the trace model). *)
+    - Clearing [pending] when the delivered wake starts a turn, or when
+      scheduling it fails or is cancelled ([Turn_started] in the trace
+      model). *)
 
 From Coq Require Import Bool List Arith Lia.
 Import ListNotations.
@@ -116,8 +119,9 @@ Definition all_progress_steps : list progress_step :=
 
 (** * 2. Decision table *)
 
-(** Every constructor is listed explicitly (no wildcard catch-all over a
-    decision input) so the extracted OCaml compiles cleanly under MASC's
+(** Every constructor is listed explicitly (the only wildcard is the [bool]
+    under [Held_same] in the carry row, where both values give [Block_quiet])
+    so the extracted OCaml compiles cleanly under MASC's
     [-w +4+32+69 -w +33+37 -warn-error +a] policy, and a new constructor makes
     the table incomplete instead of silently joining an existing row.
 
@@ -329,20 +333,23 @@ Qed.
 (** The slot kept for one [(patch_id, cable_id, subject_key)].
 
     Comparison values are [nat]. The decision reads a comparison value only
-    through [hold_of], that is, only through equality with the stored value.
-    A finite trace mentions finitely many values, so renaming them injectively
-    into any type with decidable equality (sha256 hex strings included) gives
-    the same decisions. Hash collisions are outside the model. *)
+    through [hold_of], that is, only through equality with the stored value,
+    and [decisions_depend_only_on_value_equality] shows that an injective
+    renaming of the values changes no decision. Replaying a trace of sha256
+    digests here therefore needs only that the engine builds [hold] by
+    equality alone, which is a correspondence duty. Hash collisions are
+    outside the model. *)
 Record cable_state : Set := mk_cable_state {
   stored : option nat;
   announced : bool;
   pending : bool
 }.
 
-(** [Arrive v]: an envelope whose comparison value is [v] reaches the cable.
-    [Turn_started]: a turn that takes the wake delivered on this cable has
-    started, so the caller clears [pending]. Turn starts may appear anywhere in
-    a trace, including when no wake is pending. *)
+(** [Arrive v]: an envelope whose comparison value is [v] reaches this slot.
+    [Turn_started]: the turn that takes the delivered wake has started, or
+    scheduling that wake failed or was cancelled; either way the caller clears
+    [pending]. It may appear anywhere in a trace, including when no wake is
+    pending. *)
 Inductive event : Set :=
 | Arrive (v : nat)
 | Turn_started.
@@ -915,9 +922,9 @@ Proof.
     apply Nat.eqb_eq, Hinj in F; subst u; rewrite Nat.eqb_refl in E; discriminate.
 Qed.
 
-(** Renaming comparison values injectively does not change any decision. A
-    trace over sha256 digests mentions finitely many values, so it has an
-    injective encoding into [nat] with the same decisions. *)
+(** Renaming comparison values injectively does not change any decision, so
+    the numbering chosen for the finitely many digests of a trace does not
+    matter. *)
 Theorem decisions_depend_only_on_value_equality :
   forall f w t es s,
     (forall a b, f a = f b -> a = b) ->

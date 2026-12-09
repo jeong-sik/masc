@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { useSignal } from '@preact/signals-react'
 import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -973,21 +974,22 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   // outside while the patchbay is open, as a pasted link does, gets a new rack, so the rack only ever
   // takes a request as its first selection; an address the rack wrote itself mounts nothing.
   const [rackRequest, setRackRequest] = useState(requestedPatchId)
-  const [rackShown, setRackShown] = useState<string | null>(null)
   const [rackMount, setRackMount] = useState(0)
+  // A signal, not React state: the render that reads an address the rack wrote must already know the
+  // rack wrote it. A state update set in the rack's effect reaches that render only if React renders it
+  // together with the address signal's update; a signal holds the new value before the address changes.
+  const rackShown = useSignal<string | null>(null)
   if (requestedPatchId !== rackRequest) {
     setRackRequest(requestedPatchId)
-    if (requestedPatchId !== null && requestedPatchId !== rackShown) setRackMount((n) => n + 1)
+    if (requestedPatchId !== null && requestedPatchId !== rackShown.value) setRackMount((n) => n + 1)
   }
-  // The shown patch is recorded before the address changes, so the render that reads the new address
-  // already knows the rack wrote it.
   const handleShownPatchChange = useCallback((patchId: string | null) => {
-    setRackShown(patchId)
+    rackShown.value = patchId
     const route = currentRoute.peek()
     if (route.path !== ROUTE.lanes || lanesViewOfQuery(route.query) !== 'patchbay') return
     if (nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) === patchId) return
     navigate(patchId === null ? lanesViewPath('patchbay') : patchbayPatchPath(patchId), { replace: true })
-  }, [])
+  }, [rackShown])
   const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   const [savingWake, setSavingWake] = useState(false)

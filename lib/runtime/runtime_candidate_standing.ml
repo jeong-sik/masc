@@ -165,7 +165,8 @@ let observe ~candidate ~quota_scope = function
       Runtime_credential_refusal.note_answered ~scope) quota_scope
   | Credential_refused {noted_at} ->
     Option.iter (fun scope ->
-      Runtime_credential_refusal.note_refused ~scope ~at:noted_at) quota_scope
+      Runtime_credential_refusal.note_refused ~scope ~at:noted_at
+        Runtime_credential_refusal.Credential_rejected) quota_scope
   | Rate_limited {retry_after} ->
     Option.iter (fun candidate -> Backpressure.note_rate_limit ~candidate ~retry_after) candidate
   | Hard_quota {source; resets_at} ->

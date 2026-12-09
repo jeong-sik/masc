@@ -1202,7 +1202,10 @@ let attempt_runtime_candidates
             (Runtime_candidate_standing.Credential_refused
                { noted_at = Unix.gettimeofday () })
         (* These candidates answered, or the failure says nothing durable
-           about their ability to answer a later turn (RFC-0458 §3.4, §6). *)
+           about their ability to answer a later turn (RFC-0458 §3.4, §6).
+           The attempt notes a refusal without a reason on its scope, and
+           the scope's next attempt tells it from a scope that refuses every
+           request ([Keeper_scope_probe]); the walk keeps nothing for it. *)
         | Keeper_runtime_failure_route.Rotate_now
             { rotate =
                 ( Keeper_runtime_failure_route.Model_unavailable
@@ -3689,6 +3692,39 @@ let run_named
             ; seq_ref
             }
           in
+          (* After a refusal without a reason, the scope's next attempt
+             sends the smallest request before this turn's, and sends this
+             turn's only when that one is not refused the same way (RFC
+             quotas-says-who-works-what-is-usable-and-when-limits-free §4 Q1). *)
+          Keeper_scope_probe.around_attempt
+            ~now:Unix.gettimeofday
+            ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
+            ~probe:(fun () ->
+              let outcome =
+                Keeper_scope_probe.probe ~sw ~net ~provider:runtime.provider.id provider_config
+              in
+              emit_runtime_manifest ~status:"probed"
+                ~decision:
+                  (`Assoc
+                    [ "routing_action", `String "smallest_request_sent"
+                    ; "runtime_id", `String attempt_runtime_id
+                    ; "routing_reason", `String (Keeper_scope_probe.outcome_label outcome)
+                    ])
+                Keeper_runtime_manifest.Runtime_routed;
+              outcome)
+            ~error_of:(fun (result, _, _, _) ->
+              match result with
+              | Ok (_ : named_run_result) -> None
+              | Error error -> Some error)
+            ~skipped:(fun error ->
+              Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
+              (* The provider saw the smallest request, and [error] is its
+                 answer: dispatched, though the turn's request was not. *)
+              ( Error error
+              , None
+              , Keeper_provider_attempt_effect.No_effect_observed
+              , Keeper_attempt_dispatch.Dispatched ))
+            ~send:(fun () ->
           (match on_guidance_prepared () with
            | Error error -> Error error, None, Keeper_provider_attempt_effect.No_effect_observed,
                Keeper_attempt_dispatch.Rejected_before_dispatch
@@ -3714,7 +3750,7 @@ let run_named
           , checkpoint_after
           , fence_if_streamed_user_text Keeper_provider_attempt_effect.No_effect_observed
           , provider_attempt_dispatch ~request_serialized:!request_serialized
-              turn_result ))))))
+              turn_result )))))))
        ))))
     attempt_candidates)
 

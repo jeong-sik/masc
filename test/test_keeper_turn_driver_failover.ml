@@ -5700,17 +5700,231 @@ let test_the_runtime_test_snapshot_carries_credential_refusals () =
   let refused () = Runtime_credential_refusal.refused_at ~scope in
   Runtime_credential_refusal.note_answered ~scope;
   let snapshot = Runtime.For_testing.snapshot () in
-  Runtime_credential_refusal.note_refused ~scope ~at:1.;
+  Runtime_credential_refusal.note_refused ~scope ~at:1.
+    Runtime_credential_refusal.Credential_rejected;
   Runtime.For_testing.restore snapshot;
   Alcotest.(check (option (float 0.))) "a refusal noted after the snapshot is gone" None
     (refused ());
-  Runtime_credential_refusal.note_refused ~scope ~at:2.;
+  Runtime_credential_refusal.note_refused ~scope ~at:2.
+    Runtime_credential_refusal.Credential_rejected;
   let snapshot = Runtime.For_testing.snapshot () in
   Runtime_credential_refusal.note_answered ~scope;
   Runtime.For_testing.restore snapshot;
   Alcotest.(check (option (float 0.))) "a refusal held at the snapshot comes back" (Some 2.)
     (refused ());
   Runtime_credential_refusal.note_answered ~scope
+;;
+
+(* RFC quotas-says-who-works-what-is-usable-and-when-limits-free §4 Q1 (라):
+   a refusal without a reason is told from a scope that refuses every
+   request by the smallest request on the same credential, sent before the
+   scope's next attempt. *)
+module Scope_probe = Masc.Keeper_scope_probe
+
+let refused_without_reason_error =
+  Agent_core.Error.Api
+    (Agent_core.Retry.InvalidRequest
+       { message = "refused"; reason = Agent_core.Retry.Unknown_invalid_request })
+
+let payment_error = Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message = "pay" })
+
+let with_probe_scope f =
+  with_runtime_config runtime_toml_quota_lane (fun () ->
+    let scope = Option.get (Runtime.quota_scope_of_runtime_id "other.test_model") in
+    Runtime_credential_refusal.note_answered ~scope;
+    Fun.protect
+      ~finally:(fun () -> Runtime_credential_refusal.note_answered ~scope)
+      (fun () -> f scope))
+;;
+
+type probe_attempt =
+  | Sent of (unit, Agent_core.Error.t) result
+  | Skipped of Agent_core.Error.t
+
+(* [around_attempt] over a counted probe that answers [probe_answers] in
+   order and a send that answers [sent]. *)
+let run_probe_attempt ~scope ~probe_answers ~sent =
+  let probes = ref 0 and sends = ref 0 in
+  let answers = ref probe_answers in
+  let probe () =
+    incr probes;
+    match !answers with
+    | answer :: rest ->
+      answers := rest;
+      answer
+    | [] -> Alcotest.fail "the attempt asked for more probes than the test gave"
+  in
+  let result =
+    Scope_probe.around_attempt
+      ~now:(fun () -> 1_000.)
+      ~scope
+      ~probe
+      ~send:(fun () ->
+        incr sends;
+        Sent sent)
+      ~error_of:(function
+        | Sent (Error error) | Skipped error -> Some error
+        | Sent (Ok ()) -> None)
+      ~skipped:(fun error -> Skipped error)
+  in
+  result, !probes, !sends
+;;
+
+let refusal_kind =
+  Alcotest.testable
+    (fun fmt -> function
+       | Runtime_credential_refusal.Credential_rejected ->
+         Format.pp_print_string fmt "credential_rejected"
+       | Runtime_credential_refusal.Refused_without_reason ->
+         Format.pp_print_string fmt "refused_without_reason"
+       | Runtime_credential_refusal.Every_request_refused ->
+         Format.pp_print_string fmt "every_request_refused")
+    ( = )
+
+let check_note label scope expected =
+  Alcotest.(check (option refusal_kind)) label expected
+    (Option.map fst (Runtime_credential_refusal.refused ~scope))
+
+let test_a_refusal_without_a_reason_is_told_apart_by_type () =
+  Alcotest.(check bool) "an unknown 400 is a refusal without a reason" true
+    (Scope_probe.refused_without_reason refused_without_reason_error);
+  List.iter
+    (fun (label, error) ->
+       Alcotest.(check bool) label false (Scope_probe.refused_without_reason error))
+    [ ( "a size refusal names its reason"
+      , Agent_core.Error.Api
+          (Agent_core.Retry.InvalidRequest
+             { message = "too large"
+             ; reason = Agent_core.Retry.Request_body_refused_by_provider { status = 413 }
+             }) )
+    ; ( "a status no arm names is not a 400"
+      , Agent_core.Error.Api
+          (Agent_core.Retry.InvalidRequest
+             { message = "timeout"; reason = Agent_core.Retry.Unclassified_status { status = 408 } }) )
+    ; ( "a refused key is a credential fact"
+      , Agent_core.Error.Api (Agent_core.Retry.AuthError { message = "invalid x-api-key" }) )
+    ; "a 402 is a payment fact", payment_error
+    ]
+;;
+
+let test_the_smallest_request_carries_one_sentence_and_the_bindings_bounds () =
+  let config =
+    { (Llm_provider.Provider_config.make
+         ~kind:Llm_provider.Provider_config.Anthropic
+         ~model_id:"probe-test" ~base_url:"http://127.0.0.1:1" ())
+      with
+      system_prompt = Some "a long Keeper prompt"
+    ; max_tokens = Some 32_000
+    ; enable_thinking = Some true
+    ; response_format = Llm_provider.Types.JsonMode
+    ; tool_choice = Some Llm_provider.Types.Auto
+    ; output_media = Some Llm_provider.Provider_config.default_image_generation_options
+    ; previous_response_id = Some "resp-earlier-turn"
+    }
+  in
+  let sent, messages = Scope_probe.probe_request config in
+  Alcotest.(check (option int)) "the binding's output bound" config.max_tokens sent.max_tokens;
+  Alcotest.(check (option bool)) "the binding's thinking" config.enable_thinking
+    sent.enable_thinking;
+  Alcotest.(check (option string)) "no earlier response" None sent.previous_response_id;
+  Alcotest.(check (option string)) "no system prompt" None sent.system_prompt;
+  Alcotest.(check bool) "no output format" true (sent.response_format = Llm_provider.Types.Off);
+  Alcotest.(check bool) "no tool choice" true (Option.is_none sent.tool_choice);
+  Alcotest.(check bool) "no output media" true (Option.is_none sent.output_media);
+  Alcotest.(check string) "the same binding" config.model_id sent.model_id;
+  Alcotest.(check int) "one message" 1 (List.length messages)
+;;
+
+let test_a_refusal_without_a_reason_is_noted_and_sends_nothing_more () =
+  with_probe_scope (fun scope ->
+    let result, probes, sends =
+      run_probe_attempt ~scope ~probe_answers:[] ~sent:(Error refused_without_reason_error)
+    in
+    Alcotest.(check int) "the turn request went once" 1 sends;
+    Alcotest.(check int) "no smallest request in the failing attempt" 0 probes;
+    Alcotest.(check bool) "the turn's own error is returned" true
+      (result = Sent (Error refused_without_reason_error));
+    check_note "the scope is noted" scope
+      (Some Runtime_credential_refusal.Refused_without_reason);
+    Alcotest.(check (option (float 0.))) "a note alone is no account fact" None
+      (Runtime_credential_refusal.refused_at ~scope))
+;;
+
+let test_a_noted_scope_whose_smallest_request_is_refused_is_not_sent_the_turn () =
+  with_probe_scope (fun scope ->
+    List.iter
+      (fun noted ->
+         Runtime_credential_refusal.note_refused ~scope ~at:1. noted;
+         let result, probes, sends =
+           run_probe_attempt ~scope
+             ~probe_answers:[ Scope_probe.Refused_without_reason refused_without_reason_error ]
+             ~sent:(Ok ())
+         in
+         Alcotest.(check int) "the turn request is not sent" 0 sends;
+         Alcotest.(check int) "one smallest request" 1 probes;
+         Alcotest.(check bool) "the smallest request's refusal is the attempt's" true
+           (result = Skipped refused_without_reason_error);
+         check_note "the scope refuses every request" scope
+           (Some Runtime_credential_refusal.Every_request_refused);
+         Alcotest.(check (option (float 0.))) "an account fact, noted now" (Some 1_000.)
+           (Runtime_credential_refusal.refused_at ~scope))
+      [ Runtime_credential_refusal.Refused_without_reason
+      ; Runtime_credential_refusal.Every_request_refused
+      ])
+;;
+
+let test_an_answered_smallest_request_clears_the_note_and_sends_the_turn () =
+  with_probe_scope (fun scope ->
+    Runtime_credential_refusal.note_refused ~scope ~at:1.
+      Runtime_credential_refusal.Every_request_refused;
+    let result, probes, sends =
+      run_probe_attempt ~scope ~probe_answers:[ Scope_probe.Answered ] ~sent:(Ok ())
+    in
+    Alcotest.(check int) "the turn request is sent" 1 sends;
+    Alcotest.(check int) "one smallest request" 1 probes;
+    Alcotest.(check bool) "the turn's answer is returned" true (result = Sent (Ok ()));
+    check_note "the answer cleared the note" scope None;
+    let (_ : probe_attempt), probes, (_ : int) =
+      run_probe_attempt ~scope ~probe_answers:[ Scope_probe.Answered ]
+        ~sent:(Error refused_without_reason_error)
+    in
+    Alcotest.(check int) "a cleared scope sends no smallest request" 0 probes;
+    check_note "the turn's own refusal is noted again" scope
+      (Some Runtime_credential_refusal.Refused_without_reason))
+;;
+
+let test_an_inconclusive_smallest_request_sends_the_turn_and_keeps_the_account_fact () =
+  with_probe_scope (fun scope ->
+    Runtime_credential_refusal.note_refused ~scope ~at:1.
+      Runtime_credential_refusal.Every_request_refused;
+    let (_ : probe_attempt), probes, sends =
+      run_probe_attempt ~scope
+        ~probe_answers:[ Scope_probe.Inconclusive (retryable_network_error "probe timed out") ]
+        ~sent:(Error refused_without_reason_error)
+    in
+    Alcotest.(check int) "the turn request is sent" 1 sends;
+    Alcotest.(check int) "one smallest request" 1 probes;
+    check_note "the turn's refusal does not weaken the account fact" scope
+      (Some Runtime_credential_refusal.Every_request_refused))
+;;
+
+let test_other_outcomes_send_no_smallest_request_and_note_nothing () =
+  with_probe_scope (fun scope ->
+    let (_ : probe_attempt), probes, (_ : int) =
+      run_probe_attempt ~scope ~probe_answers:[] ~sent:(Error payment_error)
+    in
+    Alcotest.(check int) "a failure with a reason sends none" 0 probes;
+    check_note "a failure with a reason notes nothing here" scope None;
+    let (_ : probe_attempt), probes, (_ : int) =
+      run_probe_attempt ~scope ~probe_answers:[] ~sent:(Ok ())
+    in
+    Alcotest.(check int) "an answer sends none" 0 probes;
+    Runtime_credential_refusal.note_refused ~scope ~at:1.
+      Runtime_credential_refusal.Credential_rejected;
+    let (_ : probe_attempt), probes, (_ : int) =
+      run_probe_attempt ~scope ~probe_answers:[] ~sent:(Ok ())
+    in
+    Alcotest.(check int) "a refused credential sends none" 0 probes)
 ;;
 
 (* A hint that names no time -- zero, negative, NaN -- must not be planted as
@@ -9748,6 +9962,20 @@ let () =
             test_a_refused_credential_is_shown_until_the_scope_answers;
           Alcotest.test_case "the runtime test snapshot carries credential refusals" `Quick
             test_the_runtime_test_snapshot_carries_credential_refusals;
+          Alcotest.test_case "a refusal without a reason is told apart by type" `Quick
+            test_a_refusal_without_a_reason_is_told_apart_by_type;
+          Alcotest.test_case "the smallest request carries one sentence and the binding's bounds" `Quick
+            test_the_smallest_request_carries_one_sentence_and_the_bindings_bounds;
+          Alcotest.test_case "a refusal without a reason is noted and sends nothing more" `Quick
+            test_a_refusal_without_a_reason_is_noted_and_sends_nothing_more;
+          Alcotest.test_case "a noted scope whose smallest request is refused is not sent the turn" `Quick
+            test_a_noted_scope_whose_smallest_request_is_refused_is_not_sent_the_turn;
+          Alcotest.test_case "an answered smallest request clears the note and sends the turn" `Quick
+            test_an_answered_smallest_request_clears_the_note_and_sends_the_turn;
+          Alcotest.test_case "an inconclusive smallest request sends the turn and keeps the account fact" `Quick
+            test_an_inconclusive_smallest_request_sends_the_turn_and_keeps_the_account_fact;
+          Alcotest.test_case "other outcomes send no smallest request and note nothing" `Quick
+            test_other_outcomes_send_no_smallest_request_and_note_nothing;
           Alcotest.test_case "a quota hint that names no time is recorded as observed" `Quick
             test_a_quota_hint_that_names_no_time_is_recorded_as_observed;
           Alcotest.test_case "a deferred suffix waits only while its walk head rests" `Quick

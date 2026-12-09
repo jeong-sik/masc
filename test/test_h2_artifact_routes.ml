@@ -307,7 +307,7 @@ let test_goal_confirmation_h1_h2 () =
       ~title:"Transport parity" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () with
       | Ok goal -> goal | Error error -> fail (Goal_store.write_error_to_string error) in
     let ctx : Masc.Tool_workspace.context = {config; agent_name = "planner"} in
-    (match Masc.Tool_workspace.dispatch ctx ~name:"masc_goal_transition"
+    (match Masc_test_deps.dispatch_workspace_as_person ctx ~name:"masc_goal_transition"
       ~args:(`Assoc ["goal_id", `String goal.id; "action", `String "request_complete"]) with
      | Some result when Tool_result.is_success result -> ()
      | Some result -> fail (Tool_result.message result)

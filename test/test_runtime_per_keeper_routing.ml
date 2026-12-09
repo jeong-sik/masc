@@ -1046,6 +1046,9 @@ let test_an_assignment_under_an_inline_runtime_table_is_edited_in_place () =
        check_no_table_is_defined_twice "the file a strict reader gets" path)
 ;;
 
+(* A removal that lets go of nothing when an endpoint leaves the registry. *)
+let no_release (_ : Exec_ssh_endpoint.t) ~remaining:(_ : Exec_ssh_endpoint.t list) = Ok ()
+
 let test_an_assignment_held_in_an_inline_table_can_be_removed () =
   List.iter (fun remove ->
     with_runtime_text
@@ -1068,7 +1071,8 @@ let test_an_assignment_held_in_an_inline_table_can_be_removed () =
          |> Result.map (fun receipt -> receipt.Runtime.value))
     ; (fun path ->
          match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
-           ~keeper_name:"routingtest" (Runtime.commit_keeper_removal ~own_endpoint:None) with
+           ~keeper_name:"routingtest"
+           (Runtime.commit_keeper_removal ~own_endpoint:None ~release_endpoint:no_release) with
          | Error detail -> Error detail
          | Ok receipt ->
            Result.map
@@ -1138,7 +1142,8 @@ let test_deleted_keeper_loses_assignment_and_egress_together () =
       |> Result.get_ok in
     write_file path source;
     (match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
-       ~keeper_name:"routingtest" (Runtime.commit_keeper_removal ~own_endpoint:None) with
+       ~keeper_name:"routingtest"
+       (Runtime.commit_keeper_removal ~own_endpoint:None ~release_endpoint:no_release) with
      | Ok { value = Ok _; _ } -> ()
      | Ok { value = Error detail; _ } | Error detail -> fail detail);
     check (option string) "deleted Keeper is no longer assigned in the running process"
@@ -1162,9 +1167,10 @@ let ssh_endpoint_table ?(private_home = true) ?(host = "solo.example") ?(user = 
     name host user private_home
 ;;
 
-let remove_routingtest path ~own_endpoint =
+let remove_routingtest ?(release_endpoint = no_release) path ~own_endpoint =
   match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
-    ~keeper_name:"routingtest" (Runtime.commit_keeper_removal ~own_endpoint) with
+    ~keeper_name:"routingtest"
+    (Runtime.commit_keeper_removal ~own_endpoint ~release_endpoint) with
   | Ok { value = Ok removal; _ } -> removal
   | Ok { value = Error detail; _ } | Error detail -> fail detail
 ;;
@@ -1244,7 +1250,8 @@ let test_deleted_keeper_private_endpoint_goes_without_an_assignment () =
     (fun path ->
        match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
          ~keeper_name:"unassigned"
-         (Runtime.commit_keeper_removal ~own_endpoint:(Some "solo-unassigned")) with
+         (Runtime.commit_keeper_removal ~own_endpoint:(Some "solo-unassigned")
+            ~release_endpoint:no_release) with
        | Ok { value = Ok removal; _ } ->
          check endpoint_removal "the private endpoint goes"
            (Runtime.Keeper_endpoint_removed "solo-unassigned") removal.endpoint_removal;
@@ -1257,13 +1264,62 @@ let test_deleted_keeper_private_endpoint_goes_without_an_assignment () =
        | Ok { value = Error detail; _ } | Error detail -> fail detail)
 ;;
 
+(* The caller lets go of what only the leaving entry used, and is asked
+   before the commit, while the entry is still in the file. A release that
+   fails keeps the entry and does not hold the rest of the removal back. *)
+let test_deleted_keeper_endpoint_is_released_before_it_leaves () =
+  with_runtime_text
+    (runtime_config
+     ^ ssh_endpoint_table "solo-routingtest"
+     ^ ssh_endpoint_table ~host:"other.example" ~user:"k-other" "solo-other")
+    (fun path ->
+       let kept =
+         remove_routingtest path ~own_endpoint:(Some "solo-routingtest")
+           ~release_endpoint:(fun _ ~remaining:_ -> Error "the key is still there")
+       in
+       check endpoint_removal "a release that fails keeps the entry"
+         (Runtime.Keeper_endpoint_not_released
+            { endpoint = "solo-routingtest"; detail = "the key is still there" })
+         kept.endpoint_removal;
+       check (list string) "the entry is still declared"
+         [ "solo-other"; "solo-routingtest" ] (declared_ssh_endpoint_names path);
+       check (option string) "and the assignment still goes"
+         None (Runtime.runtime_id_for_keeper "routingtest");
+       let asked = ref [] in
+       let removal =
+         remove_routingtest path ~own_endpoint:(Some "solo-routingtest")
+           ~release_endpoint:(fun (endpoint : Exec_ssh_endpoint.t) ~remaining ->
+             asked :=
+               ( endpoint.name
+               , List.map (fun (other : Exec_ssh_endpoint.t) -> other.name) remaining
+               , declared_ssh_endpoint_names path )
+               :: !asked;
+             Ok ())
+       in
+       check endpoint_removal "a removal that can release takes the entry"
+         (Runtime.Keeper_endpoint_removed "solo-routingtest") removal.endpoint_removal;
+       check
+         (list (triple string (list string) (list string)))
+         "asked once, with the entries that stay, while the entry is still declared"
+         [ "solo-routingtest", [ "solo-other" ], [ "solo-other"; "solo-routingtest" ] ]
+         !asked;
+       check (list string) "then the entry is gone" [ "solo-other" ]
+         (declared_ssh_endpoint_names path))
+;;
+
 let test_deleted_keeper_endpoint_stays_unless_the_registry_says_it_was_its_alone () =
   let kept reason = Runtime.Keeper_endpoint_kept { endpoint = "solo-routingtest"; reason } in
   List.iter
     (fun (label, tables, own_endpoint, expected, names) ->
        with_runtime_text (runtime_config ^ String.concat "" tables) (fun path ->
-         let removal = remove_routingtest path ~own_endpoint in
+         let released = ref 0 in
+         let release_endpoint endpoint ~remaining =
+           incr released;
+           no_release endpoint ~remaining
+         in
+         let removal = remove_routingtest ~release_endpoint path ~own_endpoint in
          check endpoint_removal label expected removal.endpoint_removal;
+         check int (label ^ ": nothing is released for an entry that stays") 0 !released;
          check (list string) (label ^ ": the registry is as it was")
            names (declared_ssh_endpoint_names path);
          check (option string) (label ^ ": the assignment still goes")
@@ -5011,6 +5067,8 @@ let () =
             test_deleted_keeper_private_endpoint_goes_without_an_assignment
         ; test_case "deleted Keeper's endpoint without a runtime config" `Quick
             test_deleted_keeper_endpoint_without_a_runtime_config
+        ; test_case "deleted Keeper's endpoint is released before it leaves" `Quick
+            test_deleted_keeper_endpoint_is_released_before_it_leaves
         ; test_case "deleted Keeper's endpoint stays unless it was its alone" `Quick
             test_deleted_keeper_endpoint_stays_unless_the_registry_says_it_was_its_alone
         ; Alcotest.test_case

@@ -471,14 +471,16 @@ endpoint the Keeper's `remote_endpoint` names when all of these hold:
 - no other entry reaches the same account (host, port and Unix user).
 
 Otherwise the entry stays and the deletion still completes. A Keeper whose
-declaration names an endpoint leaves one server log line that starts
-`Keeper runtime configuration cleanup: keeper=<name>` and ends in one of:
+declaration names an endpoint leaves server log lines that start
+`Keeper runtime configuration cleanup: keeper=<name>`. One line says what
+happened to the entry and ends in one of:
 
 - `removed endpoint <name>`;
 - `kept endpoint <name>: ...` with the reason: another Keeper names it, a
   declaration that does not load may name it, the entry is not
-  `private_home = true`, another entry names the same account, or the entry
-  is an inline table and only a table with its own header is removed;
+  `private_home = true`, another entry names the same account, the entry
+  is an inline table and only a table with its own header is removed, or
+  one of its files could not be removed;
 - `no endpoint removed: the Keeper's declaration does not read (...)`;
 - `endpoint <name> is not declared in [exec.ssh.endpoints]`, when the
   registry had no such entry.
@@ -491,11 +493,40 @@ again. Comment lines above the removed header stay in the file. So do
 comment lines at the end of the removed entry, such as commented-out keys:
 they then sit above the next header.
 
-Only the registry entry goes. The remote account and the Keeper's folder
-under `remote_root` are left as they are, and so are the key and
-`known_hosts` files under `.masc/ssh/`. Remove those files by hand when the
-account is retired: bootstrap reuses a key it finds at the endpoint name's
-path.
+The files bootstrap wrote for the entry go with it: the private key, its
+`.pub` and the pinned `known_hosts` file. Each file is removed only when
+both of these hold:
+
+- it is in `.masc/ssh/` of the workspace. A key the entry reads from
+  another place is the operator's and stays. A file is judged where it
+  is, with the links and `..` in its folder's path resolved. A link that
+  is the file's own name is removed as the link, and what it points to
+  stays;
+- no entry that stays reads the same file. One key can serve two entries.
+
+Each file that is removed or kept leaves its own log line, with
+`endpoint=<name>` and `removed <path>` or `kept <path>: ...`. A file that
+was already gone leaves none.
+
+The files are removed before the entry. If one cannot be removed, the entry
+stays declared and the Keeper's deletion still completes. The entry's line
+is then a warning, `kept endpoint <name>: what only it used was not
+released: ...`, and it names the file that failed. Files removed before
+that one stay removed and files after it are not tried, so the entry may be
+left with half a key pair. Remove the entry and what is left of its files
+by hand.
+
+If the save of `runtime.toml` itself fails after the files are gone, the
+deletion ends in an error with the entry still declared. Repeating the
+deletion removes the entry.
+
+After this, creating a Keeper on the same account means declaring the entry
+and running bootstrap again, host-key confirmation included: the pin went
+with the key.
+
+The remote account and the Keeper's folder under `remote_root` are left as
+they are, and the key MASC used to reach that folder is gone. Clean the
+remote side with the account's own access.
 
 Two cases the deletion does not see:
 
@@ -504,7 +535,8 @@ Two cases the deletion does not see:
   seen, so do not point such a Keeper at another Keeper's private entry.
 - A Keeper saved onto the entry while its last Keeper is being deleted can
   be written after the entry is gone. Its calls then end in
-  `remote_ssh_endpoint_unknown` until the entry is declared again.
+  `remote_ssh_endpoint_unknown` until the entry is declared and
+  bootstrapped again.
 
 ## 5. Verify and upgrade
 

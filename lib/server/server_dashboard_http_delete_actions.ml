@@ -422,6 +422,45 @@ let purge_keeper_root_logs config keeper_name =
   Result.bind entries remove
 ;;
 
+let unlink_path path =
+  try Eio_guard.run_in_systhread ~label:"dashboard-delete-unlink" (fun () -> unlink_path_blocking path) with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (path_error "systhread unlink" path exn)
+;;
+
+(* The key pair and pinned host keys of an entry that is leaving the registry
+   go with it when they are that entry's own. This runs before the registry
+   changes. A file that cannot be unlinked ends the release there: the entry
+   then stays declared, with the files not yet reached, and the Keeper's
+   removal goes on. A file already gone is not an error. *)
+let release_endpoint_credentials config ~keeper_name (endpoint : Exec_ssh_endpoint.t) ~remaining =
+  let say detail =
+    Log.Keeper.info "Keeper runtime configuration cleanup: keeper=%s endpoint=%s %s"
+      keeper_name endpoint.name detail
+  in
+  let rec release = function
+    | [] -> Ok ()
+    | Keeper_sandbox_ssh.Credential_dedicated path :: rest ->
+      (match unlink_path path with
+       | Error _ as error -> error
+       | Ok Path_removed ->
+         say (Printf.sprintf "removed %s" path);
+         release rest
+       | Ok Path_absent -> release rest)
+    | Keeper_sandbox_ssh.Credential_kept { path; reason } :: rest ->
+      say
+        (Printf.sprintf "kept %s: %s" path
+           (Keeper_sandbox_ssh.credential_kept_to_string reason));
+      release rest
+  in
+  match
+    Keeper_sandbox_ssh.endpoint_credential_files
+      ~base_path:config.Workspace.base_path endpoint ~remaining
+  with
+  | Error _ as error -> error
+  | Ok files -> release files
+;;
+
 (* What the purge did with the Keeper's SSH endpoint, and why when it stayed.
    The operation record carries no field for it, so this line is where an
    operator reads it. *)
@@ -446,7 +485,15 @@ let log_keeper_endpoint_outcome ~keeper_name claim removal =
          keeper
          unread)
   | Keeper_sandbox_ssh.Endpoint_named_alone _ ->
-    say (Runtime.keeper_endpoint_removal_to_string removal)
+    (match removal with
+     (* The entry and what is left of its files now wait for a person. *)
+     | Runtime.Keeper_endpoint_not_released _ ->
+       Log.Keeper.warn "Keeper runtime configuration cleanup: keeper=%s %s" keeper_name
+         (Runtime.keeper_endpoint_removal_to_string removal)
+     | Runtime.Keeper_endpoint_not_named
+     | Runtime.Keeper_endpoint_undeclared _
+     | Runtime.Keeper_endpoint_removed _
+     | Runtime.Keeper_endpoint_kept _ -> say (Runtime.keeper_endpoint_removal_to_string removal))
 ;;
 
 let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
@@ -498,7 +545,11 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
             | Keeper_sandbox_ssh.Endpoint_also_named_by _
             | Keeper_sandbox_ssh.Endpoint_maybe_named_by _ -> None
           in
-          claim, Runtime.commit_keeper_removal ~own_endpoint transaction
+          ( claim
+          , Runtime.commit_keeper_removal
+              ~own_endpoint
+              ~release_endpoint:(release_endpoint_credentials config ~keeper_name)
+              transaction )
         in
         (match Runtime.with_keeper_assignment_transaction
           ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.Workspace.base_path)

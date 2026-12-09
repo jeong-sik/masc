@@ -4,7 +4,7 @@ description = "Wait for both artifact_published and verdict_approved before pass
 enabled = false
 operator_authority = false
 archetype = "pipeline"
-cover = "goal-campaign"
+cover = "it-studio"
 
 [[utilities]]
 id = "milestone-join"

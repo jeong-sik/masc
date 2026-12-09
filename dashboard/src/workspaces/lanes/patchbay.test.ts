@@ -2902,7 +2902,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       ['preset-tool-tapout-rescue', 'watch', 'incident-rescue'],
       ['preset-tool-safety-audit', 'watch', 'security-vault'],
       ['preset-addon-bidirectional', 'watch', 'data-prism'],
-      ['preset-goal-campaign', 'pipeline', 'goal-campaign'],
+      ['preset-goal-campaign', 'pipeline', 'knowledge-archive'],
       ['preset-watch-radar', 'pipeline', 'radar-telemetry'],
       ['preset-it-studio', 'pipeline', 'it-studio'],
       ['preset-publishing-house', 'pipeline', 'publishing-house'],
@@ -3135,9 +3135,10 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       overrides: { [laneAnchorKey(twoTeams)]: { archetype: 'solo' } },
     })
     expect(picked.archetype).toBe('solo')
-    // Four kinds, four names, and a preset category named after a kind uses that kind's name.
+    // Four kinds, four names, no cover shares one, and a preset category named after a kind uses that kind's name.
     const names = LANE_ARCHETYPES.map((meta) => meta.label)
     expect(new Set(names).size).toBe(names.length)
+    expect(BUILT_IN_LANE_COVERS.filter((cover) => names.includes(cover.label))).toEqual([])
     expect(PATCHBAY_PRESET_CATEGORIES.find((cat) => cat.id === 'pipeline')?.label.startsWith(LANE_ARCHETYPE_META.pipeline.label)).toBe(true)
   })
 

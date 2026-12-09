@@ -53,7 +53,7 @@ export const BUILT_IN_LANE_COVERS: readonly BuiltInCoverOption[] = [
   { slug: 'it-studio', label: '개발·배포', subtitle: '코드·리뷰·릴리스', src: coverItStudio },
   { slug: 'publishing-house', label: '출판·교열', subtitle: '원고·교정·조판', src: coverPublishingHouse },
   { slug: 'music-studio', label: '음악 제작', subtitle: '스템·믹싱·마스터', src: coverMusicStudio },
-  { slug: 'goal-campaign', label: '목표 캠페인', subtitle: '목표·마일스톤', src: coverGoalCampaign },
+  { slug: 'goal-campaign', label: '마일스톤', subtitle: '목표 단계·달성', src: coverGoalCampaign },
   { slug: 'security-vault', label: '보안·감사', subtitle: '인증·권한·시크릿', src: coverSecurityVault },
   { slug: 'radar-telemetry', label: '인프라·관측', subtitle: '순찰·헬스·로그', src: coverRadarTelemetry },
   { slug: 'data-prism', label: '데이터·분석', subtitle: '통계·지표·벤치', src: coverDataPrism },

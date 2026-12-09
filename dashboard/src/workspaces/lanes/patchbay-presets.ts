@@ -432,11 +432,11 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
   name: '합류 보고 · 산출물+검증 합류 뒤 리더 알림',
   summary: '목표 연결 작업의 산출물과 검증 승인이 모두 모이면 리더 그룹 전체에 마일스톤 도달을 알립니다.',
   archetype: 'pipeline',
-  cover: 'goal-campaign',
+  cover: 'knowledge-archive',
   groups: [
     {
       id: 'campaign-squad',
-      name: '캠페인 실행 그룹',
+      name: '합류 실행 그룹',
       role: '목표 작업 수행',
       description: '목표 작업 수행',
       instructions: '목표 참조가 붙은 작업을 실행하고 산출물을 발행',
@@ -444,7 +444,7 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
     },
     {
       id: 'campaign-leads',
-      name: '캠페인 리더',
+      name: '합류 리더 그룹',
       role: '마일스톤 확인',
       description: '마일스톤 확인',
       instructions: '구현+검증 합류 및 승인 통과 시 최종 목표 진행 확인',
@@ -456,7 +456,7 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
     name: '합류 보고 · 산출물+검증 합류 뒤 리더 알림',
     description: 'Goal task -> squad artifact + verifier approval JOIN -> approval_clear GATE -> leads broadcast',
     archetype: 'pipeline',
-    cover: 'goal-campaign',
+    cover: 'knowledge-archive',
     utilities: [
       {
         id: 'milestone-join',

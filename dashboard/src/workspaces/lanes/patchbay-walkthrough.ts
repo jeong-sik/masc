@@ -222,7 +222,7 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
   durationLabel: '약 2분 · 3단계',
   summary: '산출물 게시와 승인 판정이 모두 도착한 뒤에만 배포 그룹을 깨우는 JOIN 동기화 장치를 직접 조립합니다.',
   archetype: 'pipeline',
-  cover: 'goal-campaign',
+  cover: 'it-studio',
   patchId: 'walkthrough-logic-join',
   patchName: '연습 · 합류 대기(JOIN)',
   patchDescription: 'Join artifact_published and verdict_approved before waking release-team',

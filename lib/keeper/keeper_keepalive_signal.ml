@@ -206,8 +206,6 @@ type adaptive_idle_state =
   ; since_self_wake : idle_activity
   }
 
-let default_stagger_tick_sec = 5.0 *. Masc_time_constants.minute
-
 let stagger_offset_sec ~keeper_name ~tick_interval_sec =
   if not (Float.is_finite tick_interval_sec) || tick_interval_sec <= 0.0
   then 0.0
@@ -227,6 +225,34 @@ let next_staggered_tick ~now ~keeper_name ~tick_interval_sec =
     if candidate <= now then candidate +. tick_interval_sec else candidate
 ;;
 
+(* The next tick boundary for [keeper_name] after [now], on the tick length
+   the [keeper.turn_tick_sec] setting names: the Keeper wake RFC's
+   [n * T + offset(keeper)]. [None] when the tick is off: there is no boundary
+   to wait for. *)
+let next_turn_tick_opt ~now ~keeper_name =
+  match Runtime_params.get Runtime_settings.keeper_turn_tick_sec with
+  | Env_config_keeper.KeeperKeepalive.Off -> None
+  | Every seconds ->
+      Some (next_staggered_tick ~now ~keeper_name ~tick_interval_sec:seconds)
+;;
+
+(* [next_turn_tick_opt] without the option: [now] when the tick is off, so an
+   at_tick wake is due at once. *)
+let next_turn_tick ~now ~keeper_name =
+  Option.value (next_turn_tick_opt ~now ~keeper_name) ~default:now
+;;
+
+(* How long a cycle waits when an at_tick input is pending and the cycle did
+   not pull its boundary. With a tick it is the earlier of the periodic wait
+   and the next tick boundary. With the tick off it is the periodic wait
+   alone: the input woke the Keeper when it arrived, and a shorter wait would
+   run cycle after cycle for a Keeper that cannot act on what is pending. *)
+let wait_with_pending_at_tick ~now ~next_tick ~periodic_wait =
+  match next_tick with
+  | Some next_tick -> Float.min periodic_wait (Float.max 0.0 (next_tick -. now))
+  | None -> periodic_wait
+;;
+
 (* In-memory per-Keeper earliest pending [At_tick] deadline (Unix epoch sec).
    Populated by [At_tick] producers so a Keeper sleeping on a 1h–2h adaptive
    idle interval wakes promptly at [next_staggered_tick] via the existing
@@ -240,14 +266,8 @@ let with_at_tick_lock f =
   Fun.protect ~finally:(fun () -> Stdlib.Mutex.unlock pending_at_tick_mu) f
 ;;
 
-let notify_at_tick_pending
-      ~base_path
-      ~keeper_name
-      ?(tick_interval_sec = default_stagger_tick_sec)
-      ~now
-      ()
-  =
-  let deadline = next_staggered_tick ~now ~keeper_name ~tick_interval_sec in
+let notify_at_tick_pending ~base_path ~keeper_name ~now () =
+  let deadline = next_turn_tick ~now ~keeper_name in
   let key = base_path, keeper_name in
   with_at_tick_lock (fun () ->
     let merged =

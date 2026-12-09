@@ -11,8 +11,10 @@
     - [Wake_keeper] with [Wake_now] -> one-shot [masc.keeper_wake] schedule due
       at [now] via {!Keeper_schedule_creation_admission.run} +
       {!Schedule_service.create} ([System_request], [One_shot]).
-    - [Wake_keeper] with [Wake_at_tick] -> same schedule path rounded up to the
-      5-minute grid ([Float.ceil (now /. 300.0) *. 300.0]).
+    - [Wake_keeper] with [Wake_at_tick] -> same schedule path due at the
+      receiving Keeper's next tick boundary
+      ([Keeper_keepalive_signal.next_turn_tick]), on the tick length the
+      [keeper.turn_tick_sec] setting names.
     - [Wake_keeper] with [Wake_carry] -> durable atomic receipt appended to
       [<config_root>/patchbay-carry/<keeper>.json] with no immediate schedule.
     - [Trigger_addon_refresh] -> live [Observe] dispatch via
@@ -40,9 +42,6 @@ val carry_file_path :
 (** Validated carry-receipt path: [<config_root>/patchbay-carry/<keeper>.json].
     Refuses invalid or traversal-bearing [keeper_name] values via
     {!Keeper_id.Keeper_name.of_string}. *)
-
-val tick_due_at : float -> float
-(** Round a Unix timestamp in seconds up to the 5-minute ([300.0]s) wake grid. *)
 
 val emit_trigger :
   config:Workspace.config ->

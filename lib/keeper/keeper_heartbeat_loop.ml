@@ -2269,13 +2269,11 @@ let run_heartbeat_loop
                && pending_at_tick_stimulus_remains ~ctx ~keeper_name:m.name
             then
               let wall_now = Time_compat.now () in
-              let next_tick =
-                Keeper_keepalive_signal.next_staggered_tick
-                  ~now:wall_now
-                  ~keeper_name:m.name
-                  ~tick_interval_sec:Keeper_keepalive_signal.default_stagger_tick_sec
-              in
-              Float.min periodic_wait (Float.max 0.0 (next_tick -. wall_now))
+              Keeper_keepalive_signal.wait_with_pending_at_tick ~now:wall_now
+                ~next_tick:
+                  (Keeper_keepalive_signal.next_turn_tick_opt ~now:wall_now
+                     ~keeper_name:m.name)
+                ~periodic_wait
             else periodic_wait
         in
         let next_cycle_now =

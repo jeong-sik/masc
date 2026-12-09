@@ -1,6 +1,5 @@
 module StringMap = Map.Make (String)
 
-let tick_grid_sec = 300.0
 let sse_event_type = "patchbay_updated"
 
 (* Durable per-file locking uses File_lock_eio.with_durable_lock_observed
@@ -15,8 +14,6 @@ let event_seq : int Atomic.t = Atomic.make 0
 let next_event_id ~prefix =
   let n = Atomic.fetch_and_add event_seq 1 + 1 in
   Printf.sprintf "pb-%s-%d" prefix n
-
-let tick_due_at now = Float.ceil (now /. tick_grid_sec) *. tick_grid_sec
 
 let config_root_of (config : Workspace.config) =
   (Config_dir_resolver.resolve_for_base_path ~base_path:config.base_path)
@@ -669,7 +666,8 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
           enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name ~cable_id
             ~envelope
       | Patchbay_first_class.Wake_at_tick ->
-          enqueue_keeper_wake ~config ~now ~due_at:(tick_due_at now)
+          enqueue_keeper_wake ~config ~now
+            ~due_at:(Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name)
             ~keeper_name ~cable_id ~envelope
       | Patchbay_first_class.Wake_carry -> (
           match

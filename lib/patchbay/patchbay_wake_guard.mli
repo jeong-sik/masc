@@ -47,10 +47,12 @@ type awaiting =
           Keeper whose turn took it first already reads what arrives after. *)
   | Awaiting_inbox of {
       group_id : Patchbay_first_class.slug;
-      item_id : string;
+      event_id : string;  (** The envelope the item holds. *)
     }
-      (** The wake waits in the group inbox while the item is there. When a
-          member drains the item it waits on that member's turn. *)
+      (** The wake waits in the group inbox while the group's item for the
+          envelope is there. A group holds one item per envelope, so the two
+          name it. When a member drains the item the wake waits on that
+          member's turn. *)
 
 (** What became of a wake sent to one Keeper, as the caller reads it. *)
 type wake_fate =
@@ -108,7 +110,7 @@ val pending :
   t ->
   key ->
   wake_fates ->
-  item_queued:(group_id:Patchbay_first_class.slug -> item_id:string -> bool) ->
+  item_queued:(group_id:Patchbay_first_class.slug -> event_id:string -> bool) ->
   bool
 (** Whether the last wake [key] delivered still waits:
     - into turns, no Keeper it went to has taken it, and at least one of them
@@ -168,14 +170,18 @@ val settle_withheld :
 (** Store what a decision other than [Deliver] says about [key]. *)
 
 val inbox_drained :
-  t -> key -> item_id:string -> event_id:string -> keeper:string -> t
-(** The group inbox item [item_id], carrying [event_id], went to [keeper]:
-    the wake of [key], if it waited on that item, now waits on that Keeper's
-    turn. *)
+  t ->
+  key ->
+  group_id:Patchbay_first_class.slug ->
+  event_id:string ->
+  keeper:string ->
+  t
+(** [group_id]'s item for the envelope [event_id] went to [keeper]: the wake
+    of [key], if it waited on that item, now waits on that Keeper's turn. *)
 
 val inbox_waits : t -> (key * Patchbay_first_class.slug * string) list
 (** Every sent wake that waits in a group inbox: its key, the group and the
-    item id. *)
+    envelope's event id. *)
 
 val held_value : t -> key -> string option
 (** The value last delivered on [key]. *)

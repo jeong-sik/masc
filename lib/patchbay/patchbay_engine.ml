@@ -14,7 +14,6 @@ type cable_source = {
 }
 
 type group_inbox_item = {
-  item_id : string;
   group_id : Patchbay_first_class.slug;
   envelope : Patchbay_signal.trigger_envelope;
   wake : Patchbay_first_class.wake_mode;
@@ -222,12 +221,13 @@ let record_progress st ~keeper_name ~kind ~ref_id ~content_digest =
 let forget_task_progress st ~task_id =
   { st with progress = Patchbay_progress.forget_task st.progress ~task_id }
 
-(* Whether [item_id] still waits in [group_id]'s inbox: what a wake that
-   went into the inbox waits on. *)
-let item_queued st ~group_id ~item_id =
-  List.exists
-    (fun (item : group_inbox_item) -> String.equal item.item_id item_id)
-    (group_inbox st ~group_id)
+let holds_envelope ~event_id (item : group_inbox_item) =
+  String.equal item.envelope.event_id event_id
+
+(* Whether [group_id]'s item for the envelope [event_id] still waits in its
+   inbox: what a wake that went into the inbox waits on. *)
+let item_queued st ~group_id ~event_id =
+  List.exists (holds_envelope ~event_id) (group_inbox st ~group_id)
 
 let awaiting_turns ~event_id keeper others =
   Patchbay_wake_guard.Awaiting_turn { event_id; keeper; others }
@@ -244,7 +244,9 @@ let content_id kind parts =
   kind ^ "-" ^ String.sub (Patchbay_progress.digest_parts (kind :: parts)) 0 24
 
 (* A group holds one inbox item per envelope: two cables that queue the same
-   envelope for the group share it, so no member takes it twice. *)
+   envelope for the group share it, so no member takes it twice. The id is
+   read from the two whenever it is asked for and never stored, so no item
+   can be written under another id. *)
 let inbox_item_id ~group_id ~event_id =
   content_id "ginbox" [ Patchbay_first_class.slug_to_string group_id; event_id ]
 
@@ -346,6 +348,9 @@ let more_urgent a b = if wake_urgency b > wake_urgency a then b else a
    reported as the step left it, since a later cable that joins it already
    wrote the joined item to the inbox. *)
 let merge_effects (effects : dispatched_effect list) =
+  let item_key (item : group_inbox_item) =
+    inbox_item_id ~group_id:item.group_id ~event_id:item.envelope.event_id
+  in
   let wakes : (string * string, keeper_wake) Hashtbl.t =
     Hashtbl.create (List.length effects + 1)
   in
@@ -371,7 +376,7 @@ let merge_effects (effects : dispatched_effect list) =
           | None -> Hashtbl.replace stalls envelope.event_id stalled
           | Some prev ->
               Hashtbl.replace stalls envelope.event_id (add_sources prev stalled))
-      | Enqueued_group_inbox item -> Hashtbl.replace items item.item_id item
+      | Enqueued_group_inbox item -> Hashtbl.replace items (item_key item) item
       | Emit_derived_trigger _
       | Quorum_understaffed _
       | Trigger_addon_refresh _
@@ -399,7 +404,7 @@ let merge_effects (effects : dispatched_effect list) =
       | Enqueued_group_inbox item ->
           Option.map
             (fun latest -> Enqueued_group_inbox latest)
-            (find_and_remove items item.item_id)
+            (find_and_remove items (item_key item))
       | ( Emit_derived_trigger _
         | Quorum_understaffed _
         | Trigger_addon_refresh _
@@ -494,20 +499,16 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
          second cable queueing the same envelope joins the item already
          there: it keeps its place, takes the more urgent wake, and leaves
          out the sender if either cable does. *)
-      let item_id = inbox_item_id ~group_id:gid ~event_id:env.event_id in
       let source = source_of ~patch_id cable in
       let exclude_actor = if cable.exclude_actor then env.actor else None in
       let prev = group_inbox st ~group_id:gid in
       let item, items =
         match
-          List.find_opt
-            (fun (queued : group_inbox_item) -> String.equal queued.item_id item_id)
-            prev
+          List.find_opt (holds_envelope ~event_id:env.event_id) prev
         with
         | None ->
             let item : group_inbox_item =
               {
-                item_id;
                 group_id = gid;
                 envelope = env;
                 wake = cable.wake;
@@ -531,12 +532,13 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
             ( item,
               List.map
                 (fun (q : group_inbox_item) ->
-                  if String.equal q.item_id item_id then item else q)
+                  if holds_envelope ~event_id:env.event_id q then item else q)
                 prev )
       in
       ( { st with group_inboxes = Group_map.add gid items st.group_inboxes },
         Enqueued_group_inbox item,
-        Patchbay_wake_guard.Awaiting_inbox { group_id = gid; item_id } )
+        Patchbay_wake_guard.Awaiting_inbox
+          { group_id = gid; event_id = env.event_id } )
 
 let sanitize_now_unix = function
   | Some ts when Float.is_finite ts -> Some ts
@@ -639,8 +641,7 @@ let take_waiting_item ~(wakes : Patchbay_wake_guard.wake_fates) ~fired_at st
             Patchbay_wake_guard.inbox_drained guard
               (Patchbay_wake_guard.key_of ~patch_id:src.patch_id
                  ~cable_id:src.cable_id item.envelope)
-              ~item_id:item.item_id ~event_id:item.envelope.event_id
-              ~keeper:keeper_name)
+              ~group_id ~event_id:item.envelope.event_id ~keeper:keeper_name)
           st.guard sources
       in
       let st1 = { st with group_inboxes; guard } in
@@ -1665,11 +1666,11 @@ let source_to_yojson (src : cable_source) : Yojson.Safe.t =
       ("from_jack", `String (Patchbay_first_class.out_jack_to_string src.from_jack));
     ]
 
+(* An item is written inside its group's row and names neither its group nor
+   its id: both are read from where it sits and from its envelope. *)
 let inbox_item_to_yojson (item : group_inbox_item) : Yojson.Safe.t =
   `Assoc
     [
-      ("item_id", `String item.item_id);
-      ("group_id", `String (Patchbay_first_class.slug_to_string item.group_id));
       ("envelope", envelope_to_yojson item.envelope);
       ("wake", `String (Patchbay_first_class.wake_mode_to_string item.wake));
       ( "exclude_actor",
@@ -1725,25 +1726,12 @@ let sources_of_yojson ~ctx rows =
       in
       unique [] sources
 
-let inbox_item_of_yojson ~ctx ~expected_group_id j =
+let inbox_item_of_yojson ~ctx ~group_id j =
   let* fields = expect_assoc ~ctx j in
   let* () =
     check_allowed_fields ~ctx
-      ~allowed:
-        [ "item_id"; "group_id"; "envelope"; "wake"; "exclude_actor"; "sources" ]
+      ~allowed:[ "envelope"; "wake"; "exclude_actor"; "sources" ]
       fields
-  in
-  let* item_id = require_non_blank_string ~ctx fields "item_id" in
-  let* gid_raw = require_string ~ctx fields "group_id" in
-  let* group_id = Patchbay_first_class.validate_slug gid_raw in
-  let* () =
-    if Patchbay_first_class.equal_slug group_id expected_group_id then
-      Ok ()
-    else
-      Error
-        (Printf.sprintf "%s.group_id '%s' does not match enclosing group '%s'"
-           ctx gid_raw
-           (Patchbay_first_class.slug_to_string expected_group_id))
   in
   let* env_v = require_field ~ctx fields "envelope" in
   let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".envelope") env_v in
@@ -1755,14 +1743,8 @@ let inbox_item_of_yojson ~ctx ~expected_group_id j =
   in
   let* exclude_actor = require_non_blank_string_opt ~ctx fields "exclude_actor" in
   let* source_rows = require_list ~ctx fields "sources" in
-  let* sources = sources_of_yojson ~ctx:(ctx ^ ".sources") source_rows in
-  let expected_id = inbox_item_id ~group_id ~event_id:envelope.event_id in
-  if String.equal item_id expected_id then
-    Ok { item_id; group_id; envelope; wake; exclude_actor; sources }
-  else
-    Error
-      (Printf.sprintf "%s.item_id '%s' is not the id of its envelope (%s)" ctx
-         item_id expected_id)
+  let+ sources = sources_of_yojson ~ctx:(ctx ^ ".sources") source_rows in
+  { group_id; envelope; wake; exclude_actor; sources }
 
 let check_unique_slots ~ctx (arrivals : join_arrival list) =
   let rec loop seen = function
@@ -1845,14 +1827,25 @@ let decode_inbox_row i row =
   let* g_raw = require_string ~ctx:rctx rf "group_id" in
   let* gid = Patchbay_first_class.validate_slug g_raw in
   let* irows = require_list ~ctx:rctx rf "items" in
-  let+ items =
+  let* items =
     map_result_indexed
       (fun j irow ->
         let ictx = Printf.sprintf "%s.items[%d]" rctx j in
-        inbox_item_of_yojson ~ctx:ictx ~expected_group_id:gid irow)
+        inbox_item_of_yojson ~ctx:ictx ~group_id:gid irow)
       irows
   in
-  (gid, items)
+  (* A group holds one item per envelope. *)
+  let rec one_per_envelope seen = function
+    | [] -> Ok (gid, items)
+    | (item : group_inbox_item) :: rest ->
+        let event_id = item.envelope.event_id in
+        if List.exists (String.equal event_id) seen then
+          Error
+            (Printf.sprintf "%s: two items for the envelope '%s'" rctx event_id)
+        else
+          one_per_envelope (event_id :: seen) rest
+  in
+  one_per_envelope [] items
 
 let decode_woken_row i row =
   let rctx = Printf.sprintf "group_woken_refs[%d]" i in
@@ -1911,22 +1904,14 @@ let build_unique_group_map ~section ~keep_value rows =
   in
   loop [] Group_map.empty rows
 
-(* An item id names one queued item, and a wake that waits in an inbox waits
-   on an item queued there for the same cable and subject: a wait on an item
-   nobody can drain would hold its cable for good. *)
+(* A wake that waits in an inbox waits on the item queued there for its
+   envelope, by a cable of its slot: a wait on an item nobody can drain would
+   hold its cable for good. *)
 let check_inbox_waits ~guard ~group_inboxes =
-  let queued = Group_map.bindings group_inboxes |> List.concat_map snd in
-  let ids = List.map (fun (item : group_inbox_item) -> item.item_id) queued in
-  let* () =
-    if List.length (List.sort_uniq String.compare ids) = List.length ids then
-      Ok ()
-    else
-      Error "group_inboxes: duplicate item_id"
-  in
-  let waits_on key gid item_id =
+  let waits_on key gid event_id =
     List.exists
       (fun (item : group_inbox_item) ->
-        String.equal item.item_id item_id
+        holds_envelope ~event_id item
         && List.exists
              (fun (src : cable_source) ->
                Patchbay_wake_guard.equal_key key
@@ -1936,17 +1921,17 @@ let check_inbox_waits ~guard ~group_inboxes =
       (group_inbox_items group_inboxes gid)
   in
   List.fold_left
-    (fun acc (key, gid, item_id) ->
+    (fun acc (key, gid, event_id) ->
       let* () = acc in
-      if waits_on key gid item_id then
+      if waits_on key gid event_id then
         Ok ()
       else
         Error
           (Printf.sprintf
-             "sent_wakes: %s waits on %s in group '%s', which holds no such \
-              item for it"
+             "sent_wakes: %s waits on the envelope '%s' in group '%s', which \
+              holds no such item for it"
              (Patchbay_wake_guard.describe_key key)
-             item_id
+             event_id
              (Patchbay_first_class.slug_to_string gid)))
     (Ok ())
     (Patchbay_wake_guard.inbox_waits guard)

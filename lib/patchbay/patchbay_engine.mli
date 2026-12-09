@@ -31,10 +31,9 @@ type cable_source = {
 
 (** One envelope waiting in a group inbox. A group holds one item per
     envelope: a second cable that queues the same envelope joins the item, so
-    no member takes it twice. *)
+    no member takes it twice. Its id is {!inbox_item_id} of its group and its
+    envelope, never stored. *)
 type group_inbox_item = {
-  item_id : string;
-      (** Read from the group and the envelope's [event_id]. *)
   group_id : Patchbay_first_class.slug;
   envelope : Patchbay_signal.trigger_envelope;
   wake : Patchbay_first_class.wake_mode;
@@ -135,9 +134,9 @@ val group_inbox :
 
 val inbox_item_id : group_id:Patchbay_first_class.slug -> event_id:string -> string
 (** The id of the item [group_id] holds for the envelope [event_id]. It is
-    read from the two, so a state that lost its items cannot give the id to
-    another item, and {!state_of_yojson} refuses an item stored under another
-    id. *)
+    read from the two each time and the state file does not keep it, so no
+    item can carry another item's id, and a state that lost its items cannot
+    give the id to another item. *)
 
 val last_sample_hold_digest :
   state ->

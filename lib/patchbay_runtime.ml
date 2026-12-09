@@ -1297,7 +1297,9 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
       Log.Keeper.debug
         "patchbay_runtime: enqueued group inbox group=%s item=%s cable=%s"
         (Patchbay_first_class.slug_to_string item.group_id)
-        item.item_id first.cable_id
+        (Patchbay_engine.inbox_item_id ~group_id:item.group_id
+           ~event_id:item.envelope.event_id)
+        first.cable_id
   | Patchbay_engine.Announce_stall { envelope; stalled = first, others } ->
       Log.Keeper.info
         "patchbay_runtime: stalled patch=%s cables=%s subject=%s event=%s"

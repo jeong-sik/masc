@@ -15,7 +15,7 @@ type awaiting =
     }
   | Awaiting_inbox of {
       group_id : Patchbay_first_class.slug;
-      item_id : string;
+      event_id : string;
     }
 
 type wake_fate =
@@ -122,7 +122,7 @@ let awaiting_pending (fates : wake_fates) ~item_queued = function
         List.map (fun keeper_name -> fates ~keeper_name ~event_id) (keeper :: others)
       in
       (not (List.mem Wake_taken each)) && List.mem Wake_waits each
-  | Awaiting_inbox { group_id; item_id } -> item_queued ~group_id ~item_id
+  | Awaiting_inbox { group_id; event_id } -> item_queued ~group_id ~event_id
 
 let pending t key fates ~item_queued =
   match Key_map.find_opt key t.sent with
@@ -192,10 +192,11 @@ let settle_withheld t key ~pending ~wake ~target ~value withheld =
   in
   store t key ~pending ~wake ~target ~value decision ~mark_on:None
 
-let inbox_drained t key ~item_id ~event_id ~keeper =
+let inbox_drained t key ~group_id ~event_id ~keeper =
   match Key_map.find_opt key t.sent with
-  | Some (Awaiting_inbox { group_id = _; item_id = waiting_on })
-    when String.equal waiting_on item_id ->
+  | Some (Awaiting_inbox { group_id = waiting_in; event_id = waiting_on })
+    when Patchbay_first_class.equal_slug waiting_in group_id
+         && String.equal waiting_on event_id ->
       {
         t with
         sent =
@@ -209,7 +210,7 @@ let inbox_waits t =
   Key_map.fold
     (fun key awaiting acc ->
       match awaiting with
-      | Awaiting_inbox { group_id; item_id } -> (key, group_id, item_id) :: acc
+      | Awaiting_inbox { group_id; event_id } -> (key, group_id, event_id) :: acc
       | Awaiting_turn _ -> acc)
     t.sent []
 
@@ -233,12 +234,12 @@ let awaiting_to_yojson = function
           ( "keepers",
             `List (List.map (fun name -> `String name) (keeper :: others)) );
         ]
-  | Awaiting_inbox { group_id; item_id } ->
+  | Awaiting_inbox { group_id; event_id } ->
       `Assoc
         [
           ("kind", `String awaiting_inbox_kind);
           ("group_id", `String (Patchbay_first_class.slug_to_string group_id));
-          ("item_id", `String item_id);
+          ("event_id", `String event_id);
         ]
 
 let actor_to_yojson = function
@@ -327,11 +328,11 @@ let decode_awaiting ~ctx json =
     decode_keepers ~ctx:(ctx ^ ".keepers") ~event_id rows
   else if String.equal kind awaiting_inbox_kind then
     let* () =
-      check_allowed_fields ~ctx ~allowed:[ "kind"; "group_id"; "item_id" ] fields
+      check_allowed_fields ~ctx ~allowed:[ "kind"; "group_id"; "event_id" ] fields
     in
     let* group_id = require_slug ~ctx fields "group_id" in
-    let+ item_id = require_non_blank_string ~ctx fields "item_id" in
-    Awaiting_inbox { group_id; item_id }
+    let+ event_id = require_non_blank_string ~ctx fields "event_id" in
+    Awaiting_inbox { group_id; event_id }
   else
     Error (Printf.sprintf "%s.kind: unknown kind '%s'" ctx kind)
 

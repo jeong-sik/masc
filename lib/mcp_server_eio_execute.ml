@@ -464,15 +464,15 @@ let execute_tool_eio
                  | Mod_state ->
                    (* The credential's owner, not the supplied name, says
                       whether a Goal row names a Keeper or a person. *)
-                   let ctx = { Tool_workspace.config; agent_name } in
-                   (match
-                      Mcp_server_eio_caller_identity.credential_caller ~config
-                        ~credential_owner:caller_identity.bearer.Auth.credential.Masc_domain.agent_name
-                        ~agent_name
-                    with
-                    | Ok actor -> Tool_workspace.dispatch_as ~actor ctx ~name ~args:coerced_args
-                    | Error detail ->
-                      Tool_workspace.dispatch_without_caller ~detail ctx ~name ~args:coerced_args)
+                   let caller () =
+                     Mcp_server_eio_caller_identity.credential_caller ~config
+                       ~credential_owner:caller_identity.bearer.Auth.credential.Masc_domain.agent_name
+                       ~agent_name
+                   in
+                   Tool_workspace.dispatch_for_credential ~caller
+                     { Tool_workspace.config; agent_name }
+                     ~name
+                     ~args:coerced_args
                  | Mod_control ->
                    Tool_control.dispatch
                      { Tool_control.config; agent_name }

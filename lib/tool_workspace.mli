@@ -53,18 +53,13 @@ type assertion_kind = Workspace_assertions.assertion_kind =
     A Goal row the call causes names [ctx.agent_name] as a person. *)
 val dispatch : context -> name:string -> args:Yojson.Safe.t -> Tool_result.result option
 
-(** {!dispatch} for an MCP client whose credential acts for [actor]
-    ({!Mcp_server_eio_caller_identity.credential_caller}): a Goal row the call
-    causes names [actor]. *)
-val dispatch_as :
-  actor:Goal_event_row.caller -> context -> name:string -> args:Yojson.Safe.t ->
-  Tool_result.result option
-
-(** {!dispatch} for an MCP client whose credential's owner could not be read
-    from the Keeper registry. A Goal write is refused with [detail]; the
+(** {!dispatch} for an MCP client whose credential [caller] resolves
+    ({!Mcp_server_eio_caller_identity.credential_caller}). Only a Goal write
+    asks it, and its row names the answer; an [Error] refuses the write. The
     other workspace tools answer as for {!dispatch}. *)
-val dispatch_without_caller :
-  detail:string -> context -> name:string -> args:Yojson.Safe.t -> Tool_result.result option
+val dispatch_for_credential :
+  caller:(unit -> (Goal_event_row.caller, string) result) ->
+  context -> name:string -> args:Yojson.Safe.t -> Tool_result.result option
 
 (** Keeper-model dispatch uses Keeper-facing semantic capability names in
     rendered follow-up guidance. The call is the Keeper [ctx.agent_name]'s

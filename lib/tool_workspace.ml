@@ -490,10 +490,11 @@ let handle_check ~tool_name ~start_time ctx args =
     Workspace_assertions.handle_check ~inspect_state:inspect ~tool_name ~start_time ctx args
 ;;
 
-(* A Goal write names its caller; [Error] says why the entry point could not
-   tell who holds the credential, and the write is refused. *)
-let with_goal_actor actor handle ~tool_name ~start_time ctx args =
-  match actor with
+(* A Goal write names its caller. Only a write asks [caller], so the other
+   tools do not read the Keeper registry; [Error] says why the entry point
+   could not tell who holds the credential, and the write is refused. *)
+let with_goal_actor caller handle ~tool_name ~start_time ctx args =
+  match caller () with
   | Ok actor -> handle ~actor ~tool_name ~start_time ctx args
   | Error detail -> Workspace_goals.refuse_unresolved_actor ~tool_name ~start_time detail
 ;;
@@ -503,20 +504,20 @@ let with_goal_actor actor handle ~tool_name ~start_time ctx args =
    compile error in [goal_handler] rather than a tool that gets advertised and
    then answers "unknown". The two entries left in [dispatch_bindings] own no
    closed type yet. *)
-let goal_handler ~actor : Tool_name.Goal_name.t -> dispatch_handler = function
+let goal_handler ~caller : Tool_name.Goal_name.t -> dispatch_handler = function
   | Tool_name.Goal_name.Goal_list -> Workspace_goals.handle_goal_list
   | Tool_name.Goal_name.Goal_measure -> Workspace_goals.handle_goal_measure
-  | Tool_name.Goal_name.Goal_upsert -> with_goal_actor actor Workspace_goals.handle_goal_upsert
+  | Tool_name.Goal_name.Goal_upsert -> with_goal_actor caller Workspace_goals.handle_goal_upsert
   | Tool_name.Goal_name.Goal_transition ->
-    with_goal_actor actor Workspace_goals.handle_goal_transition
+    with_goal_actor caller Workspace_goals.handle_goal_transition
 ;;
 
 (* Both families route on their closed type. [Status] takes the task-list
    projection the other two do not, which is why it kept a separate arm rather
-   than a shared handler table. [actor] is the caller a Goal row names, or
-   why it is unknown; each entry point below decides it from the path the
+   than a shared handler table. [caller] answers who a Goal row names, or
+   why that is unknown; each entry point below decides it from the path the
    call came through. *)
-let dispatch_with_task_list_projection task_list_projection ~actor ctx ~name ~args =
+let dispatch_with_task_list_projection task_list_projection ~caller ctx ~name ~args =
   let start_time = Tool_timing.start () in
   match Tool_schemas_workspace_core.operation_of_tool_name name with
   | Some Tool_schemas_workspace_core.Status ->
@@ -527,27 +528,22 @@ let dispatch_with_task_list_projection task_list_projection ~actor ctx ~name ~ar
     Some (handle_heartbeat ~tool_name:name ~start_time ctx args)
   | None ->
     (match Tool_name.Goal_name.of_string name with
-     | Some goal -> Some (goal_handler ~actor goal ~tool_name:name ~start_time ctx args)
+     | Some goal -> Some (goal_handler ~caller goal ~tool_name:name ~start_time ctx args)
      | None -> None)
 ;;
 
-let dispatch_as ~actor ctx ~name ~args =
+let dispatch_for_credential ~caller ctx ~name ~args =
   dispatch_with_task_list_projection
     Tool_capability_projection.External_masc_tasks
-    ~actor:(Ok actor)
+    ~caller
     ctx
     ~name
     ~args
 ;;
 
 let dispatch ctx ~name ~args =
-  dispatch_as ~actor:(Goal_event_row.Person ctx.agent_name) ctx ~name ~args
-;;
-
-let dispatch_without_caller ~detail ctx ~name ~args =
-  dispatch_with_task_list_projection
-    Tool_capability_projection.External_masc_tasks
-    ~actor:(Error detail)
+  dispatch_for_credential
+    ~caller:(fun () -> Ok (Goal_event_row.Person ctx.agent_name))
     ctx
     ~name
     ~args
@@ -556,7 +552,7 @@ let dispatch_without_caller ~detail ctx ~name ~args =
 let dispatch_for_keeper ctx ~name ~args =
   dispatch_with_task_list_projection
     Tool_capability_projection.Keeper_tasks_list
-    ~actor:(Ok (Goal_event_row.Keeper ctx.agent_name))
+    ~caller:(fun () -> Ok (Goal_event_row.Keeper ctx.agent_name))
     ctx
     ~name
     ~args

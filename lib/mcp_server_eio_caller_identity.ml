@@ -56,11 +56,14 @@ let direct_call_block_message name =
 
 (* Who a credential acts for when a Goal row names the caller. Unlike
    [resolve_owner_keeper_identity], a registry that cannot be read is an
-   error here: the row would otherwise name a Keeper's action as a person's. *)
+   error here, and a meta file this binary does not decode still names its
+   Keeper: either way the row would otherwise name a Keeper's action as a
+   person's. *)
 let credential_caller ~(config : Workspace_utils_backend_setup.config) ~credential_owner ~agent_name =
-  match Keeper_meta_store.read_meta_resolved config credential_owner with
-  | Ok (Some (keeper, _)) -> Ok (Goal_event_row.Keeper keeper)
-  | Ok None -> Ok (Goal_event_row.Person agent_name)
+  match Keeper_meta_store.read_meta_presence config credential_owner with
+  | Ok (Keeper_meta_store.Meta_present _ | Keeper_meta_store.Meta_not_current _) ->
+    Ok (Goal_event_row.Keeper (String.trim credential_owner))
+  | Ok Keeper_meta_store.Meta_absent -> Ok (Goal_event_row.Person agent_name)
   | Error detail -> Error detail
 
 let resolve_owner_keeper_identity config owner_name =

@@ -1583,6 +1583,15 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
       else
         match authorize_write ~caller ~existing ~candidate:doc with
         | Error err -> Error (Save_rejected (auth_error_to_string err))
+        | Ok () when doc.inserts <> [] ->
+            (* Nothing runs [[inserts]] until RFC-a-patch-cable Stage 3. A
+               saved hook would read as a guard that nothing applies. Patch
+               files already on disk still load. *)
+            Error
+              (Save_rejected
+                 "[[inserts]] do not run yet (RFC-a-patch-cable Stage 3), so a \
+                  patch that declares them is not saved; remove [[inserts]] to \
+                  save it")
         | Ok () -> (
             match check_unique_insert_ids doc.inserts with
             | Error err -> Error (Save_rejected (parse_error_to_string err))

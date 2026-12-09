@@ -148,8 +148,8 @@ type storage_step =
 (** Why {!save_atomic} did not write. *)
 type save_error =
   | Save_rejected of string
-      (** The patch: its id, name, authority, graph, a canonical round-trip
-          or a cross-patch cycle. *)
+      (** The patch: its id, name, authority, declared [[[inserts]]], graph,
+          a canonical round-trip or a cross-patch cycle. *)
   | Save_storage_failed of { step : storage_step; detail : string }
       (** The disk. [detail] is the system error and names host paths, some
           of them escaped by [Printexc]; only the operator may read it. *)
@@ -166,6 +166,10 @@ val save_atomic :
     {!Patchbay_first_class.validate_turnless_cycles} (excluding any existing
     peer with the same [id] so every entry carries a distinct [patch_id])
     before creating directories or writing atomically via
-    [Fs_compat.save_file_atomic]. When
-    [doc.enabled = false], union-graph cycle validation is skipped so callers
-    can disable a patch to break an offline cycle. *)
+    [Fs_compat.save_file_atomic]. A patch that declares [[[inserts]]] is
+    refused with [Save_rejected], after the authority check: nothing runs them
+    until RFC-a-patch-cable Stage 3. {!parse_toml} and {!scan_dir} still read
+    such a file. When [doc.enabled = false], union-graph cycle validation is
+    skipped so callers can disable a patch to break an offline cycle; a patch
+    that declares [[[inserts]]] is disabled by deleting it or by saving it
+    without them. *)

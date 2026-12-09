@@ -231,7 +231,7 @@ interface BayPort {
   readonly dir: 'in' | 'out'
 }
 
-interface HookDraft {
+export interface HookDraft {
   readonly scope: string
   readonly pointKind: Exclude<HookPointKind, 'custom'>
   readonly pointTool: string
@@ -242,6 +242,67 @@ interface HookDraft {
 /** A disk failure on the server is not a fault in the patch, so the rack says so before the reason. */
 export function storageFailureMessage(reason: string): string {
   return `서버 디스크 오류로 바뀐 것이 없습니다: ${reason}`
+}
+
+/**
+ * The server refuses to save a patch that declares `[[inserts]]` until RFC-a-patch-cable Stage 3 runs them (#58026).
+ * This note is for a user who sees 「훅 제거」: an operator who can edit the patch.
+ */
+export const HOOKS_BLOCK_SAVE_MESSAGE =
+  '중간 훅은 아직 실행되지 않아 이 패치를 저장할 수 없습니다. 훅을 골라 「훅 제거」를 누른 뒤 저장하세요.'
+
+/** The same refusal for a user who has no 「훅 제거」 button. */
+export const HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE =
+  '중간 훅은 아직 실행되지 않아 이 패치를 저장할 수 없습니다. 운영자가 훅을 지운 뒤에 저장할 수 있습니다.'
+
+/**
+ * The scopes the hook builder offers. The server parses an insert scope as `all`, `group:<id>` or
+ * `keeper:<name>` and refuses anything else, so a hook is aimed at one tool through its point
+ * (`before_tool:<tool>`), never through its scope.
+ */
+export function hookScopeOptionsFor(
+  groups: readonly Pick<PatchbayGroup, 'id' | 'name'>[],
+): readonly { readonly value: string; readonly label: string }[] {
+  return [
+    { value: 'all', label: '전체 워크스페이스' },
+    ...groups.map((g) => ({ value: `group:${g.id}`, label: `그룹 · ${g.name || g.id}` })),
+  ]
+}
+
+/** The builder opens aimed at the first team, before every tool, with the approval gate chosen. */
+export function initialHookDraft(groups: readonly Pick<PatchbayGroup, 'id'>[]): HookDraft {
+  return {
+    scope: groups[0] ? `group:${groups[0].id}` : 'all',
+    pointKind: 'before_tool',
+    pointTool: '*',
+    addon: '',
+    gate: 'approval_clear',
+  }
+}
+
+/**
+ * The insert a builder draft makes. A hook with neither a plugin nor a gate does nothing, so the
+ * draft is refused here instead of becoming TOML the server refuses.
+ */
+export function insertFromHookDraft(
+  draft: HookDraft,
+  takenIds: readonly string[],
+): { readonly ok: true; readonly insert: PatchbayInsert } | { readonly ok: false; readonly message: string } {
+  const addon = draft.addon.trim() ? draft.addon.trim() : null
+  const gate = draft.gate && draft.gate.trim() ? draft.gate.trim() : null
+  if (addon === null && gate === null) {
+    return { ok: false, message: '중간 훅은 플러그인 도구 또는 통과 조건 중 하나 이상을 지정해야 합니다' }
+  }
+  return {
+    ok: true,
+    insert: {
+      id: nextUniqueSlug('hook', takenIds),
+      scope: draft.scope || 'all',
+      point: encodeHookPoint({ kind: draft.pointKind, toolName: draft.pointTool, raw: '' }),
+      addon,
+      gate,
+    },
+  }
 }
 
 function circledIndex(index: number): string {
@@ -967,6 +1028,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const utilities = draft?.utilities ?? []
   const cables = draft?.cables ?? []
   const inserts = draft?.inserts ?? []
+  const hooksBlockSave = inserts.length > 0
 
   const workspaceKeeperNames = useMemo(() => {
     const set = new Set<string>()
@@ -998,6 +1060,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
     draft !== null && patchRequiresOperatorAuthority(draft) && !props.isAdmin,
   )
   const isReadOnly = inWalkthrough ? draft === null : (!props.canWrite || isLocked || draft === null)
+  // 「훅 제거」 renders only for an operator who can edit the patch, so the save note names it only then.
+  const canRemoveHooks = props.isAdmin && !isReadOnly
+  const hooksBlockSaveMessage = canRemoveHooks ? HOOKS_BLOCK_SAVE_MESSAGE : HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE
   // With no patch yet, the first cable starts an unsaved one.
   const canStartDraft = draft === null && props.canWrite && !inWalkthrough && snapshot !== null && !loading
   const canBeginCable = !isReadOnly || canStartDraft
@@ -1715,6 +1780,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   const handleSavePatch = async () => {
     if (draft === null || isReadOnly || inWalkthrough || saving) return
+    if (hooksBlockSave) {
+      setOpError(hooksBlockSaveMessage)
+      return
+    }
     setSaving(true)
     setOpError(null)
     const toml = renderPatchToml(draft)
@@ -1995,45 +2064,26 @@ export function PatchbayRack(props: PatchbayRackProps) {
       return
     }
     clearBar2Modes()
-    setHookDraft({
-      scope: groups[0] ? `group:${groups[0].id}` : 'all',
-      pointKind: 'before_tool',
-      pointTool: '*',
-      addon: '',
-      gate: 'approval_clear',
-    })
+    setHookDraft(initialHookDraft(groups))
     setCreatingHook(true)
   }
 
   const handleAddHook = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!props.isAdmin || draft === null) return
-    const addonVal = hookDraft.addon.trim() ? hookDraft.addon.trim() : null
-    const gateVal = hookDraft.gate && hookDraft.gate.trim() ? hookDraft.gate.trim() : null
-    if (addonVal === null && gateVal === null) {
-      setOpError('중간 훅은 플러그인 도구 또는 통과 조건 중 하나 이상을 지정해야 합니다')
+    const made = insertFromHookDraft(hookDraft, draft.inserts.map((i) => i.id))
+    if (!made.ok) {
+      setOpError(made.message)
       return
     }
-    const id = nextUniqueSlug('hook', draft.inserts.map((i) => i.id))
-    const point = encodeHookPoint({
-      kind: hookDraft.pointKind,
-      toolName: hookDraft.pointTool,
-      raw: '',
-    })
-    const created: PatchbayInsert = {
-      id,
-      scope: hookDraft.scope || 'all',
-      point,
-      addon: addonVal,
-      gate: gateVal,
-    }
+    const created = made.insert
     mutateDraft((prev) => ({
       ...prev,
       operatorAuthority: true,
       inserts: [...prev.inserts, created],
     }))
     setCreatingHook(false)
-    setSelectedInsertId(id)
+    setSelectedInsertId(created.id)
   }
 
   const updateSelectedInsert = (fields: Partial<PatchbayInsert>) => {
@@ -2377,7 +2427,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             humanHookPointLabel(ins.point),
             ins.addon ? `처리: ${ins.addon}` : null,
             ins.gate ? `조건: ${humanGateLabel(ins.gate, groupNameById)}` : null,
-            '운영자 전용',
+            '아직 실행 안 됨',
           ].filter(Boolean).join(' · ')
           return html`
             <button
@@ -2403,7 +2453,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 aria-hidden="true"
               ></span>
               <span className="pb-hook-pill-text">
-                훅 · ${humanHookPointLabel(ins.point)}
+                훅 · ${humanHookPointLabel(ins.point)} · 실행 안 됨
               </span>
               ${ins.addon && html`
                 <span className="pb-hook-pill-addon">${formatAddonHandlerLabel(ins.addon)}</span>
@@ -3295,17 +3345,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     : hoveredCable
   const hoveredActivity = inspectedCableForMeta ? formatLastActivityKo(inspectedCableForMeta, nowSec) : null
 
-  // The server parses an insert scope as `all`, `group:<id>` or `keeper:<name>` and refuses anything else,
-  // so a hook is aimed at one tool through its point (`before_tool:<tool>`), never through its scope.
-  const hookScopeOptions = useMemo(() => {
-    const list: { readonly value: string; readonly label: string }[] = [
-      { value: 'all', label: '전체 워크스페이스' },
-    ]
-    for (const g of groups) {
-      list.push({ value: `group:${g.id}`, label: `그룹 · ${g.name || g.id}` })
-    }
-    return list
-  }, [groups])
+  const hookScopeOptions = useMemo(() => hookScopeOptionsFor(groups), [groups])
 
   /* ── Bar 2 (Swapping Context Bar: Flow Chips OR Active Inspector) ── */
   const renderBar2 = () => {
@@ -3436,11 +3476,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (selectedInsert !== null) {
       const parsedPt = parseHookPoint(selectedInsert.point)
       const ptNeedsTool = parsedPt.kind === 'before_tool' || parsedPt.kind === 'after_tool'
-      const hookDisabled = !props.isAdmin || isReadOnly
+      const hookDisabled = !canRemoveHooks
+      // Nothing runs [[inserts]] until RFC-a-patch-cable Stage 3 and the server does not save them,
+      // so the editors only show the hook's values; 「훅 제거」 is the one change that can be saved.
       return html`
         <div className="pb-bar2 pb-bar2--active" data-testid="patchbay-hook-strip" role="region" aria-label="선택한 중간 훅">
           <span className="pb-bar-label">중간 훅</span>
-          <span className="pb-lock-tag pb-lock-tag--inline">운영자 전용</span>
+          <span className="pb-lock-tag pb-lock-tag--inline" data-testid="pb-hook-not-running" title=${hooksBlockSaveMessage}>
+            아직 실행 안 됨
+          </span>
           <span className="pb-route-text" title=${`${selectedInsert.scope} @ ${selectedInsert.point}`}>
             ${humanHookScopeLabel(selectedInsert.scope, groupNameById)} · ${humanHookPointLabel(selectedInsert.point)}
           </span>
@@ -3448,6 +3492,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <select
               className="pb-dsl-select"
               aria-label="훅 대상"
+              disabled
               value=${selectedInsert.scope}
               onChange=${(e: SyntheticEvent<HTMLSelectElement>) => updateSelectedInsert({ scope: e.currentTarget.value })}
             >
@@ -3460,6 +3505,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               <select
                 className="pb-dsl-select"
                 aria-label="훅 시점"
+                disabled
                 value=${parsedPt.kind}
                 onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
                   const v = e.currentTarget.value
@@ -3475,6 +3521,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               <select
                 className="pb-dsl-select"
                 aria-label="훅 도구"
+                disabled
                 value=${parsedPt.toolName}
                 onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
                   updateSelectedInsert({ point: encodeHookPoint({ ...parsedPt, toolName: e.currentTarget.value }) })}
@@ -3489,6 +3536,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             <select
               className="pb-dsl-select"
               aria-label="훅 플러그인"
+              disabled
               value=${selectedInsert.addon ?? ''}
               onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
                 updateSelectedInsert({ addon: e.currentTarget.value || null })}
@@ -3499,7 +3547,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             ${renderGateBuilder(
               selectedInsert.gate,
               (next) => updateSelectedInsert({ gate: next }),
-              { idPrefix: 'pb-sel-hook-gate', optional: true, disabled: false, compact: true },
+              { idPrefix: 'pb-sel-hook-gate', optional: true, disabled: true, compact: true },
             )}
           `}
           <div className="pb-bar2-right">
@@ -4171,13 +4219,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     role="menuitem"
                     className="pb-pop-item"
                     data-testid="pb-add-hook"
-                    disabled=${!props.isAdmin || draft === null || inWalkthrough}
+                    disabled
                     onClick=${openHookBuilder}
                   >
-                    <span className="pb-pop-title">
-                      중간 훅 ${!props.isAdmin ? '(운영자 전용)' : inWalkthrough ? '(연습 후 사용)' : ''}
-                    </span>
-                    <span className="pb-pop-desc">도구·턴 실행 전후 검사 연결</span>
+                    <span className="pb-pop-title">중간 훅 (아직 실행 안 됨)</span>
+                    <span className="pb-pop-desc">훅을 실행하는 단계(RFC Stage 3) 전까지 서버가 저장하지 않음</span>
                   </button>
                   ${props.isAdmin && !inWalkthrough && html`
                     <button
@@ -4267,12 +4313,19 @@ export function PatchbayRack(props: PatchbayRackProps) {
               type="button"
               className=${`pb-btn ${dirty ? 'pb-btn--primary' : ''}`}
               data-testid="patchbay-save-btn"
-              disabled=${inWalkthrough || isReadOnly || saving || (!dirty && !isNewPatch)}
-              title=${inWalkthrough ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.' : undefined}
+              disabled=${inWalkthrough || isReadOnly || saving || hooksBlockSave || (!dirty && !isNewPatch)}
+              title=${inWalkthrough
+                ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.'
+                : hooksBlockSave ? hooksBlockSaveMessage : undefined}
               onClick=${() => void handleSavePatch()}
             >
               ${saving ? '저장 중…' : dirty ? '저장 *' : '저장'}
             </button>
+            ${hooksBlockSave && !inWalkthrough && html`
+              <span className="pb-lock-tag pb-lock-tag--inline" data-testid="patchbay-save-blocked" role="note">
+                ${hooksBlockSaveMessage}
+              </span>
+            `}
             <button
               type="button"
               className="pb-btn pb-btn--quiet"

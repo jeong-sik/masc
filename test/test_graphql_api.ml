@@ -3938,16 +3938,25 @@ let test_patchbay_save_and_delete_patch_authority () =
     "inserts without operator_authority fails validation"
     "PatchValidationFailure"
     (gql_string (gql_member "__typename" r_no_flag));
-  let r_admin = run_save ~caller:admin ~id:"guard-insert" ~toml:protected_toml in
+  (* Nothing runs [[inserts]] until RFC-a-patch-cable Stage 3, so even an
+     admin cannot save a patch that declares them (#58026). *)
+  let r_admin_inserts =
+    run_save ~caller:admin ~id:"guard-insert" ~toml:protected_toml
+  in
   Alcotest.(check string)
-    "admin allowed on operator_authority/inserts" "SavePatchSuccess"
+    "admin refused on [[inserts]] until they run" "PatchValidationFailure"
+    (gql_string (gql_member "__typename" r_admin_inserts));
+  let reason = gql_string (gql_member "reason" r_admin_inserts) in
+  Alcotest.(check bool)
+    "the refusal names [[inserts]]" true
+    (String.length reason >= 11 && String.equal (String.sub reason 0 11) "[[inserts]]");
+  let r_admin = run_save ~caller:admin ~id:"guard-insert" ~toml:op_only_toml in
+  Alcotest.(check string)
+    "admin allowed on operator_authority" "SavePatchSuccess"
     (gql_string (gql_member "__typename" r_admin));
   Alcotest.(check bool)
     "operatorAuthority is true" true
     (gql_bool (gql_member "operatorAuthority" (gql_member "patch" r_admin)));
-  Alcotest.(check int)
-    "1 insert returned" 1
-    (List.length (gql_list (gql_member "inserts" (gql_member "patch" r_admin))));
   let r_overwrite_denied =
     run_save ~caller:worker ~id:"guard-insert" ~toml:normal_toml
   in
@@ -4225,6 +4234,43 @@ let test_patchbay_keeper_refusal_over_unparsable_patch_quotes_no_stored_value
     (gql_string (gql_member "reason" worker_delete));
   Alcotest.(check bool)
     "the stored patch is still on disk" true (Sys.file_exists stored_path)
+
+(* #58026: savePatch refuses [[inserts]] until they run, but a patch file
+   that already declares them still loads, and Query.patchbay still shows
+   its hooks. *)
+let test_patchbay_query_reads_inserts_from_a_file () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let patches_dir = Filename.concat config_root "patches" in
+  Fs_compat.mkdir_p patches_dir;
+  write_raw
+    (Filename.concat patches_dir "hook-on-disk.toml")
+    "[patch]\nname = \"Hook On Disk\"\ndescription = \"\"\n\
+     enabled = true\noperator_authority = true\n\n\
+     [[inserts]]\nid = \"ins1\"\nscope = \"all\"\npoint = \"before_turn\"\n\
+     gate = \"approval_clear\"\n";
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let patches =
+    exec_ok ~config ~caller:admin
+      "{ patchbay { patches { id inserts { id point } } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches"
+    |> gql_list
+  in
+  match
+    List.find_opt
+      (fun row -> String.equal (gql_string (gql_member "id" row)) "hook-on-disk")
+      patches
+  with
+  | None -> Alcotest.fail "hook-on-disk is not listed by Query.patchbay"
+  | Some row ->
+      Alcotest.(check (list (pair string string)))
+        "the hook read from the file" [ ("ins1", "before_turn") ]
+        (row |> gql_member "inserts" |> gql_list
+        |> List.map (fun insert ->
+               ( gql_string (gql_member "id" insert),
+                 gql_string (gql_member "point" insert) )))
 
 let test_patchbay_available_addons_visibility_and_path_sanitization () =
   with_workspace @@ fun ~base_path ~config ->
@@ -6049,6 +6095,8 @@ let () =
              stored value"
             `Quick
             test_patchbay_keeper_refusal_over_unparsable_patch_quotes_no_stored_value
+        ; test_case "Query.patchbay reads [[inserts]] from a patch file" `Quick
+            test_patchbay_query_reads_inserts_from_a_file
         ; test_case "Query.patchbay availableAddons visibility and path sanitization"
             `Quick test_patchbay_available_addons_visibility_and_path_sanitization
         ; test_case "cross-patch turnless cycle refusal and offline quarantine"

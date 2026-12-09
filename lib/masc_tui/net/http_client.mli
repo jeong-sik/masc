@@ -220,6 +220,19 @@ val post_raw :
   path:string ->
   (string, http_error) result
 
+val post_response_until_answer :
+  io:Io_domain.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?extra_headers:(string * string) list ->
+  content_type:string ->
+  body:string ->
+  endpoint ->
+  path:string ->
+  (Masc_http_client.response, http_error) result
+(** {!post_response} with no wall-clock window, for a POST whose server
+    answers when the work the POST started ends. The caller ends the wait by
+    cancelling its fiber. *)
+
 val get_response :
   io:Io_domain.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

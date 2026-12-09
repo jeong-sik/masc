@@ -6783,7 +6783,7 @@ let verification_dive_tab_lines ~width (m : Model.t)
           List.rev !lines)
   | Work_store.Verif_tab_summary ->
       (match m.work.verification_summary with
-      | Observed.Loading _ -> push_wrap "(loading /api/v1/verification/summary...)"
+      | Observed.Loading _ -> push_wrap "(loading verification summary...)"
       | Observed.Failed { reason; _ } ->
           push_kv ~tone:Line_error
             ~prefix:"Error loading verification summary: " reason
@@ -6794,44 +6794,35 @@ let verification_dive_tab_lines ~width (m : Model.t)
           push_wrap
             "(verification summary not yet reported — press [r] to refresh)"
       | Observed.Value { data = s; _ } ->
-          let parts =
-            [ "Updated: " ^ s.updated_at; Printf.sprintf "Total=%d" s.total ]
-            @ (match s.pending with
-              | Some n -> [ Printf.sprintf "Pending=%d" n ]
-              | None -> [])
-            @ (match s.approved with
-              | Some n -> [ Printf.sprintf "Approved=%d" n ]
-              | None -> [])
-            @
-            match s.rejected with
-            | Some n -> [ Printf.sprintf "Rejected=%d" n ]
-            | None -> []
-          in
-          push_wrap (String.concat " · " parts);
-          let jlines =
-            Masc_tui_ui.Json_tree.flatten ~max_depth:4 ~redact_secrets:true s.raw
-          in
-          let format_jval = function
-            | Masc_tui_ui.Json_tree.Object_node { count } ->
-                Printf.sprintf "{%d keys}" count
-            | Masc_tui_ui.Json_tree.Array_node { count } ->
-                Printf.sprintf "[%d items]" count
-            | Masc_tui_ui.Json_tree.String_val s -> "\"" ^ s ^ "\""
-            | Masc_tui_ui.Json_tree.Redacted_secret -> "[REDACTED]"
-            | Masc_tui_ui.Json_tree.Int_val n -> Int.to_string n
-            | Masc_tui_ui.Json_tree.Float_val f -> Printf.sprintf "%.4g" f
-            | Masc_tui_ui.Json_tree.Bool_val b -> Bool.to_string b
-            | Masc_tui_ui.Json_tree.Null_val -> "null"
-          in
+          push_wrap
+            (String.concat " · "
+               [ "Updated: " ^ s.updated_at; Printf.sprintf "Total=%d" s.total ]);
+          push_kv ~prefix:"unreadable_total: "
+            (Int.to_string (List.length s.unreadable));
           List.iter
-            (fun (jl : Masc_tui_ui.Json_tree.line) ->
-              let indent_w = min (max 0 (w / 3)) (min 12 (jl.depth * 2)) in
-              let indent = String.make indent_w ' ' in
-              let k_s =
-                match jl.key with Some k -> k ^ ": " | None -> ""
-              in
-              push_kv ~prefix:(indent ^ k_s) (format_jval jl.value))
-            jlines);
+            (fun (u : Wire_work.verification_unreadable) ->
+              push_kv ~tone:Line_warn ~prefix:"  unreadable: "
+                (Printf.sprintf "%s · %s" u.unreadable_path u.unreadable_detail))
+            s.unreadable;
+          let fd = s.fd_observation in
+          let seconds = function
+            | Some t -> Printf.sprintf "%.3f" t
+            | None -> "-"
+          in
+          push_wrap "fd_observation (observation only)";
+          List.iter
+            (fun (key, value) -> push_kv ~prefix:("  " ^ key ^ ": ") value)
+            [ ( "process_exhaustion_total"
+              , Int.to_string fd.process_exhaustion_total )
+            ; ( "system_exhaustion_total"
+              , Int.to_string fd.system_exhaustion_total )
+            ; ("last_exhaustion_at", seconds fd.last_exhaustion_at)
+            ; ("external_warn_total", Int.to_string fd.external_warn_total)
+            ; ("external_crit_total", Int.to_string fd.external_crit_total)
+            ; ("last_external_signal_at", seconds fd.last_external_signal_at)
+            ; ( "last_external_signal_reason"
+              , Option.value ~default:"-" fd.last_external_signal_reason )
+            ]);
       List.rev !lines
   | Work_store.Verif_tab_specs ->
       (match m.work.verification_specs with

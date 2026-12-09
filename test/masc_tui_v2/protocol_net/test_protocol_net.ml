@@ -7710,15 +7710,25 @@ let test_wave3_live_wire_codecs () =
   let vsum =
     expect_ok "decode_verification_summary"
       (Wire_work.decode_verification_summary
-         (parse_json {|{ "updated_at": "2026-11-23T08:00:00Z", "total": 10 }|}))
+         (parse_json
+            {|{ "data": { "verificationSummary": { "__typename": "VerificationSummary", "generatedAt": "2026-11-23T08:00:00Z", "total": 10, "unreadable": [ { "path": "vrf-a.json", "detail": "bad criteria" } ], "fdObservation": { "processExhaustionTotal": 1, "systemExhaustionTotal": 0, "lastExhaustionAt": 1700000000.5, "externalWarnTotal": 2, "externalCritTotal": 0, "lastExternalSignalAt": null, "lastExternalSignalReason": null } } } }|}))
   in
   Alcotest.(check int) "verif summary total" 10 vsum.total;
-  Alcotest.(check (option int)) "verif summary omits unreported pending" None
-    vsum.pending;
-  Alcotest.(check (option int)) "verif summary omits unreported approved" None
-    vsum.approved;
-  Alcotest.(check (option int)) "verif summary omits unreported rejected" None
-    vsum.rejected;
+  Alcotest.(check int) "verif summary lists the unreadable file" 1
+    (List.length vsum.unreadable);
+  Alcotest.(check (option (float 0.001))) "verif summary last exhaustion"
+    (Some 1700000000.5) vsum.fd_observation.last_exhaustion_at;
+  Alcotest.(check (option string)) "verif summary unreported signal reason" None
+    vsum.fd_observation.last_external_signal_reason;
+  (match
+     Wire_work.decode_verification_summary
+       (parse_json
+          {|{ "data": { "verificationSummary": { "__typename": "VerificationSummaryUnavailable", "detail": "cannot list" } } }|})
+   with
+   | Error msg ->
+       Alcotest.(check bool) "unavailable summary names the reason" true
+         (String.ends_with ~suffix:"cannot list" msg)
+   | Ok _ -> Alcotest.fail "an unavailable summary must be an error");
   let vspecs =
     expect_ok "decode_verification_specs"
       (Wire_work.decode_verification_specs

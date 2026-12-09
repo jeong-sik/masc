@@ -97,7 +97,6 @@ status: reference
 - `GET /api/v1/dashboard/transport-health` — runtime transport health + connection freshness
 - `GET /api/v1/diagnostics/heap-roots` — admin-only reachable size of each registered heap root; stalls the process for the walk
 - `GET /api/v1/ide/file-activity`, `GET /api/v1/ide/presence` — durable Keeper writes by repository file and live collaboration presence
-- `GET /api/v1/verification/summary` — verification status rollup (consumed by TUI Verification Dive)
 - `GET /api/v1/workspace/tree` — workspace source tree browser read model
 
 ## SSE Expectations

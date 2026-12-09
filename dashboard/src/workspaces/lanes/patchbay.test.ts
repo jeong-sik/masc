@@ -2942,6 +2942,38 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     expect(classifyPatchScaleTier(tinyWatch, [])).toBe('slim')
   })
 
+  // `solo` means one owner working alone (LANE_ARCHETYPES, walkthrough). A patch
+  // that hands work from one Keeper to another has two owners, and the list
+  // classifier already calls two Keepers a `pipeline` (#58028).
+  it('does not call a patch that hands work from one Keeper to another a solo lane', () => {
+    const handoff: PatchbayPatch = {
+      id: 'keeper-handoff',
+      name: '작성 → 검토',
+      description: '',
+      enabled: true,
+      operatorAuthority: false,
+      toml: '',
+      utilities: [],
+      cables: [{
+        id: 'c1',
+        fromJack: 'keeper:writer.out.turn_closed',
+        toJack: 'keeper:reviewer.in.inbox',
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      }],
+      inserts: [],
+    }
+    const sameKeepersInList = makeLaneCardStub({
+      id: 'lane:keeper:reviewer',
+      keepers: [makeKeeperStub({ name: 'writer' }), makeKeeperStub({ name: 'reviewer' })],
+    })
+    expect(classifyWorkflowLaneArchetype(sameKeepersInList)).toBe('pipeline')
+    expect(classifyPatchArchetype(handoff, [])).toBe('pipeline')
+  })
+
   it('persists workspace-scoped overrides in localStorage, avoids sibling keeper collisions, and resolves override > patch > auto', () => {
     const qa1 = makeLaneCardStub({ id: 'lane:keeper:qa-1', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-1' })] })
     const qa2 = makeLaneCardStub({ id: 'lane:keeper:qa-2', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-2' })] })

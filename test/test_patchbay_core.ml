@@ -4123,6 +4123,79 @@ let test_wake_decision_table_matches_extraction () =
     | W.Turn_bearing -> false);
   ignore hold_of
 
+(* The one behaviour change, seen from the engine rather than the table: a
+   repeated revision on a turn-bearing target's [wake = "carry"] cable used to
+   emit [Patch_stalled]; now it emits nothing at all and records no dispatch. *)
+let test_engine_carry_repeat_is_quiet () =
+  let patch =
+    must_parse_patch ~id:"carry-quiet"
+      {|
+[patch]
+name = "carry repeat stays quiet"
+
+[[cables]]
+id = "carry-inbox"
+from = "group:builders.out.task_submitted"
+to = "keeper:bob.in.inbox"
+wake = "carry"
+exclude_actor = false
+
+[[cables]]
+id = "stalled-esc"
+from = "group:builders.out.stalled"
+to = "keeper:arch.in.inbox"
+wake = "now"
+exclude_actor = false
+|}
+  in
+  let env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "carry-1";
+      source = Patchbay_first_class.Mod_group (must_id "builders");
+      subject_key = "t-carry";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "t-carry" "d1" ];
+      actor = Some "carol";
+    }
+  in
+  let st1, fx1 =
+    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
+      ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None)
+      Patchbay_engine.empty_state env
+  in
+  Alcotest.(check (list string))
+    "a carry cable still delivers the first revision" [ "bob" ] (woke_keepers fx1);
+  let st2, fx2 =
+    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
+      ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None) st1
+      { env with event_id = "carry-2" }
+  in
+  Alcotest.(check (list string))
+    "a repeated revision on the carry cable wakes nobody" [] (woke_keepers fx2);
+  Alcotest.(check bool)
+    "a repeated revision on the carry cable emits no Patch_stalled" false
+    (List.exists
+       (function
+         | Patchbay_engine.Emit_derived_trigger
+             { fact = Patchbay_signal.Patch_stalled; _ } ->
+             true
+         | _ -> false)
+       fx2);
+  Alcotest.(check int)
+    "a repeated revision on the carry cable emits no effect at all" 0
+    (List.length fx2);
+  Alcotest.(check (option string))
+    "the recorded Sample & Hold digest is unchanged by the quiet repeat"
+    (Patchbay_engine.last_sample_hold_digest st1 ~patch_id:"carry-quiet"
+       ~cable_id:"carry-inbox" ~subject_key:"t-carry")
+    (Patchbay_engine.last_sample_hold_digest st2 ~patch_id:"carry-quiet"
+       ~cable_id:"carry-inbox" ~subject_key:"t-carry");
+  Alcotest.(check bool)
+    "the first revision did record a Sample & Hold digest" true
+    (Option.is_some
+       (Patchbay_engine.last_sample_hold_digest st2 ~patch_id:"carry-quiet"
+          ~cable_id:"carry-inbox" ~subject_key:"t-carry"))
+
 let test_heard_at_address_sets_and_wake_deduplication () =
   let module FC = Patchbay_first_class in
   let builders = must_id "builders" in
@@ -4749,6 +4822,9 @@ let () =
           Alcotest.test_case
             "wake decision table is the extraction, not a copy in the engine"
             `Quick test_wake_decision_table_matches_extraction;
+          Alcotest.test_case
+            "a repeated revision on a carry cable is quiet, not stalled"
+            `Quick test_engine_carry_repeat_is_quiet;
         ] );
       ( "patchbay_toml_dead_values",
         [

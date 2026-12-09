@@ -82,7 +82,8 @@ val list_projected : 'a listing -> string -> ('a scan, string) result
 (** [list_projected listing base_path] walks the request directory and passes
     each readable request through the listing's projection.
 
-    Missing storage is an empty scan. A file the schema cannot read, or whose
+    Missing storage is an empty scan. A file the schema cannot read, a file
+    [<id>.json] that holds a request whose id is not [<id>], or a request whose
     projection fails, lands in [unreadable] with its path and the reason, and
     every other file lands in [readable]: one bad file does not cost the rest.
     [Error] is reserved for the directory itself being unenumerable, where
@@ -112,11 +113,12 @@ val list_projected_ids : 'a listing -> string -> string list -> 'a named
     id in [ids] and no other file, and passes each through the listing's
     projection, keeping it for its file version as {!list_projected} does.
 
-    An id with no file is in [absent]. An id that is not a plain file name,
-    a file that cannot be stat'ed or read, and a request the schema or the
-    projection refuses are in [named.unreadable], and each increments the
-    [persistence_read_drops] counter. An id asked twice is looked up once.
-    The lookups run on the domain pool when one is installed. *)
+    An id whose file does not exist ([ENOENT]) is in [absent]. An id that is
+    not a plain file name, a file that cannot be stat'ed or read, a file that
+    holds another id, and a request the schema or the projection refuses are in
+    [named.unreadable], and each increments the [persistence_read_drops]
+    counter. An id asked twice is looked up once, and both lists keep the
+    order of [ids]. The lookups run on the domain pool when one is installed. *)
 
 (** {1 High-level API} *)
 

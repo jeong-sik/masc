@@ -927,7 +927,9 @@ let test_an_awaited_file_that_cannot_be_read_is_unreadable_not_unresolved () =
 let test_an_awaited_id_that_is_a_path_is_not_opened () =
   with_temp_base_path (fun base_path ->
     let outside = Filename.concat base_path ".masc/outside.json" in
-    Fs_compat.mkdir_p (Filename.dirname outside);
+    (* The request directory exists, so without the guard
+       [<dir>/../outside.json] would resolve to this file and be opened. *)
+    Fs_compat.mkdir_p (Filename.concat base_path ".masc/verifications");
     Fs_compat.save_file outside "{}";
     let view =
       D.Awaiting_operator
@@ -943,6 +945,93 @@ let test_an_awaited_id_that_is_a_path_is_not_opened () =
         (Astring.String.is_infix ~affix:"is not a file name"
            (string_field "detail" entry))
     | _ -> Alcotest.fail "unreadable is not a one-element list")
+
+(* The queue's cost follows the ids it asks for, not the size of the store. A
+   fresh listing projects a request each time it opens and parses its file, so
+   the projection count is the number of files read: the lookup reads the two
+   named files, and growing the rest of the store from 3 to 9 requests does not
+   make it read more. The full walk, read the same way, reads every file. *)
+let test_a_lookup_by_id_reads_only_the_named_files_however_large_the_store () =
+  with_temp_base_path (fun base_path ->
+    let make n =
+      List.init n (fun _ ->
+        create_pending_request ~base_path ~task_id:"task-history"
+          ~worker:"keeper-alpha" ~criteria:[] ~evidence:[])
+    in
+    let ids = List.map (fun (r : V.verification_request) -> r.V.id) (make 2) in
+    let counting_listing () =
+      let opened = ref 0 in
+      let listing =
+        V.listing
+          ~project:(fun (r : V.verification_request) ->
+            incr opened;
+            Ok r.V.id)
+          ()
+      in
+      (listing, opened)
+    in
+    let files_read_by_lookup () =
+      let listing, opened = counting_listing () in
+      let found = V.list_projected_ids listing base_path ids in
+      Alcotest.(check (list string)) "the named requests, in the order asked"
+        ids found.V.named.V.readable;
+      !opened
+    in
+    ignore (make 3);
+    let with_three_others = files_read_by_lookup () in
+    ignore (make 6);
+    let with_nine_others = files_read_by_lookup () in
+    Alcotest.(check int) "only the named files are read" 2 with_three_others;
+    Alcotest.(check int) "a larger store costs the lookup nothing more"
+      with_three_others with_nine_others;
+    let listing, opened = counting_listing () in
+    (match V.list_projected listing base_path with
+     | Ok _ -> ()
+     | Error detail -> Alcotest.fail detail);
+    Alcotest.(check int) "the full walk reads every file" 11 !opened)
+
+(* Every reader joins on the id a file is named by, so a file named for one
+   request that holds another is unreadable to the lookup and to the walk
+   alike, rather than standing in for the request its name promises. *)
+let test_a_file_holding_another_id_is_unreadable () =
+  with_temp_base_path (fun base_path ->
+    let held =
+      create_pending_request ~base_path ~task_id:"task-held"
+        ~worker:"keeper-alpha" ~criteria:[] ~evidence:[]
+    in
+    let dir = Filename.concat base_path ".masc/verifications" in
+    Fs_compat.save_file
+      (Filename.concat dir "vrf-misnamed.json")
+      (Fs_compat.load_file (Filename.concat dir (held.V.id ^ ".json")));
+    let listing = V.listing ~project:(fun (r : V.verification_request) -> Ok r.V.id) () in
+    let found = V.list_projected_ids listing base_path [ "vrf-misnamed" ] in
+    Alcotest.(check (list string)) "the lookup keeps nothing" [] found.V.named.V.readable;
+    Alcotest.(check (list string)) "and calls it unreadable, not absent" []
+      found.V.absent;
+    (match found.V.named.V.unreadable with
+     | [ entry ] ->
+       Alcotest.(check bool) "the reason names the id it holds" true
+         (Astring.String.is_infix ~affix:held.V.id entry.V.unreadable_detail)
+     | _ -> Alcotest.fail "expected one unreadable entry");
+    match V.list_projected listing base_path with
+    | Error detail -> Alcotest.fail detail
+    | Ok scan ->
+      Alcotest.(check (list string)) "the walk keeps the request under its own name"
+        [ held.V.id ] scan.V.readable;
+      Alcotest.(check int) "and reports the misnamed file" 1
+        (List.length scan.V.unreadable))
+
+(* A store whose directory is a file is broken, not empty: an id looked up
+   under it is unreadable with the reason, not reported as a missing record. *)
+let test_a_lookup_under_a_store_that_is_a_file_is_unreadable () =
+  with_temp_base_path (fun base_path ->
+    let masc = Filename.concat base_path ".masc" in
+    Fs_compat.mkdir_p masc;
+    Fs_compat.save_file (Filename.concat masc "verifications") "not a directory";
+    let listing = V.listing ~project:(fun (r : V.verification_request) -> Ok r.V.id) () in
+    let found = V.list_projected_ids listing base_path [ "vrf-any" ] in
+    Alcotest.(check (list string)) "not absent" [] found.V.absent;
+    Alcotest.(check int) "unreadable" 1 (List.length found.V.named.V.unreadable))
 
 (* An unreadable backlog is not an empty queue. Answering with the unfiltered
    store would report every request ever submitted as work. *)
@@ -1399,6 +1488,12 @@ let () =
         test_an_awaited_file_that_cannot_be_read_is_unreadable_not_unresolved;
       Alcotest.test_case "an awaited id that is a path is not opened" `Quick
         test_an_awaited_id_that_is_a_path_is_not_opened;
+      Alcotest.test_case "a lookup by id reads only the named files" `Quick
+        test_a_lookup_by_id_reads_only_the_named_files_however_large_the_store;
+      Alcotest.test_case "a file holding another id is unreadable" `Quick
+        test_a_file_holding_another_id_is_unreadable;
+      Alcotest.test_case "a lookup under a store that is a file is unreadable" `Quick
+        test_a_lookup_under_a_store_that_is_a_file_is_unreadable;
       Alcotest.test_case "an unknown view name is refused" `Quick
         test_requested_view_of_string_refuses_an_unknown_name;
       Alcotest.test_case "a task filter does not invent unresolved ids" `Quick

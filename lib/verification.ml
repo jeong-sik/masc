@@ -317,6 +317,19 @@ let scan_present_directory base_path ~load =
   | Ok Missing_directory -> Ok { readable = []; unreadable = [] }
   | Ok Present_directory -> scan_directory base_path ~load
 
+(* A listing reads the request a file id names through the per-version cache.
+   The file must hold the request its name says: every reader joins on that
+   name, so a file holding another id is unreadable rather than kept under the
+   wrong one. Both walks share this decode, and so the cache slots they fill. *)
+let load_listed listing base_path id =
+  File_version_cache.load listing.projections (request_path base_path id)
+    ~decode:(fun () ->
+      Result.bind (load_request base_path id) (fun req ->
+        if String.equal req.id id then listing.project req
+        else
+          Error
+            (Printf.sprintf "file %s.json holds request %S, not %S" id req.id id)))
+
 (* A request whose projection fails is reported unreadable with the reason, as
    one the schema cannot read is; neither is kept. The walk runs on the domain
    pool when one is installed: the first one after a start reads, parses and
@@ -324,9 +337,7 @@ let scan_present_directory base_path ~load =
    which in the server is the one serving requests. *)
 let list_projected listing base_path =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    scan_present_directory base_path ~load:(fun id ->
-      File_version_cache.load listing.projections (request_path base_path id)
-        ~decode:(fun () -> Result.bind (load_request base_path id) listing.project)))
+    scan_present_directory base_path ~load:(load_listed listing base_path))
 
 type 'a named = {
   named : 'a scan;
@@ -362,14 +373,11 @@ let look_up listing base_path id =
   | Some file ->
     let path = Filename.concat (verifications_dir base_path) file in
     (match Unix.stat path with
-     | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Absent
+     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Absent
      | exception (Eio.Cancel.Cancelled _ as error) -> raise error
      | exception exn -> unreadable path (Printexc.to_string exn)
      | (_ : Unix.stats) ->
-       (match
-          File_version_cache.load listing.projections path ~decode:(fun () ->
-            Result.bind (load_request base_path id) listing.project)
-        with
+       (match load_listed listing base_path id with
         | Ok kept -> Found kept
         | Error detail -> unreadable path detail))
 
@@ -378,7 +386,17 @@ let look_up listing base_path id =
    the domain pool when one is installed, as the full walk does. *)
 let list_projected_ids listing base_path ids =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    let ids = List.sort_uniq String.compare ids in
+    (* Each id once, in the order asked. *)
+    let ids =
+      List.fold_left
+        (fun (seen, kept) id ->
+          if Set_util.StringSet.mem id seen then (seen, kept)
+          else (Set_util.StringSet.add id seen, id :: kept))
+        (Set_util.StringSet.empty, [])
+        ids
+      |> snd
+      |> List.rev
+    in
     let readable, unreadable, absent =
       List.fold_left
         (fun (readable, unreadable, absent) id ->

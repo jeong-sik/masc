@@ -5618,7 +5618,8 @@
  (name test_patchbay_example_patches)
  (modules test_patchbay_example_patches)
  (deps
-  (source_tree %{workspace_root}/docs/examples/patches))
+  (source_tree %{workspace_root}/docs/examples/patches)
+  (source_tree fixtures/patchbay_scenarios))
  (libraries alcotest masc.patchbay masc.patchbay_stage))
 
 (test

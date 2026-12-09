@@ -1,0 +1,79 @@
+[patch]
+name = "월말 결산 · 수집에서 보고까지"
+description = "The finance office opens the close, the close leads hand work to three collector groups, and the reconcilers are woken once per tick with whatever the collectors have handed in; the report goes out only when the verdict on the reconcilers' task is approved, and a delivery that repeats unchanged reaches the CFO office"
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "data-prism"
+
+[[cables]]
+id = "c-open"
+from = "group:finance-office.out.task_submitted"
+to = "group:close-leads.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-ask-sales"
+from = "group:close-leads.out.task_submitted"
+to = "group:sales-collectors.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-ask-cost"
+from = "group:close-leads.out.task_submitted"
+to = "group:cost-collectors.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-ask-stock"
+from = "group:close-leads.out.task_submitted"
+to = "group:stock-collectors.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-sales-in"
+from = "group:sales-collectors.out.task_submitted"
+to = "group:reconcilers.in.dispatch_one"
+wake = "at_tick"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-cost-in"
+from = "group:cost-collectors.out.task_submitted"
+to = "group:reconcilers.in.dispatch_one"
+wake = "at_tick"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-stock-in"
+from = "group:stock-collectors.out.task_submitted"
+to = "group:reconcilers.in.dispatch_one"
+wake = "at_tick"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-report"
+from = "group:reconcilers.out.verdict_approved"
+to = "group:reporters.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "c-repeat-escalates"
+from = "group:reconcilers.out.stalled"
+to = "group:cfo-office.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false

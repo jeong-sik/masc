@@ -1,11 +1,11 @@
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
-import { fetchConfigSchemaApi, patchOpForField, postConfigPatchApi } from '../../api/config-schema'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { compareKeeperGroupNames, keeperGroupLabel, keeperGroupName, type KeeperGroupObservation } from '../../lib/keeper-group'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
 import type { DashboardShellGroup } from '../../types/dashboard-execution'
+import { defaultPatchbayTransport, type PatchbayTransport } from '../lanes/patchbay-relay'
 import { canAdminOperatorKeeper } from './keeper-access'
 import type { KeeperRosterItem } from './types'
 
@@ -19,6 +19,14 @@ export interface KeeperGroupSummary {
   readonly members: readonly KeeperRosterItem[]
 }
 
+/** The two server calls a group assignment needs: the one that assigns a Keeper
+ * to a group, and the one that creates a group. */
+export type GroupAssignmentTransport = Pick<PatchbayTransport, 'setKeeperGroup' | 'saveGroup'>
+
+export type AssignGroupResult =
+  | { readonly ok: true; readonly createdGroupId: string | null }
+  | { readonly ok: false; readonly message: string }
+
 export interface KeeperGroupBarProps {
   readonly keepers: readonly KeeperRosterItem[]
   readonly groupsRevision?: number
@@ -27,6 +35,8 @@ export interface KeeperGroupBarProps {
   readonly activeKeeper: KeeperRosterItem | null
   readonly onSelectKeeper?: (name: string) => void
   readonly onGroupAssigned?: () => void
+  /** Test seam. Assignments go through the dashboard's Patchbay transport by default. */
+  readonly assignTransport?: GroupAssignmentTransport
 }
 
 export const groupBarCollapsed = persistentSignal<boolean>({
@@ -96,49 +106,66 @@ export function buildKeeperGroupSummaries(
   return summaries.sort((a, b) => compareKeeperGroupNames(a.group, b.group))
 }
 
+/** Assign a Keeper to a group through the server's `setKeeperGroup` path, the
+ * one the Patchbay preset sheet uses. That path refuses a group that has no
+ * file, so this tab and the Patchbay cannot disagree about who belongs where.
+ * A typed id that has no group yet is created first: its name is the id, and
+ * its description, instructions and goals start empty. A blank input removes
+ * the Keeper from its group. */
 export async function assignKeeperGroupApi(
   keeperName: string,
   nextGroupRaw: string,
-): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
-  const group = keeperGroupName(nextGroupRaw)
-
-  const target = `keeper:${keeperName}`
-  const schemaRes = await fetchConfigSchemaApi(target)
-  if (!schemaRes.ok) {
-    return { ok: false, message: `설정 스키마 조회 실패: ${schemaRes.error.message}` }
-  }
-  const expectedSha256 = schemaRes.value.file_sha256
-  if (!expectedSha256) {
-    return { ok: false, message: '설정 체크섬(file_sha256)을 확인할 수 없습니다.' }
+  transport: GroupAssignmentTransport = defaultPatchbayTransport,
+): Promise<AssignGroupResult> {
+  const groupId = keeperGroupName(nextGroupRaw)
+  const setKeeperGroup = transport.setKeeperGroup
+  if (!setKeeperGroup) {
+    return { ok: false, message: '이 화면은 그룹 지정을 지원하지 않습니다.' }
   }
 
-  const field = schemaRes.value.categories
-    .flatMap((category) => category.fields)
-    .find((entry) => entry.full_key === 'keeper.group')
-  if (!field?.writable || field.kind.type !== 'string') {
-    return { ok: false, message: '편집 가능한 keeper.group 설정을 확인할 수 없습니다.' }
-  }
-  const change = patchOpForField(field, group, group === null)
-  if (!change) {
-    return { ok: false, message: '그룹 설정 변경을 만들 수 없습니다.' }
+  const assign = async (): Promise<
+    | { readonly ok: true }
+    | { readonly ok: false; readonly message: string; readonly groupIsMissing: boolean }
+  > => {
+    const res = await setKeeperGroup(keeperName, groupId)
+    if (!res.ok) return { ok: false, message: res.error.message, groupIsMissing: false }
+    switch (res.value.kind) {
+      case 'updated':
+        return { ok: true }
+      case 'group_not_found':
+        return { ok: false, message: res.value.reason, groupIsMissing: true }
+      case 'keeper_not_found':
+      case 'validation_failure':
+        return { ok: false, message: res.value.reason, groupIsMissing: false }
+    }
   }
 
-  const patchRes = await postConfigPatchApi({
-    target,
-    expectedSha256,
-    dryRun: false,
-    changes: [change],
+  const first = await assign()
+  if (first.ok) return { ok: true, createdGroupId: null }
+  if (!first.groupIsMissing || groupId === null) return { ok: false, message: first.message }
+
+  const created = await transport.saveGroup({
+    id: groupId,
+    name: groupId,
+    description: '',
+    instructions: '',
+    goals: [],
   })
-
-  if (!patchRes.ok) {
-    return { ok: false, message: patchRes.error.message }
+  if (!created.ok) return { ok: false, message: created.error.message }
+  if (created.value.kind !== 'saved') {
+    return { ok: false, message: `그룹 ${groupId} 생성 실패: ${created.value.reason}` }
   }
-  return { ok: true }
+
+  const second = await assign()
+  return second.ok
+    ? { ok: true, createdGroupId: groupId }
+    : { ok: false, message: second.message }
 }
 
 export function KeeperGroupBar(props: KeeperGroupBarProps) {
   const {
     keepers, groupsRevision, selectedGroup, onSelectGroup, activeKeeper, onSelectKeeper, onGroupAssigned,
+    assignTransport,
   } = props
   const session = authSession.value
   const isMember = canAccessMemberWorkspace(session)
@@ -208,7 +235,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
       if (!activeKeeper || assignBusy || !canAdminOperatorKeeper(activeKeeper.ownership, authSession.peek())) return
       setAssignBusy(true)
       setAssignStatus(null)
-      const res = await assignKeeperGroupApi(activeKeeper.name, assignDraft)
+      const res = await assignKeeperGroupApi(activeKeeper.name, assignDraft, assignTransport)
       if (!mountedRef.current) return
       setAssignBusy(false)
       if (!res.ok) {
@@ -217,12 +244,14 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
       }
       setAssignStatus({
         tone: 'ok',
-        text: `${activeKeeper.name} → ${keeperGroupLabel(keeperGroupName(assignDraft))} 저장됨`,
+        text: res.createdGroupId === null
+          ? `${activeKeeper.name} → ${keeperGroupLabel(keeperGroupName(assignDraft))} 저장됨`
+          : `${activeKeeper.name} → ${keeperGroupLabel(keeperGroupName(assignDraft))} 저장됨 (그룹 ${res.createdGroupId} 생성)`,
       })
       setAssignOpen(false)
       onGroupAssigned?.()
     },
-    [activeKeeper, assignBusy, assignDraft, onGroupAssigned],
+    [activeKeeper, assignBusy, assignDraft, assignTransport, onGroupAssigned],
   )
 
   if (keepers.length === 0 && summaries.length === 0) return null
@@ -304,7 +333,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
             type="text"
             list="kgb-group-datalist"
             className="kp-input kgb-assign-input"
-            placeholder="그룹명 입력 (비우면 그룹 해제)…"
+            placeholder="그룹 id 를 적세요 (비우면 그룹 해제). 아직 없는 id 면 그룹을 만듭니다"
             value=${assignDraft}
             onInput=${(e: SyntheticEvent) => setAssignDraft((e.currentTarget as HTMLInputElement).value)}
           />

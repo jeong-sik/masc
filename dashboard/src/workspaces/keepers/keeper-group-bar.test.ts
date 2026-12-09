@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   KeeperGroupBar,
@@ -10,6 +11,7 @@ import {
   buildKeeperGroupSummaries,
   collapsedGroupNames,
   groupBarCollapsed,
+  type GroupAssignmentTransport,
 } from './keeper-group-bar'
 import type { KeeperRosterItem } from './types'
 
@@ -92,14 +94,15 @@ describe('KeeperGroupBar', () => {
     expect(summaries.find(({ group }) => group === 'research')?.members).toEqual([])
   })
 
-  it('filters by clicking group chips, persists collapse state, and updates keeper.group via CAS /api/v1/config/patch', async () => {
-    const patchBodies: Record<string, unknown>[] = []
+  it('filters by clicking group chips, persists collapse state, and assigns the group through setKeeperGroup', async () => {
+    const setKeeperGroup = vi.fn(async (_keeperName: string, groupId: string | null) =>
+      ok({ kind: 'updated' as const, keeperName: 'sangsu', groupId }))
+    const saveGroup = vi.fn()
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input)
-        if (isKeeperGroupsGraphqlUrl(url)) {
-          return jsonResponse({
+      vi.fn(async (input: RequestInfo | URL) =>
+        isKeeperGroupsGraphqlUrl(String(input))
+          ? jsonResponse({
             data: {
               keeperGroups: {
                 configuredKeeperNames: ['configured-only', 'sangsu', 'dreamer'],
@@ -111,40 +114,7 @@ describe('KeeperGroupBar', () => {
               },
             },
           })
-        }
-        if (url.includes('/api/v1/config/schema')) {
-          return jsonResponse({
-            data: {
-              target: 'keeper:sangsu',
-              file_exists: true,
-              file_sha256: 'sha-abc-123',
-              categories: [{ id: 'keeper', title: 'Keeper', fields: [{
-                table: 'keeper', key: 'group', full_key: 'keeper.group', type: 'string',
-                reload_scope: 'next_turn', writable: true,
-              }] }],
-            },
-          })
-        }
-        if (url.includes('/api/v1/config/patch') && init?.method === 'POST') {
-          patchBodies.push(JSON.parse(String(init.body)))
-          return jsonResponse({
-            data: {
-              applied: true,
-              dry_run: false,
-              target: 'keeper:sangsu',
-              changed: true,
-              before_sha256: 'sha-abc-123',
-              new_sha256: 'sha-def-456',
-              snapshot_id: 'snap-1',
-              reload_scope: 'hot_reload',
-              unified_diff: '',
-              diff_hunks: [],
-              validation_warnings: [],
-            },
-          })
-        }
-        return jsonResponse({})
-      }),
+          : jsonResponse({})),
     )
 
     const onSelectGroup = vi.fn()
@@ -153,6 +123,7 @@ describe('KeeperGroupBar', () => {
       makeKeeper({ name: 'sangsu', group: 'ops' }),
       makeKeeper({ name: 'dreamer', group: null }),
     ]
+    const assignTransport: GroupAssignmentTransport = { setKeeperGroup, saveGroup }
 
     const view = render(
       html`
@@ -162,6 +133,7 @@ describe('KeeperGroupBar', () => {
           onSelectGroup=${onSelectGroup}
           activeKeeper=${keepers[0]!}
           onGroupAssigned=${onGroupAssigned}
+          assignTransport=${assignTransport}
         />
       `,
     )
@@ -179,35 +151,73 @@ describe('KeeperGroupBar', () => {
     expect(window.localStorage.getItem('masc:keepers:group-bar-collapsed:v2')).toBe('true')
     fireEvent.click(view.getByTestId('kgb-toggle'))
 
-    // Inline "그룹 지정" submits CAS POST /api/v1/config/patch
+    // Inline "그룹 지정" goes through the server's setKeeperGroup path with the trimmed id
     fireEvent.click(view.getByTestId('kgb-assign-toggle'))
     const input = view.container.querySelector('#kgb-group-input') as HTMLInputElement
-    fireEvent.input(input, { target: { value: ' General ' } })
+    fireEvent.input(input, { target: { value: ' general ' } })
     fireEvent.click(view.getByTestId('kgb-assign-save'))
 
     await waitFor(() => {
-      expect(patchBodies).toHaveLength(1)
+      expect(setKeeperGroup).toHaveBeenCalledTimes(1)
     })
-    expect(patchBodies[0]).toMatchObject({
-      target: 'keeper:sangsu',
-      expected_sha256: 'sha-abc-123',
-      dry_run: false,
-      changes: [
-        {
-          op: 'set_string',
-          table: 'keeper',
-          key: 'group',
-          full_key: 'keeper.group',
-          value: 'General',
-        },
-      ],
-    })
-    expect(patchBodies[0]).not.toHaveProperty('keeper_name')
+    expect(setKeeperGroup).toHaveBeenCalledWith('sangsu', 'general')
+    expect(saveGroup).not.toHaveBeenCalled()
+    expect(view.getByTestId('kgb-assign-status').textContent).toBe('sangsu → general 저장됨')
     expect(onGroupAssigned).toHaveBeenCalledTimes(1)
-    await expect(assignKeeperGroupApi('sangsu', '   ')).resolves.toEqual({ ok: true })
-    expect(patchBodies[1]?.changes).toEqual([
-      { op: 'remove', table: 'keeper', key: 'group', full_key: 'keeper.group' },
-    ])
+
+    // A blank input removes the Keeper from its group
+    await expect(assignKeeperGroupApi('sangsu', '   ', assignTransport)).resolves.toEqual({
+      ok: true,
+      createdGroupId: null,
+    })
+    expect(setKeeperGroup).toHaveBeenLastCalledWith('sangsu', null)
+    expect(saveGroup).not.toHaveBeenCalled()
+  })
+
+  it('creates the group when the server says it is missing, then assigns the Keeper to it', async () => {
+    const setKeeperGroup = vi.fn<NonNullable<GroupAssignmentTransport['setKeeperGroup']>>()
+      .mockResolvedValueOnce(ok({ kind: 'group_not_found' as const, reason: 'group review not found' }))
+      .mockResolvedValueOnce(ok({ kind: 'updated' as const, keeperName: 'sangsu', groupId: 'review' }))
+    const saveGroup = vi.fn(async () =>
+      ok({
+        kind: 'saved' as const,
+        group: {
+          id: 'review',
+          name: 'review',
+          description: '',
+          instructions: '',
+          goals: [],
+          members: [],
+          inboxDepth: 0,
+          inboxItems: [],
+        },
+      }))
+
+    await expect(assignKeeperGroupApi('sangsu', ' review ', { setKeeperGroup, saveGroup })).resolves.toEqual({
+      ok: true,
+      createdGroupId: 'review',
+    })
+    expect(setKeeperGroup.mock.calls).toEqual([['sangsu', 'review'], ['sangsu', 'review']])
+    expect(saveGroup).toHaveBeenCalledTimes(1)
+    expect(saveGroup).toHaveBeenCalledWith({
+      id: 'review',
+      name: 'review',
+      description: '',
+      instructions: '',
+      goals: [],
+    })
+  })
+
+  it('reports why the group could not be created and does not assign the Keeper', async () => {
+    const setKeeperGroup = vi.fn(async () =>
+      ok({ kind: 'group_not_found' as const, reason: 'group review not found' }))
+    const saveGroup = vi.fn(async () => ok({ kind: 'authority_denied' as const, reason: 'admin only' }))
+
+    await expect(assignKeeperGroupApi('sangsu', 'review', { setKeeperGroup, saveGroup })).resolves.toEqual({
+      ok: false,
+      message: '그룹 review 생성 실패: admin only',
+    })
+    expect(setKeeperGroup).toHaveBeenCalledTimes(1)
   })
 
   it('refreshes configured-only members while the Shell still shows its previous snapshot', async () => {
@@ -247,25 +257,17 @@ describe('KeeperGroupBar', () => {
     expect(calledUrls.every(isKeeperGroupsGraphqlUrl)).toBe(true)
   })
 
-  it('aborts group assignment without sending patch when schema fetch fails and surfaces group load errors', async () => {
-    const patchCalls = vi.fn()
+  it("shows the server's refusal for an invalid id, creates no group, and surfaces group load errors", async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (isKeeperGroupsGraphqlUrl(url)) {
-          return jsonResponse({ error: 'group inventory unavailable' }, 503)
-        }
-        if (url.includes('/api/v1/config/schema')) {
-          return jsonResponse({ error: 'schema unavailable' }, 500)
-        }
-        if (url.includes('/api/v1/config/patch')) {
-          patchCalls()
-          return jsonResponse({})
-        }
-        return jsonResponse({})
-      }),
+      vi.fn(async (input: RequestInfo | URL) =>
+        isKeeperGroupsGraphqlUrl(String(input))
+          ? jsonResponse({ error: 'group inventory unavailable' }, 503)
+          : jsonResponse({})),
     )
+    const setKeeperGroup = vi.fn(async () =>
+      ok({ kind: 'validation_failure' as const, reason: 'groupId must be a slug' }))
+    const saveGroup = vi.fn()
 
     const keepers = [makeKeeper({ name: 'sangsu', group: 'General' })]
     const view = render(
@@ -275,6 +277,7 @@ describe('KeeperGroupBar', () => {
           selectedGroup=${null}
           onSelectGroup=${vi.fn()}
           activeKeeper=${keepers[0]!}
+          assignTransport=${{ setKeeperGroup, saveGroup }}
         />
       `,
     )
@@ -285,13 +288,14 @@ describe('KeeperGroupBar', () => {
 
     fireEvent.click(view.getByTestId('kgb-assign-toggle'))
     const input = view.container.querySelector('#kgb-group-input') as HTMLInputElement
-    fireEvent.input(input, { target: { value: 'ops' } })
+    fireEvent.input(input, { target: { value: 'Not A Slug' } })
     fireEvent.click(view.getByTestId('kgb-assign-save'))
 
     await waitFor(() => {
-      expect(view.getByTestId('kgb-assign-status').textContent).toContain('설정 스키마 조회 실패')
+      expect(view.getByTestId('kgb-assign-status').textContent).toContain('그룹 지정 실패: groupId must be a slug')
     })
-    expect(patchCalls).not.toHaveBeenCalled()
+    expect(setKeeperGroup).toHaveBeenCalledTimes(1)
+    expect(saveGroup).not.toHaveBeenCalled()
   })
 
   it('hides group assignment for Admin when activeKeeper is a Person Keeper (D4)', () => {

@@ -1773,6 +1773,7 @@ function WorkflowsTabBoard(
     rosterKnown,
     snapshot,
   } = useWorkflowLaneData(isAdmin, turnPreviews, graphql)
+  const sourceWarningCount = sourceWarnings.length
   // A save starts from what the last read of the configuration answered; a kept value is drawn only.
   const subsRead = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   const editableSubConfig = isAdmin && subsRead.kind === 'value' ? subsRead.data : null
@@ -2010,10 +2011,25 @@ function WorkflowsTabBoard(
       return
     }
     if (appliedLaneRequestRef.current === requestedLaneId || !firstLoadSettled || anyInitialLoading) return
+    if (snapshot.lanes.some((c) => c.id === requestedLaneId)) {
+      appliedLaneRequestRef.current = requestedLaneId
+      jumpToLane(requestedLaneId)
+      return
+    }
+    // A source that did not answer may hold the lane (a Goal lane needs the Goals): the request waits
+    // for a later read, and the warning above the list already names the missing source.
+    if (sourceWarningCount > 0) return
     appliedLaneRequestRef.current = requestedLaneId
-    if (snapshot.lanes.some((c) => c.id === requestedLaneId)) jumpToLane(requestedLaneId)
-    else pushShellToast('고른 레인이 지금 목록에 없어요.', 'info')
-  }, [requestedLaneId, firstLoadSettled, anyInitialLoading, snapshot.lanes, jumpToLane, appliedLaneRequestRef])
+    pushShellToast('고른 레인이 지금 목록에 없어요.', 'info')
+  }, [
+    requestedLaneId,
+    firstLoadSettled,
+    anyInitialLoading,
+    snapshot.lanes,
+    sourceWarningCount,
+    jumpToLane,
+    appliedLaneRequestRef,
+  ])
 
   const toggleTaskBucket = useCallback(
     (bucketKey: string) => {

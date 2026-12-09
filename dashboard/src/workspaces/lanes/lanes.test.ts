@@ -12,6 +12,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
+import { shellToasts } from '../../shell/shell-state'
 import { observedAbsent, observedValue } from '../../core/resource-cache'
 import type { KeeperRosterItem } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
@@ -5267,6 +5268,29 @@ describe('WorkflowsTab DOM integration', () => {
     // The rack's read is the list's read: the list did not ask for the patches itself.
     expect(graphqlReads('LanesPatchLinksQuery')).toBe(0)
     forgetUnsavedPatch()
+  })
+
+  it('keeps a lane the address names waiting while a source did not answer, and says it is missing once every source did', async () => {
+    let scheduleAnswers = false
+    stubSingleKeeperLaneServer({ scheduleAnswers: () => scheduleAnswers })
+    navigate(`${ROUTE.lanes}?lane=${encodeURIComponent('lane:keeper:k-ghost')}`)
+    const mark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+    const missingSaid = () => shellToasts.peek().some((t) => t.id > mark && t.message === '고른 레인이 지금 목록에 없어요.')
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    // The ledger did not answer, so the lane may still come: the list warns and the request waits.
+    await waitFor(() => {
+      expect(container.textContent).toContain('예약 원장')
+      expect(container.querySelector('[data-testid^="lane-head-btn-"]')).not.toBeNull()
+    })
+    expect(missingSaid()).toBe(false)
+
+    scheduleAnswers = true
+    await act(async () => {
+      fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
+    })
+    await waitFor(() => expect(missingSaid()).toBe(true))
   })
 
   it('names the lanes a patch touches on the rack head and brings that card into view in the list', async () => {

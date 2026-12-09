@@ -2187,6 +2187,54 @@ describe('a kind picked on a card stays with its lane', () => {
     expect(kindOf(picks, withoutKa)).toBe('watch')
   })
 
+  it('shows a pick a Goal holds over one made before the lane had a Goal, when the two lanes join', () => {
+    // L (k-a, k-b, one group) is picked before it serves a Goal; M (g-2, k-m) was picked earlier.
+    const goalsBoth = [makeGoal('g-1', 'Launch'), makeGoal('g-2', 'Guide')]
+    const plain = ['k-a', 'k-b', 'k-m']
+    const early = buildWorkflowLanes({
+      rack: null,
+      subscriptions: null,
+      schedules: [],
+      keepers: [makeKeeper('k-a', { group: 'alpha' }), makeKeeper('k-b', { group: 'alpha' }), makeKeeper('k-m')],
+      goals: goalsBoth,
+      tasks: [
+        makeTask('t-1', 'Ship', 'InProgress', 'k-a', null),
+        makeTask('t-2', 'Docs', 'InProgress', 'k-b', null),
+        makeTask('t-m', 'Index', 'InProgress', 'k-m', 'g-2'),
+      ],
+    }).lanes
+    expect(laneMemberKeys(laneOf(early, 'k-a'))).toEqual(['keeper:k-a', 'keeper:k-b'])
+    let overrides = withLaneHeadPick({}, laneOf(early, 'k-m'), { archetype: 'watch' })
+    overrides = withLaneHeadPick(overrides, laneOf(early, 'k-a'), { archetype: 'pipeline' })
+
+    // L's Tasks get the Goal g-1: the pick stays.
+    const withGoal = lanesOf(
+      [
+        makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'),
+        makeTask('t-2', 'Docs', 'InProgress', 'k-b', 'g-1'),
+        makeTask('t-m', 'Index', 'InProgress', 'k-m', 'g-2'),
+      ],
+      goalsBoth,
+      plain,
+    )
+    expect(kindOf(overrides, laneOf(withGoal, 'k-a'))).toBe('pipeline')
+
+    // k-m takes a Task of g-1 too, and the two lanes join. g-1 joined after L's pick and holds nothing,
+    // while g-2 holds M's pick: the pick a Goal holds shows, though L brings more members.
+    const merged = laneOf(lanesOf(
+      [
+        makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'),
+        makeTask('t-2', 'Docs', 'InProgress', 'k-b', 'g-1'),
+        makeTask('t-m', 'Index', 'InProgress', 'k-m', 'g-2'),
+        makeTask('t-m2', 'Review', 'InProgress', 'k-m', 'g-1'),
+      ],
+      goalsBoth,
+      plain,
+    ), 'k-a')
+    expect(laneMemberKeys(merged)).toEqual(['goal:g-1', 'goal:g-2', 'keeper:k-a', 'keeper:k-b', 'keeper:k-m'])
+    expect(kindOf(overrides, merged)).toBe('watch')
+  })
+
   it('keeps a cover picked on one lane when the kind is picked on the lane it joins', () => {
     let overrides = withLaneHeadPick({}, laneOf(apart(), 'k-b'), { cover: 'music-studio' })
     overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-a'), { archetype: 'goal' })

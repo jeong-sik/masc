@@ -671,8 +671,8 @@ export function laneMemberKeys(card: WorkflowLaneCard): readonly string[] {
 }
 
 /**
- * The member keys by kind, in the order a lane is named by: Goals, Add-on runs, Keepers, modules,
- * schedules. A card with none of these has one kind, its id.
+ * The member keys by kind, in the order the lane id is made from (`lanes-model.ts`): Goals, Add-on
+ * runs, Keepers, modules, schedules. A card with none of these has one kind, its id.
  */
 function laneMembersByKind(card: WorkflowLaneCard): readonly (readonly string[])[] {
   const byName = (prefix: string, names: readonly string[]) =>
@@ -689,12 +689,15 @@ function laneMembersByKind(card: WorkflowLaneCard): readonly (readonly string[])
 
 /**
  * The value one field shows on a card. A decision is held by the members it was saved under until a
- * later pick on a member replaces it there. The card shows the decision it shares most members with,
- * counted kind by kind in the order a lane is named by: most Goals first, then runs, Keepers, modules
- * and schedules, and of equals the latest. A lane goes by its Goals as its id does, so a Keeper that
- * leaves, moves in or takes over a Goal's next Task does not move the Goal lane's pick; a pick changed
- * or cleared on the rest of a lane while one member was away wins when it comes back; when two lanes
- * join, the part with more Goals, else more members, keeps its pick; and parts alike show the later one.
+ * later pick on a member replaces it there. For each decision, the card counts its own members that
+ * hold it, kind by kind in the order the lane id is made from: Goals, then runs, Keepers, modules and
+ * schedules. The decision held by more Goals shows, then by more runs, and so on; of equals, the latest.
+ * A member that joined after the pick holds nothing and counts for no decision.
+ *
+ * So a Keeper that leaves, moves in or takes over a Goal's next Task does not move the pick of a lane
+ * whose Goal holds it, and a pick changed or cleared on the rest of a lane while one member was away
+ * wins when it comes back. When lanes join, the pick held by more of their Goals shows, even over a
+ * pick made before the lane had a Goal.
  */
 function fieldPick<T>(
   overrides: LaneHeadOverrideMap,
@@ -720,7 +723,7 @@ function fieldPick<T>(
   return best?.decision.value ?? null
 }
 
-/** Whether a decision shares more than another, kind by kind in naming order; `later` decides equals. */
+/** Whether a decision is held by more of the card's members than another, kind by kind; `later` decides equals. */
 function sharesMore(byKind: readonly number[], than: readonly number[], later: boolean): boolean {
   for (let kind = 0; kind < byKind.length; kind += 1) {
     const mine = byKind[kind] ?? 0

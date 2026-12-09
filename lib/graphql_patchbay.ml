@@ -1058,6 +1058,15 @@ let project_template (doc : Patchbay_toml.patch_doc) : template_view =
         ~state_index:(index_engine_state state) doc;
   }
 
+(* The templates this binary ships, projected once at module init from the
+   constant embedded tree, so concurrent OCaml 5 domains never race
+   [Stdlib.Lazy.force]. Their refusals name embedded files, not host paths, so
+   they need no sanitizing. *)
+let shipped_template_views, shipped_template_refusals =
+  let shipped = Patchbay_templates.shipped () in
+  ( List.map project_template shipped.templates,
+    List.map refused_file_of_patch shipped.refused )
+
 let category_of_module_tag = function
   | Tool_dispatch.Mod_plan -> "plan"
   | Tool_dispatch.Mod_operator -> "operator"
@@ -1592,7 +1601,6 @@ let load_snapshot ~(config : Workspace_utils.config)
       (project_patch ~all_patches:patch_docs ~state ~state_index)
       patch_docs
   in
-  let shipped_templates = Patchbay_templates.shipped () in
   let valid_group_ids =
     List.fold_left
       (fun acc (g : group_view) -> StringSet.add g.group_id acc)
@@ -1737,11 +1745,8 @@ let load_snapshot ~(config : Workspace_utils.config)
       List.map
         (sanitize_refused ~base_path ~config_root ~access ~dir_label:"patches")
         refused_patches;
-    (* Template refusals name embedded files, not host paths, so they need no
-       sanitizing. *)
-    templates = List.map project_template shipped_templates.templates;
-    refused_templates =
-      List.map refused_file_of_patch shipped_templates.refused;
+    templates = shipped_template_views;
+    refused_templates = shipped_template_refusals;
     available_tools;
     available_addons;
     out_jacks;

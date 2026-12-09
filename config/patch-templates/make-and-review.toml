@@ -9,10 +9,6 @@
 #   group:workers       일꾼 그룹
 # 역할 이름 그대로는 아무도 깨우지 않게 꺼진 채로 나가요.
 #
-# 케이블 없이 일어나는 일:
-# - 반려는 이유와 같이 그 작업을 낸 일꾼에게 원래 길로 돌아가요.
-#   verdict_rejected 를 route_owner 에 또 꽂으면 일꾼을 두 번 깨워요.
-#
 # 나중에 더할 케이블:
 # - 조정자가 작업을 만들면 쉬는 일꾼 하나를 깨우는 케이블. task_created 잭이 생기면 더해요.
 # - 진척 없이 도는 고리를 조정자에게 알리는 stalled 케이블.
@@ -22,7 +18,7 @@
 
 [patch]
 name = "만들고 검수하기 (조정자와 일꾼)"
-description = "일꾼 그룹이 낸 작업을 검증기가 승인하면 조정자를 깨워요. coordinator 는 조정자 Keeper 자리, workers 는 일꾼 그룹 자리예요. 실제 이름으로 바꾼 뒤 켜요."
+description = "일꾼 그룹이 낸 작업을 검증기가 승인하면 조정자를 깨워요. coordinator 는 조정자 Keeper 자리, workers 는 일꾼 그룹 자리예요. 실제 이름으로 바꾼 뒤 켜요. 반려는 masc 가 그 Task 를 맡아 제출한 Keeper 에게 이유와 함께 이미 돌려보내요. 같은 Keeper 로 가는 반려 케이블은 깨움을 앞당기거나 겹치게 할 뿐이에요."
 enabled = false
 archetype = "pipeline"
 

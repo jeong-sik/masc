@@ -58,8 +58,6 @@ export interface StageRoster {
   /** The group and member behind each Keeper card. A Keeper in no group is
    *  not here: the rack knows no turn status for it. */
   readonly keepers: ReadonlyMap<string, { readonly group: PatchbayGroup; readonly member: PatchbayGroupMember }>
-  /** `<group id>:<name>` of members that are examples, not Keepers. */
-  readonly templateKeeperKeys: ReadonlySet<string> | null
   readonly keeperNow: KeeperNowIndex | null | undefined
   /** `<group id>:<name>` of the member whose card is open. */
   readonly openKeeperKey: string | null
@@ -67,8 +65,7 @@ export interface StageRoster {
   /** The cables of the patch on the rack that end at a group, by the group's address. */
   readonly inboundFor: (groupAddress: string) => InboundCables
   readonly groupAddressOf: (group: PatchbayGroup) => string
-  /** The rack's key of a member's status card: what `openKeeperKey` and
-   *  `templateKeeperKeys` hold. */
+  /** The rack's key of a member's status card: what `openKeeperKey` holds. */
   readonly memberKeyOf: (group: PatchbayGroup, member: PatchbayGroupMember) => string
   readonly onOpenLane?: (laneId: string) => void
 }
@@ -390,24 +387,19 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               ? html`<span className="pb-empty-note">배정된 담당자 없음</span>`
               : group.members.map((member) => {
                   const key = roster.memberKeyOf(group, member)
-                  const isTemplate = roster.templateKeeperKeys?.has(key) ?? false
                   return html`
                     <button
                       type="button"
                       key=${member.name}
                       className="pb-member"
                       data-status=${member.status.toLowerCase()}
-                      data-template=${isTemplate ? 'true' : 'false'}
                       data-testid=${`pb-stage-member-${key}`}
                       aria-expanded=${roster.openKeeperKey === key}
-                      title=${isTemplate
-                        ? `${member.name} · 예시 구성원`
-                        : `${member.name} · ${member.status === 'BUSY' ? '작업 중' : '대기 중'} · 눌러서 자세히 봐요`}
+                      title=${`${member.name} · ${member.status === 'BUSY' ? '작업 중' : '대기 중'} · 눌러서 자세히 봐요`}
                       onClick=${() => roster.onToggleKeeper(key)}
                     >
                       <span className="pb-dot" data-state=${member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>
                       <span className="pb-member-name">${member.name}</span>
-                      ${isTemplate && html`<span className="pb-tpl-note">예시</span>`}
                     </button>
                   `
                 })}
@@ -417,11 +409,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
           <div className="pb-stage-keeper">
             <${KeeperNowCard}
               name=${openHere.member.name}
-              facts=${keeperCardFacts(
-                openHere.member.name,
-                roster.templateKeeperKeys?.has(roster.memberKeyOf(openHere.group, openHere.member)) ?? false,
-                roster.keeperNow,
-              )}
+              facts=${keeperCardFacts(openHere.member.name, roster.keeperNow)}
               turn=${openHere.member.status}
               inbound=${roster.inboundFor(roster.groupAddressOf(openHere.group))}
               onOpenLane=${roster.onOpenLane}

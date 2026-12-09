@@ -24,11 +24,6 @@ import {
 } from './patchbay-model'
 import type { PresetGroupSpec } from './patchbay-presets'
 
-/** A practice group names example members, drawn in the sandbox until the real group has its own. */
-export interface WalkthroughGroupSpec extends PresetGroupSpec {
-  readonly templateKeepers: readonly string[]
-}
-
 export type WalkthroughTrackId =
   | 'track-basic-handoff'
   | 'track-tools-tapout'
@@ -53,7 +48,7 @@ export interface WalkthroughTrack {
   readonly patchId: string
   readonly patchName: string
   readonly patchDescription: string
-  readonly groups: readonly WalkthroughGroupSpec[]
+  readonly groups: readonly PresetGroupSpec[]
   readonly sandboxTools: readonly PatchbayToolPort[]
   readonly steps: readonly WalkthroughStep[]
 }
@@ -107,7 +102,6 @@ const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
       role: '작업 구현·제출',
       description: '작업 구현·제출',
       instructions: '자율적으로 도구를 선택해 작업을 구현하고 검증에 제출합니다',
-      templateKeepers: ['dev-minji', 'dev-jun'],
     },
     {
       id: 'reviewers',
@@ -115,7 +109,6 @@ const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
       role: '교차 검토',
       description: '교차 검토',
       instructions: '작성자 본인을 제외하고 제출된 작업을 교차 검토합니다',
-      templateKeepers: ['rev-sora'],
     },
   ],
   sandboxTools: [],
@@ -166,7 +159,6 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
       role: '실패 즉시 대응',
       description: '실패 즉시 대응',
       instructions: '실패한 도구 실행의 원인을 진단하고 복구합니다',
-      templateKeepers: ['ops-han'],
     },
     {
       id: 'ops-chronicle',
@@ -174,7 +166,6 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
       role: '성공 이력 적재',
       description: '성공 이력 적재',
       instructions: '상태 전이 성공 결과를 모아 회고 기록을 남깁니다',
-      templateKeepers: ['log-yuna'],
     },
   ],
   sandboxTools: [
@@ -236,7 +227,6 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
       role: '작업 제출',
       description: '작업 제출',
       instructions: '구현을 마치면 작업을 검증에 제출합니다',
-      templateKeepers: ['dev-minji'],
     },
     {
       id: 'release-group',
@@ -244,7 +234,6 @@ const LOGIC_JOIN_TRACK: WalkthroughTrack = {
       role: '합류 후 배포',
       description: '합류 후 배포',
       instructions: '제출된 작업이 승인되면 배포를 진행합니다',
-      templateKeepers: ['rel-tae'],
     },
   ],
   sandboxTools: [],
@@ -286,37 +275,34 @@ export function buildWalkthroughSandboxGroups(
 ): {
   readonly groups: readonly PatchbayGroup[]
   readonly roleByGroupId: ReadonlyMap<string, string>
-  readonly templateKeeperKeys: ReadonlySet<string>
+  readonly previewOnlyGroupIds: ReadonlySet<string>
 } {
   const liveById = new Map(liveGroups.map((g) => [g.id, g]))
   const roleByGroupId = new Map<string, string>()
-  const templateKeeperKeys = new Set<string>()
+  const previewOnlyGroupIds = new Set<string>()
   const groups: PatchbayGroup[] = track.groups.map((spec) => {
     roleByGroupId.set(spec.id, spec.role)
     const live = liveById.get(spec.id)
-    if (live !== undefined && live.members.length > 0) {
+    if (live !== undefined) {
       return {
         ...live,
         name: live.name || spec.name,
         instructions: live.instructions || spec.instructions,
       }
     }
-    for (const k of spec.templateKeepers) templateKeeperKeys.add(`${spec.id}:${k}`)
+    previewOnlyGroupIds.add(spec.id)
     return {
       id: spec.id,
       name: spec.name,
       description: spec.description,
       instructions: spec.instructions,
-      goals: live?.goals ?? [],
-      members: spec.templateKeepers.map((name, idx) => ({
-        name,
-        status: idx === 0 && spec.templateKeepers.length > 1 ? 'BUSY' : 'IDLE',
-      })),
-      inboxDepth: live?.inboxDepth ?? 0,
-      inboxItems: live?.inboxItems ?? [],
+      goals: [],
+      members: [],
+      inboxDepth: 0,
+      inboxItems: [],
     }
   })
-  return { groups, roleByGroupId, templateKeeperKeys }
+  return { groups, roleByGroupId, previewOnlyGroupIds }
 }
 
 /**

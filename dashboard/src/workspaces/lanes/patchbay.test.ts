@@ -88,6 +88,7 @@ import {
 import {
   missingWalkthroughGroupIds,
   PATCHBAY_WALKTHROUGH_TRACKS,
+  buildWalkthroughSandboxGroups,
   WALKTHROUGH_AI_COVER_NOTE,
   walkthroughKeepBlockedCopy,
 } from './patchbay-walkthrough'
@@ -1358,6 +1359,36 @@ describe('PatchbayRack DOM integration', () => {
     for (const banned of ['DISP_1', 'BCAST', 'ARTF', 'APPR', 'REJ', 'SUB', 'VCA', 'MUX', 'STEAL Q', 'TPL', 'EXCL', 'UNPLUG', 'SEND/RET', 'PLG', 'GRP', 'DOM', 'TICK', 'CARRY']) {
       expect(visibleText).not.toMatch(new RegExp(`\\b${banned}\\b`))
     }
+  })
+
+  it('draws a walkthrough group the server lacks empty, with no delete button, and keeps the server tally', async () => {
+    const snap = makeFixtureSnapshot()
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          initialSnapshot: { ...snap, groups: [] },
+          transport: makeMockTransport([]),
+        }),
+        { container },
+      )
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-track-basic-handoff"]') as HTMLButtonElement)
+    })
+    for (const id of ['builders', 'reviewers']) {
+      const card = container.querySelector(`[data-testid="pb-mod-group-${id}"]`)!
+      expect(card.textContent).toContain('배정된 담당자 없음')
+      expect(card.querySelector('.pb-member')).toBeNull()
+    }
+    expect(container.querySelectorAll('button[title="그룹 삭제"]')).toHaveLength(0)
+    // The header tally is the server's, not the sandbox's: the sandbox has no members to count.
+    const tally = container.querySelector('[title="대기 / 작업 중 담당자"] dd')
+    expect(tally?.textContent).toBe(`${snap.goalThroughput.idleVoiceCount}/${snap.goalThroughput.busyVoiceCount}`)
   })
 
   it('reads a gate over a group the preview does not have as unknown, not closed', async () => {
@@ -3655,7 +3686,7 @@ describe('patchbay-presets cartridge invariants', () => {
   })
 })
 
-describe('preset previews and the history a preset does not have', () => {
+describe('preset previews', () => {
   it('draws a group the server lacks empty and names it, and keeps a stored group as it is', () => {
     const preset = findPatchbayPreset('preset-starter-handoff')!
     const stored: PatchbayGroup = {
@@ -3692,6 +3723,53 @@ describe('preset previews and the history a preset does not have', () => {
     const preview = buildPresetPreviewGroups(preset, [empty])
     expect(preview.groups.find((g) => g.id === 'builders')?.instructions).toBe('stored instructions')
     expect(preview.previewOnlyGroupIds.has('builders')).toBe(false)
+  })
+})
+
+describe('walkthrough sandbox groups', () => {
+  it('draws every group the server lacks empty, names it, and keeps a stored group as it is', () => {
+    for (const track of PATCHBAY_WALKTHROUGH_TRACKS) {
+      const none = buildWalkthroughSandboxGroups(track, [])
+      expect(none.groups).toHaveLength(track.groups.length)
+      expect(none.groups.every((g) => g.members.length === 0)).toBe(true)
+      expect([...none.previewOnlyGroupIds].sort()).toEqual(track.groups.map((g) => g.id).sort())
+
+      const first = track.groups[0]!
+      const stored: PatchbayGroup = {
+        id: first.id,
+        name: 'stored',
+        description: '',
+        instructions: '',
+        goals: [],
+        members: [{ name: 'real-dev-1', status: 'BUSY' }],
+        inboxDepth: 0,
+        inboxItems: [],
+      }
+      const some = buildWalkthroughSandboxGroups(track, [stored])
+      expect(some.groups.find((g) => g.id === first.id)?.members).toEqual(stored.members)
+      expect(some.previewOnlyGroupIds.has(first.id)).toBe(false)
+      expect(some.roleByGroupId.get(first.id)).toBe(first.role)
+    }
+  })
+
+  it('keeps a stored group with no members as the stored group, with its own name', () => {
+    const track = PATCHBAY_WALKTHROUGH_TRACKS[0]!
+    const first = track.groups[0]!
+    const empty: PatchbayGroup = {
+      id: first.id,
+      name: 'stored name',
+      description: '',
+      instructions: '',
+      goals: [],
+      members: [],
+      inboxDepth: 0,
+      inboxItems: [],
+    }
+    const built = buildWalkthroughSandboxGroups(track, [empty])
+    const group = built.groups.find((g) => g.id === first.id)!
+    expect(group.name).toBe('stored name')
+    expect(group.instructions).toBe(first.instructions)
+    expect(built.previewOnlyGroupIds.has(first.id)).toBe(false)
   })
 })
 

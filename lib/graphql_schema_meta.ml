@@ -1492,8 +1492,10 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
                              type %s"
                             cond_name parent.type_name))
           in
-          validate_selection_set ~visiting ~depth:(depth + 1)
-            ~parent:next_parent inf.selection_set
+          (* Inline fragments are transparent to depth: only field nesting
+             counts, so Relay's fragment-heavy selections do not inflate it. *)
+          validate_selection_set ~visiting ~depth ~parent:next_parent
+            inf.selection_set
       | Graphql_parser.FragmentSpread spread ->
           let* () =
             validate_selection_directives ~index ~var_env ~used_vars
@@ -1513,9 +1515,11 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
                            frag.type_condition frag.name)
                   | Some cond ->
                       if type_condition_compatible ~parent ~cond then
+                        (* Fragment spreads are transparent to depth, like
+                           inline fragments above. *)
                         validate_selection_set
                           ~visiting:(StringSet.add spread.name visiting)
-                          ~depth:(depth + 1) ~parent:cond frag.selection_set
+                          ~depth ~parent:cond frag.selection_set
                       else
                         Error
                           (Printf.sprintf

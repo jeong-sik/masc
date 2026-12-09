@@ -26,6 +26,7 @@ import {
   fetchConfigSchemaApi,
   patchOpForField,
   postConfigPatchApi,
+  serializeConfigValue,
   type ConfigFieldSpec,
   type ConfigPatchChange,
   type ConfigPatchResult,
@@ -82,12 +83,6 @@ function derivedCapabilityBadge(fullKey: string, currentValue: unknown): { reado
     return { label: 'Image Gen', gen: true }
   }
   return null
-}
-
-function serializeValue(val: unknown): string {
-  if (val === null || val === undefined) return ''
-  if (Array.isArray(val)) return val.join(', ')
-  return String(val)
 }
 
 const TEXT_FIELD_ROWS = 8
@@ -362,7 +357,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       if (!field.writable) continue
       const edited = drafts[field.full_key]
       if (edited === undefined) continue
-      if (edited === serializeValue(field.current_value)) continue
+      if (edited === serializeConfigValue(field.current_value)) continue
       const change = patchOpForField(field, edited, false, ',')
       if (change) out.push(change)
       else invalid.push(field.full_key)
@@ -536,7 +531,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           ${activeCategory && html`
             <div>
               ${activeCategory.fields.map((field) => {
-                const currentText = drafts[field.full_key] ?? serializeValue(field.current_value)
+                const currentText = drafts[field.full_key] ?? serializeConfigValue(field.current_value)
                 const capBadge = !field.writable ? derivedCapabilityBadge(field.full_key, field.current_value) : null
                 return html`
                   <div key=${field.full_key} className="kp-field-row">
@@ -561,7 +556,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     ${!field.writable
                       ? capBadge
                         ? html`<span className=${`mono rt-cap-chip${capBadge.gen ? ' rt-cap-chip--gen' : ''}`}>${capBadge.label}</span>`
-                        : html`<span className="kp-pill">읽기 전용 (${serializeValue(field.current_value) || '없음'})</span>`
+                        : html`<span className="kp-pill">읽기 전용 (${serializeConfigValue(field.current_value) || '없음'})</span>`
                       : renderFieldEditor(field, currentText, (value) => setDrafts({ ...drafts, [field.full_key]: value }))}
                   </div>
                 `

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import type { ConfigSchemaData } from '../../api/config-schema'
 import { ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
@@ -13,6 +14,7 @@ import {
   groupBarCollapsed,
   type GroupAssignmentTransport,
 } from './keeper-group-bar'
+import type { GroupSettingsTransport } from './keeper-group-settings'
 import type { KeeperRosterItem } from './types'
 
 function makeKeeper(overrides: Partial<KeeperRosterItem>): KeeperRosterItem {
@@ -319,5 +321,74 @@ describe('KeeperGroupBar', () => {
       `,
     )
     expect(view.queryByTestId('kgb-assign-toggle')).toBeNull()
+  })
+
+  it('opens a named group settings from its chip and closes them again', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) =>
+        isKeeperGroupsGraphqlUrl(String(input))
+          ? jsonResponse({
+            data: {
+              keeperGroups: {
+                configuredKeeperNames: ['dreamer', 'sangsu'],
+                groups: [
+                  { name: 'ops', keepers: ['sangsu'] },
+                  { name: null, keepers: ['dreamer'] },
+                ],
+              },
+            },
+          })
+          : jsonResponse({})),
+    )
+    const schema: ConfigSchemaData = {
+      target: 'group:ops',
+      keeper: null,
+      file_exists: true,
+      file_sha256: 'sha-1',
+      categories: [
+        {
+          id: 'keepers_autonomy',
+          title: 'Keepers & Autonomy',
+          field_count: 1,
+          fields: [
+            {
+              table: 'group',
+              key: 'name',
+              full_key: 'group.name',
+              current_value: 'Operations',
+              default_value: null,
+              provenance: 'project',
+              reload_scope: 'next_turn',
+              secret: false,
+              writable: true,
+              description: '',
+              kind: { type: 'string' },
+            },
+          ],
+        },
+      ],
+    }
+    const loadSchema: GroupSettingsTransport['loadSchema'] = vi.fn(async () => ok(schema))
+    const view = render(html`
+      <${KeeperGroupBar}
+        keepers=${[makeKeeper({ name: 'sangsu', group: 'ops' }), makeKeeper({ name: 'dreamer', group: null })]}
+        selectedGroup=${null}
+        onSelectGroup=${vi.fn()}
+        activeKeeper=${null}
+        settingsTransport=${{ loadSchema, patch: vi.fn() }}
+      />
+    `)
+    await view.findByTestId('kgb-group-ops')
+
+    // A group without an id has no file to edit.
+    expect(view.queryByTestId('kgb-settings-toggle-unassigned')).toBeNull()
+    fireEvent.click(view.getByTestId('kgb-settings-toggle-ops'))
+    const name = await view.findByTestId('kgb-settings-name') as HTMLInputElement
+    expect(name.value).toBe('Operations')
+    expect(loadSchema).toHaveBeenCalledWith('group:ops', expect.any(AbortSignal))
+
+    fireEvent.click(view.getByTestId('kgb-settings-toggle-ops'))
+    expect(view.queryByTestId('kgb-settings')).toBeNull()
   })
 })

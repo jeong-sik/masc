@@ -2770,6 +2770,206 @@ keeper.instructions = "Keep this"
       (contains_substr ~needle:"group = \"general\"" (read_file_raw created)))
 ;;
 
+(* RFC keeper-group D6: a group is read and edited through the config schema
+   and PATCH path, like a Keeper. The file the patch writes is the one file the
+   Keeper prompt and the Patchbay load, so a text that file's reader refuses is
+   refused here too, before anything is written. *)
+let test_group_config_is_edited_through_config_patch () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    let path = Filename.concat base_path ".masc/config/groups/reviewers.toml" in
+    write_file_raw path
+      {|# review crew
+[group]
+name = "Reviewers"
+description = "PR reviews"
+goals = []
+|};
+    let schema () =
+      Candle_cfg_api.config_schema_json ~base_path ~target:(Target_group "reviewers") ()
+      |> ok_or_fail "GET schema group:reviewers"
+      |> json_member_exn "data"
+    in
+    let field data full_key =
+      json_list_exn "categories" data
+      |> List.concat_map (fun category -> json_list_exn "fields" category)
+      |> List.find (fun f -> String.equal (json_string_exn "full_key" f) full_key)
+    in
+    let string_list json = List.map Yojson.Safe.Util.to_string (Yojson.Safe.Util.to_list json) in
+    let patch ?(id = "reviewers") changes =
+      let target_path = Filename.concat base_path (".masc/config/groups/" ^ id ^ ".toml") in
+      let before = read_file_raw target_path in
+      Candle_cfg_api.config_patch_json ~config ~actor:"tester"
+        ~body_str:
+          (Yojson.Safe.to_string
+             (`Assoc
+                [ "target", `String ("group:" ^ id)
+                ; "expected_sha256", `String (Env.sha256_hex before)
+                ; "dry_run", `Bool false
+                ; "changes", `List changes
+                ]))
+        ()
+    in
+    let set key value =
+      `Assoc
+        [ "table", `String "group"
+        ; "key", `String key
+        ; "op", `String "set_string"
+        ; "value", `String value
+        ]
+    in
+    let applied label changes =
+      let data = json_member_exn "data" (ok_or_fail label (patch changes)) in
+      Alcotest.(check bool) (label ^ " writes the change") true
+        (json_bool_exn "changed" data)
+    in
+    let refused ?mentions label changes =
+      let before = read_file_raw path in
+      match patch changes with
+      | Ok _ -> Alcotest.fail (label ^ " was applied")
+      | Error (status, body) ->
+        let error = json_member_exn "error" body in
+        Alcotest.(check int) (label ^ " answers 422") 422 (Httpun.Status.to_code status);
+        Alcotest.(check string) (label ^ " is a validation failure") "validation_failed"
+          (json_string_exn "code" error);
+        (match mentions with
+         | Some reason ->
+           Alcotest.(check bool) (label ^ " names the reason") true
+             (contains_substr ~needle:reason (json_string_exn "message" error))
+         | None -> ());
+        Alcotest.(check string) (label ^ " leaves the file untouched") before
+          (read_file_raw path)
+    in
+    let data = schema () in
+    Alcotest.(check string) "schema target" "group:reviewers" (json_string_exn "target" data);
+    Alcotest.(check string) "schema reads the name" "Reviewers"
+      (json_string_exn "current_value" (field data "group.name"));
+    Alcotest.(check (list string)) "schema reads no goals" []
+      (string_list (json_member_exn "current_value" (field data "group.goals")));
+    Alcotest.(check string) "a key the file holds is the workspace's own" "project"
+      (json_string_exn "provenance" (field data "group.description"));
+    Alcotest.(check string) "a key the file leaves out is the default" "default"
+      (json_string_exn "provenance" (field data "group.instructions"));
+    Alcotest.(check bool) "a file with its header can be edited" true
+      (json_bool_exn "writable" (field data "group.goals"));
+    applied "the name" [ set "name" "Review crew" ];
+    Alcotest.(check bool) "the comment line stays" true
+      (contains_substr
+         ~needle:"# review crew\n[group]\nname = \"Review crew\""
+         (read_file_raw path));
+    applied "multi-line instructions" [ set "instructions" "Cite exact lines.\nSign off." ];
+    let data = schema () in
+    Alcotest.(check string) "the instructions are read back" "Cite exact lines.\nSign off."
+      (json_string_exn "current_value" (field data "group.instructions"));
+    Alcotest.(check string) "the description is still there" "PR reviews"
+      (json_string_exn "current_value" (field data "group.description"));
+    refused ~mentions:("[group].name") "a blank name" [ set "name" "  " ];
+    refused "a key outside [group]"
+      [ `Assoc
+          [ "table", `String "keeper"
+          ; "key", `String "name"
+          ; "op", `String "set_string"
+          ; "value", `String "x"
+          ] ];
+    refused "a goal the workspace does not hold"
+      [ `Assoc
+          [ "table", `String "group"
+          ; "key", `String "goals"
+          ; "op", `String "set_string_array"
+          ; "value", `List [ `String "goal-nope" ]
+          ] ]
+      ~mentions:("goal-nope");
+    let ghost_body =
+      Yojson.Safe.to_string
+        (`Assoc
+           [ "target", `String "group:ghost"
+           ; "dry_run", `Bool false
+           ; "changes", `List [ set "name" "Ghost" ]
+           ])
+    in
+    (match Candle_cfg_api.config_schema_json ~base_path ~target:(Target_group "ghost") () with
+     | Ok _ -> Alcotest.fail "a schema for a group without a file was served"
+     | Error (status, _) ->
+       Alcotest.(check int) "a group without a file answers 404" 404 (Httpun.Status.to_code status));
+    (match
+       Candle_cfg_api.config_patch_json ~config ~actor:"tester" ~body_str:ghost_body ()
+     with
+     | Ok _ -> Alcotest.fail "a patch for a group without a file was applied"
+     | Error (status, _) ->
+       Alcotest.(check int) "a patch for a group without a file answers 404" 404
+         (Httpun.Status.to_code status));
+    (* A goal the workspace holds is stored and read back. *)
+    ignore (Workspace.init config ~agent_name:(Some "operator"));
+    let condition =
+      match Goal_measure.make_label "verified" with
+      | Ok label -> label
+      | Error detail -> Alcotest.fail detail
+    in
+    let goal_id =
+      match
+        Goal_store.upsert_goal_with_events config ~actor:"operator" ~title:"Ship it"
+          ~priority:1 ~measure:(Goal_measure.done_when ~condition) ~procedure:"check" ()
+      with
+      | Ok (goal, _, _) -> goal.Goal_store.id
+      | Error _ -> Alcotest.fail "upsert_goal_with_events failed"
+    in
+    applied "the goals"
+      [ `Assoc
+          [ "table", `String "group"
+          ; "key", `String "goals"
+          ; "op", `String "set_string_array"
+          ; "value", `List [ `String goal_id ]
+          ] ];
+    let data = schema () in
+    Alcotest.(check (list string)) "the goals are read back" [ goal_id ]
+      (string_list (json_member_exn "current_value" (field data "group.goals")));
+    Alcotest.(check string) "the name written before is still there" "Review crew"
+      (json_string_exn "current_value" (field data "group.name"));
+    (* A group file written with dotted keys has no [group] header, and the
+       editor edits by that header. The file is read, reported read-only, and a
+       patch on it is refused by name. *)
+    let dotted_path = Filename.concat base_path ".masc/config/groups/dotted.toml" in
+    let dotted = "group.name = \"Dotted\"\ngroup.goals = []\n" in
+    write_file_raw dotted_path dotted;
+    (match Candle_cfg_api.config_schema_json ~base_path ~target:(Target_group "dotted") () with
+     | Error (status, _) ->
+       Alcotest.failf "the schema of a dotted group file answered %d" (Httpun.Status.to_code status)
+     | Ok json ->
+       let data = json_member_exn "data" json in
+       Alcotest.(check string) "a dotted file is read" "Dotted"
+         (json_string_exn "current_value" (field data "group.name"));
+       Alcotest.(check bool) "a dotted file is read-only here" false
+         (json_bool_exn "writable" (field data "group.name")));
+    let dotted_patch =
+      Yojson.Safe.to_string
+        (`Assoc
+           [ "target", `String "group:dotted"
+           ; "expected_sha256", `String (Env.sha256_hex dotted)
+           ; "dry_run", `Bool false
+           ; "changes", `List [ set "name" "Not dotted" ]
+           ])
+    in
+    (match Candle_cfg_api.config_patch_json ~config ~actor:"tester" ~body_str:dotted_patch () with
+     | Ok _ -> Alcotest.fail "a patch on a group file without a [group] header was applied"
+     | Error (status, body) ->
+       Alcotest.(check int) "a file without a header answers 422" 422 (Httpun.Status.to_code status);
+       Alcotest.(check bool) "the refusal names the header" true
+         (contains_substr
+            ~needle:"[group] header"
+            (json_string_exn "message" (json_member_exn "error" body))));
+    Alcotest.(check string) "the dotted file is untouched" dotted (read_file_raw dotted_path);
+    (* A path that is not a regular file is refused the way every group reader
+       refuses it, not read through. *)
+    Unix.mkdir (Filename.concat base_path ".masc/config/groups/notfile.toml") 0o700;
+    (match Candle_cfg_api.config_schema_json ~base_path ~target:(Target_group "notfile") () with
+     | Ok _ -> Alcotest.fail "a schema for a path that is a directory was served"
+     | Error (status, body) ->
+       Alcotest.(check int) "a path that is not a regular file answers 503" 503
+         (Httpun.Status.to_code status);
+       Alcotest.(check string) "as store_unavailable" "store_unavailable"
+         (json_string_exn "code" (json_member_exn "error" body))))
+;;
+
 let test_configured_keeper_groups_read_past_stale_shell () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
@@ -4742,6 +4942,8 @@ let () =
         ; Alcotest.test_case "dashboard 24h rollup + groups" `Quick test_dashboard_24h_rollup_and_groups
         ; Alcotest.test_case "keeper group patch handles TOML layouts" `Quick
             test_keeper_group_patch_roundtrips_toml_layouts
+        ; Alcotest.test_case "group config is edited through the config patch" `Quick
+            test_group_config_is_edited_through_config_patch
         ; Alcotest.test_case "configured group reads see changes before Shell refresh" `Quick
             test_configured_keeper_groups_read_past_stale_shell
         ; Alcotest.test_case "v2.5 neutral keeper.group grouping + config entity metadata" `Quick test_v25_neutral_keeper_groups_and_config_entity_metadata

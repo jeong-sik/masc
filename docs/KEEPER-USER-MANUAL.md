@@ -507,9 +507,10 @@ group = "platform"   # optional; names config/groups/platform.toml. Omit or leav
 `.masc/config/keepers/<name>.toml`, and it is the id of a group: the file
 name of `.masc/config/groups/<id>.toml`. The server stores a group only when
 that group file exists and reads. Any other value is refused with
-`group '<id>' has no group file; create the group first`, so create the group
-file first. The group editor of the dashboard **Lanes → Patchbay** tab
-writes it, or write the TOML yourself.
+`group '<id>' has no group file; create the group first`. In the dashboard
+**Keepers** tab, assigning a Keeper to an id that has no group yet creates
+the group file. The group chip's **설정** (settings) edits the name,
+description, instructions and goals. You can also write the TOML yourself.
 
 The server trims surrounding whitespace and reports an omitted or blank
 group as `null`. Named groups sort alphabetically before the unassigned
@@ -525,8 +526,8 @@ field), or in TUI **4 Keepers → Dive → Config** (the same schema field); the
 Dive summary row only mirrors it read-only. For a new Keeper, you can set
 `keeper.group` during creation via `n` on **4 Keepers** (or the **4 Keepers &
 Companies** tab in Settings `,`). The id has to name an existing group file
-in every one of these places. The TUI has no group editor, so create the
-file first.
+in every one of these places. The TUI has no group editor, so a group that
+does not exist yet is created from the dashboard or by writing the file.
 
 `keeper.group` never routes Board mentions, never admits targetless Board
 discovery, and never grants permissions — keep `mention_targets` for exact

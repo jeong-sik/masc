@@ -114,6 +114,15 @@ export function patchOpForField(
   }
 }
 
+/** The text a field's current value opens in as, the same text the operator
+ * edits. An array opens as its items joined by a comma, which is also how
+ * `patchOpForField` splits a list field back into items. */
+export function serializeConfigValue(val: unknown): string {
+  if (val === null || val === undefined) return ''
+  if (Array.isArray(val)) return val.join(', ')
+  return String(val)
+}
+
 export interface ConfigPatchResult {
   readonly applied: boolean
   readonly dry_run: boolean

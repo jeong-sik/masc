@@ -7,6 +7,7 @@ import { persistentSignal } from '../../lib/persisted-ui-signal'
 import type { DashboardShellGroup } from '../../types/dashboard-execution'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../lanes/patchbay-relay'
 import { canAdminOperatorKeeper } from './keeper-access'
+import { KeeperGroupSettings, type GroupSettingsTransport } from './keeper-group-settings'
 import type { KeeperRosterItem } from './types'
 
 export type KeeperGroupFilter = { readonly group: KeeperGroupObservation } | null
@@ -37,6 +38,8 @@ export interface KeeperGroupBarProps {
   readonly onGroupAssigned?: () => void
   /** Test seam. Assignments go through the dashboard's Patchbay transport by default. */
   readonly assignTransport?: GroupAssignmentTransport
+  /** Test seam. Group settings go through the config API by default. */
+  readonly settingsTransport?: GroupSettingsTransport
 }
 
 export const groupBarCollapsed = persistentSignal<boolean>({
@@ -165,7 +168,7 @@ export async function assignKeeperGroupApi(
 export function KeeperGroupBar(props: KeeperGroupBarProps) {
   const {
     keepers, groupsRevision, selectedGroup, onSelectGroup, activeKeeper, onSelectKeeper, onGroupAssigned,
-    assignTransport,
+    assignTransport, settingsTransport,
   } = props
   const session = authSession.value
   const isMember = canAccessMemberWorkspace(session)
@@ -178,6 +181,9 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
   const [assignDraft, setAssignDraft] = useState('')
   const [assignBusy, setAssignBusy] = useState(false)
   const [assignStatus, setAssignStatus] = useState<{ readonly tone: 'ok' | 'err'; readonly text: string } | null>(null)
+  // The one group whose settings are open. A group is a string id here; the
+  // groups without one (none, not observed) have no file to edit.
+  const [settingsGroup, setSettingsGroup] = useState<string | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -368,11 +374,12 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
             const key = group.group === undefined ? 'kgb-unobserved'
               : group.group === null ? 'kgb-unassigned' : `kgb-group-${group.group}`
             const isCardCollapsed = collapsedSet.has(key)
+            const settingsId = typeof group.group === 'string' ? group.group : null
             return html`
               <div
                 key=${key}
                 role="listitem"
-                className=${`kgb-chip-card ${isSelected ? 'is-selected' : ''}`.trim()}
+                className=${`kgb-chip-card ${isSelected ? 'is-selected' : ''} ${settingsId !== null && settingsId === settingsGroup ? 'is-settings-open' : ''}`.trim()}
                 data-testid=${key}
               >
                 <div className="kgb-chip-row">
@@ -403,6 +410,19 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
                       ${isCardCollapsed ? '▸' : '▾'}
                     </button>
                   `}
+                  ${settingsId !== null && html`
+                    <button
+                      type="button"
+                      className="kgb-chip-expand"
+                      aria-label=${`${name} 설정 ${settingsGroup === settingsId ? '접기' : '펼치기'}`}
+                      aria-expanded=${settingsGroup === settingsId ? 'true' : 'false'}
+                      title="그룹 설정"
+                      data-testid=${`kgb-settings-toggle-${settingsId}`}
+                      onClick=${() => setSettingsGroup(settingsGroup === settingsId ? null : settingsId)}
+                    >
+                      설정
+                    </button>
+                  `}
                 </div>
                 ${!isCardCollapsed && group.members.length > 0 && isSelected && html`
                   <div className="kgb-member-list">
@@ -417,6 +437,13 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
                       </button>
                     `)}
                   </div>
+                `}
+                ${settingsId !== null && settingsId === settingsGroup && html`
+                  <${KeeperGroupSettings}
+                    key=${`settings-${settingsGroup}`}
+                    groupId=${settingsGroup}
+                    transport=${settingsTransport}
+                  />
                 `}
               </div>
             `

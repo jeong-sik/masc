@@ -1148,6 +1148,41 @@ body[data-resizing="row"] {
   color: var(--fg-1);
 }
 
+/* A group's settings open inside its chip card, so the card grows to hold the
+   form instead of squeezing it to the width of the chip. */
+.kgb-chip-card.is-settings-open {
+  flex: 1 1 320px;
+}
+
+.kgb-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  min-width: 0;
+}
+
+.kgb-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.kgb-settings-label {
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.kgb-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
 /* Logs inline wrap & expanded rows */
 .v2-logs-row--wrap {
   height: auto !important;

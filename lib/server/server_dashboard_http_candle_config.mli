@@ -15,6 +15,9 @@ type config_target =
   | Target_runtime
   | Target_keeper of string
   | Target_keeper_create
+  | Target_group of string
+(** [Target_group id] is the group file [groups/<id>.toml], edited through the
+    same schema and PATCH path as a Keeper file (RFC keeper-group D6). *)
 
 type config_category =
   | Cat_runtime_providers
@@ -81,7 +84,7 @@ val parse_target :
   keeper:string option ->
   (config_target, string * string) result
 (** Strict parser accepting [runtime], [keeper:<name>], [keeper] + [keeper=<name>],
-    or [keeper_create]. *)
+    [keeper_create], or [group:<id>]. *)
 
 val candle_ledger_json :
   ?now:float ->

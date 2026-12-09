@@ -2263,7 +2263,6 @@ let runtime_probe_cmd_exit base_path runtime_id =
                   cli_path = exec.cli_path
                 ; model = exec.model
                 ; admission_timeout_s = bound
-                ; timeout_s = Some bound
                 }
               in
               (match
@@ -2299,7 +2298,6 @@ let runtime_probe_cmd_exit base_path runtime_id =
                   cli_path = exec.cli_path
                 ; model = exec.model
                 ; admission_timeout_s = bound
-                ; timeout_s = Some bound
                 }
               in
               (match

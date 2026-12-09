@@ -122,12 +122,10 @@ let probe_codex ~mgr ~clock ~process_cwd ~runtime ~runtime_id ~model
     ; context_window = Some (Runtime_instance.max_context_of_runtime runtime)
     ; native = Runtime_native_tools.codex_default
     ; developer_instructions = None
-    ; admission_timeout_s = Float.min max_probe_timeout_s config.timeout_s
-    ; (* A probe stays bounded even where the turn is not: it answers "can this
-         client log in", and an unbounded answer to that is no answer. An
-         undeclared turn bound therefore falls back to the probe ceiling rather
-         than to no ceiling. *)
-      timeout_s = Some (Float.min max_probe_timeout_s config.timeout_s)
+    ; (* A probe stays bounded where a turn is not: it answers "can this
+         client log in", and an unbounded answer to that is no answer. It
+         submits no turn, so admission is all of it. *)
+      admission_timeout_s = Float.min max_probe_timeout_s config.timeout_s
 
       (* A subscription probe asks whether the client answers at all; it has
          no domain schema to hold the answer to. *)
@@ -210,12 +208,10 @@ let probe_claude ~mgr ~clock ~cwd ~process_cwd ~runtime_id ~model
     ; model = config.model
     ; native = Runtime_native_tools.claude_code_default
     ; system_prompt = None
-    ; admission_timeout_s = Float.min max_probe_timeout_s config.timeout_s
-    ; (* A probe stays bounded even where the turn is not: it answers "can this
-         client log in", and an unbounded answer to that is no answer. An
-         undeclared turn bound therefore falls back to the probe ceiling rather
-         than to no ceiling. *)
-      timeout_s = Some (Float.min max_probe_timeout_s config.timeout_s)
+    ; (* A probe stays bounded where a turn is not: it answers "can this
+         client log in", and an unbounded answer to that is no answer. It
+         submits no turn, so admission is all of it. *)
+      admission_timeout_s = Float.min max_probe_timeout_s config.timeout_s
 
       (* A subscription probe asks whether the client answers at all; it has no
          domain schema to hold the answer to. *)

@@ -909,6 +909,62 @@ module KeeperKeepalive = struct
       provider_call_deadline_env_key
   ;;
 
+  (** When an [At_tick] input wakes its Keeper: at once, or at that Keeper's
+      next tick boundary [n * seconds + offset(keeper)]. [Off] is its own
+      shape and is not written as 0 or as a blank value.
+
+      Setting: runtime.toml [heartbeat.turn_tick_sec], the text [off] or a
+      finite positive number of seconds. Read from the boot store only: a
+      shell's environment never decides when Keepers wake. Blank is unset and
+      reads the value in the runtime.toml this build carries. A value that is
+      neither shape is an [Error] naming the key, never the build's value.
+      @category Timeouts
+      @ops_class operator *)
+  type turn_tick =
+    | Off
+    | Every of float
+
+  let turn_tick_sec_env = "MASC_KEEPER_TURN_TICK_SEC"
+  let turn_tick_sec_toml_key = "heartbeat.turn_tick_sec"
+
+  (* Decimal spelling only, as the settings editor writes a number. Reading
+     with [float_of_string_opt] alone would also take hexadecimal digits and
+     digits joined by underscores. *)
+  let turn_tick_of_string raw =
+    let text = String.trim raw in
+    let decimal = function
+      | '0' .. '9' | '.' | '-' | '+' | 'e' | 'E' -> true
+      | _ -> false
+    in
+    if String.equal text "off" then Ok Off
+    else if text = "" || not (String.for_all decimal text) then
+      Error "expected off or a positive number of seconds"
+    else
+      match float_of_string_opt text with
+      | Some seconds when Float.is_finite seconds && seconds > 0.0 ->
+          Ok (Every seconds)
+      | Some _ -> Error "expected a finite, positive number of seconds"
+      | None -> Error "expected off or a positive number of seconds"
+  ;;
+
+  (* The text the boot store writes a float with: the fewest significant digits
+     that read back to the same number. *)
+  let turn_tick_to_string = function
+    | Off -> "off"
+    | Every seconds ->
+        Config_boot_overrides.typed_value_to_string (Config_boot_overrides.Float seconds)
+  ;;
+
+  let turn_tick_sec () =
+    let read raw =
+      Result.map_error
+        (fun detail -> turn_tick_sec_toml_key ^ ": " ^ detail)
+        (turn_tick_of_string raw)
+    in
+    match Config_boot_overrides.get_opt turn_tick_sec_env with
+    | Some raw when String.trim raw <> "" -> read raw
+    | Some _ | None -> read (Shipped_runtime_toml.string turn_tick_sec_toml_key)
+  ;;
 end
 
 (** {1 Proactive Generation} *)

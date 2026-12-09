@@ -59,6 +59,12 @@ stage_timing_ring_size = 100
 # Whether a successful workspace heartbeat after a Keeper turn counts as
 # presence proof, so the next cycle can skip its full presence check.
 work_as_heartbeat = true
+# When an input marked at_tick wakes its Keeper: "off" wakes at once, or a
+# positive number of seconds puts the wake on that Keeper's next tick
+# boundary. A Patchbay cable with wake = "at_tick" waits for the same
+# boundary. Read from this file only; the runtime setting
+# keeper.turn_tick_sec changes it while the server runs.
+turn_tick_sec = "300"
 
 [turn]
 # Seconds one submit may wait for its Keeper's submission and persistence

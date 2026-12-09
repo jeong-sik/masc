@@ -55,6 +55,7 @@ let file_owned_keys =
   ; "heartbeat.work_as_heartbeat"
   ; "heartbeat.sleep_chunk_sec"
   ; "heartbeat.rate_limit_backoff_cap_sec"
+  ; "heartbeat.turn_tick_sec"
   ; "wire_capture.enabled"
   ; "wire_capture.retention_days"
   ; "wire_capture.max_bytes"
@@ -145,6 +146,7 @@ let file_owned_keys =
 let store_only_names =
   [ "MASC_KEEPER_MICROVM_MEMORY"
   ; "MASC_KEEPER_MICROVM_CPUS"
+  ; Env_config_keeper.KeeperKeepalive.turn_tick_sec_env
   ; Env_config_runtime.Lane_addon_control.store_name
   ]
 ;;
@@ -346,6 +348,7 @@ let refused_meanings =
         "[autonomous]\nwake_prompt = \"%s\"\n"
         (String.make (Env_config_keeper.KeeperAutonomous.max_wake_prompt_bytes + 1) 'a') )
   ; "sandbox.microvm_memory", "[sandbox]\nmicrovm_memory = \"8\"\n"
+  ; "heartbeat.turn_tick_sec", "[heartbeat]\nturn_tick_sec = \"0\"\n"
   ; "sandbox.microvm_dns", "[sandbox]\nmicrovm_dns = \"127.0.0.1\"\n"
   ; "web_search.searxng_url", "[web_search]\nsearxng_url = \"ftp://search.example\"\n"
   ; ( "web_search.searxng_url"
@@ -392,6 +395,9 @@ let test_the_text_check_accepts_what_the_rows_accept () =
     [ "[autonomous]\nwake_prompt = \"what changed?\"\n"
     ; "[sandbox]\nmicrovm_memory = \"8g\"\nmicrovm_dns = \"168.126.63.1\"\n"
     ; "[sandbox]\nmicrovm_memory = \"\"\nmicrovm_dns = \"\"\n"
+    ; "[heartbeat]\nturn_tick_sec = \"\"\n"
+    ; "[heartbeat]\nturn_tick_sec = \"off\"\n"
+    ; "[heartbeat]\nturn_tick_sec = \"60\"\n"
     ; "[web_search]\nsearxng_url = \"https://search.example:8443/\"\n"
     ; "[web_search]\nsearxng_url = \"\"\n"
     ]

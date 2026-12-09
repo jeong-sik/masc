@@ -39,6 +39,7 @@ OCaml via `ExtrOcamlBasic`.
 | `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 15 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 22 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 24 |
+| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml` | 19 |
 
 ## Regenerating After a Proof Edit
 

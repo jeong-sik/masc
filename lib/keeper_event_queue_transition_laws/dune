@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for Keeper event queue transition legality
+;; (proofs/event_queue_transition/EventQueueTransitionLaws.v).
+
+(library
+ (name masc_keeper_event_queue_transition_laws)
+ (public_name masc.keeper_event_queue_transition_laws)
+ (wrapped false))

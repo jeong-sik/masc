@@ -4518,12 +4518,11 @@ let test_parse_gate_keeps_shape_and_refuses_malformed () =
       "all(true))"; "not()"; "not(true)x"; "(true)"; "all((true))";
       "true,false"; "not (true)"; "all(true),all(false)" ]
 
-(* --- #58026: Sample & Hold as RFC-a-patch-cable §6.2 (2026-12-08) states it.
+(* --- #58026: Sample & Hold as RFC-a-patch-cable §6.2 (2026-12-09) states it.
 
-   Between rounds the tests route the woken Keeper's [turn_closed], which no
-   cable listens to. A wake that has not run yet as a turn holds back a new
-   wake on its cable without a stall (§6.2-2), so each check below accepts that
-   outcome too and fails only on what §6.2 rules out. *)
+   Between rounds the woken Keepers start a turn, which clears the pending
+   wake of their cables (§6.2-2). The next arrival then meets the Sample &
+   Hold decision itself, so each check names the one outcome §6.2 gives. *)
 
 let audit_patch ?(utilities = []) ~id cables : Patchbay_toml.patch_doc =
   {
@@ -4545,15 +4544,6 @@ let audit_step ?(rosters = []) patches st env =
   Patchbay_engine.step_trigger ~patches ~eval_gate:(fun _ -> true) ~rosters
     ~owner_of_subject:(fun ~subject_key:_ -> None)
     st env
-
-let stalled_sources effects =
-  List.filter_map
-    (function
-      | Patchbay_engine.Emit_derived_trigger
-          { fact = Patchbay_signal.Patch_stalled; source; _ } ->
-          Some (Patchbay_first_class.module_addr_to_string source)
-      | _ -> None)
-    effects
 
 let audit_task_submitted ~event_id ~rev : Patchbay_signal.trigger_envelope =
   {
@@ -4577,7 +4567,9 @@ let audit_tool ~event_id ~outcome : Patchbay_signal.trigger_envelope =
 
 let after_turns patches st keepers =
   List.fold_left
-    (fun st keeper -> fst (audit_step patches st (audit_turn_closed keeper)))
+    (fun st keeper ->
+      let st = Patchbay_engine.release_keeper_wakes st ~keeper_name:keeper in
+      fst (audit_step patches st (audit_turn_closed keeper)))
     st keepers
 
 (* §6.2-2: a carry cable never sends Patch_stalled; carry wakes nobody. *)
@@ -4648,23 +4640,14 @@ let test_engine_stall_comes_from_the_target_once () =
     audit_step ~rosters patches st2
       (audit_task_submitted ~event_id:"e3" ~rev:"d1")
   in
-  let sources = stalled_sources (fx2 @ fx3) in
-  List.iter
-    (fun source ->
-      Alcotest.(check bool)
-        (Printf.sprintf "Patch_stalled from %s is from a blocked cable's target"
-           source)
-        true
-        (List.mem source [ "keeper:k"; "group:rev" ]))
-    sources;
-  List.iter
-    (fun target ->
-      Alcotest.(check bool)
-        (Printf.sprintf "%s sends Patch_stalled at most once for one stored value"
-           target)
-        true
-        (List.length (List.filter (String.equal target) sources) <= 1))
-    [ "keeper:k"; "group:rev"; "domain:tasks" ]
+  Alcotest.(check (list string))
+    "the second submit stalls at each blocked target, not at domain:tasks"
+    [ "group:rev"; "keeper:k" ]
+    (List.sort String.compare (stalled_sources fx2));
+  Alcotest.(check (list string)) "and wakes nobody" [] (woke_keepers fx2);
+  Alcotest.(check (list string))
+    "the third submit of the same value stalls nowhere again" []
+    (stalled_sources fx3 @ woke_keepers fx3)
 
 (* §6.2-1: an envelope without refs is not compared by its event id. A tool
    loop and a Join of ref-less envelopes stop after one round when nothing
@@ -4697,6 +4680,8 @@ let test_engine_refless_loops_stop_without_progress () =
   Alcotest.(check (list string))
     "a second tool event with no progress does not wake k again" []
     (woke_keepers fx2);
+  Alcotest.(check (list string)) "it stalls at keeper:k instead" [ "keeper:k" ]
+    (stalled_sources fx2);
   let pair = must_id "pair" in
   let join_loop =
     [
@@ -4744,7 +4729,9 @@ let test_engine_refless_loops_stop_without_progress () =
   let _, fx2 = round st1 ~ok_id:"join-ok-2" ~failed_id:"join-failed-2" in
   Alcotest.(check (list string))
     "a second ref-less Join release with no progress does not wake k again" []
-    (woke_keepers fx2)
+    (woke_keepers fx2);
+  Alcotest.(check (list string)) "the Join release stalls at keeper:k"
+    [ "keeper:k" ] (stalled_sources fx2)
 
 (* §6.2-2: while a wake sent on a cable has not run as a turn, a new envelope
    on that cable sends no new wake and no Patch_stalled. An at_tick wake waits

@@ -1,6 +1,6 @@
 [patch]
 name = "월말 결산 · 수집에서 보고까지"
-description = "The finance office opens the close, the close leads hand work to three collector groups, and the reconcilers are woken once per tick with whatever the collectors have handed in; the report goes out only when the verdict on the reconcilers' task is approved, a rejected one wakes the reconciler who owns the task, and a delivery that repeats unchanged reaches the CFO office"
+description = "The finance office opens the close, the close leads hand work to three collector groups, and the reconcilers are woken once per tick with whatever the collectors have handed in; the report goes out only when the verdict on the reconcilers' task is approved, and a delivery that repeats unchanged reaches the CFO office"
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -66,14 +66,6 @@ exclude_actor = false
 id = "c-report"
 from = "group:reconcilers.out.verdict_approved"
 to = "group:reporters.in.dispatch_one"
-wake = "now"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "c-close-returned"
-from = "group:reconcilers.out.verdict_rejected"
-to = "group:reconcilers.in.route_owner"
 wake = "now"
 when = "any"
 exclude_actor = false

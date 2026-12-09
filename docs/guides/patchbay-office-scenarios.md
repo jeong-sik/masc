@@ -6,7 +6,7 @@
 
 ## 1. 이 서버에서 잭과 케이블이 뜻하는 것
 
-시나리오를 쓰다가 틀린 뜻이 둘 있었다. 코드에서 읽은 뜻은 아래와 같다.
+시나리오를 처음 쓸 때 케이블 뜻을 잘못 읽은 곳이 여럿이었다. 코드에서 읽은 뜻은 아래와 같다.
 
 | 잭·케이블 | 뜻 | 근거 |
 |---|---|---|
@@ -15,26 +15,27 @@
 | `group:G.out.stalled` | G 에서 시작한 케이블이 같은 건에 같은 내용(revision digest)으로 다시 도착했다. 시간이 지나도 움직이지 않는 것은 잡지 않는다. | `patchbay_engine.ml` `check_sample_hold`, `emit_stalled_for_cable` |
 | `…in.dispatch_one` | 쉬는 구성원 한 명을 돌아가며 깨운다. 모두 바쁘면 그룹 inbox 에 쌓았다가 쉬는 구성원이 생기면 꺼낸다. | `dispatch_one_in_group` |
 | `…in.route_owner` | 그 건의 담당자가 그룹에 있으면 담당자를 깨운다. 없으면 `dispatch_one` 처럼 한다. | `patchbay_engine.ml` |
-| `wake = "now"` `"at_tick"` `"carry"` | 즉시 깨운다. 다음 틱에 모아서 깨운다. 깨우지 않고 다음 턴에 동봉한다. | walkthrough |
-| `join` | 슬롯이 모두 차면 한 번 열린다. 묶는 단위는 task 하나다. | `patchbay_engine.ml` `join_arrivals` |
+| `wake = "now"` `"at_tick"` `"carry"` | 즉시 깨운다. 다음 틱에 모아서 깨운다. 깨우지 않고 그 Keeper 의 다음 턴 문맥에 넣는다. | `keeper_turn.ml` 의 `carry_context_text`, #58069 |
+| `join` | 슬롯이 모두 차면 한 번 열린다. 같은 subject 의 도착끼리만 묶는다. subject 는 task 사건이면 task id, 도구 사건이면 도구 이름, `turn_closed` 면 Keeper 이름, addon 출력이면 출력 id, `all_idle` 이면 그룹 id 다. | `patchbay_engine.ml` `join_arrivals`, `patchbay_producer.ml` `subject_key` |
 | `gate` | 지금 조건이 맞을 때만 통과시킨다. 닫혀 있으면 그 신호는 사라진다. | `patchbay_engine.ml` 게이트 분기 |
 
 판정 권한은 시스템 LLM 에이전트나 사람 운영자(`SYSTEM_LLM_AGENT`, `HUMAN_OPERATOR`)다. 패치 안의 그룹이 아니다.
 검토자·결재권자·통제 담당의 승인은 그룹이 아니라 이 판정으로 들어온다. 그룹의 Keeper 는 제출만 한다.
 판정이 승인이면 task 는 끝나고, 반려면 같은 담당자의 진행 중으로 돌아간다. 한 task 에 승인 판정은 한 번만 내릴 수 있다.
 
+반려는 패치 없이도 masc 가 작업을 낸 Keeper 의 큐에 이유와 함께 넣고 깨운다. 사람 운영자의 반려는 바로, 시스템 LLM 판정 권한의 반려는 다음 틱에 깨운다(`completion_authority_wakeup.ml`, `keeper_heartbeat_laws.ml` 의 `stimulus_wake_policy_of`). 승인도 그 Keeper 의 큐에 들어가지만 `carry` 라서 깨우지 않고 다음 턴에 같이 읽힌다. 그래서 승인 뒤에 다음 그룹을 깨우려면 `verdict_approved` 케이블이 필요하고, 반려에는 케이블이 필요 없다. 반려 케이블로 같은 담당자를 `route_owner` 에 꽂으면 그 Keeper 가 한 번 더 깨어난다.
+
 ## 2. 흐름은 같고 내용물만 다르다
 
-세 시나리오는 같은 네 동작으로 짜인다. 바뀌는 것은 그룹 이름과 그 그룹에 앉힐 Keeper 뿐이다.
+세 시나리오는 같은 세 동작으로 짜인다. 바뀌는 것은 그룹 이름과 그 그룹에 앉힐 Keeper 뿐이다.
 
 | 동작 | 케이블 | 민원 처리 | 결재 문서 | 월말 결산 |
 |---|---|---|---|---|
 | 인계 | `out.task_submitted` → `in.dispatch_one` | 접수 → 창구 → 부서 담당 | 기안 → 팀장 → 재무·법무 → 결재권자 | 결산 담당 → 수집 셋 → 대사 |
 | 승인 | `out.verdict_approved` → `in.dispatch_one` | 회신 창구 | 기록물 담당(시행) | 보고 담당 |
-| 반려 | `out.verdict_rejected` → `in.route_owner`, `now` | 부서 담당 | 결재권자 | 대사 담당 |
 | 정체 | `out.stalled` → `in.dispatch_one` | `duty-leads` | `executives` | `cfo-office` |
 
-반려는 `now` 로 담당자를 바로 깨운다. `carry` 는 받는 Keeper 를 깨우지 않아서, 담당자에게 다시 일할 계기가 생기지 않는다.
+반려 케이블은 두지 않는다. masc 가 반려를 작업을 낸 Keeper 의 큐에 이유와 함께 이미 넣고 깨운다.
 
 ## 3. 시나리오
 
@@ -45,7 +46,6 @@ flowchart LR
   inbox["complaint-inbox"] -->|제출| intake["intake-desk"]
   intake -->|제출| dept["dept-handlers"]
   dept -->|판정 승인| reply["reply-desk"]
-  dept -.->|판정 반려, 담당자를 깨움| dept
   dept -.->|같은 내용 반복| leads["duty-leads"]
 ```
 
@@ -61,7 +61,6 @@ flowchart LR
   fin -->|제출| approvers
   legal -->|제출| approvers
   approvers -->|판정 승인| records["records-office"]
-  approvers -.->|판정 반려, 담당자를 깨움| approvers
   approvers -.->|같은 내용 반복| exec["executives"]
 ```
 
@@ -80,7 +79,6 @@ flowchart LR
   c -->|제출, at_tick| rec
   k -->|제출, at_tick| rec
   rec -->|판정 승인| rep["reporters"]
-  rec -.->|판정 반려, 담당자를 깨움| rec
   rec -.->|같은 내용 반복| cfo["cfo-office"]
 ```
 
@@ -97,7 +95,7 @@ flowchart LR
 - 모든 `join` 슬롯에 케이블이 꽂혀 있다.
 
 시나리오에는 검사가 하나 더 걸린다. 시험 안에 시나리오마다 시작 그룹과 끝 그룹을 적어 두고, 시작에서 앞으로 가는 케이블만 따라가면 끝에 닿는지 본다.
-반려(`verdict_rejected`), `carry`, `stalled` 케이블은 앞으로 가는 길로 세지 않는다. 다만 이 케이블들도 시작에서 닿는 모듈에서 출발해야 한다.
+반려(`verdict_rejected`), `carry`, `stalled` 케이블은 앞으로 가는 길로 세지 않는다. 지금 시나리오에는 반려 케이블이 없지만, 누가 더하더라도 끝에 닿는 길로 세지 않게 막아 둔다. 이 케이블들도 시작에서 닿는 모듈에서 출발해야 한다.
 
 검사가 실제로 실패하는지 확인하려고 픽스처를 일부러 깨 봤다. ocamlfind 로 컴파일한 바이트코드 시험에서 아래 경우 모두 실패했다. 이 표의 마지막 세 줄을 뺀 앞 네 줄은 시나리오를 현재 모양으로 고치기 전 픽스처에서 쟀다.
 
@@ -141,8 +139,8 @@ flowchart LR
 
 코드에서 읽은 것이다. 엔진을 돌려 확인하지는 않았다.
 
-- **둘 다 끝나야 다음으로 가는 흐름.** `join` 은 task 하나 안에서만 묶는다. 서로 다른 Keeper 가 제출한 task 는 task 번호가 달라 같은 슬롯 묶음에 들어가지 않는다. 같은 task 에는 승인 판정이 한 번뿐이라 재무와 법무가 같은 문서에 따로 승인할 수도 없다. 그래서 결재 시나리오의 결재권자 그룹은 재무와 법무가 각각 제출할 때마다 한 번씩, 두 번 깨어난다. 결산 시나리오는 `join` 대신 `at_tick` 으로 모은다.
-- **단계마다 반려해 앞 단계로 되돌리는 흐름.** 반려는 판정 권한이 task 에 내리는 것뿐이다. 팀장이나 재무가 이 기안은 안 된다고 보내는 신호는 없다.
+- **둘 다 끝나야 다음으로 가는 흐름.** `join` 은 subject 가 같은 도착끼리만 묶는다. task 사건의 subject 는 task id 라서, 서로 다른 Keeper 가 제출한 task 는 같은 슬롯 묶음에 들어가지 않는다. 같은 task 에는 승인 판정이 한 번뿐이라 재무와 법무가 같은 문서에 따로 승인할 수도 없다. 그래서 결재 시나리오의 결재권자 그룹은 재무와 법무가 각각 제출할 때마다 한 번씩, 두 번 깨어난다. 결산 시나리오는 `join` 대신 `at_tick` 으로 모은다.
+- **단계마다 반려해 앞 단계로 되돌리는 흐름.** 반려는 판정 권한이 task 에 내리는 것뿐이고, masc 가 그 task 를 낸 Keeper 에게 전한다. 팀장이나 재무가 이 기안은 안 된다고 다른 그룹으로 보내는 신호는 없다.
 - **기다렸다가 통과하는 흐름.** `gate` 는 조건이 닫혀 있으면 그 신호를 다음 케이블로 보내지 않는다. 닫힌 경우 분기는 `(st, [])` 로 끝나고(`patchbay_engine.ml`), 보류하거나 다시 시도하는 곳은 `eval_gate` 호출처 세 곳에 없다. 결재 문서와 결산은 신호가 사라지면 일이 아무에게도 가지 않아서 세 시나리오는 게이트를 쓰지 않는다. 모두 바쁠 때 기다려야 하면 게이트 대신 `dispatch_one` 을 쓴다. 바쁜 동안 그룹 inbox 가 항목을 들고 있다.
 - **시간이 지나도 움직이지 않는 일을 잡는 흐름.** `stalled` 는 같은 내용이 되풀이될 때만 오른다.
 
@@ -155,9 +153,8 @@ flowchart LR
 
 - 같은 그룹 Keeper 가 일을 제출해야 그 그룹의 `out.task_submitted` 가 울린다(`patchbay_signal.ml` 의 `heard_at`, `patchbay_heard_at_laws.ml`). 제출자가 그 그룹 구성원이 아니면 울리지 않는다.
 - 서버는 레지스트리에 없는 Keeper(멈춘 Keeper)를 쉬는 중으로 읽는다(`patchbay_runtime.ml` `keeper_status`). 그룹 구성원이 모두 멈춰 있어도 `dispatch_one` 후보에 들고 `group_has_idle` 이 열린다.
-- `route_owner` 는 담당자를 그 건의 task 에서 찾는다. 반려된 task 는 같은 담당자의 진행 중으로 돌아가므로 이 길로 담당자가 깨어난다.
 - `at_tick` 으로 모은 신호가 한 틱에 한 번만 깨우는지는 확인하지 못했다. 틱 길이는 `runtime.toml` 의 `heartbeat.turn_tick_sec` 가 정한다.
-- `carry` 는 walkthrough 에 다음 턴에 넣는 동작이 서버에 없다고 적혀 있다. `keeper_turn.ml` 과 `keeper_unified_turn.ml` 은 `Patchbay_runtime.carry_context_text` 를 부른다. 두 쪽이 맞지 않아 확인이 필요하다.
+- `carry` 글이 받는 Keeper 의 다음 턴 문맥에 들어가는 것은 코드로 확인했다(`keeper_turn.ml`, `keeper_unified_turn.ml`). `patchbay-walkthrough.md` 에 아직 그 동작이 없다고 적힌 줄은 낡았다. 자율 턴이 먼저 돌면 `carry` 가 사라질 수 있다는 지적은 확인하지 못했다.
 
 ## 7. 다음 확인
 

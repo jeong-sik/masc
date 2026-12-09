@@ -1,6 +1,6 @@
 [patch]
 name = "민원 처리 · 접수에서 회신까지"
-description = "A complaint is filed by the inbox group, sorted by the intake desk, and answered by the department handlers; the reply goes out only when the verdict on the handlers' task is approved, a rejected reply wakes the handler who owns the task, and a delivery that repeats unchanged reaches the duty leads"
+description = "A complaint is filed by the inbox group, sorted by the intake desk, and answered by the department handlers; the reply goes out only when the verdict on the handlers' task is approved, and a delivery that repeats unchanged reaches the duty leads"
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -26,14 +26,6 @@ exclude_actor = false
 id = "c-reply-approved"
 from = "group:dept-handlers.out.verdict_approved"
 to = "group:reply-desk.in.dispatch_one"
-wake = "now"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "c-reply-returned"
-from = "group:dept-handlers.out.verdict_rejected"
-to = "group:dept-handlers.in.route_owner"
 wake = "now"
 when = "any"
 exclude_actor = false

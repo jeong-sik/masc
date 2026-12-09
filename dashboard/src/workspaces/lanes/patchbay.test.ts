@@ -5802,6 +5802,31 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(saved).toHaveLength(0)
   })
 
+  it('shows only the ringing tool ports in track-tools-tapout even when the server lists called', async () => {
+    const transport = makeWalkthroughTransport([])
+    const snap = makeFixtureSnapshot()
+    // The server lists every port of a tool, `called` included, though no producer rings it yet.
+    expect(snap.availableTools.find((tool) => tool.toolName === 'masc_lane_act')?.outPorts).toContain('called')
+    const { container } = render(
+      h(PatchbayRack, { isAdmin: false, canWrite: false, initialSnapshot: snap, transport }),
+    )
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-track-tools-tapout"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-expand-tools"]') as HTMLButtonElement)
+    })
+    const jack = (id: string) => container.querySelector(`[data-testid="pb-jack-${id}"]`)
+    for (const tool of ['masc_lane_act', 'masc_transition']) {
+      expect(jack(`tool:${tool}.out.succeeded`)).not.toBeNull()
+      expect(jack(`tool:${tool}.out.failed`)).not.toBeNull()
+      expect(jack(`tool:${tool}.out.called`)).toBeNull()
+    }
+  })
+
   it('completes track-tools-tapout interactively on empty availableTools in read-only mode without offering keep/save', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const transport = makeWalkthroughTransport(saved)
@@ -5828,10 +5853,11 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     const coach = () => container.querySelector('[data-testid="pb-walkthrough-coach"]') as HTMLElement | null
     expect(coach()?.textContent).toContain('0/4')
 
-    // Step 1: expand collapsed `도구 실행` strip (`+5 포트`).
+    // Step 1: expand collapsed `도구 실행` strip (`+3 포트`). The sandbox tools offer only ports that
+    // ring: 성공 and 실패.
     const expandBtn = container.querySelector('[data-testid="pb-expand-tools"]') as HTMLButtonElement
     expect(expandBtn).not.toBeNull()
-    expect(expandBtn.textContent?.trim()).toBe('+5 포트')
+    expect(expandBtn.textContent?.trim()).toBe('+3 포트')
     expect(expandBtn.getAttribute('data-walkthrough-target')).toBe('true')
     await act(async () => {
       fireEvent.click(expandBtn)
@@ -5932,6 +5958,9 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(tomlText).toContain('kind = "join"')
     expect(tomlText).toContain('slots = ["impl", "verify"]')
     expect(tomlText.match(/\[\[cables\]\]/g)).toHaveLength(3)
+    // Both slots hear the builders' Tasks: their submission and the approval of it.
+    expect(tomlText).toContain('from = "group:builders.out.task_submitted"')
+    expect(tomlText).toContain('from = "group:builders.out.verdict_approved"')
   })
 
   it('names the groups a practice patch wires that the workspace does not have, once each, in the order the cables name them', () => {

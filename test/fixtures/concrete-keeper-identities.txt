@@ -18,3 +18,4 @@ rondo
 sojin
 idealist
 issue_king
+pr-updater

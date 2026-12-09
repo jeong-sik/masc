@@ -335,7 +335,7 @@ let test_reconcile_retires_resolution_without_record () =
 (* --- settled continuation ------------------------------------------------ *)
 
 (* #32956: the turn that received the replay failed after the provider
-   answered (every one of the 24 turns on one pr-updater approval ended at
+   answered (every one of the 24 turns on one Keeper's approval ended at
    MaxTokens). The failed receipt settles the continuation: the wake the
    turn left at the queue head is retired without a turn, and the resolution
    is not projected into a turn woken by something else. *)

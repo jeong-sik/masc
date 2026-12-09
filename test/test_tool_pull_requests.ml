@@ -67,7 +67,7 @@ let read ~at pulls = R.Pulls_read { observed_at = at; pulls; undecodable = 0 }
 
 let snapshot
       ?(reader = R.Reader_ready)
-      ?(keepers = R.Keepers_listed [ "code-reviewer"; "pr-updater" ])
+      ?(keepers = R.Keepers_listed [ "code-reviewer"; "pull-author-keeper" ])
       ?(error = None)
       repositories
   : R.snapshot
@@ -93,7 +93,7 @@ let request
 ;;
 
 let masc_pulls =
-  [ pull ~checks:R.Checks_failing ~author:(Some "pr-updater") 101
+  [ pull ~checks:R.Checks_failing ~author:(Some "pull-author-keeper") 101
   ; pull ~checks:R.Checks_failing ~author:(Some "code-reviewer") 102
   ; pull ~checks:R.Checks_failing ~author:(Some "stranger") 103
   ; pull ~review:R.Review_changes_requested 104
@@ -457,7 +457,7 @@ let test_mine_keeps_the_callers_pull_requests () =
          (answered ~caller (request ~selection:T.Every_placement ~mine:true ()) masc_snapshot))
   in
   check_ints "code-reviewer" [ 102; 106 ] (numbers ~caller:"code-reviewer");
-  check_ints "pr-updater" [ 101 ] (numbers ~caller:"pr-updater");
+  check_ints "pull-author-keeper" [ 101 ] (numbers ~caller:"pull-author-keeper");
   check_ints "a Keeper with none" [] (numbers ~caller:"nobody")
 ;;
 
@@ -515,7 +515,7 @@ let test_row_fields () =
   let pulls =
     [ pull
         ~title:(Some "a title")
-        ~author:(Some "pr-updater")
+        ~author:(Some "pull-author-keeper")
         ~reviews:
           (reviews_of
              [ { reviewer = R.Actor_bot "a-bot"
@@ -537,7 +537,7 @@ let test_row_fields () =
     |> List.hd
   in
   check_string "placement" "reviewed_on_head" (to_string (member "placement" row));
-  check_string "keeper" "pr-updater" (to_string (member "keeper" row));
+  check_string "keeper" "pull-author-keeper" (to_string (member "keeper" row));
   check_string "head_oid" "head-1" (to_string (member "head_oid" row));
   check_string "head_review" "reviewed_on_head" (to_string (member "head_review" row));
   let reviews = member "reviews" row in

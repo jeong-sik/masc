@@ -2027,7 +2027,7 @@ let run_named
 	     turn, because the lane walks candidates one by one: held inside a
 	     candidate's own run it was lost at the walk's next step, and the
 	     next candidate composed the whole history again (2026-09-18:
-	     pr-updater shrank 16 MB to 3.7 MB on one candidate and sent 16 MB
+	     one Keeper shrank 16 MB to 3.7 MB on one candidate and sent 16 MB
 	     to the next). *)
       (* Freeze the pair for the whole dispatch, including provider failover.
          The checkpoint remains the source of every atom index. *)

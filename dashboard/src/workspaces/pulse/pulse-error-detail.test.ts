@@ -155,7 +155,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     const items = decodeKeeperRoster({
       keepers: [
         {
-          name: 'pr-updater',
+          name: 'roster-fixture-keeper',
           ownership: { kind: 'operator' },
           status: 'running',
           phase: 'running',

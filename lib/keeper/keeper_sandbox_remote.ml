@@ -1936,7 +1936,7 @@ let run_endpoint_preflight_command t ~error_code argv =
 
 (* A failed [gh auth status] is not an identity verdict by itself. With the
    endpoint off the network -- microvm [network_mode = "none"], measured
-   2026-09-02 on pr-updater -- gh cannot reach api.github.com and folds that
+   2026-09-02 on one Keeper -- gh cannot reach api.github.com and folds that
    transport failure into "The token ... is invalid.", so the preflight
    reported remote_github_identity_missing for a token that was valid on the
    host and byte-identical in the guest, and the keeper idled on a blocker

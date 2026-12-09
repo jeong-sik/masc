@@ -176,7 +176,11 @@ let parse_expected_verification args =
         (match Goal_phase.parse raw with
          | Some Goal_phase.Executing -> Ok Expect_executing
          | Some Goal_phase.Verifying -> Ok Expect_verifying
-         | _ -> Error "expected_verification.phase must be executing or verifying")
+         | Some
+             (Goal_phase.Awaiting_confirmation | Goal_phase.Completed
+             | Goal_phase.Dropped | Goal_phase.Paused _ | Goal_phase.Blocked _)
+           | None ->
+           Error "expected_verification.phase must be executing or verifying")
       | None | Some _ -> Error "expected_verification.phase must be executing or verifying"
     in
     let* criterion_revision = Json_util.require_field_string

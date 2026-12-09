@@ -57,11 +57,13 @@ export interface PatchbayStageViewProps {
 
 /** A cable drawn out of a card. `checks` says which cards take it, by address;
  *  null while the server is being asked. `forPatch` is the patch it was drawn
- *  over: what the server said holds for that document only. */
+ *  over: what the server said holds for that document only. `droppingOn` is
+ *  the card a drop is on its way to, until the server answers. */
 interface HeldCable {
   readonly forPatch: PatchbayPatch
   readonly fromAddress: string
   readonly checks: ReadonlyMap<string, DockTargetCheck> | null
+  readonly droppingOn: string | null
 }
 
 /** A drop the server has questions about. */
@@ -298,7 +300,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     if (!canConnect || dockTargets === undefined || rackPatch === null || model === null) return
     const addresses = model.columns.flatMap((column) => column.cards.map((card) => card.address))
     const signal = newRequest()
-    setHeld({ forPatch: rackPatch, fromAddress, checks: null })
+    setHeld({ forPatch: rackPatch, fromAddress, checks: null, droppingOn: null })
     setAsked(null)
     setDropNotice(null)
     const res = await dockTargets(
@@ -325,7 +327,12 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
           setDropNotice('서버가 카드 수와 다른 답을 보냈습니다. 다시 시도해 주세요.')
           return
         }
-        setHeld({ forPatch: rackPatch, fromAddress, checks: new Map(addresses.map((address, i) => [address, checks[i]!])) })
+        setHeld({
+          forPatch: rackPatch,
+          fromAddress,
+          checks: new Map(addresses.map((address, i) => [address, checks[i]!])),
+          droppingOn: null,
+        })
         return
       }
     }
@@ -334,6 +341,8 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   const dropCable = async (fromAddress: string, toAddress: string, answers: readonly DockAnswer[]) => {
     if (dock === undefined || onDocked === undefined || rackPatch === null) return
     const signal = newRequest()
+    // Until the server answers, no card takes another press.
+    setHeld((prev) => (prev === null ? prev : { ...prev, droppingOn: toAddress }))
     setAsked((prev) => (prev === null ? prev : { ...prev, busy: true }))
     setDropNotice(null)
     const res = await dock(
@@ -345,6 +354,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     )
     if (signal.aborted || latestPatchRef.current !== rackPatch) return
     if (!res.ok) {
+      setHeld((prev) => (prev === null ? prev : { ...prev, droppingOn: null }))
       setAsked((prev) => (prev === null ? prev : { ...prev, busy: false }))
       setDropNotice(`케이블을 놓지 못했습니다: ${res.error.message}`)
       return
@@ -446,11 +456,12 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                 type="button"
                 className="pb-stage-link"
                 data-testid=${`pb-stage-drop-${card.address}`}
-                disabled=${!takes.takes}
+                disabled=${!takes.takes || held.droppingOn !== null}
+                aria-busy=${held.droppingOn === card.address}
                 title=${takes.takes ? `${cardTitle(held.fromAddress)} 에서 온 케이블을 여기에 잇습니다` : takes.detail}
                 onClick=${() => void dropCable(held.fromAddress, card.address, [])}
               >
-                여기에 잇기
+                ${held.droppingOn === card.address ? '잇는 중…' : '여기에 잇기'}
               </button>
               ${!takes.takes && html`<span className="pb-stage-held-note" data-testid=${`pb-stage-refusal-${card.address}`}>${takes.detail}</span>`}
             `}

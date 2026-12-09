@@ -533,6 +533,37 @@ describe('PatchbayStageView', () => {
     expect(container.querySelectorAll('[data-testid^="pb-stage-link-"]')).toHaveLength(4)
   })
 
+  it('takes no second press while a drop is on its way, and takes one again when it did not arrive', async () => {
+    const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
+    const patch = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)
+    await mount({ patch, dock, dockTargets, onDocked: () => {}, groupNameById: new Map() })
+    await click('pb-stage-link-keeper:a')
+    await targetCalls[0]!.answer(ok({ kind: 'checked', checks: [TAKES, TAKES, TAKES, TAKES] }))
+    const drop = (address: string) => q(`pb-stage-drop-${address}`) as HTMLButtonElement
+    expect(drop('keeper:b').textContent?.trim()).toBe('여기에 잇기')
+
+    await click('pb-stage-drop-keeper:b')
+    // The pressed card says so, and no card takes a press until the answer comes.
+    expect(drop('keeper:b').textContent?.trim()).toBe('잇는 중…')
+    expect(drop('keeper:b').getAttribute('aria-busy')).toBe('true')
+    expect(drop('keeper:na').textContent?.trim()).toBe('여기에 잇기')
+    expect(drop('keeper:na').getAttribute('aria-busy')).toBe('false')
+    expect(DIAMOND_CARDS.map((address) => drop(address).disabled)).toEqual([true, true, true, true])
+    await click('pb-stage-drop-keeper:b')
+    await click('pb-stage-drop-keeper:na')
+    expect(dockCalls).toHaveLength(1)
+    // The cable can still be put down.
+    expect((q('pb-stage-held-cancel') as HTMLButtonElement).disabled).toBe(false)
+
+    await dockCalls[0]!.answer({ ok: false, error: { kind: 'network', status: null, code: null, message: 'offline', retryable: true } })
+    expect(q('pb-stage-drop-notice')?.textContent).toContain('offline')
+    expect(drop('keeper:b').textContent?.trim()).toBe('여기에 잇기')
+    expect(DIAMOND_CARDS.map((address) => drop(address).disabled)).toEqual([false, false, false, false])
+    await click('pb-stage-drop-keeper:na')
+    expect(dockCalls).toHaveLength(2)
+    expect(dockCalls[1]!.target).toEqual({ kind: 'in_card', address: 'keeper:na' })
+  })
+
   it('shows the questions a drop raises and sends the answers with the same drop', async () => {
     const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
     const onDocked = vi.fn()

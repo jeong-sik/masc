@@ -24,7 +24,7 @@ export interface PatchbayDockQuestionsProps {
   readonly onCancel: () => void
 }
 
-/** What the reader has typed for one question, by the question's kind. */
+/** What the reader has typed into one field, by the kind of field. */
 type Typed =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'number'; readonly text: string }
@@ -73,12 +73,24 @@ function dockAnswerFor(question: DockQuestion, typed: Typed): DockAnswer | null 
   }
 }
 
+/** What was typed, and the kind of question it was typed for. */
+interface Kept {
+  readonly asked: DockQuestion['kind']
+  readonly typed: Typed
+}
+
 export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
   // Kept by question id, so an answer stays when the server comes back with
   // more questions than it first asked.
-  const [typedById, setTypedById] = useState<ReadonlyMap<string, Typed>>(new Map())
-  const typedFor = (question: DockQuestion): Typed => typedById.get(question.fieldId) ?? untouched(question)
-  const type = (fieldId: string, typed: Typed) => setTypedById((prev) => new Map(prev).set(fieldId, typed))
+  const [keptById, setKeptById] = useState<ReadonlyMap<string, Kept>>(new Map())
+  const typedFor = (question: DockQuestion): Typed => {
+    const kept = keptById.get(question.fieldId)
+    // What was typed for another kind of question under the same id is no
+    // answer to this one: the field on screen starts over, and so does what is sent.
+    return kept !== undefined && kept.asked === question.kind ? kept.typed : untouched(question)
+  }
+  const type = (question: DockQuestion, typed: Typed) =>
+    setKeptById((prev) => new Map(prev).set(question.fieldId, { asked: question.kind, typed }))
 
   const handleSubmit = (event: SyntheticEvent) => {
     event.preventDefault()
@@ -107,7 +119,7 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
             list=${question.suggestions.length > 0 ? listId : undefined}
             value=${typed.kind === 'text' ? typed.text : ''}
             disabled=${props.busy}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => type(question.fieldId, { kind: 'text', text: e.currentTarget.value })}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => type(question, { kind: 'text', text: e.currentTarget.value })}
           />
           ${question.suggestions.length > 0 && html`
             <datalist id=${listId}>
@@ -124,7 +136,7 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
             data-testid=${`pb-dockq-input-${question.fieldId}`}
             value=${typed.kind === 'text' ? typed.text : ''}
             disabled=${props.busy}
-            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => type(question.fieldId, { kind: 'text', text: e.currentTarget.value })}
+            onChange=${(e: SyntheticEvent<HTMLSelectElement>) => type(question, { kind: 'text', text: e.currentTarget.value })}
           >
             <option value="">고르세요</option>
             ${question.options.map((option) => html`<option key=${option.key} value=${option.key}>${option.label}</option>`)}
@@ -141,7 +153,7 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
             step="1"
             value=${typed.kind === 'number' ? typed.text : ''}
             disabled=${props.busy}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => type(question.fieldId, { kind: 'number', text: e.currentTarget.value })}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => type(question, { kind: 'number', text: e.currentTarget.value })}
           />
         `
       case 'list':
@@ -154,7 +166,7 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
             placeholder=${`쉼표로 나눠 ${question.minItems}개 이상`}
             value=${typed.kind === 'items' ? typed.text : ''}
             disabled=${props.busy}
-            onInput=${(e: SyntheticEvent<HTMLInputElement>) => type(question.fieldId, { kind: 'items', text: e.currentTarget.value })}
+            onInput=${(e: SyntheticEvent<HTMLInputElement>) => type(question, { kind: 'items', text: e.currentTarget.value })}
           />
         `
       case 'flag':
@@ -166,7 +178,7 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
             data-testid=${`pb-dockq-input-${question.fieldId}`}
             checked=${typed.kind === 'flag' ? typed.flag : false}
             disabled=${props.busy}
-            onChange=${(e: SyntheticEvent<HTMLInputElement>) => type(question.fieldId, { kind: 'flag', flag: e.currentTarget.checked })}
+            onChange=${(e: SyntheticEvent<HTMLInputElement>) => type(question, { kind: 'flag', flag: e.currentTarget.checked })}
           />
         `
     }

@@ -72,6 +72,37 @@ describe('PatchbayDockQuestions', () => {
     })
   }
 
+  it('takes nothing typed for another kind of question under the same id', async () => {
+    const onSubmit = vi.fn<(answers: readonly DockAnswer[]) => void>()
+    const text: DockQuestion = { kind: 'text', fieldId: 'pick', prompt: '이름', required: true, placeholder: '', suggestions: [], slug: false }
+    const show = await mount({ questions: [text], onSubmit })
+    await type('pick', 'scout')
+
+    // The server asks again under the same id, now as a choice: the field starts over.
+    const select: DockQuestion = {
+      kind: 'select',
+      fieldId: 'pick',
+      prompt: '받는 포트',
+      required: true,
+      options: [{ key: 'dispatch_one', label: '빈 담당 1명' }],
+      defaultKey: 'dispatch_one',
+    }
+    await show({ questions: [select], onSubmit })
+    expect(input('pick').value).toBe('dispatch_one')
+    await submit()
+    expect(onSubmit.mock.calls.at(-1)).toEqual([[{ kind: 'text', fieldId: 'pick', text: 'dispatch_one' }]])
+
+    // And as a switch: what was typed as text is not sent as a flag's answer.
+    const flag: DockQuestion = { kind: 'flag', fieldId: 'pick', prompt: '보낸 쪽은 빼기', required: false, defaultFlag: true }
+    await show({ questions: [flag], onSubmit })
+    await submit()
+    expect(onSubmit.mock.calls.at(-1)).toEqual([[{ kind: 'flag', fieldId: 'pick', flag: true }]])
+
+    // The same kind of question again keeps what was typed.
+    await show({ questions: [text], onSubmit })
+    expect(input('pick').value).toBe('scout')
+  })
+
   it('answers every question on submit, an untouched one with its default', async () => {
     const onSubmit = vi.fn<(answers: readonly DockAnswer[]) => void>()
     await mount({ onSubmit })

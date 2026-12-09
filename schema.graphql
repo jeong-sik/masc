@@ -136,6 +136,7 @@ type Goal implements Node {
   activity: GoalActivity!
   tasks: [Task!]!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
+  verificationRuns(after: String, first: Int): GoalVerificationReviewRunConnection!
 }
 
 union GoalActivity = GoalActivityObserved | GoalActivityUnavailable
@@ -326,6 +327,7 @@ type GoalProofVerdict {
   requestId: String!
   criterion: GoalCriterion!
   verificationRunId: String!
+  verificationRun: GoalVerificationReviewRun
   authorityKind: CompletionAuthorityKind!
   actor: String!
   evidence: String!
@@ -429,7 +431,8 @@ enum GoalVerificationReviewKind {
   PROOF
 }
 
-type GoalVerificationReviewRun {
+type GoalVerificationReviewRun implements Node {
+  id: ID!
   runId: String!
   goalId: String!
   requestId: String!
@@ -439,6 +442,17 @@ type GoalVerificationReviewRun {
   startedAt: Float!
   state: GoalVerificationRunState!
   goal: Goal
+}
+
+type GoalVerificationReviewRunConnection {
+  edges: [GoalVerificationReviewRunEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type GoalVerificationReviewRunEdge {
+  cursor: String!
+  node: GoalVerificationReviewRun!
 }
 
 union GoalVerificationRow = GoalVerificationReviewRun | GoalVerificationScanSkipped

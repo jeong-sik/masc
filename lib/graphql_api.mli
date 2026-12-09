@@ -87,6 +87,7 @@ type node_type =
   | Task_node
   | Verification_run_node
   | Keeper_group_node
+  | Goal_verification_review_run_node
 
 val all_node_types : node_type list
 

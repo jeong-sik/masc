@@ -549,10 +549,15 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
   and emit_stalled_for_cable ~allow_stall_route ~stall_source ~patch_id st
       ~(cable : Patchbay_signal.cable) ~(env : Patchbay_signal.trigger_envelope)
       =
-    let seq, st1 = alloc_seq st in
+    let _seq, st1 = alloc_seq st in
     let stalled_env : Patchbay_signal.trigger_envelope =
       {
-        event_id = Printf.sprintf "stalled-%s-%s-%d" patch_id cable.id seq;
+        (* One stall per (patch, subject, revision): several cables stalling
+           on the same envelope derive the same event, so wake merging keys
+           them as one wake instead of one per cable. *)
+        event_id =
+          Printf.sprintf "stalled-%s-%s-%s" patch_id env.subject_key
+            (Patchbay_signal.envelope_revision_digest env);
         source = stall_source;
         subject_key = env.subject_key;
         fact = Patchbay_signal.Patch_stalled;

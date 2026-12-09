@@ -392,20 +392,29 @@ let test_install_chains_prior_task_transition_hook () =
      to = \"keeper:toolwatch.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
      exclude_actor = false\n";
   let prior_calls = ref 0 in
-  let saved_task = Atomic.get Workspace_hooks.observe_task_transition_fn in
-  let saved_verdict =
-    Atomic.get Workspace_hooks.verification_notify_verdict_fn
-  in
+  (* Restore the installed chain, not the pre-install hook: [install] chains
+     at most once per process, so restoring the original hook here would
+     silently unchain later tests in this executable. *)
+  let saved_task = ref None in
+  let saved_verdict = ref None in
   Fun.protect
     ~finally:(fun () ->
-      Atomic.set Workspace_hooks.observe_task_transition_fn saved_task;
-      Atomic.set Workspace_hooks.verification_notify_verdict_fn saved_verdict)
+      Option.iter
+        (Atomic.set Workspace_hooks.observe_task_transition_fn)
+        !saved_task;
+      Option.iter
+        (Atomic.set Workspace_hooks.verification_notify_verdict_fn)
+        !saved_verdict)
     (fun () ->
       Atomic.set Workspace_hooks.observe_task_transition_fn
         (fun _cfg ~agent_name:_ ~task_id:_ ~transition:_ ~details:_ ->
           incr prior_calls);
       Patchbay_runtime.register_active_config config;
       Patchbay_runtime.install ();
+      saved_task :=
+        Some (Atomic.get Workspace_hooks.observe_task_transition_fn);
+      saved_verdict :=
+        Some (Atomic.get Workspace_hooks.verification_notify_verdict_fn);
       (* Idempotent second call must not double-wrap. *)
       Patchbay_runtime.install ();
       let details_v1 =
@@ -513,18 +522,25 @@ let test_tool_dispatch_async_under_root_switch () =
     | Error e -> Alcotest.fail e
   in
   let eio_snap = Eio_context.snapshot_state () in
-  let saved_task = Atomic.get Workspace_hooks.observe_task_transition_fn in
-  let saved_verdict =
-    Atomic.get Workspace_hooks.verification_notify_verdict_fn
-  in
+  (* Capture after [install] for the reason given in the hook test above. *)
+  let saved_task = ref None in
+  let saved_verdict = ref None in
   Fun.protect
     ~finally:(fun () ->
       Eio_context.restore_state eio_snap;
-      Atomic.set Workspace_hooks.observe_task_transition_fn saved_task;
-      Atomic.set Workspace_hooks.verification_notify_verdict_fn saved_verdict)
+      Option.iter
+        (Atomic.set Workspace_hooks.observe_task_transition_fn)
+        !saved_task;
+      Option.iter
+        (Atomic.set Workspace_hooks.verification_notify_verdict_fn)
+        !saved_verdict)
     (fun () ->
       Patchbay_runtime.register_active_config config;
       Patchbay_runtime.install ();
+      saved_task :=
+        Some (Atomic.get Workspace_hooks.observe_task_transition_fn);
+      saved_verdict :=
+        Some (Atomic.get Workspace_hooks.verification_notify_verdict_fn);
       Eio.Switch.run (fun sw ->
           Eio_context.set_switch sw;
           let ok_res =
@@ -575,17 +591,23 @@ let test_runtime_heard_at_keeper_and_group_jacks () =
      from = \"group:builders.out.verdict_approved\"\n\
      to = \"keeper:lead.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
      exclude_actor = false\n";
-  let saved_task = Atomic.get Workspace_hooks.observe_task_transition_fn in
-  let saved_verdict =
-    Atomic.get Workspace_hooks.verification_notify_verdict_fn
-  in
+  let saved_task = ref None in
+  let saved_verdict = ref None in
   Fun.protect
     ~finally:(fun () ->
-      Atomic.set Workspace_hooks.observe_task_transition_fn saved_task;
-      Atomic.set Workspace_hooks.verification_notify_verdict_fn saved_verdict)
+      Option.iter
+        (Atomic.set Workspace_hooks.observe_task_transition_fn)
+        !saved_task;
+      Option.iter
+        (Atomic.set Workspace_hooks.verification_notify_verdict_fn)
+        !saved_verdict)
     (fun () ->
       Patchbay_runtime.register_active_config config;
       Patchbay_runtime.install ();
+      saved_task :=
+        Some (Atomic.get Workspace_hooks.observe_task_transition_fn);
+      saved_verdict :=
+        Some (Atomic.get Workspace_hooks.verification_notify_verdict_fn);
       (Atomic.get Workspace_hooks.observe_task_transition_fn) config
         ~agent_name:"builder-a" ~task_id:"task-h1"
         ~transition:Masc_domain.Submit_for_verification

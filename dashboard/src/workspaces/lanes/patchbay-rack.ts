@@ -84,6 +84,7 @@ import {
   moduleAddrKey,
   nextFreePatchId,
   nextUniqueSlug,
+  patchFromTemplate,
   parseFilterExpr,
   parseGateExpr,
   parseHookPoint,
@@ -110,6 +111,7 @@ import {
   type PatchbayInsert,
   type PatchbayPatch,
   type PatchbaySnapshot,
+  type PatchbayTemplate,
   type PatchbayToolPort,
   type PatchbayUtility,
 } from './patchbay-model'
@@ -232,7 +234,24 @@ const REFRESH_KEPT_EDITS_NOTICE = '목록을 다시 읽었습니다. 저장하�
 type PendingMove =
   | { readonly kind: 'open'; readonly patchId: string }
   | { readonly kind: 'new'; readonly patch: PatchbayPatch }
+  /** The id the template opens under is chosen when it is put on the rack. */
+  | { readonly kind: 'template'; readonly template: PatchbayTemplate }
   | { readonly kind: 'revert' }
+
+/** What the reader is asked before `move`, about the patch whose edits it
+ *  would replace. */
+function pendingMoveQuestion(move: PendingMove, patchName: string): string {
+  switch (move.kind) {
+    case 'revert':
+      return `${patchName} 의 변경을 버리고 저장된 패치로 되돌릴까요?`
+    case 'open':
+      return `${patchName} 에 저장하지 않은 변경이 있습니다. 다른 패치를 열기 전에 어떻게 할까요?`
+    case 'new':
+      return `${patchName} 에 저장하지 않은 변경이 있습니다. 새 패치를 만들기 전에 어떻게 할까요?`
+    case 'template':
+      return `${patchName} 에 저장하지 않은 변경이 있습니다. 템플릿을 새 패치로 열기 전에 어떻게 할까요?`
+  }
+}
 
 interface BayPort {
   readonly jack: string
@@ -1571,6 +1590,26 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
   }
 
+  /** Puts a server template on the rack as a patch no one has saved yet. It
+   *  stays off until the reader turns it on: its module names are role seats.
+   *  `alsoTaken` are patch ids taken since this screen was drawn. */
+  const openTemplate = (template: PatchbayTemplate, alsoTaken: readonly string[]) => {
+    const opened = patchFromTemplate(template, [...takenPatchIds, ...alsoTaken])
+    startNewPatch(opened)
+    pushShellToast(
+      `템플릿 「${template.patch.name || template.templateId}」 을 꺼진 초안 ${opened.id} 로 열었습니다. 모듈 이름은 역할 자리입니다. 실제 Keeper·그룹으로 바꾸고 켠 뒤 저장하세요.`,
+      'info',
+    )
+  }
+
+  /** The menu item is off for a reader who cannot write. Edits are asked
+   *  about first, as before any other new patch. */
+  const handleOpenTemplate = (template: PatchbayTemplate) => {
+    setOpenPopover(null)
+    if (askBeforeReplacing({ kind: 'template', template })) return
+    openTemplate(template, [])
+  }
+
   const handleTogglePreset = (preset: PatchbayPreset) => {
     setOpenPopover(null)
     if (activePresetId === preset.id) {
@@ -1804,6 +1843,25 @@ export function PatchbayRack(props: PatchbayRackProps) {
     pushShellToast(`프리셋 적용됨: ${activePreset.shortLabel}`, 'success')
   }
 
+  /** Asks before a new patch replaces edits: those on the rack, or those a
+   *  preview or a walkthrough set aside. True when the reader is being asked. */
+  const askBeforeReplacing = (move: PendingMove): boolean => {
+    const setAside = savedBeforePresetRef.current ?? savedBeforeWalkthroughRef.current
+    if (setAside !== null && setAside.dirty && setAside.draft !== null) {
+      // Leaving the preview or the walkthrough puts the edited patch back on
+      // the rack, where it is asked about.
+      if (activePresetId !== null) exitPresetPreview()
+      if (activeWalkthroughId !== null) exitWalkthrough()
+      setPendingMove(move)
+      return true
+    }
+    if (editsOnRack) {
+      setPendingMove(move)
+      return true
+    }
+    return false
+  }
+
   /** Asks first when opening another patch would drop edits on this one. */
   const handleSelectPatch = (patchId: string) => {
     const setAside = savedBeforePresetRef.current ?? savedBeforeWalkthroughRef.current
@@ -1871,17 +1929,18 @@ export function PatchbayRack(props: PatchbayRackProps) {
       return
     }
     const patch = createEmptyPatch(slug, slug)
-    if (editsOnRack) {
+    if (askBeforeReplacing({ kind: 'new', patch })) {
       setCreatingPatch(false)
-      setPendingMove({ kind: 'new', patch })
       return
     }
     startNewPatch(patch)
   }
 
   /** Carries out a step the reader was asked about. The edits on the rack are
-   *  gone after it: saved first by the caller, or dropped. */
-  const performMove = (move: PendingMove) => {
+   *  gone after it: saved first by the caller, or dropped. `alsoTaken` are
+   *  patch ids taken since this screen was drawn: the id of a patch the
+   *  caller has just saved. */
+  const performMove = (move: PendingMove, alsoTaken: readonly string[]) => {
     setPendingMove(null)
     switch (move.kind) {
       case 'open':
@@ -1889,6 +1948,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
         return
       case 'new':
         startNewPatch(move.patch)
+        return
+      case 'template':
+        openTemplate(move.template, alsoTaken)
         return
       case 'revert': {
         const stored = patches.find((p) => p.id === draft?.id)
@@ -1907,7 +1969,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   }
 
   const handleSaveThenMove = async (move: PendingMove) => {
-    if (await handleSavePatch()) performMove(move)
+    const saving = draft?.id
+    if (await handleSavePatch()) performMove(move, saving === undefined ? [] : [saving])
   }
 
   /** Resolves to true when the patch on the rack was written. A preset
@@ -3488,10 +3551,12 @@ export function PatchbayRack(props: PatchbayRackProps) {
 
   /* ── Metrics & Layout Signature ──────────────────────────────────── */
 
+  const serverTemplates = snapshot?.templates ?? []
   const faultsCount =
     (snapshot?.stateError ? 1 : 0)
     + (snapshot?.refusedGroups.length ?? 0)
     + (snapshot?.refusedPatches.length ?? 0)
+    + (snapshot?.refusedTemplates.length ?? 0)
     + (snapshot?.unresolvedKeepers.length ?? 0)
 
   const patchIdentity = useMemo(
@@ -4376,6 +4441,31 @@ export function PatchbayRack(props: PatchbayRackProps) {
             </button>
             ${openPopover === 'preset' && html`
               <div className="pb-popover pb-popover--presets" data-testid="pb-preset-deck" role="menu" aria-label="예시 워크플로우">
+                ${serverTemplates.length > 0 && html`
+                  <div className="pb-preset-cat" data-testid="pb-template-list">
+                    <div className="pb-preset-cat-head">서버 템플릿 · 꺼진 초안으로 열려요</div>
+                    ${serverTemplates.map((template) => html`
+                      <button
+                        key=${template.templateId}
+                        type="button"
+                        role="menuitem"
+                        className="pb-pop-item pb-pop-item--preset"
+                        data-testid=${`pb-template-${template.templateId}`}
+                        disabled=${!props.canWrite || saving}
+                        title=${props.canWrite ? undefined : '템플릿을 열려면 쓰기 권한이 필요합니다'}
+                        onClick=${() => handleOpenTemplate(template)}
+                      >
+                        <span className="pb-pop-preset-copy">
+                          <span className="pb-pop-title-row">
+                            <span className="pb-pop-title">${template.patch.name || template.templateId}</span>
+                            <span className="pb-pop-badge pb-pop-badge--count">${template.patch.cables.length}선</span>
+                          </span>
+                          <span className="pb-pop-desc">${template.patch.description}</span>
+                        </span>
+                      </button>
+                    `)}
+                  </div>
+                `}
                 ${PATCHBAY_PRESET_CATEGORIES.map((cat) => {
                   const items = PATCHBAY_PRESETS.filter((preset) => preset.category === cat.id)
                   if (items.length === 0) return null
@@ -4805,9 +4895,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         <div className="pb-bar2 pb-bar2--active" role="group" aria-label="저장하지 않은 변경" data-testid="patchbay-unsaved-ask">
           <span className="pb-bar-label">저장하지 않은 변경</span>
           <span className="pb-route-text">
-            ${pendingMove.kind === 'revert'
-              ? `${draft.name || draft.id} 의 변경을 버리고 저장된 패치로 되돌릴까요?`
-              : `${draft.name || draft.id} 에 저장하지 않은 변경이 있습니다. ${pendingMove.kind === 'open' ? '다른 패치를 열기' : '새 패치를 만들기'} 전에 어떻게 할까요?`}
+            ${pendingMoveQuestion(pendingMove, draft.name || draft.id)}
           </span>
           <div className="pb-bar2-right">
           ${pendingMove.kind !== 'revert' && !isReadOnly && html`
@@ -4826,7 +4914,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
             className="pb-btn pb-btn--sm pb-btn--danger"
             data-testid="patchbay-unsaved-discard"
             disabled=${saving}
-            onClick=${() => performMove(pendingMove)}
+            onClick=${() => performMove(pendingMove, [])}
           >
             ${pendingMove.kind === 'revert' ? '버리기' : '버리고 계속'}
           </button>
@@ -5263,6 +5351,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       ${snapshot?.stateError && html`<div title=${snapshot.stateError}>${snapshot.stateError}</div>`}
                       ${snapshot?.refusedPatches.map((f) => html`
                         <div key=${`rp-${f.idOrFile}`} title=${f.detail ?? f.reason}>${f.idOrFile} · ${f.reason}</div>
+                      `)}
+                      ${snapshot?.refusedTemplates.map((f) => html`
+                        <div key=${`rt-${f.idOrFile}`} data-testid=${`pb-fault-template-${f.idOrFile}`} title=${f.detail ?? f.reason}>
+                          템플릿 ${f.idOrFile} · ${f.reason}
+                        </div>
                       `)}
                       ${snapshot?.refusedGroups.map((f) => html`
                         <div key=${`rg-${f.idOrFile}`} title=${f.detail ?? f.reason}>${f.idOrFile} · ${f.reason}</div>

@@ -240,12 +240,24 @@ export interface PatchbayGoalThroughput {
   readonly linkedGoalIds: readonly string[]
 }
 
+/** A patch the server ships as a starting point. It is not a stored patch:
+ *  opening one makes an unsaved patch under a free id. Its module names are
+ *  role seats, and it ships switched off. */
+export interface PatchbayTemplate {
+  readonly templateId: string
+  readonly patch: PatchbayPatch
+}
+
 export interface PatchbaySnapshot {
   readonly groups: readonly PatchbayGroup[]
   readonly refusedGroups: readonly PatchbayRefusedFile[]
   readonly unresolvedKeepers: readonly PatchbayUnresolvedKeeper[]
   readonly patches: readonly PatchbayPatch[]
   readonly refusedPatches: readonly PatchbayRefusedFile[]
+  /** The templates the server ships. */
+  readonly templates: readonly PatchbayTemplate[]
+  /** Template files the server could not read. */
+  readonly refusedTemplates: readonly PatchbayRefusedFile[]
   readonly availableTools: readonly PatchbayToolPort[]
   readonly availableAddons: readonly PatchbayAddonPort[]
   readonly configuredKeeperNames?: readonly string[]
@@ -1283,6 +1295,21 @@ export function filterPatchByGoal(
   })
 
   return { activeGroupIds: groupIds, activeModuleKeys: moduleKeys, visibleCables }
+}
+
+/**
+ * The unsaved patch a template opens as: the template's own document under
+ * an id no patch holds, switched off. The template's id is kept when it is
+ * free. A template names role seats, so the patch stays off until the reader
+ * has put modules in them and turns it on. The layout and the stored text
+ * belong to the template's document and are left behind.
+ */
+export function patchFromTemplate(template: PatchbayTemplate, takenIds: Iterable<string>): PatchbayPatch {
+  const taken = [...takenIds]
+  const id = taken.includes(template.templateId) ? nextUniqueSlug(template.templateId, taken) : template.templateId
+  const { layout: _layout, ...document } = template.patch
+  const opened: PatchbayPatch = { ...document, id, enabled: false }
+  return { ...opened, toml: renderPatchToml(opened) }
 }
 
 export function nextUniqueSlug(prefix: string, existing: Iterable<string>): string {

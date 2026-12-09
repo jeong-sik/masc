@@ -348,6 +348,8 @@ function stubSingleKeeperLaneServer(server: {
               patches,
               // The rack's query also reads why a file was refused.
               refusedPatches: refusedOf(server.rackRefused).map((file) => ({ ...file, detail: '' })),
+              templates: [],
+              refusedTemplates: [],
               availableTools: [],
               availableAddons: [],
               goalThroughput: {
@@ -5252,6 +5254,8 @@ describe('WorkflowsTab DOM integration', () => {
                 unresolvedKeepers: [],
                 patches: [],
                 refusedPatches: [],
+                templates: [],
+                refusedTemplates: [],
                 availableTools: [],
                 availableAddons: [],
                 goalThroughput: {
@@ -5875,6 +5879,8 @@ describe('WorkflowsTab DOM integration', () => {
                 unresolvedKeepers: [],
                 patches: [],
                 refusedPatches: [],
+                templates: [],
+                refusedTemplates: [],
                 availableTools: [],
                 availableAddons: [],
                 goalThroughput: {
@@ -5977,6 +5983,8 @@ describe('WorkflowsTab DOM integration', () => {
                 unresolvedKeepers: [],
                 patches: [],
                 refusedPatches: [],
+                templates: [],
+                refusedTemplates: [],
                 availableTools: [],
                 availableAddons: [],
                 goalThroughput: {

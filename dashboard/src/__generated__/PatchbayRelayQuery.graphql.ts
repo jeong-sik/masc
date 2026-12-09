@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<4b609dc135ed5d85224fc4e11ce5e1fe>>
+ * @generated SignedSource<<39ce9c5656355704f739f7e0bf7a3011>>
  * @lightSyntaxTransform
  */
 
@@ -57,6 +57,11 @@ export type PatchbayRelayQuery$data = {
       readonly idOrFile: string;
       readonly reason: string;
     }>;
+    readonly refusedTemplates: ReadonlyArray<{
+      readonly detail: string;
+      readonly idOrFile: string;
+      readonly reason: string;
+    }>;
     readonly state: {
       readonly __typename: "PatchbayStateAbsent";
       readonly absent: boolean;
@@ -74,6 +79,12 @@ export type PatchbayRelayQuery$data = {
       // value in case none of the concrete values match.
       readonly __typename: "%other";
     };
+    readonly templates: ReadonlyArray<{
+      readonly patch: {
+        readonly " $fragmentSpreads": FragmentRefs<"PatchbayRelayPatch_patch">;
+      };
+      readonly templateId: string;
+    }>;
     readonly unresolvedKeepers: ReadonlyArray<{
       readonly detail: string | null | undefined;
       readonly keeperName: string;
@@ -666,7 +677,16 @@ v19 = [
     "storageKey": null
   }
 ],
-v20 = {
+v20 = [
+  {
+    "kind": "InlineDataFragmentSpread",
+    "name": "PatchbayRelayPatch_patch",
+    "selections": (v19/*:: as any*/),
+    "args": null,
+    "argumentDefinitions": ([]/*:: as any*/)
+  }
+],
+v21 = {
   "alias": null,
   "args": null,
   "concreteType": "PatchbayRefusedFile",
@@ -676,14 +696,31 @@ v20 = {
   "selections": (v10/*:: as any*/),
   "storageKey": null
 },
-v21 = {
+v22 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "templateId",
+  "storageKey": null
+},
+v23 = {
+  "alias": null,
+  "args": null,
+  "concreteType": "PatchbayRefusedFile",
+  "kind": "LinkedField",
+  "name": "refusedTemplates",
+  "plural": true,
+  "selections": (v10/*:: as any*/),
+  "storageKey": null
+},
+v24 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "outPorts",
   "storageKey": null
 },
-v22 = {
+v25 = {
   "alias": null,
   "args": null,
   "concreteType": "PatchbayToolPort",
@@ -705,11 +742,11 @@ v22 = {
       "name": "category",
       "storageKey": null
     },
-    (v21/*:: as any*/)
+    (v24/*:: as any*/)
   ],
   "storageKey": null
 },
-v23 = {
+v26 = {
   "alias": null,
   "args": null,
   "concreteType": "PatchbayAddonPort",
@@ -754,11 +791,11 @@ v23 = {
       "name": "inPorts",
       "storageKey": null
     },
-    (v21/*:: as any*/)
+    (v24/*:: as any*/)
   ],
   "storageKey": null
 },
-v24 = {
+v27 = {
   "alias": null,
   "args": null,
   "concreteType": "PatchbayGoalThroughput",
@@ -825,10 +862,10 @@ v24 = {
   ],
   "storageKey": null
 },
-v25 = [
+v28 = [
   (v9/*:: as any*/)
 ],
-v26 = {
+v29 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -873,27 +910,27 @@ v26 = {
     },
     {
       "kind": "InlineFragment",
-      "selections": (v25/*:: as any*/),
+      "selections": (v28/*:: as any*/),
       "type": "PatchbayStateMalformed",
       "abstractKey": null
     },
     {
       "kind": "InlineFragment",
-      "selections": (v25/*:: as any*/),
+      "selections": (v28/*:: as any*/),
       "type": "PatchbayStateUnreadable",
       "abstractKey": null
     }
   ],
   "storageKey": null
 },
-v27 = {
+v30 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "configuredKeeperNames",
   "storageKey": null
 },
-v28 = {
+v31 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
@@ -942,24 +979,39 @@ return {
             "kind": "LinkedField",
             "name": "patches",
             "plural": true,
+            "selections": (v20/*:: as any*/),
+            "storageKey": null
+          },
+          (v21/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "PatchbayTemplate",
+            "kind": "LinkedField",
+            "name": "templates",
+            "plural": true,
             "selections": [
+              (v22/*:: as any*/),
               {
-                "kind": "InlineDataFragmentSpread",
-                "name": "PatchbayRelayPatch_patch",
-                "selections": (v19/*:: as any*/),
+                "alias": null,
                 "args": null,
-                "argumentDefinitions": []
+                "concreteType": "PatchbayPatch",
+                "kind": "LinkedField",
+                "name": "patch",
+                "plural": false,
+                "selections": (v20/*:: as any*/),
+                "storageKey": null
               }
             ],
             "storageKey": null
           },
-          (v20/*:: as any*/),
-          (v22/*:: as any*/),
           (v23/*:: as any*/),
-          (v24/*:: as any*/),
+          (v25/*:: as any*/),
           (v26/*:: as any*/),
           (v27/*:: as any*/),
-          (v28/*:: as any*/)
+          (v29/*:: as any*/),
+          (v30/*:: as any*/),
+          (v31/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -1003,29 +1055,52 @@ return {
             "selections": (v19/*:: as any*/),
             "storageKey": null
           },
-          (v20/*:: as any*/),
-          (v22/*:: as any*/),
+          (v21/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "PatchbayTemplate",
+            "kind": "LinkedField",
+            "name": "templates",
+            "plural": true,
+            "selections": [
+              (v22/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "PatchbayPatch",
+                "kind": "LinkedField",
+                "name": "patch",
+                "plural": false,
+                "selections": (v19/*:: as any*/),
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          },
           (v23/*:: as any*/),
-          (v24/*:: as any*/),
+          (v25/*:: as any*/),
           (v26/*:: as any*/),
           (v27/*:: as any*/),
-          (v28/*:: as any*/)
+          (v29/*:: as any*/),
+          (v30/*:: as any*/),
+          (v31/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "2c76ac6c91da31b28505f974272b1172",
+    "cacheID": "6fd14cf43b3a431f5b3641c5537da438",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelayQuery",
     "operationKind": "query",
-    "text": "query PatchbayRelayQuery {\n  patchbay {\n    groups {\n      ...PatchbayRelayGroup_group\n    }\n    refusedGroups {\n      idOrFile\n      reason\n      detail\n    }\n    unresolvedKeepers {\n      keeperName\n      rawGroup\n      status\n      detail\n    }\n    patches {\n      ...PatchbayRelayPatch_patch\n    }\n    refusedPatches {\n      idOrFile\n      reason\n      detail\n    }\n    availableTools {\n      toolName\n      category\n      outPorts\n    }\n    availableAddons {\n      runId\n      installationId\n      enabled\n      title\n      outputs\n      actions\n      inPorts\n      outPorts\n    }\n    goalThroughput {\n      activeGoalCount\n      patchedGroupCount\n      idleVoiceCount\n      busyVoiceCount\n      queuedInboxCount\n      stalledDigestCount\n      activeCableCount\n      linkedGoalIds\n    }\n    state {\n      __typename\n      ... on PatchbayStateAbsent {\n        absent\n      }\n      ... on PatchbayStateLoaded {\n        loaded\n      }\n      ... on PatchbayStateMalformed {\n        detail\n      }\n      ... on PatchbayStateUnreadable {\n        detail\n      }\n    }\n    configuredKeeperNames\n    aiCoverAvailable\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  members {\n    name\n    status\n  }\n  inboxDepth\n  inboxItems {\n    itemId\n    eventId\n    source\n    subjectKey\n    fact\n    wake\n    excludeActor\n    cableId\n    patchId\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    slots\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n    joinProgress {\n      subjectKey\n      arrived\n      total\n      arrivedSlots\n    }\n  }\n  cables {\n    id\n    fromJack\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastDigest\n    lastSubjectKey\n    lastFiredAt\n  }\n  inserts {\n    id\n    targetScope\n    point\n    handlerAddon\n    gate\n  }\n}\n"
+    "text": "query PatchbayRelayQuery {\n  patchbay {\n    groups {\n      ...PatchbayRelayGroup_group\n    }\n    refusedGroups {\n      idOrFile\n      reason\n      detail\n    }\n    unresolvedKeepers {\n      keeperName\n      rawGroup\n      status\n      detail\n    }\n    patches {\n      ...PatchbayRelayPatch_patch\n    }\n    refusedPatches {\n      idOrFile\n      reason\n      detail\n    }\n    templates {\n      templateId\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    refusedTemplates {\n      idOrFile\n      reason\n      detail\n    }\n    availableTools {\n      toolName\n      category\n      outPorts\n    }\n    availableAddons {\n      runId\n      installationId\n      enabled\n      title\n      outputs\n      actions\n      inPorts\n      outPorts\n    }\n    goalThroughput {\n      activeGoalCount\n      patchedGroupCount\n      idleVoiceCount\n      busyVoiceCount\n      queuedInboxCount\n      stalledDigestCount\n      activeCableCount\n      linkedGoalIds\n    }\n    state {\n      __typename\n      ... on PatchbayStateAbsent {\n        absent\n      }\n      ... on PatchbayStateLoaded {\n        loaded\n      }\n      ... on PatchbayStateMalformed {\n        detail\n      }\n      ... on PatchbayStateUnreadable {\n        detail\n      }\n    }\n    configuredKeeperNames\n    aiCoverAvailable\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  members {\n    name\n    status\n  }\n  inboxDepth\n  inboxItems {\n    itemId\n    eventId\n    source\n    subjectKey\n    fact\n    wake\n    excludeActor\n    cableId\n    patchId\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    slots\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n    joinProgress {\n      subjectKey\n      arrived\n      total\n      arrivedSlots\n    }\n  }\n  cables {\n    id\n    fromJack\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastDigest\n    lastSubjectKey\n    lastFiredAt\n  }\n  inserts {\n    id\n    targetScope\n    point\n    handlerAddon\n    gate\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "4677f23338614fadb368e87a53ac6097";
+(node as any).hash = "2bf8e65fe5210bdd6c74ea179a7ed104";
 
 export default node;

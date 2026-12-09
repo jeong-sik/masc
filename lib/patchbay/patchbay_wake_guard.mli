@@ -82,19 +82,40 @@ val judge :
     whether the cable has a pending wake, and how [value] stands against the
     value held for [key]. *)
 
-val settle :
+(** Where an envelope the laws let through went. *)
+type delivered =
+  | Woke of awaiting
+      (** A Keeper or a Group: [awaiting] names whose turn takes the wake. *)
+  | Reached_turnless
+      (** An Add-on or a Fusion: no turn takes it, so nothing waits. *)
+
+(** What the laws decided instead of delivering. *)
+type withheld =
+  | Coalesced  (** {!Patchbay_wake_laws.Coalesce} *)
+  | Blocked_with_notice  (** {!Patchbay_wake_laws.Block_announce} *)
+  | Blocked_quietly  (** {!Patchbay_wake_laws.Block_quiet} *)
+
+val settle_delivered :
+  t ->
+  key ->
+  wake:Patchbay_first_class.wake_mode ->
+  value:string ->
+  delivered ->
+  t
+(** Store what {!Patchbay_wake_laws.Deliver} says about the hold of [key] and
+    its pending wake, both in the one returned value. The target kind is the
+    one [delivered] names, and a pending wake the laws turn on waits on what
+    [Woke] names. *)
+
+val settle_withheld :
   t ->
   key ->
   wake:Patchbay_first_class.wake_mode ->
   target:Patchbay_wake_laws.target_kind ->
   value:string ->
-  Patchbay_wake_laws.decision ->
-  delivered:awaiting option ->
+  withheld ->
   t
-(** Store what [decision] says about the hold of [key] and its pending wake,
-    both in the one returned value. [delivered] names who a delivered wake
-    waits on; a pending wake turned on with nothing to wait on is not
-    kept. *)
+(** Store what a decision other than [Deliver] says about [key]. *)
 
 val release_keeper : t -> keeper_name:string -> t
 (** Clear every pending wake that waits on a turn of [keeper_name]. *)
@@ -110,6 +131,10 @@ val inbox_discarded : t -> group_id:Patchbay_first_class.slug -> t
 val release_all : t -> t
 (** Clear every pending wake and keep every hold. *)
 
+val inbox_waits : t -> (key * Patchbay_first_class.slug * string) list
+(** Every pending wake that waits in a group inbox: its key, the group and
+    the item id. *)
+
 val held_value : t -> key -> string option
 (** The value last delivered on [key]. *)
 
@@ -122,4 +147,5 @@ val field_names : string list
 
 val of_fields : (string * Yojson.Safe.t) list -> (t, string) result
 (** Reads the {!field_names} fields of the state object. Refuses unknown row
-    fields, duplicate keys and a pending wake that waits on nobody. *)
+    fields, duplicate keys, a pending wake that waits on nobody and a pending
+    wake with no held value. *)

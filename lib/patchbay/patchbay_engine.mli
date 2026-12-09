@@ -182,7 +182,8 @@ val step_trigger :
       the target's progress ({!Patchbay_wake_guard.turn_bearing_value}); a
       blocked cable emits [Patch_stalled] from the target module;
     - into an Add-on or a Fusion it compares the envelope's revision digest; a
-      blocked cable emits [Patch_stalled] from the envelope's source;
+      blocked cable emits [Patch_stalled] from the module the cable leaves
+      (the owner of its [from] jack);
     - a cable announces a stall once per held value, a [carry] cable never;
     - a Keeper or Group cable whose delivered wake on the same subject has
       not turned into a turn yet sends nothing ({!release_keeper_wakes}).

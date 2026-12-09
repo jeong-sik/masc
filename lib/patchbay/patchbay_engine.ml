@@ -164,8 +164,10 @@ let join_progress ~patches st ~patch_id ~utility_id ~subject_key =
       in
       (arrived, total)
 
-let group_inbox st ~group_id =
-  Option.value (Group_map.find_opt group_id st.group_inboxes) ~default:[]
+let group_inbox_items group_inboxes group_id =
+  Option.value (Group_map.find_opt group_id group_inboxes) ~default:[]
+
+let group_inbox st ~group_id = group_inbox_items st.group_inboxes group_id
 
 let last_sample_hold_digest st ~patch_id ~cable_id ~subject_key =
   Patchbay_wake_guard.held_value st.guard { patch_id; cable_id; subject_key }
@@ -458,10 +460,15 @@ let upsert_slot (arrival : join_arrival) arrivals =
       @ [ arrival ]
   | Patchbay_join_laws.UD_Append -> arrivals @ [ arrival ]
 
-let awaiting_turn_of = function
-  | [] -> None
-  | keeper :: others ->
-      Some (Patchbay_wake_guard.Awaiting_turn { keeper; others })
+(* How a cable delivers once the laws let an envelope through. A delivery
+   into turns names whose turn takes the wake, so the kind of target and what
+   a pending wake waits on cannot disagree. *)
+type delivery =
+  | Into_turns of
+      (state -> state * dispatched_effect list * Patchbay_wake_guard.awaiting)
+  | Into_turnless of (state -> state * dispatched_effect list)
+
+let turn_of keeper = Patchbay_wake_guard.Awaiting_turn { keeper; others = [] }
 
 let gate_allows ~eval_gate = function
   | None -> true
@@ -615,40 +622,65 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
      [deliver] returns the state after delivery, the effects, and who a
      delivered wake waits on. *)
   and deliver_guarded ~allow_stall_route ~(patch : Patchbay_toml.patch_doc)
-      ~target ~stall_at ~value st (cable : Patchbay_signal.cable)
-      (env : Patchbay_signal.trigger_envelope) deliver =
+      ~stall_at ~value st (cable : Patchbay_signal.cable)
+      (env : Patchbay_signal.trigger_envelope) delivery =
     let record st =
       record_delivery st ~patch_id:patch.id ~cable_id:cable.id ~env ~fired_at
+    in
+    let deliver st =
+      match delivery with
+      | Into_turns f ->
+          let st1, fx, awaiting = f st in
+          (st1, fx, Patchbay_wake_guard.Woke awaiting)
+      | Into_turnless f ->
+          let st1, fx = f st in
+          (st1, fx, Patchbay_wake_guard.Reached_turnless)
     in
     if is_patch_stalled_fact env.fact then
       (* RFC §6.2-4: a stall notice is not checked again. It already fires
          once per held value. *)
-      let st1, fx, _awaiting = deliver st in
+      let st1, fx, _delivered = deliver st in
       (record st1, fx)
     else
+      let target =
+        match delivery with
+        | Into_turns _ -> Patchbay_wake_laws.Turn_bearing
+        | Into_turnless _ -> Patchbay_wake_laws.Turnless
+      in
       let key : Patchbay_wake_guard.key =
         { patch_id = patch.id; cable_id = cable.id; subject_key = env.subject_key }
       in
       let decision =
         Patchbay_wake_guard.judge st.guard key ~wake:cable.wake ~target ~value
       in
-      let settle st ~delivered =
+      let withheld st held =
         {
           st with
           guard =
-            Patchbay_wake_guard.settle st.guard key ~wake:cable.wake ~target
-              ~value decision ~delivered;
+            Patchbay_wake_guard.settle_withheld st.guard key ~wake:cable.wake
+              ~target ~value held;
         }
       in
       match decision with
       | Patchbay_wake_laws.Deliver ->
           let st1, fx, delivered = deliver st in
-          (record (settle st1 ~delivered), fx)
-      | Patchbay_wake_laws.Coalesce | Patchbay_wake_laws.Block_quiet ->
-          (settle st ~delivered:None, [])
+          let st2 =
+            {
+              st1 with
+              guard =
+                Patchbay_wake_guard.settle_delivered st1.guard key
+                  ~wake:cable.wake ~value delivered;
+            }
+          in
+          (record st2, fx)
+      | Patchbay_wake_laws.Coalesce ->
+          (withheld st Patchbay_wake_guard.Coalesced, [])
+      | Patchbay_wake_laws.Block_quiet ->
+          (withheld st Patchbay_wake_guard.Blocked_quietly, [])
       | Patchbay_wake_laws.Block_announce ->
           emit_stalled ~allow_stall_route ~patch_id:patch.id ~stall_at ~value
-            (settle st ~delivered:None) env
+            (withheld st Patchbay_wake_guard.Blocked_with_notice)
+            env
   and route_from_utility_port ~allow_stall_route ~stall_source
       ~visited_utilities ~(patch : Patchbay_toml.patch_doc) ~utility_id ~port
       ~origin st env =
@@ -688,14 +720,14 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
               (st, [])
             else
               deliver_guarded ~allow_stall_route ~patch
-                ~target:Patchbay_wake_laws.Turn_bearing
                 ~stall_at:(Patchbay_first_class.Mod_keeper keeper_name)
                 ~value:(keeper_value st ~origin keeper_name)
                 st cable env
-                (fun s ->
-                  ( s,
-                    wake_effects cable env [ keeper_name ],
-                    awaiting_turn_of [ keeper_name ] ))
+                (Into_turns
+                   (fun s ->
+                     ( s,
+                       wake_effects cable env [ keeper_name ],
+                       turn_of keeper_name )))
         | Patchbay_first_class.In_group_dispatch_one
         | Patchbay_first_class.In_group_route_owner
         | Patchbay_first_class.In_group_broadcast
@@ -714,16 +746,15 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
         in
         let deliver_to_group st deliver =
           deliver_guarded ~allow_stall_route ~patch
-            ~target:Patchbay_wake_laws.Turn_bearing
             ~stall_at:(Patchbay_first_class.Mod_group gid)
             ~value:(group_value st ~origin gid)
-            st cable env deliver
+            st cable env (Into_turns deliver)
         in
         let dispatch_one s =
           let s1, fx, awaiting =
             dispatch_one_in_group s ~patch_id:patch.id ~gid ~eligible ~cable ~env
           in
-          (s1, [ fx ], Some awaiting)
+          (s1, [ fx ], awaiting)
         in
         match cable.to_jack.port with
         | Patchbay_first_class.In_group_dispatch_one ->
@@ -734,61 +765,64 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                 | Some owner
                   when List.exists (fun (m, _) -> String.equal m owner) eligible
                   ->
-                    (s, wake_effects cable env [ owner ], awaiting_turn_of [ owner ])
+                    (s, wake_effects cable env [ owner ], turn_of owner)
                 | Some _ | None -> dispatch_one s)
         | Patchbay_first_class.In_group_broadcast -> (
             match List.map fst eligible with
             | [] -> (st, [])
-            | _ :: _ as names ->
+            | first :: rest as names ->
                 deliver_to_group st (fun s ->
-                    (s, wake_effects cable env names, awaiting_turn_of names)))
-        | Patchbay_first_class.In_group_quorum k ->
-            let eligible_count = List.length eligible in
-            if k < 1 || eligible_count < k then
-              ( st,
-                [
-                  Quorum_understaffed
-                    {
-                      group_id = gid;
-                      required = k;
-                      eligible = eligible_count;
-                      cable_id = cable.id;
-                    };
-                ] )
-            else
-              deliver_to_group st (fun s ->
-                  let cursor =
-                    Option.value
-                      (Group_map.find_opt gid s.group_rr_cursor)
-                      ~default:0
-                  in
-                  let idle =
-                    List.filter_map
-                      (fun (name, status) ->
-                        match status with
-                        | Member_idle -> Some name
-                        | Member_busy -> None)
-                      eligible
-                  in
-                  let busy =
-                    List.filter_map
-                      (fun (name, status) ->
-                        match status with
-                        | Member_idle -> None
-                        | Member_busy -> Some name)
-                      eligible
-                  in
-                  let chosen =
-                    take k (rotate_list cursor idle @ rotate_list cursor busy)
-                  in
-                  let s1 =
-                    {
-                      s with
-                      group_rr_cursor =
-                        Group_map.add gid (cursor + k) s.group_rr_cursor;
-                    }
-                  in
-                  (s1, wake_effects cable env chosen, awaiting_turn_of chosen))
+                    ( s,
+                      wake_effects cable env names,
+                      Patchbay_wake_guard.Awaiting_turn
+                        { keeper = first; others = rest } )))
+        | Patchbay_first_class.In_group_quorum k -> (
+            let cursor =
+              Option.value (Group_map.find_opt gid st.group_rr_cursor) ~default:0
+            in
+            let idle =
+              List.filter_map
+                (fun (name, status) ->
+                  match status with
+                  | Member_idle -> Some name
+                  | Member_busy -> None)
+                eligible
+            in
+            let busy =
+              List.filter_map
+                (fun (name, status) ->
+                  match status with
+                  | Member_idle -> None
+                  | Member_busy -> Some name)
+                eligible
+            in
+            (* [take] gives k members only when k >= 1 and at least k are
+               eligible; anything shorter is understaffed. *)
+            match take k (rotate_list cursor idle @ rotate_list cursor busy) with
+            | first :: rest as chosen when List.length chosen = k ->
+                deliver_to_group st (fun s ->
+                    let s1 =
+                      {
+                        s with
+                        group_rr_cursor =
+                          Group_map.add gid (cursor + k) s.group_rr_cursor;
+                      }
+                    in
+                    ( s1,
+                      wake_effects cable env chosen,
+                      Patchbay_wake_guard.Awaiting_turn
+                        { keeper = first; others = rest } ))
+            | _ :: _ | [] ->
+                ( st,
+                  [
+                    Quorum_understaffed
+                      {
+                        group_id = gid;
+                        required = k;
+                        eligible = List.length eligible;
+                        cable_id = cable.id;
+                      };
+                  ] ))
         | Patchbay_first_class.In_keeper_inbox
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
@@ -975,10 +1009,9 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                   (st, [])))
     | Patchbay_first_class.Mod_addon { run_id; installation_id } -> (
         let deliver_to_addon st deliver =
-          deliver_guarded ~allow_stall_route ~patch
-            ~target:Patchbay_wake_laws.Turnless ~stall_at:stall_source
+          deliver_guarded ~allow_stall_route ~patch ~stall_at:stall_source
             ~value:(Patchbay_wake_guard.turnless_value env)
-            st cable env deliver
+            st cable env (Into_turnless deliver)
         in
         match cable.to_jack.port with
         | Patchbay_first_class.In_addon_refresh ->
@@ -987,8 +1020,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                   [
                     Trigger_addon_refresh
                       { run_id; installation_id; envelope = env; cable_id = cable.id };
-                  ],
-                  None ))
+                  ] ))
         | Patchbay_first_class.In_addon_act action_id ->
             if not patch.operator_authority then
               (st, [])
@@ -1016,8 +1048,7 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                           envelope = env;
                           cable_id = cable.id;
                         };
-                    ],
-                    None ))
+                    ] ))
         | Patchbay_first_class.In_keeper_inbox
         | Patchbay_first_class.In_group_dispatch_one
         | Patchbay_first_class.In_group_route_owner
@@ -1033,26 +1064,25 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
             if not patch.operator_authority then
               (st, [])
             else
-              deliver_guarded ~allow_stall_route ~patch
-                ~target:Patchbay_wake_laws.Turnless ~stall_at:stall_source
+              deliver_guarded ~allow_stall_route ~patch ~stall_at:stall_source
                 ~value:(Patchbay_wake_guard.turnless_value env)
                 st cable env
-                (fun s ->
-                  ( s,
-                    [
-                      Trigger_fusion_deliberate
-                        {
-                          patch_id = patch.id;
-                          authority = Operator_declared;
-                          preset;
-                          subject_key = env.subject_key;
-                          revision_digest =
-                            Patchbay_signal.envelope_revision_digest env;
-                          envelope = env;
-                          cable_id = cable.id;
-                        };
-                    ],
-                    None ))
+                (Into_turnless
+                   (fun s ->
+                     ( s,
+                       [
+                         Trigger_fusion_deliberate
+                           {
+                             patch_id = patch.id;
+                             authority = Operator_declared;
+                             preset;
+                             subject_key = env.subject_key;
+                             revision_digest =
+                               Patchbay_signal.envelope_revision_digest env;
+                             envelope = env;
+                             cable_id = cable.id;
+                           };
+                       ] )))
         | Patchbay_first_class.In_keeper_inbox
         | Patchbay_first_class.In_group_dispatch_one
         | Patchbay_first_class.In_group_route_owner
@@ -1557,6 +1587,42 @@ let build_unique_group_map ~section ~keep_value rows =
   in
   loop [] Group_map.empty rows
 
+(* An item id names one queued item, and a wake that waits in an inbox waits
+   on an item queued there for the same cable and subject: a wait on an item
+   nobody can drain would hold its cable until boot. *)
+let check_inbox_waits ~guard ~group_inboxes =
+  let queued = Group_map.bindings group_inboxes |> List.concat_map snd in
+  let ids = List.map (fun (item : group_inbox_item) -> item.item_id) queued in
+  let* () =
+    if List.length (List.sort_uniq String.compare ids) = List.length ids then
+      Ok ()
+    else
+      Error "group_inboxes: duplicate item_id"
+  in
+  let waits_on (key : Patchbay_wake_guard.key) gid item_id =
+    List.exists
+      (fun (item : group_inbox_item) ->
+        String.equal item.item_id item_id
+        && String.equal item.patch_id key.patch_id
+        && String.equal item.cable_id key.cable_id
+        && String.equal item.envelope.subject_key key.subject_key)
+      (group_inbox_items group_inboxes gid)
+  in
+  List.fold_left
+    (fun acc ((key : Patchbay_wake_guard.key), gid, item_id) ->
+      let* () = acc in
+      if waits_on key gid item_id then
+        Ok ()
+      else
+        Error
+          (Printf.sprintf
+             "pending_wakes: (%s, %s, %s) waits on %s in group '%s', which \
+              holds no such item for it"
+             key.patch_id key.cable_id key.subject_key item_id
+             (Patchbay_first_class.slug_to_string gid)))
+    (Ok ())
+    (Patchbay_wake_guard.inbox_waits guard)
+
 (* 3: a Sample & Hold entry remembers whether it announced a stall, a cable
    remembers the wake it sent until a turn takes it, a Join arrival keeps its
    origin digest, and the state carries Keeper progress. Turn feedback digests
@@ -1692,11 +1758,12 @@ let state_of_yojson j =
       ~keep_value:(fun _ -> true)
       cursors
   in
-  let+ group_inboxes =
+  let* group_inboxes =
     build_unique_group_map ~section:"group_inboxes"
       ~keep_value:(fun items -> items <> [])
       inboxes
   in
+  let+ () = check_inbox_waits ~guard ~group_inboxes in
   {
     join_arrivals;
     guard;

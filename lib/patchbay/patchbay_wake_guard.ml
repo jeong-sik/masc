@@ -130,7 +130,18 @@ let judge t key ~wake ~target ~value =
   Patchbay_wake_laws.decide (wake_mode wake) target (has_pending t key)
     (hold_of t key ~value)
 
-let settle t key ~wake ~target ~value decision ~delivered =
+type delivered =
+  | Woke of awaiting
+  | Reached_turnless
+
+type withheld =
+  | Coalesced
+  | Blocked_with_notice
+  | Blocked_quietly
+
+(* Store what [decision] says, both parts in the one returned value.
+   [mark_on] is what a pending wake that the laws turn on waits on. *)
+let store t key ~wake ~target ~value decision ~mark_on =
   let holds =
     match Patchbay_wake_laws.hold_update_of decision with
     | Patchbay_wake_laws.Store_new_value ->
@@ -147,15 +158,34 @@ let settle t key ~wake ~target ~value decision ~delivered =
       was_pending
   in
   let pending =
-    match (was_pending, now_pending) with
-    | true, true -> t.pending
-    | (true | false), false -> Key_map.remove key t.pending
-    | false, true -> (
-        match delivered with
-        | Some awaiting -> Key_map.add key awaiting t.pending
-        | None -> t.pending)
+    match (was_pending, now_pending, mark_on) with
+    | true, true, (Some _ | None) -> t.pending
+    | (true | false), false, (Some _ | None) -> Key_map.remove key t.pending
+    | false, true, Some awaiting -> Key_map.add key awaiting t.pending
+    | false, true, None ->
+        (* The laws turn a mark on only when they deliver to a turn-bearing
+           target with [now] or [at_tick] (proof 5 of RFC §7.14), and that
+           delivery is a [Woke], which names what it waits on. *)
+        t.pending
   in
   { holds; pending }
+
+let settle_delivered t key ~wake ~value delivered =
+  let target, mark_on =
+    match delivered with
+    | Woke awaiting -> (Patchbay_wake_laws.Turn_bearing, Some awaiting)
+    | Reached_turnless -> (Patchbay_wake_laws.Turnless, None)
+  in
+  store t key ~wake ~target ~value Patchbay_wake_laws.Deliver ~mark_on
+
+let settle_withheld t key ~wake ~target ~value withheld =
+  let decision =
+    match withheld with
+    | Coalesced -> Patchbay_wake_laws.Coalesce
+    | Blocked_with_notice -> Patchbay_wake_laws.Block_announce
+    | Blocked_quietly -> Patchbay_wake_laws.Block_quiet
+  in
+  store t key ~wake ~target ~value decision ~mark_on:None
 
 let awaits_keeper awaiting ~keeper_name =
   match awaiting with
@@ -200,6 +230,14 @@ let inbox_discarded t ~group_id =
   }
 
 let release_all t = { t with pending = Key_map.empty }
+
+let inbox_waits t =
+  Key_map.fold
+    (fun key awaiting acc ->
+      match awaiting with
+      | Awaiting_inbox { group_id; item_id } -> (key, group_id, item_id) :: acc
+      | Awaiting_turn _ -> acc)
+    t.pending []
 
 let held_value t key =
   Option.map (fun held -> held.value) (Key_map.find_opt key t.holds)
@@ -346,6 +384,11 @@ let of_fields fields =
           Error
             (Printf.sprintf "%s: duplicate key (%s, %s, %s)" pending_field
                k.patch_id k.cable_id k.subject_key)
+        else if not (Key_map.mem k holds) then
+          (* A wake is only ever sent with the value it delivered. *)
+          Error
+            (Printf.sprintf "%s: (%s, %s, %s) waits with no held value"
+               pending_field k.patch_id k.cable_id k.subject_key)
         else
           Ok (Key_map.add k awaiting map))
       (Ok Key_map.empty) pending_entries

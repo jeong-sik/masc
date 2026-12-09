@@ -501,6 +501,29 @@ wake = "now"
   let _, fx3 = step st3 (turn_closed ~n:3 ~keeper:"a") in
   Alcotest.check names "a's progress wakes b without b's progress" [ "b" ] (woke fx3)
 
+let test_the_targets_own_progress_wakes_it_again () =
+  let patch =
+    parse_patch ~id:"target"
+      {|
+[patch]
+name = "Target"
+
+[[cables]]
+id = "a-to-b"
+from = "keeper:a.out.turn_closed"
+to = "keeper:b.in.inbox"
+wake = "now"
+|}
+  in
+  let step = stepper patch in
+  let st1, fx1 = step Patchbay_engine.empty_state (turn_closed ~n:1 ~keeper:"a") in
+  Alcotest.check names "a's close wakes b" [ "b" ] (woke fx1);
+  let st2, fx2 = step (started st1 "b") (turn_closed ~n:2 ~keeper:"a") in
+  Alcotest.check names "nothing new stalls at keeper:b" [ "keeper:b" ] (stalls fx2);
+  let st3 = counted (started st2 "b") ~keeper:"b" ~task:"task-1" ~content:"rev-b" in
+  let _, fx3 = step st3 (turn_closed ~n:3 ~keeper:"a") in
+  Alcotest.check names "b's own progress wakes b without a's" [ "b" ] (woke fx3)
+
 let test_all_idle_compares_the_group_progress () =
   let builders = slug "builders" in
   let rosters : Patchbay_engine.group_roster list =
@@ -576,9 +599,91 @@ wake = "now"
     (woke (Option.to_list drained));
   let st5, fx5 = busy (started st4 "r1") (tool_succeeded ~n:3 ~keeper:"k") in
   Alcotest.check names "r1's turn does not release r2's wake" [] (woke fx5);
+  Alcotest.(check int) "and queues nothing for it" 0
+    (List.length (Patchbay_engine.group_inbox st5 ~group_id:reviewers));
   let idle = stepper ~rosters:(roster Patchbay_engine.Member_idle) patch in
   let _, fx6 = idle (started st5 "r2") (tool_succeeded ~n:4 ~keeper:"k") in
   Alcotest.(check int) "r2's turn releases the cable" 1 (List.length (woke fx6))
+
+let reviewers_tool_patch =
+  parse_patch ~id:"queued"
+    {|
+[patch]
+name = "Queued"
+
+[[cables]]
+id = "tool-to-reviewers"
+from = "tool:masc_tasks.out.succeeded"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+|}
+
+let busy_reviewers () =
+  let reviewers = slug "reviewers" in
+  let rosters : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = reviewers;
+        members =
+          [ ("r1", Patchbay_engine.Member_busy); ("r2", Patchbay_engine.Member_busy) ];
+      };
+    ]
+  in
+  (reviewers, stepper ~rosters reviewers_tool_patch)
+
+let test_a_drained_item_releases_only_the_wait_on_it () =
+  let reviewers, busy = busy_reviewers () in
+  let inbox st = List.length (Patchbay_engine.group_inbox st ~group_id:reviewers) in
+  let st1, _ = busy Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
+  (* A restart forgets the wait on the first item and keeps the item. *)
+  let st2 = counted (Patchbay_engine.release_all_wakes st1) ~keeper:"k" ~task:"task-1" ~content:"rev-a" in
+  let st3, _ = busy st2 (tool_succeeded ~n:2 ~keeper:"k") in
+  Alcotest.(check int) "two items wait for the same cable and subject" 2 (inbox st3);
+  let st4, drained =
+    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+      ~keeper_name:"r1" st3
+  in
+  Alcotest.check names "r1 takes the first item" [ "r1" ] (woke (Option.to_list drained));
+  let st5 = counted (started st4 "r1") ~keeper:"k" ~task:"task-2" ~content:"rev-b" in
+  let st6, fx6 = busy st5 (tool_succeeded ~n:3 ~keeper:"k") in
+  Alcotest.check names "the cable still waits on the second item" [] (woke fx6);
+  Alcotest.(check int) "so nothing more is queued" 1 (inbox st6)
+
+let mentions ~fragment msg =
+  let n = String.length fragment and m = String.length msg in
+  let rec at i = i + n <= m && (String.equal (String.sub msg i n) fragment || at (i + 1)) in
+  at 0
+
+let test_the_decoder_refuses_waits_nothing_can_end () =
+  let _, busy = busy_reviewers () in
+  let st, _ = busy Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
+  let fields =
+    match Patchbay_engine.state_to_yojson st with
+    | `Assoc fields -> fields
+    | _ -> Alcotest.fail "the state is not an object"
+  in
+  let with_field name value =
+    `Assoc (List.map (fun (k, v) -> if String.equal k name then (k, value) else (k, v)) fields)
+  in
+  let refused label ~fragment json =
+    match Patchbay_engine.state_of_yojson json with
+    | Ok _ -> Alcotest.failf "%s: the state was accepted" label
+    | Error msg ->
+        if not (mentions ~fragment msg) then
+          Alcotest.failf "%s: refused for another reason: %s" label msg
+  in
+  let queued_twice =
+    match List.assoc_opt "group_inboxes" fields with
+    | Some (`List [ `Assoc [ ("group_id", gid); ("items", `List [ item ]) ] ]) ->
+        `List [ `Assoc [ ("group_id", gid); ("items", `List [ item; item ]) ] ]
+    | Some _ | None -> Alcotest.fail "expected one inbox with one item"
+  in
+  refused "a wake without the value it delivered" ~fragment:"no held value"
+    (with_field "sample_hold_digests" (`List []));
+  refused "a wake on an item that is not queued" ~fragment:"holds no such item"
+    (with_field "group_inboxes" (`List []));
+  refused "the same item queued twice" ~fragment:"duplicate item_id"
+    (with_field "group_inboxes" queued_twice)
 
 let test_state_v3_round_trip_and_v2_refusal () =
   let step = stepper tool_loop_patch in
@@ -636,6 +741,12 @@ let () =
             test_carry_blocks_without_announcing;
           Alcotest.test_case "one-way flow wakes on source progress" `Quick
             test_one_way_flow_wakes_on_source_progress;
+          Alcotest.test_case "the target's own progress wakes it again" `Quick
+            test_the_targets_own_progress_wakes_it_again;
+          Alcotest.test_case "a drained item releases only the wait on it"
+            `Quick test_a_drained_item_releases_only_the_wait_on_it;
+          Alcotest.test_case "the decoder refuses waits nothing can end"
+            `Quick test_the_decoder_refuses_waits_nothing_can_end;
           Alcotest.test_case "all_idle compares the group progress" `Quick
             test_all_idle_compares_the_group_progress;
           Alcotest.test_case "a queued wake waits on the member who takes it"

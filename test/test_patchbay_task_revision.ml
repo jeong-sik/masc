@@ -13,7 +13,6 @@
 
 module Patchbay_runtime = Masc.Patchbay_runtime
 module Workspace = Masc.Workspace
-module Classify = Workspace_task_classify
 module D = Masc_domain
 
 let producer = "worker-1"
@@ -269,17 +268,27 @@ let test_details_carry_a_digest_not_the_handoff () =
   let result = "Ran the suite on a clean checkout, 12 of 12 passed" in
   let evidence_ref = "artifact://runs/clean_checkout.log" in
   let details handoff =
-    Classify.task_transition_details
-      ~from_status:(D.InProgress { assignee = producer; started_at })
-      ~to_status:
-        (D.AwaitingVerification
-           {
-             assignee = producer;
-             started_at;
-             submitted_at = "2026-12-09T00:01:00Z";
-             verification_id;
-           })
-      ~handoff ()
+    Workspace_task_observation.details_json
+      (Workspace_hooks.Task_moved
+         {
+           task_id = "task-001";
+           agent_name = producer;
+           action = D.Submit_for_verification;
+           from_status = D.InProgress { assignee = producer; started_at };
+           to_status =
+             D.AwaitingVerification
+               {
+                 assignee = producer;
+                 started_at;
+                 submitted_at = "2026-12-09T00:01:00Z";
+                 verification_id;
+               };
+           notes = None;
+           reason = None;
+           handoff;
+           duration_ms = None;
+           authority = None;
+         })
   in
   let handoff =
     submission ~result ~evidence_refs:[ evidence_ref ]

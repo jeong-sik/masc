@@ -26,10 +26,10 @@ type turn_context =
   ; turn : int option
   ; keeper_turn_id : int option
   ; task_id : string option
-  ; sandbox_profile : string option
+  ; sandbox_profile : Keeper_types_profile_sandbox.sandbox_profile option
   ; sandbox_root : string option
   ; sandbox_roots : string list option
-  ; network_mode : string option
+  ; network_mode : Keeper_types_profile_sandbox.network_mode option
   ; runtime_profile : string option
   ; answer_source_ids : string list
       (** Canonical answer input identities owned by this run. This is neither
@@ -55,10 +55,10 @@ val set_turn_context :
   ?turn:int ->
   ?keeper_turn_id:int ->
   ?task_id:string ->
-  ?sandbox_profile:string ->
+  ?sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile ->
   ?sandbox_root:string ->
   ?sandbox_roots:string list ->
-  ?network_mode:string ->
+  ?network_mode:Keeper_types_profile_sandbox.network_mode ->
   ?runtime_profile:string ->
   ?answer_source_ids:string list ->
   unit ->

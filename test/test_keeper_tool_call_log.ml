@@ -1077,10 +1077,10 @@ let test_turn_context_fields_stored () =
       ~turn:7
       ~keeper_turn_id:7
       ~task_id:"task-runtime-trust"
-      ~sandbox_profile:"docker"
+      ~sandbox_profile:Keeper_types_profile_sandbox.Docker
       ~sandbox_root:"/tmp/k-sandbox"
       ~sandbox_roots:["/tmp/k-sandbox"; "/tmp/shared"]
-      ~network_mode:"inherit"
+      ~network_mode:Keeper_types_profile_sandbox.Network_inherit
       ~runtime_profile:"tool_use_strict"
       ();
     let tctx : Keeper_tool_call_log_context.turn_context =
@@ -1098,10 +1098,10 @@ let test_turn_context_fields_stored () =
       ?trace_id:tctx.trace_id ?session_id:tctx.session_id
       ?turn:tctx.turn ?keeper_turn_id:tctx.keeper_turn_id
       ?task_id:tctx.task_id
-      ?sandbox_profile:tctx.sandbox_profile
+      ?sandbox_profile:(Option.map Keeper_types_profile_sandbox.sandbox_profile_to_string tctx.sandbox_profile)
       ?sandbox_root:tctx.sandbox_root
       ?sandbox_roots:tctx.sandbox_roots
-      ?network_mode:tctx.network_mode
+      ?network_mode:(Option.map Keeper_types_profile_sandbox.network_mode_to_string tctx.network_mode)
       ?runtime_profile:tctx.runtime_profile
       ();
     let entries = read_recent () in

@@ -1008,11 +1008,11 @@ let make_hooks
              ~answer_source_ids:tctx.answer_source_ids
              ?turn:invocation_turn ?keeper_turn_id:tctx.keeper_turn_id
              ?task_id:tctx.task_id
-             ?sandbox_profile:tctx.sandbox_profile
+             ?sandbox_profile:(Option.map Keeper_types_profile_sandbox.sandbox_profile_to_string tctx.sandbox_profile)
              ?endpoint
              ?sandbox_root:tctx.sandbox_root
              ?sandbox_roots:tctx.sandbox_roots
-             ?network_mode:tctx.network_mode
+             ?network_mode:(Option.map Keeper_types_profile_sandbox.network_mode_to_string tctx.network_mode)
              ?runtime_profile:tctx.runtime_profile
              ~result_bytes ?truncated_to
              ?input_fingerprint:

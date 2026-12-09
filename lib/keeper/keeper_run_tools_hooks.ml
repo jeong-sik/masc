@@ -962,11 +962,10 @@ let assemble_hooks
                   ~keeper_turn_id
                   ?task_id:
                     (Option.map Keeper_id.Task_id.to_string acc.meta.current_task_id)
-                  ~sandbox_profile:
-                    (Keeper_types_profile_sandbox.sandbox_profile_to_string meta.sandbox_profile)
+                  ~sandbox_profile:meta.sandbox_profile
                   ~sandbox_root:workspace_root
                   ~sandbox_roots:(Keeper_alerting_path.sandbox_roots ~meta)
-                  ~network_mode:(Keeper_types_profile_sandbox.network_mode_to_string meta.network_mode)
+                  ~network_mode:meta.network_mode
                   ~runtime_profile:runtime_id_string
                   ();
                 (ignore hook_t0;

@@ -1,5 +1,69 @@
 ## [Unreleased]
 
+## [0.83.55] - 2026-12-09
+
+### Fresh state required
+
+- Nothing takes `<base-path>/.masc/goal-notification-delivery.lock` any more, and the tool blob sweep scope no longer classifies that name. While the file exists, the tool blob sweep deletes no tool output blob and attachment garbage collection deletes no attachment (`blocked_by_unclassified`). `validate-stores` names it as an unclassified entry. With the server stopped, delete `<base-path>/.masc/goal-notification-delivery.lock`, then start the new build; both sweeps delete again once it is gone (#57981).
+
+### Added
+
+- GraphQL `Goal.measurement` reads a Goal's latest measurement for its current
+  criterion revision as `GoalMeasurementReported` (value, revision, actor,
+  time, evidence), `GoalMeasurementNotRecorded`, or
+  `GoalMeasurementUnavailable`. The evidence is an `EvidenceReference` union
+  classified once on the server (artifact, note, board post, fusion run, task
+  id), so a client reads no reference prefix (#57979).
+- The Goals tab shows a Goal's latest measurement next to the last
+  transition note: value, actor, time, criterion revision, and its evidence.
+  A Board post or a Task named as evidence opens its screen. A completed Goal
+  shows who confirmed it and when, and the verdict shows its verification
+  run id (#57986).
+- `runtime.toml` has an `[official_clients]` table with `muse_permission_profile`, the permission profile every Muse Code host MASC starts runs under. MASC writes it as `permissions.default_profile` into the `settings.json` of the host's own `HOME`, with no other setting, since the host no longer reads the operator's muse settings. This build's `runtime.toml` sets `":unrestricted"`; an operator changes it in the workspace's `runtime.toml` (muse 1.4.25 has `:read-only`, `:ask-me`, `:auto-review` and `:unrestricted`). A blank value or one that is not a string fails the load (#57995).
+- GraphQL `Query.patchbayDraft(patchId, toml)` computes and returns the same `PatchbayPatch` view (including stage layout and cable geometry) for an unsaved patch document without storing it, wrapped in `PatchbayDraftView { patch }` or returning `PatchValidationFailure` under `CanReadState` (#58007).
+- Keeper **Goal Observations** prompt rows now show the latest authoritative proof verdict for each open Goal's current criterion (passed, refuted with the verifier's JSON-quoted reason, unjudgeable `Verifying` proof row, or unreadable verification ledger), ignoring verdicts on earlier criterion revisions (#58008).
+- GraphQL `Query.patchbay` exposes non-Node `PatchbayOutJack { jack produced }` on snapshots, groups, tools, and add-ons alongside `PatchbayCable.fromJackProduced`, derived directly from `Patchbay_producer.produces` (#58011).
+- Patchbay runtime event IDs include a per-boot 16-hex nonce (`pb-<nonce>-<prefix>-<n>`) to prevent restart collisions, and `on_keeper_idle` emits `Patchbay_producer.Group_all_idle` on `group:<id>.out.all_idle` when the group inbox is empty and all live members are idle (#58013).
+- The runtime.toml key `heartbeat.turn_tick_sec` and the runtime parameter `keeper.turn_tick_sec` state the Keeper tick length: the text `off`, or a positive number of seconds in decimal spelling (shipped `300`). A build older than this one refuses a runtime.toml that holds the key, as it refuses any unknown key. Nothing reads the setting until the pull request above it in the stack (#58018).
+
+### Changed
+
+- `validate-stores` names every workspace entry the tool blob sweep scope does not classify. While one exists neither the blob sweep nor attachment garbage collection deletes anything. A scope that cannot be read fails `validate-stores` like any other unreadable store (#57981).
+- `<base-path>/.masc/goals.json` no longer has a `pending_notifications` member. A file an earlier build wrote still loads, and the next Goal write leaves the member out; a notice it held is not delivered. An earlier build reads a file without the member as an empty queue (#57994).
+- Before starting a Muse Code host, MASC no longer runs `muse plugins list`, `muse plugins inspect` and `muse skills list` to switch the operator's plugins and personal skills off one by one. The host starts in a HOME of its own, so it loads none of them; the Muse command line keeps only the bundled observer switches (#57996).
+- A Muse Code host MASC starts loads none of the operator's muse settings, hooks, permission profile, installed plugins and their commands, personal skills or personal rules; with the two layers below it, #54680's closing condition holds. The ACP client's `Preparation_failed` error, which only the removed plugin and skill listings produced, is gone (#57997).
+- Patchbay routing evaluates `Patchbay_signal.heard_at` address sets (preserving verdict `producer` without overwriting the judge `actor`, and preserving the matched cable owner on derived `Patch_stalled` envelopes) and merges duplicate `Wake_keeper` effects per `(keeper_name, event_id)` by wake priority (`Wake_now > Wake_at_tick > Wake_carry`). `Patchbay_producer.produces` derives through `heard_at` (#58012).
+- A Patchbay cable with `wake = "at_tick"` and a Keeper `At_tick` input wake at the receiving Keeper's next tick boundary, on the length `heartbeat.turn_tick_sec` names, instead of a 300-second grid that every Keeper shared. With `off` they wake at once. The Patchbay guide and the cable and Keeper wake RFCs say so, and the implemented tick RFC is removed (#58020).
+
+### Removed
+
+- A proof verdict no longer appends a `[goal_verdict]` line to the workspace or to any Keeper conversation; nothing pushes a verdict to Keepers. A Keeper reads a refutation reason in its Goal block (`last_review_note`), and people read verdicts through GraphQL and the Goals tab. A patch cable can carry Goal phase changes once the Goal ledger producer of the patchbay stages RFC (section 7.3) lands. Notices an earlier build queued and had not delivered are not delivered (#57981).
+
+### Fixed
+
+- A member could not read the verdict evidence of a Goal awaiting
+  confirmation, and the notice said reading it was admin-only. The member now
+  reads it, and the notice says only the confirm action is admin-only
+  (#57986).
+- Saving a brand-new Patchbay draft (or applying a preset without choosing an existing patch to overwrite) now sends `createOnly: true` to `savePatch`. When a readable or unreadable patch file already holds that id, the server returns `PatchAlreadyExists` without writing, and the Lanes editor reloads the list, moves the draft to the next free id with its cables preserved, and reports the rename (#58006).
+- Muse host start: when the disk refuses the host's `settings.json` write (a full disk or a file size limit), the start no longer installs an empty `settings.json` and reports success. The write is judged before the rename, so the start fails with the reason the OS gave, and the staged file it was writing (`settings.json.masc-settings-<pid>-<n>`) is removed either way (#58017).
+- `saveKeeperGroup` refuses a group whose goals name an id the Goal store does not hold, and names the unknown ids in `KeeperGroupValidationFailure`. A Goal store that cannot be read refuses a save that names goals; a save that names no goal does not read it. A typo in the rack's team form is no longer saved and shown as one of the group's goals (#58041).
+- The patchbay's automatic lane archetype counts the Keepers a patch names along with its teams. A patch that hands work from one Keeper to another, or from a Keeper to a team, is a `pipeline` instead of `solo`, and its head tile no longer shrinks to `slim`. The walkthrough's patchbay criteria name Keepers too (#58042).
+
+### Performance
+
+- A Keeper's turn log and its history files decode in chunks instead of all on the fiber that read them: up to 16 KiB in place, larger chunks in the CPU pool, the chunk size doubling up to 256 KiB. The main domain no longer stalls for a second or two while the turn bridge or the turn log readers decode what they just read, and a reader that stops after a few rows decodes little more than it needed (#58031).
+
+### Documentation
+
+- Document the four lane archetypes (`goal`/`pipeline`/`watch`/`solo`) and the dashboard auto-classification thresholds in the Patchbay walkthrough (#58019).
+
+### Internal
+
+- Parse the ACP proxy name and capability kind once to closed sums so downstream branches never compare wire strings (#57991).
+- Every patchbay envelope an observer publishes is built from one constructor of `Patchbay_producer.t`: Task moves, verdicts, settled tool calls, closed Keeper turns, add-on outputs and completed add-on actions. `Patchbay_producer.produces` reads the same constructors to say whether an out jack can ring. The envelopes themselves are unchanged (#58001).
+- Lanes Patchbay Relay transport now decodes server-computed `layout` stages/cable geometry on `PatchbayRelayPatch_patch` and exposes `viewDraft` backed by `Query.patchbayDraft` (`PatchbayDraftView` / `PatchValidationFailure`) with fail-closed enum mapping (#58009).
+
 ## [0.83.54] - 2026-12-08
 
 ### Added

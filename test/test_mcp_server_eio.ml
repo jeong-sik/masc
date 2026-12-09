@@ -4721,7 +4721,11 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
      |> Result.get_ok);
   let mixed_case_private_claim = "Alpha mixed-case private note" in
   let mixed_case_private_id =
-    WM_types.fact_id_of_claim ~scope:"Keeper:keeper-alpha" ~claim:mixed_case_private_claim
+    WM_types.fact_id_of_claim
+      ~scope:(match WM_types.scope_of_string "Keeper:keeper-alpha" with
+              | Ok s -> s
+              | Error e -> Alcotest.fail e)
+      ~claim:mixed_case_private_claim
   in
   ignore
     (WM_store.upsert_fact ~base_path ~now:11.2 ~actor:"librarian:keeper-alpha"

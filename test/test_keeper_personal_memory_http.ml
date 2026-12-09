@@ -1709,7 +1709,7 @@ let test_automatic_world_recall () =
   check bool "the endpoint omits unavailable selection use" true
     (Yojson.Safe.equal (expected_capture 6 None) (json_body raw));
   let history turn id = endpoint turn ^ "&view=history&fact_id=" ^ id in
-  let other_id = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim:"other" in
+  let other_id = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim:"other" in
   check_status "history rejects another fact in this captured carrier" admin (history 7 other_id) 404;
   let status, raw = get ~router ~headers:admin (history 7 fact.fact_id) in
   check int "captured anchor remains stable with the ledger absent" 200 status;

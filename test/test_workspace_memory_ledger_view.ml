@@ -327,7 +327,12 @@ let test_world_exact_history_migrates_and_outlives_feed () = with_base (fun base
 
 let test_world_exact_history_uses_public_visibility_at_write_and_read () = with_base (fun base_path ->
   let scope = "workspace" and claim = "published observation" in
-  let fact_id = World.fact_id_of_claim ~scope ~claim in
+  let fact_id =
+    World.fact_id_of_claim
+      ~scope:(match World.scope_of_string scope with
+              | Ok s -> s
+              | Error e -> Alcotest.fail e)
+      ~claim in
   let write ~scope now = world_write ~base_path ~fact_id ~scope ~now ~actor:"writer" in
   let first = write ~scope 1. claim in
   change_history_fixture ~base_path

@@ -234,7 +234,12 @@ let get_package_preview = (fun state request reqd ->
 
 let get_slice = (fun state request reqd ->
     let caller, access = read_context request in
-      let result = let* args = decode_slice_query (query_fields request) in dispatch ?caller ~access state Runtime.Slice args in
+      let result =
+        let* args =
+          Result.map_error (fun detail -> Runtime.Request_rejected detail)
+            (decode_slice_query (query_fields request))
+        in
+        dispatch ?caller ~access state Runtime.Slice args in
       respond request reqd result)
 
 let get_action = (fun state request reqd ->

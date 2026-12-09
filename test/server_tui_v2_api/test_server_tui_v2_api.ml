@@ -4152,7 +4152,7 @@ let test_memory_os_world_mvcc_and_keeper_internals () =
     (* Add a second public fact two Keepers proposed + a public->public Refines
        edge and verify /api/v1/memory/world serializes it while keeping private
        edges & Keeper-local IDs hidden. *)
-    let pub_id_2 = World_memory_types.fact_id_of_claim ~scope:"workspace" ~claim:"Public architecture claim two Keepers proposed" in
+    let pub_id_2 = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim:"Public architecture claim two Keepers proposed" in
     let private_local_source_id = "sha256:private_keeper_local_source_secret" in
     (match
        World_memory_store.upsert_fact ~base_path ~now:(now -. 15.0) ~actor:"beta"

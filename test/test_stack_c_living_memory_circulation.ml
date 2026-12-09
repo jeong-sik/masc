@@ -847,7 +847,7 @@ let test_world_memory_red_team_security_hardening () =
   Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
   with_temp_dir @@ fun root ->
   (* 1. P0-4: fact_id_of_claim must be immune to newline delimiter collisions. *)
-  let id_a = WM_types.fact_id_of_claim ~scope:"prod" ~claim:"db\npolicy" in
+  let id_a = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "prod") ~claim:"db\npolicy" in
   let id_b = WM_types.fact_id_of_claim ~scope:"prod\ndb" ~claim:"policy" in
   check bool "fact_id_of_claim separates (\"prod\",\"db\\npolicy\") from (\"prod\\ndb\",\"policy\")"
     true (not (String.equal id_a id_b));

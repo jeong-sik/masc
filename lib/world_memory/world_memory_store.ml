@@ -1888,7 +1888,7 @@ let upsert_fact_in_tx
       if is_active_lifecycle lifecycle && not (is_private_scope scope)
       then
         replace_fts_in_tx db ~entry_type:"world_fact" ~target_id:fact_id
-          ~title:(scope ^ ":" ^ Types.category_to_string category) ~body:claim
+          ~title:(scope_to_string scope ^ ":" ^ Types.category_to_string category) ~body:claim
           ~facets:sorted_facets
       else delete_fts_in_tx db ~entry_type:"world_fact" ~target_id:fact_id
     in

@@ -326,6 +326,38 @@ let forget_task_progress ~config_root ~task_id =
          %s"
         task_id detail
 
+(* What a deleted Task or Keeper left in the state goes with it (RFC §7.5).
+   The write runs with cancellation held off, so the outcome is always
+   noted. *)
+let forget_deleted ~(config : Workspace.config) ~failure ~deleted forget =
+  let config_root = config_root_of config in
+  let outcome =
+    Eio.Cancel.protect (fun () ->
+        try update_state ~config_root (fun st -> Ok (forget st, ())) with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn -> Error (Printexc.to_string exn))
+    |> Result.map_error (fun detail ->
+           Printf.sprintf "%s was deleted, but its Patchbay rows stay: %s"
+             deleted detail)
+  in
+  note_progress_outcome ~config_root failure outcome;
+  match outcome with
+  | Ok () -> ()
+  | Error detail -> Log.Keeper.warn "patchbay_runtime: %s" detail
+
+(* A failure is shown under the Task, as an ended Task's kept content is. *)
+let forget_deleted_task ~config ~task_id =
+  forget_deleted ~config ~failure:(Not_forgotten task_id)
+    ~deleted:("Task " ^ task_id) (fun st ->
+      Patchbay_engine.forget_deleted_task st ~task_id)
+
+(* A failure is shown under the Keeper's name until a Keeper of that name
+   counts progress again. *)
+let forget_deleted_keeper ~config ~keeper_name =
+  forget_deleted ~config ~failure:(Not_counted keeper_name)
+    ~deleted:("Keeper " ^ keeper_name) (fun st ->
+      Patchbay_engine.forget_deleted_keeper st ~keeper_name)
+
 (* ------------------------------------------------------------------------- *)
 (* Where the sent wakes stand (RFC §7.14)                                     *)
 (* ------------------------------------------------------------------------- *)

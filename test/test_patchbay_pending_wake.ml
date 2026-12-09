@@ -1493,6 +1493,59 @@ wake = "now"
   in
   Alcotest.check names "in h, y is not woken again for it" [] (woke fx3)
 
+(* §7.5: a deleted Task and a deleted Keeper leave no rows. The Task's
+   compared values, sent wakes and progress go; then the Keeper's, so a
+   Keeper made again under the same name closes its first turn as a first,
+   not as a repeat of the old one's. *)
+let test_a_deleted_task_and_keeper_leave_no_rows () =
+  let patch =
+    parse_patch ~id:"desk"
+      {|
+[patch]
+name = "Desk"
+
+[[cables]]
+id = "submit-to-r"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:r.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "r-again"
+from = "keeper:r.out.turn_closed"
+to = "keeper:r.in.inbox"
+wake = "now"
+|}
+  in
+  let world = wake_world () in
+  let step = stepper ~world patch in
+  let progress_rows field st =
+    Yojson.Safe.Util.(
+      Patchbay_engine.state_to_yojson st |> member "progress" |> member field
+      |> to_list |> List.length)
+  in
+  let st1, fx1 =
+    step Patchbay_engine.empty_state (task_submitted ~n:1 ~task:"task-1" ())
+  in
+  Alcotest.check names "the submit wakes r" [ "r" ] (woke fx1);
+  let st1 = counted (started world st1 "r") ~keeper:"r" ~task:"task-1" ~content:"done-1" in
+  let st2, fx2 = step st1 (turn_closed ~n:1 ~keeper:"r") in
+  Alcotest.check names "r's close wakes r" [ "r" ] (woke fx2);
+  let st3 = Patchbay_engine.forget_deleted_task st2 ~task_id:"task-1" in
+  Alcotest.check names "the Task's compared values go" [ "desk/r-again/r" ]
+    (held_keys st3);
+  Alcotest.check names "the Task's sent wakes go" [ "desk/r-again/r" ]
+    (sent_keys st3);
+  Alcotest.(check int) "the Task's progress row goes" 0
+    (progress_rows "last_contents" st3);
+  let st4 = Patchbay_engine.forget_deleted_keeper st3 ~keeper_name:"r" in
+  Alcotest.check names "the Keeper's compared values go" [] (held_keys st4);
+  Alcotest.check names "the Keeper's sent wakes go" [] (sent_keys st4);
+  Alcotest.(check int) "the Keeper's progress goes" 0 (progress_rows "keepers" st4);
+  let _, fx5 = step (started world st4 "r") (turn_closed ~n:2 ~keeper:"r") in
+  Alcotest.check names "a new r's first close is not a stall" [] (stalls fx5);
+  Alcotest.check names "it wakes the new r" [ "r" ] (woke fx5)
+
 let () =
   Alcotest.run "patchbay_pending_wake"
     [
@@ -1511,6 +1564,8 @@ let () =
           Alcotest.test_case
             "a Keeper that moved groups still holds its wake" `Quick
             test_a_keeper_that_moved_groups_still_holds_its_wake;
+          Alcotest.test_case "a deleted Task and Keeper leave no rows" `Quick
+            test_a_deleted_task_and_keeper_leave_no_rows;
           Alcotest.test_case "a replayed event is not a repeat" `Quick
             test_a_replayed_event_is_not_a_repeat;
           Alcotest.test_case

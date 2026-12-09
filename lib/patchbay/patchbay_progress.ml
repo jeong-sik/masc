@@ -128,6 +128,15 @@ let record t ~keeper_name ~kind ~ref_id ~content_digest =
           ( { keepers = String_map.add keeper_name next t.keepers; contents },
             step )
 
+let forget_keeper t ~keeper_name =
+  {
+    keepers = String_map.remove keeper_name t.keepers;
+    contents =
+      Content_map.filter
+        (fun (keeper, _, _) _ -> not (String.equal keeper keeper_name))
+        t.contents;
+  }
+
 let forget_task t ~task_id =
   {
     t with

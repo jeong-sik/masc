@@ -108,6 +108,17 @@ val chain_task_created :
 (** [chain_task_created prev] is the task-creation hook {!install} puts in
     place of [prev]: it runs [prev], then routes the creation. *)
 
+val forget_deleted_task : config:Workspace.config -> task_id:string -> unit
+(** A deleted Task's progress rows and the compared values and sent wakes of
+    every cable for it leave the state (RFC §7.5). A failed write is shown
+    in [Query.patchbay] progressFailures under the Task. *)
+
+val forget_deleted_keeper :
+  config:Workspace.config -> keeper_name:string -> unit
+(** A deleted Keeper's progress, and the compared values and sent wakes of
+    every cable for envelopes it sent or that are about it, leave the state,
+    so a Keeper made again under that name starts with none of them. *)
+
 val observe_board_signal :
   config:Workspace.config -> Board_dispatch.addressed_board_signal -> unit
 (** Count a created Board post as its author's progress

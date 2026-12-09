@@ -581,6 +581,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
      [request_cancel] only accepts a request from the lane's owner domain. *)
   let remove_artifacts () =
     Keeper_request_start.forget ~config ~keeper_name;
+    Patchbay_runtime.forget_deleted_keeper ~config ~keeper_name;
     Keeper_acp_runtime.evict_keeper_for_workspace
       ~base_path:config.Workspace.base_path
       ~keeper_name;
@@ -1201,6 +1202,10 @@ let add_delete_action_routes router =
              let config = (Mcp_server.workspace_config state) in
              match Workspace.delete_task_r config ~task_id with
              | Ok outcome ->
+               (match outcome with
+                | Workspace.Task_deleted | Workspace.Task_already_absent
+                | Workspace.Task_delete_cleanup_failed _ ->
+                  Patchbay_runtime.forget_deleted_task ~config ~task_id);
                let status, errors = match outcome with
                  | Workspace.Task_deleted -> "deleted", []
                  | Workspace.Task_already_absent -> "already_absent", []

@@ -165,6 +165,14 @@ val record_progress :
 (** Count what [keeper_name] left behind ({!Patchbay_progress.record}). Only
     the progress part of the state changes: nothing is routed. *)
 
+val forget_deleted_task : state -> task_id:string -> state
+(** A deleted Task: drop its progress rows and the compared values and sent
+    wakes of every cable for it. *)
+
+val forget_deleted_keeper : state -> keeper_name:string -> state
+(** A deleted Keeper: drop its progress, and the compared values and sent
+    wakes of every cable for envelopes it sent or that are about it. *)
+
 val forget_task_progress : state -> task_id:string -> state
 (** The Task ended: drop the content kept for it, one row for each Keeper
     that submitted or finished it. A Task that never ends keeps its rows. *)

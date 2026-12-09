@@ -226,6 +226,33 @@ let record_progress st ~keeper_name ~kind ~ref_id ~content_digest =
     (Patchbay_progress.record st.progress ~keeper_name ~kind ~ref_id
        ~content_digest)
 
+(* A deleted Task leaves nothing behind (RFC §7.5): its progress rows, and
+   the compared values and sent wakes of every cable for it. *)
+let forget_deleted_task st ~task_id =
+  {
+    st with
+    progress = Patchbay_progress.forget_task st.progress ~task_id;
+    guard =
+      Patchbay_wake_guard.forget_keys st.guard
+        ~drop:(fun (key : Patchbay_wake_guard.key) ->
+          String.equal key.subject_key task_id);
+  }
+
+(* A deleted Keeper leaves nothing behind either: its progress, and the
+   compared values and sent wakes of every cable for envelopes it sent or
+   that are about it, such as its turn_closed. A Keeper made again under the
+   same name starts with none of them. *)
+let forget_deleted_keeper st ~keeper_name =
+  {
+    st with
+    progress = Patchbay_progress.forget_keeper st.progress ~keeper_name;
+    guard =
+      Patchbay_wake_guard.forget_keys st.guard
+        ~drop:(fun (key : Patchbay_wake_guard.key) ->
+          String.equal key.subject_key keeper_name
+          || Option.equal String.equal key.actor (Some keeper_name));
+  }
+
 let forget_task_progress st ~task_id =
   { st with progress = Patchbay_progress.forget_task st.progress ~task_id }
 

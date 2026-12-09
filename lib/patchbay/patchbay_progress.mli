@@ -61,6 +61,10 @@ val record :
     unchanged. A blank name, ref id or digest is an [Error]. *)
 
 val forget_task : t -> task_id:string -> t
+val forget_keeper : t -> keeper_name:string -> t
+(** Drop [keeper_name]'s digest and every content kept for it: a Keeper made
+    again under the same name starts with no progress. *)
+
 (** Drop the Task content kept for [task_id], for every Keeper. The Keepers'
     digests stay as they are. *)
 

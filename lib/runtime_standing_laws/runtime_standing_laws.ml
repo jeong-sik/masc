@@ -1,0 +1,422 @@
+
+(** val option_map : ('a1 -> 'a2) -> 'a1 option -> 'a2 option **)
+
+let option_map f = function
+| Some a -> Some (f a)
+| None -> None
+
+(** val fst : ('a1 * 'a2) -> 'a1 **)
+
+let fst = function
+| (x, _) -> x
+
+(** val snd : ('a1 * 'a2) -> 'a2 **)
+
+let snd = function
+| (_, y) -> y
+
+
+
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
+(** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
+
+let find f =
+  let rec find0 = function
+  | [] -> None
+  | x :: tl -> if f x then Some x else find0 tl
+  in find0
+
+type attempt_failure =
+| Server_error
+| Provider_capacity
+| Network_transient
+| Provider_timeout
+
+(** val all_attempt_failures : attempt_failure list **)
+
+let all_attempt_failures =
+  Server_error :: (Provider_capacity :: (Network_transient :: (Provider_timeout :: [])))
+
+type cause =
+| Cause_rate
+| Cause_window
+| Cause_payment
+| Cause_credential
+| Cause_provider
+| Cause_connection
+| Cause_request
+| Cause_key_missing
+
+(** val all_causes : cause list **)
+
+let all_causes =
+  Cause_rate :: (Cause_window :: (Cause_payment :: (Cause_credential :: (Cause_provider :: (Cause_connection :: (Cause_request :: (Cause_key_missing :: [])))))))
+
+type state =
+| Blocked_account
+| Deferred
+| Blocked
+| Verified
+| Unverified
+
+(** val all_states : state list **)
+
+let all_states =
+  Blocked_account :: (Deferred :: (Blocked :: (Verified :: (Unverified :: []))))
+
+type demotion =
+| Not_demoted
+| Failed_without_rest
+| Told_to_rest
+
+(** val all_demotions : demotion list **)
+
+let all_demotions =
+  Not_demoted :: (Failed_without_rest :: (Told_to_rest :: []))
+
+type until_by =
+| By_provider
+| By_masc
+
+(** val all_until_bys : until_by list **)
+
+let all_until_bys =
+  By_provider :: (By_masc :: [])
+
+type scope_rest_cause =
+| Scope_window
+| Scope_payment
+
+(** val attempt_failure_cause : attempt_failure -> cause **)
+
+let attempt_failure_cause = function
+| Server_error -> Cause_provider
+| Provider_capacity -> Cause_provider
+| Network_transient -> Cause_connection
+| Provider_timeout -> Cause_provider
+
+(** val scope_rest_cause_cause : scope_rest_cause -> cause **)
+
+let scope_rest_cause_cause = function
+| Scope_window -> Cause_window
+| Scope_payment -> Cause_payment
+
+type account_facts = { af_key_missing : bool; af_credential_refused : 
+                       bool; af_payment_refused_undated : bool;
+                       af_quota_refused_undated : bool }
+
+(** val no_account_facts : account_facts **)
+
+let no_account_facts =
+  { af_key_missing = false; af_credential_refused = false;
+    af_payment_refused_undated = false; af_quota_refused_undated = false }
+
+(** val account_cause : account_facts -> cause option **)
+
+let account_cause a =
+  if a.af_key_missing
+  then Some Cause_key_missing
+  else if a.af_credential_refused
+       then Some Cause_credential
+       else if a.af_payment_refused_undated
+            then Some Cause_payment
+            else if a.af_quota_refused_undated
+                 then Some Cause_window
+                 else None
+
+type 'time rate_limit = { rl_noted_at : 'time; rl_retry_ends : 'time option }
+
+type ('time, 'recorder) failed_attempt = { fa_noted_at : 'time;
+                                           fa_failure : attempt_failure;
+                                           fa_recorded_by : 'recorder }
+
+type 'time answered = { an_started_at : 'time option; an_at : 'time }
+
+type ('time, 'recorder) cell = { c_rate : 'time rate_limit option;
+                                 c_failed : ('time, 'recorder) failed_attempt
+                                            option;
+                                 c_success : 'time answered option }
+
+type 'time scope_rest = { sr_until : 'time; sr_by : until_by;
+                          sr_cause : scope_rest_cause }
+
+type 'time standing = { st_state : state; st_cause : cause option;
+                        st_until : ('time * until_by) option }
+
+type 'recorder walk_start =
+| Fresh_walk_by of 'recorder
+| Every_mark_demotes
+
+(** val empty_cell : ('a1, 'a2) cell **)
+
+let empty_cell =
+  { c_rate = None; c_failed = None; c_success = None }
+
+(** val note_rate_limit :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> ('a1, 'a2) cell -> ('a1,
+    'a2) cell **)
+
+let note_rate_limit time_lt noted_at retry_ends c =
+  let noted = { rl_noted_at = noted_at; rl_retry_ends = retry_ends } in
+  (match c.c_rate with
+   | Some held ->
+     if time_lt noted_at held.rl_noted_at
+     then c
+     else { c_rate = (Some noted); c_failed = c.c_failed; c_success =
+            c.c_success }
+   | None ->
+     { c_rate = (Some noted); c_failed = c.c_failed; c_success = c.c_success })
+
+(** val note_failed_attempt :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> attempt_failure -> 'a2 -> ('a1, 'a2) cell
+    -> ('a1, 'a2) cell **)
+
+let note_failed_attempt time_lt noted_at failure recorded_by c =
+  let noted = { fa_noted_at = noted_at; fa_failure = failure;
+    fa_recorded_by = recorded_by }
+  in
+  (match c.c_failed with
+   | Some held ->
+     if time_lt noted_at held.fa_noted_at
+     then c
+     else { c_rate = c.c_rate; c_failed = (Some noted); c_success =
+            c.c_success }
+   | None ->
+     { c_rate = c.c_rate; c_failed = (Some noted); c_success = c.c_success })
+
+(** val clear_before_answered_attempt :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cell -> ('a1, 'a2) cell **)
+
+let clear_before_answered_attempt time_lt started_at c =
+  { c_rate =
+    (match c.c_rate with
+     | Some r -> if time_lt r.rl_noted_at started_at then None else Some r
+     | None -> None); c_failed =
+    (match c.c_failed with
+     | Some f -> if time_lt f.fa_noted_at started_at then None else Some f
+     | None -> None); c_success = c.c_success }
+
+(** val note_success :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> ('a1, 'a2) cell -> ('a1,
+    'a2) cell **)
+
+let note_success time_lt started_at answered_at c =
+  let noted = { an_started_at = started_at; an_at = answered_at } in
+  { c_rate = c.c_rate; c_failed = c.c_failed; c_success =
+  (match c.c_success with
+   | Some held ->
+     if time_lt answered_at held.an_at then Some held else Some noted
+   | None -> Some noted) }
+
+(** val note_answered :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> ('a1, 'a2) cell -> ('a1,
+    'a2) cell **)
+
+let note_answered time_lt started_at answered_at c =
+  note_success time_lt started_at answered_at
+    (match started_at with
+     | Some s -> clear_before_answered_attempt time_lt s c
+     | None -> c)
+
+(** val observe :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1, 'a2) cell -> ('a1, 'a2) cell **)
+
+let observe time_lt now c =
+  { c_rate =
+    (match c.c_rate with
+     | Some r ->
+       (match r.rl_retry_ends with
+        | Some ends -> if time_lt now ends then Some r else None
+        | None -> Some r)
+     | None -> None); c_failed = c.c_failed; c_success = c.c_success }
+
+(** val rate_rest :
+    ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 rate_limit ->
+    'a1 * until_by **)
+
+let rate_rest time_lt rate_rest_end r =
+  match r.rl_retry_ends with
+  | Some ends ->
+    if time_lt (rate_rest_end r) ends
+    then ((rate_rest_end r), By_masc)
+    else (ends, By_provider)
+  | None -> ((rate_rest_end r), By_masc)
+
+(** val rate_rest_at :
+    ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> ('a1, 'a2) cell
+    -> ('a1 * until_by) option **)
+
+let rate_rest_at time_lt rate_rest_end now c =
+  match c.c_rate with
+  | Some r ->
+    let w = rate_rest time_lt rate_rest_end r in
+    if time_lt now (fst w) then Some w else None
+  | None -> None
+
+(** val scope_rest_at :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 scope_rest option -> 'a1 scope_rest
+    option **)
+
+let scope_rest_at time_lt now = function
+| Some r -> if time_lt now r.sr_until then Some r else None
+| None -> None
+
+(** val deferral :
+    ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> 'a1 scope_rest
+    option -> ('a1, 'a2) cell -> (cause * ('a1 * until_by)) option **)
+
+let deferral time_lt rate_rest_end now s c =
+  match scope_rest_at time_lt now s with
+  | Some r ->
+    (match rate_rest_at time_lt rate_rest_end now c with
+     | Some w ->
+       if time_lt r.sr_until (fst w)
+       then Some (Cause_rate, w)
+       else Some ((scope_rest_cause_cause r.sr_cause), (r.sr_until, r.sr_by))
+     | None ->
+       Some ((scope_rest_cause_cause r.sr_cause), (r.sr_until, r.sr_by)))
+  | None ->
+    (match rate_rest_at time_lt rate_rest_end now c with
+     | Some w -> Some (Cause_rate, w)
+     | None -> None)
+
+(** val failed_attempt_demotion :
+    ('a2 -> 'a2 -> bool) -> 'a2 walk_start -> ('a1, 'a2) failed_attempt
+    option -> demotion **)
+
+let failed_attempt_demotion same_recorder w = function
+| Some fa ->
+  (match w with
+   | Fresh_walk_by walker ->
+     if same_recorder walker fa.fa_recorded_by
+     then Not_demoted
+     else Failed_without_rest
+   | Every_mark_demotes -> Failed_without_rest)
+| None -> Not_demoted
+
+(** val demotion_at :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 rate_limit -> 'a1)
+    -> 'a1 -> 'a2 walk_start -> 'a1 scope_rest option -> ('a1, 'a2) cell ->
+    demotion **)
+
+let demotion_at time_lt same_recorder rate_rest_end now w s c =
+  match deferral time_lt rate_rest_end now s c with
+  | Some _ -> Told_to_rest
+  | None -> failed_attempt_demotion same_recorder w c.c_failed
+
+(** val runtime_standing :
+    ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> account_facts
+    -> 'a1 scope_rest option -> ('a1, 'a2) cell -> 'a1 standing **)
+
+let runtime_standing time_lt rate_rest_end now facts s c =
+  match account_cause facts with
+  | Some k ->
+    { st_state = Blocked_account; st_cause = (Some k); st_until =
+      (option_map snd (deferral time_lt rate_rest_end now s c)) }
+  | None ->
+    (match deferral time_lt rate_rest_end now s c with
+     | Some p ->
+       let (k, w) = p in
+       { st_state = Deferred; st_cause = (Some k); st_until = (Some w) }
+     | None ->
+       (match c.c_failed with
+        | Some fa ->
+          { st_state = Blocked; st_cause = (Some
+            (attempt_failure_cause fa.fa_failure)); st_until = None }
+        | None ->
+          (match c.c_success with
+           | Some _ ->
+             { st_state = Verified; st_cause = None; st_until = None }
+           | None ->
+             { st_state = Unverified; st_cause = None; st_until = None })))
+
+(** val is_state : state -> 'a1 standing -> bool **)
+
+let is_state wanted st =
+  match wanted with
+  | Blocked_account ->
+    (match st.st_state with
+     | Blocked_account -> true
+     | Deferred -> false
+     | Blocked -> false
+     | Verified -> false
+     | Unverified -> false)
+  | Deferred ->
+    (match st.st_state with
+     | Blocked_account -> false
+     | Deferred -> true
+     | Blocked -> false
+     | Verified -> false
+     | Unverified -> false)
+  | Blocked ->
+    (match st.st_state with
+     | Blocked_account -> false
+     | Deferred -> false
+     | Blocked -> true
+     | Verified -> false
+     | Unverified -> false)
+  | Verified ->
+    (match st.st_state with
+     | Blocked_account -> false
+     | Deferred -> false
+     | Blocked -> false
+     | Verified -> true
+     | Unverified -> false)
+  | Unverified ->
+    (match st.st_state with
+     | Blocked_account -> false
+     | Deferred -> false
+     | Blocked -> false
+     | Verified -> false
+     | Unverified -> true)
+
+(** val account_standing :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> account_facts -> 'a1 scope_rest option ->
+    'a1 standing list -> 'a1 standing option **)
+
+let account_standing time_lt now facts s runtimes = match runtimes with
+| [] -> None
+| _ :: _ ->
+  (match account_cause facts with
+   | Some k ->
+     Some { st_state = Blocked_account; st_cause = (Some k); st_until =
+       (option_map (fun r -> (r.sr_until, r.sr_by))
+         (scope_rest_at time_lt now s)) }
+   | None ->
+     if existsb (is_state Verified) runtimes
+     then Some { st_state = Verified; st_cause = None; st_until = None }
+     else (match find (is_state Blocked) runtimes with
+           | Some b -> Some b
+           | None ->
+             (match find (is_state Deferred) runtimes with
+              | Some d -> Some d
+              | None ->
+                Some { st_state = Unverified; st_cause = None; st_until =
+                  None })))
+
+(** val earlier :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> 'a1 option **)
+
+let earlier time_lt a b =
+  match a with
+  | Some x ->
+    (match b with
+     | Some y -> if time_lt y x then Some y else Some x
+     | None -> Some x)
+  | None -> b
+
+(** val next_change :
+    ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> 'a1 scope_rest
+    option -> ('a1, 'a2) cell -> 'a1 option **)
+
+let next_change time_lt rate_rest_end now s c =
+  earlier time_lt
+    (option_map (fun s0 -> s0.sr_until) (scope_rest_at time_lt now s))
+    (option_map fst (rate_rest_at time_lt rate_rest_end now c))

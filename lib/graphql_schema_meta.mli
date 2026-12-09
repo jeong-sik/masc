@@ -14,6 +14,15 @@ val max_selection_visits : int
     DAG fragment-spread expansion. The executor expands a fragment again at
     every spread, and this count follows the same expansion. *)
 
+val max_merge_visits : int
+(** Maximum visits of the field merge check (§5.3.2) per operation (four times
+    {!max_selection_visits}). The check does not collect a selection set it
+    already collected, and does not walk below a pair of fields it already
+    compared. Each pair of fields that share a response key is still charged
+    one visit every time it is asked for, leaf or not, so a document that
+    repeats one response key [n] times pays [n] * ([n] - 1) / 2 visits for it,
+    and one that repeats it in many distinct fragments meets this limit. *)
+
 type t
 (** Immutable indexed schema metadata (including built-in scalars and
     introspection meta-types [__Schema], [__Type], [__Field], [__InputValue],

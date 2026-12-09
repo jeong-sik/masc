@@ -6,6 +6,10 @@ let ( let* ) = Result.bind
 let max_query_depth = 16
 let max_selection_visits = 2048
 
+(* The field merge check (§5.3.2) charges its own collecting and comparing, and
+   it repeats work the main walk does once, so it has a larger budget. *)
+let max_merge_visits = max_selection_visits * 4
+
 let min_int32 = -2147483648
 let max_int32 = 2147483647
 
@@ -974,6 +978,9 @@ type collected_field = {
   cf_parent : type_meta;
   cf_field : Graphql_parser.field;
   cf_meta : field_meta;
+  cf_node : int;
+      (** Where the parsed field sits in the document, see [node_id] in
+          {!validate_fields_can_merge}. *)
 }
 
 let response_key (f : Graphql_parser.field) =
@@ -992,20 +999,41 @@ let add_grouped key item map =
 let validate_fields_can_merge ~(schema : t)
     ~(frag_map : Graphql_parser.fragment StringMap.t) ~(parent : type_meta)
     (selections : Graphql_parser.selection list) =
-  let max_merge_visits = max_selection_visits * 4 in
   let visits = ref 0 in
   let consume () =
     incr visits;
     if !visits > max_merge_visits then
       Error
         (Printf.sprintf "Query selection count exceeds maximum (%d)"
-           max_selection_visits)
+           max_merge_visits)
     else Ok ()
   in
-  let rec collect ~visiting ~(parent : type_meta)
+  (* A selection list is named by where it sits in the document, never by its
+     address or its contents. Hashing the contents would put every copy of a
+     repeated fragment in one bucket, and the tables below would scan that
+     bucket on every ask. The operation's own selections are list 0, a fragment
+     body is numbered by the fragment's name, and the selections of a field or
+     of an inline fragment are numbered as that node. A node is numbered by the
+     list it is in and its index there, so a parsed field has one number however
+     many spreads reach it. *)
+  let root_list = 0 in
+  let counter = ref root_list in
+  let positions : (int * int, int) Hashtbl.t = Hashtbl.create 64 in
+  let fragment_lists : (string, int) Hashtbl.t = Hashtbl.create 16 in
+  let number table key =
+    match Hashtbl.find_opt table key with
+    | Some id -> id
+    | None ->
+        incr counter;
+        Hashtbl.add table key !counter;
+        !counter
+  in
+  let node_id ~list ~index = number positions (list, index) in
+  let fragment_list name = number fragment_lists name in
+  let rec collect ~visiting ~(parent : type_meta) ~list
       (sels : Graphql_parser.selection list) acc =
     List.fold_left
-      (fun res sel ->
+      (fun res (index, sel) ->
         let* acc = res in
         let* () = consume () in
         match sel with
@@ -1016,7 +1044,12 @@ let validate_fields_can_merge ~(schema : t)
                    (Printf.sprintf "Unknown field %S on type %s" f.name
                       parent.type_name)
              | Some cf_meta ->
-                 let entry = { cf_parent = parent; cf_field = f; cf_meta } in
+                 let entry =
+                   { cf_parent = parent
+                   ; cf_field = f
+                   ; cf_meta
+                   ; cf_node = node_id ~list ~index }
+                 in
                  Ok (add_grouped (response_key f) entry acc))
         | Graphql_parser.InlineFragment inf ->
             let* next_parent =
@@ -1028,7 +1061,8 @@ let validate_fields_can_merge ~(schema : t)
                    | None ->
                        Error (Printf.sprintf "Unknown type condition %S" cname))
             in
-            collect ~visiting ~parent:next_parent inf.selection_set acc
+            collect ~visiting ~parent:next_parent
+              ~list:(node_id ~list ~index) inf.selection_set acc
         | Graphql_parser.FragmentSpread spread ->
             if StringSet.mem spread.name visiting then Ok acc
             else
@@ -1044,8 +1078,10 @@ let validate_fields_can_merge ~(schema : t)
                     | Some cond ->
                         collect
                           ~visiting:(StringSet.add spread.name visiting)
-                          ~parent:cond frag.selection_set acc)))
-      (Ok acc) sels
+                          ~parent:cond ~list:(fragment_list spread.name)
+                          frag.selection_set acc)))
+      (Ok acc)
+      (List.mapi (fun index sel -> (index, sel)) sels)
   in
   let target_composite (cf : collected_field) =
     let target_name = named_type_of_ref cf.cf_meta.field_type in
@@ -1053,9 +1089,33 @@ let validate_fields_can_merge ~(schema : t)
     | Some tm when is_composite tm.type_kind -> Some tm
     | Some _ | None -> None
   in
-  let rec check_selection_set ~(parent : type_meta)
+  (* A fragment spread in ten places reaches the same fragment body ten times,
+     and every pair of fields that share a response key reaches the bodies
+     again. [collected] keeps what [collect] found for a list, and [compared]
+     the pairs that already passed, so the work follows the distinct lists and
+     pairs of the document and not how often a fragment is spread. A cache miss
+     is charged for its selections and every pair is charged when it is asked
+     for, leaf or not, so a document that repeats one response key many times
+     meets the budget. A pair that failed ended the validation, so a pair on
+     record has passed. *)
+  let collected : (int * string, collected_field list StringMap.t) Hashtbl.t =
+    Hashtbl.create 64
+  in
+  let compared : (int * int * bool, unit) Hashtbl.t = Hashtbl.create 64 in
+  let collect_root ~(parent : type_meta) ~list sels =
+    let key = (list, parent.type_name) in
+    match Hashtbl.find_opt collected key with
+    | Some grouped -> Ok grouped
+    | None ->
+        let* grouped =
+          collect ~visiting:StringSet.empty ~parent ~list sels StringMap.empty
+        in
+        Hashtbl.replace collected key grouped;
+        Ok grouped
+  in
+  let rec check_selection_set ~(parent : type_meta) ~list
       (sels : Graphql_parser.selection list) =
-    let* grouped = collect ~visiting:StringSet.empty ~parent sels StringMap.empty in
+    let* grouped = collect_root ~parent ~list sels in
     StringMap.fold
       (fun key rev_entries acc ->
         let* () = acc in
@@ -1066,7 +1126,8 @@ let validate_fields_can_merge ~(schema : t)
               let* () = acc in
               match target_composite entry with
               | Some target ->
-                  check_selection_set ~parent:target entry.cf_field.selection_set
+                  check_selection_set ~parent:target ~list:entry.cf_node
+                    entry.cf_field.selection_set
               | None -> Ok ())
             (Ok ()) entries
         in
@@ -1085,6 +1146,7 @@ let validate_fields_can_merge ~(schema : t)
         check_pairs_in_list ~require_same_name_and_args key rest
   and check_pair ~require_same_name_and_args key (a : collected_field)
       (b : collected_field) =
+    let* () = consume () in
     if not (same_response_shape ~index:schema.types a.cf_meta.field_type b.cf_meta.field_type)
     then
       Error
@@ -1115,34 +1177,41 @@ let validate_fields_can_merge ~(schema : t)
       in
       match target_composite a, target_composite b with
       | Some target_a, Some target_b ->
-          let* grouped_a =
-            collect ~visiting:StringSet.empty ~parent:target_a
-              a.cf_field.selection_set StringMap.empty
-          in
-          let* grouped_b =
-            collect ~visiting:StringSet.empty ~parent:target_b
-              b.cf_field.selection_set StringMap.empty
-          in
-          StringMap.fold
-            (fun child_key entries_a acc ->
-              let* () = acc in
-              match StringMap.find_opt child_key grouped_b with
-              | None -> Ok ()
-              | Some entries_b ->
-                  List.fold_left
-                    (fun acc ca ->
-                      let* () = acc in
+          let pair = (a.cf_node, b.cf_node, pair_overlaps) in
+          if Hashtbl.mem compared pair then Ok ()
+          else
+            let* grouped_a =
+              collect_root ~parent:target_a ~list:a.cf_node
+                a.cf_field.selection_set
+            in
+            let* grouped_b =
+              collect_root ~parent:target_b ~list:b.cf_node
+                b.cf_field.selection_set
+            in
+            let* () =
+              StringMap.fold
+                (fun child_key entries_a acc ->
+                  let* () = acc in
+                  match StringMap.find_opt child_key grouped_b with
+                  | None -> Ok ()
+                  | Some entries_b ->
                       List.fold_left
-                        (fun acc cb ->
+                        (fun acc ca ->
                           let* () = acc in
-                          check_pair ~require_same_name_and_args:pair_overlaps
-                            child_key ca cb)
-                        (Ok ()) entries_b)
-                    (Ok ()) entries_a)
-            grouped_a (Ok ())
+                          List.fold_left
+                            (fun acc cb ->
+                              let* () = acc in
+                              check_pair ~require_same_name_and_args:pair_overlaps
+                                child_key ca cb)
+                            (Ok ()) entries_b)
+                        (Ok ()) entries_a)
+                grouped_a (Ok ())
+            in
+            Hashtbl.replace compared pair ();
+            Ok ()
       | Some _, None | None, Some _ | None, None -> Ok ()
   in
-  check_selection_set ~parent selections
+  check_selection_set ~parent ~list:root_list selections
 
 (* ------------------------------------------------------------------------- *)
 (* Document validation entrypoint                                            *)

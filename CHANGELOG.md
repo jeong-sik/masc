@@ -19,7 +19,8 @@
 
 ### Known issues
 
-- An autonomous turn does not show the Keeper its pending carry receipts, and one that completes still marks them consumed; #58137 fixes this (#58069).
+- An autonomous turn does not show the Keeper its pending carry receipts, and one that completes still marks them consumed; #58137 fixes this in a later release (#58069).
+- A turn records the carry receipts it read for its context in one slot per Keeper, and marks them consumed in the background after it ends. If the Keeper's next turn has started by then, a completed turn marks consumed the receipts that next turn read, even when the next turn fails; #58137 fixes this in a later release (#58069).
 
 ### Added
 

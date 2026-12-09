@@ -66,6 +66,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "runtimeDefaults", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
+  ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
   ; ("Query", "tasks", Masc_domain.CanReadState)
   ; ("Query", "patchbay", Masc_domain.CanReadState)
   ; ("Query", "patchbayDock", Masc_domain.CanBroadcast)
@@ -6672,6 +6673,118 @@ let harness_health_snapshot_typ =
           ~items:(fun (s : harness_health_snapshot) -> s.hhs_recent_verdicts)
       ]
 
+(* The Gate's tool-rejection counts and approval queue summary over a window.
+   A queue whose store cannot be read is its own union member: reporting it as
+   an empty queue would hide the reset the operator has to do. *)
+let gate_tool_rejection_typ =
+  Schema.obj "GateToolRejection"
+    ~fields:
+      [ Schema.field "tool"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((tool, _, _) : string * string * int) -> tool)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, reason, _) : string * string * int) -> reason)
+      ; Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, _, count) : string * string * int) -> count)
+      ]
+
+let gate_approval_queue_typ =
+  Schema.obj "GateApprovalQueue"
+    ~fields:
+      [ Schema.field "depth"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (q : Keeper_gate_tool_events.approval_summary) ->
+            q.depth)
+      ; Schema.field "p50WaitSec"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (q : Keeper_gate_tool_events.approval_summary) ->
+            q.p50_wait_sec)
+      ; Schema.field "p95WaitSec"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (q : Keeper_gate_tool_events.approval_summary) ->
+            q.p95_wait_sec)
+      ; Schema.field "oldestPendingSec"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (q : Keeper_gate_tool_events.approval_summary) ->
+            q.oldest_pending_sec)
+      ]
+
+let gate_approval_queue_unavailable_typ =
+  Schema.obj "GateApprovalQueueUnavailable"
+    ~fields:
+      [ Schema.field "title"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_ : Keeper_approval_queue_result.storage_error) ->
+            Keeper_approval_queue_result.approval_queue_unavailable_title)
+      ; Schema.field "operatorDetail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_approval_queue_result.storage_error) ->
+            Keeper_approval_queue_result.storage_error_to_string e)
+      ]
+
+let gate_approval_queue_result_typ :
+    (ctx, [ `GateApprovalQueueResult ]) Schema.abstract_typ =
+  Schema.union "GateApprovalQueueResult"
+
+let gate_approval_queue_as_queue =
+  Schema.add_type gate_approval_queue_result_typ gate_approval_queue_typ
+
+let gate_approval_queue_as_unavailable =
+  Schema.add_type gate_approval_queue_result_typ
+    gate_approval_queue_unavailable_typ
+
+let gate_tool_events_typ =
+  Schema.obj "GateToolEvents"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_gate_tool_events.t) ->
+            e.generated_at)
+      ; Schema.field "windowMinutes"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_gate_tool_events.t) ->
+            e.window_minutes)
+      ; Schema.field "toolRejections"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null gate_tool_rejection_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_gate_tool_events.t) ->
+            e.tool_rejections)
+      ; Schema.field "approvalQueue"
+          ~typ:(Schema.non_null gate_approval_queue_result_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_gate_tool_events.t) ->
+            match e.approval_queue with
+            | Ok summary -> gate_approval_queue_as_queue summary
+            | Error error -> gate_approval_queue_as_unavailable error)
+      ]
+
+(* [Query.gateToolEvents(windowMinutes:)]: absent means one hour, and a value
+   outside the bounds is clamped to them, as the REST route it replaces did. *)
+let gate_tool_events_default_window_minutes = 60
+let gate_tool_events_min_window_minutes = 5
+let gate_tool_events_max_window_minutes = 1440
+
+let gate_tool_events_window_minutes = function
+  | None -> gate_tool_events_default_window_minutes
+  | Some minutes ->
+      Int.max gate_tool_events_min_window_minutes
+        (Int.min gate_tool_events_max_window_minutes minutes)
+
 let patchbay_read_access_of_live (live : live_ctx) : Lane_addon_sources.access =
   let caller = live.caller in
   match (caller.Auth_gate.role, caller.Auth_gate.pat_binding) with
@@ -7070,6 +7183,24 @@ let schema : ctx Schema.schema =
                                      }
                                  else None);
                              snapshot)))))
+    ; Schema.io_field "gateToolEvents"
+        ~typ:(Schema.non_null gate_tool_events_typ)
+        ~args:Arg.[ Arg.arg "windowMinutes" ~typ:Arg.int ]
+        ~resolve:(fun info () window_minutes ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"gateToolEvents"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* The rejection ring and the approval queue are both held in
+                 memory: no file is read here, so this stays off the I/O
+                 pool. *)
+              Ok
+                (Keeper_gate_tool_events.read
+                   ~base_path:live.workspace_config.base_path
+                   ~window_minutes:
+                     (gate_tool_events_window_minutes window_minutes)
+                   ()))
     ; Schema.io_field "tasks"
         ~typ:(Schema.non_null tasks_result_typ)
         ~args:Arg.[]

@@ -1,6 +1,6 @@
-(** Tests for Dashboard_gate_metrics — tool rejection ring + approval queue. *)
+(** Tests for Keeper_gate_tool_events — tool rejection ring + approval queue. *)
 
-module GM = Dashboard_gate_metrics
+module GM = Masc.Keeper_gate_tool_events
 module P = Masc.Otel_metric_store
 
 open Alcotest
@@ -62,24 +62,19 @@ let test_ring_caps_oldest_event () =
   check string "oldest reason pruned" "kept" reason;
   check int "kept count" max_ring_size count
 
-let test_json_shape () =
+let test_projection_shape () =
   inject ~tool:"bash" ~reason:"policy" ();
-  let json =
-    GM.gate_tool_events_json_with_pending_result_for_testing
+  let events =
+    GM.of_pending_result_for_testing
       ~now_ts:(now +. 1.0)
       ~window_minutes:60
       (Ok [])
   in
-  let open Yojson.Safe.Util in
-  let rejections = json |> member "tool_rejections" |> to_list in
-  check bool "has rejections" true (List.length rejections > 0);
-  let q = json |> member "approval_queue" in
-  let depth = q |> member "depth" |> to_int in
-  check bool "depth is int" true (depth >= 0);
-  check string "queue state ready" "ready"
-    (json |> member "approval_queue_state" |> member "state" |> to_string);
-  let window = json |> member "window_minutes" |> to_int in
-  check int "window propagated" 60 window
+  check bool "has rejections" true (events.tool_rejections <> []);
+  (match events.approval_queue with
+   | Ok queue -> check int "empty queue depth" 0 queue.depth
+   | Error _ -> fail "an empty pending set must project as a readable queue");
+  check int "window propagated" 60 events.window_minutes
 
 let test_unavailable_queue_is_not_projected_as_empty () =
   let error : Masc.Keeper_approval_queue_result.storage_error =
@@ -87,19 +82,17 @@ let test_unavailable_queue_is_not_projected_as_empty () =
     ; reason = "current snapshot requires reset"
     }
   in
-  let json =
-    GM.gate_tool_events_json_with_pending_result_for_testing
+  let events =
+    GM.of_pending_result_for_testing
       ~now_ts:now
       ~window_minutes:60
       (Error error)
   in
-  let open Yojson.Safe.Util in
-  check string "queue state unavailable" "unavailable"
-    (json |> member "approval_queue_state" |> member "state" |> to_string);
-  check string "operator action is reset" "reset_required"
-    (json |> member "approval_queue_state" |> member "code" |> to_string);
-  check bool "unavailable queue is null" true
-    (json |> member "approval_queue" = `Null)
+  match events.approval_queue with
+  | Error e ->
+    check string "storage error is carried" "current snapshot requires reset"
+      e.reason
+  | Ok _ -> fail "an unreadable queue must not project as an empty one"
 
 let test_record_failure_is_metric_visible () =
   let labels =
@@ -126,7 +119,7 @@ let test_record_failure_is_metric_visible () =
   check int "failed append does not create a phantom event" 0 (List.length counts)
 
 let () =
-  run "Dashboard_gate_metrics" [
+  run "Keeper_gate_tool_events" [
     "tool_rejection_counts", [
       test_case "empty ring" `Quick (with_fresh test_empty_ring);
       test_case "single rejection" `Quick (with_fresh test_single_rejection);
@@ -134,8 +127,8 @@ let () =
       test_case "deterministic sort" `Quick (with_fresh test_deterministic_sort);
       test_case "ring caps oldest event" `Quick (with_fresh test_ring_caps_oldest_event);
     ];
-    "json", [
-      test_case "json shape" `Quick (with_fresh test_json_shape);
+    "projection", [
+      test_case "projection shape" `Quick (with_fresh test_projection_shape);
       test_case
         "unavailable queue is not empty"
         `Quick

@@ -80,9 +80,6 @@ val invalidate_gate_snapshots : base_path:string -> unit
 (** Drop every cached Gate snapshot of [base_path], whatever its limit,
     window and queue revision. *)
 
-val dashboard_gate_tool_events_http_json :
-  Httpun.Request.t -> base_path:string -> Yojson.Safe.t
-
 val dashboard_scheduled_automation_http_json :
   config:Workspace.config -> Yojson.Safe.t
 (** The fleet list of the schedule projection, cached and offloaded: the

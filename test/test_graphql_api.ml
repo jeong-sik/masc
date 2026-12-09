@@ -2070,6 +2070,50 @@ let test_task_loop_query_and_enum_variable () =
 
 (* 19. Query.harnessHealth exposes closed rail/gate/decision enums, exact
        calibration math, modelIdentityObservation, and separate decision+reason. *)
+(* Query.gateToolEvents: an absent window is one hour, a window outside
+   [5, 1440] is clamped to it, and the approval queue is a union whose
+   readable member carries the depth. *)
+let test_gate_tool_events_query () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  Alcotest.(check bool)
+    "field_permissions declares Query.gateToolEvents as CanReadState" true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query" && field = "gateToolEvents"
+         && perm = Masc_domain.CanReadState)
+       Graphql_api.field_permissions);
+  let window_minutes ?variables_json () =
+    exec_ok ~config ?variables_json
+      "query Window($w: Int) { gateToolEvents(windowMinutes: $w) { \
+       windowMinutes } }"
+    |> member "data" |> member "gateToolEvents" |> member "windowMinutes"
+    |> to_int
+  in
+  let with_window w = `Assoc [ ("w", `Int w) ] in
+  Alcotest.(check int) "an absent window is one hour" 60 (window_minutes ());
+  Alcotest.(check int)
+    "a window below the floor is clamped to it" 5
+    (window_minutes ~variables_json:(with_window 1) ());
+  Alcotest.(check int)
+    "a window above the ceiling is clamped to it" 1440
+    (window_minutes ~variables_json:(with_window 99999) ());
+  Alcotest.(check int)
+    "a window in range is kept" 180
+    (window_minutes ~variables_json:(with_window 180) ());
+  let queue =
+    exec_ok ~config
+      "{ gateToolEvents { approvalQueue { __typename ... on GateApprovalQueue \
+       { depth } } } }"
+    |> member "data" |> member "gateToolEvents" |> member "approvalQueue"
+  in
+  Alcotest.(check string)
+    "a readable queue is the GateApprovalQueue member" "GateApprovalQueue"
+    (queue |> member "__typename" |> to_string);
+  Alcotest.(check int)
+    "a fresh workspace has no pending approval" 0
+    (queue |> member "depth" |> to_int)
+
 let test_harness_health_query () =
   with_workspace @@ fun ~base_path ~config ->
   let query =
@@ -6225,6 +6269,10 @@ let () =
             `Quick test_harness_health_validation_and_cache
         ; test_case "bounded 64-entry cache deterministically evicts oldest entry"
             `Quick test_harness_health_cache_bounded_eviction
+        ] )
+    ; ( "gateToolEvents"
+      , [ test_case "window default and clamp, readable queue member" `Quick
+            test_gate_tool_events_query
         ] )
     ; ( "auth"
       , [ test_case "permission set narrowing denies planning, goals, keeperGroups, and node"

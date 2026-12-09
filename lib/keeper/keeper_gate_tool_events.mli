@@ -1,4 +1,4 @@
-(** Dashboard_gate_metrics — operator-visible aggregates of tool
+(** Keeper_gate_tool_events — operator-visible aggregates of tool
     rejections and the live approval queue.
 
     Two ingestion paths backing the public surface:
@@ -7,8 +7,8 @@
     - Workspace-scoped durable approval queue reads.
 
     The ring buffer, rejection event record, and supporting helpers
-    (snapshot, percentile, JSON projection) are intentionally hidden:
-    callers consume the top-level [gate_tool_events_json] payload only. *)
+    (snapshot, percentile) are intentionally hidden: callers consume the
+    top-level {!t} value only. *)
 
 (** Approval queue snapshot computed from the live pending set.
     [depth] is the count of pending approvals; the percentile fields
@@ -20,14 +20,21 @@ type approval_summary = {
   oldest_pending_sec : float option;
 }
 
-val gate_tool_events_json :
-  base_path:string ->
-  window_minutes:int ->
-  unit ->
-  Yojson.Safe.t
-(** Top-level HTTP endpoint payload combining tool-rejection counts
-    over the [window_minutes] window with the approval queue summary.
-    The production boundary samples its clock exactly once. *)
+(** Tool-rejection counts over a window with the approval queue summary.
+    [approval_queue] is [Error] when the queue store cannot be read, so an
+    unreadable queue is never reported as an empty one. [tool_rejections] is
+    the top rows of {!tool_rejection_counts}, in its order. *)
+type t = {
+  generated_at : float;  (** Unix seconds. *)
+  window_minutes : int;
+  tool_rejections : (string * string * int) list;
+      (** [(tool_name, reason_code, count)]. *)
+  approval_queue :
+    (approval_summary, Keeper_approval_queue_result.storage_error) result;
+}
+
+val read : base_path:string -> window_minutes:int -> unit -> t
+(** The production boundary samples its clock exactly once. *)
 
 (** {1 Test hooks} *)
 
@@ -60,15 +67,15 @@ val record_tool_skipped_with_append_for_testing :
     callback so tests can prove metrics/log visibility without relying
     on an actual mutex failure. *)
 
-val gate_tool_events_json_with_pending_result_for_testing :
+val of_pending_result_for_testing :
   now_ts:float ->
   window_minutes:int ->
   ( Keeper_approval_queue_rules_types.pending_approval list
   , Keeper_approval_queue_result.storage_error )
   result ->
-  Yojson.Safe.t
+  t
 (** Project an injected workspace read result through the production
-    ready/unavailable JSON boundary. *)
+    projection. *)
 
 val tool_rejection_counts :
   now_ts:float ->
@@ -78,5 +85,5 @@ val tool_rejection_counts :
 (** Aggregate [(tool_name, reason_code, count)] over the supplied
     window. [now_ts] is injectable for testing. Returns a deterministic
     ordering: count desc, then tool_name asc, then reason_code asc.
-    Exposed for direct test access; the HTTP path consumes it via
-    {!gate_tool_events_json}. *)
+    Exposed for direct test access; the GraphQL path consumes it via
+    {!read}. *)

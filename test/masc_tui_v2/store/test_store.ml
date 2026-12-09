@@ -31668,7 +31668,7 @@ let () =
                      | Cmd.Http_get { req = Cmd.Get_tool_quality _; _ } -> true
                      | _ -> false)
                    vf);
-              Alcotest.(check bool) "Tools_quality_gate fetches gate/tool-events"
+              Alcotest.(check bool) "Tools_quality_gate fetches gate tool events"
                 true
                 (List.exists
                    (function

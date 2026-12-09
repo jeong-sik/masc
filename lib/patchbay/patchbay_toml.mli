@@ -35,11 +35,17 @@ val validate_patch_id : string -> (string, string) result
     characters. *)
 
 val parse_filter : string -> (Patchbay_signal.cable_filter, string) result
+(** [tool:<name>] takes a name the [tool:<name>] address takes, and
+    [goal:<id>] a goal id {!Goal_id_rule.validate} takes. Any other
+    name could never match an event. *)
+
 val filter_to_string : Patchbay_signal.cable_filter -> string
 
 val parse_gate : string -> (Patchbay_signal.gate_condition, string) result
 (** [goal_phase:<goal_id>=<phase>] takes only a phase
-    {!Patchbay_signal.goal_phase_of_string} knows. *)
+    {!Patchbay_signal.goal_phase_of_string} knows and a goal id
+    {!Goal_id_rule.validate} takes. The parser reads the string once,
+    so its work grows with the length of the string at any nesting. *)
 
 val gate_to_string : Patchbay_signal.gate_condition -> string
 
@@ -161,15 +167,17 @@ val save_atomic :
   patch_doc ->
   (unit, save_error) result
 (** Validate patch id, 2-tier authority, static graph, canonical TOML round-trip
-    via {!parse_toml}, and — when [doc.enabled = true] — absence of cross-patch
-    turnless cycles against active enabled peer patches via {!scan_dir} and
-    {!Patchbay_first_class.validate_turnless_cycles} (excluding any existing
-    peer with the same [id] so every entry carries a distinct [patch_id])
-    before creating directories or writing atomically via
-    [Fs_compat.save_file_atomic]. A patch that declares [[[inserts]]] is
-    refused with [Save_rejected], after the authority check: nothing runs them
-    until RFC-a-patch-cable Stage 3. {!parse_toml} and {!scan_dir} still read
-    such a file. When [doc.enabled = false], union-graph cycle validation is
-    skipped so callers can disable a patch to break an offline cycle; a patch
-    that declares [[[inserts]]] is disabled by deleting it or by saving it
-    without them. *)
+    via {!parse_toml}, and — when [doc.enabled = true] — that no cross-patch
+    turnless cycle runs through [doc], checked with
+    {!Patchbay_first_class.validate_turnless_cycles} against every enabled peer
+    patch on disk, peers {!scan_dir} quarantines included (excluding any
+    existing peer with the same [id] so every entry carries a distinct
+    [patch_id]), before creating directories or writing atomically via
+    [Fs_compat.save_file_atomic]. A cycle among peers alone does not refuse
+    the save. A patch that declares [[[inserts]]] is refused with
+    [Save_rejected], after the authority check: nothing runs them until
+    RFC-a-patch-cable Stage 3. {!parse_toml} and {!scan_dir} still read such a
+    file. When [doc.enabled = false], union-graph cycle validation is skipped
+    so callers can disable a patch to break an offline cycle; a patch that
+    declares [[[inserts]]] is disabled by deleting it or by saving it without
+    them. *)

@@ -20,5 +20,8 @@
   masc.agent_core.digest
   masc.patchbay_heard_at_laws
   masc.patchbay_stage
+  ; Goal ids in filters and gates follow the rule the Goal store uses.
+  ; The rule has its own library so this one stays below the Goal library.
+  masc.goal_id_rule
   unix
   fs_compat))

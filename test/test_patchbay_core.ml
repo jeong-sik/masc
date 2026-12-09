@@ -4339,6 +4339,12 @@ let test_parser_refuses_filter_and_gate_values_that_never_match () =
     "filter tool:masc_tasks is accepted" true
     (Result.is_ok (Patchbay_toml.parse_filter "tool:masc_tasks"));
   Alcotest.(check bool)
+    "filter on a padded goal id is refused" true
+    (Result.is_error (Patchbay_toml.parse_filter "goal: g1"));
+  Alcotest.(check bool)
+    "filter on a goal id with inner whitespace is accepted" true
+    (Result.is_ok (Patchbay_toml.parse_filter "goal:g 1"));
+  Alcotest.(check bool)
     "gate on a padded goal id is refused" true
     (Result.is_error (Patchbay_toml.parse_gate "goal_phase: g1=executing"));
   Alcotest.(check bool)

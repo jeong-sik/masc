@@ -22,8 +22,10 @@
 | **운영자 전용 패치** | `true` | `[[inserts]]` 중간 훅(`before_turn`, `before_transition`, `before_tool`, `after_tool`, RFC Stage 3 전까지 저장되지 않음), `addon:*.in.act:<action>` 실행 케이블 또는 `fusion:*.in.deliberate` 케이블 | 운영자(`CanAdmin`) |
 
 - `[[inserts]]`를 1개 이상 선언하거나 `in.act:<action>` 또는 `in.deliberate` 케이블을 두면 `[patch].operator_authority = true`가 필수입니다.
-- 지금은 도구 실행이나 턴 앞뒤에서 `[[inserts]]` 훅을 실행하지 않습니다. 그래서 서버는 `[[inserts]]`를 적은 패치를 저장하지 않습니다. 운영자가 저장하면 `PatchValidationFailure`, 운영자가 아니면 그 전에 `PatchAuthorityDenied`를 받습니다. 훅을 실행하는 단계(RFC Stage 3)가 생기면 저장을 다시 엽니다.
-- 이미 파일에 `[[inserts]]`가 있는 패치는 읽혀서 화면에 보이지만, 훅은 실행되지 않습니다. 그 패치를 고쳐 저장하거나 끄려면(`enabled = false`) `[[inserts]]`를 지워야 합니다. 운영자는 그 패치를 통째로 지울 수 있습니다.
+- 지금은 도구 실행이나 턴 앞뒤에서 `[[inserts]]` 훅을 실행하지 않습니다. 그래서 서버는 `[[inserts]]`를 적은 패치를 저장하지 않습니다. 훅을 실행하는 단계(RFC Stage 3)가 생기면 저장을 다시 엽니다.
+  - 운영자가 저장하면 `PatchValidationFailure`를 받습니다.
+  - 운영자가 아니면 그 전에 권한 검사에서 막혀 `PatchAuthorityDenied`를 받습니다. 단, `operator_authority = true`가 없으면 TOML 해석에서 먼저 막혀 `PatchValidationFailure`를 받습니다.
+- 이미 파일에 `[[inserts]]`가 있는 패치는 읽혀서 화면에 보이지만, 훅은 실행되지 않습니다. 그 패치를 고쳐 저장하거나 끄려면(`enabled = false`) `[[inserts]]`를 지워야 합니다. 랙은 훅이 있는 동안 저장 단추를 끄고, 훅을 골라 「훅 제거」를 누르면 다시 켭니다. 운영자는 그 패치를 통째로 지울 수 있습니다.
 - 랙의 「중간 훅」 메뉴는 Stage 3 전까지 꺼져 있습니다. 다시 켜지면 중간 훅 빌더는 기본값으로 **모든 도구(`point = "before_tool"`, `:*` 없음)**, **플러그인 미지정**, **`gate = "approval_clear"`**를 사용하므로 특정 도구/플러그인을 강제 선택하지 않습니다. (단, 서버 계약상 `addon`과 `gate` 중 최소 하나는 반드시 지정해야 합니다.) 그룹이 있으면 대상은 첫 번째 그룹이 골라져 있으니, 모든 키퍼에 걸려면 「전체 워크스페이스」로 바꾸세요.
 
 ### 전달 시점(`wake`) 3가지
@@ -84,9 +86,9 @@
 
 아래 6개 파일은 모두 서버 `Patchbay_toml.parse_toml`과 클라이언트 `renderPatchToml`의 정규(canonical) 형식과 정확히 일치합니다. `[patch]` 테이블 안에는 `id` 키를 넣지 않으며, 패치 ID는 파일명(`<id>.toml`) 또는 GraphQL `savePatch` 인자로 결정됩니다.
 
-예제는 모두 `enabled = false` 로 시작합니다. 예제가 부르는 그룹(`group:*`)을 먼저 만든 뒤 `enabled = true` 로 바꾸세요. 그룹이 없으면 신호를 받을 사람이 없습니다.
+예제는 모두 `enabled = false` 로 시작합니다. 예제가 부르는 그룹(`group:*`)을 먼저 만든 뒤 `enabled = true` 로 바꾸세요. 그룹이 없으면 신호를 받을 사람이 없습니다. 예제 03 은 빼고 따라 하세요.
 
-예제 03 은 `[[inserts]]`를 적어서 RFC Stage 3 전까지 `savePatch`로 저장되지 않습니다. 파일로 두면 읽혀서 보이기만 합니다.
+예제 03 은 `[[inserts]]`를 적어서 RFC Stage 3 전까지 `savePatch`로 저장되지 않습니다. 화면에서는 `enabled = true` 로 바꿔 저장할 수 없습니다. 파일을 손으로 고쳐 `enabled = true` 로 두면, 훅은 실행되지 않고 `c-fail-audit` 케이블만 신호를 보냅니다.
 
 | # | 파일 | 아키타입 | 권한 | 핵심 패턴 |
 | :--- | :--- | :--- | :--- | :--- |

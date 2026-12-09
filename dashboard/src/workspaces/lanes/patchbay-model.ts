@@ -1467,7 +1467,7 @@ export function shortPortLabel(port: string): string {
     case 'route_owner':
       return '원 작성자'
     case 'broadcast':
-      return '팀 전체'
+      return '그룹 전체'
     case 'trigger':
       return '입력'
     case 'refresh':
@@ -1609,7 +1609,7 @@ export function buildFlowSummaryChips(
       const name = groupNameById.get(inp.target.id) ?? inp.target.id
       if (inp.port.kind === 'group_route_owner') return `${name} (원 작성자)`
       if (inp.port.kind === 'group_quorum') return `${name} (${inp.port.required}명 합동)`
-      if (inp.port.kind === 'group_broadcast') return `${name} (팀 전체)`
+      if (inp.port.kind === 'group_broadcast') return `${name} (그룹 전체)`
       return `${name} (빈 담당 1명)`
     }
     if (inp.target.kind === 'utility') {

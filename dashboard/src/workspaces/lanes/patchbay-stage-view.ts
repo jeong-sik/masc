@@ -9,7 +9,19 @@
 
 import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { html } from '../../lib/html'
-import { shortJackLabel, shortPortLabel, type PatchbayPatch } from './patchbay-model'
+import {
+  shortJackLabel,
+  shortPortLabel,
+  type PatchbayGroup,
+  type PatchbayGroupMember,
+  type PatchbayPatch,
+} from './patchbay-model'
+import {
+  KeeperNowCard,
+  keeperCardFacts,
+  type InboundCables,
+  type KeeperNowIndex,
+} from './patchbay-keeper-card'
 import type { DockAnswer, DockTemplate } from './patchbay-dock'
 import { PatchbayDockQuestions } from './patchbay-dock-questions'
 import {
@@ -35,6 +47,31 @@ import {
 } from './patchbay-stage-model'
 import './patchbay-stage.css'
 
+/** Who the Keepers on the stages are, as the rack lists them. The maps are
+ *  keyed by module address, the way the rack keys its own cards, so this view
+ *  builds no address. The open card is the rack's: the shelf and the stages
+ *  show the same Keeper's card. */
+export interface StageRoster {
+  /** The group behind each group card. */
+  readonly groups: ReadonlyMap<string, PatchbayGroup>
+  /** The group and member behind each Keeper card. A Keeper in no group is
+   *  not here: the rack knows no turn status for it. */
+  readonly keepers: ReadonlyMap<string, { readonly group: PatchbayGroup; readonly member: PatchbayGroupMember }>
+  /** `<group id>:<name>` of members that are examples, not Keepers. */
+  readonly templateKeeperKeys: ReadonlySet<string> | null
+  readonly keeperNow: KeeperNowIndex | null | undefined
+  /** `<group id>:<name>` of the member whose card is open. */
+  readonly openKeeperKey: string | null
+  readonly onToggleKeeper: (key: string) => void
+  /** The cables of the patch on the rack that end at a group, by the group's address. */
+  readonly inboundFor: (groupAddress: string) => InboundCables
+  readonly groupAddressOf: (group: PatchbayGroup) => string
+  /** The rack's key of a member's status card: what `openKeeperKey` and
+   *  `templateKeeperKeys` hold. */
+  readonly memberKeyOf: (group: PatchbayGroup, member: PatchbayGroupMember) => string
+  readonly onOpenLane?: (laneId: string) => void
+}
+
 export interface PatchbayStageViewProps {
   /** The patch on the rack, as the reader has edited it. */
   readonly patch: PatchbayPatch | null
@@ -53,6 +90,8 @@ export interface PatchbayStageViewProps {
   /** The patch after a drop: it replaces the patch on the rack. `what` says
    *  what was done, for the notice the rack shows. */
   readonly onDocked?: (patch: PatchbayPatch, what: string) => void
+  /** With it absent the cards name their modules and show no Keeper. */
+  readonly roster?: StageRoster
 }
 
 /** The modules a reader can put on the rack, in the order the drawer lists
@@ -238,6 +277,31 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     </li>
   `
 
+  // The Keeper whose status card is open has a card of its own on the stages.
+  const openOnOwnCard =
+    props.roster !== undefined
+    && (model?.columns ?? []).some((column) =>
+      column.cards.some((card) => {
+        const seated = props.roster?.keepers.get(card.address)
+        return seated !== undefined && props.roster?.memberKeyOf(seated.group, seated.member) === props.roster?.openKeeperKey
+      }),
+    )
+  /** The member whose status card is open under this card: the Keeper itself
+   *  on its own card, or one of a group's who has no card of its own. The
+   *  status card is shown in one place. */
+  const openMemberOn = (
+    roster: StageRoster,
+    group: PatchbayGroup | null,
+    seated: { readonly group: PatchbayGroup; readonly member: PatchbayGroupMember } | null,
+  ) => {
+    if (seated !== null) {
+      return roster.memberKeyOf(seated.group, seated.member) === roster.openKeeperKey ? seated : null
+    }
+    if (group === null || openOnOwnCard) return null
+    const member = group.members.find((m) => roster.memberKeyOf(group, m) === roster.openKeeperKey)
+    return member === undefined ? null : { group, member }
+  }
+
   const renderCard = (card: StageCard) => {
     const name = stageCardName(card, props.groupNameById, utilities)
     const kind = stageKindLabel(card.kind)
@@ -250,6 +314,10 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       && ((carried.kind === 'cable' && carried.fromAddress === card.address)
         || (carried.kind === 'module' && carried.address === card.address))
     const dropsHere = asked !== null && asked.place.key === cardPlace.key
+    const roster = props.roster
+    const group = roster?.groups.get(card.address) ?? null
+    const seated = roster?.keepers.get(card.address) ?? null
+    const openHere = roster === undefined ? null : openMemberOn(roster, group, seated)
     return html`
       <article
         key=${card.address}
@@ -269,13 +337,75 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         `}
         <div className="pb-stage-face">
           <span className="pb-kicker">${kind}</span>
-          <h3 className="pb-stage-title">${name.title}</h3>
+          <h3 className="pb-stage-title">
+            ${roster !== undefined && seated !== null
+              ? html`
+                  <button
+                    type="button"
+                    className="pb-stage-title-btn"
+                    data-testid=${`pb-stage-keeper-${card.address}`}
+                    data-status=${seated.member.status.toLowerCase()}
+                    aria-expanded=${openHere !== null}
+                    title=${`${seated.member.name} · ${seated.member.status === 'BUSY' ? '작업 중' : '대기 중'} · 눌러서 자세히 봐요`}
+                    onClick=${() => roster.onToggleKeeper(roster.memberKeyOf(seated.group, seated.member))}
+                  >
+                    <span className="pb-dot" data-state=${seated.member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>
+                    ${name.title}
+                  </button>
+                `
+              : name.title}
+          </h3>
           ${name.sub !== null && html`<p className="pb-stage-sub mono">${name.sub}</p>`}
         </div>
         ${card.outSockets.length > 0 && html`
           <ul className="pb-stage-sockets pb-stage-sockets--out" aria-label="내보내는 포트">
             ${card.outSockets.map((socket) => renderSocket(socket, 'out'))}
           </ul>
+        `}
+        ${roster !== undefined && group !== null && html`
+          <div className="pb-stage-members" aria-label=${`${name.title} 구성원`}>
+            ${group.members.length === 0
+              ? html`<span className="pb-empty-note">배정된 담당자 없음</span>`
+              : group.members.map((member) => {
+                  const key = roster.memberKeyOf(group, member)
+                  const isTemplate = roster.templateKeeperKeys?.has(key) ?? false
+                  return html`
+                    <button
+                      type="button"
+                      key=${member.name}
+                      className="pb-member"
+                      data-status=${member.status.toLowerCase()}
+                      data-template=${isTemplate ? 'true' : 'false'}
+                      data-testid=${`pb-stage-member-${key}`}
+                      aria-expanded=${roster.openKeeperKey === key}
+                      title=${isTemplate
+                        ? `${member.name} · 예시 구성원`
+                        : `${member.name} · ${member.status === 'BUSY' ? '작업 중' : '대기 중'} · 눌러서 자세히 봐요`}
+                      onClick=${() => roster.onToggleKeeper(key)}
+                    >
+                      <span className="pb-dot" data-state=${member.status === 'BUSY' ? 'busy' : 'idle'} aria-hidden="true"></span>
+                      <span className="pb-member-name">${member.name}</span>
+                      ${isTemplate && html`<span className="pb-tpl-note">예시</span>`}
+                    </button>
+                  `
+                })}
+          </div>
+        `}
+        ${roster !== undefined && openHere !== null && html`
+          <div className="pb-stage-keeper">
+            <${KeeperNowCard}
+              name=${openHere.member.name}
+              facts=${keeperCardFacts(
+                openHere.member.name,
+                roster.templateKeeperKeys?.has(roster.memberKeyOf(openHere.group, openHere.member)) ?? false,
+                roster.keeperNow,
+              )}
+              turn=${openHere.member.status}
+              inbound=${roster.inboundFor(roster.groupAddressOf(openHere.group))}
+              onOpenLane=${roster.onOpenLane}
+              onClose=${() => roster.onToggleKeeper(roster.memberKeyOf(openHere.group, openHere.member))}
+            />
+          </div>
         `}
         ${canConnect && asked === null && html`
           <div className="pb-stage-card-actions">

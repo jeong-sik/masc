@@ -2419,6 +2419,79 @@ describe('PatchbayRack DOM integration', () => {
     expect(savedCalls[0]!.toml).toContain(`from = "${OUT_JACK}"`)
   })
 
+  it('keeps one Keeper\'s status card open across the shelf and the stages', async () => {
+    const base = makeFixtureSnapshot()
+    const snapshot: PatchbaySnapshot = {
+      ...base,
+      patches: [{
+        ...base.patches[0]!,
+        id: 'crew',
+        cables: [
+          { id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, lastDigest: null },
+          { id: 'c2', fromJack: OUT_JACK, toJack: 'keeper:b-2.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, lastDigest: null },
+        ],
+        layout: {
+          bays: [
+            { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'domain:tasks', kind: 'TASKS', slotIndex: 0 }] },
+            {
+              index: 1,
+              bayId: 'stage-2',
+              title: '2단',
+              pinned: false,
+              modules: [
+                { address: 'group:builders', kind: 'GROUP', slotIndex: 0 },
+                { address: 'keeper:b-2', kind: 'KEEPER', slotIndex: 1 },
+              ],
+            },
+          ],
+          cables: [
+            { cableId: 'c1', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 },
+            { cableId: 'c2', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 1 },
+          ],
+        },
+      }],
+    }
+    await mountRack(snapshot)
+    const onRack = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
+    const press = async (testId: string) => {
+      await act(async () => {
+        fireEvent.click(onRack(testId)!)
+      })
+    }
+
+    await press('pb-view-stage')
+    expect(onRack('pb-stage-member-builders:b-1')).not.toBeNull()
+    // A member with a card of its own on the stages is known by that card's address.
+    expect(onRack('pb-stage-keeper-keeper:b-2')?.getAttribute('aria-expanded')).toBe('false')
+    await press('pb-stage-member-builders:b-1')
+    expect(onRack('pb-keeper-card-b-1')).not.toBeNull()
+    expect(onRack('pb-stage-member-builders:b-1')?.getAttribute('aria-expanded')).toBe('true')
+    // The cables it lists are the ones the shelf's card lists: those that end at the group.
+    expect(onRack('pb-keeper-card-b-1')?.textContent).toContain('빈 담당 1명')
+
+    // The shelf shows the same card open, and closing it there closes it on the stages.
+    await press('pb-view-shelf')
+    expect(onRack('pb-member-builders:b-1')?.getAttribute('aria-expanded')).toBe('true')
+    expect(onRack('pb-keeper-card-b-1')).not.toBeNull()
+    await press('pb-member-builders:b-1')
+    await press('pb-view-stage')
+    expect(onRack('pb-keeper-card-b-1')).toBeNull()
+
+    // Pressing the member again on the stages closes its card.
+    await press('pb-stage-member-builders:b-1')
+    expect(onRack('pb-keeper-card-b-1')).not.toBeNull()
+    await press('pb-stage-member-builders:b-1')
+    expect(onRack('pb-keeper-card-b-1')).toBeNull()
+
+    // Escape closes a card opened on the stages.
+    await press('pb-stage-member-builders:b-2')
+    expect(onRack('pb-keeper-card-b-2')).not.toBeNull()
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape' })
+    })
+    expect(onRack('pb-keeper-card-b-2')).toBeNull()
+  })
+
   /* ── An unsaved patch outlives the rack ─────────────────────────── */
 
   const leaveRack = async () => {

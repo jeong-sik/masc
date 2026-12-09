@@ -216,6 +216,7 @@ let test_published_criterion_review_adds_one_row () = with_workspace (fun config
     | Error error -> fail (Goal_criterion_review.error_to_string error) in
   (match rows config ~goal_id "goal_criterion_reviewed" with
    | [ row ] ->
+     check lifecycle "phase" before.phase (read_lifecycle row "phase");
      check string "verdict" "viable" (U.member "verdict" row |> U.to_string);
      check string "reason" reason (U.member "reason" row |> U.to_string);
      check string "criterion_revision" before.criterion_revision

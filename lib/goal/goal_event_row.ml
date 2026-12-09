@@ -135,7 +135,8 @@ let encode ~(previous : Goal_document.goal) (goal : Goal_document.goal) = functi
       Ok
         ( Goal_document.Criterion_reviewed
         , `Assoc
-            ([ "criterion_revision", `String criterion_revision
+            ([ "phase", Goal_phase.to_yojson goal.phase
+             ; "criterion_revision", `String criterion_revision
              ; "request_id", `String request_id
              ; "actor", actor_to_yojson (Criterion_review request_id)
              ]

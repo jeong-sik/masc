@@ -71,6 +71,8 @@ type t =
       ; criterion_revision : string
       ; verdict : criterion_verdict
       }
+      (** The row also names the Goal's phase at the commit, so a reader
+          knows the revision the review left without reading goals.json. *)
 
 val phase_changed :
   previous:Goal_document.goal -> Goal_document.goal -> cause ->

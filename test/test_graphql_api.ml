@@ -4994,6 +4994,48 @@ let gql_float_opt = function
       Alcotest.failf "expected JSON float/int/null, got %s"
         (Yojson.Safe.to_string other)
 
+(* Query.patchbay shows why the Goal ledger producer does not read on: null
+   while it reads, the row the engine refused, or that its file cannot be
+   read. *)
+let test_patchbay_goal_producer_hold () =
+  with_workspace @@ fun ~base_path ~config ->
+  let path =
+    Masc.Patchbay_runtime.goal_producer_file_path
+      ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path)
+  in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let hold () =
+    exec_ok ~config ~allow_mutations:false
+      {|{ patchbay { goalProducerHold { __typename
+          ... on PatchbayGoalProducerRefused { eventId refusal detail since }
+          ... on PatchbayGoalProducerFileUnreadable { detail } } } }|}
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "goalProducerHold"
+  in
+  (match hold () with
+   | `Null -> ()
+   | other -> Alcotest.failf "expected null without a file, got %s" (Yojson.Safe.to_string other));
+  write_raw path
+    {|{"cursor":{"kind":"start_of_file"},"goals":{},"held":null}|};
+  (match hold () with
+   | `Null -> ()
+   | other -> Alcotest.failf "expected null while reading, got %s" (Yojson.Safe.to_string other));
+  write_raw path
+    {|{"cursor":{"kind":"start_of_file"},"goals":{},"held":{"event_id":"row-7","refusal":"state_malformed","detail":"bad state","since":1700000000.5}}|};
+  let refused = hold () in
+  Alcotest.(check string) "the refused row" "PatchbayGoalProducerRefused"
+    (gql_string (gql_member "__typename" refused));
+  Alcotest.(check string) "its event id" "row-7" (gql_string (gql_member "eventId" refused));
+  Alcotest.(check string) "the refusal" "STATE_MALFORMED" (gql_string (gql_member "refusal" refused));
+  Alcotest.(check string) "the detail" "bad state" (gql_string (gql_member "detail" refused));
+  Alcotest.(check (option (float 0.))) "since" (Some 1700000000.5)
+    (gql_float_opt (gql_member "since" refused));
+  write_raw path "not json";
+  let unreadable = hold () in
+  Alcotest.(check string) "an unreadable file" "PatchbayGoalProducerFileUnreadable"
+    (gql_string (gql_member "__typename" unreadable));
+  Alcotest.(check bool) "with why" true
+    (Option.is_some (gql_string_opt (gql_member "detail" unreadable)))
+
 (* 18. PatchbayCable.{lastSubjectKey,lastFiredAt}, PatchbaySnapshot.configuredKeeperNames,
        and Mutation.setKeeperGroup (assign, unassign, missing group/profile,
        validation, CanAdmin RBAC, GET rejection). *)
@@ -6373,6 +6415,8 @@ let () =
     ; ( "patchbay"
       , [ test_case "Query.patchbay snapshot, unresolved statuses, tools, stateError"
             `Quick test_patchbay_query_and_state_error
+        ; test_case "patchbay goalProducerHold shows why the Goal producer stopped"
+            `Quick test_patchbay_goal_producer_hold
         ; test_case "savePatch and deletePatch validation and 2-tier authority"
             `Quick test_patchbay_save_and_delete_patch_authority
         ; test_case "a patchbay mutation announces only what it stores"

@@ -373,6 +373,14 @@ type goal_throughput_view = {
   linked_goal_ids : string list;
 }
 
+(* graphql compares enum values with (==); [emit_refusal] has only constant
+   constructors. *)
+let engine_refusal_name : Patchbay_runtime.emit_refusal -> string = function
+  | Patchbay_runtime.State_lock_failed -> "STATE_LOCK_FAILED"
+  | Patchbay_runtime.State_unreadable -> "STATE_UNREADABLE"
+  | Patchbay_runtime.State_malformed -> "STATE_MALFORMED"
+  | Patchbay_runtime.State_unsaved -> "STATE_UNSAVED"
+
 type patchbay_state_load =
   | Patchbay_state_loaded
   | Patchbay_state_absent
@@ -392,6 +400,7 @@ type snapshot_view = {
   out_jacks : out_jack_view list;
   goal_throughput : goal_throughput_view;
   state_load : patchbay_state_load;
+  goal_producer : Patchbay_goal_producer.stopped option;
   configured_keeper_names : string list;
   ai_cover_available : bool;
 }
@@ -1541,6 +1550,7 @@ let load_snapshot ~(config : Workspace_utils.config)
   let base_path = config.base_path in
   let config_root = config_root_of config in
   let state, state_load = load_engine_state ~config_root in
+  let goal_producer = Patchbay_goal_producer.stopped ~config in
   let state_index = index_engine_state state in
   let group_scan = Keeper_group_config.scan_dir ~config_root in
   let group_table = Hashtbl.create (max 4 (List.length group_scan.groups)) in
@@ -1823,6 +1833,26 @@ let load_snapshot ~(config : Workspace_utils.config)
        | Patchbay_state_malformed detail ->
            Patchbay_state_malformed
              (sanitize_host_paths ~base_path ~config_root ~access detail));
+    goal_producer =
+      Option.map
+        (function
+          | Patchbay_goal_producer.Refused (held : Patchbay_goal_producer.held)
+            ->
+              Patchbay_goal_producer.Refused
+                {
+                  held with
+                  error =
+                    {
+                      held.error with
+                      detail =
+                        sanitize_host_paths ~base_path ~config_root ~access
+                          held.error.detail;
+                    };
+                }
+          | Patchbay_goal_producer.Unreadable detail ->
+              Patchbay_goal_producer.Unreadable
+                (sanitize_host_paths ~base_path ~config_root ~access detail))
+        goal_producer;
     configured_keeper_names = configured_keepers;
     ai_cover_available =
       is_operator_access access
@@ -3280,6 +3310,61 @@ let make_fields (type ctx)
     | Patchbay_state_malformed detail ->
         patchbay_state_as_malformed detail
   in
+  let engine_refusal_typ =
+    Schema.enum "PatchbayEngineRefusal"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (engine_refusal_name v) ~value:v)
+           Patchbay_runtime.all_of_emit_refusal)
+  in
+  let goal_producer_hold_typ :
+      (ctx, [ `PatchbayGoalProducerHold ]) Schema.abstract_typ =
+    Schema.union "PatchbayGoalProducerHold"
+  in
+  let goal_producer_refused_typ =
+    Schema.obj "PatchbayGoalProducerRefused"
+      ~fields:
+        [ Schema.field "eventId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (held : Patchbay_goal_producer.held) ->
+              held.event_id)
+        ; Schema.field "refusal"
+            ~typ:(Schema.non_null engine_refusal_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (held : Patchbay_goal_producer.held) ->
+              held.error.refusal)
+        ; Schema.field "detail"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (held : Patchbay_goal_producer.held) ->
+              held.error.detail)
+        ; Schema.field "since"
+            ~typ:(Schema.non_null Schema.float)
+            ~args:Arg.[]
+            ~resolve:(fun _ (held : Patchbay_goal_producer.held) -> held.since)
+        ]
+  in
+  let goal_producer_as_refused =
+    Schema.add_type goal_producer_hold_typ goal_producer_refused_typ
+  in
+  let goal_producer_unreadable_typ =
+    Schema.obj "PatchbayGoalProducerFileUnreadable"
+      ~fields:
+        [ Schema.field "detail"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (detail : string) -> detail)
+        ]
+  in
+  let goal_producer_as_unreadable =
+    Schema.add_type goal_producer_hold_typ goal_producer_unreadable_typ
+  in
+  let goal_producer_hold = function
+    | Patchbay_goal_producer.Refused held -> goal_producer_as_refused held
+    | Patchbay_goal_producer.Unreadable detail ->
+        goal_producer_as_unreadable detail
+  in
   let snapshot_typ =
     Schema.obj "PatchbaySnapshot"
       ~fields:
@@ -3339,6 +3424,11 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) ->
               patchbay_state_as_read s.state_load)
+        ; Schema.field "goalProducerHold"
+            ~typ:goal_producer_hold_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) ->
+              Option.map goal_producer_hold s.goal_producer)
         ; Schema.field "configuredKeeperNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

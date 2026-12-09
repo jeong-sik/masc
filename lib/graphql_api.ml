@@ -716,7 +716,7 @@ let memoize (label : string) (slot : 'a option ref) (f : unit -> 'a) : 'a =
 
 type live_ctx = {
   workspace_config : Workspace_utils.config;
-  caller : Auth_gate.authenticated option;
+  caller : Auth_gate.authenticated;
   read_cache_stats : (unit -> cache_stats_snapshot) option;
   criterion_review_lookup : (Goal_store.goal -> criterion_review_view) Lazy.t;
   verification_lookup :
@@ -1309,7 +1309,7 @@ let project_goal_activity config goal_links_lookup =
       in
       Ok lookup
 
-let make_live_ctx ~(config : Workspace_utils.config) ?caller ?read_cache_stats () =
+let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats () =
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> load_tasks_uncached config)
@@ -1495,12 +1495,9 @@ let authorize (ctx : ctx) (perm : Masc_domain.permission) =
   match ctx with
   | Introspection_only -> Error "introspection-only context"
   | Live live ->
-      (match live.caller with
-       | None -> Ok live
-       | Some caller ->
-           (match Auth_gate.holds caller perm with
-            | Ok _ -> Ok live
-            | Error reason -> Error (Auth_gate.reason_to_string reason)))
+      (match Auth_gate.holds live.caller perm with
+       | Ok _ -> Ok live
+       | Error reason -> Error (Auth_gate.reason_to_string reason))
 
 let authorize_entry (ctx : ctx) ~parent ~field =
   match
@@ -6162,33 +6159,29 @@ let harness_health_snapshot_typ =
       ]
 
 let patchbay_read_access_of_live (live : live_ctx) : Lane_addon_sources.access =
-  match live.caller with
-  | None -> Lane_addon_sources.Operator_configuration
-  | Some caller -> (
-      match (caller.Auth_gate.role, caller.Auth_gate.pat_binding) with
-      | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat ->
-          if Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin) then
-            Lane_addon_sources.Operator_configuration
-          else
-            Lane_addon_sources.Keeper
-              (Auth_gate.actor_of_principal caller.Auth_gate.principal)
-      | Masc_domain.Admin, Authz_types.Pat_binding.Pat _
-      | ( Masc_domain.Worker,
-          (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ) ->
-          Lane_addon_sources.Keeper
-            (Auth_gate.actor_of_principal caller.Auth_gate.principal)
-      | ( Masc_domain.Player,
-          (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ) ->
-          Lane_addon_sources.Unauthenticated)
+  let caller = live.caller in
+  match (caller.Auth_gate.role, caller.Auth_gate.pat_binding) with
+  | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat ->
+      if Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin) then
+        Lane_addon_sources.Operator_configuration
+      else
+        Lane_addon_sources.Keeper
+          (Auth_gate.actor_of_principal caller.Auth_gate.principal)
+  | Masc_domain.Admin, Authz_types.Pat_binding.Pat _
+  | ( Masc_domain.Worker,
+      (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ) ->
+      Lane_addon_sources.Keeper
+        (Auth_gate.actor_of_principal caller.Auth_gate.principal)
+  | ( Masc_domain.Player,
+      (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ) ->
+      Lane_addon_sources.Unauthenticated
 
 let patchbay_caller_of_live (live : live_ctx) : Patchbay_toml.caller =
-  match live.caller with
-  | None -> Patchbay_toml.Operator
-  | Some caller -> (
-      match Auth_gate.holds caller Masc_domain.CanAdmin with
-      | Ok _ -> Patchbay_toml.Operator
-      | Error _ ->
-          Patchbay_toml.Keeper (Auth_gate.actor_of_principal caller.principal))
+  match Auth_gate.holds live.caller Masc_domain.CanAdmin with
+  | Ok _ -> Patchbay_toml.Operator
+  | Error _ ->
+      Patchbay_toml.Keeper
+        (Auth_gate.actor_of_principal live.caller.Auth_gate.principal)
 
 let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields
@@ -6596,7 +6589,7 @@ let parse_query_safe query =
   try Graphql_parser.parse query
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
-let handle_query ~config ?caller ?read_cache_stats ?(allow_mutations = true)
+let handle_query ~config ~caller ?read_cache_stats ?(allow_mutations = true)
     ?variables_json ?operation_name ~query () : response =
   let operation_name = normalize_operation_name operation_name in
   match parse_raw_variables variables_json with
@@ -6618,7 +6611,7 @@ let handle_query ~config ?caller ?read_cache_stats ?(allow_mutations = true)
                  | Error err -> { status = `OK; body = graphql_error err }
                  | Ok variables ->
                      let ctx =
-                       make_live_ctx ~config ?caller ?read_cache_stats ()
+                       make_live_ctx ~config ~caller ?read_cache_stats ()
                      in
                      let result =
                        match variables with
@@ -6642,7 +6635,7 @@ let handle_query ~config ?caller ?read_cache_stats ?(allow_mutations = true)
                             body = Yojson.Basic.to_string err_json;
                           }))))
 
-let handle_request ~config ?caller ?read_cache_stats body_str : response =
+let handle_request ~config ~caller ?read_cache_stats body_str : response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
   | Ok (`Assoc fields) ->
@@ -6668,7 +6661,7 @@ let handle_request ~config ?caller ?read_cache_stats body_str : response =
                 { status = `Bad_request; body = graphql_error msg }
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
-                handle_query ~config ?caller ?read_cache_stats
+                handle_query ~config ~caller ?read_cache_stats
                   ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->

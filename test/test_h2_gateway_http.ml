@@ -150,6 +150,31 @@ let test_subpath_routes_check_the_token_themselves () =
     check int "github identity needs a credential" 401
       (status ~meth:`GET client "/api/v1/keepers/someone/github-identity"))
 
+(* [/graphql] is a [Ready_read_signed_in] route: its gate binds the admitted
+   caller before the handler runs. Served from a table with no gate, the
+   handler finds no caller, so it answers 401 and runs no query, even when
+   the request carries a valid credential. *)
+let test_graphql_without_a_bound_caller_is_refused () =
+  with_gateway
+    ~make_routes:(fun ~sw:_ ~clock:_ ->
+      let state =
+        match Server_auth.For_testing.snapshot_server_state () with
+        | Some state -> state
+        | None -> fail "fixture server has no workspace"
+      in
+      Masc.Http_server_eio.Router.create ()
+      |> Server_route.get Server_route.Always_public "/graphql" (fun request reqd ->
+        Server_routes_http_pages.handle_graphql state request reqd))
+    (fun ~player:_ ~reader client ->
+      let path =
+        Uri.with_query (Uri.of_string "/graphql") [ "query", [ "{ __typename }" ] ]
+        |> Uri.to_string
+      in
+      let code, body = request ~token:reader ~meth:`GET client path in
+      check int "a request with no bound caller is refused" 401 code;
+      check bool "no query ran" true
+        (Yojson.Safe.Util.member "data" (Yojson.Safe.from_string body) = `Null))
+
 let test_a_path_the_router_lacks_is_not_found () =
   with_gateway
     ~make_routes:(fun ~sw:_ ~clock:_ -> Masc.Http_server_eio.Router.create ())
@@ -856,6 +881,8 @@ let () =
             test_token_permission_follows_the_router
         ; test_case "subpath routes check the token themselves" `Quick
             test_subpath_routes_check_the_token_themselves
+        ; test_case "GraphQL with no bound caller is refused" `Quick
+            test_graphql_without_a_bound_caller_is_refused
         ; test_case "a path the router lacks is not found" `Quick
             test_a_path_the_router_lacks_is_not_found
         ; test_case "health names the h2 listener" `Quick test_health_names_the_h2_listener

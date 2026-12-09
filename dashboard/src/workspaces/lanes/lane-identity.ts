@@ -622,58 +622,180 @@ export function classifyPatchScaleTier(
   return 'standard'
 }
 
-/* ── Stable Anchor Keys & Workspace-Scoped localStorage Overrides ───── */
+/* ── Picks Saved Under a Lane's Members, per Workspace in localStorage ── */
 
-export const LANE_HEAD_OVERRIDES_STORAGE_KEY = 'masc.lanes.headOverrides.v1'
+/**
+ * Where this device keeps the picks. A tab still running the build before ordered picks writes its own
+ * layout under the key that build used, so it cannot overwrite these.
+ */
+export const LANE_HEAD_OVERRIDES_STORAGE_KEY = 'masc.lanes.headPicks.v2'
 
+/** The layout of the stored picks. Picks stored in another layout are not read: picking again saves them anew. */
+const LANE_HEAD_PICKS_LAYOUT = 2
+
+/** One decision on one field: the value picked, null when cleared, and its place among the picks made on this device. */
+export interface LaneHeadDecision<T> {
+  readonly value: T | null
+  readonly seq: number
+}
+
+/** What one member of a lane holds: the last kind and cover decided on a card it was in. */
 export interface LaneHeadOverride {
-  readonly archetype?: LaneArchetype
-  readonly cover?: string
+  readonly archetype?: LaneHeadDecision<LaneArchetype>
+  readonly cover?: LaneHeadDecision<string>
 }
 
 export type LaneHeadOverrideMap = Readonly<Record<string, LaneHeadOverride>>
 
+/** The kind and cover a card shows; null where nobody picked one. */
+export interface LaneHeadPick {
+  readonly archetype: LaneArchetype | null
+  readonly cover: string | null
+}
+
+/** What one pick sets: a field left out keeps what each member holds, and null clears the field. */
+export interface LaneHeadPickChange {
+  readonly archetype?: LaneArchetype | null
+  readonly cover?: string | null
+}
+
 /**
- * Stable anchor key for persisting per-lane head overrides in `localStorage`.
- * Avoids colliding two single-keeper lanes that happen to share a group badge.
+ * The keys a pick on this card is saved under: each Goal, Add-on run, Keeper, module and schedule of the
+ * lane. A lane has no name of its own: its id is made from its first Goal, run, Keeper, module or
+ * schedule, so a Goal joining or a Keeper leaving changes it. A pick saved under every member stays while
+ * any of them stays in the lane. Groups are not members, since two lanes can share a group. A card with
+ * none of these goes by its id.
  */
-export function laneAnchorKey(card: WorkflowLaneCard): string {
-  if (card.goals.length > 0) {
-    const firstGoal = [...card.goals].map((g) => g.id).sort((a, b) => a.localeCompare(b))[0]!
-    return `goal:${firstGoal}`
+export function laneMemberKeys(card: WorkflowLaneCard): readonly string[] {
+  return laneMembersByKind(card).flat()
+}
+
+/**
+ * The member keys by kind, in the order the lane id is made from (`lanes-model.ts`): Goals, Add-on
+ * runs, Keepers, modules, schedules. A card with none of these has one kind, its id.
+ */
+function laneMembersByKind(card: WorkflowLaneCard): readonly (readonly string[])[] {
+  const byName = (prefix: string, names: readonly string[]) =>
+    [...names].sort((a, b) => a.localeCompare(b)).map((name) => `${prefix}:${name}`)
+  const kinds = [
+    byName('goal', card.goals.map((goal) => goal.id)),
+    byName('run', card.runIds),
+    byName('keeper', card.keepers.map((keeper) => keeper.name)),
+    byName('mod', card.modules.map((mod) => mod.id)),
+    byName('sched', card.schedules.map((row) => row.scheduleId)),
+  ]
+  return kinds.some((keys) => keys.length > 0) ? kinds : [[card.id]]
+}
+
+/**
+ * The value one field shows on a card. A decision is held by the members it was saved under until a
+ * later pick on a member replaces it there. For each decision, the card counts its own members that
+ * hold it, kind by kind in the order the lane id is made from: Goals, then runs, Keepers, modules and
+ * schedules. The decision held by more Goals shows, then by more runs, and so on; of equals, the latest.
+ * A member that joined after the pick holds nothing and counts for no decision.
+ *
+ * So a Keeper that leaves, moves in or takes over a Goal's next Task does not move the pick of a lane
+ * whose Goal holds it, and a pick changed or cleared on the rest of a lane while one member was away
+ * wins when it comes back. When lanes join, the pick held by more of their Goals shows, even over a
+ * pick made before the lane had a Goal.
+ */
+function fieldPick<T>(
+  overrides: LaneHeadOverrideMap,
+  membersByKind: readonly (readonly string[])[],
+  decisionOf: (entry: LaneHeadOverride) => LaneHeadDecision<T> | undefined,
+): T | null {
+  const shared = new Map<number, { readonly decision: LaneHeadDecision<T>; readonly byKind: number[] }>()
+  membersByKind.forEach((keys, kind) => {
+    for (const key of keys) {
+      const entry = overrides[key]
+      const decision = entry === undefined ? undefined : decisionOf(entry)
+      if (decision === undefined) continue
+      const known = shared.get(decision.seq)
+      const tally = known ?? { decision, byKind: membersByKind.map(() => 0) }
+      tally.byKind[kind] = (tally.byKind[kind] ?? 0) + 1
+      if (known === undefined) shared.set(decision.seq, tally)
+    }
+  })
+  let best: { readonly decision: LaneHeadDecision<T>; readonly byKind: readonly number[] } | undefined
+  for (const tally of shared.values()) {
+    if (best === undefined || sharesMore(tally.byKind, best.byKind, tally.decision.seq > best.decision.seq)) best = tally
   }
-  if (card.groups.length === 1 && card.keepers.length > 1) {
-    return `group:${card.groups[0]!}`
+  return best?.decision.value ?? null
+}
+
+/** Whether a decision is held by more of the card's members than another, kind by kind; `later` decides equals. */
+function sharesMore(byKind: readonly number[], than: readonly number[], later: boolean): boolean {
+  for (let kind = 0; kind < byKind.length; kind += 1) {
+    const mine = byKind[kind] ?? 0
+    const theirs = than[kind] ?? 0
+    if (mine !== theirs) return mine > theirs
   }
-  if (card.runIds.length === 1) {
-    return `run:${card.runIds[0]!}`
+  return later
+}
+
+/** The kind and cover this card shows; see `fieldPick` for which decision each field takes. */
+export function laneHeadPickOf(overrides: LaneHeadOverrideMap, card: WorkflowLaneCard): LaneHeadPick {
+  const membersByKind = laneMembersByKind(card)
+  return {
+    archetype: fieldPick(overrides, membersByKind, (entry) => entry.archetype),
+    cover: fieldPick(overrides, membersByKind, (entry) => entry.cover),
   }
-  if (card.keepers.length === 1) {
-    return `keeper:${card.keepers[0]!.name}`
+}
+
+function lastPickSeq(overrides: LaneHeadOverrideMap): number {
+  let last = 0
+  for (const entry of Object.values(overrides)) {
+    last = Math.max(last, entry.archetype?.seq ?? 0, entry.cover?.seq ?? 0)
   }
-  if (card.groups.length === 1) {
-    return `group:${card.groups[0]!}`
+  return last
+}
+
+/**
+ * The overrides after a person picks on `card`: each field the change sets is saved, as the latest
+ * decision, under every member the card has now. Clearing a field is saved the same way, so an older pick
+ * a member kept while it was in another lane does not come back.
+ */
+export function withLaneHeadPick(
+  overrides: LaneHeadOverrideMap,
+  card: WorkflowLaneCard,
+  change: LaneHeadPickChange,
+): LaneHeadOverrideMap {
+  const seq = lastPickSeq(overrides) + 1
+  const out: Record<string, LaneHeadOverride> = { ...overrides }
+  for (const key of laneMemberKeys(card)) {
+    out[key] = {
+      ...out[key],
+      ...(change.archetype !== undefined ? { archetype: { value: change.archetype, seq } } : {}),
+      ...(change.cover !== undefined ? { cover: { value: change.cover, seq } } : {}),
+    }
   }
-  return card.id
+  return out
 }
 
 function isPlainRecord(raw: unknown): raw is Record<string, unknown> {
   return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
 }
 
+/** A stored decision, when its order is a whole number above zero and its value parses; null clears. */
+function decodeDecision<T>(raw: unknown, parse: (value: string) => T | null): LaneHeadDecision<T> | undefined {
+  if (!isPlainRecord(raw)) return undefined
+  const seq = raw.seq
+  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1) return undefined
+  if (raw.value === null) return { value: null, seq }
+  if (typeof raw.value !== 'string') return undefined
+  const value = parse(raw.value)
+  return value === null ? undefined : { value, seq }
+}
+
 function decodeOverrideEntry(raw: unknown): LaneHeadOverride | null {
   if (!isPlainRecord(raw)) return null
-  const out: { archetype?: LaneArchetype; cover?: string } = {}
-  if (typeof raw.archetype === 'string') {
-    const parsed = parseLaneArchetype(raw.archetype)
-    if (parsed !== null) out.archetype = parsed
+  const archetype = decodeDecision(raw.archetype, parseLaneArchetype)
+  const cover = decodeDecision(raw.cover, normalizeLaneCover)
+  if (archetype === undefined && cover === undefined) return null
+  return {
+    ...(archetype !== undefined ? { archetype } : {}),
+    ...(cover !== undefined ? { cover } : {}),
   }
-  if (typeof raw.cover === 'string') {
-    const normalized = normalizeLaneCover(raw.cover)
-    if (normalized !== null) out.cover = normalized
-  }
-  if (out.archetype === undefined && out.cover === undefined) return null
-  return out
 }
 
 function readAllWorkspaceOverrides(): Record<string, Record<string, LaneHeadOverride>> {
@@ -682,16 +804,16 @@ function readAllWorkspaceOverrides(): Record<string, Record<string, LaneHeadOver
     const raw = window.localStorage?.getItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
     if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
-    if (!isPlainRecord(parsed) || parsed.v !== 1 || !isPlainRecord(parsed.workspaces)) {
+    if (!isPlainRecord(parsed) || parsed.v !== LANE_HEAD_PICKS_LAYOUT || !isPlainRecord(parsed.workspaces)) {
       return {}
     }
     const result: Record<string, Record<string, LaneHeadOverride>> = {}
     for (const [wsId, wsVal] of Object.entries(parsed.workspaces)) {
       if (!isPlainRecord(wsVal)) continue
       const map: Record<string, LaneHeadOverride> = {}
-      for (const [anchor, entryVal] of Object.entries(wsVal)) {
+      for (const [key, entryVal] of Object.entries(wsVal)) {
         const decoded = decodeOverrideEntry(entryVal)
-        if (decoded !== null) map[anchor] = decoded
+        if (decoded !== null) map[key] = decoded
       }
       if (Object.keys(map).length > 0) result[wsId] = map
     }
@@ -713,9 +835,9 @@ export function saveLaneHeadOverrides(workspaceId: string, overrides: LaneHeadOv
   try {
     const all = readAllWorkspaceOverrides()
     const clean: Record<string, LaneHeadOverride> = {}
-    for (const [anchor, entry] of Object.entries(overrides)) {
+    for (const [key, entry] of Object.entries(overrides)) {
       const decoded = decodeOverrideEntry(entry)
-      if (decoded !== null) clean[anchor] = decoded
+      if (decoded !== null) clean[key] = decoded
     }
     if (Object.keys(clean).length === 0) {
       delete all[wsKey]
@@ -727,7 +849,7 @@ export function saveLaneHeadOverrides(workspaceId: string, overrides: LaneHeadOv
     } else {
       window.localStorage?.setItem(
         LANE_HEAD_OVERRIDES_STORAGE_KEY,
-        JSON.stringify({ v: 1, workspaces: all }),
+        JSON.stringify({ v: LANE_HEAD_PICKS_LAYOUT, workspaces: all }),
       )
     }
   } catch {
@@ -736,7 +858,6 @@ export function saveLaneHeadOverrides(workspaceId: string, overrides: LaneHeadOv
 }
 
 export interface ResolvedLaneIdentity {
-  readonly anchorKey: string
   /** The kind picked for this card on this device; null when nobody picked one. */
   readonly archetype: LaneArchetype | null
   /** The cover picked for this card on this device; null shows the automatic head. */
@@ -754,14 +875,10 @@ export function resolveWorkflowLaneIdentity(
     readonly focusedLaneId?: string | null
   } = {},
 ): ResolvedLaneIdentity {
-  const anchorKey = laneAnchorKey(card)
-  const override = opts.overrides?.[anchorKey]
-  const archetype = override?.archetype ?? null
-  const cover = override?.cover ?? null
+  const { archetype, cover } = laneHeadPickOf(opts.overrides ?? {}, card)
   const hasOverride = archetype !== null || cover !== null
 
   return {
-    anchorKey,
     archetype,
     cover,
     autoTheme: detectWorkflowLaneCoverTheme(card, archetype),

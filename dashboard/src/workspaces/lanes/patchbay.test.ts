@@ -35,7 +35,7 @@ import {
   isQuietLane,
   isValidLaneCover,
   LANE_HEAD_OVERRIDES_STORAGE_KEY,
-  laneAnchorKey,
+  laneMemberKeys,
   loadLaneHeadOverrides,
   nextPosterCoverSlug,
   normalizeLaneCover,
@@ -45,6 +45,7 @@ import {
   resolvePatchIdentity,
   resolveWorkflowLaneIdentity,
   saveLaneHeadOverrides,
+  withLaneHeadPick,
 } from './lane-identity'
 import type { LaneKeeperNode, WorkflowLaneCard } from './lanes-model'
 import { computeCableGeometry } from './patchbay-cables-svg'
@@ -3940,7 +3941,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
 
     // The kind picked for a card does not change its size.
     const picked = resolveWorkflowLaneIdentity(staleBacklog, {
-      overrides: { [laneAnchorKey(staleBacklog)]: { archetype: 'goal' } },
+      overrides: withLaneHeadPick({}, staleBacklog, { archetype: 'goal' }),
     })
     expect(picked.archetype).toBe('goal')
     expect(picked.tier).toBe('slim')
@@ -4030,7 +4031,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
 
     // The picked value is the only one shown, and it shows under its one name.
     const picked = resolveWorkflowLaneIdentity(twoTeams, {
-      overrides: { [laneAnchorKey(twoTeams)]: { archetype: 'solo' } },
+      overrides: withLaneHeadPick({}, twoTeams, { archetype: 'solo' }),
     })
     expect(picked.archetype).toBe('solo')
     // Four kinds, four names, no cover shares one, and a preset category named after a kind uses that kind's name.
@@ -4157,13 +4158,16 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
   it('persists workspace-scoped overrides in localStorage, avoids sibling keeper collisions, and shows only what was picked', () => {
     const qa1 = makeLaneCardStub({ id: 'lane:keeper:qa-1', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-1' })] })
     const qa2 = makeLaneCardStub({ id: 'lane:keeper:qa-2', groups: ['qa'], keepers: [makeKeeperStub({ name: 'qa-2' })] })
-    expect(laneAnchorKey(qa1)).toBe('keeper:qa-1')
-    expect(laneAnchorKey(qa2)).toBe('keeper:qa-2')
+    // Two single-Keeper lanes that share a group keep their picks apart: a group is no member.
+    expect(laneMemberKeys(qa1)).toEqual(['keeper:qa-1'])
+    expect(laneMemberKeys(qa2)).toEqual(['keeper:qa-2'])
 
-    saveLaneHeadOverrides('ws-alpha', { 'keeper:qa-1': { archetype: 'goal', cover: 'goal-campaign' } })
-    saveLaneHeadOverrides('ws-beta', { 'keeper:qa-1': { archetype: 'watch', cover: 'music-studio' } })
-    expect(loadLaneHeadOverrides('ws-alpha')).toEqual({ 'keeper:qa-1': { archetype: 'goal', cover: 'goal-campaign' } })
-    expect(loadLaneHeadOverrides('ws-beta')).toEqual({ 'keeper:qa-1': { archetype: 'watch', cover: 'music-studio' } })
+    const alphaPick = withLaneHeadPick({}, qa1, { archetype: 'goal', cover: 'goal-campaign' })
+    const betaPick = withLaneHeadPick({}, qa1, { archetype: 'watch', cover: 'music-studio' })
+    saveLaneHeadOverrides('ws-alpha', alphaPick)
+    saveLaneHeadOverrides('ws-beta', betaPick)
+    expect(loadLaneHeadOverrides('ws-alpha')).toEqual(alphaPick)
+    expect(loadLaneHeadOverrides('ws-beta')).toEqual(betaPick)
 
     // qa-2 has no pick on this device -> no kind and the automatic head, whatever patch names its team.
     const unpicked = resolveWorkflowLaneIdentity(qa2, { overrides: loadLaneHeadOverrides('ws-alpha') })
@@ -4618,7 +4622,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       {
         card: laneB,
         identity: resolveWorkflowLaneIdentity(laneB, {
-          overrides: { [laneAnchorKey(laneB)]: { cover: 'it-studio' } },
+          overrides: withLaneHeadPick({}, laneB, { cover: 'it-studio' }),
         }),
       },
     ]
@@ -5139,7 +5143,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
         await Promise.resolve()
       })
       const savedOverrides = loadLaneHeadOverrides(wsId)
-      expect(Object.values(savedOverrides).some((entry) => entry.cover === attUrl)).toBe(true)
+      expect(Object.values(savedOverrides).some((entry) => entry.cover?.value === attUrl)).toBe(true)
     } finally {
       wfContainer.remove()
     }

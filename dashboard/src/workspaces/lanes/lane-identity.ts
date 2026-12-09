@@ -567,6 +567,11 @@ function countPatchParticipants(patch: PatchbayPatch): number {
   return collectPatchGroupIds(patch).size + collectPatchKeeperNames(patch).size
 }
 
+/** A lane that is only waiting (`standby`) or idle (`dormant`): the list draws it under the quiet lanes. */
+export function isQuietLane(card: Pick<WorkflowLaneCard, 'flowPulse'>): boolean {
+  return card.flowPulse === 'standby' || card.flowPulse === 'dormant'
+}
+
 /**
  * 3-tier scale hierarchy for `Lanes -> 목록` workflow cards, read from what the lane is doing
  * and never from its kind:
@@ -580,9 +585,8 @@ export function classifyWorkflowLaneScaleTier(
   card: WorkflowLaneCard,
   focusedLaneId: string | null = null,
 ): LaneScaleTier {
-  const isQuietPulse = card.flowPulse === 'standby' || card.flowPulse === 'dormant'
   const allWaitingAvailable = card.keepers.every((k) => k.waitingUnavailable === null)
-  if (isQuietPulse && !card.hasBlocker && allWaitingAvailable && focusedLaneId !== card.id) {
+  if (isQuietLane(card) && !card.hasBlocker && allWaitingAvailable && focusedLaneId !== card.id) {
     return 'slim'
   }
   if (card.keepers.length >= 3 || card.groups.length >= 2) return 'flagship'

@@ -115,6 +115,7 @@ import {
   LANE_ARCHETYPES,
   LANE_TIER_LABELS,
   LANE_TOPIC_LABELS,
+  isQuietLane,
   loadLaneHeadOverrides,
   resolveWorkflowLaneIdentity,
   saveLaneHeadOverrides,
@@ -1686,14 +1687,23 @@ function WorkflowsTabBoard(
     )
   }, [resolvedAllLanes, autoShowingAll, lens, activeTeamFilter, archetypeFilter, searchQuery])
 
+  // The zones split lanes by what they do. Focus or an unreadable waiting queue only keeps a quiet lane's card open.
   const primaryLaneEntries = useMemo(
-    () => visibleLaneEntries.filter((entry) => entry.identity.tier !== 'slim'),
+    () => visibleLaneEntries.filter((entry) => !isQuietLane(entry.card)),
     [visibleLaneEntries],
   )
 
-  const compactLaneEntries = useMemo(
-    () => visibleLaneEntries.filter((entry) => entry.identity.tier === 'slim'),
+  const quietLaneEntries = useMemo(
+    () => visibleLaneEntries.filter((entry) => isQuietLane(entry.card)),
     [visibleLaneEntries],
+  )
+  const quietOpenEntries = useMemo(
+    () => quietLaneEntries.filter((entry) => entry.identity.tier !== 'slim'),
+    [quietLaneEntries],
+  )
+  const quietFoldedEntries = useMemo(
+    () => quietLaneEntries.filter((entry) => entry.identity.tier === 'slim'),
+    [quietLaneEntries],
   )
 
   const autoHeadAssignments = useMemo(
@@ -3409,7 +3419,7 @@ function WorkflowsTabBoard(
                     </div>
                   </section>
                 `}
-                ${compactLaneEntries.length > 0 && html`
+                ${quietLaneEntries.length > 0 && html`
                   <section
                     className="ln-zone ln-zone--compact"
                     data-testid="lanes-zone-compact"
@@ -3417,19 +3427,26 @@ function WorkflowsTabBoard(
                   >
                     <header className="ln-zone-head">
                       <span className="ln-zone-name">조용한 레인</span>
-                      <span className="ln-zone-count tnum">${compactLaneEntries.length}개 흐름</span>
+                      <span className="ln-zone-count tnum">${quietLaneEntries.length}개 흐름</span>
                     </header>
-                    <div className="ln-slim-table" role="region" aria-label="조용한 레인 표">
-                      <div className="ln-slim-table-head" aria-hidden="true">
-                        <span>대표 헤드 · 레인</span>
-                        <span>종류</span>
-                        <span>담당 · 대상</span>
-                        <span>주기 · 상태</span>
-                        <span>작업</span>
-                        <span>상세</span>
+                    ${quietOpenEntries.length > 0 && html`
+                      <div className="ln-zone-list">
+                        ${quietOpenEntries.map(renderPrimaryLaneCard)}
                       </div>
-                      ${compactLaneEntries.map(renderSlimLaneRow)}
-                    </div>
+                    `}
+                    ${quietFoldedEntries.length > 0 && html`
+                      <div className="ln-slim-table" role="region" aria-label="조용한 레인 표">
+                        <div className="ln-slim-table-head" aria-hidden="true">
+                          <span>대표 헤드 · 레인</span>
+                          <span>종류</span>
+                          <span>담당 · 대상</span>
+                          <span>주기 · 상태</span>
+                          <span>작업</span>
+                          <span>상세</span>
+                        </div>
+                        ${quietFoldedEntries.map(renderSlimLaneRow)}
+                      </div>
+                    `}
                   </section>
                 `}
               `}

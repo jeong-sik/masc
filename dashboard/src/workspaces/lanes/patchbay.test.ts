@@ -32,6 +32,7 @@ import {
   detectLaneCoverTheme,
   detectLaneTopicDomain,
   isPosterCoverSlug,
+  isQuietLane,
   isValidLaneCover,
   LANE_HEAD_OVERRIDES_STORAGE_KEY,
   laneAnchorKey,
@@ -3029,6 +3030,9 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       }),
     ).toBe('standard')
     expect(classifyWorkflowLaneScaleTier(staleBacklog, staleBacklog.id)).toBe('standard')
+    // Focus opens the card but the lane is still quiet, so it stays in the quiet zone.
+    expect(isQuietLane(staleBacklog)).toBe(true)
+    expect(isQuietLane({ ...staleBacklog, flowPulse: 'attention' })).toBe(false)
 
     // A moving multi-group lane is a flagship; quiet, it folds like any other lane.
     const multiTeam = makeLaneCardStub({

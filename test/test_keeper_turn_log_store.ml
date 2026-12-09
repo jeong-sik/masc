@@ -422,6 +422,37 @@ let test_large_chunks_decode_in_the_pool () =
     (Scan.decode_rows ~decode:(fun number line -> number, line) numbered)
 ;;
 
+(* A row over the in-place limit is a chunk of its own and one pool job, and
+   the chunk limit grows across windows rather than starting again: with
+   1,001-byte rows read 20 at a time, the first window decodes in place (16
+   rows, then 4) and the second, under a 64 KiB limit, is one chunk of 20
+   rows and one pool job. *)
+let test_oversize_rows_and_windows_in_the_pool () =
+  let big = String.make 20_000 'y' in
+  let big_path = rows_file [ big ] in
+  let lines = wide_rows ~count:40 ~width:1000 in
+  let windows_path = rows_file lines in
+  let all path ~rows_per_read =
+    match
+      Scan.fold_decoded path ~rows_per_read ~decode:(fun ~at:(_ : int) row -> row) ~init:[]
+        ~f:(fun acc row -> row :: acc)
+    with
+    | Ok acc -> List.rev acc
+    | Error error -> failf "scan: %s" (Scan.error_to_string error)
+  in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let before = pool_jobs_named "decode_chunk" in
+  check (list string) "the one large row" [ big ] (all big_path ~rows_per_read:8);
+  check int "a large first row is one pool job" 1 (pool_jobs_named "decode_chunk" - before);
+  let before = pool_jobs_named "decode_chunk" in
+  check (list string) "every row across both windows" lines (all windows_path ~rows_per_read:20);
+  check int "only the second window was a pool job" 1 (pool_jobs_named "decode_chunk" - before)
+;;
+
 let () =
   run "keeper_turn_log_store"
     [ ( "tail"
@@ -437,6 +468,8 @@ let () =
       , [ test_case "decoded rows keep their offsets" `Quick test_decoded_rows_keep_their_offsets
         ; test_case "a stop decodes one chunk" `Quick test_a_stop_decodes_one_chunk
         ; test_case "larger chunks decode in the pool" `Quick test_large_chunks_decode_in_the_pool
+        ; test_case "oversize rows and windows in the pool" `Quick
+            test_oversize_rows_and_windows_in_the_pool
         ] )
     ; ( "append"
       , [ test_case "two lines in one append" `Quick test_two_lines_in_one_append

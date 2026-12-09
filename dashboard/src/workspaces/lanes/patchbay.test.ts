@@ -2143,6 +2143,147 @@ describe('PatchbayRack DOM integration', () => {
     expect(nextFreePatchId('my-flow', ['my-flow', 'my-flow-1'])).toBe('my-flow-2')
   })
 
+  /* ── Keepers are put in a group from its card ───────────────────── */
+
+  const keeperMoves = (groupId: string) =>
+    container.querySelector<HTMLSelectElement>(`[data-testid="pb-group-keepers-${groupId}"]`)
+  const memberNames = (groupId: string) =>
+    [...container.querySelectorAll(`[data-testid="pb-mod-group-${groupId}"] .pb-member-name`)].map((el) => el.textContent)
+  const moveOptions = (groupId: string) =>
+    [...keeperMoves(groupId)!.querySelectorAll('optgroup')].map((og) => [
+      og.label,
+      [...og.querySelectorAll('option')].map((o) => `${o.textContent?.trim()}${o.disabled ? ' [off]' : ''}`),
+    ])
+  const chooseMove = async (groupId: string, value: string) => {
+    await act(async () => {
+      fireEvent.change(keeperMoves(groupId)!, { target: { value } })
+    })
+  }
+  /** `spare` has a profile and no group; `acct` is a Keeper the workspace lists without a profile. */
+  const mountWithSpareKeepers = async (
+    transport: PatchbayTransport,
+    options: { readonly isAdmin?: boolean; readonly moreGroups?: PatchbaySnapshot['groups'] } = {},
+  ) => {
+    const base = makeFixtureSnapshot()
+    const snapshot: PatchbaySnapshot = {
+      ...base,
+      groups: [...base.groups, ...(options.moreGroups ?? [])],
+      configuredKeeperNames: ['b-1', 'b-2', 'r-1', 'r-2', 'spare'],
+    }
+    await act(async () => {
+      render(
+        h(PatchbayRack, {
+          isAdmin: options.isAdmin ?? true,
+          canWrite: true,
+          initialSnapshot: snapshot,
+          transport,
+          keeperNames: ['acct'],
+        }),
+        { container },
+      )
+    })
+  }
+
+  it('lists who can join a group and who can leave it, and says why a Keeper cannot join', async () => {
+    await mountWithSpareKeepers(makeMockTransport([]))
+    expect(moveOptions('builders')).toEqual([
+      ['이 그룹에 넣기', [
+        'acct · 설정 파일이 없어 그룹에 넣을 수 없음 [off]',
+        'r-1 (지금 reviewers)',
+        'r-2 (지금 reviewers)',
+        'spare',
+      ]],
+      ['이 그룹에서 빼기', ['b-1', 'b-2']],
+    ])
+  })
+
+  it('puts a Keeper in a group, moves one from another group, and takes one out', async () => {
+    const assigned: Array<{ keeperName: string; groupId: string | null }> = []
+    await mountWithSpareKeepers(makeMockTransport([], assigned))
+
+    await chooseMove('builders', 'join:spare')
+    await waitFor(() => {
+      expect(memberNames('builders')).toEqual(['b-1', 'b-2', 'spare'])
+    })
+    // A Keeper is in one group: joining here leaves the other.
+    await chooseMove('builders', 'join:r-1')
+    await waitFor(() => {
+      expect(memberNames('builders')).toEqual(['b-1', 'b-2', 'spare', 'r-1'])
+    })
+    expect(memberNames('reviewers')).toEqual(['r-2'])
+
+    await chooseMove('builders', 'leave:b-1')
+    await waitFor(() => {
+      expect(memberNames('builders')).toEqual(['b-2', 'spare', 'r-1'])
+    })
+    expect(assigned).toEqual([
+      { keeperName: 'spare', groupId: 'builders' },
+      { keeperName: 'r-1', groupId: 'builders' },
+      { keeperName: 'b-1', groupId: null },
+    ])
+    // The list is an action menu: it shows no choice as taken.
+    expect(keeperMoves('builders')!.value).toBe('')
+  })
+
+  it('leaves the group as it is when the server refuses the move, and does not send a blocked one', async () => {
+    const base = makeMockTransport([])
+    const setKeeperGroup = vi.fn(async () =>
+      ok({ kind: 'keeper_not_found' as const, reason: '키퍼를 찾을 수 없습니다: spare' }))
+    await mountWithSpareKeepers({ ...base, setKeeperGroup })
+
+    await chooseMove('builders', 'join:spare')
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain('spare')
+    })
+    expect(memberNames('builders')).toEqual(['b-1', 'b-2'])
+
+    await chooseMove('builders', 'join:acct')
+    expect(setKeeperGroup).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers the member list to admins only, and not on a preset preview', async () => {
+    await mountWithSpareKeepers(makeMockTransport([]), { isAdmin: false })
+    expect(keeperMoves('builders')).toBeNull()
+
+    await act(async () => {
+      render(null, { container })
+    })
+    // `app-builders` is stored, and the preset below previews a group with the same id.
+    await mountWithSpareKeepers(makeMockTransport([]), {
+      moreGroups: [{
+        id: 'app-builders',
+        name: 'App Builders Live',
+        description: '',
+        instructions: '',
+        goals: [],
+        members: [],
+        inboxDepth: 0,
+        inboxItems: [],
+      }],
+    })
+    expect(keeperMoves('builders')).not.toBeNull()
+    expect(keeperMoves('app-builders')).not.toBeNull()
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-it-studio"]') as HTMLButtonElement)
+    })
+    // The preview is a sandbox: even the card of the stored group takes no members there.
+    expect(container.querySelector('[data-testid="pb-mod-group-app-builders"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid^="pb-group-keepers-"]')).toBeNull()
+
+    // The role sheet of the preset does not let a Keeper without a profile be picked either.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    const blockedPick = container.querySelector<HTMLButtonElement>('[data-testid^="pb-pick-"][data-testid$="-acct"]')
+    const openPick = container.querySelector<HTMLButtonElement>('[data-testid^="pb-pick-"][data-testid$="-spare"]')
+    expect(blockedPick?.disabled).toBe(true)
+    expect(blockedPick?.textContent).toContain('설정 파일이 없어')
+    expect(openPick?.disabled).toBe(false)
+  })
+
   /* ── An unsaved patch outlives the rack ─────────────────────────── */
 
   const leaveRack = async () => {

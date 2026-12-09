@@ -1680,6 +1680,20 @@
 
 /* ── Voice Member List & Footer (Row 2 Teams) ───────────────────────── */
 
+/* The 「Keeper 넣기·빼기」 list in a group card's head. */
+.pb-member-move {
+  min-width: 0;
+  max-width: 112px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--pb-muted);
+}
+
+.pb-member-move:hover:not(:disabled),
+.pb-member-move:focus-visible {
+  color: var(--pb-ink);
+}
+
 .pb-member-list {
   display: flex;
   flex-wrap: wrap;

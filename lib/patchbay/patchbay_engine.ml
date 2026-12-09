@@ -125,8 +125,9 @@ type state = {
   group_rr_cursor : int Group_map.t;
   group_inboxes : group_inbox_item list Group_map.t;
   group_woken : Patchbay_first_class.payload_ref list Group_map.t;
-      (** Per group, what its members were woken for since the group's last
-          all_idle: one pointer per kind and id, latest revision last. *)
+      (** Per group, the Tasks and Goals its members were woken for since the
+          group's last all_idle: one pointer per kind and id, latest
+          revision last. *)
 }
 
 let empty_state =
@@ -154,17 +155,19 @@ let add_woken_refs held (refs : Patchbay_first_class.payload_ref list) =
       @ [ r ])
     held refs
 
+(* A group remembers the work its members were woken for: the Tasks and
+   Goals, not the verdicts or posts that pointed at them. *)
 let note_group_woken st ~group_id (env : Patchbay_signal.trigger_envelope) =
-  match env.refs with
+  match Patchbay_signal.work_refs env.refs with
   | [] -> st
-  | _ :: _ ->
+  | _ :: _ as work ->
       let held =
         Option.value (Group_map.find_opt group_id st.group_woken) ~default:[]
       in
       {
         st with
         group_woken =
-          Group_map.add group_id (add_woken_refs held env.refs) st.group_woken;
+          Group_map.add group_id (add_woken_refs held work) st.group_woken;
       }
 
 let find_join_slots ~patches ~patch_id ~utility_id =

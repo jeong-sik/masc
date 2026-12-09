@@ -446,6 +446,18 @@ let all_idle_group (env : trigger_envelope) =
   | Quorum_settled ->
       None
 
+let work_refs (refs : FC.payload_ref list) =
+  List.filter
+    (fun (r : FC.payload_ref) ->
+      match r.kind with
+      | FC.Task_ref | FC.Goal_ref -> true
+      | FC.Verification_ref | FC.Artifact_ref | FC.Addon_output_ref
+      | FC.Board_post_ref | FC.Turn_receipt_ref | FC.Fusion_run_ref
+      | FC.Schedule_occurrence_ref | FC.Connector_message_ref
+      | FC.Candle_event_ref ->
+          false)
+    refs
+
 let envelope_revision_digest (env : trigger_envelope) =
   let parts =
     env.refs

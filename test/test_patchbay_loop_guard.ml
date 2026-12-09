@@ -793,8 +793,8 @@ wake = "now"
   Alcotest.check names "a member's progress wakes lead again" [ "lead" ] (woke fx3)
 
 (* The judge woken by a panel's all_idle learns which Tasks the panel was
-   woken for: the group keeps each Task once, at the latest revision, and
-   starts the next round empty. *)
+   woken for: the group keeps each Task once, at the latest revision, keeps
+   no verdict or other pointer, and starts the next round empty. *)
 let test_all_idle_carries_what_the_members_were_woken_for () =
   let panel = slug "panel" in
   let roster status : Patchbay_engine.group_roster list =
@@ -901,13 +901,8 @@ wake = "now"
   let st6, fx6 = idle st5 (all_idle 1) in
   Alcotest.check names "all_idle wakes the judge" [ "judge" ] (woke fx6);
   Alcotest.check names
-    "the judge reads each Task once, the latest revision last"
-    [
-      "task:task-2@ev-2";
-      "task:task-1@ev-3";
-      "task:task-3@v-ev-4";
-      "verification:v-ev-4@approved";
-    ]
+    "the judge reads each Task once, the latest revision last, and no verdict"
+    [ "task:task-2@ev-2"; "task:task-1@ev-3"; "task:task-3@v-ev-4" ]
     (task_pointers fx6);
   let st7 = counted (started world st6 "judge") ~keeper:"p2" ~task:"task-2" ~content:"note" in
   let _, fx7 = idle st7 (all_idle 2) in

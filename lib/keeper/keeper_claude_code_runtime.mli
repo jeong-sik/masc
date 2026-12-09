@@ -17,13 +17,6 @@ module For_testing : sig
     observe:(official_turn:int -> identity:Runtime_native_tools.action_identity ->
       tool_name:string -> unit) ->
     Runtime_claude_code.stream_event -> unit
-  val bounded_probe_config
-    :  fallback_timeout_s:float
-    -> Runtime_claude_code.config
-    -> Runtime_claude_code.config
-  (** Keep an explicit turn bound unchanged and give an unbounded turn config a
-      finite login-probe fallback. *)
-
   val host_stop_turn_identity : session_id:string -> turn_count:int -> string
   (** Deterministic durable identity used when a dynamic-tool host stop arrives
       before Claude emits its terminal result-frame turn id. *)
@@ -107,7 +100,6 @@ val run :
   (* The selected runtime's declared window, passed on start and resume
      alike ({!Runtime_claude_code.config}). *)
   configured_reasoning_effort:Llm_provider.Reasoning_effort.t option ->
-  turn_timeout_s:float option ->
   keeper_name:string ->
   ?keeper_turn_id:int ->
   pre_tool_rejects:Keeper_official_client_host.rejected_tool_call list ref ->
@@ -189,12 +181,11 @@ val run :
     follows what was observed: an [Effect_possible] handler entered, response
     text delivered, or a built-in the grant does not name.
 
-    [configured_reasoning_effort] and [turn_timeout_s] come from the selected
-    runtime snapshot, without re-resolving its ID. Absent effort leaves the
-    request unset; [Some None_] explicitly requests disabled thinking. Hooks
-    can replace or clear effort before the existing model/CLI admission.
-    An absent timeout keeps [config.timeout_s]; zero removes the model-idle
-    bound. The separate admission timeout remains [config.timeout_s].
+    [configured_reasoning_effort] comes from the selected runtime snapshot,
+    without re-resolving its ID. Absent effort leaves the request unset;
+    [Some None_] explicitly requests disabled thinking. Hooks can replace or
+    clear effort before the existing model/CLI admission. [config.timeout_s]
+    bounds admission; after admission the turn has no window.
 
     [on_model_input_window_observation] receives how much of the offered
     history this turn actually carried. The Agent Core path reports the same

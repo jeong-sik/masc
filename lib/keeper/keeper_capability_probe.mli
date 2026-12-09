@@ -199,10 +199,10 @@ val probe_official_client_invocation
     answer it by spawning their vendor client rather than by an HTTP
     completion.
 
-    The runtime is selected once for the call. Its model idle declaration and
-    reasoning intent remain selected across catalog reloads or removal during
-    the probe. An absent idle declaration keeps the captured execution default;
-    nonpositive declarations are unbounded. Native admission remains separate.
+    The runtime is selected once for the call. Its reasoning intent remains
+    selected across catalog reloads or removal during the probe. Admission is
+    bounded by the execution's [timeout_s], and the whole call by the probe's
+    own bound: an answer that does not come within it is [Provider_rejected].
 
     Writes nothing under a keeper. The durable session those lanes own is a
     {i keeper-layer} construct: [Keeper_*_runtime] reads the previous

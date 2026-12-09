@@ -73,6 +73,7 @@ type 'a publication =
 type declaration_error =
   | Invalid_keeper_name of string
   | Invalid_declaration of Keeper_types_profile.keeper_toml_load_error
+  | Invalid_group of Keeper_group_config.stored_group_error
   | Configuration_error of error
 
 val declaration_error_to_string : declaration_error -> string
@@ -141,7 +142,10 @@ val commit_declaration :
   ('a receipt, declaration_error) result
 (** Create or replace the complete declaration at the receiver's resolved
     Keeper path, preserving [content] byte for byte. Validate its schema,
-    instructions and filename/name agreement before staging any write.
+    instructions, filename/name agreement and group before staging any write:
+    a [keeper.group] the content declares has to name a group file that exists
+    and reads ([Keeper_group_config.resolve_stored_group]), and one that does
+    not is refused as [Invalid_group].
     This validation does not establish receiver asset or runtime readiness.
 
     Compare both the manifest and Runtime source/assignment revisions under

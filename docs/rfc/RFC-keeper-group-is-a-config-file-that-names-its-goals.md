@@ -216,18 +216,18 @@ goals = ["goal-0193...", "goal-0194..."]
 | 정의 | 그룹 파일 하나(`groups/<id>.toml`)가 그룹 하나다 | D1 |
 | 소속 | Keeper 설정의 `group = "<id>"` 한 줄이 정한다. Keeper 하나는 그룹 하나 이하다 | D2 |
 | 이름 | 「그룹」(영어 `group`)만 쓴다. 「팀」(team)은 쓰지 않는다 | 코드, 화면, 문서 |
-| 판정 | 소속은 `Keeper_group_config.resolve_membership` 하나로 판정한다 | D2, D3 |
-| 저장 | 저장된 `keeper.group` 은 그룹 파일이 있는 id 다. Keeper 탭은 그룹 파일이 없으면 먼저 그룹을 만든다 | D2 |
+| 판정 | 소속은 `Keeper_group_config.resolve_membership` 하나로 읽고, 저장은 같은 모듈의 `resolve_stored_group` 하나로 판정한다 | D2, D3 |
+| 저장 | 저장된 `keeper.group` 은 그룹 파일이 있는 id 다. `keeper.group` 을 쓰는 서버 길 네(`masc_keeper_up` 과 대시보드 Keeper 만들기·고치기, 설정 PATCH, 선언 통째 가져오기, `setKeeperGroup`)이 모두 `resolve_stored_group` 으로 거절한다. 호출이 group 을 쓰지 않으면 파일에 이미 있는 값을 건드리지 않는다. Keeper 탭은 그룹 파일이 없으면 먼저 그룹을 만든다 | D2 |
 | 패치베이 | 그룹은 `group:<id>` 모듈다. 그룹 파일과 Keeper 의 `group` 이 둘 다 있어야 구성원이다 | 케이블 RFC §5 |
 
 ### 8.3 바꾸지 않는 것
 
-- 식별자는 그대로다. 그룹 id 와 프리셋 id (`incident-team` 처럼 `team` 이 들어간 것 포함), 내부 변수 이름은 동작에 영향이 없고, 이미 저장된 패치가 그 id 를 참조한다.
+- 이름은 코드 식별자와 예제 id 까지 같다. Keeper 소속을 뜻하는 `team` 이 들어간 내부 이름은 `group` 으로 바꾸고, 프리셋과 따라해보기가 만드는 예제 그룹은 `incident-group`·`release-group` 이다. 운영 데이터는 바꾸지 않는다. 이미 저장된 패치와 그룹 파일의 id, 그룹 이름은 그대로 읽힌다.
 - 저장된 그룹의 이름은 운영자 데이터다. 이 결정은 이름을 거슬러 고치지 않는다.
 - 헌법의 목표 시나리오 「Keeper 가 팀을 이뤄 해내야 하는 케이스」는 그대로다. 거기서 팀을 이룬다는 것은 그룹을 이루는 뜻이다.
 
 ### 8.4 확인 방법
 
-- 이름: 대시보드 소스와 안내 문에서 Keeper 소속을 뜻하는 「팀」이 0건이다. 일반 명사로 쓴 곳(헌법 시나리오 인용, Telegram 용례)은 뺀다.
-- 저장: Keeper 탭에서 그룹 파일 없는 id 를 적으면 `groups/<id>.toml` 이 생기고 Keeper 의 `group` 이 그 id 다.
+- 이름: 대시보드 소스, 패치베이 서버 코드, 예제 패치와 안내 문에서 Keeper 소속을 뜻하는 「팀」과 `team` 식별자가 0건이다. 다른 뜻(Slack `team_id`, 런타임 이름)과 일반 명사로 쓴 곳(헌법 시나리오 인용, Telegram 용례)은 뺀다.
+- 저장: 서버 길 네 모두에서 그룹 파일 없는 id, id 가 아닌 글자, 읽을 수 없는 그룹 파일은 거절된다(시험 `test_keeper_turn_up_args`, `test_keeper_declaration_import`, `test_server_tui_v2_api`). 호출이 group 을 쓰지 않으면 거절하지 않는다. Keeper 탭에서 그룹 파일 없는 id 를 적으면 `groups/<id>.toml` 이 생기고 Keeper 의 `group` 이 그 id 다.
 - 패치베이: 운영 그룹 목록에 구성원이 보이고 설정 오류에 `MISSING_GROUP` 이 없다.

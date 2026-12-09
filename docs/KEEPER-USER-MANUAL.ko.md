@@ -53,7 +53,7 @@ MASC는 출처가 유효한 이전 모델의 이력을 임시로 복원한 뒤, 
 
 ```toml
 [keeper]
-group = "platform"          # 선택적 그룹 이름
+group = "platform"          # 선택 항목. `groups/platform.toml` 이 있어야 한다
 activation_mode = "autonomous"
 sandbox_profile = "docker"
 mention_targets = ["reviewer", "리뷰어"]
@@ -75,7 +75,7 @@ instructions = """
 | `activation_mode` | — | `manual`: 운영자가 켜기 전에는 꺼져 있습니다. `on_demand`: 서버와 함께 켜지고 메시지·멘션·board 글·예약 같은 이벤트가 올 때만 일합니다. `autonomous`: 서버와 함께 켜지고 스스로도 일합니다 |
 | `instructions` | 11/11 | Keeper 의 프롬프트 전부. 비면 거부됩니다 |
 | `sandbox_profile` | 11/11 | `docker`, `microvm`, `remote_ssh` 중 하나. Keeper 는 그 안에서 돌거나 아예 돌지 않습니다 |
-| `group` | — | Pulse·Keepers·Runtime 화면에 표시할 그룹 이름. 생략하면 그룹에 속하지 않습니다. |
+| `group` | — | Pulse·Keepers·Runtime 화면이 Keeper 를 묶는 데 쓰는 그룹 id. `config/groups/<id>.toml` 의 파일 이름이고, 그 파일이 있어야 한다. 비우거나 생략하면 그룹에 속하지 않습니다. |
 | `mention_targets` | 7/11 | 보드에서 이 Keeper 를 부르는 이름들 |
 | `network_mode` | 6/11 | 샌드박스에서 네트워크가 닿는 범위 |
 | `name` | 5/11 | 파일 이름과 표시 이름이 다를 때 |
@@ -406,26 +406,34 @@ mention_targets = ["reviewer, 리뷰어"]     # 아무도 안 칠 이름 한 개
 그 결과를 거부하는 곳도 없습니다. 그래서 잘못 쓰면 **아무 멘션도 안 닿는 채로
 조용히 지나갑니다.** 이건 자기 설정에서 한 번 다시 읽어 볼 값입니다.
 
-### `group` 은 화면 분류용 라벨이며 보드 라우팅이 아닙니다
+### `group` 은 그룹 id 이며 보드 라우팅이 아닙니다
 
 ```toml
 [keeper]
-group = "platform"   # 선택 항목. 생략하거나 비우면 그룹 없음
+group = "platform"   # 선택 항목. `groups/platform.toml` 이 있어야 한다. 비우면 그룹 없음
 ```
 
 `keeper.group` 은 `.masc/config/keepers/<name>.toml` 의 `[keeper]` 에 두는
-문자열입니다. 서버는 앞뒤 공백을 제거하고, 값이 없거나 공백뿐이면 `null` 을
-보냅니다. 이름이 있는 그룹은 알파벳순으로 정렬되고 그룹이 없는 Keeper 는
-마지막에 표시됩니다. TUI 플릿 목록에서는 그룹이 없는 Keeper 를 공통 이름
-접두어나 `Other` 로 표시합니다.
+그룹 id 입니다. 그룹 하나는 `.masc/config/groups/<id>.toml` 파일 하나이고, id 는
+파일 이름입니다. 서버는 그룹 파일이 있는 id 만 저장합니다. 파일이 없는 id 를
+저장하려 하면 `group 'platform' has no group file; create the group first`
+로 거절합니다. 그러니 먼저 그룹 파일을 만드세요. 대시보드 **Lanes → 패치베이**의
+그룹 편집이 파일을 쓰고, TOML 을 직접 써도 됩니다.
+
+서버는 앞뒤 공백을 제거하고, 값이 없거나 공백뿐이면 `null` 을 보냅니다. 이름이
+있는 그룹은 알파벳순으로 정렬되고 그룹이 없는 Keeper 는 마지막에 표시됩니다.
+TUI 플릿 목록에서는 그룹이 없는 Keeper 를 공통 이름 접두어나 `Other` 로
+표시합니다.
 
 **펄스(Pulse)**, **키퍼(Keepers, `회사별` 모드)**, **런타임 → 효율·지출** 화면이
 `keeper.group` 으로 Keeper 를 묶고 활동·지출을 집계합니다. 기존 Keeper 는
 `.masc/config/keepers/<name>.toml` 파일(또는 `target=keeper:<name>` 의
 `POST /api/v1/config/patch`, `next_turn` 반영 범위), 대시보드 Keeper 설정 패널의
-**소속 조직**, 또는 TUI **4 키퍼 → 상세 → 설정**(스키마 필드 `keeper.group`)에서 수정하고,
+`keeper.group` 필드, 또는 TUI **4 키퍼 → 상세 → 설정**(같은 스키마 필드)에서 수정하고,
 상세 요약 행에서는 읽기 전용으로만 확인할 수 있으며, 새 Keeper 를 만들 때는
-**4 키퍼**(또는 설정 `,` 의 `4 키퍼 · 회사` 탭)에서 `n` 생성 폼에 바로 지정할 수 있습니다.
+**4 키퍼**(또는 설정 `,` 의 `4 키퍼 · 회사` 탭)에서 `n` 생성 폼에 바로 지정할 수
+있습니다. 어디서 지정하든 그룹 파일이 있는 id 만 저장됩니다. TUI 에는 그룹 파일을
+만드는 화면이 없으니 먼저 파일을 만들어야 합니다.
 
 `keeper.group` 은 보드 멘션 라우팅(`mention_targets`)이나 수신자 없는 글의 관심 주제
 탐색(`board_interests`)과 완전히 별개이며 권한에도 영향을 주지 않습니다. 멘션 주소는

@@ -2070,7 +2070,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ~default_json:`Null
       ~reload:Next_turn
       ~secret:false
-      ~description:"Optional deployment-neutral group label for dashboard grouping"
+      ~description:"Group id: the file name of groups/<id>.toml in the config directory. The group file has to exist; blank removes the Keeper from its group"
       ()
   ; field
       ~cat:Cat_keepers_autonomy
@@ -2600,7 +2600,28 @@ let reload_scope_for_ops ?known_provider_ids ~target ops =
     ops
 ;;
 
-let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path =
+(* Whether a patch writes [keeper.group]. A create writes the whole file. A
+   patch on an existing Keeper writes it only when it carries a [keeper.group]
+   op; a group the patch leaves in place was not stored by this call, and the
+   Patchbay view reports it when it names no group file. The writer resolves
+   [table] with [Toml_line_editor.key_path_of_line], which reads a quoted
+   segment ("keeper", 'keeper') as the table the bare spelling names, so the
+   predicate resolves it the same way. *)
+let patch_stores_group ~target file_ops =
+  match target with
+  | Target_runtime -> false
+  | Target_keeper_create -> true
+  | Target_keeper _ ->
+      List.exists
+        (function
+          | Op_set { table; key = "group"; _ } ->
+              Toml_line_editor.key_path_of_line (table ^ " = true") = Some [ "keeper" ]
+          | Op_set _ | Op_remove _ -> false)
+        file_ops
+;;
+
+let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
+    ~config_root ~stores_group =
   (* Step 1: Parse TOML 1.0 syntax strictly with Otoml *)
   match Otoml.Parser.from_string after_text with
   | exception Otoml.Parse_error (_, msg) ->
@@ -2686,15 +2707,38 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
               (match Keeper_types_profile.profile_defaults_of_toml doc with
                | Error msg -> Error ("keeper profile validation failed: " ^ msg)
                | Ok defaults ->
-                 let unknown_deny =
-                   Keeper_types_profile.unknown_deny_tools defaults.tool_deny
+                 (* A [keeper.group] this patch stores has to name a group
+                    file that exists and reads, like one stored by any other
+                    Keeper write. *)
+                 let group_check =
+                   if not stores_group then
+                     Ok ()
+                   else
+                     match defaults.group with
+                     | None -> Ok ()
+                     | Some group -> (
+                         match
+                           Keeper_group_config.resolve_stored_group ~config_root group
+                         with
+                         | Ok _ -> Ok ()
+                         | Error error ->
+                             Error
+                               ( "keeper.group: "
+                               ^ Keeper_group_config.stored_group_error_to_string
+                                   error ))
                  in
-                 if unknown_deny <> []
-                 then
-                   Error
-                     ("unknown keeper.tools.deny tools: "
-                      ^ String.concat ", " unknown_deny)
-                 else Ok []))))
+                 (match group_check with
+                  | Error _ as error -> error
+                  | Ok () ->
+                    let unknown_deny =
+                      Keeper_types_profile.unknown_deny_tools defaults.tool_deny
+                    in
+                    if unknown_deny <> []
+                    then
+                      Error
+                        ("unknown keeper.tools.deny tools: "
+                         ^ String.concat ", " unknown_deny)
+                    else Ok [])))))
 ;;
 
 let snapshots_dir_for_base_path ~base_path =
@@ -2955,6 +2999,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~body_str () =
                        ~expected_keeper_name
                        ~after_text
                        ~target_path
+                       ~config_root:
+                         (Config_dir_resolver.config_root_path_for_base_path
+                            ~base_path)
+                       ~stores_group:(patch_stores_group ~target file_ops)
                  in
                  Ok (after_text, warnings, runtime_assign_preview)
                in

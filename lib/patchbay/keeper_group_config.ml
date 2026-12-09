@@ -335,6 +335,33 @@ let load_membership ~config_root ~raw_group =
       | Error err -> Hashtbl.replace groups id (Error err)));
   resolve_membership ~groups ~raw_group
 
+(* [resolve_membership] judges a [keeper.group] the file already holds. A
+   write that stores one judges the text it is about to store here: Patchbay
+   delivers a group's cables through the group file, so an id that names no
+   readable file is a membership that never fires. *)
+type stored_group_error =
+  | Not_a_group_id of string
+  | No_group_file of FC.slug
+  | Unreadable_group_file of FC.slug * read_error
+
+let stored_group_error_to_string = function
+  | Not_a_group_id reason -> reason
+  | No_group_file id ->
+      Printf.sprintf "group '%s' has no group file; create the group first"
+        (FC.slug_to_string id)
+  | Unreadable_group_file (id, err) ->
+      Printf.sprintf "group '%s' cannot be read: %s" (FC.slug_to_string id)
+        (read_error_to_string err)
+
+let resolve_stored_group ~config_root raw =
+  match FC.validate_slug raw with
+  | Error reason -> Error (Not_a_group_id reason)
+  | Ok id -> (
+      match load_one ~config_root ~id with
+      | Ok (Some _) -> Ok id
+      | Ok None -> Error (No_group_file id)
+      | Error err -> Error (Unreadable_group_file (id, err)))
+
 type directory_scan = {
   groups : (FC.slug * (t, read_error) result) list;
   invalid_files : (string * string) list;

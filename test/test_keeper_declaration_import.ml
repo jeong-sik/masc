@@ -182,6 +182,48 @@ let test_invalid_source_writes_nothing () = with_receiver (fun config ->
     (Sys.file_exists (manifest config "alpha"));
   Alcotest.(check bool) "no recovery journal staged" false (Sys.file_exists (journal config)))
 
+(* A declaration is the whole file the commit stores, so a group it declares
+   is a group the commit stores. One with no group file, or a text that is no
+   id, is refused before the journal is staged; the same declaration is
+   committed once the group file exists. *)
+let test_a_group_with_no_group_file_writes_nothing () = with_receiver (fun config ->
+  let expected_revision = observe config "alpha" in
+  let published = ref false in
+  let publish _ _ = published := true in
+  let declaring group =
+    Printf.sprintf "[keeper]\ninstructions = \"valid\"\ngroup = %S\n" group
+  in
+  let commit_refused content =
+    match
+      P.commit_declaration ~config ~keeper_name:"alpha" ~expected_revision ~content
+        ~publish ()
+    with
+    | Error (P.Invalid_group error) -> P.declaration_error_to_string (P.Invalid_group error)
+    | Error error -> Alcotest.fail (P.declaration_error_to_string error)
+    | Ok _ -> Alcotest.fail "a declaration naming an unreadable group was committed"
+  in
+  Alcotest.(check string) "a group with no group file is refused"
+    "group 'ghost' has no group file; create the group first"
+    (commit_refused (declaring "ghost"));
+  ignore (commit_refused (declaring "Reviewers") : string);
+  Alcotest.(check bool) "no invalid candidate published" false !published;
+  Alcotest.(check bool) "no declaration created" false
+    (Sys.file_exists (manifest config "alpha"));
+  Alcotest.(check bool) "no recovery journal staged" false (Sys.file_exists (journal config));
+  let groups_dir =
+    Filename.concat
+      (Config_dir_resolver.config_root_path_for_base_path
+         ~base_path:config.Masc.Workspace.base_path)
+      "groups"
+  in
+  Fs_compat.mkdir_p groups_dir;
+  write (Filename.concat groups_dir "reviewers.toml") "[group]\nname = \"Reviewers\"\n";
+  ignore (commit ~config ~keeper_name:"alpha" ~expected_revision
+      ~content:(declaring "reviewers") ~publish : unit);
+  Alcotest.(check (option string)) "the declaration keeps its group" (Some "reviewers")
+    (load config "alpha").group;
+  Alcotest.(check bool) "the candidate is published" true !published)
+
 let test_later_owner_refusal_retains_committed_source () = with_receiver (fun config ->
   let expected_revision = observe config "alpha" in
   let result, revision = commit ~config ~keeper_name:"alpha" ~expected_revision
@@ -200,5 +242,7 @@ let () = Alcotest.run "Keeper declaration import"
       Alcotest.test_case "replace without resuming or rerouting" `Quick test_replace_preserves_receiver_runtime_and_pause;
       Alcotest.test_case "reject stale manifest and Runtime revisions" `Quick test_stale_source_refuses_without_publication;
       Alcotest.test_case "refuse invalid declaration before effects" `Quick test_invalid_source_writes_nothing;
+      Alcotest.test_case "refuse a group with no group file before effects" `Quick
+        test_a_group_with_no_group_file_writes_nothing;
       Alcotest.test_case "retain commit after owner refusal" `Quick test_later_owner_refusal_retains_committed_source
     ] ]

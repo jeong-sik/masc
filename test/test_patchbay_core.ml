@@ -212,6 +212,45 @@ let test_group_membership_loaded_for_one_keeper () =
             (Patchbay_first_class.slug_to_string gid)
       | _ -> Alcotest.fail "expected Unreadable_group with Invalid_toml")
 
+(* Every write that stores a [keeper.group] goes through
+   [resolve_stored_group], so what it admits is exactly what
+   [resolve_membership] later reads as a member. *)
+let test_stored_group_resolves_only_to_a_group_file () =
+  with_temp_dir (fun config_root ->
+      let reviewers = must_id "reviewers" in
+      let group : Keeper_group_config.t =
+        { id = reviewers; name = "Reviewers"; description = ""; instructions = ""; goals = [] }
+      in
+      (match Keeper_group_config.save_atomic ~config_root group with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "save_atomic failed: %s" msg);
+      (match Keeper_group_config.resolve_stored_group ~config_root "reviewers" with
+      | Ok gid ->
+          Alcotest.(check bool) "resolved id is the group file's id" true
+            (Patchbay_first_class.equal_slug gid reviewers)
+      | Error error ->
+          Alcotest.failf "a group with a group file was refused: %s"
+            (Keeper_group_config.stored_group_error_to_string error));
+      (match Keeper_group_config.resolve_stored_group ~config_root "ghost" with
+      | Error (Keeper_group_config.No_group_file gid) ->
+          Alcotest.(check bool) "missing id is the stored text" true
+            (Patchbay_first_class.equal_slug gid (must_id "ghost"))
+      | _ -> Alcotest.fail "expected No_group_file");
+      (match Keeper_group_config.resolve_stored_group ~config_root "Reviewers" with
+      | Error (Keeper_group_config.Not_a_group_id _) -> ()
+      | _ -> Alcotest.fail "expected Not_a_group_id");
+      let broken_path =
+        Filename.concat (Keeper_group_config.groups_dir ~config_root) "broken.toml"
+      in
+      (match Fs_compat.save_file_atomic broken_path "[group\nname = \"broken\"" with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "write broken fixture failed: %s" msg);
+      match Keeper_group_config.resolve_stored_group ~config_root "broken" with
+      | Error
+          ( Keeper_group_config.Unreadable_group_file
+              (_, Keeper_group_config.Invalid_toml _) ) -> ()
+      | _ -> Alcotest.fail "expected Unreadable_group_file")
+
 let test_group_store_and_delete_guard () =
   with_temp_dir (fun config_root ->
       let id = must_id "reviewers" in
@@ -4051,6 +4090,8 @@ let () =
             test_group_membership_resolution;
           Alcotest.test_case "membership loaded for one keeper" `Quick
             test_group_membership_loaded_for_one_keeper;
+          Alcotest.test_case "stored group resolves to a group file" `Quick
+            test_stored_group_resolves_only_to_a_group_file;
           Alcotest.test_case "store and delete guard" `Quick
             test_group_store_and_delete_guard;
         ] );

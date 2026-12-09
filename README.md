@@ -394,15 +394,16 @@ One Keeper's instructions and operational settings live in
 sandbox before you start it. Additional Keepers can have their own roles,
 Board interests, schedules and model assignments.
 
-To grow the team, use `masc keeper-create --help` for the creation options.
+To add Keepers, use `masc keeper-create --help` for the creation options.
 Give each Keeper a concrete role in `instructions`, choose its sandbox and
 network access, and assign a model or lane in `runtime.toml`. Creating a Keeper
 starts it immediately; using an existing name reconfigures that Keeper.
 `manual` activation requires an explicit start, while `autonomous` enables
-periodic turns. Optional `group` under `[keeper]` sets a deployment-neutral
-group label for **Pulse**, **Keepers**, and **Runtime** spend views (defaults to
-`"ungrouped"` when omitted or blank); it is display grouping only and stays
-separate from Board routing. Board mentions use `mention_targets`;
+periodic turns. Optional `group` under `[keeper]` is the id of a group file
+(`config/groups/<id>.toml`); **Pulse**, **Keepers**, and **Runtime** spend
+views group Keepers by it, and a Keeper without it is ungrouped. The server
+saves the id only when that group file exists. It stays separate from Board
+routing. Board mentions use `mention_targets`;
 `board_interests` routes unaddressed posts for relevance judgement. An empty
 interest list still allows explicit mentions and replies in threads the Keeper
 has joined.

@@ -57,6 +57,21 @@ val load_membership : config_root:string -> raw_group:string option -> membershi
     [keeper.group] names. A file that does not exist is [Missing_group]; one
     that cannot be read or parsed is [Unreadable_group]. *)
 
+type stored_group_error =
+  | Not_a_group_id of string
+  | No_group_file of Patchbay_first_class.slug
+  | Unreadable_group_file of Patchbay_first_class.slug * read_error
+
+val stored_group_error_to_string : stored_group_error -> string
+
+val resolve_stored_group :
+  config_root:string -> string -> (Patchbay_first_class.slug, stored_group_error) result
+(** The write-side counterpart of {!resolve_membership}. [raw] is the
+    [keeper.group] text a write is about to store. It resolves only when it is
+    a valid id whose group file exists and reads, so no write can store a
+    membership that reads back as [Missing_group], [Invalid_group_reference]
+    or [Unreadable_group]. *)
+
 type directory_scan = {
   groups : (Patchbay_first_class.slug * (t, read_error) result) list;
   invalid_files : (string * string) list;

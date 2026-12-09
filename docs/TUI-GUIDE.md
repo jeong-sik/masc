@@ -670,7 +670,9 @@ categorized TOML editor backed by `GET /api/v1/config/schema` and
 ### Setting Keeper Groups (`keeper.group`)
 
 Add an optional `group` string under `[keeper]` in
-`<base-path>/.masc/config/keepers/<name>.toml`:
+`<base-path>/.masc/config/keepers/<name>.toml`. It is the id of a group: the
+file name of `<base-path>/.masc/config/groups/<id>.toml`. The server saves
+it only when that file exists and reads:
 
 ```toml
 [keeper]
@@ -681,10 +683,14 @@ For an existing Keeper, edit `keeper.group` directly in **4 Keepers → Dive →
 Config** (or in the `4 Keepers` split preview Config tab: `↑`/`↓` to select,
 `Enter` to edit, `d` for dry-run diff, `Ctrl+S` to save via
 `POST /api/v1/config/patch` with `target=keeper:<name>`, `next_turn` reload
-scope), in the dashboard Keeper Settings panel (**소속 조직**), or edit
-`<base-path>/.masc/config/keepers/<name>.toml`. When creating a new Keeper
-via `n` on **4 Keepers** (or the `4 Keepers & Companies` tab in Settings `,`),
-you can set `keeper.group` directly in the creation form.
+scope), in the dashboard Keeper Settings panel (the `keeper.group` field), or
+edit `<base-path>/.masc/config/keepers/<name>.toml`. When creating a new
+Keeper via `n` on **4 Keepers** (or the `4 Keepers & Companies` tab in
+Settings `,`), you can set `keeper.group` directly in the creation form.
+In every one of these places the id has to name an existing group file; any
+other value is refused with `group '<id>' has no group file; create the
+group first`. The TUI has no group editor: write the file, or use the group
+editor of the dashboard **Lanes → Patchbay** tab.
 
 - The server trims group names and sends `null` for an absent or blank
   `keeper.group`. In the TUI fleet list, Keepers without an explicit group
@@ -692,8 +698,8 @@ you can set `keeper.group` directly in the creation form.
   `"Other"`.
 - **Pulse**, **Keepers (`Companies` mode)**, and **Runtime → Efficiency &
   Spend** group Keepers by this label.
-- `keeper.group` is purely a deployment-neutral display/grouping label; it is
-  completely separate from `mention_targets` (Board `@mention` addresses) and
+- `keeper.group` only groups Keepers for those views. It is completely
+  separate from `mention_targets` (Board `@mention` addresses) and
   `board_interests` (topic keywords for targetless Board discovery).
 
 ### Viewing & Editing Addon Lanes, Browser Clients & Open Tabs

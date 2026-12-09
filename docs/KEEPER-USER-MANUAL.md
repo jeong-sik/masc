@@ -81,7 +81,7 @@ Counted across the eleven Keepers on one live runtime, 2026-08-25:
 | `activation_mode` | — | `manual`: off until an operator starts it. `on_demand`: started with the server, works only when a message, mention, board event or due schedule arrives. `autonomous`: started with the server and also works on its own |
 | `instructions` | 11/11 | The Keeper's own instructions, composed with the shared runtime prompt; rejected if empty |
 | `sandbox_profile` | 11/11 | `docker`, `microvm`, or `remote_ssh`. A Keeper runs in one of them or not at all |
-| `group` | — | Optional group label for Pulse, Keepers, and Runtime. An omitted value leaves the Keeper unassigned. |
+| `group` | — | Optional group id for Pulse, Keepers, and Runtime. It is the file name of `config/groups/<id>.toml`, and that file has to exist. An omitted or blank value leaves the Keeper in no group. |
 | `mention_targets` | 7/11 | The names that route a board mention to it |
 | `network_mode` | 6/11 | Network reachability for its sandbox |
 | `name` | 5/11 | Display name when it differs from the filename |
@@ -496,28 +496,37 @@ sent to semantic attention judgment. The fields never fall back to one another.
 An empty interest list does not disable exact mentions, broadcast, or replies
 to a thread the Keeper already joined.
 
-### `group` is a display label, not Board routing
+### `group` is a group id, not Board routing
 
 ```toml
 [keeper]
-group = "platform"   # optional; omit or leave blank to stay unassigned
+group = "platform"   # optional; names config/groups/platform.toml. Omit or leave blank for no group
 ```
 
 `keeper.group` is a string under `[keeper]` in
-`.masc/config/keepers/<name>.toml`. The server trims surrounding whitespace
-and reports an omitted or blank group as `null`. Named groups sort
-alphabetically before the unassigned group. The TUI fleet list still
-displays a shared name prefix or `Other` for unassigned Keepers.
+`.masc/config/keepers/<name>.toml`, and it is the id of a group: the file
+name of `.masc/config/groups/<id>.toml`. The server stores a group only when
+that group file exists and reads. Any other value is refused with
+`group '<id>' has no group file; create the group first`, so create the group
+file first. The group editor of the dashboard **Lanes → Patchbay** tab
+writes it, or write the TOML yourself.
+
+The server trims surrounding whitespace and reports an omitted or blank
+group as `null`. Named groups sort alphabetically before the unassigned
+group. The TUI fleet list still displays a shared name prefix or `Other` for
+unassigned Keepers.
 
 **Pulse**, **Keepers (`Companies` mode)**, and **Runtime → Efficiency & Spend**
 use `keeper.group` to organize fleet rows and roll up activity and spend. For
 an existing Keeper, edit `keeper.group` in `.masc/config/keepers/<name>.toml`
 (or via `POST /api/v1/config/patch` with `target=keeper:<name>`, `next_turn`
-reload scope), in the dashboard Keeper Settings panel under **소속 조직**, or
-in TUI **4 Keepers → Dive → Config** (schema field `keeper.group`); the Dive
-summary row only mirrors it read-only. For a new Keeper, you can set
+reload scope), in the dashboard Keeper Settings panel (the `keeper.group`
+field), or in TUI **4 Keepers → Dive → Config** (the same schema field); the
+Dive summary row only mirrors it read-only. For a new Keeper, you can set
 `keeper.group` during creation via `n` on **4 Keepers** (or the **4 Keepers &
-Companies** tab in Settings `,`).
+Companies** tab in Settings `,`). The id has to name an existing group file
+in every one of these places. The TUI has no group editor, so create the
+file first.
 
 `keeper.group` never routes Board mentions, never admits targetless Board
 discovery, and never grants permissions — keep `mention_targets` for exact

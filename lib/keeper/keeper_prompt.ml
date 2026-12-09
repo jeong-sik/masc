@@ -60,7 +60,7 @@ let constitution_current_block articles =
 
 let build_keeper_system_prompt
     ~instructions ?(keeper_name = "") ?(workspace_root = "")
-    ?(constitution = "") () =
+    ?(constitution = "") ?group () =
   (* The keeper's role is the operator's own text; it goes between the role
      tags as written, with no heading of our own in front of it. *)
   let role =
@@ -103,6 +103,30 @@ let build_keeper_system_prompt
       String.trim (render_instruction Prompt_names.keeper_identity
         [ "keeper_name", String_util.escape_xml keeper_name ]) ^ "\n\n"
   in
+  (* The group the keeper belongs to. Its instructions are the operator's text
+     for every member, so they go between the group tags as written, behind
+     the keeper's own role. A keeper in no group renders nothing, and so does
+     a group whose instructions are blank: the tags alone would tell the
+     keeper nothing to do. *)
+  let group_block =
+    match group with
+    | None -> ""
+    | Some (group : Keeper_group_config.t) ->
+      (match String.trim group.instructions with
+       | "" -> ""
+       | text ->
+         String.concat
+           ""
+           [ "\n"
+           ; String.trim
+               (render_instruction Prompt_names.keeper_tags_group_open
+                  [ "group_name", String_util.escape_xml group.name ])
+           ; "\n"
+           ; text
+           ; "\n"
+           ; String.trim (render_instruction Prompt_names.keeper_tags_group_close [])
+           ])
+  in
   (* The wrapping tags are slots in keeper.md ([keeper.tags.*]); the newlines
      between blocks are structure and stay here. *)
   String.concat
@@ -126,5 +150,6 @@ let build_keeper_system_prompt
       render_instruction Prompt_names.keeper_tags_instructions_open []
     ; role
     ; render_instruction Prompt_names.keeper_tags_instructions_close []
+    ; group_block
     ]
 ;;

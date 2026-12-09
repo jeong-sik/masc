@@ -148,6 +148,11 @@ val keeper_tags_instructions_open : string
 val keeper_tags_instructions_close : string
 (** The structural tags wrapping the shared prefix and the keeper's role. *)
 
+val keeper_tags_group_open : string
+val keeper_tags_group_close : string
+(** The tags wrapping the instructions of the group a keeper belongs to.
+    Variable of the opening tag: [group_name]. *)
+
 val keeper_capability_probe : string
 val lane_cli_probe_librarian_system : string
 val lane_cli_probe_librarian_user : string

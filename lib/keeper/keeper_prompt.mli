@@ -13,6 +13,7 @@ val build_keeper_system_prompt :
   ?keeper_name:string ->
   ?workspace_root:string ->
   ?constitution:string ->
+  ?group:Keeper_group_config.t ->
   unit ->
   string
 (** Repository identity and checkout freshness are obtained from the typed
@@ -20,8 +21,12 @@ val build_keeper_system_prompt :
 
     Block order: the shared [keeper] body in the system tags, the world's
     [keeper.worldview], the world's articles, the keeper's identity and
-    workspace, then [instructions] in the role tags. The first three are the
-    same for every keeper in a world, so the shared prefix stays maximal.
+    workspace, then [instructions] in the role tags, then the instructions of
+    [group] in the group tags. The first three are the same for every keeper
+    in a world, so the shared prefix stays maximal.
+
+    [group] is the group the keeper belongs to. One with blank instructions
+    renders nothing, the same as no group.
 
     [constitution] is the world's own articles, already rendered
     ({!World_constitution_render.articles}); an empty one renders nothing at

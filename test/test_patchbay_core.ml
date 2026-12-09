@@ -62,7 +62,7 @@ let test_group_toml_round_trip () =
   let sample : Keeper_group_config.t =
     {
       id;
-      name = "리뷰 팀";
+      name = "리뷰 그룹";
       description = "PR with \"quotes\" and \\backslash\\";
       instructions = "줄 1\n줄 2\t탭 포함";
       goals = [ "goal-0193"; "goal-0194" ];

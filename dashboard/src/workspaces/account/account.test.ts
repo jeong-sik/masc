@@ -171,8 +171,8 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(link).not.toBeNull()
     expect(link?.getAttribute('href')).toBe('/?return_to=%2Fdashboard%23account')
     expect(link?.getAttribute('data-oauth-providers')).toBe('google,github')
-    expect(container.querySelector('[data-testid="account-provider-callout"]')?.textContent)
-      .toContain('Runtime → Quotas')
+    // A signed-out session reads no provider accounts.
+    expect(container.querySelector('[data-testid="account-provider-accounts"]')).toBeNull()
   })
 
   it('wires loopback Local Operator sign-in form when authMethods.local_operator is true and transitions to signed_in Admin', async () => {
@@ -287,18 +287,16 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(container.querySelector('[data-testid="account-admin-locked"]')).not.toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
 
-    // Desktop (>=768px) omits duplicate .ap-acct-tabs (TopBar owns Account sub-tabs) and collapses callout to 1-line note
+    // Desktop (>=768px) omits duplicate .ap-acct-tabs (TopBar owns Account sub-tabs)
     expect(container.querySelector('.ap-acct-tabs')).toBeNull()
-    expect(container.querySelector('.ap-separation-callout')).toBeNull()
-    const note = container.querySelector('[data-testid="account-provider-callout"]')
-    expect(note?.tagName).toBe('P')
-    expect(note?.getAttribute('role')).toBe('note')
 
-    // Mobile (<768px) keeps .ap-acct-tabs accessible
+    // Mobile (<768px) keeps .ap-acct-tabs accessible, with the provider accounts tab
     await act(async () => {
       viewportWidth.value = 390
     })
     expect(container.querySelector('.ap-acct-tabs')).not.toBeNull()
+    expect([...container.querySelectorAll('.ap-acct-tab')].map((tab) => tab.textContent?.trim()))
+      .toContain('제공자 계정')
 
     // Player is denied Personal Access Tokens tab with zero fetches
     authSession.value = makePlayerSession()
@@ -310,6 +308,18 @@ describe('Unified /account wire parsers & workspace surface', () => {
       }), { container })
     })
     expect(container.querySelector('[data-testid="account-role-restricted"]')).not.toBeNull()
+    expect(fetchSpy).not.toHaveBeenCalled()
+
+    // Player is denied the provider accounts tab with zero fetches
+    await act(async () => {
+      render(h(AccountWorkspace, {
+        subroute: 'providers',
+        onNavigate: vi.fn(),
+        onInspect: vi.fn(),
+      }), { container })
+    })
+    expect(container.querySelector('[data-testid="account-role-restricted"]')?.textContent).toContain('제공자 계정')
+    expect(container.querySelector('[data-testid="account-provider-accounts"]')).toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 

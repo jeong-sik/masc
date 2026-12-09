@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { accountLine } from './quotas-tab'
+import { accountLine } from './host-providers-panel'
 
 describe('accountLine', () => {
   it('joins the email and the plan labels the client reported', () => {

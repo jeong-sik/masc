@@ -126,6 +126,16 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
       run: () => navigate(ROUTE.accountPats),
     },
     {
+      id: 'account:providers',
+      label: 'Account: Provider Accounts (제공자 계정)',
+      category: 'Account',
+      keywords: ['account', 'provider', 'api key', 'oauth', 'login', 'subscription', '제공자', '구독'],
+      group: 'Account',
+      subtitle: memberLocked ? `${ROUTE.accountProviders} · Restricted` : ROUTE.accountProviders,
+      locked: memberLocked,
+      run: () => navigate(ROUTE.accountProviders),
+    },
+    {
       id: 'account:members',
       label: 'Account: Members & Admin Lifecycle',
       category: 'Account',

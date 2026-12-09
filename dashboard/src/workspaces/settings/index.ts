@@ -5,7 +5,8 @@
  * - Renders TUI's 7 Categories (General & UI, Providers & Models, Routing & Failover,
  *   Keepers & Companies, Sandbox & SSH, Voice & Integrations, Board, Memory & Candle),
  *   provenance pills (default|global|project|keeper|env), secret redaction, inline descriptions.
- * - Embeds AppearancePanel under General & UI.
+ * - Embeds AppearancePanel under General & UI and the host provider keys
+ *   (HostProvidersPanel) under Providers & Models.
  * - Supports Cards & compact Table views (`SegmentedControl`), responsive mobile
  *   `OverflowTabs` category strip, `/` `SlashCommandMenu` quick-jump commands, and
  *   inline validation (`aria-invalid` + `aria-describedby`).
@@ -63,6 +64,7 @@ import {
 } from '../../api/config-schema'
 import type { WorkspaceViewProps } from '../types'
 import { AppearancePanel } from './appearance-panel'
+import { HostProvidersPanel } from './host-providers-panel'
 import {
   CANONICAL_SETTINGS_CATEGORIES,
   organizeCategoriesIntoSeven,
@@ -952,6 +954,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
       <section className="set-card-b set-inspector" aria-label="속성 인스펙터">
         ${(activeCategory?.id === 'general' && !effectiveSearchQuery) && html`<${AppearancePanel} />`}
+        ${(target === 'runtime' && activeCategory?.id === 'providers' && !effectiveSearchQuery) && html`
+          <${HostProvidersPanel} onNavigate=${props.onNavigate} />
+        `}
         ${(target === 'runtime' && activeCategory?.id === 'voice' && !effectiveSearchQuery) && html`
           <nav className="flex flex-wrap gap-2" aria-label="연동 설정">
             <a className="btn-ghost" href=${`#${ROUTE.runtimeTools}?section=connectors`}>커넥터 및 바인딩</a>

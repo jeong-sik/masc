@@ -898,6 +898,7 @@ let test_direct_turn_carry_is_its_own_section () =
   in
   let module Layers = Masc.Keeper_context_layers in
   let partition = Direct_context.project_partition prepared ~workspace_memory_access:None in
+  let _goals, partition = Layers.partition_layer Active_goals partition in
   check string "the text puts the carry block after the direct turn's text"
     ("\n\nrecent owner message\n\n" ^ carry) (Layers.text partition);
   let carried, rest =

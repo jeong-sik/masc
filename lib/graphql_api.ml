@@ -2668,8 +2668,9 @@ let goal_verification_review_run_total_count_doc =
     "Count of this Goal's review runs that the verification-run registry still \
      holds. Across every Goal the registry keeps the %d completed review runs \
      with the newest startedAt and the runs still running in this server \
-     process. Older completed runs leave this count as newer ones complete, \
-     and a restart drops the running ones."
+     process. Older completed runs leave this count as newer ones complete. \
+     A restart drops the running ones until the verifier publishes them \
+     again."
     Goal_verification_run_registry.max_completed_retained
 
 type task_claimed_view = {
@@ -3224,9 +3225,10 @@ let entity_graph : entity_graph_types =
             ; Schema.io_field "verificationRun"
                 ~doc:
                   "The review run that produced this verdict, while the \
-                   verification-run registry still holds it. Null once the \
-                   registry's retention has dropped the run, or when the \
-                   server restarted while the run was still running."
+                   verification-run registry holds it. Null once the \
+                   registry's retention has dropped the run. After a restart \
+                   it is also null for a run that was still running, until \
+                   the verifier publishes the run again."
                 ~typ:eg_goal_verification_review_run_typ
                 ~args:Arg.[]
                 ~resolve:(fun info (v : Goal_verification.verdict) ->

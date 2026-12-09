@@ -169,7 +169,12 @@ let test_review_run_round_trips_through_node () =
           skipped: node(id: "%s") { id }
           missing: node(id: "%s") { id }
           goalVerificationRuns {
-            rows { __typename ... on Node { __isNode: __typename id } }
+            rows {
+              __typename
+              ... on Node { __isNode: __typename id }
+              ... on GoalVerificationReviewRun { runId }
+              ... on GoalVerificationScanSkipped { runId }
+            }
           }
         }|}
       (run_gid "gvl-node-run") (run_gid "gvl-node-skipped")
@@ -196,18 +201,29 @@ let test_review_run_round_trips_through_node () =
   Alcotest.(check bool)
     "an unknown run id" true
     ((data |> member "missing") = `Null);
-  let row_id run_id =
-    data |> member "goalVerificationRuns" |> member "rows" |> to_list
-    |> List.find_map (fun row ->
-           match row |> member "id" with
-           | `String id when String.equal id (run_gid run_id) -> Some id
-           | _ -> None)
+  let row run_id =
+    match
+      data |> member "goalVerificationRuns" |> member "rows" |> to_list
+      |> List.find_opt (fun row -> row |> member "runId" = `String run_id)
+    with
+    | Some row -> row
+    | None -> Alcotest.failf "no goalVerificationRuns row has runId %s" run_id
   in
-  Alcotest.(check (option string))
+  let review = row "gvl-node-run" in
+  Alcotest.(check string)
     "a review row answers a Node fragment inside the row union"
-    (Some (run_gid "gvl-node-run")) (row_id "gvl-node-run");
-  Alcotest.(check (option string))
-    "a skipped-scan row does not" None (row_id "gvl-node-skipped")
+    "GoalVerificationReviewRun"
+    (review |> member "__isNode" |> to_string);
+  Alcotest.(check string)
+    "with its global id" (run_gid "gvl-node-run")
+    (review |> member "id" |> to_string);
+  let skipped = row "gvl-node-skipped" in
+  Alcotest.(check string)
+    "the skipped row is the skipped scan" "GoalVerificationScanSkipped"
+    (skipped |> member "__typename" |> to_string);
+  Alcotest.(check bool)
+    "a skipped-scan row does not answer the Node fragment" true
+    (skipped |> member "__isNode" = `Null && skipped |> member "id" = `Null)
 
 let connection_query ~(goal : Goal_store.goal) ~args =
   Printf.sprintf
@@ -449,11 +465,38 @@ let test_listed_row_is_the_row_get_rereads () =
           finished_at = 12.5;
         }
       in
+      let evaluated_verdict = Some (Gvrr.Approved { reason = "evidence holds" }) in
       Gvrr.mark_completed registry ~run_id ~outcome:Gvrr.Committed
-        ~evaluated_verdict:(Some (Gvrr.Approved { reason = "evidence holds" }))
-        ~tools:[ tool ] ~evaluator_runtime:"runtime-a" ~elapsed_s:2.5 ();
+        ~evaluated_verdict ~tools:[ tool ] ~evaluator_runtime:"runtime-a"
+        ~elapsed_s:2.5 ();
+      (* get falls back to the in-memory row when the file is missing or a
+         line does not decode, so the listed row is also pinned to what this
+         test wrote. *)
+      let written =
+        Gvrr.Review
+          {
+            run_id;
+            goal_id = goal.id;
+            request_id = "request-gvl-shed-run";
+            criterion = Goal_store.criterion_of_goal goal;
+            review_kind = Gvrr.Proof;
+            authority_actor = "goal-verifier";
+            started_at = newer_runs_base;
+            status =
+              Gvrr.Completed
+                {
+                  outcome = Gvrr.Committed;
+                  evaluated_verdict;
+                  evaluator_runtime = Some "runtime-a";
+                  elapsed_s = 2.5;
+                  tools = [ tool ];
+                };
+          }
+      in
       match Gvrr.list_runs registry with
       | [ listed ] ->
+          Alcotest.(check bool)
+            "the listed row is the row written" true (listed = written);
           Alcotest.(check bool)
             "get re-reads the listed row" true
             (Gvrr.get registry ~run_id = Some listed)

@@ -227,27 +227,13 @@ let unclassified_names names =
     names
 ;;
 
+(* Only the full header parses. The pre-eviction 7-field header used to
+   decode with both evicted marks assumed false, which let a record that
+   may have carried eviction touches name deletable digests past the
+   evicted-record guard in [parse_record]. It now fails as an invalid
+   record (reported and replaced; deletion needs two consecutive scans,
+   so starting over deletes nothing). *)
 let header_of_json = function
-  | `Assoc
-      [ "schema_version", `Int 2
-      ; "scan_started_at", `Float scan_started_at
-      ; "candidates", `Int candidates
-      ; "deletable", `Int deletable
-      ; "untouched_live", `Int untouched_live
-      ; "unclassified", `List names
-      ] ->
-    (match unclassified_names names with
-     | Some unclassified ->
-       Some
-         { scan_started_at
-         ; candidates
-         ; deletable
-         ; untouched_live
-         ; unclassified
-         ; current_evicted = false
-         ; previous_evicted = false
-         }
-     | None -> None)
   | `Assoc
       [ "schema_version", `Int 2
       ; "scan_started_at", `Float scan_started_at

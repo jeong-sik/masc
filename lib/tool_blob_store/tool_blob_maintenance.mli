@@ -234,6 +234,13 @@ type scope =
   ; config_keepers_dir : base_path:string -> string
   ; config_keepers : entry list
   ; derived : derived_name list
+  ; record_kind_is_receipt : string -> bool
+      (** Recognizes keeper tool-call-log [record_kind] words, injected by
+          the keeper layer that owns [Keeper_tool_call_log.record_kind]
+          because this library sits below it. Receipt payload fields are
+          excluded from the reference scan only for kinds this recognizes;
+          an unrecognized kind keeps its payloads scanned (fail-closed:
+          blobs stay live). *)
   }
 
 val dirname : string

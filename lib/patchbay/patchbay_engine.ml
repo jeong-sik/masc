@@ -402,6 +402,8 @@ let dispatch_one_in_group st ~patch_id ~gid ~eligible
           },
         Patchbay_wake_guard.Awaiting_turn { keeper = chosen; others = [] } )
   | [] ->
+      (* Every eligible member is busy. The item waits for the first of them
+         to go idle; the caller delivers nothing when nobody is eligible. *)
       let seq, st1 = alloc_seq st in
       let item : group_inbox_item =
         {
@@ -485,6 +487,81 @@ let addon_act_request_id ~patch_id ~cable_id ~subject_key ~revision_digest =
       Buffer.add_char buf ';')
     [ patch_id; cable_id; subject_key; revision_digest ];
   "patchbay:" ^ Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
+
+(* Pop the oldest item of [group_id]'s inbox that [keeper_name] may take,
+   and wake [keeper_name] with it. The pending wake that waited on the item
+   now waits on that Keeper's turn. *)
+let take_waiting_item ~fired_at st ~group_id ~keeper_name =
+  let items = group_inbox st ~group_id in
+  let is_eligible (item : group_inbox_item) =
+    match item.exclude_actor with
+    | None -> true
+    | Some excluded -> not (String.equal excluded keeper_name)
+  in
+  let rec pop acc = function
+    | [] -> None
+    | item :: rest ->
+        if is_eligible item then
+          Some (item, List.rev_append acc rest)
+        else
+          pop (item :: acc) rest
+  in
+  match pop [] items with
+  | None -> (st, None)
+  | Some (item, remaining) ->
+      let group_inboxes =
+        match remaining with
+        | [] -> Group_map.remove group_id st.group_inboxes
+        | _ :: _ -> Group_map.add group_id remaining st.group_inboxes
+      in
+      let guard =
+        Patchbay_wake_guard.inbox_drained st.guard
+          (Patchbay_wake_guard.key_of ~patch_id:item.patch_id
+             ~cable_id:item.cable_id item.envelope)
+          ~item_id:item.item_id ~keeper_name
+      in
+      let st1 = { st with group_inboxes; guard } in
+      let st2 =
+        match fired_at with
+        | None -> st1
+        | Some ts ->
+            let digest =
+              Patchbay_signal.envelope_revision_digest item.envelope
+            in
+            record_cable_activity st1 ~patch_id:item.patch_id
+              ~cable_id:item.cable_id ~subject_key:item.envelope.subject_key
+              ~digest ~fired_at:(Some ts)
+      in
+      let fx =
+        Wake_keeper
+          {
+            keeper_name;
+            wake = item.wake;
+            envelope = item.envelope;
+            cable_id = item.cable_id;
+          }
+      in
+      (st2, Some fx)
+
+(* A routing into a group can find a member idle while items still wait in
+   the group's inbox: the roster the item was queued on was read before that
+   member's idle drain ran. Each idle member takes the oldest item it may
+   take, as its idle drain would have, and counts as busy for the rest of
+   the routing. *)
+let hand_waiting_items ~fired_at st ~group_id members =
+  let st, handed, members_now =
+    List.fold_left
+      (fun (st, handed, members_now) (name, status) ->
+        match status with
+        | Member_busy -> (st, handed, (name, status) :: members_now)
+        | Member_idle -> (
+            match take_waiting_item ~fired_at st ~group_id ~keeper_name:name with
+            | st', Some wake ->
+                (st', wake :: handed, (name, Member_busy) :: members_now)
+            | st', None -> (st', handed, (name, Member_idle) :: members_now)))
+      (st, [], []) members
+  in
+  (st, List.rev handed, List.rev members_now)
 
 let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
     initial_state (initial_env : Patchbay_signal.trigger_envelope) =
@@ -739,8 +816,11 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
         | Patchbay_first_class.In_fusion_deliberate
         | Patchbay_first_class.In_utility_trigger ->
             (st, []))
-    | Patchbay_first_class.Mod_group gid -> (
-        let members = find_roster rosters gid in
+    | Patchbay_first_class.Mod_group gid ->
+        let st, handed, members =
+          hand_waiting_items ~fired_at st ~group_id:gid
+            (find_roster rosters gid)
+        in
         let eligible =
           eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor
             members
@@ -757,80 +837,90 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
           in
           (s1, [ fx ], awaiting)
         in
-        match cable.to_jack.port with
-        | Patchbay_first_class.In_group_dispatch_one ->
-            deliver_to_group st dispatch_one
-        | Patchbay_first_class.In_group_route_owner ->
-            deliver_to_group st (fun s ->
-                match owner_of_subject ~subject_key:env.subject_key with
-                | Some owner
-                  when List.exists (fun (m, _) -> String.equal m owner) eligible
-                  ->
-                    (s, wake_effects cable env [ owner ], turn_of owner)
-                | Some _ | None -> dispatch_one s)
-        | Patchbay_first_class.In_group_broadcast -> (
-            match List.map fst eligible with
-            | [] -> (st, [])
-            | first :: rest as names ->
-                deliver_to_group st (fun s ->
-                    ( s,
-                      wake_effects cable env names,
-                      Patchbay_wake_guard.Awaiting_turn
-                        { keeper = first; others = rest } )))
-        | Patchbay_first_class.In_group_quorum k -> (
-            let cursor =
-              Option.value (Group_map.find_opt gid st.group_rr_cursor) ~default:0
-            in
-            let idle =
-              List.filter_map
-                (fun (name, status) ->
-                  match status with
-                  | Member_idle -> Some name
-                  | Member_busy -> None)
-                eligible
-            in
-            let busy =
-              List.filter_map
-                (fun (name, status) ->
-                  match status with
-                  | Member_idle -> None
-                  | Member_busy -> Some name)
-                eligible
-            in
-            (* [take] gives k members only when k >= 1 and at least k are
-               eligible; anything shorter is understaffed. *)
-            match take k (rotate_list cursor idle @ rotate_list cursor busy) with
-            | first :: rest as chosen when List.length chosen = k ->
-                deliver_to_group st (fun s ->
-                    let s1 =
-                      {
-                        s with
-                        group_rr_cursor =
-                          Group_map.add gid (cursor + k) s.group_rr_cursor;
-                      }
-                    in
-                    ( s1,
-                      wake_effects cable env chosen,
-                      Patchbay_wake_guard.Awaiting_turn
-                        { keeper = first; others = rest } ))
-            | _ :: _ | [] ->
-                ( st,
-                  [
-                    Quorum_understaffed
-                      {
-                        group_id = gid;
-                        required = k;
-                        eligible = List.length eligible;
-                        cable_id = cable.id;
-                      };
-                  ] ))
-        | Patchbay_first_class.In_keeper_inbox
-        | Patchbay_first_class.In_addon_refresh
-        | Patchbay_first_class.In_addon_act _
-        | Patchbay_first_class.In_utility_slot _
-        | Patchbay_first_class.In_fusion_deliberate
-        | Patchbay_first_class.In_utility_trigger ->
-            (st, []))
+        let st', fx =
+          match cable.to_jack.port with
+          (* No member can take the envelope: deliver nothing, as a broadcast
+             with no eligible member does. An item queued for nobody would
+             wait for a member that does not exist and hold its cable. *)
+          | Patchbay_first_class.In_group_dispatch_one
+          | Patchbay_first_class.In_group_route_owner
+            when eligible = [] ->
+              (st, [])
+          | Patchbay_first_class.In_group_dispatch_one ->
+              deliver_to_group st dispatch_one
+          | Patchbay_first_class.In_group_route_owner ->
+              deliver_to_group st (fun s ->
+                  match owner_of_subject ~subject_key:env.subject_key with
+                  | Some owner
+                    when List.exists (fun (m, _) -> String.equal m owner) eligible
+                    ->
+                      (s, wake_effects cable env [ owner ], turn_of owner)
+                  | Some _ | None -> dispatch_one s)
+          | Patchbay_first_class.In_group_broadcast -> (
+              match List.map fst eligible with
+              | [] -> (st, [])
+              | first :: rest as names ->
+                  deliver_to_group st (fun s ->
+                      ( s,
+                        wake_effects cable env names,
+                        Patchbay_wake_guard.Awaiting_turn
+                          { keeper = first; others = rest } )))
+          | Patchbay_first_class.In_group_quorum k -> (
+              let cursor =
+                Option.value (Group_map.find_opt gid st.group_rr_cursor) ~default:0
+              in
+              let idle =
+                List.filter_map
+                  (fun (name, status) ->
+                    match status with
+                    | Member_idle -> Some name
+                    | Member_busy -> None)
+                  eligible
+              in
+              let busy =
+                List.filter_map
+                  (fun (name, status) ->
+                    match status with
+                    | Member_idle -> None
+                    | Member_busy -> Some name)
+                  eligible
+              in
+              (* [take] gives k members only when k >= 1 and at least k are
+                 eligible; anything shorter is understaffed. *)
+              match take k (rotate_list cursor idle @ rotate_list cursor busy) with
+              | first :: rest as chosen when List.length chosen = k ->
+                  deliver_to_group st (fun s ->
+                      let s1 =
+                        {
+                          s with
+                          group_rr_cursor =
+                            Group_map.add gid (cursor + k) s.group_rr_cursor;
+                        }
+                      in
+                      ( s1,
+                        wake_effects cable env chosen,
+                        Patchbay_wake_guard.Awaiting_turn
+                          { keeper = first; others = rest } ))
+              | _ :: _ | [] ->
+                  ( st,
+                    [
+                      Quorum_understaffed
+                        {
+                          group_id = gid;
+                          required = k;
+                          eligible = List.length eligible;
+                          cable_id = cable.id;
+                        };
+                    ] ))
+          | Patchbay_first_class.In_keeper_inbox
+          | Patchbay_first_class.In_addon_refresh
+          | Patchbay_first_class.In_addon_act _
+          | Patchbay_first_class.In_utility_slot _
+          | Patchbay_first_class.In_fusion_deliberate
+          | Patchbay_first_class.In_utility_trigger ->
+              (st, [])
+        in
+        (st', handed @ fx)
     | Patchbay_first_class.Mod_utility uid -> (
         if List.exists (Patchbay_first_class.equal_slug uid) visited_utilities then
           (st, [])
@@ -1117,56 +1207,8 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
   (final_st, merge_wake_effects raw_fx)
 
 let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
-  let items = group_inbox st ~group_id in
-  let is_eligible (item : group_inbox_item) =
-    match item.exclude_actor with
-    | None -> true
-    | Some excluded -> not (String.equal excluded keeper_name)
-  in
-  let rec pop acc = function
-    | [] -> None
-    | item :: rest ->
-        if is_eligible item then
-          Some (item, List.rev_append acc rest)
-        else
-          pop (item :: acc) rest
-  in
-  match pop [] items with
-  | None -> (st, None)
-  | Some (item, remaining) ->
-      let group_inboxes =
-        match remaining with
-        | [] -> Group_map.remove group_id st.group_inboxes
-        | _ :: _ -> Group_map.add group_id remaining st.group_inboxes
-      in
-      let guard =
-        Patchbay_wake_guard.inbox_drained st.guard
-          (Patchbay_wake_guard.key_of ~patch_id:item.patch_id
-             ~cable_id:item.cable_id item.envelope)
-          ~item_id:item.item_id ~keeper_name
-      in
-      let st1 = { st with group_inboxes; guard } in
-      let st2 =
-        match sanitize_now_unix now_unix with
-        | None -> st1
-        | Some ts ->
-            let digest =
-              Patchbay_signal.envelope_revision_digest item.envelope
-            in
-            record_cable_activity st1 ~patch_id:item.patch_id
-              ~cable_id:item.cable_id ~subject_key:item.envelope.subject_key
-              ~digest ~fired_at:(Some ts)
-      in
-      let fx =
-        Wake_keeper
-          {
-            keeper_name;
-            wake = item.wake;
-            envelope = item.envelope;
-            cable_id = item.cable_id;
-          }
-      in
-      (st2, Some fx)
+  take_waiting_item ~fired_at:(sanitize_now_unix now_unix) st ~group_id
+    ~keeper_name
 
 (* --- Strict Yojson 3.x serialization (zero Yojson.Safe.Util opens) --- *)
 

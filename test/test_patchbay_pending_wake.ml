@@ -1,7 +1,7 @@
 (* When a cable's pending wake turns on and when it clears
    (RFC-patchbay-stages-first-class-modules-across-bays §7.14, "엔진이 지킬
    것"; RFC-a-patch-cable-connects-named-jacks-across-modules §6.2-2). The
-   pending wake has the Sample & Hold key (patch, cable, subject), the first
+   pending wake has the Sample & Hold key (patch, cable, subject, sender), the first
    turn of any Keeper it woke clears it, and so do a lost wake and a boot. *)
 
 let parse_patch ~id toml =
@@ -370,6 +370,81 @@ wake = "now"
   Alcotest.check names "a new value queues for the reviewers only"
     [ "reviewers" ] (queued fx3)
 
+let woke_with effects =
+  List.filter_map
+    (function
+      | Patchbay_engine.Wake_keeper { keeper_name; envelope; _ } ->
+          Some (keeper_name ^ "<" ^ envelope.event_id ^ ">")
+      | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Emit_derived_trigger _
+      | Patchbay_engine.Quorum_understaffed _
+      | Patchbay_engine.Trigger_addon_refresh _
+      | Patchbay_engine.Trigger_addon_act _
+      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          None)
+    effects
+
+let review_patch ~exclude_actor =
+  parse_patch ~id:"review"
+    (Printf.sprintf
+       {|
+[patch]
+name = "Review"
+
+[[cables]]
+id = "submit-to-review"
+from = "domain:tasks.out.task_submitted"
+to = "group:g.in.dispatch_one"
+wake = "now"
+exclude_actor = %b
+|}
+       exclude_actor)
+
+(* The roster a routing reads can be older than a member's idle drain: the
+   submit is queued while a and b look busy, after both already went idle.
+   Without help the item waits for an idle drain that already happened, and
+   its pending wake holds the cable. The next routing into the group finds a
+   idle and hands it the waiting item. *)
+let test_routing_hands_a_waiting_item_to_an_idle_member () =
+  let g = slug "g" in
+  let patch = review_patch ~exclude_actor:false in
+  let busy = stepper ~rosters:[ busy_roster g [ "a"; "b" ] ] patch in
+  let idle = stepper ~rosters:[ idle_roster g [ "a"; "b" ] ] patch in
+  let st1, fx1 =
+    busy Patchbay_engine.empty_state (task_submitted ~n:1 ~task:"task-1" ~rev:"rev-1")
+  in
+  Alcotest.check names "everyone busy: the submit waits" [] (woke fx1);
+  let st2, fx2 = idle st1 (task_submitted ~n:2 ~task:"task-1" ~rev:"rev-2") in
+  Alcotest.check names "a takes the waiting submit; rev-2 waits on a's turn"
+    [ "a<submit-1>" ] (woke_with fx2);
+  Alcotest.(check int) "the inbox is empty" 0
+    (List.length (Patchbay_engine.group_inbox st2 ~group_id:g));
+  let _, fx3 =
+    idle (started st2 "a") (task_submitted ~n:3 ~task:"task-1" ~rev:"rev-3")
+  in
+  Alcotest.(check int) "after a's turn starts a new revision wakes a member" 1
+    (List.length (woke fx3))
+
+(* When no member can take the envelope, the cable delivers nothing, as a
+   broadcast with no eligible member does: no item waits for a member that
+   does not exist, and no pending wake holds the cable. *)
+let test_a_group_nobody_can_take_from_holds_nothing () =
+  let g = slug "g" in
+  let submit n = task_submitted ~n ~task:"task-1" ~rev:"rev-1" in
+  let check label ~exclude_actor rosters =
+    let step = stepper ~rosters (review_patch ~exclude_actor) in
+    let st1, fx1 = step Patchbay_engine.empty_state (submit 1) in
+    Alcotest.check names (label ^ ": nobody is woken") [] (woke fx1);
+    Alcotest.check names (label ^ ": nothing is queued") [] (queued fx1);
+    Alcotest.check names (label ^ ": nothing waits") [] (pending_keys st1);
+    Alcotest.check names (label ^ ": nothing is held") [] (held_keys st1);
+    Alcotest.(check int) (label ^ ": the inbox stays empty") 0
+      (List.length (Patchbay_engine.group_inbox st1 ~group_id:g))
+  in
+  check "an empty group" ~exclude_actor:false [ idle_roster g [] ];
+  check "a deleted group" ~exclude_actor:false [];
+  check "only the excluded actor" ~exclude_actor:true [ idle_roster g [ "author" ] ]
+
 let () =
   Alcotest.run "patchbay_pending_wake"
     [
@@ -392,5 +467,9 @@ let () =
             `Quick test_boot_clears_every_pending_wake_and_keeps_the_holds;
           Alcotest.test_case "a thrown-away group inbox clears its pending wakes"
             `Quick test_a_thrown_away_group_inbox_clears_its_pending_wakes;
+          Alcotest.test_case "routing hands a waiting item to an idle member"
+            `Quick test_routing_hands_a_waiting_item_to_an_idle_member;
+          Alcotest.test_case "a group nobody can take from holds nothing"
+            `Quick test_a_group_nobody_can_take_from_holds_nothing;
         ] );
     ]

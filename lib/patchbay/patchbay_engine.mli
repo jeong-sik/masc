@@ -192,6 +192,12 @@ val step_trigger :
       sender has not turned into a turn yet sends nothing
       ({!release_keeper_wakes}).
 
+    A routing into a group first hands each idle member the oldest inbox item
+    it may take, as its idle drain would have, so an item queued on a roster
+    read before that drain does not wait for good. A [dispatch_one] or
+    [route_owner] cable with no eligible member delivers nothing, as a
+    [broadcast] cable does.
+
     Incoming or re-injected [Patch_stalled] envelopes are routed strictly with
     [stalled_only = true] and [allow_stall_route = false], so they match only
     [Out_stalled] cables (never [Out_all]) and cannot cascade further

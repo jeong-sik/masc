@@ -5,10 +5,11 @@ of one patch cable in Rocq (Coq 8.20.1). The decision comes from
 [RFC-a-patch-cable-connects-named-jacks-across-modules.md](../rfc/RFC-a-patch-cable-connects-named-jacks-across-modules.md)
 §6.2; [RFC-patchbay-stages-first-class-modules-across-bays.md](../rfc/RFC-patchbay-stages-first-class-modules-across-bays.md)
 §7.14 records the proof and the engine's duties. The decision table is extracted to
-`lib/patchbay/patchbay_wake_laws.{ml,mli}`. The engine layer of stage P will call
-it from `lib/patchbay/patchbay_engine.ml` instead of keeping its own copy of the
-table. Until that layer lands, the engine runs the rule described in
-[The rule before state v3](#the-rule-before-state-v3).
+`lib/patchbay/patchbay_wake_laws.{ml,mli}`. The engine keeps no copy of the
+table: `Patchbay_wake_guard.judge` and `settle` call `decide`, `hold_update_of`
+and `pending_after`, and `Patchbay_progress.record` calls `progress_of`.
+[The rule before state v3](#the-rule-before-state-v3) describes the rule they
+replaced.
 
 ## Extracted decision
 
@@ -62,9 +63,21 @@ correspondence review, even when `bash proofs/verify.sh` still passes.
 | --- | --- |
 | Build `hold` exactly as `hold_of`: `No_hold` with no stored value, `Held_same announced` when equal, `Held_other` otherwise. | Every theorem reads the comparison through `hold_of`. |
 | Apply `hold_update_of` and store `pending_after` in the same state write as the decision. | `step` changes the slot and `pending` together. A crash between two writes can repeat a wake or lose the pending mark. |
-| Key `pending` like the hold: one mark per `(patch_id, cable_id, subject_key)`. | The model keeps `stored`, `announced` and `pending` in one slot, so the theorems transfer only under that key. A mark shared by the subjects of a cable buries another subject's arrival: `In_group_route_owner` wakes the owner of each task (`lib/patchbay/patchbay_engine.ml:667-691`), and a task-2 arrival coalesced behind task-1's wake never wakes task-2's owner. The cost: a fixed-target cable carrying several subjects can wake the same Keeper several times before its first turn. |
+| Key `pending` like the hold: one mark per `(patch_id, cable_id, subject_key)`. | The model keeps `stored`, `announced` and `pending` in one slot, so the theorems transfer only under that key. A mark shared by the subjects of a cable buries another subject's arrival: `In_group_route_owner` wakes the owner of each task (that branch of `deliver_cable` in `lib/patchbay/patchbay_engine.ml`), and a task-2 arrival coalesced behind task-1's wake never wakes task-2's owner. The cost: a fixed-target cable carrying several subjects can wake the same Keeper several times before its first turn. |
 | Clear `pending` when a turn of any woken Keeper starts, whatever started it (`broadcast` and quorum included); when the wake could not be created; when it was dropped; and at boot. | The model reads each as `Turn_started`, so every theorem still holds. Clearing early loses no wake: the turn that started and the earlier wake both read the current state. Each early clear lets at most one extra wake out, because the next delivery sets `pending` again and arrivals never clear it (`step_state_laws`, `decide_coalesce_iff`). Clearing late lets a Keeper that already started miss a coalesced arrival. A mark that is never cleared leaves every later arrival coalesced, with no stall announcement. |
-| Compare new progress content with the last content digest kept for `(Keeper, kind, ref id)` and count it with `progress_of`. | Same content must not change the progress digest, or an empty loop gets a new comparison value. |
+| Compare new progress content with the last content digest kept for `(Keeper, kind, ref id)` and count it with `progress_of`. The engine keeps that digest for a Task while it is open and drops it when the Task ends or is deleted. A Board post id is new every time, so a post is counted without a kept digest and must be reported once, when it is created. | Same content must not change the progress digest, or an empty loop gets a new comparison value. The cost of dropping an ended Task's digest: the same Task content reported again after that counts once more, and lets an empty loop run one more round. |
+
+Where the engine meets them:
+
+- `Patchbay_wake_guard.judge` builds the hold from the stored value and its
+  announced mark, by equality alone.
+- `Patchbay_wake_guard.settle` returns the new slot and the new pending mark as
+  one value, and `Patchbay_runtime.emit_trigger` writes the state file once per
+  trigger.
+- `Patchbay_engine.release_keeper_wakes` clears the marks that wait on one
+  Keeper: for a turn start, a wake schedule that could not be created, or a
+  deleted Keeper. `discard_group_inbox` clears the marks of a thrown-away group
+  inbox, and `release_all_wakes` clears all of them, for a boot.
 
 No theorem assumes that a delivered wake starts a turn; the theorems count
 decisions over finite traces.
@@ -111,8 +124,11 @@ the first, so every block announces.
   inboxes.
 - `Patch_stalled` routing (patch cable RFC §6.2-4), the module that announces a
   stall, Join, Gate and Switch utilities, and group member selection.
-- Whether `Patch_stalled` envelopes pass through the decision. At `ce019b5dcdd`
-  `check_sample_hold` delivers them without a Sample & Hold check.
+- Whether `Patch_stalled` envelopes pass through the decision. `deliver_guarded`
+  in `lib/patchbay/patchbay_engine.ml` delivers them without it, as
+  `check_sample_hold` did at `ce019b5dcdd`. A listener still hears one stall per
+  stored value, because `empty_loop_announces_stall_at_most_once` bounds the
+  stalls themselves.
 - Liveness: the proofs count decisions over finite traces. They do not prove that
   a pending wake runs.
 

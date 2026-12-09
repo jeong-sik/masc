@@ -4,9 +4,9 @@
     - [Gate] (VCA) and [Switch] utility evaluation
     - 4 polyphonic Group [In] jacks ([dispatch_one] + durable work-stealing
       inbox, [route_owner], [broadcast], [quorum:k]) with [exclude_actor]
-    - Dual-point Sample & Hold revision-advance feedback guard (per-cable check
-      at [step_trigger] + turn-boundary check at [evaluate_turn_feedback]) with
-      automatic [out.stalled] escape and zero numeric hop caps
+    - Sample & Hold wake guard: one check when a cable delivers, decided by
+      {!Patchbay_wake_laws} through {!Patchbay_wake_guard}, with [out.stalled]
+      once per held value and no numeric hop cap
     - Strict JSON state serialization ([state_to_yojson] / [state_of_yojson]). *)
 
 type member_status =

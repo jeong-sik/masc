@@ -453,6 +453,8 @@ cursor:
 
 - Keeper `K` 의 진척 digest 는 `K` 가 새 내용을 남길 때만 바뀐다: `progress[K] := sha256(progress[K], 종류, ref id, 내용 digest)`.
 - 같은 내용은 두 번 세지 않는다. `(K, 종류, ref id)` 마다 마지막 내용 digest 를 엔진 상태에 둔다. 새 내용이 그 값과 같으면 진척이 아니다.
+  - Task 줄은 Task 가 끝나거나 지워지면 지운다. 그래서 줄 수는 열린 Task 수를 넘지 않는다. 그 뒤 같은 내용이 다시 오면 한 번 더 센다.
+  - Board 글은 줄을 두지 않고 늘 센다. 글 id 가 늘 새것이라 같은 줄을 다시 만날 일이 없다. 그래서 글은 만들 때 한 번만 넣는다.
 - 진척으로 세는 것은 넷이다.
   1. `K` 가 제출·완료한 Task(`task_submitted`, `task_done`). 내용은 `Task_ref.revision_digest` 다. 이 값은 전이 내용의 Task 메모(notes)까지 묶으므로 메모만 바꿔도 센다.
   2. `K` 가 기록한 Goal 측정. 내용은 측정값과 증거다.
@@ -507,7 +509,7 @@ cursor:
 
 - `patchbay-state.json` 은 v3 이다.
 - 더하는 칸:
-  - Keeper 진척과, `(Keeper, 종류, ref id)` 마다 마지막 내용 digest(§7.5).
+  - Keeper 진척과, `(Keeper, 종류, ref id)` 마다 마지막 내용 digest(§7.5). Board 글은 두지 않고, Task 줄은 Task 가 끝나면 지운다.
   - Goal 마다 사람이 낸 마지막 단계 행의 `event_id`(§7.3).
   - Goal 원장 cursor: byte 위치와 마지막 행의 `event_id`(§7.3).
   - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2).

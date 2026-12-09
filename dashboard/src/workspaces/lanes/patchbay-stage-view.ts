@@ -7,30 +7,30 @@
  * from the answer, so this file holds no copy of the layout rules.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import type { ApiError } from '../../core/transport'
+import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { html } from '../../lib/html'
-import type { Result } from '../../lib/result'
-import {
-  renderPatchToml,
-  shortJackLabel,
-  shortPortLabel,
-  type PatchbayPatch,
-  type PatchbayRackLayout,
-} from './patchbay-model'
-import type { DockAnswer, DockQuestion, DockRejected, DockTargetCheck } from './patchbay-dock'
+import { shortJackLabel, shortPortLabel, type PatchbayPatch } from './patchbay-model'
+import type { DockAnswer, DockTemplate } from './patchbay-dock'
 import { PatchbayDockQuestions } from './patchbay-dock-questions'
-import type { DraftViewOutcome, PatchbayTransport } from './patchbay-relay'
+import {
+  cablePlaces,
+  dropPlace,
+  modulePlaces,
+  useStageDocking,
+  type Carried,
+  type DropPlace,
+} from './patchbay-stage-docking'
+import { STAGE_FLOOR_ROOM_PX, STAGE_ROW_GAP_PX, useStageGeometry } from './patchbay-stage-geometry'
+import type { PatchbayTransport } from './patchbay-relay'
+import { useStageReading } from './patchbay-stage-reading'
 import {
   buildStageModel,
   STAGE_GUTTER_ROOM_PX,
-  STAGE_WIRE_LANE_STEP_PX,
   STAGE_WIRE_LANES,
   stageCardName,
   stageKindLabel,
   stageWirePath,
   type StageCard,
-  type StagePoint,
   type StageSocket,
 } from './patchbay-stage-model'
 import './patchbay-stage.css'
@@ -44,163 +44,40 @@ export interface PatchbayStageViewProps {
   readonly groupNameById: ReadonlyMap<string, string>
   readonly selectedCableId: string | null
   readonly onSelectCable: (cableId: string) => void
-  /** What the server is asked about a cable drawn from one card to another.
-   *  With either absent, the stages show the patch and take no cable. */
+  /** What the server is asked about a drop on the stages. With either absent,
+   *  the stages show the patch and take nothing. */
   readonly dock?: PatchbayTransport['dock']
   readonly dockTargets?: PatchbayTransport['dockTargets']
-  /** Why no cable can be drawn here now, or null when one can. */
+  /** Why nothing can be changed here now, or null when it can. */
   readonly connectBlockedReason?: string | null
-  /** The patch after a cable was dropped: it replaces the patch on the rack.
-   *  `from` and `to` are the two cards, for the notice the rack shows. */
-  readonly onDocked?: (patch: PatchbayPatch, from: string, to: string) => void
+  /** The patch after a drop: it replaces the patch on the rack. `what` says
+   *  what was done, for the notice the rack shows. */
+  readonly onDocked?: (patch: PatchbayPatch, what: string) => void
 }
 
-/** A cable drawn out of a card. `checks` says which cards take it, by address;
- *  null while the server is being asked. `forPatch` is the patch it was drawn
- *  over: what the server said holds for that document only. `droppingOn` is
- *  the card a drop is on its way to, until the server answers. */
-interface HeldCable {
-  readonly forPatch: PatchbayPatch
-  readonly fromAddress: string
-  readonly checks: ReadonlyMap<string, DockTargetCheck> | null
-  readonly droppingOn: string | null
-}
+/** The modules a reader can put on the rack, in the order the drawer lists
+ *  them, with what each one is for. A goal module is left out until something
+ *  rings its jacks: a reader could not tell that it does nothing. */
+const MODULE_TEMPLATES: readonly { readonly template: DockTemplate; readonly note: string }[] = [
+  { template: 'KEEPER', note: 'Keeper 한 명. 받은함으로 깨우고, 턴이 끝나면 알려요.' },
+  { template: 'GROUP', note: '여러 Keeper 의 묶음. 쉬는 한 명이나 전체에게 보내요.' },
+  { template: 'TOOL', note: '도구 호출이 성공하거나 실패했을 때 알려요.' },
+  { template: 'ADDON', note: '설치한 Add-on 의 산출물을 받고, 실행을 맡겨요.' },
+  { template: 'UTILITY_JOIN', note: '여러 신호가 다 모이면 통과시켜요.' },
+  { template: 'UTILITY_GATE', note: '조건이 맞을 때만 통과시켜요.' },
+  { template: 'UTILITY_SWITCH', note: '조건에 따라 갈라 보내요.' },
+]
 
-/** A drop the server has questions about. */
-interface AskedDrop {
-  readonly forPatch: PatchbayPatch
-  readonly fromAddress: string
-  readonly toAddress: string
-  readonly questions: readonly DockQuestion[]
-  readonly rejected: DockRejected | null
-  readonly busy: boolean
-}
-
-type StageReading =
-  | { readonly kind: 'none' }
-  /** `behind` is true while a newer edit of the same patch is being read. */
-  | { readonly kind: 'drawn'; readonly patch: PatchbayPatch; readonly layout: PatchbayRackLayout; readonly behind: boolean }
-  | { readonly kind: 'reading' }
-  | { readonly kind: 'refused'; readonly reason: string }
-  | { readonly kind: 'failed'; readonly message: string }
-  /** The patch is edited and this transport cannot ask the server about it. */
-  | { readonly kind: 'unreadable' }
-
-interface DraftAnswer {
-  readonly patchId: string
-  readonly toml: string
-  readonly res: Result<DraftViewOutcome, ApiError>
-}
-
-function useStageReading(
-  patch: PatchbayPatch | null,
-  edited: boolean,
-  viewDraft: PatchbayTransport['viewDraft'],
-): StageReading {
-  const toml = useMemo(() => (patch === null ? null : renderPatchToml(patch)), [patch])
-  const patchId = patch?.id ?? null
-  const carried = patch !== null && !edited && patch.layout !== undefined ? patch.layout : null
-  const asks = patchId !== null && toml !== null && carried === null && viewDraft !== undefined
-  const [answer, setAnswer] = useState<DraftAnswer | null>(null)
-
-  useEffect(() => {
-    if (!asks || viewDraft === undefined || patchId === null || toml === null) return undefined
-    const controller = new AbortController()
-    void viewDraft(patchId, toml, controller.signal).then((res) => {
-      if (!controller.signal.aborted) setAnswer({ patchId, toml, res })
-    })
-    return () => controller.abort()
-  }, [asks, viewDraft, patchId, toml])
-
-  if (patch === null) return { kind: 'none' }
-  if (carried !== null) return { kind: 'drawn', patch, layout: carried, behind: false }
-  if (viewDraft === undefined) return { kind: 'unreadable' }
-  if (answer === null || answer.patchId !== patch.id) return { kind: 'reading' }
-  const current = answer.toml === toml
-  if (!answer.res.ok) return current ? { kind: 'failed', message: answer.res.error.message } : { kind: 'reading' }
-  const outcome = answer.res.value
-  switch (outcome.kind) {
-    case 'validation_failure':
-      return current ? { kind: 'refused', reason: outcome.reason } : { kind: 'reading' }
-    case 'viewed':
-      if (outcome.patch.layout === undefined) {
-        return current ? { kind: 'failed', message: '서버가 단 배치를 보내지 않았습니다' } : { kind: 'reading' }
-      }
-      return { kind: 'drawn', patch: outcome.patch, layout: outcome.patch.layout, behind: !current }
-  }
-}
-
-interface StageGeometry {
-  readonly width: number
-  readonly height: number
-  readonly sockets: ReadonlyMap<string, StagePoint>
-  readonly cards: ReadonlyMap<string, { readonly top: number; readonly bottom: number }>
-  readonly floorY: number
-}
-
-const NO_GEOMETRY: StageGeometry = { width: 0, height: 0, sockets: new Map(), cards: new Map(), floorY: 0 }
-
-/** The free height between two cards of one stage; the stylesheet reads it
- *  as `--pb-stage-row-gap`. */
-const STAGE_ROW_GAP_PX = 14
-/** How far below the lowest card the first returning wire runs. */
-const STAGE_FLOOR_CLEARANCE_PX = 14
-/** Room below the cards for the returning wires; the stylesheet reads it as
- *  `--pb-stage-floor`. */
-const STAGE_FLOOR_ROOM_PX = STAGE_FLOOR_CLEARANCE_PX + STAGE_WIRE_LANES * STAGE_WIRE_LANE_STEP_PX + 10
-
-/** Where the sockets and cards are, measured against the scrolling content so
- *  that the wires stay on their sockets when the stages scroll. */
-function useStageGeometry(content: HTMLDivElement | null, signature: string): StageGeometry {
-  const [geometry, setGeometry] = useState<StageGeometry>(NO_GEOMETRY)
-
-  useLayoutEffect(() => {
-    if (content === null) return undefined
-    let frame: number | null = null
-    const measure = () => {
-      frame = null
-      const origin = content.getBoundingClientRect()
-      const sockets = new Map<string, StagePoint>()
-      for (const el of content.querySelectorAll<HTMLElement>('[data-pb-stage-jack]')) {
-        const jack = el.dataset.pbStageJack
-        if (!jack) continue
-        const r = el.getBoundingClientRect()
-        if (r.width === 0 && r.height === 0) continue
-        sockets.set(jack, { x: r.left - origin.left + r.width / 2, y: r.top - origin.top + r.height / 2 })
-      }
-      const cards = new Map<string, { top: number; bottom: number }>()
-      let lowest = 0
-      for (const el of content.querySelectorAll<HTMLElement>('[data-pb-stage-card]')) {
-        const address = el.dataset.pbStageCard
-        if (!address) continue
-        const r = el.getBoundingClientRect()
-        const bottom = r.bottom - origin.top
-        cards.set(address, { top: r.top - origin.top, bottom })
-        lowest = Math.max(lowest, bottom)
-      }
-      setGeometry({
-        width: Math.max(origin.width, content.scrollWidth),
-        height: Math.max(origin.height, content.scrollHeight),
-        sockets,
-        cards,
-        floorY: lowest + STAGE_FLOOR_CLEARANCE_PX,
-      })
-    }
-    const schedule = () => {
-      if (frame === null) frame = window.requestAnimationFrame(measure)
-    }
-    measure()
-    window.addEventListener('resize', schedule)
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
-    observer?.observe(content)
-    return () => {
-      if (frame !== null) window.cancelAnimationFrame(frame)
-      observer?.disconnect()
-      window.removeEventListener('resize', schedule)
-    }
-  }, [content, signature])
-
-  return geometry
+/** What each kind of new module is called, the drawer's and the others'. */
+const TEMPLATE_LABEL: Readonly<Record<DockTemplate, string>> = {
+  KEEPER: 'Keeper',
+  GROUP: '그룹',
+  GOAL: '목표',
+  TOOL: '도구',
+  ADDON: 'Add-on',
+  UTILITY_JOIN: '합류',
+  UTILITY_GATE: '조건',
+  UTILITY_SWITCH: '분기',
 }
 
 export function PatchbayStageView(props: PatchbayStageViewProps) {
@@ -244,7 +121,10 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         }
         if (model !== null && model.columns.every((column) => column.cards.length === 0)) {
           return {
-            text: '아직 꽂힌 모듈이 없습니다. 선반 보기에서 포트를 이으면 여기에 단이 생깁니다.',
+            text:
+              props.dock !== undefined && props.dockTargets !== undefined && (props.connectBlockedReason ?? null) === null
+                ? '아직 꽂힌 모듈이 없습니다. 「+ 모듈 꽂기」로 첫 모듈을 꽂으세요.'
+                : '아직 꽂힌 모듈이 없습니다. 선반 보기에서 포트를 이으면 여기에 단이 생깁니다.',
             alert: false,
             testId: 'pb-stage-empty',
           }
@@ -256,137 +136,93 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   const utilities = drawn?.patch.utilities ?? []
   const utilById = useMemo(() => new Map(utilities.map((u) => [u.id, u])), [utilities])
 
-  // ── A cable from one card to another ────────────────────────────
-  const [heldCable, setHeld] = useState<HeldCable | null>(null)
-  const [askedDrop, setAsked] = useState<AskedDrop | null>(null)
-  const [dropNotice, setDropNotice] = useState<string | null>(null)
-  const requestRef = useRef<AbortController | null>(null)
-  useEffect(() => () => requestRef.current?.abort(), [])
-
-  const { dock, dockTargets, onDocked } = props
-  const rackPatch = props.patch
-  const latestPatchRef = useRef(rackPatch)
-  latestPatchRef.current = rackPatch
-  // A cable held over a patch that has changed since is no longer held.
-  const held = heldCable !== null && heldCable.forPatch === rackPatch ? heldCable : null
-  const asked = askedDrop !== null && askedDrop.forPatch === rackPatch ? askedDrop : null
-  // A cable is drawn over the patch as the reader has it now. While an older
-  // drawing is still shown, its cards may not be the patch's cards.
-  const canConnect =
-    dock !== undefined
-    && dockTargets !== undefined
-    && onDocked !== undefined
-    && rackPatch !== null
-    && drawn !== null
-    && !drawn.behind
-    && (props.connectBlockedReason ?? null) === null
+  // ── Carrying a cable, a card or a new module ────────────────────
+  const { onDocked } = props
   const cardTitle = (address: string): string => {
     const card = model?.columns.flatMap((column) => column.cards).find((c) => c.address === address)
     return card === undefined ? address : stageCardName(card, props.groupNameById, utilities).title
   }
-  const newRequest = (): AbortSignal => {
-    requestRef.current?.abort()
-    const controller = new AbortController()
-    requestRef.current = controller
-    return controller.signal
-  }
-  const putCableDown = () => {
-    requestRef.current?.abort()
-    setHeld(null)
-    setAsked(null)
-  }
-
-  const pickUpCable = async (fromAddress: string) => {
-    if (!canConnect || dockTargets === undefined || rackPatch === null || model === null) return
-    const addresses = model.columns.flatMap((column) => column.cards.map((card) => card.address))
-    const signal = newRequest()
-    setHeld({ forPatch: rackPatch, fromAddress, checks: null, droppingOn: null })
-    setAsked(null)
-    setDropNotice(null)
-    const res = await dockTargets(
-      { id: rackPatch.id, toml: renderPatchToml(rackPatch) },
-      { kind: 'cable_from_card', address: fromAddress },
-      addresses.map((address) => ({ kind: 'in_card' as const, address })),
-      signal,
-    )
-    if (signal.aborted || latestPatchRef.current !== rackPatch) return
-    if (!res.ok) {
-      setHeld(null)
-      setDropNotice(`이을 수 있는 카드를 읽지 못했습니다: ${res.error.message}`)
-      return
-    }
-    switch (res.value.kind) {
-      case 'invalid_draft':
-        setHeld(null)
-        setDropNotice(`지금 초안은 패치로 읽히지 않아 이을 수 없습니다: ${res.value.reason}`)
-        return
-      case 'checked': {
-        const checks = res.value.checks
-        if (checks.length !== addresses.length) {
-          setHeld(null)
-          setDropNotice('서버가 카드 수와 다른 답을 보냈습니다. 다시 시도해 주세요.')
-          return
-        }
-        setHeld({
-          forPatch: rackPatch,
-          fromAddress,
-          checks: new Map(addresses.map((address, i) => [address, checks[i]!])),
-          droppingOn: null,
-        })
-        return
+  /** A place in words, as the strips and the notice name it. */
+  const placeText = (place: DropPlace): string => {
+    const columns = model?.columns ?? []
+    switch (place.target.kind) {
+      case 'in_card':
+        return cardTitle(place.target.address)
+      case 'bay_gap': {
+        const at = place.target.insertIndex
+        if (columns.length === 0) return '첫 단'
+        if (at <= 0) return '맨 앞 새 단'
+        if (at >= columns.length) return '맨 뒤 새 단'
+        return `${columns[at - 1]!.title} 뒤 새 단`
       }
+      case 'bay_slot': {
+        const bayIndex = place.target.bayIndex
+        return `${columns.find((column) => column.index === bayIndex)?.title ?? `${bayIndex + 1}번째 단`} 맨 아래`
+      }
+      case 'cable_splice':
+        return `연결 ${place.target.cableId}`
+      case 'in_jack':
+        return place.target.inJack
     }
   }
-
-  const dropCable = async (fromAddress: string, toAddress: string, answers: readonly DockAnswer[]) => {
-    if (dock === undefined || onDocked === undefined || rackPatch === null) return
-    const signal = newRequest()
-    // Until the server answers, no card takes another press.
-    setHeld((prev) => (prev === null ? prev : { ...prev, droppingOn: toAddress }))
-    setAsked((prev) => (prev === null ? prev : { ...prev, busy: true }))
-    setDropNotice(null)
-    const res = await dock(
-      { id: rackPatch.id, toml: renderPatchToml(rackPatch) },
-      { kind: 'cable_from_card', address: fromAddress },
-      { kind: 'in_card', address: toAddress },
-      answers,
-      signal,
+  const carriedText = (carried: Carried): string => {
+    switch (carried.kind) {
+      case 'cable':
+        return `${cardTitle(carried.fromAddress)} 에서 꺼낸 케이블`
+      case 'module':
+        return `${cardTitle(carried.address)} 카드`
+      case 'template':
+        return `새 ${TEMPLATE_LABEL[carried.template]} 모듈`
+    }
+  }
+  const doneText = (carried: Carried, place: DropPlace): string => {
+    switch (carried.kind) {
+      case 'cable':
+        return `연결을 더했습니다: ${cardTitle(carried.fromAddress)} → ${placeText(place)}`
+      case 'module':
+        return `${cardTitle(carried.address)} 카드를 옮겼습니다 (${placeText(place)})`
+      case 'template':
+        return `새 ${TEMPLATE_LABEL[carried.template]} 모듈을 꽂았습니다 (${placeText(place)})`
+    }
+  }
+  // The card a drop put on the rack or moved, in the patch it was dropped on.
+  const [arrivedCard, setArrived] = useState<{ readonly patchId: string; readonly address: string } | null>(null)
+  const arrived = arrivedCard !== null && arrivedCard.patchId === props.patch?.id ? arrivedCard.address : null
+  const docking = useStageDocking({
+    patch: props.patch,
+    dock: props.dock,
+    dockTargets: props.dockTargets,
+    onDocked:
+      onDocked === undefined
+        ? undefined
+        : (patch, carried, place, focusModule) => {
+            setArrived(focusModule === null ? null : { patchId: patch.id, address: focusModule })
+            onDocked(patch, doneText(carried, place))
+          },
+  })
+  const { held, asked } = docking
+  // Something is carried over the patch as the reader has it now. While an
+  // older drawing is still shown, its cards may not be the patch's cards.
+  const canConnect =
+    docking.available
+    && drawn !== null
+    && !drawn.behind
+    && (props.connectBlockedReason ?? null) === null
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const carriesModule = held !== null && held.carried.kind !== 'cable'
+  // The card a drop put on the rack or moved is brought into view once it is drawn.
+  useEffect(() => {
+    if (arrived === null || content === null) return
+    const card = [...content.querySelectorAll<HTMLElement>('[data-pb-stage-card]')].find(
+      (el) => el.dataset.pbStageCard === arrived,
     )
-    if (signal.aborted || latestPatchRef.current !== rackPatch) return
-    if (!res.ok) {
-      setHeld((prev) => (prev === null ? prev : { ...prev, droppingOn: null }))
-      setAsked((prev) => (prev === null ? prev : { ...prev, busy: false }))
-      setDropNotice(`케이블을 놓지 못했습니다: ${res.error.message}`)
-      return
-    }
-    const outcome = res.value
-    switch (outcome.kind) {
-      case 'docked':
-        setHeld(null)
-        setAsked(null)
-        onDocked(outcome.patch, cardTitle(fromAddress), cardTitle(toAddress))
-        return
-      case 'needs_answers':
-        setAsked({
-          forPatch: rackPatch,
-          fromAddress,
-          toAddress,
-          questions: outcome.questions,
-          rejected: outcome.rejected,
-          busy: false,
-        })
-        return
-      case 'refused':
-        setHeld(null)
-        setAsked(null)
-        setDropNotice(`여기에는 이을 수 없습니다: ${outcome.detail}`)
-        return
-      case 'invalid_draft':
-        setHeld(null)
-        setAsked(null)
-        setDropNotice(`이은 뒤의 초안이 패치로 읽히지 않습니다: ${outcome.reason}`)
-        return
-    }
+    card?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [arrived, content, signature])
+  const pickUp = (carried: Carried) => {
+    if (!canConnect || model === null) return
+    setDrawerOpen(false)
+    setArrived(null)
+    docking.pickUp(carried, carried.kind === 'cable' ? cablePlaces(model) : modulePlaces(model))
   }
 
 
@@ -405,10 +241,15 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   const renderCard = (card: StageCard) => {
     const name = stageCardName(card, props.groupNameById, utilities)
     const kind = stageKindLabel(card.kind)
-    // While a drop's questions are open, only its two cards are marked.
-    const takes = asked !== null ? null : (held?.checks?.get(card.address) ?? null)
-    const cableFrom = (asked?.fromAddress ?? held?.fromAddress) === card.address
-    const cableTo = asked?.toAddress === card.address
+    const cardPlace = dropPlace({ kind: 'in_card', address: card.address })
+    // While a drop's questions are open, only the cards of that drop are marked.
+    const takes = asked !== null ? null : (held?.checks?.get(cardPlace.key) ?? null)
+    const carried = asked?.carried ?? held?.carried ?? null
+    const carriedFrom =
+      carried !== null
+      && ((carried.kind === 'cable' && carried.fromAddress === card.address)
+        || (carried.kind === 'module' && carried.address === card.address))
+    const dropsHere = asked !== null && asked.place.key === cardPlace.key
     return html`
       <article
         key=${card.address}
@@ -416,8 +257,9 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         data-kind=${card.kind}
         data-testid=${`pb-stage-card-${card.address}`}
         data-pb-stage-card=${card.address}
-        data-held=${cableFrom ? 'true' : 'false'}
-        data-takes=${cableTo ? 'true' : takes === null ? undefined : takes.takes ? 'true' : 'false'}
+        data-held=${carriedFrom ? 'true' : 'false'}
+        data-takes=${dropsHere ? 'true' : takes === null ? undefined : takes.takes ? 'true' : 'false'}
+        data-arrived=${arrived === card.address ? 'true' : 'false'}
         aria-label=${`${kind} ${name.title}`}
       >
         ${card.inSockets.length > 0 && html`
@@ -443,25 +285,34 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                 className="pb-stage-link"
                 data-testid=${`pb-stage-link-${card.address}`}
                 title="이 카드에서 케이블을 꺼내 다른 카드에 잇습니다"
-                onClick=${() => void pickUpCable(card.address)}
+                onClick=${() => pickUp({ kind: 'cable', fromAddress: card.address })}
               >
                 잇기
               </button>
+              <button
+                type="button"
+                className="pb-stage-link"
+                data-testid=${`pb-stage-move-${card.address}`}
+                title="이 카드를 다른 단으로 옮깁니다"
+                onClick=${() => pickUp({ kind: 'module', address: card.address })}
+              >
+                옮기기
+              </button>
             `}
-            ${held !== null && held.checks === null && held.fromAddress === card.address && html`
-              <span className="pb-stage-held-note">이을 수 있는 카드를 읽는 중…</span>
+            ${held !== null && held.checks === null && carriedFrom && html`
+              <span className="pb-stage-held-note">놓을 수 있는 자리를 읽는 중…</span>
             `}
             ${held !== null && takes !== null && html`
               <button
                 type="button"
                 className="pb-stage-link"
                 data-testid=${`pb-stage-drop-${card.address}`}
-                disabled=${!takes.takes || held.droppingOn !== null}
-                aria-busy=${held.droppingOn === card.address}
-                title=${takes.takes ? `${cardTitle(held.fromAddress)} 에서 온 케이블을 여기에 잇습니다` : takes.detail}
-                onClick=${() => void dropCable(held.fromAddress, card.address, [])}
+                disabled=${!takes.takes || held.droppingAt !== null}
+                aria-busy=${held.droppingAt === cardPlace.key}
+                title=${takes.takes ? `여기에 잇습니다: ${carriedText(held.carried)}` : takes.detail}
+                onClick=${() => docking.drop(held.carried, cardPlace, [])}
               >
-                ${held.droppingOn === card.address ? '잇는 중…' : '여기에 잇기'}
+                ${held.droppingAt === cardPlace.key ? '잇는 중…' : '여기에 잇기'}
               </button>
               ${!takes.takes && html`<span className="pb-stage-held-note" data-testid=${`pb-stage-refusal-${card.address}`}>${takes.detail}</span>`}
             `}
@@ -470,6 +321,30 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       </article>
     `
   }
+
+  /** A place a carried module can be dropped, as a button. Nothing is drawn
+   *  until the server has said whether the place takes it. */
+  const renderModulePlace = (place: DropPlace, className: string, testId: string, label: string) => {
+    if (!canConnect || held === null || !carriesModule || asked !== null) return null
+    const takes = held.checks?.get(place.key) ?? null
+    if (takes === null) return null
+    return html`
+      <button
+        type="button"
+        className=${className}
+        data-testid=${testId}
+        data-takes=${takes.takes ? 'true' : 'false'}
+        disabled=${!takes.takes || held.droppingAt !== null}
+        aria-busy=${held.droppingAt === place.key}
+        title=${takes.takes ? `${carriedText(held.carried)}: ${placeText(place)}` : takes.detail}
+        aria-label=${takes.takes ? placeText(place) : `${placeText(place)}: ${takes.detail}`}
+        onClick=${() => docking.drop(held.carried, place, [])}
+      >
+        ${label}
+      </button>
+    `
+  }
+  const gapPlace = (insertIndex: number) => dropPlace({ kind: 'bay_gap', insertIndex })
 
   const laneCount = new Map<string, number>()
   const wires = (model?.wires ?? []).flatMap((wire) => {
@@ -494,6 +369,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       className="pb-stage"
       data-testid="pb-stage"
       data-behind=${drawn?.behind === true ? 'true' : 'false'}
+      data-carrying=${held !== null || asked !== null ? 'true' : 'false'}
       aria-busy=${reading.kind === 'reading' || drawn?.behind === true}
       style=${{
         '--pb-stage-row-gap': `${STAGE_ROW_GAP_PX}px`,
@@ -504,35 +380,68 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       ${note !== null && html`
         <p className="pb-stage-note" role=${note.alert ? 'alert' : 'status'} data-testid=${note.testId}>${note.text}</p>
       `}
-      ${dropNotice !== null && html`
-        <p className="pb-stage-note" role="alert" data-testid="pb-stage-drop-notice">${dropNotice}</p>
+      ${docking.notice !== null && html`
+        <p className="pb-stage-note" role="alert" data-testid="pb-stage-drop-notice">${docking.notice}</p>
+      `}
+      ${canConnect && held === null && asked === null && html`
+        <div className="pb-stage-tools">
+          <button
+            type="button"
+            className="pb-btn pb-btn--sm"
+            data-testid="pb-stage-add"
+            aria-expanded=${drawerOpen}
+            onClick=${() => setDrawerOpen((open) => !open)}
+          >
+            + 모듈 꽂기
+          </button>
+          ${drawerOpen && html`
+            <div className="pb-stage-drawer" data-testid="pb-stage-templates" role="group" aria-label="꽂을 모듈 고르기">
+              ${MODULE_TEMPLATES.map((entry) => html`
+                <button
+                  key=${entry.template}
+                  type="button"
+                  className="pb-stage-drawer-item"
+                  data-testid=${`pb-stage-template-${entry.template}`}
+                  onClick=${() => pickUp({ kind: 'template', template: entry.template })}
+                >
+                  <span className="pb-stage-drawer-label">${TEMPLATE_LABEL[entry.template]}</span>
+                  <span className="pb-stage-drawer-note">${entry.note}</span>
+                </button>
+              `)}
+            </div>
+          `}
+        </div>
       `}
       ${held !== null && asked === null && html`
         <div className="pb-stage-held" data-testid="pb-stage-held" role="status">
           <span>
             ${held.checks === null
-              ? `${cardTitle(held.fromAddress)} 에서 케이블을 꺼냈습니다.`
-              : `${cardTitle(held.fromAddress)} 에서 꺼낸 케이블을 이을 카드를 고르세요.`}
+              ? `${carriedText(held.carried)}: 놓을 수 있는 자리를 읽는 중…`
+              : held.carried.kind === 'cable'
+                ? `이을 카드를 고르세요: ${carriedText(held.carried)}`
+                : `놓을 자리를 고르세요: ${carriedText(held.carried)}. 단 사이의 ＋ 는 새 단, 단 아래의 ＋ 는 그 단에 추가예요.`}
           </span>
-          <button type="button" className="pb-btn pb-btn--sm pb-btn--quiet" data-testid="pb-stage-held-cancel" onClick=${putCableDown}>
+          <button type="button" className="pb-btn pb-btn--sm pb-btn--quiet" data-testid="pb-stage-held-cancel" onClick=${docking.putDown}>
             내려놓기
           </button>
         </div>
       `}
       ${asked !== null && html`
         <${PatchbayDockQuestions}
-          title=${`${cardTitle(asked.fromAddress)} 에서 ${cardTitle(asked.toAddress)} 로 잇기`}
+          title=${`${carriedText(asked.carried)} → ${placeText(asked.place)}`}
           questions=${asked.questions}
           rejected=${asked.rejected}
           busy=${asked.busy}
-          onSubmit=${(answers: readonly DockAnswer[]) => void dropCable(asked.fromAddress, asked.toAddress, answers)}
-          onCancel=${putCableDown}
+          onSubmit=${(answers: readonly DockAnswer[]) => docking.drop(asked.carried, asked.place, answers)}
+          onCancel=${docking.putDown}
         />
       `}
       ${model !== null && html`
         <div className="pb-stage-scroll">
           <div className="pb-stage-content" ref=${setContent}>
-            ${model.columns.map((column) => html`
+            ${model.columns.length === 0
+              && renderModulePlace(gapPlace(0), 'pb-stage-first', 'pb-stage-gap-0', '＋ 여기에 첫 단')}
+            ${model.columns.map((column, position) => html`
               <section
                 key=${column.bayId}
                 className="pb-stage-bay"
@@ -540,11 +449,27 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                 data-pinned=${column.pinned ? 'true' : 'false'}
                 aria-label=${column.title}
               >
+                ${renderModulePlace(gapPlace(column.index), 'pb-stage-gap', `pb-stage-gap-${column.index}`, '＋')}
+                ${position === model.columns.length - 1
+                  && renderModulePlace(
+                    gapPlace(model.columns.length),
+                    'pb-stage-gap pb-stage-gap--after',
+                    `pb-stage-gap-${model.columns.length}`,
+                    '＋',
+                  )}
                 <header className="pb-stage-bay-head">
                   <span className="pb-stage-bay-title">${column.title}</span>
                   ${column.pinned && html`<span className="pb-stage-bay-pin">고정</span>`}
                 </header>
-                <div className="pb-stage-bay-cards">${column.cards.map(renderCard)}</div>
+                <div className="pb-stage-bay-cards">
+                  ${column.cards.map(renderCard)}
+                  ${renderModulePlace(
+                    dropPlace({ kind: 'bay_slot', bayIndex: column.index, slotIndex: column.cards.length }),
+                    'pb-stage-slot',
+                    `pb-stage-slot-${column.index}`,
+                    '＋ 이 단에',
+                  )}
+                </div>
               </section>
             `)}
             <svg className="pb-stage-wires" width=${geometry.width} height=${geometry.height} data-testid="pb-stage-wires">

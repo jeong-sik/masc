@@ -74,6 +74,64 @@ let read_schedules config =
       Alcotest.failf "Schedule_store.read_state_result failed: %s"
         (Schedule_store.read_error_to_string err)
 
+let slug name =
+  match Patchbay_first_class.validate_slug name with
+  | Ok slug -> slug
+  | Error err -> Alcotest.fail err
+
+(* Write a state whose group inbox holds one item, made the way routing makes
+   it: a [review-loop] cable sends submitted Tasks to the group, leaves the
+   sender out, and finds no member idle. *)
+let seed_queued_item ~state_path ~group_id ~members
+    (envelope : Patchbay_signal.trigger_envelope) =
+  let patch =
+    match
+      Patchbay_toml.parse_toml ~id:"review-loop"
+        (Printf.sprintf
+           "[patch]\nname = \"Review Loop\"\ndescription = \"\"\n\
+            enabled = true\noperator_authority = false\n\n\
+            [[cables]]\nid = \"c-rev\"\n\
+            from = \"domain:tasks.out.task_submitted\"\n\
+            to = \"group:%s.in.dispatch_one\"\nwake = \"now\"\n\
+            when = \"any\"\nexclude_actor = true\n"
+           group_id)
+    with
+    | Ok patch -> patch
+    | Error err -> Alcotest.fail (Patchbay_toml.parse_error_to_string err)
+  in
+  let roster : Patchbay_engine.group_roster =
+    {
+      group_id = slug group_id;
+      members =
+        List.map (fun name -> (name, Patchbay_engine.Member_busy)) members;
+    }
+  in
+  let state, effects =
+    Patchbay_engine.step_trigger ~patches:[ patch ]
+      ~eval_gate:(fun _ -> true)
+      ~rosters:[ roster ]
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      ~wakes:(fun ~keeper_name:_ ~event_id:_ -> Patchbay_wake_guard.Wake_gone)
+      Patchbay_engine.empty_state envelope
+  in
+  (match effects with
+  | [ Patchbay_engine.Enqueued_group_inbox _ ] -> ()
+  | _ ->
+      Alcotest.failf "the seed queued no item (%d effects)"
+        (List.length effects));
+  write_raw state_path
+    (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson state))
+
+let submitted ~event_id ~subject_key ~actor : Patchbay_signal.trigger_envelope =
+  {
+    event_id;
+    source = Patchbay_first_class.Mod_tasks;
+    subject_key;
+    fact = Patchbay_signal.Task_submitted;
+    refs = [];
+    actor = Some actor;
+  }
+
 module Keepalive = Env_config_keeper.KeeperKeepalive
 module Signal = Masc.Keeper_keepalive_signal
 
@@ -799,41 +857,8 @@ let test_on_keeper_idle_drains_group_inbox () =
   write_raw (Filename.concat keepers_dir "rev-a.toml")
     "[keeper]\nname = \"rev-a\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
   let state_path = Patchbay_runtime.state_file_path ~config_root in
-  write_raw state_path
-    {|{
-        "version": 3,
-        "next_seq": 2,
-        "join_arrivals": [],
-        "sample_hold_digests": [],
-        "pending_wakes": [],
-        "progress": { "keepers": [], "last_contents": [] },
-        "cable_activity": [],
-        "group_rr_cursor": [],
-        "group_inboxes": [
-          {
-            "group_id": "reviewers",
-            "items": [
-              {
-                "item_id": "ginbox-1",
-                "group_id": "reviewers",
-                "envelope": {
-                  "event_id": "ev-inbox-1",
-                  "source": "domain:tasks",
-                  "subject_key": "task-99",
-                  "fact": { "kind": "task_submitted" },
-                  "refs": [],
-                  "actor": "author-b"
-                },
-                "wake": "now",
-                "exclude_actor": "author-b",
-                "patch_id": "review-loop",
-                "cable_id": "c-rev",
-                "from_jack": "domain:tasks.out.task_submitted"
-              }
-            ]
-          }
-        ]
-      }|};
+  seed_queued_item ~state_path ~group_id:"reviewers" ~members:[ "rev-a" ]
+    (submitted ~event_id:"ev-inbox-1" ~subject_key:"task-99" ~actor:"author-b");
   let now = 1_700_000_600.0 in
   Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
   let schedules = read_schedules config in
@@ -974,7 +999,7 @@ let test_install_chains_prior_task_transition_hook () =
   Patchbay_runtime.install ();
   Alcotest.(check bool) "a second install changes no hook" true
     (Atomic.get Workspace_hooks.observe_task_transition_fn == installed_hook);
-  let details_v1 =
+  let details =
     `Assoc
       [ ("from_status", `String "in_progress")
       ; ("to_status", `String "awaiting_verification")
@@ -982,25 +1007,11 @@ let test_install_chains_prior_task_transition_hook () =
       ; ("duration_ms", `Int 120)
       ]
   in
-  let details_v1_volatile_reordered =
-    `Assoc
-      [ ("timestamp", `String "2026-12-08T00:00:00Z")
-      ; ("notes", `String "rev-1")
-      ; ("duration_ms", `Int 999)
-      ; ("to_status", `String "awaiting_verification")
-      ; ("from_status", `String "in_progress")
-      ]
+  let submit () =
+    hook config ~agent_name:"worker-1" ~task_id:"task-7"
+      ~transition:Masc_domain.Submit_for_verification ~details
   in
-  let details_v2 =
-    `Assoc
-      [ ("from_status", `String "in_progress")
-      ; ("to_status", `String "awaiting_verification")
-      ; ("notes", `String "rev-2")
-      ; ("duration_ms", `Int 150)
-      ]
-  in
-  hook config ~agent_name:"worker-1" ~task_id:"task-7"
-    ~transition:Masc_domain.Submit_for_verification ~details:details_v1;
+  submit ();
   Alcotest.(check int) "prior hook invoked once" 1 !prior_calls;
   let carry_path =
     match
@@ -1009,30 +1020,21 @@ let test_install_chains_prior_task_transition_hook () =
     | Ok p -> p
     | Error e -> Alcotest.fail e
   in
-  let items1 = read_carry_items carry_path in
-  Alcotest.(check int) "initial submission wrote 1 receipt" 1
-    (List.length items1);
-  (* Identical semantic details with different volatile keys must yield the
-     exact same revision_digest so Sample & Hold suppresses duplicate wakes. *)
-  hook config ~agent_name:"worker-1" ~task_id:"task-7"
-    ~transition:Masc_domain.Submit_for_verification
-    ~details:details_v1_volatile_reordered;
-  Alcotest.(check int) "prior hook invoked twice" 2 !prior_calls;
-  Alcotest.(check int)
-    "duplicate task transition suppressed by Sample & Hold" 1
+  Alcotest.(check int) "the submission wrote 1 receipt" 1
     (List.length (read_carry_items carry_path));
-  (* Changed semantic notes must advance revision_digest and deliver. *)
-  hook config ~agent_name:"worker-1" ~task_id:"task-7"
-    ~transition:Masc_domain.Submit_for_verification ~details:details_v2;
-  Alcotest.(check int) "prior hook invoked thrice" 3 !prior_calls;
-  let items2 = read_carry_items carry_path in
-  Alcotest.(check int)
-    "updated task transition advances Sample & Hold" 2 (List.length items2);
-  let d1 = json_string (json_member "revision_digest" (List.nth items2 0)) in
-  let d2 = json_string (json_member "revision_digest" (List.nth items2 1)) in
-  Alcotest.(check bool)
-    "distinct semantic details yield distinct digests" true
-    (not (String.equal d1 d2));
+  (* Each move is a new value, so the same notes submitted again deliver
+     again under their own event: whether a loop of moves went anywhere is
+     the loop guard's to judge. *)
+  submit ();
+  Alcotest.(check int) "prior hook invoked twice" 2 !prior_calls;
+  let items = read_carry_items carry_path in
+  Alcotest.(check int) "the same notes submitted again deliver again" 2
+    (List.length items);
+  let revision n =
+    json_string (json_member "revision_digest" (List.nth items n))
+  in
+  Alcotest.(check bool) "each receipt names its own move" false
+    (String.equal (revision 0) (revision 1));
   (* Tool_result.Deferred must NOT collapse into Tool_succeeded. *)
   let tool_carry_path =
     match
@@ -1235,48 +1237,16 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
   in
   (* Seed 1 pending work-stealing item excluded for rev-a. *)
   let state_path = Patchbay_runtime.state_file_path ~config_root in
-  write_raw state_path
-    {|{
-        "version": 3,
-        "next_seq": 2,
-        "join_arrivals": [],
-        "sample_hold_digests": [],
-        "pending_wakes": [],
-        "progress": { "keepers": [], "last_contents": [] },
-        "cable_activity": [],
-        "group_rr_cursor": [],
-        "group_inboxes": [
-          {
-            "group_id": "reviewers",
-            "items": [
-              {
-                "item_id": "ginbox-1",
-                "group_id": "reviewers",
-                "envelope": {
-                  "event_id": "ev-q-1",
-                  "source": "domain:tasks",
-                  "subject_key": "task-101",
-                  "fact": { "kind": "task_submitted" },
-                  "refs": [],
-                  "actor": "rev-a"
-                },
-                "wake": "now",
-                "exclude_actor": "rev-a",
-                "patch_id": "idle-watch",
-                "cable_id": "c-rev",
-                "from_jack": "domain:tasks.out.task_submitted"
-              }
-            ]
-          }
-        ]
-      }|};
+  seed_queued_item ~state_path ~group_id:"reviewers"
+    ~members:[ "rev-a"; "rev-b" ]
+    (submitted ~event_id:"ev-q-1" ~subject_key:"task-101" ~actor:"rev-a");
   let now = 1_700_000_900.0 in
-  (* 1. rev-a is excluded from draining ginbox-1, so inbox is non-empty -> no all_idle. *)
+  (* 1. rev-a is excluded from draining the item, so inbox is non-empty -> no all_idle. *)
   Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
   Alcotest.(check bool)
     "non-empty inbox suppresses group all_idle" false
     (Sys.file_exists coord_carry);
-  (* 2. rev-b drains ginbox-1 and is woken for it -> still no all_idle on drain pass. *)
+  (* 2. rev-b drains the item and is woken for it -> still no all_idle on drain pass. *)
   Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-b" ();
   Alcotest.(check bool)
     "draining inbox item suppresses group all_idle" false
@@ -1302,6 +1272,140 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
   | items ->
       Alcotest.failf "expected 1 carry item for coordinator, got %d"
         (List.length items)
+
+(* Where a sent wake stands is read from the server (RFC §7.14). While the
+   wake's schedule waits, and while the wake sits in the Keeper's queue, the
+   same value joins it. Once the wake left the queue, the same value is a
+   stall. *)
+let test_a_sent_wake_waits_while_the_server_holds_it () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "loop.toml")
+    "[patch]\nname = \"Loop\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-loop\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let now = 1_700_000_050.0 in
+  (* The same Task revision each time: one value, new envelopes. *)
+  let emit n =
+    let envelope : Patchbay_signal.trigger_envelope =
+      {
+        event_id = Printf.sprintf "ev-loop-%d" n;
+        source = Patchbay_first_class.Mod_tasks;
+        subject_key = "task-42";
+        fact = Patchbay_signal.Task_submitted;
+        refs =
+          [
+            {
+              Patchbay_first_class.kind = Patchbay_first_class.Task_ref;
+              id = "task-42";
+              revision_digest = "rev-1";
+            };
+          ];
+        actor = Some "submitter";
+      }
+    in
+    match Patchbay_runtime.emit_trigger ~config ~now envelope with
+    | Ok effects -> effects
+    | Error err -> Alcotest.failf "emit_trigger failed: %s" err
+  in
+  let outcome effects =
+    List.fold_left
+      (fun (woke, stalled) -> function
+        | Patchbay_engine.Wake_keeper _ -> (woke + 1, stalled)
+        | Patchbay_engine.Announce_stall _ -> (woke, stalled + 1)
+        | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Emit_derived_trigger _
+        | Patchbay_engine.Quorum_understaffed _
+        | Patchbay_engine.Trigger_addon_refresh _
+        | Patchbay_engine.Trigger_addon_act _
+        | Patchbay_engine.Trigger_fusion_deliberate _ ->
+            (woke, stalled))
+      (0, 0) effects
+  in
+  let woke_stalled = Alcotest.(pair int int) in
+  Alcotest.check woke_stalled "the first value wakes alpha" (1, 0)
+    (outcome (emit 1));
+  let schedule_id =
+    Patchbay_wake_fate.schedule_id ~keeper_name:"alpha" ~event_id:"ev-loop-1"
+  in
+  let request () =
+    match
+      List.find_opt
+        (fun (r : Schedule_domain.schedule_request) ->
+          String.equal r.schedule_id schedule_id)
+        (read_schedules config)
+    with
+    | Some request -> request
+    | None -> Alcotest.failf "no schedule %s" schedule_id
+  in
+  Alcotest.check woke_stalled "while the schedule waits the value joins it"
+    (0, 0) (outcome (emit 2));
+  let store_ok label = function
+    | Ok value -> value
+    | Error err ->
+        Alcotest.failf "%s: %s" label (Schedule_store.store_error_to_string err)
+  in
+  let due_at = (request ()).due_at in
+  ignore
+    (store_ok "due"
+       (Schedule_store.refresh_due config ~now:(due_at +. 1.0)
+          ~retention_days:7));
+  let started =
+    store_ok "start"
+      (Schedule_store.start_due_candidate config ~now:(due_at +. 1.0)
+         ~candidate:(request ()))
+  in
+  (* The schedule's consumer puts the wake in alpha's queue, then accepts. *)
+  let wake : Keeper_event_queue.scheduled_wake =
+    {
+      occurrence_id = "schedule-occurrence:loop-1";
+      schedule_instance_id = (request ()).schedule_instance_id;
+      schedule_id;
+      due_at;
+      payload_digest = "digest-loop-1";
+      title = None;
+      message = "loop";
+      result_delivery = None;
+    }
+  in
+  (match
+     Masc.Keeper_registry_event_queue.enqueue_durable_result ~base_path "alpha"
+       {
+         Keeper_event_queue.post_id = wake.occurrence_id;
+         urgency = Keeper_event_queue.Immediate;
+         arrived_at = due_at;
+         payload = Keeper_event_queue.Schedule_due wake;
+       }
+   with
+  | Ok () -> ()
+  | Error err -> Alcotest.failf "enqueue failed: %s" err);
+  ignore
+    (store_ok "accept"
+       (Schedule_store.accept_running config ~now:(due_at +. 2.0)
+          ~attempt:started.attempt ()));
+  Alcotest.(check bool) "the schedule succeeded" true
+    ((request ()).status = Schedule_domain.Succeeded);
+  Alcotest.check woke_stalled "while the queue holds the wake the value joins it"
+    (0, 0) (outcome (emit 3));
+  (* The wake leaves the queue, as it does once a turn that read it ends. *)
+  (match
+     Masc.Keeper_registry_event_queue.cancel_scheduled_wakes_result ~base_path
+       "alpha" ~applied_at:(due_at +. 3.0) ~schedule_ids:[ schedule_id ]
+       ~reason:"read by a turn"
+   with
+  | Ok 1 -> ()
+  | Ok removed -> Alcotest.failf "expected one wake to leave, %d did" removed
+  | Error err -> Alcotest.failf "the wake did not leave the queue: %s" err);
+  Alcotest.check woke_stalled "once the wake left the queue the value stalls"
+    (0, 1) (outcome (emit 4));
+  Alcotest.(check int) "alpha was woken once" 1
+    (List.length
+       (List.filter
+          (fun (r : Schedule_domain.schedule_request) ->
+            String.starts_with ~prefix:"patchbay-wake-" r.schedule_id)
+          (read_schedules config)))
 
 (* The deploy preflight reads patchbay-state.json with the decoder the
    runtime uses, so a file this build refuses stops validate-stores before a
@@ -1390,7 +1494,7 @@ let () =
         ; Alcotest.test_case "concurrent Eio fibers serialize without deadlock"
             `Quick test_concurrent_emit_trigger_fibers
         ; Alcotest.test_case
-            "install chains hooks, deduplicates task digests, ignores Deferred"
+            "install chains hooks, each Task move is a new value, ignores Deferred"
             `Quick test_install_chains_prior_task_transition_hook
         ; Alcotest.test_case
             "observe_tool_dispatch drains asynchronously under Eio root switch"
@@ -1401,6 +1505,8 @@ let () =
         ; Alcotest.test_case
             "16-hex boot_nonce event_ids and group out.all_idle emission"
             `Quick test_boot_nonce_event_ids_and_group_all_idle
+        ; Alcotest.test_case "a sent wake waits while the server holds it"
+            `Quick test_a_sent_wake_waits_while_the_server_holds_it
         ] )
     ; ( "preflight"
       , [ Alcotest.test_case "validate-stores reads the patchbay state" `Quick

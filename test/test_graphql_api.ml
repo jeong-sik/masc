@@ -3520,10 +3520,15 @@ let test_patchbay_query_and_state_error () =
   write_raw (Filename.concat patches_dir "bad-patch.toml")
     "[patch]\nname = \"Bad\"\nunknown_key = true\n";
   let state_path = Filename.concat config_root "patchbay-state.json" in
+  let reviewers_item_id =
+    match Patchbay_first_class.validate_slug "reviewers" with
+    | Ok group_id -> Patchbay_engine.inbox_item_id ~group_id ~event_id:"ev-2"
+    | Error err -> Alcotest.fail err
+  in
   let valid_state_json =
+    Printf.sprintf
     {|{
         "version": 3,
-        "next_seq": 3,
         "join_arrivals": [
           {
             "patch_id": "review-loop",
@@ -3557,7 +3562,7 @@ let test_patchbay_query_and_state_error () =
             "announced": false
           }
         ],
-        "pending_wakes": [],
+        "sent_wakes": [],
         "progress": { "keepers": [], "last_contents": [] },
         "cable_activity": [],
         "group_rr_cursor": [],
@@ -3566,7 +3571,7 @@ let test_patchbay_query_and_state_error () =
             "group_id": "reviewers",
             "items": [
               {
-                "item_id": "ginbox-1",
+                "item_id": "%s",
                 "group_id": "reviewers",
                 "envelope": {
                   "event_id": "ev-2",
@@ -3578,14 +3583,19 @@ let test_patchbay_query_and_state_error () =
                 },
                 "wake": "now",
                 "exclude_actor": "builder-a",
-                "patch_id": "review-loop",
-                "cable_id": "c1",
-                "from_jack": "domain:tasks.out.task_submitted"
+                "sources": [
+                  {
+                    "patch_id": "review-loop",
+                    "cable_id": "c1",
+                    "from_jack": "domain:tasks.out.task_submitted"
+                  }
+                ]
               }
             ]
           }
         ]
       }|}
+      reviewers_item_id
   in
   write_raw state_path valid_state_json;
   let valid_snap =
@@ -4896,10 +4906,9 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
   write_raw (Filename.concat config_root "patchbay-state.json")
     {|{
         "version": 3,
-        "next_seq": 2,
         "join_arrivals": [],
         "sample_hold_digests": [],
-        "pending_wakes": [],
+        "sent_wakes": [],
         "progress": { "keepers": [], "last_contents": [] },
         "cable_activity": [
           {

@@ -1,5 +1,6 @@
-; A pending wake has the Sample & Hold key and clears on the first turn of
-; any Keeper it woke, on a lost wake and at boot (patchbay stages RFC 7.14).
+; A sent wake has the Sample & Hold key. It waits until a turn of a Keeper
+; it woke takes it or until it is lost; a restart keeps it (patchbay stages
+; RFC 7.14).
 (test
  (name test_patchbay_pending_wake)
  (modules test_patchbay_pending_wake)

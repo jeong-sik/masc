@@ -3386,7 +3386,8 @@
  (name test_graphql_api)
  (modules test_graphql_api)
  (deps %{workspace_root}/schema.graphql)
- (libraries masc_test_deps masc.fusion_core masc.goal_measure graphql_parser))
+ (libraries masc_test_deps masc.fusion_core masc.goal_measure graphql_parser
+  masc.patchbay masc.patchbay_stage))
 
 (test
  (name test_graphql_spec_validation)

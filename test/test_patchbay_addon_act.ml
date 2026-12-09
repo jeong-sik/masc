@@ -169,7 +169,8 @@ let fire config envelope =
   match List.filter_map (function
       | Patchbay_engine.Trigger_addon_act { request_id; cable_id; _ } -> Some (cable_id, request_id)
       | Patchbay_engine.Wake_keeper _ | Patchbay_engine.Enqueued_group_inbox _
-      | Patchbay_engine.Emit_derived_trigger _ | Patchbay_engine.Quorum_understaffed _
+      | Patchbay_engine.Announce_stall _ | Patchbay_engine.Emit_derived_trigger _
+      | Patchbay_engine.Quorum_understaffed _
       | Patchbay_engine.Trigger_addon_refresh _ | Patchbay_engine.Trigger_fusion_deliberate _ -> None) effects with
   | [ "submitted-acts", request_id ] -> request_id
   | acts -> failf "expected one act on submitted-acts, got %d" (List.length acts)

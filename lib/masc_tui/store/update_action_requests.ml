@@ -610,7 +610,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
         match m.nav.workspace with
         | Nav.Work
           when Nav.equal_work_tab m.work.active_tab Nav.Work_harness ->
-            open_harness_overrule_for_selected ~verdict:"approve" ~now m
+            open_harness_overrule_for_selected ~verdict:Wire_work.Harness_approve ~now m
         | Nav.Work
           when Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline -> (
             if m.nav.pane_index = 1 && Model.work_pipeline_verifs_visible m
@@ -942,7 +942,7 @@ let dismiss_errors ~now (m : Model.t) =
   else
     match Model.active_inspector m with
     | Some (Nav.Verification_inspector _) ->
-        Update_nav.open_harness_overrule_for_context ~verdict:"reject" ~now
+        Update_nav.open_harness_overrule_for_context ~verdict:Wire_work.Harness_reject ~now
           m
     | Some
         ( Nav.Tool_inspector _
@@ -961,7 +961,7 @@ let dismiss_errors ~now (m : Model.t) =
             match m.work.active_tab with
             | Nav.Work_pipeline | Nav.Work_tasks | Nav.Work_harness ->
                 Update_nav.open_harness_overrule_for_context
-                  ~verdict:"reject" ~now m
+                  ~verdict:Wire_work.Harness_reject ~now m
             | Nav.Work_schedules
             | Nav.Work_inbox
             | Nav.Work_candle_scorecard ->

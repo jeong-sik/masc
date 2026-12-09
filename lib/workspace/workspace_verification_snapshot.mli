@@ -31,6 +31,32 @@ type evidence_read_failure =
 
 type collaboration_kind = Board_source | Fusion_source | Task_source
 
+type binary_format =
+  | Bmp_png
+  | Bmp_jpeg
+  | Bmp_jpg
+  | Bmp_gif
+  | Bmp_webp
+  | Bmp_pdf
+  | Bmp_wav
+  | Bmp_mp3
+  | Bmp_ogg
+  | Bmp_flac
+  | Bmp_mp4
+  | Bmp_zip
+  | Bmp_raw of string
+      (** A persisted format word this build does not adopt as binary.
+          Carried losslessly so an unknown word never becomes a known
+          format; producers only mint the constructors above it. *)
+
+val binary_format_to_string : binary_format -> string
+val binary_format_of_string : string -> binary_format option
+(** Strict parse of a format word. [None] for a word this build does not
+    adopt as binary. *)
+
+val binary_format_of_word : string -> binary_format
+(** Total persisted-word decode: a known word, or [Bmp_raw] otherwise. *)
+
 type submitted_evidence_item =
   | Evidence_collaboration of { reference : string; content : string; sha256 : string }
   | Evidence_note of string
@@ -57,7 +83,7 @@ type submitted_evidence_item =
       { reference : string
       ; bytes : int
       ; sha256 : string
-      ; format : string
+      ; format : binary_format
       ; body : string option
       }
 
@@ -111,6 +137,11 @@ val evidence_access_failure_to_string :
   request_id:string -> evidence_access_failure -> string
 
 val collaboration_reference : string -> (collaboration_kind * string) option
+
+val all_collaboration_kinds : collaboration_kind list
+
+val collaboration_reference_form : collaboration_kind -> string
+(** The accepted reference spelling for [kind], e.g. [board:<post-id>]. *)
 val note_reference_prefix : string
 (** Shared by identity rendering and the store's reference classifier. *)
 

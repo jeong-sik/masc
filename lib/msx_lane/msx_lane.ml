@@ -9,7 +9,7 @@ type sprite = { index : int; x : int; y : int; pattern : int; color : int }
 
 type observation = {
   frame : int;
-  mode : string;
+  mode : Msx.display_mode;
   pc : int;
   halted : bool;
   screen_text : string;
@@ -287,6 +287,8 @@ let rendered_pixels st =
    observation (measured: 315 keeper screens averaged 3.7 KB), which is what
    drowns the useful fields in a playing keeper's context. Text and tile
    modes keep the name table — there it is the game's text. *)
+let display_mode_to_string = Msx.display_mode_to_string
+
 let is_bitmap_mode (mode : Msx.display_mode) =
   match mode with
   | Msx.Graphic4 | Msx.Graphic5 | Msx.Graphic6 | Msx.Graphic7 | Msx.Undefined _ -> true
@@ -297,7 +299,7 @@ let is_bitmap_mode (mode : Msx.display_mode) =
 let observe st =
   let mode = Msx.display_mode st.m in
   { frame = st.frame
-  ; mode = Msx.display_mode_to_string mode
+  ; mode
   ; pc = Msx.dump_pc st.m
   ; halted = Msx.cpu_halted st.m
   ; screen_text = (if is_bitmap_mode mode then "" else Msx.screen_text st.m)
@@ -742,7 +744,7 @@ type frame = {
   width : int;
   height : int;
   rgb : string;
-  mode : string;
+  mode : Msx.display_mode;
   cartridge : string option;
   disk : string option;
 }
@@ -753,7 +755,7 @@ let frame_of (st : machine) =
         ; width
         ; height
         ; rgb
-        ; mode = Msx.display_mode_to_string (Msx.display_mode st.m)
+        ; mode = Msx.display_mode st.m
         ; cartridge = st.cart
         ; disk = st.disk
         }

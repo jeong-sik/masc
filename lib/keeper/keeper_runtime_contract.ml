@@ -65,7 +65,7 @@ let runtime_observability_contract_json_from_fields ~keeper_name ?trace_id
       ("sandbox_root", string_opt_json sandbox_root);
       ("sandbox_roots", Json_util.json_string_list (nonempty_list sandbox_roots));
       ("path_resolution", path_resolution_contract_json);
-      ("network_mode", string_opt_json network_mode);
+      ("network_mode", string_opt_json (Option.map Keeper_types_profile_sandbox.network_mode_to_string network_mode));
       ("runtime_profile", string_opt_json runtime_profile);
     ]
 

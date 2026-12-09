@@ -61,10 +61,16 @@ let test_log_set_level () =
   Log.set_level Log.Info (* Reset to default *)
 
 let test_log_set_level_from_string () =
-  Log.set_level_from_string "debug";
+  (match Log.level_of_string_opt "debug" with
+   | Some lvl -> Log.set_level lvl
+   | None -> check bool "debug parses" false true);
   check bool "debug logged" true (Log.should_log Log.Debug);
-  Log.set_level_from_string "error";
+  (match Log.level_of_string_opt "error" with
+   | Some lvl -> Log.set_level lvl
+   | None -> check bool "error parses" false true);
   check bool "debug not logged" false (Log.should_log Log.Debug);
+  check bool "unknown level does not parse" true
+    (Log.level_of_string_opt "debg" = None);
   Log.set_level Log.Info (* Reset to default *)
 
 let test_log_timestamp () =

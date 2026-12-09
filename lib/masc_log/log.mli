@@ -78,9 +78,6 @@ val should_log : level -> bool
 val set_level : level -> unit
 (** Set the global log level. *)
 
-val set_level_from_string : string -> unit
-(** Set the global log level from a string (e.g., from env var). *)
-
 val level_env_key : string
 (** [MASC_LOG_LEVEL], read by {!init_from_env}. *)
 

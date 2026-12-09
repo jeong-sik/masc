@@ -1027,7 +1027,7 @@ and execute_action ~now (m : Model.t) action =
                   | Nav.Work_schedules ->
                       Update_nav.open_schedule_form_populated m
                   | Nav.Work_harness ->
-                      open_harness_overrule_for_selected ~verdict:"reject" ~now m
+                      open_harness_overrule_for_selected ~verdict:Wire_work.Harness_reject ~now m
                   | Nav.Work_inbox | Nav.Work_candle_scorecard ->
                       ( Model.with_toast ~now ~level:Model.Toast_info
                           (Say.make
@@ -1198,7 +1198,7 @@ and execute_action ~now (m : Model.t) action =
                         Update_nav.open_inline_modal m (Nav.Task_cancel tk.id)
                     | None -> (m, []))
                 | Nav.Work_harness ->
-                    open_harness_overrule_for_selected ~verdict:"reject" ~now m
+                    open_harness_overrule_for_selected ~verdict:Wire_work.Harness_reject ~now m
                 | Nav.Work_inbox -> (
                     match m.work.inbox_subview with
                     | Work_store.Inbox_rules -> (

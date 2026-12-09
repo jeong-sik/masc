@@ -27,6 +27,56 @@ type evidence_read_failure =
 
 type collaboration_kind = Board_source | Fusion_source | Task_source
 
+type binary_format =
+  | Bmp_png
+  | Bmp_jpeg
+  | Bmp_jpg
+  | Bmp_gif
+  | Bmp_webp
+  | Bmp_pdf
+  | Bmp_wav
+  | Bmp_mp3
+  | Bmp_ogg
+  | Bmp_flac
+  | Bmp_mp4
+  | Bmp_zip
+  | Bmp_raw of string
+
+let binary_format_to_string = function
+  | Bmp_png -> "png"
+  | Bmp_jpeg -> "jpeg"
+  | Bmp_jpg -> "jpg"
+  | Bmp_gif -> "gif"
+  | Bmp_webp -> "webp"
+  | Bmp_pdf -> "pdf"
+  | Bmp_wav -> "wav"
+  | Bmp_mp3 -> "mp3"
+  | Bmp_ogg -> "ogg"
+  | Bmp_flac -> "flac"
+  | Bmp_mp4 -> "mp4"
+  | Bmp_zip -> "zip"
+  | Bmp_raw word -> word
+
+let binary_format_of_string = function
+  | "png" -> Some Bmp_png
+  | "jpeg" -> Some Bmp_jpeg
+  | "jpg" -> Some Bmp_jpg
+  | "gif" -> Some Bmp_gif
+  | "webp" -> Some Bmp_webp
+  | "pdf" -> Some Bmp_pdf
+  | "wav" -> Some Bmp_wav
+  | "mp3" -> Some Bmp_mp3
+  | "ogg" -> Some Bmp_ogg
+  | "flac" -> Some Bmp_flac
+  | "mp4" -> Some Bmp_mp4
+  | "zip" -> Some Bmp_zip
+  | _ -> None
+
+let binary_format_of_word word =
+  match binary_format_of_string word with
+  | Some format -> format
+  | None -> Bmp_raw word
+
 type submitted_evidence_item =
   | Evidence_collaboration of { reference : string; content : string; sha256 : string }
   | Evidence_note of string
@@ -52,7 +102,7 @@ type submitted_evidence_item =
       { reference : string
       ; bytes : int
       ; sha256 : string
-      ; format : string
+      ; format : binary_format
       ; body : string option
       (* base_path-relative path of the persisted bytes; [None] when the
          caller gave no request to file the body under. *)
@@ -132,18 +182,35 @@ let evidence_read_failure_of_yojson = function
      | _ -> Error "submitted evidence snapshot has an invalid unreadable reason")
   | _ -> Error "submitted evidence snapshot unreadable reason must be an object"
 
+let collaboration_kind_word = function
+  | Board_source -> "board"
+  | Fusion_source -> "fusion"
+  | Task_source -> "task"
+
+let all_collaboration_kinds = [ Board_source; Fusion_source; Task_source ]
+
+let collaboration_reference_form kind =
+  let placeholder =
+    match kind with
+    | Board_source -> "<post-id>"
+    | Fusion_source -> "<run-id>"
+    | Task_source -> "<task-id>"
+  in
+  collaboration_kind_word kind ^ ":" ^ placeholder
+
 let collaboration_reference reference =
-  let parse prefix kind =
+  let parse kind =
+    let prefix = collaboration_kind_word kind ^ ":" in
     if String.starts_with ~prefix reference then
       let id = String.sub reference (String.length prefix) (String.length reference - String.length prefix) in
       if id <> "" && String.trim id = id then Some (kind, id) else None
     else None in
-  match parse "board:" Board_source with
+  match parse Board_source with
   | Some _ as value -> value
   | None ->
-    (match parse "fusion:" Fusion_source with
+    (match parse Fusion_source with
      | Some _ as value -> value
-     | None -> parse "task:" Task_source)
+     | None -> parse Task_source)
 
 (* A summary names a captured collaboration source by its reference, the
    handle the judge and Keepers open it with. The capture's digest guards the
@@ -187,7 +254,7 @@ let submitted_evidence_item_fields = function
     ; "reference", `String reference
     ; "bytes", `Int bytes
     ; "sha256", `String sha256
-    ; "format", `String format
+    ; "format", `String (binary_format_to_string format)
     ]
     @ (match body with
        | Some path -> [ ("body", `String path) ]
@@ -310,7 +377,7 @@ let submitted_evidence_item_transport_to_yojson = function
        ; "reference", `String reference
        ; "bytes", `Int bytes
        ; "sha256", `String sha256
-       ; "format", `String format
+       ; "format", `String (binary_format_to_string format)
        ]
       @ (match body with
          | Some path -> [ ("body", `String path) ]
@@ -483,7 +550,7 @@ let submitted_evidence_item_metadata_to_yojson = function
        ; "reference", `String reference
        ; "bytes", `Int bytes
        ; "sha256", `String sha256
-       ; "format", `String format
+       ; "format", `String (binary_format_to_string format)
        ]
       @ (match body with
          | Some path -> [ ("body", `String path) ]
@@ -646,7 +713,8 @@ let submitted_evidence_item_of_yojson = function
          | None -> Error "submitted evidence binary artifact is missing bytes"
        in
        let* sha256 = string_field "sha256" in
-       let* format = string_field "format" in
+       let* format_word = string_field "format" in
+       let format = binary_format_of_word format_word in
        let* body =
          match List.assoc_opt "body" fields with
          | Some (`String path) -> Ok (Some path)

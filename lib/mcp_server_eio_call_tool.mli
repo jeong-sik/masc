@@ -69,7 +69,7 @@ type keeper_runtime_mcp_log_context = {
   sandbox_profile : string option;
   sandbox_root : string option;
   sandbox_roots : string list option;
-  network_mode : string option;
+  network_mode : Keeper_types_profile_sandbox.network_mode option;
   runtime_profile : string option;
 }
 (** Snapshot of the keeper-bound runtime-MCP context

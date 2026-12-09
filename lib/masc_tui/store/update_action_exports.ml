@@ -74,7 +74,7 @@ let copy_selected ~now (m : Model.t) =
          && Option.is_none (Model.active_inspector m)
          && Nav.equal_workspace m.nav.workspace Nav.Work
          && Nav.equal_work_tab m.work.active_tab Nav.Work_harness ->
-      open_harness_overrule_for_selected ~verdict:"approve" ~now m
+      open_harness_overrule_for_selected ~verdict:Wire_work.Harness_approve ~now m
   | `Other ->
   let copy_identity_for ~name =
     let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in

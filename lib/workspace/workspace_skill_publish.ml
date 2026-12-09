@@ -36,11 +36,16 @@ type audit_observation =
   | Audit_call_returned
   | Audit_unconfirmed
 
+type skill_kind = Instruction_skill_kind
+
+let skill_kind_to_string = function
+  | Instruction_skill_kind -> "instruction"
+
 type creation_outcome =
   | Created_and_published of
       { reference : Skill_reference.t
       ; snapshot_revision : string
-      ; kind : string
+      ; kind : skill_kind
       ; diagnostics : string list
       }
 
@@ -48,13 +53,13 @@ type creation_outcome =
       { reference : Skill_reference.t
       ; snapshot_revision : string
       ; winner : Skill_reference.identity
-      ; kind : string
+      ; kind : skill_kind
       ; diagnostics : string list
       }
   | Created_but_unpublished of
       { reference : Skill_reference.t
       ; reason : string
-      ; kind : string
+      ; kind : skill_kind
       ; diagnostics : string list
       }
 

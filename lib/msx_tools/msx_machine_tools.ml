@@ -42,7 +42,7 @@ let observation_fields ?(sprites = false) (o : Msx_lane.observation) =
       ]
   in
   [ ("frame", `Int o.frame)
-  ; ("mode", `String o.mode)
+  ; ("mode", `String (Msx_lane.display_mode_to_string o.mode))
   ; ("pc", `String (Printf.sprintf "%04x" o.pc))
   ; ("halted", `Bool o.halted)
   ; ("cartridge", match o.cartridge with Some c -> `String c | None -> `Null)

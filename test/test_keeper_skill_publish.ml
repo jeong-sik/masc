@@ -201,7 +201,7 @@ let test_outcomes_project_typed () =
       Ok
         { Publish.creation =
             Publish.Created_and_published
-              { reference; snapshot_revision = "rev-1"; kind = "instruction"; diagnostics = [] }
+              { reference; snapshot_revision = "rev-1"; kind = Workspace_skill_publish.Instruction_skill_kind; diagnostics = [] }
         ; audit = Publish.Audit_call_returned
         })
   in
@@ -228,7 +228,7 @@ let test_outcomes_project_typed () =
              Publish.Created_but_unpublished
                { reference
                ; reason = "refresh failed"
-               ; kind = "instruction"
+               ; kind = Workspace_skill_publish.Instruction_skill_kind
                ; diagnostics = [ "fence info \"TOML Composition\" reads like \"toml composition\"" ]
                }
          ; audit = Publish.Audit_unconfirmed
@@ -260,7 +260,7 @@ let test_outcomes_project_typed () =
        Ok
          { Publish.creation =
              Publish.Created_but_shadowed
-               { reference; snapshot_revision = "rev-2"; winner; kind = "instruction"; diagnostics = [] }
+               { reference; snapshot_revision = "rev-2"; winner; kind = Workspace_skill_publish.Instruction_skill_kind; diagnostics = [] }
          ; audit = Publish.Audit_unconfirmed
          }));
   let shadowed = call config (args source_text) in

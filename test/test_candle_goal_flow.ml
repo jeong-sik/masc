@@ -127,7 +127,7 @@ let rows_testable = list (triple string string string)
 (* The shared Goal is made and moved through the tools by the recorded actor. *)
 let dispatch config ~name args =
   match
-    Tool_workspace.dispatch
+    Masc_test_deps.dispatch_workspace_as_person
       { Tool_workspace.config; agent_name = "planner" }
       ~name
       ~args:(`Assoc args)

@@ -36,7 +36,7 @@ let with_workspace f = with_initialized_workspace (fun config ->
 let stored = function
   | Ok value -> value | Error error -> Alcotest.fail (Goal_store.write_error_to_string error)
 let request_complete config goal_id =
-  match Tool_workspace.dispatch { Tool_workspace.config; agent_name = "planner" }
+  match Masc_test_deps.dispatch_workspace_as_person { Tool_workspace.config; agent_name = "planner" }
           ~name:"masc_goal_transition"
           ~args:(`Assoc [ "goal_id", `String goal_id; "action", `String "request_complete" ]) with
   | Some result when Tool_result.is_success result -> ()

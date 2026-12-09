@@ -4660,7 +4660,33 @@ max_reply_bytes = 4096
 [world.outputs.report]
 all_lanes = true
 |};
+  (* Who may read a declaration follows its binding: one that reads two
+     Keepers' Fusion runs reads as the operator's alone
+     ([Lane_addon_runtime.declaration_desired_visibility]), and the runtime
+     admits it only with operator_authority. [operator_authority] by itself
+     hides nothing. *)
+  let register run_id keeper =
+    Fusion_run_registry.register_running (Fusion_run_registry.global ())
+      ~run_id ~keeper ~preset:"default" ~roster:Fusion_types.preset_roster
+      ~topology:Fusion_types.Simple ~started_at:1.0
+  in
+  register "gql-produced-guard-alice" "alice";
+  register "gql-produced-guard-bob" "bob";
   let declare ?(operator_only = false) ~id ~enabled () =
+    let binding =
+      if operator_only then
+        {|[binding]
+[[binding.sources]]
+source_id = "fa"
+kind = "fusion_run"
+run_id = "gql-produced-guard-alice"
+[[binding.sources]]
+source_id = "fb"
+kind = "fusion_run"
+run_id = "gql-produced-guard-bob"
+|}
+      else "[binding]\nsources = []\n"
+    in
     write_raw
       (Filename.concat addons_dir (id ^ ".toml"))
       (Printf.sprintf
@@ -4669,10 +4695,8 @@ enabled = %b
 operator_authority = %b
 run_id = "r1"
 manifest_path = %S
-[binding]
-sources = []
-|}
-         id enabled operator_only manifest_path)
+%s|}
+         id enabled operator_only manifest_path binding)
   in
   declare ~id:"reports" ~enabled:true ();
   declare ~id:"paused" ~enabled:false ();

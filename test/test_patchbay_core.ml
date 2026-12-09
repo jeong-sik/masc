@@ -4518,6 +4518,265 @@ let test_parse_gate_keeps_shape_and_refuses_malformed () =
       "all(true))"; "not()"; "not(true)x"; "(true)"; "all((true))";
       "true,false"; "not (true)"; "all(true),all(false)" ]
 
+(* --- #58026: Sample & Hold as RFC-a-patch-cable §6.2 (2026-12-08) states it.
+
+   Between rounds the tests route the woken Keeper's [turn_closed], which no
+   cable listens to. A wake that has not run yet as a turn holds back a new
+   wake on its cable without a stall (§6.2-2), so each check below accepts that
+   outcome too and fails only on what §6.2 rules out. *)
+
+let audit_patch ?(utilities = []) ~id cables : Patchbay_toml.patch_doc =
+  {
+    id;
+    name = id;
+    description = "";
+    enabled = true;
+    operator_authority = false;
+    archetype = None;
+    cover = None;
+    mounted = [];
+    bays = [];
+    utilities;
+    cables;
+    inserts = [];
+  }
+
+let audit_step ?(rosters = []) patches st env =
+  Patchbay_engine.step_trigger ~patches ~eval_gate:(fun _ -> true) ~rosters
+    ~owner_of_subject:(fun ~subject_key:_ -> None)
+    st env
+
+let stalled_sources effects =
+  List.filter_map
+    (function
+      | Patchbay_engine.Emit_derived_trigger
+          { fact = Patchbay_signal.Patch_stalled; source; _ } ->
+          Some (Patchbay_first_class.module_addr_to_string source)
+      | _ -> None)
+    effects
+
+let audit_task_submitted ~event_id ~rev : Patchbay_signal.trigger_envelope =
+  {
+    event_id;
+    source = Patchbay_first_class.Mod_tasks;
+    subject_key = "t1";
+    fact = Patchbay_signal.Task_submitted;
+    refs = [ task_ref "t1" rev ];
+    actor = Some "bob";
+  }
+
+let audit_turn_closed keeper_name : Patchbay_signal.trigger_envelope =
+  Patchbay_producer.envelope
+    (Patchbay_producer.Keeper_turn_closed
+       { event_id = "turn-" ^ keeper_name; keeper_name })
+
+let audit_tool ~event_id ~outcome : Patchbay_signal.trigger_envelope =
+  Patchbay_producer.envelope
+    (Patchbay_producer.Tool_settled
+       { event_id; tool_name = "masc_tasks"; outcome; actor = Some "k" })
+
+let after_turns patches st keepers =
+  List.fold_left
+    (fun st keeper -> fst (audit_step patches st (audit_turn_closed keeper)))
+    st keepers
+
+(* §6.2-2: a carry cable never sends Patch_stalled; carry wakes nobody. *)
+let test_engine_carry_cable_never_sends_stalled () =
+  let patches =
+    [
+      audit_patch ~id:"carry-only"
+        [
+          make_cable ~id:"to-k-carry" ~from_owner:Patchbay_first_class.Mod_tasks
+            ~from_port:Patchbay_first_class.Out_task_submitted
+            ~to_target:(Patchbay_first_class.Mod_keeper "k")
+            ~to_port:Patchbay_first_class.In_keeper_inbox
+            ~wake:Patchbay_first_class.Wake_carry ~exclude_actor:false ();
+        ];
+    ]
+  in
+  let st1, _ =
+    audit_step patches Patchbay_engine.empty_state
+      (audit_task_submitted ~event_id:"e1" ~rev:"d1")
+  in
+  let st2, fx2 =
+    audit_step patches st1 (audit_task_submitted ~event_id:"e2" ~rev:"d1")
+  in
+  let _, fx3 =
+    audit_step patches st2 (audit_task_submitted ~event_id:"e3" ~rev:"d1")
+  in
+  Alcotest.(check (list string))
+    "a blocked carry cable sends no Patch_stalled" []
+    (stalled_sources (fx2 @ fx3))
+
+(* §6.2-1: a blocked cable into keeper:K or group:G sends Patch_stalled from
+   that module. §6.2-2: once per stored value. *)
+let test_engine_stall_comes_from_the_target_once () =
+  let rev = must_id "rev" in
+  let patches =
+    [
+      audit_patch ~id:"stall-target"
+        [
+          make_cable ~id:"to-k" ~from_owner:Patchbay_first_class.Mod_tasks
+            ~from_port:Patchbay_first_class.Out_task_submitted
+            ~to_target:(Patchbay_first_class.Mod_keeper "k")
+            ~to_port:Patchbay_first_class.In_keeper_inbox ~exclude_actor:false
+            ();
+          make_cable ~id:"to-rev" ~from_owner:Patchbay_first_class.Mod_tasks
+            ~from_port:Patchbay_first_class.Out_task_submitted
+            ~to_target:(Patchbay_first_class.Mod_group rev)
+            ~to_port:Patchbay_first_class.In_group_dispatch_one
+            ~exclude_actor:false ();
+        ];
+    ]
+  in
+  let rosters : Patchbay_engine.group_roster list =
+    [ { group_id = rev; members = [ ("rev-1", Patchbay_engine.Member_idle) ] } ]
+  in
+  let st1, fx1 =
+    audit_step ~rosters patches Patchbay_engine.empty_state
+      (audit_task_submitted ~event_id:"e1" ~rev:"d1")
+  in
+  Alcotest.(check (list string))
+    "the first submit wakes k and rev-1" [ "k"; "rev-1" ]
+    (List.sort String.compare (woke_keepers fx1));
+  let st1 = after_turns patches st1 [ "k"; "rev-1" ] in
+  let st2, fx2 =
+    audit_step ~rosters patches st1
+      (audit_task_submitted ~event_id:"e2" ~rev:"d1")
+  in
+  let _, fx3 =
+    audit_step ~rosters patches st2
+      (audit_task_submitted ~event_id:"e3" ~rev:"d1")
+  in
+  let sources = stalled_sources (fx2 @ fx3) in
+  List.iter
+    (fun source ->
+      Alcotest.(check bool)
+        (Printf.sprintf "Patch_stalled from %s is from a blocked cable's target"
+           source)
+        true
+        (List.mem source [ "keeper:k"; "group:rev" ]))
+    sources;
+  List.iter
+    (fun target ->
+      Alcotest.(check bool)
+        (Printf.sprintf "%s sends Patch_stalled at most once for one stored value"
+           target)
+        true
+        (List.length (List.filter (String.equal target) sources) <= 1))
+    [ "keeper:k"; "group:rev"; "domain:tasks" ]
+
+(* §6.2-1: an envelope without refs is not compared by its event id. A tool
+   loop and a Join of ref-less envelopes stop after one round when nothing
+   new was left. *)
+let test_engine_refless_loops_stop_without_progress () =
+  let tool_loop =
+    [
+      audit_patch ~id:"tool-loop"
+        [
+          make_cable ~id:"tool-to-k"
+            ~from_owner:(Patchbay_first_class.Mod_tool "masc_tasks")
+            ~from_port:Patchbay_first_class.Out_tool_succeeded
+            ~to_target:(Patchbay_first_class.Mod_keeper "k")
+            ~to_port:Patchbay_first_class.In_keeper_inbox ~exclude_actor:false
+            ();
+        ];
+    ]
+  in
+  let st1, fx1 =
+    audit_step tool_loop Patchbay_engine.empty_state
+      (audit_tool ~event_id:"tool-1" ~outcome:Patchbay_producer.Succeeded)
+  in
+  Alcotest.(check (list string)) "the first tool event wakes k" [ "k" ]
+    (woke_keepers fx1);
+  let st1 = after_turns tool_loop st1 [ "k" ] in
+  let _, fx2 =
+    audit_step tool_loop st1
+      (audit_tool ~event_id:"tool-2" ~outcome:Patchbay_producer.Succeeded)
+  in
+  Alcotest.(check (list string))
+    "a second tool event with no progress does not wake k again" []
+    (woke_keepers fx2);
+  let pair = must_id "pair" in
+  let join_loop =
+    [
+      audit_patch ~id:"join-loop"
+        ~utilities:[ (pair, `Join [ "ok"; "failed" ]) ]
+        [
+          make_cable ~id:"ok-in"
+            ~from_owner:(Patchbay_first_class.Mod_tool "masc_tasks")
+            ~from_port:Patchbay_first_class.Out_tool_succeeded
+            ~to_target:(Patchbay_first_class.Mod_utility pair)
+            ~to_port:(Patchbay_first_class.In_utility_slot "ok")
+            ~exclude_actor:false ();
+          make_cable ~id:"failed-in"
+            ~from_owner:(Patchbay_first_class.Mod_tool "masc_tasks")
+            ~from_port:Patchbay_first_class.Out_tool_failed
+            ~to_target:(Patchbay_first_class.Mod_utility pair)
+            ~to_port:(Patchbay_first_class.In_utility_slot "failed")
+            ~exclude_actor:false ();
+          make_cable ~id:"fire-to-k"
+            ~from_owner:(Patchbay_first_class.Mod_utility pair)
+            ~from_port:Patchbay_first_class.Out_utility_fire
+            ~to_target:(Patchbay_first_class.Mod_keeper "k")
+            ~to_port:Patchbay_first_class.In_keeper_inbox ~exclude_actor:false
+            ();
+        ];
+    ]
+  in
+  let round st ~ok_id ~failed_id =
+    let st, fx_ok =
+      audit_step join_loop st
+        (audit_tool ~event_id:ok_id ~outcome:Patchbay_producer.Succeeded)
+    in
+    let st, fx_failed =
+      audit_step join_loop st
+        (audit_tool ~event_id:failed_id ~outcome:Patchbay_producer.Failed)
+    in
+    (st, fx_ok @ fx_failed)
+  in
+  let st1, fx1 =
+    round Patchbay_engine.empty_state ~ok_id:"join-ok-1" ~failed_id:"join-failed-1"
+  in
+  Alcotest.(check (list string)) "the first Join release wakes k" [ "k" ]
+    (woke_keepers fx1);
+  let st1 = after_turns join_loop st1 [ "k" ] in
+  let _, fx2 = round st1 ~ok_id:"join-ok-2" ~failed_id:"join-failed-2" in
+  Alcotest.(check (list string))
+    "a second ref-less Join release with no progress does not wake k again" []
+    (woke_keepers fx2)
+
+(* §6.2-2: while a wake sent on a cable has not run as a turn, a new envelope
+   on that cable sends no new wake and no Patch_stalled. An at_tick wake waits
+   for the tick. *)
+let test_engine_pending_at_tick_wake_holds_the_cable () =
+  let patches =
+    [
+      audit_patch ~id:"tick"
+        [
+          make_cable ~id:"to-k-tick" ~from_owner:Patchbay_first_class.Mod_tasks
+            ~from_port:Patchbay_first_class.Out_task_submitted
+            ~to_target:(Patchbay_first_class.Mod_keeper "k")
+            ~to_port:Patchbay_first_class.In_keeper_inbox
+            ~wake:Patchbay_first_class.Wake_at_tick ~exclude_actor:false ();
+        ];
+    ]
+  in
+  let st1, fx1 =
+    audit_step patches Patchbay_engine.empty_state
+      (audit_task_submitted ~event_id:"e1" ~rev:"d1")
+  in
+  Alcotest.(check (list string)) "the first submit wakes k at the tick" [ "k" ]
+    (woke_keepers fx1);
+  let _, fx2 =
+    audit_step patches st1 (audit_task_submitted ~event_id:"e2" ~rev:"d2")
+  in
+  Alcotest.(check (list string))
+    "a new revision before the pending wake runs sends no second wake" []
+    (woke_keepers fx2);
+  Alcotest.(check (list string))
+    "and no Patch_stalled" [] (stalled_sources fx2)
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -4611,5 +4870,16 @@ let () =
             `Quick test_save_atomic_sees_enabled_peers_in_quarantine;
           Alcotest.test_case "parse_gate keeps shape and refuses malformed"
             `Quick test_parse_gate_keeps_shape_and_refuses_malformed;
+        ] );
+      ( "patchbay_engine_rfc_6_2",
+        [
+          Alcotest.test_case "a carry cable never sends Patch_stalled" `Quick
+            test_engine_carry_cable_never_sends_stalled;
+          Alcotest.test_case "a stall comes from the target, once per value"
+            `Quick test_engine_stall_comes_from_the_target_once;
+          Alcotest.test_case "ref-less loops stop without progress" `Quick
+            test_engine_refless_loops_stop_without_progress;
+          Alcotest.test_case "a pending at_tick wake holds its cable" `Quick
+            test_engine_pending_at_tick_wake_holds_the_cable;
         ] );
     ]

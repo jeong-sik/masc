@@ -3167,8 +3167,20 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     const mount = (requestedPatchId: string, using: PatchbayTransport = transport) => {
       const host = document.createElement('div')
       document.body.appendChild(host)
-      const rendered = render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport: using, requestedPatchId }), { container: host })
+      const shown: Array<string | null> = []
+      const rendered = render(
+        h(PatchbayRack, {
+          isAdmin: true,
+          canWrite: true,
+          transport: using,
+          requestedPatchId,
+          onShownPatchChange: (patchId: string | null) => shown.push(patchId),
+        }),
+        { container: host },
+      )
       return {
+        // The saved patch the rack reported showing, which the address follows.
+        shown: () => shown.at(-1),
         select: () => (host.querySelector('[data-testid="patchbay-patch-select"]') as HTMLSelectElement | null)?.value,
         loaded: () => host.querySelectorAll('[data-testid="patchbay-patch-select"] option').length === 2,
         enabled: () => host.querySelector('[data-testid="patchbay-toggle-enabled"]')?.getAttribute('data-active'),
@@ -3185,6 +3197,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     const opened = mount('second')
     await waitFor(() => expect(opened.loaded()).toBe(true))
     expect(opened.select()).toBe('second')
+    expect(opened.shown()).toBe('second')
     expect(tonesAfter(mark)).toEqual([])
     opened.unmount()
 
@@ -3195,6 +3208,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     await waitFor(() => expect(held.loaded()).toBe(true))
     expect(held.select()).toBe(base.patches[0]!.id)
     expect(held.enabled()).toBe('false')
+    expect(held.shown()).toBe(base.patches[0]!.id)
     expect(tonesAfter(mark)).toEqual(['info'])
     expect(messagesAfter(mark)[0]).toContain('고른 패치는 열지 않았습니다')
     held.unmount()
@@ -3205,6 +3219,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     const missing = mount('missing')
     await waitFor(() => expect(missing.loaded()).toBe(true))
     expect(missing.select()).toBe(base.patches[0]!.id)
+    expect(missing.shown()).toBe(base.patches[0]!.id)
     expect(tonesAfter(mark)).toEqual(['error'])
     expect(messagesAfter(mark)[0]).toContain('첫 패치를 열었습니다')
     missing.unmount()
@@ -3214,6 +3229,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     const empty = mount('missing', { ...transport, loadSnapshot: async () => ok({ ...snap, patches: [] }) })
     await waitFor(() => expect(tonesAfter(mark)).toEqual(['error']))
     expect(messagesAfter(mark)[0]).not.toContain('첫 패치')
+    expect(empty.shown()).toBeNull()
     empty.unmount()
   })
 

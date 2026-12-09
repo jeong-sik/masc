@@ -857,7 +857,7 @@ function WorkflowsTabPatchbayHost(props: {
   readonly refreshToken: number
   readonly transport: PatchbayTransport
   readonly requestedPatchId: string | null
-  readonly onPatchRequestTaken: () => void
+  readonly onShownPatchChange: (patchId: string | null) => void
   readonly turnPreviews: FleetTurnPreviews
   /** This mount's first load of the list's sources ran to its end. */
   readonly firstLoadSettled: boolean
@@ -886,7 +886,7 @@ function WorkflowsTabPatchbayHost(props: {
       refreshToken=${props.refreshToken}
       transport=${props.transport}
       requestedPatchId=${props.requestedPatchId}
-      onPatchRequestTaken=${props.onPatchRequestTaken}
+      onShownPatchChange=${props.onShownPatchChange}
       lanes=${lanes}
       onOpenLane=${props.onOpenLane}
       onSnapshotChange=${props.onSnapshotChange}
@@ -909,7 +909,6 @@ function lanesViewPath(view: LanesViewMode): string {
   return routeAddress({ path: ROUTE.lanes, query: view === 'patchbay' ? { [LANES_VIEW_QUERY]: 'patchbay' } : {} })
 }
 
-/** `?patch=` with nothing after it asks for no patch. */
 /**
  * What a read of the patch list missed, so a card without chips never reads as touched by no patch:
  * the whole list, or patch files the server refused (the folder itself when it could not list it).
@@ -922,6 +921,7 @@ function patchListGapOf(refused: readonly { readonly idOrFile: string; readonly 
   return refused.length === 0 ? null : { kind: 'refused', files: refused.map((file) => `${file.idOrFile} (${file.reason})`) }
 }
 
+/** `?patch=` with nothing after it asks for no patch. */
 function nonEmptyQueryValue(query: Readonly<Record<string, string>>, key: string): string | null {
   const value = query[key]
   return value === undefined || value === '' ? null : value
@@ -929,14 +929,6 @@ function nonEmptyQueryValue(query: Readonly<Record<string, string>>, key: string
 
 function patchbayPatchPath(patchId: string): string {
   return routeAddress({ path: ROUTE.lanes, query: { [LANES_VIEW_QUERY]: 'patchbay', [LANES_PATCH_QUERY]: patchId } })
-}
-
-// The rack took the patch the address named: the address stops naming it, so the open patch and the
-// address never disagree after the person picks another one, and a later paste is a new request.
-function dropPatchRequest(): void {
-  const route = currentRoute.peek()
-  if (route.path !== ROUTE.lanes || nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) === null) return
-  navigate(lanesViewPath('patchbay'), { replace: true })
 }
 
 function laneCardPath(laneId: string): string {
@@ -977,14 +969,25 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const viewMode = lanesViewOfQuery(routeQuery)
   const requestedPatchId = viewMode === 'patchbay' ? nonEmptyQueryValue(routeQuery, LANES_PATCH_QUERY) : null
   const requestedLaneId = viewMode === 'flows' ? nonEmptyQueryValue(routeQuery, LANES_LANE_QUERY) : null
-  // A patch the address names while the patchbay is open gets a new rack, so the rack only ever takes a
-  // request as its first selection. Once the rack took it, the address drops it again (`dropPatchRequest`).
+  // The address names the saved patch the rack shows (`handleShownPatchChange`). A patch named from
+  // outside while the patchbay is open, as a pasted link does, gets a new rack, so the rack only ever
+  // takes a request as its first selection; an address the rack wrote itself mounts nothing.
   const [rackRequest, setRackRequest] = useState(requestedPatchId)
+  const [rackShown, setRackShown] = useState<string | null>(null)
   const [rackMount, setRackMount] = useState(0)
   if (requestedPatchId !== rackRequest) {
     setRackRequest(requestedPatchId)
-    if (requestedPatchId !== null) setRackMount((n) => n + 1)
+    if (requestedPatchId !== null && requestedPatchId !== rackShown) setRackMount((n) => n + 1)
   }
+  // The shown patch is recorded before the address changes, so the render that reads the new address
+  // already knows the rack wrote it.
+  const handleShownPatchChange = useCallback((patchId: string | null) => {
+    setRackShown(patchId)
+    const route = currentRoute.peek()
+    if (route.path !== ROUTE.lanes || lanesViewOfQuery(route.query) !== 'patchbay') return
+    if (nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) === patchId) return
+    navigate(patchId === null ? lanesViewPath('patchbay') : patchbayPatchPath(patchId), { replace: true })
+  }, [])
   const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
   const [turnPreviews, setTurnPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
   const [savingWake, setSavingWake] = useState(false)
@@ -1513,7 +1516,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             refreshToken=${patchbayRefreshToken}
             transport=${patchbayTransport}
             requestedPatchId=${requestedPatchId}
-            onPatchRequestTaken=${dropPatchRequest}
+            onShownPatchChange=${handleShownPatchChange}
             turnPreviews=${turnPreviews}
             firstLoadSettled=${settledLoad !== null && settledLoad.epoch === epoch}
             onOpenLane=${(laneId: string) => props.onNavigate(laneCardPath(laneId))}

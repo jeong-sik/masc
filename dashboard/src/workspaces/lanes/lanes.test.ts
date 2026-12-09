@@ -5146,22 +5146,26 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       expect(select()?.value).toBe('solo-wake')
     })
-    // The rack took the request, so the address stops naming a patch the person may change next.
-    expect(currentRoute.value.query).toEqual({ view: 'patchbay' })
+    expect(currentRoute.value.query).toEqual({ view: 'patchbay', patch: 'solo-wake' })
+    const rack = container.querySelector('[data-testid="patchbay-rack-root"]')
+
+    // Picking another patch moves the address with it, so back, a reload or a copied link return to it.
+    // The rack wrote that address itself and stays the same rack.
     await act(async () => {
       fireEvent.change(select()!, { target: { value: 'elsewhere' } })
     })
+    await waitFor(() => expect(currentRoute.value.query).toEqual({ view: 'patchbay', patch: 'elsewhere' }))
     expect(select()?.value).toBe('elsewhere')
-    expect(currentRoute.value.query).toEqual({ view: 'patchbay' })
+    expect(container.querySelector('[data-testid="patchbay-rack-root"]')).toBe(rack)
 
-    // A patch the address names while the rack is open, as a pasted link does, opens on a new rack.
+    // A patch the address names from outside while the rack is open, as a pasted link does, opens on a new rack.
     await act(async () => {
       navigate(`${ROUTE.lanes}?view=patchbay&patch=solo-wake`)
     })
     await waitFor(() => {
       expect(select()?.value).toBe('solo-wake')
     })
-    await waitFor(() => expect(currentRoute.value.query).toEqual({ view: 'patchbay' }))
+    expect(currentRoute.value.query).toEqual({ view: 'patchbay', patch: 'solo-wake' })
     forgetUnsavedPatch()
   })
 

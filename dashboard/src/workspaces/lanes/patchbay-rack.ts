@@ -202,8 +202,8 @@ export interface PatchbayRackProps {
   readonly onSnapshotChange?: (snapshot: PatchbaySnapshot) => void
   /** The patch the page address names (`#/lanes?view=patchbay&patch=<id>`), read when the rack mounts. */
   readonly requestedPatchId?: string | null
-  /** The first read of the patches took the named patch (opened, missing, or held back by a draft). */
-  readonly onPatchRequestTaken?: () => void
+  /** The saved patch the rack shows changed; null while it shows a draft not saved yet, a preset or a walkthrough. */
+  readonly onShownPatchChange?: (patchId: string | null) => void
   /** The lanes `목록` draws, to name those the open patch touches; null while the list has not read them. */
   readonly lanes?: readonly LaneReach[] | null
   /** Opens a lane's card in `목록`. */
@@ -577,8 +577,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
   // The rack mounts each time the patchbay view opens, so the patch the address names
   // (`#/lanes?view=patchbay&patch=<id>`) is its first selection. A restored draft keeps the rack.
   const askedPatchIdRef = useRef(props.initialSnapshot === undefined ? (props.requestedPatchId ?? null) : null)
-  const onPatchRequestTakenRef = useRef(props.onPatchRequestTaken)
-  onPatchRequestTakenRef.current = props.onPatchRequestTaken
   const [selectedPatchId, setSelectedPatchId] = useState<string | null>(
     restored?.patch.id ?? props.requestedPatchId ?? props.initialSnapshot?.patches[0]?.id ?? null,
   )
@@ -697,7 +695,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const syncFromSnapshot = useCallback((next: PatchbaySnapshot, preferredPatchId?: string | null) => {
     const asked = askedPatchIdRef.current
     askedPatchIdRef.current = null
-    if (asked !== null) onPatchRequestTakenRef.current?.()
     if (restoredAwaitsFirstLoadRef.current) {
       restoredAwaitsFirstLoadRef.current = false
       setSnapshot(next)
@@ -3094,6 +3091,19 @@ export function PatchbayRack(props: PatchbayRackProps) {
     () => (draft !== null ? resolvePatchIdentity(draft, groups) : null),
     [draft, groups],
   )
+  // The address names the saved patch the rack shows, so back, a reload and a copied link return to it.
+  // The browser history is outside the rack, so an effect keeps it in step once the patches are read.
+  const shownSavedPatchId =
+    activePresetId === null && activeWalkthroughId === null && !isNewPatch
+    && selectedPatchId !== null && patches.some((p) => p.id === selectedPatchId)
+      ? selectedPatchId
+      : null
+  const patchesRead = snapshot !== null
+  const onShownPatchChangeRef = useRef(props.onShownPatchChange)
+  onShownPatchChangeRef.current = props.onShownPatchChange
+  useEffect(() => {
+    if (patchesRead) onShownPatchChangeRef.current?.(shownSavedPatchId)
+  }, [patchesRead, shownSavedPatchId])
   const reachedLanes = useMemo(
     () => (draft !== null && props.lanes != null ? lanesTouchedByPatch(draft, props.lanes) : null),
     [draft, props.lanes],

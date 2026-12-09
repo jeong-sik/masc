@@ -31,6 +31,7 @@ let outcome state reason =
     "status",`String status;"readiness",`String "not_checked"]
     @ match reason with None -> [] | Some reason -> ["reason",`String reason]))
 let fail error = outcome Failed (Some (Account.error_message error)); 1
+let fail_invalid_action () = fail Account.Invalid_resume
 let run ~action ~base_path ~port =
   let host = host () in
   let observed = Account.inspect ~host in
@@ -40,12 +41,9 @@ let run ~action ~base_path ~port =
     print (`Assoc ["schema",`String "masc.docker_account_actions.v1";
       "observation",(match observed with Ok value -> Account.to_json value | Error _ -> `Null);
       "actions",`List (List.map action_json available)]); 0
-  | Some requested ->
-    match action_of_id requested with
-    | None -> fail Account.Invalid_resume
-    | Some action when not (List.mem action available) ->
-      (match observed with Error error -> fail error | Ok _ -> fail Account.Session_not_active)
-    | Some Grant ->
+  | Some action when not (List.mem action available) ->
+    (match observed with Error error -> fail error | Ok _ -> fail Account.Session_not_active)
+  | Some Grant ->
       (match Account.grant ~host ~distribution:(distribution ()) ~run:Masc_cli_prerequisites.run_terminal with
        | Error error -> fail error
        | Ok _ -> outcome Recheck_required None; 0)

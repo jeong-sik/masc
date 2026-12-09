@@ -204,21 +204,29 @@ let verdict ~producer ~verification_id verdict =
       actor = Some "verifier-run";
     }
 
-(* The Keepers the patch wakes for [producer]'s envelope, each with its cable. *)
+(* The Keepers the patch wakes for [producer]'s envelope, once for each cable
+   that woke them. A turn takes every wake before the next envelope comes. *)
 let step state producer =
   let state, effects =
-    Patchbay_engine.step_trigger ~patches:[ make_and_review () ]
+    Patchbay_engine.step_trigger
+      ~wakes:(fun ~keeper_name:_ ~event_id:_ -> Patchbay_wake_guard.Wake_taken)
+      ~patches:[ make_and_review () ]
       ~eval_gate:(fun (_ : S.gate_condition) -> true)
       ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
       state (P.envelope producer)
   in
   ( state,
-    List.map
+    List.concat_map
       (function
-        | Patchbay_engine.Wake_keeper { keeper_name; cable_id; _ } ->
-            (keeper_name, cable_id)
+        | Patchbay_engine.Wake_keeper { keeper_name; sources = first, rest; _ }
+          ->
+            List.map
+              (fun (source : Patchbay_engine.cable_source) ->
+                (keeper_name, source.cable_id))
+              (first :: rest)
         | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Announce_stall _
         | Patchbay_engine.Emit_derived_trigger _
         | Patchbay_engine.Quorum_understaffed _
         | Patchbay_engine.Trigger_addon_refresh _

@@ -21,6 +21,7 @@ const claudeAccount = {
   providers: [{ id: 'claude_one', display_name: 'Claude · one' }],
   state: 'reported',
   windows: [window5h],
+  standing: { state: 'verified', cause: null, until: null, until_by: null },
 } as const
 
 function accountsWith(rows: readonly unknown[]) {
@@ -52,6 +53,7 @@ describe('runtime-accounts schema', () => {
         providers: [{ id: 'codex_two', display_name: 'Codex · two' }],
         state: 'not_reported_since_start',
         windows: [],
+        standing: { state: 'blocked_account', cause: 'request', until: null, until_by: null },
       },
     ]))
     expect(parsed.provider_usage_windows_since).toBe(1_000)
@@ -115,6 +117,22 @@ describe('runtime-accounts schema', () => {
     expect(() => parseRuntimeAccountsResponse(accountsWith([
       accountWithWindow({ unit: 'credits', total: null, remaining: 0 }),
     ]))).toThrow(WireParseError)
+  })
+
+  it('keeps the standing the server gave an account, and null for an account no runtime uses', () => {
+    const parsed = parseRuntimeAccountsResponse(accountsWith([
+      { ...claudeAccount, standing: { state: 'deferred', cause: 'window', until: 2_000, until_by: 'provider' } },
+      { ...claudeAccount, scope: 'account:2', runtime_ids: [], standing: null },
+    ]))
+    expect(parsed.provider_usage_windows.map((row) => row.standing)).toEqual([
+      { state: 'deferred', cause: 'window', until: 2_000, until_by: 'provider' },
+      null,
+    ])
+  })
+
+  it('rejects an account row without its standing: the dashboard has no verdict of its own', () => {
+    const { standing: _standing, ...row } = claudeAccount
+    expect(() => parseRuntimeAccountsResponse(accountsWith([row]))).toThrow(WireParseError)
   })
 
   it('rejects a document without the reading start time', () => {

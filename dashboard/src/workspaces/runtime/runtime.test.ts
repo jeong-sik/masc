@@ -39,11 +39,8 @@ import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pai
 import {
   formatLocalReleaseTime,
   formatReleaseSummary,
-  groupRestingRuntimes,
-  quotaRestCauseMeta,
   restClockDelayMs,
   someRestIsOver,
-  soonestReleaseWords,
 } from './quota-rest-groups'
 import {
   classifyQuotaScope,
@@ -62,6 +59,9 @@ import { MCP_CLIENTS_TTL_MS, mcpClientsRead, preloadToolsTabMcpClients } from '.
 import { EfficiencyTab } from './efficiency-tab'
 import { CACHE_STATS_TTL_MS, cacheStatsRead } from './cache-stats-reads'
 import { loadRuntimeAccounts, OPERATOR_ACCOUNTS_ADMIN_ONLY } from './operator-accounts-read'
+import { formatQuotaInstant } from './quotas-freshness'
+import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
+import { standingCauseLabel, standingShortLabel, standingStateLabel } from './standing-view'
 
 /** The words a server 403 carries; a view that shows the failed read shows them. */
 const ACCOUNTS_REFUSAL = 'operator accounts refused for this session'
@@ -73,7 +73,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-type AccountFields = Pick<ProviderUsageScope, 'scope_id' | 'credential_source' | 'credential_state'>
+type AccountFields = Pick<ProviderUsageScope, 'scope_id' | 'credential_source' | 'credential_state' | 'standing'>
 type AccountRow = Omit<ProviderUsageScope, keyof AccountFields | 'runtime_ids'>
   & Partial<AccountFields>
   & { readonly runtime_ids: readonly [string, ...string[]] }
@@ -89,6 +89,7 @@ function account(row: AccountRow): ProviderUsageScope {
     scope_id: `scope-${providerId}`,
     credential_source: { kind: 'provider_row', provider: providerId },
     credential_state: 'configured',
+    standing: UNVERIFIED,
     ...row,
   }
 }
@@ -106,6 +107,8 @@ function runtimeRow(id: string, providerId: string, overrides: Partial<RuntimeRe
     is_local: false,
     is_default: false,
     quota_rest: null,
+    standing: UNVERIFIED,
+    last_success: null,
     ...overrides,
   }
 }
@@ -594,6 +597,8 @@ describe('workspaces/runtime', () => {
         runtime_ids: ['claude_sub.sonnet'],
         credential_state: 'client_managed',
         providers: [{ id: 'claude_sub', display_name: 'Claude Sub' }],
+        // The usage read found the 5h window spent: the server defers the account until its reset.
+        standing: standingOf('deferred', 'window', nowSec + 10_800),
         state: 'reported',
         windows: [{
           limit_id: null,
@@ -651,6 +656,8 @@ describe('workspaces/runtime', () => {
               is_local: false,
               is_default: false,
               quota_rest: { cause: 'usage_read', reset_stated: true, until: nowSec + 10_800 },
+              standing: standingOf('deferred', 'window', nowSec + 10_800),
+              last_success: null,
             },
             {
               id: 'codex_b.gpt',
@@ -663,6 +670,8 @@ describe('workspaces/runtime', () => {
               is_local: false,
               is_default: false,
               quota_rest: null,
+              standing: UNVERIFIED,
+              last_success: null,
             },
             runtimeRow('vibe_acp.devstral', 'vibe_acp'),
           ],
@@ -746,17 +755,23 @@ describe('workspaces/runtime', () => {
     showTab('now')
 
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="qo-standing-keeper"]')?.textContent).toContain('1 / 2')
+      expect(container.querySelector('[data-testid="qo-now-account-scope-claude"]')).not.toBeNull()
     })
 
-    // How many runtimes can answer: the Keeper lane's two, one of them resting; all three.
-    expect(container.querySelector('[data-testid="qo-standing-keeper"]')!.textContent).toContain('1 / 2')
-    expect(container.querySelector('[data-testid="qo-standing-all"]')!.textContent).toContain('2 / 3')
-    ;(container.querySelector('[data-testid="qo-seg-keeper-resting"]') as HTMLButtonElement).click()
-    const standingDrawer = document.createElement('div')
-    render(onInspect.mock.calls.at(-1)![0].render(), { container: standingDrawer })
-    expect(standingDrawer.textContent).toContain('claude_sub.sonnet')
-    expect(standingDrawer.textContent).toContain('사용량 100% 도달')
+    // The Keeper's lane holds a deferred account and an unverified one: no verified account.
+    ;(container.querySelector('[data-testid="qo-keepers-without-verified"]') as HTMLButtonElement).click()
+    const keepersDrawer = document.createElement('div')
+    render(onInspect.mock.calls.at(-1)![0].render(), { container: keepersDrawer })
+    expect([...keepersDrawer.querySelectorAll('[data-testid="qo-keepers-without-verified-list"] li')].map((li) => li.textContent))
+      .toEqual(['wkbl-data'])
+    // Accounts sit in their server standing's group; nothing is verified, so that group is absent.
+    expect(container.querySelector('[data-testid="qo-now-verified"]')).toBeNull()
+    expect(container.querySelector('[data-testid="qo-now-deferred"] [data-testid="qo-now-account-scope-claude"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="qo-now-quiet"] [data-testid="qo-now-account-scope-codex"]')).not.toBeNull()
+    // Mistral Vibe's runtime is in no lane.
+    expect(container.querySelector('[data-testid="qo-now-quiet"] [data-testid="qo-now-account-scope-vibe"]')).not.toBeNull()
+    // An account opens to its runtimes' standings.
+    expect(container.querySelector('[data-testid="qo-now-account-scope-claude"]')!.textContent).toContain('claude_sub.sonnet')
 
     // Usable provider pools appear first, exhausted pools follow. The names carry no path or variable.
     showTab('limits')
@@ -775,7 +790,7 @@ describe('workspaces/runtime', () => {
     expect(overview).not.toContain('CODEX_B_API_KEY')
 
 
-    // The account drawer holds cutoff timing, history, affected Keepers, the rest and where the credential lives.
+    // The account drawer holds cutoff timing, history, affected Keepers, the server's standing and where the credential lives.
     ;(container.querySelector('[data-testid="qo-account-scope-claude"]') as HTMLButtonElement).click()
     const inspectArg = onInspect.mock.calls.at(-1)![0]
     expect(inspectArg.title).toContain('Claude Sub')
@@ -789,7 +804,7 @@ describe('workspaces/runtime', () => {
     expect(drawerHost.textContent).toContain('claude_sub.sonnet')
     expect(drawerHost.textContent).toContain('wkbl-data')
     expect(drawerHost.textContent).toContain('pool-a')
-    expect(drawerHost.querySelector('[data-testid="quota-detail-rest"]')?.textContent).toContain('일시 중지')
+    expect(drawerHost.querySelector('[data-testid="quota-detail-standing"]')?.textContent).toContain(standingStateLabel('deferred'))
     // The drawer names where the credential lives, never the credential.
     expect(drawerHost.querySelector('[data-testid="quota-detail-credential-source"]')?.textContent)
       .toContain('claude_code 로그인 /home/op/.claude-sub')
@@ -3644,28 +3659,7 @@ describe('workspaces/runtime', () => {
     }
   })
 
-  it('humanizes quota_rest causes, formats local release times, and groups/sorts/filters paused runtimes', () => {
-    expect(quotaRestCauseMeta('provider_quota_refused')).toEqual({
-      label: '한도 초과',
-      shortLabel: '한도 초과',
-      tone: 'warn',
-    })
-    expect(quotaRestCauseMeta('payment_refused')).toEqual({
-      label: '결제·크레딧 거절',
-      shortLabel: '결제 거절',
-      tone: 'bad',
-    })
-    expect(quotaRestCauseMeta('usage_read')).toEqual({
-      label: '사용량 100% 도달',
-      shortLabel: '사용량 100%',
-      tone: 'warn',
-    })
-    expect(quotaRestCauseMeta('custom_cap')).toEqual({
-      label: '일시 중지 (custom_cap)',
-      shortLabel: '일시 중지 (custom_cap)',
-      tone: 'warn',
-    })
-
+  it('formats local release times and release countdowns', () => {
     const baseLocal = new Date(2026, 10, 26, 10, 0, 0).getTime() / 1000
     const sameDayTarget = new Date(2026, 10, 26, 10, 33, 0).getTime() / 1000
     const nextDayTarget = new Date(2026, 10, 27, 9, 5, 0).getTime() / 1000
@@ -3681,386 +3675,6 @@ describe('workspaces/runtime', () => {
     expect(soonSummary.countdown).toBe('5분 후')
     expect(soonSummary.isSoon).toBe(true)
     expect(soonSummary.isEstimated).toBe(true)
-
-    const mkRt = (
-      id: string,
-      provider: string,
-      model: string,
-      quotaRest: RuntimeResolution['quota_rest'],
-      isDefault = false,
-    ): RuntimeResolution => ({
-      id,
-      provider,
-      provider_id: provider,
-      model,
-      effective_max_context: 200_000,
-      max_context_source: 'capability',
-      max_output_tokens: 16_384,
-      is_local: false,
-      is_default: isDefault,
-      quota_rest: quotaRest,
-    })
-
-    const runtimes: RuntimeResolution[] = [
-      mkRt('claude_a:opus', 'claude_a', 'claude-opus', { cause: 'provider_quota_refused', reset_stated: true, until: baseLocal + 172_800 }),
-      mkRt('claude_a:sonnet', 'claude_a', 'claude-sonnet', { cause: 'provider_quota_refused', reset_stated: true, until: baseLocal + 172_800 }),
-      mkRt('claude_a:haiku', 'claude_a', 'claude-haiku', { cause: 'usage_read', reset_stated: true, until: baseLocal + 180_000 }),
-      mkRt('codex:gpt5', 'codex', 'gpt-5-codex', { cause: 'provider_quota_refused', reset_stated: true, until: baseLocal + 300 }, true),
-      mkRt('codex:mini', 'codex', 'gpt-5-mini', null),
-      mkRt('gemini:pro', 'gemini', 'gemini-pro', { cause: 'payment_refused', reset_stated: false, until: baseLocal + 420 }),
-      mkRt('gemini:flash', 'gemini', 'gemini-flash', { cause: 'provider_quota_refused', reset_stated: true, until: baseLocal + 900 }),
-      mkRt('ollama:local', 'ollama', 'qwen', null),
-    ]
-
-    const displayNames = new Map([
-      ['claude_a', 'Claude Code A'],
-      ['codex', 'OpenAI Codex'],
-      ['gemini', 'Gemini API'],
-    ])
-    const emails = new Map([
-      ['codex', { integration_id: 'codex', state: 'read' as const, email: 'ops@example.com', plan: ['Pro'] }],
-    ])
-
-    // Default sort ('release'): soonest until first -> codex (300s), gemini (420s), claude_a (172800s)
-    const byRelease = groupRestingRuntimes(runtimes, {
-      providerDisplayNames: displayNames,
-      accountEmails: emails,
-      sortBy: 'release',
-      causeFilter: 'all',
-    })
-    expect(byRelease.summary.totalRegistered).toBe(8)
-    expect(byRelease.summary.restingCount).toBe(6)
-    expect(byRelease.summary.groupCount).toBe(3)
-    expect(byRelease.summary.hasPaymentRefused).toBe(true)
-    expect(byRelease.summary.soonestUntil).toBe(baseLocal + 300)
-    expect(byRelease.groups.map((g) => g.provider)).toEqual(['codex', 'gemini', 'claude_a'])
-    expect(byRelease.groups[0]!.restingCount).toBe(1)
-    expect(byRelease.groups[0]!.totalInProvider).toBe(2)
-    expect(byRelease.groups[0]!.accountLineText).toBe('ops@example.com · Pro')
-    // payment_refused wins primaryCause precedence on mixed gemini group
-    expect(byRelease.groups[1]!.primaryCause).toBe('payment_refused')
-    expect(byRelease.groups[1]!.hasEstimatedReset).toBe(true)
-
-    // Sort by count desc -> claude_a (3), gemini (2), codex (1)
-    const byCount = groupRestingRuntimes(runtimes, {
-      providerDisplayNames: displayNames,
-      sortBy: 'count',
-      causeFilter: 'all',
-    })
-    expect(byCount.groups.map((g) => g.provider)).toEqual(['claude_a', 'gemini', 'codex'])
-
-    // Sort by name -> Claude Code A, Gemini API, OpenAI Codex
-    const byName = groupRestingRuntimes(runtimes, {
-      providerDisplayNames: displayNames,
-      sortBy: 'name',
-      causeFilter: 'all',
-    })
-    expect(byName.groups.map((g) => g.provider)).toEqual(['claude_a', 'gemini', 'codex'])
-
-    // Cause filter ('payment_refused') keeps only gemini and only its payment_refused runtime
-    const onlyPayment = groupRestingRuntimes(runtimes, {
-      providerDisplayNames: displayNames,
-      sortBy: 'release',
-      causeFilter: 'payment_refused',
-    })
-    expect(onlyPayment.groups).toHaveLength(1)
-    expect(onlyPayment.groups[0]!.provider).toBe('gemini')
-    expect(onlyPayment.groups[0]!.runtimes).toHaveLength(1)
-    expect(onlyPayment.summary.restingCount).toBe(6)
-  })
-
-  it('renders collapsible grouped Paused Runtimes panel on Quotas tab with expand, filter, sort, and the runtime summary', async () => {
-    const nowSec = Math.floor(Date.now() / 1000)
-    const mkRt = (
-      id: string,
-      provider: string,
-      model: string,
-      quotaRest: RuntimeResolution['quota_rest'],
-      isDefault = false,
-    ): RuntimeResolution => ({
-      id,
-      provider,
-      provider_id: provider,
-      model,
-      effective_max_context: 200_000,
-      max_context_source: 'capability',
-      max_output_tokens: 16_384,
-      is_local: false,
-      is_default: isDefault,
-      quota_rest: quotaRest,
-    })
-
-    const runtimes: RuntimeResolution[] = [
-      mkRt('claude_acct:opus', 'claude_acct', 'claude-opus-4', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 172_800 }),
-      mkRt('claude_acct:sonnet', 'claude_acct', 'claude-sonnet-4', { cause: 'provider_quota_refused', reset_stated: false, until: nowSec + 180_000 }),
-      mkRt('claude_acct:haiku', 'claude_acct', 'claude-haiku-4', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 172_800 }),
-      mkRt('codex_acct:gpt5', 'codex_acct', 'gpt-5-codex', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 300 }, true),
-      mkRt('codex_acct:mini', 'codex_acct', 'gpt-5-mini', null),
-      mkRt('gemini_acct:pro', 'gemini_acct', 'gemini-2.5-pro', { cause: 'payment_refused', reset_stated: false, until: nowSec + 420 }),
-      mkRt('gemini_acct:flash', 'gemini_acct', 'gemini-2.5-flash', { cause: 'payment_refused', reset_stated: false, until: nowSec + 480 }),
-      mkRt('local_acct:qwen', 'local_acct', 'qwen-local', null),
-    ]
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
-          config_path: 'runtime.toml',
-          default_route: 'default',
-          default_runtime: runtimes[3],
-          runtimes,
-          lanes: [],
-          assignments: [],
-        })
-      }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'no history' })
-      }
-      if (url.startsWith('/api/v1/setup/inventory')) {
-        return jsonResponse({
-          integrations: [
-            { id: 'claude_acct', display_name: 'Claude Code Alpha', setup_support: 'full' },
-            { id: 'codex_acct', display_name: 'Codex CLI Alpha', setup_support: 'full' },
-            { id: 'gemini_acct', display_name: 'Gemini API Alpha', setup_support: 'full' },
-          ],
-        })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    const onNavigate = vi.fn()
-    render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
-      { container },
-    )
-
-    const panel = await vi.waitFor(() => {
-      const p = container.querySelector('[data-testid="paused-runtimes-panel"]')
-      expect(p).not.toBeNull()
-      return p!
-    })
-
-    // The runtime summary says how many can answer of all registered, and names the resting ones
-    const summary = container.querySelector('[data-testid="qo-standing-all"]')!
-    expect(summary.textContent).toContain('2 / 8')
-    expect(summary.textContent).toContain('쉼 6')
-
-    // Provider groups rendered in soonest-release order and collapsed by default
-    const groupEls = Array.from(panel.querySelectorAll('[data-testid^="paused-group-"]')).filter(
-      (el) => !el.getAttribute('data-testid')?.startsWith('paused-group-body-'),
-    )
-    expect(groupEls.map((el) => el.getAttribute('data-testid'))).toEqual([
-      'paused-group-codex_acct',
-      'paused-group-gemini_acct',
-      'paused-group-claude_acct',
-    ])
-    expect(panel.querySelector('[data-testid="paused-group-body-gemini_acct"]')).toBeNull()
-    expect(panel.textContent).toContain('결제·크레딧 거절')
-    expect(panel.textContent).toContain('한도 초과')
-    expect(panel.textContent).toContain('1/2 중지')
-    // Group header with provider-stated soonestUntil does NOT falsely tag 예상 even if a later runtime is unstated
-    expect(panel.querySelector('[data-testid="paused-group-claude_acct"]')?.textContent).not.toContain('예상')
-    expect(panel.querySelector('[data-testid="paused-group-gemini_acct"]')?.textContent).toContain('예상')
-
-    // Group wrapper must not clip :focus-visible outlines with overflow: hidden
-    const geminiGroupEl = panel.querySelector('[data-testid="paused-group-gemini_acct"]') as HTMLElement
-    expect(geminiGroupEl.style.overflow).not.toBe('hidden')
-
-    // Expanding gemini_acct reveals individual runtimes, local time, 예상 tag, and the link to where
-    // an Admin manages the host's keys (Settings → Providers & Models): Quotas no longer holds a key form.
-    const geminiBtn = geminiGroupEl.querySelector('button[aria-expanded]') as HTMLButtonElement
-    geminiBtn.click()
-    await flushUi(10)
-    const geminiBody = panel.querySelector('[data-testid="paused-group-body-gemini_acct"]')
-    expect(geminiBody).not.toBeNull()
-    expect(geminiBody!.textContent).toContain('gemini-2.5-pro')
-    expect(geminiBody!.textContent).toContain('gemini_acct:pro')
-    expect(geminiBody!.textContent).toContain('예상')
-    expect(geminiBody!.textContent).not.toContain('API 키 등록')
-    const manageCredentials = [...geminiBody!.querySelectorAll('button')].find((b) => b.textContent?.trim() === '자격 증명 관리')
-    expect(manageCredentials).toBeDefined()
-    manageCredentials!.click()
-    expect(onNavigate).toHaveBeenCalledWith('/settings?section=providers')
-    expect(container.querySelector('form')).toBeNull()
-
-    // Sort switch via PopoverMenu ('정렬·필터 ▾') -> count -> claude_acct (3) first
-    const controlsTrigger = panel.querySelector('[data-testid="paused-controls-trigger"]') as HTMLButtonElement
-    expect(controlsTrigger).not.toBeNull()
-    controlsTrigger.click()
-    await flushUi(10)
-    const sortCountBtn = panel.querySelector('[data-testid="paused-sort-count"]') as HTMLButtonElement
-    expect(sortCountBtn.getAttribute('role')).toBe('menuitemradio')
-    expect(sortCountBtn.getAttribute('aria-checked')).toBe('false')
-    sortCountBtn.click()
-    await flushUi(10)
-    const sortedGroupIds = Array.from(panel.querySelectorAll('[data-testid^="paused-group-"]'))
-      .map((el) => el.getAttribute('data-testid'))
-      .filter((id) => id && !id.startsWith('paused-group-body-'))
-    expect(sortedGroupIds).toEqual([
-      'paused-group-claude_acct',
-      'paused-group-gemini_acct',
-      'paused-group-codex_acct',
-    ])
-
-    // Cause filter via PopoverMenu -> payment_refused -> shows only gemini_acct
-    controlsTrigger.click()
-    await flushUi(10)
-    const paymentFilterBtn = panel.querySelector('[data-testid="paused-filter-payment_refused"]') as HTMLButtonElement
-    expect(paymentFilterBtn.getAttribute('role')).toBe('menuitemradio')
-    paymentFilterBtn.click()
-    await flushUi(10)
-    expect(panel.querySelector('[data-testid="paused-group-gemini_acct"]')).not.toBeNull()
-    expect(panel.querySelector('[data-testid="paused-group-claude_acct"]')).toBeNull()
-
-    // Collapse entire panel -> renders compact 1-line summary and hides group list
-    const panelToggle = panel.querySelector('[data-testid="paused-panel-toggle"]') as HTMLButtonElement
-    panelToggle.click()
-    await flushUi(10)
-    expect(panelToggle.getAttribute('aria-expanded')).toBe('false')
-    // The overview above owns the usable count; the panel counts rests only.
-    expect(panel.textContent).toContain('일시 중지 6/8 (3개 계정)')
-    expect(panel.textContent).not.toContain('가용')
-    expect(panel.querySelector('[data-testid="paused-group-gemini_acct"]')).toBeNull()
-
-    // A member manages their own keys and logins in Account → 제공자 계정, not in Settings.
-    render(null, { container })
-    resourceCache.clearAll()
-    authSession.value = makeSignedInSession({ role: 'worker' })
-    onNavigate.mockClear()
-    render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
-      { container },
-    )
-    const memberGroup = await vi.waitFor(() => {
-      const el = container.querySelector<HTMLElement>('[data-testid="paused-group-gemini_acct"]')
-      expect(el).not.toBeNull()
-      return el!
-    })
-    memberGroup.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click()
-    await flushUi(10)
-    const memberBody = container.querySelector('[data-testid="paused-group-body-gemini_acct"]')!
-    ;[...memberBody.querySelectorAll('button')].find((b) => b.textContent?.trim() === '자격 증명 관리')!.click()
-    expect(onNavigate).toHaveBeenCalledWith('/account/providers')
-  })
-
-  it('names each standing in the runtime summary, default-collapses non-payment paused panel, and ticks shared 30s clock', async () => {
-    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
-    try {
-      const baseMs = new Date(2026, 10, 26, 12, 0, 0).getTime()
-      vi.setSystemTime(baseMs)
-      const nowSec = baseMs / 1000
-
-      const mkRt = (id: string, extra: Partial<RuntimeResolution> = {}): RuntimeResolution => ({
-        id,
-        provider: 'openai',
-        provider_id: 'openai',
-        model: `model-${id}`,
-        effective_max_context: 128_000,
-        max_context_source: 'capability',
-        max_output_tokens: 16_384,
-        is_local: false,
-        is_default: false,
-        quota_rest: null,
-        ...extra,
-      })
-
-      // Case 1: nothing rests, 1 active rate_limited expiring in 20s -> 1 / 2 usable, then 2 / 2 at +30s
-      const rateLimitedOnly: RuntimeResolution[] = [
-        mkRt('rt-ok'),
-        mkRt('rt-429', { rate_limited: true, rate_limit_resets_at: nowSec + 20 }),
-      ]
-
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (url.startsWith('/api/v1/runtime/resolved')) {
-          return jsonResponse({
-            config_path: 'runtime.toml',
-            default_route: 'default',
-            default_runtime: null,
-            runtimes: rateLimitedOnly,
-            lanes: [],
-            assignments: [],
-          })
-        }
-        if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-          return jsonResponse({ state: 'unavailable', reason: 'no history' })
-        }
-        if (url.startsWith('/api/v1/setup/inventory')) {
-          return jsonResponse({ integrations: [] })
-        }
-        return jsonResponse({})
-      }) as typeof fetch
-
-      render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-      await vi.waitFor(() => {
-        expect(container.querySelector('[data-testid="runtime-liveness-rt-429"]')).not.toBeNull()
-      }, { timeout: 3000 })
-
-      const summary = container.querySelector('[data-testid="qo-standing-all"]')!
-      expect(summary.textContent).toContain('1 / 2')
-      expect(summary.textContent).toContain('속도 제한 1')
-
-      // Advance 30s -> the shared clock ends the 20s rate limit in both the summary and RuntimeLivenessPanel
-      vi.advanceTimersByTime(30_000)
-      await vi.waitFor(() => {
-        expect(summary.textContent).toContain('2 / 2')
-        expect(container.querySelector('[data-testid="runtime-liveness-panel"]')).toBeNull()
-      })
-      expect(summary.querySelector('[data-testid="qo-seg-all-rate_limited"]')).toBeNull()
-
-      // Case 2: credential_refused + non-payment quota_rest -> both named in the summary; non-payment paused panel starts collapsed
-      render(null, { container })
-      resourceCache.clearAll()
-      const mixedRuntimes: RuntimeResolution[] = [
-        mkRt('rt-ok'),
-        mkRt('rt-refused', { credential_refused_at: nowSec - 60 }),
-        mkRt('rt-rest', { quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 } }),
-      ]
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (url.startsWith('/api/v1/runtime/resolved')) {
-          return jsonResponse({
-            config_path: 'runtime.toml',
-            default_route: 'default',
-            default_runtime: null,
-            runtimes: mixedRuntimes,
-            lanes: [],
-            assignments: [],
-          })
-        }
-        if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-          return jsonResponse({ state: 'unavailable', reason: 'no history' })
-        }
-        if (url.startsWith('/api/v1/setup/inventory')) {
-          return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', enabled: true, setup_support: 'full' }] })
-        }
-        return jsonResponse({})
-      }) as typeof fetch
-
-      render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-      const pausedToggle = await vi.waitFor(() => {
-        const btn = container.querySelector<HTMLButtonElement>('[data-testid="paused-panel-toggle"]')
-        expect(btn).not.toBeNull()
-        return btn!
-      }, { timeout: 3000 })
-
-      const summaryMixed = container.querySelector('[data-testid="qo-standing-all"]')!
-      expect(summaryMixed.textContent).toContain('1 / 3')
-      expect(summaryMixed.textContent).toContain('쉼 1')
-      expect(summaryMixed.textContent).toContain('인증 거부 1')
-
-      // Non-payment paused panel starts default-collapsed with 1-line summary bar
-      expect(pausedToggle.getAttribute('aria-expanded')).toBe('false')
-      expect(pausedToggle.textContent).toContain('일시 중지 1/3 (1개 계정)')
-      expect(pausedToggle.textContent).not.toContain('가용')
-      expect(container.querySelector('[data-testid="paused-group-openai"]')).toBeNull()
-      pausedToggle.click()
-      await flushUi(15)
-      expect(pausedToggle.getAttribute('aria-expanded')).toBe('true')
-      expect(container.querySelector('[data-testid="paused-group-openai"]')).not.toBeNull()
-    } finally {
-      vi.useRealTimers()
-    }
   })
 
   it('default-collapses Lanes routing/CRUD config behind .ap-disclosure and renders compact liveness badges on probe & lane rows', async () => {
@@ -4070,16 +3684,19 @@ describe('workspaces/runtime', () => {
         id: 'rt-refused', provider: 'openai', provider_id: 'openai', model: 'gpt-5',
         effective_max_context: 128_000, max_context_source: 'capability', max_output_tokens: null,
         is_local: false, is_default: false, quota_rest: null, credential_refused_at: nowSec - 120,
+        standing: standingOf('blocked_account', 'credential'), last_success: null,
       },
       {
         id: 'rt-limited', provider: 'anthropic', provider_id: 'anthropic', model: 'claude-4',
         effective_max_context: 200_000, max_context_source: 'capability', max_output_tokens: null,
         is_local: false, is_default: false, quota_rest: null, rate_limited: true, rate_limit_resets_at: nowSec + 180,
+        standing: standingOf('deferred', 'rate', nowSec + 180), last_success: null,
       },
       {
         id: 'rt-paused', provider: 'gemini', provider_id: 'gemini', model: 'gemini-2.5',
         effective_max_context: 200_000, max_context_source: 'capability', max_output_tokens: null,
         is_local: false, is_default: false, quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 },
+        standing: standingOf('deferred', 'window', nowSec + 600), last_success: null,
       },
     ]
 
@@ -4139,10 +3756,11 @@ describe('workspaces/runtime', () => {
     expect(configToggle.textContent).toContain('라우팅 · 레인 설정')
     expect(container.querySelector('[data-testid="lane-config-body"]')).toBeNull()
 
-    // Probes rows immediately show compact liveness badges + provider attention highlighting
-    expect(container.querySelector('[data-testid="probe-liveness-rt-refused"]')?.textContent).toBe('인증 거부')
-    expect(container.querySelector('[data-testid="probe-liveness-rt-limited"]')?.textContent).toBe('속도 제한')
-    expect(container.querySelector('[data-testid="probe-liveness-rt-paused"]')?.textContent).toBe('일시 중지')
+    // Probe rows show each runtime's held-back standing as the server gave it, and highlight its provider
+    const badgeOf = (id: string) => standingShortLabel(runtimes.find((rt) => rt.id === id)!.standing)
+    for (const id of ['rt-refused', 'rt-limited', 'rt-paused']) {
+      expect(container.querySelector(`[data-testid="probe-liveness-${id}"]`)?.textContent).toBe(badgeOf(id))
+    }
     expect(container.querySelector('[data-probe-runtime="rt-refused"]')?.getAttribute('data-provider-attention')).toBe('true')
     expect(container.querySelector('[data-probe-runtime="rt-limited"]')?.getAttribute('data-provider-attention')).toBe('true')
 
@@ -4151,9 +3769,9 @@ describe('workspaces/runtime', () => {
     await flushUi(15)
     expect(configToggle.getAttribute('aria-expanded')).toBe('true')
     const laneRow = container.querySelector('[data-lane-row="failover:primary"]')!
-    expect(laneRow.textContent).toContain('인증 거부')
-    expect(laneRow.textContent).toContain('속도 제한')
-    expect(laneRow.textContent).toContain('일시 중지')
+    for (const id of ['rt-refused', 'rt-limited', 'rt-paused']) {
+      expect(laneRow.textContent).toContain(badgeOf(id))
+    }
   })
   it('decodes OCaml tool_inventory + tool_usage.by_tool, handles is_warming, and formats ISO last_seen', () => {
     const warming = decodeToolsCatalogPayload({ is_warming: true, tool_inventory: { count: 0, tools: [] }, tool_usage: {} })
@@ -4242,6 +3860,8 @@ describe('workspaces/runtime', () => {
             source: 'config',
             status: 'configured',
             quota_rest: {
+            standing: UNVERIFIED,
+            last_success: null,
               cause: 'payment_refused',
               until_unix: Math.floor(Date.now() / 1000) + 3600,
               detail: 'payment required',
@@ -4960,7 +4580,7 @@ describe('workspaces/runtime', () => {
   })
 
 
-  it('says in the drawer of a resting account that it is paused and why, and in no other drawer', async () => {
+  it('draws in an account drawer the standing the server gave the account and each of its runtimes', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -4970,13 +4590,26 @@ describe('workspaces/runtime', () => {
           default_route: 'default',
           default_runtime: null,
           runtimes: [
-            runtimeRow('quota.one', 'quota_plan', { quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 } }),
+            runtimeRow('quota.one', 'quota_plan', {
+              quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 },
+              standing: standingOf('deferred', 'window', nowSec + 600),
+            }),
             // A second runtime of the same provider carries the same rest.
-            runtimeRow('quota.two', 'quota_plan', { quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 } }),
-            runtimeRow('payment.one', 'payment_plan', { quota_rest: { cause: 'payment_refused', reset_stated: false, until: nowSec + 3600 } }),
-            runtimeRow('spent.one', 'spent_plan'),
-            // The same provider has a separate account whose rest already ended.
-            runtimeRow('over.one', 'quota_plan', { quota_rest: { cause: 'usage_read', reset_stated: true, until: nowSec - 5 } }),
+            runtimeRow('quota.two', 'quota_plan', {
+              quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 },
+              standing: standingOf('deferred', 'window', nowSec + 600),
+            }),
+            runtimeRow('payment.one', 'payment_plan', {
+              quota_rest: { cause: 'payment_refused', reset_stated: false, until: nowSec + 3600 },
+              standing: standingOf('blocked_account', 'payment', nowSec + 3600, 'masc'),
+            }),
+            runtimeRow('spent.one', 'spent_plan', { standing: standingOf('deferred', 'window', nowSec + 86_400) }),
+            // The same provider has a separate account whose rest already ended and that answered since.
+            runtimeRow('over.one', 'quota_plan', {
+              quota_rest: { cause: 'usage_read', reset_stated: true, until: nowSec - 5 },
+              standing: standingOf('verified'),
+              last_success: { started_at: nowSec - 4, at: nowSec - 3 },
+            }),
           ],
           lanes: [],
           assignments: [],
@@ -4985,14 +4618,29 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/runtime/accounts')) {
         // Each account lists the runtimes that use it: two accounts of one provider stay apart.
         return jsonResponse(accountsBody([
-          account({ scope: 'account:1', scope_id: 'scope-quota', runtime_ids: ['quota.one', 'quota.two'], providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }], state: 'not_reported_since_start', windows: [] }),
-          account({ scope: 'account:2', runtime_ids: ['payment.one'], providers: [{ id: 'payment_plan', display_name: 'Payment Plan' }], state: 'not_reported_since_start', windows: [] }),
-          account({ scope: 'account:4', scope_id: 'scope-over', runtime_ids: ['over.one'], providers: [{ id: 'quota_plan', display_name: 'Over Plan' }], state: 'not_reported_since_start', windows: [] }),
-          // In Tier 1 by its usage, not by a rest.
+          account({
+            scope: 'account:1', scope_id: 'scope-quota', runtime_ids: ['quota.one', 'quota.two'],
+            providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }],
+            standing: standingOf('deferred', 'window', nowSec + 600),
+            state: 'not_reported_since_start', windows: [],
+          }),
+          account({
+            scope: 'account:2', runtime_ids: ['payment.one'],
+            providers: [{ id: 'payment_plan', display_name: 'Payment Plan' }],
+            standing: standingOf('blocked_account', 'payment', nowSec + 3600, 'masc'),
+            state: 'not_reported_since_start', windows: [],
+          }),
+          account({
+            scope: 'account:4', scope_id: 'scope-over', runtime_ids: ['over.one'],
+            providers: [{ id: 'quota_plan', display_name: 'Over Plan' }],
+            standing: standingOf('verified'),
+            state: 'not_reported_since_start', windows: [],
+          }),
           account({
             scope: 'account:3',
             runtime_ids: ['spent.one'],
             providers: [{ id: 'spent_plan', display_name: 'Spent Plan' }],
+            standing: standingOf('deferred', 'window', nowSec + 86_400),
             state: 'reported',
             windows: [{
               limit_id: '7d',
@@ -5023,28 +4671,29 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="qo-account-scope-over"]')).not.toBeNull()
     })
-    const restLineOf = (scopeId: string) => {
+    const drawerOf = (scopeId: string) => {
       ;(container.querySelector(`[data-testid="qo-account-${scopeId}"]`) as HTMLButtonElement).click()
       const drawer = document.createElement('div')
       render(onInspect.mock.calls.at(-1)![0].render(), { container: drawer })
-      return drawer.querySelector('[data-testid="quota-detail-rest"]')?.textContent?.replace(/\s+/g, ' ').trim() ?? null
+      const text = (testId: string) => drawer.querySelector(`[data-testid="${testId}"]`)?.textContent?.replace(/\s+/g, ' ').trim() ?? null
+      const runtimes = drawer.querySelector('[data-testid="quota-detail-runtimes"]')?.textContent ?? ''
+      return { standing: text('quota-detail-standing'), runtimes }
     }
-    // The words are the paused panel's words for the cause.
-    expect(restLineOf('scope-quota')).toBe('일시 중지 · 한도 초과')
-    expect(restLineOf('scope-payment_plan')).toBe('일시 중지 · 결제 거절')
-    expect(restLineOf('scope-spent_plan')).toBeNull()
-    // The drawer of the rest that is over says nothing of a pause.
-    expect(restLineOf('scope-over')).toBeNull()
-    // The open panel says of that rest, next to its label, that the time has passed,
-    // and says it once. The rest's own row keeps its word.
-    showTab('now')
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="paused-runtimes-panel"]')).not.toBeNull()
-    })
-    const panel = container.querySelector('[data-testid="paused-runtimes-panel"]')?.textContent ?? ''
-    expect(panel).toContain('가장 빠른 해제 시각 지남')
-    expect(panel).not.toContain('가장 빠른 해제 해제됨')
-    expect(panel).toContain('해제됨')
+    // The account line is the server's standing: its state and its cause.
+    const quota = drawerOf('scope-quota')
+    expect(quota.standing).toContain(standingStateLabel('deferred'))
+    expect(quota.standing).toContain(standingCauseLabel('window', 'deferred'))
+    // Each runtime the account lists has its own line; the other account of the same provider has none here.
+    expect(quota.runtimes).toContain('quota.one')
+    expect(quota.runtimes).toContain('quota.two')
+    expect(quota.runtimes).not.toContain('over.one')
+    expect(drawerOf('scope-payment_plan').standing).toContain(standingCauseLabel('payment', 'blocked_account'))
+    // An account the server no longer holds back carries no hold, though a rest is still on its runtime.
+    const over = drawerOf('scope-over')
+    expect(over.standing).not.toBeNull()
+    for (const held of ['blocked_account', 'deferred', 'blocked'] as const) {
+      expect(over.standing).not.toContain(standingStateLabel(held))
+    }
   })
 
   // The server refuses both Admin reads with 403; the whoami the transport
@@ -5177,15 +4826,22 @@ describe('workspaces/runtime', () => {
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], assignments: [],
         })
       }
-      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody([]))
+      if (url.startsWith('/api/v1/runtime/accounts')) {
+        return jsonResponse(accountsBody([account({
+          scope: 'account:1', runtime_ids: ['acme.coder'], providers: [{ id: 'acme', display_name: 'Acme' }],
+          state: 'not_reported_since_start', windows: [],
+        })]))
+      }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
       if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
       return jsonResponse({})
     }) as typeof fetch
 
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    // The account row lists the runtime the runtime document holds.
+    const acmeRow = () => container.querySelector('[data-testid="qo-now-account-scope-acme"]')?.textContent ?? ''
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="qo-standing-all"]')?.textContent).toContain('1 / 1')
+      expect(acmeRow()).toContain('acme.coder')
     })
 
     resolvedDown = true
@@ -5196,13 +4852,13 @@ describe('workspaces/runtime', () => {
     })
     expect(container.querySelector('[data-testid="quotas-freshness"]')?.textContent).toContain('읽기 실패 · 마지막 성공')
     // The last document still draws, and no failed-read alert replaces it.
-    expect(container.querySelector('[data-testid="qo-standing-all"]')?.textContent).toContain('1 / 1')
+    expect(acmeRow()).toContain('acme.coder')
     expect(container.textContent).not.toContain('할당량 요약 조회 실패')
     // The entry itself still says failed for every other reader.
     expect(resourceCache.observe('runtime:resolved').value.kind).toBe('failed')
   })
 
-  it('marks the pool slot of the now tab with a cross when the accounts read failed', async () => {
+  it('says in the accounts section of the now tab that the accounts read failed, and why', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/runtime/resolved')) {
@@ -5219,7 +4875,7 @@ describe('workspaces/runtime', () => {
 
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="qo-standings"]')?.textContent).toContain('제공사 풀 ✕ 읽기 실패')
+      expect(container.querySelector('[data-testid="qo-now-accounts"] [role="alert"]')?.textContent).toContain('accounts body did not parse')
     })
   })
 
@@ -5282,20 +4938,6 @@ describe('workspaces/runtime', () => {
     expect(container.textContent).not.toContain('기록된 Keeper 비용 데이터가 없습니다.')
   })
 
-  it('says a passed soonest release once, as a time that has passed', () => {
-    const now = new Date(2026, 10, 26, 10, 0, 0).getTime() / 1000
-    const ahead = formatReleaseSummary(now + 300, false, now)
-    expect(ahead.hasPassed).toBe(false)
-    expect(soonestReleaseWords(ahead)).toBe('가장 빠른 해제 5분 후 (오늘 10:05) · 예상')
-    const passed = formatReleaseSummary(now - 60, true, now)
-    expect(passed.hasPassed).toBe(true)
-    expect(soonestReleaseWords(passed)).toBe('가장 빠른 해제 시각 지남 (오늘 09:59)')
-    // No time stated: nothing has passed.
-    const unknown = formatReleaseSummary(null, true, now)
-    expect(unknown.hasPassed).toBe(false)
-    expect(soonestReleaseWords(unknown)).toBe('가장 빠른 해제 미정')
-  })
-
   it('looks at the clock again when a rest is over, and no later than the longest wait', () => {
     const nowMs = 1_800_000_000_000
     const nowUnix = nowMs / 1000
@@ -5318,16 +4960,24 @@ describe('workspaces/runtime', () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-11-26T03:00:00Z'))
-      // Ten and a half minutes: the minute the tab shows does not hang on
-      // how many milliseconds the reads below take.
-      const restEndUnix = Date.now() / 1000 + 630
+      // Ten and a quarter minutes: the rounded minute the tab shows does not
+      // hang on how many milliseconds the reads below take.
+      const restEndUnix = Date.now() / 1000 + 615
       let resolvedReads = 0
-      // The answers follow the clock as the server's do: the rest is in them until its end.
+      const resting = () => Date.now() / 1000 < restEndUnix
+      // The answers follow the clock as the server's do: the rest and the
+      // deferral it sets are in them until its end.
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
+        if (url.startsWith('/api/v1/runtime/accounts')) {
+          return jsonResponse(accountsBody([account({
+            scope: 'account:1', runtime_ids: ['acme.coder'], providers: [{ id: 'acme_coding', display_name: 'Acme Coding' }],
+            standing: resting() ? standingOf('deferred', 'window', restEndUnix) : UNVERIFIED,
+            state: 'not_reported_since_start', windows: [],
+          })]))
+        }
         if (url.startsWith('/api/v1/runtime/resolved')) {
           resolvedReads += 1
-          const resting = Date.now() / 1000 < restEndUnix
           return jsonResponse({
             config_path: 'runtime.toml',
             default_route: 'default',
@@ -5342,9 +4992,11 @@ describe('workspaces/runtime', () => {
               max_output_tokens: 16_384,
               is_local: false,
               is_default: false,
-              quota_rest: resting ? { cause: 'provider_quota_refused', reset_stated: true, until: restEndUnix } : null,
+              quota_rest: resting() ? { cause: 'provider_quota_refused', reset_stated: true, until: restEndUnix } : null,
+              standing: resting() ? standingOf('deferred', 'window', restEndUnix) : UNVERIFIED,
+              last_success: null,
             }],
-            lanes: [],
+            lanes: [{ id: 'default', declared: true, runtime_ids: ['acme.coder'] }],
             assignments: [],
           })
         }
@@ -5359,29 +5011,25 @@ describe('workspaces/runtime', () => {
         html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
         { container },
       )
-      const head = () => container.querySelector('[data-testid="paused-panel-toggle"]')?.textContent ?? ''
-      const summary = () => container.querySelector('[data-testid="qo-standing-all"]')?.textContent ?? ''
+      const deferredHead = () => container.querySelector('[data-testid="qo-now-deferred"] summary')?.textContent ?? ''
       // An answer's body is read outside the faked clock: wait for it in real time.
       await vi.waitFor(() => {
-        expect(head()).toContain('가장 빠른 해제 10분 후')
+        expect(deferredHead()).toContain(formatQuotaInstant(restEndUnix, Date.now() / 1000))
       }, { timeout: 5000 })
-      expect(summary()).toContain('0 / 1')
-      expect(summary()).toContain('쉼 1')
       expect(resolvedReads).toBe(1)
 
       // Five minutes on, nothing pressed: the countdown has moved and nothing was read.
       await vi.advanceTimersByTimeAsync(5 * 60_000)
-      expect(head()).toContain('가장 빠른 해제 5분 후')
+      expect(deferredHead()).toContain(formatQuotaInstant(restEndUnix, Date.now() / 1000))
       expect(resolvedReads).toBe(1)
 
-      // A second after the end the tab reads, and the runtime is no longer listed as paused.
-      await vi.advanceTimersByTimeAsync(5 * 60_000 + 32_000)
+      // A second after the end the tab reads, and the account is no longer deferred.
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 17_000)
       await vi.waitFor(() => {
-        expect(container.querySelector('[data-testid="paused-runtimes-panel"]')).toBeNull()
+        expect(container.querySelector('[data-testid="qo-now-deferred"]')).toBeNull()
       }, { timeout: 5000 })
       expect(resolvedReads).toBe(2)
-      expect(summary()).toContain('1 / 1')
-      expect(summary()).not.toContain('쉼')
+      expect(container.querySelector('[data-testid="qo-now-quiet"] [data-testid="qo-now-account-scope-acme_coding"]')).not.toBeNull()
 
       // Nothing rests: the tab sets no further timer and reads no more.
       await vi.advanceTimersByTimeAsync(10 * 60_000)
@@ -5395,11 +5043,18 @@ describe('workspaces/runtime', () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-11-26T03:00:00Z'))
-      const restEndUnix = Date.now() / 1000 + 630
+      const restEndUnix = Date.now() / 1000 + 615
       let resolvedReads = 0
       let down = false
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
+        if (url.startsWith('/api/v1/runtime/accounts')) {
+          return jsonResponse(accountsBody([account({
+            scope: 'account:1', runtime_ids: ['acme.coder'], providers: [{ id: 'acme', display_name: 'Acme' }],
+            standing: standingOf('deferred', 'window', restEndUnix),
+            state: 'not_reported_since_start', windows: [],
+          })]))
+        }
         if (url.startsWith('/api/v1/runtime/resolved')) {
           resolvedReads += 1
           if (down) return jsonResponse({ error: 'runtime document busy' }, 503)
@@ -5409,8 +5064,10 @@ describe('workspaces/runtime', () => {
             default_runtime: null,
             runtimes: [runtimeRow('acme.coder', 'acme', {
               quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: restEndUnix },
+              standing: standingOf('deferred', 'window', restEndUnix),
+              last_success: null,
             })],
-            lanes: [],
+            lanes: [{ id: 'default', declared: true, runtime_ids: ['acme.coder'] }],
             assignments: [],
           })
         }
@@ -5427,13 +5084,14 @@ describe('workspaces/runtime', () => {
       )
       const head = () => container.querySelector('[data-testid="quotas-freshness"]')?.textContent ?? ''
       await vi.waitFor(() => {
-        expect(container.querySelector('[data-testid="paused-panel-toggle"]')?.textContent).toContain('가장 빠른 해제 10분 후')
+        expect(container.querySelector('[data-testid="qo-now-deferred"] summary')?.textContent)
+          .toContain(formatQuotaInstant(restEndUnix, Date.now() / 1000))
       }, { timeout: 5000 })
       expect(resolvedReads).toBe(1)
 
       // The server goes down while the rest runs. At its end the tab reads once.
       down = true
-      await vi.advanceTimersByTimeAsync(10 * 60_000 + 32_000)
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 17_000)
       await vi.waitFor(() => {
         expect(head()).toContain('runtime document busy')
       }, { timeout: 5000 })

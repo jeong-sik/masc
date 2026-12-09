@@ -68,27 +68,20 @@ import {
   decodeKeeperCostsPayload,
   loadRuntimeResolved,
   type KeeperCostsPayload,
-  type MultiAccountIntegration,
-  type MultiAccountIntegrationsResponse,
   type ProviderUsageHistoryResponse,
   type RuntimeAccountsPayload,
-  type RuntimeResolution,
   type RuntimeResolvedPayload,
   type SetupAccountEmail,
-  type SetupIntegration,
   type SetupInventoryPayload,
   type WorkspaceViewProps,
 } from './types'
 import { parseQuotasView, QUOTAS_VIEWS, quotasPath, ROUTE, type QuotasView } from '../../routes/paths'
-import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
 
 const QUOTAS_VIEW_LABEL: Readonly<Record<QuotasView, string>> = {
   now: '지금',
   limits: '한도',
   usage: '사용량',
 }
-
-const NO_RUNTIMES: readonly RuntimeResolution[] = []
 
 /** Where this session manages provider credentials: an Admin the host's keys
  *  in Settings, a member their own in Account. */
@@ -169,7 +162,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const runtimeMetricsObs = resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
   const keeperCostsObs = resourceCache.observe<KeeperCostsPayload>('runtime:keeper-costs:24h').value
   const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
-  const personIntegObs = resourceCache.observe<MultiAccountIntegrationsResponse>(INTEGRATIONS_KEY).value
 
   const [nowUnix, setNowUnix] = useState(() => Date.now() / 1000)
   const mountedRef = useRef(true)
@@ -200,7 +192,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
           reason,
         },
       ),
-      loadIntegrations(reason),
     ]
 
     if (canAccessAdmin(curSession)) {
@@ -339,42 +330,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     [accountsData, resolvedData, accountEmails, historyData, nowUnix],
   )
 
-  const integrations: readonly SetupIntegration[] = useMemo(
-    () => (hostInventoryObs.kind === 'value' && Array.isArray(hostInventoryObs.data.integrations)
-      ? hostInventoryObs.data.integrations
-      : []),
-    [hostInventoryObs],
-  )
-
   const historyAdminOnly = !canReadOperatorAccounts(session)
-  const personIntegrations: readonly MultiAccountIntegration[] = useMemo(
-    () => (personIntegObs.kind === 'value' && Array.isArray(personIntegObs.data.integrations)
-      ? personIntegObs.data.integrations
-      : []),
-    [personIntegObs],
-  )
-
-  const providerDisplayNames = useMemo(() => {
-    const names = new Map<string, string>()
-    for (const integ of personIntegrations) {
-      if (integ.integration_id && integ.display_name) {
-        names.set(integ.integration_id, integ.display_name)
-      }
-    }
-    for (const integ of integrations) {
-      if (integ.id && integ.display_name) {
-        names.set(integ.id, integ.display_name)
-      }
-    }
-    for (const scope of accountsData?.provider_usage_windows ?? []) {
-      for (const p of scope.providers) {
-        if (p.id && p.display_name) {
-          names.set(p.id, p.display_name)
-        }
-      }
-    }
-    return names
-  }, [accountsData, integrations, personIntegrations])
 
   const overview: QuotasOverviewProps = {
     resolved: resolvedRead(resolvedObs),
@@ -450,13 +406,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       ${view === 'now' && html`
         <${QuotasNowView}
           overview=${overview}
-          runtimes=${resolvedData?.runtimes ?? NO_RUNTIMES}
-          providerDisplayNames=${providerDisplayNames}
-          accountEmails=${accountEmails}
-          nowUnix=${nowUnix}
-          canManageProviders=${canManageProviders}
-          adminLocked=${adminLocked}
-          credentialsHref=${credentialsHref}
+          canManageHost=${!adminLocked}
           onNavigate=${props.onNavigate}
         />
       `}

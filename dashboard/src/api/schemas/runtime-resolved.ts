@@ -22,6 +22,7 @@ import {
   number,
   object,
   optional,
+  picklist,
   pipe,
   string,
   union,
@@ -69,6 +70,40 @@ const RuntimeFailedAttemptSchema = object({
   noted_at: number(),
   failure: RuntimeAttemptFailureSchema,
   recorded_by: string(),
+})
+
+// The runtime's standing (lib/runtime/runtime_standing.mli, RFC
+// quotas-says-who-works-what-is-usable-and-when-limits-free D4): the state the
+// proven verdict gives, the cause of a block or a deferral, and when the last
+// rest that holds it ends and who set that time. The dashboard draws it and
+// decides nothing of its own.
+// The accounts read (runtime-accounts.ts) and the runtime types read the
+// same lists.
+export const STANDING_STATES = ['blocked_account', 'deferred', 'blocked', 'verified', 'unverified'] as const
+export const STANDING_CAUSES = [
+  'rate',
+  'window',
+  'payment',
+  'credential',
+  'provider',
+  'connection',
+  'request',
+  'key_missing',
+] as const
+export const STANDING_UNTIL_BY = ['provider', 'masc'] as const
+
+const RuntimeStandingSchema = object({
+  state: picklist(STANDING_STATES),
+  cause: nullable(picklist(STANDING_CAUSES)),
+  until: nullable(number()),
+  until_by: nullable(picklist(STANDING_UNTIL_BY)),
+})
+
+// The last answer this server process saw on the runtime: when the call that
+// answered started (null when its caller did not say) and when it answered.
+const RuntimeLastSuccessSchema = object({
+  started_at: nullable(number()),
+  at: number(),
 })
 
 const RuntimeCapabilitiesSchema = object({
@@ -120,6 +155,8 @@ const RuntimeResolutionSchema = object({
   rate_limited: optional(boolean()),
   rate_limit_resets_at: optional(nullable(number())),
   failed_attempt: optional(nullable(RuntimeFailedAttemptSchema)),
+  standing: RuntimeStandingSchema,
+  last_success: nullable(RuntimeLastSuccessSchema),
 })
 
 const RuntimeLaneOrderSchema = union([literal('fixed'), literal('spread_by_keeper')])

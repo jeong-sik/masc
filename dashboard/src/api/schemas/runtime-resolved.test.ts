@@ -15,6 +15,8 @@ const validRuntime = {
   is_local: false,
   is_default: true,
   quota_rest: null,
+  standing: { state: 'unverified', cause: null, until: null, until_by: null },
+  last_success: null,
 } as const
 
 const validLane = {
@@ -135,6 +137,40 @@ describe('runtime-resolved schema', () => {
       effective_max_context: null,
       max_context_source: null,
     }))).toThrow(RuntimeResolvedSchemaDriftError)
+  })
+
+  it.each(['blocked_account', 'deferred', 'blocked', 'verified', 'unverified'] as const)(
+    'keeps the standing state the server gave: %s', (state) => {
+      const standing = { state, cause: null, until: null, until_by: null }
+      const parsed = parseRuntimeResolvedResponse(responseWith({ ...validRuntime, standing }))
+      expect(parsed.runtimes[0]?.standing).toEqual(standing)
+    })
+
+  it('keeps a deferral with its cause, its end and who set the end', () => {
+    const standing = { state: 'deferred', cause: 'rate', until: 1_800, until_by: 'masc' }
+    const parsed = parseRuntimeResolvedResponse(responseWith({ ...validRuntime, standing }))
+    expect(parsed.runtimes[0]?.standing).toEqual(standing)
+  })
+
+  it('keeps a last success whose start its caller did not say', () => {
+    const lastSuccess = { started_at: null, at: 1_500 }
+    const parsed = parseRuntimeResolvedResponse(responseWith({ ...validRuntime, last_success: lastSuccess }))
+    expect(parsed.runtimes[0]?.last_success).toEqual(lastSuccess)
+  })
+
+  it('rejects a runtime without its standing: the dashboard has no verdict of its own', () => {
+    const { standing: _standing, ...runtime } = validRuntime
+    expect(() => parseRuntimeResolvedResponse(responseWith(runtime))).toThrow(RuntimeResolvedSchemaDriftError)
+  })
+
+  it('rejects a standing state or cause the dashboard does not know', () => {
+    for (const standing of [
+      { state: 'usable', cause: null, until: null, until_by: null },
+      { state: 'blocked', cause: 'quota', until: null, until_by: null },
+    ]) {
+      expect(() => parseRuntimeResolvedResponse(responseWith({ ...validRuntime, standing })))
+        .toThrow(RuntimeResolvedSchemaDriftError)
+    }
   })
 
   it('accepts a lane as its declared candidate order', () => {

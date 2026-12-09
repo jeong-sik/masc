@@ -3,16 +3,11 @@ import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
 import { enrichQuotaScopes } from './quota-scope-view'
 import {
   buildProviderPoolView,
-  computeFleetReadiness,
   formatRemainingPct,
   humanRuntimeLabel,
-  keeperRuntimeIds,
   parseOfficialClient,
   poolState,
   poolView,
-  runtimeStanding,
-  splitStandings,
-  standingCount,
   windowLengthLabel,
 } from './quotas-overview-model'
 import type {
@@ -21,9 +16,9 @@ import type {
   RuntimeAssignment,
   RuntimeLaneSnapshot,
   RuntimeResolution,
-  RuntimeResolvedPayload,
   SetupAccountEmail,
 } from './types'
+import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 
 const NOW = 1_794_500_000
 const HOUR = 3600
@@ -41,6 +36,8 @@ function runtime(id: string, extra: Partial<RuntimeResolution> = {}): RuntimeRes
     is_local: false,
     is_default: false,
     quota_rest: null,
+    standing: UNVERIFIED,
+    last_success: null,
     ...extra,
   }
 }
@@ -66,6 +63,7 @@ function scope(id: string, extra: Partial<ProviderUsageScope> = {}): ProviderUsa
     runtime_ids: [],
     credential_state: 'configured',
     providers: [{ id: `provider-${id}`, display_name: `Provider ${id}` }],
+    standing: UNVERIFIED,
     state: 'reported',
     windows: [],
     ...extra,
@@ -92,86 +90,6 @@ function enrich(
   })
 }
 
-describe('runtime standing and fleet readiness', () => {
-  it('names the first reason a runtime cannot answer', () => {
-    const resting = { cause: 'provider_quota_refused', reset_stated: true, until: NOW + 600 } as const
-    expect(runtimeStanding(runtime('a'), NOW)).toBe('usable')
-    expect(runtimeStanding(runtime('a', { credential_state: 'missing', quota_rest: resting }), NOW)).toBe('no_key')
-    expect(runtimeStanding(runtime('a', { credential_state: 'unconfigured' }), NOW)).toBe('no_key')
-    expect(runtimeStanding(runtime('a', { credential_refused_at: NOW - 60, quota_rest: resting }), NOW))
-      .toBe('credential_refused')
-    expect(runtimeStanding(runtime('a', { quota_rest: resting, rate_limited: true }), NOW)).toBe('resting')
-    expect(runtimeStanding(runtime('a', { rate_limited: true, rate_limit_resets_at: NOW + 30 }), NOW))
-      .toBe('rate_limited')
-  })
-
-  it('counts a rest or a rate limit whose end has passed as over', () => {
-    const over = { cause: 'usage_read', reset_stated: true, until: NOW - 1 } as const
-    expect(runtimeStanding(runtime('a', { quota_rest: over }), NOW)).toBe('usable')
-    expect(runtimeStanding(runtime('a', { rate_limited: true, rate_limit_resets_at: NOW - 1 }), NOW)).toBe('usable')
-  })
-
-  it('splits a population into every standing in a fixed order', () => {
-    const split = splitStandings([
-      runtime('c'),
-      runtime('a'),
-      runtime('b', { credential_state: 'missing' }),
-      runtime('d', { rate_limited: true }),
-    ], NOW)
-    expect(split.total).toBe(4)
-    expect(split.segments.map((s) => [s.standing, s.runtimeIds])).toEqual([
-      ['usable', ['a', 'c']],
-      ['resting', []],
-      ['rate_limited', ['d']],
-      ['credential_refused', []],
-      ['no_key', ['b']],
-    ])
-    expect(standingCount(split, 'usable')).toBe(2)
-  })
-
-  it('finds the runtimes the lanes of assigned Keepers walk', () => {
-    const lanes: RuntimeLaneSnapshot[] = [
-      { id: 'lane-a', declared: true, runtime_ids: ['rt-1', 'rt-2'] },
-      { id: 'lane-b', declared: true, runtime_ids: ['rt-3'] },
-      { id: 'lane-idle', declared: true, runtime_ids: ['rt-9'] },
-    ]
-    const assignments: RuntimeAssignment[] = [
-      { keeper: 'k1', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-a' } },
-      { keeper: 'k2', assignment_source: 'default', resolved: { kind: 'lane', id: 'lane-b' } },
-      { keeper: 'k3', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-a' } },
-      { keeper: 'k4', assignment_source: 'explicit', resolved: { kind: 'missing', id: 'lane-gone' } },
-      { keeper: 'k5', assignment_source: 'explicit', resolved: { kind: 'lane', id: null } },
-    ]
-    expect([...keeperRuntimeIds(lanes, assignments)].sort()).toEqual(['rt-1', 'rt-2', 'rt-3'])
-  })
-
-  it('computes per-Keeper work readiness and soonest recovery when a lane is fully blocked', () => {
-    const payload: RuntimeResolvedPayload = {
-      config_path: null,
-      default_route: 'lane-ok',
-      default_runtime: null,
-      runtimes: [
-        runtime('rt-ok'),
-        runtime('rt-rest-1', { quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + 1800 } }),
-        runtime('rt-rest-2', { quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + 7200 } }),
-      ],
-      lanes: [
-        { id: 'lane-ok', declared: true, runtime_ids: ['rt-rest-1', 'rt-ok'] },
-        { id: 'lane-blocked', declared: true, runtime_ids: ['rt-rest-1', 'rt-rest-2'] },
-      ],
-      assignments: [
-        { keeper: 'alice', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-ok' } },
-        { keeper: 'bob', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-blocked' } },
-      ],
-    }
-    const summary = computeFleetReadiness(payload, NOW)
-    expect(summary.verdict).toBe('degraded')
-    expect(summary.runnableKeepers).toEqual(['alice'])
-    expect(summary.blockedKeepers).toEqual([{ keeper: 'bob', reason: 'resting', soonestRecoveryAt: NOW + 1800 }])
-    expect(summary.soonestBlockedRecoveryAt).toBe(NOW + 1800)
-  })
-})
-
 describe('provider pool grouping and human naming', () => {
   it('says a window length in words', () => {
     expect(windowLengthLabel({ kind: 'five_hour' })).toBe('5시간')
@@ -195,6 +113,8 @@ describe('provider pool grouping and human naming', () => {
       scope('s1', {
         credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/home/op/.claude-1' },
         providers: [{ id: 'claude_code_f2458adc', display_name: 'claude_code_f2458adc' }],
+        // The usage read found the window spent: the server defers the account until its reset.
+        standing: standingOf('deferred', 'window', NOW + 5 * HOUR),
         windows: [window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 5 * HOUR })],
       }),
       scope('s2', {
@@ -293,6 +213,7 @@ describe('provider pool grouping and human naming', () => {
       scope('codex-b', {
         credential_source: { kind: 'official_client_home', client: 'codex-app-server', home: '/h/b' },
         providers: [{ id: 'codex_b', display_name: 'codex / account-b' }],
+        standing: standingOf('deferred', 'window', NOW + 3 * DAY),
         windows: [
           window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 3 * DAY }),
           window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 0 }, resets_at: NOW + 2 * HOUR }),
@@ -314,9 +235,10 @@ describe('provider pool grouping and human naming', () => {
     expect(codex.accounts[0]!.windows).toHaveLength(2)
   })
 
-  it('does not borrow an unspent 5h window reset as recovery when a spent 7d window has no future reset', () => {
+  it('does not borrow an unspent 5h window reset as recovery when the server names no end for the hold', () => {
     const scopes = [
       scope('anomalous', {
+        standing: standingOf('blocked_account', 'window'),
         windows: [
           window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW - 3600, observed_at: NOW - 60 }),
           window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 10 }, resets_at: NOW + 2 * HOUR }),
@@ -334,6 +256,7 @@ describe('provider pool grouping and human naming', () => {
     const scopes = [
       scope('kimi', {
         providers: [{ id: 'kimi', display_name: 'Kimi Coding' }],
+        standing: standingOf('deferred', 'window', NOW + DAY),
         windows: [
           window({ window: { kind: 'provider_label', label: 'usage (provider)' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + DAY }),
         ],
@@ -347,6 +270,8 @@ describe('provider pool grouping and human naming', () => {
     const scopes = [
       scope('ollama-cloud', {
         providers: [{ id: 'ollama_cloud', display_name: 'Ollama Cloud' }],
+        // A spent balance without a reset: the server blocks the account and looks again later.
+        standing: standingOf('blocked_account', 'window', NOW + 900, 'masc'),
         windows: [
           window({
             window: { kind: 'provider_label', label: 'included credit period' },
@@ -365,9 +290,11 @@ describe('provider pool grouping and human naming', () => {
     expect(pool.primarySummary).toContain('잔액')
   })
 
-  it('uses Math.max across conjunctive spent windows and omits recovery timer on credential refusal', () => {
+  it('takes the recovery time from the server: the last rest to end, and none for a refused credential', () => {
     const scopes = [
       scope('both-spent', {
+        // The server's end is the latest rest that holds the account.
+        standing: standingOf('deferred', 'window', NOW + 5 * DAY),
         windows: [
           window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 2 * HOUR }),
           window({ window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 5 * DAY }),
@@ -375,15 +302,13 @@ describe('provider pool grouping and human naming', () => {
       }),
       scope('refused', {
         runtime_ids: ['ref.one'],
+        standing: standingOf('blocked_account', 'credential'),
         windows: [
           window({ window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, resets_at: NOW + HOUR }),
         ],
       }),
     ]
-    const refusedRt = runtime('ref.one', {
-      credential_refused_at: NOW - 60,
-      quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + HOUR },
-    })
+    const refusedRt = runtime('ref.one', { credential_refused_at: NOW - 60 })
     const view = buildProviderPoolView(enrich(scopes, { runtimes: [refusedRt] }), new Map(), NOW)
     const both = view.pools.find((p) => p.accounts[0]!.scopeId === 'both-spent')!
     const ref = view.pools.find((p) => p.accounts[0]!.scopeId === 'refused')!
@@ -426,6 +351,7 @@ describe('provider pool grouping and human naming', () => {
     const scopes = [
       scope('resting-silent', {
         runtime_ids: ['quota.one'],
+        standing: standingOf('deferred', 'window', NOW + 600),
         providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }],
         state: 'not_reported_since_start',
         windows: [],

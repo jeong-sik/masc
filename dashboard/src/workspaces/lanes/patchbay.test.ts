@@ -5761,7 +5761,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(coach()?.textContent).toContain('0/4')
 
     // Step 1: expand collapsed `도구 실행` strip (`+3 포트`). The sandbox tools offer only ports that
-    // ring: 성공, 실패 and 전체.
+    // ring: 성공 and 실패.
     const expandBtn = container.querySelector('[data-testid="pb-expand-tools"]') as HTMLButtonElement
     expect(expandBtn).not.toBeNull()
     expect(expandBtn.textContent?.trim()).toBe('+3 포트')
@@ -5922,12 +5922,8 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(cables.map((cable) => [cable.fromJack, cable.toJack, cable.wake, cable.excludeActor])).toEqual([
       ['keeper:writer.out.verdict_rejected', 'keeper:writer.in.inbox', 'NOW', false],
     ])
-    // The writer is the actor of its own verdict: a cable that left it out would wake no one.
-    const sandbox = createWalkthroughSandboxPatch(track, [])
-    const excluded: PatchbayPatch = { ...sandbox, cables: cables.map((cable) => ({ ...cable, excludeActor: true })) }
-    const input = { draft: excluded, armedOutJack: null, selectedCableId: null, openPopover: null, expandedStrips: new Set(['keepers']), pulsedAfterWiring: true }
-    expect(evaluateWalkthroughProgress(track, input).completedSteps).toEqual([true, false, false])
     // The patch names no group, so it can be kept in a workspace without the practice group.
+    const sandbox = createWalkthroughSandboxPatch(track, [])
     expect(missingWalkthroughGroupIds({ ...sandbox, cables }, [])).toEqual([])
   })
 

@@ -179,12 +179,12 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
     {
       toolName: 'masc_lane_act',
       category: 'lane',
-      outPorts: ['succeeded', 'failed', 'all'],
+      outPorts: ['succeeded', 'failed'],
     },
     {
       toolName: 'masc_transition',
       category: 'task',
-      outPorts: ['succeeded', 'failed', 'all'],
+      outPorts: ['succeeded', 'failed'],
     },
   ],
   steps: [
@@ -203,6 +203,7 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
     {
       id: 'wire-tool-carry',
       title: '성공 신호 → 기록 그룹 (CARRY)',
+      instruction: 'transition 성공(↑) 잭을 「운영 기록 그룹」그룹 전체(↓) 잭으로 끌어 이은 뒤 전달 시점을「다음 턴에 동봉」으로 바꾸세요.',
       instruction: 'transition 성공(↑) 잭을 「운영 기록 그룹」그룹 전체(↓) 잭으로 끌어 이은 뒤 전달 시점을「다음 턴에 동봉」으로 바꾸세요.',
       rationale: 'CARRY(carry) 모드는 따로 턴을 깨우지 않습니다. 받는 키퍼의 다음 턴에 무슨 일이 있었는지 한 문장으로 싣습니다.',
     },
@@ -301,7 +302,7 @@ const VERDICT_LOOP_TRACK: WalkthroughTrack = {
       id: 'expand-keepers',
       title: 'writer 의 포트 펼치기',
       instruction: '「개인 키퍼」카드의 +포트 펼치기 버튼을 누르세요. writer 의 반려(↑) 잭이 보입니다.',
-      rationale: '판정은 그 Task 를 만든 Keeper 에게 돌아갑니다. writer 가 쓴 글이 반려되면 writer 의 반려 잭이 울립니다. writer 는 연습용 「글쓰기 그룹」에 들어 있지만, 케이블은 그룹이 아니라 writer 에게 바로 꽂습니다.',
+      rationale: '판정은 그 Task 를 맡아 제출한 Keeper 에게 돌아갑니다. writer 가 제출한 글이 반려되면 writer 의 반려 잭이 울립니다. writer 는 연습용 「글쓰기 그룹」에 들어 있지만, 케이블은 그룹이 아니라 writer 에게 바로 꽂습니다.',
     },
     {
       id: 'wire-verdict-loop',
@@ -313,7 +314,7 @@ const VERDICT_LOOP_TRACK: WalkthroughTrack = {
       id: 'pulse-verdict-loop',
       title: '신호 흘려보기',
       instruction: '「신호 흘려보기」를 누르거나 writer 반려(↑) 잭을 Shift+클릭하세요.',
-      rationale: '검증기가 계속 반려하고 writer 가 매번 다르게 고치면, 그것은 진척이라서 브레이크가 멈추지 않습니다. 이 고리는 끝나지 않을 수 있습니다. 이 패치에는 횟수 한도가 없습니다.',
+      rationale: '브레이크(stalled)는 같은 신호가 되풀이될 때 멈춥니다. 판정은 매번 새 기록이라, 같은 글이 다시 반려되어도 브레이크가 멈추지 않습니다. 그래서 이 고리는 끝나지 않을 수 있습니다. 이 패치에는 횟수 한도가 없습니다.',
     },
   ],
 }
@@ -685,7 +686,7 @@ export function evaluateWalkthroughProgress(
     case 'track-verdict-loop': {
       const loop = findCable(cables, WRITER_REJECTED, WRITER_INBOX)
       const s1 = input.expandedStrips.has('keepers') || input.armedOutJack === WRITER_REJECTED || loop !== undefined
-      const s2 = loop !== undefined && loop.wake === 'NOW' && !loop.excludeActor
+      const s2 = loop !== undefined && loop.wake === 'NOW'
       const wiringReadyForPulse = s2
       const s3 = wiringReadyForPulse && input.pulsedAfterWiring
 
@@ -897,7 +898,6 @@ export function applyWalkthroughStepAutofill(
         return { nextDraft: null, expandStripKey: 'keepers', closePopover: true }
       }
       if (progress.activeStepIndex === 1) {
-        // The writer is the actor of its own verdict, so leaving it out of the wake would wake no one.
         const { nextDraft, cableId } = appendCable(draft, {
           fromJack: WRITER_REJECTED,
           toJack: WRITER_INBOX,

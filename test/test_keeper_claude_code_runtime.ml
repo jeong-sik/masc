@@ -1289,8 +1289,9 @@ let test_checkpointless_reads_cross_unified_owner_cycles () =
 
 (* An autonomous turn on an official client sends what its projection renders,
    not the plain dynamic context. A pending patchbay carry receipt must reach
-   the CLI with the turn's first request (stages RFC §7.7). The receipt is the
-   document [Patchbay_runtime] writes when a [wake = "carry"] cable fires. *)
+   the CLI with the turn's first request, and the completed turn consumes it
+   (stages RFC §7.7). The receipt is the document [Patchbay_runtime] writes
+   when a [wake = "carry"] cable fires. *)
 let carry_receipt_document ~keeper_name =
   `Assoc
     [ "version", `Int 1
@@ -1321,8 +1322,8 @@ let carry_receipt_document ~keeper_name =
 
 let test_autonomous_turn_sends_patchbay_carry () =
   let base_path = temp_workspace () in
-  let system_path = Filename.temp_file "masc-carry-system-" ".txt" in
-  let prompt_path = Filename.temp_file "masc-carry-prompt-" ".txt" in
+  let system_path = Filename.concat base_path "carry-system.txt" in
+  let prompt_path = Filename.concat base_path "carry-prompt.txt" in
   let lines =
     [ Emit_and_read mcp_initialize
     ; Emit mcp_initialized_notification
@@ -1336,11 +1337,7 @@ let test_autonomous_turn_sends_patchbay_carry () =
     (Some "true")
     (fun () ->
        Fun.protect
-         ~finally:(fun () ->
-           cleanup_tree base_path;
-           List.iter
-             (fun path -> if Sys.file_exists path then Sys.remove path)
-             [ system_path; prompt_path ])
+         ~finally:(fun () -> cleanup_tree base_path)
          (fun () ->
             with_fixture ~system_marker:system_path ~prompt_marker:prompt_path lines
               (fun cli_path ->
@@ -1380,7 +1377,11 @@ let test_autonomous_turn_sends_patchbay_carry () =
                       check bool "it names the cable, the module and the event" true
                         (String_util.contains_substring sent
                            "cable c-carry from domain:tasks event task_submitted \
-                            refs:[task:task-42@rev-1]")))))
+                            refs:[task:task-42@rev-1]");
+                      check bool "the completed turn consumed the receipt" true
+                        (Option.is_none
+                           (Patchbay_runtime.carry_block
+                              (Patchbay_runtime.present_carry ~config ~keeper_name)))))))
 ;;
 
 (* WP1 completion trigger (native tool provenance): each official-client

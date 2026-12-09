@@ -48,6 +48,7 @@ import {
   type JackShelf,
   type Point2D,
 } from './patchbay-cables-svg'
+import { ShelfMoreCue } from './patchbay-shelf-cue'
 import { lanesTouchedByPatch, type LaneReach } from './lane-patch-reach'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
 import { useJackDrag } from './patchbay-jack-drag'
@@ -4606,6 +4607,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         }}
       >
         <div className="pb-shelf pb-shelf--top" data-pb-shelf-scroll="top" aria-label="원천 및 조건 모듈">
+          <${ShelfMoreCue} edge="start" />
           ${(showDomain || (showPlugins && topAddons.length > 0) || showTools) && html`
             <div className="pb-zone pb-zone--top pb-zone--sources" data-testid="pb-zone-sources">
               <div className="pb-zone-head">
@@ -4665,6 +4667,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </div>
             </div>
           `}
+          <${ShelfMoreCue} edge="end" />
         </div>
 
         <div className="pb-corridor" data-pb-corridor="true" aria-hidden="true">
@@ -4676,6 +4679,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
         </div>
 
         <div className="pb-shelf pb-shelf--bot" data-pb-shelf-scroll="bot" aria-label="담당 그룹 및 실행 모듈">
+          <${ShelfMoreCue} edge="start" />
           ${((showGroups && groups.length > 0) || (showPlugins && botAddons.length > 0) || renderKeepers) && html`
             <div className="pb-zone pb-zone--bot pb-zone--voices" data-testid="pb-zone-voices">
               <div className="pb-zone-cards">
@@ -4688,6 +4692,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               </div>
             </div>
           `}
+          <${ShelfMoreCue} edge="end" />
         </div>
 
         <${PatchbayCablesSvg}

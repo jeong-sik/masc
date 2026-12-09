@@ -1253,7 +1253,62 @@
   overflow-y: visible;
   min-width: 0;
   scrollbar-width: thin;
+  /* The "N more" cue scrolls the shelf through scrollBy; this makes that glide unless motion is reduced. */
+  scroll-behavior: smooth;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-shelf {
+    scroll-behavior: auto;
+  }
+}
+
+/* Zero-width sticky item at each end of a shelf: it holds the "N more" button without taking room.
+   The negative margin cancels the shelf's flex gap so the cards do not move. */
+.pb-shelf-cue {
+  position: sticky;
+  flex: none;
+  width: 0;
+  align-self: stretch;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.pb-shelf-cue[data-edge="start"] {
+  left: 0;
+  margin-right: -8px;
+}
+
+.pb-shelf-cue[data-edge="end"] {
+  right: 0;
+  margin-left: -8px;
+}
+
+.pb-shelf-more {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 11px;
+  background: var(--pb-surface);
+  color: var(--pb-ink);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--pb-popover-shadow);
+}
+
+.pb-shelf-more:hover {
+  background: var(--pb-surface-hover);
+}
+
+.pb-shelf-cue[data-edge="start"] .pb-shelf-more { left: 6px; }
+.pb-shelf-cue[data-edge="end"] .pb-shelf-more { right: 6px; }
 
 /* Railway-style bounded functional zones (headers strictly outside corridor) */
 .pb-zone {
@@ -1343,12 +1398,29 @@
 
 .pb-strip-card--group {
   min-width: 204px;
+  /* The member list wraps inside the card; without a cap the card grows to hold every name on one line. */
+  max-width: 340px;
 }
 
 .pb-strip-card--addon,
 .pb-strip-card--keepers {
   flex: 0.85 0 auto;
   min-width: 136px;
+}
+
+/* One 받은함 jack per Keeper: 20 Keepers made this card 2051px wide. The jacks wrap inside a capped card. */
+.pb-strip-card--keepers {
+  max-width: 560px;
+}
+
+.pb-strip-card--keepers .pb-bay-group {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.pb-strip-card--keepers .pb-bay-row {
+  flex-wrap: wrap;
+  row-gap: 10px;
 }
 
 .pb-strip-card--empty {

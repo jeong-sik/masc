@@ -34,7 +34,7 @@ let components_of_input input =
         | Keeper_costs | Runtime_probe | Runtime_metrics
         | Lanes | Machine_live _ | Play_room _ | Lane_addons _
         | Browser_observation _ | Keeper_oauth_attempts _ | Memory_health _
-        | World_memory | Play_seats | Dashboard_observation _)
+        | World_memory | Play_seats | Patchbay | Dashboard_observation _)
     | Chat_operation _ | Store (Schedule | Pending_confirms | Tools | Goals
         | Skill_catalog | Lane_addon_exports) | Board
     | Agent_core _ | Telemetry_sample | Telemetry_gap _ | Keeper_tool_call _

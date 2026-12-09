@@ -717,6 +717,10 @@ let test_every_fact_reads_as_work () =
          "Add-on action lint finished for task-42." ^ look)
       ; (S.Group_all_idle, "builders", [], None,
          "Every Keeper in group builders is idle." ^ look)
+      ; (S.Group_all_idle, "builders",
+         [ (FC.Task_ref, "task-2"); (FC.Goal_ref, "goal-1") ], None,
+         "Every Keeper in group builders is idle. They were woken for Task \
+          task-2, Goal goal-1." ^ look)
       ; (S.Patch_stalled, "task-1", task, Some "ana",
          "No progress on Task task-1 by ana." ^ look)
       ; (S.Barrier_released, "task-1", task @ [ (FC.Task_ref, "task-2") ],

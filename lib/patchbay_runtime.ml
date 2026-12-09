@@ -436,6 +436,21 @@ let queued_schedule_ids ~base_path keeper_name =
               errors));
       None
 
+(* The schedule ledger as the patchbay reads it, or why it cannot. A ledger
+   read from its recovery mirror can lag the primary, so it is not used. *)
+let read_schedule_ledger config =
+  match Schedule_store.read_state_observed config with
+  | Ok (state, (Schedule_store.Primary_ledger | Schedule_store.Uninitialized)) ->
+      Ok state
+  | Ok (_, Schedule_store.Recovery_mirror _) ->
+      Error
+        "the schedule ledger was read from its recovery mirror, which can lag \
+         it"
+  | Error err ->
+      Error
+        ("the schedule ledger could not be read: "
+        ^ Schedule_store.read_error_to_string err)
+
 (* What the engine asks about the wakes it sent, read from the server for one
    pass. Make it after taking the state lock: it reads the wakes on their way
    at once and the schedule ledger only after, at the first question. The
@@ -448,20 +463,11 @@ let read_wake_fates ~(config : Workspace.config) ~config_root :
   let on_their_way = on_their_way_now ~config_root in
   let ledger =
     lazy
-      (match Schedule_store.read_state_observed config with
-      | Ok (state, (Schedule_store.Primary_ledger | Schedule_store.Uninitialized))
-        ->
-          Some state
-      | Ok (_, Schedule_store.Recovery_mirror _) ->
+      (match read_schedule_ledger config with
+      | Ok state -> Some state
+      | Error detail ->
           Log.Keeper.warn
-            "patchbay_runtime: the schedule ledger was read from its recovery \
-             mirror, which can lag it, so every sent wake counts as waiting";
-          None
-      | Error err ->
-          Log.Keeper.warn
-            "patchbay_runtime: the schedule ledger could not be read, so every \
-             sent wake counts as waiting: %s"
-            (Schedule_store.read_error_to_string err);
+            "patchbay_runtime: every sent wake counts as waiting: %s" detail;
           None)
   in
   let per_keeper read =
@@ -774,6 +780,26 @@ let named_work ~refs ~subject =
   | None, Some id -> "Goal " ^ id
   | None, None -> subject
 
+(* The work [refs] name, in order: what a group's all_idle says its members
+   were woken for. {!Patchbay_signal.work_refs} picks the refs, so the text
+   names what the engine keeps. *)
+let named_works refs =
+  List.map
+    (fun (r : Patchbay_first_class.payload_ref) ->
+      match r.kind with
+      | Patchbay_first_class.Task_ref -> "Task " ^ r.id
+      | Patchbay_first_class.Goal_ref -> "Goal " ^ r.id
+      | Patchbay_first_class.Verification_ref | Patchbay_first_class.Artifact_ref
+      | Patchbay_first_class.Addon_output_ref
+      | Patchbay_first_class.Board_post_ref
+      | Patchbay_first_class.Turn_receipt_ref
+      | Patchbay_first_class.Fusion_run_ref
+      | Patchbay_first_class.Schedule_occurrence_ref
+      | Patchbay_first_class.Connector_message_ref
+      | Patchbay_first_class.Candle_event_ref ->
+          Patchbay_first_class.payload_ref_kind_to_string r.kind ^ " " ^ r.id)
+    (Patchbay_signal.work_refs refs)
+
 let task_transition_change = function
   | Patchbay_signal.Task_claimed -> "was claimed"
   | Patchbay_signal.Task_started -> "was started"
@@ -830,8 +856,14 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
       seen
         (Printf.sprintf "Add-on action %s finished for %s" action_id
            (named_work ~refs ~subject))
-  | Patchbay_signal.Group_all_idle ->
-      seen (Printf.sprintf "Every Keeper in group %s is idle" subject)
+  | Patchbay_signal.Group_all_idle -> (
+      match named_works refs with
+      | [] -> seen (Printf.sprintf "Every Keeper in group %s is idle" subject)
+      | works ->
+          seen
+            (Printf.sprintf "Every Keeper in group %s is idle. They were woken \
+                             for %s"
+               subject (String.concat ", " works)))
   | Patchbay_signal.Patch_stalled ->
       seen (Printf.sprintf "No progress on %s%s" (named_work ~refs ~subject) by)
   | Patchbay_signal.Barrier_released ->
@@ -859,6 +891,53 @@ let build_wake_payload ~keeper_name
   let note = envelope_note envelope in
   build_wake_payload_parts ~keeper_name ~title:(keeper_note_title note)
     ~message:(keeper_note_sentence note)
+
+(* A schedule id names one Keeper and one envelope, so a schedule already
+   under it is this Keeper's earlier wake for this envelope, and this wake is
+   not sent. A finished schedule stays in the ledger for
+   [schedule.terminal_retention_days] (seven by default). A pass wakes a
+   Keeper once per envelope, so the earlier wake came from an earlier pass: a
+   group item handed to a member whose wake for the envelope is gone
+   ([Patchbay_engine.drain_group_on_member_idle]), or the same envelope routed
+   again, as an add-on signal sent again after a restart is, after a newer
+   value replaced it on the cable.
+
+   The earlier wake's fate says how loud that is. It waits or was taken: the
+   Keeper has the envelope, and this is the same wake again. It ended without
+   a turn (failed, cancelled or expired): it is not sent again, as the
+   patchbay never sends a failed wake again, and its ledger row keeps that
+   fate. Only a ledger that cannot be read, or that lacks the schedule it was
+   refused for, leaves the refusal unexplained. *)
+let report_existing_wake config ~keeper_name ~cable_id ~event_id ~schedule_id =
+  match read_schedule_ledger config with
+  | Error detail ->
+      Log.Keeper.error
+        "patchbay_runtime: wake not sent keeper=%s cable=%s event=%s: \
+         schedule %s already exists, and %s"
+        keeper_name cable_id event_id schedule_id detail
+  | Ok state -> (
+      match Schedule_store.find_schedule state ~schedule_id with
+      | None ->
+          Log.Keeper.error
+            "patchbay_runtime: wake not sent keeper=%s cable=%s event=%s: \
+             schedule %s was refused as existing, but the ledger has no such \
+             schedule"
+            keeper_name cable_id event_id schedule_id
+      | Some (request : Schedule_domain.schedule_request) -> (
+          let status = Schedule_domain.schedule_status_to_string request.status in
+          match request.status with
+          | Schedule_domain.Scheduled | Schedule_domain.Due
+          | Schedule_domain.Running | Schedule_domain.Succeeded ->
+              Log.Keeper.debug
+                "patchbay_runtime: keeper=%s already has event=%s (schedule \
+                 %s is %s), so cable=%s sends no second wake"
+                keeper_name event_id schedule_id status cable_id
+          | Schedule_domain.Failed | Schedule_domain.Cancelled
+          | Schedule_domain.Expired ->
+              Log.Keeper.info
+                "patchbay_runtime: wake not sent again keeper=%s cable=%s \
+                 event=%s: schedule %s ended %s without a turn"
+                keeper_name cable_id event_id schedule_id status))
 
 let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
     ~cable_id ~(envelope : Patchbay_signal.trigger_envelope) =
@@ -894,23 +973,8 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
       | Error ((Schedule_service.Store_error store_err) as err) -> (
           match store_err with
           | Schedule_store.Schedule_already_exists ->
-              (* One schedule carries one Keeper's wake for one envelope, and a
-                 finished schedule stays in the ledger for
-                 [schedule.terminal_retention_days] (seven by default). A pass
-                 wakes a Keeper once per envelope, and a group item goes only
-                 to a member whose wake for its envelope is gone
-                 ([Patchbay_engine.drain_group_on_member_idle]). So the
-                 schedule is already there in two cases. That member's earlier
-                 wake for the envelope ended without a turn (it failed, was
-                 cancelled or expired) and is still kept. Or the same envelope
-                 was routed again, as an add-on signal sent again after a
-                 restart is, after a newer value had replaced it on the cable.
-                 Either way this wake is not sent. *)
-              Log.Keeper.error
-                "patchbay_runtime: wake not sent keeper=%s cable=%s \
-                 event=%s: schedule %s for this Keeper and envelope already \
-                 exists"
-                keeper_name cable_id envelope.event_id schedule_id
+              report_existing_wake config ~keeper_name ~cable_id
+                ~event_id:envelope.event_id ~schedule_id
           | Schedule_store.Schedule_not_found
           | Schedule_store.Not_schedule_owner _
           | Schedule_store.Invalid_initial_status _

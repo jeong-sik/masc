@@ -481,9 +481,9 @@ cursor:
 - Add-on 사건은 id 를 자기 내용에서 만든다.
   - Add-on 동작 완료는 `pb-addon-act-<요청 id 의 digest>` 다. 같은 요청은 재시작 뒤에도 같은 id 다.
   - Add-on 출력 확정은 `pb-addon-out-<instance·sequence·output id 의 digest>` 다.
-- 엔진이 만드는 사건 가운데 케이블 막힘만 id 를 내용에서 만든다.
-  - 케이블 막힘(`patch_stalled`)은 `stalled-<patch>-<subject>-<revision digest>` 다. 같은 봉투에서 막힌 케이블 여럿은 사건 하나가 된다.
-  - Join 해제(`barrier-<patch>-<utility>-<n>`)와 턴 피드백 막힘(`stalled-<patch>-<cable>-<n>`)은 엔진 상태의 `next_seq` 로 번호를 매긴다.
+- 엔진이 만드는 사건은 id 를 모두 내용에서 만든다. 번호를 세지 않는다(§7.8).
+  - 막힘(`patch_stalled`)은 `stalled-<digest>` 다. digest 는 패치, 막힌 모듈, subject, 견준 값, 막힘을 일으킨 사건 id 로 만든다. 같은 봉투가 같은 모듈에서 케이블 여럿을 막으면 사건 하나가 된다. 같은 값이 다른 사건에서 다시 막히면 새 사건이다.
+  - Join 해제는 `barrier-<digest>` 다. digest 는 패치, utility, subject, 풀린 도착마다의 slot 과 사건 id 로 만든다.
 - 나머지 사건은 패치베이가 `pb-<부팅 nonce>-<prefix>-<n>` 을 뽑는다. nonce 는 부팅마다 새로 뽑는 16자리 hex 다. 재시작해도 같은 id 가 다시 나오지 않는다.
 
 ### 7.7 carry 전달
@@ -518,7 +518,7 @@ cursor:
     - 어느 케이블이든 보낸 쪽을 빼면(`exclude_actor`) 모은 항목도 보낸 쪽을 뺀다. 항목은 구성원 하나만 받으므로 모든 케이블의 규칙을 지킨다.
     - 항목 id 는 저장하지 않는다. 그룹과 봉투의 사건 id 에서 매번 읽는다.
   - 그룹마다 지난 `all_idle` 뒤로 구성원을 깨운 Task·Goal ref(`group_woken_refs`). 그룹 케이블로 깨운 것과 inbox 항목을 받아 깨운 것이다. 판정·글 같은 다른 ref 는 두지 않는다. 종류와 id 마다 하나씩, 마지막 리비전으로 둔다. 그룹의 `all_idle` 봉투가 이것을 refs 로 싣고 비운다. `all_idle` 의 출발 digest 는 refs 를 실어도 그 그룹의 진척이다.
-  - 깨우기 글은 봉투가 실은 Task·Goal 의 id 를 적는다(`Work: task task-2, goal g-1.`). 그래서 심판 Keeper 는 패치를 몰라도 패널이 어느 일을 봤는지 안다.
+  - `all_idle` 글은 봉투가 실은 Task·Goal 을 적는다(§7.7). 예: `Every Keeper in group reviewers is idle. They were woken for Task task-2, Goal g-1. Check whether there is work for you.` 그래서 심판 Keeper 는 패치를 몰라도 패널이 어느 일을 봤는지 안다.
 - 깨움 효과(`Wake_keeper`)는 그 깨움을 만든 케이블 모두(패치, 케이블, 출발 잭)를 싣는다(사용자 결정 2026-12-09). 한 번의 라우팅이 같은 Keeper 를 같은 봉투로 여러 케이블에서 깨우면 효과 하나로 합친다. 출발 잭은 봉투의 `source` 와 다를 수 있다. `group:builders.out.task_submitted` 케이블은 `domain:tasks` 가 낸 구성원의 제출을 싣는다.
 - 엔진이 만드는 id(그룹 inbox 항목, Join 해제, 막힘 알림)는 내용에서 읽는다. 상태 파일을 지워도 앞서 낸 id 를 다시 내지 않는다. 막힘 알림 id 는 그 막힘을 일으킨 사건마다 다르다.
 - v3 에 두지 않는 것(2026-12-09 결정):

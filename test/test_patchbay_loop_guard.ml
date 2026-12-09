@@ -402,7 +402,11 @@ wake = "now"
         | Patchbay_engine.Emit_derived_trigger env -> Some ("barrier", env.event_id)
         | Patchbay_engine.Announce_stall { envelope; _ } ->
             Some ("stall", envelope.event_id)
-        | Patchbay_engine.Enqueued_group_inbox item -> Some ("inbox", item.item_id)
+        | Patchbay_engine.Enqueued_group_inbox item ->
+            Some
+              ( "inbox",
+                Patchbay_engine.inbox_item_id ~group_id:item.group_id
+                  ~event_id:item.envelope.event_id )
         | Patchbay_engine.Wake_keeper _
         | Patchbay_engine.Quorum_understaffed _
         | Patchbay_engine.Trigger_addon_refresh _
@@ -1030,6 +1034,129 @@ let test_one_item_carries_every_cable_that_queued_its_envelope () =
   let st5, _ = busy (started world st4 "r1") (tool_succeeded ~n:3 ~keeper:"k") in
   Alcotest.(check int) "after r1's turn the new value queues one item" 1 (inbox st5)
 
+(* Two cables into [target], the same envelope on each: [first] then
+   [second], with their wake modes and whether each leaves the sender out. *)
+let two_cables_into ~target ~first ~second =
+  let cable id (wake, exclude) =
+    Printf.sprintf
+      "[[cables]]\nid = \"%s\"\nfrom = \"tool:masc_tasks.out.succeeded\"\n\
+       to = \"%s\"\nwake = \"%s\"\nexclude_actor = %b\n"
+      id target
+      (Patchbay_first_class.wake_mode_to_string wake)
+      exclude
+  in
+  parse_patch ~id:"two-cables"
+    ("[patch]\nname = \"Two cables\"\n\n" ^ cable "first" first ^ "\n"
+   ^ cable "second" second)
+
+(* One item for an envelope, and one wake for a Keeper and an envelope, take
+   the most urgent wake mode of the cables that made them, in either order:
+   now, then at_tick, then carry. *)
+let test_an_item_takes_the_wake_mode_a_merged_wake_takes () =
+  let now = Patchbay_first_class.Wake_now
+  and tick = Patchbay_first_class.Wake_at_tick
+  and carry = Patchbay_first_class.Wake_carry in
+  let mode = Patchbay_first_class.wake_mode_to_string in
+  List.iter
+    (fun (first, second, merged) ->
+      let label = Printf.sprintf "%s then %s" (mode first) (mode second) in
+      let world = wake_world () in
+      let reviewers, rosters, _ = busy_reviewers ~world in
+      let into_group =
+        stepper ~world ~rosters
+          (two_cables_into ~target:"group:reviewers.in.dispatch_one"
+             ~first:(first, false) ~second:(second, false))
+      in
+      let st, fx = into_group Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
+      (match fx with
+      | [ Patchbay_engine.Enqueued_group_inbox item ] ->
+          Alcotest.(check string) (label ^ ": the item's wake") (mode merged)
+            (mode item.wake);
+          Alcotest.check names (label ^ ": the item names both cables")
+            [ "first"; "second" ] (cable_ids item.sources)
+      | _ ->
+          Alcotest.failf "%s: expected one queued item, got %d effects" label
+            (List.length fx));
+      Alcotest.(check int) (label ^ ": one item") 1
+        (List.length (Patchbay_engine.group_inbox st ~group_id:reviewers));
+      let into_keeper =
+        stepper ~world
+          (two_cables_into ~target:"keeper:k2.in.inbox" ~first:(first, false)
+             ~second:(second, false))
+      in
+      match
+        into_keeper Patchbay_engine.empty_state (tool_succeeded ~n:2 ~keeper:"k")
+      with
+      | _, [ Patchbay_engine.Wake_keeper { wake; sources; _ } ] ->
+          Alcotest.(check string) (label ^ ": the merged wake's mode")
+            (mode merged) (mode wake);
+          Alcotest.check names (label ^ ": the wake names both cables")
+            [ "first"; "second" ] (cable_ids sources)
+      | _, fx ->
+          Alcotest.failf "%s: expected one wake, got %d effects" label
+            (List.length fx))
+    [
+      (now, now, now);
+      (now, tick, now);
+      (now, carry, now);
+      (tick, now, now);
+      (tick, tick, tick);
+      (tick, carry, tick);
+      (carry, now, now);
+      (carry, tick, tick);
+      (carry, carry, carry);
+    ]
+
+(* An item leaves the sender out when any cable that queued it does: one
+   member takes it, so it keeps every cable's rule. The sender, a member
+   itself, leaves the item to the others. *)
+let test_an_item_leaves_the_sender_out_when_any_cable_does () =
+  let reviewers = slug "reviewers" in
+  let rosters : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = reviewers;
+        members =
+          [ ("k", Patchbay_engine.Member_busy); ("r", Patchbay_engine.Member_busy) ];
+      };
+    ]
+  in
+  List.iter
+    (fun (first, second, left_out) ->
+      let label = Printf.sprintf "exclude %b then %b" first second in
+      let world = wake_world () in
+      let busy =
+        stepper ~world ~rosters
+          (two_cables_into ~target:"group:reviewers.in.dispatch_one"
+             ~first:(Patchbay_first_class.Wake_now, first)
+             ~second:(Patchbay_first_class.Wake_now, second))
+      in
+      let st, fx = busy Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
+      (match fx with
+      | [ Patchbay_engine.Enqueued_group_inbox item ] ->
+          Alcotest.(check (option string)) (label ^ ": the item leaves out")
+            left_out item.exclude_actor
+      | _ ->
+          Alcotest.failf "%s: expected one queued item, got %d effects" label
+            (List.length fx));
+      let st, by_sender = drain ~world ~group_id:reviewers ~keeper_name:"k" st in
+      match left_out with
+      | Some _ ->
+          Alcotest.check names (label ^ ": the sender leaves it") []
+            (woke (Option.to_list by_sender));
+          let _, by_other = drain ~world ~group_id:reviewers ~keeper_name:"r" st in
+          Alcotest.check names (label ^ ": another member takes it") [ "r" ]
+            (woke (Option.to_list by_other))
+      | None ->
+          Alcotest.check names (label ^ ": the sender may take it") [ "k" ]
+            (woke (Option.to_list by_sender)))
+    [
+      (true, false, Some "k");
+      (false, true, Some "k");
+      (true, true, Some "k");
+      (false, false, None);
+    ]
+
 (* A member that already holds an envelope leaves an item for it to the
    next member: a second wake for the same envelope would be refused as the
    same wake. *)
@@ -1098,45 +1225,9 @@ let test_the_decoder_refuses_waits_nothing_can_end () =
     (with_field "sample_hold_digests" (`List []));
   refused "a wake on an item that is not queued" ~fragment:"holds no such item"
     (with_field "group_inboxes" (`List []));
-  refused "the same item queued twice" ~fragment:"duplicate item_id"
-    (with_field "group_inboxes" queued_twice);
-  let renamed =
-    match List.assoc_opt "group_inboxes" fields with
-    | Some
-        (`List
-           [ `Assoc [ ("group_id", gid); ("items", `List [ `Assoc item_fields ]) ] ])
-      ->
-        `List
-          [
-            `Assoc
-              [
-                ("group_id", gid);
-                ( "items",
-                  `List
-                    [
-                      `Assoc
-                        (List.map
-                           (fun (k, v) ->
-                             if String.equal k "item_id" then (k, `String "item-1")
-                             else (k, v))
-                           item_fields);
-                    ] );
-              ];
-          ]
-    | Some _ | None -> Alcotest.fail "expected one inbox with one item"
-  in
-  (* Without the wake on it, the renamed item is refused for its id alone. *)
-  let renamed_only =
-    `Assoc
-      (List.map
-         (fun (k, v) ->
-           if String.equal k "group_inboxes" then (k, renamed)
-           else if String.equal k "sent_wakes" then (k, `List [])
-           else (k, v))
-         fields)
-  in
-  refused "an item id the engine never writes"
-    ~fragment:"is not the id of its envelope" renamed_only
+  refused "the same envelope queued twice in one group"
+    ~fragment:"two items for the envelope"
+    (with_field "group_inboxes" queued_twice)
 
 (* A kept row carries its kind as a tag, so a kind added later reads without
    a new state version. A kind whose content is never kept has no row. *)
@@ -1237,6 +1328,10 @@ let () =
             test_the_targets_own_progress_wakes_it_again;
           Alcotest.test_case "one item carries every cable that queued it"
             `Quick test_one_item_carries_every_cable_that_queued_its_envelope;
+          Alcotest.test_case "an item takes the wake mode a merged wake takes"
+            `Quick test_an_item_takes_the_wake_mode_a_merged_wake_takes;
+          Alcotest.test_case "an item leaves the sender out when any cable does"
+            `Quick test_an_item_leaves_the_sender_out_when_any_cable_does;
           Alcotest.test_case "a member holding the envelope leaves the item"
             `Quick test_a_member_that_holds_the_envelope_leaves_the_item;
           Alcotest.test_case "the decoder refuses waits nothing can end"

@@ -2238,6 +2238,51 @@ describe('PatchbayRack DOM integration', () => {
       expect(jackEl(`keeper:${keeper}.in.inbox`)).not.toBeNull()
     }
   })
+
+  describe('전체화면', () => {
+    const rootEl = () => container.querySelector('[data-testid="patchbay-rack-root"]') as HTMLElement
+    const toggleEl = () => container.querySelector('[data-testid="pb-fullscreen-toggle"]') as HTMLButtonElement
+    const pressEscape = async () => {
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'Escape' })
+      })
+    }
+
+    it('shows the rack alone in the window from the header button and leaves with Esc', async () => {
+      await mountRack(makeFixtureSnapshot())
+      expect(rootEl().dataset.fullscreen).toBe('false')
+      expect(toggleEl().getAttribute('aria-pressed')).toBe('false')
+      expect(toggleEl().textContent?.trim()).toBe('전체화면')
+
+      await act(async () => {
+        fireEvent.click(toggleEl())
+      })
+      expect(rootEl().dataset.fullscreen).toBe('true')
+      expect(toggleEl().getAttribute('aria-pressed')).toBe('true')
+      expect(toggleEl().textContent?.trim()).toBe('전체화면 닫기')
+
+      await pressEscape()
+      expect(rootEl().dataset.fullscreen).toBe('false')
+    })
+
+    it('closes an open popover with Esc before it leaves fullscreen', async () => {
+      await mountRack(makeFixtureSnapshot())
+      await act(async () => {
+        fireEvent.click(toggleEl())
+      })
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="pb-lane-head-btn"]') as HTMLButtonElement)
+      })
+      expect(container.querySelector('[aria-expanded="true"][data-testid="pb-lane-head-btn"]')).not.toBeNull()
+
+      await pressEscape()
+      expect(container.querySelector('[aria-expanded="true"][data-testid="pb-lane-head-btn"]')).toBeNull()
+      expect(rootEl().dataset.fullscreen).toBe('true')
+
+      await pressEscape()
+      expect(rootEl().dataset.fullscreen).toBe('false')
+    })
+  })
 })
 
 describe('patchbay-presets cartridge invariants', () => {

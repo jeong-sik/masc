@@ -429,14 +429,6 @@
 
 /* Shared meters & account links */
 
-.qo-pool-grid { display: flex; flex-direction: column; gap: var(--sp-1); }
-.qo-pool {
-  display: grid;
-  grid-template-columns: minmax(8rem, 22rem) minmax(6rem, 1fr) minmax(8rem, auto);
-  align-items: center;
-  gap: var(--sp-3);
-  font-size: var(--fs-12);
-}
 .qo-pool-name, .qo-rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
 .qo-account {
   overflow: hidden;
@@ -541,7 +533,7 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
 }
 
 @media (max-width: 720px) {
-  .qo-pool, .qo-rank { grid-template-columns: minmax(0, 1fr); }
+  .qo-rank { grid-template-columns: minmax(0, 1fr); }
   .qo-rank-text { text-align: start; }
 }
 

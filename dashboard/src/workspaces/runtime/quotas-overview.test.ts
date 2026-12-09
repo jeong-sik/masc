@@ -86,6 +86,16 @@ describe('Quotas overview tabs', () => {
     expect(toggle.textContent?.trim()).toBe('접기')
   })
 
+  it('marks each pool row with what it does, and only a running row carries the turning ring', () => {
+    drawPools([pool('pool:a', 0, 0), pool('pool:b', 2, 1), pool('pool:d', 0, 1)])
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="qo-pools-idle"]')!.click())
+
+    const state = (name: string) => host.querySelector(`[data-testid="qo-pool-${name}"]`)?.getAttribute('data-state')
+    expect([state('pool:b'), state('pool:d'), state('pool:a')]).toEqual(['running', 'queued', 'idle'])
+    expect(host.querySelectorAll('.qo-live-dot')).toHaveLength(1)
+    expect(host.querySelector('[data-testid="qo-pool-pool:b"] .qo-live-dot')).not.toBeNull()
+  })
+
   it('says nothing runs when every pool is idle and keeps them one press away', () => {
     drawPools([pool('pool:a', 0, 0), pool('pool:b', 0, 0)])
 

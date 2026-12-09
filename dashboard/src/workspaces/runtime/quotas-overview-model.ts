@@ -1093,13 +1093,27 @@ export interface PoolView {
   readonly unread: number
 }
 
+/** What a pool row is doing, which its border and motion show:
+ *  - running: a request runs in it now (a queue may wait behind it);
+ *  - queued: nothing runs, and a request waits;
+ *  - idle: nothing runs and nothing waits;
+ *  - unread: no scheduler answered, so its counts are unknown. */
+export type PoolState = 'running' | 'queued' | 'idle' | 'unread'
+
+export function poolState(row: PoolRow): PoolState {
+  switch (row.kind) {
+    case 'read':
+      if (row.active > 0) return 'running'
+      return row.queue > 0 ? 'queued' : 'idle'
+    case 'unread':
+      return 'unread'
+  }
+}
+
 /** A pool that runs nothing and has nothing waiting. A pool no scheduler
  *  answered for is not idle: its counts are unknown. */
 function isIdle(row: PoolRow): boolean {
-  switch (row.kind) {
-    case 'read': return row.active === 0 && row.queue === 0
-    case 'unread': return false
-  }
+  return poolState(row) === 'idle'
 }
 
 function poolOrder(a: PoolRow, b: PoolRow): number {

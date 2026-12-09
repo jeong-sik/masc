@@ -33,6 +33,7 @@ import {
   computeFleetReadiness,
   formatRemainingPct,
   humanRuntimeLabel,
+  poolState,
   poolView,
   RUNTIME_STANDINGS,
   runtimeStanding,
@@ -60,6 +61,7 @@ import {
   type SetupAccountEmail,
 } from './types'
 import './quotas-overview.css'
+import './quotas-pool-rows.css'
 
 export interface QuotasOverviewProps {
   readonly resolved: OverviewRead<RuntimeResolvedPayload>
@@ -1020,15 +1022,22 @@ function PoolRowView(props: {
   const { row, formatRuntimeName } = props
   const rawNames = row.runtimeIds.join(' · ')
   const displayNames = row.runtimeIds.map(formatRuntimeName).join(' · ')
+  // The border says what the pool is doing; only a running pool moves. The
+  // counts say the same in words, so the motion is decoration.
+  const state = poolState(row)
   return html`
-    <div className="qo-pool" role="listitem" data-testid=${`qo-pool-${row.pool}`}>
-      <span className="qo-pool-name mono" title=${displayNames !== rawNames ? `${displayNames} (${rawNames})` : rawNames}>${displayNames}</span>
+    <div className="qo-pool" role="listitem" data-state=${state} data-testid=${`qo-pool-${row.pool}`}>
+      <span className="qo-pool-name mono" title=${displayNames !== rawNames ? `${displayNames} (${rawNames})` : rawNames}>
+        ${state === 'running' && html`<span className="qo-live-dot" aria-hidden="true"></span>`}${displayNames}
+      </span>
       ${row.kind === 'read'
         ? html`
             <span className="qo-meter" aria-hidden="true">
               <span className="qo-meter-fill" style=${{ width: `${row.max > 0 ? Math.min(100, (row.active / row.max) * 100) : 0}%` }}></span>
             </span>
-            <span className="mono tnum">${row.active} / ${row.max} · 대기 ${row.queue}</span>
+            <span className="mono tnum">
+              ${row.active} / ${row.max} · <span className=${row.queue > 0 ? 'qo-pool-queue' : undefined}>대기 ${row.queue}</span>
+            </span>
           `
         : html`<span className="qo-note">읽지 못함</span><span></span>`}
     </div>

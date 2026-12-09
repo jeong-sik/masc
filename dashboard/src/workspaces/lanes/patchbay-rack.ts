@@ -534,6 +534,24 @@ function mergeGroupAndRoleProgress(
   })
 }
 
+/** The groups after `keeperName` was put in `groupId`, or taken out of every
+ *  group when `groupId` is null. A Keeper is in one group at most. */
+function moveKeeperBetweenGroups(
+  groups: readonly PatchbayGroup[],
+  keeperName: string,
+  groupId: string | null,
+): readonly PatchbayGroup[] {
+  if (groupId !== null) return mergeGroupAndRoleProgress(groups, [], [{ keeperName, groupId }])
+  return groups.map((g) =>
+    g.members.some((m) => m.name === keeperName)
+      ? { ...g, members: g.members.filter((m) => m.name !== keeperName) }
+      : g,
+  )
+}
+
+/** Why a Keeper cannot be put in a group, shown beside its name. */
+const KEEPER_WITHOUT_PROFILE_NOTE = '설정 파일이 없어 그룹에 넣을 수 없음'
+
 function formatPartialAppliedSuffix(createdCount: number, assignedCount: number): string {
   const parts: string[] = []
   if (createdCount > 0) parts.push(`그룹 생성 ${createdCount}개`)
@@ -1046,6 +1064,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
     return [...set].sort((a, b) => a.localeCompare(b))
   }, [snapshot?.configuredKeeperNames, snapshot?.unresolvedKeepers, props.keeperNames, liveGroups])
+
+  // The server moves a Keeper between groups by writing its profile file, so
+  // only a Keeper that has one can be put in a group. `null` when the snapshot
+  // does not say which Keepers have one: the server then answers for each.
+  const keepersWithProfile = useMemo(
+    () => (snapshot?.configuredKeeperNames === undefined ? null : new Set(snapshot.configuredKeeperNames)),
+    [snapshot?.configuredKeeperNames],
+  )
+  const canJoinGroup = (keeperName: string) => keepersWithProfile === null || keepersWithProfile.has(keeperName)
 
   const groupNameById = useMemo(
     () => new Map(groups.map((g) => [g.id, g.name || formatSlugTitle(g.id)])),
@@ -2006,6 +2033,38 @@ export function PatchbayRack(props: PatchbayRackProps) {
         return
       case 'validation_failure':
       case 'authority_denied':
+        setOpError(res.value.reason)
+        return
+    }
+  }
+
+  /** Puts a Keeper in a group, or takes it out of its group when `groupId` is null. */
+  const handleMoveKeeper = async (keeperName: string, groupId: string | null) => {
+    if (!props.isAdmin || saving || transport.setKeeperGroup === undefined) return
+    setSaving(true)
+    setOpError(null)
+    const res = await transport.setKeeperGroup(keeperName, groupId)
+    if (!mountedRef.current) return
+    setSaving(false)
+    if (!res.ok) {
+      setOpError(res.error.message)
+      return
+    }
+    switch (res.value.kind) {
+      case 'updated':
+        setSnapshot((prev) =>
+          prev ? { ...prev, groups: moveKeeperBetweenGroups(prev.groups, keeperName, groupId) } : prev,
+        )
+        pushShellToast(
+          groupId === null
+            ? `${keeperName} 을 그룹에서 뺐습니다`
+            : `${keeperName} 을 ${groupNameById.get(groupId) ?? groupId} 그룹에 넣었습니다`,
+          'success',
+        )
+        return
+      case 'group_not_found':
+      case 'keeper_not_found':
+      case 'validation_failure':
         setOpError(res.value.reason)
         return
     }
@@ -3034,6 +3093,45 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
     const showQuorumStepper = !isReadOnly && (isExpanded || inFiltered.visible.some((p) => p.jack.includes('.in.quorum:')))
     const titleText = group.name || formatSlugTitle(group.id)
+
+    // The Keepers an admin can put in this group or take out of it. Only a
+    // stored group takes members: a preset preview and a walkthrough show
+    // groups that are not there yet.
+    const takesMembers =
+      props.isAdmin
+      && transport.setKeeperGroup !== undefined
+      && activePreset === null
+      && !inWalkthrough
+      && liveGroups.some((g) => g.id === group.id)
+    const joins = !takesMembers
+      ? []
+      : workspaceKeeperNames
+          .filter((name) => !group.members.some((m) => m.name === name))
+          .map((name) => {
+            const from = liveGroups.find((g) => g.members.some((m) => m.name === name))
+            const blocked = canJoinGroup(name) ? null : KEEPER_WITHOUT_PROFILE_NOTE
+            return {
+              key: `join:${name}`,
+              keeperName: name,
+              groupId: group.id as string | null,
+              blocked,
+              label: blocked !== null
+                ? `${name} · ${blocked}`
+                : from !== undefined
+                  ? `${name} (지금 ${from.name || formatSlugTitle(from.id)})`
+                  : name,
+            }
+          })
+    const leaves = !takesMembers
+      ? []
+      : group.members.map((m) => ({
+          key: `leave:${m.name}`,
+          keeperName: m.name,
+          groupId: null as string | null,
+          blocked: null as string | null,
+          label: m.name,
+        }))
+    const memberMoves = takesMembers && joins.length + leaves.length > 0 ? [...joins, ...leaves] : null
     const tip = moduleFlowTooltip(key, group.instructions ? `${titleText} · ${group.instructions}` : titleText)
 
     return html`
@@ -3065,6 +3163,33 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 >
                   ${isExpanded ? '접기' : `+${hiddenCount} 포트`}
                 </button>
+              `}
+              ${memberMoves !== null && html`
+                <select
+                  className="pb-select pb-member-move"
+                  data-testid=${`pb-group-keepers-${group.id}`}
+                  aria-label=${`${titleText} 그룹에 Keeper 넣기·빼기`}
+                  value=""
+                  disabled=${saving}
+                  onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
+                    const move = memberMoves.find((m) => m.key === e.currentTarget.value)
+                    if (move !== undefined && move.blocked === null) void handleMoveKeeper(move.keeperName, move.groupId)
+                  }}
+                >
+                  <option value="">Keeper 넣기·빼기</option>
+                  ${joins.length > 0 && html`
+                    <optgroup label="이 그룹에 넣기">
+                      ${joins.map((m) => html`
+                        <option key=${m.key} value=${m.key} disabled=${m.blocked !== null}>${m.label}</option>
+                      `)}
+                    </optgroup>
+                  `}
+                  ${leaves.length > 0 && html`
+                    <optgroup label="이 그룹에서 빼기">
+                      ${leaves.map((m) => html`<option key=${m.key} value=${m.key}>${m.label}</option>`)}
+                    </optgroup>
+                  `}
+                </select>
               `}
               ${props.isAdmin && group.members.length === 0 && html`
                 <button
@@ -4577,6 +4702,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                           : workspaceKeeperNames.map((kName) => {
                               const assignedHere = presetRoleMap[kName] === spec.id
                               const assignedOther = presetRoleMap[kName] !== undefined && !assignedHere
+                              const joinable = canJoinGroup(kName)
                               const otherName = assignedOther
                                 ? activePreset.groups.find((g) => g.id === presetRoleMap[kName])?.name ?? presetRoleMap[kName]
                                 : null
@@ -4588,12 +4714,15 @@ export function PatchbayRack(props: PatchbayRackProps) {
                                   data-testid=${`pb-pick-${spec.id}-${kName}`}
                                   aria-pressed=${assignedHere}
                                   data-other=${assignedOther ? 'true' : 'false'}
-                                  disabled=${saving}
-                                  title=${otherName ? `현재 ${otherName}에 선택됨 (클릭하면 이동)` : `${spec.name}에 배정`}
+                                  disabled=${saving || !joinable}
+                                  title=${!joinable
+                                    ? KEEPER_WITHOUT_PROFILE_NOTE
+                                    : otherName ? `현재 ${otherName}에 선택됨 (클릭하면 이동)` : `${spec.name}에 배정`}
                                   onClick=${() => toggleKeeperRoleAssignment(kName, spec.id)}
                                 >
                                   <span className="pb-pick-box" aria-hidden="true">${assignedHere ? '✓' : ''}</span>
                                   <span>${kName}</span>
+                                  ${!joinable && html`<span className="pb-tpl-note">${KEEPER_WITHOUT_PROFILE_NOTE}</span>`}
                                 </button>
                               `
                             })}

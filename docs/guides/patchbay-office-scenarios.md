@@ -19,7 +19,7 @@
 | `join` | 슬롯이 모두 차면 한 번 열린다. 같은 subject 의 도착끼리만 묶는다. subject 는 task 사건이면 task id, 도구 사건이면 도구 이름, `turn_closed` 면 Keeper 이름, addon 출력이면 출력 id, `all_idle` 이면 그룹 id 다. | `patchbay_engine.ml` `join_arrivals`, `patchbay_producer.ml` `subject_key` |
 | `gate` | 지금 조건이 맞을 때만 통과시킨다. 닫혀 있으면 그 신호는 사라진다. | `patchbay_engine.ml` 게이트 분기 |
 
-`stalled` 는 전달이 막힌 곳에서 오른다. 케이블이 꽂힌 Keeper 나 그룹이다(`deliver_guarded` 의 `stall_at`). 지문은 사건마다 다르게 만든다.
+`stalled` 는 케이블이 꽂힌 Keeper 나 그룹에서 오른다. add-on 이나 Fusion 으로 가는 케이블은 케이블이 시작한 모듈에서 오른다(`deliver_cable` 이 `deliver_guarded` 에 넘기는 `stall_at`). 지문은 사건마다 다르게 만든다.
 
 - 제출: task id, 동작, 매번 바뀌는 값과 출발 상태를 뺀 세부로 만든다. 변경 없이 다시 제출하면 지문이 같다(`patchbay_runtime.ml` `task_transition_revision_digest`).
 - 판정: task id, 검증 id, 판정 값(승인·반려)으로 만든다(`patchbay_producer.ml`). 한 task 를 다시 검증하면 검증 id 가 새로 생겨 지문이 달라서, 같은 판정이 중복 전달될 때만 지문이 같다.

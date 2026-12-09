@@ -922,7 +922,7 @@ wake = "now"
   Alcotest.check names "all_idle wakes the judge" [ "judge" ] (woke fx6);
   Alcotest.check names
     "the judge reads each Task once, the latest revision last, and no verdict"
-    [ "task:task-2@ev-2"; "task:task-1@ev-3"; "task:task-3@v-ev-4" ]
+    [ "task:task-2@content-ev-2"; "task:task-1@content-ev-3"; "task:task-3@v-ev-4" ]
     (task_pointers fx6);
   let st7 = counted (started world st6 "judge") ~keeper:"p2" ~task:"task-2" ~content:"note" in
   let _, fx7 = idle st7 (all_idle 2) in

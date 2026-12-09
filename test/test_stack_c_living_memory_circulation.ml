@@ -1324,7 +1324,7 @@ let test_world_promotions_join_their_ledger_claim () =
     | Some (id, _) -> id
     | None -> failf "no ledger claim %s" text
   in
-  let nightly = WM_types.fact_id_of_shared_claim ~scope ~claim_id:(claim_id "The nightly job runs at 03:00 KST") in
+  let nightly = WM_types.fact_id_of_shared_claim ~scope:scope_v ~claim_id:(claim_id "The nightly job runs at 03:00 KST") in
   promote ~now:200.0 alpha;
   check string "the claim's fact gathers alpha and the folded gamma: Canonical" "canonical"
     (WM_types.lifecycle_to_string (get nightly).lifecycle);
@@ -1423,9 +1423,9 @@ let test_world_facts_fold_when_the_ledger_classifies () =
     | Some (id, _) -> id
     | None -> failf "no ledger claim %s" text
   in
-  let nightly = WM_types.fact_id_of_shared_claim ~scope ~claim_id:(claim_id "The nightly job runs at 03:00 KST") in
+  let nightly = WM_types.fact_id_of_shared_claim ~scope:scope_v ~claim_id:(claim_id "The nightly job runs at 03:00 KST") in
   let reviews_claim = claim_id "Reviews name the head they read" in
-  let reviews = WM_types.fact_id_of_shared_claim ~scope ~claim_id:reviews_claim in
+  let reviews = WM_types.fact_id_of_shared_claim ~scope:scope_v ~claim_id:reviews_claim in
   promote ~now:150.0 solo;
   check string "a claim one Keeper supports starts Working" "working"
     (WM_types.lifecycle_to_string (get reviews).lifecycle);

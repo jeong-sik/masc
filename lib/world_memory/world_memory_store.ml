@@ -2540,7 +2540,7 @@ let join_same_text_in_tx db ~now ~keeper_id ~receipt ~(target : world_fact) ~fac
   upsert_fact_in_tx ~promotion:(keeper_id, receipt) db ~now ~actor:("librarian:" ^ keeper_id)
     ~fact_id:target.fact_id ~claim:target.claim ~category:target.category
     ~facets:(union_facets_preserving_existing ~existing:target.facets ~incoming:facets)
-    ~scope:target.scope ~provenance ~lifecycle
+    ~scope:(scope_to_string target.scope) ~provenance ~lifecycle
 ;;
 
 (* Text facts and a promotion whose sources the shared ledger classified into
@@ -2614,8 +2614,8 @@ let join_shared_claim_in_tx ?promotion db ~now ~actor ~scope ~claim ~facets ~cat
          | None -> category
        in
        let* fact =
-         upsert_fact_in_tx ?promotion db ~now ~actor ~fact_id ~claim ~category ~facets ~scope
-           ~provenance ~lifecycle
+         upsert_fact_in_tx ?promotion db ~now ~actor ~fact_id ~claim ~category ~facets
+           ~scope:(scope_to_string scope) ~provenance ~lifecycle
        in
        let reason = "joined shared ledger claim " ^ shared.claim_id in
        let rec fold edges = function
@@ -2767,7 +2767,8 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                    let* upserted =
                      upsert_fact_in_tx ~promotion:(keeper_id, promotion_receipt promo) db
                        ~now ~actor:("librarian:" ^ keeper_id)
-                       ~fact_id ~claim ~category ~facets ~scope ~provenance ~lifecycle
+                       ~fact_id ~claim ~category ~facets ~scope:(scope_to_string scope)
+                       ~provenance ~lifecycle
                    in
                    apply_promos (upserted :: acc) joined_edges rest))
             in

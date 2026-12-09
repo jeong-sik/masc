@@ -408,18 +408,23 @@ let test_an_unknown_caller_writes_no_goal () = with_workspace (fun config ->
   check bool "a read still answers" true
     (Tool_result.is_success (dispatch "masc_goal_list" [ "goal_id", `String goal_id ])))
 
-(* Each recorded measurement adds one measured row. The rows keep every
-   observation in the order it was recorded and stay with their own Goal,
-   while the store keeps only the latest one per Goal. The Goal row itself
-   does not change. *)
+(* Each recorded measurement adds one measured row, and the call that
+   recorded it moves the row to the ledger. The rows keep every observation
+   in the order it was recorded and stay with their own Goal, while the
+   store keeps only the latest one per Goal. Neither the Goal row nor a
+   refused measurement changes the Goal state. *)
 let test_each_measurement_adds_one_measured_row_in_order () = with_workspace (fun config ->
   let goal_id = create config (Person_client "planner") "Measured three times" in
   let other_id = create config (Person_client "planner") "Measured once" in
   let before = goal config goal_id in
-  let first = measure config (Keeper_turn "keeper-a") goal_id "1 of 3" "note:first count" in
-  let other = measure config (Person_client "operator") other_id "7" "note:the other Goal" in
-  let second = measure config (Person_client "operator") goal_id "2 of 3" "board:p-9" in
-  let third = measure config (Keeper_credential "keeper-b") goal_id "3 of 3" "note:third count" in
+  let measure_now entry goal_id value evidence =
+    let recorded = measure config entry goal_id value evidence in
+    check int "the recording call moved its row" 0 (List.length (pending_events config));
+    recorded in
+  let first = measure_now (Keeper_turn "keeper-a") goal_id "1 of 3" "note:first count" in
+  let other = measure_now (Person_client "operator") other_id "7" "note:the other Goal" in
+  let second = measure_now (Person_client "operator") goal_id "2 of 3" "board:p-9" in
+  let third = measure_now (Keeper_credential "keeper-b") goal_id "3 of 3" "note:third count" in
   let expected = [ first, "keeper", "keeper-a"; second, "person", "operator";
                    third, "keeper", "keeper-b" ] in
   let measured = rows config ~goal_id "measured" in
@@ -436,7 +441,16 @@ let test_each_measurement_adds_one_measured_row_in_order () = with_workspace (fu
    | [ row ] -> check string "the other Goal keeps its own row" (text "id" other) (text "measurement_id" row)
    | other_rows -> failf "expected one row for the other Goal, got %d" (List.length other_rows));
   check bool "the Goal row is unchanged" true (goal config goal_id = before);
-  check int "the outbox is empty after each call" 0 (List.length (pending_events config));
+  let goals_bytes = Fs_compat.load_file (Goal_store.goals_path config) in
+  (match Tool_workspace.dispatch_for_keeper { Tool_workspace.config; agent_name = "keeper-a" }
+           ~name:"masc_goal_measure"
+           ~args:(`Assoc [ "goal_id", `String goal_id; "criterion_revision", `String "a-stale-revision"
+                         ; "observed_value", `String "4 of 3"; "evidence", `String "note:stale" ]) with
+   | Some result -> check bool "a stale criterion is refused" false (Tool_result.is_success result)
+   | None -> fail "unhandled tool masc_goal_measure");
+  check string "the refusal writes no Goal state" goals_bytes
+    (Fs_compat.load_file (Goal_store.goals_path config));
+  check int "the refusal adds no row" (List.length expected) (List.length (rows config ~goal_id "measured"));
   match Goal_measurement.load config with
   | Ok stored ->
     let kept goal_id = List.filter_map (fun (row : Goal_measurement.t) ->
@@ -448,25 +462,30 @@ let test_each_measurement_adds_one_measured_row_in_order () = with_workspace (fu
   | Error detail -> fail detail)
 
 (* When the ledger refuses the move, the measurement still answers. Its row
-   waits in the goals.json outbox although the Goal row did not change, and
-   the next maintenance pass moves it once. *)
+   waits in the goals.json outbox although the Goal row did not change, in
+   the one queue every Goal write uses, and the next maintenance pass moves
+   the waiting rows once each, in commit order. *)
 let test_a_refused_measured_row_waits_for_the_next_maintenance_pass () = with_workspace (fun config ->
   let module Recovery = Server_maintenance_delivery_recovery in
-  let goal_id = create config (Person_client "planner") "Measured while the ledger is away" in
-  let before = goal config goal_id in
+  let measured_id = create config (Person_client "planner") "Measured while the ledger is away" in
+  let other_id = create config (Person_client "planner") "Also measured meanwhile" in
+  let before = goal config measured_id in
   let ledger_path = Goal_store.goal_events_path config in
   let history = Fs_compat.load_file ledger_path in
+  let delivered_before = List.length (ledger config) in
   Fs_compat.invalidate_cached_writer ledger_path;
   Sys.remove ledger_path;
   Unix.mkdir ledger_path 0o700;
-  let recorded = measure config (Keeper_turn "keeper-a") goal_id "1" "note:counted while the ledger was away" in
-  (match pending_events config with
-   | [ event ] ->
-     check string "the measured row waits in the outbox" "measured"
-       (Goal_store.event_kind_to_string event.kind);
-     check string "it names the measurement" (text "id" recorded) (text "measurement_id" event.payload)
-   | waiting -> failf "expected one waiting row, got %d" (List.length waiting));
-  check bool "the Goal row is unchanged" true (goal config goal_id = before);
+  let on_measured = measure config (Keeper_turn "keeper-a") measured_id "1" "note:counted while away" in
+  let on_other = measure config (Person_client "operator") other_id "2" "note:counted next" in
+  let waiting () = List.map (fun (event : Goal_store.pending_event) ->
+      Goal_store.event_kind_to_string event.kind, event.goal_id) (pending_events config) in
+  check (list (pair string string)) "the measured rows wait in the outbox"
+    [ "measured", measured_id; "measured", other_id ] (waiting ());
+  check bool "the Goal row is unchanged" true (goal config measured_id = before);
+  transition config (Person_client "operator") measured_id "pause";
+  check (list (pair string string)) "a later Goal write queues behind them"
+    [ "measured", measured_id; "measured", other_id; "goal_phase", measured_id ] (waiting ());
   Unix.rmdir ledger_path;
   Fs_compat.save_file ledger_path history;
   let settled = ref [] in
@@ -478,9 +497,14 @@ let test_a_refused_measured_row_waits_for_the_next_maintenance_pass () = with_wo
    | [ Recovery.Goal_settled (Error detail) ] -> fail detail
    | [] | [ Recovery.Broadcast_settled _ ] | _ :: _ :: _ -> fail "expected one Goal settlement");
   check int "the outbox is empty" 0 (List.length (pending_events config));
-  match rows config ~goal_id "measured" with
-  | [ row ] -> check string "the pass moved the row once" (text "id" recorded) (text "measurement_id" row)
-  | moved -> failf "expected the row once, got %d" (List.length moved))
+  let delivered = List.filteri (fun index _ -> index >= delivered_before) (ledger config) in
+  check (list (pair string string)) "the pass moves each waiting row once, in commit order"
+    [ "measured", measured_id; "measured", other_id; "goal_phase", measured_id ]
+    (List.map (fun row -> text "event_type" row, text "goal_id" row) delivered);
+  check (list (option string)) "the measured rows name their measurements"
+    [ Some (text "id" on_measured); Some (text "id" on_other); None ]
+    (List.map (fun row -> U.member "payload" row |> U.member "measurement_id" |> U.to_string_option)
+       delivered))
 
 (* A phase row records a move. A commit that keeps the phase cannot add one,
    and the refusal writes nothing. *)

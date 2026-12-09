@@ -1600,10 +1600,11 @@ let run_saved_effects (work : unit -> unit) =
    here takes the mark away on any exit; from then on the effects do, when
    they end.
 
-   The caller's cancellation is held off from taking the lock until the
-   effects are handed on. A cancel that landed after the save, in the rest
-   of the write or the lock's release, would drop the effects the saved
-   state already counts as sent. *)
+   No cancel lands between the rename that saves the state and the hand-on:
+   the save's last steps run in the same thread job as the rename, which the
+   caller awaits without a check, and the lock's release is a plain system
+   call. The runtime suite cancels the caller as soon as the state file
+   appears and checks that the wake's schedule is written. *)
 let run_pass ~(config : Workspace.config) ~config_root ~now ~emit
     (pass : unit -> (Patchbay_engine.dispatched_effect list * 'a, string) result)
     =
@@ -1614,16 +1615,15 @@ let run_pass ~(config : Workspace.config) ~config_root ~now ~emit
       if not !handed_on then unmark_on_their_way ~config_root !marked)
     (fun () ->
       match
-        Eio.Cancel.protect (fun () ->
-            with_durable_path_lock ~dir:config_root
-              ~path:(state_file_path ~config_root) (fun () ->
-                match pass () with
-                | Error _ as err -> err
-                | Ok (effects, extra) ->
-                    let ids = scheduled_wake_ids effects in
-                    mark_on_their_way ~config_root ids;
-                    marked := ids;
-                    Ok (effects, extra)))
+        with_durable_path_lock ~dir:config_root
+          ~path:(state_file_path ~config_root) (fun () ->
+            match pass () with
+            | Error _ as err -> err
+            | Ok (effects, extra) ->
+                let ids = scheduled_wake_ids effects in
+                mark_on_their_way ~config_root ids;
+                marked := ids;
+                Ok (effects, extra))
       with
       | Error _ as err -> err
       | Ok (effects, extra) ->

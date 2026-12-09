@@ -11,6 +11,7 @@
   patchbay_producer
   patchbay_toml
   patchbay_dock
+  patchbay_reseat
   patchbay_wake_laws
   patchbay_engine)
  (libraries

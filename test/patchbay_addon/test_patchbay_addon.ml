@@ -842,7 +842,7 @@ let test_workflow_chain_templates () =
          ~addon_run_id:"candle-appraiser"
          ~addon_installation_id:"main"
          ~output_id:"summary"
-         ~team_group:"reviewers")
+         ~group_id:"reviewers")
   in
   Alcotest.(check bool)
     "3-stage does not require operator_authority"
@@ -866,7 +866,7 @@ let test_workflow_chain_templates () =
          ~addon_installation_id:"main"
          ~action_id:"judge"
          ~fusion_preset:"council"
-         ~team_group:"reviewers")
+         ~group_id:"reviewers")
   in
   Alcotest.(check bool)
     "4-stage requires operator_authority"
@@ -884,13 +884,13 @@ let test_workflow_chain_templates () =
     ver_tpl.AC.layout.BL.cables;
   ignore
     (expect_error
-       "invalid team slug rejected"
+       "invalid group slug rejected"
        (AC.build_observation_delivery_chain
           ~schedule_id:"hourly-check"
           ~addon_run_id:"candle-appraiser"
           ~addon_installation_id:"main"
           ~output_id:"summary"
-          ~team_group:"BAD_SLUG"))
+          ~group_id:"BAD_SLUG"))
 
 (* --- 6. Patchbay_addon_driver: one dispatch through the ledger --- *)
 

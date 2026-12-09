@@ -4477,7 +4477,7 @@ let test_patchbay_save_keeper_group_refuses_unknown_goal () =
     "an unreadable Goal store refuses a save that names a goal"
     "KeeperGroupValidationFailure"
     (gql_string (gql_member "__typename" unverifiable));
-  let empty = save ~id:"empty-team" [] in
+  let empty = save ~id:"empty-group" [] in
   Alcotest.(check string)
     "a save that names no goal does not read the Goal store"
     "SaveKeeperGroupSuccess"

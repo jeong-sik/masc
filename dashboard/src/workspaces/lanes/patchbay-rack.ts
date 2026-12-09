@@ -7,7 +7,7 @@
  * - Honest 4-state temporal signal flow (`지금 흐름`, `통과 이력`, `첫 신호 대기`, `차단 / 정체`).
  * - Distinct A2 receptor (`↓ 받음`) vs emitter (`↑ 내보냄`) sockets + unified bidirectional
  *   Plugin cards (zero duplicate cards, zero cable-over-text overlap inside central corridor).
- * - Inline `[[inserts]]` hook pills on owning Team/Tool cards + 1-line Korean Hook Builder.
+ * - Inline `[[inserts]]` hook pills on owning Group/Tool cards + 1-line Korean Hook Builder.
  * - 1-step Preset Keeper Role Assignment Sheet (`saveKeeperGroup -> setKeeperGroup -> savePatch`).
  */
 
@@ -118,7 +118,7 @@ import {
   evaluateWalkthroughProgress,
   findWalkthroughTrack,
   mergeWalkthroughTools,
-  missingWalkthroughTeamIds,
+  missingWalkthroughGroupIds,
   PATCHBAY_WALKTHROUGH_TRACKS,
   type WalkthroughTrack,
   type WalkthroughTrackId,
@@ -906,10 +906,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
     () => (activeWalkthrough !== null ? buildWalkthroughSandboxGroups(activeWalkthrough, liveGroups) : null),
     [activeWalkthrough, liveGroups],
   )
-  // 「연습 패치 남기기」 is off while a team is missing: a patch kept without its teams is saved
-  // but reaches no one, and the rack stops drawing cables to a team it does not have.
-  const missingTeamIds = useMemo(
-    () => (activeWalkthrough !== null ? missingWalkthroughTeamIds(draft, liveGroups) : []),
+  // 「연습 패치 남기기」 is off while a group is missing: a patch kept without its groups is saved
+  // but reaches no one, and the rack stops drawing cables to a group it does not have.
+  const missingGroupIds = useMemo(
+    () => (activeWalkthrough !== null ? missingWalkthroughGroupIds(draft, liveGroups) : []),
     [activeWalkthrough, draft, liveGroups],
   )
   const groups =
@@ -1191,7 +1191,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     return opts
   }, [allAddons, inserts])
 
-  // Partition `[[inserts]]` directly onto owning Team / Keeper / Domain cards.
+  // Partition `[[inserts]]` directly onto owning Group / Keeper / Domain cards.
   // The server accepts only `all`, `group:<id>` and `keeper:<name>` as an insert scope.
   const insertsByOwner = useMemo(() => {
     const byGroup = new Map<string, PatchbayInsert[]>()
@@ -4537,7 +4537,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     type="button"
                     className="pb-btn pb-btn--sm pb-btn--primary"
                     data-testid="pb-walkthrough-keep"
-                    disabled=${missingTeamIds.length > 0}
+                    disabled=${missingGroupIds.length > 0}
                     onClick=${keepWalkthroughPatch}
                   >
                     연습 패치 남기기
@@ -4567,11 +4567,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     </p>
                     <p
                       className="pb-wt-why"
-                      data-testid=${props.canWrite && missingTeamIds.length > 0 ? 'pb-walkthrough-keep-blocked' : undefined}
+                      data-testid=${props.canWrite && missingGroupIds.length > 0 ? 'pb-walkthrough-keep-blocked' : undefined}
                     >
                       ${props.canWrite
-                        ? missingTeamIds.length > 0
-                          ? walkthroughKeepBlockedCopy(missingTeamIds, props.isAdmin)
+                        ? missingGroupIds.length > 0
+                          ? walkthroughKeepBlockedCopy(missingGroupIds, props.isAdmin)
                           : '「연습 패치 남기기」를 누르면 비활성(꺼짐) 초안으로 유지되며, 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
                         : '「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다. 읽기 전용 세션에서는 저장 없이 실습만 진행됩니다.'}
                     </p>

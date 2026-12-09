@@ -1086,7 +1086,7 @@ let build_observation_delivery_chain
     ~addon_run_id
     ~addon_installation_id
     ~output_id
-    ~team_group
+    ~group_id
   =
   let* () = require_non_blank ~field:"schedule_id" schedule_id in
   let* () = require_addon_segment ~field:"addon_run_id" addon_run_id in
@@ -1099,13 +1099,13 @@ let build_observation_delivery_chain
     then Error "output_id must not start with reserved prefix \"act:\""
     else Ok ()
   in
-  let* team_slug = FC.validate_slug team_group in
+  let* group_slug = FC.validate_slug group_id in
   let sched_mod = FC.Mod_schedule schedule_id in
   let addon_mod =
     FC.Mod_addon
       { run_id = addon_run_id; installation_id = addon_installation_id }
   in
-  let team_mod = FC.Mod_group team_slug in
+  let group_mod = FC.Mod_group group_slug in
   let cables : BL.cable_edge list =
     [ BL.
         { id = "schedule-to-addon-refresh"
@@ -1113,9 +1113,9 @@ let build_observation_delivery_chain
         ; to_jack = FC.{ target = addon_mod; port = In_addon_refresh }
         }
     ; BL.
-        { id = "addon-output-to-team"
+        { id = "addon-output-to-group"
         ; from_jack = FC.{ owner = addon_mod; port = Out_addon_output output_id }
-        ; to_jack = FC.{ target = team_mod; port = In_group_dispatch_one }
+        ; to_jack = FC.{ target = group_mod; port = In_group_dispatch_one }
         }
     ]
   in
@@ -1125,7 +1125,7 @@ let build_observation_delivery_chain
     ~summary:
       "정기 일정이 울리면 Add-on이 최신 상태를 관측하고, 새 산출물이 커밋되면 \
        쉬고 있는 담당 그룹의 구성원 1명에게 자동으로 전달하는 3단 연쇄 체인입니다."
-    ~mounted:[ sched_mod; addon_mod; team_mod ]
+    ~mounted:[ sched_mod; addon_mod; group_mod ]
     ~cables
 
 let build_verification_deliberation_chain
@@ -1133,7 +1133,7 @@ let build_verification_deliberation_chain
     ~addon_installation_id
     ~action_id
     ~fusion_preset
-    ~team_group
+    ~group_id
   =
   let* () = require_addon_segment ~field:"addon_run_id" addon_run_id in
   let* () =
@@ -1141,14 +1141,14 @@ let build_verification_deliberation_chain
   in
   let* () = require_non_blank ~field:"action_id" action_id in
   let* fusion_slug = FC.validate_slug fusion_preset in
-  let* team_slug = FC.validate_slug team_group in
+  let* group_slug = FC.validate_slug group_id in
   let tasks_mod = FC.Mod_tasks in
   let addon_mod =
     FC.Mod_addon
       { run_id = addon_run_id; installation_id = addon_installation_id }
   in
   let fusion_mod = FC.Mod_fusion fusion_slug in
-  let team_mod = FC.Mod_group team_slug in
+  let group_mod = FC.Mod_group group_slug in
   let cables : BL.cable_edge list =
     [ BL.
         { id = "task-to-addon-act"
@@ -1162,9 +1162,9 @@ let build_verification_deliberation_chain
         ; to_jack = FC.{ target = fusion_mod; port = In_fusion_deliberate }
         }
     ; BL.
-        { id = "fusion-settled-to-team"
+        { id = "fusion-settled-to-group"
         ; from_jack = FC.{ owner = fusion_mod; port = Out_fusion_settled }
-        ; to_jack = FC.{ target = team_mod; port = In_group_dispatch_one }
+        ; to_jack = FC.{ target = group_mod; port = In_group_dispatch_one }
         }
     ]
   in
@@ -1175,5 +1175,5 @@ let build_verification_deliberation_chain
       "태스크가 제출되면 Add-on 자동 실행 결과를 근거 포인터로 넘겨 다중 모델 \
        합의(Fusion)를 수행하고, 확정된 결론을 담당 그룹에 배정하는 4단 연쇄 \
        체인입니다."
-    ~mounted:[ tasks_mod; addon_mod; fusion_mod; team_mod ]
+    ~mounted:[ tasks_mod; addon_mod; fusion_mod; group_mod ]
     ~cables

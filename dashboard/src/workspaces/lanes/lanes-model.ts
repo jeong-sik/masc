@@ -163,7 +163,7 @@ export interface LaneStageActivity {
 export type LaneTitleSource =
   | 'goal'
   | 'run'
-  | 'team_fallback'
+  | 'group_fallback'
   | 'schedule_title'
   | 'keeper'
   | 'module'
@@ -838,7 +838,7 @@ function deriveLaneTitle(
     }
   }
   if (groups.length === 1 && keepers.length > 1) {
-    return { title: `${groups[0]} 그룹 흐름`, titleSource: 'team_fallback' }
+    return { title: `${groups[0]} 그룹 흐름`, titleSource: 'group_fallback' }
   }
   const titledSchedule = schedules.find(
     (s) => s.definition?.kind === 'keeper' && s.definition.title !== null && s.definition.title.trim() !== '',
@@ -1279,7 +1279,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   const crossKeeperDirectives: Array<{ readonly requester: string; readonly wakeTarget: string }> = []
 
   // Count modules per runId so solo Keeper-private modules do not override card titles
-  // with `묶음 · <run>` or block Step 4.5 / Step 5 team grouping across distinct private runs.
+  // with `묶음 · <run>` or block Step 4.5 / Step 5 grouping across distinct private runs.
   const moduleCountByRun = new Map<string, number>()
   for (const mod of modules) {
     if (mod.runId !== null) {
@@ -1449,8 +1449,8 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   // Structural fan-out / fan-in directive hub participants (`out > 1` or `in > 1`).
   // Step 4.5 skips ungrouped components containing any hub participant so return or
   // adjacent 1:1 edges cannot pull a hub coordinator/worker into another card. Step 5
-  // computes same-group star collisions (`step5HubIsolatedRoots`) separately so a sole
-  // team liaison talking to an external hub still stays inside its `<group> 그룹 흐름`.
+  // computes same-group star collisions (`step5HubIsolatedRoots`) separately so a lone
+  // group liaison talking to an external hub still stays inside its `<group> 그룹 흐름`.
   const hubParticipantKeepers = new Set<string>()
   for (const { requester, wakeTarget } of crossKeeperDirectives) {
     const isFanOut = (distinctTargetsByRequester.get(requester)?.size ?? 0) > 1
@@ -1462,8 +1462,8 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   }
 
   // 4.5 Join 1-to-1 ungrouped cross-Keeper directives without collapsing multi-target
-  // fan-out hubs, different team groups, distinct open Goals, or distinct Add-on run_ids.
-  // Same-group directives are deferred to Step 5 so the team's Goals/runs check applies uniformly.
+  // fan-out hubs, different groups, distinct open Goals, or distinct Add-on run_ids.
+  // Same-group directives are deferred to Step 5 so the group's Goals/runs check applies uniformly.
   const inspectComponents = () => {
     const meta = new Map<
       string,
@@ -1539,9 +1539,9 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
 
   // 5. Join single-group participating components without collapsing distinct open Goals,
   // distinct Add-on run_ids, fan-out/fan-in directive stars with >=2 distinct components
-  // in the same group, or transitively snowballing across different team groups. Non-hub
-  // teammates (including 1:1 same-group directives and sole team liaisons interacting with
-  // external hubs) still merge into `<group> 그룹 흐름`.
+  // in the same group, or transitively snowballing across different groups. Non-hub
+  // group members (including 1:1 same-group directives and lone group liaisons interacting
+  // with external hubs) still merge into `<group> 그룹 흐름`.
   const step5Meta = inspectComponents()
   const step5HubIsolatedRoots = new Set<string>()
   const markStarIntraGroupCollisions = (participants: readonly string[]) => {
@@ -1851,8 +1851,8 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     })
   }
 
-  // Disambiguate `team_fallback` titles when they collide with any other card title
-  // (another fallback team card from a stopped `runId === null` Add-on, or a
+  // Disambiguate `group_fallback` titles when they collide with any other card title
+  // (another fallback group card from a stopped `runId === null` Add-on, or a
   // Goal/Schedule/Add-on sharing the same text) before sorting & Spotlight generation.
   const titleCounts = new Map<string, number>()
   for (const lane of lanes) {
@@ -1860,7 +1860,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   }
   for (let i = 0; i < lanes.length; i += 1) {
     const lane = lanes[i]!
-    if (lane.titleSource === 'team_fallback' && (titleCounts.get(lane.title) ?? 0) > 1 && lane.keepers.length > 0) {
+    if (lane.titleSource === 'group_fallback' && (titleCounts.get(lane.title) ?? 0) > 1 && lane.keepers.length > 0) {
       const lead = lane.keepers[0]!.name
       const suffix = lane.keepers.length > 1 ? `${lead} 외 ${lane.keepers.length - 1}명` : lead
       lanes[i] = { ...lane, title: `${lane.title} (${suffix})` }

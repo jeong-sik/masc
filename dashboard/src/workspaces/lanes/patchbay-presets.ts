@@ -199,7 +199,7 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
   cover: 'incident-rescue',
   groups: [
     {
-      id: 'incident-team',
+      id: 'incident-group',
       name: '장애 구조 그룹',
       role: '실패 즉시 대응',
       description: '실패 즉시 대응',
@@ -218,7 +218,7 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
   patch: buildPatch({
     id: 'preset-tool-tapout-rescue',
     name: '도구 감지 · 실패 즉시 구조 + 성공 기록 동봉',
-    description: 'Tool Tap-Out: failed -> idle GATE -> incident-team (now), succeeded -> ops-chronicle (carry)',
+    description: 'Tool Tap-Out: failed -> idle GATE -> incident-group (now), succeeded -> ops-chronicle (carry)',
     archetype: 'watch',
     cover: 'incident-rescue',
     utilities: [
@@ -226,7 +226,7 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
         id: 'rescue-gate',
         kind: 'GATE',
         slots: [],
-        gate: 'group_has_idle:incident-team',
+        gate: 'group_has_idle:incident-group',
         branches: [],
         joinProgress: [],
       },
@@ -245,7 +245,7 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
       {
         id: 'gate-to-incident',
         fromJack: 'utility:rescue-gate.out.fire',
-        toJack: 'group:incident-team.in.dispatch_one',
+        toJack: 'group:incident-group.in.dispatch_one',
         wake: 'NOW',
         whenFilter: 'any',
         excludeActor: false,

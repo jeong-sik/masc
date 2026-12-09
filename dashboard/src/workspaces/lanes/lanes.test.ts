@@ -463,7 +463,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(snap.summary.attentionGoalCount).toBe(1)
   })
 
-  it('joins cross-Keeper directives and goalless team groups without collapsing distinct Goals, hides wired detached corpses, and orders Spotlight', () => {
+  it('joins cross-Keeper directives and goalless groups without collapsing distinct Goals, hides wired detached corpses, and orders Spotlight', () => {
     expect(shortRuntimeLabel('zai.glm-5_a1b2c3d4')).toBe('glm-5')
     expect(shortRuntimeLabel('openai.gpt-5.4')).toBe('gpt-5.4')
     expect(shortRuntimeLabel('claude-3.5-sonnet')).toBe('claude-3.5-sonnet')
@@ -626,7 +626,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(growthNode.turnTextTail).toBe('checking funnel')
     expect(leaderNode.outboundDirectives[0]?.toKeeper).toBe('wkbl-growth')
 
-    // Idle teammate stays idle; failing & queued Keepers do not disappear into idleKeepers.
+    // An idle group member stays idle; failing & queued Keepers do not disappear into idleKeepers.
     expect(snap.idleKeepers.map((k) => k.name)).toEqual(['wkbl-idle'])
 
     // External coding session is classified accurately.
@@ -646,7 +646,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(offlineLane.keepers[0]!.waitingHeads[0]?.next_action).toBe('operator_start_keeper')
   })
 
-  it('tracks hasBlocker on running+failing lanes, keeps distinct team Goals separate, honors rosterKnown, and handles waiting_summary edge cases', () => {
+  it('tracks hasBlocker on running+failing lanes, keeps distinct group Goals separate, honors rosterKnown, and handles waiting_summary edge cases', () => {
     const snap = buildWorkflowLanes({
       rack: null,
       subscriptions: null,
@@ -662,7 +662,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
         }),
       ],
       keepers: [
-        makeKeeper('team-a', {
+        makeKeeper('group-a', {
           group: 'alpha',
           health: 'failing',
           runtime_blocker_summary: 'rate limit reached',
@@ -692,7 +692,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
             },
           },
         }),
-        makeKeeper('team-b', { group: 'alpha' }),
+        makeKeeper('group-b', { group: 'alpha' }),
         makeKeeper('idle-omitted-holding', {
           waiting_summary: {
             state: 'idle',
@@ -728,16 +728,16 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
         makeGoal('g-b', '목표 B', 'Executing'),
       ],
       tasks: [
-        makeTask('t-a', '작업 A', 'InProgress', 'team-a', 'g-a'),
-        makeTask('t-b', '작업 B', 'InProgress', 'team-b', 'g-b'),
+        makeTask('t-a', '작업 A', 'InProgress', 'group-a', 'g-a'),
+        makeTask('t-b', '작업 B', 'InProgress', 'group-b', 'g-b'),
       ],
     })
 
-    // Same-group teammates on distinct open Goals stay in separate Goal cards.
+    // Members of the same group on distinct open Goals stay in separate Goal cards.
     const laneA = snap.lanes.find((l) => l.id === 'lane:goal:g-a')!
     const laneB = snap.lanes.find((l) => l.id === 'lane:goal:g-b')!
-    expect(laneA.keepers.map((k) => k.name)).toEqual(['team-a'])
-    expect(laneB.keepers.map((k) => k.name)).toEqual(['team-b'])
+    expect(laneA.keepers.map((k) => k.name)).toEqual(['group-a'])
+    expect(laneB.keepers.map((k) => k.name)).toEqual(['group-b'])
     expect(laneA.groups).toEqual(['alpha'])
     expect(laneB.groups).toEqual(['alpha'])
 
@@ -749,7 +749,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(snap.summary.blockedCount).toBe(1)
     expect(snap.summary.attentionFlowCount).toBe(2) // laneA (hasBlocker) + queued-no-heads (queuedHoldingCount > 0)
     expect(laneA.keepers[0]!.activeReachLabel).toBeNull()
-    const spotA = snap.spotlight.find((s) => s.name === 'team-a')!
+    const spotA = snap.spotlight.find((s) => s.name === 'group-a')!
     expect(spotA.statusLabel).toBe('실행 중 · 오류')
     expect(spotA.tone).toBe('bad')
     expect(spotA.whyText).toContain('rate limit reached')
@@ -782,7 +782,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(unknownSnap.lanes[0]!.keepers[0]!.actorKind).toBe('unknown')
   })
 
-  it('requires explicit automated_actor requestedByKind and keeps hub, cross-team, and cross-Goal directives from collapsing into mega-cards', () => {
+  it('requires explicit automated_actor requestedByKind and keeps hub, cross-group, and cross-Goal directives from collapsing into mega-cards', () => {
     const decoded = decodeSchedulesResponse({
       status: 'ok',
       schedule_store_known: true,
@@ -861,8 +861,8 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
         // Active hub leader (one due directive) -> triggerActive + attention pulse.
         mkDir('s-ahub-1', 'active-hub', 'arev-1', 'automated_actor', 'due'),
         mkDir('s-ahub-2', 'active-hub', 'arev-2', 'automated_actor', 'scheduled'),
-        // Cross-team 1:1 directive -> stays separate.
-        mkDir('s-xteam', 'alpha-lead', 'beta-work', 'automated_actor'),
+        // Cross-group 1:1 directive -> stays separate.
+        mkDir('s-xgroup', 'alpha-lead', 'beta-work', 'automated_actor'),
         // Cross-Goal 1:1 ungrouped directive -> stays separate.
         mkDir('s-xgoal', 'goal-lead', 'goal-work', 'automated_actor'),
         // True 1:1 ungrouped delegation (no conflicting goals/runs) -> joins into 1 card.
@@ -935,7 +935,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(activeHubLane.stageActivity.triggerActive).toBe(true)
     expect(activeHubLane.flowPulse).toBe('attention')
 
-    // Cross-team & cross-Goal 1:1 directives stay separate.
+    // Cross-group & cross-Goal 1:1 directives stay separate.
     const alphaLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'alpha-lead'))!
     const betaLane = snap.lanes.find((l) => l.keepers.some((k) => k.name === 'beta-work'))!
     expect(alphaLane.id).not.toBe(betaLane.id)
@@ -960,7 +960,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(new Set([chainALane.id, chainBLane.id, chainCLane.id]).size).toBe(3)
   })
 
-  it('keeps grouped↔ungrouped 1:1 directives and intra-group fan-out/fan-in hubs separate while preserving non-hub team grouping and 1-keeper-per-card invariant', () => {
+  it('keeps grouped↔ungrouped 1:1 directives and intra-group fan-out/fan-in hubs separate while preserving non-hub grouping by group and 1-keeper-per-card invariant', () => {
     const dir = (id: string, requester: string, target: string): ScheduleRow => ({
       ...makeSchedule(id, {
         kind: 'keeper',
@@ -976,10 +976,10 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     })
 
     const inputKeepers = [
-      makeKeeper('grouped-lead', { group: 'team-x' }),
+      makeKeeper('grouped-lead', { group: 'group-x' }),
       makeKeeper('ungrouped-worker'),
       makeKeeper('ungrouped-lead'),
-      makeKeeper('grouped-worker', { group: 'team-y' }),
+      makeKeeper('grouped-worker', { group: 'group-y' }),
       makeKeeper('rev-coord', { group: 'code-review' }),
       makeKeeper('rev-sister', { group: 'code-review' }),
       makeKeeper('rev-brother', { group: 'code-review' }),
@@ -989,13 +989,13 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
       makeKeeper('ops-a', { group: 'ops' }),
       makeKeeper('ops-b', { group: 'ops' }),
       makeKeeper('ops-shared', { group: 'ops' }),
-      // Cross-group fan-in with sole liaisons keeps each liaison inside its own team card.
+      // Cross-group fan-in with sole liaisons keeps each liaison inside its own group card.
       makeKeeper('fe-lead', { group: 'frontend' }),
       makeKeeper('fe-dev', { group: 'frontend' }),
       makeKeeper('be-lead', { group: 'backend' }),
       makeKeeper('be-dev', { group: 'backend' }),
       makeKeeper('global-shared'),
-      // Cross-group fan-out hitting 1 liaison per team keeps liaison in team card.
+      // Cross-group fan-out hitting 1 liaison per group keeps liaison in group card.
       makeKeeper('global-coord'),
       makeKeeper('mob-lead', { group: 'mobile' }),
       makeKeeper('mob-dev', { group: 'mobile' }),
@@ -1023,10 +1023,10 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
         // Intra-group fan-in shared worker inside `ops`.
         dir('s-ops-1', 'ops-a', 'ops-shared'),
         dir('s-ops-2', 'ops-b', 'ops-shared'),
-        // Cross-group fan-in with sole team liaisons.
+        // Cross-group fan-in with sole group liaisons.
         dir('s-xfi-1', 'fe-lead', 'global-shared'),
         dir('s-xfi-2', 'be-lead', 'global-shared'),
-        // Cross-group fan-out hitting 1 liaison per team.
+        // Cross-group fan-out hitting 1 liaison per group.
         dir('s-xfo-1', 'global-coord', 'mob-lead'),
         dir('s-xfo-2', 'global-coord', 'web-lead'),
         // External fan-out hitting 2 members of `qa`.
@@ -1040,8 +1040,8 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
       keepers: inputKeepers,
       goals: [],
       tasks: [
-        makeTask('t-m1', 'Non-hub team task 1', 'InProgress', 'rev-mate-1', null),
-        makeTask('t-m2', 'Non-hub team task 2', 'Claimed', 'rev-mate-2', null),
+        makeTask('t-m1', 'Non-hub group task 1', 'InProgress', 'rev-mate-1', null),
+        makeTask('t-m2', 'Non-hub group task 2', 'Claimed', 'rev-mate-2', null),
         makeTask('t-fe', 'FE dev task', 'InProgress', 'fe-dev', null),
         makeTask('t-be', 'BE dev task', 'InProgress', 'be-dev', null),
         makeTask('t-mob', 'Mobile dev task', 'InProgress', 'mob-dev', null),
@@ -1065,20 +1065,20 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(gWorkLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBe('ungrouped-lead')
 
     // Intra-group fan-out hub & dispatched workers stay in 3 distinct `code-review` cards,
-    // while non-hub `code-review` teammates still merge into `code-review 그룹 흐름`.
+    // while the other `code-review` members still merge into `code-review 그룹 흐름`.
     const revCoordLane = laneOf('rev-coord')
     const revSisterLane = laneOf('rev-sister')
     const revBrotherLane = laneOf('rev-brother')
-    const revTeamLane = laneOf('rev-mate-1')
-    expect(new Set([revCoordLane.id, revSisterLane.id, revBrotherLane.id, revTeamLane.id]).size).toBe(4)
+    const revGroupLane = laneOf('rev-mate-1')
+    expect(new Set([revCoordLane.id, revSisterLane.id, revBrotherLane.id, revGroupLane.id]).size).toBe(4)
     expect(revCoordLane.groups).toEqual(['code-review'])
     expect(revSisterLane.groups).toEqual(['code-review'])
     expect(revBrotherLane.groups).toEqual(['code-review'])
     expect(revCoordLane.keepers[0]!.outboundDirectives.map((d) => d.toKeeper)).toEqual(['rev-brother', 'rev-sister'])
     expect(revSisterLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBe('rev-coord')
     expect(revBrotherLane.keepers[0]!.inboundSchedules[0]?.directedByKeeper).toBe('rev-coord')
-    expect(revTeamLane.title).toBe('code-review 그룹 흐름')
-    expect(revTeamLane.keepers.map((k) => k.name).sort()).toEqual(['rev-mate-1', 'rev-mate-2'])
+    expect(revGroupLane.title).toBe('code-review 그룹 흐름')
+    expect(revGroupLane.keepers.map((k) => k.name).sort()).toEqual(['rev-mate-1', 'rev-mate-2'])
 
     // Intra-group fan-in callers & shared worker stay in 3 separate `ops` cards.
     const opsALane = laneOf('ops-a')
@@ -1090,7 +1090,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
       'ops-b',
     ])
 
-    // Cross-group fan-in/fan-out does not eject a sole team liaison from its own `<group> 그룹 흐름`.
+    // Cross-group fan-in/fan-out does not eject a sole group liaison from its own `<group> 그룹 흐름`.
     expect(laneOf('fe-lead').id).toBe(laneOf('fe-dev').id)
     expect(laneOf('fe-lead').title).toBe('frontend 그룹 흐름')
     expect(laneOf('be-lead').id).toBe(laneOf('be-dev').id)
@@ -1113,7 +1113,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(snap.idleKeepers.map((k) => k.name)).toEqual(['rev-idle'])
   })
 
-  it('aligns row ordering and classifyNonUrgentKeeperActivity with Spotlight precedence and disambiguates duplicate fallback team titles', () => {
+  it('aligns row ordering and classifyNonUrgentKeeperActivity with Spotlight precedence and disambiguates duplicate fallback group titles', () => {
     const dir = (id: string, requester: string, target: string): ScheduleRow => ({
       ...makeSchedule(id, {
         kind: 'keeper',
@@ -1224,7 +1224,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(orderSnap.spotlight.find((s) => s.name === 'k-f-queued-only')?.statusKind).toBe('queued')
 
     // 2. Disambiguate duplicate fallback `<group> 그룹 흐름` titles both across two fallback
-    // team cards (stopped `runId === null` Add-on) and against a non-fallback Goal title.
+    // group cards (stopped `runId === null` Add-on) and against a non-fallback Goal title.
     const stoppedDecl: LaneAddonDeclaration = {
       id: 'dup-mod',
       source_path: '/cfg/dup-mod.toml',
@@ -1278,23 +1278,23 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
       ],
     })
     const dupSubLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'dup-hub-target'))!
-    const dupTeamLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'dup-mate-a'))!
-    expect(dupSubLane.id).not.toBe(dupTeamLane.id)
+    const dupGroupLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'dup-mate-a'))!
+    expect(dupSubLane.id).not.toBe(dupGroupLane.id)
     expect(dupSubLane.title).toBe('dup 그룹 흐름 (dup-hub-target 외 1명)')
-    expect(dupTeamLane.title).toBe('dup 그룹 흐름 (dup-mate-a 외 1명)')
-    expect(dupSubLane.titleSource).toBe('team_fallback')
-    expect(dupTeamLane.titleSource).toBe('team_fallback')
+    expect(dupGroupLane.title).toBe('dup 그룹 흐름 (dup-mate-a 외 1명)')
+    expect(dupSubLane.titleSource).toBe('group_fallback')
+    expect(dupGroupLane.titleSource).toBe('group_fallback')
     expect(dupSnap.spotlight.find((s) => s.name === 'dup-hub-target')?.laneTitle).toBe(dupSubLane.title)
-    expect(dupSnap.spotlight.find((s) => s.name === 'dup-mate-a')?.laneTitle).toBe(dupTeamLane.title)
+    expect(dupSnap.spotlight.find((s) => s.name === 'dup-mate-a')?.laneTitle).toBe(dupGroupLane.title)
     // Fallback card colliding with an explicit Goal title is suffixed while the Goal keeps its title.
     const clashGoalLane = dupSnap.lanes.find((l) => l.id === 'lane:goal:g-clash')!
-    const clashTeamLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'clash-a'))!
+    const clashGroupLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'clash-a'))!
     const extDirLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'ext-dir'))!
     const dupSoloLane = dupSnap.lanes.find((l) => l.keepers.some((k) => k.name === 'dup-solo'))!
     expect(clashGoalLane.title).toBe('clash 그룹 흐름')
     expect(clashGoalLane.titleSource).toBe('goal')
-    expect(clashTeamLane.title).toBe('clash 그룹 흐름 (clash-a 외 1명)')
-    expect(clashTeamLane.titleSource).toBe('team_fallback')
+    expect(clashGroupLane.title).toBe('clash 그룹 흐름 (clash-a 외 1명)')
+    expect(clashGroupLane.titleSource).toBe('group_fallback')
     expect(extDirLane.titleSource).toBe('keeper')
     expect(dupSoloLane.titleSource).toBe('schedule_title')
     expect(gOrderLane.titleSource).toBe('goal')
@@ -1918,7 +1918,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(matchesLaneQuery(pbpLane, 'operator configuration')).toBe(true)
 
     // Server contract guards: browserService non-reachability, clashingTools quarantine,
-    // failed live worker exclusion, finished last_tool exclusion, and team grouping across private runs.
+    // failed live worker exclusion, finished last_tool exclusion, and grouping across private runs.
     const guardRack = rackOf(
       {
         configuration: {
@@ -3177,7 +3177,7 @@ describe('WorkflowsTab DOM integration', () => {
   })
 
   it('renders cross-card directive jump chips without nested buttons and folds large Keeper tables while keeping urgent Keepers visible', async () => {
-    const teamNames = ['k-run', 'k-fail', 'k-idle-1', 'k-idle-2', 'k-idle-3', 'k-idle-4', 'k-idle-5']
+    const groupNames = ['k-run', 'k-fail', 'k-idle-1', 'k-idle-2', 'k-idle-3', 'k-idle-4', 'k-idle-5']
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/api/v1/lane-addons') {
@@ -3194,7 +3194,7 @@ describe('WorkflowsTab DOM integration', () => {
       }
       if (url.startsWith('/api/v1/dashboard/execution')) {
         return jsonResponse({
-          tasks: teamNames.map((name, idx) => ({
+          tasks: groupNames.map((name, idx) => ({
             id: `t-big-${idx}`,
             title: `작업 ${name}`,
             status: 'Todo',
@@ -3232,7 +3232,7 @@ describe('WorkflowsTab DOM integration', () => {
       if (url.startsWith('/api/v1/gate/keepers')) {
         return jsonResponse({
           keepers: [
-            ...teamNames.map((name) => ({
+            ...groupNames.map((name) => ({
               name,
               status: 'active',
               phase: 'ready',
@@ -3536,7 +3536,7 @@ describe('WorkflowsTab DOM integration', () => {
     })
   })
 
-  it('renders interactive team filter chips for multi-card groups and filters strictly by exact group without substring collisions', async () => {
+  it('renders interactive group filter chips for multi-card groups and filters strictly by exact group without substring collisions', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/api/v1/lane-addons') {
@@ -3617,12 +3617,12 @@ describe('WorkflowsTab DOM integration', () => {
       expect(container.querySelector('[data-testid="lane-keeper-qa-2"]')).toBeNull()
     })
 
-    // Single-card team `single` stays a static <span> (not an interactive chip button).
+    // Single-card group `single` stays a static <span> (not an interactive chip button).
     expect(container.querySelector('[data-testid="lane-group-chip-lane:keeper:other-bot-single"]')).toBeNull()
     const singlePill = Array.from(container.querySelectorAll('span.ln-pill')).find((el) => el.textContent?.trim() === '그룹:single')
     expect(singlePill).toBeDefined()
 
-    // Multi-card team chip displays count, aria-pressed="false", and WCAG Label-in-Name.
+    // Multi-card group chip displays count, aria-pressed="false", and WCAG Label-in-Name.
     const qaChip = container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement
     expect(qaChip.textContent?.trim()).toBe('그룹:qa · 2개 흐름')
     expect(qaChip.getAttribute('aria-pressed')).toBe('false')
@@ -3631,7 +3631,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(qaChip.getAttribute('title')).toContain('전체 기준')
     expect(qaChip.getAttribute('title')).toContain('(전체 보기로 전환)')
 
-    // Pre-existing searchQuery is cleared when activating the team chip so all `N` team flows appear.
+    // Pre-existing searchQuery is cleared when activating the group chip so all `N` group flows appear.
     const search = container.querySelector('[data-testid="lanes-search-input"]') as HTMLInputElement
     await act(async () => {
       fireEvent.change(search, { target: { value: 'qa-1' } })
@@ -3658,30 +3658,30 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelectorAll('button button')).toHaveLength(0)
 
     // Filter bar clear chip pronounces cleanly (decorative `×` is aria-hidden) and clears filter.
-    const clearBtn = container.querySelector('[data-testid="lanes-team-filter-clear"]') as HTMLButtonElement
+    const clearBtn = container.querySelector('[data-testid="lanes-group-filter-clear"]') as HTMLButtonElement
     expect(clearBtn).not.toBeNull()
     expect(clearBtn.getAttribute('aria-label')).toBe('그룹:qa 필터 해제')
     await act(async () => {
       fireEvent.click(clearBtn)
     })
-    expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lanes-group-filter-clear"]')).toBeNull()
     expect(container.querySelector('[data-testid="lane-keeper-other-bot"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="lane-keeper-qaops-bot"]')).not.toBeNull()
     expect(
       container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]')?.getAttribute('title'),
     ).not.toContain('(전체 보기로 전환)')
 
-    // Re-clicking active team chip toggles the filter off directly.
+    // Re-clicking active group chip toggles the filter off directly.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement)
     })
-    expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lanes-group-filter-clear"]')).not.toBeNull()
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement)
     })
-    expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lanes-group-filter-clear"]')).toBeNull()
 
-    // Jumping to a filtered-out card via Spotlight clears the active team filter.
+    // Jumping to a filtered-out card via Spotlight clears the active group filter.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement)
     })
@@ -3690,19 +3690,19 @@ describe('WorkflowsTab DOM integration', () => {
     await act(async () => {
       fireEvent.click(otherSpotBtn)
     })
-    expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).toBeNull()
+    expect(container.querySelector('[data-testid="lanes-group-filter-clear"]')).toBeNull()
     expect(container.querySelector('[data-testid="lane-keeper-other-bot"]')).not.toBeNull()
 
-    // Session epoch change resets active teamFilter.
+    // Session epoch change resets active groupFilter.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="lane-group-chip-lane:keeper:qa-1-qa"]') as HTMLButtonElement)
     })
-    expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="lanes-group-filter-clear"]')).not.toBeNull()
     await act(async () => {
       sessionEpoch.value += 1
     })
     await waitFor(() => {
-      expect(container.querySelector('[data-testid="lanes-team-filter-clear"]')).toBeNull()
+      expect(container.querySelector('[data-testid="lanes-group-filter-clear"]')).toBeNull()
     })
   })
 

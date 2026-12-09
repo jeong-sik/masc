@@ -56,11 +56,7 @@ val active_keeper_for_context : Model.t -> string option
 
 val flow_pager_keeper : Model.t -> string option
 
-val board_work_keeper : Model.t -> string option
-
 val active_wardrobe_target : Model.t -> Wire_wardrobe.target option
 (** The wardrobe the Keepers work tab shows, if any. *)
-
-val board_recovery_keeper : Model.t -> string option
 
 val resolve_slash_lifecycle_keeper : Model.t -> string option -> string option

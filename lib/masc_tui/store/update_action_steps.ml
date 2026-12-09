@@ -784,9 +784,6 @@ let toggle_shop_receipts (m : Model.t) =
       next, [Cmd.Http_get { epoch = m.epoch;
         req = Cmd.Get_shop_receipts { target; generation = m.work.receipt_generation + 1; before_seq = None } }]
 
-let set_board_recovery (m : Model.t) board_recovery =
-  { m with knowledge = { m.knowledge with board_recovery } }
-
 let set_personal_memory (m : Model.t) personal_memory =
   { m with personal_memory }
 

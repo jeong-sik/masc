@@ -21,9 +21,6 @@ val standalone_lanes_path : string
 val exact_lane_run_detail_path : run_id:string -> string
 val verification_runs_path : string
 val goal_verification_runs_path : string
-val keeper_board_attention_quarantines_path : keeper:string -> string
-val keeper_board_attention_quarantine_recovery_path :
-  keeper:string -> partition_id:string -> string
 val setup_inventory_path : string
 val setup_credential_path : string
 
@@ -1919,7 +1916,7 @@ val encode_runtime_param_clear : param_key:string -> Yojson.Safe.t
 val decode_runtime_params :
   Yojson.Safe.t -> (runtime_params_snapshot, string) result
 
-(** {1 Wave 4 Layer 4: Runtime Lane CRUD, Exact Run Detail, Verifier, Quarantines, Add-ons & Browser Operator} *)
+(** {1 Wave 4 Layer 4: Runtime Lane CRUD, Exact Run Detail, Verifier, Add-ons & Browser Operator} *)
 
 type runtime_routing_action =
   | Route_api_concurrency of {
@@ -2067,29 +2064,6 @@ val decode_verification_runs :
   Yojson.Safe.t -> (verifier_runs_snapshot, string) result
 val decode_goal_verification_runs :
   Yojson.Safe.t -> (verifier_runs_snapshot, string) result
-
-type board_attention_quarantine_item = {
-  keeper_name : string;
-  partition_id : string;
-  candidate_id : string;
-  quarantine_id : string;
-  phase : string;
-  failure_category : string;
-  quarantined_at : float;
-  requested_by : string option;
-}
-
-type board_attention_quarantines_snapshot = {
-  count : int;
-  items : board_attention_quarantine_item list;
-  errors : (string * string) list;
-}
-
-val decode_board_attention_quarantines :
-  Yojson.Safe.t -> (board_attention_quarantines_snapshot, string) result
-
-val encode_board_attention_quarantine_recovery :
-  candidate_id:string -> expected_quarantine_id:string -> Yojson.Safe.t
 
 type addon_declaration_document = {
   file_name : string;

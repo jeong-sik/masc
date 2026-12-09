@@ -1434,10 +1434,7 @@ and execute_action ~now (m : Model.t) action =
                        Nav.Keeper_work_sandbox
                 then (
                   match Model.selected_keeper_name m with
-                  | Some name
-                    when not
-                           (Board_recovery.shown ~keeper:name
-                              m.knowledge.board_recovery) ->
+                  | Some name ->
                       let config =
                         m.config
                         |> Config_store.set_search_query ""
@@ -1447,7 +1444,7 @@ and execute_action ~now (m : Model.t) action =
                       in
                       Update_nav.open_overlay { m with config }
                         (Nav.Settings Nav.Settings_sandbox_ssh)
-                  | Some _ | None -> (m, []))
+                  | None -> (m, []))
                 else if
                   Nav.equal_workspace m.nav.workspace Nav.Keepers
                   && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)

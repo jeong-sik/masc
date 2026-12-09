@@ -70,8 +70,6 @@ val open_wardrobe_gift_windows : Model.t -> Model.t * Cmd.t list
 
 val toggle_shop_receipts : Model.t -> Model.t * Cmd.t list
 
-val set_board_recovery : Model.t -> Board_recovery.t -> Model.t
-
 val set_personal_memory : Model.t -> Personal_memory_store.t -> Model.t
 
 val back_out_of_personal_memory : Model.t -> Model.t

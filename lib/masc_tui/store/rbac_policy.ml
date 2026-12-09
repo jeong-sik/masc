@@ -112,8 +112,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_keeper_turn_flow _
   | Cmd.Get_keeper_operator_note _
   | Cmd.Get_keeper_waiting_inventory _
-  | Cmd.Get_keeper_board_attention_quarantines _
-  | Cmd.Get_board_quarantines _
   | Cmd.Get_oauth_providers
   | Cmd.Get_oauth_attached_tools _
   | Cmd.Get_keeper_memory_health _
@@ -245,7 +243,6 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_oauth_identity_refresh _
   | Cmd.Post_oauth_identity_switch _
   | Cmd.Post_oauth_disconnect _
-  | Cmd.Post_board_recovery _
   | Cmd.Post_github_token _
   | Cmd.Post_task_link_goal _
   | Cmd.Post_board_pin _
@@ -278,7 +275,6 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_preset_delete _
   | Cmd.Post_runtime_routing_action _
   | Cmd.Post_runtime_config_raw_preview _
-  | Cmd.Post_board_attention_quarantine_recovery _
   | Cmd.Post_lane_addon_operator _
   | Cmd.Post_browser_command _
   | Cmd.Post_browser_interact _ ->
@@ -563,8 +559,6 @@ let route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access = function
       | Slash.Lane_exact_drop _
       | Slash.Lane_exact_move _
       | Slash.Lane_exact_replace _
-      | Slash.Lane_quarantines _
-      | Slash.Lane_quarantine_recover _
       | Slash.Lane_raw_preview
       | Slash.Lane_api_concurrency _ ) ->
       Rbac.Admin_only
@@ -850,17 +844,7 @@ let context_primary_action_access (m : Model.t) : Rbac.route_access =
           | Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_memory ->
               Rbac.Workspace_write)
       | Nav.Keepers ->
-          let in_board_recovery =
-            Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox
-            &&
-            match Model.selected_keeper_name m with
-            | Some name ->
-                Board_recovery.shown ~keeper:name m.knowledge.board_recovery
-            | None -> false
-          in
-          if
-            in_board_recovery
-            || Option.is_some (Model.personal_memory_focused m)
+          if Option.is_some (Model.personal_memory_focused m)
           then Rbac.Admin_only
           else Rbac.Workspace_read
       | Nav.Work -> (

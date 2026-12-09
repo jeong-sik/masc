@@ -830,7 +830,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
               _ }
         | None -> after.knowledge
       in
-      { k0 with board_recovery = Board_recovery.invalidate k0.board_recovery }
+      k0
       |> Knowledge_store.clear_pending_wiki_edit
       |> Knowledge_store.clear_pending_artifact_revision
     in
@@ -943,22 +943,6 @@ let settle_personal_memory ~now ~(before : Model.t) (after : Model.t) =
           personal_memory =
             Personal_memory_store.withdraw_confirmation after.personal_memory
         }
-
-(* The view planner only returns commands. Reserve its inventory read before the
-   next UI event can plan the same generation or submit from the previous read.
-   Explicit refreshes and post-command read-backs have already reserved theirs. *)
-let reserve_board_view_read ~now (m : Model.t) flat_cmds =
-  let recovery = m.knowledge.board_recovery in
-  match flat_cmds, Board_recovery.viewed_keeper recovery with
-  | [], _ | _, None -> m
-  | _ :: _, Some keeper ->
-      let generation = (Board_recovery.entry ~keeper recovery).generation + 1 in
-      let req = Cmd.Get_board_quarantines { keeper; generation } in
-      if List.mem (Cmd.Http_get { epoch = m.epoch; req }) flat_cmds then
-        let read = Cmd.read_of_get ~epoch:m.epoch ~now req in
-        let board_recovery, _ = Board_recovery.read ~keeper ~read recovery in
-        { m with knowledge = { m.knowledge with board_recovery } }
-      else m
 
 let reserve_work_reads ~now (m : Model.t) flat_cmds =
   match flat_cmds with
@@ -1270,8 +1254,7 @@ let step_unguarded ~now (m : Model.t) msg =
         || not (Rbac.is_allowed next0.auth_session Rbac.Workspace_read)
         || not (Nav.equal_workspace next0.nav.workspace Nav.Keepers)
         || not (Nav.equal_keeper_tab next0.fleet.keeper_dive_tab Nav.Keeper_work_sandbox)
-        || Model.selected_keeper_name next0 <> Some book.buyer.keeper
-        || Board_recovery.shown ~keeper:book.buyer.keeper next0.knowledge.board_recovery ->
+        || Model.selected_keeper_name next0 <> Some book.buyer.keeper ->
         { next0 with work = { next0.work with receipt_book = None } }
     | None | Some _ -> next0
   in
@@ -1369,7 +1352,6 @@ let step_unguarded ~now (m : Model.t) msg =
     | [] -> next
     | _ ->
         next
-        |> (fun s -> reserve_board_view_read ~now s flat_final)
         |> (fun s -> reserve_sandbox_view_reads ~now s flat_final)
         |> (fun s -> reserve_work_reads ~now s flat_final)
         |> (fun s -> reserve_workspace_file_read ~now s flat_final)

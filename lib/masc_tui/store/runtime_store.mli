@@ -189,8 +189,6 @@ type t = {
   exact_run_detail : (string * Wire_runtime.exact_lane_run_detail) Observed.t;
   verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
   goal_verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
-  board_attention_quarantines :
-    (string * Wire_runtime.board_attention_quarantines_snapshot) Observed.t;
   runtime_raw_preview : Wire_runtime.runtime_raw_preview_result Observed.t;
   addon_declaration_doc :
     (string * Wire_runtime.addon_declaration_document) Observed.t;
@@ -815,12 +813,6 @@ val apply_verification_runs :
   observed_at:Clock.Mono.t -> Wire_runtime.verifier_runs_snapshot -> t -> t
 val apply_goal_verification_runs :
   observed_at:Clock.Mono.t -> Wire_runtime.verifier_runs_snapshot -> t -> t
-val apply_board_attention_quarantines :
-  observed_at:Clock.Mono.t ->
-  keeper:string ->
-  Wire_runtime.board_attention_quarantines_snapshot ->
-  t ->
-  t
 val raw_preview_warnings : t -> string list
 val dismiss_runtime_raw_preview : t -> t
 

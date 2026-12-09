@@ -4166,15 +4166,9 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
         end
   end;
   (* Bottom Right Card: Unified Exact Output + Fusion Panel Fan-Out *)
-  let runs_subtitle =
-    match Observed.to_option rt.board_attention_quarantines with
-    | Some (kp, q) when q.count > 0 ->
-        Some (Printf.sprintf "quarantine:%s(%d)" kp q.count)
-    | Some _ | None -> None
-  in
   let runs_inner =
     Card.draw ~cache grid ~rect:runs_rect ~theme
-      (H.card_spec ?subtitle:runs_subtitle
+      (H.card_spec
          ~hotkey:
            (Say.resolve lang
               (Say.make ~ko:"[D] Exact 상세 · [f] 퓨전"

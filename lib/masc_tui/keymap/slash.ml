@@ -118,13 +118,6 @@ type lane_action =
       replacement : string;
     }
   | Lane_run_inspect of string
-  | Lane_quarantines of string
-  | Lane_quarantine_recover of {
-      keeper : string;
-      partition_id : string;
-      candidate_id : string;
-      quarantine_id : string;
-    }
   | Lane_raw_preview
   | Lane_api_concurrency of { runtime_id : string; max_concurrent : int }
 
@@ -429,10 +422,8 @@ let lane_action_rank = function
   | Lane_exact_move _ -> 6
   | Lane_exact_replace _ -> 7
   | Lane_run_inspect _ -> 8
-  | Lane_quarantines _ -> 9
-  | Lane_quarantine_recover _ -> 10
-  | Lane_raw_preview -> 11
-  | Lane_api_concurrency _ -> 12
+  | Lane_raw_preview -> 9
+  | Lane_api_concurrency _ -> 10
 
 let equal_move_dir a b =
   match (a, b) with
@@ -451,8 +442,7 @@ let equal_lane_action a b =
         String.equal x.lane y.lane
         && List.equal String.equal x.runtime_ids y.runtime_ids
     | Lane_remove x, Lane_remove y
-    | Lane_run_inspect x, Lane_run_inspect y
-    | Lane_quarantines x, Lane_quarantines y ->
+    | Lane_run_inspect x, Lane_run_inspect y ->
         String.equal x y
     | Lane_rename x, Lane_rename y ->
         String.equal x.lane y.lane && String.equal x.to_lane y.to_lane
@@ -470,11 +460,6 @@ let equal_lane_action a b =
         String.equal x.lane_id y.lane_id
         && String.equal x.runtime_id y.runtime_id
         && String.equal x.replacement y.replacement
-    | Lane_quarantine_recover x, Lane_quarantine_recover y ->
-        String.equal x.keeper y.keeper
-        && String.equal x.partition_id y.partition_id
-        && String.equal x.candidate_id y.candidate_id
-        && String.equal x.quarantine_id y.quarantine_id
     | Lane_raw_preview, Lane_raw_preview -> true
     | Lane_api_concurrency x, Lane_api_concurrency y ->
         String.equal x.runtime_id y.runtime_id
@@ -488,8 +473,6 @@ let equal_lane_action a b =
       | Lane_exact_move _
       | Lane_exact_replace _
       | Lane_run_inspect _
-      | Lane_quarantines _
-      | Lane_quarantine_recover _
       | Lane_raw_preview
       | Lane_api_concurrency _ ),
       _ ->
@@ -897,10 +880,10 @@ let all : spec list =
     mk Cmd_lane "/lane"
       ~arg_hint:
         (Say.make
-           ~ko:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview|concurrency> ..."
-           ~en:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview|concurrency> ...")
-      ~ko:"런타임 페일오버·Exact 레인 CRUD/재정렬, 실행 드릴다운, 격리 복구"
-      ~en:"Failover/Exact lane CRUD & reorder, run drill-down, quarantine recovery" ();
+           ~ko:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|raw-preview|concurrency> ..."
+           ~en:"<create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|raw-preview|concurrency> ...")
+      ~ko:"런타임 페일오버·Exact 레인 CRUD/재정렬, 실행 드릴다운"
+      ~en:"Failover/Exact lane CRUD & reorder, run drill-down" ();
     mk Cmd_addon "/addon"
       ~arg_hint:
         (Say.make
@@ -1411,7 +1394,7 @@ let parse raw =
             invalid
               ~expected:
                 (Say.literal
-                   "create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview|concurrency")
+                   "create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|raw-preview|concurrency")
               ""
         | Some raw_arg -> (
             let sub_raw, rest = split_command_and_arg raw_arg in
@@ -1602,68 +1585,6 @@ let parse raw =
                     Error
                       (Unexpected_argument { command = "/lane run"; arg = tok }))
             | "run", None -> invalid ~expected:(Say.literal "<run_id>") ""
-            | "quarantines", Some a -> (
-                let keeper, extra = split_first_token a in
-                match extra with
-                | None -> Ok (Lane (Lane_quarantines keeper))
-                | Some tok ->
-                    Error
-                      (Unexpected_argument
-                         { command = "/lane quarantines"; arg = tok }))
-            | "quarantines", None ->
-                invalid ~expected:(Say.literal "<keeper>") ""
-            | "recover", Some a -> (
-                let keeper, r1 = split_first_token a in
-                match r1 with
-                | Some s1 -> (
-                    let partition_id, r2 = split_first_token s1 in
-                    match r2 with
-                    | Some s2 -> (
-                        let candidate_id, r3 = split_first_token s2 in
-                        match r3 with
-                        | Some s3 -> (
-                            let quarantine_id, extra =
-                              split_first_token s3
-                            in
-                            match extra with
-                            | None ->
-                                Ok
-                                  (Lane
-                                     (Lane_quarantine_recover
-                                        {
-                                          keeper;
-                                          partition_id;
-                                          candidate_id;
-                                          quarantine_id;
-                                        }))
-                            | Some tok ->
-                                Error
-                                  (Unexpected_argument
-                                     { command = "/lane recover"; arg = tok }))
-                        | None ->
-                            invalid
-                              ~expected:
-                                (Say.literal
-                                   "<keeper> <partition_id> <candidate_id> <quarantine_id>")
-                              a)
-                    | None ->
-                        invalid
-                          ~expected:
-                            (Say.literal
-                               "<keeper> <partition_id> <candidate_id> <quarantine_id>")
-                          a)
-                | None ->
-                    invalid
-                      ~expected:
-                        (Say.literal
-                           "<keeper> <partition_id> <candidate_id> <quarantine_id>")
-                      a)
-            | "recover", None ->
-                invalid
-                  ~expected:
-                    (Say.literal
-                       "<keeper> <partition_id> <candidate_id> <quarantine_id>")
-                  ""
             | "raw-preview", None -> Ok (Lane Lane_raw_preview)
             | "raw-preview", Some extra ->
                 Error
@@ -1673,7 +1594,7 @@ let parse raw =
                 invalid
                   ~expected:
                     (Say.literal
-                       "create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|quarantines|recover|raw-preview|concurrency")
+                       "create|remove|rename|set|exact-append|exact-drop|exact-move|exact-replace|run|raw-preview|concurrency")
                   other))
     | "/addon" -> (
         let invalid ~expected got =
@@ -2348,8 +2269,6 @@ let complete ~prefix =
             "exact-move";
             "exact-replace";
             "run";
-            "quarantines";
-            "recover";
             "raw-preview";
             "concurrency";
           ]

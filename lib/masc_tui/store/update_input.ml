@@ -4336,14 +4336,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                              || Model.is_zoomed_active m)
                                           && Nav.equal_keeper_tab
                                                m.fleet.keeper_dive_tab
-                                               Nav.Keeper_work_sandbox
-                                           && not
-                                                (Option.fold ~none:false
-                                                   ~some:(fun name ->
-                                                     Board_recovery.shown
-                                                       ~keeper:name
-                                                       m.knowledge.board_recovery)
-                                                   (Model.selected_keeper_name m)))) ->
+                                               Nav.Keeper_work_sandbox)) ->
                                 Some Keymap.Probe_sandbox
                             | Some "g"
                               when Option.is_none (Model.active_inspector m)

@@ -226,7 +226,6 @@ type doc_tabs = {
 
 type t = {
   active_tab : Nav.knowledge_tab;
-  board_recovery : Board_recovery.t;
   board : Wire_knowledge.board_feed Observed.t;
   board_feed_meta : Wire_knowledge.board_feed_meta option;
   board_thread_meta : Wire_knowledge.board_thread_meta option;
@@ -436,7 +435,6 @@ let prune_domain_tabs tab t =
 let empty =
   {
     active_tab = Nav.Knowledge_board;
-    board_recovery = Board_recovery.empty;
     board = Observed.unreported;
     board_feed_meta = None;
     board_thread_meta = None;

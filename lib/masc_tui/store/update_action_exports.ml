@@ -742,10 +742,7 @@ let open_external ~now (m : Model.t) =
                   in
                   open_url_or_notice url_opt
               | Nav.Keeper_work_sandbox, Some name
-                when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
-                     && not
-                          (Board_recovery.shown ~keeper:name
-                             m.knowledge.board_recovery) ->
+                when m.nav.pane_index >= 1 || Model.is_zoomed_active m ->
                   let infra =
                     m.infra
                     |> Infra_store.set_tab Nav.Infra_sandboxes
@@ -753,11 +750,6 @@ let open_external ~now (m : Model.t) =
                   in
                   Update_nav.jump_to_workspace ~pane_index:1 ~return_from:m
                     { m with infra } Nav.Infra
-              | Nav.Keeper_work_sandbox, Some name
-                when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
-                     && Board_recovery.shown ~keeper:name
-                          m.knowledge.board_recovery ->
-                  (m, [])
               | Nav.Keeper_trace, Some name
                 when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                      && Keeper_context_store.equal_trace_section

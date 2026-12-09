@@ -1229,10 +1229,6 @@ let fork_safe t fn =
                  }))
   end
 
-let board_snapshot_key ~epoch ~path ids =
-  let scope = String.concat "/" (List.map Wire_common.percent_encode ids) in
-  Key_get (epoch, path ^ "#" ^ scope)
-
 let read_chat_queue ~timeout_sec t ~keeper ~partial =
   let endpoint = Atomic.get t.endpoint in
   (* A move to the end assigns a new sequence between pages. Emit each
@@ -1292,9 +1288,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_machine_screen { id; _ } -> scoped (Printf.sprintf "#machine-screen=%d" id)
   | Cmd.Get_keeper_turn_flow { generation; _ } -> scoped (Printf.sprintf "#turn-flow=%d" generation)
   | Cmd.Get_keeper_items { generation; _ } -> scoped (Printf.sprintf "#wardrobe=%d" generation)
-  | Cmd.Get_board_quarantines { generation; _ } ->
-      Some (Printf.sprintf "%s#quarantines=%d" base generation),
-      board_snapshot_key ~epoch ~path [string_of_int generation]
   (* A re-read must not join the read of an earlier view. *)
   | Cmd.Get_keeper_personal_memory { generation; _ } ->
       scoped (Printf.sprintf "#personal=%d" generation)
@@ -1440,7 +1433,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_verification_runs
   | Cmd.Get_goal_verification_runs
   | Cmd.Get_goal_confirmation _
-  | Cmd.Get_keeper_board_attention_quarantines _
   | Cmd.Get_lane_addon_declaration _
   | Cmd.Get_lane_addon_action_status _
   | Cmd.Get_lane_addon_slice _
@@ -2666,9 +2658,6 @@ let rec execute_get t ~epoch req =
               { epoch
               ; reply = Msg.Reply_personal_memory { keeper; generation; answer }
               }
-        | Cmd.Get_board_quarantines { keeper; generation } ->
-            let result = fetch_and_decode_get t ~path ~decode:(Board_quarantine.inventory_of_json ~keeper) in
-            Msg.Http_reply { epoch; reply = Msg.Reply_board_quarantines { keeper; generation; result } }
         | Cmd.Get_github_identity { keeper } ->
             let reply =
               Msg.Reply_github_identity
@@ -2894,17 +2883,6 @@ let rec execute_get t ~epoch req =
                   result =
                     fetch_and_decode_get t ~path
                       ~decode:Wire_work.decode_goal_confirmation;
-                }
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_keeper_board_attention_quarantines { keeper } ->
-            let reply =
-              Msg.Reply_keeper_board_attention_quarantines
-                {
-                  keeper;
-                  result =
-                    fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_board_attention_quarantines;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -3605,12 +3583,6 @@ let execute_post t ~epoch req =
                      Say.make ~ko:"OAuth 연결 해제됨" ~en:"OAuth disconnected";
                    result;
                  })
-        | Cmd.Post_board_recovery item ->
-            let result = post_and_decode t ~path ~body ~decode:(Board_quarantine.recovery_confirmed item) in
-            let key = board_snapshot_key ~epoch ~path [item.candidate_id; item.quarantine_id] in
-            Ui_bus.publish_snapshot t.bus ~key
-              (Msg.Http_reply { epoch; reply = Msg.Reply_board_recovery { item; result } });
-            None
         | Cmd.Post_github_token { keeper; _ } ->
             let result =
               post_and_decode t ~path ~body
@@ -4070,12 +4042,6 @@ let execute_post t ~epoch req =
                 ~decode:Wire_runtime.decode_runtime_raw_preview
             in
             Some (Msg.Reply_runtime_config_raw_preview result)
-        | Cmd.Post_board_attention_quarantine_recovery
-            { keeper; partition_id; _ } ->
-            let result = post_ack t ~path ~body in
-            Some
-              (Msg.Reply_board_attention_quarantine_recovery
-                 { keeper; partition_id; result })
         | Cmd.Post_lane_addon_declaration_save { file_name; _ } ->
             let result =
               post_and_decode t ~path ~body

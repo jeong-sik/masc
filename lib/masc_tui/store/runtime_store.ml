@@ -180,8 +180,6 @@ type t = {
   exact_run_detail : (string * Wire_runtime.exact_lane_run_detail) Observed.t;
   verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
   goal_verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
-  board_attention_quarantines :
-    (string * Wire_runtime.board_attention_quarantines_snapshot) Observed.t;
   runtime_raw_preview : Wire_runtime.runtime_raw_preview_result Observed.t;
   addon_declaration_doc :
     (string * Wire_runtime.addon_declaration_document) Observed.t;
@@ -398,7 +396,6 @@ let empty =
     exact_run_detail = Observed.absent;
     verification_runs = Observed.unreported;
     goal_verification_runs = Observed.unreported;
-    board_attention_quarantines = Observed.absent;
     runtime_raw_preview = Observed.absent;
     addon_declaration_doc = Observed.absent;
     pending_addon_decl_path = None;
@@ -3607,8 +3604,6 @@ let mark_stale_all t =
     exact_run_detail = Observed.invalidate t.exact_run_detail;
     verification_runs = Observed.invalidate t.verification_runs;
     goal_verification_runs = Observed.invalidate t.goal_verification_runs;
-    board_attention_quarantines =
-      Observed.invalidate t.board_attention_quarantines;
     runtime_raw_preview = Observed.invalidate t.runtime_raw_preview;
     addon_declaration_doc = Observed.invalidate t.addon_declaration_doc;
     pending_addon_decl_path = None;
@@ -3949,15 +3944,6 @@ let apply_goal_verification_runs ~observed_at snap t =
     t with
     goal_verification_runs =
       Observed.settle (Observed.answer ~observed_at snap) t.goal_verification_runs;
-  }
-
-let apply_board_attention_quarantines ~observed_at ~keeper snap t =
-  {
-    t with
-    board_attention_quarantines =
-      Observed.settle
-        (Observed.answer ~observed_at (keeper, snap))
-        t.board_attention_quarantines;
   }
 
 let raw_preview_warnings t =

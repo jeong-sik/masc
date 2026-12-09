@@ -196,9 +196,6 @@ let sync_config_for_keeper_tab ~name ~tab (config : Config_store.t) =
   | Nav.Keeper_identity ->
       Config_store.cancel_edit_field config
 
-let close_board_recovery (k : Knowledge_store.t) =
-  { k with board_recovery = Board_recovery.close k.board_recovery }
-
 let clear_btw_if_leaving (m : Model.t) drafts =
   if Option.exists (Nav.equal_overlay (Nav.Inline_action Nav.Btw_query)) m.nav.overlay then
     Drafts.clear_btw drafts
@@ -222,7 +219,7 @@ let sync_config_for_keeper_view (m : Model.t) =
       | None -> (
           match m.nav.workspace, Model.selected_keeper_name m with
           | Nav.Keepers, Some name ->
-              let knowledge0 =
+              let knowledge =
                 if Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
                 then
                   if
@@ -237,13 +234,6 @@ let sync_config_for_keeper_view (m : Model.t) =
                   |> Knowledge_store.close_memory_reading
                   |> Knowledge_store.close_memory_diagram
               in
-              let knowledge =
-                if
-                  Nav.equal_keeper_tab m.fleet.keeper_dive_tab
-                    Nav.Keeper_work_sandbox
-                then knowledge0
-                else close_board_recovery knowledge0
-              in
               {
                 m with
                 config =
@@ -257,8 +247,7 @@ let sync_config_for_keeper_view (m : Model.t) =
                 knowledge =
                   m.knowledge
                   |> Knowledge_store.close_memory_reading
-                  |> Knowledge_store.close_memory_diagram
-                  |> close_board_recovery;
+                  |> Knowledge_store.close_memory_diagram;
               }
           | (Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Runtime | Nav.Infra), _ ->
               m))
@@ -336,7 +325,6 @@ let switch_workspace (m : Model.t) ws =
     |> Knowledge_store.clear_pending_wiki_edit
     |> Knowledge_store.clear_armed_vote
     |> Knowledge_store.clear_pending_artifact_revision
-    |> close_board_recovery
   in
   let attention =
     match ws with
@@ -495,17 +483,8 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
     | Nav.Keeper_memory ->
         base0
         |> Knowledge_store.close_memory_diagram
-        |> close_board_recovery
         |> Knowledge_store.set_memory_diff_keeper (Some name)
-    | Nav.Keeper_work_sandbox ->
-        let base =
-          if Board_recovery.shown ~keeper:name base0.board_recovery then base0
-          else close_board_recovery base0
-        in
-        base
-        |> Knowledge_store.unpin_memory_diff_revs
-        |> Knowledge_store.close_memory_reading
-        |> Knowledge_store.close_memory_diagram
+    | Nav.Keeper_work_sandbox
     | Nav.Keeper_chat
     | Nav.Keeper_trace
     | Nav.Keeper_config
@@ -514,7 +493,6 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
         |> Knowledge_store.unpin_memory_diff_revs
         |> Knowledge_store.close_memory_reading
         |> Knowledge_store.close_memory_diagram
-        |> close_board_recovery
   in
   let next0 =
     {
@@ -618,7 +596,6 @@ let jump_to_knowledge_thread ?zoomed ?return_from (m : Model.t)
     |> Knowledge_store.clear_pending_wiki_edit
     |> Knowledge_store.clear_armed_vote
     |> Knowledge_store.clear_pending_artifact_revision
-    |> close_board_recovery
     |> Knowledge_store.select_post_by_id
          ~read:
            (Cmd.read_of_get ~epoch:m.epoch ~now:m.freshness.last_mono
@@ -705,7 +682,6 @@ let jump_to_knowledge_wiki ?zoomed ?return_from (m : Model.t) (slug : string) =
     |> Knowledge_store.clear_pending_wiki_edit
     |> Knowledge_store.clear_armed_vote
     |> Knowledge_store.clear_pending_artifact_revision
-    |> close_board_recovery
     |> Knowledge_store.select_wiki_slug ~slug
   in
   let next0 =
@@ -778,7 +754,6 @@ let jump_to_goal ?zoomed ?return_from (m : Model.t) (goal_id : string) =
     |> Knowledge_store.clear_pending_wiki_edit
     |> Knowledge_store.clear_armed_vote
     |> Knowledge_store.clear_pending_artifact_revision
-    |> close_board_recovery
   in
   match Work_store.select_goal_by_id ~goal_id m.work with
   | Error `Not_listed ->
@@ -860,7 +835,6 @@ let jump_to_task ?zoomed ?return_from (m : Model.t) (task_id : string) =
     |> Knowledge_store.clear_pending_wiki_edit
     |> Knowledge_store.clear_armed_vote
     |> Knowledge_store.clear_pending_artifact_revision
-    |> close_board_recovery
   in
   match Work_store.select_task_by_id ~task_id m.work with
   | Error `Not_listed ->
@@ -1184,12 +1158,8 @@ let open_inspector (m : Model.t) (insp : Nav.inspector) =
         infra
   in
   let knowledge =
-    let base0 =
-      m.knowledge |> Knowledge_store.clear_armed_vote
-      |> Knowledge_store.clear_pending_artifact_revision
-    in
-    let base = close_board_recovery base0 in
-    base
+    m.knowledge |> Knowledge_store.clear_armed_vote
+    |> Knowledge_store.clear_pending_artifact_revision
     |> Knowledge_store.close_memory_reading
     |> Knowledge_store.close_memory_diagram
     |> Knowledge_store.clear_pending_wiki_edit
@@ -1877,12 +1847,6 @@ let cycle_sub_tab (m : Model.t) dir =
                     m.knowledge
                     |> Knowledge_store.close_memory_reading
                     |> Knowledge_store.close_memory_diagram
-                  in
-                  let k =
-                    {
-                      k with
-                      board_recovery = Board_recovery.close k.board_recovery;
-                    }
                   in
                   if Nav.equal_keeper_tab fleet.keeper_dive_tab Nav.Keeper_memory
                   then k
@@ -9316,7 +9280,6 @@ let jump_to_workspace ?(pane_index = 0) ?(zoomed = false) ?return_from
     |> Knowledge_store.clear_pending_wiki_edit
     |> Knowledge_store.clear_armed_vote
     |> Knowledge_store.clear_pending_artifact_revision
-    |> close_board_recovery
   in
   let attention =
     match ws with
@@ -9439,7 +9402,6 @@ let pop_workspace_return (m : Model.t) =
         |> Knowledge_store.clear_pending_artifact_revision
         |> Knowledge_store.close_memory_diagram
         |> Knowledge_store.clear_pending_wiki_edit
-        |> close_board_recovery
       in
       (* The jump unpinned the revision range; the frame carries it back so
          [Esc] returns to the same comparison, not the pre-pin window. *)
@@ -9589,17 +9551,12 @@ let close_inspector ?(preserve_overlay = false) (m : Model.t) =
           ask_modal = restored_ask_modal;
           config = Config_store.cancel_edit_field m.config;
           knowledge =
-            {
-              (m.knowledge
-              |> Knowledge_store.clear_armed_vote
-              |> Knowledge_store.close_memory_reading
-              |> Knowledge_store.clear_pending_artifact_revision
-              |> Knowledge_store.close_memory_diagram
-              |> Knowledge_store.clear_pending_wiki_edit)
-              with
-              board_recovery =
-                Board_recovery.close m.knowledge.board_recovery;
-            };
+            m.knowledge
+            |> Knowledge_store.clear_armed_vote
+            |> Knowledge_store.close_memory_reading
+            |> Knowledge_store.clear_pending_artifact_revision
+            |> Knowledge_store.close_memory_diagram
+            |> Knowledge_store.clear_pending_wiki_edit;
           infra = { m.infra with show_raw_json = false };
         }
       in

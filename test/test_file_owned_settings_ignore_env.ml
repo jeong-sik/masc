@@ -773,7 +773,7 @@ let test_a_failed_write_takes_its_staged_file_away () =
     @@ fun () ->
   let script =
     Printf.sprintf
-      "set +o posix && builtin ulimit -S -f 0 && exec %s %s %s %s"
+      "set +o posix && { builtin ulimit -S -f 0 && exec %s %s %s %s; } 2>&1 | cat; exit ${PIPESTATUS[0]}"
       (Filename.quote (Unix.realpath Sys.executable_name))
       staged_write_probe_flag
       (Filename.quote operator_home)

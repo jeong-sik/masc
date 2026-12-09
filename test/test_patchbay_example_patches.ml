@@ -1,41 +1,48 @@
 (* The example patches under docs/examples/patches are the first thing a person
    copies into the rack. The dashboard test reads them with its own copy of the
    server's rules. This test reads them with the server's own parser and the
-   server's table of what rings a jack. *)
+   server's table of what rings a jack.
+
+   The office scenarios under fixtures/patchbay_scenarios are patches written
+   for work that people do in an office: a complaint, a document that needs
+   approvals, a month-end close. They go through the same checks, plus one more:
+   from the group where the work starts, the cables reach the group where it
+   ends. *)
 
 module Toml = Patchbay_toml
 module FC = Patchbay_first_class
 
 let examples_dir = "../docs/examples/patches"
+let scenarios_dir = "fixtures/patchbay_scenarios"
 
-let example_names () =
-  Sys.readdir examples_dir |> Array.to_list
+let patch_names dir =
+  Sys.readdir dir |> Array.to_list
   |> List.filter (fun name -> Filename.check_suffix name ".toml")
   |> List.sort String.compare
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 
-let parse_example name =
+let parse_patch dir name =
   let id = Filename.remove_extension name in
-  match Toml.parse_toml ~id (read_file (Filename.concat examples_dir name)) with
+  match Toml.parse_toml ~id (read_file (Filename.concat dir name)) with
   | Ok doc -> doc
   | Error error ->
       Alcotest.failf "%s does not parse: %s" name
         (Toml.parse_error_to_string error)
 
-let test_the_directory_holds_example_patches () =
+let test_the_directory_holds_patches dir () =
   Alcotest.(check bool)
     "a missing directory or an empty one would let every other test pass"
     true
-    (example_names () <> [])
+    (patch_names dir <> [])
 
-let test_every_example_parses_with_the_server_parser () =
-  List.iter (fun name -> ignore (parse_example name)) (example_names ())
+let test_every_patch_parses_with_the_server_parser dir () =
+  List.iter (fun name -> ignore (parse_patch dir name)) (patch_names dir)
 
-let test_an_example_written_out_and_read_back_is_the_same_patch () =
+let test_a_patch_written_out_and_read_back_is_the_same_patch dir () =
   List.iter
     (fun name ->
-      let doc = parse_example name in
+      let doc = parse_patch dir name in
       let rendered = Toml.to_toml_string doc in
       match Toml.parse_toml ~id:doc.Toml.id rendered with
       | Error error ->
@@ -49,7 +56,7 @@ let test_an_example_written_out_and_read_back_is_the_same_patch () =
           Alcotest.(check bool)
             (name ^ " reads back as the same patch")
             true (reparsed = doc))
-    (example_names ())
+    (patch_names dir)
 
 (* A utility (join, gate, switch) fires from inside the engine, so the table of
    event producers has no entry for it. Every other module is an event source.
@@ -71,11 +78,11 @@ let rung_by_the_engine (jack : FC.out_jack) =
   (not (is_event_source jack.FC.owner))
   || FC.equal_out_port jack.FC.port FC.Out_stalled
 
-let test_every_cable_starts_from_a_jack_something_rings () =
+let test_every_cable_starts_from_a_jack_something_rings dir () =
   let silent =
     List.concat_map
       (fun name ->
-        let doc = parse_example name in
+        let doc = parse_patch dir name in
         List.filter_map
           (fun (cable : Patchbay_signal.cable) ->
             if
@@ -87,23 +94,96 @@ let test_every_cable_starts_from_a_jack_something_rings () =
                 (Printf.sprintf "%s: cable %s starts from %s" name cable.id
                    (FC.out_jack_to_string cable.from_jack)))
           doc.Toml.cables)
-      (example_names ())
+      (patch_names dir)
   in
   Alcotest.(check (list string))
     "cables that start from a jack nothing rings" [] silent
 
+(* Each scenario names the group where the work starts and the group where it
+   ends. A new fixture has to add its row, so a scenario never goes untested
+   by being forgotten here. *)
+let scenarios =
+  [ ("01-civil-complaint.toml", "group:complaint-inbox", "group:reply-desk")
+  ; ( "02-approval-document.toml"
+    , "group:drafters"
+    , "group:records-office" )
+  ; ("03-month-end-close.toml", "group:finance-office", "group:reporters")
+  ]
+
+let test_every_scenario_has_its_start_and_end_named () =
+  Alcotest.(check (list string))
+    "the fixtures and the table list the same files"
+    (patch_names scenarios_dir)
+    (List.sort String.compare (List.map (fun (file, _, _) -> file) scenarios))
+
+(* Modules the work can reach from [start], following each cable from the
+   module that rings to the module it plugs into. A utility is one module for
+   its inputs and its outputs, so a join or a gate is passed through. *)
+let reached_from start (doc : Toml.patch_doc) =
+  let edges =
+    List.map
+      (fun (cable : Patchbay_signal.cable) ->
+        ( FC.module_addr_to_string cable.from_jack.FC.owner
+        , FC.module_addr_to_string cable.to_jack.FC.target ))
+      doc.Toml.cables
+  in
+  let rec grow reached =
+    let grown =
+      List.fold_left
+        (fun acc (source, target) ->
+          if List.mem source acc && not (List.mem target acc) then
+            target :: acc
+          else acc)
+        reached edges
+    in
+    if List.length grown = List.length reached then reached else grow grown
+  in
+  grow [ start ]
+
+let test_the_work_reaches_its_end_and_no_cable_is_cut_off () =
+  List.iter
+    (fun (file, start, finish) ->
+      let doc = parse_patch scenarios_dir file in
+      let reached = reached_from start doc in
+      Alcotest.(check bool)
+        (file ^ ": the work started at " ^ start ^ " reaches " ^ finish)
+        true
+        (List.mem finish reached);
+      let cut_off =
+        List.filter_map
+          (fun (cable : Patchbay_signal.cable) ->
+            let source = FC.module_addr_to_string cable.from_jack.FC.owner in
+            if List.mem source reached then None
+            else Some (Printf.sprintf "%s: cable %s starts at %s" file cable.id source))
+          doc.Toml.cables
+      in
+      Alcotest.(check (list string))
+        (file ^ ": cables that nothing reaches") [] cut_off)
+    scenarios
+
+let suite_for label dir =
+  ( label
+  , [ Alcotest.test_case "the directory holds patches" `Quick
+        (test_the_directory_holds_patches dir)
+    ; Alcotest.test_case "every patch parses with the server parser" `Quick
+        (test_every_patch_parses_with_the_server_parser dir)
+    ; Alcotest.test_case "a patch written out and read back is the same patch"
+        `Quick
+        (test_a_patch_written_out_and_read_back_is_the_same_patch dir)
+    ; Alcotest.test_case "every cable starts from a jack something rings"
+        `Quick
+        (test_every_cable_starts_from_a_jack_something_rings dir)
+    ] )
+
 let () =
   Alcotest.run "patchbay_example_patches"
-    [ ( "docs/examples/patches"
-      , [ Alcotest.test_case "the directory holds example patches" `Quick
-            test_the_directory_holds_example_patches
-        ; Alcotest.test_case "every example parses with the server parser"
-            `Quick test_every_example_parses_with_the_server_parser
+    [ suite_for "docs/examples/patches" examples_dir
+    ; suite_for "fixtures/patchbay_scenarios" scenarios_dir
+    ; ( "office scenarios"
+      , [ Alcotest.test_case "every scenario has its start and end named"
+            `Quick test_every_scenario_has_its_start_and_end_named
         ; Alcotest.test_case
-            "an example written out and read back is the same patch" `Quick
-            test_an_example_written_out_and_read_back_is_the_same_patch
-        ; Alcotest.test_case
-            "every cable starts from a jack something rings" `Quick
-            test_every_cable_starts_from_a_jack_something_rings
+            "the work reaches its end and no cable is cut off" `Quick
+            test_the_work_reaches_its_end_and_no_cable_is_cut_off
         ] )
     ]

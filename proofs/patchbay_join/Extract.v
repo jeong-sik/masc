@@ -1,0 +1,16 @@
+(** ExtrOcamlBasic maps bool, list, and option to OCaml's own types with the
+    same constructors. Disabling Extraction Optimize preserves explicit
+    constructor branches so the extracted module compiles without fragile-match
+    warnings under MASC's [-w +4+32+69 -warn-error +a] policy. *)
+
+From Coq Require Import ExtrOcamlBasic.
+From MascPatchbayJoin Require Import PatchbayJoinLaws.
+
+Unset Extraction Optimize.
+Set Extraction Output Directory ".".
+Extraction Language OCaml.
+Extraction "patchbay_join_laws.ml"
+  all_join_decisions
+  join_decide
+  all_upsert_decisions
+  upsert_decide.

@@ -447,10 +447,14 @@ let record_dispatch st ~patch_id ~cable_id
     ~digest ~fired_at
 
 let upsert_slot ~slot ~env arrivals =
-  let filtered =
-    List.filter (fun (existing, _) -> not (String.equal existing slot)) arrivals
-  in
-  filtered @ [ (slot, env) ]
+  match
+    Patchbay_join_laws.upsert_decide
+      (List.exists (fun (existing, _) -> String.equal existing slot) arrivals)
+  with
+  | Patchbay_join_laws.UD_Replace ->
+      List.filter (fun (existing, _) -> not (String.equal existing slot)) arrivals
+      @ [ (slot, env) ]
+  | Patchbay_join_laws.UD_Append -> arrivals @ [ (slot, env) ]
 
 let gate_allows ~eval_gate = function
   | None -> true
@@ -892,13 +896,18 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject ?now_unix
                     in
                     let updated = upsert_slot ~slot ~env prev in
                     let complete =
-                      slots <> []
-                      && List.for_all
-                           (fun req_slot ->
-                             List.exists
-                               (fun (s, _) -> String.equal s req_slot)
-                               updated)
-                           slots
+                      match
+                        Patchbay_join_laws.join_decide
+                          (slots <> [])
+                          (List.for_all
+                             (fun req_slot ->
+                               List.exists
+                                 (fun (s, _) -> String.equal s req_slot)
+                                 updated)
+                             slots)
+                      with
+                      | Patchbay_join_laws.JD_Release -> true
+                      | Patchbay_join_laws.JD_Accumulate -> false
                     in
                     let st_act =
                       record_cable_activity st ~patch_id:patch.id

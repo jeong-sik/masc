@@ -1,11 +1,8 @@
 (** How a candidate's durable quarantine relates to the partition row of the
     same candidate.
 
-    Two readers act on this pair: process-start reconciliation in
-    [Keeper_board_attention_worker] and the operator requeue command in
-    [Keeper_board_attention_quarantine_command]. Both match on this one
-    classification, so a pair either reader accepts is accepted by the other
-    and a pair one of them treats as inconsistent is inconsistent for both. *)
+    Process-start reconciliation in [Keeper_board_attention_worker] matches on
+    this classification. *)
 
 type inconsistency =
   | Ready_without_requeue_request

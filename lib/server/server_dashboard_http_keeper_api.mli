@@ -47,18 +47,6 @@ val handle_keeper_operator_note_post :
     The note renders on the next turn that assembles and is then
     stamped consumed; oversized text is rejected rather than truncated. *)
 
-val handle_keeper_board_attention_quarantine_recovery_post :
-  Mcp_server.server_state ->
-  string ->
-  Httpun.Request.t ->
-  Http_reqd.t ->
-  keeper_name:string ->
-  raw_partition_id:string ->
-  string ->
-  unit
-(** Acknowledge and requeue one exact Board-attention quarantine. The route is
-    wired only behind token-bound [CanAdmin] authorization. *)
-
 (** {1 POST route classifier}
 
     keeper_post_route_kind ADT + classifier + path helpers live in

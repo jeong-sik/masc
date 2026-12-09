@@ -1144,7 +1144,7 @@ let test_reuse_timeout_is_not_an_empty_runtime_trust () =
           Alcotest.failf "Current trust read bypassed cache yet timed out: %s" detail))
 ;;
 
-let test_current_snapshot_retains_inventory_failure_and_confirmation_deadline () =
+let test_current_snapshot_retains_backlog_failure_and_confirmation_deadline () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
@@ -1159,9 +1159,6 @@ let test_current_snapshot_retains_inventory_failure_and_confirmation_deadline ()
     let meta = { (health_projection_meta ~total_turns:1) with paused = true } in
     (match Keeper_meta_store.replace_snapshot config meta with
      | Ok () -> () | Error detail -> Alcotest.fail detail);
-    let ledger = Keeper_board_attention_candidate.ledger_path ~base_path:dir ~keeper_name:meta.name in
-    (* The real store refuses a directory at its private JSONL file path. *)
-    Fs_compat.mkdir_p ledger;
     let now = Time_compat.now () in
     let expires_at = Masc_domain.iso8601_of_unix_seconds (now +. 60.0) in
     let confirmation : Operator_pending_confirm.pending_confirm = {
@@ -1183,24 +1180,7 @@ let test_current_snapshot_retains_inventory_failure_and_confirmation_deadline ()
     let current () = match read Dashboard_projection_read.Current with
       | Dashboard_projection_cache.Observed observation -> observation
       | Cached_json _ -> Alcotest.fail "Current returned request-cache bytes" in
-    let failed = current () in
-    (match failed.completeness with
-     | Partial _ -> () | Complete -> Alcotest.fail "unavailable quarantine ledger settled as complete");
-    Alcotest.(check (option (float 0.0))) "hidden confirmation retains its exact read expiry"
-      (Some expected_deadline) failed.next_deadline_unix;
     let open Yojson.Safe.Util in
-    Alcotest.(check bool) "readable Keeper remains in the partial body" true
-      (failed.json |> member "keepers" |> member "items" |> to_list
-       |> List.exists (fun row -> row |> member "name" = `String meta.name));
-    Alcotest.(check string) "actual private-ledger failure remains visible" "candidate_ledger_unavailable"
-      (failed.json |> member "board_attention_quarantines" |> member "errors" |> to_list
-       |> List.hd |> member "kind" |> to_string);
-    (* Raw repair sends no source signal; this unit checks the actual Current
-       API, while the next worker unit owns scheduling the failure retry. *)
-    Unix.rmdir ledger;
-    (match (current ()).completeness with
-     | Complete -> ()
-     | Partial detail -> Alcotest.failf "repaired Current stayed partial: %s" detail);
     let backlog_path = Workspace.backlog_path config in
     let backlog_bytes = Fs_compat.load_file backlog_path in
     let save path bytes = match Fs_compat.save_file_atomic path bytes with
@@ -1210,6 +1190,8 @@ let test_current_snapshot_retains_inventory_failure_and_confirmation_deadline ()
     let failed = current () in
     (match failed.completeness with
      | Partial _ -> () | Complete -> Alcotest.fail "unavailable backlog settled as complete");
+    Alcotest.(check (option (float 0.0))) "hidden confirmation retains its exact read expiry"
+      (Some expected_deadline) failed.next_deadline_unix;
     Alcotest.(check bool) "workspace retains its actual unavailable task observation" false
       (failed.json |> member "workspace" |> member "task_ownership" |> member "available" |> to_bool);
     Alcotest.(check bool) "backlog failure keeps the independently readable Keeper" true
@@ -1321,8 +1303,8 @@ let () =
             test_reuse_timeout_is_not_an_empty_runtime_trust
         ; Alcotest.test_case "recent activity failure preserves the Keeper row" `Quick
             test_unreadable_activity_does_not_hide_the_keeper
-        ; Alcotest.test_case "Current retains actual inventory failure and confirmation expiry" `Quick
-            test_current_snapshot_retains_inventory_failure_and_confirmation_deadline] );
+        ; Alcotest.test_case "Current retains actual backlog failure and confirmation expiry" `Quick
+            test_current_snapshot_retains_backlog_failure_and_confirmation_deadline] );
       ( "runtime status"
       , [
           Alcotest.test_case

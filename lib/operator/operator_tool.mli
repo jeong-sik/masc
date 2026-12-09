@@ -36,7 +36,6 @@ type tool_result = Tool_result.result
 (** {1 Dispatch} *)
 
 val dispatch :
-  ?judged_keeper:Keeper_id.Keeper_name.t ->
   ?keeper_caller:Keeper_access.caller ->
   float Eio.Time.clock_ty context ->
   name:string ->
@@ -52,8 +51,6 @@ val dispatch :
     - [masc_operator_digest] — daily digest.
     - [masc_operator_action] — schedule an action (requires
       confirm via separate call).
-    - [masc_operator_board_attention_quarantine_requeue] — exact manual
-      Board-attention quarantine recovery CAS.
     - [masc_operator_task_recovery_resolve] — exact Task owner/version
       recovery CAS.
     - [masc_operator_confirm] — confirm a pending action.

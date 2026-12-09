@@ -31,7 +31,6 @@ let keeper_suffix_working_context = "/working-context"
 let keeper_suffix_file_changes = "/file-changes"
 let keeper_suffix_fusion = "/fusion"
 let keeper_suffix_operator_note = "/operator-note"
-let keeper_suffix_board_attention_quarantines = "/board-attention/quarantines"
 
 let cache_key_string_segment value =
   Printf.sprintf "s%d:%s" (String.length value) value
@@ -92,11 +91,6 @@ let keeper_runtime_trace_cache_key (config : Workspace.config) name ?trace_id
     limit
 ;;
 
-type keeper_board_attention_quarantine_route =
-  { keeper_name : string
-  ; partition_id : string
-  }
-
 type keeper_post_route_kind =
   | Keeper_post_config
   | Keeper_post_secrets
@@ -115,41 +109,12 @@ type keeper_post_route_kind =
   | Keeper_post_paused_work
   | Keeper_post_fusion
   | Keeper_post_operator_note
-  | Keeper_post_board_attention_quarantine_recovery of
-      keeper_board_attention_quarantine_route
   | Keeper_post_unknown
 
-let keeper_board_attention_quarantine_route req_path =
-  if not (String.starts_with ~prefix:keeper_api_prefix req_path)
-  then None
-  else
-    let rest =
-      String.sub
-        req_path
-        (String.length keeper_api_prefix)
-        (String.length req_path - String.length keeper_api_prefix)
-    in
-    match String.split_on_char '/' rest with
-    | [ keeper_name
-      ; "board-attention"
-      ; "quarantines"
-      ; partition_id
-      ; "recovery"
-      ]
-      when not (String.equal keeper_name "")
-           && not (String.equal partition_id "") ->
-      Some { keeper_name; partition_id }
-    | _ -> None
-;;
-
 let classify_keeper_post_route req_path =
-  match keeper_board_attention_quarantine_route req_path with
-  | Some route ->
-    Keeper_post_board_attention_quarantine_recovery route
-  | None
-    when not (String.starts_with ~prefix:keeper_api_prefix req_path) ->
-    Keeper_post_unknown
-  | None ->
+  if not (String.starts_with ~prefix:keeper_api_prefix req_path)
+  then Keeper_post_unknown
+  else
     let plen = String.length keeper_api_prefix in
     let tlen = String.length req_path in
     let ends_with suffix =

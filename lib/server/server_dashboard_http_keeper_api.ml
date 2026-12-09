@@ -317,20 +317,6 @@ let handle_keeper_get_subroutes state req request reqd =
          | Ok observation ->
            Server_auth.respond_json_value_with_cors ~status:`OK request reqd
              (Keeper_github_identity.observation_to_yojson observation)))
-  | Some Route.(Keeper (Board_attention_quarantines, name)) -> (
-    (* One Keeper's rows of the inventory the operator snapshot already serves
-       for the fleet, under the same public-read policy: same rows, same
-       gate. The snapshot only builds them with [include_keepers], which the
-       TUI's summary read turns off, so a Keeper detail asks here instead. *)
-    if not (Keeper_config.validate_name name) then
-      Server_auth.respond_json_value_with_cors ~status:`Bad_request request reqd
-        (error_json (Printf.sprintf "invalid keeper name: %s" name))
-    else
-      let config = Mcp_server.workspace_config state in
-      Server_auth.respond_json_value_with_cors ~status:`OK request reqd
-        (Keeper_board_attention_quarantine_command.inventory_json
-           ~base_path:config.Workspace.base_path
-           ~keeper_names:[ name ]))
   | Some Route.(Keeper (Chat_history_page, name)) ->
     Chat_history.handle_page_get state req request reqd name
   | Some Route.(Keeper (Chat_initial_reply, name)) ->

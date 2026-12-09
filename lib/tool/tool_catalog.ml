@@ -326,16 +326,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
         (hidden_active
            ~required_permission:Masc_domain.CanAdmin
            "Internal operator-action route; hidden from the public tool surface.") );
-    ( "masc_operator_board_attention_quarantine_requeue", Names_keeper { argument = "keeper_name"; scope = Operator_admin },
-      with_execution_policy
-        ~readonly:false
-        ~idempotent:true
-        (with_required_permission
-           Masc_domain.CanAdmin
-           (hidden_active
-           ~allow_direct_call_when_hidden:false
-           ~required_permission:Masc_domain.CanAdmin
-           "Operator-profile-only exact recovery of one Board-attention quarantine.")) );
     ( "masc_operator_task_recovery_resolve", No_keeper,
       with_execution_policy
         ~readonly:false

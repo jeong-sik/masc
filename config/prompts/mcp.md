@@ -17,13 +17,10 @@ assume that the public /mcp surface and the managed-agent surface have the same
 inventory.
 
 ### operator_remote [primary: 원격 운영자 MCP 프로필의 도구 발견 안내]
-MASC remote operator profile exposes six operator tools:
+MASC remote operator profile exposes five operator tools:
 masc_operator_snapshot, masc_operator_digest, masc_operator_action,
-masc_operator_board_attention_quarantine_requeue,
 masc_operator_task_recovery_resolve, and masc_operator_confirm.
-masc_operator_board_attention_quarantine_requeue accepts only with the exact
-Keeper, partition, candidate, and quarantine id observed from durable state; it
-never auto-retries. masc_operator_task_recovery_resolve accepts only the exact
+masc_operator_task_recovery_resolve accepts only the exact
 task owner and backlog version observed from Task state; it performs no liveness
 inference. When confirm_required=true, you must call masc_operator_confirm with
 the returned confirm_token before the action executes. Do not assume access to

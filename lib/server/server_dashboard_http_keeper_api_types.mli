@@ -17,10 +17,6 @@ val keeper_api_prefix : string
 val keeper_suffix_config : string
 val keeper_suffix_secrets : string
 val keeper_suffix_github_identity : string
-val keeper_suffix_board_attention_quarantines : string
-(** [GET /api/v1/keepers/<name>/board-attention/quarantines]: that Keeper's
-    rows of the Board-attention quarantine inventory, the same rows the
-    operator snapshot lists for the fleet. *)
 val keeper_suffix_github_login : string
 val keeper_suffix_github_token : string
 
@@ -94,11 +90,6 @@ val invalidate_keeper_runtime_traces : base_path:string -> name:string -> unit
 (** Retire all trace/turn/limit selections for this exact workspace and
     Keeper, including any computation that began before the committed input. *)
 
-type keeper_board_attention_quarantine_route =
-  { keeper_name : string
-  ; partition_id : string
-  }
-
 type keeper_post_route_kind =
   | Keeper_post_config
   | Keeper_post_secrets
@@ -117,8 +108,6 @@ type keeper_post_route_kind =
   | Keeper_post_paused_work
   | Keeper_post_fusion
   | Keeper_post_operator_note
-  | Keeper_post_board_attention_quarantine_recovery of
-      keeper_board_attention_quarantine_route
   | Keeper_post_unknown
 (** Sub-route kind for a [POST /api/v1/keepers/<name>/...] path. *)
 

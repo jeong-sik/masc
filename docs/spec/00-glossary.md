@@ -867,8 +867,7 @@ status: reference
 **Board Attention Candidate (Board 판정 후보)**
 : Board_attention lane이 판정할 게시물 하나. 어떤 모델 호출보다 먼저 durable하게
   저장되고, 생애가 `Pending → Judged → Consumed`다. 다시 해도 같은 결과가 나올 실패일
-  때만 격리(`Quarantine`, 상태값 `Quarantined`) 상태가 되고, 운영자 소유의 복구가 이전 도메인 상태를 잃지
-  않고 `Requeue_requested`를 거쳐 `Requeued`로 올린다. 레인이 거친 모든 슬롯이 쓸 수 없는 상태(쿼터
+  때만 격리(`Quarantine`, 상태값 `Quarantined`) 상태가 된다. 레인이 거친 모든 슬롯이 쓸 수 없는 상태(쿼터
   소진, 속도 제한, 과부하, 결제 거절, 보내기 전 네트워크 실패) 때문에 거절했으면 후보는 `Pending`으로 남아 다음 판정을
   기다린다. 판정은 소유 lane이 그 후보
   판정을 durable하게 적용·소비할 때만 넘어가고, 전달 실패는 마지막 실패 증거를 남길
@@ -908,8 +907,7 @@ status: reference
 
 **Board Attention Quarantine (Board 판정 격리)**
 : 다시 시도해도 고칠 수 없는 실패로 판정을 끝내지 못한 후보(`candidate`)와 파티션을
-  따로 보관하는 상태와 그 목록이다. 워커는 격리된 항목을 스스로 다시 시도하지 않고,
-  운영자가 재투입(`requeue`)해야만 풀린다(#38260·#38262). 슬롯이 전부 쉬는 중이라
+  따로 보관하는 상태다. 워커는 격리된 항목을 다시 시도하지 않는다. 슬롯이 전부 쉬는 중이라
   못 한 판정은 격리하지 않는다. 파티션이 `Ready`로 돌아가면 워커가 유지보수 pulse
   간격으로 지연 wake를 예약해 새 Board 신호가 없어도 다시 살핀다. 새 신호, 재개,
   프로세스 시작은 더 일찍 깨울 수 있다. 지연 wake(`rearm`)는 `Running` 파티션을
@@ -920,20 +918,8 @@ status: reference
     요청, 쓸 수 없는 답, 타입으로 읽을 수 없는 CLI 거절이 여기에 든다)·`Exact_flow_bookkeeping_failed`(장부
     기록 실패)·`Exact_completion_failed`(완료 단계 실패)·`Domain_output_invalid`·`Execution_provenance_mismatch`·`Unexpected_worker_failure`·`Exact_execution_quarantined`(호출
     단계 미기록)·`Exact_execution_interrupted`(프로세스 재시작으로 끊긴 실행. 재시작
-    복구가 끊긴 실행을 `Ready`로 돌려보내므로 새 행은 이 값을 받지 않는다. 원장에 남은
-    행은 재투입으로 푼다).
-  - TUI 표시 및 복구:
-    - Keeper Info 탭에 원인 카테고리별로 집계(건수, 최장 경과 시간, 파티션 ID, 재투입
-      대기 수)되어 표시된다. 수백 건의 슬롯 소진 행이 화면을 덮지 않도록 카테고리당 한 줄로 묶는다.
-    - `b` 키를 누르면 가장 오래 대기 중인 항목(`oldest_waiting`)부터 원장의
-      `Requeue_requested`로 전이시키며 재투입을 요청한다.
-    - `B` 키는 읽힌 대기 목록 전체를 오래된 순서로 별도 재투입 요청한다. 목록이 아직
-      읽히지 않았거나 오래된 상태이면 일괄 재투입을 거절한다.
-    - 재투입 요청은 읽을 때의 `quarantine_id`로 펜싱되어, 같은 파티션의 더 새로운 격리 상태를
-      낡은 식별자로 덮어쓰지 않는다.
-    - 서버가 새로 추가한 알 수 없는 카테고리는 떨어뜨리지 않고 `Unreadable_row`로 보존·계수하여
-      격리 수가 화면에서 축소 왜곡되지 않게 한다.
-  → [Keeper_board_attention_candidate](../../lib/keeper/keeper_board_attention_candidate.mli) · [Keeper_board_attention_quarantine_command](../../lib/keeper/keeper_board_attention_quarantine_command.mli)
+    복구가 끊긴 실행을 `Ready`로 돌려보내므로 새 행은 이 값을 받지 않는다).
+  → [Keeper_board_attention_candidate](../../lib/keeper/keeper_board_attention_candidate.mli)
 
 **Jev (TypeSafe AI System One 판정 어댑터)**
 : Board Attention Candidate의 관련성을 비자기회귀 System One 1회 요청으로 신속 판정하는

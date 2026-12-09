@@ -435,7 +435,7 @@ let execute_tool_eio
                       }
                     in
                     Tool_operator.dispatch
-                      ?judged_keeper ~keeper_caller ctx ~name ~args:coerced_args
+                      ~keeper_caller ctx ~name ~args:coerced_args
                  | Mod_local_runtime ->
                    Tool_local_runtime.dispatch
                      ({ Tool_local_runtime_core.config

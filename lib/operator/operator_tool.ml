@@ -51,73 +51,9 @@ let json_ok = Tool_agent.json_ok
 
 let snapshot_schemas = Operator_tool_toml.snapshot
 let digest_schemas = Operator_tool_toml.digest
-let board_attention_quarantine_requeue_schema = Operator_tool_toml.quarantine_requeue
 let task_recovery_schema = Operator_tool_toml.task_recovery_resolve
 let action_schemas = Operator_tool_toml.action
 let confirm_schema = Operator_tool_toml.confirm
-
-let board_attention_quarantine_failure_class = function
-  | Keeper_board_attention_quarantine_command.Candidate_state_conflict _
-  | Keeper_board_attention_quarantine_command.Partition_state_conflict _ ->
-    Tool_result.Workflow_rejection
-  | Keeper_board_attention_quarantine_command.Durability_unconfirmed _
-  | Keeper_board_attention_quarantine_command.Wake_request_failed _ ->
-    Tool_result.Runtime_failure
-;;
-
-let board_attention_quarantine_requeue_result
-      ?judged_keeper
-      ~tool_name
-      ~start_time
-      (ctx : _ context)
-      args
-  =
-  let module Command = Keeper_board_attention_quarantine_command in
-  match Command.parse_tool_command ?judged_keeper ~requested_by:ctx.agent_name args with
-  | Error error ->
-    let data = Command.input_error_to_json error in
-    Tool_result.make_err
-      ~tool_name
-      ~class_:Tool_result.Workflow_rejection
-      ~start_time
-      ~data
-      (Yojson.Safe.to_string data)
-  | Ok command ->
-    let result =
-      Command.execute
-        ~now:(Time_compat.now ())
-        ~base_path:ctx.config.Workspace.base_path
-        command
-    in
-    let audit =
-      Command.audit
-        ctx.config
-        command
-        ~outcome:
-          (match result with
-           | Ok _ -> Audit_log.Success
-           | Error error ->
-             Audit_log.Failure (Command.execution_error_label error))
-      |> Command.audit_json
-    in
-    (match result with
-     | Ok report ->
-       Operator_control.invalidate_snapshot_cache ();
-       Dashboard_projection_cache.invalidate_snapshot_json ~config:ctx.config;
-       Tool_result.make_ok
-         ~tool_name
-         ~start_time
-         ~data:(Command.success_json ~audit command report)
-         ()
-     | Error error ->
-       let data = Command.failure_json ~audit error in
-       Tool_result.make_err
-         ~tool_name
-         ~class_:(board_attention_quarantine_failure_class error)
-         ~start_time
-         ~data
-         (Yojson.Safe.to_string data))
-;;
 
 let task_recovery_failure_class = function
   | Masc_domain.Task (Task_error.NotFound _) | Masc_domain.Agent _
@@ -217,7 +153,7 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
 
 let judgment_write_schema = Operator_tool_toml.judgment_write
 
-let dispatch ?judged_keeper ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result option =
+let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
   Log.Misc.debug "operator_dispatch: tool=%s agent=%s" name ctx.agent_name;
   let control_ctx : 'a Operator_control.context =
@@ -240,7 +176,6 @@ let dispatch ?judged_keeper ?keeper_caller (ctx : 'a context) ~name ~args : Tool
     | O.Operator_snapshot -> `Snapshot
     | O.Operator_digest -> `Digest
     | O.Operator_action -> `Action
-    | O.Operator_board_attention_quarantine_requeue -> `Quarantine_requeue
     | O.Operator_task_recovery_resolve -> `Task_recovery
     | O.Operator_confirm -> `Confirm
     | O.Operator_judgment_write -> `Judgment_write
@@ -276,14 +211,6 @@ let dispatch ?judged_keeper ?keeper_caller (ctx : 'a context) ~name ~args : Tool
       Some
         (result_of_json ~tool_name:name ~start_time:start
            (Operator_control.action_json control_ctx args))
-  | Some `Quarantine_requeue ->
-      Some
-        (board_attention_quarantine_requeue_result
-           ?judged_keeper
-           ~tool_name:name
-           ~start_time:start
-           ctx
-           args)
   | Some `Task_recovery ->
       Some (task_recovery_result ~tool_name:name ~start_time:start ctx args)
   | Some `Confirm ->
@@ -371,13 +298,6 @@ let tool_def : Operator_name.t -> tool_def = function
     ; read_only = false
     ; hidden = true
     ; allow_direct_call_when_hidden = true
-    }
-  | Operator_name.Operator_board_attention_quarantine_requeue ->
-    { schema = board_attention_quarantine_requeue_schema
-    ; remote = Some board_attention_quarantine_requeue_schema
-    ; read_only = false
-    ; hidden = true
-    ; allow_direct_call_when_hidden = false
     }
   | Operator_name.Operator_task_recovery_resolve ->
     { schema = task_recovery_schema

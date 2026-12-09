@@ -20,7 +20,6 @@ snapshot -> diagnose -> preview -> human confirm -> execute -> re-check
   - `masc_operator_digest`
   - `masc_operator_action`
   - `masc_operator_confirm`
-  - `masc_operator_board_attention_quarantine_requeue`
   - `masc_operator_task_recovery_resolve`
 - Full-surface operator judgment write (`/mcp`):
   - `masc_operator_judgment_write`

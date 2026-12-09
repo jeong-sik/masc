@@ -643,7 +643,7 @@ let test_wire_work () =
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
                 "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": { "state": "VIABLE", "reason": null, "detail": null }
+                "criterionReview": { "__typename": "GoalCriterionReviewViable", "reason": "explicit" }
               }
             ],
             "taskBacklog": { "todo": 0, "claimed": 0, "inProgress": 0, "awaitingVerification": 0, "done": 0, "cancelled": 0 }
@@ -680,7 +680,7 @@ let test_wire_work () =
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
                 "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": { "state": "UNCHECKED", "reason": null, "detail": null }
+                "criterionReview": { "__typename": "GoalCriterionReviewUnchecked", "unchecked": true }
               }
             ],
             "taskBacklog": { "todo": 0, "claimed": 0, "inProgress": 0, "awaitingVerification": 0, "done": 0, "cancelled": 0 }
@@ -2488,11 +2488,7 @@ let test_live_round1_wire_payloads () =
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
                 "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": {
-                  "state": "VIABLE",
-                  "reason": "Count target is explicit",
-                  "detail": null
-                }
+                "criterionReview": { "__typename": "GoalCriterionReviewViable", "reason": "Count target is explicit" }
               },
               {
                 "goalId": "g-qty",
@@ -2507,7 +2503,7 @@ let test_live_round1_wire_payloads () =
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
                 "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": { "state": "UNCHECKED", "reason": null, "detail": null }
+                "criterionReview": { "__typename": "GoalCriterionReviewUnchecked", "unchecked": true }
               },
               {
                 "goalId": "g-donewhen",
@@ -2522,11 +2518,7 @@ let test_live_round1_wire_payloads () =
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
                 "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": {
-                  "state": "NEEDS_REVISION",
-                  "reason": "Add exact viewport list",
-                  "detail": null
-                }
+                "criterionReview": { "__typename": "GoalCriterionReviewNeedsRevision", "reason": "Add exact viewport list" }
               }
             ],
             "taskBacklog": {

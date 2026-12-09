@@ -158,18 +158,6 @@ let test_enum_exhaustiveness () =
       , [ "FRESH"; "STALE"; "EXPIRED" ] )
     ; ( "GoalActivitySource"
       , [ "TASK"; "APPROVAL"; "RUNTIME"; "GOAL_METADATA"; "MULTIPLE" ] )
-    ; ( "GoalCriterionReviewState"
-      , [ "UNCHECKED"
-        ; "PENDING"
-        ; "DISPATCHING"
-        ; "JUDGMENT_PENDING"
-        ; "VIABLE"
-        ; "NEEDS_REVISION"
-        ; "DEFERRED"
-        ; "EXECUTION_UNKNOWN"
-        ; "SUPERSEDED"
-        ; "UNAVAILABLE"
-        ] )
     ; ( "GoalEvaluatedVerdictDecision"
       , [ "APPROVED"; "REJECTED" ] )
     ; ( "GoalMeasureDirection"
@@ -390,7 +378,7 @@ let test_planning_snapshot_and_node_roundtrip () =
                 ... on GoalQuantityMeasure { unit direction target }
                 ... on GoalDoneWhenMeasure { condition }
               }
-              criterionReview { state }
+              criterionReview { __typename }
               verification {
                 __typename
                 ... on GoalVerificationRecord {
@@ -438,8 +426,8 @@ let test_planning_snapshot_and_node_roundtrip () =
     "g1 total" 4
     (j1 |> member "measure" |> member "total" |> to_int);
   Alcotest.(check string)
-    "g1 criterionReview state" "UNCHECKED"
-    (j1 |> member "criterionReview" |> member "state" |> to_string);
+    "g1 criterionReview typename" "GoalCriterionReviewUnchecked"
+    (j1 |> member "criterionReview" |> member "__typename" |> to_string);
   Alcotest.(check string)
     "g1 verification typename" "GoalVerificationRecord"
     (j1 |> member "verification" |> member "__typename" |> to_string);
@@ -779,7 +767,7 @@ let test_relay_shaped_query () =
           __typename
           ... on GoalDoneWhenMeasure { condition }
         }
-        criterionReview @include(if: $withReview) { state }
+        criterionReview @include(if: $withReview) { __typename }
       }|}
   in
   let json =
@@ -801,8 +789,8 @@ let test_relay_shaped_query () =
   Alcotest.(check string) "goalId" "goal-relay" (row |> member "goalId" |> to_string);
   Alcotest.(check bool) "procedure skipped" true (row |> member "procedure" = `Null);
   Alcotest.(check string)
-    "criterionReview included" "UNCHECKED"
-    (row |> member "criterionReview" |> member "state" |> to_string)
+    "criterionReview included" "GoalCriterionReviewUnchecked"
+    (row |> member "criterionReview" |> member "__typename" |> to_string)
 
 (* 8. Query.goals returns GoalsSnapshot with linked tasks, summary, and lazy activity. *)
 let test_goals_snapshot_and_linked_tasks () =

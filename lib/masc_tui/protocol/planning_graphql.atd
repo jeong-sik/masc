@@ -31,18 +31,6 @@ type goal_measure_direction = [
   | At_most <json name="AT_MOST">
 ] <ocaml repr="classic">
 
-type goal_criterion_review_state = [
-  | UNCHECKED <json name="UNCHECKED">
-  | PENDING <json name="PENDING">
-  | DISPATCHING <json name="DISPATCHING">
-  | JUDGMENT_PENDING <json name="JUDGMENT_PENDING">
-  | VIABLE <json name="VIABLE">
-  | NEEDS_REVISION <json name="NEEDS_REVISION">
-  | DEFERRED <json name="DEFERRED">
-  | EXECUTION_UNKNOWN <json name="EXECUTION_UNKNOWN">
-  | SUPERSEDED <json name="SUPERSEDED">
-  | UNAVAILABLE <json name="UNAVAILABLE">
-] <ocaml repr="classic">
 
 type goal_unavailable_reason_kind = [
   | MISSING_AFTER_INIT <json name="MISSING_AFTER_INIT">
@@ -93,11 +81,58 @@ type goal_phase = {
   resume_phase <json name="resumePhase"> : goal_resumable_phase nullable;
 }
 
-type goal_criterion_review = {
-  state : goal_criterion_review_state;
-  reason : string nullable;
+type goal_criterion_review_unchecked = {
+  unchecked : bool;
+}
+
+type goal_criterion_review_pending = {
   detail : string nullable;
 }
+
+type goal_criterion_review_dispatching = {
+  dispatching : bool;
+}
+
+type goal_criterion_review_judgment_pending = {
+  judgment_pending <json name="judgmentPending"> : bool;
+}
+
+type goal_criterion_review_deferred = {
+  detail : string nullable;
+}
+
+type goal_criterion_review_execution_unknown = {
+  detail : string;
+}
+
+type goal_criterion_review_superseded = {
+  superseded : bool;
+}
+
+type goal_criterion_review_viable = {
+  reason : string;
+}
+
+type goal_criterion_review_needs_revision = {
+  reason : string;
+}
+
+type goal_criterion_review_unavailable = {
+  detail : string;
+}
+
+type goal_criterion_review = [
+  | GoalCriterionReviewUnchecked <json name="GoalCriterionReviewUnchecked"> of goal_criterion_review_unchecked
+  | GoalCriterionReviewPending <json name="GoalCriterionReviewPending"> of goal_criterion_review_pending
+  | GoalCriterionReviewDispatching <json name="GoalCriterionReviewDispatching"> of goal_criterion_review_dispatching
+  | GoalCriterionReviewJudgmentPending <json name="GoalCriterionReviewJudgmentPending"> of goal_criterion_review_judgment_pending
+  | GoalCriterionReviewDeferred <json name="GoalCriterionReviewDeferred"> of goal_criterion_review_deferred
+  | GoalCriterionReviewExecutionUnknown <json name="GoalCriterionReviewExecutionUnknown"> of goal_criterion_review_execution_unknown
+  | GoalCriterionReviewSuperseded <json name="GoalCriterionReviewSuperseded"> of goal_criterion_review_superseded
+  | GoalCriterionReviewViable <json name="GoalCriterionReviewViable"> of goal_criterion_review_viable
+  | GoalCriterionReviewNeedsRevision <json name="GoalCriterionReviewNeedsRevision"> of goal_criterion_review_needs_revision
+  | GoalCriterionReviewUnavailable <json name="GoalCriterionReviewUnavailable"> of goal_criterion_review_unavailable
+] <ocaml repr="classic">
 
 type goal = {
   goal_id <json name="goalId"> : string;

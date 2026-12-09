@@ -69,7 +69,7 @@ function gqlGoal(opts: {
   condition?: string
   procedure?: string
   criterionRevision?: string
-  criterionReview?: { state: string; reason: string | null; detail: string | null }
+  criterionReview?: { __typename: string; reason?: string | null; detail?: string | null; unchecked?: boolean }
   linkedTasks?: readonly {
     taskId: string
     title: string
@@ -96,7 +96,7 @@ function gqlGoal(opts: {
     lastReviewNote: null,
     createdAt: '2026-12-07T00:00:00Z',
     updatedAt: '2026-12-07T00:00:00Z',
-    criterionReview: opts.criterionReview ?? { state: 'UNCHECKED', reason: null, detail: null },
+    criterionReview: opts.criterionReview ?? { __typename: 'GoalCriterionReviewUnchecked', unchecked: true },
     verification: opts.verification ?? {
       __typename: 'GoalVerificationRecord',
       goalId: opts.id,
@@ -444,7 +444,7 @@ describe('workspaces/work', () => {
             condition: 'All Work & Knowledge tests pass',
             procedure: 'Run pnpm --dir dashboard test',
             criterionRevision: 'crev-7',
-            criterionReview: { state: 'VIABLE', reason: 'Testable and concrete', detail: null },
+            criterionReview: { __typename: 'GoalCriterionReviewViable', reason: 'Testable and concrete' },
             linkedTasks: [
               {
                 taskId: 'task-42',
@@ -2793,7 +2793,7 @@ describe('workspaces/work', () => {
               condition: 'All invariants green',
               procedure: 'Check evidence without layout collapse',
               criterionRevision: 'crev-501',
-              criterionReview: { state: 'VIABLE', reason: 'Testable', detail: null },
+              criterionReview: { __typename: 'GoalCriterionReviewViable', reason: 'Testable' },
             }),
           ],
         },
@@ -3669,7 +3669,7 @@ describe('workspaces/work', () => {
         condition: 'The tests pass',
         procedure: 'Run the tests',
         criterionRevision: 'crev-1',
-        criterionReview: { state: 'VIABLE', reason: 'Concrete', detail: null },
+        criterionReview: { __typename: 'GoalCriterionReviewViable', reason: 'Concrete' },
       })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -4030,7 +4030,7 @@ describe('workspaces/work', () => {
             condition: 'The tests pass',
             procedure: 'Run the tests',
             criterionRevision: 'crev-1',
-            criterionReview: { state: 'VIABLE', reason: 'Concrete', detail: null },
+            criterionReview: { __typename: 'GoalCriterionReviewViable', reason: 'Concrete' },
           }),
         ])
       }
@@ -4085,7 +4085,7 @@ describe('workspaces/work', () => {
               condition: 'All gates pass',
               procedure: 'Verify',
               criterionRevision: 'crev-1',
-              criterionReview: { state: 'VIABLE', reason: 'Clear', detail: null },
+              criterionReview: { __typename: 'GoalCriterionReviewViable', reason: 'Clear' },
             }),
           ])
         }

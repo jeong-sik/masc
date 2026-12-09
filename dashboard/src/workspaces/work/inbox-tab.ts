@@ -408,9 +408,37 @@ const inboxGoalConfirmationFragment = graphql`
     createdAt
     updatedAt
     criterionReview {
-      state
-      reason
-      detail
+      __typename
+      ... on GoalCriterionReviewViable {
+        reason
+      }
+      ... on GoalCriterionReviewNeedsRevision {
+        reason
+      }
+      ... on GoalCriterionReviewUnavailable {
+        detail
+      }
+      ... on GoalCriterionReviewExecutionUnknown {
+        detail
+      }
+      ... on GoalCriterionReviewPending {
+        detail
+      }
+      ... on GoalCriterionReviewDeferred {
+        detail
+      }
+      ... on GoalCriterionReviewUnchecked {
+        unchecked
+      }
+      ... on GoalCriterionReviewDispatching {
+        dispatching
+      }
+      ... on GoalCriterionReviewJudgmentPending {
+        judgmentPending
+      }
+      ... on GoalCriterionReviewSuperseded {
+        superseded
+      }
     }
     verification {
       __typename

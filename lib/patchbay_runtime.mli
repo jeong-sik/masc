@@ -108,6 +108,11 @@ val chain_task_created :
 (** [chain_task_created prev] is the task-creation hook {!install} puts in
     place of [prev]: it runs [prev], then routes the creation. *)
 
+val on_their_way_wake_ids : config_root:string -> string list
+(** The schedule ids of the wakes a saved pass is writing now, sorted. A wake
+    leaves the list once its schedule is written or refused; until then a
+    pass counts it as waiting. *)
+
 val forget_deleted_task : config:Workspace.config -> task_id:string -> unit
 (** A deleted Task's progress rows and the compared values and sent wakes of
     every cable for it leave the state (RFC §7.5). A failed write is shown

@@ -413,6 +413,13 @@ let unmark_on_their_way ~config_root ids =
           | Some marked -> Hashtbl.replace wakes_on_their_way key (marked - 1))
         ids)
 
+let on_their_way_wake_ids ~config_root =
+  Stdlib.Mutex.protect wakes_on_their_way_mutex (fun () ->
+      Hashtbl.fold
+        (fun (root, id) _ acc -> if String.equal root config_root then id :: acc else acc)
+        wakes_on_their_way [])
+  |> List.sort_uniq String.compare
+
 let on_their_way_now ~config_root =
   Stdlib.Mutex.protect wakes_on_their_way_mutex (fun () ->
       Hashtbl.fold
@@ -1591,7 +1598,12 @@ let run_saved_effects (work : unit -> unit) =
    the lock next counts them as waiting, and they leave the mark once their
    schedules are written or refused. Until the effects start, a protect
    here takes the mark away on any exit; from then on the effects do, when
-   they end. *)
+   they end.
+
+   The caller's cancellation is held off from taking the lock until the
+   effects are handed on. A cancel that landed after the save, in the rest
+   of the write or the lock's release, would drop the effects the saved
+   state already counts as sent. *)
 let run_pass ~(config : Workspace.config) ~config_root ~now ~emit
     (pass : unit -> (Patchbay_engine.dispatched_effect list * 'a, string) result)
     =
@@ -1602,15 +1614,16 @@ let run_pass ~(config : Workspace.config) ~config_root ~now ~emit
       if not !handed_on then unmark_on_their_way ~config_root !marked)
     (fun () ->
       match
-        with_durable_path_lock ~dir:config_root
-          ~path:(state_file_path ~config_root) (fun () ->
-            match pass () with
-            | Error _ as err -> err
-            | Ok (effects, extra) ->
-                let ids = scheduled_wake_ids effects in
-                mark_on_their_way ~config_root ids;
-                marked := ids;
-                Ok (effects, extra))
+        Eio.Cancel.protect (fun () ->
+            with_durable_path_lock ~dir:config_root
+              ~path:(state_file_path ~config_root) (fun () ->
+                match pass () with
+                | Error _ as err -> err
+                | Ok (effects, extra) ->
+                    let ids = scheduled_wake_ids effects in
+                    mark_on_their_way ~config_root ids;
+                    marked := ids;
+                    Ok (effects, extra)))
       with
       | Error _ as err -> err
       | Ok (effects, extra) ->

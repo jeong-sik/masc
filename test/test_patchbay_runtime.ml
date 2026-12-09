@@ -981,6 +981,54 @@ let test_an_unreadable_group_file_keeps_its_waiting_items () =
   Alcotest.(check (list string)) "it took the first item; the second waits"
     [ "ev-wait-2" ] (inbox ())
 
+(* §7.14: a pass that saved its state writes the schedules of the wakes the
+   state counts as sent, even when its caller is cancelled right after the
+   save. Here the caller's switch fails as soon as the state file appears,
+   while the pass is still running; the wake's schedule is still written and
+   no wake is left marked as on its way. *)
+let test_a_cancelled_caller_still_writes_its_saved_wakes () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "one-wake.toml")
+    "[patch]\nname = \"One Wake\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-now\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let state_path = Patchbay_runtime.state_file_path ~config_root in
+  Alcotest.(check bool) "no state before the pass" false (Sys.file_exists state_path);
+  let returned = ref false in
+  let cancelled_inside = ref false in
+  (match
+     Eio.Switch.run (fun caller ->
+         Eio.Fiber.fork ~sw:caller (fun () ->
+             let rec watch () =
+               if !returned then ()
+               else if Sys.file_exists state_path then (
+                 cancelled_inside := true;
+                 Eio.Switch.fail caller Exit)
+               else (
+                 Eio.Fiber.yield ();
+                 watch ())
+             in
+             watch ());
+         let result =
+           Patchbay_runtime.emit_trigger ~config ~now:1_700_000_800.0
+             (submitted ~event_id:"ev-cancel-1" ~subject_key:"task-7"
+                ~actor:"author-c")
+         in
+         returned := true;
+         result)
+   with
+   | Ok (_ : Patchbay_engine.dispatched_effect list) | Error (_ : string) -> ()
+   | exception Exit -> ());
+  Alcotest.(check bool) "the cancel landed while the pass was running" true
+    !cancelled_inside;
+  Alcotest.(check int) "the saved wake's schedule is written" 1
+    (schedule_count config);
+  Alcotest.(check (list string)) "no wake is left on its way" []
+    (Patchbay_runtime.on_their_way_wake_ids ~config_root)
+
 let test_corrupt_state_refused_without_overwrite () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   let state_path = Patchbay_runtime.state_file_path ~config_root in
@@ -2167,6 +2215,8 @@ let () =
             test_on_keeper_idle_drains_group_inbox
         ; Alcotest.test_case "an unreadable group file keeps its waiting items"
             `Quick test_an_unreadable_group_file_keeps_its_waiting_items
+        ; Alcotest.test_case "a cancelled caller still writes its saved wakes"
+            `Quick test_a_cancelled_caller_still_writes_its_saved_wakes
         ; Alcotest.test_case "corrupt patchbay-state.json refused without overwrite"
             `Quick test_corrupt_state_refused_without_overwrite
         ; Alcotest.test_case "concurrent Eio fibers serialize without deadlock"

@@ -17,8 +17,9 @@ let runtime_id = "standing_claude.sonnet"
    home shares the process's CLI home, so both land in one quota scope. *)
 let sibling_id = "standing_claude.haiku"
 
-(* A provider whose declared key is not in the environment. An HTTP provider's
-   model must be one the model catalogue knows, or loading leaves it out. *)
+(* A provider whose declared key is not in the environment. Loading leaves out
+   an HTTP runtime whose capabilities the model catalogue cannot name, so the
+   provider names the catalogue's row and a model that row has. *)
 let keyed_id = "standing_keyed.catalogued_haiku"
 let absent_key = "MASC_RUNTIME_STANDING_TEST_ABSENT_KEY"
 
@@ -47,6 +48,7 @@ let runtime_toml =
    [providers.standing_keyed]\n\
    protocol = \"messages-http\"\n\
    endpoint = \"https://api.anthropic.com\"\n\
+   catalog-provider = \"claude\"\n\
    \n\
    [providers.standing_keyed.credentials]\n\
    type = \"env\"\n\

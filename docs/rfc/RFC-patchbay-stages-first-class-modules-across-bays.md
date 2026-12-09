@@ -14,6 +14,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "keeper-group-is-
 - 기준 코드 좌표: 처음 초안은 `origin/main` `97525d0aa29` 에서 읽었다.
 - **2026-12-08 개정(§2.2, §7)**: 생산자가 없는 `Schedule`·`Connector`·`Artifact`·`Candle` 모듈과 ref kind 를 지우고, 사건이 들리는 주소 집합, Goal `out.executing`, 깨울 때 진척을 보는 Sample & Hold, 서버가 내는 패치 템플릿, Goal 판정 알림과 측정 사건을 정한다. 기준 좌표는 `origin/main` `b75b585eff3` 다.
 - **2026-12-09 개정(§7.8, §7.12, §7.14)**: [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2 의 깨움 판정을 Rocq 로 증명한다. 엔진은 그 추출본을 부른다. 앞 깨우기 표시는 Sample & Hold 항목마다 둔다. 기준 좌표는 `origin/main` `ce019b5dcdd` 다.
+- **2026-12-09 개정(§7.7)**: 모든 케이블은 Keeper 큐 하나로 간다. 케이블은 깨우는 때(`now`·`at_tick`·`carry`)만 고른다. 패치베이의 예약 깨움과 carry 영수증을 지운다. 기준 좌표는 `origin/main` `e6c0891024e` 다.
 - 독립 구현 코어: `lib/patchbay_stage/` (`masc.patchbay_stage`: `Patchbay_first_class`, `Patchbay_bay_layout`) 는 순수 OCaml 코어다. 형제 Native Stack `#57829` (`lib/patchbay/`, `dashboard/src/workspaces/lanes/patchbay-*`)와 파일이 겹치지 않는다. 두 쪽 모두 2026-12-08 에 `main` 에 병합됐다(`#57825`~`#57828`, `#57868`).
 
 ## 0. 요약
@@ -474,7 +475,7 @@ cursor:
   - Goal 원장 봉투는 Goal 생산자가 생기면 원장의 `event_id` 를 쓴다.
   - 검증 판정은 검증 id(`verification_id`)다. 판정은 그 검증을 기다리는 task 에만 받아서, 검증 하나에 판정이 하나다.
   - 턴이 끝난 사건은 그 턴의 ref(`<trace>#<n>`)다. 턴 기록이 같은 ref 로 이어진다.
-  - 패치베이는 턴이 첫 요청을 만들 때 ref 를 받는다. 그 전에 끝난 턴의 사건은 ref 대신 새로 뽑은 id 를 쓴다.
+  - 턴이 끝날 때 부르는 쪽이 그 턴의 ref 를 넘긴다. 첫 요청을 만들기 전에 끝난 턴은 ref 가 없어 새로 뽑은 id 를 쓴다(§7.7.6).
 - Add-on 사건은 id 를 자기 내용에서 만든다.
   - Add-on 동작 완료는 `pb-addon-act-<요청 id 의 digest>` 다. 같은 요청은 재시작 뒤에도 같은 id 다.
   - Add-on 출력 확정은 `pb-addon-out-<instance·sequence·output id 의 digest>` 다.
@@ -483,25 +484,198 @@ cursor:
   - Join 해제(`barrier-<patch>-<utility>-<n>`)와 턴 피드백 막힘(`stalled-<patch>-<cable>-<n>`)은 엔진 상태의 `next_seq` 로 번호를 매긴다.
 - 나머지 사건은 패치베이가 `pb-<부팅 nonce>-<prefix>-<n>` 을 뽑는다. nonce 는 부팅마다 새로 뽑는 16자리 hex 다. 재시작해도 같은 id 가 다시 나오지 않는다.
 
-### 7.7 carry 전달
+### 7.7 깨움 길 하나 — carry 는 깨우는 때다
 
-- `wake = "carry"` 케이블이 남긴 영수증은 대상 Keeper 의 다음 턴 문맥이 읽는다. carry 는 턴도 schedule 도 만들지 않는다.
-- Keeper 가 읽는 글은 일만 말한다. 어느 Task·Goal 에 무엇이 바뀌었는지, 누가 했는지다.
+사용자 결정(2026-12-09): 「carry 하고 wake 하고 뭐가 다른건지 이해가 잘 안됨 … wake 하나로 추상화되어야할듯」.
+
+- 모든 케이블은 같은 길로 Keeper 에게 간다. 그 길은 Keeper 의 사건 큐(`Keeper_event_queue`)다.
+- 케이블이 고르는 것은 깨우는 때 하나다. 바로(`now`), 다음 틱(`at_tick`), 깨우지 않고 다음 턴에 실림(`carry`)이다.
+- 패치베이의 carry 영수증 파일, 턴 첫 요청의 `--- Since your last turn ---` 칸, 영수증 소비 표시는 지운다.
+- 코드 좌표는 `origin/main` `e6c0891024e`(#58137 병합 뒤)에서 읽었다.
+
+#### 7.7.1 지금은 두 길이다
+
+- `now`·`at_tick`: 패치베이가 한 번 도는 예약(`masc.keeper_wake` schedule)을 만든다(`lib/patchbay_runtime.ml:598-663`, `:993-999`).
+  - 예약 실행기가 때가 된 예약을 Keeper 큐에 `Schedule_due` 행으로 넣는다(`lib/server/server_schedule_consumers.ml:644-701`).
+  - 그리고 Keeper 를 깨운다(`server_schedule_consumers.ml:188-247`, 깨우는 호출은 `:235`).
+- `carry`: 패치베이가 Keeper 마다 영수증 파일 `<config_root>/patchbay-carry/<Keeper>.json` 에 적는다(`lib/patchbay_runtime.ml:709-747`).
+  - 턴이 첫 요청을 만들 때 대기 영수증을 한 줄씩 싣는다(`:840-887`).
+  - 일을 하고 끝난 턴이 소비 표시를 한다(`:889-932`, `:1591-1608`).
+- Keeper 쪽에는 같은 세 때가 이미 있다. `Now | At_tick | Carry` 다(`lib/keeper/keeper_stimulus_wake_policy.mli:24-33`).
+  - 큐 행의 `urgency` 가 그 때를 저장한다. `Now` 는 `Immediate`, `At_tick` 은 `Normal`, `Carry` 는 `Low` 다(`lib/keeper/keeper_stimulus_wake_policy.ml:119-123`).
+  - 승인 판정은 이미 큐의 `Carry` 로 다음 턴에 실린다(`lib/keeper/keeper_task_outcome_wake.ml:30-35`, `:71-88`).
+- 그래서 패치베이 carry 는 큐의 `Carry` 와 같은 일을 파일 하나로 따로 한다.
+
+#### 7.7.2 길 고르기
+
+세 기준으로 견줬다. 재시작을 견디는가. 한 사건이 한 Keeper 에게 한 번 가는가. 새 저장소가 없는가.
+
+**(가) 한 번 도는 예약에 때를 싣는다.**
+
+- 예약 payload 는 `urgency`(`immediate`·`normal`·`low`)를 싣는다(`lib/schedule/schedule_supported_kinds.ml:35-58`, `server_schedule_consumers.ml:55-62`, `:682-687`).
+- 그러나 `low` 는 「깨우지 않음」이 아니다.
+  - 실행기는 `urgency` 와 상관없이 Keeper 를 깨운다(`server_schedule_consumers.ml:235`).
+  - 큐의 `Schedule_due` 행은 `urgency` 와 상관없이 예약 작업으로 턴을 연다(`lib/keeper/keeper_heartbeat_stimulus_intake.ml:223-224`, `lib/keeper/keeper_world_observation.ml:1892-1912`).
+  - 자발 활동이 꺼진 Keeper 도 그 턴은 연다(`keeper_world_observation.ml:1965-1966`, `:1983-1986`).
+- 예약 payload 의 `delivery`(`queue`·`receipt`, `schedule_supported_kinds.ml:60-91`)에 세 번째 값을 두는 길도 있다. 그래도 큐의 `Schedule_due` 행은 늘 턴을 연다. 결론은 같다.
+- carry 를 이 길로 보내려면 `masc.keeper_wake` 의 뜻을 바꿔야 한다. 사람과 Keeper 가 `masc_schedule_create` 로 만드는 예약도 같은 종류다.
+- 재시작은 견딘다(예약 원장). 새 저장소는 없다.
+- 한 번: 예약 id 충돌을 성공으로 읽는다(`lib/patchbay_runtime.ml:632`). 다만 main 의 예약 id 는 케이블 id 와 `due_at` 도 묶는다(`:590-596`). 다시 보낸 `now` 는 id 가 달라 충돌하지 않는다. 사건마다 한 번은 엔진 v3 가지(`feat/patchbay-engine-v3`)의 id(Keeper 와 사건 id)에서만 선다.
+- 고르지 않는다. carry 를 담지 못한다.
+
+**(나) 패치베이가 Keeper 큐에 바로 넣고 때를 고른다.** 이 길을 고른다.
+
+- 다른 생산자가 이미 이렇게 한다. 위임 답(`lib/keeper/keeper_delegate_completion_wake.ml:11-88`)과 승인 판정(`keeper_task_outcome_wake.ml:54-88`)이다.
+  - 큐에 먼저 적는다. 적기가 끝나야 성공이다(`keeper_delegate_completion_wake.ml:1-10`).
+  - 그다음 때에 따라 깨운다. `Now` 는 바로 깨운다. `At_tick` 은 그 Keeper 의 다음 틱 경계를 건다(`lib/keeper/keeper_keepalive_signal.ml:269-279`). `Carry` 는 아무것도 하지 않는다.
+  - 큐에 적기만 해서는 Keeper 를 깨우지 않는다. 화면 칸, 대기 목록, working-context 신호만 낸다(`lib/keeper/keeper_registry_event_queue.ml:17-25`).
+- 재시작: 큐 행은 파일에 남는다.
+  - `At_tick` 의 틱 경계는 메모리에만 있다. 재시작 뒤에는 남은 `Normal` 행이 다음 틱 경계에 깨운다(`lib/keeper/keeper_heartbeat_loop.ml:1040-1055`, `keeper_keepalive_signal.ml:245-253`).
+- 한 번:
+  - 행 id(`post_id`)는 봉투의 사건 id 에서 만든다. 큐는 Keeper 마다 따로라서, 한 Keeper 에게 간 같은 사건은 같은 id 다.
+  - 같은 id 의 대기 행이 있으면 큐가 다시 넣지 않는다(`lib/keeper_runtime/keeper_event_queue_state_core.ml:505-533`).
+  - 큐는 처리한 행을 기억하지 않는다. 그래서 `enqueue_stimulus_once_durable_result` 로 넣는다(`keeper_registry_event_queue.ml:562-581`). 반응 원장(reaction ledger)에 턴이 그 행을 받은 기록이 있으면 넣지 않는다. 운영자가 취소하거나 옮긴 행도 받은 것으로 센다(`lib/keeper/keeper_reaction_ledger.ml:1113-1122`).
+  - 원장을 읽는 범위는 `not_before` 로 줄인다. 패치베이는 라우팅 시각을 넘긴다. 넘기지 않으면 원장 전체를 읽고, 읽을 수 없는 줄 하나가 새 행을 모두 막는다(`lib/keeper/keeper_reaction_ledger.mli:352-372`).
+- 패스 안과 패스 사이:
+  - 한 번의 라우팅에서 같은 Keeper·같은 봉투로 가는 깨움은 하나로 합치고 가장 급한 때를 쓴다(`lib/patchbay/patchbay_engine.ml:240-294`, `:1104`).
+  - 패스를 건너면 같은 행이 다시 올 수 있다. 예: 나중 패스에서 그룹 inbox 항목을 꺼내 깨울 때다(`patchbay_engine.ml:1106` 부터). 그 Keeper 에게 같은 사건의 carry 행이 이미 있을 수 있다.
+  - 지금 큐는 같은 id 에 때가 다른 행을 거절한다(`keeper_event_queue_state_core.ml:527-532`). 거절은 타입 없는 오류 글이라(`keeper_registry_event_queue.ml:576-578`) 디스크 실패와 가를 수 없다.
+  - 그래서 새 종류는 Board 행처럼 사건으로 같음을 본다. 앞 행이 이기고, 때도 앞 행의 것이다(`lib/keeper_runtime/keeper_event_queue.mli:460-463` 의 `admission_identity_equal`). 큐는 「이미 있음」으로 답한다. 패치베이는 debug 로그만 남긴다. 엔진 v3 가지가 예약 id 충돌에 쓰는 규칙과 같다.
+- 새 저장소는 없다. 큐 payload 에 종류 하나를 더한다. 케이블 RFC §2 「기존 큐·원장 재사용 원칙」이 처음부터 이 길을 적었다.
+- 더 나아지는 것:
+  - `now` 가 예약 실행기의 다음 회전을 기다리지 않는다. 실행기는 기본 15초마다 돈다(`lib/config/env_config_runtime_services.ml:108`, `lib/server/server_bootstrap_maintenance.ml:648-662`).
+  - 예약 원장에 패치베이 행이 쌓이지 않는다. 지금 그 행의 actor id 는 케이블 id 를 담는다(`lib/patchbay_runtime.ml:608`).
+  - Keeper 가 예약 틀을 읽지 않는다(§7.7.3).
+- 치르는 값:
+  - 큐 payload 를 빠짐없이 가르는 match 가 lib 에 약 30 파일 있다(`rg -l "Task_outcome\b" lib` 가 31개). 새 종류는 그 자리마다 정한다. 빠진 자리는 컴파일러가 잡는다.
+  - Librarian 이 켜진 설치에서 운영자 Keeper 의 큐에 행이 들어가면 working-context pass 가 돈다(`lib/keeper/keeper_registry_event_queue.ml:17-20`, `lib/keeper/keeper_working_context_pass.ml:116-119`, `:240-247`). 입력이 바뀐 pass 는 Librarian 모델을 한 번 부른다(같은 파일 `:3-12`). carry 영수증 파일은 이 pass 를 부르지 않았다. 자주 울리는 carry 케이블은 그만큼 부른다. 구현 전에 하루 carry 수를 잰다.
+
+#### 7.7.3 Keeper 가 읽는 글
+
+- 새 행은 일 문장 하나를 싣는다. `keeper_note_sentence (envelope_note envelope)` 다(`lib/patchbay_runtime.ml:576-582`). 예약 깨움의 `message` 와 같다.
+  - 까닭: 큐와 Keeper 쪽 코드가 패치베이 사건 종류(`Patchbay_signal.trigger_fact`)를 따라 적지 않게 한다. 사건 종류는 아직 늘고 있다(§7.2). Board 행은 반대로 큐에 거울 타입을 둔다(`lib/keeper_runtime/keeper_event_queue.mli:37`, `:45`, `:80`).
+  - 대가: 문구를 고친 빌드에서도 이미 쌓인 행은 옛 문구로 보인다.
+- 문장은 일만 말한다. 어느 Task·Goal 에 무엇이 바뀌었는지, 누가 했는지다.
   - Task·Goal 참조가 있으면 그 이름을 쓴다. 예: `Task task-42 was submitted for verification by builder-a.`
-  - Task·Goal 이 바뀐 사건이 아니면 무슨 일이 있었는지 말하고, 할 일이 있는지 보라고 덧붙인다.
-  - 참조가 없으면 사건의 subject 를 문장 안에 그대로 쓴다. 예: `Add-on action lint finished for task-42. Check whether there is work for you.`
-- 케이블 id, 잭, 출발 모듈 주소, 패치, 사건 id, digest 는 Keeper 글에 넣지 않는다. Keeper 가 일하려고 패치베이 구조를 해석하지 않게 한다. 이 값은 영수증에 남는다. 원문도 넣지 않는다(§3 의 「원문 금지」).
-- 깨움 schedule 의 제목·글과 carry 줄은 같은 함수로 만든다. 한 사건을 깨움으로 받든 carry 로 받든 같은 문장을 읽는다.
-- 영수증은 출발 모듈과 사건 이름을 남긴다. 출발 잭은 이 둘에서 나온다. `out.all` 케이블은 잭 하나를 가리키지 않는다.
-- 자율 턴과 대화 턴 모두 첫 요청의 `patchbay_carry` 칸에 `--- Since your last turn ---` 제목과 문장을 싣는다. 대화 턴에서는 이 칸이 `direct_turn` 칸 바로 뒤에 온다.
-- 이어 쓰는 공식 클라이언트 세션에는 `patchbay_carry` 칸을 resume 마다 다시 보낸다. 영수증 둘이 같은 문장으로 읽힐 수 있다. 그래서 세션이 같은 글을 가졌어도 지금 대기 중인 영수증을 받았다는 뜻이 아니다.
-- 읽을 수 없는 영수증(예: 모르는 사건 이름)은 글에서 빼고 경고 로그를 남긴다. 그 영수증은 대기로 남는다.
-- 패치베이를 쓰지 않는 workspace 의 턴은 그대로 돈다. carry 파일을 읽지 못하거나 읽다 예외가 나면 경고 로그만 남기고, 턴은 carry 없이 돈다. 취소(`Eio.Cancel.Cancelled`)는 다시 던진다.
-- 영수증은 그것을 실은 턴이 `Turn_substantive` 로 끝날 때만 소비했다고 표시한다. 표시한 영수증은 다시 싣지 않는다.
-- `Turn_rested`·`Turn_deferred`·`Turn_failed` 로 끝나거나 결과가 없는 턴은 표시하지 않는다. 영수증은 대기로 남아 다음 턴에 다시 실린다.
-- 소비 표시는 턴이 끝날 때 그 턴 안에서 한다. 같은 Keeper 의 다음 턴은 표시가 끝난 뒤에 영수증을 읽는다.
-- 어느 영수증을 실었는지는 그 턴의 메모리에만 둔다. 재시작하면 표시하지 않은 영수증은 대기로 돌아가 다음 턴에 실린다.
-- 턴이 문맥을 만든 뒤 들어온 영수증은 그 턴이 표시하지 않는다.
+  - Task·Goal 이 바뀐 사건이 아니면 무슨 일이 있었는지 말하고, 할 일이 있는지 보라고 덧붙인다. 예: `Add-on action lint finished for task-42. Check whether there is work for you.`
+- 케이블 id, 잭, 출발 모듈 주소, 패치, 사건 id, digest, 행 id 는 Keeper 글에 넣지 않는다. Keeper 가 일하려고 패치베이 구조를 해석하지 않게 한다. 원문도 넣지 않는다(§3 의 「원문 금지」).
+- 세 때 모두 같은 문장을 읽는다.
+- 행이 같은지는 사건으로만 본다(§7.7.2). 문장과 때는 견주지 않는다. 문구를 고친 빌드가 같은 사건을 다시 넣어도 충돌하지 않는다.
+- 새 종류의 때는 케이블이 고른다. 입력 종류와 보낸 사람으로 고르는 표(`Keeper_heartbeat_laws.stimulus_wake_policy_of`)를 거치지 않는다.
+- 지금 `now`·`at_tick` 깨움은 예약 행으로 보인다.
+  - Keeper 는 `schedule_id`, `occurrence_id`, `payload_digest` 를 읽는다(`lib/keeper/keeper_unified_prompt_event_fields.ml:250-262`).
+  - `schedule_id` 를 `masc_schedule_get` 에 넘기라는 안내도 읽는다(`config/prompts/keeper.md:478-479`).
+  - 새 길에서는 문장만 읽는다.
+- 새 행은 턴마다 새로 오는 칸에 싣는다. 그 칸은 resume 마다 다시 보낸다(`Sent_every_resume`, `lib/keeper/keeper_context_layers.ml:280-284`).
+
+#### 7.7.4 세 턴 길
+
+- 자율 턴: 큐의 대기 행을 모두 후보로 읽는다(`keeper_event_queue_state_core.ml:139-147`).
+  - 한 턴은 `turn.admission_max_events` 개까지 받는다. 넘는 행은 버리지 않고 다음 턴으로 남긴다(`lib/config/env_config_keeper.ml:586-596`).
+  - `Normal` 과 `Low` 를 번갈아 먼저 받는다. `Low` 가 밀려 굶지 않는다(`lib/keeper_runtime/keeper_event_queue.ml:65-82`).
+- 공식 클라이언트: 자율 턴과 같은 칸을 보낸다.
+  - `Sent_every_resume` 칸은 세션이 가졌다고 치지 않는다. resume 마다 다시 보낸다(`lib/keeper/keeper_official_client_context_projection.ml:530-545`, `:712-722`).
+  - #58137 이 고친 틈은 둘이다. 공식 클라이언트 자율 턴이 영수증을 보내지 않고 소비하던 일, 그리고 resume 때 세션이 같은 글을 가졌다며 빼던 일이다.
+  - 큐 행은 그 턴의 칸으로 보낸다(시험 `test/test_keeper_official_client_host.ml:3338-3473`). 칸은 resume 마다 다시 보낸다. 큐 쪽에는 두 틈이 없다.
+- 대화 턴: 큐 행을 가져가지 않는다. 대화 턴의 관찰은 대기 사건을 비워 둔다(`keeper_world_observation.ml:1793-1813`).
+  - 도구를 부른 뒤의 라운드는 턴 도중 도착한 행을 미리 보여 준다(`lib/keeper/keeper_run_tools_hooks.ml:335-361`, `:820-821`; 공식 클라이언트는 `lib/keeper/keeper_official_client_host.ml:1778` 부터). 처리 표시는 하지 않는다.
+  - 그래서 대화 턴은 carry 행을 처리하지 않는다. 행은 다음 자율 턴을 기다린다. 승인 판정이 지금 그렇다.
+  - #58137 은 대화 턴에도 carry 줄을 싣고 소비한다. 이 RFC 뒤로는 그러지 않는다. 신호는 남지만, 사람과 대화하는 턴의 Keeper 는 그 줄을 보지 않는다.
+  - RFC-keeper-reaction-and-queue §4.2 의 「어느 까닭으로 열린 턴이든」은 큐를 읽는 턴을 뜻한다.
+- 도착 미리보기의 모드(`inbound_mode_of_stimulus`, `lib/keeper/keeper_arrived_stimuli.ml:18-55`):
+  - `now` 행은 `FollowUp` 이다. 지금 `Schedule_due` 와 같다.
+  - `at_tick`·`carry` 행은 `Coalesce` 다.
+  - `now` 를 `Steer` 로 두면 대화 턴에도 「이 턴을 빨리 끝내라」가 붙는다(`keeper_arrived_stimuli.ml:184`).
+  - `carry` 를 `FollowUp` 으로 두면 턴이 끝나자마자 다음 사이클이 열린다(`lib/keeper/keeper_heartbeat_loop.ml:975-994`). RFC-keeper-reaction-and-queue §5.5-4 를 어긴다.
+
+#### 7.7.5 처리와 남김
+
+큐의 규칙을 그대로 쓴다. 패치베이가 따로 정하지 않는다.
+
+- 끝난 턴(`Completed`)은 받은 행을 모두 처리 표시한다. Keeper 가 일을 했는지는 큐가 묻지 않는다(`keeper_heartbeat_loop.ml:773-783`).
+- 체크포인트(`Checkpointed`)는 일거리 행을 남긴다. 새 종류는 승인 판정처럼 `Preserve_and_rotate` 다(`keeper_heartbeat_loop.ml:724-735`, `:784-804`). 세션을 바꾸면 요청에만 있던 문맥을 잃을 수 있어서다.
+- 실패, 쉼, 넘김(rolled over), 입력 대기, 취소, 건너뜀은 아무것도 처리하지 않는다(`keeper_heartbeat_loop.ml:805-815`).
+- carry 행만으로는 턴을 열지 않는다. 주기 경계의 사이클은 carry 가 기다리면 턴을 연다(RFC-keeper-reaction-and-queue §4.2, §5.5-3·5).
+  - 기다림의 상한은 주기 하나와 턴 하나다. 주기 하나는 기본 최대 2시간이다(같은 RFC §4.2).
+  - 지금 코드는 이 예외를 승인 판정에만 둔다(`keeper_world_observation.ml:1914-1928`, `:1986`). 새 종류도 같은 판정에 넣는다.
+- 지금 패치베이 carry 와 다른 곳은 대화 턴뿐이다. 자율 턴의 `Turn_substantive` 는 끝난 턴(`Turn_completed`)이다(`lib/keeper/keeper_unified_turn.ml:1360-1362`). 체크포인트·넘김·입력 대기는 둘 다 남긴다.
+
+신호가 사라지는 곳(큐 쪽):
+
+- 대기 행이 4096 개면 큐가 넣기를 거절한다(`keeper_event_queue_state_core.ml:177`, `:466-467`). 패치베이는 거절을 엔진에 돌려준다. 엔진은 그 깨움을 「사라짐」으로 읽는다(§7.7.8).
+- 서버가 멈추는 중이면 큐가 넣기를 거절한다(`Stimulus_shutdown_reserved`, `keeper_registry_event_queue.ml:477-482`, `:571-580`).
+  - §7.8 은 라우팅이 만들고 아직 보내지 않은 효과를 저장한다고 적었다. 엔진 v3 가지는 저장하지 않기로 했다(그 가지의 §7.8). 저장하지 않으면 이 깨움은 사라진다. 예약 길에도 있던 틈이다.
+- 반응 원장에 읽을 수 없는 줄이 있고 그 행을 받은 기록도 없으면 넣기가 실패한다(`keeper_reaction_ledger.mli:352-372`). 한 번만 넣으려는 확인이 답을 못 내서다.
+- 큐 파일을 읽을 수 없으면 격리한다(`lib/keeper_runtime/keeper_event_queue_quarantine.mli:1-3`). 그 파일의 대기 행은 Keeper 에게 가지 않는다. 모든 입력 종류가 같다.
+- 운영자는 행을 취소하거나 다른 Keeper 로 옮길 수 있다(`keeper_registry_event_queue.ml:27-41`). 잃는 것이 아니라 운영자의 결정이다.
+
+#### 7.7.6 지우는 것
+
+`lib/patchbay_runtime.ml`:
+
+- 영수증: `carry_dir_path`·`carry_file_path`(`:57-66`), `carry_entry_matches`(`:665-674`), `read_carry_items`(`:678-696`), `save_carry_items`(`:698-707`), `persist_carry_receipt`(`:709-747`), `carry_field_string`·`carry_field_present`·`carry_assoc_set`(`:749-771`), `carry_ref`·`carry_refs`(`:773-794`), `carry_key`·`equal_carry_key`(`:796-802`), `carry_entry_key`(`:806-815`), `carry_line`(`:819-837`), `pending_carry`(`:840-866`), `carry_block_heading`(`:868`), `carry_consumed_by`(`:889-899`), `settle_carry`(`:901-932`).
+- 영수증만 쓰던 도우미: `json_assoc_opt`·`json_string_opt`·`json_list_opt`(`:72-85`), `payload_ref_to_yojson`(`:91-96`). 남겨 두면 쓰지 않는 값이라 빌드가 깨진다.
+- 턴 시작: `started_turn`(`:804`)과 `on_keeper_turn_started`(`:870-887`).
+  - `on_keeper_turn_finished` 의 소비 부분(`:1591-1608`)과 `~outcome` 인자도 지운다.
+  - `Turn_closed` 사건 id 로 쓰는 턴 ref(`:1572-1579`)는 부르는 쪽이 넘긴다.
+- 예약 깨움: `build_wake_payload_parts`(`:438-462`), `keeper_note_title`(`:572-574`, 예약 제목에만 쓰임), `build_wake_payload`(`:584-588`), `schedule_id_for_wake`(`:590-596`), `enqueue_keeper_wake`(`:598-663`).
+- `execute_effect` 의 `Wake_keeper` 세 갈래(`:993-1009`)는 큐에 넣는 함수 하나를 부르고 때만 넘긴다.
+- `lib/patchbay_runtime.mli` 의 설명과 선언: `:11-19`, `:46-50`, `:113-160`.
+
+부르는 곳(`git grep` 으로 센 것):
+
+- `on_keeper_turn_started`: `lib/keeper/keeper_turn.ml:771`, `lib/keeper/keeper_unified_turn.ml:635`.
+- `on_keeper_turn_finished`: `keeper_turn.ml:1341`, `keeper_unified_turn.ml:311`. 대화 턴의 배관(`keeper_turn.ml:389`, `:1329-1347`, `on_patchbay_turn_started`)도 지운다.
+- `Patchbay_carry` 칸: `lib/keeper/keeper_context_layers.ml:125`, `:169`, `:243`, `:251`, `:270-272`, `:284`, `keeper_context_layers.mli:78`, `lib/keeper/keeper_official_client_context_projection.ml:967`, `keeper_unified_turn.ml:650`.
+- 대화 턴 문맥의 carry 칸: `Keeper_direct_turn_context.prepare ~carry_text` 와 `carry` 칸(`lib/keeper/keeper_direct_turn_context.ml:8`, `:32`, `:47`, `:73-79`, `.mli:19`, `:25`, `:46`). 부르는 곳은 `keeper_turn.ml:778`, `:794` 다.
+- `Patchbay_signal.trigger_fact_of_string`(`lib/patchbay/patchbay_signal.ml:126`, `.mli:73`): lib·bin·test 에서 부르는 곳은 `carry_line`(`lib/patchbay_runtime.ml:824`) 하나다. 같이 지운다.
+- 시험:
+  - carry 영수증 시험: `test/test_patchbay_runtime.ml:121`, `:208`, `:276`, `:347`, `:711`, `:771`, `:937`, `:1005`, `:1037`, `:1073`, `:1181`, `:1223`, `test/test_patchbay_addon_act.ml:193`.
+  - carry 칸 시험: `test/test_keeper_context_layers.ml:129`, `:235-236`, `test/test_keeper_claude_code_runtime.ml:1320`, `:1517`, `test/test_keeper_wake_turn_context.ml:882`, `:905`, `:912`.
+  - `~carry_text` 를 넘기는 시험: `test/test_keeper_direct_goal_provider_wire.ml:57`, `:262`, `:340`, `:461`, `test/test_keeper_wake_turn_context.ml:805`, `:866`, `:897`, `:1730`.
+  - 예약 수로 깨움을 보는 시험은 컴파일되지만 돌면 깨진다(`test/test_patchbay_runtime.ml:181`, `:581`, `:837`, `:1174`). 「carry 는 예약을 만들지 않는다」 확인(`:408`, `:501`, `:712`, `:738`)은 늘 통과해 뜻을 잃는다. 둘 다 큐 행과 그 `urgency` 를 보게 고친다.
+
+#### 7.7.7 hard cut
+
+- 남은 `<config_root>/patchbay-carry/*.json` 은 읽지 않는다. 읽는 코드를 지우고, 옮기는 코드는 만들지 않는다.
+- 업그레이드 때 대기 중이던 영수증은 Keeper 에게 가지 않는다. changelog 에 Fresh state required 로 적는다. 운영자는 그 폴더를 지워도 된다.
+- 업그레이드 전에 만든 `patchbay-wake-*` 예약은 보통 예약이다. 때가 되면 예약 실행기가 한 번 전한다. 그 한 번은 예약 행으로 보인다. 지우는 코드는 만들지 않는다.
+
+#### 7.7.8 영향
+
+- 엔진 v3(E1, 가지 `feat/patchbay-engine-v3`): 보낸 깨움의 운명을 schedule 원장과 큐에서 읽는다(`Patchbay_wake_fate`, 그 가지의 §7.14). 새 길에서는 큐와 반응 원장에서 읽는다.
+  - 기다림: 막 보내는 중이거나 큐에 행이 있다.
+  - 가져감: 도는 턴의 batch 에 행이 있거나, 반응 원장에 턴이 받은 기록이 있다.
+  - 사라짐: 큐가 넣기를 거절했거나, 행도 기록도 없다.
+  - 엔진이 묻는 모양(`wake_fates : keeper_name -> event_id -> wake_fate`)은 그대로다. 런타임의 `read_wake_fates` 만 바뀐다.
+  - 운명은 행 id 로 찾는다. 같은 사건의 carry 행도 같은 id 라서 함께 보인다. 그 가지는 앞 깨움의 운명을 보고 다시 보낼지 거른다(그 가지 `lib/patchbay/patchbay_engine.ml:609-623`). 그 거름이 carry 행도 본다.
+  - `pending` 은 지금처럼 `now`·`at_tick` 만 켠다(§7.14 표).
+  - E1 이 먼저 병합되면 이 RFC 의 구현이 `read_wake_fates` 를 고친다. 구현이 먼저면 E1 이 큐를 읽는다.
+- 패치베이가 한 일을 적는 기록(통과 기록, passage record. 아직 PR 없음): 깨운 줄과 턴이 열린 줄만 적는다.
+  - 깨운 줄은 예약 id 와 `due_at` 대신 큐 행 id 와 깨우는 때(셋 중 하나)를 적는다.
+  - carry 를 남긴 줄과 가져간 줄은 없앤다. carry 행을 실은 턴도 턴이 열린 줄이 그 행을 적는다.
+- 랙의 깨움 고르기: 값 셋(`NOW`·`AT_TICK`·`CARRY`)과 TOML 값(`now`·`at_tick`·`carry`)은 그대로다(`dashboard/src/workspaces/lanes/patchbay-model.ts:17`, `:350-354`). 저장한 패치는 그대로 읽힌다.
+- 따라해보기 가이드(`docs/guides/patchbay-walkthrough.md`): main 은 carry 가 「아직 서버에 없다」고 적는다(`:35`). #58148 이 #58137 의 동작으로 고친다. 이 RFC 의 구현 PR 이 다시 고친다.
+  - `--- Since your last turn ---` 칸 대신 큐 행으로 실린다.
+  - 대화 턴에는 실리지 않는다.
+  - 처리 표시는 큐 규칙을 따른다.
+- 템플릿: `config/patch-templates/make-and-review.toml` 의 케이블은 `wake` 를 적지 않아 `now` 다. 바뀌지 않는다.
+- 깨움 판정 증명(§7.14): 판정표의 `carry` 줄은 그대로다. carry 는 턴을 열지 않으므로 `pending` 을 켜지 않는다.
+- 전역 반응 스위치(`reactive.enabled`, `lib/config/env_config_keeper.ml:56-63`): 지금 예약 깨움은 예약 작업이라 이 스위치를 보지 않는다. 새 길의 `now`·`at_tick` 행은 반응 입력이라 스위치가 꺼지면 턴을 열지 않는다(`keeper_world_observation.ml:2023`). Keeper 마다의 반응 플래그는 늘 켜져 있다(`lib/keeper/keeper_lifecycle_gate_env.ml:25-29`).
+
+#### 7.7.9 지키는 것
+
+- Keeper 는 패치베이 구조를 몰라도 된다(§7.7.3).
+- 패치베이 없이도 masc 는 돈다. 큐에 종류가 하나 늘 뿐이다. 패치베이를 쓰지 않는 workspace 에는 그 행이 생기지 않는다.
+- 처음부터 허용 목록이나 필수 키를 두지 않는다.
+- 옛 데이터를 읽는 코드를 만들지 않는다(§7.7.7).
+
+#### 7.7.10 확인하지 못한 것과 남는 것
+
+- 반응 원장이 턴이 받은 기록을 얼마나 오래 두는지 확인하지 못했다. 기록이 없어진 뒤 같은 사건이 다시 오면 한 번 더 간다.
+- 공식 클라이언트 자율 턴에 큐 행이 실리는 것은 코드와 시험(`test/test_keeper_official_client_host.ml:3338-3473`)으로 읽었다. 실제 턴으로 보지는 않았다.
+- 도착 미리보기 글은 모든 행이 「이 턴이 끝나면 자기 턴을 연다」고 말한다(`keeper_arrived_stimuli.ml:193-196`). `Coalesce` 행에는 맞지 않는다. 승인·Board 행도 지금 같다. 이 RFC 범위 밖이다.
+- 새 payload 종류와 칸의 이름은 구현 PR 에서 정한다.
 
 ### 7.8 엔진 상태 v3
 
@@ -515,12 +689,12 @@ cursor:
   - 라우팅이 만들고 아직 보내지 않은 효과. cursor 와 같은 쓰기로 저장하고, 보낸 뒤 지운다. 그래서 cursor 를 옮긴 뒤 죽어도 깨우기를 잃지 않는다.
 - 지우는 칸: `turn_feedback_digests`.
 - v2 파일은 읽지 않고 오류로 거절한다(hard cut). changelog 에 Fresh state required 로 적는다.
-- v2 와 같이 버리는 것: 대기 중인 `group_inboxes` 와 반쯤 찬 `join_arrivals` 도 사라진다. carry 영수증 파일(`<config_root>/patchbay-carry/`)도 끊는다. 영수증에 소비 표시가 생기므로 빈 상태에서 시작한다.
+- v2 와 같이 버리는 것: 대기 중인 `group_inboxes` 와 반쯤 찬 `join_arrivals` 도 사라진다. carry 영수증 파일(`<config_root>/patchbay-carry/`)은 §7.7 뒤로 읽지 않는다.
 - validate-stores 가 `patchbay-state.json` 을 검사하기 시작한다. 지금은 보지 않는다(`bin/deployment_preflight_helper.ml` `validate_stores`).
 - v2 파일을 둔 채 새 빌드를 띄우면 이렇게 보인다.
   - 서버는 뜬다. 사건마다 `patchbay_runtime: <label> emit_trigger failed` 경고가 남고, 케이블은 울리지 않는다(`lib/patchbay_runtime.ml:878-883`).
   - 랙에는 `Query.patchbay.stateError` 로 보인다.
-  - `<config_root>/patchbay-state.json` 과 `<config_root>/patchbay-carry/` 를 지우면 빈 v3 상태에서 시작한다.
+  - `<config_root>/patchbay-state.json` 을 지우면 빈 v3 상태에서 시작한다.
 
 ### 7.9 서버가 내는 패치 템플릿
 
@@ -572,7 +746,7 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 |---|---|
 | G | 판정 알림 삭제(§7.10-2) → `pending_notifications` 삭제 → 단계 행 정리와 `goal_criterion_reviewed` → `measured` 행(§7.11) |
 | A | Goals 탭: 측정·증거 링크·확인한 사람 → 측정 이력 → 검증 실행 Node 와 목록 |
-| P | 생산자 목록(§7.2) → 주소 집합(§2.2) → 사건 id·그룹 `all_idle`(§7.6) → 깨움 판정 증명과 추출본(§7.14) → 엔진 상태 v3·진척·§6.2(§7.5, §7.8) → Goal 원장 생산자(§7.3) → Board·도구 `called` 생산자 → carry 전달(§7.7) → 대시보드 프리셋·따라해보기 정리와 잭 삭제(§7.4) |
+| P | 생산자 목록(§7.2) → 주소 집합(§2.2) → 사건 id·그룹 `all_idle`(§7.6) → 깨움 판정 증명과 추출본(§7.14) → 엔진 상태 v3·진척·§6.2(§7.5, §7.8) → Goal 원장 생산자(§7.3) → Board·도구 `called` 생산자 → 깨움 길 하나(§7.7) → 대시보드 프리셋·따라해보기 정리와 잭 삭제(§7.4) |
 | B·C | 템플릿을 서버로(§7.9), 대시보드 프리셋의 가짜 통과 이력 삭제 |
 
 - P 의 진척 층은 진척을 커밋한 호출에서 바로 넣는다(§7.5). 원장을 따라잡아 진척을 얻지 않는다.
@@ -614,7 +788,7 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 - 합침(`Coalesce`)은 새 깨우기를 보내지 않고 막힘도 알리지 않는다. 저장 값도 그대로 둔다(케이블 RFC §6.2-2).
 - 전하면 저장 값을 이번 비교 값으로 바꾸고 알림 표시를 지운다. 막고 알리면 알림 표시를 켠다. 나머지는 저장 칸을 그대로 둔다.
 - `pending` 은 턴 있는 대상에 `now`·`at_tick` 으로 전할 때만 켠다. 판정은 `pending` 을 끄지 않는다.
-- carry 는 턴을 만들지 않는다. 봉투는 다음 턴 문맥에 실린다(§7.7). 그래서 carry 는 `pending` 을 켜지 않는다. 런타임은 엔진 스택의 carry 층(E4)이 맞춘다. #58061 이 넣은 깨우기 길도 그 층이 지운다.
+- carry 는 턴을 열지 않는다. 봉투는 깨움 없이 Keeper 큐에 들어가 다음 턴이 읽는다(§7.7). 그래서 carry 는 `pending` 을 켜지 않는다.
 - 진척(§7.5)은 `(Keeper, 종류, ref id)` 의 마지막 내용과 견준다. 처음 보는 내용과 바뀐 내용은 센다. 마지막 내용과 같으면 세지 않는다.
 - 턴 없는 대상은 `wake` 를 보지 않는다. 엔진이 Add-on·Fusion 으로 가는 케이블의 `wake` 를 쓰지 않기 때문이다. 그래서 케이블 RFC §6.2-2 의 carry 규칙은 턴 있는 대상에만 해당한다.
 
@@ -665,6 +839,6 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
   - 늦게 지우면 이미 턴을 시작한 Keeper 가 합친 도착을 읽지 못한다.
 - 아무 턴에서나 지우므로 막힘 알림이 이를 수 있다. 진척 없는 다른 턴(예: 채팅 턴)이 먼저 돌 때다. 그러면 원래 깨우기(예: `at_tick`)가 돌기 전이라도, 같은 값이 다시 오면 `out.stalled` 가 한 번 울린다.
   - 이 알림은 「지난 전달 뒤로 양쪽 다 새것이 없다」는 뜻으로는 맞다. 다만 「한 바퀴 빈 고리 뒤」보다 이를 수 있다. 원래 깨우기는 예정대로 한 번 간다.
-  - 깨우기를 실은 턴을 정확히 찾으려면 schedule 에 케이블 id 를 실어야 한다. 그 schedule 이 취소되거나 큐에서 빠지면 케이블이 영원히 멈춘다. 이른 알림이 그보다 덜 해롭다.
+  - 깨우기를 실은 턴을 정확히 찾으려면 큐 행에 케이블 id 를 실어야 한다. 그 행이 취소되거나 큐에서 빠지면 케이블이 영원히 멈춘다. 이른 알림이 그보다 덜 해롭다.
   - 모델에서는 `Turn_started` 뒤의 `Block_announce` 라서 정리가 그대로 성립한다.
 - 진척을 넣을 때는 `(Keeper, 종류, ref id)` 의 마지막 내용 digest 와 견준다. 그 결과를 `progress_of` 에 넣어 셀지 정한다.

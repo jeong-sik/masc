@@ -10,7 +10,7 @@
  * - POST /api/v1/setup/accounts/verify { provider_account_id, model } checks
  *   an account; DELETE /api/v1/setup/accounts/key/<ref> removes a key.
  *
- * The host's provider keys are an Admin's, in Settings → 제공자.
+ * The host's provider keys are an Admin's, in Settings → Providers & Models.
  */
 
 import { html } from '../../lib/html'
@@ -26,23 +26,16 @@ import {
 } from '../../core'
 import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
-import { checkDeadlineMs, checkPath, readChecked, type Checked } from '../runtime/account-check'
-import { addPath, keyAddRefusalNeedsRefresh, readKeyAddAnswer, type Sent } from '../runtime/account-key-add'
-import { keyConnectableRows, personConnectRows, PersonConnectList } from '../runtime/person-connect'
-import type { MultiAccountProviderAccount } from '../runtime/types'
+import { checkDeadlineMs, checkPath, readChecked, type Checked } from './account-check'
+import { addPath, keyAddRefusalNeedsRefresh, readKeyAddAnswer, type Sent } from './account-key-add'
+import { keyConnectableRows, personConnectRows, PersonConnectList } from './person-connect'
 import { LoginPanel } from '../provider-credentials/login-panel'
 import { useProviderLogin } from '../provider-credentials/login-flow'
 import { PersonalKeyForm, type PersonalKeyFormValue } from './personal-key-form'
 import { loadProviderAccounts, useProviderAccountsRead } from './provider-accounts-read'
+import { ProviderAccountList } from './provider-account-list'
 
 type Busy = 'save-key' | `verify:${string}` | `remove:${string}`
-
-function accountStatusLabel(acc: MultiAccountProviderAccount): string {
-  if (acc.removal) return `removal:${acc.removal}`
-  if (acc.replacement) return `replacement:${acc.replacement}`
-  if (acc.key) return `${acc.kind ?? 'key'} (${acc.key})`
-  return acc.status ?? (acc.kind === 'login' ? 'login' : acc.verified ? 'verified' : 'active')
-}
 
 export function ProviderAccountsTab(): ReactElement {
   const session = authSession.value
@@ -256,7 +249,7 @@ export function ProviderAccountsTab(): ReactElement {
         <header className="ap-card-head">
           <div>
             <h2 className="ap-card-title">내 제공자 계정 (${accounts.length})</h2>
-            <p className="ap-card-sub">내 Keeper 턴이 쓰는 구독과 API 키예요. 호스트 제공자 키는 Settings → 제공자에서 관리자가 관리해요.</p>
+            <p className="ap-card-sub">내 Keeper 턴이 쓰는 구독과 API 키예요. 호스트 제공자 키는 관리자가 Settings → Providers & Models 에서 관리해요.</p>
           </div>
           <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             <button
@@ -301,29 +294,12 @@ export function ProviderAccountsTab(): ReactElement {
                 ? '연결된 개인 제공자 계정이 없어요. 위 목록에서 구독을 연결해요.'
                 : '연결된 개인 제공자 계정이 없어요.'}</div>`)
           : html`
-              <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-                ${accounts.map((acc, i) => {
-                  const pid = acc.integration_id ?? acc.provider ?? acc.provider_account_id ?? acc.id ?? `acct-${i}`
-                  const ref = acc.provider_account_id ?? acc.account_ref ?? acc.id ?? pid
-                  return html`
-                    <div key=${ref} style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', flexWrap: 'wrap' }}>
-                      <div>
-                        <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${acc.display_name ?? acc.label ?? pid}</div>
-                        <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                          ${ref} · ${accountStatusLabel(acc)}
-                        </div>
-                      </div>
-                      <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-                        <button type="button" className="btn-ghost" onClick=${() => void verify(pid, acc.provider_account_id ?? acc.account_ref)}>검증</button>
-                        <button type="button" className="btn-ghost" onClick=${() => void login.start(pid)}>Re-auth</button>
-                        ${acc.kind !== 'login' && html`
-                          <button type="button" className="btn-ghost" onClick=${() => void removeKey(ref)} style=${{ color: 'var(--err-fg)' }}>제거</button>
-                        `}
-                      </div>
-                    </div>
-                  `
-                })}
-              </div>
+              <${ProviderAccountList}
+                accounts=${accounts}
+                onVerify=${(integrationId: string, ref: string | undefined) => void verify(integrationId, ref)}
+                onLogin=${(integrationId: string) => void login.start(integrationId)}
+                onRemove=${(ref: string) => void removeKey(ref)}
+              />
             `}
       </section>
     </div>

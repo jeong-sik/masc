@@ -963,9 +963,9 @@ export function formatPersonalTurnFailure(
 ): string {
   switch (failure) {
     case 'not_signed_in':
-      return '이 런타임의 공급자 계정이 로그인되어 있지 않습니다. Runtime → Quotas에서 다시 로그인하세요.'
+      return '이 런타임의 공급자 계정이 로그인되어 있지 않습니다. Account → 제공자 계정에서 다시 로그인하세요.'
     case 'key_refused':
-      return '공급자가 이 런타임의 API 키를 거부했습니다. Runtime → Quotas에서 키를 교체하세요.'
+      return '공급자가 이 런타임의 API 키를 거부했습니다. Account → 제공자 계정에서 키를 교체하세요.'
     case 'no_quota':
       return '이 런타임 계정의 남은 할당량이 없습니다. 할당량이 복구된 뒤 다시 시도하세요.'
     case 'silent':
@@ -1036,15 +1036,15 @@ export function formatPersonalKeeperError(
     case 'unknown_conversation':
       return '해당 대화를 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.'
     case 'unknown_account':
-      return '런타임에 연결된 공급자 계정을 찾을 수 없습니다. Runtime → Quotas를 확인하세요.'
+      return '런타임에 연결된 공급자 계정을 찾을 수 없습니다. Account → 제공자 계정을 확인하세요.'
     case 'not_signed_in':
-      return '이 런타임의 공급자 계정이 로그인되어 있지 않습니다. Runtime → Quotas에서 연결하세요.'
+      return '이 런타임의 공급자 계정이 로그인되어 있지 않습니다. Account → 제공자 계정에서 연결하세요.'
     case 'key_missing':
-      return '이 런타임의 API 키가 서버에 없습니다. Runtime → Quotas에서 키를 등록하세요.'
+      return '이 런타임의 API 키가 서버에 없습니다. Account → 제공자 계정에서 키를 등록하세요.'
     case 'key_unreadable':
-      return '서버가 이 런타임의 API 키를 읽을 수 없습니다. Runtime → Quotas에서 키를 교체하세요.'
+      return '서버가 이 런타임의 API 키를 읽을 수 없습니다. Account → 제공자 계정에서 키를 교체하세요.'
     case 'key_refused':
-      return '공급자가 이 런타임의 API 키를 거부했습니다. Runtime → Quotas에서 키를 교체하세요.'
+      return '공급자가 이 런타임의 API 키를 거부했습니다. Account → 제공자 계정에서 키를 교체하세요.'
     case 'no_quota':
       return '이 런타임 계정의 남은 할당량이 없습니다.'
     case 'silent':

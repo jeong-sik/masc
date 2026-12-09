@@ -1,9 +1,11 @@
 /**
- * Settings → 제공자: the host's provider keys and CLI logins, which every
- * Keeper lane on this server may use. Admin only.
+ * Settings → Providers & Models: the host's provider keys and CLI logins,
+ * which every Keeper lane on this server may use. Admin only: any other
+ * session sees nothing here.
  *
  * - Reads GET /api/v1/setup/inventory (shared with Quotas and Keepers through
- *   one cache key).
+ *   one cache key), again when the observer stream names the inventory or
+ *   config, and after a reconnect or resync.
  * - A key goes to POST /api/v1/setup/credential with the runtime.toml
  *   source_revision read from GET /api/v1/runtime/config/raw: a save without
  *   that revision is refused here, never sent with a made-up one.
@@ -31,18 +33,16 @@ import { loadSetupInventory, readSetupInventory } from '../runtime/setup-invento
 import type { SetupAccountEmail, SetupIntegration } from '../runtime/types'
 import { LoginPanel } from '../provider-credentials/login-panel'
 import { useProviderLogin } from '../provider-credentials/login-flow'
+import { useStreamRefresh } from '../provider-credentials/stream-refresh'
+import { HostKeyForm, type HostKeyFormValue } from './host-key-form'
 
 const RAW_CONFIG_PATH = '/api/v1/runtime/config/raw'
+const WATCHED_TOPICS: ReadonlySet<string> = new Set(['setup_inventory', 'config', 'dataset_invalidation'])
 
 /** The account line under a provider: its login email and the plan labels
  *  the client reports, or why the login file was not read. */
 export function accountLine(row: SetupAccountEmail | undefined): string | null {
   return formatAccountEmailEntry(row)
-}
-
-interface KeyForm {
-  readonly providerId: string
-  readonly secret: string
 }
 
 interface SourceRevision {
@@ -55,12 +55,18 @@ function revisionOf(value: { readonly source_revision?: string }): string | null
   return revision.length > 0 ? revision : null
 }
 
-export function HostProvidersPanel({ onNavigate }: { readonly onNavigate: (path: string) => void }): ReactElement {
+export interface HostProvidersPanelProps {
+  readonly onNavigate: (path: string) => void
+  /** A saved key changed runtime.toml: the surface around reads it again. */
+  readonly onSaved: () => void
+}
+
+export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelProps): ReactElement | null {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const inventoryObs = readSetupInventory()
   const sourceGeneration = runtimeTomlSourceGeneration.value
-  const [keyForm, setKeyForm] = useState<KeyForm | null>(null)
+  const [keyForm, setKeyForm] = useState<HostKeyFormValue | null>(null)
   const [sourceRevision, setSourceRevision] = useState<SourceRevision | null>(null)
   const [saving, setSaving] = useState(false)
   const [banner, setBanner] = useState<string | null>(null)
@@ -110,6 +116,8 @@ export function HostProvidersPanel({ onNavigate }: { readonly onNavigate: (path:
     if (canAccessAdmin(authSession.peek())) reloadSourceRevision()
   }, [sourceGeneration])
 
+  useStreamRefresh(WATCHED_TOPICS, () => void loadSetupInventory('sse'))
+
   const login = useProviderLogin({
     scope: 'host',
     allowed: canAccessAdmin,
@@ -153,6 +161,7 @@ export function HostProvidersPanel({ onNavigate }: { readonly onNavigate: (path:
       if (res.outcomeUncertain) {
         void loadSetupInventory('manual')
         reloadSourceRevision()
+        onSaved()
       }
       return
     }
@@ -160,7 +169,10 @@ export function HostProvidersPanel({ onNavigate }: { readonly onNavigate: (path:
     setKeyForm(null)
     void loadSetupInventory('manual')
     reloadSourceRevision()
+    onSaved()
   }
+
+  if (!canAccessAdmin(session)) return null
 
   const integrations: readonly SetupIntegration[] =
     inventoryObs.kind === 'value' && Array.isArray(inventoryObs.data.integrations) ? inventoryObs.data.integrations : []
@@ -171,7 +183,6 @@ export function HostProvidersPanel({ onNavigate }: { readonly onNavigate: (path:
   )
   const enabledCount = integrations.filter((i) => i.enabled !== false).length
   const anyBusy = saving || login.busy !== null
-  const inputStyle = { padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }
 
   return html`
     <section className="wka-card" data-testid="host-provider-inventory-section" aria-label="호스트 제공자" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
@@ -192,55 +203,16 @@ export function HostProvidersPanel({ onNavigate }: { readonly onNavigate: (path:
       ${banner !== null && html`<div role="alert" className="ap-error">${banner}</div>`}
 
       ${keyForm !== null && html`
-        <form className="wka-card" data-testid="host-key-form" onSubmit=${saveKey} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--line-2)' }}>
-          <div className="wka-h">
-            <h3>제공자 API 키 등록 / 갱신 (호스트)</h3>
-            <button type="button" className="btn-ghost" onClick=${() => setKeyForm(null)}>닫기</button>
-          </div>
-          <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--sp-2)' }}>
-            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-              <span>제공자</span>
-              <input
-                type="text"
-                value=${keyForm.providerId}
-                onInput=${(e: SyntheticEvent) => {
-                  const val = (e.target as HTMLInputElement).value
-                  setKeyForm((prev) => (prev ? { ...prev, providerId: val } : prev))
-                }}
-                style=${inputStyle}
-                required
-              />
-            </label>
-            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-              <span>API 키 / 시크릿</span>
-              <input
-                type="password"
-                autoComplete="off"
-                placeholder="sk-..."
-                value=${keyForm.secret}
-                onInput=${(e: SyntheticEvent) => {
-                  const val = (e.target as HTMLInputElement).value
-                  setKeyForm((prev) => (prev ? { ...prev, secret: val } : prev))
-                }}
-                style=${inputStyle}
-                required
-              />
-            </label>
-          </div>
-          <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-            <button type="submit" className="btn-primary" disabled=${saving}>
-              ${saving ? '저장 중…' : '저장'}
-            </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick=${() => void login.start(keyForm.providerId)}
-              disabled=${anyBusy}
-            >
-              CLI OAuth 로그인 시작
-            </button>
-          </div>
-        </form>
+        <${HostKeyForm}
+          value=${keyForm}
+          saving=${saving}
+          loginDisabled=${anyBusy}
+          onProvider=${(providerId: string) => setKeyForm((prev) => (prev ? { ...prev, providerId } : prev))}
+          onSecret=${(secret: string) => setKeyForm((prev) => (prev ? { ...prev, secret } : prev))}
+          onClose=${() => setKeyForm(null)}
+          onSubmit=${saveKey}
+          onLogin=${(providerId: string) => void login.start(providerId)}
+        />
       `}
 
       ${login.receipt !== null && html`

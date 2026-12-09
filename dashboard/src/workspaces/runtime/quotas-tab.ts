@@ -12,7 +12,7 @@
  *   Admin reads (operator-accounts-read.ts). Any other session sees one line
  *   in their place.
  * - Keys and CLI logins are not managed here: a member's own in Account →
- *   제공자 계정, the host's in Settings → 제공자 (credentialsPath).
+ *   제공자 계정, the host's in Settings → Providers & Models (credentialsPath).
  */
 
 import { html } from '../../lib/html'
@@ -84,7 +84,6 @@ import { QuotasOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import {
   decodeKeeperCostsPayload,
-  decodeMultiAccountIntegrations,
   formatCreditBalance,
   formatResetCountdown,
   formatUnixTime,
@@ -106,7 +105,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { ROUTE } from '../../routes/paths'
-import { INTEGRATIONS_KEY } from '../account/provider-accounts-read'
+import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
 
 const HISTORY_SERIES: readonly UPlotSeriesSpec[] = [
   { label: '평균 사용률 (%)', colorToken: '--info-fg', width: 2, fillAlpha: 0.14, unit: '%' },
@@ -371,14 +370,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           reason,
         },
       ),
-      resourceCache.fetch<MultiAccountIntegrationsResponse>(
-        INTEGRATIONS_KEY,
-        (signal) => apiGet<MultiAccountIntegrationsResponse>('/api/v1/auth/integrations', {
-          signal,
-          decode: decodeMultiAccountIntegrations,
-        }),
-        { ttlMs: 30_000, topics: ['provider_accounts', 'config'], reason },
-      ),
+      loadIntegrations(reason),
     ]
 
     if (canAccessAdmin(curSession)) {

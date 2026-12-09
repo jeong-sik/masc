@@ -2,7 +2,7 @@
  * One CLI OAuth login at a time, for one credential scope.
  *
  * The personal scope (Account → 제공자 계정) streams
- * /api/v1/setup/accounts/login*, the host scope (Settings → 제공자) streams
+ * /api/v1/setup/accounts/login*, the host scope (Settings → Providers & Models) streams
  * /api/v1/setup/host-accounts/login*. The stream opens the provider's page
  * once, shows its device code, and takes the text or Enter key the CLI asks
  * for. A sign-out, an account switch or a lost permission ends the stream
@@ -24,21 +24,16 @@ import {
   type SetupLoginScope,
 } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
-
-export interface LoginReceipt {
-  readonly loginId: string
-  readonly integrationId: string
-  readonly status: string
-  readonly accountRef: string | null
-  readonly authentication: string | null
-  readonly message?: string
-  readonly authUrl: string | null
-  readonly deviceCode: string | null
-  readonly inputReady: boolean
-  readonly outputTail: string
-  readonly streaming: boolean
-  readonly popupBlocked: boolean
-}
+import {
+  receiptCompleted,
+  receiptFailed,
+  receiptOutput,
+  receiptRead,
+  receiptScreen,
+  receiptStarted,
+  startingReceipt,
+  type LoginReceipt,
+} from './login-receipt'
 
 /** The busy marks a login sets: one while its stream runs, one while the
  *  CLI's answer is sent. */
@@ -65,22 +60,6 @@ export interface ProviderLoginOptions {
   readonly onClearFailure: () => void
   /** A completed login: the surface reads its accounts again. */
   readonly onComplete: (integrationId: string, accountRef: string | null) => void
-}
-
-function startingReceipt(integrationId: string): LoginReceipt {
-  return {
-    loginId: '',
-    integrationId,
-    status: 'starting',
-    accountRef: null,
-    authentication: null,
-    authUrl: null,
-    deviceCode: null,
-    inputReady: false,
-    outputTail: '',
-    streaming: true,
-    popupBlocked: false,
-  }
 }
 
 export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
@@ -152,26 +131,15 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
       callbacks: {
         onStarted: (started) => {
           if (!isActive()) return
-          setReceipt((cur) => {
-            const base = cur ?? startingReceipt(integrationId)
-            return {
-              ...base,
-              loginId: started.loginId || base.loginId,
-              integrationId: started.integrationId || integrationId,
-              status: started.status,
-              accountRef: started.accountRef ?? base.accountRef,
-              authentication: started.authentication ?? base.authentication,
-              streaming: true,
-            }
-          })
+          setReceipt((cur) => receiptStarted(cur, started, integrationId))
         },
         onOutput: (_stream, text) => {
           if (!isActive()) return
-          setReceipt((cur) => (cur ? { ...cur, outputTail: `${cur.outputTail}${text}`.slice(-2000) } : cur))
+          setReceipt((cur) => (cur ? receiptOutput(cur, text) : cur))
         },
         onScreen: (text) => {
           if (!isActive()) return
-          setReceipt((cur) => (cur ? { ...cur, outputTail: text.slice(-2000) } : cur))
+          setReceipt((cur) => (cur ? receiptScreen(cur, text) : cur))
         },
         onAuthUrl: (url) => {
           if (!isActive()) return
@@ -200,19 +168,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
         onComplete: (done) => {
           if (!isActive()) return
           cancelReceiptRead()
-          setReceipt((cur) => {
-            const base = cur ?? startingReceipt(integrationId)
-            return {
-              ...base,
-              loginId: done.loginId || base.loginId,
-              integrationId: done.integrationId || integrationId,
-              status: 'complete',
-              accountRef: done.accountRef ?? base.accountRef,
-              authentication: done.authentication ?? base.authentication,
-              inputReady: false,
-              streaming: false,
-            }
-          })
+          setReceipt((cur) => receiptCompleted(cur, done, integrationId))
           optionsRef.current.onClearFailure()
           pushShellToast(`${integrationId} CLI OAuth 로그인이 완료되었습니다.`, 'success')
           optionsRef.current.onComplete(integrationId, done.accountRef ?? null)
@@ -220,23 +176,15 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
         onError: (message, failed) => {
           if (!isActive()) return
           if (failed) cancelReceiptRead()
-          setReceipt((cur) => (cur
-            ? {
-                ...cur,
-                loginId: failed?.loginId || cur.loginId,
-                status: failed?.status ?? (cur.loginId ? cur.status : 'failed'),
-                accountRef: failed?.accountRef ?? cur.accountRef,
-                message,
-                inputReady: false,
-                streaming: false,
-              }
-            : null))
+          setReceipt((cur) => (cur ? receiptFailed(cur, message, failed) : null))
           optionsRef.current.onFailure(`${failed ? 'CLI OAuth 로그인 실패' : 'CLI OAuth 스트림 오류'}: ${message}`)
         },
       },
     })
 
-    if (isActive()) {
+    // A cancel or a close aborts this stream but leaves it the current one:
+    // its busy mark goes too. A newer login owns the stream and its mark.
+    if (mountedRef.current && isEpochCurrent(startEpoch) && streamRef.current === ctrl) {
       setBusy((cur) => (cur === mark ? null : cur))
       setReceipt((cur) => (cur ? { ...cur, streaming: false } : cur))
     }
@@ -302,15 +250,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
       return
     }
     const payload = res.value
-    setReceipt((cur) => {
-      if (!cur || cur.loginId !== loginId) return cur
-      return {
-        ...cur,
-        status: typeof payload.status === 'string' ? payload.status : cur.status,
-        accountRef: typeof payload.account_ref === 'string' ? payload.account_ref : cur.accountRef,
-        authentication: typeof payload.authentication === 'string' ? payload.authentication : cur.authentication,
-      }
-    })
+    setReceipt((cur) => receiptRead(cur, loginId, payload))
   }
 
   const dismiss = () => {

@@ -71,8 +71,9 @@ A token with `read_state` calls the tools that need only `read_state`, such as
 
 1. Sign in at `/` on the account server. The browser goes on to the
    dashboard at `/dashboard#account`.
-2. Connect a subscription in **Runtime → Quotas**. The endpoint has no tool
-   for this step: the login of a CLI needs the browser.
+2. Connect a subscription in **Account → 제공자 계정**
+   (`/dashboard#/account/providers`). The endpoint has no tool for this
+   step: the login of a CLI needs the browser.
 3. In **Account → Tokens** (`/dashboard#/account/pats`), pick the
    **MCP Full** scope preset and press **Issue Token**. The token carries
    this scope, which every tool needs:

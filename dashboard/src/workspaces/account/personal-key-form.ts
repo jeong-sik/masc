@@ -5,7 +5,7 @@
 
 import { html } from '../../lib/html'
 import type { ReactElement, SyntheticEvent } from 'react'
-import type { PersonConnectRow } from '../runtime/person-connect'
+import type { PersonConnectRow } from './person-connect'
 
 export interface PersonalKeyFormValue {
   readonly providerId: string

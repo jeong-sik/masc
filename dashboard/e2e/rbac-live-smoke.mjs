@@ -666,7 +666,7 @@ async function runPlaywrightChecks() {
         )
 
         await audit.assertClean('playwright.su_worker')
-        recordPass('playwright.su_worker', `requests=${audit.seen.length} locked=settings+wiki_write+lanes+exact+provider_inv`)
+        recordPass('playwright.su_worker', `requests=${audit.seen.length} locked=settings+wiki_write+lanes+exact unread=setup_inventory`)
       } finally {
         await context.close()
       }

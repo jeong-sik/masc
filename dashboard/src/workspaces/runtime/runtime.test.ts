@@ -3806,7 +3806,7 @@ describe('workspaces/runtime', () => {
     expect(geminiGroupEl.style.overflow).not.toBe('hidden')
 
     // Expanding gemini_acct reveals individual runtimes, local time, 예상 tag, and the link to where
-    // an Admin manages the host's keys (Settings → 제공자): Quotas no longer holds a key form.
+    // an Admin manages the host's keys (Settings → Providers & Models): Quotas no longer holds a key form.
     const geminiBtn = geminiGroupEl.querySelector('button[aria-expanded]') as HTMLButtonElement
     geminiBtn.click()
     await flushUi(10)
@@ -3860,6 +3860,26 @@ describe('workspaces/runtime', () => {
     expect(panel.textContent).toContain('일시 중지 6/8 (3개 계정)')
     expect(panel.textContent).not.toContain('가용')
     expect(panel.querySelector('[data-testid="paused-group-gemini_acct"]')).toBeNull()
+
+    // A member manages their own keys and logins in Account → 제공자 계정, not in Settings.
+    render(null, { container })
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    onNavigate.mockClear()
+    render(
+      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    const memberGroup = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLElement>('[data-testid="paused-group-gemini_acct"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    memberGroup.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click()
+    await flushUi(10)
+    const memberBody = container.querySelector('[data-testid="paused-group-body-gemini_acct"]')!
+    ;[...memberBody.querySelectorAll('button')].find((b) => b.textContent?.trim() === '자격 증명 관리')!.click()
+    expect(onNavigate).toHaveBeenCalledWith('/account/providers')
   })
 
   it('names each standing in the runtime summary, default-collapses non-payment paused panel, and ticks shared 30s clock', async () => {
@@ -4395,7 +4415,7 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="runtime-quotas-tab"]')).not.toBeNull()
     })
-    // The inventory and its decode alert are Settings → 제공자 now
+    // The inventory and its decode alert are Settings → Providers & Models now
     // (host-providers-panel.test.ts); Quotas renders no inventory section.
     expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
     expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
@@ -4514,7 +4534,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    // Setup inventory integrations: [null] is host-providers-panel.test.ts now (Settings → 제공자).
+    // Setup inventory integrations: [null] is host-providers-panel.test.ts now (Settings → Providers & Models).
     // Lane-addons instances: [null] and browser clients: [null] surface decode errors without crashing
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
@@ -4658,7 +4678,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
     expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
 
-    // The Admin's own accounts are in Account → 제공자 계정, the host's in Settings → 제공자.
+    // The Admin's own accounts are in Account → 제공자 계정, the host's in Settings → Providers & Models.
     render(null, { container })
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
@@ -4666,7 +4686,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     render(null, { container })
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).not.toBeNull()
       expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull()
@@ -4700,7 +4720,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     render(null, { container })
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)

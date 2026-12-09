@@ -2,8 +2,8 @@
 // through the account, with one tool to call, and records a Runtime of the
 // person when the model answered and called it
 // (lib/server/server_setup_account_login.ml, `verify`). A Keeper of the
-// person runs only on such a Runtime. Runtime → Quotas sends the check
-// (quotas-tab.ts) and reads its answer here.
+// person runs only on such a Runtime. Account → 제공자 계정 sends the check
+// (provider-accounts-tab.ts) and reads its answer here.
 
 import { isRecord } from '../../lib/type-guards'
 

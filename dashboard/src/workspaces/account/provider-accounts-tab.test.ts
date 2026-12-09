@@ -320,7 +320,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     })
   })
 
-  it('hides remove on login accounts and keeps it on key accounts', async () => {
+  it('offers Re-auth only on login accounts and remove only on key accounts', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'acc-r5',
       email: 'ops@example.com',
@@ -346,8 +346,49 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       expect(container.textContent).toContain('pa-login')
       expect(container.textContent).toContain('pa-key')
     })
-    const removeBtns = buttons(container).filter((b) => b.textContent?.trim() === '제거')
-    expect(removeBtns).toHaveLength(1)
+    const rowOf = (ref: string) => [...container.querySelectorAll('[data-testid="provider-account-row"]')]
+      .find((row) => row.textContent?.includes(ref))!
+    const labels = (ref: string) => buttons(rowOf(ref)).map((b) => b.textContent?.trim())
+    expect(labels('pa-login')).toEqual(['검증', 'Re-auth'])
+    expect(labels('pa-key')).toEqual(['검증', '제거'])
+  })
+
+  it('sends no check without a model: a provider that lists none asks for one, and a finished login is not checked', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-nomodel' })
+    const verifyBodies: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/accounts/verify') {
+        verifyBodies.push(JSON.parse(String(init?.body)))
+        return jsonResponse({})
+      }
+      if (url === '/api/v1/setup/accounts/login?auth_hints=1' && init?.method === 'POST') {
+        const receipt = { login_id: 'nomodel-1', integration_id: 'codex', account_ref: 'pa-new' }
+        return new Response(
+          `event: started\ndata: ${JSON.stringify({ ...receipt, status: 'running' })}\n\n`
+            + `event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', authentication: 'verified' })}\n\n`,
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        )
+      }
+      if (url.includes('/api/v1/auth/provider-accounts')) {
+        return jsonResponse({ provider_accounts: [{ provider_account_id: 'pa-old', integration_id: 'codex', kind: 'login' }] })
+      }
+      if (url.includes('/api/v1/auth/integrations')) {
+        // Every binding of the provider is withheld: the server lists no model.
+        return jsonResponse({ integrations: [{ integration_id: 'codex', display_name: 'Codex', connect: ['login'], models: [] }] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${ProviderAccountsTab} />`, { container })
+    await vi.waitFor(() => expect(container.textContent).toContain('pa-old'))
+    buttons(container).find((b) => b.textContent?.trim() === '검증')!.click()
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('검증할 모델명이 필요합니다'))
+
+    buttons(container).find((b) => b.textContent?.trim() === 'Re-auth')!.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('complete'))
+    await flushUi(50)
+    expect(verifyBodies).toEqual([])
   })
 
   it('surfaces HTTP 200 verification failure/unavailable/malformed payloads as errors instead of green success toast', async () => {
@@ -486,7 +527,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
-    // The personal tab holds no host inventory: that is Settings → 제공자.
+    // The personal tab holds no host inventory: that is Settings → Providers & Models.
     expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
   })

@@ -665,7 +665,7 @@ candidates = ["safe.model"]
     document.body.appendChild(quota)
     try {
       render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-      render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container: quota })
+      render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container: quota })
       await vi.waitFor(() => expect(reads).toContain(originalRevision))
       await vi.waitFor(() => expect(container.querySelector('[data-testid="lane-config-toggle"]')).not.toBeNull())
       container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')!.click()
@@ -1006,7 +1006,7 @@ candidates = ["safe.model"]
       }
       if (url === '/api/v1/auth/provider-accounts') {
         return jsonResponse({
-          provider_accounts: [{ provider_account_id: 'acct-ref-77', integration_id: 'codex_subscription', display_name: 'Codex Personal' }],
+          provider_accounts: [{ provider_account_id: 'acct-ref-77', integration_id: 'codex_subscription', display_name: 'Codex Personal', kind: 'login' }],
         })
       }
       if (url === '/api/v1/auth/integrations') {
@@ -1064,7 +1064,7 @@ candidates = ["safe.model"]
 
     // 1) Host CLI OAuth (Admin): routes through /api/v1/setup/host-accounts/login* and skips /api/v1/setup/accounts/verify
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-123' })
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await flushUi(50)
 
     const hostSection = container.querySelector('[data-testid="host-provider-inventory-section"]')!
@@ -1270,7 +1270,7 @@ candidates = ["safe.model"]
     }) as typeof fetch
 
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     const button = (label: string) =>
       [...container.querySelectorAll('button')].find((node) => node.textContent?.trim() === label)
     const panel = () => container.querySelector('[data-testid="setup-login-panel"]')?.textContent
@@ -1330,7 +1330,7 @@ candidates = ["safe.model"]
     }) as typeof fetch
 
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     const panel = () => container.querySelector('[data-testid="setup-login-panel"]')
     let loginButton!: HTMLButtonElement
     await vi.waitFor(() => {

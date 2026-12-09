@@ -3,12 +3,13 @@
 // (lib/server/server_person_integrations.mli, `answer`): each provider of
 // runtime.toml the person may use, how it is connected (`login` through its
 // official client, `key` with an API key), and whether the server refuses its
-// calls. The Quotas tab lists them under the person's connected accounts, so a
-// person with no account yet sees what to connect instead of an empty list.
+// calls. Account → 제공자 계정 lists them above the person's connected
+// accounts, so a person with no account yet sees what to connect instead of an
+// empty list.
 
 import { html } from '../../lib/html'
 import type { ReactElement } from 'react'
-import type { MultiAccountIntegration } from './types'
+import type { MultiAccountIntegration } from '../runtime/types'
 
 export type ConnectWay = 'login' | 'key'
 

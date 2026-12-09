@@ -8,7 +8,8 @@ import { html } from '../../lib/html'
 import { useState, type ReactElement, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { RefreshButton } from '../../components/primitives'
-import type { LoginReceipt, ProviderLogin } from './login-flow'
+import type { ProviderLogin } from './login-flow'
+import type { LoginReceipt } from './login-receipt'
 
 export interface LoginPanelProps {
   readonly login: ProviderLogin
@@ -20,7 +21,9 @@ export interface LoginPanelProps {
 }
 
 export function LoginPanel({ login, receipt, onFailure, onVerify }: LoginPanelProps): ReactElement {
-  const [copiedDeviceCode, setCopiedDeviceCode] = useState(false)
+  // The code copied last, by login: a new login's code shows as not copied.
+  const [copiedCode, setCopiedCode] = useState<string | null>(null)
+  const codeKey = `${receipt.loginId}:${receipt.deviceCode ?? ''}`
   const inputBusy = login.busy === 'login-input'
   return html`
     <section
@@ -69,12 +72,12 @@ export function LoginPanel({ login, receipt, onFailure, onVerify }: LoginPanelPr
               className="btn-ghost"
               onClick=${() => {
                 void copyToClipboard(receipt.deviceCode ?? '').then((copied) => {
-                  if (copied) setCopiedDeviceCode(true)
+                  if (copied) setCopiedCode(codeKey)
                   else onFailure('클립보드 복사에 실패했습니다. 코드를 직접 선택해 복사하세요.')
                 })
               }}
             >
-              ${copiedDeviceCode ? '복사됨 ✓' : '코드 복사'}
+              ${copiedCode === codeKey ? '복사됨 ✓' : '코드 복사'}
             </button>
           `}
           ${receipt.popupBlocked && html`

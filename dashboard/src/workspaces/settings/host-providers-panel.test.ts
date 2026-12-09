@@ -9,6 +9,7 @@ import {
   resetObserverStateForTests,
   resourceCache,
 } from '../../core'
+import * as observer from '../../core/observer'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { HostProvidersPanel } from './host-providers-panel'
 
@@ -25,7 +26,7 @@ async function flushUi(ms = 25): Promise<void> {
 
 const buttons = (root: ParentNode) => [...root.querySelectorAll<HTMLButtonElement>('button')]
 
-describe('Settings → 제공자 (HostProvidersPanel)', () => {
+describe('Settings → Providers & Models (HostProvidersPanel)', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
 
@@ -70,7 +71,7 @@ describe('Settings → 제공자 (HostProvidersPanel)', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(hostInventoryRead).toBe(true)
       expect(hostRawConfigRead).toBe(true)
@@ -129,7 +130,7 @@ describe('Settings → 제공자 (HostProvidersPanel)', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(inventoryLoaded).toBe(true))
     const hostOAuthBtn = await vi.waitFor(() => {
       const btn = container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-openai"]')
@@ -153,7 +154,7 @@ describe('Settings → 제공자 (HostProvidersPanel)', () => {
     }) as typeof fetch
 
     // integrations is not an array
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('제공자 자격 증명 조회 실패')
       expect(container.textContent).toContain('integrations')
@@ -163,7 +164,7 @@ describe('Settings → 제공자 (HostProvidersPanel)', () => {
     render(null, { container })
     resourceCache.clearAll()
     integrations = [null]
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const alert = container.querySelector('[role="alert"]')
       expect(alert?.textContent).toContain('제공자 자격 증명 조회 실패')
@@ -195,7 +196,7 @@ describe('Settings → 제공자 (HostProvidersPanel)', () => {
       role: 'admin',
       csrfToken: 'csrf-rt',
     })
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(true)
       expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(true)
@@ -216,10 +217,126 @@ describe('Settings → 제공자 (HostProvidersPanel)', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
     })
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} />`, { container })
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await flushUi(50)
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
     expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).toBeNull()
+    // Nothing of the host panel shows, not even its key button.
+    expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
+    expect(buttons(container).some((b) => b.textContent?.includes('API 키 등록'))).toBe(false)
+  })
+
+  it('tells the surface around it after a host key save, so Settings reads runtime.toml again', async () => {
+    const credentialBodies: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/credential' && init?.method === 'POST') {
+        credentialBodies.push(JSON.parse(String(init.body)))
+        return jsonResponse({ ok: true })
+      }
+      if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-save-1' })
+      if (url.startsWith('/api/v1/setup/inventory')) {
+        return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', enabled: true }], account_emails: [] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    const onSaved = vi.fn()
+
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${onSaved} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull())
+    await flushUi()
+    buttons(container).find((b) => b.textContent?.trim() === 'API 키')!.click()
+    await flushUi()
+    const form = container.querySelector<HTMLFormElement>('[data-testid="host-key-form"]')!
+    const secret = form.querySelector<HTMLInputElement>('input[type="password"]')!
+    secret.value = 'sk-host-new'
+    secret.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi()
+    form.requestSubmit()
+
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledOnce())
+    expect(credentialBodies).toEqual([{ provider_id: 'openai', secret: 'sk-host-new', source_revision: 'rev-save-1' }])
+    expect(container.querySelector('[data-testid="host-key-form"]')).toBeNull()
+  })
+
+  it('reads the inventory again when the observer stream names it, and not for other topics', async () => {
+    const listeners: Array<(frame: observer.ObserverFrame) => void> = []
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.push(listener)
+      return () => {
+        const at = listeners.indexOf(listener)
+        if (at >= 0) listeners.splice(at, 1)
+      }
+    })
+    let inventoryReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/setup/inventory')) {
+        inventoryReads += 1
+        return jsonResponse({
+          integrations: [{ id: 'openai', display_name: 'OpenAI', enabled: inventoryReads === 1 }],
+          account_emails: [],
+        })
+      }
+      if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-sse-1' })
+      return jsonResponse({})
+    }) as typeof fetch
+    const emit = (event: string) => {
+      resourceCache.invalidateTopics([event])
+      for (const listener of [...listeners]) listener({ id: null, event, data: {}, raw: '' })
+    }
+
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
+    const section = () => container.querySelector('[data-testid="host-provider-inventory-section"]')?.textContent ?? ''
+    await vi.waitFor(() => expect(section()).toContain('활성 1'))
+    expect(listeners.length).toBeGreaterThan(0)
+
+    emit('keeper_turn')
+    await flushUi(600)
+    expect(inventoryReads).toBe(1)
+
+    emit('setup_inventory')
+    await vi.waitFor(() => expect(section()).toContain('활성 0'), { timeout: 2000 })
+    expect(inventoryReads).toBe(2)
+  })
+
+  it('frees the key form\'s login button once a running login is cancelled', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/host-accounts/login?auth_hints=1' && init?.method === 'POST') {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(
+              `event: started\ndata: ${JSON.stringify({ login_id: 'host-cancel-1', integration_id: 'openai', status: 'running' })}\n\n`,
+            ))
+            init.signal?.addEventListener('abort', () => controller.close(), { once: true })
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url === '/api/v1/setup/host-accounts/login/host-cancel-1/cancel') return jsonResponse({ accepted: true }, 202)
+      if (url.startsWith('/api/v1/setup/inventory')) {
+        return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', enabled: true }], account_emails: [] })
+      }
+      if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-cancel-1' })
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull())
+    buttons(container).find((b) => b.textContent?.trim() === '+ API 키 등록')!.click()
+    await flushUi()
+    const formLogin = () => buttons(container.querySelector('[data-testid="host-key-form"]')!)
+      .find((b) => b.textContent?.trim() === 'CLI OAuth 로그인 시작')!
+    expect(formLogin().disabled).toBe(false)
+
+    container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-openai"]')!.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('host-cancel-1'))
+    expect(formLogin().disabled).toBe(true)
+
+    buttons(container).find((b) => b.textContent?.trim() === '로그인 취소')!.click()
+    await vi.waitFor(() => expect(formLogin().disabled).toBe(false))
+    expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('cancelled')
   })
 })

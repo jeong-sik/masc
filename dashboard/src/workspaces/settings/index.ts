@@ -955,7 +955,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       <section className="set-card-b set-inspector" aria-label="속성 인스펙터">
         ${(activeCategory?.id === 'general' && !effectiveSearchQuery) && html`<${AppearancePanel} />`}
         ${(target === 'runtime' && activeCategory?.id === 'providers' && !effectiveSearchQuery) && html`
-          <${HostProvidersPanel} onNavigate=${props.onNavigate} />
+          <${HostProvidersPanel} onNavigate=${props.onNavigate} onSaved=${() => void loadSchema('manual')} />
         `}
         ${(target === 'runtime' && activeCategory?.id === 'voice' && !effectiveSearchQuery) && html`
           <nav className="flex flex-wrap gap-2" aria-label="연동 설정">

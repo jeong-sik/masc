@@ -1237,6 +1237,9 @@ let test_mcp_names_keeper_member_and_canonicalization () =
          (mcp_is_error dup_msg && mcp_has_text dup_msg "duplicate argument");
        (* Multi-account MCP memory resources. *)
        let read_res headers uri = call headers (jsonrpc_resource_read uri) in
+       (* DIAGNOSTIC (temporary) *)
+       Printf.eprintf "[diag-own-memory] %s\n%!"
+         (Yojson.Safe.to_string (read_res member_session ("masc://keepers/" ^ member_keeper ^ "/memory")));
        check (option int) "member reads own memory" None
          (mcp_error_code (read_res member_session ("masc://keepers/" ^ member_keeper ^ "/memory")));
        check (option int) "member reads own memory health" None
@@ -1814,6 +1817,8 @@ let test_operator_confirm_mcp_and_http_auth () =
                   ; "payload", `Assoc [ "message", `String "via-mcp" ]
                   ]))
        in
+       (* DIAGNOSTIC (temporary) *)
+       Printf.eprintf "[diag-mcp-stage] %s\n%!" (Yojson.Safe.to_string mcp_staged);
        check bool "MCP stage succeeds" false (mcp_is_error mcp_staged);
        let mcp_tok =
          Yojson.Safe.Util.(mcp_tool_payload mcp_staged |> member "confirm_token" |> to_string)

@@ -4412,6 +4412,58 @@ let test_patchbay_keeper_group_mutations () =
     "second delete returns KeeperGroupNotFound" "KeeperGroupNotFound"
     (gql_string (gql_member "__typename" missing))
 
+(* 16b. RFC keeper-group-is-a-config-file-that-names-its-goals D4: saving a
+        group refuses a goal id the Goal store does not hold. A refused save
+        leaves the stored group as it was, so the rack never shows the
+        unknown id as one of the group's goals (#58025). *)
+let test_patchbay_save_keeper_group_refuses_unknown_goal () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let known = measurement_goal config ~id:"goal-known" ~condition:"Ship it" in
+  let save_group_mut =
+    {|mutation SaveGroup($id: String!, $name: String!, $description: String!,
+                         $instructions: String!, $goals: [String!]!) {
+        saveKeeperGroup(id: $id, name: $name, description: $description,
+                        instructions: $instructions, goals: $goals) {
+          __typename
+          ... on SaveKeeperGroupSuccess { group { id goals } }
+          ... on KeeperGroupValidationFailure { reason }
+        }
+      }|}
+  in
+  let save goals =
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc
+          [ ("id", `String "builders")
+          ; ("name", `String "Builders")
+          ; ("description", `String "")
+          ; ("instructions", `String "")
+          ; ("goals", `List (List.map (fun g -> `String g) goals))
+          ])
+      save_group_mut
+    |> gql_member "data" |> gql_member "saveKeeperGroup"
+  in
+  let accepted = save [ known.id ] in
+  Alcotest.(check string)
+    "a goal the store holds is accepted" "SaveKeeperGroupSuccess"
+    (gql_string (gql_member "__typename" accepted));
+  let refused = save [ known.id; "goal-does-not-exist" ] in
+  Alcotest.(check string)
+    "a goal id the store does not hold is refused"
+    "KeeperGroupValidationFailure"
+    (gql_string (gql_member "__typename" refused));
+  let stored_goals =
+    exec_ok ~config ~caller:admin "{ patchbay { groups { id goals } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "groups"
+    |> gql_list
+    |> List.find (fun g -> gql_string (gql_member "id" g) = "builders")
+    |> gql_member "goals" |> gql_list |> List.map gql_string
+  in
+  Alcotest.(check (list string))
+    "the refused save leaves the stored goals unchanged" [ known.id ]
+    stored_goals
+
 (* 17. Patchbay field_permissions, RBAC narrowing, and GET mutation rejection. *)
 let test_patchbay_rbac_and_get_mutation_rejection () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -5491,6 +5543,8 @@ let () =
             `Quick test_patchbay_cross_patch_cycle_enforcement
         ; test_case "saveKeeperGroup and deleteKeeperGroup CanAdmin and GroupHasMembers"
             `Quick test_patchbay_keeper_group_mutations
+        ; test_case "saveKeeperGroup refuses a goal id the Goal store does not hold"
+            `Quick test_patchbay_save_keeper_group_refuses_unknown_goal
         ; test_case "patchbay field_permissions, RBAC narrowing, GET mutation rejection"
             `Quick test_patchbay_rbac_and_get_mutation_rejection
         ; test_case "cable lastSubjectKey/lastFiredAt, configuredKeeperNames, setKeeperGroup"

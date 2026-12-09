@@ -138,13 +138,21 @@ let decode_line text =
   | exception Yojson.Json_error message -> Error (Not_json message)
 ;;
 
+(* A history file is decoded in the chunks the turn log uses
+   ({!Private_jsonl_scan.decode_rows}): decoded on the reading fiber, a whole
+   file held the main domain for up to two seconds after the read
+   (#57923). *)
 let numbered_lines ~rows ~rows_end ~end_offset =
   let complete =
     match List.rev (String.split_on_char '\n' rows) with
     | [] -> []
     | _after_last_newline :: reversed -> List.rev reversed
   in
-  let decoded = List.mapi (fun index text -> index + 1, decode_line text) complete in
+  let decoded =
+    Private_jsonl_scan.decode_rows
+      ~decode:(fun number text -> number, decode_line text)
+      (List.mapi (fun index text -> index + 1, text) complete)
+  in
   if rows_end < end_offset
   then decoded @ [ List.length complete + 1, Error Incomplete_line ]
   else decoded

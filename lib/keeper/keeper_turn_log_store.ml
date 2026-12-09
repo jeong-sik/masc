@@ -69,14 +69,19 @@ let scanned ~at row = { at; past = at + String.length row + 1; row; line = decod
    at most. *)
 let scan_window_rows = 256
 
+(* A row carries a whole turn's inputs or its outcome. Decoded on the
+   reading fiber, a window of them held the main domain for up to two
+   seconds after each read (#57923), so the scan decodes them
+   ({!Private_jsonl_scan.fold_decoded}). Decoding a row reads the row, and
+   a task id it carries is checked against a shared compiled pattern, whose
+   rejection counter and log line are safe across domains. *)
 let fold path ~init ~f =
-  Private_jsonl_scan.fold path ~rows_per_read:scan_window_rows ~init ~f:(fun acc ~at row ->
-    f acc (scanned ~at row))
+  Private_jsonl_scan.fold_decoded path ~rows_per_read:scan_window_rows ~decode:scanned ~init ~f
 ;;
 
 let fold_from path ~from ~init ~f =
-  Private_jsonl_scan.fold_from path ~from ~rows_per_read:scan_window_rows ~init
-    ~f:(fun acc ~at row -> f acc (scanned ~at row))
+  Private_jsonl_scan.fold_from_decoded path ~from ~rows_per_read:scan_window_rows
+    ~decode:scanned ~init ~f
 ;;
 
 type turn_seen =

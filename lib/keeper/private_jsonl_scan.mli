@@ -56,3 +56,44 @@ val fold_from
   -> init:'acc
   -> f:('acc -> at:int -> string -> ('acc, 'stop) step)
   -> (('acc, 'stop) folded, from_error) result
+
+(** {2 Decoding rows}
+
+    A reader whose rows cost CPU to decode hands the scan a [decode] for one
+    row and folds what it returns. The scan decodes the rows in chunks: a
+    chunk of at most {!inline_chunk_bytes} where the scan runs, a larger one
+    in one job of the CPU pool ({!Domain_pool_ref.submit_cpu_or_inline}), so
+    a fiber of the main domain waits instead of holding its domain. The
+    first chunk is {!inline_chunk_bytes}; each next one doubles, up to
+    {!max_chunk_bytes}. A chunk is decoded whole, so [f] stopping inside it
+    wastes at most that chunk. [decode] may run on another domain: it must
+    not use Eio or domain-local state, and shared state it touches must be
+    safe across domains. *)
+
+val inline_chunk_bytes : int
+val max_chunk_bytes : int
+
+(** As {!fold}, folding [decode ~at row] for each row. *)
+val fold_decoded
+  :  string
+  -> rows_per_read:int
+  -> decode:(at:int -> string -> 'row)
+  -> init:'acc
+  -> f:('acc -> 'row -> 'acc)
+  -> ('acc, error) result
+
+(** As {!fold_from}, folding [decode ~at row] for each row until [f]
+    stops. *)
+val fold_from_decoded
+  :  string
+  -> from:int
+  -> rows_per_read:int
+  -> decode:(at:int -> string -> 'row)
+  -> init:'acc
+  -> f:('acc -> 'row -> ('acc, 'stop) step)
+  -> (('acc, 'stop) folded, from_error) result
+
+(** Every row decoded, in order, in the same chunks, for a reader that has
+    its rows already and reads them all. The [int] is the row's key: an
+    offset or a line number. *)
+val decode_rows : decode:(int -> string -> 'row) -> (int * string) list -> 'row list

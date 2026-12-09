@@ -2903,7 +2903,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       ['preset-tool-tapout-rescue', 'watch', 'incident-rescue'],
       ['preset-tool-safety-audit', 'watch', 'security-vault'],
       ['preset-addon-bidirectional', 'watch', 'data-prism'],
-      ['preset-goal-campaign', 'pipeline', 'knowledge-archive'],
+      ['preset-goal-campaign', 'pipeline', 'schedule-chronos'],
       ['preset-watch-radar', 'pipeline', 'radar-telemetry'],
       ['preset-it-studio', 'pipeline', 'it-studio'],
       ['preset-publishing-house', 'pipeline', 'publishing-house'],

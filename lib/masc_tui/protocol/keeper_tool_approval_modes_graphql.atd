@@ -1,0 +1,26 @@
+(* TUI read model for GraphQL [Query.keeperToolApprovalModes].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_tool_approval_modes_graphql_query.ml] and
+   [keeper_tool_approval_modes_graphql_query.mli]. *)
+
+type keeper_tool_approval_mode = [
+  | AUTO <json name="AUTO">
+  | YOLO <json name="YOLO">
+] <ocaml repr="classic">
+
+type keeper_tool_approval_mode_override = {
+  keeper : string;
+  mode : keeper_tool_approval_mode;
+}
+
+type keeper_tool_approval_modes = {
+  overrides : keeper_tool_approval_mode_override list;
+  default_mode <json name="defaultMode"> : keeper_tool_approval_mode;
+  restore_error <json name="restoreError"> : string nullable;
+}
+
+type query_root = {
+  keeper_tool_approval_modes <json name="keeperToolApprovalModes"> : keeper_tool_approval_modes;
+}

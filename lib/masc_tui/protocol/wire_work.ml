@@ -53,6 +53,7 @@ let gate_tool_events_path ?(window_minutes = 60) () =
   Gate_tool_events_graphql_query.get_path ~window_minutes:(max 1 window_minutes)
 
 let keeper_tool_approval_mode_path = "/api/v1/keepers/tool-approval-mode"
+let tool_approval_modes_path = Keeper_tool_approval_modes_graphql_query.get_path
 let hitl_late_approval_attempts_path =
   Keeper_late_approval_attempts_graphql_query.get_path
 let hitl_late_approval_restore_path =
@@ -3518,24 +3519,46 @@ type tool_approval_modes_snapshot = {
   restore_error : string option;
 }
 
+let keeper_tool_approval_mode_of_graphql = function
+  | Keeper_tool_approval_modes_graphql_t.AUTO -> Approval_auto
+  | Keeper_tool_approval_modes_graphql_t.YOLO -> Approval_yolo
+
 let decode_tool_approval_modes json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* default_mode =
-    decode_enum ~field:"default" keeper_tool_approval_mode_of_string body
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_tool_approval_modes_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_tool_approval_modes_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeperToolApprovalModes GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeperToolApprovalModes GraphQL JSON error: " ^ msg)
   in
-  let* restore_error = optional_nonblank_string body "restore_error" in
-  let* items = required_list_field body "overrides" in
+  let modes =
+    root.Keeper_tool_approval_modes_graphql_t.keeper_tool_approval_modes
+  in
   let* overrides =
-    decode_list "overrides"
-      (fun item ->
-        let* keeper = required_nonblank_string item "keeper" in
-        let* mode =
-          decode_enum ~field:"mode" keeper_tool_approval_mode_of_string item
-        in
-        Ok (keeper, mode))
-      items
+    decode_list "keeperToolApprovalModes.overrides"
+      (fun
+        (row : Keeper_tool_approval_modes_graphql_t.keeper_tool_approval_mode_override)
+      ->
+        let keeper = String.trim row.keeper in
+        if String.equal keeper "" then
+          Error "keeper must not be blank"
+        else Ok (keeper, keeper_tool_approval_mode_of_graphql row.mode))
+      modes.Keeper_tool_approval_modes_graphql_t.overrides
   in
-  Ok { overrides; default_mode; restore_error }
+  Ok
+    {
+      overrides;
+      default_mode =
+        keeper_tool_approval_mode_of_graphql
+          modes.Keeper_tool_approval_modes_graphql_t.default_mode;
+      restore_error =
+        nonblank_opt modes.Keeper_tool_approval_modes_graphql_t.restore_error;
+    }
 
 let encode_tool_approval_mode_set ~keeper ~mode =
   `Assoc

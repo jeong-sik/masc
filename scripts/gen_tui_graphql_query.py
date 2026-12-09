@@ -166,6 +166,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiPublishedArtifactChecksQuery",
         description="published artifact checks",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/keeper_tool_approval_modes_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/keeper_tool_approval_modes_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/keeper_tool_approval_modes_graphql_query.ml",
+        operation_name="TuiKeeperToolApprovalModesQuery",
+        description="Keeper tool approval modes",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

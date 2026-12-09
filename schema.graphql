@@ -1004,6 +1004,22 @@ type KeeperToolApproval implements Node {
   timeoutSec: Float!
 }
 
+enum KeeperToolApprovalMode {
+  AUTO
+  YOLO
+}
+
+type KeeperToolApprovalModeOverride {
+  keeper: String!
+  mode: KeeperToolApprovalMode!
+}
+
+type KeeperToolApprovalModes {
+  overrides: [KeeperToolApprovalModeOverride!]!
+  defaultMode: KeeperToolApprovalMode!
+  restoreError: String
+}
+
 type KeeperToolHourlyBucket {
   hour: String!
   callCount: Int!
@@ -1911,6 +1927,7 @@ type Query {
   keeperToolApprovals: [KeeperToolApproval!]!
   keeperLateApprovalAttempts: KeeperLateApprovalResult!
   prompts: PromptCatalog!
+  keeperToolApprovalModes: KeeperToolApprovalModes!
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   presets: PresetsListing!

@@ -654,6 +654,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "mcpClients"
     ; "keeperToolApprovals"
     ; "prompts"
+    ; "keeperToolApprovalModes"
     ; "cacheStats"
     ; "runtimeDefaults"
     ; "presets"

@@ -73,55 +73,19 @@ let empty = { holds = Key_map.empty; sent = Key_map.empty }
 
 (* --- Compared values --- *)
 
-let ref_less_origin progress ~group_members
-    (env : Patchbay_signal.trigger_envelope) =
-  let actor_progress () =
-    match env.actor with
-    | Some keeper_name -> Patchbay_progress.keeper_digest progress ~keeper_name
-    | None -> Patchbay_progress.empty_digest
-  in
-  let group_progress gid =
-    Patchbay_progress.group_digest progress ~members:(group_members gid)
-  in
-  match env.fact with
-  | Patchbay_signal.Group_all_idle -> (
-      match env.source with
-      | Patchbay_first_class.Mod_group gid -> group_progress gid
-      | Patchbay_first_class.Mod_keeper _
-      | Patchbay_first_class.Mod_goal _
-      | Patchbay_first_class.Mod_tasks
-      | Patchbay_first_class.Mod_verifier
-      | Patchbay_first_class.Mod_fusion _
-      | Patchbay_first_class.Mod_board _
-      | Patchbay_first_class.Mod_schedule _
-      | Patchbay_first_class.Mod_connector _
-      | Patchbay_first_class.Mod_addon _
-      | Patchbay_first_class.Mod_tool _
-      | Patchbay_first_class.Mod_artifacts
-      | Patchbay_first_class.Mod_candle
-      | Patchbay_first_class.Mod_utility _ ->
-          actor_progress ())
-  | Patchbay_signal.Turn_opened
-  | Patchbay_signal.Tool_called _
-  | Patchbay_signal.Tool_succeeded _
-  | Patchbay_signal.Tool_failed _
-  | Patchbay_signal.Turn_closed
-  | Patchbay_signal.Task_submitted
-  | Patchbay_signal.Task_transitioned _
-  | Patchbay_signal.Goal_phase_changed _
-  | Patchbay_signal.Verification_verdict _
-  | Patchbay_signal.Artifact_published
-  | Patchbay_signal.Addon_output_committed _
-  | Patchbay_signal.Addon_action_completed _
-  | Patchbay_signal.Patch_stalled
-  | Patchbay_signal.Barrier_released
-  | Patchbay_signal.Quorum_settled ->
-      actor_progress ()
-
+(* A group's all_idle compares the group's progress, whatever refs it
+   carries: the refs say what the members were woken for, and whether they
+   moved since is the progress. *)
 let origin progress ~group_members (env : Patchbay_signal.trigger_envelope) =
-  match env.refs with
-  | _ :: _ -> Patchbay_signal.envelope_revision_digest env
-  | [] -> ref_less_origin progress ~group_members env
+  match Patchbay_signal.all_idle_group env with
+  | Some gid ->
+      Patchbay_progress.group_digest progress ~members:(group_members gid)
+  | None -> (
+      match (env.refs, env.actor) with
+      | _ :: _, (Some _ | None) -> Patchbay_signal.envelope_revision_digest env
+      | [], Some keeper_name ->
+          Patchbay_progress.keeper_digest progress ~keeper_name
+      | [], None -> Patchbay_progress.empty_digest)
 
 let join_origin slots =
   slots

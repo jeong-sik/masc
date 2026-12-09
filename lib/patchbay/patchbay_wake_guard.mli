@@ -77,8 +77,9 @@ val origin :
   Patchbay_signal.trigger_envelope ->
   string
 (** The origin digest of an envelope as it enters routing:
-    - an envelope with refs: its {!Patchbay_signal.envelope_revision_digest};
-    - a group's [all_idle]: that group's progress;
+    - a group's [all_idle]: that group's progress, whatever refs it carries;
+    - any other envelope with refs: its
+      {!Patchbay_signal.envelope_revision_digest};
     - any other envelope without refs (tool [called]·[succeeded]·[failed],
       Keeper [turn_closed]): the progress of its actor, never its event id. An
       envelope without an actor, or whose actor never counted progress, has

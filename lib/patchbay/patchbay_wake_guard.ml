@@ -9,6 +9,7 @@ type key = {
 
 type awaiting =
   | Awaiting_turn of {
+      event_id : string;
       keeper : string;
       others : string list;
     }
@@ -16,6 +17,13 @@ type awaiting =
       group_id : Patchbay_first_class.slug;
       item_id : string;
     }
+
+type wake_fate =
+  | Wake_waits
+  | Wake_taken
+  | Wake_gone
+
+type wake_fates = keeper_name:string -> event_id:string -> wake_fate
 
 type held = {
   value : string;
@@ -51,16 +59,17 @@ let describe_key k =
     | Some actor -> actor
     | None -> "no actor")
 
-(* A pending wake has the hold's key: a cable that carries several subjects
+(* A sent wake has the hold's key: a cable that carries several subjects
    (Tasks into dispatch_one) or envelopes from several senders still wakes
    for each of them, while a loop, whose subject and sender never change,
-   waits on its one wake. *)
+   waits on its one wake. Whether it still waits is asked of the caller
+   each time ({!pending}); nothing here clears it. *)
 type t = {
   holds : held Key_map.t;
-  pending : awaiting Key_map.t;
+  sent : awaiting Key_map.t;
 }
 
-let empty = { holds = Key_map.empty; pending = Key_map.empty }
+let empty = { holds = Key_map.empty; sent = Key_map.empty }
 
 (* --- Compared values --- *)
 
@@ -143,10 +152,21 @@ let hold_of t key ~value =
       else
         Patchbay_wake_laws.Held_other
 
-let has_pending t key = Key_map.mem key t.pending
+let awaiting_pending (fates : wake_fates) ~item_queued = function
+  | Awaiting_turn { event_id; keeper; others } ->
+      let each =
+        List.map (fun keeper_name -> fates ~keeper_name ~event_id) (keeper :: others)
+      in
+      (not (List.mem Wake_taken each)) && List.mem Wake_waits each
+  | Awaiting_inbox { group_id; item_id } -> item_queued ~group_id ~item_id
 
-let judge t key ~wake ~target ~value =
-  Patchbay_wake_laws.decide (wake_mode wake) target (has_pending t key)
+let pending t key fates ~item_queued =
+  match Key_map.find_opt key t.sent with
+  | None -> false
+  | Some awaiting -> awaiting_pending fates ~item_queued awaiting
+
+let judge t key ~pending ~wake ~target ~value =
+  Patchbay_wake_laws.decide (wake_mode wake) target pending
     (hold_of t key ~value)
 
 type delivered =
@@ -159,8 +179,9 @@ type withheld =
   | Blocked_quietly
 
 (* Store what [decision] says, both parts in the one returned value.
-   [mark_on] is what a pending wake that the laws turn on waits on. *)
-let store t key ~wake ~target ~value decision ~mark_on =
+   [pending] is what {!pending} read for the decision. [mark_on] is what a
+   wake the laws turn on waits on. *)
+let store t key ~pending ~wake ~target ~value decision ~mark_on =
   let holds =
     match Patchbay_wake_laws.hold_update_of decision with
     | Patchbay_wake_laws.Store_new_value ->
@@ -171,84 +192,54 @@ let store t key ~wake ~target ~value decision ~mark_on =
           (Option.map (fun held -> { held with announced = true }))
           t.holds
   in
-  let was_pending = Key_map.mem key t.pending in
   let now_pending =
-    Patchbay_wake_laws.pending_after (wake_mode wake) target decision
-      was_pending
+    Patchbay_wake_laws.pending_after (wake_mode wake) target decision pending
   in
-  let pending =
-    match (was_pending, now_pending, mark_on) with
-    | true, true, (Some _ | None) -> t.pending
-    | (true | false), false, (Some _ | None) -> Key_map.remove key t.pending
-    | false, true, Some awaiting -> Key_map.add key awaiting t.pending
+  let sent =
+    match (pending, now_pending, mark_on) with
+    | true, true, (Some _ | None) -> t.sent
+    | (true | false), false, (Some _ | None) ->
+        (* The laws keep no wake, or the one written waits no more: either
+           way its row goes. *)
+        Key_map.remove key t.sent
+    | false, true, Some awaiting -> Key_map.add key awaiting t.sent
     | false, true, None ->
         (* The laws turn a mark on only when they deliver to a turn-bearing
            target with [now] or [at_tick] (proof 5 of RFC §7.14), and that
            delivery is a [Woke], which names what it waits on. *)
-        t.pending
+        t.sent
   in
-  { holds; pending }
+  { holds; sent }
 
-let settle_delivered t key ~wake ~value delivered =
+let settle_delivered t key ~pending ~wake ~value delivered =
   let target, mark_on =
     match delivered with
     | Woke awaiting -> (Patchbay_wake_laws.Turn_bearing, Some awaiting)
     | Reached_turnless -> (Patchbay_wake_laws.Turnless, None)
   in
-  store t key ~wake ~target ~value Patchbay_wake_laws.Deliver ~mark_on
+  store t key ~pending ~wake ~target ~value Patchbay_wake_laws.Deliver ~mark_on
 
-let settle_withheld t key ~wake ~target ~value withheld =
+let settle_withheld t key ~pending ~wake ~target ~value withheld =
   let decision =
     match withheld with
     | Coalesced -> Patchbay_wake_laws.Coalesce
     | Blocked_with_notice -> Patchbay_wake_laws.Block_announce
     | Blocked_quietly -> Patchbay_wake_laws.Block_quiet
   in
-  store t key ~wake ~target ~value decision ~mark_on:None
+  store t key ~pending ~wake ~target ~value decision ~mark_on:None
 
-let awaits_keeper awaiting ~keeper_name =
-  match awaiting with
-  | Awaiting_turn { keeper; others } ->
-      String.equal keeper keeper_name
-      || List.exists (String.equal keeper_name) others
-  | Awaiting_inbox _ -> false
-
-let release_keeper t ~keeper_name =
-  {
-    t with
-    pending =
-      Key_map.filter
-        (fun _ awaiting -> not (awaits_keeper awaiting ~keeper_name))
-        t.pending;
-  }
-
-let inbox_drained t key ~item_id ~keeper_name =
-  match Key_map.find_opt key t.pending with
+let inbox_drained t key ~item_id ~event_id ~keeper =
+  match Key_map.find_opt key t.sent with
   | Some (Awaiting_inbox { group_id = _; item_id = waiting_on })
     when String.equal waiting_on item_id ->
       {
         t with
-        pending =
+        sent =
           Key_map.add key
-            (Awaiting_turn { keeper = keeper_name; others = [] })
-            t.pending;
+            (Awaiting_turn { event_id; keeper; others = [] })
+            t.sent;
       }
   | Some (Awaiting_inbox _ | Awaiting_turn _) | None -> t
-
-let inbox_discarded t ~group_id =
-  {
-    t with
-    pending =
-      Key_map.filter
-        (fun _ awaiting ->
-          match awaiting with
-          | Awaiting_inbox { group_id = waiting_group; item_id = _ } ->
-              not (Patchbay_first_class.equal_slug waiting_group group_id)
-          | Awaiting_turn _ -> true)
-        t.pending;
-  }
-
-let release_all t = { t with pending = Key_map.empty }
 
 let inbox_waits t =
   Key_map.fold
@@ -256,7 +247,7 @@ let inbox_waits t =
       match awaiting with
       | Awaiting_inbox { group_id; item_id } -> (key, group_id, item_id) :: acc
       | Awaiting_turn _ -> acc)
-    t.pending []
+    t.sent []
 
 let held_value t key =
   Option.map (fun held -> held.value) (Key_map.find_opt key t.holds)
@@ -264,17 +255,19 @@ let held_value t key =
 (* --- State file fields --- *)
 
 let holds_field = "sample_hold_digests"
-let pending_field = "pending_wakes"
-let field_names = [ holds_field; pending_field ]
+let sent_field = "sent_wakes"
+let field_names = [ holds_field; sent_field ]
 let awaiting_turn_kind = "turn"
 let awaiting_inbox_kind = "inbox"
 
 let awaiting_to_yojson = function
-  | Awaiting_turn { keeper; others } ->
+  | Awaiting_turn { event_id; keeper; others } ->
       `Assoc
         [
           ("kind", `String awaiting_turn_kind);
-          ("keepers", `List (List.map (fun k -> `String k) (keeper :: others)));
+          ("event_id", `String event_id);
+          ( "keepers",
+            `List (List.map (fun name -> `String name) (keeper :: others)) );
         ]
   | Awaiting_inbox { group_id; item_id } ->
       `Assoc
@@ -302,8 +295,8 @@ let to_fields t =
                ("announced", `Bool held.announced);
              ])
   in
-  let pending =
-    Key_map.bindings t.pending
+  let sent =
+    Key_map.bindings t.sent
     |> List.map (fun (k, awaiting) ->
            `Assoc
              [
@@ -314,7 +307,7 @@ let to_fields t =
                ("awaiting", awaiting_to_yojson awaiting);
              ])
   in
-  [ (holds_field, `List holds); (pending_field, `List pending) ]
+  [ (holds_field, `List holds); (sent_field, `List sent) ]
 
 let decode_key ~ctx fields =
   let* patch_id = require_patch_id ~ctx fields "patch_id" in
@@ -337,33 +330,37 @@ let decode_hold_row i row =
   let+ announced = require_bool ~ctx fields "announced" in
   (key, { value; announced })
 
-let decode_keepers ~ctx rows =
+let decode_keepers ~ctx ~event_id rows =
   let* names =
     map_result_indexed
       (fun j v ->
-        let* name = expect_string ~ctx:(Printf.sprintf "%s[%d]" ctx j) v in
-        if String.equal (String.trim name) "" then
-          Error (Printf.sprintf "%s[%d]: must not be blank" ctx j)
-        else
-          Ok name)
+        let ctx = Printf.sprintf "%s[%d]" ctx j in
+        match v with
+        | `String name when String.trim name <> "" -> Ok name
+        | `String _ -> Error (Printf.sprintf "%s: blank keeper name" ctx)
+        | `Null | `Bool _ | `Int _ | `Float _ | `Assoc _ | `List _ | `Intlit _ ->
+            Error (Printf.sprintf "%s: expected a keeper name" ctx))
       rows
   in
   match names with
-  | [] -> Error (Printf.sprintf "%s: a pending wake waits on nobody" ctx)
+  | [] -> Error (Printf.sprintf "%s: a sent wake went to nobody" ctx)
   | keeper :: others ->
       if List.length (List.sort_uniq String.compare names) <> List.length names
       then
         Error (Printf.sprintf "%s: duplicate keeper" ctx)
       else
-        Ok (Awaiting_turn { keeper; others })
+        Ok (Awaiting_turn { event_id; keeper; others })
 
 let decode_awaiting ~ctx json =
   let* fields = expect_assoc ~ctx json in
   let* kind = require_string ~ctx fields "kind" in
   if String.equal kind awaiting_turn_kind then
-    let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "keepers" ] fields in
+    let* () =
+      check_allowed_fields ~ctx ~allowed:[ "kind"; "event_id"; "keepers" ] fields
+    in
+    let* event_id = require_non_blank_string ~ctx fields "event_id" in
     let* rows = require_list ~ctx fields "keepers" in
-    decode_keepers ~ctx:(ctx ^ ".keepers") rows
+    decode_keepers ~ctx:(ctx ^ ".keepers") ~event_id rows
   else if String.equal kind awaiting_inbox_kind then
     let* () =
       check_allowed_fields ~ctx ~allowed:[ "kind"; "group_id"; "item_id" ] fields
@@ -374,8 +371,8 @@ let decode_awaiting ~ctx json =
   else
     Error (Printf.sprintf "%s.kind: unknown kind '%s'" ctx kind)
 
-let decode_pending_row i row =
-  let ctx = Printf.sprintf "%s[%d]" pending_field i in
+let decode_sent_row i row =
+  let ctx = Printf.sprintf "%s[%d]" sent_field i in
   let* fields = expect_assoc ~ctx row in
   let* () =
     check_allowed_fields ~ctx
@@ -391,8 +388,8 @@ let of_fields fields =
   let ctx = "patchbay_state" in
   let* hold_rows = require_list ~ctx fields holds_field in
   let* hold_entries = map_result_indexed decode_hold_row hold_rows in
-  let* pending_rows = require_list ~ctx fields pending_field in
-  let* pending_entries = map_result_indexed decode_pending_row pending_rows in
+  let* sent_rows = require_list ~ctx fields sent_field in
+  let* sent_entries = map_result_indexed decode_sent_row sent_rows in
   let* holds =
     List.fold_left
       (fun acc (k, held) ->
@@ -404,21 +401,20 @@ let of_fields fields =
           Ok (Key_map.add k held map))
       (Ok Key_map.empty) hold_entries
   in
-  let+ pending =
+  let+ sent =
     List.fold_left
       (fun acc (k, awaiting) ->
         let* map = acc in
         if Key_map.mem k map then
           Error
-            (Printf.sprintf "%s: duplicate key %s" pending_field
-               (describe_key k))
+            (Printf.sprintf "%s: duplicate key %s" sent_field (describe_key k))
         else if not (Key_map.mem k holds) then
           (* A wake is only ever sent with the value it delivered. *)
           Error
-            (Printf.sprintf "%s: %s waits with no held value" pending_field
+            (Printf.sprintf "%s: %s was sent with no held value" sent_field
                (describe_key k))
         else
           Ok (Key_map.add k awaiting map))
-      (Ok Key_map.empty) pending_entries
+      (Ok Key_map.empty) sent_entries
   in
-  { holds; pending }
+  { holds; sent }

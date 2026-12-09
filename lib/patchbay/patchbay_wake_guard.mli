@@ -2,14 +2,18 @@
     afterwards ([RFC-a-patch-cable-connects-named-jacks-across-modules] §6.2).
 
     {!Patchbay_wake_laws.decide} makes every decision. This module computes
-    the value a cable compares, reads the hold and the pending wake the
-    decision needs, and stores what the decision says through
+    the value a cable compares, reads the hold and whether the last wake still
+    waits, and stores what the decision says through
     {!Patchbay_wake_laws.hold_update_of} and
-    {!Patchbay_wake_laws.pending_after}. It decides nothing itself. *)
+    {!Patchbay_wake_laws.pending_after}. It decides nothing itself.
+
+    A wake still waits while no turn has taken it and one still may. That is
+    not stored: the state keeps where each wake went, and {!pending} asks the
+    caller each time. *)
 
 (** One Sample & Hold entry: a cable, the subject it carried and the sender,
     the envelope's [actor] (the Keeper whose act made it; [None] when no
-    Keeper did). A pending wake has the same key, so a cable carrying several
+    Keeper did). A sent wake has the same key, so a cable carrying several
     subjects (Tasks into [dispatch_one]) or envelopes from several senders
     still wakes for each of them. Without progress a cable therefore
     delivers once per sender and then stops (cable RFC §6.2-1, user decision
@@ -30,22 +34,36 @@ val equal_key : key -> key -> bool
 val describe_key : key -> string
 (** [(patch, cable, subject, actor)] for error messages. *)
 
-(** Who a delivered wake waits on. *)
+(** Where a delivered wake went. *)
 type awaiting =
   | Awaiting_turn of {
+      event_id : string;  (** The envelope the wake carries. *)
       keeper : string;
       others : string list;
     }
-      (** The first turn to start among [keeper] and [others] clears it. A
-          cable that woke several Keepers (broadcast, quorum) waits on none
-          of them longer than that: the Keeper whose turn started first
-          already reads what arrives after. *)
+      (** The wake went to [keeper] and [others]. The first of them whose turn
+          takes it ends the wait. A cable that woke several Keepers
+          (broadcast, quorum) waits on none of them longer than that: the
+          Keeper whose turn took it first already reads what arrives after. *)
   | Awaiting_inbox of {
       group_id : Patchbay_first_class.slug;
       item_id : string;
     }
-      (** The wake waits in the group inbox. When a member drains the item it
-          waits on that member's turn. *)
+      (** The wake waits in the group inbox while the item is there. When a
+          member drains the item it waits on that member's turn. *)
+
+(** What became of a wake sent to one Keeper, as the caller reads it. *)
+type wake_fate =
+  | Wake_waits
+      (** No turn of the Keeper has taken it, and one still may: it is being
+          scheduled, it is due later, or it sits in the Keeper's queue. *)
+  | Wake_taken  (** A turn of the Keeper took it. *)
+  | Wake_gone  (** It ended before a turn took it, or there is no such wake. *)
+
+type wake_fates = keeper_name:string -> event_id:string -> wake_fate
+(** What the engine reads about the wakes it sent: the fate of the wake that
+    carries [event_id] to the Keeper. The engine knows neither Keepers nor
+    schedules; the runtime reads them. *)
 
 type t
 
@@ -85,16 +103,30 @@ val turnless_value : Patchbay_signal.trigger_envelope -> string
 
 val wake_mode : Patchbay_first_class.wake_mode -> Patchbay_wake_laws.wake_mode
 
+val pending :
+  t ->
+  key ->
+  wake_fates ->
+  item_queued:(group_id:Patchbay_first_class.slug -> item_id:string -> bool) ->
+  bool
+(** Whether the last wake [key] delivered still waits:
+    - into turns, no Keeper it went to has taken it, and at least one of them
+      still may ({!Wake_waits});
+    - into a group inbox, the item is still queued ([item_queued]).
+
+    [false] when [key] has sent nothing. *)
+
 val judge :
   t ->
   key ->
+  pending:bool ->
   wake:Patchbay_first_class.wake_mode ->
   target:Patchbay_wake_laws.target_kind ->
   value:string ->
   Patchbay_wake_laws.decision
 (** {!Patchbay_wake_laws.decide} on the cable's wake mode, the target kind,
-    whether the cable has a pending wake, and how [value] stands against the
-    value held for [key]. *)
+    [pending] as {!pending} read it, and how [value] stands against the value
+    held for [key]. *)
 
 (** Where an envelope the laws let through went. *)
 type delivered =
@@ -112,18 +144,21 @@ type withheld =
 val settle_delivered :
   t ->
   key ->
+  pending:bool ->
   wake:Patchbay_first_class.wake_mode ->
   value:string ->
   delivered ->
   t
 (** Store what {!Patchbay_wake_laws.Deliver} says about the hold of [key] and
-    its pending wake, both in the one returned value. The target kind is the
-    one [delivered] names, and a pending wake the laws turn on waits on what
-    [Woke] names. *)
+    its sent wake, both in the one returned value. [pending] is the value the
+    decision was made on. The target kind is the one [delivered] names, and a
+    wake the laws turn on is written as what [Woke] names. A wake that no
+    longer waits is dropped from the state. *)
 
 val settle_withheld :
   t ->
   key ->
+  pending:bool ->
   wake:Patchbay_first_class.wake_mode ->
   target:Patchbay_wake_laws.target_kind ->
   value:string ->
@@ -131,23 +166,15 @@ val settle_withheld :
   t
 (** Store what a decision other than [Deliver] says about [key]. *)
 
-val release_keeper : t -> keeper_name:string -> t
-(** Clear every pending wake that waits on a turn of [keeper_name]. *)
-
-val inbox_drained : t -> key -> item_id:string -> keeper_name:string -> t
-(** The group inbox item [item_id] went to [keeper_name]: the pending wake of
-    [key], if it waited on that item, now waits on that Keeper's turn. *)
-
-val inbox_discarded : t -> group_id:Patchbay_first_class.slug -> t
-(** The inbox of [group_id] was thrown away: every pending wake that waited
-    on one of its items clears. *)
-
-val release_all : t -> t
-(** Clear every pending wake and keep every hold. *)
+val inbox_drained :
+  t -> key -> item_id:string -> event_id:string -> keeper:string -> t
+(** The group inbox item [item_id], carrying [event_id], went to [keeper]:
+    the wake of [key], if it waited on that item, now waits on that Keeper's
+    turn. *)
 
 val inbox_waits : t -> (key * Patchbay_first_class.slug * string) list
-(** Every pending wake that waits in a group inbox: its key, the group and
-    the item id. *)
+(** Every sent wake that waits in a group inbox: its key, the group and the
+    item id. *)
 
 val held_value : t -> key -> string option
 (** The value last delivered on [key]. *)
@@ -155,11 +182,11 @@ val held_value : t -> key -> string option
 (** {1 State file fields} *)
 
 val to_fields : t -> (string * Yojson.Safe.t) list
-(** [sample_hold_digests] and [pending_wakes]. *)
+(** [sample_hold_digests] and [sent_wakes]. *)
 
 val field_names : string list
 
 val of_fields : (string * Yojson.Safe.t) list -> (t, string) result
 (** Reads the {!field_names} fields of the state object. Refuses unknown row
-    fields, duplicate keys, a pending wake that waits on nobody and a pending
-    wake with no held value. *)
+    fields, duplicate keys, a wake sent to nobody or twice to one Keeper, and
+    a sent wake with no held value. *)

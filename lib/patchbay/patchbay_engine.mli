@@ -18,30 +18,42 @@ type group_roster = {
   members : (string * member_status) list;
 }
 
-type group_inbox_item = {
-  item_id : string;
-  patch_id : string;
-  group_id : Patchbay_first_class.slug;
-  envelope : Patchbay_signal.trigger_envelope;
-  wake : Patchbay_first_class.wake_mode;
-  exclude_actor : string option;
-  cable_id : string;
-  from_jack : Patchbay_first_class.out_jack;
-      (** The jack the cable that queued the item leaves. *)
-}
-
-(** A wake for one Keeper and where it came from. *)
-type keeper_wake = {
-  keeper_name : string;
-  wake : Patchbay_first_class.wake_mode;
-  envelope : Patchbay_signal.trigger_envelope;
+(** A cable an effect came from. *)
+type cable_source = {
   patch_id : string;
   cable_id : string;
   from_jack : Patchbay_first_class.out_jack;
       (** The jack [cable_id] leaves. It names the module the cable listens
-          to, which can differ from [envelope.source]: a cable from
+          to, which can differ from the envelope's [source]: a cable from
           [group:builders.out.task_submitted] carries a member Keeper's
           submission. *)
+}
+
+(** One envelope waiting in a group inbox. A group holds one item per
+    envelope: a second cable that queues the same envelope joins the item, so
+    no member takes it twice. *)
+type group_inbox_item = {
+  item_id : string;
+      (** Read from the group and the envelope's [event_id]. *)
+  group_id : Patchbay_first_class.slug;
+  envelope : Patchbay_signal.trigger_envelope;
+  wake : Patchbay_first_class.wake_mode;
+      (** The most urgent wake among the cables that queued it. *)
+  exclude_actor : string option;
+      (** The sender, when any cable that queued it leaves the sender out. *)
+  sources : cable_source * cable_source list;
+      (** Every cable that queued it, in the order they did. *)
+}
+
+(** A wake for one Keeper and every cable it came from. A step wakes a Keeper
+    once per envelope: cables that wake the same Keeper with the same envelope
+    are merged into one wake with the most urgent mode. *)
+type keeper_wake = {
+  keeper_name : string;
+  wake : Patchbay_first_class.wake_mode;
+  envelope : Patchbay_signal.trigger_envelope;
+  sources : cable_source * cable_source list;
+      (** Every cable that made the wake, in the order the step met them. *)
 }
 
 type act_authority =
@@ -50,7 +62,19 @@ type act_authority =
 type dispatched_effect =
   | Wake_keeper of keeper_wake
   | Enqueued_group_inbox of group_inbox_item
+  | Announce_stall of {
+      envelope : Patchbay_signal.trigger_envelope;
+          (** The [Patch_stalled] notice. Its [event_id] is read from the
+              patch, the stalled module, the subject, the held value and the
+              envelope that met the block. *)
+      stalled : cable_source * cable_source list;
+          (** Every cable this notice announces, in the order the step met
+              them. *)
+    }
   | Emit_derived_trigger of Patchbay_signal.trigger_envelope
+      (** A Join released: the [Barrier_released] envelope, whose [event_id]
+          is read from the patch, the Join, the subject and the envelopes that
+          arrived. *)
   | Quorum_understaffed of {
       group_id : Patchbay_first_class.slug;
       required : int;
@@ -109,6 +133,12 @@ val group_inbox :
 (** Oldest-first view of durable pending items awaiting an idle eligible member
     of [group_id]. *)
 
+val inbox_item_id : group_id:Patchbay_first_class.slug -> event_id:string -> string
+(** The id of the item [group_id] holds for the envelope [event_id]. It is
+    read from the two, so a state that lost its items cannot give the id to
+    another item, and {!state_of_yojson} refuses an item stored under another
+    id. *)
+
 val last_sample_hold_digest :
   state ->
   patch_id:string ->
@@ -134,23 +164,6 @@ val forget_task_progress : state -> task_id:string -> state
 (** The Task ended or is gone: drop the content kept for it, so the kept
     content stays bounded by the open Tasks. *)
 
-val release_keeper_wakes : state -> keeper_name:string -> state
-(** Clear every pending wake that waits on a turn of [keeper_name], so those
-    cables may wake again. Call it when a turn of that Keeper starts,
-    whatever started it, and when a wake to it is lost: its schedule could
-    not be made, or the Keeper is gone. A wake released early costs at most
-    one more wake, or one stall notice before the woken turn ran; a wake that
-    is never released silences its cable for good. *)
-
-val release_all_wakes : state -> state
-(** Clear every pending wake. At boot no pending mark can be trusted to have a
-    wake still on its way. *)
-
-val discard_group_inbox :
-  state -> group_id:Patchbay_first_class.slug -> state
-(** Throw away the inbox of [group_id] and clear the pending wakes that
-    waited on its items. *)
-
 val cable_last_activity :
   state ->
   patch_id:string ->
@@ -173,6 +186,7 @@ val step_trigger :
   eval_gate:(Patchbay_signal.gate_condition -> bool) ->
   rosters:group_roster list ->
   owner_of_subject:(subject_key:string -> string option) ->
+  wakes:Patchbay_wake_guard.wake_fates ->
   ?now_unix:float ->
   state ->
   Patchbay_signal.trigger_envelope ->
@@ -200,8 +214,13 @@ val step_trigger :
     - a cable compares and remembers per subject and per sender (the
       envelope's [actor]): without progress it delivers once for each sender;
     - a Keeper or Group cable whose delivered wake on the same subject and
-      sender has not turned into a turn yet sends nothing
-      ({!release_keeper_wakes}).
+      sender still waits sends nothing ({!Patchbay_wake_guard.pending}). The
+      step asks [wakes] for that. A wake the step itself sends waits for the
+      rest of the step, whatever [wakes] says.
+
+    The step wakes each Keeper once per envelope and announces each stall
+    once; the effect names every cable that made it ({!keeper_wake},
+    [Announce_stall]).
 
     A routing into a group first hands each idle member the oldest inbox item
     it may take, as its idle drain would have, so an item queued on a roster
@@ -217,15 +236,16 @@ val step_trigger :
 val drain_group_on_member_idle :
   group_id:Patchbay_first_class.slug ->
   keeper_name:string ->
+  wakes:Patchbay_wake_guard.wake_fates ->
   ?now_unix:float ->
   state ->
   state * dispatched_effect option
 (** When [keeper_name] in [group_id] transitions to [Member_idle], pop the
     oldest [group_inbox_item] whose [exclude_actor <> Some keeper_name] and
-    return [Some (Wake_keeper _)]. A cable whose delivered wake waited on the
+    whose envelope [wakes] knows no wake of [keeper_name] for, and return
+    [Some (Wake_keeper _)]. Every cable whose delivered wake waited on the
     item now waits on a turn of [keeper_name]. When [?now_unix] is [Some ts],
-    updates
-    {!cable_last_activity} for [(item.patch_id, item.cable_id)] to [Some ts];
+    updates {!cable_last_activity} of each of the item's cables to [Some ts];
     otherwise preserves existing activity unchanged. *)
 
 val state_version : int

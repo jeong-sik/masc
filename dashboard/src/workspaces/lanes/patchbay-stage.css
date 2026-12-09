@@ -459,3 +459,53 @@
 .pb-stage-title-btn[aria-expanded="true"] {
   text-decoration: underline;
 }
+
+/* Carrying by drag: what is carried follows the pointer, and the place that
+ * would take the drop is lit. */
+.pb-stage[data-dragging="true"] {
+  user-select: none;
+  cursor: grabbing;
+}
+
+/* A drag that starts on one of these is not a scroll. */
+.pb-stage-link,
+.pb-stage-drawer-item {
+  touch-action: none;
+}
+
+.pb-stage-wire-ghost {
+  fill: none;
+  stroke: var(--pb-orange);
+  stroke-width: 2px;
+  stroke-dasharray: 5 4;
+  stroke-linecap: round;
+}
+
+.pb-stage-carry {
+  position: absolute;
+  z-index: 3;
+  transform: translate(12px, 14px);
+  max-width: 220px;
+  padding: 2px 8px;
+  border: 1px solid var(--pb-orange);
+  border-radius: 4px;
+  background: var(--pb-surface);
+  color: var(--pb-ink);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.pb-stage-carry[data-snap="true"] {
+  border-color: var(--pb-green);
+}
+
+.pb-stage-card[data-snap="true"],
+.pb-stage-gap[data-snap="true"],
+.pb-stage-slot[data-snap="true"],
+.pb-stage-first[data-snap="true"] {
+  outline: 2px solid var(--pb-green);
+  outline-offset: 2px;
+}

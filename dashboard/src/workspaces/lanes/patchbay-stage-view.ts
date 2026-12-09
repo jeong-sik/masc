@@ -32,6 +32,7 @@ import {
   type Carried,
   type DropPlace,
 } from './patchbay-stage-docking'
+import { useStageDrag } from './patchbay-stage-drag'
 import { STAGE_FLOOR_ROOM_PX, STAGE_ROW_GAP_PX, useStageGeometry } from './patchbay-stage-geometry'
 import type { PatchbayTransport } from './patchbay-relay'
 import { useStageReading } from './patchbay-stage-reading'
@@ -263,7 +264,26 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     setArrived(null)
     docking.pickUp(carried, carried.kind === 'cable' ? cablePlaces(model) : modulePlaces(model))
   }
-
+  // A press that moves carries the thing to where the pointer is let go.
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+  const { dragging, press } = useStageDrag({
+    content,
+    scroller,
+    onStart: pickUp,
+    takes: (placeKey) => canConnect && held?.checks?.get(placeKey)?.takes === true,
+    onDrop: (placeKey) => {
+      if (held === null || model === null) return
+      const place = [...cablePlaces(model), ...modulePlaces(model)].find((p) => p.key === placeKey)
+      if (place !== undefined) docking.drop(held.carried, place, [])
+    },
+  })
+  const snapKey = dragging?.snapKey ?? null
+  // A cable that is dragged runs from the side of its card the cables leave by.
+  const ghostFrom = (() => {
+    if (dragging === null || dragging.carried.kind !== 'cable') return null
+    const box = geometry.cards.get(dragging.carried.fromAddress)
+    return box === undefined ? null : { x: box.right, y: (box.top + box.bottom) / 2 }
+  })()
 
   const renderSocket = (socket: StageSocket, side: 'in' | 'out') => html`
     <li
@@ -325,6 +345,8 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         data-kind=${card.kind}
         data-testid=${`pb-stage-card-${card.address}`}
         data-pb-stage-card=${card.address}
+        data-pb-stage-place=${cardPlace.key}
+        data-snap=${snapKey === cardPlace.key ? 'true' : 'false'}
         data-held=${carriedFrom ? 'true' : 'false'}
         data-takes=${dropsHere ? 'true' : takes === null ? undefined : takes.takes ? 'true' : 'false'}
         data-arrived=${arrived === card.address ? 'true' : 'false'}
@@ -414,7 +436,8 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                 type="button"
                 className="pb-stage-link"
                 data-testid=${`pb-stage-link-${card.address}`}
-                title="이 카드에서 케이블을 꺼내 다른 카드에 잇습니다"
+                title="이 카드에서 케이블을 꺼내 다른 카드에 잇습니다. 누른 채 끌어다 놓아도 됩니다"
+                onPointerDown=${press({ kind: 'cable', fromAddress: card.address })}
                 onClick=${() => pickUp({ kind: 'cable', fromAddress: card.address })}
               >
                 잇기
@@ -423,7 +446,8 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                 type="button"
                 className="pb-stage-link"
                 data-testid=${`pb-stage-move-${card.address}`}
-                title="이 카드를 다른 단으로 옮깁니다"
+                title="이 카드를 다른 단으로 옮깁니다. 누른 채 끌어다 놓아도 됩니다"
+                onPointerDown=${press({ kind: 'module', address: card.address })}
                 onClick=${() => pickUp({ kind: 'module', address: card.address })}
               >
                 옮기기
@@ -463,6 +487,8 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         type="button"
         className=${className}
         data-testid=${testId}
+        data-pb-stage-place=${place.key}
+        data-snap=${snapKey === place.key ? 'true' : 'false'}
         data-takes=${takes.takes ? 'true' : 'false'}
         disabled=${!takes.takes || held.droppingAt !== null}
         aria-busy=${held.droppingAt === place.key}
@@ -500,6 +526,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       data-testid="pb-stage"
       data-behind=${drawn?.behind === true ? 'true' : 'false'}
       data-carrying=${held !== null || asked !== null ? 'true' : 'false'}
+      data-dragging=${dragging !== null ? 'true' : 'false'}
       aria-busy=${reading.kind === 'reading' || drawn?.behind === true}
       style=${{
         '--pb-stage-row-gap': `${STAGE_ROW_GAP_PX}px`,
@@ -532,6 +559,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                   type="button"
                   className="pb-stage-drawer-item"
                   data-testid=${`pb-stage-template-${entry.template}`}
+                  onPointerDown=${press({ kind: 'template', template: entry.template })}
                   onClick=${() => pickUp({ kind: 'template', template: entry.template })}
                 >
                   <span className="pb-stage-drawer-label">${TEMPLATE_LABEL[entry.template]}</span>
@@ -567,7 +595,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         />
       `}
       ${model !== null && html`
-        <div className="pb-stage-scroll">
+        <div className="pb-stage-scroll" ref=${setScroller}>
           <div className="pb-stage-content" ref=${setContent}>
             ${model.columns.length === 0
               && renderModulePlace(gapPlace(0), 'pb-stage-first', 'pb-stage-gap-0', '＋ 여기에 첫 단')}
@@ -630,7 +658,24 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                   </g>
                 `
               })}
+              ${dragging !== null && ghostFrom !== null && html`
+                <path
+                  className="pb-stage-wire-ghost"
+                  data-testid="pb-stage-ghost"
+                  d=${`M ${ghostFrom.x} ${ghostFrom.y} L ${dragging.at.x} ${dragging.at.y}`}
+                />
+              `}
             </svg>
+            ${dragging !== null && html`
+              <span
+                className="pb-stage-carry"
+                data-testid="pb-stage-carry"
+                data-snap=${snapKey !== null ? 'true' : 'false'}
+                style=${{ left: `${dragging.at.x}px`, top: `${dragging.at.y}px` }}
+              >
+                ${carriedText(dragging.carried)}
+              </span>
+            `}
           </div>
         </div>
       `}

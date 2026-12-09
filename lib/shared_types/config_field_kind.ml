@@ -14,8 +14,17 @@ type t =
   | Secret
 
 let enum_of_choices = function
-  | first :: rest -> Enum { first; rest }
-  | [] -> Line
+  | first :: rest -> Some (Enum { first; rest })
+  | [] -> None
+
+let enum_of_choices_or_invalid surface choices =
+  match enum_of_choices choices with
+  | Some kind -> kind
+  | None ->
+    invalid_arg
+      (Printf.sprintf
+         "Config_field_kind.enum_of_choices_or_invalid: empty choices for %s"
+         surface)
 
 let int_bound = function
   | Some i -> `Int i

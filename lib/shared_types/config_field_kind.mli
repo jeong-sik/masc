@@ -17,9 +17,16 @@ type t =
   | Structured
   | Secret
 
-val enum_of_choices : string list -> t
-(** [Enum] over the given values. With no values there is nothing to pick
-    from, so the field is a free [Line]. *)
+val enum_of_choices : string list -> t option
+(** [Some (Enum ...)] over the given values; [None] when there are no
+    values to pick from. Callers with a static choice list should use
+    [enum_of_choices_or_invalid] so an emptied list fails loudly instead
+    of silently degrading the field to a free [Line]. *)
+
+val enum_of_choices_or_invalid : string -> string list -> t
+(** [enum_of_choices] for a static choice list, raising [Invalid_argument]
+    naming the given surface when the list is empty. An empty list here is
+    a programming error, not a user state. *)
 
 val wire_members : t -> (string * Yojson.Safe.t) list
 (** The ["type"] member, with ["range"] for a number and ["enum_values"] for

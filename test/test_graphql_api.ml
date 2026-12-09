@@ -576,7 +576,7 @@ let test_permission_set_narrowing_denies_reads () =
     (List.length goals_errors >= 1);
   let denied_keeper_groups =
     exec_ok ~config ~caller:narrowed_caller
-      "{ keeperGroups { configuredKeeperNames } }"
+      "{ keeperGroups { __typename } }"
   in
   let keeper_groups_errors =
     denied_keeper_groups |> member "errors" |> to_list
@@ -592,7 +592,7 @@ let test_permission_set_narrowing_denies_reads () =
         ("narrowed worker gets " ^ label ^ " error")
         true
         (List.length errs >= 1))
-    [ ("verificationRuns", "{ verificationRuns { generatedAt } }")
+    [ ("verificationRuns", "{ verificationRuns { __typename } }")
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
@@ -680,7 +680,7 @@ let test_pre_execution_validation_and_mutation_gate () =
   assert_bad_request "unknown field inside empty goals list"
     "{ planning { ... on PlanningSnapshot { goals { bogusField } } } }";
   assert_bad_request "unknown field inside empty keeperGroups list"
-    "{ keeperGroups { groups { bogusField } } }";
+    "{ keeperGroups { __typename ... on KeeperGroupsSnapshot { groups { bogusField } } } }";
   assert_bad_request "unknown field inside unvisited union branch"
     "{ planning { ... on GoalStoreUnavailable { bogusField } } }";
   assert_bad_request "mutation disallowed on GET" ~allow_mutations:false
@@ -1172,7 +1172,7 @@ let test_keeper_groups_snapshot_semantics () =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   mkdir_p keepers_dir;
   let query =
-    "{ keeperGroups { groups { name keepers } configuredKeeperNames } }"
+    "{ keeperGroups { __typename ... on KeeperGroupsSnapshot { groups { name keepers } configuredKeeperNames } } }"
   in
   let open Yojson.Safe.Util in
   let read_snapshot () =
@@ -1253,7 +1253,7 @@ let test_keeper_groups_player_denied_worker_allowed () =
   let open Yojson.Safe.Util in
   let ok_resp =
     exec_ok ~config ~caller:worker
-      "{ keeperGroups { groups { name keepers } configuredKeeperNames } }"
+      "{ keeperGroups { __typename ... on KeeperGroupsSnapshot { groups { name keepers } configuredKeeperNames } } }"
   in
   Alcotest.(check (list string))
     "worker allowed on Query.keeperGroups" []
@@ -1261,7 +1261,7 @@ let test_keeper_groups_player_denied_worker_allowed () =
      |> member "configuredKeeperNames" |> to_list |> List.map to_string);
   let denied =
     exec_ok ~config ~caller:player
-      "{ keeperGroups { configuredKeeperNames } }"
+      "{ keeperGroups { __typename } }"
   in
   let errs = denied |> member "errors" |> to_list in
   Alcotest.(check bool)
@@ -1313,6 +1313,8 @@ let test_verification_runs_query () =
   let query =
     {|{
         verificationRuns {
+          __typename
+          ... on VerificationRunsSnapshot {
           generatedAt
           runs {
             verificationId
@@ -1345,6 +1347,7 @@ let test_verification_runs_query () =
                 }
               }
             }
+          }
           }
         }
       }|}
@@ -1658,7 +1661,7 @@ let test_runtime_observables_query_and_coverage () =
           Alcotest.(check bool)
             ("player denied on Query." ^ label)
             true (List.length errs >= 1))
-        [ ("verificationRuns", "{ verificationRuns { generatedAt } }")
+        [ ("verificationRuns", "{ verificationRuns { __typename } }")
         ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
         ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
         ])

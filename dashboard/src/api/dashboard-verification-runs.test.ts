@@ -13,7 +13,10 @@ import {
   type VerificationRunRecord,
 } from './dashboard-verification-runs'
 
-type RelayRun = DashboardVerificationRunsQuery$data['verificationRuns']['runs'][number]
+type RelayRun = Extract<
+  DashboardVerificationRunsQuery$data['verificationRuns'],
+  { readonly __typename: 'VerificationRunsSnapshot' }
+>['runs'][number]
 type RelayCompletedState = Extract<RelayRun['state'], { readonly __typename: 'VerificationRunCompleted' }>
 type RelayOutcome = RelayCompletedState['outcome']
 type RelayTool = RelayCompletedState['tools'][number]
@@ -62,6 +65,7 @@ function snapshot(
 ): DashboardVerificationRunsQuery$data {
   return {
     verificationRuns: {
+      __typename: 'VerificationRunsSnapshot' as const,
       generatedAt,
       runs,
     },

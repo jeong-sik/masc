@@ -164,6 +164,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
         return jsonResponse({
           data: {
             keeperGroups: {
+              __typename: 'KeeperGroupsSnapshot',
               groups: [
                 { id: 'S2VlcGVyR3JvdXA6bmFtZWQ6R2VuZXJhbA==', name: 'General', keepers: ['k-general'] },
                 { id: 'S2VlcGVyR3JvdXA6bmFtZWQ6YWxwaGE=', name: 'alpha', keepers: ['k-a1', 'k-a2'] },

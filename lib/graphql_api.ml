@@ -4061,6 +4061,25 @@ let keeper_groups_snapshot_typ =
             s.configured_keeper_names)
       ]
 
+let keeper_groups_unavailable_typ =
+  Schema.obj "KeeperGroupsUnavailable"
+    ~fields:
+      [ Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (detail : string) -> detail)
+      ]
+
+let keeper_groups_result_typ :
+    (ctx, [ `KeeperGroupsResult ]) Schema.abstract_typ =
+  Schema.union "KeeperGroupsResult"
+
+let keeper_groups_as_snapshot =
+  Schema.add_type keeper_groups_result_typ keeper_groups_snapshot_typ
+
+let keeper_groups_as_unavailable =
+  Schema.add_type keeper_groups_result_typ keeper_groups_unavailable_typ
+
 (* ------------------------------------------------------------------------- *)
 (* Verification runs & Goal verification runs                                *)
 (* ------------------------------------------------------------------------- *)
@@ -4109,6 +4128,25 @@ let verification_runs_snapshot_typ =
           ~map_node:Fun.id ~conn_typ:verification_run_connection_typ
           ~items:(fun (s : verification_runs_snapshot) -> s.vr_runs)
       ]
+
+let verification_runs_unavailable_typ =
+  Schema.obj "VerificationRunsUnavailable"
+    ~fields:
+      [ Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (detail : string) -> detail)
+      ]
+
+let verification_runs_result_typ :
+    (ctx, [ `VerificationRunsResult ]) Schema.abstract_typ =
+  Schema.union "VerificationRunsResult"
+
+let verification_runs_as_snapshot =
+  Schema.add_type verification_runs_result_typ verification_runs_snapshot_typ
+
+let verification_runs_as_unavailable =
+  Schema.add_type verification_runs_result_typ verification_runs_unavailable_typ
 
 let tasks_snapshot_typ =
   Schema.obj "TasksSnapshot"
@@ -6586,16 +6624,24 @@ let schema : ctx Schema.schema =
                                  rollup = Goal_store.compute_rollup goals;
                                })))))
     ; Schema.io_field "keeperGroups"
-        ~typ:(Schema.non_null keeper_groups_snapshot_typ)
+        ~typ:(Schema.non_null keeper_groups_result_typ)
         ~args:Arg.[]
         ~resolve:(fun info () ->
           match
             authorize_entry info.ctx ~parent:"Query" ~field:"keeperGroups"
           with
           | Error msg -> Error msg
-          | Ok live -> Ok (load_keeper_groups_memoized live).mkg_snapshot)
+          | Ok live ->
+              (match
+                 (try
+                    Ok (load_keeper_groups_memoized live).mkg_snapshot
+                  with exn -> Error (Printexc.to_string exn))
+               with
+               | Ok snapshot -> Ok (keeper_groups_as_snapshot snapshot)
+               | Error detail ->
+                   Ok (keeper_groups_as_unavailable detail)))
     ; Schema.io_field "verificationRuns"
-        ~typ:(Schema.non_null verification_runs_snapshot_typ)
+        ~typ:(Schema.non_null verification_runs_result_typ)
         ~args:Arg.[]
         ~resolve:(fun info () ->
           match
@@ -6603,11 +6649,19 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok live ->
-              Ok
-                {
-                  vr_generated_at = Masc_domain.now_iso ();
-                  vr_runs = (load_verification_runs_memoized live).mvr_runs;
-                })
+              (match
+                 (try
+                    Ok
+                      {
+                        vr_generated_at = Masc_domain.now_iso ();
+                        vr_runs =
+                          (load_verification_runs_memoized live).mvr_runs;
+                      }
+                  with exn -> Error (Printexc.to_string exn))
+               with
+               | Ok snapshot -> Ok (verification_runs_as_snapshot snapshot)
+               | Error detail ->
+                   Ok (verification_runs_as_unavailable detail)))
     ; Schema.io_field "goalVerificationRuns"
         ~typ:(Schema.non_null goal_verification_runs_snapshot_typ)
         ~args:Arg.[]

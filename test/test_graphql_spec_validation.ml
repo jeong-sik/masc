@@ -755,10 +755,13 @@ let test_relay_connections_e2e () =
   let three_conn_query =
     {|{
         verificationRuns {
+          __typename
+          ... on VerificationRunsSnapshot {
           runsConnection(first: 10) {
             totalCount
             pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
             edges { cursor node { verificationId } }
+          }
           }
         }
         goalVerificationRuns {
@@ -1057,10 +1060,13 @@ let test_relay_connections_nonempty_e2e () =
   let vr_query =
     {|query VrPage($first: Int, $after: String) {
         verificationRuns {
+          __typename
+          ... on VerificationRunsSnapshot {
           runsConnection(first: $first, after: $after) {
             totalCount
             pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
             edges { cursor node { verificationId startedAt } }
+          }
           }
         }
       }|}

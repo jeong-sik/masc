@@ -4581,6 +4581,7 @@ describe('workspaces/work', () => {
         return jsonResponse({
           data: {
             verificationRuns: {
+              __typename: 'VerificationRunsSnapshot',
               generatedAt: '2026-12-07T00:00:00Z',
               runs: [{
                 verificationId: 'vr-100',

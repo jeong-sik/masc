@@ -630,9 +630,15 @@ type KeeperGroupValidationFailure {
   reason: String!
 }
 
+union KeeperGroupsResult = KeeperGroupsSnapshot | KeeperGroupsUnavailable
+
 type KeeperGroupsSnapshot {
   groups: [KeeperGroup!]!
   configuredKeeperNames: [String!]!
+}
+
+type KeeperGroupsUnavailable {
+  detail: String!
 }
 
 type KeeperProfileNotFound {
@@ -1160,8 +1166,8 @@ type Query {
   node(id: ID!): Node
   planning: PlanningResult!
   goals: GoalsResult!
-  keeperGroups: KeeperGroupsSnapshot!
-  verificationRuns: VerificationRunsSnapshot!
+  keeperGroups: KeeperGroupsResult!
+  verificationRuns: VerificationRunsResult!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
   runtimeObservables: RuntimeObservablesSnapshot!
   mcpClients: McpClientsSnapshot!
@@ -1561,10 +1567,16 @@ enum VerificationRunUnavailableReason {
   ABSENT
 }
 
+union VerificationRunsResult = VerificationRunsSnapshot | VerificationRunsUnavailable
+
 type VerificationRunsSnapshot {
   generatedAt: String!
   runs: [VerificationRun!]!
   runsConnection(after: String, before: String, first: Int, last: Int): VerificationRunConnection!
+}
+
+type VerificationRunsUnavailable {
+  detail: String!
 }
 
 enum VerificationToolDisposition {

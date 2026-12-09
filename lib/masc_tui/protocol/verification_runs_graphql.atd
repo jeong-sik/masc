@@ -65,6 +65,15 @@ type verification_runs_snapshot = {
   runs : verification_run list;
 }
 
+type verification_runs_unavailable = {
+  detail : string;
+}
+
+type verification_runs_result = [
+  | VerificationRunsSnapshot <json name="VerificationRunsSnapshot"> of verification_runs_snapshot
+  | VerificationRunsUnavailable <json name="VerificationRunsUnavailable"> of verification_runs_unavailable
+] <ocaml repr="classic">
+
 type query_root = {
-  verification_runs <json name="verificationRuns"> : verification_runs_snapshot;
+  verification_runs <json name="verificationRuns"> : verification_runs_result;
 }

@@ -17,6 +17,8 @@ import type {
 const dashboardVerificationRunsQuery = graphql`
   query DashboardVerificationRunsQuery {
     verificationRuns {
+      __typename
+      ... on VerificationRunsSnapshot {
       generatedAt
       runs {
         verificationId
@@ -79,6 +81,10 @@ const dashboardVerificationRunsQuery = graphql`
             }
           }
         }
+      }
+      }
+      ... on VerificationRunsUnavailable {
+        detail
       }
     }
   }
@@ -254,7 +260,10 @@ export function mapRelayVerificationToolObservation(
   }
 }
 
-type RelayVerificationRun = DashboardVerificationRunsQuery$data['verificationRuns']['runs'][number]
+type RelayVerificationRun = Extract<
+  DashboardVerificationRunsQuery$data['verificationRuns'],
+  { readonly __typename: 'VerificationRunsSnapshot' }
+>['runs'][number]
 
 function mapRun(raw: RelayVerificationRun, index: number): VerificationRunRecord {
   const context = `runs[${index}]`
@@ -413,6 +422,12 @@ export function mapRelayVerificationRunsResponse(
   data: DashboardVerificationRunsQuery$data,
 ): DashboardVerificationRunsResponse {
   const snapshot = data.verificationRuns
+  if (snapshot.__typename === 'VerificationRunsUnavailable') {
+    protocolError(`verificationRuns unavailable: ${snapshot.detail}`)
+  }
+  if (snapshot.__typename !== 'VerificationRunsSnapshot') {
+    protocolError(`verificationRuns has unknown typename ${JSON.stringify(snapshot.__typename)}`)
+  }
   const runs = snapshot.runs.map(mapRun)
   return {
     runs,

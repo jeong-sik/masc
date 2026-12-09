@@ -86,7 +86,7 @@ merged away 8, kept by the merge 8
 | **`arXiv 2609.36457`** | 병합 시 진행형(progressive aspect)이 단순 현재로 납작해짐 (**381쌍 중 210쌍**, 반대 0쌍) | **`merge` 시제·진행형 보존**: 진행 중인 상태를 무시간 일반 현재로 깎지 않음 |
 | **`arXiv 2608.11775`** | 일반 요약은 시간 표현을 **3.05%** 만 보존 | **상대 날짜 절대화 + 숫자/날짜/한정어 분리**: RFC `§5.5` 닫힌 시각(「지금」= 마지막 단위 닫힌 시각) 기준 절대 날짜화, 숫자·날짜·한정어 상이 시 `merge` 금지 |
 | **`Graphiti #1728`** (`getzep/graphiti#1728`) | 그래프 전체 모순 탐색 시 fact **41%** 에 `invalid_at` 부여(수동 확인 **4건 중 3건**이 곁다리); 코드 주석 `"soft deadlines are not invalid_at"` | **표적 모순 해소 + `no_wall_clock_death`**: 직접 상충하는 같은 대상만 `revise`, 곁다리 fact 보존; soft deadline/쓸 날 경과만으로 자동 `drop` 금지 |
-| **`code-reviewer` (`0/925`) / `pr-updater` (`0/551`) + `arXiv 2608.22752`** | Keeper 프롬프트에 Memory 본문 미주입·검색 0회(`code-reviewer` 72h 925턴 0회, `pr-updater` 551턴 0회); compaction 후 규칙 잔존 **1회 53% → 5회 10%** (**47%–90% 소실**) | **`working_state` 다리 + 제약 이중 보존**: `working_state` 에 `mN` 번호 대신 실제 `claim` 전문 전달, 유효 제약은 `working_state` 와 Memory fact 양쪽에 함께 유지 |
+| **`code-reviewer` (`0/925`) / 다른 Keeper 하나 (`0/551`) + `arXiv 2608.22752`** | Keeper 프롬프트에 Memory 본문 미주입·검색 0회(`code-reviewer` 72h 925턴 0회, 다른 Keeper 551턴 0회); compaction 후 규칙 잔존 **1회 53% → 5회 10%** (**47%–90% 소실**) | **`working_state` 다리 + 제약 이중 보존**: `working_state` 에 `mN` 번호 대신 실제 `claim` 전문 전달, 유효 제약은 `working_state` 와 Memory fact 양쪽에 함께 유지 |
 
 ---
 

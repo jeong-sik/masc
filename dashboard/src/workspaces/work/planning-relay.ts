@@ -274,6 +274,35 @@ export type RelayHistoricalCompletionShape =
       readonly criterion: RelayCriterionShape
     }
   | {
+      readonly __typename: 'GoalHistoricalProofProven'
+      readonly verdict: RelayVerdictShape
+    }
+  | {
+      readonly __typename: 'GoalProofRefuted'
+      readonly verdict: RelayVerdictShape
+      readonly reason: string | null | undefined
+    }
+  | {
+      readonly __typename: 'GoalHistoricalHumanConfirmed'
+      readonly verdict: RelayVerdictShape
+      readonly operatorId: string
+      readonly confirmedAt: string
+    }
+  | { readonly __typename: string }
+
+export type RelayCompletionShape =
+  | { readonly __typename: 'GoalCompletionIdle'; readonly idle: boolean }
+  | {
+      readonly __typename: 'GoalStaleCriterion'
+      readonly historicalCompletion: RelayHistoricalCompletionShape | null | undefined
+    }
+  | {
+      readonly __typename: 'GoalProofPending'
+      readonly requestId: string
+      readonly requestedAt: string
+      readonly criterion: RelayCriterionShape
+    }
+  | {
       readonly __typename: 'GoalProofProven'
       readonly verdict: RelayVerdictShape
       readonly timing?: RelayTimingShape | null
@@ -292,20 +321,18 @@ export type RelayHistoricalCompletionShape =
     }
   | { readonly __typename: string }
 
-export type RelayCompletionShape =
-  | { readonly __typename: 'GoalCompletionIdle'; readonly idle: boolean }
-  | {
-      readonly __typename: 'GoalStaleCriterion'
-      readonly historicalCompletion: RelayHistoricalCompletionShape | null | undefined
-    }
-  | RelayHistoricalCompletionShape
-
 function mapHistoricalCompletion(
-  raw: RelayHistoricalCompletionShape,
+  raw: RelayHistoricalCompletionShape | RelayCompletionShape,
 ): Exclude<GoalProofCompletion, { state: 'idle' }> | null {
-  switch (raw.__typename) {
+  const normalized =
+    raw.__typename === 'GoalHistoricalProofProven'
+      ? { ...raw, __typename: 'GoalProofProven' as const }
+      : raw.__typename === 'GoalHistoricalHumanConfirmed'
+        ? { ...raw, __typename: 'GoalHumanConfirmed' as const }
+        : raw
+  switch (normalized.__typename) {
     case 'GoalProofPending': {
-      const pending = raw as Extract<RelayHistoricalCompletionShape, { readonly __typename: 'GoalProofPending' }>
+      const pending = normalized as Extract<RelayHistoricalCompletionShape, { readonly __typename: 'GoalProofPending' }>
       return {
         state: 'pending',
         criterion: mapRelayCriterion(pending.criterion),
@@ -314,7 +341,7 @@ function mapHistoricalCompletion(
       }
     }
     case 'GoalProofProven': {
-      const proven = raw as Extract<RelayHistoricalCompletionShape, { readonly __typename: 'GoalProofProven' }>
+      const proven = normalized as Extract<RelayCompletionShape, { readonly __typename: 'GoalProofProven' }>
       return {
         state: 'proven',
         criterion: mapRelayCriterion(proven.verdict.criterion),
@@ -326,7 +353,7 @@ function mapHistoricalCompletion(
       }
     }
     case 'GoalHumanConfirmed': {
-      const confirmed = raw as Extract<RelayHistoricalCompletionShape, { readonly __typename: 'GoalHumanConfirmed' }>
+      const confirmed = normalized as Extract<RelayCompletionShape, { readonly __typename: 'GoalHumanConfirmed' }>
       return {
         state: 'proven',
         criterion: mapRelayCriterion(confirmed.verdict.criterion),
@@ -342,7 +369,7 @@ function mapHistoricalCompletion(
       }
     }
     case 'GoalProofRefuted': {
-      const refuted = raw as Extract<RelayHistoricalCompletionShape, { readonly __typename: 'GoalProofRefuted' }>
+      const refuted = normalized as Extract<RelayHistoricalCompletionShape, { readonly __typename: 'GoalProofRefuted' }>
       return {
         state: 'refuted',
         criterion: mapRelayCriterion(refuted.verdict.criterion),

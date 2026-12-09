@@ -305,7 +305,7 @@ describe('Goals tab: a verdict reaches its run, and a Goal pages through its own
         goalId: 'g',
         completion: {
           __typename: 'GoalStaleCriterion',
-          historicalCompletion: { __typename: 'GoalProofProven', verdict: verdict('g', run) },
+          historicalCompletion: { __typename: 'GoalHistoricalProofProven', verdict: verdict('g', run) },
         },
       },
     })], 'g')

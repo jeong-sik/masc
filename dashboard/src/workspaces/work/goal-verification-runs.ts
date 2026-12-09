@@ -154,7 +154,7 @@ const goalVerificationRunsProofFragment = graphql`
           ... on GoalStaleCriterion {
             historicalCompletion {
               __typename
-              ... on GoalProofProven {
+              ... on GoalHistoricalProofProven {
                 verdict {
                   verificationRunId
                   verificationRun {
@@ -172,7 +172,7 @@ const goalVerificationRunsProofFragment = graphql`
                   }
                 }
               }
-              ... on GoalHumanConfirmed {
+              ... on GoalHistoricalHumanConfirmed {
                 verdict {
                   verificationRunId
                   verificationRun {
@@ -329,9 +329,9 @@ function proofVerdict(goal: GoalVerificationRunsProof_goal$data): { readonly kin
       const historical = completion.historicalCompletion
       if (historical == null) return { kind: 'none' }
       switch (historical.__typename) {
-        case 'GoalProofProven':
+        case 'GoalHistoricalProofProven':
         case 'GoalProofRefuted':
-        case 'GoalHumanConfirmed':
+        case 'GoalHistoricalHumanConfirmed':
           return { kind: 'verdict', verdict: historical.verdict }
         default:
           return { kind: 'none' }

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c218f9619a0187d0458d156acee4a349>>
+ * @generated SignedSource<<cf44615f7fac5845ea62186d3af02131>>
  * @lightSyntaxTransform
  */
 
@@ -42,7 +42,7 @@ export type GoalVerificationRunsProof_goal$data = {
     } | {
       readonly __typename: "GoalStaleCriterion";
       readonly historicalCompletion: {
-        readonly __typename: "GoalHumanConfirmed";
+        readonly __typename: "GoalHistoricalHumanConfirmed";
         readonly verdict: {
           readonly verificationRun: {
             readonly runId: string;
@@ -51,7 +51,7 @@ export type GoalVerificationRunsProof_goal$data = {
           readonly verificationRunId: string;
         };
       } | {
-        readonly __typename: "GoalProofProven";
+        readonly __typename: "GoalHistoricalProofProven";
         readonly verdict: {
           readonly verificationRun: {
             readonly runId: string;
@@ -144,19 +144,7 @@ v1 = [
 v2 = {
   "kind": "InlineFragment",
   "selections": (v1/*:: as any*/),
-  "type": "GoalProofProven",
-  "abstractKey": null
-},
-v3 = {
-  "kind": "InlineFragment",
-  "selections": (v1/*:: as any*/),
   "type": "GoalProofRefuted",
-  "abstractKey": null
-},
-v4 = {
-  "kind": "InlineFragment",
-  "selections": (v1/*:: as any*/),
-  "type": "GoalHumanConfirmed",
   "abstractKey": null
 };
 return {
@@ -186,9 +174,19 @@ return {
               "plural": false,
               "selections": [
                 (v0/*:: as any*/),
+                {
+                  "kind": "InlineFragment",
+                  "selections": (v1/*:: as any*/),
+                  "type": "GoalProofProven",
+                  "abstractKey": null
+                },
                 (v2/*:: as any*/),
-                (v3/*:: as any*/),
-                (v4/*:: as any*/),
+                {
+                  "kind": "InlineFragment",
+                  "selections": (v1/*:: as any*/),
+                  "type": "GoalHumanConfirmed",
+                  "abstractKey": null
+                },
                 {
                   "kind": "InlineFragment",
                   "selections": [
@@ -201,9 +199,19 @@ return {
                       "plural": false,
                       "selections": [
                         (v0/*:: as any*/),
+                        {
+                          "kind": "InlineFragment",
+                          "selections": (v1/*:: as any*/),
+                          "type": "GoalHistoricalProofProven",
+                          "abstractKey": null
+                        },
                         (v2/*:: as any*/),
-                        (v3/*:: as any*/),
-                        (v4/*:: as any*/)
+                        {
+                          "kind": "InlineFragment",
+                          "selections": (v1/*:: as any*/),
+                          "type": "GoalHistoricalHumanConfirmed",
+                          "abstractKey": null
+                        }
                       ],
                       "storageKey": null
                     }
@@ -227,6 +235,6 @@ return {
 };
 })();
 
-(node as any).hash = "9a6874d242246db950cc7c2aaaa9a18c";
+(node as any).hash = "786d52a5be0262ab16d2ef21d09ef6fb";
 
 export default node;

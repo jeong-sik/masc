@@ -3269,14 +3269,42 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun _ (p : human_confirmed_view) -> p.timing)
             ]
       in
+      let goal_historical_proof_proven_typ =
+        Schema.obj "GoalHistoricalProofProven"
+          ~fields:
+            [ Schema.field "verdict"
+                ~typ:(Schema.non_null goal_proof_verdict_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : proof_proven_view) -> p.verdict)
+            ]
+      in
+      let goal_historical_human_confirmed_typ =
+        Schema.obj "GoalHistoricalHumanConfirmed"
+          ~fields:
+            [ Schema.field "verdict"
+                ~typ:(Schema.non_null goal_proof_verdict_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : human_confirmed_view) -> p.verdict)
+            ; Schema.field "operatorId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : human_confirmed_view) -> p.operator_id)
+            ; Schema.field "confirmedAt"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (p : human_confirmed_view) -> p.confirmed_at)
+            ]
+      in
       let hist_as_proven =
-        Schema.add_type goal_historical_completion_typ goal_proof_proven_typ
+        Schema.add_type goal_historical_completion_typ
+          goal_historical_proof_proven_typ
       in
       let hist_as_refuted =
         Schema.add_type goal_historical_completion_typ goal_proof_refuted_typ
       in
       let hist_as_confirmed =
-        Schema.add_type goal_historical_completion_typ goal_human_confirmed_typ
+        Schema.add_type goal_historical_completion_typ
+          goal_historical_human_confirmed_typ
       in
       let wrap_historical_completion = function
         | Goal_verification.Completion_idle -> None

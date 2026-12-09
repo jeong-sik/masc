@@ -2752,8 +2752,8 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
        ... on GoalProofRefuted { reason verdict { requestId recordedAt } } \
        ... on GoalHumanConfirmed { operatorId confirmedAt verdict { requestId verificationRunId actor evidence recordedAt } timing { stage proofToConfirmationSeconds provenAt } } \
        ... on GoalStaleCriterion { historicalCompletion { __typename \
-         ... on GoalHumanConfirmed { operatorId confirmedAt verdict { requestId verificationRunId actor evidence recordedAt } timing { stage } } \
-         ... on GoalProofProven { verdict { requestId verificationRunId actor evidence recordedAt } timing { stage } } \
+         ... on GoalHistoricalHumanConfirmed { operatorId confirmedAt verdict { requestId verificationRunId actor evidence recordedAt } } \
+         ... on GoalHistoricalProofProven { verdict { requestId verificationRunId actor evidence recordedAt } } \
          ... on GoalProofPending { requestId requestedAt } \
          ... on GoalProofRefuted { reason verdict { requestId recordedAt } } } } } } }"
   in
@@ -2844,9 +2844,8 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
        ~title:"Measured dashboard Goal" ~measure:(Goal_measure_fixture.done_when "20") ())));
   let stale = check_surfaces ~phase:"EXECUTING" ~proof_state:"GoalStaleCriterion" in
   let historical = stale |> member "completion" |> member "historicalCompletion" in
-  check bool "a stale verdict cannot time the current Goal" true
-    (member "timing" historical = `Null);
-  check string "stale projection preserves historical state" "GoalHumanConfirmed"
+  check string "stale projection preserves historical state"
+    "GoalHistoricalHumanConfirmed"
     (historical |> member "__typename" |> to_string);
   check string "stale projection preserves operatorId" "dashboard-operator"
     (historical |> member "operatorId" |> to_string);

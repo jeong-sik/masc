@@ -304,7 +304,7 @@ const goalsTabCoreGoalFragment = graphql`
                   }
                 }
               }
-              ... on GoalProofProven {
+              ... on GoalHistoricalProofProven {
                 verdict {
                   requestId
                   verificationRunId
@@ -345,7 +345,7 @@ const goalsTabCoreGoalFragment = graphql`
                   }
                 }
               }
-              ... on GoalHumanConfirmed {
+              ... on GoalHistoricalHumanConfirmed {
                 operatorId
                 confirmedAt
                 verdict {

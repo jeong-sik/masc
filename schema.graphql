@@ -224,7 +224,17 @@ enum GoalEvaluatedVerdictDecision {
   REJECTED
 }
 
-union GoalHistoricalCompletion = GoalHumanConfirmed | GoalProofPending | GoalProofProven | GoalProofRefuted
+union GoalHistoricalCompletion = GoalHistoricalHumanConfirmed | GoalHistoricalProofProven | GoalProofPending | GoalProofRefuted
+
+type GoalHistoricalHumanConfirmed {
+  verdict: GoalProofVerdict!
+  operatorId: String!
+  confirmedAt: String!
+}
+
+type GoalHistoricalProofProven {
+  verdict: GoalProofVerdict!
+}
 
 type GoalHumanConfirmed {
   verdict: GoalProofVerdict!

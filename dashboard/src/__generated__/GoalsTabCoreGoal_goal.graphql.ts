@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<29478704af965e4525c9ecbac16170c9>>
+ * @generated SignedSource<<f0298d230a4ccf5f4aa3c6b89a3e5e0e>>
  * @lightSyntaxTransform
  */
 
@@ -195,9 +195,40 @@ export type GoalsTabCoreGoal_goal$data = {
     } | {
       readonly __typename: "GoalStaleCriterion";
       readonly historicalCompletion: {
-        readonly __typename: "GoalHumanConfirmed";
+        readonly __typename: "GoalHistoricalHumanConfirmed";
         readonly confirmedAt: string;
         readonly operatorId: string;
+        readonly verdict: {
+          readonly actor: string;
+          readonly criterion: {
+            readonly measure: {
+              readonly __typename: "GoalCountMeasure";
+              readonly noun: string;
+              readonly total: number;
+            } | {
+              readonly __typename: "GoalDoneWhenMeasure";
+              readonly condition: string;
+            } | {
+              readonly __typename: "GoalQuantityMeasure";
+              readonly direction: GoalMeasureDirection;
+              readonly target: number;
+              readonly unit: string;
+            } | {
+              // This will never be '%other', but we need some
+              // value in case none of the concrete values match.
+              readonly __typename: "%other";
+            };
+            readonly procedure: string;
+            readonly revision: string;
+            readonly title: string;
+          };
+          readonly evidence: string;
+          readonly recordedAt: string;
+          readonly requestId: string;
+          readonly verificationRunId: string;
+        };
+      } | {
+        readonly __typename: "GoalHistoricalProofProven";
         readonly verdict: {
           readonly actor: string;
           readonly criterion: {
@@ -253,37 +284,6 @@ export type GoalsTabCoreGoal_goal$data = {
         };
         readonly requestId: string;
         readonly requestedAt: string;
-      } | {
-        readonly __typename: "GoalProofProven";
-        readonly verdict: {
-          readonly actor: string;
-          readonly criterion: {
-            readonly measure: {
-              readonly __typename: "GoalCountMeasure";
-              readonly noun: string;
-              readonly total: number;
-            } | {
-              readonly __typename: "GoalDoneWhenMeasure";
-              readonly condition: string;
-            } | {
-              readonly __typename: "GoalQuantityMeasure";
-              readonly direction: GoalMeasureDirection;
-              readonly target: number;
-              readonly unit: string;
-            } | {
-              // This will never be '%other', but we need some
-              // value in case none of the concrete values match.
-              readonly __typename: "%other";
-            };
-            readonly procedure: string;
-            readonly revision: string;
-            readonly title: string;
-          };
-          readonly evidence: string;
-          readonly recordedAt: string;
-          readonly requestId: string;
-          readonly verificationRunId: string;
-        };
       } | {
         readonly __typename: "GoalProofRefuted";
         readonly reason: string | null | undefined;
@@ -343,6 +343,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabCoreGoal_goal"
 };
 
-(node as any).hash = "66952b869e39ba81a662edb19705792c";
+(node as any).hash = "f9ed9783e6deac3c5199a03f8a3a8b23";
 
 export default node;

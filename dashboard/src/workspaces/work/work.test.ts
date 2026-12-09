@@ -3116,7 +3116,7 @@ describe('workspaces/work', () => {
               completion: {
                 __typename: 'GoalStaleCriterion',
                 historicalCompletion: {
-                  __typename: 'GoalProofProven',
+                  __typename: 'GoalHistoricalProofProven',
                   verdict: makeVerdict({
                     revision: 'crev-old',
                     title: 'Stale Proof Goal',
@@ -4582,7 +4582,7 @@ describe('workspaces/work', () => {
                 verificationId: 'vr-100',
                 taskId: 'task-goalless-1',
                 producer: 'sangsu',
-                authorityKind: 'verifier',
+                authorityKind: 'SYSTEM_LLM_AGENT',
                 authorityActor: 'verifier-bot',
                 startedAt: 1700000000,
                 state: { __typename: 'VerificationRunRunning', running: true },

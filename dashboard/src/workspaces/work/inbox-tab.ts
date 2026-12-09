@@ -531,7 +531,7 @@ const inboxGoalConfirmationFragment = graphql`
                   }
                 }
               }
-              ... on GoalProofProven {
+              ... on GoalHistoricalProofProven {
                 verdict {
                   requestId
                   verificationRunId
@@ -572,7 +572,7 @@ const inboxGoalConfirmationFragment = graphql`
                   }
                 }
               }
-              ... on GoalHumanConfirmed {
+              ... on GoalHistoricalHumanConfirmed {
                 operatorId
                 confirmedAt
                 verdict {

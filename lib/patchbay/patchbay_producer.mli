@@ -82,6 +82,12 @@ type t =
     }
       (** From [addon:<run_id>/<installation_id>] on
           [out.action_completed:<action_id>]. *)
+  | Group_all_idle of {
+      event_id : string;
+      group_id : Patchbay_first_class.slug;
+    }
+      (** From [group:<group_id>] on [out.all_idle] when no work-stealing item
+          is drained, the group inbox is empty, and every member is idle. *)
 
 val envelope : t -> Patchbay_signal.trigger_envelope
 

@@ -11,9 +11,40 @@ let installed : bool Atomic.t = Atomic.make false
 let active_config : Workspace.config option Atomic.t = Atomic.make None
 let event_seq : int Atomic.t = Atomic.make 0
 
+let hex_of_bytes (b : bytes) : string =
+  let len = Bytes.length b in
+  let buf = Buffer.create (len * 2) in
+  for i = 0 to len - 1 do
+    Buffer.add_string buf (Printf.sprintf "%02x" (Char.code (Bytes.get b i)))
+  done;
+  Buffer.contents buf
+
+let fallback_boot_nonce () : string =
+  let rng = Random.State.make_self_init () in
+  let seed =
+    Printf.sprintf "%d:%.9f:%d:%d" (Unix.getpid ()) (Unix.gettimeofday ())
+      (Random.State.bits rng) (Random.State.bits rng)
+  in
+  String.sub (Agent_core_sha256.(digest_string seed |> to_hex)) 0 16
+
+let fresh_boot_nonce () : string =
+  match open_in_bin "/dev/urandom" with
+  | ic -> (
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr ic)
+        (fun () ->
+          let b = Bytes.create 8 in
+          try
+            really_input ic b 0 8;
+            hex_of_bytes b
+          with End_of_file | Sys_error _ -> fallback_boot_nonce ()))
+  | exception Sys_error _ -> fallback_boot_nonce ()
+
+let boot_nonce : string = fresh_boot_nonce ()
+
 let next_event_id ~prefix =
   let n = Atomic.fetch_and_add event_seq 1 + 1 in
-  Printf.sprintf "pb-%s-%d" prefix n
+  Printf.sprintf "pb-%s-%s-%d" boot_nonce prefix n
 
 let config_root_of (config : Workspace.config) =
   (Config_dir_resolver.resolve_for_base_path ~base_path:config.base_path)
@@ -819,6 +850,37 @@ and emit_for_addon_host ~config envelope =
     (fun (_ : Patchbay_engine.dispatched_effect list) -> ())
     (emit_trigger ~config envelope)
 
+let emit_best_effort ~label ~config ?now envelope =
+  try
+    match emit_trigger ~config ?now envelope with
+    | Ok _ -> ()
+    | Error detail ->
+        Log.Keeper.warn "patchbay_runtime: %s emit_trigger failed: %s" label
+          detail
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+      Log.Keeper.warn "patchbay_runtime: %s raised: %s" label
+        (Printexc.to_string exn)
+
+let group_all_members_idle ~base_path ~config_root ~group_id =
+  let rosters = load_rosters ~base_path ~config_root in
+  match
+    List.find_opt
+      (fun (r : Patchbay_engine.group_roster) ->
+        Patchbay_first_class.equal_slug r.group_id group_id)
+      rosters
+  with
+  | None -> false
+  | Some r ->
+      r.members <> []
+      && List.for_all
+           (fun (_, st) ->
+             match st with
+             | Patchbay_engine.Member_idle -> true
+             | Patchbay_engine.Member_busy -> false)
+           r.members
+
 let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
   let now = match now with Some t -> t | None -> Time_compat.now () in
   let base_path = config.base_path in
@@ -843,19 +905,37 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
                       Patchbay_engine.drain_group_on_member_idle
                         ~group_id:group.id ~keeper_name ~now_unix:now prev_state
                     in
+                    let inbox_empty =
+                      Patchbay_engine.group_inbox next_state ~group_id:group.id
+                      = []
+                    in
                     match effect_opt with
-                    | None -> Ok None
+                    | None -> Ok (None, inbox_empty)
                     | Some eff ->
                         let next_json =
                           Patchbay_engine.state_to_yojson next_state
                         in
                         Result.map
-                          (fun () -> Some eff)
+                          (fun () -> (Some eff, inbox_empty))
                           (save_state_unlocked ~config_root next_json)))
           in
           match drain_res with
-          | Ok None -> ()
-          | Ok (Some eff) ->
+          | Ok (None, inbox_empty) ->
+              if
+                inbox_empty
+                && group_all_members_idle ~base_path ~config_root
+                     ~group_id:group.id
+              then
+                let envelope =
+                  Patchbay_producer.envelope
+                    (Patchbay_producer.Group_all_idle
+                       {
+                         event_id = next_event_id ~prefix:"idle";
+                         group_id = group.id;
+                       })
+                in
+                emit_best_effort ~label:"group_all_idle" ~config ~now envelope
+          | Ok (Some eff, _) ->
               execute_effect ~config ~config_root ~now
                 ~emit:(emit_for_addon_host ~config) eff;
               broadcast_patchbay_updated ~effect_count:1
@@ -872,19 +952,6 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
 (* ------------------------------------------------------------------------- *)
 (* Lifecycle hook wiring                                                     *)
 (* ------------------------------------------------------------------------- *)
-
-let emit_best_effort ~label ~config envelope =
-  try
-    match emit_trigger ~config envelope with
-    | Ok _ -> ()
-    | Error detail ->
-        Log.Keeper.warn "patchbay_runtime: %s emit_trigger failed: %s" label
-          detail
-  with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
-      Log.Keeper.warn "patchbay_runtime: %s raised: %s" label
-        (Printexc.to_string exn)
 
 let task_move_of_action = function
   | Masc_domain.Submit_for_verification -> Patchbay_producer.Submitted

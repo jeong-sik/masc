@@ -632,6 +632,112 @@ let test_runtime_heard_at_keeper_and_group_jacks () =
         "verdict producer fires group:builders.out.verdict_approved" 1
         (List.length (read_carry_items lead_carry)))
 
+let test_boot_nonce_event_ids_and_group_all_idle () =
+  let is_lower_hex16 s =
+    String.length s = 16
+    && String.for_all
+         (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
+         s
+  in
+  Alcotest.(check bool)
+    "boot_nonce is 16 lowercase hex chars" true
+    (is_lower_hex16 Patchbay_runtime.boot_nonce);
+  let n1 = Patchbay_runtime.fresh_boot_nonce () in
+  let n2 = Patchbay_runtime.fresh_boot_nonce () in
+  Alcotest.(check bool) "fresh nonce 1 is 16-hex" true (is_lower_hex16 n1);
+  Alcotest.(check bool) "fresh nonce 2 is 16-hex" true (is_lower_hex16 n2);
+  Alcotest.(check bool) "fresh nonces differ" false (String.equal n1 n2);
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let groups_dir = Filename.concat config_root "groups" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  write_raw (Filename.concat groups_dir "reviewers.toml")
+    "[group]\nname = \"Reviewers\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  write_raw (Filename.concat keepers_dir "rev-a.toml")
+    "[keeper]\nname = \"rev-a\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
+  write_raw (Filename.concat keepers_dir "rev-b.toml")
+    "[keeper]\nname = \"rev-b\"\ngroup = \"reviewers\"\ninstructions = \"review\"\n";
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "idle-watch.toml")
+    "[patch]\nname = \"Group All Idle\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-all-idle\"\nfrom = \"group:reviewers.out.all_idle\"\n\
+     to = \"keeper:coordinator.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let coord_carry =
+    match
+      Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"coordinator"
+    with
+    | Ok p -> p
+    | Error e -> Alcotest.fail e
+  in
+  (* Seed 1 pending work-stealing item excluded for rev-a. *)
+  let state_path = Patchbay_runtime.state_file_path ~config_root in
+  write_raw state_path
+    {|{
+        "version": 2,
+        "next_seq": 2,
+        "join_arrivals": [],
+        "sample_hold_digests": [],
+        "turn_feedback_digests": [],
+        "cable_activity": [],
+        "group_rr_cursor": [],
+        "group_inboxes": [
+          {
+            "group_id": "reviewers",
+            "items": [
+              {
+                "item_id": "item-1",
+                "group_id": "reviewers",
+                "envelope": {
+                  "event_id": "ev-q-1",
+                  "source": "domain:tasks",
+                  "subject_key": "task-101",
+                  "fact": { "kind": "task_submitted" },
+                  "refs": [],
+                  "actor": "rev-a"
+                },
+                "wake": "now",
+                "exclude_actor": "rev-a",
+                "patch_id": "idle-watch",
+                "cable_id": "c-rev"
+              }
+            ]
+          }
+        ]
+      }|};
+  let now = 1_700_000_900.0 in
+  (* 1. rev-a is excluded from draining item-1, so inbox is non-empty -> no all_idle. *)
+  Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
+  Alcotest.(check bool)
+    "non-empty inbox suppresses group all_idle" false
+    (Sys.file_exists coord_carry);
+  (* 2. rev-b drains item-1 and is woken for it -> still no all_idle on drain pass. *)
+  Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-b" ();
+  Alcotest.(check bool)
+    "draining inbox item suppresses group all_idle" false
+    (Sys.file_exists coord_carry);
+  (* 3. Now inbox is empty and both rev-a & rev-b are Member_idle -> emits Group_all_idle! *)
+  Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-b" ();
+  Alcotest.(check bool)
+    "empty inbox + all members idle emits Group_all_idle" true
+    (Sys.file_exists coord_carry);
+  match read_carry_items coord_carry with
+  | [ row ] ->
+      let ev_id = json_string (json_member "event_id" row) in
+      let expected_prefix = "pb-" ^ Patchbay_runtime.boot_nonce ^ "-idle-" in
+      Alcotest.(check bool)
+        "event_id carries pb-<boot_nonce>-idle-<n> prefix" true
+        (String.starts_with ~prefix:expected_prefix ev_id);
+      Alcotest.(check string)
+        "source is group:reviewers" "group:reviewers"
+        (json_string (json_member "source" row));
+      Alcotest.(check string)
+        "fact is group_all_idle" "group_all_idle"
+        (json_string (json_member "fact" row))
+  | items ->
+      Alcotest.failf "expected 1 carry item for coordinator, got %d"
+        (List.length items)
+
 let () =
   Alcotest.run "Patchbay_runtime"
     [ ( "helpers"
@@ -656,5 +762,8 @@ let () =
         ; Alcotest.test_case
             "live task_submitted and verdict producer heard at keeper and group"
             `Quick test_runtime_heard_at_keeper_and_group_jacks
+        ; Alcotest.test_case
+            "16-hex boot_nonce event_ids and group out.all_idle emission"
+            `Quick test_boot_nonce_event_ids_and_group_all_idle
         ] )
     ]

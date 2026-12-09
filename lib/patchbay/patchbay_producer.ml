@@ -50,6 +50,10 @@ type t =
       subject_key : string;
       output_ref : FC.payload_ref;
     }
+  | Group_all_idle of {
+      event_id : string;
+      group_id : FC.slug;
+    }
 
 (* The facts each constructor emits: the module an event comes from and the
    fact it carries. [envelope] and [produces] both read these, and a cable's
@@ -89,6 +93,8 @@ let addon_output_voice ~run_id ~installation_id ~output_id =
 let addon_action_voice ~run_id ~installation_id ~action_id =
   ( FC.Mod_addon { run_id; installation_id },
     S.Addon_action_completed { action_id } )
+
+let group_all_idle_voice ~group_id = (FC.Mod_group group_id, S.Group_all_idle)
 
 let pointer kind ~id ~revision_digest : FC.payload_ref =
   { kind; id; revision_digest }
@@ -154,6 +160,16 @@ let envelope : t -> S.trigger_envelope = function
         addon_action_voice ~run_id ~installation_id ~action_id
       in
       { event_id; source; subject_key; fact; refs = [ output_ref ]; actor = None }
+  | Group_all_idle { event_id; group_id } ->
+      let source, fact = group_all_idle_voice ~group_id in
+      {
+        event_id;
+        source;
+        subject_key = FC.slug_to_string group_id;
+        fact;
+        refs = [];
+        actor = None;
+      }
 
 let task_moves =
   Submitted
@@ -293,6 +309,14 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
                 ~revision_digest:"rev-1";
           };
       ]
+    @ (match owner with
+      | FC.Mod_group group_id ->
+          [ Group_all_idle { event_id = "w-group-idle"; group_id } ]
+      | FC.Mod_keeper _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+      | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+      | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
+      | FC.Mod_candle | FC.Mod_utility _ ->
+          [])
   in
   (groups_of_keeper, witnesses)
 

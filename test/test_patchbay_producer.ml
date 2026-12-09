@@ -73,6 +73,7 @@ let producers : P.t list =
           subject_key = "task-1";
           output_ref = pointer FC.Addon_output_ref "r/i:act:compose";
         };
+      P.Group_all_idle { event_id = "ev-idle"; group_id = slug "g" };
     ]
 
 let modules =

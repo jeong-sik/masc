@@ -34,6 +34,12 @@
 
     No numeric hop or turn caps are imposed. *)
 
+val boot_nonce : string
+(** 16-character lowercase hex nonce sampled once at process boot ([RFC §7.6]). *)
+
+val fresh_boot_nonce : unit -> string
+(** Draw a fresh 16-character lowercase hex boot nonce (8 random bytes). *)
+
 val state_file_path : config_root:string -> string
 (** Canonical durable engine state path: [<config_root>/patchbay-state.json]. *)
 
@@ -64,8 +70,10 @@ val on_keeper_idle :
 (** Drain at most one eligible pending work-stealing inbox item for
     [keeper_name]'s resolved group via
     {!Patchbay_engine.drain_group_on_member_idle}, persisting the updated state
-    before dispatching any resulting [Wake_keeper] effect. Non-fatal on error
-    (logs a warning). *)
+    before dispatching any resulting [Wake_keeper] effect. When no item is
+    drained, the group's durable inbox is empty, and all live members of the
+    group are [Member_idle], emits [Group_all_idle] on [group:<id>.out.all_idle].
+    Non-fatal on error (logs a warning). *)
 
 val install : unit -> unit
 (** Idempotently chain workspace lifecycle hooks

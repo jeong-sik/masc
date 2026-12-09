@@ -3558,7 +3558,7 @@ let test_patchbay_query_and_state_error () =
           }
         ],
         "pending_wakes": [],
-        "progress": { "keepers": [], "tasks": [] },
+        "progress": { "keepers": [], "last_contents": [] },
         "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [
@@ -4899,7 +4899,7 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
         "join_arrivals": [],
         "sample_hold_digests": [],
         "pending_wakes": [],
-        "progress": { "keepers": [], "tasks": [] },
+        "progress": { "keepers": [], "last_contents": [] },
         "cable_activity": [
           {
             "patch_id": "live-flow",

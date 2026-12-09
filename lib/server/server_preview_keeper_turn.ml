@@ -8,7 +8,7 @@ module E = Server_preview_keeper_error
 
 let ( let* ) = Result.bind
 let max_message_bytes = 4096
-let turn_timeout_s = 120.0
+let admission_window_s = 120.0
 let ms_per_second = 1000.
 let ns_per_second = 1e9
 let shape =
@@ -358,8 +358,7 @@ let call_claude
     { (Runtime_claude_code.default_config ~cwd) with
       cli_path = execution.cli_path
     ; model = execution.model
-    ; admission_timeout_s = Float.min turn_timeout_s execution.timeout_s
-    ; timeout_s = Some turn_timeout_s
+    ; admission_timeout_s = Float.min admission_window_s execution.timeout_s
     ; autocompact_window = Some autocompact_window
     }
   in
@@ -441,7 +440,7 @@ let call_claude
      | Error failure ->
        logged ~keeper_id (Conversation.error_to_string failure);
        Server_preview_keeper_turn_progress.failed progress);
-    Error (E.of_failure kind ~silent_after_s:turn_timeout_s ~in_conversation:true)
+    Error (E.of_failure kind ~silent_after_s:config.admission_timeout_s ~in_conversation:true)
 ;;
 
 (* An ephemeral thread: Codex writes no rollout and no history for it, as
@@ -462,8 +461,7 @@ let call_codex
         cli_path = execution.cli_path
       ; model = execution.model
       ; context_window = Some (Runtime_instance.max_context_of_runtime runtime)
-      ; admission_timeout_s = Float.min turn_timeout_s execution.timeout_s
-      ; timeout_s = Some turn_timeout_s
+      ; admission_timeout_s = Float.min admission_window_s execution.timeout_s
       }
     in
     let* () = native_error config.native in
@@ -480,7 +478,8 @@ let call_codex
       { model = turn.model; text = turn.text; recording = None })
     |> Result.map_error (fun failure ->
       logged ~keeper_id (Runtime_codex_app_server.error_to_string failure);
-      E.of_failure (codex_failure failure) ~silent_after_s:turn_timeout_s ~in_conversation:false))
+      E.of_failure (codex_failure failure) ~silent_after_s:config.admission_timeout_s
+        ~in_conversation:false))
 ;;
 
 let run ~env ~(person : Login.person) ~pat ~base_path ~body =

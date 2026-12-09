@@ -2313,7 +2313,7 @@ let test_ma_personal_keepers_loopback_http () =
                });
           Alcotest.(check bool) "delete_timeout_sec exceeds server 60s vendor timeout"
             true (Wpk.delete_timeout_sec > 60.0);
-          Alcotest.(check bool) "turn_timeout_sec exceeds server 120s turn timeout"
+          Alcotest.(check bool) "turn_timeout_sec outlasts the server's 120s admission window"
             true (Wpk.turn_timeout_sec > 120.0);
           Alcotest.(check bool) "DELETE /conversation/conv-fail surfaces 503 conversation_not_deleted"
             true

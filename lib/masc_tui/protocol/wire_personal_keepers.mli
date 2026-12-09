@@ -20,6 +20,10 @@ val conversation_read_path : keeper_id:string -> ?conversation_id:string -> unit
 val conversation_delete_path : conversation_id:string -> string
 
 val turn_timeout_sec : float
+(** How long the TUI waits for the answer of a personal Keeper turn. The
+    server bounds only the client's admission, by 120 s
+    ([Server_preview_keeper_turn]); this outlasts it, so the 504 of a client
+    that did not take the turn reaches the screen. *)
 val delete_timeout_sec : float
 
 (** {1 Client-side Validators Matching Server Contracts} *)

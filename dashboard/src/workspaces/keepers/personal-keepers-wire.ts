@@ -969,7 +969,7 @@ export function formatPersonalTurnFailure(
     case 'no_quota':
       return '이 런타임 계정의 남은 할당량이 없습니다. 할당량이 복구된 뒤 다시 시도하세요.'
     case 'silent':
-      return '클라이언트가 제한 시간 동안 응답을 보내지 않아 턴이 중단되었습니다.'
+      return '클라이언트가 제한 시간 안에 턴을 받지 않아 중단되었습니다.'
     case 'not_started':
       return '모델 클라이언트를 시작하지 못했습니다. 잠시 뒤 다시 시도하세요.'
     case 'configuration_refused':
@@ -1048,7 +1048,7 @@ export function formatPersonalKeeperError(
     case 'no_quota':
       return '이 런타임 계정의 남은 할당량이 없습니다.'
     case 'silent':
-      return '클라이언트가 제한 시간 동안 응답하지 않아 중단되었습니다.'
+      return '클라이언트가 제한 시간 안에 턴을 받지 않아 중단되었습니다.'
     case 'not_started':
       return '클라이언트를 시작하지 못했습니다. 잠시 뒤 다시 시도하세요.'
     case 'configuration_refused':

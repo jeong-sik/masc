@@ -1079,7 +1079,16 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
 (* Public routing entrypoints                                                *)
 (* ------------------------------------------------------------------------- *)
 
-let rec emit_trigger ~(config : Workspace.config) ?now
+(* Who owns the routed envelope's subject, for a cable into a group's
+   [route_owner] jack. *)
+type subject_owner =
+  | Owner_in_backlog
+      (** The performer the backlog names when routing runs. *)
+  | Owner_at_event of string option
+      (** The performer the event itself names: a Task move's, as the move
+          committed it. [None] when it names none. *)
+
+let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) :
     (Patchbay_engine.dispatched_effect list, string) result =
   let config_root = config_root_of config in
@@ -1104,12 +1113,19 @@ let rec emit_trigger ~(config : Workspace.config) ?now
       let approvals_clear =
         if needs.needs_approvals then preload_approvals_clear ~config else false
       in
-      let task_owners =
-        if needs.needs_tasks then preload_task_owners ~config
-        else StringMap.empty
+      let owner_of_subject =
+        match subject_owner with
+        | Owner_at_event owner ->
+            (* One routing step asks only for the routed envelope's subject:
+               every envelope it derives keeps that [subject_key]. *)
+            fun ~subject_key:_ -> owner
+        | Owner_in_backlog ->
+            make_owner_of_subject
+              ~task_owners:
+                (if needs.needs_tasks then preload_task_owners ~config
+                 else StringMap.empty)
       in
       let eval_gate = make_eval_gate ~rosters ~goals ~approvals_clear in
-      let owner_of_subject = make_owner_of_subject ~task_owners in
       let step_res =
         with_durable_path_lock ~dir:config_root ~path:state_path (fun () ->
             match load_state_unlocked ~config_root with
@@ -1152,11 +1168,15 @@ let rec emit_trigger ~(config : Workspace.config) ?now
 and emit_for_addon_host ~config envelope =
   Result.map
     (fun (_ : Patchbay_engine.dispatched_effect list) -> ())
-    (emit_trigger ~config envelope)
+    (route_trigger ~config ~subject_owner:Owner_in_backlog envelope)
 
-let emit_best_effort ~label ~config ?now envelope =
+let emit_trigger ~config ?now envelope =
+  route_trigger ~config ?now ~subject_owner:Owner_in_backlog envelope
+
+let emit_best_effort ~label ~config ?now ?(subject_owner = Owner_in_backlog)
+    envelope =
   try
-    match emit_trigger ~config ?now envelope with
+    match route_trigger ~config ?now ~subject_owner envelope with
     | Ok _ -> ()
     | Error detail ->
         Log.Keeper.warn "patchbay_runtime: %s emit_trigger failed: %s" label
@@ -1273,7 +1293,8 @@ let task_move_of_action = function
 let observe_task_transition config
     (observation : Workspace_hooks.task_observation) =
   match observation with
-  | Workspace_hooks.Task_moved { task_id; agent_name; action; _ } ->
+  | Workspace_hooks.Task_moved { task_id; agent_name; action; to_status; _ }
+    ->
       let action_tag = Masc_domain.task_action_to_string action in
       let event_id = next_event_id ~prefix:"task" in
       (* Held revisions are digests of this JSON; changing its shape makes
@@ -1295,7 +1316,11 @@ let observe_task_transition config
           actor;
         }
       |> Patchbay_producer.envelope
+      (* The owner is the one this move committed. A later move of the Task
+         may have changed the backlog before this one is observed. *)
       |> emit_best_effort ~label:"task_transition" ~config
+           ~subject_owner:
+             (Owner_at_event (Masc_domain.task_performer_of_status to_status))
 
 (* The revision tag of a Task's creation. No task action is named this
    ([Masc_domain.task_action_to_string]), so a creation's revision never

@@ -1260,6 +1260,44 @@ let woken_keepers config =
          |> json_member "body" |> json_member "keeper_name" |> json_string)
   |> List.sort String.compare
 
+(* A Task move goes to the owner the move committed. The backlog here
+   already names another owner, as it does when a later move of the Task
+   committed before this one was observed. *)
+let test_a_move_goes_to_the_owner_it_committed () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  write_raw
+    (Filename.concat (Filename.concat config_root "groups") "builders.toml")
+    "[group]\nname = \"Builders\"\ndescription = \"\"\ninstructions = \"\"\n\
+     goals = []\n";
+  List.iter
+    (fun name ->
+      write_raw
+        (Filename.concat keepers_dir (name ^ ".toml"))
+        (Printf.sprintf
+           "[keeper]\nname = \"%s\"\ngroup = \"builders\"\ninstructions = \"build\"\n"
+           name))
+    [ "builder-a"; "builder-b" ];
+  let task_id = create_one config "owned task" in
+  (match Workspace.claim_task_r config ~agent_name:"builder-b" ~task_id () with
+  | Ok _ -> ()
+  | Error err ->
+      Alcotest.failf "claim: %s" (Masc_domain.masc_error_to_string err));
+  write_carry_patch ~config_root ~name:"owner"
+    [
+      "[[cables]]\nid = \"c-owner\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"group:builders.in.route_owner\"\nwake = \"now\"\nwhen = \"any\"\n\
+       exclude_actor = false\n";
+    ];
+  with_installed_runtime ~config (fun () ->
+      (Atomic.get Workspace_hooks.observe_task_fn)
+        config
+        (submitted_move ~agent_name:"builder-a" ~task_id ()));
+  Alcotest.(check (list string))
+    "the wake goes to the submitter the move names, not to the owner the \
+     backlog names now"
+    [ "builder-a" ] (woken_keepers config)
+
 let with_created_observer observer f =
   let saved = Atomic.get Workspace_hooks.observe_task_created_fn in
   Fun.protect
@@ -1566,6 +1604,8 @@ let () =
             `Quick test_verdict_event_is_named_by_its_verification
         ; Alcotest.test_case "a wake and a carry line read one event the same"
             `Quick test_wake_and_carry_read_one_event_the_same
+        ; Alcotest.test_case "a move goes to the owner it committed" `Quick
+            test_a_move_goes_to_the_owner_it_committed
         ; Alcotest.test_case "carry: every event reads as the Work it is about"
             `Quick test_every_fact_reads_as_work
         ; Alcotest.test_case

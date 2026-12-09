@@ -81,7 +81,9 @@ val chain_task_transition :
   Workspace_hooks.task_observation ->
   unit
 (** [chain_task_transition prev] is the Task observer {!install} puts in
-    place of [prev]: it runs [prev], then routes the move. *)
+    place of [prev]: it runs [prev], then routes the move. A cable into a
+    group's [route_owner] jack goes to the performer the move's [to_status]
+    names, not to the one the backlog names when the move is observed. *)
 
 val chain_task_created :
   (Workspace.config ->

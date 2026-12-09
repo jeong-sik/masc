@@ -3975,6 +3975,257 @@ let test_patchbay_save_and_delete_patch_authority () =
     "admin deletes operator patch" "DeletePatchSuccess"
     (gql_string (gql_member "__typename" r_admin_del))
 
+(* A workspace whose path holds [component], so a test can see a host path
+   that Printexc escapes (it writes a path with %S). *)
+let with_workspace_under component f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let root = temp_dir () in
+  let base_path = Filename.concat root component in
+  Unix.mkdir base_path 0o755;
+  Fun.protect
+    ~finally:(fun () ->
+      Graphql_api.invalidate_planning_cache ~base_path ();
+      Graphql_api.invalidate_harness_health_cache ~base_path ();
+      cleanup_dir root)
+    (fun () ->
+      let config = Workspace_utils.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None);
+      f ~base_path ~config)
+
+let text_holds ~needle text =
+  let nl = String.length needle and tl = String.length text in
+  let rec loop i =
+    i + nl <= tl && (String.equal (String.sub text i nl) needle || loop (i + 1))
+  in
+  nl > 0 && loop 0
+
+(* A path as Printexc writes it inside an exception: %S without the quotes. *)
+let printexc_escaped path =
+  let quoted = Printf.sprintf "%S" path in
+  String.sub quoted 1 (String.length quoted - 2)
+
+(* Every form of a host root a reason could carry: the root as built, its
+   realpath, and each of those as Printexc writes it. *)
+let host_path_forms ~base_path ~config_root =
+  let real p = try Unix.realpath p with Unix.Unix_error _ -> p in
+  List.concat_map
+    (fun (label, path) ->
+      [ (label, path); (label ^ " escaped", printexc_escaped path) ])
+    [
+      ("config_root", config_root);
+      ("config_root realpath", real config_root);
+      ("base_path", base_path);
+      ("base_path realpath", real base_path);
+    ]
+
+let save_patch_answer ~config ~caller ~id ~toml =
+  exec_ok ~config ~caller
+    ~variables_json:(`Assoc [ ("id", `String id); ("toml", `String toml) ])
+    {|mutation SavePatch($id: String!, $toml: String!) {
+        savePatch(id: $id, toml: $toml) {
+          __typename
+          ... on PatchValidationFailure { reason }
+          ... on PatchAuthorityDenied { reason }
+          ... on PatchStorageFailure { reason }
+        }
+      }|}
+  |> gql_member "data" |> gql_member "savePatch"
+
+let delete_patch_answer ~config ~caller ~id =
+  exec_ok ~config ~caller
+    ~variables_json:(`Assoc [ ("id", `String id) ])
+    {|mutation DeletePatch($id: String!) {
+        deletePatch(id: $id) {
+          __typename
+          ... on PatchNotFound { id }
+          ... on PatchValidationFailure { reason }
+          ... on PatchAuthorityDenied { reason }
+          ... on PatchStorageFailure { reason }
+        }
+      }|}
+  |> gql_member "data" |> gql_member "deletePatch"
+
+(* The typename is checked by name: a query that only leaves
+   PatchValidationFailure out would also pass on a server that has no
+   PatchStorageFailure. *)
+let check_answer ~label ~typename ~reason answer =
+  Alcotest.(check string)
+    (label ^ ": typename") typename
+    (gql_string (gql_member "__typename" answer));
+  Alcotest.(check string)
+    (label ^ ": reason") reason
+    (gql_string (gql_member "reason" answer))
+
+let check_reason_hides ~label ~forms reason =
+  List.iter
+    (fun (form, path) ->
+      Alcotest.(check bool)
+        (Printf.sprintf "%s: reason omits host %s" label form)
+        false
+        (text_holds ~needle:path reason))
+    forms
+
+let probe_patch_toml ~name ~enabled ~cover =
+  Printf.sprintf
+    "[patch]\nname = %S\ndescription = \"\"\nenabled = %b\n\
+     operator_authority = false\n%s\n\
+     [[cables]]\nid = \"c1\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n"
+    name enabled
+    (match cover with None -> "" | Some c -> Printf.sprintf "cover = %S\n" c)
+
+(* #58023: the server's disk fails at two steps, and a writer who is not the
+   operator reads only the step and the patch id for each. The workspace path
+   holds Korean letters, so Printexc writes it escaped, and both the raw and
+   the escaped forms are looked for in the decoded reason.
+
+   - Read: a directory sits where patches/io-probe.toml should be, so the
+     stored file cannot be read. savePatch and deletePatch both stop there;
+     the system error is written with %s.
+   - Write: the patches directory takes no new files (mode 0555), so the
+     save of a new patch reaches the atomic write and fails creating its
+     temporary file. That error comes from Printexc, which writes the path
+     with %S.
+
+   The operator reads the same refusals with the system error. *)
+let test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
+    () =
+  with_workspace_under "\xec\xa0\x95\xec\x8b\x9d" @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let forms = host_path_forms ~base_path ~config_root in
+  Alcotest.(check bool)
+    "Printexc escapes this workspace path" false
+    (String.equal (printexc_escaped base_path) base_path);
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let patches = Filename.concat config_root "patches" in
+  (* Read step. *)
+  Fs_compat.mkdir_p (Filename.concat patches "io-probe.toml");
+  let probe_toml = probe_patch_toml ~name:"IO Probe" ~enabled:true ~cover:None in
+  let worker_save =
+    save_patch_answer ~config ~caller:worker ~id:"io-probe" ~toml:probe_toml
+  in
+  check_answer ~label:"worker savePatch over an unreadable stored patch"
+    ~typename:"PatchStorageFailure"
+    ~reason:
+      "the server could not read the stored patch file, so patch 'io-probe' \
+       was not saved"
+    worker_save;
+  check_reason_hides ~label:"worker savePatch" ~forms
+    (gql_string (gql_member "reason" worker_save));
+  let worker_delete = delete_patch_answer ~config ~caller:worker ~id:"io-probe" in
+  check_answer ~label:"worker deletePatch of an unreadable stored patch"
+    ~typename:"PatchStorageFailure"
+    ~reason:
+      "the server could not read the stored patch file, so patch 'io-probe' \
+       was not deleted"
+    worker_delete;
+  check_reason_hides ~label:"worker deletePatch" ~forms
+    (gql_string (gql_member "reason" worker_delete));
+  let real_config_root =
+    try Unix.realpath config_root with Unix.Unix_error _ -> config_root
+  in
+  List.iter
+    (fun (label, answer) ->
+      Alcotest.(check string)
+        (label ^ " is PatchStorageFailure") "PatchStorageFailure"
+        (gql_string (gql_member "__typename" answer));
+      let reason = gql_string (gql_member "reason" answer) in
+      Alcotest.(check bool)
+        (label ^ " keeps the host config_root") true
+        (text_holds ~needle:config_root reason
+        || text_holds ~needle:real_config_root reason))
+    [
+      ( "operator savePatch over an unreadable stored patch",
+        save_patch_answer ~config ~caller:admin ~id:"io-probe" ~toml:probe_toml
+      );
+      ( "operator deletePatch of an unreadable stored patch",
+        delete_patch_answer ~config ~caller:admin ~id:"io-probe" );
+    ];
+  (* Write step. *)
+  let write_toml = probe_patch_toml ~name:"IO Write" ~enabled:false ~cover:None in
+  Unix.chmod patches 0o555;
+  Fun.protect
+    ~finally:(fun () -> try Unix.chmod patches 0o755 with Unix.Unix_error _ -> ())
+    (fun () ->
+      let worker_write =
+        save_patch_answer ~config ~caller:worker ~id:"io-write" ~toml:write_toml
+      in
+      check_answer ~label:"worker savePatch into a read-only patches directory"
+        ~typename:"PatchStorageFailure"
+        ~reason:
+          "the server could not write the patch file, so patch 'io-write' was \
+           not saved"
+        worker_write;
+      check_reason_hides ~label:"worker savePatch write" ~forms
+        (gql_string (gql_member "reason" worker_write));
+      let admin_write =
+        save_patch_answer ~config ~caller:admin ~id:"io-write" ~toml:write_toml
+      in
+      Alcotest.(check string)
+        "operator savePatch into a read-only patches directory is \
+         PatchStorageFailure"
+        "PatchStorageFailure"
+        (gql_string (gql_member "__typename" admin_write));
+      let admin_reason = gql_string (gql_member "reason" admin_write) in
+      Alcotest.(check bool)
+        (Printf.sprintf
+           "operator write reason carries the Printexc-escaped config_root: %s"
+           admin_reason)
+        true
+        (text_holds ~needle:(printexc_escaped config_root) admin_reason
+        || text_holds ~needle:(printexc_escaped real_config_root) admin_reason));
+  Alcotest.(check bool)
+    "io-write.toml is not written" false
+    (Sys.file_exists (Filename.concat patches "io-write.toml"))
+
+(* #58023: a stored patch that does not parse refuses a Keeper's save and
+   delete. The parse error quotes the file's values, here a cover that names
+   a host path, so the Keeper reads only the patch id. *)
+let test_patchbay_keeper_refusal_over_unparsable_patch_quotes_no_stored_value
+    () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let patches = Filename.concat config_root "patches" in
+  Fs_compat.mkdir_p patches;
+  let host_cover = "file://" ^ base_path ^ "/cover.png" in
+  let stored_path = Filename.concat patches "io-cover.toml" in
+  write_raw stored_path
+    (probe_patch_toml ~name:"IO Cover" ~enabled:true ~cover:(Some host_cover));
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let forms =
+    ("stored cover", host_cover) :: host_path_forms ~base_path ~config_root
+  in
+  let worker_save =
+    save_patch_answer ~config ~caller:worker ~id:"io-cover"
+      ~toml:(probe_patch_toml ~name:"IO Cover" ~enabled:true ~cover:None)
+  in
+  check_answer ~label:"worker savePatch over an unparsable stored patch"
+    ~typename:"PatchAuthorityDenied"
+    ~reason:
+      "stored patch 'io-cover' does not parse, so only the Operator may \
+       overwrite it"
+    worker_save;
+  check_reason_hides ~label:"worker savePatch" ~forms
+    (gql_string (gql_member "reason" worker_save));
+  let worker_delete = delete_patch_answer ~config ~caller:worker ~id:"io-cover" in
+  check_answer ~label:"worker deletePatch of an unparsable stored patch"
+    ~typename:"PatchAuthorityDenied"
+    ~reason:
+      "stored patch 'io-cover' does not parse, so only the Operator may \
+       delete it"
+    worker_delete;
+  check_reason_hides ~label:"worker deletePatch" ~forms
+    (gql_string (gql_member "reason" worker_delete));
+  Alcotest.(check bool)
+    "the stored patch is still on disk" true (Sys.file_exists stored_path)
+
 let test_patchbay_available_addons_visibility_and_path_sanitization () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root =
@@ -5788,6 +6039,16 @@ let () =
             `Quick test_patchbay_save_and_delete_patch_authority
         ; test_case "savePatch createOnly refuses an id a file already holds"
             `Quick test_patchbay_save_create_only
+        ; test_case
+            "savePatch and deletePatch storage failure is PatchStorageFailure \
+             without host paths"
+            `Quick
+            test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
+        ; test_case
+            "a Keeper's refusal over an unparsable stored patch quotes no \
+             stored value"
+            `Quick
+            test_patchbay_keeper_refusal_over_unparsable_patch_quotes_no_stored_value
         ; test_case "Query.patchbay availableAddons visibility and path sanitization"
             `Quick test_patchbay_available_addons_visibility_and_path_sanitization
         ; test_case "cross-patch turnless cycle refusal and offline quarantine"

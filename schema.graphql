@@ -71,7 +71,7 @@ type DeleteKeeperGroupSuccess {
   id: String!
 }
 
-union DeletePatchResult = DeletePatchSuccess | PatchAuthorityDenied | PatchNotFound | PatchValidationFailure
+union DeletePatchResult = DeletePatchSuccess | PatchAuthorityDenied | PatchNotFound | PatchStorageFailure | PatchValidationFailure
 
 type DeletePatchSuccess {
   id: String!
@@ -715,6 +715,10 @@ type PatchNotFound {
   id: String!
 }
 
+type PatchStorageFailure {
+  reason: String!
+}
+
 type PatchValidationFailure {
   reason: String!
 }
@@ -1269,7 +1273,7 @@ type SaveKeeperGroupSuccess {
   group: PatchbayGroup!
 }
 
-union SavePatchResult = PatchAlreadyExists | PatchAuthorityDenied | PatchValidationFailure | SavePatchSuccess
+union SavePatchResult = PatchAlreadyExists | PatchAuthorityDenied | PatchStorageFailure | PatchValidationFailure | SavePatchSuccess
 
 type SavePatchSuccess {
   patch: PatchbayPatch!

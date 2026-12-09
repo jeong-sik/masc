@@ -139,6 +139,16 @@ let publish_lane ?(requires_api_keys = []) ?(cli_slot_ids = []) ?runtime_observa
       : Runtime_exact_output_registry.t)
 ;;
 
+let visit_slot_id = function
+  | Partition.Http_visit (provenance : Partition.exact_provenance) -> provenance.slot_id
+  | Partition.Cli_visit { runtime_id; call_id = _; prompt_sha256 = _ } -> runtime_id
+;;
+
+let slot_name = function
+  | Partition.Http_slot { slot_id } -> slot_id
+  | Partition.Cli_slot { runtime_id } -> runtime_id
+;;
+
 let partition_history ~base_path ~keeper_name =
   Partition.ledger_path ~base_path ~keeper_name
   |> Fs_compat.load_file
@@ -220,38 +230,35 @@ let test_explicit_lane_failover_and_success_provenance () =
         partition_history ~base_path ~keeper_name:candidate.keeper_name
         |> List.filter_map (fun partition ->
           match partition.Partition.state with
-          | Partition.Running { progress = Partition.Bound proof; _ } ->
+          | Partition.Running { progress = Partition.Bound (Partition.Http_visit proof); _ } ->
             Some (`Bound proof)
           | Partition.Running
-              { progress =
-                  Partition.Advancing
-                    { execution_anchor; last_from; next }
+              { progress = Partition.Advancing { last_bound = Some (Partition.Http_visit kept); next }
               ; _
               } ->
-            Some (`Advance (execution_anchor, last_from, next))
+            Some (`Advance (kept, next))
           | Partition.Completed { item = { judgment; _ }; _ } ->
             Some (`Completed judgment)
           | _ -> None)
       in
       match relevant with
       | [ `Bound first_bound
-        ; `Advance (Some first_anchor, None, rejected_visit)
-        ; `Advance (Some retained_anchor, Some rejected, success_visit)
+        ; `Advance (first_kept, to_second)
+        ; `Advance (retained_kept, to_third)
         ; `Bound third_bound
         ; `Completed judgment
         ] ->
         Alcotest.(check bool)
-          "A exact execution anchor persisted"
+          "A, the last slot called, is kept across both moves"
           true
-          (first_bound = first_anchor
-           && first_anchor = retained_anchor
+          (first_bound = first_kept
+           && first_kept = retained_kept
            && String.equal first_bound.slot_id first.id);
         Alcotest.(check bool)
-          "B rejection identity persisted before C"
+          "the move to B and the move past B are recorded before C"
           true
-          (rejected = rejected_visit
-           && String.equal rejected.slot_id second.id
-           && String.equal success_visit.slot_id third.id);
+          (String.equal (slot_name to_second) second.id
+           && String.equal (slot_name to_third) third.id);
         Alcotest.(check bool)
           "C bound and completed with exact provenance"
           true
@@ -268,7 +275,7 @@ let test_explicit_lane_failover_and_success_provenance () =
                   third_bound.request_body_sha256)
       | _ ->
         Alcotest.fail
-          "expected Bound(A), Advancing(A->B), Advancing(B->C), Bound(C), Completed(C)"))
+          "expected Bound(A), Advancing(A, next B), Advancing(A, next C), Bound(C), Completed(C)"))
 ;;
 
 let test_domain_candidate_id_mismatch_advances_to_declared_successor () =
@@ -302,30 +309,21 @@ let test_domain_candidate_id_mismatch_advances_to_declared_successor () =
         | Error _ -> Alcotest.fail "valid domain-mismatch fixture was not admitted"
       in
       let dispatches = ref [] in
-      let before_dispatch provenance : (unit, string) result =
-        dispatches := provenance :: !dispatches;
+      let before_visit visit : (unit, string) result =
+        dispatches := visit_slot_id visit :: !dispatches;
         Ok ()
       in
       let advances = ref [] in
-      let before_advance
-            ~(failed : Exact_flow.advance_source)
-            ~(next : Exact_flow.candidate_visit)
-        : (unit, string) result
-        =
-        let failed_slot_id =
-          match failed with
-          | Exact_flow.Executed_failure provenance -> provenance.slot_id
-          | Exact_flow.Predispatch_rejection visit -> visit.slot_id
-        in
-        advances := (failed_slot_id, next.slot_id) :: !advances;
+      let on_advance ~left ~next : (unit, string) result =
+        advances := (slot_name left, slot_name next) :: !advances;
         Ok ()
       in
       (match
          Exact_flow.execute
            ~clock
            ~callback_error_to_string:Fun.id
-           ~before_dispatch
-           ~before_advance
+           ~before_visit
+           ~on_advance
            prepared
        with
        | Ok judgment ->
@@ -341,15 +339,15 @@ let test_domain_candidate_id_mismatch_advances_to_declared_successor () =
         [ first.id, second.id ]
         (List.rev !advances);
       match List.rev !dispatches with
-      | [ first_provenance; second_provenance ] ->
+      | [ first_slot; second_slot ] ->
         Alcotest.(check string)
           "first declared slot reached dispatch first"
           first.id
-          first_provenance.slot_id;
+          first_slot;
         Alcotest.(check string)
           "declared successor reached dispatch second"
           second.id
-          second_provenance.slot_id
+          second_slot
       | _ -> Alcotest.fail "semantic failover did not preserve declared dispatch order"))
 ;;
 
@@ -498,12 +496,12 @@ let test_worker_callback_durability_blocks_http fault () =
          | Partition.Fsync_completed -> ()
          | Partition.Visible_sync_unconfirmed detail -> Alcotest.fail detail);
         let inject = match fault, callback with
-          | Dispatch_unconfirmed, Worker.For_testing.Before_dispatch
-          | Advance_unconfirmed, Worker.For_testing.Before_advance -> true
-          | Dispatch_unconfirmed, Worker.For_testing.Before_advance
-          | Advance_unconfirmed, Worker.For_testing.Before_dispatch
-          | No_fault, Worker.For_testing.Before_dispatch
-          | No_fault, Worker.For_testing.Before_advance -> false in
+          | Dispatch_unconfirmed, Worker.For_testing.Bind_visit
+          | Advance_unconfirmed, Worker.For_testing.Record_advance -> true
+          | Dispatch_unconfirmed, Worker.For_testing.Record_advance
+          | Advance_unconfirmed, Worker.For_testing.Bind_visit
+          | No_fault, Worker.For_testing.Bind_visit
+          | No_fault, Worker.For_testing.Record_advance -> false in
         if inject then (
           incr injected;
           (* The write and selected provenance are real. Only the outcome
@@ -511,14 +509,14 @@ let test_worker_callback_durability_blocks_http fault () =
           let history = partition_history ~base_path ~keeper_name:candidate.keeper_name in
           (match List.rev history, callback with
            | {Partition.state=Partition.Running {progress=Partition.Bound bound; _}; _}::_,
-             Worker.For_testing.Before_dispatch ->
+             Worker.For_testing.Bind_visit ->
              Alcotest.(check string) "binding persisted before outcome fault"
-               first_target.id bound.slot_id
+               first_target.id (visit_slot_id bound)
            | {Partition.state=Partition.Running
-                {progress=Partition.Advancing {next; execution_anchor=Some anchor; _}; _}; _}::_,
-             Worker.For_testing.Before_advance ->
-             Alcotest.(check string) "failed binding retained" first_target.id anchor.slot_id;
-             Alcotest.(check string) "selected successor persisted" next_target.id next.slot_id
+                {progress=Partition.Advancing {next; last_bound=Some kept}; _}; _}::_,
+             Worker.For_testing.Record_advance ->
+             Alcotest.(check string) "failed binding retained" first_target.id (visit_slot_id kept);
+             Alcotest.(check string) "selected successor persisted" next_target.id (slot_name next)
            | _ -> Alcotest.fail "outcome injection preceded its actual partition write");
           Partition.Visible_sync_unconfirmed "injected callback durability uncertainty")
         else outcome
@@ -539,9 +537,9 @@ let test_worker_callback_durability_blocks_http fault () =
          Alcotest.(check bool) "blocked progress survives storage" true (progress=persisted);
          (match fault, progress with
           | Dispatch_unconfirmed, Partition.Bound bound ->
-            Alcotest.(check string) "blocked binding is exact" first_target.id bound.slot_id
+            Alcotest.(check string) "blocked binding is exact" first_target.id (visit_slot_id bound)
           | Advance_unconfirmed, Partition.Advancing {next; _} ->
-            Alcotest.(check string) "blocked advance is exact" next_target.id next.slot_id
+            Alcotest.(check string) "blocked advance is exact" next_target.id (slot_name next)
           | _ -> Alcotest.fail "wrong durable callback progress quarantined");
          Alcotest.(check int) "only selected callback fault injected" 1 !injected;
          let candidates = Candidate.load_candidates ~base_path ~keeper_name:candidate.keeper_name
@@ -643,17 +641,19 @@ let test_mixed_semantic_exhaustion_walks_cli_tail () =
       in
       let before = board_attention_run_ids () in
       let dispatches = ref [] in
+      let advances = ref [] in
       let cli_calls = ref 0 in
       let result =
         Exact_flow.execute
           ~cli_runner:(cli_success_runner candidate cli_calls)
           ~clock
           ~callback_error_to_string:Fun.id
-          ~before_dispatch:(fun provenance ->
-            dispatches := provenance :: !dispatches;
+          ~before_visit:(fun visit ->
+            dispatches := visit_slot_id visit :: !dispatches;
             Ok ())
-          ~before_advance:(fun ~failed:_ ~next:_ ->
-            Alcotest.fail "semantic rejection must not fabricate an HTTP advance callback")
+          ~on_advance:(fun ~left ~next ->
+            advances := (slot_name left, slot_name next) :: !advances;
+            Ok ())
           prepared
       in
       (match result with
@@ -662,16 +662,17 @@ let test_mixed_semantic_exhaustion_walks_cli_tail () =
            "CLI answered after semantic exhaustion"
            Fixture.cli_primary_runtime
            judgment.Candidate.slot_id
-       | Error _ -> Alcotest.fail "semantic exhaustion did not reach the CLI tail");
+       | Error _ -> Alcotest.fail "semantic exhaustion did not reach the CLI slot");
       Alcotest.(check int) "HTTP candidate dispatched once" 1 (Fixture.post_count rejected);
       Alcotest.(check int) "CLI candidate dispatched once" 1 !cli_calls;
-      (match !dispatches with
-       | [ provenance ] ->
-         Alcotest.(check string)
-           "the prior HTTP receipt remains observable"
-           http.id
-           provenance.slot_id
-       | _ -> Alcotest.fail "mixed semantic flow lost its HTTP dispatch evidence");
+      Alcotest.(check (list string))
+        "the walk binds the HTTP slot, then the CLI slot"
+        [ http.id; Fixture.cli_primary_runtime ]
+        (List.rev !dispatches);
+      Alcotest.(check (list (pair string string)))
+        "the walk records one move from the HTTP slot to the CLI slot"
+        [ http.id, Fixture.cli_primary_runtime ]
+        (List.rev !advances);
       check_cli_run_selected ~before ~slot_id:Fixture.cli_primary_runtime)))
 ;;
 
@@ -706,20 +707,18 @@ let test_mixed_semantic_rejection_and_cli_failure_keep_both_causes () =
            ~cli_runner:runner
            ~clock
            ~callback_error_to_string:Fun.id
-           ~before_dispatch:(fun _ -> Ok ())
-           ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
+           ~before_visit:(fun _ -> Ok ())
+           ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
            prepared
        with
        | Error
-           (Exact_flow.Cli_slots_exhausted
-              { prior_error = Some (Exact_flow.Domain_output_invalid detail)
-              ; failures = [ _ ]
-              }) ->
+           (Exact_flow.Lane_exhausted
+              { standing = Exact_lane_walk.Not_every_slot_resting; detail }) ->
          Alcotest.(check bool)
-           "typed prior error keeps the semantic rejection"
+           "the walk's detail keeps the semantic rejection"
            true
            (contains_substring ~needle:"identity mismatch" detail)
-       | Error _ -> Alcotest.fail "mixed failure lost its typed prior rejection"
+       | Error _ -> Alcotest.fail "a rejected answer and a failed client did not exhaust the lane"
        | Ok _ -> Alcotest.fail "failed semantic and CLI walks cannot judge");
       match (new_board_attention_run ~before).Exact_lane_run_registry.status with
       | Exact_lane_run_registry.Completed
@@ -769,11 +768,10 @@ let test_mixed_advanceable_final_failure_walks_cli_tail () =
           ~cli_runner:(cli_success_runner candidate cli_calls)
           ~clock
           ~callback_error_to_string:Fun.id
-          ~before_dispatch:(fun provenance ->
-            dispatches := provenance :: !dispatches;
+          ~before_visit:(fun visit ->
+            dispatches := visit_slot_id visit :: !dispatches;
             Ok ())
-          ~before_advance:(fun ~failed:_ ~next:_ ->
-            Alcotest.fail "the exhausted final HTTP candidate has no HTTP successor")
+          ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
           prepared
       in
       (match result with
@@ -782,13 +780,13 @@ let test_mixed_advanceable_final_failure_walks_cli_tail () =
            "CLI answered after advanceable execution failure"
            Fixture.cli_primary_runtime
            judgment.Candidate.slot_id
-       | Error _ -> Alcotest.fail "advanceable final failure did not reach the CLI tail");
+       | Error _ -> Alcotest.fail "advanceable final failure did not reach the CLI slot");
       Alcotest.(check int) "invalid HTTP candidate dispatched once" 1 (Fixture.post_count invalid);
       Alcotest.(check int) "CLI candidate dispatched once" 1 !cli_calls;
-      (match !dispatches with
-       | [ provenance ] ->
-         Alcotest.(check string) "HTTP evidence keeps its slot" http.id provenance.slot_id
-       | _ -> Alcotest.fail "advanceable failure lost its HTTP dispatch evidence");
+      Alcotest.(check (list string))
+        "the HTTP slot is bound before the CLI slot"
+        [ http.id; Fixture.cli_primary_runtime ]
+        (List.rev !dispatches);
       check_cli_run_selected ~before ~slot_id:Fixture.cli_primary_runtime)))
 ;;
 
@@ -817,9 +815,8 @@ let test_mixed_unknown_result_walks_cli_tail () =
            ~cli_runner:(cli_success_runner candidate cli_calls)
            ~clock
            ~callback_error_to_string:Fun.id
-           ~before_dispatch:(fun _ -> Ok ())
-           ~before_advance:(fun ~failed:_ ~next:_ ->
-             Alcotest.fail "the aborted final HTTP candidate has no HTTP successor")
+           ~before_visit:(fun _ -> Ok ())
+           ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
            prepared
        with
        | Ok judgment ->
@@ -871,15 +868,15 @@ let test_mixed_before_advance_failure_stops_before_cli () =
           ~cli_runner:(cli_success_runner candidate cli_calls)
           ~clock
           ~callback_error_to_string:Fun.id
-          ~before_dispatch:(fun _ -> Ok ())
-          ~before_advance:(fun ~failed:_ ~next:_ -> Error "disk")
+          ~before_visit:(fun _ -> Ok ())
+          ~on_advance:(fun ~left:_ ~next:_ -> Error "disk")
           prepared
       with
-      | Error (Exact_flow.Before_advance_persistence_failed { cause; _ }) ->
+      | Error (Exact_flow.Walk_stopped { stop = Exact_flow.Record_failed cause; detail = _ }) ->
         Alcotest.(check string) "persistence cause retained" "disk" cause;
         Alcotest.(check int) "persistence failure does not dispatch CLI" 0 !cli_calls;
         Alcotest.(check int) "successor is not dispatched" 0 (Fixture.post_count successor)
-      | Error _ -> Alcotest.fail "before-advance failure changed category"
+      | Error _ -> Alcotest.fail "a failed move record did not stop the walk"
       | Ok _ -> Alcotest.fail "before-advance failure must remain terminal")))
 ;;
 
@@ -911,16 +908,16 @@ let test_mixed_before_dispatch_failure_stops_before_cli () =
           ~cli_runner:(cli_success_runner candidate cli_calls)
           ~clock
           ~callback_error_to_string:Fun.id
-          ~before_dispatch:(fun _ -> Error "disk")
-          ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
+          ~before_visit:(fun _ -> Error "disk")
+          ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
           prepared
       with
-      | Error (Exact_flow.Before_dispatch_persistence_failed { cause; _ }) ->
+      | Error (Exact_flow.Walk_stopped { stop = Exact_flow.Record_failed cause; detail = _ }) ->
         Alcotest.(check string) "bind persistence cause retained" "disk" cause;
         Alcotest.(check int) "bind persistence failure does not dispatch HTTP" 0
           (Fixture.post_count server);
         Alcotest.(check int) "bind persistence failure does not dispatch CLI" 0 !cli_calls
-      | Error _ -> Alcotest.fail "before-dispatch failure changed category"
+      | Error _ -> Alcotest.fail "a failed bind did not stop the walk"
       | Ok _ -> Alcotest.fail "before-dispatch failure must remain terminal")))
 ;;
 
@@ -948,36 +945,35 @@ let test_mixed_cli_failure_keeps_http_evidence () =
         incr cli_calls;
         Error (Masc.Fusion_official_client.Setup_failure "client unavailable")
       in
+      let dispatches = ref [] in
       match
         Exact_flow.execute
           ~cli_runner:runner
           ~clock
           ~callback_error_to_string:Fun.id
-          ~before_dispatch:(fun _ -> Ok ())
-          ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
+          ~before_visit:(fun visit ->
+            dispatches := visit_slot_id visit :: !dispatches;
+            Ok ())
+          ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
           prepared
       with
       | Error
-          (Exact_flow.Cli_slots_exhausted
-             { prior_error =
-                 Some
-                   (Exact_flow.Providers_exhausted
-                     { attempts = [ provenance ]
-                     ; binding_standing = Exact_output.Not_every_binding_resting
-                     ; detail = _
-                     })
-             ; failures = [ _ ]
-             }) ->
+          (Exact_flow.Lane_exhausted
+             { standing = Exact_lane_walk.Not_every_slot_resting; detail }) ->
         (* The HTTP slot answered text that is not JSON. It answered, so the walk
            is not a resting one and the worker quarantines instead of
            waiting. *)
-        Alcotest.(check string)
-          "CLI failure retains the exhausted HTTP receipt"
-          http.id
-          provenance.slot_id;
+        Alcotest.(check (list string))
+          "the walk bound the HTTP slot before the CLI slot"
+          [ http.id; Fixture.cli_primary_runtime ]
+          (List.rev !dispatches);
+        Alcotest.(check bool)
+          "the walk's detail names the HTTP slot"
+          true
+          (contains_substring ~needle:http.id detail);
         Alcotest.(check int) "the declared CLI slot was tried once" 1 !cli_calls
-      | Error _ -> Alcotest.fail "CLI failure did not retain the HTTP execution failure"
-      | Ok _ -> Alcotest.fail "a failed CLI tail must not produce a judgment")))
+      | Error _ -> Alcotest.fail "a failed HTTP slot and a failed CLI slot did not exhaust the lane"
+      | Ok _ -> Alcotest.fail "a failed walk must not produce a judgment")))
 ;;
 
 let test_mixed_cli_cancellation_propagates_once () =
@@ -1014,8 +1010,8 @@ let test_mixed_cli_cancellation_propagates_once () =
             ~cli_runner:runner
             ~clock
             ~callback_error_to_string:Fun.id
-            ~before_dispatch:(fun _ -> Ok ())
-            ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
+            ~before_visit:(fun _ -> Ok ())
+            ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
             prepared
         with
         | exception Eio.Cancel.Cancelled _ -> true
@@ -1040,7 +1036,7 @@ let board_policy_marker = "managed-board-policy-fixture"
 (* RFC-exact-lane-waits-for-a-stated-reset R5: an HTTP-only lane whose every
    slot waits for a reset its provider stated prepares instead of failing
    setup -- a setup error stops the Board worker -- dispatches nothing, and
-   ends as a walk whose every binding rested, which the worker defers. Before
+   ends as a walk whose every slot rested, which the worker defers. Before
    the rule the flow called the slot and the provider refused it. *)
 let test_a_held_http_lane_rests_without_dispatch () =
   Fixture.with_official_client_runtimes (fun () ->
@@ -1080,26 +1076,21 @@ let test_a_held_http_lane_rests_without_dispatch () =
            Exact_flow.execute
              ~clock
              ~callback_error_to_string:Fun.id
-             ~before_dispatch:(fun _ -> Alcotest.fail "a held lane must not bind a dispatch")
-             ~before_advance:(fun ~failed:_ ~next:_ -> Alcotest.fail "a held lane must not advance")
+             ~before_visit:(fun _ -> Alcotest.fail "a held lane must not bind a visit")
+             ~on_advance:(fun ~left:_ ~next:_ -> Alcotest.fail "a held lane must not advance")
              prepared
          with
          | Error
-             (Exact_flow.Providers_exhausted
-                { attempts = []
-                ; binding_standing = Agent_core.Exact_output.Every_binding_resting
-                ; detail = _
-                }) -> ()
-         | Error _ -> Alcotest.fail "a held lane must end as a walk whose every binding rests"
+             (Exact_flow.Lane_exhausted
+                { standing = Exact_lane_walk.Every_slot_resting; detail = _ }) -> ()
+         | Error _ -> Alcotest.fail "a held lane must end as a walk whose every slot rests"
          | Ok _ -> Alcotest.fail "a held lane has no slot to judge with");
         Alcotest.(check int) "the held slot is not called" 0 (Fixture.post_count server)))))
 ;;
 
-(* R5 on a lane that also declares a CLI slot: every HTTP slot waits, so the
-   lane keeps its HTTP order -- Jev first, then an HTTP walk that ends at rest
-   without a call -- and walks the CLI slot after it, as after a refused HTTP
-   flow. Prepared as CLI-only, the lane skipped Jev and reported no HTTP walk
-   ([prior_error = None]). *)
+(* R5 on a lane that also declares a CLI slot: the walk passes the held HTTP
+   slot without a call and calls the CLI slot. The CLI slot failing setup is
+   not its account's rest, so the walk does not end resting. *)
 let test_a_held_http_slot_keeps_the_http_order_of_a_mixed_lane () =
   Fixture.with_official_client_runtimes (fun () ->
   with_prompt_registry (fun () ->
@@ -1145,24 +1136,21 @@ let test_a_held_http_slot_keeps_the_http_order_of_a_mixed_lane () =
              ~cli_runner:runner
              ~clock
              ~callback_error_to_string:Fun.id
-             ~before_dispatch:(fun _ -> Alcotest.fail "a held HTTP slot must not bind a dispatch")
-             ~before_advance:(fun ~failed:_ ~next:_ -> Alcotest.fail "a held HTTP slot must not advance")
+             ~before_visit:(function
+               | Partition.Http_visit _ -> Alcotest.fail "a held HTTP slot must not bind a visit"
+               | Partition.Cli_visit _ -> Ok ())
+             ~on_advance:(fun ~left:_ ~next:_ ->
+               Alcotest.fail "a held slot is passed, not left after a failure")
              prepared
          with
          | Error
-             (Exact_flow.Cli_slots_exhausted
-                { prior_error =
-                    Some
-                      (Exact_flow.Providers_exhausted
-                        { attempts = []
-                        ; binding_standing = Agent_core.Exact_output.Every_binding_resting
-                        ; detail = _
-                        })
-                ; failures = [ _ ]
-                }) -> ()
-         | Error (Exact_flow.Cli_slots_exhausted { prior_error = None; _ }) ->
-           Alcotest.fail "a lane with a held HTTP slot ran as CLI-only, which skips Jev"
-         | Error _ -> Alcotest.fail "the CLI slot must be walked after the held HTTP walk"
+             (Exact_flow.Lane_exhausted
+                { standing = Exact_lane_walk.Not_every_slot_resting; detail }) ->
+           Alcotest.(check bool)
+             "the walk's detail names the held HTTP slot"
+             true
+             (contains_substring ~needle:held_slot detail)
+         | Error _ -> Alcotest.fail "the CLI slot must be walked after the held HTTP slot"
          | Ok _ -> Alcotest.fail "a CLI slot that fails setup must not produce a judgment");
         Alcotest.(check int) "the held slot is not called" 0 (Fixture.post_count server);
         Alcotest.(check int) "the CLI slot is walked once" 1 !cli_calls))))
@@ -1188,8 +1176,10 @@ let test_cli_only_executes_without_http_provenance () =
       match Exact_flow.execute ~cli_runner:runner
         ~clock
         ~callback_error_to_string:Fun.id
-        ~before_dispatch:(fun _ -> Alcotest.fail "CLI-only must not bind an HTTP receipt")
-        ~before_advance:(fun ~failed:_ ~next:_ -> Alcotest.fail "CLI-only must not advance HTTP")
+        ~before_visit:(function
+          | Partition.Http_visit _ -> Alcotest.fail "CLI-only must not bind an HTTP receipt"
+          | Partition.Cli_visit _ -> Ok ())
+        ~on_advance:(fun ~left:_ ~next:_ -> Alcotest.fail "one CLI slot has no slot to move to")
         prepared with
       | Error _ -> Alcotest.fail "CLI-only Board judgment failed"
       | Ok judgment ->
@@ -1201,9 +1191,8 @@ let test_cli_only_executes_without_http_provenance () =
            Alcotest.fail "a CLI answer recorded as a vendor answer"))))
 ;;
 
-(* A CLI-only lane has no HTTP failure behind it, so the failure it reports
-   carries the walked slots alone. [prior_error = None] is that fact, not a
-   missing field. *)
+(* A CLI-only lane has no HTTP slot, so the failure it reports names the
+   walked CLI slot alone. *)
 let test_cli_only_failure_keeps_the_walked_slots () =
   Fixture.with_official_client_runtimes (fun () ->
   with_prompt_registry (fun () ->
@@ -1223,29 +1212,37 @@ let test_cli_only_failure_keeps_the_walked_slots () =
           ~cli_runner:runner
           ~clock
           ~callback_error_to_string:Fun.id
-          ~before_dispatch:(fun _ -> Alcotest.fail "CLI-only must not bind an HTTP receipt")
-          ~before_advance:(fun ~failed:_ ~next:_ -> Alcotest.fail "CLI-only must not advance HTTP")
+          ~before_visit:(function
+            | Partition.Http_visit _ -> Alcotest.fail "CLI-only must not bind an HTTP receipt"
+            | Partition.Cli_visit _ -> Ok ())
+          ~on_advance:(fun ~left:_ ~next:_ -> Alcotest.fail "one CLI slot has no slot to move to")
           prepared
       with
-      | Error (Exact_flow.Cli_slots_exhausted { prior_error; failures }) ->
-        Alcotest.(check bool) "no HTTP failure is invented" true (Option.is_none prior_error);
-        Alcotest.(check int) "the one walked slot is kept" 1 (List.length failures)
-      | Error (Exact_flow.Providers_exhausted _) ->
-        Alcotest.fail "a CLI-only lane has no provider walk to exhaust"
-      | Error _ -> Alcotest.fail "a failed CLI-only walk must report its slots"
+      | Error
+          (Exact_flow.Lane_exhausted
+             { standing = Exact_lane_walk.Not_every_slot_resting; detail }) ->
+        Alcotest.(check bool)
+          "the detail names the walked CLI slot"
+          true
+          (contains_substring ~needle:Fixture.cli_primary_runtime detail);
+        Alcotest.(check bool)
+          "the detail is that slot's own failure"
+          true
+          (contains_substring ~needle:"answered non-JSON" detail)
+      | Error _ -> Alcotest.fail "a failed CLI-only walk must report its slot"
       | Ok _ -> Alcotest.fail "a slot answering non-JSON must not produce a judgment")))
 ;;
 
-(* The HTTP slot of [prepared_with_cli_tail] is a closed port, so [execute]
-   exhausts it and walks the CLI tail, the path production takes when a quota
-   pool is spent. Callbacks accept every binding. *)
+(* The HTTP slot of [prepared_with_cli_tail] is a closed port, so the walk
+   leaves it and calls the CLI slots after it, the path production takes when
+   a quota pool is spent. Callbacks accept every bind and move. *)
 let execute_with_tail ~clock ~runner prepared =
   Exact_flow.execute
     ~cli_runner:runner
     ~clock
     ~callback_error_to_string:Fun.id
-    ~before_dispatch:(fun _ -> Ok ())
-    ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
+    ~before_visit:(fun _ -> Ok ())
+    ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
     prepared
 ;;
 
@@ -1351,7 +1348,7 @@ let test_cli_tail_advances_after_wrong_candidate () =
            Alcotest.fail "CLI answer recorded as a vendor answer"))))
 ;;
 
-let test_cli_tail_without_declared_slots_is_typed () =
+let test_a_lane_without_cli_slots_runs_no_client () =
   Fixture.with_official_client_runtimes (fun () ->
   with_prompt_registry (fun () ->
     run_eio (fun ~sw:_ ~net ~clock ->
@@ -1361,16 +1358,14 @@ let test_cli_tail_without_declared_slots_is_typed () =
       in
       let runner, seen = recording_runner (fun _ -> Ok "{}") in
       match execute_with_tail ~clock ~runner prepared with
-      | Error (Exact_flow.Providers_exhausted { detail; _ }) ->
+      | Error (Exact_flow.Lane_exhausted { standing = _; detail }) ->
         Alcotest.(check bool) "no client was asked" true (Option.is_none !seen);
         Alcotest.(check bool)
-          "the failure is the HTTP one, with no tail walked"
-          false
-          (contains_substring ~needle:"cli tail" detail)
-      | Error (Exact_flow.Cli_slots_exhausted _) ->
-        Alcotest.fail "a lane that declares no slot walked none, so none is exhausted"
-      | Error _ -> Alcotest.fail "provider exhaustion must stay provider exhaustion"
-      | Ok _ -> Alcotest.fail "a lane with no declared tail must not produce a judgment")))
+          "the failure names the one HTTP slot"
+          true
+          (contains_substring ~needle:"board-attention-primary" detail)
+      | Error _ -> Alcotest.fail "a walk that passed every slot must end exhausted"
+      | Ok _ -> Alcotest.fail "a lane with no answering slot must not produce a judgment")))
 ;;
 
 let test_cli_tail_rejects_a_verdict_for_another_candidate () =
@@ -1391,35 +1386,26 @@ let test_cli_tail_rejects_a_verdict_for_another_candidate () =
                (judgment_output ~candidate_id:"some-other-candidate")))
       in
       match execute_with_tail ~clock ~runner prepared with
-      (* The failures arrive as the walker's own values, so the test asks the
-         type which slot refused and why -- not a sentence for the substring. *)
-      | Error (Exact_flow.Cli_slots_exhausted { prior_error; failures }) ->
+      (* The CLI slot answered, so the walk did not end resting, and the
+         worker blocks the candidate instead of waiting. *)
+      | Error
+          (Exact_flow.Lane_exhausted
+             { standing = Exact_lane_walk.Not_every_slot_resting; detail }) ->
         Alcotest.(check bool)
-          "the HTTP failure the tail followed is kept"
+          "the rejecting slot is named"
           true
-          (match prior_error with
-           | Some (Exact_flow.Providers_exhausted _) -> true
-           | Some _ | None -> false);
-        (match failures with
-         | [ failure ] ->
-           let rendered = Keeper_lane_cli_oneshot.failure_to_string failure in
-           Alcotest.(check bool)
-             "the rejecting slot is named"
-             true
-             (contains_substring ~needle:Fixture.cli_primary_runtime rendered);
-           Alcotest.(check bool)
-             "the identity mismatch is reported"
-             true
-             (contains_substring ~needle:"identity mismatch" rendered)
-         | failures ->
-           Alcotest.failf "walked one slot, kept %d failures" (List.length failures))
-      | Error _ -> Alcotest.fail "a rejected cli verdict must read as an exhausted tail"
+          (contains_substring ~needle:Fixture.cli_primary_runtime detail);
+        Alcotest.(check bool)
+          "the identity mismatch is reported"
+          true
+          (contains_substring ~needle:"identity mismatch" detail)
+      | Error _ -> Alcotest.fail "a rejected cli verdict must exhaust a walk that did not rest"
       | Ok _ ->
         Alcotest.fail "a verdict naming another candidate must not become this judgment")))
 ;;
 
-(* A failed durable write before dispatch says the record is in doubt; a second
-   transport does not settle that, so the tail is not walked. *)
+(* A failed durable write before dispatch says the record is in doubt;
+   another slot does not settle that, so the walk stops. *)
 let test_persistence_failure_does_not_walk_the_cli_tail () =
   Fixture.with_official_client_runtimes (fun () ->
   with_prompt_registry (fun () ->
@@ -1442,11 +1428,11 @@ let test_persistence_failure_does_not_walk_the_cli_tail () =
           ~cli_runner:runner
           ~clock
           ~callback_error_to_string:Fun.id
-          ~before_dispatch:(fun _ -> Error "disk")
-          ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
+          ~before_visit:(fun _ -> Error "disk")
+          ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
           prepared
       with
-      | Error (Exact_flow.Before_dispatch_persistence_failed { cause; _ }) ->
+      | Error (Exact_flow.Walk_stopped { stop = Exact_flow.Record_failed cause; detail = _ }) ->
         Alcotest.(check string) "the persistence cause is kept" "disk" cause;
         Alcotest.(check bool) "no client was asked" true (Option.is_none !seen)
       | Error _ -> Alcotest.fail "a persistence failure must keep its own terminal"
@@ -1543,9 +1529,12 @@ let test_flow_bookkeeping_failures_are_not_provider_exhaustion () =
       List.iter
         (fun (failure, expected_cause) ->
            match
-             Exact_flow.terminal_of_flow_error ~callback_error_to_string:Fun.id failure
+             Exact_flow.terminal_of_stopped_flow
+               ~callback_error_to_string:Fun.id
+               ~slot_id:id
+               failure
            with
-           | Exact_flow.Flow_bookkeeping_failed { detail; _ } ->
+           | Exact_flow.Walk_stopped { stop = Exact_flow.Flow_bookkeeping_failed; detail } ->
              Option.iter
                (fun expected ->
                   Alcotest.(check bool)
@@ -1553,9 +1542,11 @@ let test_flow_bookkeeping_failures_are_not_provider_exhaustion () =
                     true
                     (contains_substring ~needle:expected detail))
                expected_cause
-           | Exact_flow.Providers_exhausted _ ->
-             Alcotest.fail "bookkeeping failure was classified as provider exhaustion"
-           | _ -> Alcotest.fail "bookkeeping failure lost its typed terminal")
+           | Exact_flow.Lane_exhausted _ ->
+             Alcotest.fail "bookkeeping failure was classified as lane exhaustion"
+           | Exact_flow.Walk_stopped
+               { stop = Exact_flow.Flow_replayed | Exact_flow.Record_failed _; detail = _ } ->
+             Alcotest.fail "bookkeeping failure lost its typed terminal")
         failures
     | Ok _, _ | Error _, _ ->
       Alcotest.fail "fixture did not retain measurement and admitted candidate")
@@ -1734,8 +1725,8 @@ let execute_behind_jev
           Exact_flow.execute
             ~clock
             ~callback_error_to_string:Fun.id
-            ~before_dispatch:(fun _ -> Ok ())
-            ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
+            ~before_visit:(fun _ -> Ok ())
+            ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
             prepared
         in
         let exact_selected_slot, exact_output =
@@ -2034,8 +2025,8 @@ let test_jev_low_confidence_cli_fallback_is_in_the_terminal_entry () =
               ~cli_runner:(cli_success_runner candidate cli_calls)
               ~clock
               ~callback_error_to_string:Fun.id
-              ~before_dispatch:(fun _ -> Ok ())
-              ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
+              ~before_visit:(fun _ -> Ok ())
+              ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
               prepared
           in
           ( result
@@ -2266,7 +2257,7 @@ let test_worker_rechecks_admission_after_prepare () =
             token := Some (Keeper_board_attention_admission.reserve_batch ~base_path ~candidate_ids:[candidate.candidate_id]); Ok ())
           ~claim_ready_exact:(fun ~now:_ ~worker_epoch:_ ~base_path:_ ~keeper_name:_ ~partition_id:_ ~generation:_ ->
             Alcotest.fail "singleton claim bypassed newly acquired batch lease")
-          ~execute:(fun ~before_dispatch:_ ~before_advance:_ () -> Alcotest.fail "singleton execution bypassed batch lease") in
+          ~execute:(fun ~before_visit:_ ~on_advance:_ () -> Alcotest.fail "singleton execution bypassed batch lease") in
         match result with
         | Ok (Worker.Rescan_later _) -> ()
         | _ -> Alcotest.fail "prepare-to-claim race did not preserve batch ownership")))
@@ -2300,7 +2291,7 @@ let test_cancelled_normal_batch_retains_owner_recovery () =
             (match Worker.For_testing.process_next ~now:(fun () -> 4.)
               ~worker_epoch:(Partition.Worker_epoch.generate ()) ~base_path:config.base_path ~keeper_name:meta.name
               ~prepare:(fun _ -> Alcotest.fail "replacement singleton bypassed batch ownership")
-              ~execute:(fun ~before_dispatch:_ ~before_advance:_ _ -> Alcotest.fail "replacement singleton reached vendor") with
+              ~execute:(fun ~before_visit:_ ~on_advance:_ _ -> Alcotest.fail "replacement singleton reached vendor") with
              | Ok Worker.Idle -> () | _ -> Alcotest.fail "replacement startup did not defer held batch");
             Eio.Switch.fail batch_sw Exit)
            with Exit -> ());
@@ -2340,7 +2331,7 @@ let test_worker_skips_reserved_root_for_other_ready_work () =
         (match Worker.For_testing.process_next ~now:(fun () -> 4.)
           ~worker_epoch:(Partition.Worker_epoch.generate ()) ~base_path ~keeper_name:old.keeper_name
           ~prepare:(fun _ -> Alcotest.fail "reserved pending root entered preparation")
-          ~execute:(fun ~before_dispatch:_ ~before_advance:_ _ -> Alcotest.fail "reserved pending root entered model") with
+          ~execute:(fun ~before_visit:_ ~on_advance:_ _ -> Alcotest.fail "reserved pending root entered model") with
          | Ok _ -> () | Error detail -> Alcotest.fail detail);
         match Partition.load ~base_path ~keeper_name:old.keeper_name with
         | Error detail -> Alcotest.fail detail
@@ -2803,9 +2794,9 @@ let test_batch_rejection_names_the_answer_shape () =
 (* Board-attention quarantines on 2026-09-29 ended on a rejected key set whose
    sentence did not say which keys. Scenario: each declared slot answers with a
    wrong shape (an extra key on the first, an alias for [rationale] on the
-   second). The flow must walk to the successor, end as
-   [Domain_output_invalid], and the detail the durable partition keeps (the
-   last slot's) must name the shape and quote no value. *)
+   second). The walk must move to the successor and end with no slot resting,
+   and the detail the durable partition keeps must name each shape and quote
+   no value. *)
 let test_wrong_shape_on_every_slot_ends_domain_invalid_naming_the_shape () =
   with_prompt_registry (fun () ->
     run_eio (fun ~sw ~net ~clock ->
@@ -2852,12 +2843,14 @@ let test_wrong_shape_on_every_slot_ends_domain_invalid_naming_the_shape () =
          Exact_flow.execute
            ~clock
            ~callback_error_to_string:Fun.id
-           ~before_dispatch:(fun _ -> Ok ())
-           ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
+           ~before_visit:(fun _ -> Ok ())
+           ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
            prepared
        with
        | Ok _ -> Alcotest.fail "a wrong shape on every slot must not be accepted"
-       | Error (Exact_flow.Domain_output_invalid detail) ->
+       | Error
+           (Exact_flow.Lane_exhausted
+              { standing = Exact_lane_walk.Not_every_slot_resting; detail }) ->
          List.iter
            (fun needle ->
              Alcotest.(check bool)
@@ -2877,7 +2870,7 @@ let test_wrong_shape_on_every_slot_ends_domain_invalid_naming_the_shape () =
                false
                (contains_substring ~needle:secret detail))
            [ "SECRET-REASON"; "SECRET-FIRST-RATIONALE"; "SECRET-CONFIDENCE" ]
-       | Error _ -> Alcotest.fail "expected Domain_output_invalid as the terminal error");
+       | Error _ -> Alcotest.fail "expected a walk that ended with no slot resting");
       Alcotest.(check int) "first slot dispatched once" 1 (Fixture.post_count first_server);
       Alcotest.(check int)
         "second slot dispatched once"
@@ -2888,8 +2881,7 @@ let test_wrong_shape_on_every_slot_ends_domain_invalid_naming_the_shape () =
 (* The same wrong-shape walk, read from the run record. The Blocked partition
    keeps the terminal detail verbatim; the run record must quote the same
    words, not only the terminal class, or the operator who opens the lane run
-   cannot tell which keys the lane rejected. HTTP slots only: the CLI tail
-   branch of [Exact_flow.error_detail] already keeps its sentence. *)
+   cannot tell which keys the lane rejected. *)
 let test_wrong_shape_run_record_keeps_the_shape () =
   with_prompt_registry (fun () ->
     run_eio (fun ~sw ~net ~clock ->
@@ -2937,19 +2929,20 @@ let test_wrong_shape_run_record_keeps_the_shape () =
          Exact_flow.execute
            ~clock
            ~callback_error_to_string:Fun.id
-           ~before_dispatch:(fun _ -> Ok ())
-           ~before_advance:(fun ~failed:_ ~next:_ -> Ok ())
+           ~before_visit:(fun _ -> Ok ())
+           ~on_advance:(fun ~left:_ ~next:_ -> Ok ())
            prepared
        with
        | Ok _ -> Alcotest.fail "a wrong shape on every slot must not be accepted"
-       | Error (Exact_flow.Domain_output_invalid _) -> ()
-       | Error _ -> Alcotest.fail "expected Domain_output_invalid as the terminal error");
+       | Error (Exact_flow.Lane_exhausted { standing = Exact_lane_walk.Not_every_slot_resting; _ })
+         -> ()
+       | Error _ -> Alcotest.fail "expected a walk that ended with no slot resting");
       match (new_board_attention_run ~before).Exact_lane_run_registry.status with
       | Exact_lane_run_registry.Completed
           { outcome = Exact_lane_run_registry.Failed { code; detail }; _ } ->
         Alcotest.(check string)
           "the run record keeps the terminal class"
-          "invalid_domain_output"
+          "exact_execution_failure"
           code;
         List.iter
           (fun needle ->
@@ -3185,7 +3178,7 @@ let () =
         ; Alcotest.test_case
             "an undeclared tail is a typed refusal"
             `Quick
-            test_cli_tail_without_declared_slots_is_typed
+            test_a_lane_without_cli_slots_runs_no_client
         ; Alcotest.test_case
             "a verdict naming another candidate is rejected"
             `Quick

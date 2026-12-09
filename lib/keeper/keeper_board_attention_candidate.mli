@@ -39,10 +39,10 @@ type judgment_source =
           AGENT_CORE receipt of that attempt, and completion matches them
           against the durable pre-dispatch binding. *)
   | Cli_lane_slot
-      (** A [cli_slots] official client answered as a one-shot after every
-          catalog slot was exhausted. No
-          AGENT_CORE attempt was allocated, so no receipt exists to name and
-          none is invented: the slot id is the whole provenance. *)
+      (** A [cli_slots] official client the walk called answered as a
+          one-shot. No AGENT_CORE attempt was allocated, so no receipt exists
+          to name and none is invented: the slot id is the whole
+          provenance. *)
   | Vendor_system_one of system_one_provenance
       (** TypeSafe AI System One answered before any catalog slot was tried.
           It is not a slot and no AGENT_CORE attempt was allocated, so there
@@ -95,8 +95,7 @@ type quarantine_failure_category = Keeper_board_attention_candidate_wire.quarant
   | Exact_setup_unavailable
   | Exact_flow_replayed
   | Exact_lane_exhausted
-      (** Every HTTP slot refused and the CLI tail had none to walk, or
-          refused too. *)
+      (** The walk passed every slot, and not every slot it passed rested. *)
   | Exact_flow_bookkeeping_failed
   | Exact_completion_failed
   | Domain_output_invalid

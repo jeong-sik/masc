@@ -180,57 +180,145 @@ let same_partition_identity (left : t) (right : t) =
   && Float.equal left.created_at right.created_at
 ;;
 
+let exact_provenance_equal
+      (left : exact_provenance)
+      (right : exact_provenance)
+  =
+  String.equal left.slot_id right.slot_id
+  && String.equal left.call_id right.call_id
+  && String.equal left.plan_fingerprint right.plan_fingerprint
+  && String.equal left.request_body_sha256 right.request_body_sha256
+;;
+
+let visit_equal left right =
+  match left, right with
+  | Http_visit left, Http_visit right -> exact_provenance_equal left right
+  | ( Cli_visit { runtime_id; call_id; prompt_sha256 }
+    , Cli_visit { runtime_id = runtime_id'; call_id = call_id'; prompt_sha256 = prompt_sha256' } )
+    ->
+    String.equal runtime_id runtime_id'
+    && String.equal call_id call_id'
+    && String.equal prompt_sha256 prompt_sha256'
+  | Http_visit _, Cli_visit _ | Cli_visit _, Http_visit _ -> false
+;;
+
+let slot_of_visit = function
+  | Http_visit (provenance : exact_provenance) -> Http_slot { slot_id = provenance.slot_id }
+  | Cli_visit { runtime_id; call_id = _; prompt_sha256 = _ } -> Cli_slot { runtime_id }
+;;
+
+(* Two names are the same slot when they are of one kind and one id. An HTTP
+   slot id and a CLI runtime id never name the same slot. *)
+let slot_equal left right =
+  match left, right with
+  | Http_slot { slot_id }, Http_slot { slot_id = slot_id' } -> String.equal slot_id slot_id'
+  | Cli_slot { runtime_id }, Cli_slot { runtime_id = runtime_id' } ->
+    String.equal runtime_id runtime_id'
+  | Http_slot _, Cli_slot _ | Cli_slot _, Http_slot _ -> false
+;;
+
+(* The visit [complete] binds an HTTP judgment to: its slot and the three
+   fields of the attempt that answered. A CLI or vendor judgment has no
+   attempt to project, so [None] is the answer, not a blank record. *)
+let judgment_provenance (judgment : Candidate.judgment) =
+  match judgment.source with
+  | Candidate.Cli_lane_slot | Candidate.Vendor_system_one _ -> None
+  | Candidate.Exact_attempt { call_id; plan_fingerprint; request_body_sha256 } ->
+    Some
+      { slot_id = judgment.slot_id
+      ; call_id
+      ; plan_fingerprint
+      ; request_body_sha256
+      }
+;;
+
+(* One walk's steps between two [Running] rows (RFC
+   exact-lane-walks-one-slot-list 3.8). Every pair is written, with the path
+   that appends it or why no path does. *)
+let legal_progress_step previous next =
+  match previous, next with
+  (* [bind_visit] on a fresh claim: the first slot the walk calls. *)
+  | Unbound, Bound (_ : visit) -> true
+  (* [record_advance] on a fresh claim: the first slot the walk reached failed
+     before it was called (an HTTP slot rejected before dispatch, a CLI slot
+     that runs no client), so the walk has bound nothing. *)
+  | Unbound, Advancing { last_bound; next = _ } -> Option.is_none last_bound
+  (* No path: a claim is [Ready -> Running Unbound], never a step inside a
+     walk. *)
+  | Unbound, Unbound -> false
+  (* No path: a walk records its move after a bound slot fails, before the
+     next bind. *)
+  | Bound (_ : visit), Bound (_ : visit) -> false
+  (* [record_advance] after the bound slot failed: the move keeps that visit
+     and names another slot. *)
+  | Bound visit, Advancing { last_bound; next } ->
+    (match last_bound with
+     | Some kept -> visit_equal visit kept && not (slot_equal (slot_of_visit visit) next)
+     | None -> false)
+  (* No path: a walk never forgets the slot it called. *)
+  | Bound (_ : visit), Unbound -> false
+  (* [bind_visit] of the slot the move named, kind and id. *)
+  | Advancing { last_bound = _; next }, Bound visit -> slot_equal next (slot_of_visit visit)
+  (* [record_advance] after the named slot failed before it was called: the
+     move keeps the last bound visit and names another slot. *)
+  | Advancing { last_bound; next = left }, Advancing { last_bound = kept; next } ->
+    Option.equal visit_equal last_bound kept && not (slot_equal left next)
+  (* No path: a walk never forgets a move it recorded. *)
+  | Advancing _, Unbound -> false
+;;
+
+(* Which durable progress a judgment may complete from. Every pair of
+   progress and judgment source is written. *)
+let legal_completion progress (judgment : Candidate.judgment) =
+  match progress, judgment.source with
+  (* [complete] of a vendor answer, asked before the walk; and
+     [complete_existing_judgment] of a vendor judgment the candidate ledger
+     already holds. *)
+  | Unbound, Candidate.Vendor_system_one _ -> true
+  (* [complete_existing_judgment]: the candidate ledger already holds the
+     judgment, so this claim called no slot. *)
+  | Unbound, (Candidate.Exact_attempt _ | Candidate.Cli_lane_slot) -> true
+  (* [complete] of the HTTP attempt bound before its dispatch. *)
+  | Bound (Http_visit bound), Candidate.Exact_attempt _ ->
+    (match judgment_provenance judgment with
+     | Some provenance -> exact_provenance_equal bound provenance
+     | None -> false)
+  (* No path: the bound slot is HTTP and the judgment is not its answer. *)
+  | Bound (Http_visit _), (Candidate.Cli_lane_slot | Candidate.Vendor_system_one _) -> false
+  (* [complete] of the CLI one-shot bound before its client ran. *)
+  | Bound (Cli_visit { runtime_id; call_id = _; prompt_sha256 = _ }), Candidate.Cli_lane_slot ->
+    String.equal runtime_id judgment.slot_id
+  (* No path: the bound slot is CLI and the judgment is not its answer. *)
+  | Bound (Cli_visit _), (Candidate.Exact_attempt _ | Candidate.Vendor_system_one _) -> false
+  (* No path: the slot a move names is bound before it is called, so no
+     answer completes a move. *)
+  | ( Advancing _
+    , (Candidate.Exact_attempt _ | Candidate.Cli_lane_slot | Candidate.Vendor_system_one _) ) ->
+    false
+;;
+
 let legal_transition previous next =
   match previous, next with
   | Ready, Running { progress = Unbound; _ } -> true
+  | Ready, Running { progress = Bound _ | Advancing _; _ } -> false
+  | Ready, (Ready | Completed _ | Settled _ | Abandoned _ | Blocked _) -> false
   (* Any running progress may return to [Ready]: an Unbound claim at process
      start, a bound run a restart cut, and a run whose lane was exhausted
      ([defer]). The judgment is a read-only model call, so a new claim that
      dispatches again spends tokens and nothing else. *)
   | Running _, Ready -> true
-  | Running { progress = Unbound; _ }, Running { progress = Bound _; _ } -> true
-  | Running { progress = Unbound; _ }, Running { progress = Advancing _; _ } -> true
-  | Running { progress = Unbound; _ }, Completed _ -> true
-  | Running { progress = Bound _; _ }, Running { progress = Advancing _; _ } -> true
-  | Running { progress = Advancing _; _ }, Running { progress = Advancing _; _ } ->
-    true
-  | Running { progress = Advancing _; _ }, Running { progress = Bound _; _ } -> true
-  | Running { progress = Bound _; _ }, Completed _ -> true
-  (* Only a CLI tail answer completes from [Advancing]: the tail runs after
-     AGENT_CORE ended the HTTP walk, so the named next slot is never bound.
-     [complete] makes the same check before it appends the row. *)
-  | ( Running { progress = Advancing _; _ }
-    , Completed { item = { judgment = { source = Candidate.Cli_lane_slot; _ }; _ }; _ } )
-    -> true
+  | Running { progress = previous; _ }, Running { progress = next; _ } ->
+    legal_progress_step previous next
+  | Running { progress; _ }, Completed { item; _ } -> legal_completion progress item.judgment
   | Running _, Blocked _ -> true
-  | Blocked _, Ready -> true
-  | (Completed _ | Blocked _), Settled _ -> true
-  | Blocked _, Abandoned _ -> true
+  | Running _, (Settled _ | Abandoned _) -> false
+  | Completed _, Settled _ -> true
+  | Completed _, (Ready | Running _ | Completed _ | Abandoned _ | Blocked _) -> false
+  | Blocked _, (Ready | Settled _ | Abandoned _) -> true
+  | Blocked _, (Running _ | Completed _ | Blocked _) -> false
   | Abandoned _, Ready -> true
-  | ( ( Ready
-      | Running { progress = Unbound | Bound _ | Advancing _; _ }
-      | Completed _
-      | Settled _
-      | Abandoned _
-      | Blocked _ )
-    , ( Ready
-      | Running { progress = Unbound | Bound _ | Advancing _; _ }
-      | Completed
-          { item =
-              { judgment =
-                  { source =
-                      Candidate.Exact_attempt _
-                      | Candidate.Cli_lane_slot
-                      | Candidate.Vendor_system_one _
-                  ; _
-                  }
-              ; _
-              }
-          ; _
-          }
-      | Settled _
-      | Abandoned _
-      | Blocked _ ) ) -> false
+  | Abandoned _, (Running _ | Completed _ | Settled _ | Abandoned _ | Blocked _) -> false
+  | Settled _, (Ready | Running _ | Completed _ | Settled _ | Abandoned _ | Blocked _) -> false
 ;;
 
 let validate_root_identity partition =
@@ -592,97 +680,32 @@ let validate_exact_provenance (provenance : exact_provenance) =
     provenance.request_body_sha256
 ;;
 
-let exact_provenance_equal
-      (left : exact_provenance)
-      (right : exact_provenance)
-  =
-  String.equal left.slot_id right.slot_id
-  && String.equal left.call_id right.call_id
-  && String.equal left.plan_fingerprint right.plan_fingerprint
-  && String.equal left.request_body_sha256 right.request_body_sha256
+let validate_visit = function
+  | Http_visit provenance -> validate_exact_provenance provenance
+  | Cli_visit { runtime_id; call_id; prompt_sha256 } ->
+    let* () = nonempty "partition CLI visit runtime_id" runtime_id in
+    let* () = nonempty "partition CLI visit call_id" call_id in
+    nonempty "partition CLI visit prompt_sha256" prompt_sha256
 ;;
 
-let candidate_visit_equal left right =
-  String.equal left.flow_id right.flow_id
-  && Int.equal left.ordinal right.ordinal
-  && String.equal left.slot_id right.slot_id
-  && String.equal
-       left.catalog_generation_fingerprint
-       right.catalog_generation_fingerprint
-  && String.equal left.catalog_evidence_sha256 right.catalog_evidence_sha256
-  && String.equal
-       left.target_identity_fingerprint
-       right.target_identity_fingerprint
-;;
-
-let advance_source_slot_id = function
-  | Executed_failure provenance -> provenance.slot_id
-  | Predispatch_rejection visit -> visit.slot_id
-;;
-
-let validate_candidate_visit visit =
-  let* () = nonempty "partition candidate visit flow_id" visit.flow_id in
-  let* () =
-    if visit.ordinal >= 0
-    then Ok ()
-    else Error "partition candidate visit ordinal must be nonnegative"
-  in
-  let* () = nonempty "partition candidate visit slot_id" visit.slot_id in
-  let* () =
-    nonempty
-      "partition candidate visit catalog_generation_fingerprint"
-      visit.catalog_generation_fingerprint
-  in
-  let* () =
-    nonempty
-      "partition candidate visit catalog_evidence_sha256"
-      visit.catalog_evidence_sha256
-  in
-  nonempty
-    "partition candidate visit target_identity_fingerprint"
-    visit.target_identity_fingerprint
-;;
-
-let validate_advance_source = function
-  | Executed_failure provenance -> validate_exact_provenance provenance
-  | Predispatch_rejection visit -> validate_candidate_visit visit
-;;
-
-(* A CLI-slot or vendor judgment has no attempt to project: [None] is the
-   answer, not a blank record. Its completion is checked by a different rule
-   below. *)
-let judgment_provenance (judgment : Candidate.judgment) =
-  match judgment.source with
-  | Candidate.Cli_lane_slot | Candidate.Vendor_system_one _ -> None
-  | Candidate.Exact_attempt { call_id; plan_fingerprint; request_body_sha256 } ->
-    Some
-      { slot_id = judgment.slot_id
-      ; call_id
-      ; plan_fingerprint
-      ; request_body_sha256
-      }
+let validate_slot = function
+  | Http_slot { slot_id } -> nonempty "partition HTTP slot id" slot_id
+  | Cli_slot { runtime_id } -> nonempty "partition CLI slot runtime_id" runtime_id
 ;;
 
 let validate_durable_progress = function
-  | Bound provenance -> validate_exact_provenance provenance
-  | Advancing { execution_anchor; last_from; next } ->
+  | Bound visit -> validate_visit visit
+  | Advancing { last_bound; next } ->
     let* () =
-      match execution_anchor with
-      | Some provenance -> validate_exact_provenance provenance
+      match last_bound with
+      | Some visit ->
+        let* () = validate_visit visit in
+        if slot_equal (slot_of_visit visit) next
+        then Error "advancing progress names the slot it last bound as its next slot"
+        else Ok ()
       | None -> Ok ()
     in
-    let* () =
-      match last_from with
-      | Some visit -> validate_candidate_visit visit
-      | None -> Ok ()
-    in
-    let* () =
-      match execution_anchor, last_from with
-      | None, None ->
-        Error "advancing progress requires an execution anchor or rejected visit"
-      | _ -> Ok ()
-    in
-    validate_candidate_visit next
+    validate_slot next
   | Unbound -> Error "unbound execution cannot retain durable progress"
 ;;
 
@@ -1005,9 +1028,9 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
                   | Running _ ->
                     (* A restart that cut a run is not a judgment about its
                        candidate. The judgment lane is a read-only model
-                       call and every claim starts a fresh AGENT_CORE flow
-                       with its own flow id, so the next claim re-dispatches
-                       without meeting the cut run's attempt. The live
+                       call and every claim starts a fresh walk whose HTTP
+                       flows get their own flow ids, so the next claim
+                       re-dispatches without meeting the cut run's attempt. The live
                        ledger held 49 cut runs on 2026-09-26, each waiting
                        for an operator requeue before this returned them. *)
                     let* released = advance_state partition Ready in
@@ -1186,8 +1209,8 @@ let transition_running_exact ~base_path ~partition ~worker_epoch decide =
   Ok { partition; changed; write_outcome }
 ;;
 
-let bind_before_dispatch ~worker_epoch ~base_path ~partition ~provenance =
-  let* () = validate_exact_provenance provenance in
+let bind_visit ~worker_epoch ~base_path ~partition visit =
+  let* () = validate_visit visit in
   transition_running_exact
     ~base_path
     ~partition
@@ -1195,22 +1218,22 @@ let bind_before_dispatch ~worker_epoch ~base_path ~partition ~provenance =
     (fun running ->
       match running.progress with
       | Unbound ->
-        Ok (Running { running with progress = Bound provenance })
-      | Bound current when exact_provenance_equal current provenance ->
+        Ok (Running { running with progress = Bound visit })
+      | Bound current when visit_equal current visit ->
         Ok (Running running)
       | Bound _ ->
-        Error "before-dispatch binding conflicts with the durable exact provenance"
-      | Advancing { next; _ } when String.equal next.slot_id provenance.slot_id ->
-        Ok (Running { running with progress = Bound provenance })
+        Error "bind conflicts with the durable bound visit; the walk records its move first"
+      | Advancing { next; last_bound = _ } when slot_equal next (slot_of_visit visit) ->
+        Ok (Running { running with progress = Bound visit })
       | Advancing _ ->
-        Error "before-dispatch binding differs from the durable next provenance")
+        Error "bind names another slot than the durable move")
 ;;
 
-let record_before_advance ~worker_epoch ~base_path ~partition ~source ~next =
-  let* () = validate_advance_source source in
-  let* () = validate_candidate_visit next in
-  if String.equal (advance_source_slot_id source) next.slot_id
-  then Error "before-advance next visit must differ from the failed slot"
+let record_advance ~worker_epoch ~base_path ~partition ~left ~next =
+  let* () = validate_slot left in
+  let* () = validate_slot next in
+  if slot_equal left next
+  then Error "a move must name another slot than the one it left"
   else
     transition_running_exact
       ~base_path
@@ -1218,69 +1241,15 @@ let record_before_advance ~worker_epoch ~base_path ~partition ~source ~next =
       ~worker_epoch
       (fun running ->
         match running.progress with
-        | Bound current ->
-          (match source with
-           | Executed_failure failed when exact_provenance_equal current failed ->
-             Ok
-               (Running
-                  { running with
-                    progress =
-                      Advancing
-                        { execution_anchor = Some failed
-                        ; last_from = None
-                        ; next
-                        }
-                  })
-           | Executed_failure _ ->
-             Error "before-advance failed provenance differs from the durable binding"
-           | Predispatch_rejection _ ->
-             Error "before-advance predispatch rejection requires a durable advancing visit")
         | Unbound ->
-          (match source with
-           | Predispatch_rejection last_from ->
-             Ok
-               (Running
-                  { running with
-                    progress =
-                      Advancing
-                        { execution_anchor = None
-                        ; last_from = Some last_from
-                        ; next
-                        }
-                  })
-           | Executed_failure _ ->
-             Error "before-advance executed failure requires a durable exact binding")
-        | Advancing current ->
-          (match source with
-           | Executed_failure failed
-             when (match current.execution_anchor with
-                   | Some anchor -> exact_provenance_equal anchor failed
-                   | None -> false)
-                  && Option.is_none current.last_from
-                  && candidate_visit_equal current.next next ->
-             Ok (Running running)
-           | Predispatch_rejection rejected
-             when (match current.last_from with
-                   | Some last_from -> candidate_visit_equal last_from rejected
-                   | None -> false)
-                  && candidate_visit_equal current.next next ->
-             Ok (Running running)
-           | Predispatch_rejection rejected
-             when candidate_visit_equal current.next rejected ->
-             Ok
-               (Running
-                  { running with
-                    progress =
-                      Advancing
-                        { execution_anchor = current.execution_anchor
-                        ; last_from = Some rejected
-                        ; next
-                        }
-                  })
-           | Executed_failure _
-           | Predispatch_rejection _ ->
-             Error "before-advance pair conflicts with the durable advancement")
-        )
+          Ok (Running { running with progress = Advancing { last_bound = None; next } })
+        | Bound visit when slot_equal (slot_of_visit visit) left ->
+          Ok
+            (Running { running with progress = Advancing { last_bound = Some visit; next } })
+        | Bound _ -> Error "a move leaves another slot than the durable bound visit"
+        | Advancing { last_bound; next = named } when slot_equal named left ->
+          Ok (Running { running with progress = Advancing { last_bound; next } })
+        | Advancing _ -> Error "a move leaves another slot than the durable move named")
 ;;
 
 let validate_completion ~now ~(partition : t) ~(item : completed_item) =
@@ -1291,22 +1260,6 @@ let validate_completion ~now ~(partition : t) ~(item : completed_item) =
   else Ok ()
 ;;
 
-(* [Advancing] names a next HTTP slot that AGENT_CORE has not bound, so an
-   HTTP answer cannot complete it. A CLI tail answer can: the tail runs only
-   after AGENT_CORE ended the HTTP walk (candidates exhausted, or every HTTP
-   answer rejected by the domain decoder), and the flow never dispatches that
-   next slot afterwards. When every HTTP slot is rejected before dispatch,
-   the walk ends on [Advancing]; the live ledger held 126 CLI answers
-   refused here and quarantined as [Exact_completion_failed] on 2026-09-24.
-   A vendor answer comes before any HTTP slot, so it never meets
-   [Advancing]. *)
-let complete_after_advancing ~now (item : completed_item) =
-  match item.judgment.source with
-  | Candidate.Cli_lane_slot -> Ok (Completed { item; completed_at = now })
-  | Candidate.Vendor_system_one _ | Candidate.Exact_attempt _ ->
-    Error "partition completion cannot bypass pending advancement"
-;;
-
 let complete ~now ~worker_epoch ~base_path ~partition ~item =
   let* () = validate_completion ~now ~partition ~item in
   transition_running_exact
@@ -1314,22 +1267,18 @@ let complete ~now ~worker_epoch ~base_path ~partition ~item =
     ~partition
     ~worker_epoch
     (fun running ->
-      match judgment_provenance item.judgment, running.progress with
-      (* An exact attempt answered: the completion must be the answer to the
-         attempt that was durably bound before dispatch, not to some other one. *)
-      | Some provenance, Bound current when exact_provenance_equal current provenance
-        -> Ok (Completed { item; completed_at = now })
-      | Some _, Bound _ ->
-        Error "judgment provenance differs from the durable exact binding"
-      (* A CLI or vendor judgment owns no HTTP receipt. The durable candidate
-         claim and worker epoch authorize completion both for CLI-only lanes
-         and for a CLI tail after an HTTP attempt, and for a vendor answer,
-         which the flow asks for before its HTTP slots. *)
-      | None, (Bound _ | Unbound) -> Ok (Completed { item; completed_at = now })
-      | None, Advancing _ -> complete_after_advancing ~now item
-      | Some _, Unbound ->
-        Error "partition completion requires a durable exact binding"
-      | Some _, Advancing _ ->
+      match running.progress, item.judgment.source with
+      (* A vendor answer comes before the walk binds any slot. *)
+      | Unbound, Candidate.Vendor_system_one _ -> Ok (Completed { item; completed_at = now })
+      | Unbound, (Candidate.Exact_attempt _ | Candidate.Cli_lane_slot) ->
+        Error "a slot's answer completes only from the durable visit of that slot"
+      | ( Bound _
+        , (Candidate.Exact_attempt _ | Candidate.Cli_lane_slot | Candidate.Vendor_system_one _) ) ->
+        if legal_completion running.progress item.judgment
+        then Ok (Completed { item; completed_at = now })
+        else Error "judgment differs from the durable bound visit"
+      | ( Advancing _
+        , (Candidate.Exact_attempt _ | Candidate.Cli_lane_slot | Candidate.Vendor_system_one _) ) ->
         Error "partition completion cannot bypass pending advancement")
 ;;
 

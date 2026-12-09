@@ -7,6 +7,10 @@ module Wake = Keeper_board_attention_worker_wake
 
 open Keeper_board_attention_worker_disposition
 
+type record_failure = Keeper_board_attention_worker_disposition.record_failure =
+  | Record_refused of string
+  | Record_unconfirmed of string
+
 type contention =
   { keeper_name : string
   ; partition_id : string
@@ -618,15 +622,18 @@ let candidate_provenance (provenance : Partition.exact_provenance) :
   }
 ;;
 
+(* The candidate's quarantine names the last HTTP attempt the walk bound. A
+   CLI visit has no AGENT_CORE receipt to name. *)
+let attempt_provenance_of_visit = function
+  | Partition.Http_visit provenance -> Some (candidate_provenance provenance)
+  | Partition.Cli_visit { runtime_id = _; call_id = _; prompt_sha256 = _ } -> None
+;;
+
 let attempt_provenance_of_progress = function
-  | Partition.Bound provenance ->
-    Some (candidate_provenance provenance)
-  | Partition.Advancing
-      { execution_anchor = Some failed; last_from = _; next = _ } ->
-    Some (candidate_provenance failed)
-  | Partition.Advancing
-      { execution_anchor = None; last_from = _; next = _ } ->
-    None
+  | Partition.Bound visit -> attempt_provenance_of_visit visit
+  | Partition.Advancing { last_bound = Some visit; next = _ } ->
+    attempt_provenance_of_visit visit
+  | Partition.Advancing { last_bound = None; next = _ } -> None
   | Partition.Unbound -> None
 ;;
 
@@ -973,7 +980,7 @@ let signal_completion ~base_path = function
          { candidate_id = completed.candidate_id; owner_wake })
 ;;
 
-type exact_callback = Before_dispatch | Before_advance
+type exact_callback = Bind_visit | Record_advance
 
 let unchanged_write_outcome _ outcome = outcome
 
@@ -986,50 +993,48 @@ let map_transition_write_outcome map_write_outcome callback result =
 ;;
 
 let confirm_exact_transition latest_partition operation = function
-  | Error detail -> Error (operation ^ " failed: " ^ detail)
+  | Error detail -> Error (Record_refused (operation ^ " failed: " ^ detail))
   | Ok transition ->
     latest_partition := transition.Partition.partition;
     (match transition.write_outcome with
      | Partition.Fsync_completed -> Ok ()
      | Partition.Visible_sync_unconfirmed detail ->
-       Error (operation ^ " visible but fsync is unconfirmed: " ^ detail))
+       Error
+         (Record_unconfirmed (operation ^ " visible but fsync is unconfirmed: " ^ detail)))
 ;;
 
-let before_dispatch
+let before_visit
       ~map_write_outcome
       ~worker_epoch
       ~base_path
       latest_partition
-      provenance
+      visit
   =
-  let provenance = partition_provenance provenance in
-  Partition.bind_before_dispatch
+  Partition.bind_visit
     ~worker_epoch
     ~base_path
     ~partition:!latest_partition
-    ~provenance
-  |> map_transition_write_outcome map_write_outcome Before_dispatch
-  |> confirm_exact_transition latest_partition "exact before-dispatch bind"
+    visit
+  |> map_transition_write_outcome map_write_outcome Bind_visit
+  |> confirm_exact_transition latest_partition "walk bind"
 ;;
 
-let before_advance
+let on_advance
       ~map_write_outcome
       ~worker_epoch
       ~base_path
       latest_partition
-      ~failed
+      ~left
       ~next
   =
-  let source = partition_advance_source failed in
-  let next = partition_candidate_visit next in
-  Partition.record_before_advance
+  Partition.record_advance
     ~worker_epoch
     ~base_path
     ~partition:!latest_partition
-    ~source
+    ~left
     ~next
-  |> map_transition_write_outcome map_write_outcome Before_advance
-  |> confirm_exact_transition latest_partition "exact before-advance record"
+  |> map_transition_write_outcome map_write_outcome Record_advance
+  |> confirm_exact_transition latest_partition "walk advance"
 ;;
 
 let complete_existing_judgment
@@ -1164,10 +1169,10 @@ let process_pending
   =
   match
     execute
-      ~before_dispatch:
-        (before_dispatch ~map_write_outcome ~worker_epoch ~base_path latest_partition)
-      ~before_advance:
-        (before_advance ~map_write_outcome ~worker_epoch ~base_path latest_partition)
+      ~before_visit:
+        (before_visit ~map_write_outcome ~worker_epoch ~base_path latest_partition)
+      ~on_advance:
+        (on_advance ~map_write_outcome ~worker_epoch ~base_path latest_partition)
       prepared
   with
   | Error error ->
@@ -1384,10 +1389,7 @@ let prepare_next_ready
           | Exact_flow.Prompt_contract_unavailable _
           | Exact_flow.Registry_unavailable
           | Exact_flow.Lane_unavailable
-          | Exact_flow.Lane_resolved_without_slots
-          | Exact_flow.Candidate_invalid _
-          | Exact_flow.Flow_snapshot_failed
-          | Exact_flow.Flow_start_failed ) as error) ->
+          | Exact_flow.Lane_resolved_without_slots ) as error) ->
        Error (Pre_claim_setup_unavailable error))
   | [], [] -> Ok No_ready_root
 ;;
@@ -1995,13 +1997,13 @@ let prepare_exact ~base_path ~net =
 ;;
 
 (* The worker's durable callbacks fail with the partition transition's own
-   sentence, so the flow renderer prints that sentence as the cause. *)
-let execute_exact ~clock ~before_dispatch ~before_advance prepared =
+   sentence, so the run record prints that sentence as the cause. *)
+let execute_exact ~clock ~before_visit ~on_advance prepared =
   Exact_flow.execute
     ~clock
-    ~callback_error_to_string:Fun.id
-    ~before_dispatch
-    ~before_advance
+    ~callback_error_to_string:record_failure_to_string
+    ~before_visit
+    ~on_advance
     prepared
 ;;
 
@@ -2528,7 +2530,7 @@ let run
 ;;
 
 module For_testing = struct
-  type nonrec exact_callback = exact_callback = Before_dispatch | Before_advance
+  type nonrec exact_callback = exact_callback = Bind_visit | Record_advance
   let process_next_exact_with_write_outcome = process_next_exact_with_write_outcome
   type nonrec rearm_scheduler = rearm_scheduler
   type nonrec deferred_rearm_scheduler = deferred_rearm_scheduler

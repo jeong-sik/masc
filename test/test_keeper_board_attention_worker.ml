@@ -63,6 +63,13 @@ let ok label = function
   | Error detail -> Alcotest.failf "%s: %s" label detail
 ;;
 
+(* A walk callback the worker answered with a typed record failure. *)
+let walk_recorded label = function
+  | Ok () -> ()
+  | Error (W.Record_refused detail | W.Record_unconfirmed detail) ->
+    Alcotest.failf "%s: %s" label detail
+;;
+
 (* Every direct A.apply_judgment_and_deliver call in this file targets a
    candidate the test just persisted, so Candidate_absent here is a fixture
    bug, not the case under test — test_settle_completed_snapshot_terminalizes_a_
@@ -116,7 +123,7 @@ let candidate ?(id = "candidate-worker") ?(recorded_at = 1.0) () : A.candidate =
   }
 ;;
 
-let provenance suffix : E.attempt_provenance =
+let provenance suffix : P.exact_provenance =
   { slot_id = "slot-" ^ suffix
   ; call_id = "call-" ^ suffix
   ; plan_fingerprint = "plan-" ^ suffix
@@ -124,7 +131,7 @@ let provenance suffix : E.attempt_provenance =
   }
 ;;
 
-let judgment (provenance : E.attempt_provenance) decision : A.judgment =
+let judgment (provenance : P.exact_provenance) decision : A.judgment =
   { verdict = { J.decision; rationale = "typed structured verdict" }
   ; slot_id = provenance.slot_id
   ; source =
@@ -139,33 +146,7 @@ let judgment (provenance : E.attempt_provenance) decision : A.judgment =
 
 let same_provenance
       (durable : P.exact_provenance)
-      (projected : E.attempt_provenance)
-  =
-  String.equal durable.slot_id projected.slot_id
-  && String.equal durable.call_id projected.call_id
-  && String.equal durable.plan_fingerprint projected.plan_fingerprint
-  && String.equal durable.request_body_sha256 projected.request_body_sha256
-;;
-
-let same_candidate_visit
-      (durable : P.candidate_visit)
-      (projected : E.candidate_visit)
-  =
-  String.equal durable.flow_id projected.flow_id
-  && Int.equal durable.ordinal projected.ordinal
-  && String.equal durable.slot_id projected.slot_id
-  && String.equal
-       durable.catalog_generation_fingerprint
-       projected.catalog_generation_fingerprint
-  && String.equal durable.catalog_evidence_sha256 projected.catalog_evidence_sha256
-  && String.equal
-       durable.target_identity_fingerprint
-       projected.target_identity_fingerprint
-;;
-
-let same_candidate_provenance
-      (durable : A.attempt_provenance)
-      (projected : E.attempt_provenance)
+      (projected : P.exact_provenance)
   =
   String.equal durable.slot_id projected.slot_id
   && String.equal durable.call_id projected.call_id
@@ -244,69 +225,41 @@ let test_worker_exact_callback_integration_and_owner_settlement () =
   with_temp_base "board-attention-worker-callback-chain" @@ fun base_path ->
   let persisted = record ~base_path (candidate ()) in
   let first = provenance "first" in
-  let visit suffix ordinal : E.candidate_visit =
-    { flow_id = "flow-callback-chain"
-    ; ordinal
-    ; slot_id = "slot-" ^ suffix
-    ; catalog_generation_fingerprint = "catalog-generation-" ^ suffix
-    ; catalog_evidence_sha256 = "catalog-evidence-" ^ suffix
-    ; target_identity_fingerprint = "target-identity-" ^ suffix
-    }
-  in
-  let rejected = visit "second" 1 in
-  let third_visit = visit "third" 2 in
+  let second_slot = P.Http_slot { slot_id = "slot-second" } in
   let third = provenance "third" in
+  let third_slot = P.Http_slot { slot_id = third.slot_id } in
   let callbacks = ref [] in
   let observed_time = ref 3.0 in
-  let execute ~before_dispatch ~before_advance _candidate =
-    ok "bind first" (before_dispatch first);
+  let execute ~before_visit ~on_advance _candidate =
+    walk_recorded "bind first" (before_visit (P.Http_visit first));
     (match (load_one_partition ~base_path).state with
-     | P.Running { progress = P.Bound durable; _ }
+     | P.Running { progress = P.Bound (P.Http_visit durable); _ }
        when same_provenance durable first -> ()
-     | _ -> Alcotest.fail "first callback did not durably bind projected provenance");
+     | _ -> Alcotest.fail "first callback did not durably bind its visit");
     callbacks := !callbacks @ [ "bind-first" ];
-    ok
-      "record executed failure"
-      (before_advance ~failed:(E.Executed_failure first) ~next:rejected);
+    walk_recorded
+      "record the move after the first slot failed"
+      (on_advance ~left:(P.Http_slot { slot_id = first.slot_id }) ~next:second_slot);
     (match (load_one_partition ~base_path).state with
      | P.Running
-         { progress =
-             P.Advancing
-               { execution_anchor = Some durable
-               ; last_from = None
-               ; next
-               }
-         ; _
-         }
-       when same_provenance durable first
-            && same_candidate_visit next rejected -> ()
-     | _ -> Alcotest.fail "executed failure did not retain its durable anchor");
+         { progress = P.Advancing { last_bound = Some (P.Http_visit durable); next }; _ }
+       when same_provenance durable first && next = second_slot -> ()
+     | _ -> Alcotest.fail "the move did not retain the failed visit");
     callbacks := !callbacks @ [ "advance-first" ];
-    ok
-      "record predispatch rejection"
-      (before_advance
-         ~failed:(E.Predispatch_rejection rejected)
-         ~next:third_visit);
+    walk_recorded
+      "record the move after the second slot was rejected before dispatch"
+      (on_advance ~left:second_slot ~next:third_slot);
     (match (load_one_partition ~base_path).state with
      | P.Running
-         { progress =
-             P.Advancing
-               { execution_anchor = Some durable
-               ; last_from = Some durable_rejected
-               ; next
-               }
-         ; _
-         }
-       when same_provenance durable first
-            && same_candidate_visit durable_rejected rejected
-            && same_candidate_visit next third_visit -> ()
-     | _ -> Alcotest.fail "predispatch rejection overwrote the execution anchor");
+         { progress = P.Advancing { last_bound = Some (P.Http_visit durable); next }; _ }
+       when same_provenance durable first && next = third_slot -> ()
+     | _ -> Alcotest.fail "a slot rejected before dispatch replaced the last bound visit");
     callbacks := !callbacks @ [ "advance-rejected" ];
-    ok "bind third" (before_dispatch third);
+    walk_recorded "bind third" (before_visit (P.Http_visit third));
     (match (load_one_partition ~base_path).state with
-     | P.Running { progress = P.Bound durable; _ }
+     | P.Running { progress = P.Bound (P.Http_visit durable); _ }
        when same_provenance durable third -> ()
-     | _ -> Alcotest.fail "third callback did not durably bind projected provenance");
+     | _ -> Alcotest.fail "third callback did not durably bind its visit");
     callbacks := !callbacks @ [ "bind-third" ];
     observed_time := 9.0;
     (* Relevant, not Not_relevant: task-1666 makes the worker settle a
@@ -366,37 +319,32 @@ let test_worker_exact_callback_integration_and_owner_settlement () =
   | _ -> Alcotest.fail "owner settlement did not consume and settle the judgment"
 ;;
 
-(* Every HTTP slot was rejected before dispatch, so the partition is left
-   Advancing with no execution anchor, and the CLI tail answered. On main the
-   completion was refused ("cannot bypass pending advancement") and the
-   candidate was quarantined as [Exact_completion_failed]: 126 live rows on
-   2026-09-24, each a judgment the lane had already paid for. *)
+(* Every HTTP slot was rejected before dispatch, so the walk bound nothing
+   before it reached the CLI slot, and the CLI slot answered. Before the walk
+   bound a CLI slot, the completion was refused ("cannot bypass pending
+   advancement") and the candidate was quarantined as
+   [Exact_completion_failed]: 126 live rows on 2026-09-24, each a judgment
+   the lane had already paid for. *)
 let test_a_cli_answer_after_every_http_slot_was_rejected_completes () =
   with_temp_base "board-attention-worker-cli-after-rejections" @@ fun base_path ->
   let persisted = record ~base_path (candidate ()) in
-  let visit slot_id ordinal : E.candidate_visit =
-    { flow_id = "flow-cli-after-rejections"
-    ; ordinal
-    ; slot_id
-    ; catalog_generation_fingerprint = "catalog-generation-" ^ slot_id
-    ; catalog_evidence_sha256 = "catalog-evidence-" ^ slot_id
-    ; target_identity_fingerprint = "target-identity-" ^ slot_id
-    }
-  in
-  let first = visit "glm-coding.glm-5.3-flash" 1 in
-  let second = visit "ollama_cloud.deepseek" 2 in
+  let first = P.Http_slot { slot_id = "glm-coding.glm-5.3-flash" } in
+  let second = P.Http_slot { slot_id = "ollama_cloud.deepseek" } in
   let cli_slot = "codex_subscription.gpt-5.6-luna" in
-  let execute ~before_dispatch:_ ~before_advance _candidate =
-    ok
-      "first slot rejected before dispatch"
-      (before_advance ~failed:(E.Predispatch_rejection first) ~next:second);
-    (* The second slot is rejected too. No slot follows it, so AGENT_CORE
-       records no further advance and the walk ends here. *)
+  let execute ~before_visit ~on_advance _candidate =
+    walk_recorded "first slot rejected before dispatch" (on_advance ~left:first ~next:second);
+    walk_recorded
+      "second slot rejected before dispatch"
+      (on_advance ~left:second ~next:(P.Cli_slot { runtime_id = cli_slot }));
     (match (load_one_partition ~base_path).state with
      | P.Running
-         { progress = P.Advancing { execution_anchor = None; next; _ }; _ }
-       when same_candidate_visit next second -> ()
-     | _ -> Alcotest.fail "fixture did not leave the walk Advancing");
+         { progress = P.Advancing { last_bound = None; next = P.Cli_slot { runtime_id } }; _ }
+       when String.equal runtime_id cli_slot -> ()
+     | _ -> Alcotest.fail "fixture did not leave the walk moving to the CLI slot");
+    walk_recorded
+      "bind the CLI slot"
+      (before_visit
+         (P.Cli_visit { runtime_id = cli_slot; call_id = "cli-call"; prompt_sha256 = "prompt" }));
     Ok
       { A.verdict = { J.decision = J.Relevant; rationale = "react to this Board event" }
       ; slot_id = cli_slot
@@ -447,9 +395,9 @@ let test_a_cli_answer_after_every_http_slot_was_rejected_completes () =
 let test_a_not_relevant_judgment_settles_without_an_owner_turn () =
   with_temp_base "board-attention-worker-not-relevant-direct-settle" @@ fun base_path ->
   let discarded = record ~base_path (candidate ~id:"candidate-not-relevant" ()) in
-  let execute ~before_dispatch ~before_advance:_ prepared =
+  let execute ~before_visit ~on_advance:_ prepared =
     let attempt = provenance ("attempt-" ^ A.(prepared.candidate_id)) in
-    ok "bind" (before_dispatch attempt);
+    walk_recorded "bind" (before_visit (P.Http_visit attempt));
     Ok (judgment attempt J.Not_relevant)
   in
   (match
@@ -490,10 +438,9 @@ let test_discards_do_not_hold_the_owner_delivery_slot () =
     record ~base_path (candidate ~id:"candidate-admitted" ~recorded_at:2.0 ())
   in
   let judge_next decision =
-    let execute ~before_dispatch ~before_advance prepared =
+    let execute ~before_visit ~on_advance:_ prepared =
       let attempt = provenance ("attempt-" ^ A.(prepared.candidate_id)) in
-      ok "bind" (before_dispatch attempt);
-      ignore before_advance;
+      walk_recorded "bind" (before_visit (P.Http_visit attempt));
       Ok (judgment attempt decision)
     in
     match
@@ -551,10 +498,10 @@ let test_discards_do_not_hold_the_owner_delivery_slot () =
 
 let complete_next ~base_path decision =
   let selected = ref None in
-  let execute ~before_dispatch ~before_advance:_ prepared =
+  let execute ~before_visit ~on_advance:_ prepared =
     let attempt = provenance ("snapshot-" ^ A.(prepared.candidate_id)) in
     let result = judgment attempt decision in
-    ok "bind snapshot judgment" (before_dispatch attempt);
+    walk_recorded "bind snapshot judgment" (before_visit (P.Http_visit attempt));
     selected := Some (prepared, result);
     Ok result
   in
@@ -945,7 +892,7 @@ let test_setup_error_stops_before_claim_without_hot_retry () =
        ~base_path
        ~keeper_name:"alpha"
        ~prepare
-       ~execute:(fun ~before_dispatch:_ ~before_advance:_ _ ->
+       ~execute:(fun ~before_visit:_ ~on_advance:_ _ ->
          Alcotest.fail "setup error reached execution")
    with
    | Error (W.For_testing.Pre_claim_setup_unavailable E.Network_unavailable as err) ->
@@ -992,7 +939,7 @@ let test_registry_fence_parks_drain_before_claim () =
        ~base_path
        ~keeper_name:"alpha"
        ~prepare
-       ~execute:(fun ~before_dispatch:_ ~before_advance:_ _ ->
+       ~execute:(fun ~before_visit:_ ~on_advance:_ _ ->
          Alcotest.fail "fenced setup reached execution")
    with
    | Ok (W.Awaiting_registry_fence { progress = { judgments = 0; steps = 0 } }) -> ()
@@ -1055,7 +1002,7 @@ let test_claim_generation_change_discards_without_sibling_selection () =
     Ok candidate
   in
   let execute_calls = ref 0 in
-  let execute ~before_dispatch:_ ~before_advance:_ _candidate =
+  let execute ~before_visit:_ ~on_advance:_ _candidate =
     incr execute_calls;
     Alcotest.fail "claim retry exhaustion dispatched a prepared attempt"
   in
@@ -1146,7 +1093,7 @@ let test_exact_claim_retry_exhaustion_has_no_self_wake () =
     incr prepare_calls;
     Ok candidate
   in
-  let execute ~before_dispatch:_ ~before_advance:_ _candidate =
+  let execute ~before_visit:_ ~on_advance:_ _candidate =
     incr execute_calls;
     Alcotest.fail "exhausted exact claim dispatched a prepared attempt"
   in
@@ -1697,7 +1644,7 @@ let test_drain_prunes_consumed_rows_behind_the_board_cursor () =
     }
   in
   let prepare candidate = Ok candidate in
-  let execute ~before_dispatch:_ ~before_advance:_ _candidate =
+  let execute ~before_visit:_ ~on_advance:_ _candidate =
     Alcotest.fail "a ledger with only consumed rows dispatched a judgment"
   in
   (* Without a cursor the replay gate could re-mint the signal at any time,
@@ -1745,10 +1692,10 @@ let test_drain_drops_the_settled_receipt_of_a_consumed_candidate () =
   with_temp_base "board-attention-worker-settled-prune-on-drain" @@ fun base_path ->
   let discarded = record ~base_path (candidate ~id:"candidate-settled-prune" ()) in
   let judged = ref 0 in
-  let execute ~before_dispatch ~before_advance:_ prepared =
+  let execute ~before_visit ~on_advance:_ prepared =
     incr judged;
     let attempt = provenance ("attempt-" ^ A.(prepared.candidate_id)) in
-    ok "bind" (before_dispatch attempt);
+    walk_recorded "bind" (before_visit (P.Http_visit attempt));
     Ok (judgment attempt J.Not_relevant)
   in
   let prepare candidate = Ok candidate in
@@ -1808,7 +1755,7 @@ let drain ~base_path =
           ~base_path
           ~keeper_name:"alpha"
           ~prepare:(fun candidate -> Ok candidate)
-          ~execute:(fun ~before_dispatch:_ ~before_advance:_ _candidate ->
+          ~execute:(fun ~before_visit:_ ~on_advance:_ _candidate ->
             Alcotest.fail "an empty ledger dispatched a judgment")))
 ;;
 
@@ -2085,14 +2032,13 @@ let test_execution_error_preserves_bound_progress_without_hot_retry () =
   let persisted = record ~base_path (candidate ()) in
   let exact = provenance "terminal" in
   let calls = ref 0 in
-  let execute ~before_dispatch ~before_advance:_ _candidate =
+  let execute ~before_visit ~on_advance:_ _candidate =
     incr calls;
-    ok "bind terminal attempt" (before_dispatch exact);
+    walk_recorded "bind terminal attempt" (before_visit (P.Http_visit exact));
     Error
-      (E.Providers_exhausted
-         { attempts = [ exact ]
+      (E.Lane_exhausted
+         { standing = Masc.Exact_lane_walk.Not_every_slot_resting
          ; detail = "provider exhausted"
-         ; binding_standing = Agent_core.Exact_output.Not_every_binding_resting
          })
   in
   (match
@@ -2104,7 +2050,7 @@ let test_execution_error_preserves_bound_progress_without_hot_retry () =
        { candidate_id
        ; reason =
            P.Exact_lane_exhausted
-             { detail; progress = Some (P.Bound durable) }
+             { detail; progress = Some (P.Bound (P.Http_visit durable)) }
        }
      when String.equal candidate_id persisted.candidate_id
           && same_provenance durable exact
@@ -2125,9 +2071,9 @@ let test_bookkeeping_failure_keeps_its_cause_and_the_flow_sentence () =
   let persisted = record ~base_path (candidate ()) in
   let exact = provenance "bookkeeping" in
   let flow_sentence = "attempt receipt could not reach its durable boundary" in
-  let execute ~before_dispatch ~before_advance:_ _candidate =
-    ok "bind bookkeeping attempt" (before_dispatch exact);
-    Error (E.Flow_bookkeeping_failed { attempts = [ exact ]; detail = flow_sentence })
+  let execute ~before_visit ~on_advance:_ _candidate =
+    walk_recorded "bind bookkeeping attempt" (before_visit (P.Http_visit exact));
+    Error (E.Walk_stopped { stop = E.Flow_bookkeeping_failed; detail = flow_sentence })
   in
   (match
      ok
@@ -2138,7 +2084,7 @@ let test_bookkeeping_failure_keeps_its_cause_and_the_flow_sentence () =
        { candidate_id
        ; reason =
            P.Exact_flow_bookkeeping_failed
-             { detail; progress = Some (P.Bound durable) }
+             { detail; progress = Some (P.Bound (P.Http_visit durable)) }
        }
      when String.equal candidate_id persisted.candidate_id
           && same_provenance durable exact
@@ -2160,8 +2106,8 @@ let test_completion_failure_preserves_bound_provenance () =
   let persisted = record ~base_path (candidate ()) in
   let bound = provenance "completion-bound" in
   let mismatched = provenance "completion-mismatch" in
-  let execute ~before_dispatch ~before_advance:_ _candidate =
-    ok "bind successful exact execution" (before_dispatch bound);
+  let execute ~before_visit ~on_advance:_ _candidate =
+    walk_recorded "bind successful exact execution" (before_visit (P.Http_visit bound));
     Ok (judgment mismatched J.Not_relevant)
   in
   (match
@@ -2173,7 +2119,7 @@ let test_completion_failure_preserves_bound_provenance () =
        { candidate_id
        ; reason =
            P.Exact_completion_failed
-             { detail; progress = Some (P.Bound durable) }
+             { detail; progress = Some (P.Bound (P.Http_visit durable)) }
        }
      when String.equal candidate_id persisted.candidate_id
           && same_provenance durable bound
@@ -2183,7 +2129,7 @@ let test_completion_failure_preserves_bound_provenance () =
    | P.Blocked
        { reason =
            P.Exact_completion_failed
-             { progress = Some (P.Bound durable); _ }
+             { progress = Some (P.Bound (P.Http_visit durable)); _ }
        ; _
        }
      when same_provenance durable bound -> ()
@@ -2206,9 +2152,9 @@ let test_flow_already_started_blocks_unbound_without_hot_retry () =
   with_temp_base "board-attention-worker-flow-replayed" @@ fun base_path ->
   let persisted = record ~base_path (candidate ()) in
   let calls = ref 0 in
-  let execute ~before_dispatch:_ ~before_advance:_ _candidate =
+  let execute ~before_visit:_ ~on_advance:_ _candidate =
     incr calls;
-    Error (E.Flow_already_started [ provenance "already-started" ])
+    Error (E.Walk_stopped { stop = E.Flow_replayed; detail = "slot-already-started: replayed" })
   in
   (match
      ok
@@ -2231,118 +2177,18 @@ let test_flow_already_started_blocks_unbound_without_hot_retry () =
   Alcotest.(check int) "one affine-flow replay observation" 1 !calls
 ;;
 
-let test_malformed_answer_quarantines_without_retry () =
-  with_temp_base "board-attention-worker-domain-invalid" @@ fun base_path ->
-  let persisted = record ~base_path (candidate ()) in
-  let exact = provenance "domain-invalid" in
-  let malformed =
-    `Assoc
-      [ "verdicts",
-        `List
-          [ `Assoc
-              [ "candidate_id", `String persisted.candidate_id
-              ; "decision", `String "relevant"
-              ; "reason", `String "wrong field"
-              ]
-          ]
-      ]
-  in
-  let detail =
-    match J.batch_of_yojson malformed with
-    | Ok _ -> Alcotest.fail "the malformed answer was accepted"
-    | Error detail -> detail
-  in
-  let calls = ref 0 in
-  let execute ~before_dispatch ~before_advance:_ _candidate =
-    incr calls;
-    ok "bind domain-invalid attempt" (before_dispatch exact);
-    Error (E.Domain_output_invalid detail)
-  in
-  (match
-     ok
-       "bound domain error"
-       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
-   with
-   | W.Partition_blocked
-       { candidate_id
-       ; reason =
-           P.Domain_output_invalid
-             { detail = observed; progress = Some (P.Bound durable) }
-       }
-     when String.equal candidate_id persisted.candidate_id
-          && String.equal observed detail
-          && same_provenance durable exact -> ()
-   | _ -> Alcotest.fail "domain error lost its durable exact binding");
-  let quarantined = load_one_candidate ~base_path in
-  let blocked = load_one_partition ~base_path in
-  (match quarantined.status, blocked.state with
-   | A.Quarantine { phase = A.Quarantined; _ },
-     P.Blocked { reason = P.Domain_output_invalid { detail = observed; _ }; _ }
-     when String.equal observed detail
-          && String.equal blocked.candidate_id persisted.candidate_id -> ()
-   | _ -> Alcotest.fail "malformed answer did not persist Blocked and Quarantine");
-  (match
-     ok
-       "bound domain error is not retried"
-       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
-   with
-   | W.Idle -> ()
-   | _ -> Alcotest.fail "quarantined domain error became claimable");
-  Alcotest.(check int) "one domain-invalid exact execution" 1 !calls
-;;
-
-(* A Pending candidate the lane could not judge because every slot refused for
-   its own binding. On main this quarantined the candidate as
+(* A Pending candidate the lane could not judge because every slot the walk
+   passed rested. On main this quarantined the candidate as
    [Exact_lane_exhausted]; on 2026-09-25 that happened 1,459 times while every
-   slot of the lane was in quota rest. *)
-let claude_quota_blocked =
-  Masc.Keeper_lane_cli_oneshot.Execution_failed
-    { runtime_id = "claude_code.claude-sonnet-5"
-    ; cause =
-        Masc.Fusion_official_client.Claude_failure
-          (Runtime_claude_code.Quota_blocked
-             { api_error_status = Some 429
-             ; block = Runtime_claude_code.Rate_throttled
-             ; tool_effect_attempted = false
-             ; response_emitted = false
-             })
+   slot of the lane was in quota rest: every HTTP slot answered 429, then
+   Codex reported its usage limit and Claude its quota blocked. *)
+let spent_walk () : W.record_failure E.execution_error =
+  E.Lane_exhausted
+    { standing = Masc.Exact_lane_walk.Every_slot_resting
+    ; detail =
+        "ollama_cloud.deepseek: agent_core_execution_failed cause=provider refused \
+         (http_status=429 refusal=rate_limited); codex usage limit; claude quota blocked"
     }
-;;
-
-let codex_usage_limit =
-  Masc.Keeper_lane_cli_oneshot.Execution_failed
-    { runtime_id = "codex_subscription.gpt-5.6-luna"
-    ; cause =
-        Masc.Fusion_official_client.Codex_failure
-          (Runtime_codex_app_server.Turn_failed
-             { detail = "You've hit your usage limit."
-             ; codex_error_info =
-                 Some Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
-             })
-    }
-;;
-
-let spent_http_walk_then_cli_tail failures : string E.execution_error =
-  E.Cli_slots_exhausted
-    { prior_error =
-        Some
-          (E.Providers_exhausted
-             { attempts = []
-             ; detail =
-                 "agent_core_execution_failed: slot=ollama_cloud.deepseek cause=provider \
-                  refused (http_status=429 refusal=rate_limited)"
-             ; binding_standing = Agent_core.Exact_output.Every_binding_resting
-             })
-    ; failures
-    }
-;;
-
-(* The live shape of 2026-09-25: every HTTP slot answered 429, then Codex
-   reported its usage limit and Claude its quota blocked. On main this
-   quarantined the candidate as [Exact_lane_exhausted]; that day 1,459
-   candidates went that way. *)
-let spent_http_walk_then_spent_cli_tail () =
-  spent_http_walk_then_cli_tail [ codex_usage_limit; claude_quota_blocked ]
 ;;
 
 let test_a_spent_lane_defers_and_the_next_drain_judges_the_candidate () =
@@ -2363,11 +2209,11 @@ let test_a_spent_lane_defers_and_the_next_drain_judges_the_candidate () =
          ~prepare:(fun candidate -> Ok candidate)
          ~execute)
   in
-  let spent ~before_dispatch ~before_advance:_ _candidate =
+  let spent ~before_visit ~on_advance:_ _candidate =
     incr calls;
-    ok "bind spent attempt" (before_dispatch exact);
+    walk_recorded "bind spent attempt" (before_visit (P.Http_visit exact));
     running_generation := Some (load_one_partition ~base_path).generation;
-    Error (spent_http_walk_then_spent_cli_tail ())
+    Error (spent_walk ())
   in
   (match drain spent with
    | W.Lane_deferred { candidate_id; progress = { judgments = 0; steps = 1 } }
@@ -2391,9 +2237,9 @@ let test_a_spent_lane_defers_and_the_next_drain_judges_the_candidate () =
        (P.Generation.is_direct_successor ~previous generation)
    | _, None -> Alcotest.fail "the spent run never bound"
    | _, Some _ -> Alcotest.fail "the deferred root is not Ready");
-  let answered ~before_dispatch ~before_advance:_ _candidate =
+  let answered ~before_visit ~on_advance:_ _candidate =
     incr calls;
-    ok "bind answered attempt" (before_dispatch exact);
+    walk_recorded "bind answered attempt" (before_visit (P.Http_visit exact));
     Ok (judgment exact J.Not_relevant)
   in
   (match drain answered with
@@ -2421,13 +2267,12 @@ let test_a_held_lane_defers_without_binding () =
   with_temp_base "board-attention-worker-held-lane-defers" @@ fun base_path ->
   let persisted = record ~base_path (candidate ()) in
   let calls = ref 0 in
-  let held ~before_dispatch:_ ~before_advance:_ _candidate =
+  let held ~before_visit:_ ~on_advance:_ _candidate =
     incr calls;
     Error
-      (E.Providers_exhausted
-         { attempts = []
-         ; detail = "every catalog slot waits for the time its provider stated"
-         ; binding_standing = Agent_core.Exact_output.Every_binding_resting
+      (E.Lane_exhausted
+         { standing = Masc.Exact_lane_walk.Every_slot_resting
+         ; detail = "slot-held: waits until the time its provider stated"
          })
   in
   (match
@@ -2462,14 +2307,13 @@ let test_a_payment_refusal_on_the_last_slot_defers () =
   with_temp_base "board-attention-worker-payment-refusal" @@ fun base_path ->
   let persisted = record ~base_path (candidate ()) in
   let exact = provenance "payment-refused" in
-  let execute ~before_dispatch ~before_advance:_ _candidate =
-    ok "bind payment-refused attempt" (before_dispatch exact);
+  let execute ~before_visit ~on_advance:_ _candidate =
+    walk_recorded "bind payment-refused attempt" (before_visit (P.Http_visit exact));
     Error
-      (E.Providers_exhausted
-         { attempts = [ exact ]
+      (E.Lane_exhausted
+         { standing = Masc.Exact_lane_walk.Every_slot_resting
          ; detail =
              "payment refused: You requested up to 384000 tokens, but can only afford 15455"
-         ; binding_standing = Agent_core.Exact_output.Every_binding_resting
          })
   in
   (match
@@ -2485,38 +2329,6 @@ let test_a_payment_refusal_on_the_last_slot_defers () =
   | A.Pending _ -> ()
   | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
     Alcotest.fail "a payment refusal quarantined the candidate"
-;;
-
-(* A CLI slot that answered with the wrong candidate's verdict is not
-   resting; it answered. The lane is not deferred, so a candidate every slot
-   mishandles cannot hold the Keeper's queue behind it. *)
-let test_a_cli_answer_rejected_after_a_spent_walk_quarantines () =
-  with_temp_base "board-attention-worker-spent-walk-bad-answer" @@ fun base_path ->
-  let persisted = record ~base_path (candidate ()) in
-  let exact = provenance "spent-walk-bad-answer" in
-  let execute ~before_dispatch ~before_advance:_ _candidate =
-    ok "bind spent attempt" (before_dispatch exact);
-    Error
-      (spent_http_walk_then_cli_tail
-         [ codex_usage_limit
-         ; Masc.Keeper_lane_cli_oneshot.Invalid_domain_output
-             { runtime_id = "claude_code.claude-sonnet-5"
-             ; detail = "singleton verdict identity mismatch"
-             }
-         ])
-  in
-  (match
-     ok
-       "spent walk then a rejected CLI answer"
-       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
-   with
-   | W.Partition_blocked { candidate_id; reason = P.Exact_lane_exhausted _ }
-     when String.equal candidate_id persisted.candidate_id -> ()
-   | _ -> Alcotest.fail "a rejected CLI answer did not block the lane");
-  match (load_one_candidate ~base_path).status with
-  | A.Quarantine { quarantine = { failure_category = A.Exact_lane_exhausted; _ }; _ } -> ()
-  | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
-    Alcotest.fail "a rejected CLI answer did not quarantine the candidate"
 ;;
 
 (* The older candidate's lane is spent; the newer one was already consumed,
@@ -2550,10 +2362,10 @@ let test_a_root_that_needs_no_lane_is_not_held_behind_a_spent_one () =
          ~base_path
          ~keeper_name:"alpha"
          ~prepare:(fun candidate -> Ok candidate)
-         ~execute:(fun ~before_dispatch ~before_advance:_ observed ->
+         ~execute:(fun ~before_visit ~on_advance:_ observed ->
            lane_calls := !lane_calls @ [ observed.A.candidate_id ];
-           ok "bind spent attempt" (before_dispatch exact);
-           Error (spent_http_walk_then_spent_cli_tail ())))
+           walk_recorded "bind spent attempt" (before_visit (P.Http_visit exact));
+           Error (spent_walk ())))
   in
   (match outcome with
    | W.Lane_deferred { candidate_id; progress = { judgments = 0; steps = 2 } }
@@ -2596,8 +2408,8 @@ let test_restart_returns_a_cut_bound_run_to_ready () =
          (process
             ~base_path
             ~prepare:(fun candidate -> Ok candidate)
-            ~execute:(fun ~before_dispatch ~before_advance:_ _candidate ->
-               ok "bind interrupted attempt" (before_dispatch exact);
+            ~execute:(fun ~before_visit ~on_advance:_ _candidate ->
+               walk_recorded "bind interrupted attempt" (before_visit (P.Http_visit exact));
                Eio.Promise.resolve publish_entered ();
                Eio.Promise.await never)
           : (W.step, string) result))
@@ -2620,152 +2432,13 @@ let test_restart_returns_a_cut_bound_run_to_ready () =
       (process
          ~base_path
          ~prepare:(fun candidate -> Ok candidate)
-         ~execute:(fun ~before_dispatch ~before_advance:_ _candidate ->
-           ok "bind after restart" (before_dispatch exact);
+         ~execute:(fun ~before_visit ~on_advance:_ _candidate ->
+           walk_recorded "bind after restart" (before_visit (P.Http_visit exact));
            Ok (judgment exact J.Not_relevant)))
   with
   | W.Judgment_completed { candidate_id; _ }
     when String.equal candidate_id persisted.candidate_id -> ()
   | _ -> Alcotest.fail "the candidate was not judged after the restart"
-;;
-
-let test_cli_exhaustion_preserves_prior_domain_rejection () =
-  with_temp_base "board-attention-worker-cli-prior-domain-invalid" @@ fun base_path ->
-  let persisted = record ~base_path (candidate ()) in
-  let exact = provenance "cli-prior-domain-invalid" in
-  let detail = "singleton candidate identity mismatch" in
-  let calls = ref 0 in
-  let execute ~before_dispatch ~before_advance:_ _candidate =
-    incr calls;
-    ok "bind rejected HTTP response" (before_dispatch exact);
-    Error
-      (E.Cli_slots_exhausted
-         { prior_error = Some (E.Domain_output_invalid detail)
-         ; failures =
-             [ Masc.Keeper_lane_cli_oneshot.Execution_failed
-                 { runtime_id = "claude_code.claude-sonnet-5"
-                 ; cause = Masc.Fusion_official_client.Setup_failure "client unavailable"
-                 }
-             ]
-         })
-  in
-  (match
-     ok
-       "CLI exhaustion after domain rejection"
-       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
-   with
-   | W.Partition_blocked
-       { candidate_id
-       ; reason =
-           P.Domain_output_invalid
-             { detail = observed; progress = Some (P.Bound durable) }
-       }
-     when String.equal candidate_id persisted.candidate_id
-          && String.equal observed detail
-          && same_provenance durable exact ->
-     ()
-   | _ -> Alcotest.fail "CLI exhaustion replaced its prior domain rejection");
-  (match (load_one_partition ~base_path).state with
-   | P.Blocked
-       { reason =
-           P.Domain_output_invalid
-             { detail = observed; progress = Some (P.Bound durable) }
-       ; _
-       }
-     when String.equal observed detail && same_provenance durable exact ->
-     ()
-   | _ -> Alcotest.fail "partition lost the prior domain rejection");
-  (match (load_one_candidate ~base_path).status with
-   | A.Quarantine
-       { quarantine =
-           { failure_category = A.Domain_output_invalid
-           ; attempt_provenance = Some durable
-           ; _
-           }
-       ; phase = A.Quarantined
-       }
-     when same_candidate_provenance durable exact ->
-     ()
-   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
-     Alcotest.fail "candidate lost the prior domain rejection classification");
-  (match
-     ok
-       "domain rejection with exhausted CLI is not retried"
-       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
-   with
-   | W.Idle -> ()
-   | _ -> Alcotest.fail "quarantined CLI/domain failure became claimable");
-  Alcotest.(check int) "one exact execution" 1 !calls
-;;
-
-let test_cli_exhaustion_preserves_prior_provenance_mismatch () =
-  with_temp_base "board-attention-worker-cli-prior-provenance-mismatch"
-  @@ fun base_path ->
-  let persisted = record ~base_path (candidate ()) in
-  let exact = provenance "cli-prior-provenance-mismatch" in
-  let detail = "final response provenance does not match the bound attempt" in
-  let calls = ref 0 in
-  let execute ~before_dispatch ~before_advance:_ _candidate =
-    incr calls;
-    ok "bind mismatched HTTP response" (before_dispatch exact);
-    Error
-      (E.Cli_slots_exhausted
-         { prior_error = Some (E.Provenance_mismatch detail)
-         ; failures =
-             [ Masc.Keeper_lane_cli_oneshot.Execution_failed
-                 { runtime_id = "claude_code.claude-sonnet-5"
-                 ; cause = Masc.Fusion_official_client.Setup_failure "client unavailable"
-                 }
-             ]
-         })
-  in
-  (match
-     ok
-       "CLI exhaustion after provenance mismatch"
-       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
-   with
-   | W.Partition_blocked
-       { candidate_id
-       ; reason =
-           P.Execution_provenance_mismatch
-             { detail = observed; progress = Some (P.Bound durable) }
-       }
-     when String.equal candidate_id persisted.candidate_id
-          && String.equal observed detail
-          && same_provenance durable exact ->
-     ()
-   | _ -> Alcotest.fail "CLI exhaustion replaced its prior provenance mismatch");
-  (match (load_one_partition ~base_path).state with
-   | P.Blocked
-       { reason =
-           P.Execution_provenance_mismatch
-             { detail = observed; progress = Some (P.Bound durable) }
-       ; _
-       }
-     when String.equal observed detail && same_provenance durable exact ->
-     ()
-   | _ -> Alcotest.fail "partition lost the provenance mismatch evidence");
-  (match (load_one_candidate ~base_path).status with
-   | A.Quarantine
-       { quarantine =
-           { failure_category = A.Execution_provenance_mismatch
-           ; attempt_provenance = Some durable
-           ; _
-           }
-       ; phase = A.Quarantined
-       }
-     when same_candidate_provenance durable exact ->
-     ()
-   | A.Pending _ | A.Judged _ | A.Consumed _ | A.Quarantine _ ->
-     Alcotest.fail "candidate lost the provenance mismatch classification");
-  (match
-     ok
-       "provenance mismatch with exhausted CLI is not retried"
-       (process ~base_path ~prepare:(fun candidate -> Ok candidate) ~execute)
-   with
-   | W.Idle -> ()
-   | _ -> Alcotest.fail "quarantined CLI/provenance failure became claimable");
-  Alcotest.(check int) "one exact execution" 1 !calls
 ;;
 
 let test_bound_cancellation_is_prompt_and_process_recoverable () =
@@ -2782,8 +2455,8 @@ let test_bound_cancellation_is_prompt_and_process_recoverable () =
          (process
             ~base_path
             ~prepare:(fun candidate -> Ok candidate)
-            ~execute:(fun ~before_dispatch ~before_advance:_ _candidate ->
-              ok "bind cancelled attempt" (before_dispatch exact);
+            ~execute:(fun ~before_visit ~on_advance:_ _candidate ->
+              walk_recorded "bind cancelled attempt" (before_visit (P.Http_visit exact));
               Eio.Promise.resolve publish_entered ();
               Eio.Promise.await never)
           : (W.step, string) result);
@@ -2791,7 +2464,7 @@ let test_bound_cancellation_is_prompt_and_process_recoverable () =
     (fun () -> Eio.Promise.await entered);
   Alcotest.(check bool) "cancellation did not return normally" false (Atomic.get returned);
   (match load_one_partition ~base_path with
-   | { state = P.Running { progress = P.Bound durable; _ }; _ }
+   | { state = P.Running { progress = P.Bound (P.Http_visit durable); _ }; _ }
      when same_provenance durable exact -> ()
    | _ -> Alcotest.fail "cancellation performed partition I/O before returning");
   Alcotest.(check int)
@@ -2813,15 +2486,7 @@ let test_released_cancellation_is_prompt_and_process_recoverable () =
   with_temp_base "board-attention-worker-advancing-cancel" @@ fun base_path ->
   ignore (record ~base_path (candidate ()) : A.candidate);
   let failed = provenance "cancelled-failed" in
-  let next : E.candidate_visit =
-    { flow_id = "flow-cancelled-advance"
-    ; ordinal = 1
-    ; slot_id = "slot-cancelled-next"
-    ; catalog_generation_fingerprint = "catalog-generation-cancelled-next"
-    ; catalog_evidence_sha256 = "catalog-evidence-cancelled-next"
-    ; target_identity_fingerprint = "target-identity-cancelled-next"
-    }
-  in
+  let next = P.Cli_slot { runtime_id = "cli-cancelled-next" } in
   let entered, publish_entered = Eio.Promise.create () in
   let never, _resolve_never = Eio.Promise.create () in
   let returned = Atomic.make false in
@@ -2831,13 +2496,11 @@ let test_released_cancellation_is_prompt_and_process_recoverable () =
          (process
             ~base_path
             ~prepare:(fun candidate -> Ok candidate)
-            ~execute:(fun ~before_dispatch ~before_advance _candidate ->
-              ok "bind failed attempt" (before_dispatch failed);
-              ok
-                "record failed attempt"
-                (before_advance
-                   ~failed:(E.Executed_failure failed)
-                   ~next);
+            ~execute:(fun ~before_visit ~on_advance _candidate ->
+              walk_recorded "bind failed attempt" (before_visit (P.Http_visit failed));
+              walk_recorded
+                "record the move after the failed attempt"
+                (on_advance ~left:(P.Http_slot { slot_id = failed.slot_id }) ~next);
               Eio.Promise.resolve publish_entered ();
               Eio.Promise.await never)
           : (W.step, string) result);
@@ -2848,17 +2511,12 @@ let test_released_cancellation_is_prompt_and_process_recoverable () =
    | { state =
          P.Running
            { progress =
-               P.Advancing
-                 { execution_anchor = Some durable
-                 ; last_from = None
-                 ; next = durable_next
-                 }
+               P.Advancing { last_bound = Some (P.Http_visit durable); next = durable_next }
            ; _
            }
      ; _
      }
-     when same_provenance durable failed
-          && same_candidate_visit durable_next next ->
+     when same_provenance durable failed && durable_next = next ->
     ()
    | _ -> Alcotest.fail "cancellation lost durable advancement evidence");
   Alcotest.(check int)
@@ -2888,7 +2546,7 @@ let test_unbound_cancellation_waits_for_process_start_recovery () =
          (process
             ~base_path
             ~prepare:(fun candidate -> Ok candidate)
-            ~execute:(fun ~before_dispatch:_ ~before_advance:_ _candidate ->
+            ~execute:(fun ~before_visit:_ ~on_advance:_ _candidate ->
               Eio.Promise.resolve publish_entered ();
               Eio.Promise.await never)
           : (W.step, string) result);
@@ -2928,18 +2586,17 @@ let test_terminal_root_does_not_strand_ready_sibling () =
        ~base_path
        ~keeper_name:"alpha"
        ~prepare:(fun candidate -> Ok candidate)
-       ~execute:(fun ~before_dispatch ~before_advance:_ observed ->
+       ~execute:(fun ~before_visit ~on_advance:_ observed ->
          calls := !calls @ [ observed.A.candidate_id ];
          if String.equal observed.candidate_id first.candidate_id
          then
            Error
-             (E.Providers_exhausted
-                { attempts = []
+             (E.Lane_exhausted
+                { standing = Masc.Exact_lane_walk.Not_every_slot_resting
                 ; detail = "provider exhausted"
-                ; binding_standing = Agent_core.Exact_output.Not_every_binding_resting
                 })
          else (
-           ok "bind sibling" (before_dispatch sibling_exact);
+           walk_recorded "bind sibling" (before_visit (P.Http_visit sibling_exact));
            (* Relevant, not Not_relevant: this test's subject is the drain
               continuing past a terminal root, and its final assertion reads
               the sibling as Completed — the pre-task-1666 resting state.
@@ -2981,8 +2638,8 @@ let test_completed_startup_replays_owner_wake () =
        (process
           ~base_path
           ~prepare:(fun candidate -> Ok candidate)
-          ~execute:(fun ~before_dispatch ~before_advance:_ _candidate ->
-            ok "bind replay attempt" (before_dispatch exact);
+          ~execute:(fun ~before_visit ~on_advance:_ _candidate ->
+            walk_recorded "bind replay attempt" (before_visit (P.Http_visit exact));
             Ok (judgment exact J.Relevant)))
       : W.step);
   let wake_count = ref 0 in
@@ -3018,7 +2675,7 @@ let test_existing_judgment_skips_exact_flow () =
        (process
           ~base_path
           ~prepare:(fun _ -> Alcotest.fail "prior judgment invoked exact preparation")
-          ~execute:(fun ~before_dispatch:_ ~before_advance:_ _ ->
+          ~execute:(fun ~before_visit:_ ~on_advance:_ _ ->
             Alcotest.fail "prior judgment invoked exact execution"))
    with
    | W.Judgment_completed { candidate_id; _ }
@@ -3065,7 +2722,7 @@ let test_existing_consumed_skips_exact_flow_and_settles () =
        (process
           ~base_path
           ~prepare:(fun _ -> Alcotest.fail "consumed candidate invoked exact preparation")
-          ~execute:(fun ~before_dispatch:_ ~before_advance:_ _ ->
+          ~execute:(fun ~before_visit:_ ~on_advance:_ _ ->
             Alcotest.fail "consumed candidate invoked exact execution"))
    with
    | W.Candidate_already_consumed { candidate_id }
@@ -3191,7 +2848,7 @@ let test_unexpected_exception_is_terminal_without_hot_retry () =
   with_temp_base "board-attention-worker-unexpected" @@ fun base_path ->
   let persisted = record ~base_path (candidate ()) in
   let calls = ref 0 in
-  let execute ~before_dispatch:_ ~before_advance:_ _candidate =
+  let execute ~before_visit:_ ~on_advance:_ _candidate =
     incr calls;
     raise (Failure "injected exact worker exception")
   in
@@ -3288,7 +2945,7 @@ let quarantine_of ~base_path candidate_id =
 (* The worker's own failed run blocks the partition and quarantines the
    candidate at that Blocked generation. *)
 let quarantine_through_failed_run ~base_path =
-  let execute ~before_dispatch:_ ~before_advance:_ _candidate =
+  let execute ~before_visit:_ ~on_advance:_ _candidate =
     raise (Failure "injected exact worker exception")
   in
   match
@@ -3378,12 +3035,12 @@ let ready_at_requeued_generation ~base_path candidate_id =
 ;;
 
 let judge_not_relevant
-      ~(before_dispatch : E.attempt_provenance -> (unit, string) result)
-      ~before_advance:_
+      ~(before_visit : P.visit -> (unit, W.record_failure) result)
+      ~on_advance:_
       (judged : A.candidate)
   =
   let exact = provenance judged.candidate_id in
-  ok "bind the judgment call" (before_dispatch exact);
+  walk_recorded "bind the judgment call" (before_visit (P.Http_visit exact));
   Ok (judgment exact J.Not_relevant)
 ;;
 
@@ -3755,13 +3412,12 @@ let test_reconcile_quarantines_abandons_a_blocked_partition_whose_candidate_was_
   with_temp_base "board-attention-worker-quarantine-retired" @@ fun base_path ->
   let persisted = record ~base_path (candidate ()) in
   let attempt = provenance "quarantine-retired" in
-  let execute ~before_dispatch ~before_advance:_ _prepared =
-    ok "bind quarantine attempt" (before_dispatch attempt);
+  let execute ~before_visit ~on_advance:_ _prepared =
+    walk_recorded "bind quarantine attempt" (before_visit (P.Http_visit attempt));
     Error
-      (E.Providers_exhausted
-         { attempts = [ attempt ]
+      (E.Lane_exhausted
+         { standing = Masc.Exact_lane_walk.Not_every_slot_resting
          ; detail = "provider exhausted"
-         ; binding_standing = Agent_core.Exact_output.Not_every_binding_resting
          })
   in
   (match
@@ -3831,9 +3487,9 @@ let test_drain_abandons_a_root_whose_candidate_is_gone_and_judges_the_next () =
          ~base_path
          ~keeper_name:"alpha"
          ~prepare:(fun candidate -> Ok candidate)
-         ~execute:(fun ~before_dispatch ~before_advance:_ (prepared : A.candidate) ->
+         ~execute:(fun ~before_visit ~on_advance:_ (prepared : A.candidate) ->
            reached_the_lane := prepared.candidate_id :: !reached_the_lane;
-           ok "bind the live candidate's attempt" (before_dispatch exact);
+           walk_recorded "bind the live candidate's attempt" (before_visit (P.Http_visit exact));
            Ok (judgment exact J.Not_relevant)))
   in
   (match outcome with
@@ -3894,9 +3550,9 @@ let test_drain_keeps_a_root_blocked_when_the_ledger_holds_an_unreadable_row () =
          ~base_path
          ~keeper_name:"alpha"
          ~prepare:(fun candidate -> Ok candidate)
-         ~execute:(fun ~before_dispatch ~before_advance:_ (prepared : A.candidate) ->
+         ~execute:(fun ~before_visit ~on_advance:_ (prepared : A.candidate) ->
            reached_the_lane := prepared.candidate_id :: !reached_the_lane;
-           ok "bind the live candidate's attempt" (before_dispatch exact);
+           walk_recorded "bind the live candidate's attempt" (before_visit (P.Http_visit exact));
            Ok (judgment exact J.Not_relevant)))
   in
   (match outcome with
@@ -3935,9 +3591,8 @@ let test_settle_completed_snapshot_terminalizes_a_partition_whose_candidate_was_
        (P.ensure_roots ~base_path ~keeper_name:"alpha" [ persisted ])
       : int);
   let attempt = provenance "candidate-retired" in
-  let execute ~before_dispatch ~before_advance _prepared =
-    ok "bind" (before_dispatch attempt);
-    ignore before_advance;
+  let execute ~before_visit ~on_advance:_ _prepared =
+    walk_recorded "bind" (before_visit (P.Http_visit attempt));
     (* A missing relevant candidate still has no deliverable obligation. *)
     Ok (judgment attempt J.Relevant)
   in
@@ -4107,10 +3762,6 @@ let () =
             `Quick
             test_a_payment_refusal_on_the_last_slot_defers
         ; Alcotest.test_case
-            "a CLI answer rejected after a spent walk quarantines"
-            `Quick
-            test_a_cli_answer_rejected_after_a_spent_walk_quarantines
-        ; Alcotest.test_case
             "a root that needs no lane is not held behind a spent one"
             `Quick
             test_a_root_that_needs_no_lane_is_not_held_behind_a_spent_one
@@ -4126,18 +3777,6 @@ let () =
             "flow replay blocks Unbound without retry"
             `Quick
             test_flow_already_started_blocks_unbound_without_hot_retry
-        ; Alcotest.test_case
-            "malformed answer quarantines without retry"
-            `Quick
-            test_malformed_answer_quarantines_without_retry
-        ; Alcotest.test_case
-            "CLI exhaustion preserves prior domain rejection"
-            `Quick
-            test_cli_exhaustion_preserves_prior_domain_rejection
-        ; Alcotest.test_case
-            "CLI exhaustion preserves prior provenance mismatch"
-            `Quick
-            test_cli_exhaustion_preserves_prior_provenance_mismatch
         ; Alcotest.test_case
             "Bound cancellation is prompt and process-recoverable"
             `Quick

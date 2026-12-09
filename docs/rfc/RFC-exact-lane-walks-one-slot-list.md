@@ -226,6 +226,7 @@ LiteLLM 은 cooldown 중인 deployment 를 후보에서 잠시 뺀다. masc 는 
 - 바로 거절하니 그 slot 의 자리는 늘 비어 있었다. 앞 slot 들의 자리가 차면 규칙 1 이 그 slot 을 골랐고, 걸음은 hard quota 로 끝났다.
 - Board 판단 후보 386건이 격리됐다. 그중 317건의 마지막 실패가 이 slot 의 hard quota 였다.
 - Board 의 HTTP 걸음은 아직 Agent Core flow 안에서 자리를 고른다(`seat_for_candidate`). flow 는 쉼을 모르고 같은 규칙 1 을 따른다. 규칙 0 은 지금 walker 로 걷는 Librarian 질문과 Curator 에만 걸린다. 나머지 lane 은 walker 로 옮길 때(5장 3층) 따른다.
+- Board 판단은 `RFC-board-attention-failure-reaches-the-keeper` §5 의 2층에서 walker 로 옮겼다. 그 뒤로 Board 도 규칙 0 을 따른다.
 
 `RFC-exact-request-waits-only-for-a-seat` §2 의 「CLI 는 HTTP 가 모두 실패하거나 쉬거나 지나쳐졌을 때만」은 이 규칙으로 바뀐다. 그 RFC 의 §3.1 걷기가 종류를 가리지 않고 목록 전체에 걸린다. 같은 PR 에서 그 RFC 의 문장도 고친다.
 
@@ -342,10 +343,10 @@ verifier 는 agent_core flow 가 아니라 도구 호출(`report_review_verdict`
 - **Q5. 꺼진 binding·provider 를 가리키는 slot 은?** — 정함(운영자, 2026-09-28).
   - 받지 않고 `dropped` 로 보인다. 종류와 상관없다. 꺼짐은 오타가 아니라 운영자가 정한 상태다.
   - 바뀌는 것: 지금은 `cli_slots` 의 꺼진 runtime 이 로드를 막는다. 그대로 두면 provider 하나를 끄는 순간 파일 전체가 로드되지 않는다.
-- **Q6. Board partition 의 저장된 진행 기록은?** — 정함(운영자, 2026-09-28).
-  - Board 를 옮기는 PR 의 배포 전에 진행 중인 partition 이 비기를 기다린다.
-  - 남은 Running·Blocked 행은 운영자 복구(requeue)로 처음부터 다시 판단한다. 판단 대상 후보는 partition 과 따로 durable 하게 남는다.
-  - requeue 가 옛 모양의 진행 기록을 읽지 않고도 되는지는 그 PR 에서 확인한다.
+- **Q6. Board partition 의 저장된 진행 기록은?** — 정함(운영자, 2026-09-28). 절차는 `RFC-board-attention-failure-reaches-the-keeper` D4 를 따른다(2026-12-07).
+  - Board 를 옮기는 stack 의 배포 전에 진행 중인 partition 이 비기를 기다린다. 옛 빌드를 멈추기 전에 `Running` 이 0 이 되고, 멈춘 뒤 `Judged` 후보와 `Completed` partition 이 0 이어야 한다.
+  - 다시 넣기는 옛 빌드에서 한다. 남은 격리 후보는 옛 빌드의 운영자 복구로 한 번 다시 판단한다. 새 빌드에는 다시 넣는 명령이 없다.
+  - 새 빌드는 옛 진행 기록을 읽지 않는다. partition 원장 schema 7 → 8 은 hard cut 이고, 두 원장 폴더를 보관하고 지운 뒤 시작한다.
 - **Q7. 꽉 찬 slot 은?** — 정함(운영자, 2026-11-21).
   - 종류와 상관없이 지나간다. 모두 꽉 차면 먼저 비는 자리를 기다린다.
   - CLI 도 binding `max-concurrent` 로 자리를 센다. 이 층은 hard cut 전에 들어간다.

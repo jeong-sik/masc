@@ -1,9 +1,10 @@
 (** Durable, capacity-agnostic Board-attention judgment partitions.
 
     Every currently-unassigned non-terminal candidate receives one singleton
-    root. MASC owns candidate membership and this durable state machine. AGENT_CORE
-    owns admission, dispatch, and advancement; this module persists only opaque
-    attempt provenance supplied by AGENT_CORE. Runtime transitions append one
+    root. MASC owns candidate membership and this durable state machine. The
+    shared walk ({!Exact_lane_walk}) chooses and calls the slots; this module
+    persists the visits it binds and the moves it records, with only opaque
+    attempt provenance for an HTTP visit. Runtime transitions append one
     cursor-fenced row. Only process-start recovery canonically compacts the
     history. *)
 
@@ -32,30 +33,39 @@ type exact_provenance = Keeper_board_attention_partition_types.exact_provenance 
 (** Opaque AGENT_CORE attempt identity. MASC compares and persists these fields but
     never derives provider, model, tier, retry, or failover policy from them. *)
 
-type candidate_visit =
-  { flow_id : string
-  ; ordinal : int
-  ; slot_id : string
-  ; catalog_generation_fingerprint : string
-  ; catalog_evidence_sha256 : string
-  ; target_identity_fingerprint : string
-  }
-(** AGENT_CORE-selected successor visit before an attempt exists. It deliberately has
-    no call id, request plan, body hash, provider, model, or credential. *)
+(** One slot the walk called, recorded before its request left (RFC
+    exact-lane-walks-one-slot-list sections 3.3 and 3.8). *)
+type visit = Keeper_board_attention_partition_types.visit =
+  | Http_visit of exact_provenance
+      (** The one attempt the HTTP slot's flow allocated, bound before
+          dispatch. *)
+  | Cli_visit of
+      { runtime_id : string
+      ; call_id : string
+          (** Made by masc for this visit: the client run has no receipt. *)
+      ; prompt_sha256 : string
+      }
+      (** One official client one-shot, bound before the client runs. *)
 
-type advance_source =
-  | Executed_failure of exact_provenance
-  | Predispatch_rejection of candidate_visit
-(** Opaque source of one AGENT_CORE advancement. A predispatch rejection has no
-    execution receipt and therefore carries only its candidate visit. *)
+(** A slot the walk named before it was called. *)
+type slot = Keeper_board_attention_partition_types.slot =
+  | Http_slot of { slot_id : string }
+  | Cli_slot of { runtime_id : string }
 
-type running_progress =
+(** Where one walk is. Each slot is visited once per walk, so a bind always
+    names a slot this walk has not bound before.
+
+    - [Unbound]: claimed, and no slot called yet.
+    - [Bound visit]: [visit]'s slot was called. Its request may have left.
+    - [Advancing]: the last slot the walk reached failed, and the walk moves
+      to [next]. [last_bound] is the last slot this walk called, or [None]
+      when every slot it reached failed before a call. *)
+type running_progress = Keeper_board_attention_partition_types.running_progress =
   | Unbound
-  | Bound of exact_provenance
+  | Bound of visit
   | Advancing of
-      { execution_anchor : exact_provenance option
-      ; last_from : candidate_visit option
-      ; next : candidate_visit
+      { last_bound : visit option
+      ; next : slot
       }
 
 (** Each cause is its own constructor and carries the durable progress it
@@ -72,12 +82,11 @@ type blocked_reason =
       { detail : string
       ; progress : running_progress option
       }
-      (** The lane ended on a failure a later retry of the same input
-          cannot fix: the last HTTP refusal was about the input itself or
-          left the request's effect unknown. A lane whose every slot refused
-          for its account's standing (rate limit or quota spent, capacity
-          full, payment refused) is not blocked; the worker returns it to
-          [Ready] through [defer]. [detail] is the flow's own sentence. *)
+      (** The walk passed every slot, and not every slot it passed rested
+          ({!Exact_lane_walk.Not_every_slot_resting}): at least one failure
+          can be about the input. A walk whose every passed slot rested is
+          not blocked; the worker returns it to [Ready] through [defer].
+          [detail] names what the walk saw at each slot. *)
   | Exact_flow_bookkeeping_failed of
       { detail : string
       ; progress : running_progress option
@@ -224,7 +233,7 @@ val recover_for_process_start :
   now:float -> base_path:string -> keeper_name:string -> (int, string) result
 (** Canonically compact the append ledger. Every [Running] root returns to
     [Ready] at the next generation, whatever its progress: the judgment lane
-    is a read-only model call and each claim starts a fresh AGENT_CORE flow,
+    is a read-only model call and each claim starts a fresh walk,
     so a run a restart cut is dispatched again and spends tokens and nothing
     else. The return value is the number of Running roots released.
     Old schema rows and non-tail malformed JSON are rejected without migration.
@@ -253,29 +262,31 @@ val claim_ready_exact :
     cursor changed before the append; no sibling is claimed. [started_at] is
     observation only, never lease or retry authority. *)
 
-val bind_before_dispatch :
+val bind_visit :
   worker_epoch:Worker_epoch.t ->
   base_path:string ->
   partition:t ->
-  provenance:exact_provenance ->
+  visit ->
   (exact_transition, string) result
-(** Cursor-fenced durable [before_dispatch] callback. The call moves
-    [Unbound -> Bound]. An idempotent repeat retains the same binding so only
-    [Fsync_completed] authorizes AGENT_CORE dispatch. An [Advancing] partition accepts
-    only the AGENT_CORE-selected successor slot. *)
+(** Cursor-fenced durable bind before the walk calls [visit]'s slot: before an
+    HTTP slot's flow dispatches, or before a CLI slot's client runs. The call
+    moves [Unbound -> Bound], or [Advancing -> Bound] when [visit] names the
+    slot [Advancing.next] names, kind and id. A bound partition takes no
+    other bind: the walk records its move first. An idempotent repeat retains
+    the same binding, so only [Fsync_completed] authorizes the call. *)
 
-val record_before_advance :
+val record_advance :
   worker_epoch:Worker_epoch.t ->
   base_path:string ->
   partition:t ->
-  source:advance_source ->
-  next:candidate_visit ->
+  left:slot ->
+  next:slot ->
   (exact_transition, string) result
-(** Atomically persist every AGENT_CORE-selected advancement. Executed failure starts
-    from its exact binding; predispatch rejection carries only its immutable
-    candidate visit and may advance an existing [Advancing.next]. [next] is
-    AGENT_CORE-selected, never a MASC successor decision. Only [Fsync_completed]
-    authorizes advancement. *)
+(** Persist the walk's move from the slot it [left], which failed, to the
+    slot it calls [next]. [left] must be the slot the durable progress names:
+    the bound visit's slot, or [Advancing.next]; an [Unbound] partition left
+    a slot it never bound. The walk chose [next]; this records it and makes
+    no successor decision. Only [Fsync_completed] authorizes the move. *)
 
 val complete :
   now:float ->
@@ -284,13 +295,12 @@ val complete :
   partition:t ->
   item:completed_item ->
   (exact_transition, string) result
-(** Commit [Completed] from [Bound] when the candidate identity and all
-    four opaque judgment provenance fields exactly match the durable binding.
-    A judgment with no HTTP receipt completes from [Unbound] or [Bound]; a
-    CLI tail answer also completes from [Advancing], because the tail runs
-    only after AGENT_CORE ended the HTTP walk and the named next slot is never
-    dispatched. Only [Fsync_completed] confirms that the judgment can leave
-    worker memory. *)
+(** Commit [Completed] from the visit that answered. An HTTP answer completes
+    from [Bound (Http_visit p)] when all four opaque judgment provenance
+    fields equal [p]. A CLI answer completes from [Bound (Cli_visit _)] of the
+    runtime that answered. A vendor answer, asked before the walk, completes
+    from [Unbound]. Only [Fsync_completed] confirms that the judgment can
+    leave worker memory. *)
 
 val complete_existing_judgment :
   now:float ->
@@ -326,8 +336,8 @@ val defer :
   (exact_transition, string) result
 (** Return a [Running] root this worker epoch owns to [Ready] at the next
     generation, cursor-fenced like every exact transition. The worker calls it
-    when every slot of the lane refused for its account's standing, so the candidate
-    stays Pending and a later claim judges it once a binding frees. The
+    when every slot the walk passed rested, so the candidate stays Pending and
+    a later claim judges it once a slot frees. The
     candidate is not quarantined. *)
 
 val confirm_blocked :

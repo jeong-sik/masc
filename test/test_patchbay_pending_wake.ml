@@ -1337,6 +1337,44 @@ wake = "now"
   Alcotest.(check int) "and nothing waits in g" 0
     (List.length (Patchbay_engine.group_inbox st3 ~group_id:g))
 
+(* §7.8: an event read again under its own id, as a producer replays it
+   after a restart, is not a second value. r's turn took the wake the event
+   made; the replay is held back quietly, so no stall is announced. *)
+let test_a_replayed_event_is_not_a_repeat () =
+  let patch =
+    parse_patch ~id:"replay"
+      {|
+[patch]
+name = "replay"
+
+[[cables]]
+id = "a-to-r"
+from = "keeper:a.out.task_submitted"
+to = "keeper:r.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "r-stalled"
+from = "keeper:r.out.stalled"
+to = "keeper:ops.in.inbox"
+wake = "now"
+|}
+  in
+  let world = wake_world () in
+  let step = stepper ~world patch in
+  let submit = submitted_by ~n:1 ~task:"task-1" ~actor:"a" in
+  let st1, fx1 = step Patchbay_engine.empty_state submit in
+  Alcotest.check names "the event wakes r" [ "r" ] (woke fx1);
+  let st2, fx2 = step (started world st1 "r") submit in
+  Alcotest.check names "its replay wakes no one and stalls nothing" []
+    (woke fx2 @ stalls fx2);
+  Alcotest.(check string) "and changes nothing the delivery recorded"
+    (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson st1))
+    (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson st2));
+  let _, fx3 = step st2 (submitted_by ~n:2 ~task:"task-1" ~actor:"a") in
+  Alcotest.check names "a new event with a new value wakes r again" [ "r" ]
+    (woke fx3)
+
 let () =
   Alcotest.run "patchbay_pending_wake"
     [
@@ -1349,6 +1387,8 @@ let () =
             (test_any_woken_member_turn_clears_a_fan_out "broadcast");
           Alcotest.test_case "any woken member's turn clears a quorum" `Quick
             (test_any_woken_member_turn_clears_a_fan_out "quorum:2");
+          Alcotest.test_case "a replayed event is not a repeat" `Quick
+            test_a_replayed_event_is_not_a_repeat;
           Alcotest.test_case
             "an item no member can take leaves with its wait" `Quick
             test_an_item_no_member_can_take_leaves_with_its_wait;

@@ -211,6 +211,12 @@ val inbox_dropped :
     wake and its value: the value reached no one, so the next one is a first
     delivery, not a repeat. *)
 
+val sent_with_envelope :
+  t -> key -> event_id:string -> carries:(string -> bool) -> bool
+(** [key]'s sent wake came from the envelope [event_id]: it waits on that
+    envelope's inbox item, or one of its wakes has an id [carries] says is a
+    wake of that envelope. *)
+
 val inbox_waits : t -> (key * Patchbay_first_class.slug * string) list
 (** Every sent wake that waits in a group inbox: its key, the group and the
     envelope's event id. *)

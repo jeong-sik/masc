@@ -1117,6 +1117,23 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
       let key =
         Patchbay_wake_guard.key_of ~patch_id:patch.id ~cable_id:cable.id env
       in
+      (* The same event read again, as a producer replays it after a
+         restart: the cable's sent wake already carries this envelope, as the
+         event id or as the id of a group's item for it. It is not a second
+         value, so it is held back quietly and changes nothing the first
+         delivery recorded. *)
+      let replayed =
+        Patchbay_wake_guard.sent_with_envelope st.guard key
+          ~event_id:env.event_id ~carries:(fun wake_id ->
+            String.equal wake_id env.event_id
+            || List.exists
+                 (fun (r : group_roster) ->
+                   String.equal wake_id
+                     (inbox_item_id ~group_id:r.group_id ~event_id:env.event_id))
+                 rosters)
+      in
+      if replayed then (st, [])
+      else
       let pending =
         Patchbay_wake_guard.pending st.guard key wakes
           ~item_queued:(item_queued st)

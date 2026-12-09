@@ -4556,15 +4556,17 @@ wake = "now"
     "one Wake_now for (watcher, e-sub-a) that names both cables"
     [ ("now", [ "c-group-now"; "c-keeper-carry" ]) ]
     watcher_wakes;
-  (* After watcher's turn takes the wake, submit_alice read again blocks
-     c-group-now at keeper:watcher, which escalates to arch. The carry cable
-     blocks without a notice. *)
+  (* After watcher's turn takes the wake, alice submits the same content
+     again under a new event. It blocks c-group-now at keeper:watcher, which
+     escalates to arch. The carry cable blocks without a notice. (The same
+     event read again would be a replay, held back quietly.) *)
   turn_starts world "watcher";
   let st2, fx2 =
     Patchbay_engine.step_trigger ~wakes:(world_fates world) ~patches:[ patch ]
       ~eval_gate:(fun _ -> true) ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
-      st1 submit_alice
+      st1
+      { submit_alice with event_id = submit_alice.event_id ^ "-again" }
   in
   Alcotest.(check (list string))
     "one stall, from the target Keeper" [ "keeper:watcher" ]

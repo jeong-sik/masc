@@ -231,6 +231,14 @@ let inbox_dropped t ~group_id ~event_id =
     sent = Key_map.filter (fun key _ -> not (waited_on key)) t.sent;
   }
 
+let sent_with_envelope t key ~event_id ~carries =
+  match Key_map.find_opt key t.sent with
+  | Some (Awaiting_inbox { group_id = _; event_id = waiting_on }) ->
+      String.equal waiting_on event_id
+  | Some (Awaiting_turn { first; others }) ->
+      List.exists (fun (w : wake) -> carries w.wake_id) (first :: others)
+  | None -> false
+
 let inbox_waits t =
   Key_map.fold
     (fun key awaiting acc ->

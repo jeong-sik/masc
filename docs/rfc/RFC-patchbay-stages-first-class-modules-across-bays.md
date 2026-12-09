@@ -513,6 +513,8 @@ cursor:
   - Keeper 진척과, `(Keeper, 종류, ref id)` 마다 마지막 내용 digest(§7.5). 종류는 줄의 `kind` 칸이다. 종류를 더해도 버전을 올리지 않는다. Board 글은 두지 않고, Task 줄은 Task 가 끝나면 지운다.
   - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2). 항목의 열쇠는 `(patch_id, cable_id, subject_key, actor)` 다. `actor` 는 봉투를 만든 Keeper 이고, 없으면 `null` 이다.
   - Sample & Hold 항목마다 아직 턴으로 돌지 않은 깨우기 표시(같은 §6.2). 열쇠는 저장 값과 같다. 지우는 때는 §7.14 에 있다.
+  - 그룹 inbox 항목마다 그 항목을 넣은 케이블의 출발 잭(`from_jack`). 항목을 꺼내 깨울 때 같이 실린다.
+- 깨움 효과(`Wake_keeper`)는 `patch_id` 와 출발 잭을 싣는다(사용자 결정 2026-12-09). 출발 잭은 봉투의 `source` 와 다를 수 있다. `group:builders.out.task_submitted` 케이블은 `domain:tasks` 가 낸 구성원의 제출을 싣는다.
 - v3 에 두지 않는 것(2026-12-09 결정):
   - Goal 원장 cursor 와 Goal 마다 사람이 낸 마지막 단계 행의 `event_id`. Goal 생산자가 자기 파일에 둔다(§7.3). 엔진 라이브러리는 Goal·Keeper 를 모른다.
   - 라우팅이 만들고 아직 보내지 않은 효과. 라우팅한 뒤 효과를 보내기 전에 서버가 죽으면 그 깨우기는 사라진다. v3 앞에도 있던 틈이다.
@@ -521,7 +523,7 @@ cursor:
 - v2 와 같이 버리는 것: 대기 중인 `group_inboxes` 와 반쯤 찬 `join_arrivals` 도 사라진다. carry 영수증 파일(`<config_root>/patchbay-carry/`)도 끊는다. 영수증에 소비 표시가 생기므로 빈 상태에서 시작한다.
 - validate-stores 가 `patchbay-state.json` 을 이 빌드의 디코더로 읽는다(`lib/keeper/keeper_durable_store.ml` 의 `patchbay state`). 다른 버전 파일은 두 버전을 적어 거절한다.
 - v2 파일을 둔 채 새 빌드를 띄우면 이렇게 보인다.
-  - 서버는 뜬다. 사건마다 `patchbay_runtime: <label> emit_trigger failed` 경고가 남고, 케이블은 울리지 않는다(`lib/patchbay_runtime.ml:878-883`).
+  - 서버는 뜬다. 사건마다 `patchbay_runtime: <label> emit_trigger failed` 경고가 남고, 케이블은 울리지 않는다(`lib/patchbay_runtime.ml` 의 `emit_best_effort`).
   - 랙에는 `Query.patchbay.stateError` 로 보인다.
   - `<config_root>/patchbay-state.json` 과 `<config_root>/patchbay-carry/` 를 지우면 빈 v3 상태에서 시작한다.
 

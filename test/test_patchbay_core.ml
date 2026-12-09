@@ -1512,6 +1512,114 @@ let woke_keepers effects =
 let empty_progress_json : Yojson.Safe.t =
   `Assoc [ ("keepers", `List []); ("last_contents", `List []) ]
 
+(* A wake names the patch and the jack its cable leaves (stages RFC §7.8).
+   The jack can name another module than the envelope's source: a member's
+   submission leaves domain:tasks and is heard at its group. A queued item
+   keeps both, so the member that drains it is woken with them. *)
+let test_a_wake_names_its_patch_and_the_jack_its_cable_leaves () =
+  let builders = must_id "builders" in
+  let reviewers = must_id "reviewers" in
+  let patch =
+    must_parse_patch ~id:"wake-names"
+      {|
+[patch]
+name = "Wake names"
+
+[[cables]]
+id = "c-lead"
+from = "group:builders.out.task_submitted"
+to = "keeper:lead.in.inbox"
+wake = "now"
+
+[[cables]]
+id = "c-review"
+from = "group:builders.out.task_submitted"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+|}
+  in
+  let from_builders =
+    match Patchbay_first_class.parse_out_jack "group:builders.out.task_submitted" with
+    | Ok jack -> jack
+    | Error detail -> Alcotest.fail detail
+  in
+  let rosters : Patchbay_engine.group_roster list =
+    [
+      { group_id = builders; members = [ ("m1", Patchbay_engine.Member_busy) ] };
+      { group_id = reviewers; members = [ ("r1", Patchbay_engine.Member_busy) ] };
+    ]
+  in
+  let env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "submit-1";
+      source = Patchbay_first_class.Mod_tasks;
+      subject_key = "task-1";
+      fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref "task-1" "rev1" ];
+      actor = Some "m1";
+    }
+  in
+  let st1, fx1 =
+    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
+      ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None)
+      Patchbay_engine.empty_state env
+  in
+  let check_wake label ~keeper ~cable = function
+    | Patchbay_engine.Wake_keeper wake ->
+        Alcotest.(check string) (label ^ ": keeper") keeper wake.keeper_name;
+        Alcotest.(check string) (label ^ ": patch") "wake-names" wake.patch_id;
+        Alcotest.(check string) (label ^ ": cable") cable wake.cable_id;
+        Alcotest.(check string) (label ^ ": from jack")
+          "group:builders.out.task_submitted"
+          (Patchbay_first_class.out_jack_to_string wake.from_jack);
+        Alcotest.(check string) (label ^ ": the envelope keeps its source")
+          "domain:tasks"
+          (Patchbay_first_class.module_addr_to_string wake.envelope.source)
+    | Patchbay_engine.Enqueued_group_inbox _
+    | Patchbay_engine.Emit_derived_trigger _
+    | Patchbay_engine.Quorum_understaffed _
+    | Patchbay_engine.Trigger_addon_refresh _
+    | Patchbay_engine.Trigger_addon_act _
+    | Patchbay_engine.Trigger_fusion_deliberate _ ->
+        Alcotest.failf "%s: expected a wake" label
+  in
+  (match
+     List.filter
+       (function
+         | Patchbay_engine.Wake_keeper _ -> true
+         | Patchbay_engine.Enqueued_group_inbox _
+         | Patchbay_engine.Emit_derived_trigger _
+         | Patchbay_engine.Quorum_understaffed _
+         | Patchbay_engine.Trigger_addon_refresh _
+         | Patchbay_engine.Trigger_addon_act _
+         | Patchbay_engine.Trigger_fusion_deliberate _ ->
+             false)
+       fx1
+   with
+  | [ wake ] -> check_wake "the direct wake" ~keeper:"lead" ~cable:"c-lead" wake
+  | wakes -> Alcotest.failf "expected one wake, got %d" (List.length wakes));
+  (match Patchbay_engine.group_inbox st1 ~group_id:reviewers with
+  | [ item ] ->
+      Alcotest.(check string) "the queued item keeps the jack"
+        (Patchbay_first_class.out_jack_to_string from_builders)
+        (Patchbay_first_class.out_jack_to_string item.from_jack)
+  | items -> Alcotest.failf "expected one queued item, got %d" (List.length items));
+  let reloaded =
+    match
+      Patchbay_engine.state_of_yojson (Patchbay_engine.state_to_yojson st1)
+    with
+    | Ok st -> st
+    | Error detail -> Alcotest.fail detail
+  in
+  match
+    Patchbay_engine.drain_group_on_member_idle ~group_id:reviewers
+      ~keeper_name:"r1" reloaded
+  with
+  | _, Some wake ->
+      check_wake "the drained wake, after a reload" ~keeper:"r1" ~cable:"c-review"
+        wake
+  | _, None -> Alcotest.fail "r1 drains nothing"
+
 let test_engine_dispatch_one_exclude_actor_and_work_stealing () =
   let builders = must_id "builders" in
   let reviewers = must_id "reviewers" in
@@ -3593,6 +3701,7 @@ wake = "now"
         ("wake", `String "now");
         ("exclude_actor", `Null);
         ("cable_id", `String "c");
+        ("from_jack", `String "domain:tasks.out.task_submitted");
       ]
     in
     let item_fields =
@@ -4819,6 +4928,8 @@ let () =
         [
           Alcotest.test_case "dispatch_one, exclude_actor, work-stealing drain"
             `Quick test_engine_dispatch_one_exclude_actor_and_work_stealing;
+          Alcotest.test_case "a wake names its patch and the jack it leaves"
+            `Quick test_a_wake_names_its_patch_and_the_jack_its_cable_leaves;
           Alcotest.test_case "route_owner, broadcast, quorum" `Quick
             test_engine_route_owner_broadcast_and_quorum;
           Alcotest.test_case "dual-point sample & hold feedback guard" `Quick

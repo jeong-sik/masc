@@ -1541,7 +1541,8 @@ let require_live = function
   | Live live -> live
 
 (* ------------------------------------------------------------------------- *)
-(* GraphQL schema types (all add_type registrations happen once at top level)*)
+(* GraphQL schema types. Every add_type registration runs once: at top       *)
+(* level, or inside the entity graph's [Schema.fix] closure, which runs once.*)
 (* ------------------------------------------------------------------------- *)
 
 let node_typ : (ctx, [ `Node ]) Schema.abstract_typ =
@@ -1798,10 +1799,6 @@ let goal_verification_ledger_error_typ =
 let goal_verification_result_typ :
     (ctx, [ `GoalVerificationResult ]) Schema.abstract_typ =
   Schema.union "GoalVerificationResult"
-
-let verif_as_error =
-  Schema.add_type goal_verification_result_typ
-    goal_verification_ledger_error_typ
 
 let task_status_kind_typ =
   Schema.enum "TaskStatusKind"
@@ -2669,9 +2666,10 @@ let goal_review_runs (live : live_ctx) ~goal_id =
 let goal_verification_review_run_total_count_doc =
   Printf.sprintf
     "Count of this Goal's review runs that the verification-run registry still \
-     holds. The registry keeps the running runs and the latest %d completed \
-     review runs across every Goal, so a Goal's older runs drop out of this \
-     count."
+     holds. Across every Goal the registry keeps the %d completed review runs \
+     with the newest startedAt and the runs still running in this server \
+     process. Older completed runs leave this count as newer ones complete, \
+     and a restart drops the running ones."
     Goal_verification_run_registry.max_completed_retained
 
 type task_claimed_view = {
@@ -3227,7 +3225,8 @@ let entity_graph : entity_graph_types =
                 ~doc:
                   "The review run that produced this verdict, while the \
                    verification-run registry still holds it. Null once the \
-                   registry's retention has dropped the run."
+                   registry's retention has dropped the run, or when the \
+                   server restarted while the run was still running."
                 ~typ:eg_goal_verification_review_run_typ
                 ~args:Arg.[]
                 ~resolve:(fun info (v : Goal_verification.verdict) ->
@@ -3420,6 +3419,10 @@ let entity_graph : entity_graph_types =
       in
       let verif_as_record =
         Schema.add_type goal_verification_result_typ goal_verification_record_typ
+      in
+      let verif_as_error =
+        Schema.add_type goal_verification_result_typ
+          goal_verification_ledger_error_typ
       in
       let eg_goal_typ =
         recurse.obj (node_type_name Goal_node) ~fields:(fun self ->

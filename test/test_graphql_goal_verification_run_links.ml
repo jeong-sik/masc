@@ -168,6 +168,9 @@ let test_review_run_round_trips_through_node () =
           }
           skipped: node(id: "%s") { id }
           missing: node(id: "%s") { id }
+          goalVerificationRuns {
+            rows { __typename ... on Node { __isNode: __typename id } }
+          }
         }|}
       (run_gid "gvl-node-run") (run_gid "gvl-node-skipped")
       (run_gid "gvl-node-never-registered")
@@ -192,7 +195,19 @@ let test_review_run_round_trips_through_node () =
     ((data |> member "skipped") = `Null);
   Alcotest.(check bool)
     "an unknown run id" true
-    ((data |> member "missing") = `Null)
+    ((data |> member "missing") = `Null);
+  let row_id run_id =
+    data |> member "goalVerificationRuns" |> member "rows" |> to_list
+    |> List.find_map (fun row ->
+           match row |> member "id" with
+           | `String id when String.equal id (run_gid run_id) -> Some id
+           | _ -> None)
+  in
+  Alcotest.(check (option string))
+    "a review row answers a Node fragment inside the row union"
+    (Some (run_gid "gvl-node-run")) (row_id "gvl-node-run");
+  Alcotest.(check (option string))
+    "a skipped-scan row does not" None (row_id "gvl-node-skipped")
 
 let connection_query ~(goal : Goal_store.goal) ~args =
   Printf.sprintf
@@ -228,10 +243,11 @@ let test_goal_pages_through_only_its_own_review_runs () =
     ~started_at:(newer_runs_base +. 10.0);
   register_completed ~run_id:"gvl-page-a2" ~goal:goal_a
     ~started_at:(newer_runs_base +. 11.0);
-  (* Same start: the larger run id comes first. *)
-  register_completed ~run_id:"gvl-page-a3a" ~goal:goal_a
-    ~started_at:(newer_runs_base +. 12.0);
+  (* Same start: the larger run id comes first. It is registered first, so
+     the registry's own order (later registration first) puts it second. *)
   register_running ~run_id:"gvl-page-a3b" ~goal:goal_a
+    ~started_at:(newer_runs_base +. 12.0);
+  register_completed ~run_id:"gvl-page-a3a" ~goal:goal_a
     ~started_at:(newer_runs_base +. 12.0);
   register_completed ~run_id:"gvl-page-b1" ~goal:goal_b
     ~started_at:(newer_runs_base +. 13.0);
@@ -274,29 +290,43 @@ let test_goal_pages_through_only_its_own_review_runs () =
     "the other Goal sees only its own run" [ "gvl-page-b1" ]
     (edge_run_ids other_goal)
 
+let verdict_selection =
+  {|verification {
+      ... on GoalVerificationRecord {
+        completion {
+          __typename
+          ... on GoalProofProven {
+            verdict { verificationRunId verificationRun { id runId goalId } }
+          }
+        }
+      }
+    }|}
+
+let verdict_only_query (goal : Goal_store.goal) =
+  Printf.sprintf {|{ node(id: "%s") { ... on Goal { %s } } }|} (goal_gid goal)
+    verdict_selection
+
 let verdict_query (goal : Goal_store.goal) =
   Printf.sprintf
     {|{
         node(id: "%s") {
           ... on Goal {
-            verification {
-              ... on GoalVerificationRecord {
-                completion {
-                  __typename
-                  ... on GoalProofProven {
-                    verdict {
-                      verificationRunId
-                      verificationRun { id runId goalId }
-                    }
-                  }
-                }
-              }
-            }
+            %s
             verificationRuns { totalCount edges { node { runId } } }
           }
         }
       }|}
-    (goal_gid goal)
+    (goal_gid goal) verdict_selection
+
+let count_registry_reads f =
+  let loads = ref 0 in
+  let result =
+    Graphql_api.For_testing.with_memo_load_observer
+      (fun label ->
+        if String.equal label "goal_verification_runs" then incr loads)
+      f
+  in
+  (result, !loads)
 
 let test_proof_verdict_links_to_its_review_run () =
   with_workspace @@ fun ~config ->
@@ -305,14 +335,21 @@ let test_proof_verdict_links_to_its_review_run () =
   register_completed ~run_id:"gvl-link-run" ~goal
     ~started_at:(newer_runs_base +. 20.0);
   record_proven config goal ~verification_run_id:"gvl-link-run";
-  let loads = ref 0 in
-  let response =
-    Graphql_api.For_testing.with_memo_load_observer
-      (fun label ->
-        if String.equal label "goal_verification_runs" then incr loads)
-      (fun () -> exec_ok ~config (verdict_query goal))
-  in
   let open Yojson.Safe.Util in
+  let verdict_only, verdict_only_loads =
+    count_registry_reads (fun () -> exec_ok ~config (verdict_only_query goal))
+  in
+  Alcotest.(check string)
+    "the verdict edge alone reaches its run" "gvl-link-run"
+    (verdict_only |> member "data" |> member "node" |> member "verification"
+     |> member "completion" |> member "verdict" |> member "verificationRun"
+     |> member "runId" |> to_string);
+  Alcotest.(check int)
+    "the verdict edge reads the registry through the per-request read" 1
+    verdict_only_loads;
+  let response, loads =
+    count_registry_reads (fun () -> exec_ok ~config (verdict_query goal))
+  in
   let goal_json = response |> member "data" |> member "node" in
   let completion = goal_json |> member "verification" |> member "completion" in
   Alcotest.(check string)
@@ -336,7 +373,7 @@ let test_proof_verdict_links_to_its_review_run () =
     "the same run is in the Goal's connection" [ "gvl-link-run" ]
     (edge_run_ids (goal_json |> member "verificationRuns"));
   Alcotest.(check int)
-    "the verdict edge and the connection read the registry once" 1 !loads
+    "the verdict edge and the connection read the registry once" 1 loads
 
 (* The registry keeps the newest [max_completed_retained] completed review
    runs across every Goal. Runs started after the victim push it out. *)
@@ -345,6 +382,9 @@ let test_verdict_run_after_retention_is_null () =
   let goal = make_goal "gvl-retired-goal" in
   let filler_goal = make_goal "gvl-retired-filler-goal" in
   write_goals config [ goal; filler_goal ];
+  if Gvrr.max_completed_retained > 1_000 then
+    Alcotest.failf "retention keeps %d runs; this test expects a small bound"
+      Gvrr.max_completed_retained;
   let older_runs_base = 1_000_000_000.0 in
   register_completed ~run_id:"gvl-retired-run" ~goal ~started_at:older_runs_base;
   record_proven config goal ~verification_run_id:"gvl-retired-run";
@@ -361,6 +401,11 @@ let test_verdict_run_after_retention_is_null () =
   let goal_json =
     exec_ok ~config (verdict_query goal) |> member "data" |> member "node"
   in
+  Alcotest.(check bool)
+    "node(id:) for the dropped run reads null" true
+    (exec_ok ~config
+       (Printf.sprintf {|{ node(id: "%s") { id } }|} (run_gid "gvl-retired-run"))
+     |> member "data" |> member "node" = `Null);
   let verdict =
     goal_json |> member "verification" |> member "completion"
     |> member "verdict"
@@ -375,6 +420,46 @@ let test_verdict_run_after_retention_is_null () =
     "the Goal has no retained run" 0
     (goal_json |> member "verificationRuns" |> member "totalCount" |> to_int)
 
+(* node(id:) and GoalProofVerdict.verificationRun take a run from the
+   registry's in-memory list instead of [get], which folds the whole JSONL
+   file for each id. The two agree only while this registry keeps every
+   payload in memory. If it starts shedding payloads, this test fails. *)
+let test_listed_row_is_the_row_get_rereads () =
+  with_workspace @@ fun ~config:_ ->
+  let path = Filename.temp_file "gvl_runs_" ".jsonl" in
+  Fun.protect
+    ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
+    (fun () ->
+      let registry = Gvrr.create ~path () in
+      let goal = make_goal "gvl-shed-goal" in
+      let run_id = "gvl-shed-run" in
+      Gvrr.register_running registry ~run_id ~goal_id:goal.id
+        ~request_id:"request-gvl-shed-run"
+        ~criterion:(Goal_store.criterion_of_goal goal)
+        ~review_kind:Gvrr.Proof ~authority_actor:"goal-verifier"
+        ~started_at:newer_runs_base;
+      let tool : Masc.Verification_run_registry.tool_observation =
+        {
+          tool_name = "verification_read_file";
+          input = `Assoc [ ("file_path", `String "artifacts/proof.txt") ];
+          disposition = Tool_result.Completed ();
+          output_excerpt = "proof bytes";
+          output_truncated = false;
+          duration_ms = 3.0;
+          finished_at = 12.5;
+        }
+      in
+      Gvrr.mark_completed registry ~run_id ~outcome:Gvrr.Committed
+        ~evaluated_verdict:(Some (Gvrr.Approved { reason = "evidence holds" }))
+        ~tools:[ tool ] ~evaluator_runtime:"runtime-a" ~elapsed_s:2.5 ();
+      match Gvrr.list_runs registry with
+      | [ listed ] ->
+          Alcotest.(check bool)
+            "get re-reads the listed row" true
+            (Gvrr.get registry ~run_id = Some listed)
+      | rows ->
+          Alcotest.failf "expected one listed row, got %d" (List.length rows))
+
 let () =
   Alcotest.run "graphql_goal_verification_run_links"
     [
@@ -388,5 +473,7 @@ let () =
             test_proof_verdict_links_to_its_review_run;
           Alcotest.test_case "a verdict whose run left retention reads null"
             `Quick test_verdict_run_after_retention_is_null;
+          Alcotest.test_case "the listed row is the row get re-reads" `Quick
+            test_listed_row_is_the_row_get_rereads;
         ] );
     ]

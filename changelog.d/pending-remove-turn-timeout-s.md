@@ -11,5 +11,6 @@
 
 - A Fusion preset group's `timeout_s` (and a judge's) now bounds the whole official-client call, from spawn to answer, by cancelling it, as it already did on ACP and as `body_timeout_s` does on Agent Core. Before, on Claude Code and Codex it bounded only the silence between stream messages.
 - The HTTP personal Keeper turn bounds only the client's admission, by 120 s; its `silent` refusal (504) now says the client did not take the turn within that time.
+- The TUI waits for the answer of a personal Keeper turn with no window of its own. Before, it gave up after 130 s even when the turn was still running on the server.
 - The capability probe (`keeper_capability_probe_cli`) cancels an official-client probe turn after 300 s and reports `Provider_rejected`, instead of reading the model's turn timeout.
 - A Codex `Timeout` after the `turn/start` write now comes only from an admission-bounded stdin write or callback.

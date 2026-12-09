@@ -3593,7 +3593,8 @@ let test_patchbay_query_and_state_error () =
               }
             ]
           }
-        ]
+        ],
+        "group_woken_refs": []
       }|}
       reviewers_item_id
   in
@@ -4920,7 +4921,8 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
           }
         ],
         "group_rr_cursor": [],
-        "group_inboxes": []
+        "group_inboxes": [],
+        "group_woken_refs": []
       }|};
   let read_q =
     {|{

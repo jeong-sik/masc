@@ -354,6 +354,91 @@ wake = "now"
   Alcotest.check names "a new submit approved again wakes lead" [ "lead" ]
     (woke fx4)
 
+(* Every id the engine makes (a Join release, a stall notice, an inbox item)
+   is read from what it names. A state that lost its rows makes other ids for
+   the envelopes a later boot numbers anew, and the same ids for the same
+   envelopes. A counter would start again at one after the reset. *)
+let test_engine_ids_do_not_repeat_after_a_state_reset () =
+  let patch =
+    parse_patch ~id:"ids"
+      {|
+[patch]
+name = "Ids"
+
+[[utilities]]
+id = "pair"
+kind = "join"
+slots = ["submitted", "approved"]
+
+[[cables]]
+id = "submitted-in"
+from = "domain:tasks.out.task_submitted"
+to = "utility:pair.in.slot:submitted"
+
+[[cables]]
+id = "approved-in"
+from = "domain:verifier.out.verdict_approved"
+to = "utility:pair.in.slot:approved"
+
+[[cables]]
+id = "pair-to-reviewers"
+from = "utility:pair.out.fire"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+
+[[cables]]
+id = "tool-to-k"
+from = "tool:masc_tasks.out.succeeded"
+to = "keeper:k.in.inbox"
+wake = "now"
+|}
+  in
+  let rosters : Patchbay_engine.group_roster list =
+    [ { group_id = slug "reviewers"; members = [ ("r1", Patchbay_engine.Member_busy) ] } ]
+  in
+  let ids effects =
+    List.filter_map
+      (function
+        | Patchbay_engine.Emit_derived_trigger env -> Some ("barrier", env.event_id)
+        | Patchbay_engine.Announce_stall { envelope; _ } ->
+            Some ("stall", envelope.event_id)
+        | Patchbay_engine.Enqueued_group_inbox item -> Some ("inbox", item.item_id)
+        | Patchbay_engine.Wake_keeper _
+        | Patchbay_engine.Quorum_understaffed _
+        | Patchbay_engine.Trigger_addon_refresh _
+        | Patchbay_engine.Trigger_addon_act _
+        | Patchbay_engine.Trigger_fusion_deliberate _ ->
+            None)
+      effects
+    |> List.sort compare
+  in
+  (* From an empty state: a Task's submit and approval release the pair into
+     a busy group, and the tool loop stalls at its second call. [boot] numbers
+     the envelopes, as a boot nonce does. *)
+  let round ~boot =
+    let world = wake_world () in
+    let step = stepper ~world ~rosters patch in
+    let n k = boot + k in
+    let st, fx1 = step Patchbay_engine.empty_state (task_submitted ~n:(n 1) ~task:"task-1") in
+    let st, fx2 = step st (approved ~n:(n 2) ~task:"task-1" ~verification:"v1") in
+    let st, fx3 = step st (tool_succeeded ~n:(n 3) ~keeper:"k") in
+    let _, fx4 = step (started world st "k") (tool_succeeded ~n:(n 4) ~keeper:"k") in
+    ids (fx1 @ fx2 @ fx3 @ fx4)
+  in
+  let first = round ~boot:0 in
+  Alcotest.(check (list string)) "a release, an inbox item and a stall"
+    [ "barrier"; "inbox"; "stall" ] (List.map fst first);
+  let after_reset = round ~boot:100 in
+  List.iter
+    (fun (kind, id) ->
+      Alcotest.(check bool)
+        (Printf.sprintf "the %s id %s is new after the reset" kind id)
+        false
+        (List.exists (fun (_, earlier) -> String.equal earlier id) first))
+    after_reset;
+  Alcotest.(check (list (pair string string)))
+    "the same envelopes read again make the same ids" first (round ~boot:0)
+
 let kept_rows st =
   Yojson.Safe.Util.(
     Patchbay_engine.state_to_yojson st
@@ -438,10 +523,49 @@ wake = "now"
   in
   let world = wake_world () in
   let step = stepper ~world ~rosters patch in
+  let cable_ids (first, others) =
+    List.map
+      (fun (src : Patchbay_engine.cable_source) -> src.cable_id)
+      (first :: others)
+  in
+  let woken_by effects =
+    List.concat_map
+      (function
+        | Patchbay_engine.Wake_keeper { keeper_name = "b"; sources; _ } ->
+            cable_ids sources
+        | Patchbay_engine.Wake_keeper _
+        | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Announce_stall _
+        | Patchbay_engine.Emit_derived_trigger _
+        | Patchbay_engine.Quorum_understaffed _
+        | Patchbay_engine.Trigger_addon_refresh _
+        | Patchbay_engine.Trigger_addon_act _
+        | Patchbay_engine.Trigger_fusion_deliberate _ ->
+            [])
+      effects
+  in
+  let announced effects =
+    List.concat_map
+      (function
+        | Patchbay_engine.Announce_stall { stalled; _ } -> cable_ids stalled
+        | Patchbay_engine.Wake_keeper _
+        | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Emit_derived_trigger _
+        | Patchbay_engine.Quorum_understaffed _
+        | Patchbay_engine.Trigger_addon_refresh _
+        | Patchbay_engine.Trigger_addon_act _
+        | Patchbay_engine.Trigger_fusion_deliberate _ ->
+            [])
+      effects
+  in
   let st1, fx1 = step Patchbay_engine.empty_state (turn_closed ~n:1 ~keeper:"a") in
   Alcotest.check names "a's close wakes b once" [ "b" ] (woke fx1);
+  Alcotest.check names "the wake names both cables" [ "closed-to-b"; "all-to-b" ]
+    (woken_by fx1);
   let st2, fx2 = step (started world st1 "b") (turn_closed ~n:2 ~keeper:"a") in
   Alcotest.check names "both cables block, one notice" [ "keeper:b" ] (stalls fx2);
+  Alcotest.check names "the notice names both cables" [ "closed-to-b"; "all-to-b" ]
+    (announced fx2);
   Alcotest.(check int) "one ops member wakes" 1 (List.length (woke fx2));
   let _, fx3 = step st2 (turn_closed ~n:3 ~keeper:"a") in
   Alcotest.check names "both holds are marked announced" [] (stalls fx3 @ woke fx3)
@@ -663,6 +787,128 @@ wake = "now"
   let st3 = counted (started world st2 "lead") ~keeper:"m2" ~task:"task-1" ~content:"rev-a" in
   let _, fx3 = step st3 (all_idle 3) in
   Alcotest.check names "a member's progress wakes lead again" [ "lead" ] (woke fx3)
+
+(* The judge woken by a panel's all_idle learns which Tasks the panel was
+   woken for: the group keeps each Task once, at the latest revision, and
+   starts the next round empty. *)
+let test_all_idle_carries_what_the_members_were_woken_for () =
+  let panel = slug "panel" in
+  let roster status : Patchbay_engine.group_roster list =
+    [ { group_id = panel; members = [ ("p1", status); ("p2", status) ] } ]
+  in
+  let patch =
+    parse_patch ~id:"panel-judge"
+      {|
+[patch]
+name = "Panel and judge"
+
+[[cables]]
+id = "submitted-to-panel"
+from = "domain:tasks.out.task_submitted"
+to = "group:panel.in.broadcast"
+wake = "now"
+
+[[cables]]
+id = "approved-to-one"
+from = "domain:verifier.out.verdict_approved"
+to = "group:panel.in.dispatch_one"
+wake = "now"
+
+[[cables]]
+id = "panel-to-judge"
+from = "group:panel.out.all_idle"
+to = "keeper:judge.in.inbox"
+wake = "now"
+|}
+  in
+  let world = wake_world () in
+  let step status = stepper ~world ~rosters:(roster status) patch in
+  let submitted ~event_id ~task =
+    Patchbay_producer.envelope
+      (Patchbay_producer.Task_moved
+         { event_id; task_id = task; move = Patchbay_producer.Submitted; actor = Some "author" })
+  in
+  let approved ~event_id ~task =
+    Patchbay_producer.envelope
+      (Patchbay_producer.Verdict_given
+         {
+           event_id;
+           task_id = task;
+           verification_id = "v-" ^ event_id;
+           verdict = Patchbay_signal.Verdict_approved;
+           producer = Some "author";
+           actor = Some "verifier";
+         })
+  in
+  let all_idle n =
+    Patchbay_producer.envelope
+      (Patchbay_producer.Group_all_idle
+         { event_id = Printf.sprintf "idle-%d" n; group_id = panel })
+  in
+  let task_pointers effects =
+    List.concat_map
+      (function
+        | Patchbay_engine.Wake_keeper { keeper_name = "judge"; envelope; _ } ->
+            List.map
+              (fun (r : Patchbay_first_class.payload_ref) ->
+                Printf.sprintf "%s@%s"
+                  (Patchbay_first_class.payload_ref_kind_to_string r.kind ^ ":" ^ r.id)
+                  r.revision_digest)
+              envelope.refs
+        | Patchbay_engine.Wake_keeper _
+        | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Announce_stall _
+        | Patchbay_engine.Emit_derived_trigger _
+        | Patchbay_engine.Quorum_understaffed _
+        | Patchbay_engine.Trigger_addon_refresh _
+        | Patchbay_engine.Trigger_addon_act _
+        | Patchbay_engine.Trigger_fusion_deliberate _ ->
+            [])
+      effects
+  in
+  let idle = step Patchbay_engine.Member_idle in
+  let busy = step Patchbay_engine.Member_busy in
+  let st1, fx1 = idle Patchbay_engine.empty_state (submitted ~event_id:"ev-1" ~task:"task-1") in
+  Alcotest.check names "task-1 wakes the panel" [ "p1"; "p2" ] (woke fx1);
+  let st2, _ = idle st1 (submitted ~event_id:"ev-2" ~task:"task-2") in
+  (* The members take their wakes, so task-1's next revision is delivered
+     instead of joining the wake that still waits. *)
+  let st2 = started world (started world st2 "p1") "p2" in
+  let st3, fx3 = idle st2 (submitted ~event_id:"ev-3" ~task:"task-1") in
+  Alcotest.check names "task-1's resubmission wakes the panel again" [ "p1"; "p2" ]
+    (woke fx3);
+  (* Both members are busy: the approval waits in the inbox until p1 takes
+     it, and only then counts as a wake. *)
+  let st4, fx4 = busy st3 (approved ~event_id:"ev-4" ~task:"task-3") in
+  Alcotest.check names "a busy panel queues the approval" [] (woke fx4);
+  let st5, drained = drain ~world ~group_id:panel ~keeper_name:"p1" st4 in
+  Alcotest.check names "p1 takes the approval" [ "p1" ] (woke (Option.to_list drained));
+  (* What the group was woken for survives a restart. *)
+  let st5 =
+    let json = Patchbay_engine.state_to_yojson st5 in
+    match Patchbay_engine.state_of_yojson json with
+    | Ok restored ->
+        Alcotest.(check string) "the woken refs read back"
+          (Yojson.Safe.to_string json)
+          (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored));
+        restored
+    | Error msg -> Alcotest.failf "a state with woken refs did not read back: %s" msg
+  in
+  let st6, fx6 = idle st5 (all_idle 1) in
+  Alcotest.check names "all_idle wakes the judge" [ "judge" ] (woke fx6);
+  Alcotest.check names
+    "the judge reads each Task once, the latest revision last"
+    [
+      "task:task-2@ev-2";
+      "task:task-1@ev-3";
+      "task:task-3@v-ev-4";
+      "verification:v-ev-4@approved";
+    ]
+    (task_pointers fx6);
+  let st7 = counted (started world st6 "judge") ~keeper:"p2" ~task:"task-2" ~content:"note" in
+  let _, fx7 = idle st7 (all_idle 2) in
+  Alcotest.check names "the next all_idle wakes the judge on progress" [ "judge" ] (woke fx7);
+  Alcotest.check names "and carries nothing from the last round" [] (task_pointers fx7)
 
 let test_a_queued_wake_waits_on_the_member_who_takes_it () =
   let reviewers = slug "reviewers" in
@@ -973,6 +1219,8 @@ let () =
             test_two_turn_closed_branches_join_into_the_same_keeper;
           Alcotest.test_case "a Join of one Task's submit and approval" `Quick
             test_a_join_of_one_tasks_submit_and_approval;
+          Alcotest.test_case "engine ids do not repeat after a state reset"
+            `Quick test_engine_ids_do_not_repeat_after_a_state_reset;
           Alcotest.test_case "Board posts count, ended Tasks are forgotten"
             `Quick test_board_posts_always_count_and_ended_tasks_are_forgotten;
           Alcotest.test_case "two blocked cables send one stall" `Quick
@@ -995,6 +1243,8 @@ let () =
             `Quick test_the_decoder_refuses_waits_nothing_can_end;
           Alcotest.test_case "all_idle compares the group progress" `Quick
             test_all_idle_compares_the_group_progress;
+          Alcotest.test_case "all_idle carries what the members were woken for"
+            `Quick test_all_idle_carries_what_the_members_were_woken_for;
           Alcotest.test_case "a queued wake waits on the member who takes it"
             `Quick test_a_queued_wake_waits_on_the_member_who_takes_it;
           Alcotest.test_case "state v3 round trip, v2 refused" `Quick

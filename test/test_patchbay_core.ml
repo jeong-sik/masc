@@ -2948,6 +2948,7 @@ wake = "now"
         ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
+        ("group_woken_refs", `List []);
       ]
   in
   (match Patchbay_engine.state_of_yojson dup_digest_json with
@@ -2976,6 +2977,7 @@ wake = "now"
         ("cable_activity", `List []);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
+        ("group_woken_refs", `List []);
       ]
   in
   (match Patchbay_engine.state_of_yojson blank_digest_json with
@@ -3611,6 +3613,7 @@ wake = "now"
         ("progress", empty_progress_json);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
+        ("group_woken_refs", `List []);
       ]
   in
   (match Patchbay_engine.state_of_yojson missing_activity_json with
@@ -3628,6 +3631,7 @@ wake = "now"
         ("cable_activity", `List rows);
         ("group_rr_cursor", `List []);
         ("group_inboxes", `List []);
+        ("group_woken_refs", `List []);
       ]
   in
   let valid_row : Yojson.Safe.t =
@@ -3814,6 +3818,7 @@ wake = "now"
                   ("items", `List [ `Assoc item_fields ]);
                 ];
             ] );
+        ("group_woken_refs", `List []);
       ]
   in
   let refused label json =

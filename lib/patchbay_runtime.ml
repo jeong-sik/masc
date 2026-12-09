@@ -206,24 +206,68 @@ let task_transition_revision_digest ~task_id ~action_tag
   let canonical = Yojson.Safe.to_string (canonicalize_json_for_digest details) in
   action_tag ^ ":" ^ sha256_hex_parts [ task_id; action_tag; canonical ]
 
-let load_state_unlocked ~config_root : (Patchbay_engine.state, string) result =
+type emit_refusal =
+  | State_lock_failed
+  | State_unreadable
+  | State_malformed
+  | State_unsaved
+[@@deriving enumerate]
+
+type emit_error = { refusal : emit_refusal; detail : string }
+
+let emit_refusal_to_string = function
+  | State_lock_failed -> "state_lock_failed"
+  | State_unreadable -> "state_unreadable"
+  | State_malformed -> "state_malformed"
+  | State_unsaved -> "state_unsaved"
+
+let emit_refusal_of_string raw =
+  List.find_opt
+    (fun refusal -> String.equal (emit_refusal_to_string refusal) raw)
+    all_of_emit_refusal
+
+let equal_emit_refusal a b =
+  String.equal (emit_refusal_to_string a) (emit_refusal_to_string b)
+
+let emit_error_to_string { refusal; detail } =
+  Printf.sprintf "%s: %s" (emit_refusal_to_string refusal) detail
+
+let refused refusal detail = { refusal; detail }
+
+let load_state_unlocked ~config_root :
+    (Patchbay_engine.state, emit_error) result =
   let path = state_file_path ~config_root in
   match read_regular_file path with
   | Absent -> Ok Patchbay_engine.empty_state
-  | Read_failed detail -> Error detail
-  | Present content -> (
-      match Safe_ops.parse_json_safe ~context:"patchbay-state.json" content with
-      | Error detail -> Error detail
-      | Ok json -> Patchbay_engine.state_of_yojson json)
+  | Read_failed detail -> Error (refused State_unreadable detail)
+  | Present content ->
+      Result.map_error (refused State_malformed)
+        (match
+           Safe_ops.parse_json_safe ~context:"patchbay-state.json" content
+         with
+        | Error detail -> Error detail
+        | Ok json -> Patchbay_engine.state_of_yojson json)
 
 let save_state_unlocked ~config_root (state_json : Yojson.Safe.t) :
-    (unit, string) result =
-  match ensure_dir config_root with
-  | Error _ as err -> err
-  | Ok () ->
-      let path = state_file_path ~config_root in
-      let body = Yojson.Safe.pretty_to_string state_json ^ "\n" in
-      Fs_compat.save_file_atomic_strict path body
+    (unit, emit_error) result =
+  Result.map_error (refused State_unsaved)
+    (match ensure_dir config_root with
+    | Error _ as err -> err
+    | Ok () ->
+        let path = state_file_path ~config_root in
+        let body = Yojson.Safe.pretty_to_string state_json ^ "\n" in
+        Fs_compat.save_file_atomic_strict path body)
+
+(* The state file's lock around [f]. Not having the lock is
+   [State_lock_failed]; [f]'s own refusal comes back as it is. *)
+let with_state_lock ~config_root (f : unit -> ('a, emit_error) result) :
+    ('a, emit_error) result =
+  match
+    with_durable_path_lock ~dir:config_root
+      ~path:(state_file_path ~config_root) (fun () -> Ok (f ()))
+  with
+  | Error detail -> Error (refused State_lock_failed detail)
+  | Ok result -> result
 
 (* ------------------------------------------------------------------------- *)
 (* Live workspace snapshots for routing                                      *)
@@ -1084,7 +1128,7 @@ type subject_owner =
 
 let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) :
-    (Patchbay_engine.dispatched_effect list, string) result =
+    (Patchbay_engine.dispatched_effect list, emit_error) result =
   let config_root = config_root_of config in
   let scan = Patchbay_toml.scan_dir ~config_root in
   let enabled_patches =
@@ -1121,7 +1165,7 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
       in
       let eval_gate = make_eval_gate ~rosters ~goals ~approvals_clear in
       let step_res =
-        with_durable_path_lock ~dir:config_root ~path:state_path (fun () ->
+        with_state_lock ~config_root (fun () ->
             match load_state_unlocked ~config_root with
             | Error _ as err -> err
             | Ok prev_state ->
@@ -1160,8 +1204,9 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
    its own, taken after the pass that dispatched the act has released the
    state lock. *)
 and emit_for_addon_host ~config envelope =
-  Result.map
-    (fun (_ : Patchbay_engine.dispatched_effect list) -> ())
+  Result.fold
+    ~ok:(fun (_ : Patchbay_engine.dispatched_effect list) -> Ok ())
+    ~error:(fun error -> Error (emit_error_to_string error))
     (route_trigger ~config ~subject_owner:Owner_in_backlog envelope)
 
 let emit_trigger ~config ?now envelope =
@@ -1172,9 +1217,9 @@ let emit_best_effort ~label ~config ?now ?(subject_owner = Owner_in_backlog)
   try
     match route_trigger ~config ?now ~subject_owner envelope with
     | Ok _ -> ()
-    | Error detail ->
+    | Error error ->
         Log.Keeper.warn "patchbay_runtime: %s emit_trigger failed: %s" label
-          detail
+          (emit_error_to_string error)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -1214,8 +1259,7 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
       with
       | Keeper_group_config.Member group -> (
           let drain_res =
-            with_durable_path_lock ~dir:config_root
-              ~path:(state_file_path ~config_root) (fun () ->
+            with_state_lock ~config_root (fun () ->
                 match load_state_unlocked ~config_root with
                 | Error _ as err -> err
                 | Ok prev_state -> (
@@ -1257,10 +1301,10 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
               execute_effect ~config ~config_root ~now
                 ~emit:(emit_for_addon_host ~config) eff;
               broadcast_patchbay_updated ~effect_count:1
-          | Error detail ->
+          | Error error ->
               Log.Keeper.warn
                 "patchbay_runtime: on_keeper_idle failed keeper=%s: %s"
-                keeper_name detail)
+                keeper_name (emit_error_to_string error))
       | Keeper_group_config.No_group
       | Keeper_group_config.Missing_group _
       | Keeper_group_config.Invalid_group_reference _

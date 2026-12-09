@@ -10,6 +10,11 @@ module AC = Patchbay_addon_chain
 let () = Mirage_crypto_rng_unix.use_default ()
 
 let unwrap = function Ok value -> value | Error message -> fail message
+
+let emit ~config envelope =
+  Patchbay_runtime.emit_trigger ~config envelope
+  |> Result.map_error Patchbay_runtime.emit_error_to_string
+  |> unwrap
 let member = Yojson.Safe.Util.member
 let text key json = member key json |> Yojson.Safe.Util.to_string
 let write path bytes =
@@ -165,7 +170,7 @@ let submitted ~task ~revision : Patchbay_signal.trigger_envelope =
 
 (* Routes the submission and returns the request id of the one act it fired. *)
 let fire config envelope =
-  let effects = Patchbay_runtime.emit_trigger ~config envelope |> unwrap in
+  let effects = emit ~config envelope in
   match List.filter_map (function
       | Patchbay_engine.Trigger_addon_act { request_id; cable_id; _ } -> Some (cable_id, request_id)
       | Patchbay_engine.Wake_keeper _ | Patchbay_engine.Enqueued_group_inbox _
@@ -320,7 +325,7 @@ let test_a_completion_published_twice_is_delivered_once () =
       ; refs = [ { Patchbay_first_class.kind = Patchbay_first_class.Addon_output_ref
                  ; id = text "id" pointer; revision_digest = text "revision_digest" pointer } ]
       ; actor = None } in
-    ignore (Patchbay_runtime.emit_trigger ~config again |> unwrap);
+    ignore (emit ~config again);
     check delivery "the same completion published again is not delivered again" completion
       (told_reader ~config_root))
 

@@ -181,7 +181,9 @@ let test_emit_trigger_wake_modes_and_persistence () =
   let effects =
     match Patchbay_runtime.emit_trigger ~config ~now env with
     | Ok effs -> effs
-    | Error err -> Alcotest.failf "emit_trigger failed: %s" err
+    | Error err ->
+        Alcotest.failf "emit_trigger failed: %s"
+          (Patchbay_runtime.emit_error_to_string err)
   in
   Alcotest.(check int) "3 Wake_keeper effects dispatched" 3 (List.length effects);
   (* Durable patchbay-state.json exists and records cable_last_activity with now_unix. *)
@@ -285,7 +287,9 @@ let task_submitted ~event_id ~task_id : Patchbay_signal.trigger_envelope =
 let emit ~config ~now envelope =
   match Patchbay_runtime.emit_trigger ~config ~now envelope with
   | Ok (_ : Patchbay_engine.dispatched_effect list) -> ()
-  | Error err -> Alcotest.failf "emit_trigger failed: %s" err
+  | Error err ->
+      Alcotest.failf "emit_trigger failed: %s"
+        (Patchbay_runtime.emit_error_to_string err)
 
 (* The line a Keeper reads for a task "submitter" submitted. *)
 let task_line task_id =
@@ -916,9 +920,9 @@ let test_corrupt_state_refused_without_overwrite () =
   (match Patchbay_runtime.emit_trigger ~config ~now:1_700_000_100.0 env with
   | Ok [] -> ()
   | Ok (_ :: _) -> Alcotest.fail "expected empty effects with 0 enabled patches"
-  | Error detail ->
+  | Error error ->
       Alcotest.failf "expected fast-path Ok [] with 0 enabled patches, got %s"
-        detail);
+        (Patchbay_runtime.emit_error_to_string error));
   Alcotest.(check string)
     "corrupt file untouched on fast path" corrupt (read_raw state_path);
   (* Once at least one enabled patch exists, corrupt state is refused without
@@ -930,7 +934,16 @@ let test_corrupt_state_refused_without_overwrite () =
     "[patch]\nname = \"Corrupt Check\"\ndescription = \"\"\nenabled = true\n\
      operator_authority = false\n";
   (match Patchbay_runtime.emit_trigger ~config ~now:1_700_000_100.0 env with
-  | Error _ -> ()
+  | Error { refusal = Patchbay_runtime.State_malformed; _ } -> ()
+  | Error
+      {
+        refusal =
+          ( Patchbay_runtime.State_lock_failed | Patchbay_runtime.State_unreadable
+          | Patchbay_runtime.State_unsaved ) as refusal;
+        _;
+      } ->
+      Alcotest.failf "expected state_malformed, got %s"
+        (Patchbay_runtime.emit_refusal_to_string refusal)
   | Ok _ -> Alcotest.fail "expected Error on corrupt patchbay-state.json");
   Alcotest.(check string) "corrupt file untouched" corrupt (read_raw state_path)
 
@@ -972,9 +985,9 @@ let test_concurrent_emit_trigger_fibers () =
         with
         | Ok (_ :: _) -> ()
         | Ok [] -> Alcotest.failf "expected dispatched effect for %s" task_id
-        | Error detail ->
+        | Error error ->
             Alcotest.failf "concurrent emit_trigger failed for %s: %s" task_id
-              detail)
+              (Patchbay_runtime.emit_error_to_string error))
   in
   Eio.Fiber.all tasks;
   let carry_path =

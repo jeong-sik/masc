@@ -136,6 +136,16 @@ let decision_log_paths ~base_path =
        |> List.sort String.compare
        |> List.map (Filename.concat keeper_dir))
 
+let decision_log_written_at path =
+  match Unix.lstat path with
+  | { Unix.st_kind = Unix.S_REG; st_mtime; _ } -> Some st_mtime
+  | { Unix.st_kind = Unix.(S_DIR | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } -> None
+  | exception Unix.Unix_error _ -> None
+
+let written_before_window ~since_unix = function
+  | Some written_at -> written_at < since_unix
+  | None -> false
+
 let read_all_decisions ~base_path ~since_unix =
   match decision_log_paths ~base_path with
   | Error () -> [], Error Decision_directory_unavailable
@@ -145,6 +155,8 @@ let read_all_decisions ~base_path ~since_unix =
     let schema_violation_rows = ref 0 in
     let entries = List.concat_map
       (fun path ->
+         if written_before_window ~since_unix (decision_log_written_at path) then []
+         else
          try
            fold_decision_file
              ~init:[]

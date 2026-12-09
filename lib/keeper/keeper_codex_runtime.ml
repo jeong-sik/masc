@@ -878,7 +878,7 @@ let codex_error_to_core_error = function
       (Agent_core.Retry.Timeout
          { message =
              Printf.sprintf
-               "Codex app-server stream was idle for %.3fs before turn/start"
+               "Codex app-server did not finish an admission step within %.3fs before turn/start"
                seconds
          ; phase = None
          })
@@ -890,10 +890,10 @@ let codex_error_to_core_error = function
       (Agent_core.Retry.Timeout
          { message =
              Printf.sprintf
-               "Codex app-server stream was idle for %.3fs after turn/start was \
-                accepted; completion is unconfirmed"
+               "Codex app-server did not finish an admission-bounded step within %.3fs \
+                after turn/start was written; completion is unconfirmed"
                seconds
-         ; phase = Some Llm_provider.Http_client.Cli_stdout_idle
+         ; phase = None
          })
   (* Server-reported "interrupted" turn status and host graceful shutdown:
      not a provider fault, so rotation to another runtime would re-run a turn
@@ -1057,7 +1057,7 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Runtime_shutting_down -> ()
 ;;
 
-let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks
     ~system_prompt ~tools ~loading_plan ~initial_messages ~project_history
     ~on_transmitted_model_input ~hooks
@@ -1410,8 +1410,6 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed
       ; native = native_posture
       ; developer_instructions
       ; admission_timeout_s = config.timeout_s
-      ; timeout_s = Runtime_inference.turn_timeout_s_of_declared
-          ~default:config.timeout_s turn_timeout_s
       (* A keeper turn is a conversation, not a schema contract: nothing
          downstream parses its text against a domain schema. *)
       ; output_schema = None
@@ -2251,7 +2249,7 @@ let resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id
 ;;
 (* Uncertainty cannot erase stronger evidence from an earlier attempt. The
    compare-and-set also preserves an effect observed concurrently. *)
-let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~turn_timeout_s ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks
+let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks
     ~system_prompt ~tools ?(loading_plan = Keeper_official_client_host.All_on_demand) ~initial_messages ~model_input_projection
     ~on_transmitted_model_input ~hooks
     ~context_injector ~context
@@ -2388,7 +2386,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
            from the next one. Effect evidence remains cumulative. *)
         Atomic.set successful_tool_completion No_successful_tool_completion;
         run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
-          ~configured_reasoning_effort ~turn_timeout_s
+          ~configured_reasoning_effort
           ~required_native_posture
           ~runtime_id
           ~quota_scope

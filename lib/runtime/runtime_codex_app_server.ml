@@ -30,18 +30,13 @@ type config =
   ; developer_instructions : string option
   ; native : Runtime_native_tools.posture
   ; admission_timeout_s : float
-  ; timeout_s : float option
   ; output_schema : Yojson.Safe.t option
   ; git_author_environment : (string * string) list
   ; user_home : string option
   }
 
-let default_timeout_s = Runtime_timeout_budget.codex_default_turn_timeout_s
 let default_admission_timeout_s = Runtime_timeout_budget.codex_default_admission_timeout_s
 
-(* [None] installs no deadline. The vendor client owns when its own turn ends;
-   a declared bound is the operator's optional liveness guard over a silent
-   client, not a limit on how long legitimate work may take. *)
 let stderr_chunk_bytes = 4096
 let stderr_tail_bytes = 4096
 let max_wire_line_bytes = 8 * 1024 * 1024
@@ -60,33 +55,25 @@ let default_config () =
   ; developer_instructions = None
   ; native = Runtime_native_tools.codex_default
   ; admission_timeout_s = default_admission_timeout_s
-  ; timeout_s = Some default_timeout_s
   ; output_schema = None
   ; git_author_environment = []
   ; user_home = None
   }
 ;;
 
-(* The window one [receive] waits under follows where the turn is rather than
-   a value set once after dispatch. Before the [turn/start] reply the client
-   is being admitted. During the model turn a client that has gone silent is
-   the fault the idle window exists to notice. While the model is waiting on
-   an item the app-server runs outside the model stream (a command, an MCP
-   call, a sleep) the app-server may write nothing until the item completes,
-   so that silence has no idle timer; the owner can still cancel the turn.
-   The model speaking again (an item of the model stream, a message or plan
-   delta) ends that wait even if the item stays open: a background command
-   under unified exec keeps its item open until its process exits while the
-   turn goes on. *)
+(* Only admission has a window. Until the complete [turn/start] write the
+   client is being admitted, and each read waits under
+   [admission_timeout_s]. Once the request is out the turn ends on
+   [turn/completed], the client's exit, the owner's cancel or a protocol
+   error: Codex owns its provider stream, its idle detection and its
+   reconnects. *)
 type receive_phase =
   | Awaiting_admission
-  | Model_turn
-  | Tool_item_running
+  | Turn_dispatched
 
 let window_for_phase config = function
   | Awaiting_admission -> Some config.admission_timeout_s
-  | Model_turn -> config.timeout_s
-  | Tool_item_running -> None
+  | Turn_dispatched -> None
 ;;
 
 type image_input = Runtime_official_client_tool.image_input =
@@ -516,9 +503,11 @@ let error_to_string = function
       turn_accepted detail
   | Timeout { seconds; turn_accepted = Some true; _ } ->
     Printf.sprintf
-      "Codex app-server stream was idle for %.3fs after turn/start was accepted"
+      "Codex app-server did not finish an admission-bounded step within %.3fs after \
+       turn/start was written"
       seconds
-  | Timeout { seconds; _ } -> Printf.sprintf "Codex app-server stream was idle for %.3fs" seconds
+  | Timeout { seconds; turn_accepted = (Some false | None); _ } ->
+    Printf.sprintf "Codex app-server did not finish an admission step within %.3fs" seconds
 ;;
 
 (* Every constructor is listed so a new [codexErrorInfo] value or a new
@@ -1626,8 +1615,7 @@ type streamed_texts =
   ; completed_reasoning : (string * reasoning_part, unit) Hashtbl.t
   ; completed_reasoning_items : (string, unit) Hashtbl.t
   ; native_items : (string, item_kind) Hashtbl.t
-      (* Native start/completion lifetime, independent of [open_tool_call_ids]
-         which tracks the idle receive phase and clears when the model speaks. *)
+      (* Native start/completion lifetime. *)
   ; declared_phases : (string, message_phase) Hashtbl.t
       (* The phase [item/started] declared for an agent message, read while
          the message has not completed. *)
@@ -2014,10 +2002,9 @@ let with_turn_dispatch io ~terminal_tools_closed
             (Tool_delivery_closed {pending_tool_calls = !pending})
         end in
       let take_input () =
-        (* One demand owns one stdout read, including its queued frame. The
-           consumer must apply an item's native/model idle phase before the
-           next read samples it. A worker settlement does not consume that
-           demand: the existing partial read stays alive. *)
+        (* One demand owns one stdout read, including its queued frame. A
+           worker settlement does not consume that demand: the existing
+           partial read stays alive. *)
         (match !reader_state with
          | Reader_ready ->
            reader_state := Reader_inflight;
@@ -2341,10 +2328,10 @@ let complete_reasoning_item ~stage ~on_stream_event streamed_texts item =
 ;;
 
 let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~tool_effect_attempted ~model_context_window ~thread_id ~turn_id ~model ~seen_final
-    ~seen_fallback ~seen_usage ~open_tool_call_ids ~streamed_texts ~on_stream_event =
+    ~seen_fallback ~seen_usage ~streamed_texts ~on_stream_event =
   let continue () = await_turn_terminal io ~terminal_tools_closed ~tools
       ~tool_call_count ~tool_effect_attempted ~model_context_window ~thread_id ~turn_id
-      ~model ~seen_final ~seen_fallback ~seen_usage ~open_tool_call_ids ~streamed_texts ~on_stream_event in
+      ~model ~seen_final ~seen_fallback ~seen_usage ~streamed_texts ~on_stream_event in
   let* message = io.receive () in
   match message with
   | Response _ | Response_error _ ->
@@ -2352,7 +2339,7 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
   | Server_request { id; method_ = "mcpServer/elicitation/request"; params } ->
     let* () = cancel_unhandled_elicitation io ~thread_id ~turn_id ~on_stream_event ~id params in
     await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~tool_effect_attempted ~model_context_window ~thread_id ~turn_id ~model
-      ~seen_final ~seen_fallback ~seen_usage ~open_tool_call_ids ~streamed_texts ~on_stream_event
+      ~seen_final ~seen_fallback ~seen_usage ~streamed_texts ~on_stream_event
   | Server_request { id; method_; _ } ->
     reject_server_request io id;
     Error (Unsupported_server_request method_)
@@ -2381,9 +2368,6 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
            streamed_texts.unfinished_messages;
     Buffer.add_string buffer delta;
     emit_stream_event on_stream_event (Text_delta {item_id; delta});
-    (* The model is speaking: its window applies again, whatever tool items
-       are still open in the background. *)
-    io.set_receive_phase Model_turn;
     await_turn_terminal
       io ~terminal_tools_closed
       ~tools
@@ -2394,7 +2378,6 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
       ~seen_final
       ~seen_fallback
       ~seen_usage
-      ~open_tool_call_ids:[]
       ~streamed_texts ~on_stream_event
   | Notification
       { method_ = (("item/reasoning/summaryTextDelta" | "item/reasoning/textDelta") as method_)
@@ -2417,11 +2400,9 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
           Hashtbl.add streamed_texts.reasoning_buffers key buffer; buffer in
     Buffer.add_string buffer delta;
     if delta <> "" then emit_stream_event on_stream_event (Thinking_delta {item_id; part; delta});
-    io.set_receive_phase Model_turn;
     continue ()
   | Notification { method_ = "item/plan/delta" as method_; params } ->
     let* (_ : string) = item_delta_notification ~method_ ~thread_id ~turn_id params in
-    io.set_receive_phase Model_turn;
     await_turn_terminal
       io ~terminal_tools_closed
       ~tools
@@ -2432,7 +2413,6 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
       ~seen_final
       ~seen_fallback
       ~seen_usage
-      ~open_tool_call_ids:[]
       ~streamed_texts ~on_stream_event
   | Notification {method_="item/commandExecution/outputDelta" as method_; params} ->
     let* delta = item_delta_notification ~method_ ~thread_id ~turn_id params in
@@ -2469,31 +2449,19 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
      | Some (Some item_id, Some phase) ->
        Hashtbl.replace streamed_texts.declared_phases item_id phase
      | Some (Some _, None) | Some (None, (Some _ | None)) | None -> ());
-    let open_tool_call_ids =
-      match tool_item with
-      | None ->
-        (* An item of the model stream: the model is speaking again, so the
-           tool items still open run in the background and the model turn's
-           window applies until the next tool item starts. *)
-        io.set_receive_phase Model_turn;
-        []
-      | Some { call_id; observation } ->
-        if not (Hashtbl.mem streamed_texts.native_items call_id) then
-          Hashtbl.add streamed_texts.native_items call_id kind;
-        Option.iter
-          (fun observation ->
-             tool_effect_attempted := true;
-             emit_stream_event on_stream_event (Native_tool_started observation))
-          observation;
-        (* Every receive until this item completes waits under no idle
-           window: the app-server may write nothing while the item runs. *)
-        io.set_receive_phase Tool_item_running;
-        call_id
-        :: List.filter (fun open_id -> not (String.equal open_id call_id)) open_tool_call_ids
-    in
+    (match tool_item with
+     | None -> ()
+     | Some { call_id; observation } ->
+       if not (Hashtbl.mem streamed_texts.native_items call_id) then
+         Hashtbl.add streamed_texts.native_items call_id kind;
+       Option.iter
+         (fun observation ->
+            tool_effect_attempted := true;
+            emit_stream_event on_stream_event (Native_tool_started observation))
+         observation);
     await_turn_terminal
       io ~terminal_tools_closed ~tools ~tool_call_count ~tool_effect_attempted ~model_context_window ~thread_id ~turn_id ~model ~seen_final ~seen_fallback
-      ~seen_usage ~open_tool_call_ids ~streamed_texts ~on_stream_event
+      ~seen_usage ~streamed_texts ~on_stream_event
   | Notification { method_ = "item/completed"; params } ->
     let stage = "item/completed" in
     let* item = active_turn_item ~stage ~thread_id ~turn_id params in
@@ -2522,26 +2490,15 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
      | Dynamic_tool_item | Unclassified_item _ -> Ok () in
     let* tool_item = tool_item_of_item ~stage item in
     let* completion = native_completion_of_item ~stage ~kind item in
-    let open_tool_call_ids =
-      match tool_item with
-      | None ->
-        io.set_receive_phase Model_turn;
-        []
-      | Some { call_id; observation } ->
-        Hashtbl.remove streamed_texts.native_items call_id;
-        Option.iter
-          (fun observation ->
-             tool_effect_attempted := true;
-             emit_stream_event on_stream_event (Native_tool_finished {observation; completion}))
-          observation;
-        let still_open =
-          List.filter (fun open_id -> not (String.equal open_id call_id)) open_tool_call_ids
-        in
-        (match still_open with
-         | [] -> io.set_receive_phase Model_turn
-         | _ :: _ -> ());
-        still_open
-    in
+    (match tool_item with
+     | None -> ()
+     | Some { call_id; observation } ->
+       Hashtbl.remove streamed_texts.native_items call_id;
+       Option.iter
+         (fun observation ->
+            tool_effect_attempted := true;
+            emit_stream_event on_stream_event (Native_tool_finished {observation; completion}))
+         observation);
     (* Blank messages still close their stream identity, even though they
        cannot become the turn's final/fallback answer. *)
     let* message = agent_message_content_of_item ~stage item in
@@ -2613,16 +2570,13 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
       ~seen_final
       ~seen_fallback
       ~seen_usage
-      ~open_tool_call_ids
       ~streamed_texts ~on_stream_event
   | Notification { method_ = "error"; params } ->
     (* willRetry:true is a progress signal — the app-server itself is retrying
        upstream, so the turn is alive. Counting these and failing the turn at a
-       cap preempted the declared liveness boundary below and, under one
-       upstream degradation window, drove three keepers into
-       Recovery_required twice in two hours. The per-message stream idle
-       timeout remains the only liveness boundary; willRetry:false still
-       carries the provider's terminal error. *)
+       cap, under one upstream degradation window, drove three keepers into
+       Recovery_required twice in two hours. Codex owns its reconnects;
+       willRetry:false carries the provider's terminal error. *)
     let stage = "error notification" in
     let* fields = assoc_at stage params in
     let* will_retry = required_bool stage "willRetry" fields in
@@ -2638,7 +2592,6 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
         ~seen_final
         ~seen_fallback
         ~seen_usage
-        ~open_tool_call_ids
         ~streamed_texts ~on_stream_event
     else
       let* error_json = required_member stage "error" fields in
@@ -2701,7 +2654,6 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
       ~seen_final
       ~seen_fallback
       ~seen_usage
-      ~open_tool_call_ids
       ~streamed_texts ~on_stream_event
   (* Account-wide usage windows, for the operator projection only. An update
      this client cannot read is logged and does not fail the turn. *)
@@ -2723,11 +2675,9 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
       ~seen_final
       ~seen_fallback
       ~seen_usage
-      ~open_tool_call_ids
       ~streamed_texts ~on_stream_event
   (* App-server progress and account notifications are observational. Protocol
-     evolution must not turn them into a computation failure; each valid wire
-     message resets the stream-idle liveness boundary. *)
+     evolution must not turn them into a computation failure. *)
   | Notification _ ->
     await_turn_terminal
       io ~terminal_tools_closed
@@ -2739,7 +2689,6 @@ let rec await_turn_terminal io ~terminal_tools_closed ~tools ~tool_call_count ~t
       ~seen_final
       ~seen_fallback
       ~seen_usage
-      ~open_tool_call_ids
       ~streamed_texts ~on_stream_event
 ;;
 
@@ -2971,19 +2920,11 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
   on_turn_dispatched ();
   let* () = invoke_state_callback ~stage:"prompt sent callback" (fun () ->
     on_prompt_sent (); Ok ()) in
-  (* The complete request is now outside this process. Admission stays finite
-     through dispatch; only the subsequent model turn adopts its declared
-     idle policy, including [None]. *)
-  io.set_receive_phase Model_turn;
-  let* turn =
-    match await_response io ~id:turn_request_id ~method_:"turn/start" with
-    | Error (Timeout { seconds; _ }) ->
-      (* The request has been written. A missing response cannot prove that
-         the app-server rejected it, so rotating here could duplicate a turn
-         that is already executing upstream. *)
-      Error (Timeout (Runtime_timeout_payload.of_codex ~seconds ~turn_accepted:true))
-    | (Error (Turn_interrupted | (Runtime_shutting_down | (Invalid_config _ | (Spawn_refused _ | (Reasoning_effort_admission_failed _ | (Turn_input_write_failed _ | (Protocol_error _ | (Rpc_error _ | (Account_read_failed _ | (Subscription_required _ | (Unsupported_server_request _ | (Context_window_exceeded _ | (Turn_failed _ | (Stopped_by_host _ | Process_exited _)))))))))))))) | Ok _) as response -> response
-  in
+  (* The complete request is now outside this process, so admission ends
+     here. No read after it waits under a window, the [turn/start] reply
+     included. *)
+  io.set_receive_phase Turn_dispatched;
+  let* turn = await_response io ~id:turn_request_id ~method_:"turn/start" in
   let* turn_id = parse_turn_start turn in
   let* () =
     invoke_state_callback ~stage:"turn started callback" (fun () ->
@@ -3025,7 +2966,6 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
       ~seen_final:None
       ~seen_fallback:None
       ~seen_usage:None
-      ~open_tool_call_ids:[]
       ~streamed_texts
       ~on_stream_event)
   in
@@ -3265,8 +3205,8 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
                ; turn_accepted = false
                })
       | Idle_timeout seconds ->
-        (* The transport cannot know whether turn/start was already accepted;
-           the entry points rewrap with the observed turn state. *)
+        (* Only a read before the complete [turn/start] write waits under a
+           window ([window_for_phase]). *)
         Error (Timeout (Runtime_timeout_payload.of_codex ~seconds ~turn_accepted:false))
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | Eio.Time.Timeout as exn -> raise exn
@@ -3358,11 +3298,6 @@ let validate_process_config config =
     not (Float.is_finite config.admission_timeout_s)
     || config.admission_timeout_s <= 0.0
   then Error (Invalid_config "admission_timeout_s must be positive and finite")
-  else if
-    (match config.timeout_s with
-     | None -> false
-     | Some seconds -> not (Float.is_finite seconds) || seconds <= 0.0)
-  then Error (Invalid_config "a declared timeout_s must be positive and finite")
   else Ok ()
 ;;
 

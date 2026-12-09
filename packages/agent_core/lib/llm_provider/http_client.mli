@@ -106,7 +106,6 @@ type timeout_phase =
   | Stream_body
   | Stream_idle of stream_production
   | Provider_step
-  | Cli_stdout_idle
   | Unknown_timeout
 [@@deriving yojson, show]
 

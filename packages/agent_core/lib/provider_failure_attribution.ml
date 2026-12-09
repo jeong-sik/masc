@@ -190,7 +190,6 @@ let ownership_of_timeout = function
   | Http.Stream_body
   | Http.Stream_idle _
   | Http.Provider_step
-  | Http.Cli_stdout_idle
   | Http.Unknown_timeout -> Unclassified
 ;;
 

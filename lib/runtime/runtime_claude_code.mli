@@ -56,19 +56,14 @@ type config =
         resume does not reach the model before then. *)
   ; admission_timeout_s : float
     (** Finite bound for the post-spawn initialize exchange and callbacks
-        before the user turn is written. *)
+        before the user turn is written. It is the only window: once the user
+        message is written the turn ends on the client's terminal result, its
+        exit, the owner's cancel or a protocol error. *)
   ; native : Runtime_native_tools.posture
     (** How much of the CLI's built-in tool surface this turn may use.
         Built-in calls run inside the client and never reach the
         MASC approval gate, so the keeper layer admits [Native_full] only
         for Yolo keepers. *)
-  ; timeout_s : float option
-    (** [None] removes the deadline after the user message is written: the
-        spawned client decides when its own turn ends. Initialization remains
-        bounded by [admission_timeout_s]. Declared as [turn-timeout-s] in
-        runtime config, where [0] selects [None]. *)
-    (** Maximum silence between CLI stream messages. Each received message
-        resets the deadline; a progressing turn has no cumulative time limit. *)
   ; output_schema : Yojson.Safe.t option
     (** JSON Schema the CLI enforces on the turn's final answer
         ([--json-schema]). The mechanism is validation with a re-prompt, not
@@ -91,7 +86,7 @@ type config =
         the client the git identity it inherits. *)
   }
 
-val default_timeout_s : float
+val default_admission_timeout_s : float
 val default_config : cwd:string -> config
 val account_file : account -> string option
 (** Prefer the legacy [.config.json] in the captured configuration directory

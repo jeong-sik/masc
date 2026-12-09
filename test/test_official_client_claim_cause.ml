@@ -24,7 +24,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
     let { Keeper_codex_runtime.outcome; successful_tool_completion = _ } =
       Keeper_codex_runtime.run ~read_retained_media:None ~outbox_viewer:Keeper_client_tool_outbox.Unowned_only ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = keeper_name })
         ~context_window:None
-        ~configured_reasoning_effort:None ~turn_timeout_s:None
+        ~configured_reasoning_effort:None
         ~accepts_image_input:false ~runtime_id ~keeper_name
         ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 0 })
         ~pre_tool_rejects:(ref []) ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path) ~goal:"synthetic claim probe"
@@ -40,7 +40,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
       { cli_path; account_home = Masc_test_deps.claude_account (); model = None; timeout_s = 1. } in
     let outcome = Keeper_claude_code_runtime.run ~read_retained_media:None ~outbox_viewer:Keeper_client_tool_outbox.Unowned_only ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = keeper_name })
         ~autocompact_window:None
-        ~configured_reasoning_effort:None ~turn_timeout_s:None
+        ~configured_reasoning_effort:None
         ~turn_start:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 }) ~accepts_image_input:false ~runtime_id ~keeper_name
         ~pre_tool_rejects:(ref []) ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path) ~goal:"synthetic claim probe"
         ~goal_blocks:None ~system_prompt:"Synthetic claim probe."

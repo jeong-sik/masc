@@ -196,9 +196,9 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Fusion_policy.panel_
       finish ();
       result
     in
-    (* official-client 후보. 데드라인은 그룹의 [timeout_s] 가 있으면 그것이, 없으면
-       어댑터가 소유한 turn timeout 이 쓰인다 — Agent_core 축이 [body_timeout_s] 를
-       override 하는 것과 같은 규약이다. 공식 클라이언트가 보고한 사용량은
+    (* official-client 후보. 그룹의 [timeout_s] 가 있으면 호출 전체가 그 시간에
+       취소되고, 없으면 데드라인이 없다 — Agent_core 축의 [body_timeout_s] 처럼
+       호출 전체 상한이다. 공식 클라이언트가 보고한 사용량은
        빈 응답 판정에서도 유지하고, 없는 사용량을 추정하지 않는다. *)
     let attempt_official model =
       if observe_tools then traces := official_gap_trace ~panelist :: !traces;

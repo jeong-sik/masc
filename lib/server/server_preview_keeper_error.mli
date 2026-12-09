@@ -86,7 +86,8 @@ type t =
           Runtime is a key account and its key file gave no key. No client
           started. *)
   | No_quota  (** 429 [no_quota] *)
-  | Silent of { after_s : float }  (** 504 [silent]: the client sent nothing for [after_s]. *)
+  | Silent of { after_s : float }
+      (** 504 [silent]: the client did not take the turn within [after_s]. *)
   | Not_started  (** 503 [not_started]: the client did not start. *)
   | Configuration_refused  (** 500 [configuration_refused] *)
   | No_answer of { in_conversation : bool }
@@ -122,7 +123,7 @@ val of_record_error : Server_keeper_conversation.error -> t
 
 (** The case of a turn that failed. Its code is the kind the record of the
     conversation keeps ({!Server_keeper_conversation.failure_to_string}).
-    [silent_after_s] is how long the client may be silent, and
+    [silent_after_s] is how long the client had to take the turn, and
     [in_conversation] is whether the turn went on in a conversation. *)
 val of_failure
   :  Server_keeper_conversation.failure

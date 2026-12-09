@@ -551,7 +551,8 @@ let is_unsafe_method : Masc_http_client.Pool.http_method -> bool = function
   | `GET | `HEAD -> false
   | `POST | `PUT | `DELETE | `PATCH -> true
 
-let request_raw ~io ~clock ~timeout_sec ~max_body_bytes ?extra_headers
+(* Without [timeout_sec] the request has no wall-clock window. *)
+let request_raw ~io ~clock ?timeout_sec ~max_body_bytes ?extra_headers
     ?content_type ~method_ ?body ep ~path =
   let url = build_url ep ~path in
   let headers =
@@ -559,19 +560,16 @@ let request_raw ~io ~clock ~timeout_sec ~max_body_bytes ?extra_headers
       ~unsafe:(is_unsafe_method method_) ep
   in
   Io_domain.run io (fun () ->
-      Masc_http_client.request ~clock ~timeout_sec
+      Masc_http_client.request ~clock ?timeout_sec
         ~max_body_bytes ~method_ ~url ~headers ?body ())
 
-let send_response ~io ~clock ?(timeout_sec = default_raw_timeout_sec)
-    ?(max_body_bytes = default_max_body_bytes) ?(accept_not_modified = false) ?extra_headers ?content_type
-    ~method_ ?body ep ~path =
-  match request_raw ~io ~clock ~timeout_sec ~max_body_bytes ?extra_headers
-          ?content_type ~method_ ?body ep ~path with
+let response_of_sent ~accept_not_modified ep ~path = function
   | Error failure ->
       Error
         (Transport (transport_error_of_failure ~path ~streaming:false failure))
-  | Ok resp when accept_not_modified && resp.status = 304 -> Ok resp
-  | Ok resp ->
+  | Ok (resp : Masc_http_client.response)
+    when accept_not_modified && resp.status = 304 -> Ok resp
+  | Ok (resp : Masc_http_client.response) ->
       let retry_after_s =
         if resp.status = 503 || resp.status = 429 then
           retry_after_of_headers ~now:(Unix.gettimeofday ()) resp.headers
@@ -579,6 +577,13 @@ let send_response ~io ~clock ?(timeout_sec = default_raw_timeout_sec)
       in
       classify_response ?retry_after_s ep ~status:resp.status ~body:resp.body
       |> Result.map (fun _ -> resp)
+
+let send_response ~io ~clock ?(timeout_sec = default_raw_timeout_sec)
+    ?(max_body_bytes = default_max_body_bytes) ?(accept_not_modified = false) ?extra_headers ?content_type
+    ~method_ ?body ep ~path =
+  request_raw ~io ~clock ~timeout_sec ~max_body_bytes ?extra_headers
+    ?content_type ~method_ ?body ep ~path
+  |> response_of_sent ~accept_not_modified ep ~path
 
 let send_raw ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ?content_type
     ~method_ ?body ep ~path =
@@ -764,6 +769,12 @@ let post_response ~io ~clock ?timeout_sec ?extra_headers ~content_type ~body ep 
 let post_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~body ep ~path =
   send_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~method_:`POST
     ~body ep ~path
+
+let post_response_until_answer ~io ~clock ?extra_headers ~content_type ~body ep
+    ~path =
+  request_raw ~io ~clock ~max_body_bytes:default_max_body_bytes ?extra_headers
+    ~content_type ~method_:`POST ~body ep ~path
+  |> response_of_sent ~accept_not_modified:false ep ~path
 
 let put_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~body ep ~path =
   send_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~method_:`PUT

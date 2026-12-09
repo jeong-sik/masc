@@ -720,7 +720,6 @@ let test_timeout_phase_policy_labels () =
     ; ( Http_client.Stream_idle Http_client.Streaming_thinking
       , "stream_idle:streaming_thinking" )
     ; Http_client.Provider_step, "provider_step"
-    ; Http_client.Cli_stdout_idle, "cli_stdout_idle"
     ; Http_client.Unknown_timeout, "unknown_timeout"
     ]
   in

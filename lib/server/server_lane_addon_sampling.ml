@@ -141,11 +141,8 @@ let native_attempt ~sw ~net ~(runtime : Runtime_instance.t) ~provider (params : 
       | None, None -> provider.temperature);
     system_prompt=(match params.system_prompt with Some prompt -> Some prompt | None -> provider.system_prompt)} in
   let* clock = Eio_context.get_clock () |> Result.map_error (fun detail -> Runtime_unavailable detail) in
-  let body_timeout_s = match runtime.model.turn_timeout_s with
-    | None | Some 0. -> None
-    | Some seconds -> Some seconds in
   let* response = (Llm_provider.Complete.complete ~sw ~net ~clock ~config
-    ~messages:(native_messages params) ~model_identity:Llm_provider.Complete.Reported_model ?body_timeout_s ()).Llm_provider.Completion_outcome.result
+    ~messages:(native_messages params) ~model_identity:Llm_provider.Complete.Reported_model ()).Llm_provider.Completion_outcome.result
     |> Result.map_error (fun error -> Provider_error error) in
   let* content = response_content response in
   let* () = if String.trim response.model = "" then

@@ -183,7 +183,6 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
                         | Http_client.Stream_body
                         | Http_client.Stream_idle _
                         | Http_client.Provider_step
-                        | Http_client.Cli_stdout_idle
                         | Http_client.Unknown_timeout )
                     }
                 | Http_client.AcceptRejected _

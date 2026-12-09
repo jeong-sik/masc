@@ -1161,88 +1161,16 @@ let test_model_without_reasoning_uncontrolled_stays_silent () =
          model.Runtime_schema.reasoning_uncontrolled
      | _ -> fail "exactly one model must parse")
 
-(* [turn-timeout-s] exists because reasoning effort is per model while the only
-   pre-existing bound was per provider (antigravity [timeout-s]) or absent
-   entirely (claude-code, codex-app-server, both fixed at 300s in the adapter).
-   A max-effort binding could therefore not be given more wall clock than a
-   low-effort one sharing its provider. Live evidence, 2026-08-10: keeper
-   delta on a max-effort claude_code binding failed every turn with "timed out
-   after 300.000s" at 5,884 bytes of system+user input.
-
-   The rejection case is the load-bearing one, but only for values that state
-   no intent: a negative or non-finite bound would read as a provider fault
-   rather than a config typo. [0] is not in that set — it declares that no
-   deadline is installed, which is a posture an operator may want and which
-   the sibling case below pins. *)
-let test_model_turn_timeout_parses_as_a_positive_float () =
+let test_model_with_turn_timeout_fails_to_load () =
   let config = "[models.probe]\napi-name = \"probe\"\nturn-timeout-s = 900.0\n" in
   match Runtime_toml.parse_string config with
-  | Error _ -> fail "a model declaring a positive turn-timeout-s must parse"
-  | Ok parsed ->
-    (match parsed.Runtime_schema.models with
-     | [ model ] ->
-       check
-         bool
-         "turn-timeout-s reaches the model spec"
-         true
-         (model.Runtime_schema.turn_timeout_s = Some 900.0)
-     | _ -> fail "exactly one model must parse")
-
-(* [0] is a declaration, not a typo: it says no deadline is installed, so the
-   spawned client decides when its own turn ends. Absent stays distinct from
-   it — absent keeps the adapter default — which is what the sibling case
-   below pins. Negative and non-finite remain rejected, because neither states
-   an intent the adapter can act on. *)
-let test_model_turn_timeout_admits_zero_and_rejects_negative () =
-  let parse value =
-    Runtime_toml.parse_string
-      (Printf.sprintf "[models.probe]\napi-name = \"probe\"\nturn-timeout-s = %s\n" value)
-  in
-  (match parse "0" with
-   | Error _ -> fail "turn-timeout-s = 0 must parse: it declares no deadline"
-   | Ok parsed ->
-     (match parsed.Runtime_schema.models with
-      | [ model ] ->
-        check
-          bool
-          "zero reaches the model spec as a declared value"
-          true
-          (model.Runtime_schema.turn_timeout_s = Some 0.0)
-      | _ -> fail "exactly one model must parse"));
-  (* Control. Without this, removing the validator entirely would also pass. *)
-  match parse "-1.0" with
-  | Ok _ -> fail "a negative turn-timeout-s must be rejected at load"
   | Error errors ->
-    check
-      bool
-      "the rejection names the offending key"
-      true
+    check bool "the unknown model key is named" true
       (List.exists
-         (fun (e : Runtime_toml.parse_error) ->
-            let contains needle =
-              let n = String.length needle in
-              let rec scan i =
-                i + n <= String.length e.path
-                && (String.sub e.path i n = needle || scan (i + 1))
-              in
-              scan 0
-            in
-            contains "turn-timeout-s")
+         (fun (error : Runtime_toml.parse_error) ->
+            String.equal error.path "models.probe.turn-timeout-s")
          errors)
-
-let test_model_without_turn_timeout_leaves_it_unset () =
-  let config = "[models.probe]\napi-name = \"probe\"\n" in
-  match Runtime_toml.parse_string config with
-  | Error _ -> fail "a model without turn-timeout-s must still parse"
-  | Ok parsed ->
-    (match parsed.Runtime_schema.models with
-     | [ model ] ->
-       check
-         bool
-         "an undeclared turn-timeout-s stays None so the caller keeps its bound"
-         true
-         (model.Runtime_schema.turn_timeout_s = None)
-     | _ -> fail "exactly one model must parse")
+  | Ok _ -> fail "a model row with turn-timeout-s must fail to load"
 
 let test_exact_lane_activity_preserves_configuration () =
   let parse lane body = Runtime_toml.parse_string
@@ -8329,14 +8257,8 @@ let () =
             "a model declaring both reasoning controls is refused"
             `Quick test_model_declaring_both_reasoning_controls_is_rejected
         ; test_case
-            "turn-timeout-s parses as a positive float"
-            `Quick test_model_turn_timeout_parses_as_a_positive_float
-        ; test_case
-            "turn-timeout-s admits zero and rejects negative"
-            `Quick test_model_turn_timeout_admits_zero_and_rejects_negative
-        ; test_case
-            "a model without turn-timeout-s leaves it unset"
-            `Quick test_model_without_turn_timeout_leaves_it_unset
+            "a model row with turn-timeout-s fails to load"
+            `Quick test_model_with_turn_timeout_fails_to_load
         ; test_case
             "load allows a lane that mixes checkpoint owners"
             `Quick test_load_allows_a_lane_that_mixes_checkpoint_owners

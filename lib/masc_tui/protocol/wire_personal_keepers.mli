@@ -19,7 +19,6 @@ val conversation_path : string
 val conversation_read_path : keeper_id:string -> ?conversation_id:string -> unit -> string
 val conversation_delete_path : conversation_id:string -> string
 
-val turn_timeout_sec : float
 val delete_timeout_sec : float
 
 (** {1 Client-side Validators Matching Server Contracts} *)

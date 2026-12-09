@@ -1,6 +1,6 @@
 (** Layer 2 of the Runtime TOML parser: the model tables. It reads each
-    model's capabilities, thinking-control format, sampling bounds, reasoning
-    effort and turn timeout. *)
+    model's capabilities, thinking-control format, sampling bounds and
+    reasoning effort. *)
 
 open Runtime_toml_base
 

@@ -156,7 +156,7 @@ let parts = function
   | Silent { after_s } ->
     ( R.Gateway_timeout_504
     , Server_refusal.Code.(Preview_keeper Silent)
-    , Printf.sprintf "The client sent nothing for %.0f seconds." after_s )
+    , Printf.sprintf "The client did not take the turn within %.0f seconds." after_s )
   | Not_started ->
     ( R.Service_unavailable_503
     , Server_refusal.Code.(Preview_keeper Not_started)

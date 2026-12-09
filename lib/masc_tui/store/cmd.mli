@@ -820,9 +820,18 @@ val timeout_sec_for_get : get_request -> float
 (** Exhaustive per-endpoint HTTP timeout budget for {!get_request}. The
     executor gives each GET this budget. *)
 
-val timeout_sec_for_post : post_request -> float
-(** Exhaustive per-endpoint HTTP timeout budget for {!post_request}. The
-    executor gives each POST this budget. *)
+type post_wait =
+  | Within of float
+      (** The executor gives up on the POST after this many seconds. *)
+  | Until_answer
+      (** The server answers when the work the POST started ends, and the
+          executor waits for that answer with no window of its own. *)
+
+val wait_for_post : post_request -> post_wait
+(** Exhaustive per-endpoint wait for {!post_request}. The executor gives each
+    POST this wait. A personal Keeper turn is [Until_answer]: the server
+    bounds only the client's admission, and the turn then ends on the
+    client's answer, its exit or a protocol error. *)
 
 val inspector_image_timeout_sec : float
 (** HTTP timeout ([20.0]s) for {!Fetch_inspector_image}. *)
@@ -832,7 +841,9 @@ val read_of_get : epoch:Epoch.t -> now:Clock.Mono.t -> get_request -> Observed.r
     is [now] plus {!timeout_sec_for_get}. *)
 
 val read_of_post : epoch:Epoch.t -> now:Clock.Mono.t -> post_request -> Observed.read
-(** As {!read_of_get}, for a POST whose answer fills a slot. *)
+(** As {!read_of_get}, for a POST whose answer fills a slot. A POST that waits
+    [Until_answer] keeps its read out until the answer comes or the epoch
+    changes. *)
 
 val read_of_inspector_image : epoch:Epoch.t -> now:Clock.Mono.t -> Observed.read
 (** As {!read_of_get}, for {!Fetch_inspector_image}. *)

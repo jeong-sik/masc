@@ -33,7 +33,8 @@
       read-only permissions with no shell, no tool of MASC, and the client's
       own instructions. Codex keeps no rollout or history of the thread.
 
-    The client may be silent for 120 seconds. One call of an account runs at
+    The client has 120 seconds to take the turn; after that the turn ends on
+    the client's answer, its exit or a protocol error. One call of an account runs at
     a time ({!Runtime_account_call.one_call_of}). The log is asked
     first which Runtime and which account the Keeper is on, and whether it
     gives the turn ({!Runtime_account_access.admit}): a turn the log refuses
@@ -94,7 +95,7 @@ val max_message_bytes : int
       ([key_refused], {!Runtime_claude_code.key_refused}), or the
       conversation of the Keeper began on another account.
     - 429: the subscription has no quota left.
-    - 504: the client was silent for 120 seconds.
+    - 504: the client did not take the turn within 120 seconds.
     - 500, 502 or 503: the client did not start, or ended without an answer;
       the record of the conversation has a row that is not understood, could
       not be read or written, or did not take the answer; or the server

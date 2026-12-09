@@ -83,7 +83,6 @@ let qwen_model =
   ; min_p = None
   ; reasoning_uncontrolled = false
   ; reasoning_effort = None
-  ; turn_timeout_s = None
   ; explicit_context_cache_ttl_s = None
   ; capabilities = None
   ; context_rollover_threshold = None

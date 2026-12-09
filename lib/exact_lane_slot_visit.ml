@@ -113,8 +113,7 @@ let timeout_phase (dispatch : Exact.generation_dispatch_fact) (phase : Http_clie
     , Generation_dispatch_started ) -> Silent Overdue
   | ( (First_token | Wall_clock | Http_operation | Non_streaming_body | Stream_body)
     , No_generation_dispatch ) -> Silent Lost
-  | ( ( Queue | Capacity_backpressure | Stream_idle _ | Provider_step | Cli_stdout_idle
-      | Unknown_timeout )
+  | ( ( Queue | Capacity_backpressure | Stream_idle _ | Provider_step | Unknown_timeout )
     , (No_generation_dispatch | Generation_dispatch_started) ) -> Silent Lost
 
 let http_error
@@ -163,10 +162,10 @@ let codex_info (info : Runtime_codex_app_server.Codex_error_info.t) : 'rejection
 (* A client's overflow is a refusal before generation only when it shows that
    nothing was generated: no tool ran, and for Claude no response came.
 
-   A client's [Timeout] is a deadline that passed: the stream said nothing
-   for that long, or a stdin write, a MASC state callback or an ACP RPC
-   admission step did not finish in time. The error does not say which. It
-   is [Lost], as the idle phases of {!timeout_phase} are. *)
+   A client's [Timeout] is a deadline that passed: an admission step, a
+   stdin write, a MASC state callback, an ACP RPC or a caller's declared
+   deadline did not finish in time. The error does not say which. It is
+   [Lost], as the idle phases of {!timeout_phase} are. *)
 
 let codex (error : Runtime_codex_app_server.error) : 'rejection Outcome.unanswered =
   match error with

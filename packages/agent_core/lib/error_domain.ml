@@ -87,7 +87,6 @@ let is_streaming_timeout_phase = function
   | Http_client.Http_operation
   | Http_client.Non_streaming_body
   | Http_client.Provider_step
-  | Http_client.Cli_stdout_idle
   | Http_client.Unknown_timeout -> false
 ;;
 

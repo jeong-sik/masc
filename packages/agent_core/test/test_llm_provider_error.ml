@@ -785,7 +785,6 @@ let test_local_admission_timeout_by_phase () =
     ; Http_client.Stream_body
     ; Http_client.Stream_idle Http_client.Streaming_answer
     ; Http_client.Provider_step
-    ; Http_client.Cli_stdout_idle
     ; Http_client.Unknown_timeout
     ]
   in

@@ -12,7 +12,6 @@ type timeout_type =
   | Stream_body
   | Stream_idle of Http_client.stream_production
   | Provider_step
-  | Cli_stdout_idle
   | Unknown_timeout
 [@@deriving yojson, show]
 

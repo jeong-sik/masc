@@ -101,7 +101,6 @@ api-name = "gpt-4o"
 max-context = 128000
 tools-support = false
 streaming = false
-turn-timeout-s = 0
 [openai.chat]
 %s|} endpoint declaration
 

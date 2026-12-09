@@ -51,7 +51,6 @@ type timeout_phase =
   | Stream_body
   | Stream_idle of stream_production
   | Provider_step
-  | Cli_stdout_idle
   | Unknown_timeout
 [@@deriving yojson, show]
 
@@ -318,7 +317,6 @@ let timeout_phase_to_label = function
   | Stream_idle state ->
     Printf.sprintf "stream_idle:%s" (stream_production_to_label state)
   | Provider_step -> "provider_step"
-  | Cli_stdout_idle -> "cli_stdout_idle"
   | Unknown_timeout -> "unknown_timeout"
 ;;
 
@@ -688,7 +686,7 @@ let%test "classify_network_exn: Eio.Time.Timeout is Http_operation" =
      timeouts are intercepted before this point, so this stays accurate. *)
   match classify_network_exn Eio.Time.Timeout with
   | Some (TimeoutError { phase = Http_operation; _ }) -> true
-  | Some (TimeoutError { phase = (Queue | (First_token | (Wall_clock | (Capacity_backpressure | (Non_streaming_body | (Stream_body | (Provider_step | (Cli_stdout_idle | (Unknown_timeout | Stream_idle _)))))))));_})
+  | Some (TimeoutError { phase = (Queue | (First_token | (Wall_clock | (Capacity_backpressure | (Non_streaming_body | (Stream_body | (Provider_step | (Unknown_timeout | Stream_idle _))))))));_})
   | Some (HttpError _ | (NetworkError _ | (Connect_failed _ | (AcceptRejected _ | (ProviderTerminal _ | ProviderFailure _)))))
   | None -> false
 ;;
@@ -2609,7 +2607,6 @@ let with_post_stream
                  | Stream_body
                  | Stream_idle _
                  | Provider_step
-                 | Cli_stdout_idle
                  | Unknown_timeout )
              })
       , (Connect_budget | First_event_budget) )

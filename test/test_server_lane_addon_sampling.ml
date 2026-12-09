@@ -92,7 +92,7 @@ default="snapshot.sample"
       Yojson.Safe.Util.(body |> member "temperature" |> to_float)
   | _ -> fail "expected one captured binding request"
 
-let test_actual_http_route_and_durable_sampling ?(primary_reply=`Bad_request) ?(primary_images=true) ?primary_error_bytes ?initial_pressure ?fixed_temperature ?turn_timeout_s ?(omit_temperature=false) ?(diagnostic_write_failure=false) () =
+let test_actual_http_route_and_durable_sampling ?(primary_reply=`Bad_request) ?(primary_images=true) ?primary_error_bytes ?initial_pressure ?fixed_temperature ?(omit_temperature=false) ?(diagnostic_write_failure=false) () =
   Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key None @@ fun () ->
   Eio_main.run @@ fun env ->
@@ -186,19 +186,15 @@ protocol="openai-compatible-http"
 endpoint="http://127.0.0.1:%d/secondary"
 [models.sample]
 api-name="sampling-fixture"
-%s%smax-context=200000
+%smax-context=200000
 tools-support=false
 streaming=false
 [primary.sample]
 is-default=true
 [secondary.sample]
 |} port port (match fixed_temperature with
-    | Some value -> Printf.sprintf "temperature=%g\n" value | None -> "")
-    (match turn_timeout_s with
-     | Some seconds -> Printf.sprintf "turn-timeout-s=%g\n" seconds | None -> ""));
+    | Some value -> Printf.sprintf "temperature=%g\n" value | None -> ""));
   require (Runtime.init_default ~config_path:runtime_path);
-  check (option (float 0.)) "declared liveness window is admitted unchanged" turn_timeout_s
-    (Runtime_inference.resolve_turn_timeout_s ~runtime_id:"primary.sample");
   let runtime id = match Runtime.get_runtime_by_id id with Some value -> value | None -> fail "fixture runtime missing" in
   let primary = runtime "primary.sample" and secondary = runtime "secondary.sample" in
   (match initial_pressure with
@@ -506,10 +502,6 @@ let () = run "Server Lane sampling HTTP composition" ["host boundary",[
     (test_actual_http_route_and_durable_sampling ~primary_reply:`Rate_limit);
   test_case "sampling records hard quota for its next request" `Quick
     (test_actual_http_route_and_durable_sampling ~primary_reply:`Quota);
-  test_case "declared zero liveness reaches providers and retains the answer" `Quick
-    (test_actual_http_route_and_durable_sampling ~turn_timeout_s:0.);
-  test_case "declared positive liveness reaches providers and retains the answer" `Quick
-    (test_actual_http_route_and_durable_sampling ~turn_timeout_s:30.);
   test_case "thinking-only maxTokens falls back and fixed model temperature wins" `Quick
     (test_actual_http_route_and_durable_sampling ~primary_reply:`Thinking ~fixed_temperature:0.75);
   test_case "diagnostic persistence failure still reaches a healthy fallback" `Quick

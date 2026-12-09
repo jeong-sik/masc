@@ -14,14 +14,6 @@ let host_stop_turn_identity ~session_id ~turn_count =
   Printf.sprintf "%s:host-stop:%d" session_id turn_count
 ;;
 
-let bounded_probe_config ~fallback_timeout_s
-  (config : Runtime_claude_code.config)
-  =
-  match config.timeout_s with
-  | Some _ -> config
-  | None -> { config with timeout_s = Some fallback_timeout_s }
-;;
-
 let project_messages ~started_at messages =
   let rendering = Keeper_official_client_context_codec.Session_start { started_at } in
   let rec loop system history = function
@@ -596,7 +588,8 @@ let claude_error_to_core_error ?account = function
   | Runtime_claude_code.Timeout { seconds; _ } ->
     Agent_core.Error.Api
       (Agent_core.Retry.Timeout
-         { message = Printf.sprintf "Claude Code turn timed out after %.3fs" seconds
+         { message =
+             Printf.sprintf "Claude Code did not finish an admission step within %.3fs" seconds
          ; phase = None
          })
   | Runtime_claude_code.Spawn_refused refusal ->
@@ -868,7 +861,6 @@ module For_testing = struct
     | Some callback -> callback event
     | None -> invalid_arg "native observer did not install Claude stream callback"
   ;;
-  let bounded_probe_config = bounded_probe_config
   let host_stop_turn_identity = host_stop_turn_identity
   let recovery_failure_of_client_error = recovery_failure_of_client_error
   let recovery_failure_of_attempt = recovery_failure_of_attempt
@@ -1065,7 +1057,7 @@ let provider_http_failure_status (error : Runtime_claude_code.error) =
   | Unhandled_exception _ | Timeout _ -> None
 ;;
 
-let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~turn_timeout_s ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks ~system_prompt
     ~tools ~loading_plan ~initial_messages ~model_input_projection_for
     ~on_transmitted_model_input ~hooks ~context_injector
@@ -1337,8 +1329,6 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
       ; native = native_posture
       ; system_prompt
       ; admission_timeout_s = config.timeout_s
-      ; timeout_s = Runtime_inference.turn_timeout_s_of_declared
-          ~default:config.timeout_s turn_timeout_s
         (* A keeper turn is a conversation, not a schema contract: nothing
            downstream parses its text against a domain schema. *)
       ; output_schema = None
@@ -1393,9 +1383,6 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
     let process_mgr = (Posix_spawn_process_mgr.foreground_mgr ~clock
       ~grace_seconds:Process_eio.child_exit_grace_seconds) in
     let process_cwd = Eio.Path.(Eio.Stdenv.fs env / base_path) in
-    let probe_config =
-      bounded_probe_config ~fallback_timeout_s:config.timeout_s client_config
-    in
     let* admitted_subscription =
       match
         Runtime_claude_code.probe_subscription
@@ -1403,7 +1390,7 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
           ~clock
           ~cwd:process_cwd
           ~account
-          probe_config
+          client_config
       with
       | Ok subscription -> Ok subscription
       | Error error -> Error (admission_probe_error_to_core_error ~account error)
@@ -2085,7 +2072,7 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
       Error final_error
 ;;
 
-let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~turn_timeout_s ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks ~system_prompt
+let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks ~system_prompt
     ~tools ?(loading_plan = Keeper_official_client_host.All_on_demand) ~initial_messages ~model_input_projection
     ~on_transmitted_model_input ~hooks ~context_injector
     ~context
@@ -2196,7 +2183,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
               capacity_bytes)
         ~attempt:(fun ~capacity:capacity_bytes ->
           run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_failed_execution ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation
-            ~configured_reasoning_effort ~turn_timeout_s
+            ~configured_reasoning_effort
           ~required_native_posture
             ~runtime_id
             ~autocompact_window

@@ -426,6 +426,22 @@ let classify_official_client_turn ~model_facing_name ~seen ~elapsed_s ~text
   | invoked -> Other_tool_invoked { requested = model_facing_name; invoked; elapsed_s }
 ;;
 
+(* A probe is an operator's question, and an answer that never comes is no
+   answer (#28288). A Keeper turn on these clients has no window after
+   admission, so the probe bounds its own call as the caller that cancels it.
+   A probe turn is one short exchange with one declared tool, so the whole call
+   gets the runtime's admission bound. *)
+let within_probe_bound ~clock ~bound_s run =
+  match Eio.Time.with_timeout clock bound_s (fun () -> Ok (run ())) with
+  | Ok outcome -> outcome
+  | Error `Timeout ->
+    Ok
+      (Provider_rejected
+         { detail =
+             Printf.sprintf "the client gave no answer within the probe's %.0f s" bound_s
+         })
+;;
+
 let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
     ~tool ~prompt () =
   match probe_surface ~tool with
@@ -454,7 +470,7 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
           let seen = ref [] in
           let dynamic_tools = [ recording_dynamic_tool ~schema ~seen ] in
           let started = now () in
-          (match rt.Runtime_instance.execution with
+          match rt.Runtime_instance.execution with
            | Runtime_execution.Agent_core _ ->
              Error
                (Not_official_client_lane
@@ -464,10 +480,11 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                (Tools_only_via_mcp_bridge
                   (Runtime_execution.label rt.Runtime_instance.execution))
            | Runtime_execution.Claude_code exec ->
-             (* Built from the same fields the keeper path builds it from, and
-                the deadline resolved by the same function, so the probe
-                measures the runtime a real turn would get rather than a
-                lenient stand-in. Only [system_prompt] differs, and since
+             (* Built from the same fields the keeper path builds it from, so
+                the probe measures the runtime a real turn would get rather
+                than a lenient stand-in. The call is bounded
+                ([within_probe_bound]), which a keeper turn is not after
+                admission. Otherwise only [system_prompt] differs, and since
                 #33072 it differs by more than the keeper's text being absent:
                 [None] omits [--system-prompt], so the probe's own prompt sits
                 behind Claude Code's built-in one rather than being the whole
@@ -483,7 +500,8 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
 
                 A probe is a call of the operator, so the
                 CLI starts only where the access allows one (plan D2-5). *)
-             (match
+             within_probe_bound ~clock ~bound_s:exec.timeout_s (fun () ->
+              match
                 Runtime_account_access.authorize Runtime_account_access.Operator_call
                   exec.account_home
               with
@@ -497,7 +515,6 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                ; native = Runtime_native_tools.claude_code_default
                ; system_prompt = None
                ; admission_timeout_s = exec.timeout_s
-               ; timeout_s = Runtime_inference.turn_timeout_s_of_declared ~default:exec.timeout_s rt.model.turn_timeout_s
 
     (* A capability probe asks what the client can do; it has no domain schema
        to hold an answer to. *)
@@ -539,7 +556,8 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
            | Runtime_execution.Codex_app_server exec ->
              (* A probe is a call of the operator, so the
                 app-server starts only where the access allows one (plan D2-6). *)
-             (match
+             within_probe_bound ~clock ~bound_s:exec.timeout_s (fun () ->
+              match
                 Runtime_account_access.authorize Runtime_account_access.Operator_call
                   exec.account_home
               with
@@ -554,7 +572,6 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                ; native = Runtime_native_tools.codex_default
                ; developer_instructions = None
                ; admission_timeout_s = exec.timeout_s
-               ; timeout_s = Runtime_inference.turn_timeout_s_of_declared ~default:exec.timeout_s rt.model.turn_timeout_s
 
     (* A probe asks whether the client answers at all; it has no domain schema
        to hold the answer to. *)
@@ -590,6 +607,6 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                      ~seen
                      ~elapsed_s:(now () -. started)
                      ~text:(Some turn.text)
-                     ~dynamic_tool_calls:turn.dynamic_tool_calls))))))
+                     ~dynamic_tool_calls:turn.dynamic_tool_calls)))))
 ;;
 

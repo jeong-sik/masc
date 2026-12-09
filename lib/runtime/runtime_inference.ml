@@ -20,19 +20,6 @@ let resolve_temperature ~runtime_id ~fallback =
 let resolve_reasoning_effort ~runtime_id =
   Runtime.reasoning_effort_of_runtime_id runtime_id
 
-let resolve_turn_timeout_s ~runtime_id = Runtime.turn_timeout_s_of_runtime_id runtime_id
-
-(* One spelling for the turn-timeout rule every official-client boundary
-   shares. Absent leaves the caller's default standing; a non-positive
-   declaration removes the bound — the deadline exists to notice a client
-   that has gone silent, not to cap how long legitimate work may take, so a
-   deployment is allowed to say the client decides. *)
-let turn_timeout_s_of_declared ~default = function
-  | None -> Some default
-  | Some seconds when seconds <= 0.0 -> None
-  | Some seconds -> Some seconds
-;;
-
 (* masc#24067 / agent-core boundary: MASC must not synthesize a request [max_tokens]
    value. The former resolver invented one from either a model capability
    ceiling or a flat fallback. Callers now carry explicit intent as [int

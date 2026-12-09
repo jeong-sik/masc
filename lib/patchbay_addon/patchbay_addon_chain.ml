@@ -1082,13 +1082,11 @@ let validate_and_layout_chain ~preset_slug_str ~title ~summary ~mounted ~cables 
      : workflow_chain_template)
 
 let build_observation_delivery_chain
-    ~schedule_id
     ~addon_run_id
     ~addon_installation_id
     ~output_id
     ~group_id
   =
-  let* () = require_non_blank ~field:"schedule_id" schedule_id in
   let* () = require_addon_segment ~field:"addon_run_id" addon_run_id in
   let* () =
     require_addon_segment ~field:"addon_installation_id" addon_installation_id
@@ -1100,7 +1098,6 @@ let build_observation_delivery_chain
     else Ok ()
   in
   let* group_slug = FC.validate_slug group_id in
-  let sched_mod = FC.Mod_schedule schedule_id in
   let addon_mod =
     FC.Mod_addon
       { run_id = addon_run_id; installation_id = addon_installation_id }
@@ -1108,11 +1105,6 @@ let build_observation_delivery_chain
   let group_mod = FC.Mod_group group_slug in
   let cables : BL.cable_edge list =
     [ BL.
-        { id = "schedule-to-addon-refresh"
-        ; from_jack = FC.{ owner = sched_mod; port = Out_schedule_tick }
-        ; to_jack = FC.{ target = addon_mod; port = In_addon_refresh }
-        }
-    ; BL.
         { id = "addon-output-to-group"
         ; from_jack = FC.{ owner = addon_mod; port = Out_addon_output output_id }
         ; to_jack = FC.{ target = group_mod; port = In_group_dispatch_one }
@@ -1121,11 +1113,11 @@ let build_observation_delivery_chain
   in
   validate_and_layout_chain
     ~preset_slug_str:"chain-observation-delivery"
-    ~title:"정기 관측 → 산출물 수집 → 담당 그룹 전달"
+    ~title:"Add-on 산출물 → 담당 그룹 전달"
     ~summary:
-      "정기 일정이 울리면 Add-on이 최신 상태를 관측하고, 새 산출물이 커밋되면 \
-       쉬고 있는 담당 그룹의 구성원 1명에게 자동으로 전달하는 3단 연쇄 체인입니다."
-    ~mounted:[ sched_mod; addon_mod; group_mod ]
+      "Add-on이 새 산출물을 커밋하면 쉬고 있는 담당 그룹의 구성원 1명에게 \
+       자동으로 전달하는 2단 연쇄 체인입니다."
+    ~mounted:[ addon_mod; group_mod ]
     ~cables
 
 let build_verification_deliberation_chain

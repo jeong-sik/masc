@@ -836,20 +836,31 @@ let assert_no_synth_jargon text =
 let test_workflow_chain_templates () =
   let (obs_tpl : AC.workflow_chain_template) =
     expect_ok
-      "3-stage observation chain"
+      "2-stage observation chain"
       (AC.build_observation_delivery_chain
-         ~schedule_id:"hourly-check"
          ~addon_run_id:"candle-appraiser"
          ~addon_installation_id:"main"
          ~output_id:"summary"
          ~group_id:"reviewers")
   in
   Alcotest.(check bool)
-    "3-stage does not require operator_authority"
+    "2-stage does not require operator_authority"
     false
     obs_tpl.AC.requires_operator_authority;
-  Alcotest.(check int) "3 bays" 3 (List.length obs_tpl.AC.layout.BL.bays);
-  Alcotest.(check int) "2 cables" 2 (List.length obs_tpl.AC.layout.BL.cables);
+  Alcotest.(check int) "2 bays" 2 (List.length obs_tpl.AC.layout.BL.bays);
+  Alcotest.(check (list (pair string string)))
+    "one cable, from the Add-on's output to the group"
+    [ ( "addon:candle-appraiser/main.out.summary"
+      , "group:reviewers.in.dispatch_one" )
+    ]
+    (List.map
+       (fun (c : BL.cable_edge) ->
+          FC.out_jack_to_string c.from_jack, FC.in_jack_to_string c.to_jack)
+       obs_tpl.AC.cables);
+  Alcotest.(check (list string))
+    "the Add-on stands first and the group after it"
+    [ "addon:candle-appraiser/main"; "group:reviewers" ]
+    (List.map FC.module_addr_to_string obs_tpl.AC.mounted);
   assert_no_synth_jargon (obs_tpl.AC.title ^ " " ^ obs_tpl.AC.summary);
   List.iter
     (fun (rc : BL.routed_cable) ->
@@ -886,11 +897,23 @@ let test_workflow_chain_templates () =
     (expect_error
        "invalid group slug rejected"
        (AC.build_observation_delivery_chain
-          ~schedule_id:"hourly-check"
           ~addon_run_id:"candle-appraiser"
           ~addon_installation_id:"main"
           ~output_id:"summary"
-          ~group_id:"BAD_SLUG"))
+          ~group_id:"BAD_SLUG"));
+  (* An Add-on's output wired straight back into the same Add-on fires with no
+     Keeper turn in between, so the cycle check refuses it. *)
+  let appraiser =
+    FC.Mod_addon { run_id = "candle-appraiser"; installation_id = "main" }
+  in
+  (match
+     FC.validate_turnless_cycles
+       [ FC.{ patch_id = "self-refresh"; edges = [ appraiser, appraiser ] } ]
+   with
+   | Error (_ :: _) -> ()
+   | Error [] -> Alcotest.fail "a refused cycle names no cycle"
+   | Ok () ->
+     Alcotest.fail "an Add-on wired back to itself with one cable was accepted")
 
 (* --- 6. Patchbay_addon_driver: one dispatch through the ledger --- *)
 

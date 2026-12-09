@@ -441,10 +441,10 @@ cursor:
 지우는 순서:
 
 - `connector:*`·`domain:candle`·`domain:artifacts`·`Tpl_connector` 는 P 스택의 잭 삭제 층에서 지운다.
-- `schedule:` 는 그 뒤에 지운다. Add-on 사슬 `build_observation_delivery_chain`(`lib/patchbay_addon/patchbay_addon_chain.ml:1084`)이 `schedule:<id>.out.tick` 에서 케이블을 시작하기 때문이다.
-  - 이 잭을 내는 곳이 없어서 사슬은 울리지 않는다. 지금은 시험만 이 함수를 부른다.
-  - 무엇으로 사슬을 시작할지는 Add-on 담당 세션이 정한다. 예: `#57955` 의 Add-on `out.<output_id>`.
-  - `schedule:` 와 `Tpl_schedule` 은 그 변경 뒤에 지운다.
+- `schedule:` 는 그 뒤에 지운다. Add-on 사슬 `build_observation_delivery_chain`(`lib/patchbay_addon/patchbay_addon_chain.ml`)은 `schedule:<id>.out.tick` 에서 시작했는데, 그 잭을 내는 곳이 없어서 울리지 않았다.
+  - 이제 사슬은 Add-on 이 산출물을 커밋할 때 울리는 `addon:<run>/<inst>.out.<output_id>`(`#57955`)에서 시작한다. `lib/patchbay_addon/` 에는 `schedule:` 를 쓰는 곳이 없다.
+  - 두 사슬 함수는 아직 시험만 부른다. 서버 템플릿(§7.9)이 들어오면 내용을 템플릿 TOML 로 옮기고 함수를 지운다.
+  - `schedule:` 와 `Tpl_schedule` 은 이제 지울 수 있다.
 - 생성자 삭제는 `main` 의 `Patchbay_first_class.module_addr`(`lib/patchbay_stage/patchbay_first_class.ml:136-150`, 14개 생성자)를 hard cut 한다. task-4486 1층이 이 타입을 그대로 쓴다. 그래서 생성자 삭제는 그 층이 병합된 뒤 그 위로 rebase 해서 넣는다.
 
 ### 7.5 진척
@@ -558,7 +558,7 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
   - 도구 `succeeded` 가 그 도구를 부른 Keeper 를 다시 깨우는 고리.
   - 같은 Keeper 의 `turn_closed` 를 두 갈래로 받는 Join 이 풀려 그 Keeper 를 깨우는 고리. Join 은 도착을 `(patch, utility, subject)` 로 묶는다. 그래서 `turn_closed`(subject 는 Keeper 이름)와 도구 사건(subject 는 도구 이름)은 한 Join 에서 만나지 않는다.
   - 진척이 없으면 한 바퀴 뒤 막히고 `out.stalled` 는 한 번만 울린다. 사건보다 먼저 진척을 남기면 계속 돈다.
-- 잭 삭제 층은 task-4486 1층 위로 rebase 해서 넣는다. `schedule:` 삭제는 Add-on 사슬을 바꾼 뒤다(§7.4).
+- 잭 삭제 층은 task-4486 1층 위로 rebase 해서 넣는다. Add-on 사슬은 `schedule:` 를 쓰지 않게 바뀌었다(§7.4).
 
 ### 7.13 남는 것
 

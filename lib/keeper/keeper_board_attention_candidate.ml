@@ -973,7 +973,7 @@ let mark_consumed ~base_path candidate judgment delivery =
         (match
            Keeper_board_attention_laws.candidate_decide
              (candidate_kind_of_status current.status)
-             Keeper_board_attention_laws.CA_Mark_consumed same same_delivery
+             Keeper_board_attention_laws.CA_Consume_judged same same_delivery
          with
         | Keeper_board_attention_laws.CD_Write -> (
             match current.status with
@@ -1141,7 +1141,7 @@ let mark_failure_consumed ~base_path (candidate : candidate) failure delivery =
         (match
            Keeper_board_attention_laws.candidate_decide
              (candidate_kind_of_status current.status)
-             Keeper_board_attention_laws.CA_Mark_failure_consumed
+             Keeper_board_attention_laws.CA_Consume_failed
              same_failure same_delivery
          with
         | Keeper_board_attention_laws.CD_Write -> (

@@ -488,6 +488,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "dashboard.shell_prewarm_inner_timeout_sec", "30.1234567"
         ; "dashboard.shell_prewarm_outer_timeout_sec", "35.1234567"
         ; "maintenance.pulse_interval_sec", "60.1234567"
+        ; "maintenance.repo_sync_interval_sec", "300.1234567"
         ; "operator.cache_ttl_sec", "30.1234567"
         ; "operator.cache_stale_grace_factor", "3.1234567"
         ; "host_pressure.fd_poll_interval_sec", "1.1234567"
@@ -568,6 +569,8 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ());
       exact "maintenance pulse interval" 60.1234567
         (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ());
+      exact "repository sync interval" 300.1234567
+        (Env_config_runtime_services.Timeouts.repo_sync_interval_sec ());
       exact "operator snapshot TTL" 30.1234567
         (Env_config_runtime_services.Operator.cache_ttl_sec ());
       exact "operator stale grace factor" 3.1234567

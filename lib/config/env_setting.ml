@@ -142,7 +142,6 @@ module Float_knob = struct
     | Sse_reconnect_min_interval_s
     | Sse_connect_window_s
     | Full_health_refresh_timeout_sec
-    | Repo_sync_interval_sec
   [@@deriving enumerate]
 
   let spec = function
@@ -163,12 +162,6 @@ module Float_knob = struct
       , 20.0
       , "runtime"
       , "Timeout for a /health?full=1 cache refresh; floored at 1s" )
-    | Repo_sync_interval_sec ->
-      ( "MASC_REPO_SYNC_INTERVAL_SEC"
-      , 300.0
-      , "runtime"
-      , "Repository auto-sync interval in seconds; a non-positive value keeps \
-         the default" )
   ;;
 
   let env_name t = let n, _, _, _ = spec t in n

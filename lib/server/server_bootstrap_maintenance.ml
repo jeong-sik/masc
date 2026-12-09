@@ -1084,9 +1084,6 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
     ~sw
     ~on_error:(log_server_fiber_crash "repo_sync")
     (fun () ->
-    let repo_sync_interval_sec =
-      Env_config_runtime.InternalTimers.repo_sync_interval_sec
-    in
     let sync_once () =
       try
         let now = Int64.of_float (Eio.Time.now clock) in
@@ -1124,7 +1121,10 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
       | exn -> Log.Server.error "repo_sync: iteration failed: %s" (Printexc.to_string exn)
     in
     let rec sync_loop () =
-      (try Eio.Time.sleep clock repo_sync_interval_sec with
+      (* Read before each wait, outside the [try]: a reader that raised there
+         would read as a failed sleep and sync again at once, every time. *)
+      let interval = Env_config_runtime_services.Timeouts.repo_sync_interval_sec () in
+      (try Eio.Time.sleep clock interval with
        | Eio.Cancel.Cancelled _ as e -> raise e
        | exn -> Log.Server.error "repo_sync: sleep failed: %s" (Printexc.to_string exn));
       sync_once ();

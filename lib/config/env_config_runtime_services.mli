@@ -47,6 +47,16 @@ module Timeouts : sig
       orphan-observation and channel-dedup consumers, and bounds
       completion-authority retry delay. *)
 
+  val repo_sync_interval_env : string
+  val repo_sync_interval_toml_key : string
+  val repo_sync_interval_min_sec : float
+
+  val repo_sync_interval_sec : unit -> float
+  (** [maintenance.repo_sync_interval_sec], at least
+      [repo_sync_interval_min_sec]: seconds the server waits between two
+      passes over the repositories with [auto_sync] on. A pass syncs only the
+      repositories whose own [sync_interval] has passed. *)
+
 end
 
 (** {1 Schedule runner} *)

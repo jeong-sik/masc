@@ -338,7 +338,6 @@ module InternalTimers : sig
   val label_quiet_threshold_sec : float
   val label_stuck_threshold_sec : float
   val sse_buffer_ttl_sec : float
-  val repo_sync_interval_sec : float
 end
 
 (** {1 Lane add-on process control} *)

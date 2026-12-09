@@ -1,6 +1,11 @@
+type refusal =
+  | Invalid_file_name of { file : string; detail : string }
+  | Unreadable of { template_id : string; detail : string }
+  | Unparsable of { template_id : string; error : Patchbay_toml.parse_error }
+
 type scan_result = {
   templates : Patchbay_toml.patch_doc list;
-  refused : Patchbay_toml.refused_patch list;
+  refused : refusal list;
 }
 
 let toml_suffix = ".toml"
@@ -14,16 +19,9 @@ let template_file_name rel =
       Some (String.sub rel (slash + 1) (String.length rel - slash - 1))
   | Some _ | None -> None
 
-let read_template ~read (rel, name) :
-    (Patchbay_toml.patch_doc, Patchbay_toml.refused_patch) result =
-  let refuse_name detail =
-    Error
-      {
-        Patchbay_toml.id_or_file = rel;
-        reason = Patchbay_toml.Refused_invalid_filename;
-        detail;
-      }
-  in
+let read_template ~read (rel, name) : (Patchbay_toml.patch_doc, refusal) result
+    =
+  let refuse_name detail = Error (Invalid_file_name { file = rel; detail }) in
   if not (Filename.check_suffix name toml_suffix) then
     refuse_name "a patch template is a .toml file"
   else
@@ -31,25 +29,19 @@ let read_template ~read (rel, name) :
       Patchbay_toml.validate_patch_id (Filename.chop_suffix name toml_suffix)
     with
     | Error detail -> refuse_name detail
-    | Ok id -> (
+    | Ok template_id -> (
         match read rel with
         | None ->
             Error
-              {
-                Patchbay_toml.id_or_file = id;
-                reason = Patchbay_toml.Refused_io_error;
-                detail = Printf.sprintf "config/%s is not in this build" rel;
-              }
+              (Unreadable
+                 {
+                   template_id;
+                   detail = Printf.sprintf "config/%s is not in this build" rel;
+                 })
         | Some content -> (
-            match Patchbay_toml.parse_toml ~id content with
+            match Patchbay_toml.parse_toml ~id:template_id content with
             | Ok doc -> Ok doc
-            | Error err ->
-                Error
-                  {
-                    Patchbay_toml.id_or_file = id;
-                    reason = Patchbay_toml.refused_reason_of_parse_error err;
-                    detail = Patchbay_toml.parse_error_to_string err;
-                  }))
+            | Error error -> Error (Unparsable { template_id; error })))
 
 let scan ~files ~read =
   let templates, refused =

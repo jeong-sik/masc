@@ -14,10 +14,31 @@ module Patchbay_templates = Masc.Patchbay_templates
 
 let shipped = Patchbay_templates.shipped ()
 
-let refusal_to_string (r : Patchbay_toml.refused_patch) =
+let refusal_to_string : Patchbay_templates.refusal -> string = function
+  | Patchbay_templates.Invalid_file_name { file; detail } ->
+      Printf.sprintf "file %s: %s" file detail
+  | Patchbay_templates.Unreadable { template_id; detail } ->
+      Printf.sprintf "template %s: %s" template_id detail
+  | Patchbay_templates.Unparsable { template_id; error } ->
+      Printf.sprintf "template %s: %s" template_id
+        (Patchbay_toml.parse_error_to_string error)
+
+let saved_refusal_to_string (r : Patchbay_toml.refused_patch) =
   Printf.sprintf "%s (%s): %s" r.id_or_file
     (Patchbay_toml.refused_reason_to_string r.reason)
     r.detail
+
+(* A refusal names a file by its path and a template by its id. *)
+let refusal_key : Patchbay_templates.refusal -> string = function
+  | Patchbay_templates.Invalid_file_name { file; detail = _ } ->
+      "file " ^ file
+  | Patchbay_templates.Unreadable { template_id; detail = _ } ->
+      "unreadable " ^ template_id
+  | Patchbay_templates.Unparsable { template_id; error } ->
+      Printf.sprintf "%s %s"
+        (Patchbay_toml.refused_reason_to_string
+           (Patchbay_toml.refused_reason_of_parse_error error))
+        template_id
 
 let rec rm_rf path =
   match Unix.lstat path with
@@ -58,7 +79,7 @@ let test_every_template_saves_as_a_patch () =
           List.iter
             (fun r ->
               Alcotest.failf "saved %s is refused: %s" template.id
-                (refusal_to_string r))
+                (saved_refusal_to_string r))
             scan.refused_patches;
           if scan.active_patches <> [ template ] then
             Alcotest.failf "%s reads back as:\n%s" template.id
@@ -127,19 +148,16 @@ let test_scan_reports_what_it_cannot_offer () =
   Alcotest.(check (list string))
     "offered" [ "ok" ]
     (List.map (fun (d : Patchbay_toml.patch_doc) -> d.id) scan.templates);
-  Alcotest.(check (list (pair string string)))
+  Alcotest.(check (list string))
     "refused"
     [
-      ("patch-templates/Bad_Name.toml", "invalid_filename");
-      ("broken", "invalid_toml");
-      ("gone", "io_error");
-      ("patch-templates/nested/deep.toml", "invalid_filename");
-      ("patch-templates/notes.md", "invalid_filename");
+      "file patch-templates/Bad_Name.toml";
+      "invalid_toml broken";
+      "unreadable gone";
+      "file patch-templates/nested/deep.toml";
+      "file patch-templates/notes.md";
     ]
-    (List.map
-       (fun (r : Patchbay_toml.refused_patch) ->
-         (r.id_or_file, Patchbay_toml.refused_reason_to_string r.reason))
-       scan.refused);
+    (List.map refusal_key scan.refused);
   let in_folder =
     List.filter
       (String.starts_with ~prefix:(Common.patch_templates_dirname ^ "/"))

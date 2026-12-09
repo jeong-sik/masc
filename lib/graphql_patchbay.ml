@@ -1115,6 +1115,35 @@ let project_template (doc : Patchbay_toml.patch_doc) : template_view =
         ~state_index:(index_engine_state state) doc;
   }
 
+(* A refused template on the wire takes the reason a saved patch would get.
+   [idOrFile] is the file path when the name gives no template id, and the
+   template id otherwise, as for a refused saved patch. *)
+let refused_file_of_template : Patchbay_templates.refusal -> refused_file_view =
+  function
+  | Patchbay_templates.Invalid_file_name { file; detail } ->
+      {
+        id_or_file = file;
+        reason =
+          Patchbay_toml.refused_reason_to_string
+            Patchbay_toml.Refused_invalid_filename;
+        detail;
+      }
+  | Patchbay_templates.Unreadable { template_id; detail } ->
+      {
+        id_or_file = template_id;
+        reason =
+          Patchbay_toml.refused_reason_to_string Patchbay_toml.Refused_io_error;
+        detail;
+      }
+  | Patchbay_templates.Unparsable { template_id; error } ->
+      {
+        id_or_file = template_id;
+        reason =
+          Patchbay_toml.refused_reason_to_string
+            (Patchbay_toml.refused_reason_of_parse_error error);
+        detail = Patchbay_toml.parse_error_to_string error;
+      }
+
 (* The templates this binary ships, projected once at module init from the
    constant embedded tree, so concurrent OCaml 5 domains never race
    [Stdlib.Lazy.force]. Their refusals name embedded files, not host paths, so
@@ -1122,7 +1151,7 @@ let project_template (doc : Patchbay_toml.patch_doc) : template_view =
 let shipped_template_views, shipped_template_refusals =
   let shipped = Patchbay_templates.shipped () in
   ( List.map project_template shipped.templates,
-    List.map refused_file_of_patch shipped.refused )
+    List.map refused_file_of_template shipped.refused )
 
 let category_of_module_tag = function
   | Tool_dispatch.Mod_plan -> Toolcat_plan

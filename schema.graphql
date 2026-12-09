@@ -1076,6 +1076,13 @@ type PatchbayPlacedModule {
   slotIndex: Int!
 }
 
+union PatchbayProgressFailure = PatchbayProgressNotCounted | PatchbayTaskProgressNotDropped
+
+type PatchbayProgressNotCounted {
+  keeperName: String!
+  detail: String!
+}
+
 type PatchbayRackLayout {
   bays: [PatchbayStageBay!]!
   cables: [PatchbayRoutedCable!]!
@@ -1109,6 +1116,7 @@ type PatchbaySnapshot {
   outJacks: [PatchbayOutJack!]!
   goalThroughput: PatchbayGoalThroughput!
   state: PatchbayStateRead!
+  progressFailures: [PatchbayProgressFailure!]!
   configuredKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
 }
@@ -1142,6 +1150,11 @@ type PatchbayStateUnreadable {
 type PatchbaySwitchBranch {
   branch: String!
   whenFilter: String!
+}
+
+type PatchbayTaskProgressNotDropped {
+  taskId: String!
+  detail: String!
 }
 
 type PatchbayTemplate {

@@ -392,6 +392,7 @@ type snapshot_view = {
   out_jacks : out_jack_view list;
   goal_throughput : goal_throughput_view;
   state_load : patchbay_state_load;
+  progress_failures : (Patchbay_runtime.progress_failure * string) list;
   configured_keeper_names : string list;
   ai_cover_available : bool;
 }
@@ -590,7 +591,7 @@ let read_regular_file path =
             if is_enoent_path path then File_absent else File_read_error msg)
 
 let state_file_path ~config_root =
-  Filename.concat config_root "patchbay-state.json"
+  Filename.concat config_root Patchbay_engine.state_file_name
 
 let load_engine_state ~config_root :
     Patchbay_engine.state * patchbay_state_load =
@@ -601,7 +602,7 @@ let load_engine_state ~config_root :
       (Patchbay_engine.empty_state, Patchbay_state_unreadable detail)
   | File_contents content -> (
       match
-        Safe_ops.parse_json_safe ~context:"patchbay-state.json" content
+        Safe_ops.parse_json_safe ~context:Patchbay_engine.state_file_name content
       with
       | Error detail ->
           (Patchbay_engine.empty_state, Patchbay_state_malformed detail)
@@ -613,15 +614,20 @@ let load_engine_state ~config_root :
 
 type state_index = {
   joins_by_utility : (string * string list) list PairMap.t;
-  subjects_by_cable : string list PairMap.t;
+  (* Each (subject, sender) a cable holds a value for. *)
+  slots_by_cable : (string * string option) list PairMap.t;
   total_digest_count : int;
 }
+
+let compare_slot (subject_a, actor_a) (subject_b, actor_b) =
+  let c = String.compare subject_a subject_b in
+  if c <> 0 then c else Option.compare String.compare actor_a actor_b
 
 let index_engine_state (state : Patchbay_engine.state) : state_index =
   let empty =
     {
       joins_by_utility = PairMap.empty;
-      subjects_by_cable = PairMap.empty;
+      slots_by_cable = PairMap.empty;
       total_digest_count = 0;
     }
   in
@@ -685,7 +691,7 @@ let index_engine_state (state : Patchbay_engine.state) : state_index =
         | Some items -> items
         | None -> []
       in
-      let subjects_by_cable, total_digest_count =
+      let slots_by_cable, total_digest_count =
         List.fold_left
           (fun (acc, count) item ->
             match json_assoc_opt item with
@@ -698,11 +704,16 @@ let index_engine_state (state : Patchbay_engine.state) : state_index =
                       json_string_opt )
                 with
                 | Some patch_id, Some cable_id, Some subject_key ->
+                    let slot =
+                      ( subject_key,
+                        Option.bind (json_field "actor" fields) json_string_opt
+                      )
+                    in
                     let next =
                       PairMap.update (patch_id, cable_id)
                         (function
-                          | None -> Some [ subject_key ]
-                          | Some prev -> Some (subject_key :: prev))
+                          | None -> Some [ slot ]
+                          | Some prev -> Some (slot :: prev))
                         acc
                     in
                     (next, count + 1)
@@ -716,10 +727,10 @@ let index_engine_state (state : Patchbay_engine.state) : state_index =
                     (acc, count)))
           (PairMap.empty, 0) digest_items
       in
-      let subjects_by_cable =
-        PairMap.map (List.sort_uniq String.compare) subjects_by_cable
+      let slots_by_cable =
+        PairMap.map (List.sort_uniq compare_slot) slots_by_cable
       in
-      { joins_by_utility; subjects_by_cable; total_digest_count }
+      { joins_by_utility; slots_by_cable; total_digest_count }
 
 type patch_read_error =
   | Patch_io_error of string
@@ -765,18 +776,23 @@ let keeper_member_status ~base_path keeper_name : member_status =
           if Atomic.get entry.waiting_for_inference then Member_busy
           else Member_idle)
 
+(* An item names the first cable that queued it. Cables that joined it later
+   are not shown. *)
 let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
     inbox_item_view =
+  let first, _ = item.sources in
   {
-    item_id = item.item_id;
+    item_id =
+      Patchbay_engine.inbox_item_id ~group_id:item.group_id
+        ~event_id:item.envelope.event_id;
     event_id = item.envelope.event_id;
     source = Patchbay_first_class.module_addr_to_string item.envelope.source;
     subject_key = item.envelope.subject_key;
     fact = Patchbay_signal.trigger_fact_to_string item.envelope.fact;
     wake = wake_mode_of item.wake;
     exclude_actor = item.exclude_actor;
-    cable_id = item.cable_id;
-    inbox_patch_id = item.patch_id;
+    cable_id = first.cable_id;
+    inbox_patch_id = first.patch_id;
   }
 
 (* An offered jack is one a saved cable may name: each is built and checked by
@@ -867,14 +883,14 @@ let project_group ~base_path ~state ~member_names
 
 let last_digest_for_cable ~state ~(state_index : state_index) ~patch_id
     cable_id =
-  match PairMap.find_opt (patch_id, cable_id) state_index.subjects_by_cable with
+  match PairMap.find_opt (patch_id, cable_id) state_index.slots_by_cable with
   | None -> None
-  | Some subjects -> (
-      match List.rev subjects with
+  | Some slots -> (
+      match List.rev slots with
       | [] -> None
-      | subject_key :: _ ->
+      | (subject_key, actor) :: _ ->
           Patchbay_engine.last_sample_hold_digest state ~patch_id ~cable_id
-            ~subject_key)
+            ~subject_key ~actor)
 
 (* Where each card of a patch stands and how each cable runs between cards.
    The layout engine places every cable end, so a cable whose end has no card
@@ -1823,6 +1839,11 @@ let load_snapshot ~(config : Workspace_utils.config)
        | Patchbay_state_malformed detail ->
            Patchbay_state_malformed
              (sanitize_host_paths ~base_path ~config_root ~access detail));
+    progress_failures =
+      List.map
+        (fun (failure, detail) ->
+          (failure, sanitize_host_paths ~base_path ~config_root ~access detail))
+        (Patchbay_runtime.progress_failures ~config_root);
     configured_keeper_names = configured_keepers;
     ai_cover_available =
       is_operator_access access
@@ -3280,6 +3301,54 @@ let make_fields (type ctx)
     | Patchbay_state_malformed detail ->
         patchbay_state_as_malformed detail
   in
+  let patchbay_progress_failure_typ :
+      (ctx, [ `PatchbayProgressFailure ]) Schema.abstract_typ =
+    Schema.union "PatchbayProgressFailure"
+  in
+  let patchbay_progress_not_counted_typ =
+    Schema.obj "PatchbayProgressNotCounted"
+      ~fields:
+        [ Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((keeper_name : string), (_ : string)) ->
+              keeper_name)
+        ; Schema.field "detail"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((_ : string), (detail : string)) -> detail)
+        ]
+  in
+  let patchbay_progress_as_not_counted =
+    Schema.add_type patchbay_progress_failure_typ
+      patchbay_progress_not_counted_typ
+  in
+  let patchbay_task_progress_not_dropped_typ =
+    Schema.obj "PatchbayTaskProgressNotDropped"
+      ~fields:
+        [ Schema.field "taskId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((task_id : string), (_ : string)) -> task_id)
+        ; Schema.field "detail"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((_ : string), (detail : string)) -> detail)
+        ]
+  in
+  let patchbay_progress_as_not_dropped =
+    Schema.add_type patchbay_progress_failure_typ
+      patchbay_task_progress_not_dropped_typ
+  in
+  let patchbay_progress_failure_of ((failure, detail) :
+                                      Patchbay_runtime.progress_failure
+                                      * string) =
+    match failure with
+    | Patchbay_runtime.Not_counted keeper_name ->
+        patchbay_progress_as_not_counted (keeper_name, detail)
+    | Patchbay_runtime.Not_forgotten task_id ->
+        patchbay_progress_as_not_dropped (task_id, detail)
+  in
   let snapshot_typ =
     Schema.obj "PatchbaySnapshot"
       ~fields:
@@ -3339,6 +3408,15 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) ->
               patchbay_state_as_read s.state_load)
+        ; Schema.field "progressFailures"
+            ~doc:
+              "What a committed Task move or Board post could not record                as Keeper progress. The commit stays."
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null patchbay_progress_failure_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) ->
+              List.map patchbay_progress_failure_of s.progress_failures)
         ; Schema.field "configuredKeeperNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

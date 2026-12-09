@@ -176,6 +176,14 @@ val heard_at :
 
 val filter_matches_envelope : cable_filter -> trigger_envelope -> bool
 
+val all_idle_group : trigger_envelope -> Patchbay_first_class.slug option
+(** [Some g] for the [all_idle] of [group:g], [None] for any other envelope. *)
+
+val work_refs :
+  Patchbay_first_class.payload_ref list -> Patchbay_first_class.payload_ref list
+(** The Task and Goal refs among [refs], in order: the work an envelope is
+    about, as a Keeper is told it. *)
+
 val envelope_revision_digest : trigger_envelope -> string
 (** Deterministic, length-prefixed digest representing the committed revisions
     referenced by an envelope (collision-free across [':'], ['@'], and ['|']),

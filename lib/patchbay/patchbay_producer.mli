@@ -33,15 +33,18 @@ type t =
       task_id : string;
       move : task_move;
       revision_digest : string;
-          (** Of the move: its action and its details without the fields
-              that change on every write. *)
+          (** Of what the move says: its action and its details, without the
+              fields that change on every write and without where the Task
+              came from. The same submission made again, after a rejection or
+              in place of one still waiting, has the same digest. A claim's
+              details name the Keeper that claims. *)
       actor : string option;
           (** The agent that created or moved the Task. With none, the
               event is heard only at [domain:tasks]. *)
     }
-      (** From [domain:tasks], with one [task] pointer. A Task created under
-          a Goal also carries a [goal] pointer at that Goal, with the same
-          revision. *)
+      (** From [domain:tasks], with one [task] pointer whose revision is
+          [revision_digest]. A Task created under a Goal also carries a
+          [goal] pointer at that Goal, with the same revision. *)
   | Verdict_given of {
       event_id : string;
       task_id : string;
@@ -95,7 +98,12 @@ type t =
       (** From [group:<group_id>] on [out.all_idle] when no work-stealing item
           is drained, the group inbox is empty, and every member is idle. *)
 
-val envelope : t -> Patchbay_signal.trigger_envelope
+val envelope : t -> (Patchbay_signal.trigger_envelope, string) result
+(** The envelope the engine routes for an event. [Error] when the event names
+    a blank actor, or a closed turn a blank Keeper: the engine compares and
+    remembers per sender, and a blank name is no sender it could hold. The
+    caller logs the refusal and routes nothing. No actor at all is [None],
+    not blank. *)
 
 val produces : Patchbay_first_class.out_jack -> bool
 (** Whether some constructor rings [jack] through {!Patchbay_signal.heard_at}

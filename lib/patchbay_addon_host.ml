@@ -44,16 +44,15 @@ let lane ~(config : Workspace.config) : AD.lane =
 let completed_envelope (receipt : AC.chain_receipt)
     ~(output_ref : Patchbay_first_class.payload_ref) =
   let* digest = AC.hex_digest_of_request_id receipt.request_id in
-  Ok
-    (Patchbay_producer.envelope
-       (Patchbay_producer.Addon_action_completed
-          { event_id = "pb-addon-act-" ^ digest
-          ; run_id = receipt.run_id
-          ; installation_id = receipt.installation_id
-          ; action_id = receipt.action_id
-          ; subject_key = receipt.subject_key
-          ; output_ref
-          }))
+  Patchbay_producer.envelope
+    (Patchbay_producer.Addon_action_completed
+       { event_id = "pb-addon-act-" ^ digest
+       ; run_id = receipt.run_id
+       ; installation_id = receipt.installation_id
+       ; action_id = receipt.action_id
+       ; subject_key = receipt.subject_key
+       ; output_ref
+       })
 
 let log_closed (receipt : AC.chain_receipt) =
   match receipt.phase with
@@ -167,7 +166,7 @@ let output_envelope ~run_id ~installation_id ~instance_id ~seq ~output_id =
       with
       | Error _ -> None
       | Ok output_ref ->
-          Some
+          Result.to_option
             (Patchbay_producer.envelope
                (Patchbay_producer.Addon_output_committed
                   { event_id =

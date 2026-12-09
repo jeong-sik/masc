@@ -437,6 +437,35 @@ let filter_matches_envelope filter (env : trigger_envelope) =
         (fun (r : FC.payload_ref) -> FC.equal_payload_ref_kind r.kind expected)
         env.refs
 
+let all_idle_group (env : trigger_envelope) =
+  match env.fact with
+  | Group_all_idle -> (
+      match env.source with
+      | FC.Mod_group gid -> Some gid
+      | FC.Mod_keeper _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+      | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+      | FC.Mod_connector _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_artifacts
+      | FC.Mod_candle | FC.Mod_utility _ ->
+          None)
+  | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
+  | Turn_closed | Task_submitted | Task_transitioned _ | Goal_phase_changed _
+  | Verification_verdict _ | Artifact_published | Addon_output_committed _
+  | Addon_action_completed _ | Patch_stalled | Barrier_released
+  | Quorum_settled ->
+      None
+
+let work_refs (refs : FC.payload_ref list) =
+  List.filter
+    (fun (r : FC.payload_ref) ->
+      match r.kind with
+      | FC.Task_ref | FC.Goal_ref -> true
+      | FC.Verification_ref | FC.Artifact_ref | FC.Addon_output_ref
+      | FC.Board_post_ref | FC.Turn_receipt_ref | FC.Fusion_run_ref
+      | FC.Schedule_occurrence_ref | FC.Connector_message_ref
+      | FC.Candle_event_ref ->
+          false)
+    refs
+
 let envelope_revision_digest (env : trigger_envelope) =
   let parts =
     env.refs

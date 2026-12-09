@@ -4,9 +4,9 @@
     - [Gate] (VCA) and [Switch] utility evaluation
     - 4 polyphonic Group [In] jacks ([dispatch_one] + durable work-stealing
       inbox, [route_owner], [broadcast], [quorum:k]) with [exclude_actor]
-    - Dual-point Sample & Hold revision-advance feedback guard (per-cable check
-      at [step_trigger] + turn-boundary check at [evaluate_turn_feedback]) with
-      automatic [out.stalled] escape and zero numeric hop caps
+    - Sample & Hold wake guard: one check when a cable delivers, decided by
+      {!Patchbay_wake_laws} through {!Patchbay_wake_guard}, with [out.stalled]
+      once per held value and no numeric hop cap
     - Strict JSON state serialization ([state_to_yojson] / [state_of_yojson]). *)
 
 type member_status =
@@ -18,28 +18,68 @@ type group_roster = {
   members : (string * member_status) list;
 }
 
-type group_inbox_item = {
-  item_id : string;
+(** A cable an effect came from. *)
+type cable_source = {
   patch_id : string;
+  cable_id : string;
+  from_jack : Patchbay_first_class.out_jack;
+      (** The jack [cable_id] leaves. It names the module the cable listens
+          to, which can differ from the envelope's [source]: a cable from
+          [group:builders.out.task_submitted] carries a member Keeper's
+          submission. *)
+}
+
+(** One envelope waiting in a group inbox. A group holds one item per
+    envelope: a second cable that queues the same envelope joins the item, so
+    no member takes it twice. Its id is {!inbox_item_id} of its group and its
+    envelope, never stored. *)
+type group_inbox_item = {
   group_id : Patchbay_first_class.slug;
   envelope : Patchbay_signal.trigger_envelope;
   wake : Patchbay_first_class.wake_mode;
+      (** The most urgent wake among the cables that queued it. *)
   exclude_actor : string option;
-  cable_id : string;
+      (** The sender, when any cable that queued it leaves the sender out. *)
+  sources : cable_source * cable_source list;
+      (** Every cable that queued it, in the order they did. *)
+}
+
+(** A wake for one Keeper and every cable it came from. A Keeper holds an
+    envelope through at most one wake: cables that reach a Keeper already
+    holding the envelope join that wake, and a step merges the cables of one
+    wake into one effect with the most urgent mode. *)
+type keeper_wake = {
+  keeper_name : string;
+  wake : Patchbay_first_class.wake_mode;
+  envelope : Patchbay_signal.trigger_envelope;
+  wake_id : string;
+      (** What the wake is known by ({!Patchbay_wake_guard.wake}): the
+          envelope's [event_id] for a wake a cable sent, {!inbox_item_id} for
+          a wake handed from a group inbox. The runtime names the wake's
+          schedule after the Keeper and this id. *)
+  sources : cable_source * cable_source list;
+      (** Every cable that made the wake, in the order the step met them. *)
 }
 
 type act_authority =
   | Operator_declared
 
 type dispatched_effect =
-  | Wake_keeper of {
-      keeper_name : string;
-      wake : Patchbay_first_class.wake_mode;
-      envelope : Patchbay_signal.trigger_envelope;
-      cable_id : string;
-    }
+  | Wake_keeper of keeper_wake
   | Enqueued_group_inbox of group_inbox_item
+  | Announce_stall of {
+      envelope : Patchbay_signal.trigger_envelope;
+          (** The [Patch_stalled] notice. Its [event_id] is read from the
+              patch, the stalled module, the subject, the held value and the
+              envelope that met the block. *)
+      stalled : cable_source * cable_source list;
+          (** Every cable this notice announces, in the order the step met
+              them. *)
+    }
   | Emit_derived_trigger of Patchbay_signal.trigger_envelope
+      (** A Join released: the [Barrier_released] envelope, whose [event_id]
+          is read from the patch, the Join, the subject and the envelopes that
+          arrived. *)
   | Quorum_understaffed of {
       group_id : Patchbay_first_class.slug;
       required : int;
@@ -98,31 +138,36 @@ val group_inbox :
 (** Oldest-first view of durable pending items awaiting an idle eligible member
     of [group_id]. *)
 
+val inbox_item_id : group_id:Patchbay_first_class.slug -> event_id:string -> string
+(** The id of the item [group_id] holds for the envelope [event_id]. It is
+    read from the two each time and the state file does not keep it, so no
+    item can carry another item's id, and a state that lost its items cannot
+    give the id to another item. *)
+
 val last_sample_hold_digest :
   state ->
   patch_id:string ->
   cable_id:string ->
   subject_key:string ->
+  actor:string option ->
   string option
+(** The value last delivered on [(patch_id, cable_id, subject_key, actor)]:
+    what {!step_trigger} compares the next envelope from [actor] on that
+    cable and subject with. *)
 
-val wake_target_kind :
-  Patchbay_first_class.module_addr -> Patchbay_wake_laws.target_kind
-(** The [target_kind] the wake decision table needs for a cable's target:
-    [Turn_bearing] for [Mod_keeper]/[Mod_group], [Turnless] for
-    [Mod_addon]/[Mod_fusion]. Other targets have no Sample & Hold call site and
-    answer [Turn_bearing]. *)
-
-val wake_mode_of_cable :
-  Patchbay_signal.cable -> Patchbay_wake_laws.wake_mode
-(** The extracted [wake_mode] for a cable, so callers and tests compare the
-    engine's classifier with [Patchbay_wake_laws] instead of restating it. *)
-
-val last_turn_feedback_digest :
+val record_progress :
   state ->
-  patch_id:string ->
-  cable_id:string ->
-  subject_key:string ->
-  string option
+  keeper_name:string ->
+  kind:Patchbay_progress.kind ->
+  ref_id:string ->
+  content_digest:string ->
+  (state * Patchbay_wake_laws.progress_step, string) result
+(** Count what [keeper_name] left behind ({!Patchbay_progress.record}). Only
+    the progress part of the state changes: nothing is routed. *)
+
+val forget_task_progress : state -> task_id:string -> state
+(** The Task ended: drop the content kept for it, one row for each Keeper
+    that submitted or finished it. A Task that never ends keeps its rows. *)
 
 val cable_last_activity :
   state ->
@@ -146,6 +191,7 @@ val step_trigger :
   eval_gate:(Patchbay_signal.gate_condition -> bool) ->
   rosters:group_roster list ->
   owner_of_subject:(subject_key:string -> string option) ->
+  wakes:Patchbay_wake_guard.wake_fates ->
   ?now_unix:float ->
   state ->
   Patchbay_signal.trigger_envelope ->
@@ -153,18 +199,59 @@ val step_trigger :
 (** Deterministically route an incoming [trigger_envelope] across all enabled
     patches that have a unique [patch.id] among enabled patches and do not
     participate in a turnless cross-patch SCC (defense in depth via
-    {!Patchbay_first_class.validate_turnless_cycles}). Any enabled entries sharing a
-    duplicate [patch.id] are excluded fail-closed so separate in-memory patch
-    documents can never merge local utility namespaces, Join barriers, or Sample
-    & Hold digests. Join barriers and Sample
-    & Hold digests are scoped by [patch.id]. [Trigger_addon_act] and
+    {!Patchbay_first_class.validate_turnless_cycles}). Any enabled entries
+    sharing a duplicate [patch.id] are excluded fail-closed so separate
+    in-memory patch documents can never merge local utility namespaces, Join
+    barriers, or Sample & Hold values. [Trigger_addon_act] and
     [Trigger_fusion_deliberate] are emitted only for patches carrying
-    [operator_authority = true] (witnessed by [Operator_declared]). For non-[Patch_stalled] deliveries to a [Keeper],
-    [Group], [Addon], or [Fusion], if the envelope's revision digest equals the Sample &
-    Hold digest already delivered on [(patch.id, cable_id, subject_key)],
-    suppresses duplicate delivery and emits a [Patch_stalled] trigger from
-    [envelope.source], routing it only to [Out_stalled] cables. Incoming or
-    re-injected [Patch_stalled] envelopes are routed strictly with
+    [operator_authority = true] (witnessed by [Operator_declared]).
+
+    Before a cable delivers a non-[Patch_stalled] envelope, it asks
+    {!Patchbay_wake_laws.decide}
+    ([RFC-a-patch-cable-connects-named-jacks-across-modules] §6.2):
+    - into a Keeper or a Group the cable compares the envelope's origin with
+      the target's progress ({!Patchbay_wake_guard.turn_bearing_value}); a
+      blocked cable emits [Patch_stalled] from the target module;
+    - into an Add-on or a Fusion it compares the envelope's revision digest; a
+      blocked cable emits [Patch_stalled] from the module the cable leaves
+      (the owner of its [from] jack);
+    - a cable announces a stall once per held value, a [carry] cable never;
+    - a cable compares and remembers per subject and per sender (the
+      envelope's [actor]): without progress it delivers once for each sender;
+    - a Keeper or Group cable whose delivered wake on the same subject and
+      sender still waits sends nothing ({!Patchbay_wake_guard.pending}). The
+      step asks [wakes] for that. A wake the step itself sends waits for the
+      rest of the step, whatever [wakes] says.
+
+    A Keeper holds an envelope through at most one wake, from whichever
+    cable or inbox: through a wake that waits or that a turn took. A cable
+    that reaches a Keeper already holding the envelope sends no second wake;
+    it waits on the one the Keeper holds it through, and a wake of this step
+    takes the cable into its sources. The step announces each stall once;
+    the effect names every cable that made it ({!keeper_wake},
+    [Announce_stall]).
+
+    A group gives an envelope to one member per [dispatch_one] delivery:
+    when an eligible member already holds it, that member takes the delivery
+    and no item is queued, so a second [dispatch_one] cable with the same
+    envelope, or one behind a direct cable or a [broadcast], adds no second
+    member. A [dispatch_one] or [route_owner] cable with no eligible member
+    delivers nothing, as a [broadcast] cable does.
+
+    A Keeper woken in the step, by any cable or inbox, counts as busy for the
+    rest of it; a [carry] wake starts no turn and does not count. A routing
+    into a group first lets each member still idle take its turn at the
+    inbox, as its idle drain would have ({!drain_group_on_member_idle}), so an
+    item queued on a roster read before that drain does not wait for good.
+
+    A group remembers the Task and Goal refs of every envelope delivered into
+    it, in the order they are routed, one pointer per kind and id
+    ({!Patchbay_signal.work_refs}): a later revision of the same Task replaces
+    the earlier. The group's [all_idle] envelope carries them as its refs,
+    and the next round starts empty. Its origin stays the group's progress
+    ({!Patchbay_wake_guard.origin}).
+
+    Incoming or re-injected [Patch_stalled] envelopes are routed strictly with
     [stalled_only = true] and [allow_stall_route = false], so they match only
     [Out_stalled] cables (never [Out_all]) and cannot cascade further
     stalls. *)
@@ -172,43 +259,40 @@ val step_trigger :
 val drain_group_on_member_idle :
   group_id:Patchbay_first_class.slug ->
   keeper_name:string ->
+  rosters:group_roster list ->
+  wakes:Patchbay_wake_guard.wake_fates ->
   ?now_unix:float ->
   state ->
   state * dispatched_effect option
-(** When [keeper_name] in [group_id] transitions to [Member_idle], pop the
-    oldest [group_inbox_item] whose [exclude_actor <> Some keeper_name] and
-    return [Some (Wake_keeper _)]. When [?now_unix] is [Some ts], updates
-    {!cable_last_activity} for [(item.patch_id, item.cable_id)] to [Some ts];
+(** [keeper_name] in [group_id] went idle: walk [group_id]'s inbox oldest
+    first, passing over items that leave [keeper_name] out.
+    - An item whose envelope [keeper_name] already holds (through a wake that
+      waits or that a turn took, from a cable or from any inbox of its groups
+      in [rosters]) leaves the inbox into that wake. No wake is sent, and the
+      walk goes on.
+    - The first other item is handed to [keeper_name] as
+      [Some (Wake_keeper _)] whose [wake_id] is the item's
+      {!inbox_item_id}. A wake a cable sent with the same envelope that
+      ended without a turn does not stand in its way, as its id differs. An
+      earlier hand of the same item that ended without a turn does: the item
+      was queued again, and the runtime sends no second wake under an id
+      whose wake already ended.
+
+    So no item waits for a member that already has its envelope. Every cable
+    whose wake waited on an item that left now waits on the wake it left
+    into. The group noted the item's refs when it was queued, so taking it
+    notes nothing. When [?now_unix] is [Some ts], updates
+    {!cable_last_activity} of each cable of the handed item to [Some ts];
     otherwise preserves existing activity unchanged. *)
-
-type feedback_outcome =
-  | Feedback_advance of { next_digest : string }
-  | Feedback_stalled of Patchbay_signal.trigger_envelope
-
-val evaluate_turn_feedback :
-  actor:string ->
-  group_id_opt:Patchbay_first_class.slug option ->
-  patch_id:string ->
-  cable_id:string ->
-  subject_key:string ->
-  consumed_digest:string ->
-  produced_digest_opt:string option ->
-  ?refs:Patchbay_first_class.payload_ref list ->
-  state ->
-  state * feedback_outcome
-(** Evaluate a completed feedback turn without any numeric hop cap:
-    - Advances only when [produced_digest_opt = Some next_digest] is non-blank,
-      differs from [consumed_digest], and differs from the most recent recorded
-      turn-feedback digest for [(patch_id, cable_id, subject_key)] (tracked
-      independently from outbound [step_trigger] Sample & Hold digests).
-    - Otherwise suppresses re-fire and emits [Feedback_stalled] carrying a
-      [Patch_stalled] envelope sourced from [Mod_group gid] (or [Mod_keeper
-      actor] when ungrouped). *)
 
 val state_version : int
 (** The [version] {!state_to_yojson} writes and the only one
     {!state_of_yojson} reads. A state file with another version is an [Error]:
     no older layout is read. *)
+
+val state_file_name : string
+(** The state file's name under the config root: [patchbay-state.json]. The
+    runtime writes it, and the rack and [validate-stores] read it. *)
 
 val state_to_yojson : state -> Yojson.Safe.t
 val state_of_yojson : Yojson.Safe.t -> (state, string) result

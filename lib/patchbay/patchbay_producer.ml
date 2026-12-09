@@ -107,82 +107,108 @@ let goal_of_move = function
   | Created { goal_id } -> goal_id
   | Submitted | Transitioned _ -> None
 
-let envelope : t -> S.trigger_envelope = function
+(* A sender the engine can key a hold by: no sender, or a name that is not
+   blank. A blank name is refused, not read as no sender: the observer that
+   wrote it lost the name, and routing on as nobody would hide that. *)
+let sender ~event_id = function
+  | None -> Ok None
+  | Some name ->
+      if String.equal (String.trim name) "" then
+        Error (Printf.sprintf "event %s names a blank actor" event_id)
+      else Ok (Some name)
+
+let envelope : t -> (S.trigger_envelope, string) result = function
   | Task_moved { event_id; task_id; move; revision_digest; actor } ->
-      let source, fact = task_voice move in
-      let goal_refs =
-        match goal_of_move move with
-        | None -> []
-        | Some goal_id -> [ pointer FC.Goal_ref ~id:goal_id ~revision_digest ]
-      in
-      {
-        event_id;
-        source;
-        subject_key = task_id;
-        fact;
-        refs = pointer FC.Task_ref ~id:task_id ~revision_digest :: goal_refs;
-        actor;
-      }
+      Result.map
+        (fun actor : S.trigger_envelope ->
+          let source, fact = task_voice move in
+          let goal_refs =
+            match goal_of_move move with
+            | None -> []
+            | Some goal_id ->
+                [ pointer FC.Goal_ref ~id:goal_id ~revision_digest ]
+          in
+          {
+            event_id;
+            source;
+            subject_key = task_id;
+            fact;
+            refs = pointer FC.Task_ref ~id:task_id ~revision_digest :: goal_refs;
+            actor;
+          })
+        (sender ~event_id actor)
   | Verdict_given { event_id; task_id; verification_id; verdict; producer; actor }
     ->
-      let producer = normalize_producer producer in
-      let source, fact = verdict_voice ~producer verdict in
-      {
-        event_id;
-        source;
-        subject_key = task_id;
-        fact;
-        refs =
-          [
-            pointer FC.Task_ref ~id:task_id ~revision_digest:verification_id;
-            pointer FC.Verification_ref ~id:verification_id
-              ~revision_digest:(S.verdict_to_string verdict);
-          ];
-        actor;
-      }
+      Result.map
+        (fun actor : S.trigger_envelope ->
+          let producer = normalize_producer producer in
+          let source, fact = verdict_voice ~producer verdict in
+          {
+            event_id;
+            source;
+            subject_key = task_id;
+            fact;
+            refs =
+              [
+                pointer FC.Task_ref ~id:task_id ~revision_digest:verification_id;
+                pointer FC.Verification_ref ~id:verification_id
+                  ~revision_digest:(S.verdict_to_string verdict);
+              ];
+            actor;
+          })
+        (sender ~event_id actor)
   | Tool_settled { event_id; tool_name; outcome; actor } ->
-      let source, fact = tool_voice ~tool_name outcome in
-      { event_id; source; subject_key = tool_name; fact; refs = []; actor }
+      Result.map
+        (fun actor : S.trigger_envelope ->
+          let source, fact = tool_voice ~tool_name outcome in
+          { event_id; source; subject_key = tool_name; fact; refs = []; actor })
+        (sender ~event_id actor)
   | Keeper_turn_closed { event_id; keeper_name } ->
-      let source, fact = turn_voice ~keeper_name in
-      {
-        event_id;
-        source;
-        subject_key = keeper_name;
-        fact;
-        refs = [];
-        actor = Some keeper_name;
-      }
+      Result.map
+        (fun actor : S.trigger_envelope ->
+          let source, fact = turn_voice ~keeper_name in
+          {
+            event_id;
+            source;
+            subject_key = keeper_name;
+            fact;
+            refs = [];
+            actor;
+          })
+        (sender ~event_id (Some keeper_name))
   | Addon_output_committed
       { event_id; run_id; installation_id; output_id; output_ref } ->
       let source, fact =
         addon_output_voice ~run_id ~installation_id ~output_id
       in
-      {
-        event_id;
-        source;
-        subject_key = output_ref.id;
-        fact;
-        refs = [ output_ref ];
-        actor = None;
-      }
+      Ok
+        {
+          event_id;
+          source;
+          subject_key = output_ref.id;
+          fact;
+          refs = [ output_ref ];
+          actor = None;
+        }
   | Addon_action_completed
       { event_id; run_id; installation_id; action_id; subject_key; output_ref }
     ->
       let source, fact =
         addon_action_voice ~run_id ~installation_id ~action_id
       in
-      { event_id; source; subject_key; fact; refs = [ output_ref ]; actor = None }
+      Ok
+        { event_id; source; subject_key; fact; refs = [ output_ref ]; actor = None }
   | Group_all_idle { event_id; group_id } ->
       let source, fact = group_all_idle_voice ~group_id in
-      {
-        event_id;
-        source;
-        subject_key = FC.slug_to_string group_id;
-        fact;
-        refs = [];
-        actor = None;
-      }
+      Ok
+        {
+          event_id;
+          source;
+          subject_key = FC.slug_to_string group_id;
+          fact;
+          refs = [];
+          actor = None;
+        }
 
 let task_moves =
   Created { goal_id = None } :: Submitted
@@ -270,7 +296,6 @@ let witness_producers_for ({ owner; port } : FC.out_jack) =
             event_id = "w-task";
             task_id = "task-1";
             move;
-            revision_digest = "rev-1";
             actor = Some keeper_name;
           })
       task_moves
@@ -344,4 +369,9 @@ let produces jack =
   Result.is_ok (FC.validate_out_jack jack)
   &&
   let groups_of_keeper, witnesses = witness_producers_for jack in
-  List.exists (fun p -> rings ~groups_of_keeper jack (envelope p)) witnesses
+  List.exists
+    (fun p ->
+      match envelope p with
+      | Ok env -> rings ~groups_of_keeper jack env
+      | Error _ -> false)
+    witnesses

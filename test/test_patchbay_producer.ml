@@ -18,6 +18,12 @@ let slug raw =
 
 let pointer kind id : FC.payload_ref = { kind; id; revision_digest = "rev-1" }
 
+(* The envelope of [producer]; a refusal fails the test. *)
+let envelope_of producer =
+  match P.envelope producer with
+  | Ok envelope -> envelope
+  | Error detail -> Alcotest.failf "the producer refused the event: %s" detail
+
 (* One producer of every constructor and every case, with the names the
    modules below use. *)
 let producers : P.t list =
@@ -27,7 +33,6 @@ let producers : P.t list =
         event_id = "ev-task";
         task_id = "task-1";
         move;
-        revision_digest = "rev-1";
         actor = Some "k";
       }
   in
@@ -159,7 +164,7 @@ let cable (id, from_jack) : S.cable =
   {
     id;
     from_jack;
-    (* Distinct recipient per cable so single-step (keeper, event_id) wake
+    (* Distinct recipient per cable so single-step (keeper, wake id) wake
        merging does not hide parallel heard_at cables from the same event. *)
     to_jack =
       { target = FC.Mod_keeper ("listener-" ^ id); port = FC.In_keeper_inbox };
@@ -189,22 +194,34 @@ let rosters : Patchbay_engine.group_roster list =
   [ { group_id = slug "g"; members = [ ("k", Patchbay_engine.Member_idle) ] } ]
 
 (* The cables that woke the listener for [producer]'s envelope, each with the
-   jack it starts from. *)
+   jack it starts from. The listener is woken once per envelope, with every
+   cable that rang it. *)
 let rung_by producer =
   let _state, effects =
-    Patchbay_engine.step_trigger ~patches:[ patch ]
+    Patchbay_engine.step_trigger
+      ~wakes:(fun ~keeper_name:_ ~wake_id:_ -> Patchbay_wake_guard.Wake_never_sent)
+      ~patches:[ patch ]
       ~eval_gate:(fun (_ : S.gate_condition) -> true)
       ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
-      Patchbay_engine.empty_state (P.envelope producer)
+      Patchbay_engine.empty_state (envelope_of producer)
   in
-  List.map
+  List.concat_map
     (function
-      | Patchbay_engine.Wake_keeper { cable_id; _ } -> (
-          match List.assoc_opt cable_id cabled with
-          | Some jack -> (cable_id, jack)
-          | None -> Alcotest.failf "unknown cable %s" cable_id)
+      | Patchbay_engine.Wake_keeper { sources = first, rest; _ } ->
+          List.map
+            (fun (src : Patchbay_engine.cable_source) ->
+              match List.assoc_opt src.cable_id cabled with
+              | Some jack ->
+                  Alcotest.(check string)
+                    (src.cable_id ^ " names the jack it leaves")
+                    (FC.out_jack_to_string jack)
+                    (FC.out_jack_to_string src.from_jack);
+                  (src.cable_id, jack)
+              | None -> Alcotest.failf "unknown cable %s" src.cable_id)
+            (first :: rest)
       | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Announce_stall _
       | Patchbay_engine.Emit_derived_trigger _
       | Patchbay_engine.Quorum_understaffed _
       | Patchbay_engine.Trigger_addon_refresh _
@@ -216,7 +233,7 @@ let rung_by producer =
 let test_every_jack_a_producer_rings_is_produced () =
   List.iter
     (fun producer ->
-      let envelope = P.envelope producer in
+      let envelope = envelope_of producer in
       let event =
         Printf.sprintf "%s from %s"
           (S.trigger_fact_to_string envelope.fact)
@@ -289,6 +306,43 @@ let test_a_task_created_under_a_goal_points_at_it () =
     "has_ref:goal does not hear a Task created under no Goal" false
     (hears (S.Filter_has_ref FC.Goal_ref) loose)
 
+(* A blank name is no sender the engine could hold a value for. The
+   producer refuses it, so the caller logs the refusal and routes nothing,
+   rather than routing it as nobody's. No actor at all routes as nobody's. *)
+let test_a_blank_actor_is_refused_not_read_as_nobody () =
+  let refused label producer =
+    match P.envelope producer with
+    | Ok _ -> Alcotest.failf "%s: the producer routed it" label
+    | Error detail ->
+        Alcotest.(check bool)
+          (label ^ " names the blank actor")
+          true
+          (String.ends_with ~suffix:"names a blank actor" detail)
+  in
+  refused "a Task move"
+    (P.Task_moved
+       { event_id = "ev-1"; task_id = "task-1"; move = P.Submitted; actor = Some " " });
+  refused "a verdict"
+    (P.Verdict_given
+       {
+         event_id = "ev-2";
+         task_id = "task-1";
+         verification_id = "ver-1";
+         verdict = S.Verdict_approved;
+         producer = Some "k";
+         actor = Some "";
+       });
+  refused "a tool call"
+    (P.Tool_settled
+       { event_id = "ev-3"; tool_name = "t"; outcome = P.Succeeded; actor = Some "\t" });
+  refused "a turn of a blank Keeper"
+    (P.Keeper_turn_closed { event_id = "ev-4"; keeper_name = " " });
+  Alcotest.(check (option string)) "no actor routes as nobody's" None
+    (envelope_of
+       (P.Tool_settled
+          { event_id = "ev-5"; tool_name = "t"; outcome = P.Succeeded; actor = None }))
+      .actor
+
 let () =
   Alcotest.run "Patchbay_producer"
     [
@@ -298,6 +352,8 @@ let () =
             test_every_jack_a_producer_rings_is_produced;
           Alcotest.test_case "every produced jack is rung by a producer" `Quick
             test_every_produced_jack_is_rung_by_a_producer;
+          Alcotest.test_case "a blank actor is refused, not read as nobody"
+            `Quick test_a_blank_actor_is_refused_not_read_as_nobody;
         ] );
       ( "pointers",
         [

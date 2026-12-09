@@ -321,3 +321,18 @@ build refuses, such as a `cross_keeper_synthesized` provenance or a
 is not migrated: with the server stopped, delete `world_memory.db` with its
 `-wal` and `-shm` files. Each Keeper's own memory and the shared ledger stay,
 and World facts fill again as Librarians promote.
+
+### Patchbay state
+
+The patchbay engine keeps its routing state in
+`<config_root>/patchbay-state.json`: Sample & Hold values, the wake each slot
+last sent, Keeper progress, group inboxes with every cable that queued an
+item, what each group's members were woken for since its last `all_idle`, and
+half-filled Join arrivals. Ids are read from content, so the file keeps no
+counter. Whether a sent wake still waits is not stored: the runtime reads it
+from the schedule ledger, the Keeper queue and the running turn.
+`validate-stores` decodes the file with the build's reader and refuses a file
+of another `version`, naming both versions. An absent file passes. The state
+is not migrated: with the server stopped, delete `patchbay-state.json`.
+Queued group inbox items, half-filled Join arrivals and the progress kept for
+each Keeper go with it, and every cable starts with nothing held.

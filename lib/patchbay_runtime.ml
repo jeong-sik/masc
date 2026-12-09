@@ -1,4 +1,5 @@
 module StringMap = Map.Make (String)
+module StringSet = Set.Make (String)
 
 (* Durable per-file locking uses File_lock_eio.with_durable_lock_observed
    (Cross_context_mutex + non-blocking flock with unbounded cooperative retry),
@@ -50,7 +51,7 @@ let config_root_of (config : Workspace.config) =
     .path
 
 let state_file_path ~config_root =
-  Filename.concat config_root "patchbay-state.json"
+  Filename.concat config_root Patchbay_engine.state_file_name
 
 let carry_dir_path ~config_root =
   Filename.concat config_root "patchbay-carry"
@@ -153,63 +154,15 @@ let with_durable_path_lock ~dir ~path (f : unit -> ('a, string) result) :
                 (File_lock_eio.durable_lock_error_to_string err));
           value)
 
-let sha256_hex_parts (parts : string list) : string =
-  let total =
-    List.fold_left (fun acc s -> acc + String.length s + 12) 0 parts
-  in
-  let buf = Buffer.create total in
-  List.iter
-    (fun part ->
-      Buffer.add_string buf (string_of_int (String.length part));
-      Buffer.add_char buf ':';
-      Buffer.add_string buf part;
-      Buffer.add_char buf '|')
-    parts;
-  Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
-
-let is_volatile_digest_key = function
-  | "duration_ms"
-  | "timestamp"
-  | "ts"
-  | "ts_unix"
-  | "recorded_at"
-  | "updated_at"
-  | "event_id"
-  | "nonce" ->
-      true
-  | _ -> false
-
-let rec canonicalize_json_for_digest (json : Yojson.Safe.t) : Yojson.Safe.t =
-  match json with
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `String _ -> json
-  | `Float f ->
-      if not (Float.is_finite f) then `Null
-      else if f = 0.0 then `Float 0.0
-      else `Float f
-  | `List items -> `List (List.map canonicalize_json_for_digest items)
-  | `Assoc fields ->
-      let kept =
-        List.filter_map
-          (fun (k, v) ->
-            if is_volatile_digest_key k then None
-            else Some (k, canonicalize_json_for_digest v))
-          fields
-        |> List.sort (fun (a, _) (b, _) -> String.compare a b)
-      in
-      `Assoc kept
-
-let task_transition_revision_digest ~task_id ~action_tag
-    ~(details : Yojson.Safe.t) : string =
-  let canonical = Yojson.Safe.to_string (canonicalize_json_for_digest details) in
-  action_tag ^ ":" ^ sha256_hex_parts [ task_id; action_tag; canonical ]
-
 let load_state_unlocked ~config_root : (Patchbay_engine.state, string) result =
   let path = state_file_path ~config_root in
   match read_regular_file path with
   | Absent -> Ok Patchbay_engine.empty_state
   | Read_failed detail -> Error detail
   | Present content -> (
-      match Safe_ops.parse_json_safe ~context:"patchbay-state.json" content with
+      match
+        Safe_ops.parse_json_safe ~context:Patchbay_engine.state_file_name content
+      with
       | Error detail -> Error detail
       | Ok json -> Patchbay_engine.state_of_yojson json)
 
@@ -221,6 +174,360 @@ let save_state_unlocked ~config_root (state_json : Yojson.Safe.t) :
       let path = state_file_path ~config_root in
       let body = Yojson.Safe.pretty_to_string state_json ^ "\n" in
       Fs_compat.save_file_atomic_strict path body
+
+(* Change the engine state under the state lock without routing anything. A
+   state [f] hands back unchanged is not written, so an absent file stays
+   absent. *)
+(* Writes [next_state] unless it is the state read as [prev_wire]. Says
+   whether it wrote. *)
+let save_if_changed ~config_root ~prev_wire next_state =
+  let next_json = Patchbay_engine.state_to_yojson next_state in
+  if String.equal prev_wire (Yojson.Safe.to_string next_json) then Ok false
+  else Result.map (fun () -> true) (save_state_unlocked ~config_root next_json)
+
+let update_state ~config_root
+    (f : Patchbay_engine.state -> (Patchbay_engine.state * 'a, string) result)
+    : ('a, string) result =
+  with_durable_path_lock ~dir:config_root ~path:(state_file_path ~config_root)
+    (fun () ->
+      match load_state_unlocked ~config_root with
+      | Error detail -> Error detail
+      | Ok prev -> (
+          match f prev with
+          | Error detail -> Error detail
+          | Ok (next, value) ->
+              let prev_wire =
+                Yojson.Safe.to_string (Patchbay_engine.state_to_yojson prev)
+              in
+              Result.map
+                (fun (_ : bool) -> value)
+                (save_if_changed ~config_root ~prev_wire next)))
+
+(* ------------------------------------------------------------------------- *)
+(* Progress outside routing (RFC §7.5)                                       *)
+(* ------------------------------------------------------------------------- *)
+
+type progress_failure =
+  | Not_counted of string
+  | Not_forgotten of string
+
+(* What progress bookkeeping could not do, by config root. The commit stays,
+   and Query.patchbay shows it. A Keeper's entry goes when its next progress
+   is counted: from then on its digest moves again. A Task's stays, as its
+   content does: only the Task's end drops that. Kept in memory, so a restart
+   forgets it. *)
+let progress_failure_table : (string * progress_failure, string) Hashtbl.t =
+  Hashtbl.create 8
+
+let progress_failures_mutex = Stdlib.Mutex.create ()
+
+let note_progress_outcome ~config_root failure outcome =
+  Stdlib.Mutex.protect progress_failures_mutex (fun () ->
+      match outcome with
+      | Ok () -> Hashtbl.remove progress_failure_table (config_root, failure)
+      | Error detail ->
+          Hashtbl.replace progress_failure_table (config_root, failure) detail)
+
+let compare_progress_failure a b =
+  match (a, b) with
+  | Not_counted a, Not_counted b | Not_forgotten a, Not_forgotten b ->
+      String.compare a b
+  | Not_counted _, Not_forgotten _ -> -1
+  | Not_forgotten _, Not_counted _ -> 1
+
+let progress_failures ~config_root =
+  Stdlib.Mutex.protect progress_failures_mutex (fun () ->
+      Hashtbl.fold
+        (fun (root, failure) detail acc ->
+          if String.equal root config_root then (failure, detail) :: acc
+          else acc)
+        progress_failure_table [])
+  |> List.sort (fun (a, _) (b, _) -> compare_progress_failure a b)
+
+let progress_kind_label = function
+  | Patchbay_progress.Task -> "Task"
+  | Patchbay_progress.Board_post -> "Board post"
+
+let record_progress ~config_root ~keeper_name ~kind ~ref_id ~content_digest
+    ~forget_task =
+  let outcome =
+    try
+      update_state ~config_root (fun st ->
+          match
+            Patchbay_engine.record_progress st ~keeper_name ~kind ~ref_id
+              ~content_digest
+          with
+          | Error detail -> Error detail
+          | Ok (counted, (_ : Patchbay_wake_laws.progress_step)) ->
+              Ok
+                ( (match forget_task with
+                  | Some task_id ->
+                      Patchbay_engine.forget_task_progress counted ~task_id
+                  | None -> counted),
+                  () ))
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (Printexc.to_string exn)
+  in
+  note_progress_outcome ~config_root (Not_counted keeper_name)
+    (Result.map_error
+       (fun detail ->
+         Printf.sprintf "%s %s: %s" (progress_kind_label kind) ref_id detail)
+       outcome);
+  match outcome with
+  | Ok () -> ()
+  | Error detail ->
+      Log.Keeper.warn
+        "patchbay_runtime: progress of %s on %s %s was not counted: %s"
+        keeper_name
+        (progress_kind_label kind)
+        ref_id detail
+
+let forget_task_progress ~config_root ~task_id =
+  let outcome =
+    try
+      update_state ~config_root (fun st ->
+          Ok (Patchbay_engine.forget_task_progress st ~task_id, ()))
+    with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn -> Error (Printexc.to_string exn)
+  in
+  note_progress_outcome ~config_root (Not_forgotten task_id) outcome;
+  match outcome with
+  | Ok () -> ()
+  | Error detail ->
+      Log.Keeper.warn
+        "patchbay_runtime: Task %s ended, but its kept progress content stays: \
+         %s"
+        task_id detail
+
+(* ------------------------------------------------------------------------- *)
+(* Where the sent wakes stand (RFC §7.14)                                     *)
+(* ------------------------------------------------------------------------- *)
+
+(* Wakes a pass decided whose schedule is not written yet, by config root and
+   schedule id. A pass marks them before it releases the state lock and
+   unmarks them once its effects ran. A pass that reads this set after taking
+   the lock, and the ledger after that, misses none of them: a wake that left
+   the set before the read already has its schedule in the ledger, or never
+   will. A count, so two passes that send the same wake do not unmark each
+   other's. *)
+let wakes_on_their_way : (string * string, int) Hashtbl.t = Hashtbl.create 16
+let wakes_on_their_way_mutex = Stdlib.Mutex.create ()
+
+let scheduled_wake_ids (effects : Patchbay_engine.dispatched_effect list) =
+  List.filter_map
+    (function
+      | Patchbay_engine.Wake_keeper
+          { keeper_name; wake; envelope = _; wake_id; sources = _ } -> (
+          match wake with
+          | Patchbay_first_class.Wake_now | Patchbay_first_class.Wake_at_tick ->
+              Some (Patchbay_wake_fate.schedule_id ~keeper_name ~wake_id)
+          | Patchbay_first_class.Wake_carry -> None)
+      | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Announce_stall _
+      | Patchbay_engine.Emit_derived_trigger _
+      | Patchbay_engine.Quorum_understaffed _
+      | Patchbay_engine.Trigger_addon_refresh _
+      | Patchbay_engine.Trigger_addon_act _
+      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          None)
+    effects
+
+let mark_on_their_way ~config_root ids =
+  Stdlib.Mutex.protect wakes_on_their_way_mutex (fun () ->
+      List.iter
+        (fun id ->
+          let key = (config_root, id) in
+          let marked =
+            Option.value (Hashtbl.find_opt wakes_on_their_way key) ~default:0
+          in
+          Hashtbl.replace wakes_on_their_way key (marked + 1))
+        ids)
+
+let unmark_on_their_way ~config_root ids =
+  Stdlib.Mutex.protect wakes_on_their_way_mutex (fun () ->
+      List.iter
+        (fun id ->
+          let key = (config_root, id) in
+          match Hashtbl.find_opt wakes_on_their_way key with
+          | None -> ()
+          | Some marked when marked <= 1 -> Hashtbl.remove wakes_on_their_way key
+          | Some marked -> Hashtbl.replace wakes_on_their_way key (marked - 1))
+        ids)
+
+let on_their_way_now ~config_root =
+  Stdlib.Mutex.protect wakes_on_their_way_mutex (fun () ->
+      Hashtbl.fold
+        (fun (root, id) _ acc ->
+          if String.equal root config_root then StringSet.add id acc else acc)
+        wakes_on_their_way StringSet.empty)
+
+let schedule_read_of_status :
+    Schedule_domain.schedule_status -> Patchbay_wake_fate.schedule_read =
+  function
+  | Schedule_domain.Scheduled | Schedule_domain.Due | Schedule_domain.Running ->
+      Patchbay_wake_fate.Not_yet_queued
+  | Schedule_domain.Succeeded -> Patchbay_wake_fate.Queued
+  | Schedule_domain.Failed | Schedule_domain.Cancelled | Schedule_domain.Expired
+    ->
+      Patchbay_wake_fate.Never_queued
+
+let schedule_id_of_payload : Keeper_event_queue.stimulus_payload -> string option
+    = function
+  | Keeper_event_queue.Schedule_due wake -> Some wake.schedule_id
+  | Keeper_event_queue.Board_signal _
+  | Keeper_event_queue.Board_routing_pending _
+  | Keeper_event_queue.Board_attention _
+  | Keeper_event_queue.Bootstrap
+  | Keeper_event_queue.Tool_result_ready _
+  | Keeper_event_queue.Fusion_completed _
+  | Keeper_event_queue.Connector_attention _
+  | Keeper_event_queue.Hitl_resolved _
+  | Keeper_event_queue.Ask_answered _
+  | Keeper_event_queue.Completion_authority_rejected _
+  | Keeper_event_queue.Task_cancelled _
+  | Keeper_event_queue.Workspace_message _
+  | Keeper_event_queue.Delegate_completed _
+  | Keeper_event_queue.Composition_completed _
+  | Keeper_event_queue.Owned_job_completed _
+  | Keeper_event_queue.Task_outcome _ ->
+      None
+
+(* The schedules the batch of the Keeper's running turn holds. A turn that
+   did not start from the queue, such as a chat turn, holds none. A registry
+   read that raises counts as no running turn: the queue then says whether a
+   wake still waits, and a queue that cannot be read counts it as waiting. *)
+let running_turn_schedule_ids ~base_path keeper_name =
+  match Keeper_registry.get ~base_path keeper_name with
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+      Log.Keeper.warn
+        "patchbay_runtime: the running turn of %s could not be read: %s"
+        keeper_name (Printexc.to_string exn);
+      StringSet.empty
+  | None -> StringSet.empty
+  | Some (entry : Keeper_registry.registry_entry) -> (
+      match entry.current_turn_observation with
+      | None -> StringSet.empty
+      | Some (turn : Keeper_registry.turn_observation) -> (
+          match turn.wake with
+          | Keeper_registry.Woken payloads ->
+              List.fold_left
+                (fun ids payload ->
+                  match schedule_id_of_payload payload with
+                  | Some id -> StringSet.add id ids
+                  | None -> ids)
+                StringSet.empty payloads
+          | Keeper_registry.Proactive_tick | Keeper_registry.Chat_request ->
+              StringSet.empty))
+
+(* The schedules whose wake waits in the Keeper's queue, or [None] when the
+   queue could not be read. *)
+let queued_schedule_ids ~base_path keeper_name =
+  match
+    Keeper_event_queue_persistence.observe_snapshot_with_errors ~base_path
+      ~keeper_name
+  with
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+      Log.Keeper.warn
+        "patchbay_runtime: the queue of %s could not be read, so the wakes \
+         sent to it count as waiting: %s"
+        keeper_name (Printexc.to_string exn);
+      None
+  | observed -> (
+  match observed.read_errors with
+  | [] ->
+      Some
+        (List.fold_left
+           (fun ids stimulus ->
+             match Keeper_event_queue.scheduled_wake stimulus with
+             | Some wake -> StringSet.add wake.schedule_id ids
+             | None -> ids)
+           StringSet.empty
+           (Keeper_event_queue.to_list observed.pending))
+  | _ :: _ as errors ->
+      Log.Keeper.warn
+        "patchbay_runtime: the queue of %s could not be read, so the wakes \
+         sent to it count as waiting: %s"
+        keeper_name
+        (String.concat "; "
+           (List.map
+              (fun (error : Keeper_event_queue_persistence.snapshot_read_error) ->
+                error.message)
+              errors));
+      None)
+
+(* The schedule ledger as the patchbay reads it, or why it cannot. A ledger
+   read from its recovery mirror can lag the primary, so it is not used. *)
+let read_schedule_ledger config =
+  match Schedule_store.read_state_observed config with
+  | Ok (state, (Schedule_store.Primary_ledger | Schedule_store.Uninitialized)) ->
+      Ok state
+  | Ok (_, Schedule_store.Recovery_mirror _) ->
+      Error
+        "the schedule ledger was read from its recovery mirror, which can lag \
+         it"
+  | Error err ->
+      Error
+        ("the schedule ledger could not be read: "
+        ^ Schedule_store.read_error_to_string err)
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+      Error ("reading the schedule ledger raised " ^ Printexc.to_string exn)
+
+(* What the engine asks about the wakes it sent, read from the server for one
+   pass. Make it after taking the state lock: it reads the wakes on their way
+   at once and the schedule ledger only after, at the first question. The
+   ledger is read once and each Keeper's running turn and queue at most once.
+   A read that fails counts as waiting ([Patchbay_wake_fate.fate]) and is
+   logged once. *)
+let read_wake_fates ~(config : Workspace.config) ~config_root :
+    Patchbay_wake_guard.wake_fates =
+  let base_path = config.base_path in
+  let on_their_way = on_their_way_now ~config_root in
+  let ledger =
+    lazy
+      (match read_schedule_ledger config with
+      | Ok state -> Some state
+      | Error detail ->
+          Log.Keeper.warn
+            "patchbay_runtime: every sent wake counts as waiting: %s" detail;
+          None)
+  in
+  let per_keeper read =
+    let table = Hashtbl.create 4 in
+    fun keeper_name ->
+      match Hashtbl.find_opt table keeper_name with
+      | Some value -> value
+      | None ->
+          let value = read ~base_path keeper_name in
+          Hashtbl.replace table keeper_name value;
+          value
+  in
+  let running_turn = per_keeper running_turn_schedule_ids in
+  let queued = per_keeper queued_schedule_ids in
+  fun ~keeper_name ~wake_id ->
+    let schedule_id = Patchbay_wake_fate.schedule_id ~keeper_name ~wake_id in
+    let schedule =
+      match Lazy.force ledger with
+      | None -> Patchbay_wake_fate.Ledger_unreadable
+      | Some state -> (
+          match Schedule_store.find_schedule state ~schedule_id with
+          | None -> Patchbay_wake_fate.Not_scheduled
+          | Some request -> schedule_read_of_status request.status)
+    in
+    Patchbay_wake_fate.fate ~schedule
+      ~on_its_way:(StringSet.mem schedule_id on_their_way)
+      ~in_running_turn:(StringSet.mem schedule_id (running_turn keeper_name))
+      ~queue:(fun () ->
+        match queued keeper_name with
+        | None -> Patchbay_wake_fate.Queue_unreadable
+        | Some ids ->
+            if StringSet.mem schedule_id ids then
+              Patchbay_wake_fate.Queue_holds_it
+            else Patchbay_wake_fate.Queue_lacks_it)
 
 (* ------------------------------------------------------------------------- *)
 (* Live workspace snapshots for routing                                      *)
@@ -492,6 +799,26 @@ let named_work ~refs ~subject =
   | None, Some id -> "Goal " ^ id
   | None, None -> subject
 
+(* The work [refs] name, in order: what a group's all_idle says its members
+   were woken for. {!Patchbay_signal.work_refs} picks the refs, so the text
+   names what the engine keeps. *)
+let named_works refs =
+  List.map
+    (fun (r : Patchbay_first_class.payload_ref) ->
+      match r.kind with
+      | Patchbay_first_class.Task_ref -> "Task " ^ r.id
+      | Patchbay_first_class.Goal_ref -> "Goal " ^ r.id
+      | Patchbay_first_class.Verification_ref | Patchbay_first_class.Artifact_ref
+      | Patchbay_first_class.Addon_output_ref
+      | Patchbay_first_class.Board_post_ref
+      | Patchbay_first_class.Turn_receipt_ref
+      | Patchbay_first_class.Fusion_run_ref
+      | Patchbay_first_class.Schedule_occurrence_ref
+      | Patchbay_first_class.Connector_message_ref
+      | Patchbay_first_class.Candle_event_ref ->
+          Patchbay_first_class.payload_ref_kind_to_string r.kind ^ " " ^ r.id)
+    (Patchbay_signal.work_refs refs)
+
 let task_transition_change = function
   | Patchbay_signal.Task_claimed -> "was claimed"
   | Patchbay_signal.Task_started -> "was started"
@@ -555,8 +882,14 @@ let keeper_note ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
       seen
         (Printf.sprintf "Add-on action %s finished for %s" action_id
            (named_work ~refs ~subject))
-  | Patchbay_signal.Group_all_idle ->
-      seen (Printf.sprintf "Every Keeper in group %s is idle" subject)
+  | Patchbay_signal.Group_all_idle -> (
+      match named_works refs with
+      | [] -> seen (Printf.sprintf "Every Keeper in group %s is idle" subject)
+      | works ->
+          seen
+            (Printf.sprintf "Every Keeper in group %s is idle. They were woken \
+                             for %s"
+               subject (String.concat ", " works)))
   | Patchbay_signal.Patch_stalled ->
       seen (Printf.sprintf "No progress on %s%s" (named_work ~refs ~subject) by)
   | Patchbay_signal.Barrier_released ->
@@ -585,16 +918,55 @@ let build_wake_payload ~keeper_name
   build_wake_payload_parts ~keeper_name ~title:(keeper_note_title note)
     ~message:(keeper_note_sentence note)
 
-let schedule_id_for_wake ~keeper_name ~cable_id ~event_id ~due_at =
-  let due_str =
-    if Float.is_finite due_at then Printf.sprintf "%.0f" due_at
-    else "nonfinite"
-  in
-  let hex = sha256_hex_parts [ keeper_name; cable_id; event_id; due_str ] in
-  "patchbay-wake-" ^ String.sub hex 0 24
+(* A schedule id names one Keeper and one wake id: the envelope's for a wake
+   a cable sent, the inbox item's for a wake handed from a group inbox. A
+   schedule already under it is this Keeper's earlier wake by the same id,
+   and this wake is not sent. A finished schedule stays in the ledger for
+   [schedule.terminal_retention_days] (seven by default). The engine sends no
+   wake to a Keeper that holds the envelope through a wake that waits or was
+   taken, so the earlier wake ended without a turn: the same envelope routed
+   again, as an add-on signal sent again after a restart is, or the same
+   group item queued and handed to the Keeper again.
+
+   The earlier wake's fate says how loud that is. It waits or was taken: the
+   Keeper has the envelope, and this is the same wake again. It ended without
+   a turn (failed, cancelled or expired): it is not sent again, as the
+   patchbay never sends a failed wake again under the same id, and its ledger
+   row keeps that fate. Only a ledger that cannot be read, or that lacks the
+   schedule it was refused for, leaves the refusal unexplained. *)
+let report_existing_wake config ~keeper_name ~cable_id ~wake_id ~schedule_id =
+  match read_schedule_ledger config with
+  | Error detail ->
+      Log.Keeper.error
+        "patchbay_runtime: wake not sent keeper=%s cable=%s wake=%s: \
+         schedule %s already exists, and %s"
+        keeper_name cable_id wake_id schedule_id detail
+  | Ok state -> (
+      match Schedule_store.find_schedule state ~schedule_id with
+      | None ->
+          Log.Keeper.error
+            "patchbay_runtime: wake not sent keeper=%s cable=%s wake=%s: \
+             schedule %s was refused as existing, but the ledger has no such \
+             schedule"
+            keeper_name cable_id wake_id schedule_id
+      | Some (request : Schedule_domain.schedule_request) -> (
+          let status = Schedule_domain.schedule_status_to_string request.status in
+          match request.status with
+          | Schedule_domain.Scheduled | Schedule_domain.Due
+          | Schedule_domain.Running | Schedule_domain.Succeeded ->
+              Log.Keeper.debug
+                "patchbay_runtime: keeper=%s already has wake=%s (schedule \
+                 %s is %s), so cable=%s sends no second wake"
+                keeper_name wake_id schedule_id status cable_id
+          | Schedule_domain.Failed | Schedule_domain.Cancelled
+          | Schedule_domain.Expired ->
+              Log.Keeper.info
+                "patchbay_runtime: wake not sent again keeper=%s cable=%s \
+                 wake=%s: schedule %s ended %s without a turn"
+                keeper_name cable_id wake_id schedule_id status))
 
 let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
-    ~cable_id ~(envelope : Patchbay_signal.trigger_envelope) =
+    ~cable_id ~wake_id ~(envelope : Patchbay_signal.trigger_envelope) =
   match build_wake_payload ~keeper_name ~envelope with
   | Error detail ->
       Log.Keeper.warn
@@ -608,10 +980,7 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
           display_name = Some "Patchbay Runtime";
         }
       in
-      let schedule_id =
-        schedule_id_for_wake ~keeper_name ~cable_id ~event_id:envelope.event_id
-          ~due_at
-      in
+      let schedule_id = Patchbay_wake_fate.schedule_id ~keeper_name ~wake_id in
       let runner_tick_sec =
         Env_config_runtime_services.ScheduleRunner.interval_sec
       in
@@ -627,7 +996,9 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
       | Ok (_ : Schedule_domain.schedule_request) -> ()
       | Error ((Schedule_service.Store_error store_err) as err) -> (
           match store_err with
-          | Schedule_store.Schedule_already_exists -> ()
+          | Schedule_store.Schedule_already_exists ->
+              report_existing_wake config ~keeper_name ~cable_id ~wake_id
+                ~schedule_id
           | Schedule_store.Schedule_not_found
           | Schedule_store.Not_schedule_owner _
           | Schedule_store.Invalid_initial_status _
@@ -986,15 +1357,19 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
     ~(emit : Patchbay_addon_host.emit)
     (effect_ : Patchbay_engine.dispatched_effect) =
   match effect_ with
-  | Patchbay_engine.Wake_keeper { keeper_name; wake; envelope; cable_id } -> (
+  | Patchbay_engine.Wake_keeper
+      { keeper_name; wake; envelope; wake_id; sources = first, _ } -> (
+      (* A schedule and a carry receipt name one cable: the first that made
+         the wake. *)
+      let cable_id = first.cable_id in
       match wake with
       | Patchbay_first_class.Wake_now ->
           enqueue_keeper_wake ~config ~now ~due_at:now ~keeper_name ~cable_id
-            ~envelope
+            ~wake_id ~envelope
       | Patchbay_first_class.Wake_at_tick ->
           enqueue_keeper_wake ~config ~now
             ~due_at:(Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name)
-            ~keeper_name ~cable_id ~envelope
+            ~keeper_name ~cable_id ~wake_id ~envelope
       | Patchbay_first_class.Wake_carry -> (
           match
             persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
@@ -1006,10 +1381,22 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
                 "patchbay_runtime: carry receipt failed keeper=%s cable=%s: %s"
                 keeper_name cable_id detail))
   | Patchbay_engine.Enqueued_group_inbox item ->
+      let first, _ = item.sources in
       Log.Keeper.debug
         "patchbay_runtime: enqueued group inbox group=%s item=%s cable=%s"
         (Patchbay_first_class.slug_to_string item.group_id)
-        item.item_id item.cable_id
+        (Patchbay_engine.inbox_item_id ~group_id:item.group_id
+           ~event_id:item.envelope.event_id)
+        first.cable_id
+  | Patchbay_engine.Announce_stall { envelope; stalled = first, others } ->
+      Log.Keeper.info
+        "patchbay_runtime: stalled patch=%s cables=%s subject=%s event=%s"
+        first.patch_id
+        (String.concat ","
+           (List.map
+              (fun (source : Patchbay_engine.cable_source) -> source.cable_id)
+              (first :: others)))
+        envelope.subject_key envelope.event_id
   | Patchbay_engine.Emit_derived_trigger env ->
       Log.Keeper.debug
         "patchbay_runtime: derived trigger event=%s fact=%s subject=%s"
@@ -1066,9 +1453,157 @@ let execute_effect ~(config : Workspace.config) ~config_root ~now
         (Patchbay_first_class.slug_to_string preset)
         subject_key revision_digest
 
+(* One routing pass: [pass] runs under the state lock and returns the
+   effects it decided once their state is saved. The wakes among them are
+   marked as on their way before the lock is released, so a pass that takes
+   the lock next counts them as waiting, and they leave the mark once their
+   schedules are written or refused. One protect spans the mark to the end
+   of the effects, so no exit in between leaves a mark behind. *)
+let run_pass ~(config : Workspace.config) ~config_root ~now ~emit
+    (pass : unit -> (Patchbay_engine.dispatched_effect list * 'a, string) result)
+    =
+  let marked = ref [] in
+  Fun.protect
+    ~finally:(fun () -> unmark_on_their_way ~config_root !marked)
+    (fun () ->
+      match
+        with_durable_path_lock ~dir:config_root
+          ~path:(state_file_path ~config_root) (fun () ->
+            match pass () with
+            | Error _ as err -> err
+            | Ok (effects, extra) ->
+                let ids = scheduled_wake_ids effects in
+                mark_on_their_way ~config_root ids;
+                marked := ids;
+                Ok (effects, extra))
+      with
+      | Error _ as err -> err
+      | Ok (effects, extra) ->
+          List.iter (execute_effect ~config ~config_root ~now ~emit) effects;
+          Ok (effects, extra))
+
+type drained = {
+  sent : Patchbay_engine.dispatched_effect option;  (** The wake handed. *)
+  inbox_empty : bool;  (** The group's inbox after the turn. *)
+  changed : bool;  (** The state changed: an item left the inbox. *)
+}
+
+(* One member takes its turn at its group's inbox: at most one item handed,
+   and every item whose envelope it already holds taken in. *)
+let drain_group_once ~(config : Workspace.config) ~config_root ~now ~emit
+    ~rosters ~group_id ~keeper_name =
+  Result.map
+    (fun (effects, (inbox_empty, changed)) ->
+      { sent = List.nth_opt effects 0; inbox_empty; changed })
+    (run_pass ~config ~config_root ~now ~emit (fun () ->
+         match load_state_unlocked ~config_root with
+         | Error _ as err -> err
+         | Ok prev_state ->
+             let prev_wire =
+               Yojson.Safe.to_string (Patchbay_engine.state_to_yojson prev_state)
+             in
+             let wakes = read_wake_fates ~config ~config_root in
+             let next_state, effect_opt =
+               Patchbay_engine.drain_group_on_member_idle ~group_id ~keeper_name
+                 ~rosters ~wakes ~now_unix:now prev_state
+             in
+             Result.map
+               (fun changed ->
+                 ( Option.to_list effect_opt,
+                   (Patchbay_engine.group_inbox next_state ~group_id = [], changed)
+                 ))
+               (save_if_changed ~config_root ~prev_wire next_state)))
+
+(* Keepers a pass sent a wake that starts a turn. *)
+let woken_by (effects : Patchbay_engine.dispatched_effect list) =
+  List.fold_left
+    (fun acc -> function
+      | Patchbay_engine.Wake_keeper
+          {
+            keeper_name;
+            wake = Patchbay_first_class.Wake_now | Patchbay_first_class.Wake_at_tick;
+            _;
+          } ->
+          StringSet.add keeper_name acc
+      | Patchbay_engine.Wake_keeper
+          { wake = Patchbay_first_class.Wake_carry; _ }
+      | Patchbay_engine.Enqueued_group_inbox _
+      | Patchbay_engine.Announce_stall _
+      | Patchbay_engine.Emit_derived_trigger _
+      | Patchbay_engine.Quorum_understaffed _
+      | Patchbay_engine.Trigger_addon_refresh _
+      | Patchbay_engine.Trigger_addon_act _
+      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          acc)
+    StringSet.empty effects
+
+(* Routing read the roster before it took the state lock and queued an item
+   because no member was idle then. A member that went idle in between ran
+   its idle drain before the item was there, so the item would wait for that
+   member's next turn end. Each member idle now drains once, except a Keeper
+   the pass itself just woke: its turn is coming, and its idle drain after
+   that turn takes the next item. *)
+let drain_for_idle_members ~(config : Workspace.config) ~config_root ~now ~emit
+    ~woken ~group_id =
+  let rosters = load_rosters ~base_path:config.base_path ~config_root in
+  match
+    List.find_opt
+      (fun (r : Patchbay_engine.group_roster) ->
+        Patchbay_first_class.equal_slug r.group_id group_id)
+      rosters
+  with
+  | None -> ()
+  | Some roster ->
+      let rec drain = function
+        | [] -> ()
+        | (_, Patchbay_engine.Member_busy) :: rest -> drain rest
+        | (keeper_name, Patchbay_engine.Member_idle) :: rest -> (
+            if StringSet.mem keeper_name woken then drain rest
+            else
+              match
+                drain_group_once ~config ~config_root ~now ~emit ~rosters
+                  ~group_id ~keeper_name
+              with
+              | Error detail ->
+                  Log.Keeper.warn
+                    "patchbay_runtime: idle member %s did not drain group %s: %s"
+                    keeper_name
+                    (Patchbay_first_class.slug_to_string group_id)
+                    detail
+              | Ok { sent = _; inbox_empty; changed = _ } ->
+                  if not inbox_empty then drain rest)
+      in
+      drain roster.members
+
+let drain_enqueued_groups ~config ~config_root ~now ~emit effects =
+  let woken = woken_by effects in
+  effects
+  |> List.filter_map (function
+       | Patchbay_engine.Enqueued_group_inbox item -> Some item.group_id
+       | Patchbay_engine.Wake_keeper _
+       | Patchbay_engine.Announce_stall _
+       | Patchbay_engine.Emit_derived_trigger _
+       | Patchbay_engine.Quorum_understaffed _
+       | Patchbay_engine.Trigger_addon_refresh _
+       | Patchbay_engine.Trigger_addon_act _
+       | Patchbay_engine.Trigger_fusion_deliberate _ ->
+           None)
+  |> List.sort_uniq (fun a b ->
+         String.compare
+           (Patchbay_first_class.slug_to_string a)
+           (Patchbay_first_class.slug_to_string b))
+  |> List.iter (fun group_id ->
+         drain_for_idle_members ~config ~config_root ~now ~emit ~woken
+           ~group_id)
+
 (* ------------------------------------------------------------------------- *)
 (* Public routing entrypoints                                                *)
 (* ------------------------------------------------------------------------- *)
+
+let enabled_patches ~config_root =
+  List.filter
+    (fun (p : Patchbay_toml.patch_doc) -> p.enabled)
+    (Patchbay_toml.scan_dir ~config_root).active_patches
 
 (* Who owns the routed envelope's subject, for a cable into a group's
    [route_owner] jack. *)
@@ -1083,17 +1618,10 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
     (envelope : Patchbay_signal.trigger_envelope) :
     (Patchbay_engine.dispatched_effect list, string) result =
   let config_root = config_root_of config in
-  let scan = Patchbay_toml.scan_dir ~config_root in
-  let enabled_patches =
-    List.filter
-      (fun (p : Patchbay_toml.patch_doc) -> p.enabled)
-      scan.active_patches
-  in
-  match enabled_patches with
+  match enabled_patches ~config_root with
   | [] -> Ok []
-  | _ :: _ -> (
+  | _ :: _ as enabled_patches -> (
       let now = match now with Some t -> t | None -> Time_compat.now () in
-      let state_path = state_file_path ~config_root in
       (* Preload all external workspace reads strictly outside the durable
          patchbay-state lock to avoid nested I/O or lock-order inversion. *)
       let rosters = load_rosters ~base_path:config.base_path ~config_root in
@@ -1117,8 +1645,9 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
                  else StringMap.empty)
       in
       let eval_gate = make_eval_gate ~rosters ~goals ~approvals_clear in
-      let step_res =
-        with_durable_path_lock ~dir:config_root ~path:state_path (fun () ->
+      let emit = emit_for_addon_host ~config in
+      match
+        run_pass ~config ~config_root ~now ~emit (fun () ->
             match load_state_unlocked ~config_root with
             | Error _ as err -> err
             | Ok prev_state ->
@@ -1126,29 +1655,19 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
                   Yojson.Safe.to_string
                     (Patchbay_engine.state_to_yojson prev_state)
                 in
+                let wakes = read_wake_fates ~config ~config_root in
                 let next_state, effects =
                   Patchbay_engine.step_trigger ~patches:enabled_patches
-                    ~eval_gate ~rosters ~owner_of_subject ~now_unix:now
+                    ~eval_gate ~rosters ~owner_of_subject ~wakes ~now_unix:now
                     prev_state envelope
                 in
-                let next_json = Patchbay_engine.state_to_yojson next_state in
-                let changed =
-                  not
-                    (String.equal prev_wire (Yojson.Safe.to_string next_json))
-                in
-                if changed then
-                  Result.map
-                    (fun () -> (effects, true))
-                    (save_state_unlocked ~config_root next_json)
-                else Ok (effects, false))
-      in
-      match step_res with
+                Result.map
+                  (fun changed -> (effects, changed))
+                  (save_if_changed ~config_root ~prev_wire next_state))
+      with
       | Error _ as err -> err
       | Ok (effects, changed) ->
-          List.iter
-            (execute_effect ~config ~config_root ~now
-               ~emit:(emit_for_addon_host ~config))
-            effects;
+          drain_enqueued_groups ~config ~config_root ~now ~emit effects;
           if changed || effects <> [] then
             broadcast_patchbay_updated ~effect_count:(List.length effects);
           Ok effects)
@@ -1177,6 +1696,18 @@ let emit_best_effort ~label ~config ?now ?(subject_owner = Owner_in_backlog)
   | exn ->
       Log.Keeper.warn "patchbay_runtime: %s raised: %s" label
         (Printexc.to_string exn)
+
+(* The envelope of [event], or [None] once the producer's refusal is
+   logged. *)
+let produced ~label event =
+  match Patchbay_producer.envelope event with
+  | Ok envelope -> Some envelope
+  | Error detail ->
+      Log.Keeper.warn "patchbay_runtime: %s not routed: %s" label detail;
+      None
+
+let emit_produced ~label ~config ?now event =
+  Option.iter (emit_best_effort ~label ~config ?now) (produced ~label event)
 
 let group_all_members_idle ~base_path ~config_root ~group_id =
   let rosters = load_rosters ~base_path ~config_root in
@@ -1210,49 +1741,23 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
           ~raw_group:decl.declared_group
       with
       | Keeper_group_config.Member group -> (
-          let drain_res =
-            with_durable_path_lock ~dir:config_root
-              ~path:(state_file_path ~config_root) (fun () ->
-                match load_state_unlocked ~config_root with
-                | Error _ as err -> err
-                | Ok prev_state -> (
-                    let next_state, effect_opt =
-                      Patchbay_engine.drain_group_on_member_idle
-                        ~group_id:group.id ~keeper_name ~now_unix:now prev_state
-                    in
-                    let inbox_empty =
-                      Patchbay_engine.group_inbox next_state ~group_id:group.id
-                      = []
-                    in
-                    match effect_opt with
-                    | None -> Ok (None, inbox_empty)
-                    | Some eff ->
-                        let next_json =
-                          Patchbay_engine.state_to_yojson next_state
-                        in
-                        Result.map
-                          (fun () -> (Some eff, inbox_empty))
-                          (save_state_unlocked ~config_root next_json)))
-          in
-          match drain_res with
-          | Ok (None, inbox_empty) ->
+          let rosters = load_rosters ~base_path ~config_root in
+          match
+            drain_group_once ~config ~config_root ~now
+              ~emit:(emit_for_addon_host ~config) ~rosters ~group_id:group.id
+              ~keeper_name
+          with
+          | Ok { sent = None; inbox_empty; changed } ->
+              if changed then broadcast_patchbay_updated ~effect_count:0;
               if
                 inbox_empty
                 && group_all_members_idle ~base_path ~config_root
                      ~group_id:group.id
               then
-                let envelope =
-                  Patchbay_producer.envelope
-                    (Patchbay_producer.Group_all_idle
-                       {
-                         event_id = next_event_id ~prefix:"idle";
-                         group_id = group.id;
-                       })
-                in
-                emit_best_effort ~label:"group_all_idle" ~config ~now envelope
-          | Ok (Some eff, _) ->
-              execute_effect ~config ~config_root ~now
-                ~emit:(emit_for_addon_host ~config) eff;
+                emit_produced ~label:"group_all_idle" ~config ~now
+                  (Patchbay_producer.Group_all_idle
+                     { event_id = next_event_id ~prefix:"idle"; group_id = group.id })
+          | Ok { sent = Some (_ : Patchbay_engine.dispatched_effect); _ } ->
               broadcast_patchbay_updated ~effect_count:1
           | Error detail ->
               Log.Keeper.warn
@@ -1281,37 +1786,100 @@ let task_move_of_action = function
   | Masc_domain.Release ->
       Patchbay_producer.Transitioned Patchbay_signal.Task_released
 
+(* What a Task move leaves as progress (RFC §7.5). The Keeper that submitted
+   or finished a Task counts the move, with its event id as content: each
+   move is new content, so a Keeper that submits the same notes again has
+   still moved, and whether a loop of moves went anywhere is the loop
+   guard's to judge. The state keeps one content per Keeper and Task, and a
+   Task that ends takes its rows with it. With no enabled patch nothing reads
+   progress, so a move counts for no Keeper; an ended Task still drops the
+   rows an earlier patch left. *)
+let record_task_progress ~(config : Workspace.config) ~actor ~task_id
+    ~transition ~event_id =
+  let config_root = config_root_of config in
+  let count ~keeper_name ~forget_task =
+    match enabled_patches ~config_root with
+    | [] ->
+        Option.iter
+          (fun task_id -> forget_task_progress ~config_root ~task_id)
+          forget_task
+    | _ :: _ ->
+        record_progress ~config_root ~keeper_name ~kind:Patchbay_progress.Task
+          ~ref_id:task_id ~content_digest:event_id ~forget_task
+  in
+  match (transition, actor) with
+  | Masc_domain.Submit_for_verification, Some keeper_name ->
+      count ~keeper_name ~forget_task:None
+  | Masc_domain.Done_action, Some keeper_name ->
+      count ~keeper_name ~forget_task:(Some task_id)
+  | Masc_domain.Done_action, None | Masc_domain.Cancel, (Some _ | None) ->
+      forget_task_progress ~config_root ~task_id
+  | Masc_domain.Submit_for_verification, None
+  | (Masc_domain.Claim | Masc_domain.Start | Masc_domain.Release), (Some _ | None)
+    ->
+      ()
+
 let observe_task_transition config
     (observation : Workspace_hooks.task_observation) =
   match observation with
-  | Workspace_hooks.Task_moved { task_id; agent_name; action; to_status; _ }
-    ->
-      let action_tag = Masc_domain.task_action_to_string action in
+  | Workspace_hooks.Task_moved
+      { task_id; agent_name; action = transition; to_status; _ } ->
       let event_id = next_event_id ~prefix:"task" in
-      (* Held revisions are digests of this JSON; changing its shape makes
-         every held revision stale. *)
-      let revision_digest =
-        task_transition_revision_digest ~task_id ~action_tag
-          ~details:(Workspace_task_observation.details_json observation)
+      let envelope =
+        produced ~label:"task_transition"
+          (Patchbay_producer.Task_moved
+             {
+               event_id;
+               task_id;
+               move = task_move_of_action transition;
+               actor = Some agent_name;
+             })
       in
-      let actor =
-        if String.equal (String.trim agent_name) "" then None
-        else Some agent_name
-      in
-      Patchbay_producer.Task_moved
-        {
-          event_id;
-          task_id;
-          move = task_move_of_action action;
-          revision_digest;
-          actor;
-        }
-      |> Patchbay_producer.envelope
+      (* Before the event goes out, so a cable it wakes already compares with
+         this progress, and so does the turn_closed of the turn that made it.
+         A move the producer refused counts for no Keeper, and a Task it ends
+         still drops its kept content. *)
+      record_task_progress ~config
+        ~actor:
+          (Option.bind envelope (fun (e : Patchbay_signal.trigger_envelope) ->
+               e.actor))
+        ~task_id ~transition ~event_id;
       (* The owner is the one this move committed. A later move of the Task
          may have changed the backlog before this one is observed. *)
-      |> emit_best_effort ~label:"task_transition" ~config
+      Option.iter
+        (emit_best_effort ~label:"task_transition" ~config
            ~subject_owner:
-             (Owner_at_event (Masc_domain.task_performer_of_status to_status))
+             (Owner_at_event (Masc_domain.task_performer_of_status to_status)))
+        envelope
+
+(* A Board post counts as its author's progress (RFC §7.5). It is counted
+   every time and never kept: a post id is new every time, so the same row can
+   never come again. Edits, comments, reactions and votes are not progress.
+   With no enabled patch nothing reads progress, so a post counts nothing
+   and waits for no state lock. *)
+let observe_board_signal ~(config : Workspace.config)
+    (addressed : Board_dispatch.addressed_board_signal) =
+  let signal = addressed.signal in
+  let config_root = config_root_of config in
+  match signal.kind with
+  | Board_dispatch.Board_post_created
+    when List.is_empty (enabled_patches ~config_root) ->
+      ()
+  | Board_dispatch.Board_post_created ->
+      let content_digest =
+        Patchbay_progress.digest_parts
+          ([ "board-post"; signal.post_id; signal.author; signal.title;
+             signal.content ]
+          @ Option.to_list signal.hearth)
+      in
+      record_progress ~config_root ~keeper_name:signal.author
+        ~kind:Patchbay_progress.Board_post
+        ~ref_id:signal.post_id ~content_digest ~forget_task:None
+  | Board_dispatch.Board_post_updated _
+  | Board_dispatch.Board_comment_added _
+  | Board_dispatch.Board_reaction_changed _
+  | Board_dispatch.Board_vote_cast _ ->
+      ()
 
 (* The revision tag of a Task's creation. No task action is named this
    ([Masc_domain.task_action_to_string]), so a creation's revision never
@@ -1356,17 +1924,16 @@ let observe_verification_verdict config ~task_id ~producer ~authority
   (* A verification is answered at most once: a verdict is admitted only while
      the task awaits that verification, and a resubmission opens a new one. So
      its id names this event. *)
-  Patchbay_producer.Verdict_given
-    {
-      event_id = verification_id;
-      task_id;
-      verification_id;
-      verdict;
-      producer;
-      actor;
-    }
-  |> Patchbay_producer.envelope
-  |> emit_best_effort ~label:"verification_verdict" ~config
+  emit_produced ~label:"verification_verdict" ~config
+    (Patchbay_producer.Verdict_given
+       {
+         event_id = verification_id;
+         task_id;
+         verification_id;
+         verdict;
+         producer;
+         actor;
+       })
 
 let current_keeper_safe () =
   try Dispatch_caller.current_keeper () with Effect.Unhandled _ -> None
@@ -1506,10 +2073,11 @@ let observe_tool_dispatch outcome result =
           | Some outcome ->
               let actor = current_keeper_safe () in
               let event_id = next_event_id ~prefix:"tool" in
-              Patchbay_producer.Tool_settled
-                { event_id; tool_name; outcome; actor }
-              |> Patchbay_producer.envelope
-              |> dispatch_tool_envelope ~config))
+              Option.iter
+                (dispatch_tool_envelope ~config)
+                (produced ~label:"tool_dispatch"
+                   (Patchbay_producer.Tool_settled
+                      { event_id; tool_name; outcome; actor }))))
 
 let rec chain_atomic_hook cell wrap =
   let prev = Atomic.get cell in
@@ -1635,9 +2203,8 @@ let on_keeper_turn_finished ~(config : Workspace.config) ~keeper_name ~started
                  | Some { turn; carried = _ } -> Ids.Turn_ref.to_string turn
                  | None -> next_event_id ~prefix:"turn"
                in
-               Patchbay_producer.Keeper_turn_closed { event_id; keeper_name }
-               |> Patchbay_producer.envelope
-               |> emit_best_effort ~label:"turn_closed" ~config:active;
+               emit_produced ~label:"turn_closed" ~config:active
+                 (Patchbay_producer.Keeper_turn_closed { event_id; keeper_name });
                try on_keeper_idle ~config:active ~keeper_name () with
                | Eio.Cancel.Cancelled _ as exn -> raise exn
                | exn ->

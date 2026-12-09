@@ -32,6 +32,14 @@
     - Announces {!Workspace_dataset_event.Patchbay} after durable state
       changes.
 
+    A routing pass and an idle drain tell the engine where each wake it sent
+    stands ({!Patchbay_wake_fate.fate}) from the schedule ledger, the batch of
+    the Keeper's running turn and the Keeper's queue, read under the state
+    lock. A wake carries the envelope to its Keeper as the schedule
+    {!Patchbay_wake_fate.schedule_id} names, one per Keeper and envelope.
+    When the ledger or a queue cannot be read the wake counts as waiting, and
+    a warning is logged.
+
     No numeric hop or turn caps are imposed. *)
 
 val boot_nonce : string
@@ -67,13 +75,14 @@ val emit_trigger :
 
 val on_keeper_idle :
   config:Workspace.config -> ?now:float -> keeper_name:string -> unit -> unit
-(** Drain at most one eligible pending work-stealing inbox item for
-    [keeper_name]'s resolved group via
-    {!Patchbay_engine.drain_group_on_member_idle}, persisting the updated state
-    before dispatching any resulting [Wake_keeper] effect. When no item is
-    drained, the group's durable inbox is empty, and all live members of the
-    group are [Member_idle], emits [Group_all_idle] on [group:<id>.out.all_idle].
-    Non-fatal on error (logs a warning). *)
+(** [keeper_name] takes its turn at its resolved group's inbox via
+    {!Patchbay_engine.drain_group_on_member_idle}: at most one item handed
+    as a wake, and every item whose envelope it already holds taken into the
+    wake it holds it through. The updated state is persisted before the wake
+    is dispatched. When no item is handed, the group's durable inbox is
+    empty, and all live members of the group are [Member_idle], emits
+    [Group_all_idle] on [group:<id>.out.all_idle]. Non-fatal on error (logs
+    a warning). *)
 
 val chain_task_transition :
   (Workspace.config -> Workspace_hooks.task_observation -> unit) ->
@@ -99,6 +108,30 @@ val chain_task_created :
 (** [chain_task_created prev] is the task-creation hook {!install} puts in
     place of [prev]: it runs [prev], then routes the creation. *)
 
+val observe_board_signal :
+  config:Workspace.config -> Board_dispatch.addressed_board_signal -> unit
+(** Count a created Board post as its author's progress
+    ({!Patchbay_progress.Board_post}, RFC §7.5). Other Board signals are not
+    progress, and with no enabled patch nothing is counted. Synchronous, so
+    the post is counted before the turn that wrote it closes. A failure keeps
+    the post and shows in {!progress_failures}. *)
+
+(** What progress bookkeeping could not do after a committed call. The
+    commit stays. *)
+type progress_failure =
+  | Not_counted of string
+      (** The Keeper a Task move or Board post did not count as progress.
+          One entry per Keeper, until its next progress is counted. *)
+  | Not_forgotten of string
+      (** The ended Task whose kept content was not dropped. One entry per
+          Task; no later call drops it. *)
+
+val progress_failures :
+  config_root:string -> (progress_failure * string) list
+(** Each failure in [config_root] with what went wrong: Keepers first, then
+    Tasks, each by name. [Query.patchbay.progressFailures] shows them. Kept
+    in this process's memory only. *)
+
 val install : unit -> unit
 (** Idempotently chain workspace lifecycle hooks
     ({!Workspace_hooks.observe_task_fn} with
@@ -107,7 +140,12 @@ val install : unit -> unit
     {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously
     installed hooks first, register the {!Tool_dispatch} dispatch observer, and
     install the Lane add-on runtime's action-settled and observation-committed
-    observers. *)
+    observers.
+
+    A Task move counts progress before its event is routed: a submission or
+    a finish counts for the Keeper that made it, with the move's event id as
+    content, and a finished or cancelled Task's kept content goes
+    (RFC §7.5). *)
 
 val recover_addon_acts : config:Workspace.config -> unit
 (** Settles every add-on act receipt a stopped server left open: a confirmed

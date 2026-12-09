@@ -8,8 +8,9 @@
    step in a scenario's walk rings fails the walk.
 
    What it does not cover: the host. The rosters stay as written for the whole
-   walk, so a woken member never turns busy. The host's merging of wakes in a
-   tick, and what a woken Keeper does, are outside the engine. *)
+   walk, so a woken member never turns busy. A woken Keeper's turn takes its
+   wake before the next step, and records no progress. The host's merging of
+   wakes in a tick, and what a woken Keeper does, are outside the engine. *)
 
 module Toml = Patchbay_toml
 module FC = Patchbay_first_class
@@ -73,49 +74,87 @@ let verdict ~producer ~task ~verification judgment =
       actor = Some "verifier-run";
     }
 
+let envelope_of event =
+  match P.envelope event with
+  | Ok envelope -> envelope
+  | Error detail -> Alcotest.failf "the producer refused the event: %s" detail
+
+(* Every Keeper an earlier step woke has run its turn before the next
+   envelope comes: a wake of an earlier envelope was taken, and none of
+   [envelope] was sent yet. *)
+let taken_before ~rosters (envelope : S.trigger_envelope) :
+    Patchbay_wake_guard.wake_fates =
+ fun ~keeper_name:_ ~wake_id ->
+  let of_this_envelope =
+    String.equal wake_id envelope.event_id
+    || List.exists
+         (fun (roster : E.group_roster) ->
+           String.equal wake_id
+             (E.inbox_item_id ~group_id:roster.group_id
+                ~event_id:envelope.event_id))
+         rosters
+  in
+  if of_this_envelope then Patchbay_wake_guard.Wake_never_sent
+  else Patchbay_wake_guard.Wake_taken
+
 let step doc ~rosters state event =
+  let envelope = envelope_of event in
   E.step_trigger ~patches:[ doc ]
     ~eval_gate:(fun (_ : S.gate_condition) -> true)
     ~rosters
     ~owner_of_subject:(fun ~subject_key:_ -> None)
-    state (P.envelope event)
+    ~wakes:(taken_before ~rosters envelope)
+    state envelope
 
+let sources ((first : E.cable_source), rest) = first :: rest
+
+(* One line for each cable of an effect: a wake or an item names every cable
+   that made it. *)
 let describe = function
-  | E.Wake_keeper { keeper_name; wake; cable_id; envelope = _ } ->
-      Printf.sprintf "wake %s via %s (%s)" keeper_name cable_id
-        (FC.wake_mode_to_string wake)
+  | E.Wake_keeper { keeper_name; wake; sources = cables; _ } ->
+      List.map
+        (fun (cable : E.cable_source) ->
+          Printf.sprintf "wake %s via %s (%s)" keeper_name cable.cable_id
+            (FC.wake_mode_to_string wake))
+        (sources cables)
   | E.Enqueued_group_inbox item ->
-      Printf.sprintf "queue %s via %s"
-        (FC.slug_to_string item.E.group_id)
-        item.E.cable_id
-  | E.Emit_derived_trigger env -> (
-      match env.S.fact with
-      | S.Patch_stalled ->
-          Printf.sprintf "stall from %s" (FC.module_addr_to_string env.S.source)
-      | _ -> Alcotest.fail "the engine derived a signal other than a stall")
+      List.map
+        (fun (cable : E.cable_source) ->
+          Printf.sprintf "queue %s via %s"
+            (FC.slug_to_string item.E.group_id)
+            cable.cable_id)
+        (sources item.E.sources)
+  | E.Announce_stall { envelope; stalled = _ } ->
+      [ Printf.sprintf "stall from %s" (FC.module_addr_to_string envelope.S.source) ]
+  | E.Emit_derived_trigger _ ->
+      Alcotest.fail "a scenario has no Join to release"
   | E.Quorum_understaffed _ | E.Trigger_addon_refresh _
   | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ ->
       Alcotest.fail "a scenario only wakes Keepers"
 
-let cable_of = function
-  | E.Wake_keeper { cable_id; _ } -> Some cable_id
-  | E.Enqueued_group_inbox item -> Some item.E.cable_id
-  | E.Emit_derived_trigger _ | E.Quorum_understaffed _
+let cables_of = function
+  | E.Wake_keeper { sources = cables; _ } ->
+      List.map (fun (cable : E.cable_source) -> cable.cable_id) (sources cables)
+  | E.Enqueued_group_inbox item ->
+      List.map
+        (fun (cable : E.cable_source) -> cable.cable_id)
+        (sources item.E.sources)
+  | E.Announce_stall _ | E.Emit_derived_trigger _ | E.Quorum_understaffed _
   | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
   | E.Trigger_fusion_deliberate _ ->
-      None
+      []
 
 let sorted = List.sort String.compare
 
 let check_effects label expected effects =
   Alcotest.(check (list string))
     label (sorted expected)
-    (sorted (List.map describe effects))
+    (sorted (List.concat_map describe effects))
 
 (* One step's effects, read as text. *)
 let effects_of doc ~rosters state event =
   let state, effects = step doc ~rosters state event in
-  (state, List.map describe effects)
+  (state, List.concat_map describe effects)
 
 (* Runs [steps] in order against one engine state, checks what each one does,
    and returns every cable a step rang. *)
@@ -125,7 +164,7 @@ let walk doc ~rosters steps =
       (fun (state, rung) (label, event, expected) ->
         let state, effects = step doc ~rosters state event in
         check_effects label expected effects;
-        (state, List.filter_map cable_of effects @ rung))
+        (state, List.concat_map cables_of effects @ rung))
       (E.empty_state, []) steps
   in
   rung
@@ -290,10 +329,8 @@ let test_complaint_a_busy_group_keeps_the_work_until_a_member_is_idle () =
       roster "dept-handlers" [ busy "dh1"; busy "dh2" ];
     ]
   in
-  let state, queued =
-    effects_of doc ~rosters E.empty_state
-      (submitted ~actor:"in1" ~task:"c-1-intake" ~digest:"d2")
-  in
+  let handoff = submitted ~actor:"in1" ~task:"c-1-intake" ~digest:"d2" in
+  let state, queued = effects_of doc ~rosters E.empty_state handoff in
   let dept = slug "dept-handlers" in
   Alcotest.(check (list string))
     "queued" [ "queue dept-handlers via c-assign" ] queued;
@@ -301,12 +338,14 @@ let test_complaint_a_busy_group_keeps_the_work_until_a_member_is_idle () =
     "waiting" 1
     (List.length (E.group_inbox state ~group_id:dept));
   let state, woke =
-    E.drain_group_on_member_idle ~group_id:dept ~keeper_name:"dh2" state
+    E.drain_group_on_member_idle ~group_id:dept ~keeper_name:"dh2" ~rosters
+      ~wakes:(taken_before ~rosters (envelope_of handoff))
+      state
   in
   Alcotest.(check (list string))
     "woken when dh2 turns idle"
     [ "wake dh2 via c-assign (now)" ]
-    (Option.to_list (Option.map describe woke));
+    (List.concat_map describe (Option.to_list woke));
   Alcotest.(check int)
     "waiting after" 0
     (List.length (E.group_inbox state ~group_id:dept))

@@ -270,25 +270,58 @@ let verdict ~producer ~verification_id verdict =
       actor = Some "verifier-run";
     }
 
-(* Where the patch sends [producer]'s envelope, each with its cable: a Keeper
-   it wakes, or a group it leaves the envelope with until a member is idle. *)
+(* A turn takes every wake before the next envelope comes: a wake of an
+   earlier envelope was taken, and none of [envelope] was sent yet. *)
+let taken_before ~rosters (envelope : S.trigger_envelope) :
+    Patchbay_wake_guard.wake_fates =
+ fun ~keeper_name:_ ~wake_id ->
+  let of_this_envelope =
+    String.equal wake_id envelope.event_id
+    || List.exists
+         (fun (roster : Patchbay_engine.group_roster) ->
+           String.equal wake_id
+             (Patchbay_engine.inbox_item_id ~group_id:roster.group_id
+                ~event_id:envelope.event_id))
+         rosters
+  in
+  if of_this_envelope then Patchbay_wake_guard.Wake_never_sent
+  else Patchbay_wake_guard.Wake_taken
+
+(* Where the patch sends [producer]'s envelope, once for each cable that
+   reached it: a Keeper it wakes, or a group it leaves the envelope with until
+   a member is idle. *)
 let step ?(rosters = rosters) state producer =
+  let envelope =
+    match P.envelope producer with
+    | Ok envelope -> envelope
+    | Error detail -> Alcotest.failf "the producer refused the event: %s" detail
+  in
   let state, effects =
-    Patchbay_engine.step_trigger ~patches:[ make_and_review () ]
+    Patchbay_engine.step_trigger ~wakes:(taken_before ~rosters envelope)
+      ~patches:[ make_and_review () ]
       ~eval_gate:(fun (_ : S.gate_condition) -> true)
       ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
-      state (P.envelope producer)
+      state envelope
   in
   ( state,
-    List.map
+    List.concat_map
       (function
-        | Patchbay_engine.Wake_keeper { keeper_name; cable_id; _ } ->
-            (keeper_name, cable_id)
+        | Patchbay_engine.Wake_keeper { keeper_name; sources = first, rest; _ }
+          ->
+            List.map
+              (fun (source : Patchbay_engine.cable_source) ->
+                (keeper_name, source.cable_id))
+              (first :: rest)
         | Patchbay_engine.Enqueued_group_inbox item ->
-            ( FC.module_addr_to_string
-                (FC.Mod_group item.Patchbay_engine.group_id),
-              item.Patchbay_engine.cable_id )
+            let first, rest = item.Patchbay_engine.sources in
+            List.map
+              (fun (source : Patchbay_engine.cable_source) ->
+                ( FC.module_addr_to_string
+                    (FC.Mod_group item.Patchbay_engine.group_id),
+                  source.cable_id ))
+              (first :: rest)
+        | Patchbay_engine.Announce_stall _
         | Patchbay_engine.Emit_derived_trigger _
         | Patchbay_engine.Quorum_understaffed _
         | Patchbay_engine.Trigger_addon_refresh _

@@ -3541,10 +3541,14 @@ let test_patchbay_query_and_state_error () =
   write_raw (Filename.concat patches_dir "bad-patch.toml")
     "[patch]\nname = \"Bad\"\nunknown_key = true\n";
   let state_path = Filename.concat config_root "patchbay-state.json" in
+  let reviewers_item_id =
+    match Patchbay_first_class.validate_slug "reviewers" with
+    | Ok group_id -> Patchbay_engine.inbox_item_id ~group_id ~event_id:"ev-2"
+    | Error err -> Alcotest.fail err
+  in
   let valid_state_json =
     {|{
-        "version": 2,
-        "next_seq": 3,
+        "version": 3,
         "join_arrivals": [
           {
             "patch_id": "review-loop",
@@ -3562,7 +3566,8 @@ let test_patchbay_query_and_state_error () =
                     { "kind": "task", "id": "task-1", "revision_digest": "r1" }
                   ],
                   "actor": "builder-a"
-                }
+                },
+                "origin": "task:6:task-1@2:r1"
               }
             ]
           }
@@ -3572,10 +3577,13 @@ let test_patchbay_query_and_state_error () =
             "patch_id": "review-loop",
             "cable_id": "c1",
             "subject_key": "task-1",
-            "digest": "task:6:task-1@2:r1"
+            "actor": "builder-a",
+            "digest": "task:6:task-1@2:r1",
+            "announced": false
           }
         ],
-        "turn_feedback_digests": [],
+        "sent_wakes": [],
+        "progress": { "keepers": [], "last_contents": [] },
         "cable_activity": [],
         "group_rr_cursor": [],
         "group_inboxes": [
@@ -3583,8 +3591,6 @@ let test_patchbay_query_and_state_error () =
             "group_id": "reviewers",
             "items": [
               {
-                "item_id": "item-1",
-                "group_id": "reviewers",
                 "envelope": {
                   "event_id": "ev-2",
                   "source": "tool:masc_transition",
@@ -3595,12 +3601,18 @@ let test_patchbay_query_and_state_error () =
                 },
                 "wake": "now",
                 "exclude_actor": "builder-a",
-                "patch_id": "review-loop",
-                "cable_id": "c1"
+                "sources": [
+                  {
+                    "patch_id": "review-loop",
+                    "cable_id": "c1",
+                    "from_jack": "domain:tasks.out.task_submitted"
+                  }
+                ]
               }
             ]
           }
-        ]
+        ],
+        "group_woken_refs": []
       }|}
   in
   write_raw state_path valid_state_json;
@@ -3624,6 +3636,9 @@ let test_patchbay_query_and_state_error () =
   Alcotest.(check string)
     "inbox item patchId surfaces owning patch" "review-loop"
     (gql_string (gql_member "patchId" inbox_item));
+  Alcotest.(check string)
+    "inbox item id is read from its group and envelope" reviewers_item_id
+    (gql_string (gql_member "itemId" inbox_item));
   let valid_patch = List.hd (gql_list (gql_member "patches" valid_snap)) in
   let j_util = List.hd (gql_list (gql_member "utilities" valid_patch)) in
   let jp = List.hd (gql_list (gql_member "joinProgress" j_util)) in
@@ -3691,6 +3706,73 @@ let test_patchbay_query_and_state_error () =
   Alcotest.(check (list string))
     "linkedGoalIds" [ "goal-alpha" ]
     (List.map gql_string (gql_list (gql_member "linkedGoalIds" tp)))
+
+(* Progress a committed call could not count shows in progressFailures,
+   after the state file reads again, until the Keeper's next progress counts
+   (RFC §7.5). *)
+let test_patchbay_progress_failures_show_progress_not_counted () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let patches_dir = Filename.concat config_root "patches" in
+  mkdir_p patches_dir;
+  write_raw (Filename.concat patches_dir "loop.toml")
+    "[patch]\nname = \"Loop\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-loop\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\n";
+  let state_path = Masc.Patchbay_runtime.state_file_path ~config_root in
+  let post post_id : Masc.Board_dispatch.addressed_board_signal =
+    {
+      signal =
+        {
+          kind = Masc.Board_dispatch.Board_post_created;
+          post_id;
+          author = "alpha";
+          title = "a post";
+          content = post_id;
+          hearth = None;
+          updated_at = None;
+        };
+      audience = Masc.Board.Discoverable;
+    }
+  in
+  let progress_failures () =
+    exec_ok ~config ~allow_mutations:false
+      {|{ patchbay { state { __typename } progressFailures { __typename
+          ... on PatchbayProgressNotCounted { keeperName detail }
+          ... on PatchbayTaskProgressNotDropped { taskId detail } } } }|}
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  let failures snapshot =
+    List.map
+      (fun failure ->
+        ( gql_string (gql_member "__typename" failure),
+          gql_string (gql_member "keeperName" failure),
+          gql_string (gql_member "detail" failure) ))
+      (gql_list (gql_member "progressFailures" snapshot))
+  in
+  write_raw state_path "{not-valid-json";
+  Masc.Patchbay_runtime.observe_board_signal ~config (post "post-1");
+  write_raw state_path
+    (Yojson.Safe.to_string
+       (Patchbay_engine.state_to_yojson Patchbay_engine.empty_state));
+  let snapshot = progress_failures () in
+  Alcotest.(check string) "the state file reads again" "PatchbayStateLoaded"
+    (gql_string (gql_member "__typename" (gql_member "state" snapshot)));
+  (match failures snapshot with
+  | [ (typename, keeper_name, detail) ] ->
+      Alcotest.(check (pair string string))
+        "alpha's progress was not counted"
+        ("PatchbayProgressNotCounted", "alpha")
+        (typename, keeper_name);
+      Alcotest.(check bool) "the post that was not counted is named" true
+        (String.starts_with ~prefix:"Board post post-1: " detail)
+  | _ -> Alcotest.fail "one failure: alpha's progress was not counted");
+  Masc.Patchbay_runtime.observe_board_signal ~config (post "post-2");
+  Alcotest.(check int) "alpha's next counted post clears it" 0
+    (List.length (failures (progress_failures ())))
 
 (* Mutation.savePatch with createOnly writes only when no patch file holds the
    id, whether that file parses or not. *)
@@ -5030,11 +5112,11 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
      exclude_actor = false\n";
   write_raw (Filename.concat config_root "patchbay-state.json")
     {|{
-        "version": 2,
-        "next_seq": 2,
+        "version": 3,
         "join_arrivals": [],
         "sample_hold_digests": [],
-        "turn_feedback_digests": [],
+        "sent_wakes": [],
+        "progress": { "keepers": [], "last_contents": [] },
         "cable_activity": [
           {
             "patch_id": "live-flow",
@@ -5045,7 +5127,8 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
           }
         ],
         "group_rr_cursor": [],
-        "group_inboxes": []
+        "group_inboxes": [],
+        "group_woken_refs": []
       }|};
   let read_q =
     {|{
@@ -6373,6 +6456,8 @@ let () =
     ; ( "patchbay"
       , [ test_case "Query.patchbay snapshot, unresolved statuses, tools, stateError"
             `Quick test_patchbay_query_and_state_error
+        ; test_case "progressFailures shows progress a call could not count"
+            `Quick test_patchbay_progress_failures_show_progress_not_counted
         ; test_case "savePatch and deletePatch validation and 2-tier authority"
             `Quick test_patchbay_save_and_delete_patch_authority
         ; test_case "a patchbay mutation announces only what it stores"

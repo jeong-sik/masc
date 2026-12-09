@@ -679,51 +679,66 @@ export function laneMemberKeys(card: WorkflowLaneCard): readonly string[] {
   return keys.length > 0 ? keys : [card.id]
 }
 
-function laterDecision<T>(kept: LaneHeadDecision<T> | undefined, next: LaneHeadDecision<T>) {
-  return kept === undefined || next.seq > kept.seq ? next : kept
+type PickField = 'archetype' | 'cover'
+
+/** For each decision, the keys that still hold it: a later pick on a member replaces what that member held. */
+const pickHoldersCache = new WeakMap<LaneHeadOverrideMap, Record<PickField, ReadonlyMap<number, readonly string[]>>>()
+
+function pickHolders(overrides: LaneHeadOverrideMap): Record<PickField, ReadonlyMap<number, readonly string[]>> {
+  const known = pickHoldersCache.get(overrides)
+  if (known !== undefined) return known
+  const holders: Record<PickField, Map<number, string[]>> = { archetype: new Map(), cover: new Map() }
+  for (const [key, entry] of Object.entries(overrides)) {
+    for (const field of ['archetype', 'cover'] as const) {
+      const decision = entry[field]
+      if (decision === undefined) continue
+      const keys = holders[field].get(decision.seq)
+      if (keys === undefined) holders[field].set(decision.seq, [key])
+      else keys.push(key)
+    }
+  }
+  pickHoldersCache.set(overrides, holders)
+  return holders
 }
 
 /**
- * The value one field shows on a card whose member keys are `members`. A decision every holder of which
- * is in this card was made on this lane, or on part of it, and the latest such decision wins: a pick
- * cleared or changed while a member was in another lane beats the older one it brings back, and when
- * whole lanes join, the latest pick of any of them shows. A decision whose other holders are in another
- * lane came along with a member that moved, so it shows only when nothing made on this lane does: a
- * Keeper that moves into a picked lane does not bring its old lane's pick, and the part of a lane that
- * a member left keeps the lane's pick.
+ * The value one field shows on a card with these member keys: the decision whose holders this card
+ * shares most, and of those the latest. A pick follows the members it was made on, so the lane that
+ * keeps most of them keeps it: a Keeper that moves in from another lane or leaves does not move a pick,
+ * a pick changed or cleared on most of a lane wins when the rest comes back, and when two lanes join,
+ * the larger part's pick shows. Parts of the same size show the later pick.
  */
 function fieldPick<T>(
   overrides: LaneHeadOverrideMap,
   members: readonly string[],
-  field: (entry: LaneHeadOverride) => LaneHeadDecision<T> | undefined,
+  field: PickField,
+  decisionOf: (entry: LaneHeadOverride) => LaneHeadDecision<T> | undefined,
 ): T | null {
-  const holders = new Map<number, string[]>()
-  for (const [key, entry] of Object.entries(overrides)) {
-    const decision = field(entry)
-    if (decision !== undefined) holders.set(decision.seq, [...(holders.get(decision.seq) ?? []), key])
-  }
+  const holders = pickHolders(overrides)[field]
   const inCard = new Set(members)
-  let madeHere: LaneHeadDecision<T> | undefined
-  let brought: LaneHeadDecision<T> | undefined
+  let best: { readonly decision: LaneHeadDecision<T>; readonly shared: number } | undefined
   for (const key of members) {
     const entry = overrides[key]
-    const decision = entry === undefined ? undefined : field(entry)
+    const decision = entry === undefined ? undefined : decisionOf(entry)
     if (decision === undefined) continue
-    if ((holders.get(decision.seq) ?? []).every((holder) => inCard.has(holder))) {
-      madeHere = laterDecision(madeHere, decision)
-    } else {
-      brought = laterDecision(brought, decision)
+    const shared = (holders.get(decision.seq) ?? []).filter((holder) => inCard.has(holder)).length
+    if (
+      best === undefined
+      || shared > best.shared
+      || (shared === best.shared && decision.seq > best.decision.seq)
+    ) {
+      best = { decision, shared }
     }
   }
-  return (madeHere ?? brought)?.value ?? null
+  return best?.decision.value ?? null
 }
 
 /** The kind and cover this card shows; see `fieldPick` for which decision each field takes. */
 export function laneHeadPickOf(overrides: LaneHeadOverrideMap, card: WorkflowLaneCard): LaneHeadPick {
   const members = laneMemberKeys(card)
   return {
-    archetype: fieldPick(overrides, members, (entry) => entry.archetype),
-    cover: fieldPick(overrides, members, (entry) => entry.cover),
+    archetype: fieldPick(overrides, members, 'archetype', (entry) => entry.archetype),
+    cover: fieldPick(overrides, members, 'cover', (entry) => entry.cover),
   }
 }
 

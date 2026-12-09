@@ -2069,28 +2069,38 @@ describe('a kind picked on a card stays with its lane', () => {
     expect(kindOf(withLaneHeadPick({}, before, { archetype: 'pipeline' }), after)).toBe('pipeline')
   })
 
-  it('shows the latest pick when lanes join and keeps a pick made on the joined lane on both parts', () => {
+  it('shows the pick of the larger part when lanes join, the later one for parts of one size, and keeps a joined pick on both parts', () => {
+    // The Goal's lane (g-1, k-a) joins k-b's lane: two members against one.
     let overrides = withLaneHeadPick({}, laneOf(apart(), 'k-a'), { archetype: 'goal' })
     overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-b'), { archetype: 'watch' })
     expect(joined().keepers.map((k) => k.name)).toEqual(['k-a', 'k-b'])
-    expect(kindOf(overrides, joined())).toBe('watch')
+    expect(kindOf(overrides, joined())).toBe('goal')
+
+    // Two lanes of one Keeper each meet in a new Goal: one member each, so the later pick shows.
+    const solo = lanesOf([makeTask('t-1', 'Ship', 'InProgress', 'k-a', null), makeTask('t-2', 'Docs', 'InProgress', 'k-b', null)], [], ['k-a', 'k-b'])
+    let pairs = withLaneHeadPick({}, laneOf(solo, 'k-a'), { archetype: 'goal' })
+    pairs = withLaneHeadPick(pairs, laneOf(solo, 'k-b'), { archetype: 'watch' })
+    expect(kindOf(pairs, joined())).toBe('watch')
 
     overrides = withLaneHeadPick(overrides, joined(), { archetype: 'solo' })
     expect(kindOf(overrides, laneOf(apart(), 'k-a'))).toBe('solo')
     expect(kindOf(overrides, laneOf(apart(), 'k-b'))).toBe('solo')
   })
 
-  it('does not bring back a pick that was cleared or replaced while a member was away', () => {
-    // Picked on the joined lane; k-b works apart for a while and the person clears the kind on its lane.
-    // Back in the joined lane, the Goal and k-a still hold the older pick: the later clearing wins.
+  it('does not bring back a pick that was cleared or replaced on a lane while one member was away', () => {
+    // Picked on the joined lane; k-b works apart; the person clears the kind on what stays (g-1, k-a).
     let overrides = withLaneHeadPick({}, joined(), { archetype: 'watch' })
-    overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-b'), { archetype: null })
-    expect(kindOf(overrides, laneOf(apart(), 'k-b'))).toBeNull()
+    overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-a'), { archetype: null })
+    expect(kindOf(overrides, laneOf(apart(), 'k-b'))).toBe('watch')
     expect(kindOf(overrides, joined())).toBeNull()
 
-    // The same when another kind is picked on k-b's lane while it works apart.
+    // The same when the lane gets another kind while k-b works apart.
     overrides = withLaneHeadPick(overrides, joined(), { archetype: 'watch' })
-    overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-b'), { archetype: 'pipeline' })
+    overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-a'), { archetype: 'pipeline' })
+    expect(kindOf(overrides, joined())).toBe('pipeline')
+
+    // A pick made on k-b's own lane while it works apart stays there: back in the lane, the lane's pick shows.
+    overrides = withLaneHeadPick(overrides, laneOf(apart(), 'k-b'), { archetype: 'solo' })
     expect(kindOf(overrides, joined())).toBe('pipeline')
   })
 
@@ -2121,6 +2131,26 @@ describe('a kind picked on a card stays with its lane', () => {
     expect(laneOf(after, 'k-b').keepers.map((k) => k.name)).toEqual(['k-a', 'k-b'])
     expect(pickOn(overrides, laneOf(after, 'k-b'))).toEqual({ archetype: 'goal', cover: 'music-studio' })
     expect(pickOn(overrides, laneOf(after, 'k-c'))).toEqual({ archetype: 'watch', cover: 'it-studio' })
+
+    // A Keeper of the lane finishes and another moves in: the lane keeps its pick.
+    const later = lanesOf(
+      [
+        makeTask('t-1', 'Ship', 'InProgress', 'k-a', 'g-1'),
+        makeTask('t-2', 'Docs', 'Done', 'k-b', 'g-1'),
+        makeTask('t-3', 'Index', 'InProgress', 'k-c', 'g-1'),
+        makeTask('t-4', 'Notes', 'InProgress', 'k-b', null),
+      ],
+      [makeGoal('g-1', 'Launch'), makeGoal('g-2', 'Guide')],
+      ['k-a', 'k-b', 'k-c'],
+    )
+    const launch = laneOf(later, 'k-c')
+    expect(launch.keepers.map((k) => k.name)).not.toContain('k-b')
+    expect(pickOn(overrides, launch)).toEqual({ archetype: 'goal', cover: 'music-studio' })
+    // A pick on the lane k-b went to stays there.
+    const away = laneOf(later, 'k-b')
+    const pickedAway = withLaneHeadPick(overrides, away, { archetype: 'solo' })
+    expect(kindOf(pickedAway, away)).toBe('solo')
+    expect(pickOn(pickedAway, launch)).toEqual({ archetype: 'goal', cover: 'music-studio' })
   })
 
   it('keeps a cover picked on one lane when the kind is picked on the lane it joins', () => {
@@ -2165,8 +2195,11 @@ describe('a kind picked on a card stays with its lane', () => {
     )
     expect(loadLaneHeadOverrides('default')).toEqual({})
     window.localStorage.removeItem(LANE_HEAD_OVERRIDES_STORAGE_KEY)
-    // The key the earlier build wrote is not read either.
-    window.localStorage.setItem('masc.lanes.headOverrides.v1', JSON.stringify({ v: 1, workspaces: { default: { 'keeper:k-a': { archetype: 'watch' } } } }))
+    // The key the earlier build wrote is not read either, even holding picks in this layout.
+    window.localStorage.setItem(
+      'masc.lanes.headOverrides.v1',
+      JSON.stringify({ v: 2, workspaces: { default: { 'keeper:k-a': { archetype: { value: 'watch', seq: 1 } } } } }),
+    )
     expect(loadLaneHeadOverrides('default')).toEqual({})
     window.localStorage.removeItem('masc.lanes.headOverrides.v1')
 

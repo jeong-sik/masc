@@ -53,14 +53,24 @@ export interface PatchbayPreset {
   readonly patch: PatchbayPatch
 }
 
+/**
+ * A preset cable is wiring only. A preset has never run, so it carries no pass
+ * history: the history fields come from the server's rack model, never from a
+ * preset.
+ */
+type PresetCable = Omit<PatchbayCable, 'lastDigest' | 'lastSubjectKey' | 'lastFiredAt'>
+
+/** A preset utility is its declaration only, with no join progress. */
+type PresetUtility = Omit<PatchbayUtility, 'joinProgress'>
+
 function buildPatch(spec: {
   readonly id: string
   readonly name: string
   readonly description: string
   readonly archetype: LaneArchetype
   readonly cover: BuiltInCoverSlug
-  readonly utilities: readonly PatchbayUtility[]
-  readonly cables: readonly PatchbayCable[]
+  readonly utilities: readonly PresetUtility[]
+  readonly cables: readonly PresetCable[]
 }): PatchbayPatch {
   const base: PatchbayPatch = {
     id: spec.id,
@@ -71,8 +81,8 @@ function buildPatch(spec: {
     archetype: spec.archetype,
     cover: spec.cover,
     toml: '',
-    utilities: spec.utilities,
-    cables: spec.cables,
+    utilities: spec.utilities.map((utility) => ({ ...utility, joinProgress: [] })),
+    cables: spec.cables.map((cable) => ({ ...cable, lastDigest: null })),
     inserts: [],
   }
   return { ...base, toml: renderPatchToml(base) }
@@ -121,7 +131,6 @@ const STARTER_HANDOFF_PRESET: PatchbayPreset = {
         whenFilter: 'has_ref:task',
         excludeActor: true,
         gate: null,
-        lastDigest: 'rev-st-1',
       },
       {
         id: 'reject-to-builder',
@@ -131,7 +140,6 @@ const STARTER_HANDOFF_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: true,
         gate: null,
-        lastDigest: null,
       },
     ],
   }),
@@ -172,7 +180,6 @@ const SOLO_WORKBENCH_PRESET: PatchbayPreset = {
         whenFilter: 'has_ref:task',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-so-1',
       },
       {
         id: 'domain-reject-solo',
@@ -182,7 +189,6 @@ const SOLO_WORKBENCH_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
     ],
   }),
@@ -228,7 +234,6 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
         slots: [],
         gate: 'group_has_idle:incident-group',
         branches: [],
-        joinProgress: [],
       },
     ],
     cables: [
@@ -240,7 +245,6 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-tt-1',
       },
       {
         id: 'gate-to-incident',
@@ -250,7 +254,6 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-tt-2',
       },
       {
         id: 'transition-ok-carry',
@@ -260,7 +263,6 @@ const TOOL_TAPOUT_RESCUE_PRESET: PatchbayPreset = {
         whenFilter: 'tool:masc_transition',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
     ],
   }),
@@ -306,7 +308,6 @@ const TOOL_SAFETY_AUDIT_PRESET: PatchbayPreset = {
         slots: [],
         gate: 'approval_clear',
         branches: [],
-        joinProgress: [],
       },
     ],
     cables: [
@@ -318,7 +319,6 @@ const TOOL_SAFETY_AUDIT_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-sa-1',
       },
       {
         id: 'audit-ok-gate',
@@ -328,7 +328,6 @@ const TOOL_SAFETY_AUDIT_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-sa-2',
       },
       {
         id: 'gate-to-release',
@@ -338,7 +337,6 @@ const TOOL_SAFETY_AUDIT_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
     ],
   }),
@@ -376,7 +374,6 @@ const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
         slots: [],
         gate: null,
         branches: ['ok=verdict:approved', 'recheck=verdict:rejected'],
-        joinProgress: [],
       },
     ],
     cables: [
@@ -388,7 +385,6 @@ const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-ab-1',
       },
       {
         id: 'triage-to-switch',
@@ -398,7 +394,6 @@ const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-ab-2',
       },
       {
         id: 'switch-ok-refresh',
@@ -408,7 +403,6 @@ const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-ab-3',
       },
       {
         id: 'switch-recheck-owner',
@@ -418,7 +412,6 @@ const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: true,
         gate: null,
-        lastDigest: null,
       },
     ],
   }),
@@ -464,15 +457,6 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
         slots: ['impl', 'verify'],
         gate: null,
         branches: [],
-        joinProgress: [
-          {
-            subjectKey: 'goal-q4',
-            arrivedSlots: ['impl'],
-            requiredSlots: ['impl', 'verify'],
-            arrivedCount: 1,
-            requiredCount: 2,
-          },
-        ],
       },
       {
         id: 'phase-gate',
@@ -480,7 +464,6 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
         slots: [],
         gate: 'approval_clear',
         branches: [],
-        joinProgress: [],
       },
     ],
     cables: [
@@ -492,7 +475,6 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
         whenFilter: 'has_ref:goal',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-gc-1',
       },
       {
         id: 'squad-impl-join',
@@ -502,7 +484,6 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-gc-2',
       },
       {
         id: 'verifier-ok-join',
@@ -512,7 +493,6 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
       {
         id: 'join-to-phase-gate',
@@ -522,7 +502,6 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
       {
         id: 'phase-gate-leads',
@@ -532,7 +511,6 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
     ],
   }),
@@ -581,7 +559,6 @@ const WATCH_RADAR_PRESET: PatchbayPreset = {
         whenFilter: 'has_ref:board_post',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-wr-1',
       },
       {
         id: 'idle-refresh-feed',
@@ -591,7 +568,6 @@ const WATCH_RADAR_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
       {
         id: 'patrol-stall-duty',
@@ -601,7 +577,6 @@ const WATCH_RADAR_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-wr-stall',
       },
     ],
   }),
@@ -655,7 +630,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
         slots: [],
         gate: null,
         branches: ['ok=verdict:approved', 'fix=verdict:rejected'],
-        joinProgress: [],
       },
       {
         id: 'ship-join',
@@ -663,15 +637,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
         slots: ['review', 'ci'],
         gate: null,
         branches: [],
-        joinProgress: [
-          {
-            subjectKey: 'pr-57828',
-            arrivedSlots: ['review'],
-            requiredSlots: ['review', 'ci'],
-            arrivedCount: 1,
-            requiredCount: 2,
-          },
-        ],
       },
       {
         id: 'deploy-vca',
@@ -679,7 +644,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
         slots: [],
         gate: 'group_has_idle:sre-release',
         branches: [],
-        joinProgress: [],
       },
     ],
     cables: [
@@ -691,7 +655,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
         whenFilter: 'has_ref:task',
         excludeActor: true,
         gate: null,
-        lastDigest: 'rev-it-1',
       },
       {
         id: 'review-to-mux',
@@ -701,7 +664,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-it-2',
       },
       {
         id: 'mux-fix-owner',
@@ -711,7 +673,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: true,
         gate: null,
-        lastDigest: null,
       },
       {
         id: 'mux-ok-join',
@@ -721,7 +682,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-it-3',
       },
       {
         id: 'ci-tool-join',
@@ -731,7 +691,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-it-4',
       },
       {
         id: 'join-to-vca',
@@ -741,7 +700,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-it-5',
       },
       {
         id: 'vca-to-sre',
@@ -751,7 +709,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-it-5',
       },
       {
         id: 'stall-to-sre',
@@ -761,7 +718,6 @@ const IT_DEV_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-it-stall',
       },
     ],
   }),
@@ -823,15 +779,6 @@ const PRESS_PRESET: PatchbayPreset = {
         slots: ['proof', 'layout'],
         gate: null,
         branches: [],
-        joinProgress: [
-          {
-            subjectKey: 'ch-04',
-            arrivedSlots: ['proof'],
-            requiredSlots: ['proof', 'layout'],
-            arrivedCount: 1,
-            requiredCount: 2,
-          },
-        ],
       },
       {
         id: 'print-gate',
@@ -839,7 +786,6 @@ const PRESS_PRESET: PatchbayPreset = {
         slots: [],
         gate: 'approval_clear',
         branches: [],
-        joinProgress: [],
       },
     ],
     cables: [
@@ -851,7 +797,6 @@ const PRESS_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: true,
         gate: null,
-        lastDigest: 'rev-pr-1',
       },
       {
         id: 'draft-to-layout',
@@ -861,7 +806,6 @@ const PRESS_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: true,
         gate: null,
-        lastDigest: 'rev-pr-1',
       },
       {
         id: 'proof-reject-author',
@@ -871,7 +815,6 @@ const PRESS_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: true,
         gate: null,
-        lastDigest: null,
       },
       {
         id: 'proof-ok-join',
@@ -881,7 +824,6 @@ const PRESS_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-pr-2',
       },
       {
         id: 'layout-ok-join',
@@ -891,7 +833,6 @@ const PRESS_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
       {
         id: 'press-to-gate',
@@ -901,7 +842,6 @@ const PRESS_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-pr-3',
       },
       {
         id: 'gate-to-chief',
@@ -911,7 +851,6 @@ const PRESS_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-pr-3',
       },
       {
         id: 'writer-stall-chief',
@@ -921,7 +860,6 @@ const PRESS_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-pr-stall',
       },
     ],
   }),
@@ -975,15 +913,6 @@ const AUDIO_PRESET: PatchbayPreset = {
         slots: ['phrase', 'edit'],
         gate: null,
         branches: [],
-        joinProgress: [
-          {
-            subjectKey: 'track-03',
-            arrivedSlots: ['phrase'],
-            requiredSlots: ['phrase', 'edit'],
-            arrivedCount: 1,
-            requiredCount: 2,
-          },
-        ],
       },
       {
         id: 'master-sw',
@@ -991,7 +920,6 @@ const AUDIO_PRESET: PatchbayPreset = {
         slots: [],
         gate: null,
         branches: ['bounce=verdict:approved', 'remix=verdict:rejected'],
-        joinProgress: [],
       },
     ],
     cables: [
@@ -1003,7 +931,6 @@ const AUDIO_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-au-1',
       },
       {
         id: 'edit-tool-join',
@@ -1013,7 +940,6 @@ const AUDIO_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-au-2',
       },
       {
         id: 'stems-to-mix',
@@ -1023,7 +949,6 @@ const AUDIO_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-au-3',
       },
       {
         id: 'mix-to-master-quorum',
@@ -1033,7 +958,6 @@ const AUDIO_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: true,
         gate: null,
-        lastDigest: 'rev-au-4',
       },
       {
         id: 'master-to-sw',
@@ -1043,7 +967,6 @@ const AUDIO_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-au-5',
       },
       {
         id: 'sw-remix-owner',
@@ -1053,7 +976,6 @@ const AUDIO_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: true,
         gate: null,
-        lastDigest: null,
       },
       {
         id: 'sw-bounce-plugin',
@@ -1063,7 +985,6 @@ const AUDIO_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-au-6',
       },
       {
         id: 'mix-stall-master',
@@ -1073,7 +994,6 @@ const AUDIO_PRESET: PatchbayPreset = {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-au-stall',
       },
     ],
   }),

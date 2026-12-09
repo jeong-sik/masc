@@ -129,9 +129,9 @@ val run_panelist
     from {!Eio_context}, the same way the official-client login probe obtains
     them, so no fusion signature has to thread them through.
 
-    Timeouts stay owned by each adapter's own configuration; this module adds no
-    second turn deadline. Claude's login-only preflight remains bounded even
-    when the following model turn explicitly has no deadline. *)
+    Admission stays bounded by each adapter's admission window, Claude's login
+    preflight included. The only deadline this module adds is the preset's
+    [timeout_s] above, which cancels the call. *)
 
 
 type image_input = Runtime_official_client_tool.image_input =

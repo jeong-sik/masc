@@ -9541,7 +9541,7 @@ let test_wave4_layer4_wire_codecs () =
     expect_ok "decode_verification_runs"
       (Wire_runtime.decode_verification_runs
          (parse_json
-            {|{"data":{"verificationRuns":{"generatedAt":"2026-11-24T00:00:00Z",
+            {|{"data":{"verificationRuns":{"__typename":"VerificationRunsSnapshot","generatedAt":"2026-11-24T00:00:00Z",
                "runs":[{"verificationId":"vr-1","taskId":"t-1","authorityActor":"verifier-1",
                         "startedAt":1700000000.0,
                         "state":{"__typename":"VerificationRunCompleted",

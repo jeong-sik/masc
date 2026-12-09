@@ -2051,12 +2051,6 @@ let reasoning_effort_of_runtime_id (id : string)
   | None -> None
 ;;
 
-let turn_timeout_s_of_runtime_id (id : string) : float option =
-  match get_runtime_by_id id with
-  | Some rt -> rt.model.turn_timeout_s
-  | None -> None
-;;
-
 let context_rollover_threshold_of_runtime_id (id : string) : float option =
   match get_runtime_by_id id with
   | Some rt -> rt.model.context_rollover_threshold

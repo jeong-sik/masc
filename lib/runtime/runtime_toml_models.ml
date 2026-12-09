@@ -407,32 +407,6 @@ let reasoning_effort_opt_field ~(path : string) (tbl : Otoml.t)
          ])
 ;;
 
-(* Read the optional per-model [turn-timeout-s]. Named distinctly from the
-   antigravity provider key [timeout-s] because the two sit at different layers
-   and the model value wins: an operator reading a config with both should be
-   able to tell which one bounds the turn without consulting the resolver. *)
-(* Unlike the other float fields, [0] is meaningful here rather than invalid:
-   it declares that no deadline is installed, so the spawned client decides
-   when its own turn ends. Absent stays distinct from [0] — absent keeps the
-   adapter default, [0] removes the bound — so the two cannot be confused
-   downstream. Negative and non-finite remain rejected. *)
-let turn_timeout_opt_field ~(path : string) (tbl : Otoml.t)
-  : (float option, parse_error list) result
-  =
-  match number_opt_field ~path ~key:"turn-timeout-s" tbl with
-  | Error _ as error -> error
-  | Ok None -> Ok None
-  | Ok (Some value) when value >= 0.0 && Float.is_finite value -> Ok (Some value)
-  | Ok (Some value) ->
-    Error
-      (error
-         (path ^ ".turn-timeout-s")
-         (Printf.sprintf
-            "turn-timeout-s must be a non-negative finite number (0 removes \
-             the deadline), got %g"
-            value))
-;;
-
 (* Read the optional per-model [temperature]. A TOML integer (1) or float (1.0)
    both read as a float so an operator is not tripped by "1 vs 1.0". Absent →
    [Ok None] (caller keeps its fallback). Wrong type or out of
@@ -631,7 +605,6 @@ let model_keys =
   ; "efforts"
   ; "include-base"
   ; "reasoning-uncontrolled"
-  ; "turn-timeout-s"
   ; "context-rollover-threshold"
   ; "tail-window-atoms"
   ; "compaction-keep-ratio"
@@ -726,7 +699,6 @@ let parse_model (id : string) (tbl : Otoml.t)
         Otoml.get_boolean
         ~default:false
     in
-    let turn_timeout_result = turn_timeout_opt_field ~path tbl in
     let context_rollover_result = context_rollover_threshold_opt_field ~path tbl in
     let tail_window_result = positive_int_opt_field ~path ~key:"tail-window-atoms" tbl in
     let keep_ratio_result = compaction_keep_ratio_opt_field ~path tbl in
@@ -780,7 +752,6 @@ let parse_model (id : string) (tbl : Otoml.t)
         Error (error (path ^ ".include-base") "include-base requires efforts to be declared")
       | (Some _ | None), Some _ | None, None -> Ok ()
     in
-    let* turn_timeout_s = turn_timeout_result in
     let* context_rollover_threshold = context_rollover_result in
     let* tail_window_atoms = tail_window_result in
     let* compaction_keep_ratio = keep_ratio_result in
@@ -807,7 +778,6 @@ let parse_model (id : string) (tbl : Otoml.t)
         ; tail_window_atoms
         ; compaction_keep_ratio
         ; agent_compaction_threshold
-        ; turn_timeout_s
         ; explicit_context_cache_ttl_s
         ; capabilities
         }

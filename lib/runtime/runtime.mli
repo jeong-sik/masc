@@ -863,13 +863,6 @@ val agent_compaction_threshold_of_runtime_id : string -> float option
     unset or the runtime id is unknown. The ACP Keeper passes it, times the
     lane's limit, to the host it starts. *)
 
-val turn_timeout_s_of_runtime_id : string -> float option
-(** Per-model [turn-timeout-s] from runtime.toml, or [None] when unset or the
-    runtime id is unknown. Official-client adapters interpret it as the maximum
-    silence between protocol messages, not total turn duration. [None] means
-    "keep whatever bound the caller already has". Consumed by
-    {!Runtime_inference.resolve_turn_timeout_s}. *)
-
 
 val quota_scope_of_runtime_id : string -> Runtime_quota_window.scope option
 (** Non-secret quota-scope identity of the runtime's provider

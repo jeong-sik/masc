@@ -4,16 +4,6 @@ val resolve_reasoning_effort :
     when the model leaves it unset. Official-client runtimes have no other
     declared reasoning control. *)
 
-val resolve_turn_timeout_s : runtime_id:string -> float option
-
-(** The per-model [turn-timeout-s] declared for [runtime_id], or [None] when
-    the model leaves it unset. Streaming official-client adapters use it as
-    their protocol-idle liveness window. *)
-
-val turn_timeout_s_of_declared : default:float -> float option -> float option
-(** Apply one declared value: [None] keeps [default]; a non-positive value
-    removes the bound ([None]); anything else stands. *)
-
 val resolve_temperature :
   runtime_id:string -> fallback:(unit -> float) -> float
 (** Use the runtime.toml model override when present; evaluate [fallback] only

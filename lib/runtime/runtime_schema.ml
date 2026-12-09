@@ -472,20 +472,6 @@ type model_spec =
         driver whose host takes no compaction point (Antigravity, Kimi Code,
         Mistral Vibe) refuses it at load, and so does a binding on any
         protocol other than ACP. [None] leaves the host's own default. *)
-  ; turn_timeout_s : float option
-    (** [turn-timeout-s] — per-model liveness window for one official-client
-        turn, in seconds. Codex, Claude, and Antigravity reset it on every
-        protocol message, so progressing turns have no wall-clock limit.
-        Antigravity also leaves it unarmed while the CLI's last reported step
-        is a running tool step, and Codex while the model is waiting on an item
-        it started (a command, a file change, an MCP call, a sleep), because
-        the CLI may write nothing until that step or item ends.
-        Owner cancellation remains available during these waits.
-        An ACP runtime does not read it: no ACP request has a silence
-        deadline. [None] keeps the provider value where one exists and the adapter default
-        otherwise.
-        Resolved via {!Runtime.turn_timeout_s_of_runtime_id} →
-        {!Runtime_inference.resolve_turn_timeout_s}. *)
   ; explicit_context_cache_ttl_s : int option
   ; capabilities : model_capabilities option
   }

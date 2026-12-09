@@ -178,7 +178,11 @@ let file_text path =
    whatever fails once it exists takes it away again: a write the disk
    refuses as much as a rename that fails. Removing it is a best effort, so
    a removal that fails never hides the failure being reported. A file the
-   open did not create is never removed. *)
+   open did not create is never removed. The write itself is judged by an
+   explicit flush: [Out_channel.with_open_gen] closes with
+   [Stdlib.close_out_noerr], which keeps quiet when the last flush fails, and
+   a disk that refuses the write would otherwise see an empty file renamed
+   into place. *)
 let write_settings ~path text =
   let replace () =
     let staged =
@@ -196,7 +200,9 @@ let write_settings ~path text =
           staged
           (fun channel ->
             created := true;
-            Out_channel.output_string channel text);
+            Out_channel.output_string channel text;
+            (* The last flush is judged here, not left to the close. *)
+            Out_channel.flush channel);
         Unix.rename staged path )
     with
     | () -> Ok ()

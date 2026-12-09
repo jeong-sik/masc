@@ -697,9 +697,29 @@ let test_the_muse_permission_profile_comes_from_the_file () =
 (* The staged settings file is written once the links are placed, so a disk
    that refuses the write is the first failure a host start can meet after
    files of its own exist. The probe is this executable again, started under
-   [ulimit -f 0]. The failure has to be that write, so the probe ends badly
-   on any other outcome. *)
+   [ulimit -f 0]. The runtime words a refused write without a file name, so
+   the probe first reads that wording from a write of its own and then looks
+   for it in the error. The failure has to be that write, so the probe ends
+   badly on any other outcome. *)
 let staged_write_probe_flag = "--staged-write-probe"
+
+(* The runtime's wording for a write the file size limit refuses. The flush
+   is explicit: [Out_channel.with_open_gen] closes with [close_out_noerr],
+   which keeps quiet about a flush that fails. An empty answer means the
+   limit refused nothing. *)
+let refusal_wording path =
+  match
+    Out_channel.with_open_gen
+      [ Open_wronly; Open_creat; Open_excl; Open_binary ]
+      0o600
+      path
+      (fun channel ->
+        Out_channel.output_string channel "x";
+        Out_channel.flush channel)
+  with
+  | () -> ""
+  | exception Sys_error message -> message
+;;
 
 let staged_write_probe operator_home home =
   (* Past the limit the kernel also sends SIGXFSZ, which ends the process
@@ -711,12 +731,17 @@ let staged_write_probe operator_home home =
       detail;
     exit 3
   in
+  let probe = Filename.concat home "staged-write-probe" in
+  let refused = refusal_wording probe in
+  (try Unix.unlink probe with Unix.Unix_error _ -> ());
+  if String.equal refused "" then
+    report "the file size limit refused no write of the probe's own" "";
   match Runtime_muse_home.operator_sign_in ~env:[| "HOME=" ^ operator_home |] with
   | Error detail -> report "the operator's sign-in was not found" detail
   | Ok sign_in ->
     (match Runtime_muse_home.prepare ~home sign_in with
      | Ok () -> report "prepare succeeded under a zero file size limit" ""
-     | Error detail when mentions ~affix:".masc-settings-" detail ->
+     | Error detail when mentions ~affix:refused detail ->
        Printf.printf "staged write probe: %s\n" detail;
        exit 0
      | Error detail -> report "prepare failed somewhere else" detail)

@@ -19,12 +19,12 @@ type usage_frame =
   | Usage_without_cache_write
   | Usage_with_cache_write of { last : int; thread_total : int }
 
-let fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~turn_delay_s ~usage_frame =
+let fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~usage_frame =
   let capture = Filename.concat root "requests.jsonl" in
   write capture "";
   let command = Filename.concat root "codex-fixture" in
   write command (Printf.sprintf {|#!/usr/bin/env python3
-import json, sys, os, time
+import json, sys, os
 if '--masc-warmup' in sys.argv:
     sys.exit(0)
 capture = %S
@@ -43,7 +43,6 @@ compact_resume = %s
 compact_item = %s
 checkpoint_tool = %s
 accepted_efforts = %s
-turn_delay_s = %g
 overflow_over_injected_bytes = %s
 usage_frame = %s
 injected_bytes = 0
@@ -115,7 +114,6 @@ for line in sys.stdin:
                 last['cacheWriteInputTokens'], total['cacheWriteInputTokens'] = usage_frame
             emit({'method':'thread/tokenUsage/updated','params':{'threadId':'context-thread','turnId':turn_id,
                  'tokenUsage':{'last':last,'total':total,'modelContextWindow':400000}}})
-        time.sleep(turn_delay_s)
         item = {'type':'agentMessage','id':'answer','text':'CONTEXT_RECEIVED','phase':'final_answer'}
         emit({'method':'item/completed','params':{'threadId':'context-thread','turnId':turn_id,'completedAtMs':1,'item':item}})
         emit({'method':'turn/completed','params':{'threadId':'context-thread','turn':{'id':turn_id,'items':[item],'status':'completed'}}})
@@ -126,7 +124,6 @@ for line in sys.stdin:
     (if compact_item then "True" else "False")
     (if checkpoint_tool then "True" else "False")
     (Yojson.Safe.to_string (`List (List.map (fun effort -> `String effort) accepted_efforts)))
-    turn_delay_s
     (match overflow_over_injected_bytes with None -> "None" | Some bytes -> string_of_int bytes)
     (match usage_frame with
      | No_usage_frame -> "None"
@@ -137,8 +134,8 @@ for line in sys.stdin:
   command, capture
 
 let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_resume = false) ?overflow_over_injected_bytes ?(hold_first_resume = false) ?(compact_resume = false) ?(compact_item = false) ?(checkpoint_tool = false) ?catalog_context_window
-    ?(reasoning_effort = None) ?(turn_timeout_s = None) ?catalog_inference
-    ?(remove_runtime = false) ?(turn_delay_s = 0.) ?(usage_frame = No_usage_frame)
+    ?(reasoning_effort = None) ?catalog_inference
+    ?(remove_runtime = false) ?(usage_frame = No_usage_frame)
     ?(accepted_efforts = ["none"; "minimal"; "low"; "medium"; "high"; "xhigh"; "max"; "ultra"])
     test =
   (* The Keeper's Codex folder is made in the user config directory. *)
@@ -165,17 +162,14 @@ let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_res
     ~base_path:root ~sandbox_profile:None "context-fixture";
   let saved = Runtime.For_testing.snapshot () in
   Eio.Switch.on_release sw (fun () -> Runtime.For_testing.restore saved; Fs_compat.remove_tree root);
-  let command, capture = fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~turn_delay_s ~usage_frame in
+  let command, capture = fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~usage_frame in
   let config_path = Filename.concat root "runtime.toml" in
-  let write_catalog ~model_id max_context reasoning_effort turn_timeout_s =
+  let write_catalog ~model_id max_context reasoning_effort =
     let inference =
-      (match reasoning_effort with
-       | None -> ""
-       | Some effort -> Printf.sprintf "reasoning-effort = %S\n"
-           (Llm_provider.Reasoning_effort.to_string effort))
-      ^ (match turn_timeout_s with
-         | None -> ""
-         | Some seconds -> Printf.sprintf "turn-timeout-s = %.17g\n" seconds)
+      match reasoning_effort with
+      | None -> ""
+      | Some effort -> Printf.sprintf "reasoning-effort = %S\n"
+          (Llm_provider.Reasoning_effort.to_string effort)
     in
     write config_path (Printf.sprintf {|
 [providers.codex]
@@ -188,16 +182,16 @@ max-context = %d
 [runtime]
 default = "codex.%s"
 |} command model_id max_context inference model_id model_id) in
-  write_catalog ~model_id:"context" 400000 reasoning_effort turn_timeout_s;
+  write_catalog ~model_id:"context" 400000 reasoning_effort;
   Runtime.init_default ~config_path |> require;
   let runtime = Runtime.get_runtime_by_id "codex.context" |> Option.get in
   let config = match runtime.execution with
     | Runtime_execution.Codex_app_server config -> config
     | _ -> fail "fixture runtime missing" in
   if Option.is_some catalog_context_window || Option.is_some catalog_inference || remove_runtime then (
-    let effort, timeout = Option.value catalog_inference ~default:(reasoning_effort, turn_timeout_s) in
+    let effort = Option.value catalog_inference ~default:reasoning_effort in
     write_catalog ~model_id:(if remove_runtime then "replacement" else "context")
-      (Option.value catalog_context_window ~default:400000) effort timeout;
+      (Option.value catalog_context_window ~default:400000) effort;
     Runtime.init_default ~config_path |> require);
   let reports = ref [] in
   let run ?argument_source ?official_task_reference ?model_input_projection ?prompt_blocks
@@ -242,7 +236,6 @@ default = "codex.%s"
       ?argument_source
       ~context_window:(Some (Runtime_instance.max_context_of_runtime runtime))
       ~configured_reasoning_effort:runtime.model.reasoning_effort
-      ~turn_timeout_s:runtime.model.turn_timeout_s
       ~composed_context:(fun () -> !composed_context)
         ~accepts_image_input:(Runtime_agent.runtime_accepts_image_input
           ~runtime) ~runtime_id:"codex.context" ~keeper_name:"context-fixture"
@@ -371,7 +364,7 @@ let test_selected_reasoning_survives_catalog_reload
     ?(remove_runtime = false) ?hook_reasoning_effort
     ?(accepted_efforts = ["none"; "minimal"; "low"; "medium"; "high"; "xhigh"; "max"; "ultra"])
     ~selected ~replacement ~expected () =
-  with_fixture ~reasoning_effort:selected ~catalog_inference:(replacement, None)
+  with_fixture ~reasoning_effort:selected ~catalog_inference:replacement
     ~remove_runtime ~accepted_efforts @@ fun ~run ~capture ~reports:_ ->
   let wire = Option.map Llm_provider.Reasoning_effort.to_string in
   check (option string) "the live catalog really changed"
@@ -406,24 +399,6 @@ let test_selected_reasoning_survives_catalog_reload
   List.iter check_effort (turn_requests ());
   check int "explicit effort uses native model admission on each process"
     (if Option.is_some expected then 2 else 0) (count_method "model/list")
-
-let test_selected_unbounded_idle_window_survives_catalog_reload () =
-  (* The child acknowledges turn/start, then deliberately remains silent.
-     This delay is fixture input, not a new production timeout or budget. *)
-  with_fixture ~turn_timeout_s:(Some 0.) ~catalog_inference:(None, Some 0.025)
-    ~turn_delay_s:0.25 @@ fun ~run ~capture ~reports:_ ->
-  check (option (float 0.000001)) "the live catalog has a positive idle window"
-    (Some 0.025) (Runtime.turn_timeout_s_of_runtime_id "codex.context");
-  successful (run ~instructions:"Keep the selected unbounded idle window."
-    ~world:"Fresh delayed turn" ());
-  successful (run ~instructions:"Keep the selected unbounded idle window."
-    ~world:"Resumed delayed turn" ());
-  let requests = read_requests capture in
-  let count_method method_ = List.length (List.filter (fun request ->
-    member "method" request = `String method_) requests) in
-  check int "fresh delayed turn completed" 1 (count_method "thread/start");
-  check int "resumed delayed turn completed" 1 (count_method "thread/resume");
-  check int "no timeout retry or substituted turn" 2 (count_method "turn/start")
 
 let test_routed_codex_uses_the_selected_model_after_attempt_callback () =
   with_fixture ~reasoning_effort:(Some High) @@ fun ~run:_ ~capture ~reports:_ ->
@@ -2161,8 +2136,6 @@ let () =
   test_case "selected high survives removal of its runtime" `Quick
     (test_selected_reasoning_survives_catalog_reload ~remove_runtime:true
        ~selected:(Some High) ~replacement:(Some Low) ~expected:(Some "high"));
-  test_case "selected unbounded idle window survives a positive replacement" `Quick
-    test_selected_unbounded_idle_window_survives_catalog_reload;
   test_case "a turn hook can override the selected effort" `Quick
     (test_selected_reasoning_survives_catalog_reload ~hook_reasoning_effort:(Some Ultra)
        ~selected:(Some High) ~replacement:(Some Low) ~expected:(Some "ultra"));

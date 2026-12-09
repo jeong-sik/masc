@@ -7512,7 +7512,6 @@ default = "official.primary"
       Masc.Keeper_codex_runtime.run ~read_retained_media:None ~outbox_viewer:Masc.Keeper_client_tool_outbox.Unowned_only ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id })
         ~context_window:(Some (Runtime_instance.max_context_of_runtime native_runtime))
         ~configured_reasoning_effort:native_runtime.model.reasoning_effort
-        ~turn_timeout_s:native_runtime.model.turn_timeout_s
         ~accepts_image_input:(Runtime_agent.runtime_accepts_image_input
           ~runtime:native_runtime) ?official_client_continuation:continuation
         ~runtime_id:"official.gate" ~keeper_name:meta.Masc.Keeper_meta_contract.name

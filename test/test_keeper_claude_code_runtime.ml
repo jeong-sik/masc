@@ -352,15 +352,12 @@ let with_fixture_sequence
 ;;
 
 let runtime_toml ?(tools_support = true) ?(reasoning_effort = None)
-    ?(turn_timeout_s = None) ?(model_id = "claude") cli_path =
+    ?(model_id = "claude") cli_path =
   let inference =
-    (match reasoning_effort with
-     | None -> ""
-     | Some effort -> Printf.sprintf "reasoning-effort = %S\n"
-         (Llm_provider.Reasoning_effort.to_string effort))
-    ^ (match turn_timeout_s with
-       | None -> ""
-       | Some seconds -> Printf.sprintf "turn-timeout-s = %.17g\n" seconds) in
+    match reasoning_effort with
+    | None -> ""
+    | Some effort -> Printf.sprintf "reasoning-effort = %S\n"
+        (Llm_provider.Reasoning_effort.to_string effort) in
   Printf.sprintf
     "[providers.claude]\n\
      protocol = \"claude-code\"\n\
@@ -384,10 +381,10 @@ let runtime_toml ?(tools_support = true) ?(reasoning_effort = None)
     ("claude." ^ model_id)
 ;;
 
-let with_runtime_config ?tools_support ?reasoning_effort ?turn_timeout_s cli_path f =
+let with_runtime_config ?tools_support ?reasoning_effort cli_path f =
   let path = Filename.temp_file "masc-keeper-claude-runtime-" ".toml" in
   let output = open_out_bin path in
-  output_string output (runtime_toml ?tools_support ?reasoning_effort ?turn_timeout_s cli_path);
+  output_string output (runtime_toml ?tools_support ?reasoning_effort cli_path);
   close_out output;
   Fun.protect ~finally:(fun () -> Sys.remove path) (fun () -> f path)
 ;;
@@ -447,7 +444,7 @@ let content_of_wire_message raw =
 let fixture_trace_with_no_completed_turn = "fixture-trace-no-completed-turn"
 
 let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = []) ?event_bus
-    ?(reasoning_effort = None) ?(turn_timeout_s = None) ?hooks
+    ?(reasoning_effort = None) ?hooks
     ?required_native_posture
     ?event_capture ?on_child_content_observation ?on_native_task_observation ?on_native_tool_progress ?on_native_tool_completion ?on_event ?agent_core_checkpoint ?runtime_manifest_context
     ?runtime_manifest_append ?raw_trace ?on_official_client_native_action
@@ -465,7 +462,7 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
       Keeper_tool_call_log.reset_for_testing ();
       Runtime.For_testing.restore runtime_snapshot)
     (fun () ->
-       with_runtime_config ~tools_support ~reasoning_effort ~turn_timeout_s cli_path (fun runtime_path ->
+       with_runtime_config ~tools_support ~reasoning_effort cli_path (fun runtime_path ->
          Eio_main.run (fun env ->
            Eio.Switch.run (fun sw ->
              Eio_context.set_env env;
@@ -2485,8 +2482,7 @@ let test_blank_completion_completes_and_keeps_session () =
 ;;
 
 let test_selected_claude_inference_survives_catalog_reload
-    ?(remove_runtime = false) ?hook_effort ?(delay_s = 0.)
-    ?(selected_timeout = None) ?(replacement_timeout = None)
+    ?(remove_runtime = false) ?hook_effort
     ?(http_accepted = [Llm_provider.Reasoning_effort.None_; Minimal; Low; Medium; High; XHigh; Max; Ultra])
     ~selected ~replacement ~expected_effort ~expected_thinking () =
   let base_path = temp_workspace () in
@@ -2510,12 +2506,12 @@ accepted_reasoning_efforts = [%s]
         (caps.accepted_reasoning_efforts=Some http_accepted)
     | None -> fail "controlled HTTP capability row was not loaded" in
   with_fixture ~argv_marker:marker
-    [Pause delay_s; Emit (assistant ~turn_id:"selected" "CLAUDE_SELECTED_INTENT");
+    [Emit (assistant ~turn_id:"selected" "CLAUDE_SELECTED_INTENT");
      Emit (result ~turn_id:"selected-result" "CLAUDE_SELECTED_INTENT")]
     (fun cli_path ->
       let replacement_path = Filename.concat base_path "replacement.toml" in
       Out_channel.with_open_bin replacement_path (fun out -> output_string out
-        (runtime_toml ~reasoning_effort:replacement ~turn_timeout_s:replacement_timeout
+        (runtime_toml ~reasoning_effort:replacement
            ~model_id:(if remove_runtime then "replacement" else "claude") cli_path));
       let attempts = ref 0 in
       let on_runtime_attempt (attempt : Keeper_turn_driver.runtime_attempt) =
@@ -2527,9 +2523,6 @@ accepted_reasoning_efforts = [%s]
              = (if remove_runtime then None else replacement));
         if remove_runtime then check bool "the selected runtime is absent from the new catalog" true
             (Option.is_none (Runtime.get_runtime_by_id "claude.claude"));
-        check (option (float 0.000001)) "the live idle declaration really changed"
-          (if remove_runtime then None else replacement_timeout)
-          (Runtime.turn_timeout_s_of_runtime_id "claude.claude");
         install_http_catalog () in
       let hooks = Option.map (fun effort ->
         {Agent_core.Hooks.empty with before_turn_params=Some (function
@@ -2551,7 +2544,7 @@ accepted_reasoning_efforts = [%s]
           (flag "--thinking" argv) in
       let send () =
         let answer = run_keeper_turn ~base_path ~cli_path ~goal:"Return the selected intent marker."
-            ~reasoning_effort:selected ~turn_timeout_s:selected_timeout ?hooks
+            ~reasoning_effort:selected ?hooks
             ~on_runtime_attempt () |> require_ok Agent_core.Error.to_string in
         check string "the actual native turn completed" "CLAUDE_SELECTED_INTENT"
           (keeper_response_text answer) in
@@ -3557,7 +3550,6 @@ let run_direct_attempt
                   Keeper_claude_code_runtime.run ~read_retained_media:None ~outbox_viewer:Keeper_client_tool_outbox.Unowned_only ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "claude-pre-dispatch" })
                     ~autocompact_window:None
                     ~configured_reasoning_effort:runtime.model.reasoning_effort
-                    ~turn_timeout_s:runtime.model.turn_timeout_s
                     ?terminal_effect_state
                     ?composed_context
                     ?argument_source ?librarian_front
@@ -5602,20 +5594,6 @@ let test_turn_spawn_failure_is_pre_dispatch_with_tools () =
                 match Keeper_provider_refusal.of_core_error err with
                 | Some (Keeper_provider_refusal.Spawn_refused { provider = "claude_code"; _ }) -> ()
                 | _ -> fail (Agent_core.Error.to_string err))))
-;;
-
-let test_unbounded_turn_keeps_subscription_probe_bounded () =
-  let turn_config =
-    { (Runtime_claude_code.default_config ~cwd:"/tmp") with timeout_s = None }
-  in
-  let probe_config =
-    Keeper_claude_code_runtime.For_testing.bounded_probe_config
-      ~fallback_timeout_s:17.0
-      turn_config
-  in
-  match probe_config.timeout_s with
-  | Some seconds -> check (float 0.0) "probe fallback" 17.0 seconds
-  | None -> fail "unbounded turn config leaked into the subscription probe"
 ;;
 
 let repeated_read_frames =
@@ -8084,10 +8062,6 @@ let () =
           test_case "selected high survives removing its runtime" `Quick
             (test_selected_claude_inference_survives_catalog_reload ~remove_runtime:true
                ~selected:(Some High) ~replacement:(Some Low) ~expected_effort:(Some "high") ~expected_thinking:None);
-          test_case "selected unbounded idle survives a positive replacement" `Quick
-            (test_selected_claude_inference_survives_catalog_reload ~selected_timeout:(Some 0.)
-               ~replacement_timeout:(Some 0.025) ~delay_s:0.25
-               ~selected:None ~replacement:None ~expected_effort:None ~expected_thinking:None);
           test_case "a hook overrides selected high with native max" `Quick
             (test_selected_claude_inference_survives_catalog_reload ~hook_effort:(Some Ultra)
                ~selected:(Some High) ~replacement:(Some Low) ~expected_effort:(Some "max") ~expected_thinking:None);
@@ -8288,10 +8262,6 @@ let () =
             "turn spawn failure is pre-dispatch with tools"
             `Quick
             test_turn_spawn_failure_is_pre_dispatch_with_tools
-        ; test_case
-            "unbounded turn keeps subscription probe bounded"
-            `Quick
-            test_unbounded_turn_keeps_subscription_probe_bounded
         ; test_case "memory reprojection reaches the real CLI fixture input" `Quick
             test_memory_capacity_reprojection_reaches_cli_input
         ; test_case

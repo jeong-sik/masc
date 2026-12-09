@@ -557,7 +557,7 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
             [
               { key = "dispatch_one"; label = "빈 담당 1명 (dispatch_one)" };
               { key = "route_owner"; label = "원 작성자 (route_owner)" };
-              { key = "broadcast"; label = "팀 전체 (broadcast)" };
+              { key = "broadcast"; label = "그룹 전체 (broadcast)" };
               { key = "quorum"; label = "k명 합동 (quorum:k)" };
             ];
           default_key = Some "dispatch_one";
@@ -1278,7 +1278,7 @@ let template_identity_questions (ctx : patch_context) (tpl : module_template) =
       [
         {
           field_id = "group_id";
-          prompt_ko = "연결할 팀(Group) 슬러그";
+          prompt_ko = "연결할 그룹(Group) 슬러그";
           required = true;
           kind =
             Q_slug
@@ -1556,7 +1556,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
             [
               {
                 field_id = "in_port";
-                prompt_ko = "팀 분배 입력(In) 포트 선택";
+                prompt_ko = "그룹 분배 입력(In) 포트 선택";
                 required = true;
                 kind =
                   Q_select_one
@@ -1565,7 +1565,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
                         [
                           { key = "dispatch_one"; label = "빈 담당 1명 (dispatch_one)" };
                           { key = "route_owner"; label = "원 작성자 (route_owner)" };
-                          { key = "broadcast"; label = "팀 전체 (broadcast)" };
+                          { key = "broadcast"; label = "그룹 전체 (broadcast)" };
                           { key = "quorum"; label = "k명 합동 (quorum:k)" };
                         ];
                       default_key = Some "dispatch_one";

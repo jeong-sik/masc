@@ -17,6 +17,10 @@ let runtime_id = "standing_claude.sonnet"
    home shares the process's CLI home, so both land in one quota scope. *)
 let sibling_id = "standing_claude.haiku"
 
+(* A provider whose declared key is not in the environment. *)
+let keyed_id = "standing_keyed.haiku"
+let absent_key = "MASC_RUNTIME_STANDING_TEST_ABSENT_KEY"
+
 let runtime_toml =
   "[providers.standing_claude]\n\
    display-name = \"Standing fixture\"\n\
@@ -34,6 +38,16 @@ let runtime_toml =
    [standing_claude.sonnet]\n\
    \n\
    [standing_claude.haiku]\n\
+   \n\
+   [providers.standing_keyed]\n\
+   protocol = \"messages-http\"\n\
+   endpoint = \"https://api.anthropic.com\"\n\
+   \n\
+   [providers.standing_keyed.credentials]\n\
+   type = \"env\"\n\
+   key = \"MASC_RUNTIME_STANDING_TEST_ABSENT_KEY\"\n\
+   \n\
+   [standing_keyed.haiku]\n\
    \n\
    [runtime]\n\
    default = \"standing_claude.sonnet\"\n"
@@ -66,28 +80,36 @@ let with_runtime f =
 
 let config () = Workspace.default_config (Filename.get_temp_dir_name ())
 
-let row ~now =
+(* The server sends these documents as text; writing them out here fails on a
+   value JSON cannot carry. *)
+let as_sent json =
+  ignore (Yojson.Safe.to_string json);
+  json
+
+let row ?(id = runtime_id) ~now () =
   let json =
-    Server_dashboard_runtime_resolved_json.build_at ~now
-      ~generated_at_iso:"2026-12-09T00:00:00Z" ~config:(config ())
+    as_sent
+      (Server_dashboard_runtime_resolved_json.build_at ~now
+         ~generated_at_iso:"2026-12-09T00:00:00Z" ~config:(config ()))
   in
   Yojson.Safe.Util.(json |> member "runtimes" |> to_list)
-  |> List.find (fun row -> Yojson.Safe.Util.(row |> member "id" |> to_string) = runtime_id)
+  |> List.find (fun row -> Yojson.Safe.Util.(row |> member "id" |> to_string) = id)
 
 let runtime_of id =
   match Runtime.get_runtime_by_id id with
   | Some runtime -> runtime
   | None -> failf "fixture runtime %s missing" id
 
-let account_standing () =
+let account_standing ?(id = runtime_id) () =
   let json =
-    Server_dashboard_runtime_resolved_json.build_accounts
-      ~generated_at_iso:"2026-12-09T00:00:00Z"
+    as_sent
+      (Server_dashboard_runtime_resolved_json.build_accounts
+         ~generated_at_iso:"2026-12-09T00:00:00Z")
   in
   let open Yojson.Safe.Util in
   json |> member "provider_usage_windows" |> to_list
   |> List.find (fun row ->
-    row |> member "runtime_ids" |> to_list |> List.exists (fun id -> to_string id = runtime_id))
+    row |> member "runtime_ids" |> to_list |> List.exists (fun listed -> to_string listed = id))
   |> member "standing"
 
 let string_or_null json =
@@ -112,7 +134,7 @@ let noted_rate_limit candidate =
 
 let test_unseen_runtime_is_unverified () =
   with_runtime @@ fun _ _ ->
-  let json = row ~now:0. in
+  let json = row ~now:0. () in
   check_standing "unseen" "unverified" json;
   check bool "no last success" true (Yojson.Safe.Util.member "last_success" json = `Null);
   check string "the account too" "unverified"
@@ -122,7 +144,7 @@ let test_an_answer_verifies_and_is_kept () =
   with_runtime @@ fun runtime _ ->
   let candidate = runtime.Runtime_instance.candidate_backpressure in
   Backpressure.note_candidate_success ~candidate ~started_at:10.;
-  let json = row ~now:0. in
+  let json = row ~now:0. () in
   check_standing "answered" "verified" json;
   let open Yojson.Safe.Util in
   let last = member "last_success" json in
@@ -144,11 +166,11 @@ let test_a_failed_attempt_blocks () =
   Backpressure.note_candidate_success ~candidate ~started_at:0.;
   Backpressure.note_failed_attempt ~candidate ~failure:Backpressure.Network_transient
     ~recorded_by:(Backpressure.keeper_recorder ~keeper_name:"alpha");
-  check_standing "connection failure" ~cause:"connection" "blocked" (row ~now:0.);
+  check_standing "connection failure" ~cause:"connection" "blocked" (row ~now:0. ());
   (* An answer whose start is unknown is kept, and leaves the mark. *)
   Runtime_candidate_standing.observe ~candidate:(Some candidate) ~quota_scope:None
     (Runtime_candidate_standing.Answered { started_at = None });
-  let json = row ~now:0. in
+  let json = row ~now:0. () in
   check_standing "still blocked" ~cause:"connection" "blocked" json;
   check bool "the unstarted answer is the last success" true
     Yojson.Safe.Util.(json |> member "last_success" |> member "started_at" = `Null);
@@ -162,8 +184,8 @@ let test_a_stated_wait_defers_until_it_ends () =
   let noted_at, _ = noted_rate_limit candidate in
   let ends = noted_at +. 60. in
   check_standing "inside the wait" ~cause:"rate" ~until:ends ~until_by:"provider" "deferred"
-    (row ~now:noted_at);
-  check_standing "after the wait" "unverified" (row ~now:ends)
+    (row ~now:noted_at ());
+  check_standing "after the wait" "unverified" (row ~now:ends ())
 
 (* The walk rests a path at least a second, but the cell drops a shorter
    stated wait at its end and the walk calls the runtime again then. *)
@@ -174,8 +196,8 @@ let test_a_wait_under_a_second_ends_with_the_providers_time () =
   let noted_at, _ = noted_rate_limit candidate in
   let ends = noted_at +. 0.5 in
   check_standing "inside the wait" ~cause:"rate" ~until:ends ~until_by:"provider" "deferred"
-    (row ~now:noted_at);
-  check_standing "at its end" "unverified" (row ~now:ends)
+    (row ~now:noted_at ());
+  check_standing "at its end" "unverified" (row ~now:ends ())
 
 let test_a_wait_without_a_hint_defers_until_the_floor () =
   with_runtime @@ fun runtime _ ->
@@ -184,10 +206,10 @@ let test_a_wait_without_a_hint_defers_until_the_floor () =
   let noted_at, _ = noted_rate_limit candidate in
   let ends = noted_at +. Keeper_turn_driver.rate_limit_rest_sec ~retry_after:None in
   check_standing "inside the floor" ~cause:"rate" ~until:ends ~until_by:"masc" "deferred"
-    (row ~now:noted_at);
+    (row ~now:noted_at ());
   check (option (float 0.)) "the wake is the floor's end" (Some ends)
     (Server_dashboard_runtime_resolved_json.next_standing_change_at ~now:noted_at);
-  check_standing "after the floor" "unverified" (row ~now:ends)
+  check_standing "after the floor" "unverified" (row ~now:ends ())
 
 (* Times are read from the wall clock: other reads in the same document
    prune passed window entries at the wall clock. *)
@@ -202,11 +224,11 @@ let test_an_undated_refusal_blocks_the_account () =
     | Some (Runtime_quota_window.Reset_stated _) | None -> fail "the observation should rest the scope"
   in
   check_standing "undated payment refusal" ~cause:"payment" ~until ~until_by:"masc"
-    "blocked_account" (row ~now);
+    "blocked_account" (row ~now ());
   (* The account read takes the wall clock, which is before [until]. *)
   check_standing "the account" ~cause:"payment" ~until ~until_by:"masc" "blocked_account"
     (`Assoc [ "standing", account_standing () ]);
-  check_standing "after the cap" "unverified" (row ~now:until)
+  check_standing "after the cap" "unverified" (row ~now:until ())
 
 let test_a_dated_window_defers () =
   with_runtime @@ fun _ scope ->
@@ -215,14 +237,14 @@ let test_a_dated_window_defers () =
   Runtime_quota_window.note_exhausted ~scope
     ~source:Runtime_quota_window.Provider_quota_refused ~resets_at;
   check_standing "inside the window" ~cause:"window" ~until:resets_at ~until_by:"provider"
-    "deferred" (row ~now)
+    "deferred" (row ~now ())
 
 let test_a_credential_refusal_blocks_the_account () =
   with_runtime @@ fun _ scope ->
   Runtime_credential_refusal.note_refused ~scope ~at:5.;
-  check_standing "credential refused" ~cause:"credential" "blocked_account" (row ~now:10.);
+  check_standing "credential refused" ~cause:"credential" "blocked_account" (row ~now:10. ());
   Runtime_credential_refusal.note_answered ~scope;
-  check_standing "answered since" "unverified" (row ~now:10.)
+  check_standing "answered since" "unverified" (row ~now:10. ())
 
 let test_the_account_takes_its_runtimes_in_order () =
   with_runtime @@ fun runtime _ ->
@@ -238,8 +260,18 @@ let test_the_account_takes_its_runtimes_in_order () =
     ~recorded_by:(Backpressure.keeper_recorder ~keeper_name:"alpha");
   check string "blocked outranks deferred" "blocked" (account_state ());
   Backpressure.note_candidate_success ~candidate:sibling.Runtime_instance.candidate_backpressure
-    ~started_at:Float.infinity;
+    ~started_at:(Unix.gettimeofday () +. 1.);
   check string "one verified runtime verifies the account" "verified" (account_state ())
+
+let test_an_absent_key_blocks_the_runtime_and_its_account () =
+  with_runtime @@ fun _ _ ->
+  (match Sys.getenv_opt absent_key with
+   | Some _ -> failf "%s must be unset for this case" absent_key
+   | None -> ());
+  check_standing "the runtime" ~cause:"key_missing" "blocked_account"
+    (row ~id:keyed_id ~now:0. ());
+  check_standing "its account" ~cause:"key_missing" "blocked_account"
+    (`Assoc [ "standing", account_standing ~id:keyed_id () ])
 
 let () =
   run "runtime_standing_projection"
@@ -261,5 +293,7 @@ let () =
             test_a_credential_refusal_blocks_the_account
         ; test_case "the account takes its runtimes in order" `Quick
             test_the_account_takes_its_runtimes_in_order
+        ; test_case "an absent key blocks the runtime and its account" `Quick
+            test_an_absent_key_blocks_the_runtime_and_its_account
         ] )
     ]

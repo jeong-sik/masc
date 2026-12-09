@@ -28,7 +28,9 @@ val build_accounts : generated_at_iso:string -> Yojson.Safe.t
     ([credential_source], a reference and never the secret) and the ids of the
     runtimes that use it. [/api/v1/runtime/resolved] carries none of this.
     Each row's [standing] is the account's, from its runtimes' standings in
-    the same read; [null] for a scope with no runtime. *)
+    the same read; [null] for a scope with no runtime. The account lacks a key
+    only when none of its runtimes has one: a scope several providers share
+    takes their best credential state. *)
 
 val standing : now:float -> config:Workspace.config -> Yojson.Safe.t
 (** Project comparable standing, excluding read timestamps, admission

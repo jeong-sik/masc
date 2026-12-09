@@ -234,6 +234,39 @@ let test_every_produced_jack_is_rung_by_a_producer () =
           (List.mem_assoc id rung))
     cabled
 
+(* #58026: a jack the grammar accepts either rings or is gone from the
+   grammar. RFC patchbay-stages §7.2-§7.4 and §7.12: tool [called], Board,
+   Goal and group jacks get producers; connector, candle and artifacts jacks
+   are deleted. [schedule:] is deleted later (§7.4), so it is not listed. *)
+let test_kept_jacks_ring_and_deleted_jacks_are_refused () =
+  List.iter
+    (fun raw ->
+      match FC.parse_out_jack raw with
+      | Error reason -> Alcotest.failf "%s should parse: %s" raw reason
+      | Ok jack ->
+          Alcotest.(check bool)
+            (Printf.sprintf "%s rings on a real event" raw)
+            true (P.produces jack))
+    [
+      "tool:masc_tasks.out.called";
+      "domain:board.out.post_published";
+      "goal:g1.out.completed";
+      "group:reviewers.out.task_submitted";
+    ];
+  List.iter
+    (fun raw ->
+      Alcotest.(check bool)
+        (Printf.sprintf "%s is refused by the grammar" raw)
+        true
+        (Result.is_error (FC.parse_out_jack raw)))
+    [
+      "connector:slack.out.message_received";
+      "domain:candle.out.payout_recorded";
+      "domain:artifacts.out.artifact_published";
+      "keeper:k.out.artifact_published";
+      "group:reviewers.out.artifact_published";
+    ]
+
 let () =
   Alcotest.run "Patchbay_producer"
     [
@@ -243,5 +276,7 @@ let () =
             test_every_jack_a_producer_rings_is_produced;
           Alcotest.test_case "every produced jack is rung by a producer" `Quick
             test_every_produced_jack_is_rung_by_a_producer;
+          Alcotest.test_case "kept jacks ring and deleted jacks are refused"
+            `Quick test_kept_jacks_ring_and_deleted_jacks_are_refused;
         ] );
     ]

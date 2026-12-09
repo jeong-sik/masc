@@ -3467,7 +3467,13 @@ let test_patchbay_query_and_state_error () =
   let query =
     {|{
         patchbay {
-          stateError
+          state {
+            __typename
+            ... on PatchbayStateAbsent { absent }
+            ... on PatchbayStateLoaded { loaded }
+            ... on PatchbayStateMalformed { detail }
+            ... on PatchbayStateUnreadable { detail }
+          }
           groups {
             id name description instructions goals inboxDepth
             members { name status }
@@ -3499,9 +3505,9 @@ let test_patchbay_query_and_state_error () =
     exec_ok ~config ~allow_mutations:false query
     |> gql_member "data" |> gql_member "patchbay"
   in
-  Alcotest.(check (option string))
-    "absent patchbay-state.json yields null stateError" None
-    (gql_string_opt (gql_member "stateError" empty_snap));
+  Alcotest.(check string)
+    "absent patchbay-state.json yields PatchbayStateAbsent" "PatchbayStateAbsent"
+    (gql_string (gql_member "__typename" (gql_member "state" empty_snap)));
   Alcotest.(check int)
     "empty groups" 0 (List.length (gql_list (gql_member "groups" empty_snap)));
   Alcotest.(check int)
@@ -3612,9 +3618,9 @@ let test_patchbay_query_and_state_error () =
     exec_ok ~config ~allow_mutations:false query
     |> gql_member "data" |> gql_member "patchbay"
   in
-  Alcotest.(check (option string))
-    "valid patchbay-state.json yields null stateError" None
-    (gql_string_opt (gql_member "stateError" valid_snap));
+  Alcotest.(check string)
+    "valid patchbay-state.json yields PatchbayStateLoaded" "PatchbayStateLoaded"
+    (gql_string (gql_member "__typename" (gql_member "state" valid_snap)));
   let valid_rev = List.hd (gql_list (gql_member "groups" valid_snap)) in
   Alcotest.(check int)
     "group inboxDepth" 1 (gql_int (gql_member "inboxDepth" valid_rev));
@@ -3652,8 +3658,11 @@ let test_patchbay_query_and_state_error () =
     |> gql_member "data" |> gql_member "patchbay"
   in
   Alcotest.(check bool)
-    "corrupt patchbay-state.json surfaces stateError" true
-    (Option.is_some (gql_string_opt (gql_member "stateError" snap)));
+    "corrupt patchbay-state.json yields PatchbayStateMalformed detail" true
+    (String.equal
+       (gql_string (gql_member "__typename" (gql_member "state" snap)))
+       "PatchbayStateMalformed"
+     && Option.is_some (gql_string_opt (gql_member "detail" (gql_member "state" snap))));
   let groups = gql_list (gql_member "groups" snap) in
   Alcotest.(check int) "1 valid group" 1 (List.length groups);
   let rev = List.hd groups in
@@ -4397,7 +4406,7 @@ run_id = "gql-patchbay-scope-bob"
   let query_for caller =
     let data =
       exec_ok ~config ~caller
-        "{ patchbay { availableAddons { installationId } stateError } }"
+        "{ patchbay { availableAddons { installationId } state { __typename ... on PatchbayStateUnreadable { detail } ... on PatchbayStateMalformed { detail } } } }"
       |> gql_member "data" |> gql_member "patchbay"
     in
     let ids =
@@ -4405,7 +4414,7 @@ run_id = "gql-patchbay-scope-bob"
       |> List.map (fun row -> gql_string (gql_member "installationId" row))
       |> List.sort String.compare
     in
-    let state_err = gql_string_opt (gql_member "stateError" data) in
+    let state_err = gql_string_opt (gql_member "detail" (gql_member "state" data)) in
     (ids, state_err)
   in
   let admin_ids, admin_err = query_for admin in
@@ -4842,7 +4851,7 @@ let test_patchbay_rbac_and_get_mutation_rejection () =
   in
   let player = { read_only_worker with Auth_gate.role = Masc_domain.Player; narrowing = Auth.Unnarrowed } in
   let denied_read =
-    exec_ok ~config ~caller:player "{ patchbay { stateError } }"
+    exec_ok ~config ~caller:player "{ patchbay { state { __typename } } }"
   in
   Alcotest.(check bool)
     "player denied Query.patchbay" true
@@ -4935,7 +4944,13 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
   let read_q =
     {|{
         patchbay {
-          stateError
+          state {
+            __typename
+            ... on PatchbayStateAbsent { absent }
+            ... on PatchbayStateLoaded { loaded }
+            ... on PatchbayStateMalformed { detail }
+            ... on PatchbayStateUnreadable { detail }
+          }
           configuredKeeperNames
           groups { id members { name } }
           patches {
@@ -4949,9 +4964,9 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
     exec_ok ~config ~allow_mutations:false read_q
     |> gql_member "data" |> gql_member "patchbay"
   in
-  Alcotest.(check (option string))
-    "cable_activity state parses cleanly" None
-    (gql_string_opt (gql_member "stateError" snap1));
+  Alcotest.(check string)
+    "cable_activity state parses cleanly" "PatchbayStateLoaded"
+    (gql_string (gql_member "__typename" (gql_member "state" snap1)));
   Alcotest.(check (list string))
     "configuredKeeperNames exposed on PatchbaySnapshot" [ "dev-one" ]
     (List.map gql_string (gql_list (gql_member "configuredKeeperNames" snap1)));

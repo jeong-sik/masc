@@ -347,7 +347,21 @@ const patchbayRelayQuery = graphql`
         activeCableCount
         linkedGoalIds
       }
-      stateError
+      state {
+        __typename
+        ... on PatchbayStateAbsent {
+          absent
+        }
+        ... on PatchbayStateLoaded {
+          loaded
+        }
+        ... on PatchbayStateMalformed {
+          detail
+        }
+        ... on PatchbayStateUnreadable {
+          detail
+        }
+      }
       configuredKeeperNames
       aiCoverAvailable
     }
@@ -715,6 +729,20 @@ function mapRefused(f: { readonly idOrFile: string; readonly reason: string; rea
   }
 }
 
+/** The snapshot's error banner text: the load failure detail, or null when the state loaded or was absent. */
+function patchbayStateErrorOf(state: PatchbayRelayQuery['response']['patchbay']['state']): string | null {
+  switch (state.__typename) {
+    case 'PatchbayStateMalformed':
+    case 'PatchbayStateUnreadable':
+      return state.detail
+    case 'PatchbayStateAbsent':
+    case 'PatchbayStateLoaded':
+      return null
+    default:
+      return `Unknown patchbay state (${state.__typename})`
+  }
+}
+
 function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): PatchbaySnapshot {
   const groups = data.groups.map((ref) =>
     mapGroup(readInlineData<PatchbayRelayGroup_group$key>(patchbayGroupFragment, ref)),
@@ -761,7 +789,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
       activeCableCount: data.goalThroughput.activeCableCount,
       linkedGoalIds: [...data.goalThroughput.linkedGoalIds],
     },
-    stateError: data.stateError ?? null,
+    stateError: patchbayStateErrorOf(data.state),
   }
 }
 

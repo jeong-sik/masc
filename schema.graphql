@@ -1065,7 +1065,7 @@ type PatchbaySnapshot {
   availableAddons: [PatchbayAddonPort!]!
   outJacks: [PatchbayOutJack!]!
   goalThroughput: PatchbayGoalThroughput!
-  stateError: String
+  state: PatchbayStateRead!
   configuredKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
 }
@@ -1076,6 +1076,24 @@ type PatchbayStageBay {
   title: String!
   pinned: Boolean!
   modules: [PatchbayPlacedModule!]!
+}
+
+type PatchbayStateAbsent {
+  absent: Boolean!
+}
+
+type PatchbayStateLoaded {
+  loaded: Boolean!
+}
+
+type PatchbayStateMalformed {
+  detail: String!
+}
+
+union PatchbayStateRead = PatchbayStateAbsent | PatchbayStateLoaded | PatchbayStateMalformed | PatchbayStateUnreadable
+
+type PatchbayStateUnreadable {
+  detail: String!
 }
 
 type PatchbaySwitchBranch {

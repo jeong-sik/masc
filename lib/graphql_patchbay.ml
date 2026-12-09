@@ -107,6 +107,11 @@ type inbox_item_view = {
   inbox_patch_id : string;
 }
 
+type out_jack_view = {
+  jack : string;
+  produced : bool;
+}
+
 type group_view = {
   group_id : string;
   group_name : string;
@@ -116,6 +121,7 @@ type group_view = {
   members : group_member_view list;
   inbox_depth : int;
   inbox_items : inbox_item_view list;
+  group_out_jacks : out_jack_view list;
 }
 
 type refused_file_view = {
@@ -155,6 +161,7 @@ type utility_view = {
 type cable_view = {
   cable_view_id : string;
   from_jack : string;
+  from_jack_produced : bool;
   to_jack : string;
   cable_wake : wake_mode;
   when_filter : string;
@@ -288,6 +295,7 @@ type tool_port_view = {
   tool_name : string;
   category : string;
   tool_out_ports : string list;
+  tool_out_jacks : out_jack_view list;
 }
 
 type addon_port_view = {
@@ -299,6 +307,7 @@ type addon_port_view = {
   actions : string list;
   addon_in_ports : string list;
   addon_out_ports : string list;
+  addon_out_jacks : out_jack_view list;
 }
 
 type goal_throughput_view = {
@@ -320,6 +329,7 @@ type snapshot_view = {
   refused_patches : refused_file_view list;
   available_tools : tool_port_view list;
   available_addons : addon_port_view list;
+  out_jacks : out_jack_view list;
   goal_throughput : goal_throughput_view;
   state_error : string option;
   configured_keeper_names : string list;
@@ -684,6 +694,62 @@ let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
     inbox_patch_id = item.patch_id;
   }
 
+(* An offered jack is one a saved cable may name: each is built and checked by
+   the grammar the save path uses, so a module or port that grammar refuses is
+   not offered. [produced] comes straight from [Patchbay_producer.produces]. *)
+let offered_out_jack_view owner port =
+  let jack_val = { Patchbay_first_class.owner; port } in
+  match Patchbay_first_class.validate_out_jack jack_val with
+  | Ok () ->
+      Some
+        {
+          jack = Patchbay_first_class.out_jack_to_string jack_val;
+          produced = Patchbay_producer.produces jack_val;
+        }
+  | Error _ -> None
+
+let static_out_ports =
+  [
+    Patchbay_first_class.Out_turn_closed;
+    Patchbay_first_class.Out_task_submitted;
+    Patchbay_first_class.Out_task_claimed;
+    Patchbay_first_class.Out_task_started;
+    Patchbay_first_class.Out_task_done;
+    Patchbay_first_class.Out_task_cancelled;
+    Patchbay_first_class.Out_verdict_approved;
+    Patchbay_first_class.Out_verdict_rejected;
+    Patchbay_first_class.Out_artifact_published;
+    Patchbay_first_class.Out_group_all_idle;
+    Patchbay_first_class.Out_stalled;
+    Patchbay_first_class.Out_goal_phase_changed;
+    Patchbay_first_class.Out_goal_verifying;
+    Patchbay_first_class.Out_goal_awaiting_confirmation;
+    Patchbay_first_class.Out_goal_completed;
+    Patchbay_first_class.Out_goal_blocked;
+    Patchbay_first_class.Out_goal_paused;
+    Patchbay_first_class.Out_goal_dropped;
+    Patchbay_first_class.Out_goal_criterion_reviewed;
+    Patchbay_first_class.Out_fusion_settled;
+    Patchbay_first_class.Out_fusion_degraded;
+    Patchbay_first_class.Out_board_post_published;
+    Patchbay_first_class.Out_board_comment_published;
+    Patchbay_first_class.Out_board_upvoted;
+    Patchbay_first_class.Out_schedule_tick;
+    Patchbay_first_class.Out_schedule_completed;
+    Patchbay_first_class.Out_schedule_failed;
+    Patchbay_first_class.Out_connector_message_received;
+    Patchbay_first_class.Out_connector_mention_received;
+    Patchbay_first_class.Out_tool_called;
+    Patchbay_first_class.Out_tool_succeeded;
+    Patchbay_first_class.Out_tool_failed;
+    Patchbay_first_class.Out_candle_payout_recorded;
+    Patchbay_first_class.Out_utility_fire;
+    Patchbay_first_class.Out_all;
+  ]
+
+let offered_out_jacks_of_owner owner =
+  List.filter_map (offered_out_jack_view owner) static_out_ports
+
 let project_group ~base_path ~state ~member_names
     (group : Keeper_group_config.t) : group_view =
   let members =
@@ -708,6 +774,8 @@ let project_group ~base_path ~state ~member_names
     members;
     inbox_depth = List.length inbox_items;
     inbox_items;
+    group_out_jacks =
+      offered_out_jacks_of_owner (Patchbay_first_class.Mod_group group.id);
   }
 
 let last_digest_for_cable ~state ~(state_index : state_index) ~patch_id
@@ -899,6 +967,7 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
         {
           cable_view_id = cable.id;
           from_jack = Patchbay_first_class.out_jack_to_string cable.from_jack;
+          from_jack_produced = Patchbay_producer.produces cable.from_jack;
           to_jack = Patchbay_first_class.in_jack_to_string cable.to_jack;
           cable_wake = wake_mode_of cable.wake;
           when_filter = Patchbay_toml.filter_to_string cable.filter;
@@ -980,15 +1049,6 @@ let category_of_tool_name name =
         | Some _ -> "keeper"
         | None -> if Tool_catalog.is_public_mcp name then "mcp" else "tool")
 
-(* An offered jack is one a saved cable may name: each is built and checked by
-   the grammar the save path uses, so a module or port that grammar refuses is
-   not offered. *)
-let offered_out_jack owner port =
-  let jack = { Patchbay_first_class.owner; port } in
-  match Patchbay_first_class.validate_out_jack jack with
-  | Ok () -> Some (Patchbay_first_class.out_jack_to_string jack)
-  | Error _ -> None
-
 let offered_in_jack target port =
   let jack = { Patchbay_first_class.target; port } in
   match Patchbay_first_class.validate_in_jack jack with
@@ -1009,7 +1069,7 @@ let load_available_tools () : tool_port_view list =
     (fun tool_name ->
       let owner = Patchbay_first_class.Mod_tool tool_name in
       match
-        List.filter_map (offered_out_jack owner)
+        List.filter_map (offered_out_jack_view owner)
           [
             Patchbay_first_class.Out_tool_called;
             Patchbay_first_class.Out_tool_succeeded;
@@ -1018,12 +1078,16 @@ let load_available_tools () : tool_port_view list =
           ]
       with
       | [] -> None
-      | tool_out_ports ->
+      | tool_out_jacks ->
+          let tool_out_ports =
+            List.map (fun (v : out_jack_view) -> v.jack) tool_out_jacks
+          in
           Some
             {
               tool_name;
               category = category_of_tool_name tool_name;
               tool_out_ports;
+              tool_out_jacks;
             })
     names
 
@@ -1060,8 +1124,8 @@ let load_available_addons ~base_path ~config_root
                   (fun action_id -> Patchbay_first_class.In_addon_act action_id)
                   actions)
          in
-         let addon_out_ports =
-           List.filter_map (offered_out_jack owner)
+         let addon_out_jacks =
+           List.filter_map (offered_out_jack_view owner)
              (List.map
                 (fun output_id -> Patchbay_first_class.Out_addon_output output_id)
                 outputs
@@ -1070,6 +1134,9 @@ let load_available_addons ~base_path ~config_root
                    Patchbay_first_class.Out_addon_action_completed action_id)
                  actions
              @ [ Patchbay_first_class.Out_all ])
+         in
+         let addon_out_ports =
+           List.map (fun (v : out_jack_view) -> v.jack) addon_out_jacks
          in
          {
            run_id = decl.run_id;
@@ -1080,6 +1147,7 @@ let load_available_addons ~base_path ~config_root
            actions;
            addon_in_ports;
            addon_out_ports;
+           addon_out_jacks;
          })
   |> List.sort (fun (a : addon_port_view) (b : addon_port_view) ->
          let cmp = String.compare a.run_id b.run_id in
@@ -1514,14 +1582,16 @@ let load_snapshot ~(config : Workspace_utils.config)
         (idle_n, busy_n, inbox_n + g.inbox_depth, gids))
       (0, 0, 0, patch_goal_ids) groups
   in
-  let active_goal_count =
+  let loaded_goals =
     match Goal_store.list_goals_result config () with
-    | Error _ -> 0
-    | Ok goals ->
-        let rollup = Goal_store.compute_rollup goals in
-        rollup.active_count
-        + rollup.verifying_count
-        + rollup.awaiting_confirmation_count
+    | Error _ -> []
+    | Ok goals -> goals
+  in
+  let active_goal_count =
+    let rollup = Goal_store.compute_rollup loaded_goals in
+    rollup.active_count
+    + rollup.verifying_count
+    + rollup.awaiting_confirmation_count
   in
   let goal_throughput =
     {
@@ -1535,6 +1605,45 @@ let load_snapshot ~(config : Workspace_utils.config)
       linked_goal_ids = StringSet.elements linked_goal_ids;
     }
   in
+  let available_tools = load_available_tools () in
+  let available_addons =
+    load_available_addons ~base_path ~config_root ~access
+  in
+  let static_owners =
+    [
+      Patchbay_first_class.Mod_tasks;
+      Patchbay_first_class.Mod_goal Patchbay_first_class.All_goals;
+      Patchbay_first_class.Mod_verifier;
+      Patchbay_first_class.Mod_board Patchbay_first_class.All_boards;
+      Patchbay_first_class.Mod_artifacts;
+      Patchbay_first_class.Mod_candle;
+      Patchbay_first_class.Mod_connector Patchbay_first_class.Connector_discord;
+      Patchbay_first_class.Mod_connector Patchbay_first_class.Connector_slack;
+      Patchbay_first_class.Mod_connector Patchbay_first_class.Connector_broadcast;
+    ]
+    @ List.filter_map
+        (fun name ->
+          match Patchbay_first_class.parse_module_addr ("keeper:" ^ name) with
+          | Ok addr -> Some addr
+          | Error _ -> None)
+        configured_keepers
+    @ List.map
+        (fun (g : Keeper_group_config.t) -> Patchbay_first_class.Mod_group g.id)
+        valid_groups
+    @ List.filter_map
+        (fun (g : Goal_store.goal) ->
+          match Patchbay_first_class.parse_module_addr ("goal:" ^ g.id) with
+          | Ok addr -> Some addr
+          | Error _ -> None)
+        loaded_goals
+  in
+  let out_jacks =
+    List.concat_map offered_out_jacks_of_owner static_owners
+    @ List.concat_map (fun (t : tool_port_view) -> t.tool_out_jacks)
+        available_tools
+    @ List.concat_map (fun (a : addon_port_view) -> a.addon_out_jacks)
+        available_addons
+  in
   {
     groups;
     refused_groups =
@@ -1547,8 +1656,9 @@ let load_snapshot ~(config : Workspace_utils.config)
       List.map
         (sanitize_refused ~base_path ~config_root ~access ~dir_label:"patches")
         refused_patches;
-    available_tools = load_available_tools ();
-    available_addons = load_available_addons ~base_path ~config_root ~access;
+    available_tools;
+    available_addons;
+    out_jacks;
     goal_throughput;
     state_error =
       Option.map (sanitize_host_paths ~base_path ~config_root ~access) state_error;
@@ -2369,6 +2479,22 @@ let make_fields (type ctx)
             ~resolve:(fun _ (i : inbox_item_view) -> i.inbox_patch_id)
         ]
   in
+  let out_jack_typ =
+    Schema.obj "PatchbayOutJack"
+      ~fields:
+        [ Schema.field "jack"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (j : out_jack_view) -> j.jack)
+        ; Schema.field "produced"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (j : out_jack_view) -> j.produced)
+        ]
+  in
+  let out_jack_list_typ =
+    Schema.non_null (Schema.list (Schema.non_null out_jack_typ))
+  in
   let group_typ =
     Schema.obj "PatchbayGroup"
       ~fields:
@@ -2406,6 +2532,10 @@ let make_fields (type ctx)
               (Schema.non_null (Schema.list (Schema.non_null inbox_item_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (g : group_view) -> g.inbox_items)
+        ; Schema.field "outJacks"
+            ~typ:out_jack_list_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g.group_out_jacks)
         ]
   in
   let refused_file_typ =
@@ -2524,6 +2654,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (c : cable_view) -> c.from_jack)
+        ; Schema.field "fromJackProduced"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.from_jack_produced)
         ; Schema.field "toJack"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -2780,6 +2914,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (t : tool_port_view) -> t.tool_out_ports)
+        ; Schema.field "outJacks"
+            ~typ:out_jack_list_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : tool_port_view) -> t.tool_out_jacks)
         ]
   in
   let addon_port_typ =
@@ -2817,6 +2955,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (a : addon_port_view) -> a.addon_out_ports)
+        ; Schema.field "outJacks"
+            ~typ:out_jack_list_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : addon_port_view) -> a.addon_out_jacks)
         ]
   in
   let goal_throughput_typ =
@@ -2894,6 +3036,10 @@ let make_fields (type ctx)
               (Schema.non_null (Schema.list (Schema.non_null addon_port_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.available_addons)
+        ; Schema.field "outJacks"
+            ~typ:out_jack_list_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.out_jacks)
         ; Schema.field "goalThroughput"
             ~typ:(Schema.non_null goal_throughput_typ)
             ~args:Arg.[]

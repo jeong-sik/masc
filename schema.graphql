@@ -701,6 +701,7 @@ type PatchbayAddonPort {
   actions: [String!]!
   inPorts: [String!]!
   outPorts: [String!]!
+  outJacks: [PatchbayOutJack!]!
 }
 
 type PatchbayBayPin {
@@ -712,6 +713,7 @@ type PatchbayBayPin {
 type PatchbayCable {
   id: String!
   fromJack: String!
+  fromJackProduced: Boolean!
   toJack: String!
   wake: PatchbayWakeMode!
   whenFilter: String!
@@ -883,6 +885,7 @@ type PatchbayGroup {
   members: [PatchbayGroupMember!]!
   inboxDepth: Int!
   inboxItems: [PatchbayInboxItem!]!
+  outJacks: [PatchbayOutJack!]!
 }
 
 type PatchbayGroupMember {
@@ -961,6 +964,11 @@ enum PatchbayModuleTemplate {
   UTILITY_SWITCH
 }
 
+type PatchbayOutJack {
+  jack: String!
+  produced: Boolean!
+}
+
 type PatchbayPatch {
   id: String!
   name: String!
@@ -1012,6 +1020,7 @@ type PatchbaySnapshot {
   refusedPatches: [PatchbayRefusedFile!]!
   availableTools: [PatchbayToolPort!]!
   availableAddons: [PatchbayAddonPort!]!
+  outJacks: [PatchbayOutJack!]!
   goalThroughput: PatchbayGoalThroughput!
   stateError: String
   configuredKeeperNames: [String!]!
@@ -1035,6 +1044,7 @@ type PatchbayToolPort {
   toolName: String!
   category: String!
   outPorts: [String!]!
+  outJacks: [PatchbayOutJack!]!
 }
 
 type PatchbayUnresolvedKeeper {

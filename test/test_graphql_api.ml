@@ -5584,6 +5584,97 @@ let test_patchbay_ai_cover_generation () =
         "quota reason scrubs raw host base_path" false
         (contains_substr ~needle:base_path reason))
 
+let test_patchbay_out_jacks_produced () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let groups_dir = Filename.concat config_root "groups" in
+  let patches_dir = Filename.concat config_root "patches" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p groups_dir;
+  mkdir_p patches_dir;
+  mkdir_p keepers_dir;
+  write_raw (Filename.concat groups_dir "reviewers.toml")
+    "[group]\nname = \"Reviewers\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  write_raw (Filename.concat keepers_dir "alice.toml")
+    "[keeper]\nname = \"alice\"\ngroup = \"reviewers\"\ninstructions = \"hi\"\n";
+  write_raw (Filename.concat patches_dir "prod-check.toml")
+    "[patch]\nname = \"Producer Check\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-live\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alice.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-dead\"\nfrom = \"domain:artifacts.out.artifact_published\"\n\
+     to = \"keeper:alice.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  (* RFC §7.9: PatchbayOutJack is not a Node and must not carry an id field. *)
+  let type_json =
+    exec_ok ~config ~allow_mutations:false
+      {|{ __type(name: "PatchbayOutJack") { fields { name } } }|}
+    |> gql_member "data" |> gql_member "__type"
+  in
+  let field_names =
+    gql_list (gql_member "fields" type_json)
+    |> List.map (fun f -> gql_string (gql_member "name" f))
+  in
+  Alcotest.(check (list string))
+    "PatchbayOutJack fields omit id" [ "jack"; "produced" ] field_names;
+  let snap =
+    exec_ok ~config ~allow_mutations:false
+      {|{
+          patchbay {
+            outJacks { jack produced }
+            groups { id outJacks { jack produced } }
+            availableTools { toolName outJacks { jack produced } }
+            patches { id cables { id fromJack fromJackProduced } }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  let find_jack rows target =
+    match
+      List.find_opt
+        (fun r -> String.equal (gql_string (gql_member "jack" r)) target)
+        rows
+    with
+    | Some r -> gql_bool (gql_member "produced" r)
+    | None -> Alcotest.failf "missing outJack %s" target
+  in
+  let out_jacks = gql_list (gql_member "outJacks" snap) in
+  Alcotest.(check bool)
+    "domain:tasks.out.task_submitted produced" true
+    (find_jack out_jacks "domain:tasks.out.task_submitted");
+  Alcotest.(check bool)
+    "keeper:alice.out.turn_closed produced" true
+    (find_jack out_jacks "keeper:alice.out.turn_closed");
+  Alcotest.(check bool)
+    "domain:artifacts.out.artifact_published unproduced" false
+    (find_jack out_jacks "domain:artifacts.out.artifact_published");
+  let tool_row =
+    gql_list (gql_member "availableTools" snap)
+    |> List.find (fun r ->
+           String.equal (gql_string (gql_member "toolName" r)) "masc_transition")
+  in
+  let tool_jacks = gql_list (gql_member "outJacks" tool_row) in
+  Alcotest.(check bool)
+    "tool:masc_transition.out.succeeded produced" true
+    (find_jack tool_jacks "tool:masc_transition.out.succeeded");
+  Alcotest.(check bool)
+    "tool:masc_transition.out.called unproduced" false
+    (find_jack tool_jacks "tool:masc_transition.out.called");
+  let cables =
+    gql_list (gql_member "patches" snap)
+    |> List.hd |> gql_member "cables" |> gql_list
+  in
+  let cable_produced cid =
+    cables
+    |> List.find (fun c -> String.equal (gql_string (gql_member "id" c)) cid)
+    |> gql_member "fromJackProduced" |> gql_bool
+  in
+  Alcotest.(check bool) "c-live fromJackProduced" true (cable_produced "c-live");
+  Alcotest.(check bool) "c-dead fromJackProduced" false (cable_produced "c-dead")
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -5712,5 +5803,7 @@ let () =
             `Quick test_patchbay_draft
         ; test_case "aiCoverAvailable and generateLaneCover RBAC, validation, stubbed gen, quota fallback"
             `Quick test_patchbay_ai_cover_generation
+        ; test_case "PatchbayOutJack produced flags and cable fromJackProduced"
+            `Quick test_patchbay_out_jacks_produced
         ] )
     ]

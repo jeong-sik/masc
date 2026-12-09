@@ -86,6 +86,7 @@ type trigger_fact =
   | Tool_failed of { tool_name : string }
   | Turn_closed
   | Task_submitted
+  | Task_created
   | Task_transitioned of task_transition
   | Goal_phase_changed of goal_phase
   | Goal_criterion_reviewed
@@ -108,6 +109,7 @@ let trigger_fact_to_string = function
   | Tool_failed { tool_name } -> "tool_failed:" ^ tool_name
   | Turn_closed -> "turn_closed"
   | Task_submitted -> "task_submitted"
+  | Task_created -> "task_created"
   | Task_transitioned transition ->
       "task_transitioned:" ^ task_transition_to_string transition
   | Goal_phase_changed phase ->
@@ -140,6 +142,7 @@ let trigger_fact_of_string raw =
   | "tool_failed", Some tool_name -> Some (Tool_failed { tool_name })
   | "turn_closed", None -> Some Turn_closed
   | "task_submitted", None -> Some Task_submitted
+  | "task_created", None -> Some Task_created
   | "task_transitioned", Some transition ->
       Option.map
         (fun transition -> Task_transitioned transition)
@@ -257,6 +260,7 @@ let out_ports_of_fact = function
   | Tool_failed _ -> [ FC.Out_tool_failed ]
   | Turn_closed -> [ FC.Out_turn_closed ]
   | Task_submitted -> [ FC.Out_task_submitted ]
+  | Task_created -> [ FC.Out_task_created ]
   | Task_transitioned Task_claimed -> [ FC.Out_task_claimed ]
   | Task_transitioned Task_started -> [ FC.Out_task_started ]
   | Task_transitioned Task_done -> [ FC.Out_task_done ]
@@ -279,7 +283,8 @@ let out_ports_of_fact = function
 let is_patch_stalled = function
   | Patch_stalled -> true
   | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
-  | Turn_closed | Task_submitted | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed
+  | Turn_closed | Task_submitted | Task_created | Task_transitioned _
+  | Goal_phase_changed _ | Goal_criterion_reviewed
   | Verification_verdict _ | Artifact_published | Addon_output_committed _
   | Addon_action_completed _ | Group_all_idle | Barrier_released
   | Quorum_settled ->
@@ -331,6 +336,7 @@ let heard_source_kind = function
 
 let heard_fact_class = function
   | Task_submitted -> Patchbay_heard_at_laws.FK_Task_submitted
+  | Task_created -> Patchbay_heard_at_laws.FK_Task_created
   | Verification_verdict _ ->
       Patchbay_heard_at_laws.FK_Verification_verdict
   | Turn_closed -> Patchbay_heard_at_laws.FK_Turn_closed
@@ -348,7 +354,7 @@ let heard_keeper_ref (env : trigger_envelope) =
       match env.fact with
       | Verification_verdict { producer; _ } -> producer
       | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
-      | Turn_closed | Task_submitted | Task_transitioned _
+      | Turn_closed | Task_submitted | Task_created | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed | Artifact_published
       | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
       | Patch_stalled | Barrier_released | Quorum_settled -> None)
@@ -403,7 +409,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Verification_verdict { verdict = actual; producer = _ } ->
           equal_verdict expected actual
       | Turn_opened | Tool_called _ | Tool_succeeded _ | Tool_failed _
-      | Turn_closed | Task_submitted | Task_transitioned _
+      | Turn_closed | Task_submitted | Task_created | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed | Artifact_published | Addon_output_committed _
       | Addon_action_completed _ | Group_all_idle | Patch_stalled
       | Barrier_released | Quorum_settled ->
@@ -414,7 +420,8 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_succeeded { tool_name }
       | Tool_failed { tool_name } ->
           String.equal expected tool_name
-      | Turn_opened | Turn_closed | Task_submitted | Task_transitioned _
+      | Turn_opened | Turn_closed | Task_submitted | Task_created
+      | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _ | Artifact_published
       | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle
       | Patch_stalled | Barrier_released | Quorum_settled ->

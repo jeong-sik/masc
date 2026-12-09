@@ -16,6 +16,7 @@ let all_source_kinds =
 
 type fact_class =
 | FK_Task_submitted
+| FK_Task_created
 | FK_Verification_verdict
 | FK_Turn_closed
 | FK_Patch_stalled
@@ -24,7 +25,7 @@ type fact_class =
 (** val all_fact_classes : fact_class list **)
 
 let all_fact_classes =
-  FK_Task_submitted :: (FK_Verification_verdict :: (FK_Turn_closed :: (FK_Patch_stalled :: (FK_Other :: []))))
+  FK_Task_submitted :: (FK_Task_created :: (FK_Verification_verdict :: (FK_Turn_closed :: (FK_Patch_stalled :: (FK_Other :: [])))))
 
 type heard_shape =
 | HS_Source_only
@@ -50,6 +51,7 @@ let heard_decide source fact has_keeper =
     if has_keeper
     then (match fact with
           | FK_Task_submitted -> HS_Source_and_keeper_groups
+          | FK_Task_created -> HS_Source_and_keeper_groups
           | FK_Verification_verdict -> HS_Source_only
           | FK_Turn_closed -> HS_Source_only
           | FK_Patch_stalled -> HS_Source_only
@@ -59,6 +61,7 @@ let heard_decide source fact has_keeper =
     if has_keeper
     then (match fact with
           | FK_Task_submitted -> HS_Source_only
+          | FK_Task_created -> HS_Source_only
           | FK_Verification_verdict -> HS_Source_and_keeper_groups
           | FK_Turn_closed -> HS_Source_only
           | FK_Patch_stalled -> HS_Source_only
@@ -67,6 +70,7 @@ let heard_decide source fact has_keeper =
   | SK_Keeper ->
     (match fact with
      | FK_Task_submitted -> HS_Source_only
+     | FK_Task_created -> HS_Source_only
      | FK_Verification_verdict -> HS_Source_only
      | FK_Turn_closed -> HS_Source_and_groups
      | FK_Patch_stalled -> HS_Source_and_groups

@@ -797,6 +797,7 @@ let static_out_ports =
   [
     Patchbay_first_class.Out_turn_closed;
     Patchbay_first_class.Out_task_submitted;
+    Patchbay_first_class.Out_task_created;
     Patchbay_first_class.Out_task_claimed;
     Patchbay_first_class.Out_task_started;
     Patchbay_first_class.Out_task_done;

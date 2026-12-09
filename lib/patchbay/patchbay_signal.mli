@@ -15,8 +15,8 @@ val equal_verdict : verdict -> verdict -> bool
 val verdict_to_string : verdict -> string
 val verdict_of_string : string -> verdict option
 
-(** Where a Task went, other than into verification
-    ([Task_submitted] names that one). *)
+(** Where a Task went, other than into verification ([Task_submitted] names
+    that one). A new Task is [Task_created], not a transition. *)
 type task_transition =
   | Task_claimed
   | Task_started
@@ -52,6 +52,7 @@ type trigger_fact =
   | Tool_failed of { tool_name : string }
   | Turn_closed
   | Task_submitted
+  | Task_created
   | Task_transitioned of task_transition
   | Goal_phase_changed of goal_phase
   | Goal_criterion_reviewed

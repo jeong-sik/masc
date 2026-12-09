@@ -68,6 +68,7 @@ type out_port =
   | Out_all
   | Out_turn_closed
   | Out_task_submitted
+  | Out_task_created
   | Out_task_claimed
   | Out_task_started
   | Out_task_done

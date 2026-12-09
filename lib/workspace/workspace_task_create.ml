@@ -142,11 +142,41 @@ let rollback_goal_links config task_goal_ids =
     task_goal_ids
 ;;
 
+type 'a unannounced =
+  { value : 'a
+  ; created_by : string option
+  ; created : (string * string option) list (* Task id, Goal id *)
+  }
+
+(* An observer may read the backlog or the Goals, or take its own locks, so it
+   hears of a new Task only after every lock the creation held is released.
+   The Task is committed by then: an observer that raises is logged and the
+   creation still succeeds. *)
+let announce_created config { value; created_by; created } =
+  List.iter
+    (fun (task_id, goal_id) ->
+       try
+         (Atomic.get Workspace_hooks.observe_task_created_fn)
+           config
+           ~created_by
+           ~task_id
+           ~goal_id
+       with
+       | Eio.Cancel.Cancelled _ as exn -> raise exn
+       | exn ->
+         Log.Workspace.error
+           "task created but its observer failed task_id=%s detail=%s"
+           task_id
+           (Printexc.to_string exn))
+    created;
+  value
+;;
+
 (** Add task — file-locked to prevent task ID collision under concurrency.
     A title is display content, not task identity or admission authority, so
     equal titles receive distinct task IDs. A workflow that needs semantic
     duplicate judgment performs that explicit LLM decision before submission. *)
-let add_task_with_result
+let add_task_unannounced_with_result
       ?contract
       ?goal_id
       ?created_by
@@ -274,13 +304,43 @@ let add_task_with_result
                          ~content:(Printf.sprintf "New quest: %s" title)
                      in
                      let summary = Printf.sprintf "Added %s: %s" task_id title in
-                     Ok { task_id; summary; title; priority; description; goal_id }))))
+                     Ok
+                       { value =
+                           { task_id; summary; title; priority; description; goal_id }
+                       ; created_by
+                       ; created = [ task_id, goal_id ]
+                       }))))
     with
     | Ok result -> result
     | Error err -> Error (Backlog_read_failed (Backlog_lock_failed err))
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | e -> Error (Unexpected_error (Printexc.to_string e))
+;;
+
+let add_task_with_result
+      ?contract
+      ?goal_id
+      ?created_by
+      ?creation_request_id
+      ?predecessor_task_id
+      config
+      ~title
+      ~priority
+      ~description
+  =
+  Result.map
+    (announce_created config)
+    (add_task_unannounced_with_result
+       ?contract
+       ?goal_id
+       ?created_by
+       ?creation_request_id
+       ?predecessor_task_id
+       config
+       ~title
+       ~priority
+       ~description)
 ;;
 
 let add_task ?contract ?goal_id ?created_by config ~title ~priority
@@ -300,8 +360,20 @@ let add_task ?contract ?goal_id ?created_by config ~title ~priority
 ;;
 
 (** Add multiple tasks in a batch *)
-let batch_add_tasks_internal_with_result ?created_by config tasks =
+let batch_add_tasks_unannounced_with_result ?created_by config tasks =
   ensure_initialized config;
+  (* Each Goal id as a single creation takes it, so the link and the
+     announcement agree: trimmed, and none for a blank one. *)
+  let tasks =
+    List.map
+      (fun (title, priority, description, contract, goal_id) ->
+         ( title
+         , priority
+         , description
+         , contract
+         , Workspace_task_classify.trim_opt goal_id ))
+      tasks
+  in
   let lock_path = backlog_lock_path config in
   let actor = Option.value ~default:"system" created_by in
   try
@@ -418,13 +490,26 @@ let batch_add_tasks_internal_with_result ?created_by config tasks =
                   let count = List.length added_tasks in
                   let task_ids = List.map (fun (task : Masc_domain.task) -> task.id) added_tasks in
                   let summary = Printf.sprintf "Added %d tasks: %s" count summary in
-                  Ok { task_ids; summary; count })))
+                  Ok
+                    { value = { task_ids; summary; count }
+                    ; created_by
+                    ; created =
+                        List.map
+                          (fun ((task : Masc_domain.task), goal_id) -> task.id, goal_id)
+                          added_tasks_with_goal_ids
+                    })))
     with
     | Ok result -> result
     | Error err -> Error (Batch_backlog_read_failed (Backlog_lock_failed err))
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | e -> Error (Batch_unexpected_error (Printexc.to_string e))
+;;
+
+let batch_add_tasks_internal_with_result ?created_by config tasks =
+  Result.map
+    (announce_created config)
+    (batch_add_tasks_unannounced_with_result ?created_by config tasks)
 ;;
 
 let batch_add_tasks_internal ?created_by config tasks =

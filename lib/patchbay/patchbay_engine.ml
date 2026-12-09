@@ -182,6 +182,7 @@ let is_patch_stalled_fact = function
   | Patchbay_signal.Tool_failed _
   | Patchbay_signal.Turn_closed
   | Patchbay_signal.Task_submitted
+  | Patchbay_signal.Task_created
   | Patchbay_signal.Task_transitioned _
   | Patchbay_signal.Goal_phase_changed _
   | Patchbay_signal.Goal_criterion_reviewed
@@ -1437,6 +1438,8 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
   | Patchbay_signal.Turn_closed -> `Assoc [ ("kind", `String "turn_closed") ]
   | Patchbay_signal.Task_submitted ->
       `Assoc [ ("kind", `String "task_submitted") ]
+  | Patchbay_signal.Task_created ->
+      `Assoc [ ("kind", `String "task_created") ]
   | Patchbay_signal.Task_transitioned transition ->
       `Assoc
         [
@@ -1515,6 +1518,7 @@ let trigger_fact_of_yojson ~ctx j =
       Patchbay_signal.Tool_failed { tool_name }
   | "turn_closed" -> only_kind fields Patchbay_signal.Turn_closed
   | "task_submitted" -> only_kind fields Patchbay_signal.Task_submitted
+  | "task_created" -> only_kind fields Patchbay_signal.Task_created
   | "task_transitioned" ->
       let* () =
         check_allowed_fields ~ctx ~allowed:[ "kind"; "to_status" ] fields

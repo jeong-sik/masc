@@ -4737,6 +4737,164 @@ let test_parse_gate_keeps_shape_and_refuses_malformed () =
       "all(true))"; "not()"; "not(true)x"; "(true)"; "all((true))";
       "true,false"; "not (true)"; "all(true),all(false)" ]
 
+(* One fact of every constructor and every case, and a verdict with and
+   without its producer. *)
+let fact_samples : Patchbay_signal.trigger_fact list =
+  let open Patchbay_signal in
+  [
+    Turn_opened;
+    Tool_called { tool_name = "t" };
+    Tool_succeeded { tool_name = "t" };
+    Tool_failed { tool_name = "t" };
+    Turn_closed;
+    Task_submitted;
+    Task_created;
+  ]
+  @ List.map
+      (fun transition -> Task_transitioned transition)
+      [ Task_claimed; Task_started; Task_done; Task_cancelled; Task_released ]
+  @ List.map
+      (fun phase -> Goal_phase_changed phase)
+      [
+        Goal_executing;
+        Goal_verifying;
+        Goal_awaiting_confirmation;
+        Goal_completed;
+        Goal_dropped;
+        Goal_paused;
+        Goal_blocked;
+      ]
+  @ List.map
+      (fun verdict -> Verification_verdict { verdict; producer = None })
+      [ Verdict_approved; Verdict_rejected ]
+  @ [
+      Verification_verdict { verdict = Verdict_approved; producer = Some "w1" };
+    ]
+  @ [
+      Artifact_published;
+      Addon_output_committed { output_id = "rows" };
+      Addon_action_completed { action_id = "compose" };
+      Group_all_idle;
+      Patch_stalled;
+      Barrier_released;
+      Quorum_settled;
+    ]
+
+(* A new fact constructor stops this match from compiling. Give it the next
+   rank, a sample in [fact_samples], and count it in [fact_constructor_count]. *)
+let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
+  | Patchbay_signal.Turn_opened -> 0
+  | Patchbay_signal.Tool_called _ -> 1
+  | Patchbay_signal.Tool_succeeded _ -> 2
+  | Patchbay_signal.Tool_failed _ -> 3
+  | Patchbay_signal.Turn_closed -> 4
+  | Patchbay_signal.Task_submitted -> 5
+  | Patchbay_signal.Task_created -> 6
+  | Patchbay_signal.Task_transitioned _ -> 7
+  | Patchbay_signal.Goal_phase_changed _ -> 8
+  | Patchbay_signal.Verification_verdict _ -> 9
+  | Patchbay_signal.Artifact_published -> 10
+  | Patchbay_signal.Addon_output_committed _ -> 11
+  | Patchbay_signal.Addon_action_completed _ -> 12
+  | Patchbay_signal.Group_all_idle -> 13
+  | Patchbay_signal.Patch_stalled -> 14
+  | Patchbay_signal.Barrier_released -> 15
+  | Patchbay_signal.Quorum_settled -> 16
+
+let fact_constructor_count = 17
+
+let test_every_fact_constructor_has_a_sample () =
+  Alcotest.(check (list int))
+    "one rank per constructor, each sampled"
+    (List.init fact_constructor_count Fun.id)
+    (List.sort_uniq Int.compare (List.map fact_constructor_rank fact_samples))
+
+(* Every fact survives the state file: each sample waits in a busy group's
+   inbox, and the state written and read back holds the same envelopes. *)
+let test_every_queued_fact_survives_the_state_file () =
+  let workers = must_id "workers" in
+  let cable id port : Patchbay_signal.cable =
+    {
+      id;
+      from_jack = { owner = Patchbay_first_class.Mod_tasks; port };
+      to_jack =
+        {
+          target = Patchbay_first_class.Mod_group workers;
+          port = Patchbay_first_class.In_group_dispatch_one;
+        };
+      wake = Patchbay_first_class.Wake_now;
+      filter = Patchbay_signal.Filter_any;
+      exclude_actor = false;
+      gate = None;
+    }
+  in
+  let patch : Patchbay_toml.patch_doc =
+    {
+      id = "queue-every-fact";
+      name = "Queue every fact";
+      description = "";
+      enabled = true;
+      operator_authority = false;
+      archetype = None;
+      cover = None;
+      mounted = [];
+      bays = [];
+      utilities = [];
+      cables =
+        [
+          cable "c-all" Patchbay_first_class.Out_all;
+          cable "c-stalled" Patchbay_first_class.Out_stalled;
+        ];
+      inserts = [];
+    }
+  in
+  let rosters : Patchbay_engine.group_roster list =
+    [ { group_id = workers; members = [ ("w1", Patchbay_engine.Member_busy) ] } ]
+  in
+  let state, _ =
+    List.fold_left
+      (fun (state, index) fact ->
+        let env : Patchbay_signal.trigger_envelope =
+          {
+            event_id = Printf.sprintf "e%d" index;
+            source = Patchbay_first_class.Mod_tasks;
+            subject_key = Printf.sprintf "s%d" index;
+            fact;
+            refs = [];
+            actor = None;
+          }
+        in
+        let state, (_ : Patchbay_engine.dispatched_effect list) =
+          Patchbay_engine.step_trigger ~patches:[ patch ]
+            ~eval_gate:(fun (_ : Patchbay_signal.gate_condition) -> true)
+            ~rosters
+            ~owner_of_subject:(fun ~subject_key:_ -> None)
+            state env
+        in
+        (state, index + 1))
+      (Patchbay_engine.empty_state, 0)
+      fact_samples
+  in
+  let queued state =
+    List.map
+      (fun (item : Patchbay_engine.group_inbox_item) -> item.envelope.fact)
+      (Patchbay_engine.group_inbox state ~group_id:workers)
+  in
+  Alcotest.(check int)
+    "every fact waits in the inbox" (List.length fact_samples)
+    (List.length (queued state));
+  let json = Patchbay_engine.state_to_yojson state in
+  match Patchbay_engine.state_of_yojson json with
+  | Error detail -> Alcotest.failf "the state file does not read back: %s" detail
+  | Ok restored ->
+      Alcotest.(check bool)
+        "the facts read back" true
+        (queued restored = fact_samples);
+      Alcotest.(check string)
+        "the state writes back the same"
+        (Yojson.Safe.to_string json)
+        (Yojson.Safe.to_string (Patchbay_engine.state_to_yojson restored))
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -4825,6 +4983,13 @@ let () =
           Alcotest.test_case
             "a repeated revision on a carry cable is quiet, not stalled"
             `Quick test_engine_carry_repeat_is_quiet;
+        ] );
+      ( "fact_codecs",
+        [
+          Alcotest.test_case "every fact constructor has a sample" `Quick
+            test_every_fact_constructor_has_a_sample;
+          Alcotest.test_case "every queued fact survives the state file"
+            `Quick test_every_queued_fact_survives_the_state_file;
         ] );
       ( "patchbay_toml_dead_values",
         [

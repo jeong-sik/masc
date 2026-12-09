@@ -10,8 +10,10 @@
     or a Switch passes on. {!produces} is [false] for [out.stalled] and for a
     utility's ports. *)
 
-(** Where a Task went. [Submitted] is the move into verification. *)
+(** Where a Task went. [Created] is a new Task in the backlog, with the Goal
+    it was linked to, and [Submitted] is the move into verification. *)
 type task_move =
+  | Created of { goal_id : string option }
   | Submitted
   | Transitioned of Patchbay_signal.task_transition
 
@@ -31,11 +33,15 @@ type t =
       task_id : string;
       move : task_move;
       revision_digest : string;
-          (** Of the transition: its action and its details without the
-              fields that change on every write. *)
-      actor : string option;  (** The agent that moved the Task. *)
+          (** Of the move: its action and its details without the fields
+              that change on every write. *)
+      actor : string option;
+          (** The agent that created or moved the Task. With none, the
+              event is heard only at [domain:tasks]. *)
     }
-      (** From [domain:tasks], with one [task] pointer. *)
+      (** From [domain:tasks], with one [task] pointer. A Task created under
+          a Goal also carries a [goal] pointer at that Goal, with the same
+          revision. *)
   | Verdict_given of {
       event_id : string;
       task_id : string;

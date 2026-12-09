@@ -640,6 +640,46 @@ modules = ["keeper:a"]
         (List.mem_assoc "cables" fields)
   | _ -> Alcotest.fail "expected JSON object from layout_to_yojson"
 
+(* A created Task is heard where a submitted one is (the heard-at law gives
+   both the creator or submitter and that Keeper's groups), so the grammar
+   offers [out.task_created] on exactly the modules that offer
+   [out.task_submitted]. *)
+let test_task_created_is_offered_where_task_submitted_is () =
+  let offers owner port = Result.is_ok (FC.validate_out_jack { FC.owner; port }) in
+  let owners =
+    [
+      FC.Mod_keeper "k";
+      FC.Mod_group (slug_exn "g");
+      FC.Mod_goal FC.All_goals;
+      FC.Mod_goal (FC.Specific_goal "g1");
+      FC.Mod_tasks;
+      FC.Mod_verifier;
+      FC.Mod_fusion (slug_exn "f");
+      FC.Mod_board FC.All_boards;
+      FC.Mod_board (FC.Sub_board (slug_exn "b"));
+      FC.Mod_schedule "s";
+      FC.Mod_connector FC.Connector_slack;
+      FC.Mod_addon { run_id = "r"; installation_id = "i" };
+      FC.Mod_tool "t";
+      FC.Mod_artifacts;
+      FC.Mod_candle;
+      FC.Mod_utility (slug_exn "u");
+    ]
+  in
+  List.iter
+    (fun owner ->
+      Alcotest.(check bool)
+        (FC.module_addr_to_string owner)
+        (offers owner FC.Out_task_submitted)
+        (offers owner FC.Out_task_created))
+    owners;
+  Alcotest.(check (list string))
+    "offered on"
+    [ "keeper:k"; "group:g"; "domain:tasks" ]
+    (owners
+    |> List.filter (fun owner -> offers owner FC.Out_task_created)
+    |> List.map FC.module_addr_to_string)
+
 (* ------------------------------------------------------------------------- *)
 (* 8. 11-kind payload_ref_kind & validate_cable_payload_refs                 *)
 (* ------------------------------------------------------------------------- *)
@@ -684,6 +724,11 @@ let test_payload_ref_kinds_and_cable_validation () =
     [ "task"; "goal" ]
     (List.map FC.payload_ref_kind_to_string
        (FC.produced_ref_kinds FC.Out_task_submitted));
+  Alcotest.(check (list string))
+    "task_created produces task + goal like the other Task ports"
+    [ "task"; "goal" ]
+    (List.map FC.payload_ref_kind_to_string
+       (FC.produced_ref_kinds FC.Out_task_created));
   Alcotest.(check (list string))
     "verdict_approved produces verification + task + goal + artifact (#57826 parity)"
     [ "verification"; "task"; "goal"; "artifact" ]
@@ -1044,6 +1089,8 @@ let () =
             test_turnless_cycles;
           Alcotest.test_case "11-kind payload_ref_kind & cable validation" `Quick
             test_payload_ref_kinds_and_cable_validation;
+          Alcotest.test_case "task_created is offered where task_submitted is"
+            `Quick test_task_created_is_offered_where_task_submitted_is;
           Alcotest.test_case "?utilities jack validation" `Quick
             test_utilities_validation;
         ] );

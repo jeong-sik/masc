@@ -403,6 +403,7 @@ let group_out_options : intake_option list =
   let opt p label = { key = FC.out_port_to_string p; label } in
   [
     opt FC.Out_task_submitted "작업 제출 (task_submitted)";
+    opt FC.Out_task_created "작업 생성 (task_created)";
     opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
     opt FC.Out_verdict_rejected "검증 거절 (verdict_rejected)";
     opt FC.Out_artifact_published "산출물 발행 (artifact_published)";
@@ -422,6 +423,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
         [
           opt FC.Out_turn_closed "턴 종료 (turn_closed)";
           opt FC.Out_task_submitted "작업 제출 (task_submitted)";
+          opt FC.Out_task_created "작업 생성 (task_created)";
           opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
           opt FC.Out_verdict_rejected "검증 거절 (verdict_rejected)";
           opt FC.Out_artifact_published "산출물 발행 (artifact_published)";
@@ -443,6 +445,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
   | FC.Mod_tasks ->
       [
         opt FC.Out_task_submitted "작업 제출 (task_submitted)";
+        opt FC.Out_task_created "작업 생성 (task_created)";
         opt FC.Out_task_claimed "담당 수락 (task_claimed)";
         opt FC.Out_task_started "작업 시작 (task_started)";
         opt FC.Out_task_done "작업 완료 (task_done)";

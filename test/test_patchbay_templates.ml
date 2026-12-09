@@ -249,6 +249,16 @@ let rosters : Patchbay_engine.group_roster list =
     };
   ]
 
+let created ?created_by task_id =
+  P.Task_moved
+    {
+      event_id = "ev-" ^ task_id;
+      task_id;
+      move = P.Created { goal_id = None };
+      revision_digest = "created:" ^ task_id;
+      actor = created_by;
+    }
+
 let verdict ~producer ~verification_id verdict =
   P.Verdict_given
     {
@@ -260,8 +270,9 @@ let verdict ~producer ~verification_id verdict =
       actor = Some "verifier-run";
     }
 
-(* The Keepers the patch wakes for [producer]'s envelope, each with its cable. *)
-let step state producer =
+(* Where the patch sends [producer]'s envelope, each with its cable: a Keeper
+   it wakes, or a group it leaves the envelope with until a member is idle. *)
+let step ?(rosters = rosters) state producer =
   let state, effects =
     Patchbay_engine.step_trigger ~patches:[ make_and_review () ]
       ~eval_gate:(fun (_ : S.gate_condition) -> true)
@@ -274,13 +285,16 @@ let step state producer =
       (function
         | Patchbay_engine.Wake_keeper { keeper_name; cable_id; _ } ->
             (keeper_name, cable_id)
-        | Patchbay_engine.Enqueued_group_inbox _
+        | Patchbay_engine.Enqueued_group_inbox item ->
+            ( FC.module_addr_to_string
+                (FC.Mod_group item.Patchbay_engine.group_id),
+              item.Patchbay_engine.cable_id )
         | Patchbay_engine.Emit_derived_trigger _
         | Patchbay_engine.Quorum_understaffed _
         | Patchbay_engine.Trigger_addon_refresh _
         | Patchbay_engine.Trigger_addon_act _
         | Patchbay_engine.Trigger_fusion_deliberate _ ->
-            Alcotest.fail "make-and-review only wakes Keepers")
+            Alcotest.fail "make-and-review only reaches Keepers and groups")
       effects )
 
 let woken = Alcotest.(list (pair string string))
@@ -309,6 +323,43 @@ let test_approval_outside_the_group_wakes_no_one () =
       (verdict ~producer:"outsider" ~verification_id:"vrf-1" S.Verdict_approved)
   in
   Alcotest.check woken "woken" [] woke
+
+let test_a_task_the_coordinator_creates_wakes_an_idle_worker () =
+  let _, woke =
+    step Patchbay_engine.empty_state (created ~created_by:"coordinator" "task-2")
+  in
+  Alcotest.check woken "woken" [ ("w1", "created-to-workers") ] woke
+
+(* A worker's own Task, or one made outside the patch, is not the
+   coordinator's hand-out. *)
+let test_a_task_another_keeper_creates_wakes_no_one () =
+  List.iter
+    (fun created_by ->
+      let _, woke =
+        step Patchbay_engine.empty_state (created ~created_by "task-2")
+      in
+      Alcotest.check woken created_by [] woke)
+    [ "w1"; "outsider" ]
+
+let test_a_task_with_no_creator_wakes_no_one () =
+  let _, woke = step Patchbay_engine.empty_state (created "task-2") in
+  Alcotest.check woken "woken" [] woke
+
+let test_with_every_worker_busy_the_task_waits_for_the_group () =
+  let busy : Patchbay_engine.group_roster list =
+    [
+      {
+        group_id = slug "workers";
+        members =
+          [ ("w1", Patchbay_engine.Member_busy); ("w2", Patchbay_engine.Member_busy) ];
+      };
+    ]
+  in
+  let _, reached =
+    step ~rosters:busy Patchbay_engine.empty_state
+      (created ~created_by:"coordinator" "task-2")
+  in
+  Alcotest.check woken "reached" [ ("group:workers", "created-to-workers") ] reached
 
 (* Every submission gets a new verification id, so the approval of a redone
    task is new to Sample & Hold. This is why the template has no stalled cable
@@ -401,6 +452,14 @@ let () =
         ] );
       ( "make-and-review",
         [
+          Alcotest.test_case "a Task the coordinator creates wakes an idle worker"
+            `Quick test_a_task_the_coordinator_creates_wakes_an_idle_worker;
+          Alcotest.test_case "a Task another Keeper creates wakes no one" `Quick
+            test_a_task_another_keeper_creates_wakes_no_one;
+          Alcotest.test_case "a Task with no creator wakes no one" `Quick
+            test_a_task_with_no_creator_wakes_no_one;
+          Alcotest.test_case "with every worker busy the Task waits for the group"
+            `Quick test_with_every_worker_busy_the_task_waits_for_the_group;
           Alcotest.test_case "an approval wakes the coordinator" `Quick
             test_approval_wakes_the_coordinator;
           Alcotest.test_case "a rejection wakes no one through the patch"

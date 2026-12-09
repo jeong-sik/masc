@@ -277,6 +277,7 @@ export type ParsedModuleAddr =
 export type ParsedOutPort =
   | { readonly kind: 'all' }
   | { readonly kind: 'task_submitted' }
+  | { readonly kind: 'task_created' }
   | { readonly kind: 'verdict_approved' }
   | { readonly kind: 'verdict_rejected' }
   | { readonly kind: 'artifact_published' }
@@ -352,7 +353,7 @@ export const DOMAIN_SOURCES: readonly {
   readonly label: string
   readonly ports: readonly string[]
 }[] = [
-  { source: 'tasks', label: '작업', ports: ['task_submitted', 'all'] },
+  { source: 'tasks', label: '작업', ports: ['task_submitted', 'task_created', 'all'] },
   { source: 'goals', label: '목표', ports: ['all'] },
   { source: 'verifier', label: '검증', ports: ['verdict_approved', 'verdict_rejected'] },
   { source: 'artifacts', label: '산출물', ports: ['artifact_published'] },
@@ -516,7 +517,9 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
     if (portRaw === 'all') return { raw, owner, port: { kind: 'all' } }
     switch (owner.source) {
       case 'tasks':
-        return portRaw === 'task_submitted' ? { raw, owner, port: { kind: 'task_submitted' } } : null
+        if (portRaw === 'task_submitted') return { raw, owner, port: { kind: 'task_submitted' } }
+        if (portRaw === 'task_created') return { raw, owner, port: { kind: 'task_created' } }
+        return null
       case 'verifier':
         if (portRaw === 'verdict_approved') return { raw, owner, port: { kind: 'verdict_approved' } }
         if (portRaw === 'verdict_rejected') return { raw, owner, port: { kind: 'verdict_rejected' } }
@@ -534,6 +537,8 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
       return { raw, owner, port: { kind: 'all' } }
     case 'task_submitted':
       return { raw, owner, port: { kind: 'task_submitted' } }
+    case 'task_created':
+      return { raw, owner, port: { kind: 'task_created' } }
     case 'verdict_approved':
       return { raw, owner, port: { kind: 'verdict_approved' } }
     case 'verdict_rejected':
@@ -590,6 +595,7 @@ export function parseInJack(raw: string): ParsedInJack | null {
 export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadRefKind[] {
   switch (port.kind) {
     case 'task_submitted':
+    case 'task_created':
       return ['task', 'goal']
     case 'verdict_approved':
     case 'verdict_rejected':
@@ -1465,6 +1471,8 @@ export function shortPortLabel(port: string): string {
   switch (port) {
     case 'task_submitted':
       return '작업 제출'
+    case 'task_created':
+      return '작업 생성'
     case 'verdict_approved':
       return '검증 승인'
     case 'verdict_rejected':

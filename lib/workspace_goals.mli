@@ -1,6 +1,7 @@
 (** Workspace_goals — Goal-management MCP tool handlers.
 
-    Reachable from {!Tool_workspace.dispatch} for goal list, upsert, and
+    Reachable from {!Tool_workspace.dispatch_for_credential} and
+    {!Tool_workspace.dispatch_for_keeper} for goal list, upsert, and
     transition operations. Goal data is persisted via {!Goal_store};
     this module owns parsing, validation, and response shapes. *)
 

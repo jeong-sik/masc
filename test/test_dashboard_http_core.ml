@@ -2799,7 +2799,7 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
     expected
   in
   ignore (check_surfaces ~phase:"EXECUTING" ~proof_state:"GoalCompletionIdle");
-  (match Lib.Tool_workspace.dispatch { Lib.Tool_workspace.config; agent_name = "dashboard" }
+  (match Masc_test_deps.dispatch_workspace_as_person { Lib.Tool_workspace.config; agent_name = "dashboard" }
            ~name:"masc_goal_transition"
            ~args:(`Assoc [ "goal_id", `String goal_id; "action", `String "request_complete" ]) with
    | Some result when Tool_result.is_success result -> ()

@@ -173,7 +173,7 @@ let test_task_sources_preserve_committed_state () = with_fixture (fun config ->
   let goal, _, _ = Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Ordered increments" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"source" ()
     |> require "Goal" in
   let ctx : Tool_workspace.context = {config;agent_name="producer"} in
-  let result = Tool_workspace.dispatch ctx ~name:"masc_goal_transition"
+  let result = Masc_test_deps.dispatch_workspace_as_person ctx ~name:"masc_goal_transition"
     ~args:(`Assoc ["goal_id",`String goal.id;"action",`String "request_complete";
       "evidence_refs",`List [`String reference]]) |> Option.get in
   (match result with Tool_result.Completed _ -> () | _ -> fail (Tool_result.message result));
@@ -405,7 +405,7 @@ let test_goal_request_freezes_sources () = with_fixture (fun config ->
   let post = post ~author:"peer" ~visibility:Board.Internal "Goal proof source" in
   let goal, _, _ = Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Frozen Goal proof" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () |> require "Goal" in
   let ctx : Tool_workspace.context = {config; agent_name="producer"} in
-  let result = Tool_workspace.dispatch ctx ~name:"masc_goal_transition"
+  let result = Masc_test_deps.dispatch_workspace_as_person ctx ~name:"masc_goal_transition"
     ~args:(`Assoc ["goal_id", `String goal.id; "action", `String "request_complete";
       "evidence_refs", `List [`String (board_ref post)]]) |> Option.get in
   (match result with Tool_result.Completed _ -> () | _ -> fail (Tool_result.message result));

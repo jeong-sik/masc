@@ -76,6 +76,14 @@ module Board_attention_parent_fixture = struct
             post_id)
 end
 
+(* A workspace tool called by an MCP client that holds a person's
+   credential: a Goal row the call causes names [ctx.agent_name] as a
+   person. *)
+let dispatch_workspace_as_person (ctx : Masc.Tool_workspace.context) ~name ~args =
+  Masc.Tool_workspace.dispatch_for_credential
+    ~caller:(fun () -> Ok (Goal_event_row.Person ctx.agent_name))
+    ctx ~name ~args
+
 (** Pure fixture construction. Both inputs are explicit; publication and
     restoration use the ordinary complete-snapshot API in each scenario. *)
 let admit_catalogs ~models ~providers =

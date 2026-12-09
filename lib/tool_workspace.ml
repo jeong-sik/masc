@@ -541,14 +541,6 @@ let dispatch_for_credential ~caller ctx ~name ~args =
     ~args
 ;;
 
-let dispatch ctx ~name ~args =
-  dispatch_for_credential
-    ~caller:(fun () -> Ok (Goal_event_row.Person ctx.agent_name))
-    ctx
-    ~name
-    ~args
-;;
-
 let dispatch_for_keeper ctx ~name ~args =
   dispatch_with_task_list_projection
     Tool_capability_projection.Keeper_tasks_list
@@ -585,7 +577,8 @@ let goal_schema goal =
   | None -> invalid_arg ("missing workspace goal schema: " ^ name)
 ;;
 
-(* Registration walks the same two closed types [dispatch] matches, so the
+(* Registration walks the same two closed types the dispatch entries match
+   ([dispatch_with_task_list_projection]), so the
    advertised set and the routed set are the same set by construction.
    read_only used to come from a membership list over three name
    strings; it is a match on each type now. *)

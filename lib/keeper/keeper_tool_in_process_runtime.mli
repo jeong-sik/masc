@@ -301,7 +301,7 @@ val handle_masc_agent_with_outcome
 (** [handle_masc_workspace_with_outcome] is the descriptor-projection
     cluster handler for [masc_status] / [masc_heartbeat] / [masc_check] /
     [masc_goal_*]. Constructs a [Tool_workspace.context] from
-    [config + meta.name] and calls [Tool_workspace.dispatch]. *)
+    [config + meta.name] and calls [Tool_workspace.dispatch_for_keeper]. *)
 val handle_masc_workspace_with_outcome
   : config:Workspace.config -> meta:keeper_meta -> name:string -> args:Yojson.Safe.t
   -> Keeper_tool_execution.t

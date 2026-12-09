@@ -4,7 +4,7 @@ module Agent = Goal_criterion_agent
 module AR = Task.Anti_rationalization
 let get = function Ok value -> value | Error error -> Alcotest.fail (R.error_to_string error)
 let tool config name fields =
-  match Tool_workspace.dispatch {Tool_workspace.config; agent_name="planner"}
+  match Masc_test_deps.dispatch_workspace_as_person {Tool_workspace.config; agent_name="planner"}
     ~name ~args:(`Assoc fields) with
   | Some result when Tool_result.is_success result -> Yojson.Safe.from_string (Tool_result.message result)
   | Some result -> Alcotest.fail (Tool_result.message result)

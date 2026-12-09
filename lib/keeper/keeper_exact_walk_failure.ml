@@ -198,7 +198,7 @@ let of_completion = function
   | Deadline (First_token | Wall_clock | Http_operation | Non_streaming_body | Stream_body)
   | Response_body_too_large | Empty_completion Max_tokens -> historical_size
   | Context_overflow_failure | Empty_completion Context_window_exceeded -> provider_input_size Context_overflow
-  | Deadline (Stream_idle _ | Cli_stdout_idle | Provider_step | Queue | Capacity_backpressure | Unknown_timeout)
+  | Deadline (Stream_idle _ | Provider_step | Queue | Capacity_backpressure | Unknown_timeout)
   | Http_failure | Network_failure _ | Connection_not_opened _ | Accept_rejected | Provider_terminal
   | Capacity_exhausted | Hard_quota
   | Capability_mismatch | Cli_policy_invalid | Cli_startup_failed | Provider_parse_error

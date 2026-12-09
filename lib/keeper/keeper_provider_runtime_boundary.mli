@@ -24,7 +24,6 @@ type timeout_phase =
   | Stream_body
   | Stream_idle of stream_production
   | Provider_step
-  | Cli_stdout_idle
   | Wall_clock
   | Capacity_backpressure
   | Queue

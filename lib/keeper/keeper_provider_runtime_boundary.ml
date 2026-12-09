@@ -32,7 +32,6 @@ type timeout_phase =
   | Stream_body
   | Stream_idle of stream_production
   | Provider_step
-  | Cli_stdout_idle
   | Wall_clock
   | Capacity_backpressure
   | Queue
@@ -45,7 +44,6 @@ let timeout_phase_label = function
   | Stream_body -> "stream_body"
   | Stream_idle production -> "stream_idle:" ^ stream_production_label production
   | Provider_step -> "provider_step"
-  | Cli_stdout_idle -> "cli_stdout_idle"
   | Wall_clock -> "wall_clock"
   | Capacity_backpressure -> "capacity_backpressure"
   | Queue -> "queue"
@@ -78,7 +76,6 @@ let timeout_phase_of_label label =
     | "stream_body" -> Some Stream_body
     | "stream_idle" -> Some (Stream_idle Streaming_unknown)
     | "provider_step" -> Some Provider_step
-    | "cli_stdout_idle" -> Some Cli_stdout_idle
     | "wall_clock" | "wall_clock_timeout" | "wall_exceeded" | "max_execution_time" ->
       Some Wall_clock
     | "capacity_backpressure" ->
@@ -127,7 +124,6 @@ let timeout_phase_of_agent_core_phase :
   | Stream_body -> Stream_body
   | Stream_idle production -> Stream_idle (stream_production_of_agent_core production)
   | Provider_step -> Provider_step
-  | Cli_stdout_idle -> Cli_stdout_idle
   | Wall_clock -> Wall_clock
   | Capacity_backpressure -> Capacity_backpressure
   | Unknown_timeout -> Unknown_timeout

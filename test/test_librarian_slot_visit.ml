@@ -296,8 +296,6 @@ let samples =
   ; at timeout "Stream_idle" (Http_client.Stream_idle Http_client.Streaming_answer)
   ; at timeout_sent "Provider_step" Http_client.Provider_step
   ; at timeout "Provider_step" Http_client.Provider_step
-  ; at timeout_sent "Cli_stdout_idle" Http_client.Cli_stdout_idle
-  ; at timeout "Cli_stdout_idle" Http_client.Cli_stdout_idle
   ; at timeout_sent "Unknown_timeout" Http_client.Unknown_timeout
   ; at timeout "Unknown_timeout" Http_client.Unknown_timeout
   ; at http_error "AcceptRejected" (Http_client.AcceptRejected { reason = "" })

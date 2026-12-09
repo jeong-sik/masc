@@ -68,7 +68,6 @@ http_client.mli	timeout_phase	Stream_body	dispatch = Generation_dispatch_started
 http_client.mli	timeout_phase	Stream_body	dispatch = No_generation_dispatch	Silent Lost	the deadline passed before the request was sent
 http_client.mli	timeout_phase	Stream_idle	-	Silent Lost	the stream went silent
 http_client.mli	timeout_phase	Provider_step	-	Silent Lost	not one of the five deadlines the walk receipt reads as the size of the request
-http_client.mli	timeout_phase	Cli_stdout_idle	-	Silent Lost	the client went silent
 http_client.mli	timeout_phase	Unknown_timeout	-	Silent Lost	the phase is not known
 http_client.mli	http_error	AcceptRejected	-	Silent Unavailable	masc built the request wrongly
 http_client.mli	http_error	ProviderTerminal	-	> http_client.mli provider_terminal_kind	read the kind

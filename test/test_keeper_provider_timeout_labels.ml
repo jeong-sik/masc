@@ -40,7 +40,6 @@ let canonical_phases =
   ; "stream_body", KPB.Stream_body
   ; "stream_idle:streaming_unknown", KPB.Stream_idle KPB.Streaming_unknown
   ; "provider_step", KPB.Provider_step
-  ; "cli_stdout_idle", KPB.Cli_stdout_idle
   ; "wall_clock", KPB.Wall_clock
   ; "capacity_backpressure", KPB.Capacity_backpressure
   ; "queue", KPB.Queue

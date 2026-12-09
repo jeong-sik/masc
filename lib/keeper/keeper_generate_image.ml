@@ -1109,7 +1109,7 @@ let render_postcard ?scene ?check_inputs ?candidates ?generate_endpoint ?complet
                 { phase =
                     ( First_token | Wall_clock | Capacity_backpressure | Http_operation
                     | Non_streaming_body | Stream_body | Stream_idle _ | Provider_step
-                    | Cli_stdout_idle | Unknown_timeout )
+                    | Unknown_timeout )
                 ; _ }) ->
           Generation_failed
       in

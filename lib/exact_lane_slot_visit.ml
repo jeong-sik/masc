@@ -113,8 +113,7 @@ let timeout_phase (dispatch : Exact.generation_dispatch_fact) (phase : Http_clie
     , Generation_dispatch_started ) -> Silent Overdue
   | ( (First_token | Wall_clock | Http_operation | Non_streaming_body | Stream_body)
     , No_generation_dispatch ) -> Silent Lost
-  | ( ( Queue | Capacity_backpressure | Stream_idle _ | Provider_step | Cli_stdout_idle
-      | Unknown_timeout )
+  | ( ( Queue | Capacity_backpressure | Stream_idle _ | Provider_step | Unknown_timeout )
     , (No_generation_dispatch | Generation_dispatch_started) ) -> Silent Lost
 
 let http_error

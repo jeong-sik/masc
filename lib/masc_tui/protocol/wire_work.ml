@@ -40,7 +40,7 @@ let keeper_asks_path ?keeper ?(include_resolved = false) () =
   "/api/v1/keepers/asks?" ^ String.concat "&" params
 
 let keeper_ask_answer_path = "/api/v1/keepers/ask-answer"
-let keeper_tool_approvals_path = "/api/v1/keepers/tool-approvals"
+let keeper_tool_approvals_path = Keeper_tool_approvals_graphql_query.get_path
 let keeper_tool_approval_path = "/api/v1/keepers/tool-approval"
 let gate_path = "/api/v1/dashboard/gate"
 let gate_resolve_path = "/api/v1/dashboard/gate/resolve"
@@ -2020,33 +2020,57 @@ let decode_asks_snapshot json =
   let* items = required_list_field body "asks" in
   decode_list "asks" decode_ask_row items
 
-let decode_tool_approval json =
-  let* approval_id = required_nonblank_string json "approval_id" in
-  let* tool_call_id = required_nonblank_string json "tool_call_id" in
-  let* keeper = required_nonblank_string json "keeper" in
-  let* tool = required_nonblank_string json "tool" in
-  let* args_preview = required_string_field json "args" in
-  let* question = required_string_field json "question" in
-  let* because = optional_nonblank_string json "because" in
-  let* asked_at = required_finite_float json "asked_at" in
-  let* timeout_sec = required_nonnegative_float json "timeout_sec" in
+let require_nonblank_approval_field field s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then
+    Error (Printf.sprintf "keeperToolApprovals[].%s must not be blank" field)
+  else Ok trimmed
+
+let require_approval_seconds ~non_negative field f =
+  if not (Float.is_finite f) then
+    Error (Printf.sprintf "keeperToolApprovals[].%s must be finite" field)
+  else if non_negative && f < 0.0 then
+    Error (Printf.sprintf "keeperToolApprovals[].%s must be non-negative" field)
+  else Ok f
+
+let decode_tool_approval_row
+    (row : Keeper_tool_approvals_graphql_t.keeper_tool_approval) =
+  let* approval_id = require_nonblank_approval_field "approvalId" row.approval_id in
+  let* tool_call_id = require_nonblank_approval_field "toolCallId" row.tool_call_id in
+  let* keeper = require_nonblank_approval_field "keeper" row.keeper in
+  let* tool = require_nonblank_approval_field "tool" row.tool in
+  let* asked_at = require_approval_seconds ~non_negative:false "askedAt" row.asked_at in
+  let* timeout_sec =
+    require_approval_seconds ~non_negative:true "timeoutSec" row.timeout_sec
+  in
   Ok
     {
       approval_id;
       tool_call_id;
       keeper;
       tool;
-      args_preview;
-      question;
-      because;
+      args_preview = row.args;
+      question = row.question;
+      because = nonblank_opt (Some row.because);
       asked_at;
       timeout_sec;
     }
 
 let decode_tool_approvals json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "pending" in
-  decode_list "pending" decode_tool_approval items
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_tool_approvals_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_tool_approvals_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeperToolApprovals GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeperToolApprovals GraphQL JSON error: " ^ msg)
+  in
+  decode_list "keeperToolApprovals" decode_tool_approval_row
+    root.Keeper_tool_approvals_graphql_t.keeper_tool_approvals
 
 let decode_gate_pending json =
   let* id = required_nonblank_string json "id" in

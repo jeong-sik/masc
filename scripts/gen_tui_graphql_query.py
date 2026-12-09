@@ -61,6 +61,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         description="MCP client roster",
     ),
     Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/keeper_tool_approvals_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/keeper_tool_approvals_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/keeper_tool_approvals_graphql_query.ml",
+        operation_name="TuiKeeperToolApprovalsQuery",
+        description="Keeper tool approvals",
+    ),
+    Target(
         atd=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql.atd",
         mli=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql_query.mli",
         ml=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql_query.ml",

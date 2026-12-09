@@ -219,6 +219,84 @@ let test_emit_trigger_wake_modes_and_persistence () =
     "carry item cable_id" "c-carry"
     (json_string (json_member "cable_id" (List.hd items)))
 
+let test_carry_delivery_on_turn_finished () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let patch_path =
+    Filename.concat (Filename.concat config_root "patches") "carry.toml"
+  in
+  write_raw patch_path
+    "[patch]\nname = \"Carry Delivery\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-carry\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:gamma.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let now = 1_700_000_100.0 in
+  let env : Patchbay_signal.trigger_envelope =
+    {
+      event_id = "ev-carry-1";
+      source = Patchbay_first_class.Mod_tasks;
+      subject_key = "task-42";
+      fact = Patchbay_signal.Task_submitted;
+      refs =
+        [
+          {
+            Patchbay_first_class.kind = Patchbay_first_class.Task_ref;
+            id = "task-42";
+            revision_digest = "rev-1";
+          };
+        ];
+      actor = Some "submitter";
+    }
+  in
+  (match Patchbay_runtime.emit_trigger ~config ~now env with
+  | Ok _ -> ()
+  | Error err -> Alcotest.failf "emit_trigger failed: %s" err);
+  let carry_path =
+    match Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"gamma" with
+    | Ok p -> p
+    | Error err -> Alcotest.fail err
+  in
+  let read_items () =
+    json_list
+      (json_member "items" (Yojson.Safe.from_string (read_raw carry_path)))
+  in
+  let has_field entry name =
+    match json_member name entry with `Null -> false | _ -> true
+  in
+  let only_item () =
+    match read_items () with [ item ] -> item | _ -> Alcotest.fail "expected one carry item"
+  in
+  Alcotest.(check int) "no schedule from carry alone" 0
+    (List.length (read_schedules config));
+  Alcotest.(check bool) "receipt starts pending" false
+    (has_field (only_item ()) "delivered_at");
+  Patchbay_runtime.deliver_carry_receipts ~config ~keeper_name:"gamma"
+    ~turn_completed:false ~now;
+  Alcotest.(check bool) "failed turn does not deliver" false
+    (has_field (only_item ()) "delivered_at");
+  Alcotest.(check int) "failed turn creates no schedule" 0
+    (List.length (read_schedules config));
+  Patchbay_runtime.deliver_carry_receipts ~config ~keeper_name:"gamma"
+    ~turn_completed:true ~now:(now +. 1.0);
+  Alcotest.(check bool) "successful turn delivers the receipt" true
+    (has_field (only_item ()) "delivered_at");
+  Alcotest.(check bool) "not consumed before its turn succeeds" false
+    (has_field (only_item ()) "consumed_at");
+  Alcotest.(check int) "delivery enqueues one keeper wake" 1
+    (List.length (read_schedules config));
+  Patchbay_runtime.deliver_carry_receipts ~config ~keeper_name:"gamma"
+    ~turn_completed:true ~now:(now +. 2.0);
+  Alcotest.(check bool) "the carrying turn marks the receipt consumed" true
+    (has_field (only_item ()) "consumed_at");
+  Alcotest.(check bool) "consumed receipt loses the delivered mark" false
+    (has_field (only_item ()) "delivered_at");
+  Alcotest.(check int) "no duplicate wake after consumption" 1
+    (List.length (read_schedules config));
+  Patchbay_runtime.deliver_carry_receipts ~config ~keeper_name:"gamma"
+    ~turn_completed:false ~now:(now +. 3.0);
+  Alcotest.(check bool) "consumed stays consumed after a failed turn" true
+    (has_field (only_item ()) "consumed_at")
+
 let test_on_keeper_idle_drains_group_inbox () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   let groups_dir = Filename.concat config_root "groups" in
@@ -747,6 +825,8 @@ let () =
     ; ( "routing"
       , [ Alcotest.test_case "emit_trigger wake modes, schedule, carry, activity"
             `Quick test_emit_trigger_wake_modes_and_persistence
+        ; Alcotest.test_case "carry receipt delivered at turn boundary" `Quick
+            test_carry_delivery_on_turn_finished
         ; Alcotest.test_case "on_keeper_idle drains durable group inbox" `Quick
             test_on_keeper_idle_drains_group_inbox
         ; Alcotest.test_case "corrupt patchbay-state.json refused without overwrite"

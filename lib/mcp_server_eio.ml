@@ -180,9 +180,21 @@ let stdio_admission ~zone ~auth_token ~now_ms request_str =
              | Ok { Authz_pat.user_id; pat_id; pat_scope } ->
                let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
                let principal = Authz_types.Principal.Human user_id in
+               (* RFC keeper-events-reach-their-readers D7: a PAT whose owner is
+                  an Admin reads Operator Keepers like an Admin session when its
+                  scope names [Manage_operator_keeper], and that rule is stated
+                  for every door that runs the same judgment — HTTP, MCP and
+                  stdio. [Keeper_access.pat_operates_operator_keepers] reads the
+                  caller's role to decide it, so a stdio PAT that reported
+                  [Worker] whatever its owner is could never satisfy it while
+                  the same PAT succeeded over HTTP. The role stays
+                  [is_admin_session]'s business: it still answers false for
+                  every PAT, because it wants [Not_pat]. *)
                let role =
                  if Authz_principal_state.is_player state.Authz_state.principals user_id
                  then Masc_domain.Player
+                 else if Authz_principal_state.is_admin state.Authz_state.principals user_id
+                 then Masc_domain.Admin
                  else Masc_domain.Worker
                in
                let narrowing = Auth.narrowing_of_principal state principal in

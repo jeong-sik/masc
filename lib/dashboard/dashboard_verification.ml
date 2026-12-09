@@ -304,14 +304,6 @@ let take = List.take
 
 let fd_pressure_fields () = Keeper_fd_pressure.projection_fields ()
 
-module String_set = Set_util.StringSet
-
-let id_set (requests : listed list) =
-  List.fold_left
-    (fun acc (r : listed) -> String_set.add r.listed_id acc)
-    String_set.empty
-    requests
-
 (** Apply the view, and report what the join could not account for.
 
     An id the backlog is waiting on that names no record in the store is a
@@ -337,45 +329,46 @@ let awaiting_fields ~limit ~backlog_error ~backlog_recovery ~unresolved =
     , `List (List.map (fun id -> `String id) (take limit unresolved)) )
   ]
 
-(** Apply the view, and report what the join could not account for.
+(* What a view read to answer: the rows it shows before the task filter, the
+   files it opened and could not read, and its own fields.
 
-    [store] is the whole readable scan, not [requests]: the difference is
-    "ids the backlog waits on that name no record anywhere", and taking it
-    against a task-filtered list reported every *other* task's live id as
-    missing. *)
-let filter_by_view ~limit (view : queue_view)
-    ~(store : listed list)
-    (requests : listed list)
-  : listed list * (string * Yojson.Safe.t) list =
+   The queue is a join on identity, so it opens the request file each awaiting
+   task names and no other. The store keeps every request ever submitted, and
+   walking it to find a handful held a read worker for the whole walk on every
+   dashboard refresh. A file that is there but cannot be read is a record, so
+   it is reported unreadable with its path, not counted as unresolved. *)
+type view_read = {
+  rows : listed list;
+  read : listed V.scan;
+  view_fields : (string * Yojson.Safe.t) list;
+}
+
+let nothing_read : listed V.scan = { V.readable = []; unreadable = [] }
+
+let read_view ~base_path ~limit (view : queue_view) : view_read =
   let join ~recovery (live : awaiting_task list) =
-    let wanted =
-      List.fold_left
-        (fun acc (t : awaiting_task) -> String_set.add t.request_id acc)
-        String_set.empty
-        live
+    let found =
+      V.list_projected_ids listed_requests base_path
+        (List.map (fun (t : awaiting_task) -> t.request_id) live)
     in
-    let kept =
-      List.filter
-        (fun (r : listed) -> String_set.mem r.listed_id wanted)
-        requests
-    in
-    let present = id_set store in
-    let unresolved =
-      List.filter_map
-        (fun (t : awaiting_task) ->
-          if String_set.mem t.request_id present then None else Some t.request_id)
-        live
-    in
-    ( kept
-    , awaiting_fields ~limit ~backlog_error:None ~backlog_recovery:recovery
-        ~unresolved )
+    { rows = found.V.named.V.readable
+    ; read = found.V.named
+    ; view_fields =
+        awaiting_fields ~limit ~backlog_error:None ~backlog_recovery:recovery
+          ~unresolved:found.V.absent
+    }
   in
   match view with
-  | All_requests -> requests, []
+  | All_requests ->
+    let scan = load_scan ~base_path () in
+    { rows = scan.V.readable; read = scan; view_fields = [] }
   | Awaiting_operator (Backlog_unreadable detail) ->
-    ( []
-    , awaiting_fields ~limit ~backlog_error:(Some detail)
-        ~backlog_recovery:None ~unresolved:[] )
+    { rows = []
+    ; read = nothing_read
+    ; view_fields =
+        awaiting_fields ~limit ~backlog_error:(Some detail)
+          ~backlog_recovery:None ~unresolved:[]
+    }
   | Awaiting_operator (Backlog_read { live }) -> join ~recovery:None live
   | Awaiting_operator (Backlog_recovered { live; detail }) ->
     join ~recovery:(Some detail) live
@@ -411,13 +404,12 @@ let review_observation (listed : listed) =
   | `Assoc fields -> `Assoc (("review_observation", observation) :: fields)
   | row -> row
 
-let requests_json_of_requests ?task_id ~limit ~offset ~view
-    (scan : listed V.scan) : Yojson.Safe.t =
-  let filtered = filter_by_task_id scan.V.readable task_id in
-  let in_view, view_fields =
-    filter_by_view ~limit view ~store:scan.V.readable filtered
-  in
-  let sorted = sort_desc in_view in
+let requests_json ~base_path ?task_id ?limit ?offset ?view () : Yojson.Safe.t =
+  let limit = clamp_limit limit in
+  let offset = clamp_offset offset in
+  let view = match view with Some v -> v | None -> All_requests in
+  let { rows; read; view_fields } = read_view ~base_path ~limit view in
+  let sorted = sort_desc (filter_by_task_id rows task_id) in
   let total = List.length sorted in
   let page = sorted |> List.drop offset |> take limit in
   `Assoc
@@ -434,15 +426,8 @@ let requests_json_of_requests ?task_id ~limit ~offset ~view
            (List.map review_observation page) )
      ]
      @ view_fields
-     @ unreadable_fields scan
+     @ unreadable_fields read
      @ fd_pressure_fields ())
-
-let requests_json ~base_path ?task_id ?limit ?offset ?view () : Yojson.Safe.t =
-  let limit = clamp_limit limit in
-  let offset = clamp_offset offset in
-  let view = match view with Some v -> v | None -> All_requests in
-  let scan = load_scan ~base_path () in
-  requests_json_of_requests ?task_id ~limit ~offset ~view scan
 
 let summary_json ~base_path () : Yojson.Safe.t =
   let scan = load_scan ~base_path () in

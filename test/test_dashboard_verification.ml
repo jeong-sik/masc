@@ -871,6 +871,79 @@ let test_awaiting_view_reports_an_id_with_no_record () =
       [ "vrf-no-such-record" ]
       (string_list_field "awaiting_unresolved" queue))
 
+(* The queue opens the files the backlog names and no other. Every other file
+   in the store is one the history view cannot read, so a queue that walked
+   the store would report them; the queue reports none, while the history,
+   which does walk the store, reports all of them. *)
+let test_the_awaiting_view_opens_only_the_files_it_names () =
+  with_temp_base_path (fun base_path ->
+    let live =
+      create_pending_request ~base_path ~task_id:"task-live"
+        ~worker:"keeper-alpha" ~criteria:[] ~evidence:[]
+    in
+    let dir = Filename.concat base_path ".masc/verifications" in
+    let others = [ "vrf-other-1"; "vrf-other-2"; "vrf-other-3" ] in
+    List.iter
+      (fun id -> Fs_compat.save_file (Filename.concat dir (id ^ ".json")) "{")
+      others;
+    let view =
+      D.Awaiting_operator (D.Backlog_read { live = [ waits_on live.V.id ] })
+    in
+    let queue = D.requests_json ~base_path ~view () in
+    Alcotest.(check (list string)) "the queue is the named request"
+      [ live.V.id ] (request_ids queue);
+    Alcotest.(check int) "no file outside the queue was opened" 0
+      (int_field "unreadable_total" queue);
+    let history = D.requests_json ~base_path () in
+    Alcotest.(check int) "the history walks the store and finds them"
+      (List.length others) (int_field "unreadable_total" history))
+
+(* A task waiting on a record whose file is there but cannot be read waits on
+   a record, not on nothing: the file is reported unreadable with its path,
+   and the id is not counted as unresolved. *)
+let test_an_awaited_file_that_cannot_be_read_is_unreadable_not_unresolved () =
+  with_temp_base_path (fun base_path ->
+    let dir = Filename.concat base_path ".masc/verifications" in
+    Fs_compat.mkdir_p dir;
+    Fs_compat.save_file (Filename.concat dir "vrf-broken.json") "{";
+    let view =
+      D.Awaiting_operator (D.Backlog_read { live = [ waits_on "vrf-broken" ] })
+    in
+    let queue = D.requests_json ~base_path ~view () in
+    Alcotest.(check int) "no row" 0 (int_field "total" queue);
+    Alcotest.(check int) "the file is unreadable" 1
+      (int_field "unreadable_total" queue);
+    Alcotest.(check int) "the id is not unresolved" 0
+      (int_field "awaiting_unresolved_total" queue);
+    match member "unreadable" queue with
+    | `List [ entry ] ->
+      Alcotest.(check bool) "the entry names the file" true
+        (Astring.String.is_infix ~affix:"vrf-broken.json"
+           (string_field "path" entry))
+    | _ -> Alcotest.fail "unreadable is not a one-element list")
+
+(* A backlog id names one file in the request directory. An id that is a path
+   would name another file, so it is reported and nothing is opened. *)
+let test_an_awaited_id_that_is_a_path_is_not_opened () =
+  with_temp_base_path (fun base_path ->
+    let outside = Filename.concat base_path ".masc/outside.json" in
+    Fs_compat.mkdir_p (Filename.dirname outside);
+    Fs_compat.save_file outside "{}";
+    let view =
+      D.Awaiting_operator
+        (D.Backlog_read { live = [ waits_on "../outside" ] })
+    in
+    let queue = D.requests_json ~base_path ~view () in
+    Alcotest.(check int) "no row" 0 (int_field "total" queue);
+    Alcotest.(check int) "the id is reported" 1
+      (int_field "unreadable_total" queue);
+    match member "unreadable" queue with
+    | `List [ entry ] ->
+      Alcotest.(check bool) "the reason says it is not a file name" true
+        (Astring.String.is_infix ~affix:"is not a file name"
+           (string_field "detail" entry))
+    | _ -> Alcotest.fail "unreadable is not a one-element list")
+
 (* An unreadable backlog is not an empty queue. Answering with the unfiltered
    store would report every request ever submitted as work. *)
 let test_awaiting_view_without_a_readable_backlog_carries_the_reason () =
@@ -1320,6 +1393,12 @@ let () =
         test_awaiting_view_reports_an_id_with_no_record;
       Alcotest.test_case "an unreadable backlog is not an empty queue" `Quick
         test_awaiting_view_without_a_readable_backlog_carries_the_reason;
+      Alcotest.test_case "the queue opens only the files it names" `Quick
+        test_the_awaiting_view_opens_only_the_files_it_names;
+      Alcotest.test_case "an awaited file that cannot be read is unreadable" `Quick
+        test_an_awaited_file_that_cannot_be_read_is_unreadable_not_unresolved;
+      Alcotest.test_case "an awaited id that is a path is not opened" `Quick
+        test_an_awaited_id_that_is_a_path_is_not_opened;
       Alcotest.test_case "an unknown view name is refused" `Quick
         test_requested_view_of_string_refuses_an_unknown_name;
       Alcotest.test_case "a task filter does not invent unresolved ids" `Quick

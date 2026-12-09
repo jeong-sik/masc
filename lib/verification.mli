@@ -100,6 +100,24 @@ val list_projected : 'a listing -> string -> ('a scan, string) result
     installed ([Domain_pool_ref.submit_cpu_or_inline]), and in the caller
     otherwise. *)
 
+(** What looking up requests by id found. [named] holds the requests that read
+    and the files that did not; [absent] holds each id no file is stored for. *)
+type 'a named = {
+  named : 'a scan;
+  absent : string list;
+}
+
+val list_projected_ids : 'a listing -> string -> string list -> 'a named
+(** [list_projected_ids listing base_path ids] opens the request file of each
+    id in [ids] and no other file, and passes each through the listing's
+    projection, keeping it for its file version as {!list_projected} does.
+
+    An id with no file is in [absent]. An id that is not a plain file name,
+    a file that cannot be stat'ed or read, and a request the schema or the
+    projection refuses are in [named.unreadable], and each increments the
+    [persistence_read_drops] counter. An id asked twice is looked up once.
+    The lookups run on the domain pool when one is installed. *)
+
 (** {1 High-level API} *)
 
 val create_request :

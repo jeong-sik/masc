@@ -1,0 +1,57 @@
+(** What each Keeper has newly left behind, as one digest per Keeper
+    ([RFC-patchbay-stages-first-class-modules-across-bays] §7.5).
+
+    The digest brakes an empty loop. It does not judge whether the work was
+    good. A Keeper's digest changes only when the Keeper leaves content it has
+    not left before:
+    [progress K := sha256 (progress K, kind, ref id, content digest)].
+
+    The content last counted is kept for each [(Keeper, kind, ref id)]. The
+    same content sent again is not counted twice
+    ({!Patchbay_wake_laws.progress_of}). *)
+
+(** What a Keeper left. *)
+type kind =
+  | Task
+      (** A Task the Keeper submitted for verification or finished. The
+          content is the transition's [Task_ref.revision_digest], which binds
+          the transition's notes too: changed notes count again. *)
+  | Board_post
+      (** A Board post the Keeper wrote. The content is the sha256 of the post
+          row. *)
+
+type t
+
+val empty : t
+
+val digest_parts : string list -> string
+(** sha256 hex of [parts], each prefixed by its length, so no two part lists
+    hash the same input. *)
+
+val empty_digest : string
+(** The progress of a Keeper that never counted progress, and of an envelope
+    that names no Keeper. *)
+
+val keeper_digest : t -> keeper_name:string -> string
+(** The Keeper's progress digest, or {!empty_digest} when the Keeper never
+    counted progress. *)
+
+val group_digest : t -> members:string list -> string
+(** The members' progress digests in Keeper name order, as one digest. *)
+
+val record :
+  t ->
+  keeper_name:string ->
+  kind:kind ->
+  ref_id:string ->
+  content_digest:string ->
+  (t * Patchbay_wake_laws.progress_step, string) result
+(** Count [content_digest] for [(keeper_name, kind, ref_id)] when
+    {!Patchbay_wake_laws.progress_of} says so. [Skip_progress] returns [t]
+    unchanged. A blank name, ref id or digest is an [Error]. *)
+
+val to_yojson : t -> Yojson.Safe.t
+
+val of_yojson : Yojson.Safe.t -> (t, string) result
+(** Refuses unknown fields, duplicate keys, a digest that is not sha256 hex,
+    and a counted content whose Keeper has no digest. *)

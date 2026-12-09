@@ -433,7 +433,7 @@ wake = "now"
   let step = stepper patch in
   let held st =
     Patchbay_engine.last_sample_hold_digest st ~patch_id:"pending"
-      ~cable_id:"tool-to-k" ~subject_key:"masc_tasks"
+      ~cable_id:"tool-to-k" ~subject_key:"masc_tasks" ~actor:(Some "k")
   in
   let st1, fx1 = step Patchbay_engine.empty_state (tool_succeeded ~n:1 ~keeper:"k") in
   Alcotest.check names "first call wakes k at the tick" [ "k" ] (woke fx1);

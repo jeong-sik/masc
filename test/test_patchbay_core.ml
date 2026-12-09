@@ -1786,7 +1786,7 @@ exclude_actor = true
   Alcotest.(check (option string))
     "understaffed does not record sample_hold digest" None
     (Patchbay_engine.last_sample_hold_digest st5 ~patch_id:"poly-jacks"
-       ~cable_id:"quorum-2" ~subject_key:"qt-2");
+       ~cable_id:"quorum-2" ~subject_key:"qt-2" ~actor:None);
   (* Duplicate roster entries are deduplicated before quorum sizing *)
   let dup_roster : Patchbay_engine.group_roster list =
     [
@@ -1872,7 +1872,7 @@ exclude_actor = false
   in
   let held st =
     Patchbay_engine.last_sample_hold_digest st ~patch_id:"feedback-loop"
-      ~cable_id:"submit-to-review" ~subject_key:"t1"
+      ~cable_id:"submit-to-review" ~subject_key:"t1" ~actor:(Some "bob")
   in
   let submit_d1 : Patchbay_signal.trigger_envelope =
     {
@@ -2346,7 +2346,7 @@ exclude_actor = false
     "records sample_hold digest for addon refresh"
     (Some "task:7:task-42@5:rev-1")
     (Patchbay_engine.last_sample_hold_digest st1 ~patch_id:"tool-addon-e2e"
-       ~cable_id:"tool-refresh" ~subject_key:"task-42");
+       ~cable_id:"tool-refresh" ~subject_key:"task-42" ~actor:(Some "bob"));
   (* 2. Duplicate digest on tool-refresh suppresses Trigger_addon_refresh and emits Patch_stalled *)
   let st2, fx2 =
     Patchbay_engine.step_trigger ~patches ~eval_gate ~rosters:rosters_busy
@@ -2739,6 +2739,7 @@ wake = "now"
                   ("patch_id", `String "p1");
                   ("cable_id", `String "c1");
                   ("subject_key", `String "s1");
+                  ("actor", `Null);
                   ("digest", `String "d1");
                   ("announced", `Bool false);
                 ];
@@ -2747,6 +2748,7 @@ wake = "now"
                   ("patch_id", `String "p1");
                   ("cable_id", `String "c1");
                   ("subject_key", `String "s1");
+                  ("actor", `Null);
                   ("digest", `String "d2");
                   ("announced", `Bool false);
                 ];
@@ -2775,6 +2777,7 @@ wake = "now"
                   ("patch_id", `String "p1");
                   ("cable_id", `String "  ");
                   ("subject_key", `String "s1");
+                  ("actor", `Null);
                   ("digest", `String "d1");
                   ("announced", `Bool false);
                 ];
@@ -3330,10 +3333,12 @@ wake = "now"
     (Some ("task-1", d1, Some 1700000100.5))
     (Patchbay_engine.cable_last_activity st2 ~patch_id:"act-alpha"
        ~cable_id:"c-after-gate");
-  (* act-beta/c-direct was suppressed by Sample & Hold (same digest d1) -> keeps fired_at=None! *)
+  (* act-beta/c-direct delivered alice's d1 in step 1. erin is another
+     sender, so the cable compares erin's d1 in a slot of its own and
+     delivers it once (cable RFC §6.2-1, user decision 2026-12-09). *)
   Alcotest.check activity_testable
-    "sample-hold suppressed cable keeps original activity unchanged"
-    (Some ("task-1", d1, None))
+    "another sender's same digest is delivered once"
+    (Some ("task-1", d1, Some 1700000100.5))
     (Patchbay_engine.cable_last_activity st2 ~patch_id:"act-beta"
        ~cable_id:"c-direct");
   (* 3. Sample-hold suppression on act-alpha/c-direct at later time does NOT overwrite timestamp *)
@@ -3402,8 +3407,8 @@ wake = "now"
     (Patchbay_engine.cable_last_activity restored ~patch_id:"act-alpha"
        ~cable_id:"c-group");
   Alcotest.check activity_testable
-    "restored act-beta/c-direct fired_at=None"
-    (Some ("task-1", d1, None))
+    "restored act-beta/c-direct"
+    (Some ("task-1", d1, Some 1700000100.5))
     (Patchbay_engine.cable_last_activity restored ~patch_id:"act-beta"
        ~cable_id:"c-direct");
   (* 6. Missing required "cable_activity" field is strictly rejected *)

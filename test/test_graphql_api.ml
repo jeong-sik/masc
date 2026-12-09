@@ -3552,6 +3552,7 @@ let test_patchbay_query_and_state_error () =
             "patch_id": "review-loop",
             "cable_id": "c1",
             "subject_key": "task-1",
+            "actor": "builder-a",
             "digest": "task:6:task-1@2:r1",
             "announced": false
           }

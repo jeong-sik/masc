@@ -435,18 +435,7 @@ let broadcast_patchbay_updated ~effect_count =
       Log.Keeper.warn "patchbay_runtime: SSE broadcast failed: %s"
         (Printexc.to_string exn)
 
-let build_wake_payload ~keeper_name ~cable_id
-    ~(envelope : Patchbay_signal.trigger_envelope) =
-  let source_str = Patchbay_first_class.module_addr_to_string envelope.source in
-  let fact_str = Patchbay_signal.trigger_fact_to_string envelope.fact in
-  let digest = Patchbay_signal.envelope_revision_digest envelope in
-  let title = Printf.sprintf "Patchbay signal: %s (%s)" cable_id fact_str in
-  let message =
-    Printf.sprintf
-      "Patchbay cable %s routed %s from %s for subject %s (event_id=%s, \
-       digest=%s)."
-      cable_id fact_str source_str envelope.subject_key envelope.event_id digest
-  in
+let build_wake_payload_parts ~keeper_name ~title ~message =
   let base_payload =
     `Assoc
       [ ("kind", `String Schedule_supported_kinds.keeper_wake)
@@ -472,6 +461,20 @@ let build_wake_payload ~keeper_name ~cable_id
       | Error rej ->
           Error
             (Schedule_payload_projection.creation_rejection_message rej))
+
+let build_wake_payload ~keeper_name ~cable_id
+    ~(envelope : Patchbay_signal.trigger_envelope) =
+  let source_str = Patchbay_first_class.module_addr_to_string envelope.source in
+  let fact_str = Patchbay_signal.trigger_fact_to_string envelope.fact in
+  let digest = Patchbay_signal.envelope_revision_digest envelope in
+  let title = Printf.sprintf "Patchbay signal: %s (%s)" cable_id fact_str in
+  let message =
+    Printf.sprintf
+      "Patchbay cable %s routed %s from %s for subject %s (event_id=%s, \
+       digest=%s)."
+      cable_id fact_str source_str envelope.subject_key envelope.event_id digest
+  in
+  build_wake_payload_parts ~keeper_name ~title ~message
 
 let schedule_id_for_wake ~keeper_name ~cable_id ~event_id ~due_at =
   let due_str =
@@ -633,6 +636,261 @@ let persist_carry_receipt ~config_root ~now ~keeper_name ~cable_id
                 in
                 Fs_compat.save_file_atomic_strict path
                   (Yojson.Safe.pretty_to_string doc ^ "\n"))
+
+let carry_field_string entry name =
+  match json_assoc_opt entry with
+  | None -> None
+  | Some fields -> Option.bind (List.assoc_opt name fields) json_string_opt
+
+let carry_field_present entry name =
+  match json_assoc_opt entry with
+  | None -> false
+  | Some fields -> (
+      match List.assoc_opt name fields with
+      | Some (`Float _ | `Int _ | `String _) -> true
+      | Some _ | None -> false)
+
+let carry_assoc_set entry name value =
+  match json_assoc_opt entry with
+  | None -> entry
+  | Some fields ->
+      let fields =
+        List.filter_map
+          (fun (k, v) -> if String.equal k name then None else Some (k, v))
+          fields
+      in
+      `Assoc ((name, value) :: fields)
+
+let carry_assoc_remove entry name =
+  match json_assoc_opt entry with
+  | None -> entry
+  | Some fields ->
+      `Assoc (List.filter (fun (k, _) -> not (String.equal k name)) fields)
+
+let carry_refs_pointers entry =
+  match json_assoc_opt entry with
+  | None -> ""
+  | Some fields -> (
+      match Option.bind (List.assoc_opt "refs" fields) json_list_opt with
+      | None | Some [] -> ""
+      | Some refs ->
+          let rendered =
+            List.filter_map
+              (fun r ->
+                match json_assoc_opt r with
+                | None -> None
+                | Some rf -> (
+                    match
+                      ( Option.bind (List.assoc_opt "kind" rf) json_string_opt
+                      , Option.bind (List.assoc_opt "id" rf) json_string_opt
+                      , Option.bind
+                          (List.assoc_opt "revision_digest" rf)
+                          json_string_opt )
+                    with
+                    | Some kind, Some id, Some digest ->
+                        Some (Printf.sprintf "%s:%s@%s" kind id digest)
+                    | _ -> None))
+              refs
+          in
+          if rendered = [] then ""
+          else Printf.sprintf " refs:[%s]" (String.concat "; " rendered))
+
+let enqueue_carry_wake ~(config : Workspace.config) ~now ~keeper_name entry =
+  let cable_id = carry_field_string entry "cable_id" in
+  let event_id = carry_field_string entry "event_id" in
+  match (cable_id, event_id) with
+  | Some cable_id, Some event_id ->
+      let source = Option.value ~default:"" (carry_field_string entry "source") in
+      let subject_key =
+        Option.value ~default:"" (carry_field_string entry "subject_key")
+      in
+      let fact = Option.value ~default:"" (carry_field_string entry "fact") in
+      let digest =
+        Option.value ~default:"" (carry_field_string entry "revision_digest")
+      in
+      let title = Printf.sprintf "Patchbay signal: %s (%s) carry" cable_id fact in
+      let message =
+        Printf.sprintf
+          "Patchbay cable %s routed %s from %s for subject %s (event_id=%s, \
+           digest=%s)%s."
+          cable_id fact source subject_key event_id digest
+          (carry_refs_pointers entry)
+      in
+      (match build_wake_payload_parts ~keeper_name ~title ~message with
+      | Error detail ->
+          Log.Keeper.warn
+            "patchbay_runtime: invalid carry wake payload keeper=%s cable=%s: \
+             %s"
+            keeper_name cable_id detail;
+          false
+      | Ok payload ->
+          let actor : Schedule_domain.actor =
+            {
+              id = "patchbay:" ^ cable_id;
+              kind = Schedule_domain.System;
+              display_name = Some "Patchbay Runtime";
+            }
+          in
+          let schedule_id =
+            schedule_id_for_wake ~keeper_name ~cable_id ~event_id ~due_at:now
+          in
+          let runner_tick_sec =
+            Env_config_runtime_services.ScheduleRunner.interval_sec
+          in
+          let create_fn () =
+            Schedule_service.create config ~now ~runner_tick_sec ~schedule_id
+              ~requested_at:now ~requested_by:actor ~scheduled_by:actor
+              ~due_at:now ~payload ~source:Schedule_domain.System_request
+              ~recurrence:Schedule_domain.One_shot ()
+          in
+          (match
+             Keeper_schedule_creation_admission.run config ~keeper_name create_fn
+           with
+          | Ok (_ : Schedule_domain.schedule_request) -> true
+          | Error ((Schedule_service.Store_error store_err) as err) -> (
+              match store_err with
+              | Schedule_store.Schedule_already_exists -> true
+              | _ ->
+                  Log.Keeper.warn
+                    "patchbay_runtime: carry wake schedule failed keeper=%s \
+                     cable=%s schedule_id=%s: %s"
+                    keeper_name cable_id schedule_id
+                    (Schedule_service.service_error_to_string err);
+                  false)
+          | Error err ->
+              Log.Keeper.warn
+                "patchbay_runtime: carry wake schedule failed keeper=%s \
+                 cable=%s schedule_id=%s: %s"
+                keeper_name cable_id schedule_id
+                (Schedule_service.service_error_to_string err);
+              false))
+  | _ -> false
+
+let read_carry_items ~path =
+  match read_regular_file path with
+  | Absent -> Error "absent"
+  | Read_failed detail -> Error detail
+  | Present content -> (
+      match Safe_ops.parse_json_safe ~context:"patchbay-carry" content with
+      | Error detail -> Error detail
+      | Ok json -> (
+          match json_assoc_opt json with
+          | None ->
+              Error (Printf.sprintf "%s: carry root must be a JSON object" path)
+          | Some fields -> (
+              match
+                Option.bind (List.assoc_opt "items" fields) json_list_opt
+              with
+              | Some items -> Ok items
+              | None ->
+                  Error
+                    (Printf.sprintf "%s: carry object missing 'items' array" path))))
+
+let save_carry_items ~path ~keeper_name items =
+  let doc : Yojson.Safe.t =
+    `Assoc
+      [ ("version", `Int 1)
+      ; ("keeper_name", `String keeper_name)
+      ; ("items", `List items)
+      ]
+  in
+  Fs_compat.save_file_atomic_strict path
+    (Yojson.Safe.pretty_to_string doc ^ "\n")
+
+let deliver_carry_receipts ~(config : Workspace.config) ~keeper_name
+    ~turn_completed ~now =
+  let config_root = config.config_root in
+  match carry_file_path ~config_root ~keeper_name with
+  | Error _ -> ()
+  | Ok path -> (
+      let time_value =
+        if Float.is_finite now then `Float now else `Null
+      in
+      let pending_entries = ref [] in
+      let phase_a () =
+        with_durable_path_lock ~dir:(carry_dir_path ~config_root) ~path
+          (fun () ->
+            match read_carry_items ~path with
+            | Error "absent" -> Ok ()
+            | Error detail -> Error detail
+            | Ok items ->
+                let changed = ref false in
+                let items =
+                  List.map
+                    (fun entry ->
+                      if carry_field_present entry "consumed_at" then entry
+                      else if carry_field_present entry "delivered_at" then (
+                        changed := true;
+                        if turn_completed then
+                          carry_assoc_set
+                            (carry_assoc_remove entry "delivered_at")
+                            "consumed_at" time_value
+                        else carry_assoc_remove entry "delivered_at")
+                      else (
+                        if turn_completed then
+                          pending_entries := entry :: !pending_entries;
+                        entry))
+                    items
+                in
+                if !changed then save_carry_items ~path ~keeper_name items
+                else Ok ())
+      in
+      (match phase_a () with
+      | Error detail ->
+          Log.Keeper.warn
+            "patchbay_runtime: carry delivery phase failed keeper=%s: %s"
+            keeper_name detail
+      | Ok () ->
+          if turn_completed && !pending_entries <> [] then begin
+            let delivered_keys =
+              List.filter_map
+                (fun entry ->
+                  if enqueue_carry_wake ~config ~now ~keeper_name entry then
+                    match
+                      ( carry_field_string entry "cable_id"
+                      , carry_field_string entry "event_id" )
+                    with
+                    | Some c, Some e -> Some (c, e)
+                    | _ -> None
+                  else None)
+                !pending_entries
+            in
+            if delivered_keys <> [] then
+              let phase_b () =
+                with_durable_path_lock ~dir:(carry_dir_path ~config_root) ~path
+                  (fun () ->
+                    match read_carry_items ~path with
+                    | Error _ -> Ok ()
+                    | Ok items ->
+                        let items =
+                          List.map
+                            (fun entry ->
+                              let key_matches =
+                                match
+                                  ( carry_field_string entry "cable_id"
+                                  , carry_field_string entry "event_id" )
+                                with
+                                | Some c, Some e -> List.mem (c, e) delivered_keys
+                                | _ -> false
+                              in
+                              if
+                                (not (carry_field_present entry "consumed_at"))
+                                && key_matches
+                              then
+                                carry_assoc_set entry "delivered_at" time_value
+                              else entry)
+                            items
+                        in
+                        save_carry_items ~path ~keeper_name items)
+              in
+              (match phase_b () with
+              | Ok () -> ()
+              | Error detail ->
+                  Log.Keeper.warn
+                    "patchbay_runtime: carry delivery mark failed keeper=%s: \
+                     %s"
+                    keeper_name detail)
+          end))
 
 let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
     ~cable_id =
@@ -1255,7 +1513,7 @@ let install () =
       on_addon_observation_committed
   end
 
-let on_keeper_turn_finished ~base_path ~keeper_name =
+let on_keeper_turn_finished ~base_path ~keeper_name ~turn_completed =
   if Atomic.get installed then
     match (active_config_for ~base_path, Eio_context.get_root_switch_opt ()) with
     | Some config, Some sw -> (
@@ -1267,6 +1525,15 @@ let on_keeper_turn_finished ~base_path ~keeper_name =
                 { event_id = next_event_id ~prefix:"turn"; keeper_name }
               |> Patchbay_producer.envelope
               |> emit_best_effort ~label:"turn_closed" ~config;
+              (try
+                 deliver_carry_receipts ~config ~keeper_name ~turn_completed
+                   ~now:(Time_compat.now ())
+               with
+              | Eio.Cancel.Cancelled _ as exn -> raise exn
+              | exn ->
+                  Log.Keeper.warn
+                    "patchbay_runtime: carry delivery raised keeper=%s: %s"
+                    keeper_name (Printexc.to_string exn));
               try on_keeper_idle ~config ~keeper_name () with
               | Eio.Cancel.Cancelled _ as exn -> raise exn
               | exn ->

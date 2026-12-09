@@ -1324,6 +1324,10 @@ let run_keeper_invocation_turn_admitted
      | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
        Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn);
     Patchbay_runtime.on_keeper_turn_finished ~base_path ~keeper_name:name
+      ~turn_completed:(
+        match outcome with
+        | Keeper_transition_audit.Turn_substantive -> true
+        | _ -> false)
   in
   match
     run_keeper_invocation_turn_admitted_inner

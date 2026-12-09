@@ -93,9 +93,23 @@ val register_active_config : Workspace.config -> unit
 (** Record the active server workspace configuration observed by process-wide
     tool-dispatch and turn-finished observers. *)
 
-val on_keeper_turn_finished : base_path:string -> keeper_name:string -> unit
+val deliver_carry_receipts :
+  config:Workspace.config ->
+  keeper_name:string ->
+  turn_completed:bool ->
+  now:float ->
+  unit
+(** Deliver [Wake_carry] receipts for one Keeper at a turn boundary. When
+    [turn_completed] is true, receipts an earlier boundary delivered are
+    marked consumed and pending receipts are enqueued as keeper wakes and
+    marked delivered. When false, delivered receipts lose their delivered
+    mark so the next turn carries them again. Synchronous; callers in turn
+    cleanup fork it. *)
+
+val on_keeper_turn_finished :
+  base_path:string -> keeper_name:string -> turn_completed:bool -> unit
 (** Non-blocking turn-completion notification called after
     {!Keeper_registry.mark_turn_finished}. When {!install} has run and an Eio
     root switch is live, forks a child fiber that yields before emitting
-    [Turn_closed] and calling {!on_keeper_idle}. Safe no-op if uninstalled or
-    shutting down. *)
+    [Turn_closed], delivering carry receipts, and calling {!on_keeper_idle}.
+    Safe no-op if uninstalled or shutting down. *)

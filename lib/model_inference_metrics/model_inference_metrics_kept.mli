@@ -31,5 +31,6 @@ val refresh : base_path:string -> now:float -> window_minutes:int -> t -> t * re
 
 val next_change : t -> window_minutes:int -> after:float -> float option
 (** The first instant after [after] at which a kept row leaves the window, a
-    kept decision log with rows that carry no time leaves it, or a kept cost
-    day file leaves its date range, so the answer changes with no write. *)
+    kept decision log with rows that carry no time or a log that did not read
+    leaves it, or a kept cost day file leaves its date range, so the answer
+    changes with no write. *)

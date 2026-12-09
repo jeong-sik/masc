@@ -2454,9 +2454,10 @@ let test_decision_logs_written_before_the_window_are_not_opened () =
     check int "twice the idle logs count the same rows" (List.length two.entries)
       (List.length four.entries);
     let revived = List.hd first in
-    let revived_at = now -. 100. in
     append_text revived "{also not json\n";
-    Unix.utimes revived revived_at revived_at;
+    Unix.utimes revived (now -. 100.) (now -. 100.);
+    (* [utimes] keeps whole microseconds; the readers see what lstat reads. *)
+    let revived_at = (Unix.lstat revived).Unix.st_mtime in
     let kept, again = both "an idle log written again" ~now ~kept () in
     check string "a log written again is read from its start" "2 malformed, 0 invalid"
       (decision_read_text again.decision_read);
@@ -2468,6 +2469,29 @@ let test_decision_logs_written_before_the_window_are_not_opened () =
     check string "once the window passed its write time, it is shut again" "complete"
       (decision_read_text after.decision_read);
     check int "the live row still counts" 1 (List.length after.entries))
+
+(* A log that does not read keeps the reading unreadable only until the
+   window passes its write time; that instant is a next change. *)
+let test_an_unread_log_leaves_with_its_write_time () =
+  let base = test_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+    let now = now_unix () in
+    let window_minutes = 60 in
+    let window_s = Float.of_int window_minutes *. 60. in
+    let path = make_keeper_dir base "unfinished.window" in
+    append_text path "{\"ts_unix\": 1";
+    Unix.utimes path (now -. 100.) (now -. 100.);
+    let written_at = (Unix.lstat path).Unix.st_mtime in
+    let kept, reading = Kept.refresh ~base_path:base ~now ~window_minutes Kept.empty in
+    check string "an unfinished last row leaves the log unread" "1 unreadable"
+      (decision_read_text reading.decision_read);
+    check (option (float 0.)) "the unread log leaves with its write time"
+      (Some (Float.succ (written_at +. window_s)))
+      (Kept.next_change kept ~window_minutes ~after:now);
+    let later = written_at +. window_s +. 1. in
+    let _, after = Kept.refresh ~base_path:base ~now:later ~window_minutes kept in
+    check string "once the window passed it, the reading is complete" "complete"
+      (decision_read_text after.decision_read))
 
 let test_runtime_history_reads_rotated_decisions () =
   let base = test_dir () in
@@ -2516,6 +2540,8 @@ let () =
       test_case "runtime history rows leave the window" `Quick test_runtime_history_rows_leave_the_window;
       test_case "decision logs written before the window are not opened" `Quick
         test_decision_logs_written_before_the_window_are_not_opened;
+      test_case "an unread log leaves with its write time" `Quick
+        test_an_unread_log_leaves_with_its_write_time;
       test_case "empty dir" `Quick test_empty_dir;
       test_case "single model success" `Quick test_single_model_success;
       test_case "provider_kind is not reconstructed" `Quick

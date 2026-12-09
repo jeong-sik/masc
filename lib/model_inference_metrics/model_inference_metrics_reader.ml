@@ -138,7 +138,8 @@ let decision_log_paths ~base_path =
 
 let decision_log_written_at path =
   match Unix.lstat path with
-  | stats -> Some stats.Unix.st_mtime
+  | { Unix.st_kind = Unix.S_REG; st_mtime; _ } -> Some st_mtime
+  | { Unix.st_kind = Unix.(S_DIR | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } -> None
   | exception Unix.Unix_error _ -> None
 
 let written_before_window ~since_unix = function

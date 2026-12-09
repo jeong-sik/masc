@@ -629,6 +629,8 @@ let test_every_fact_reads_as_work () =
        "Task task-1 was submitted for verification by ana.")
     ; (S.Task_submitted, "task-9", [], Some "ana",
        "task-9 was submitted for verification by ana.")
+    ; (S.Task_created, "task-1", task @ [ (FC.Goal_ref, "goal-1") ], Some "ana",
+       "Task task-1 was created by ana.")
     ; (S.Task_transitioned S.Task_claimed, "task-1", task, Some "ana",
        "Task task-1 was claimed by ana.")
     ; (S.Task_transitioned S.Task_started, "task-1", task, Some "ana",

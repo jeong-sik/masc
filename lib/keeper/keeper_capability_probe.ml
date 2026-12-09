@@ -429,9 +429,8 @@ let classify_official_client_turn ~model_facing_name ~seen ~elapsed_s ~text
 (* A probe is an operator's question, and an answer that never comes is no
    answer (#28288). A Keeper turn on these clients has no window after
    admission, so the probe bounds its own call as the caller that cancels it.
-   The value is the admission default of both adapters
-   ([Runtime_timeout_budget]): a probe turn is one short exchange with one
-   declared tool. *)
+   A probe turn is one short exchange with one declared tool; 300 s leaves a
+   slow client room and still answers the operator. *)
 let official_client_probe_bound_s = 300.0
 
 let within_probe_bound ~clock run =

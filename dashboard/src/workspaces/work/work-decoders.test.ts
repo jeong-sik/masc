@@ -9,7 +9,7 @@ import { decodeTaskItem, decodeVerificationRequestItem, toolApprovalTimeout } fr
 import {
   mapRelayGoalActivity,
   mapRelayGoalToItem,
-  mapRelayTaskStatusKind,
+  mapRelayTaskLifecycleTypename,
   mapRelayWorkGoalToItem,
   type RelayGoalFullShape,
   type RelayGoalWorkFieldsShape,
@@ -30,15 +30,14 @@ const relayCoreGoal: RelayGoalFullShape = {
   criterionReview: { state: 'UNCHECKED', reason: null, detail: null },
   verification: {
     __typename: 'GoalVerificationRecord',
-    goalId: 'g1',
     completion: { __typename: 'GoalCompletionIdle', idle: true },
   },
 }
 
 function mapWorkGoal(overrides: Partial<RelayGoalWorkFieldsShape> = {}) {
   return mapRelayWorkGoalToItem(relayCoreGoal, {
-    linkedTaskCount: 0,
-    linkedTasks: [],
+    linkedTaskSummary: { total: 0 },
+    tasks: [],
     pendingApprovalCount: 0,
     activity: { __typename: 'GoalActivityUnavailable', unavailable: true },
     ...overrides,
@@ -140,17 +139,19 @@ describe('Work › Relay Goals fields', () => {
     ).toEqual({ kind: 'unknown' })
     expect(mapWorkGoal({ pendingApprovalCount: -1 }).pendingApprovalCount).toBeNull()
     expect(mapWorkGoal({ pendingApprovalCount: 0 }).pendingApprovalCount).toBe(0)
-    expect(mapWorkGoal({ linkedTaskCount: -1 }).linkedTaskCount).toEqual({ kind: 'absent' })
+    expect(mapWorkGoal({ linkedTaskSummary: { total: -1 } }).linkedTaskCount).toEqual({
+      kind: 'absent',
+    })
   })
 
-  it('maps every TaskStatusKind enum value and rejects unknown tokens', () => {
-    expect(mapRelayTaskStatusKind('TODO')).toBe('Todo')
-    expect(mapRelayTaskStatusKind('CLAIMED')).toBe('Claimed')
-    expect(mapRelayTaskStatusKind('IN_PROGRESS')).toBe('InProgress')
-    expect(mapRelayTaskStatusKind('AWAITING_VERIFICATION')).toBe('AwaitingVerification')
-    expect(mapRelayTaskStatusKind('DONE')).toBe('Done')
-    expect(mapRelayTaskStatusKind('CANCELLED')).toBe('Cancelled')
-    expect(() => mapRelayTaskStatusKind('%future added value')).toThrow()
+  it('maps every Task lifecycle typename and rejects unknown types', () => {
+    expect(mapRelayTaskLifecycleTypename('TaskTodo')).toBe('Todo')
+    expect(mapRelayTaskLifecycleTypename('TaskClaimed')).toBe('Claimed')
+    expect(mapRelayTaskLifecycleTypename('TaskInProgress')).toBe('InProgress')
+    expect(mapRelayTaskLifecycleTypename('TaskAwaitingVerification')).toBe('AwaitingVerification')
+    expect(mapRelayTaskLifecycleTypename('TaskDone')).toBe('Done')
+    expect(mapRelayTaskLifecycleTypename('TaskCancelled')).toBe('Cancelled')
+    expect(() => mapRelayTaskLifecycleTypename('%future added value')).toThrow()
   })
 })
 

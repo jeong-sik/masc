@@ -2687,7 +2687,7 @@ let test_goal_link_source_failure_preserves_unrelated_planning () =
   let query_goals () =
     run_graphql_ok ~config
       "{ goals { __typename \
-         ... on GoalsSnapshot { goals { goalId linkedTaskCount linkedTasks { taskId } } } \
+         ... on GoalsSnapshot { goals { goalId linkedTaskSummary { total } tasks { taskId } } } \
          ... on GoalTaskLinksUnavailable { detail goals { goalId } } } }"
     |> member "data" |> member "goals"
   in
@@ -2697,7 +2697,7 @@ let test_goal_link_source_failure_preserves_unrelated_planning () =
       (node |> member "__typename" |> to_string);
     let row = node |> member "goals" |> to_list |> List.hd in
     check int "Query.goals preserves linked task" 1
-      (row |> member "linkedTasks" |> to_list |> List.length)
+      (row |> member "tasks" |> to_list |> List.length)
   in
   assert_link_visible ();
   let check_unavailable () =
@@ -2745,7 +2745,7 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
   let goal_fields =
     "goalId phase { kind } verification { __typename \
      ... on GoalVerificationLedgerError { detail } \
-     ... on GoalVerificationRecord { goalId updatedAt submittedEvidenceCount completion { __typename \
+     ... on GoalVerificationRecord { updatedAt submittedEvidenceCount completion { __typename \
        ... on GoalCompletionIdle { idle } \
        ... on GoalProofPending { requestId requestedAt } \
        ... on GoalProofProven { verdict { requestId verificationRunId actor evidence recordedAt } timing { stage proofToConfirmationSeconds provenAt } } \

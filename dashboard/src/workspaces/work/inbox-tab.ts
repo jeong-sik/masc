@@ -418,7 +418,6 @@ const inboxGoalConfirmationFragment = graphql`
         detail
       }
       ... on GoalVerificationRecord {
-        goalId
         completion {
           __typename
           ... on GoalCompletionIdle {

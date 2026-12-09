@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<3d20c9a49117492e9677922043b09ae0>>
+ * @generated SignedSource<<c59f22ef7fc2602a008e8be54e78b476>>
  * @lightSyntaxTransform
  */
 
@@ -326,7 +326,6 @@ export type GoalsTabCoreGoal_goal$data = {
       // value in case none of the concrete values match.
       readonly __typename: "%other";
     };
-    readonly goalId: string;
   } | {
     // This will never be '%other', but we need some
     // value in case none of the concrete values match.
@@ -344,6 +343,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabCoreGoal_goal"
 };
 
-(node as any).hash = "e8503e2b6891b1083ff1330ba133e9d6";
+(node as any).hash = "66952b869e39ba81a662edb19705792c";
 
 export default node;

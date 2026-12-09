@@ -8,7 +8,6 @@ enum AgentStatus {
 type ApprovalQueueUnavailable {
   title: String!
   operatorDetail: String!
-  severity: String!
 }
 
 enum CompletionAuthorityKind {
@@ -128,9 +127,7 @@ type Goal implements Node {
   criterionReview: GoalCriterionReview!
   verification: GoalVerificationResult!
   measurement: GoalMeasurement!
-  linkedTaskCount: Int!
   linkedTaskSummary: GoalLinkedTaskSummary!
-  linkedTasks: [GoalLinkedTask!]!
   pendingApprovalCount: Int!
   linkedKeeperNames: [String!]!
   activity: GoalActivity!
@@ -233,14 +230,6 @@ type GoalHumanConfirmed {
   operatorId: String!
   confirmedAt: String!
   timing: GoalConfirmationTiming
-}
-
-type GoalLinkedTask {
-  taskId: String!
-  title: String!
-  status: TaskStatusKind!
-  assignee: String
-  priority: Int!
 }
 
 type GoalLinkedTaskSummary {
@@ -419,7 +408,6 @@ type GoalVerificationOutcomeSuperseded {
 }
 
 type GoalVerificationRecord {
-  goalId: String!
   updatedAt: String!
   completion: GoalCompletionState!
   submittedEvidenceCount: Int!
@@ -501,8 +489,6 @@ type GoalsSnapshot {
   goals: [Goal!]!
   pendingApprovalsTotal: Int!
   rollup: GoalRollup!
-  linkedTasksTotal: Int!
-  linkedTasksDone: Int!
 }
 
 type GroupHasMembers {
@@ -543,12 +529,7 @@ type HarnessHealthOverview {
   evaluatorStatus: HarnessRailStatus!
   lastSignalAt: Float
   staleAt: Float
-  evaluatorLastEventAt: Float
   fallbackRatio: Float!
-  distinctRuntimeRate: Float
-  distinctRuntimeCount: Int!
-  verdictsWithGeneratorRuntime: Int!
-  modelIdentityObservation: HarnessModelIdentityObservation!
 }
 
 type HarnessHealthSnapshot {
@@ -614,6 +595,7 @@ type HarnessVerdictRow {
 
 type KeeperGroup implements Node {
   id: ID!
+  groupId: String!
   name: String
   keepers: [String!]!
 }
@@ -1416,15 +1398,6 @@ enum TaskRejectionDelivery {
   DELIVERED
 }
 
-enum TaskStatusKind {
-  TODO
-  CLAIMED
-  IN_PROGRESS
-  AWAITING_VERIFICATION
-  DONE
-  CANCELLED
-}
-
 type TaskTodo {
   todo: Boolean!
 }
@@ -1442,7 +1415,6 @@ union TasksResult = TasksBacklogUnavailable | TasksSnapshot
 
 type TasksSnapshot {
   generatedAt: String!
-  tasks: [Task!]!
   currentTasks: [Task!]!
   backlog: TaskBacklogCounts!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!

@@ -235,14 +235,6 @@ let test_enum_exhaustiveness () =
       , [ "DAY"; "WEEK"; "MONTH" ] )
     ; ( "TaskRejectionDelivery"
       , [ "AWAITING_DELIVERY"; "DELIVERED" ] )
-    ; ( "TaskStatusKind"
-      , [ "TODO"
-        ; "CLAIMED"
-        ; "IN_PROGRESS"
-        ; "AWAITING_VERIFICATION"
-        ; "DONE"
-        ; "CANCELLED"
-        ] )
     ; ( "VerificationInfrastructureStage"
       , [ "REVIEW_PREPARATION"; "LOOKUP_SURFACE" ] )
     ; ( "VerificationToolDisposition"
@@ -379,7 +371,6 @@ let test_planning_snapshot_and_node_roundtrip () =
               verification {
                 __typename
                 ... on GoalVerificationRecord {
-                  goalId
                   submittedEvidenceCount
                   completion { __typename }
                 }
@@ -814,17 +805,22 @@ let test_goals_snapshot_and_linked_tasks () =
           __typename
           ... on GoalsSnapshot {
             pendingApprovalsTotal
-            linkedTasksTotal
-            linkedTasksDone
             rollup { activeCount }
             goals {
               goalId
               title
-              linkedTaskCount
               linkedTaskSummary {
                 total done open terminal awaitingVerification cancelled unassigned
               }
-              linkedTasks { taskId title status assignee priority }
+              tasks {
+                taskId
+                title
+                priority
+                lifecycle {
+                  __typename
+                  ... on TaskTodo { todo }
+                }
+              }
               pendingApprovalCount
               linkedKeeperNames
               activity {
@@ -846,27 +842,23 @@ let test_goals_snapshot_and_linked_tasks () =
     (snap |> member "__typename" |> to_string);
   Alcotest.(check int) "pendingApprovalsTotal" 0
     (snap |> member "pendingApprovalsTotal" |> to_int);
-  Alcotest.(check int) "linkedTasksTotal" 1
-    (snap |> member "linkedTasksTotal" |> to_int);
-  Alcotest.(check int) "linkedTasksDone" 0
-    (snap |> member "linkedTasksDone" |> to_int);
   let row = snap |> member "goals" |> to_list |> List.hd in
   Alcotest.(check string) "goalId" "goal-links"
     (row |> member "goalId" |> to_string);
-  Alcotest.(check int) "linkedTaskCount" 1
-    (row |> member "linkedTaskCount" |> to_int);
   let summary = row |> member "linkedTaskSummary" in
   Alcotest.(check int) "summary.total" 1 (summary |> member "total" |> to_int);
   Alcotest.(check int) "summary.open" 1 (summary |> member "open" |> to_int);
   Alcotest.(check int) "summary.unassigned" 1
     (summary |> member "unassigned" |> to_int);
-  let lt = row |> member "linkedTasks" |> to_list |> List.hd in
+  let lt = row |> member "tasks" |> to_list |> List.hd in
   Alcotest.(check string) "linked taskId" task_res.task_id
     (lt |> member "taskId" |> to_string);
-  Alcotest.(check string) "linked task status enum" "TODO"
-    (lt |> member "status" |> to_string);
-  Alcotest.(check bool) "linked task assignee null" true
-    (lt |> member "assignee" = `Null);
+  Alcotest.(check string) "linked task title" "Implement Query.goals"
+    (lt |> member "title" |> to_string);
+  Alcotest.(check int) "linked task priority" 1
+    (lt |> member "priority" |> to_int);
+  Alcotest.(check string) "linked task lifecycle typename" "TaskTodo"
+    (lt |> member "lifecycle" |> member "__typename" |> to_string);
   let activity = row |> member "activity" in
   Alcotest.(check string) "activity observed" "GoalActivityObserved"
     (activity |> member "__typename" |> to_string);
@@ -2069,19 +2061,7 @@ let test_harness_health_query () =
             evaluatorStatus
             lastSignalAt
             staleAt
-            evaluatorLastEventAt
             fallbackRatio
-            distinctRuntimeRate
-            distinctRuntimeCount
-            verdictsWithGeneratorRuntime
-            modelIdentityObservation {
-              observedVerdictCount
-              unobservedVerdictCount
-              sameModelIdentityCount
-              distinctModelIdentityCount
-              distinctModelIdentityRate
-              unobservedCauses { producer evaluator both }
-            }
           }
           calibration {
             totalVerdicts
@@ -2133,7 +2113,7 @@ let test_harness_health_query () =
   Alcotest.(check int) "empty totalVerdicts" 0
     (empty_snap |> member "calibration" |> member "totalVerdicts" |> to_int);
   Alcotest.(check bool) "empty distinctRuntimeRate null" true
-    (empty_snap |> member "overview" |> member "distinctRuntimeRate" = `Null);
+    (empty_snap |> member "calibration" |> member "distinctRuntimeRate" = `Null);
   let module Review = Masc.Task.Anti_rationalization in
   let req1 : Review.review_request =
     {
@@ -2204,7 +2184,7 @@ let test_harness_health_query () =
   Alcotest.(check (float 1e-6)) "fallbackRatio 0.5" 0.5
     (overview |> member "fallbackRatio" |> to_float);
   Alcotest.(check (float 1e-6)) "distinctRuntimeRate 0.5" 0.5
-    (overview |> member "distinctRuntimeRate" |> to_float);
+    (cal |> member "distinctRuntimeRate" |> to_float);
   Alcotest.(check int) "totalVerdicts" 2 (cal |> member "totalVerdicts" |> to_int);
   Alcotest.(check int) "approveCount" 1 (cal |> member "approveCount" |> to_int);
   Alcotest.(check int) "rejectCount" 1 (cal |> member "rejectCount" |> to_int);
@@ -2655,7 +2635,9 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
             generatedAt
             backlog { todo claimed inProgress awaitingVerification done cancelled }
             currentTasks { taskId }
-            tasks {
+            tasksConnection(first: 100) {
+              edges {
+                node {
               id
               taskId
               title
@@ -2685,6 +2667,8 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
                 committedAt
                 delivery
               }
+                }
+              }
             }
           }
           ... on TasksBacklogUnavailable { detail }
@@ -2705,7 +2689,10 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
   Alcotest.(check int) "done count" 1 (backlog |> member "done" |> to_int);
   Alcotest.(check int) "cancelled count" 1
     (backlog |> member "cancelled" |> to_int);
-  let rows = snap |> member "tasks" |> to_list in
+  let rows =
+    snap |> member "tasksConnection" |> member "edges" |> to_list
+    |> List.map (fun e -> member "node" e)
+  in
   Alcotest.(check int) "6 tasks returned" 6 (List.length rows);
   Alcotest.(check (list string))
     "currentTasks leaves out the two that ended long ago"

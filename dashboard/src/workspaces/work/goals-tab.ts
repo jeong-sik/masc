@@ -191,7 +191,6 @@ const goalsTabCoreGoalFragment = graphql`
         detail
       }
       ... on GoalVerificationRecord {
-        goalId
         completion {
           __typename
           ... on GoalCompletionIdle {
@@ -378,13 +377,29 @@ const goalsTabCoreGoalFragment = graphql`
 
 const goalsTabWorkGoalFragment = graphql`
   fragment GoalsTabWorkGoal_goal on Goal @inline {
-    linkedTaskCount
-    linkedTasks {
+    linkedTaskSummary {
+      total
+    }
+    tasks {
+      id
       taskId
       title
-      status
-      assignee
       priority
+      lifecycle {
+        __typename
+        ... on TaskAwaitingVerification {
+          assignee
+        }
+        ... on TaskClaimed {
+          assignee
+        }
+        ... on TaskDone {
+          assignee
+        }
+        ... on TaskInProgress {
+          assignee
+        }
+      }
     }
     pendingApprovalCount
     activity {

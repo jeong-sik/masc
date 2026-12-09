@@ -307,31 +307,6 @@ let graphql_measure_direction_name = function
   | Gmd_at_least -> "AT_LEAST"
   | Gmd_at_most -> "AT_MOST"
 
-type task_status_kind =
-  | Ts_todo
-  | Ts_claimed
-  | Ts_in_progress
-  | Ts_awaiting_verification
-  | Ts_done
-  | Ts_cancelled
-[@@deriving enumerate]
-
-let task_status_kind_of = function
-  | Masc_domain.Todo -> Ts_todo
-  | Masc_domain.Claimed _ -> Ts_claimed
-  | Masc_domain.InProgress _ -> Ts_in_progress
-  | Masc_domain.AwaitingVerification _ -> Ts_awaiting_verification
-  | Masc_domain.Done _ -> Ts_done
-  | Masc_domain.Cancelled _ -> Ts_cancelled
-
-let task_status_kind_name = function
-  | Ts_todo -> "TODO"
-  | Ts_claimed -> "CLAIMED"
-  | Ts_in_progress -> "IN_PROGRESS"
-  | Ts_awaiting_verification -> "AWAITING_VERIFICATION"
-  | Ts_done -> "DONE"
-  | Ts_cancelled -> "CANCELLED"
-
 type goal_activity_source =
   | Gas_task
   | Gas_approval
@@ -591,14 +566,6 @@ type verification_record_view = {
   record : Goal_verification.record;
 }
 
-type goal_linked_task_view = {
-  task_id : string;
-  title : string;
-  status : task_status_kind;
-  assignee : string option;
-  priority : int;
-}
-
 type goal_linked_task_summary_view = {
   total : int;
   done_count : int;
@@ -612,7 +579,6 @@ type goal_linked_task_summary_view = {
 type goal_links_entry = {
   linked_tasks : Masc_domain.task list;
   linked_approvals : Yojson.Safe.t list;
-  linked_task_views : goal_linked_task_view list;
   summary : goal_linked_task_summary_view;
   pending_approval_count : int;
   linked_keeper_names : string list;
@@ -646,8 +612,6 @@ type goals_snapshot = {
   goals : Goal_store.goal list;
   pending_approvals_total : int;
   rollup : Goal_store.rollup;
-  linked_tasks_total : int;
-  linked_tasks_done : int;
 }
 
 type mcp_clients_snapshot = {
@@ -944,7 +908,6 @@ let empty_goal_links_entry =
   {
     linked_tasks = [];
     linked_approvals = [];
-    linked_task_views = [];
     summary =
       {
         total = 0;
@@ -965,22 +928,12 @@ let links_for_goal (table : goal_links_table) (goal_id : string) =
   | None -> empty_goal_links_entry
 
 let summarize_linked_tasks (tasks : Masc_domain.task list) :
-    goal_linked_task_view list * goal_linked_task_summary_view =
-  let rev_views, total, done_count, open_count, terminal, awaiting, cancelled, unassigned =
+    goal_linked_task_summary_view =
+  let total, done_count, open_count, terminal, awaiting, cancelled, unassigned =
     List.fold_left
-      (fun (views, total, done_c, open_c, term_c, await_c, canc_c, unass_c)
+      (fun (total, done_c, open_c, term_c, await_c, canc_c, unass_c)
            (task : Masc_domain.task) ->
         let assignee = Masc_domain.task_performer_of_status task.task_status in
-        let status = task_status_kind_of task.task_status in
-        let view =
-          {
-            task_id = task.id;
-            title = task.title;
-            status;
-            assignee;
-            priority = task.priority;
-          }
-        in
         let done_c =
           if Masc_domain.task_status_is_done task.task_status then done_c + 1
           else done_c
@@ -1009,19 +962,18 @@ let summarize_linked_tasks (tasks : Masc_domain.task list) :
         let unass_c =
           match assignee with None -> unass_c + 1 | Some _ -> unass_c
         in
-        (view :: views, total + 1, done_c, open_c, term_c, await_c, canc_c, unass_c))
-      ([], 0, 0, 0, 0, 0, 0, 0) tasks
+        (total + 1, done_c, open_c, term_c, await_c, canc_c, unass_c))
+      (0, 0, 0, 0, 0, 0, 0) tasks
   in
-  ( List.rev rev_views
-  , {
-      total;
-      done_count;
-      open_count;
-      terminal;
-      awaiting_verification = awaiting;
-      cancelled;
-      unassigned;
-    } )
+  {
+    total;
+    done_count;
+    open_count;
+    terminal;
+    awaiting_verification = awaiting;
+    cancelled;
+    unassigned;
+  }
 
 let approval_goal_ids approval_json =
   let ids = Json_util.get_string_list approval_json "goal_ids" in
@@ -1115,9 +1067,7 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                   Option.value ~default:[]
                     (StringMap.find_opt goal_id approvals_by_goal_id)
                 in
-                let linked_task_views, summary =
-                  summarize_linked_tasks linked_tasks
-                in
+                let summary = summarize_linked_tasks linked_tasks in
                 let linked_keeper_names =
                   linked_tasks
                   |> List.filter_map (fun (task : Masc_domain.task) ->
@@ -1134,7 +1084,6 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                   {
                     linked_tasks;
                     linked_approvals;
-                    linked_task_views;
                     summary;
                     pending_approval_count = List.length linked_approvals;
                     linked_keeper_names;
@@ -1810,38 +1759,6 @@ let goal_verification_ledger_error_typ =
 let goal_verification_result_typ :
     (ctx, [ `GoalVerificationResult ]) Schema.abstract_typ =
   Schema.union "GoalVerificationResult"
-
-let task_status_kind_typ =
-  Schema.enum "TaskStatusKind"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (task_status_kind_name v) ~value:v)
-         all_of_task_status_kind)
-
-let goal_linked_task_typ =
-  Schema.obj "GoalLinkedTask"
-    ~fields:
-      [ Schema.field "taskId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : goal_linked_task_view) -> t.task_id)
-      ; Schema.field "title"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : goal_linked_task_view) -> t.title)
-      ; Schema.field "status"
-          ~typ:(Schema.non_null task_status_kind_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : goal_linked_task_view) -> t.status)
-      ; Schema.field "assignee"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : goal_linked_task_view) -> t.assignee)
-      ; Schema.field "priority"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (t : goal_linked_task_view) -> t.priority)
-      ]
 
 let goal_linked_task_summary_typ =
   Schema.obj "GoalLinkedTaskSummary"
@@ -3410,11 +3327,7 @@ let entity_graph : entity_graph_types =
       let goal_verification_record_typ =
         Schema.obj "GoalVerificationRecord"
           ~fields:
-            [ Schema.field "goalId"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _ (v : verification_record_view) -> v.record.goal_id)
-            ; Schema.field "updatedAt"
+            [ Schema.field "updatedAt"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
                 ~resolve:(fun _ (v : verification_record_view) -> v.record.updated_at)
@@ -3513,14 +3426,6 @@ let entity_graph : entity_graph_types =
                 ~resolve:(fun info (g : Goal_store.goal) ->
                   let live = require_live info.ctx in
                   goal_measurement_of (Lazy.force live.measurement_lookup) g)
-            ; Schema.io_field "linkedTaskCount"
-                ~typ:(Schema.non_null Schema.int)
-                ~args:Arg.[]
-                ~resolve:(fun info (g : Goal_store.goal) ->
-                  let live = require_live info.ctx in
-                  Result.map
-                    (fun table -> (links_for_goal table g.id).summary.total)
-                    (Lazy.force live.goal_links_lookup))
             ; Schema.io_field "linkedTaskSummary"
                 ~typ:(Schema.non_null goal_linked_task_summary_typ)
                 ~args:Arg.[]
@@ -3528,16 +3433,6 @@ let entity_graph : entity_graph_types =
                   let live = require_live info.ctx in
                   Result.map
                     (fun table -> (links_for_goal table g.id).summary)
-                    (Lazy.force live.goal_links_lookup))
-            ; Schema.io_field "linkedTasks"
-                ~typ:
-                  (Schema.non_null
-                     (Schema.list (Schema.non_null goal_linked_task_typ)))
-                ~args:Arg.[]
-                ~resolve:(fun info (g : Goal_store.goal) ->
-                  let live = require_live info.ctx in
-                  Result.map
-                    (fun table -> (links_for_goal table g.id).linked_task_views)
                     (Lazy.force live.goal_links_lookup))
             ; Schema.io_field "pendingApprovalCount"
                 ~typ:(Schema.non_null Schema.int)
@@ -3930,11 +3825,6 @@ let approval_queue_unavailable_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (err : Keeper_approval_queue_result.storage_error) ->
             Keeper_approval_queue_result.storage_error_to_string err)
-      ; Schema.field "severity"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_ : Keeper_approval_queue_result.storage_error) ->
-            Keeper_approval_queue_result.approval_queue_unavailable_severity)
       ]
 
 let goal_task_links_unavailable_typ =
@@ -3969,14 +3859,6 @@ let goals_snapshot_typ =
           ~typ:(Schema.non_null goal_rollup_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (s : goals_snapshot) -> s.rollup)
-      ; Schema.field "linkedTasksTotal"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : goals_snapshot) -> s.linked_tasks_total)
-      ; Schema.field "linkedTasksDone"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : goals_snapshot) -> s.linked_tasks_done)
       ]
 
 let goals_result_typ : (ctx, [ `GoalsResult ]) Schema.abstract_typ =
@@ -4002,6 +3884,11 @@ let keeper_group_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (g : keeper_group_row) ->
             keeper_group_node_id g.group_name)
+      ; Schema.field "groupId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : keeper_group_row) ->
+            keeper_group_domain_id g.group_name)
       ; Schema.field "name"
           ~typ:Schema.string
           ~args:Arg.[]
@@ -4084,10 +3971,6 @@ let tasks_snapshot_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (s : tasks_snapshot) -> s.ts_generated_at)
-      ; Schema.field "tasks"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null task_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : tasks_snapshot) -> s.ts_tasks)
       ; Schema.field "currentTasks"
           ~doc:
             "The tasks a screen lists: those that have not ended, in backlog \
@@ -5562,12 +5445,7 @@ type harness_health_overview = {
   hho_evaluator_status : harness_rail_status;
   hho_last_signal_at : float option;
   hho_stale_at : float option;
-  hho_evaluator_last_event_at : float option;
   hho_fallback_ratio : float;
-  hho_distinct_runtime_rate : float option;
-  hho_distinct_runtime_count : int;
-  hho_verdicts_with_generator_runtime : int;
-  hho_model_identity_observation : harness_model_identity_observation;
 }
 
 type harness_verdict_row = {
@@ -5996,14 +5874,7 @@ let load_harness_health_snapshot ?since ?until ~base_path () :
         Option.map
           (fun ts -> ts +. harness_evaluator_stale_after_s)
           verdict_last;
-      hho_evaluator_last_event_at = verdict_last;
       hho_fallback_ratio = fallback_ratio;
-      hho_distinct_runtime_rate = calibration.hcs_distinct_runtime_rate;
-      hho_distinct_runtime_count = calibration.hcs_distinct_runtime_count;
-      hho_verdicts_with_generator_runtime =
-        calibration.hcs_verdicts_with_generator_runtime;
-      hho_model_identity_observation =
-        calibration.hcs_model_identity_observation;
     }
   in
   let recent_verdicts =
@@ -6221,35 +6092,10 @@ let harness_health_overview_typ =
           ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (o : harness_health_overview) -> o.hho_stale_at)
-      ; Schema.field "evaluatorLastEventAt"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) ->
-            o.hho_evaluator_last_event_at)
       ; Schema.field "fallbackRatio"
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
           ~resolve:(fun _ (o : harness_health_overview) -> o.hho_fallback_ratio)
-      ; Schema.field "distinctRuntimeRate"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) ->
-            o.hho_distinct_runtime_rate)
-      ; Schema.field "distinctRuntimeCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) ->
-            o.hho_distinct_runtime_count)
-      ; Schema.field "verdictsWithGeneratorRuntime"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) ->
-            o.hho_verdicts_with_generator_runtime)
-      ; Schema.field "modelIdentityObservation"
-          ~typ:(Schema.non_null harness_model_identity_observation_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) ->
-            o.hho_model_identity_observation)
       ]
 
 let harness_verdict_row_typ =
@@ -6589,14 +6435,7 @@ let schema : ctx Schema.schema =
                       | Error detail ->
                           Ok
                             (goals_as_task_links_unavailable { detail; goals })
-                      | Ok table ->
-                          let linked_tasks_total, linked_tasks_done =
-                            List.fold_left
-                              (fun (tot, dn) (g : Goal_store.goal) ->
-                                let s = (links_for_goal table g.id).summary in
-                                (tot + s.total, dn + s.done_count))
-                              (0, 0) goals
-                          in
+                      | Ok _table ->
                           Ok
                             (goals_as_snapshot
                                {
@@ -6605,8 +6444,6 @@ let schema : ctx Schema.schema =
                                  pending_approvals_total =
                                    List.length pending_approvals;
                                  rollup = Goal_store.compute_rollup goals;
-                                 linked_tasks_total;
-                                 linked_tasks_done;
                                })))))
     ; Schema.io_field "keeperGroups"
         ~typ:(Schema.non_null keeper_groups_snapshot_typ)

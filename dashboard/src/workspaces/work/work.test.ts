@@ -70,7 +70,12 @@ function gqlGoal(opts: {
   procedure?: string
   criterionRevision?: string
   criterionReview?: { state: string; reason: string | null; detail: string | null }
-  linkedTasks?: readonly { taskId: string; title: string; status: string; assignee: string | null; priority: number }[]
+  linkedTasks?: readonly {
+    taskId: string
+    title: string
+    priority: number
+    lifecycle: { __typename: string; assignee?: string | null }
+  }[]
   pendingApprovalCount?: number
   activity?: Record<string, unknown>
   verification?: Record<string, unknown>
@@ -97,8 +102,8 @@ function gqlGoal(opts: {
       goalId: opts.id,
       completion: { __typename: 'GoalCompletionIdle', idle: true },
     },
-    linkedTaskCount: linkedTasks.length,
-    linkedTasks,
+    linkedTaskSummary: { total: linkedTasks.length },
+    tasks: linkedTasks.map((t) => ({ id: btoa(`Task:${t.taskId}`), ...t })),
     pendingApprovalCount: opts.pendingApprovalCount ?? 0,
     activity: opts.activity ?? { __typename: 'GoalActivityUnavailable', unavailable: true },
     measurement: opts.measurement ?? { __typename: 'GoalMeasurementNotRecorded', criterionRevision },
@@ -437,7 +442,12 @@ describe('workspaces/work', () => {
             criterionRevision: 'crev-7',
             criterionReview: { state: 'VIABLE', reason: 'Testable and concrete', detail: null },
             linkedTasks: [
-              { taskId: 'task-42', title: 'Build Goals tab', status: 'IN_PROGRESS', assignee: 'ws-work', priority: 1 },
+              {
+                taskId: 'task-42',
+                title: 'Build Goals tab',
+                priority: 1,
+                lifecycle: { __typename: 'TaskInProgress', assignee: 'ws-work' },
+              },
             ],
           }),
         ])
@@ -1117,7 +1127,9 @@ describe('workspaces/work', () => {
       priority: 1,
       condition: 'Independent response',
       procedure: 'Return the goal first',
-      linkedTasks: [{ taskId: 'task-linked', title: 'Linked task', status: 'TODO', assignee: null, priority: 2 }],
+      linkedTasks: [
+        { taskId: 'task-linked', title: 'Linked task', priority: 2, lifecycle: { __typename: 'TaskTodo' } },
+      ],
     })
     const request = {
       request_id: 'verification-live',

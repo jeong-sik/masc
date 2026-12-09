@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e9a0d45635d01b1687e5ce8d2f32cfde>>
+ * @generated SignedSource<<e9dd19b9aff8b2aca69ca1d98538b1d5>>
  * @lightSyntaxTransform
  */
 
@@ -326,7 +326,6 @@ export type InboxGoalConfirmation_goal$data = {
       // value in case none of the concrete values match.
       readonly __typename: "%other";
     };
-    readonly goalId: string;
   } | {
     // This will never be '%other', but we need some
     // value in case none of the concrete values match.
@@ -344,6 +343,6 @@ const node: ReaderInlineDataFragment = {
   "name": "InboxGoalConfirmation_goal"
 };
 
-(node as any).hash = "99e620418b3f65d3d6fdef0f74ab4eb2";
+(node as any).hash = "ade807f3dfcc82c283feb4a2a15bebd4";
 
 export default node;

@@ -25,8 +25,7 @@ let run ~mgr ~clock ~cwd ~directory ~account ~cli_path ~timeout_s =
     ~source_home:(Runtime_official_account.home (Runtime_account_access.account account)) ~directory ()
     |> Result.map_error (fun _ -> "The selected Codex connection could not be isolated for refresh.") in
   let config = { (Runtime_codex_app_server.default_config ()) with
-    cli_path; isolated_home = Some home; admission_timeout_s = timeout_s;
-    timeout_s = Some timeout_s } in
+    cli_path; isolated_home = Some home; admission_timeout_s = timeout_s } in
   let* models = Runtime_codex_app_server.list_models ~mgr ~clock ~cwd ~account config
     |> Result.map_error (fun _ -> "Codex model refresh failed. Sign in or check the selected connection, then refresh again.") in
   let* contexts = cache_rows home in

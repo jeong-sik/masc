@@ -12,7 +12,6 @@ let codex_config (exec : Runtime_execution.codex_app_server) =
     cli_path = exec.cli_path
   ; model = exec.model
   ; admission_timeout_s = bound
-  ; timeout_s = Some bound
   }
 ;;
 

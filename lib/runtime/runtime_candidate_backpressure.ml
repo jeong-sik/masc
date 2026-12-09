@@ -79,9 +79,13 @@ let rec update_candidate candidate transition =
   if Atomic.compare_and_set candidate.observation current next then next
   else update_candidate candidate transition
 
+(* A transition that changes nothing returns its input, so the cell keeps the
+   same value and a read does not replace it under a concurrent writer. *)
 let update_backpressure candidate transition =
   update_candidate candidate (fun observation ->
-    { observation with backpressure = transition observation.backpressure })
+    let backpressure = transition observation.backpressure in
+    if backpressure == observation.backpressure then observation
+    else { observation with backpressure })
 
 (* The latest answer is kept: a held one that answered strictly later stays,
    as the held evidence does in [State]. *)

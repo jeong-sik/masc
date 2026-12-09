@@ -45,11 +45,14 @@ val note_refused : scope:Runtime_quota_window.scope -> at:float -> refusal -> un
     later refusal replaces the earlier one, its kind included, except that
     [Refused_without_reason] leaves [Every_request_refused] in place: one
     refused turn says less than a refused smallest request. The check and the
-    write are one step, so a note from another domain is not lost between. *)
+    write are one step, so a note from another domain is not lost between. It
+    reports to the rest observer
+    ({!Runtime_candidate_backpressure.install_rest_observer}). *)
 
 val note_answered : scope:Runtime_quota_window.scope -> unit
 (** A call on [scope] got an answer, so the earlier refusal no longer
-    describes it. *)
+    describes it. It reports to the rest observer when it removed a
+    refusal. *)
 
 val refused : scope:Runtime_quota_window.scope -> (refusal * float) option
 (** [scope]'s last refusal with no answer since, and when it was noted. *)

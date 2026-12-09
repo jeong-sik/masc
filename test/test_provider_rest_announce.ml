@@ -64,7 +64,11 @@ let test_every_writer_reports_a_record () =
     Runtime_quota_window.note_read_without_reset ~scope;
     Runtime_quota_window.note_succeeded ~scope;
     Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope ~resets_at:(Unix.gettimeofday () +. rest_retry_after_s);
-    check int "each write reports once" 8 !calls)
+    Runtime_credential_refusal.note_refused ~scope ~at:(Unix.gettimeofday ());
+    Runtime_credential_refusal.note_answered ~scope;
+    (* An answer with no refusal to remove changes nothing and reports nothing. *)
+    Runtime_credential_refusal.note_answered ~scope;
+    check int "each write reports once" 10 !calls)
 ;;
 
 let test_moved_rests_announce_their_keepers () =

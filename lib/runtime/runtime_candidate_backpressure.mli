@@ -110,8 +110,9 @@ val standing_evidence :
     restart there is no last answer. *)
 
 val install_rest_observer : (unit -> unit) -> unit
-(** Install a process-local callback notified whenever candidate backpressure
-    or quota-window rest state is recorded or cleared. *)
+(** Install a process-local callback notified whenever candidate backpressure,
+    the last answer, quota-window rest state or a credential refusal is
+    recorded or cleared. *)
 
 val notify_rest_recorded : unit -> unit
 (** Invoke the currently installed rest observer, if any. *)

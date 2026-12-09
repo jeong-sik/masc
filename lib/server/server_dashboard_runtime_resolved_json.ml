@@ -228,8 +228,10 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
       ~candidate:rt.candidate_backpressure
   in
   let rate_limited, rate_limit_resets_at = runtime_rate_limit ~now observed in
-  (* The standing the Quotas now tab draws, decided by the proved function
-     over the same cell, window and refusal table the fields above read. *)
+  (* The standing the Quotas now tab draws, decided by the proved function.
+     It reads the cell, window and refusal table again, so a write between
+     the two reads can leave the fields above one observation behind it.
+     Those fields move out in a later layer of the RFC (A1). *)
   let standing, last_answered =
     Runtime_standing.runtime ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
       (Runtime_standing.read_scope ~now

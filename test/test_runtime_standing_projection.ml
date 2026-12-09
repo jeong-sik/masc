@@ -13,6 +13,10 @@ module Backpressure = Runtime_candidate_backpressure
    quota window and refusal table start empty for its scope. *)
 let runtime_id = "standing_claude.sonnet"
 
+(* A second runtime on the same account: an official client with no declared
+   home shares the process's CLI home, so both land in one quota scope. *)
+let sibling_id = "standing_claude.haiku"
+
 let runtime_toml =
   "[providers.standing_claude]\n\
    display-name = \"Standing fixture\"\n\
@@ -23,7 +27,13 @@ let runtime_toml =
    api-name = \"sonnet\"\n\
    max-context = 200000\n\
    \n\
+   [models.haiku]\n\
+   api-name = \"haiku\"\n\
+   max-context = 200000\n\
+   \n\
    [standing_claude.sonnet]\n\
+   \n\
+   [standing_claude.haiku]\n\
    \n\
    [runtime]\n\
    default = \"standing_claude.sonnet\"\n"
@@ -63,6 +73,11 @@ let row ~now =
   in
   Yojson.Safe.Util.(json |> member "runtimes" |> to_list)
   |> List.find (fun row -> Yojson.Safe.Util.(row |> member "id" |> to_string) = runtime_id)
+
+let runtime_of id =
+  match Runtime.get_runtime_by_id id with
+  | Some runtime -> runtime
+  | None -> failf "fixture runtime %s missing" id
 
 let account_standing () =
   let json =
@@ -113,9 +128,15 @@ let test_an_answer_verifies_and_is_kept () =
   let last = member "last_success" json in
   check (option (float 0.)) "the attempt's start" (Some 10.) (last |> member "started_at" |> to_number_option);
   check bool "when it answered" true (last |> member "at" |> to_number > 0.);
+  let compared () = Server_dashboard_runtime_resolved_json.standing ~now:0. ~config:(config ()) in
+  let before = compared () in
   check bool "the comparison leaves the answer's time out" true
-    (Server_dashboard_runtime_resolved_json.standing ~now:0. ~config:(config ())
-     |> member "default_runtime" |> member "last_success" = `Null)
+    (before |> member "default_runtime" |> member "last_success" = `Null);
+  check string "the comparison carries the standing" "verified"
+    (before |> member "default_runtime" |> member "standing" |> member "state" |> to_string);
+  Backpressure.note_candidate_success ~candidate ~started_at:20.;
+  check bool "a second answer changes nothing a broadcast compares" true
+    (Yojson.Safe.equal before (compared ()))
 
 let test_a_failed_attempt_blocks () =
   with_runtime @@ fun runtime _ ->
@@ -144,6 +165,18 @@ let test_a_stated_wait_defers_until_it_ends () =
     (row ~now:noted_at);
   check_standing "after the wait" "unverified" (row ~now:ends)
 
+(* The walk rests a path at least a second, but the cell drops a shorter
+   stated wait at its end and the walk calls the runtime again then. *)
+let test_a_wait_under_a_second_ends_with_the_providers_time () =
+  with_runtime @@ fun runtime _ ->
+  let candidate = runtime.Runtime_instance.candidate_backpressure in
+  Backpressure.note_rate_limit ~candidate ~retry_after:(Some 0.5);
+  let noted_at, _ = noted_rate_limit candidate in
+  let ends = noted_at +. 0.5 in
+  check_standing "inside the wait" ~cause:"rate" ~until:ends ~until_by:"provider" "deferred"
+    (row ~now:noted_at);
+  check_standing "at its end" "unverified" (row ~now:ends)
+
 let test_a_wait_without_a_hint_defers_until_the_floor () =
   with_runtime @@ fun runtime _ ->
   let candidate = runtime.Runtime_instance.candidate_backpressure in
@@ -170,6 +203,9 @@ let test_an_undated_refusal_blocks_the_account () =
   in
   check_standing "undated payment refusal" ~cause:"payment" ~until ~until_by:"masc"
     "blocked_account" (row ~now);
+  (* The account read takes the wall clock, which is before [until]. *)
+  check_standing "the account" ~cause:"payment" ~until ~until_by:"masc" "blocked_account"
+    (`Assoc [ "standing", account_standing () ]);
   check_standing "after the cap" "unverified" (row ~now:until)
 
 let test_a_dated_window_defers () =
@@ -188,6 +224,23 @@ let test_a_credential_refusal_blocks_the_account () =
   Runtime_credential_refusal.note_answered ~scope;
   check_standing "answered since" "unverified" (row ~now:10.)
 
+let test_the_account_takes_its_runtimes_in_order () =
+  with_runtime @@ fun runtime _ ->
+  let sibling = runtime_of sibling_id in
+  let account_state () =
+    Yojson.Safe.Util.(account_standing () |> member "state" |> to_string)
+  in
+  Backpressure.note_rate_limit ~candidate:sibling.Runtime_instance.candidate_backpressure
+    ~retry_after:(Some 60.);
+  check string "a deferred runtime and an unseen one" "deferred" (account_state ());
+  Backpressure.note_failed_attempt ~candidate:runtime.Runtime_instance.candidate_backpressure
+    ~failure:Backpressure.Provider_timeout
+    ~recorded_by:(Backpressure.keeper_recorder ~keeper_name:"alpha");
+  check string "blocked outranks deferred" "blocked" (account_state ());
+  Backpressure.note_candidate_success ~candidate:sibling.Runtime_instance.candidate_backpressure
+    ~started_at:Float.infinity;
+  check string "one verified runtime verifies the account" "verified" (account_state ())
+
 let () =
   run "runtime_standing_projection"
     [ ( "standing"
@@ -197,6 +250,8 @@ let () =
         ; test_case "a failed attempt blocks" `Quick test_a_failed_attempt_blocks
         ; test_case "a stated wait defers until it ends" `Quick
             test_a_stated_wait_defers_until_it_ends
+        ; test_case "a wait under a second ends with the provider's time" `Quick
+            test_a_wait_under_a_second_ends_with_the_providers_time
         ; test_case "a wait without a hint defers until the floor" `Quick
             test_a_wait_without_a_hint_defers_until_the_floor
         ; test_case "an undated refusal blocks the account" `Quick
@@ -204,5 +259,7 @@ let () =
         ; test_case "a dated window defers" `Quick test_a_dated_window_defers
         ; test_case "a credential refusal blocks the account" `Quick
             test_a_credential_refusal_blocks_the_account
+        ; test_case "the account takes its runtimes in order" `Quick
+            test_the_account_takes_its_runtimes_in_order
         ] )
     ]

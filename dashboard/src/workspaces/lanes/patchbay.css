@@ -137,6 +137,26 @@
   gap: 0;
 }
 
+/* The rack alone fills the window; Esc or the header button closes it. */
+.pb-root[data-fullscreen="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  padding: 12px 16px;
+  overflow: auto;
+  background: var(--pb-chassis-bg);
+}
+
+/* The overlay is a window-high flex column. A child that may shrink (the chassis clips its overflow) would be
+   squeezed to fit and cut the cards; the overlay scrolls instead. */
+.pb-root[data-fullscreen="true"] > * {
+  flex-shrink: 0;
+}
+
+.pb-fullscreen-btn {
+  margin-left: 6px;
+}
+
 .pb-spec-strip {
   display: inline-flex;
   align-items: center;

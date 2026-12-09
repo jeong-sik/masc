@@ -605,6 +605,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const [showToml, setShowToml] = useState(false)
 
   const [creatingGroup, setCreatingGroup] = useState(false)
+  // The rack alone fills the window (a CSS overlay, not the browser's Fullscreen API, so toasts stay visible).
+  const [fullscreen, setFullscreen] = useState(false)
   const [newGroupId, setNewGroupId] = useState('')
   const [newGroupName, setNewGroupName] = useState('')
   const [newGroupGoals, setNewGroupGoals] = useState('')
@@ -867,6 +869,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
         exitPresetPreview()
       } else if (activeWalkthroughId !== null) {
         exitWalkthrough()
+      } else if (fullscreen) {
+        setFullscreen(false)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -887,6 +891,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     exitPresetPreview,
     activeWalkthroughId,
     exitWalkthrough,
+    fullscreen,
   ])
 
   const activePreset = useMemo<PatchbayPreset | null>(
@@ -3754,6 +3759,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     <section
       className="pb-root"
       data-testid="patchbay-rack-root"
+      data-fullscreen=${fullscreen ? 'true' : 'false'}
       aria-label="패치베이"
       onClick=${() => {
         if (openPopover !== null) setOpenPopover(null)
@@ -4267,6 +4273,20 @@ export function PatchbayRack(props: PatchbayRackProps) {
               차단
             </span>
           </div>
+
+          <button
+            type="button"
+            className="pb-btn pb-btn--sm pb-btn--quiet pb-fullscreen-btn"
+            data-testid="pb-fullscreen-toggle"
+            aria-pressed=${fullscreen}
+            title=${fullscreen ? '랙 전체화면을 닫아요 (Esc)' : '랙만 화면 가득 보여요 (Esc 로 닫아요)'}
+            onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+              e.stopPropagation()
+              setFullscreen((on) => !on)
+            }}
+          >
+            ${fullscreen ? '전체화면 닫기' : '전체화면'}
+          </button>
         </div>
       </header>
 

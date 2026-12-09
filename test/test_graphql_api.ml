@@ -3971,6 +3971,71 @@ let test_patchbay_save_and_delete_patch_authority () =
     "admin deletes operator patch" "DeletePatchSuccess"
     (gql_string (gql_member "__typename" r_admin_del))
 
+(* #58023: the TOML is valid, but the existing patch file cannot be read (a
+   directory sits where <id>.toml should be). That is a storage failure, not
+   a fault in the caller's input, and a non-operator caller must not see the
+   host's config_root or workspace path in the answer. *)
+let test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
+    () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  Fs_compat.mkdir_p
+    (Filename.concat (Filename.concat config_root "patches") "io-probe.toml");
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let toml =
+    "[patch]\nname = \"IO Probe\"\ndescription = \"\"\n\
+     enabled = true\noperator_authority = false\n\n\
+     [[cables]]\nid = \"c1\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n"
+  in
+  let response =
+    exec_ok ~config ~caller:worker
+      ~variables_json:
+        (`Assoc [ ("id", `String "io-probe"); ("toml", `String toml) ])
+      {|mutation SavePatch($id: String!, $toml: String!) {
+          savePatch(id: $id, toml: $toml) {
+            __typename
+            ... on PatchValidationFailure { reason }
+            ... on PatchAuthorityDenied { reason }
+          }
+        }|}
+  in
+  let typename =
+    match gql_member "data" response with
+    | `Assoc _ as data -> (
+        match gql_member "savePatch" data with
+        | `Assoc _ as save -> gql_string_opt (gql_member "__typename" save)
+        | _ -> None)
+    | _ -> None
+  in
+  Alcotest.(check bool)
+    "an unreadable stored patch is not reported as PatchValidationFailure"
+    false
+    (Option.equal String.equal typename (Some "PatchValidationFailure"));
+  let body = Yojson.Safe.to_string response in
+  let contains needle =
+    let nlen = String.length needle and blen = String.length body in
+    let rec loop i =
+      i <= blen - nlen
+      && (String.equal (String.sub body i nlen) needle || loop (i + 1))
+    in
+    nlen > 0 && loop 0
+  in
+  let real p = try Unix.realpath p with Unix.Unix_error _ -> p in
+  List.iter
+    (fun (label, path) ->
+      Alcotest.(check bool)
+        (Printf.sprintf "worker answer omits host %s" label)
+        false (contains path))
+    [ ("config_root", config_root)
+    ; ("config_root realpath", real config_root)
+    ; ("base_path", base_path)
+    ; ("base_path realpath", real base_path)
+    ]
+
 let test_patchbay_available_addons_visibility_and_path_sanitization () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root =
@@ -5485,6 +5550,9 @@ let () =
             `Quick test_patchbay_save_and_delete_patch_authority
         ; test_case "savePatch createOnly refuses an id a file already holds"
             `Quick test_patchbay_save_create_only
+        ; test_case "savePatch storage failure is not validation and hides host paths"
+            `Quick
+            test_patchbay_save_patch_io_failure_is_not_validation_and_hides_host_paths
         ; test_case "Query.patchbay availableAddons visibility and path sanitization"
             `Quick test_patchbay_available_addons_visibility_and_path_sanitization
         ; test_case "cross-patch turnless cycle refusal and offline quarantine"

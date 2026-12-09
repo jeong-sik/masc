@@ -661,12 +661,6 @@ let carry_assoc_set entry name value =
       in
       `Assoc ((name, value) :: fields)
 
-let carry_assoc_remove entry name =
-  match json_assoc_opt entry with
-  | None -> entry
-  | Some fields ->
-      `Assoc (List.filter (fun (k, _) -> not (String.equal k name)) fields)
-
 let carry_refs_pointers entry =
   match json_assoc_opt entry with
   | None -> ""

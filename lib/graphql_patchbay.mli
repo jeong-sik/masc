@@ -51,7 +51,10 @@ val make_fields :
   authorize_read:
     ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
   authorize_patch_write:
-    ('ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result) ->
+    ('ctx ->
+    ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_sources.access,
+      string )
+    result) ->
   authorize_patch_delete:
     ('ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result) ->
   authorize_group_write:('ctx -> (Workspace_utils.config, string) result) ->
@@ -70,8 +73,10 @@ val make_fields :
     ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
       string )
     result) ->
-  authorize_draft:('ctx -> (Workspace_utils.config, string) result) ->
-  authorize_reseat:('ctx -> (Workspace_utils.config, string) result) ->
+  authorize_draft:
+    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
+  authorize_reseat:
+    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
   ('ctx, unit) Graphql.Schema.field list * ('ctx, unit) Graphql.Schema.field list
 (** Construct the [Query] fields ([patchbay], [patchbayDock],
     [patchbayDockTargets], [patchbayDraft], [patchbayReseat]) and the six

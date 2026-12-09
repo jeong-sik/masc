@@ -4,4 +4,6 @@
 (test
  (name test_patchbay_jack_rings)
  (modules test_patchbay_jack_rings)
+ (preprocess
+  (pps ppx_enumerate))
  (libraries alcotest masc.patchbay masc.patchbay_stage))

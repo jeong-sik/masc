@@ -4,21 +4,21 @@ type installed_addon = {
   run_id : string;
   installation_id : string;
   outputs : string list;
-  actions : string list;
+  acts : bool;
 }
 
 type source =
   | Observer
   | Engine
   | Addon_output of string
-  | Addon_action of string
+  | Addon_action
   | Addon_any
 
 let source ({ owner; port } : FC.out_jack) =
   match port with
   | FC.Out_stalled | FC.Out_utility_fire | FC.Out_switch_branch _ -> Engine
   | FC.Out_addon_output output_id -> Addon_output output_id
-  | FC.Out_addon_action_completed action_id -> Addon_action action_id
+  | FC.Out_addon_action_completed _ -> Addon_action
   | FC.Out_all -> (
       match owner with
       | FC.Mod_addon _ -> Addon_any
@@ -65,8 +65,8 @@ let declares ~installed (jack : FC.out_jack) wanted =
   | None -> false
   | Some addon -> wanted addon
 
-let can_ring ~installed ?utilities (jack : FC.out_jack) =
-  Result.is_ok (FC.validate_out_jack ?utilities jack)
+let can_ring ~installed ~utilities (jack : FC.out_jack) =
+  Result.is_ok (FC.validate_out_jack ~utilities jack)
   &&
   match source jack with
   | Observer -> Patchbay_producer.produces jack
@@ -74,9 +74,7 @@ let can_ring ~installed ?utilities (jack : FC.out_jack) =
   | Addon_output output_id ->
       declares ~installed jack (fun addon ->
           List.exists (String.equal output_id) addon.outputs)
-  | Addon_action action_id ->
-      declares ~installed jack (fun addon ->
-          List.exists (String.equal action_id) addon.actions)
+  | Addon_action -> declares ~installed jack (fun addon -> addon.acts)
   | Addon_any ->
       declares ~installed jack (fun addon ->
-          not (List.is_empty addon.outputs && List.is_empty addon.actions))
+          addon.acts || not (List.is_empty addon.outputs))

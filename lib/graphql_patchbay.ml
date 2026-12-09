@@ -793,15 +793,16 @@ let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
    the grammar the save path uses, so a module or port that grammar refuses is
    not offered. [produced] is [Patchbay_jack_rings.can_ring], the answer a
    cable from the same jack gives. [installed] holds the add-ons the server
-   runs; [utilities] the utilities of the patch the jack is in. *)
-let offered_out_jack_view ~installed ?utilities owner port =
+   runs that the reader may see; [utilities] the utilities of the patch the
+   jack is in, [[]] for a jack outside a patch. *)
+let offered_out_jack_view ~installed ~utilities owner port =
   let jack_val = { Patchbay_first_class.owner; port } in
-  match Patchbay_first_class.validate_out_jack ?utilities jack_val with
+  match Patchbay_first_class.validate_out_jack ~utilities jack_val with
   | Ok () ->
       Some
         {
           jack = Patchbay_first_class.out_jack_to_string jack_val;
-          produced = Patchbay_jack_rings.can_ring ~installed ?utilities jack_val;
+          produced = Patchbay_jack_rings.can_ring ~installed ~utilities jack_val;
         }
   | Error _ -> None
 
@@ -847,9 +848,11 @@ let static_out_ports =
   ]
 
 let offered_out_jacks_of_owner ~installed owner =
-  List.filter_map (offered_out_jack_view ~installed owner) static_out_ports
+  List.filter_map
+    (offered_out_jack_view ~installed ~utilities:[] owner)
+    static_out_ports
 
-let project_group ~installed ~base_path ~state ~member_names
+let project_group ~base_path ~state ~member_names
     (group : Keeper_group_config.t) : group_view =
   let members =
     member_names
@@ -874,7 +877,8 @@ let project_group ~installed ~base_path ~state ~member_names
     inbox_depth = List.length inbox_items;
     inbox_items;
     group_out_jacks =
-      offered_out_jacks_of_owner ~installed
+      (* A group's ports name no add-on, so no installation decides them. *)
+      offered_out_jacks_of_owner ~installed:[]
         (Patchbay_first_class.Mod_group group.id);
   }
 
@@ -1225,7 +1229,7 @@ let load_available_tools ~installed : tool_port_view list =
     (fun tool_name ->
       let owner = Patchbay_first_class.Mod_tool tool_name in
       match
-        List.filter_map (offered_out_jack_view ~installed owner)
+        List.filter_map (offered_out_jack_view ~installed ~utilities:[] owner)
           [
             Patchbay_first_class.Out_tool_called;
             Patchbay_first_class.Out_tool_succeeded;
@@ -1266,27 +1270,34 @@ let declared_actions (decl : Lane_addon_config.declaration) =
   |> List.filter (fun s -> not (String.equal (String.trim s) ""))
   |> List.sort_uniq String.compare
 
-(* The add-ons the server runs: an enabled declaration, whoever reads. A
-   disabled one has no worker and refuses its actions, so its jacks do not
-   ring. The list is not narrowed to the reader's view, so a jack gives the
-   same answer in every query; a cable already names the add-on it reads
-   from. *)
-let installed_addons declarations : Patchbay_jack_rings.installed_addon list =
-  List.filter_map
-    (fun (decl : Lane_addon_config.declaration) ->
-      if decl.enabled then
-        Some
-          {
-            Patchbay_jack_rings.run_id = decl.run_id;
-            installation_id = decl.id;
-            outputs = declared_outputs decl;
-            actions = declared_actions decl;
-          }
-      else None)
-    declarations
+(* The add-ons the server runs that the reader may see: an enabled
+   declaration the reader's access lets it read. A disabled one has no worker
+   and refuses its actions, so its jacks do not ring. Narrowing to the reader
+   keeps a draft from asking whether an add-on it cannot see is installed.
+   [outputs] are those whose commits the runtime announces, the package's
+   outputs and not its exact outputs ([Lane_addon_runtime]
+   [notify_observation_committed]); [acts] is whether the package names an
+   action tool, without which every act is refused. *)
+let installed_addons ~(access : Lane_addon_sources.access) declarations :
+    Patchbay_jack_rings.installed_addon list =
+  declarations
+  |> Lane_addon_runtime.filter_visible_declarations ~access
+  |> List.filter_map (fun (decl : Lane_addon_config.declaration) ->
+         if decl.enabled then
+           Some
+             {
+               Patchbay_jack_rings.run_id = decl.run_id;
+               installation_id = decl.id;
+               outputs =
+                 List.map fst decl.package.outputs
+                 |> List.filter (fun s -> not (String.equal (String.trim s) ""))
+                 |> List.sort_uniq String.compare;
+               acts = Option.is_some decl.package.action_tool;
+             }
+         else None)
 
-let installed_addons_of_config (config : Workspace_utils.config) =
-  installed_addons
+let installed_addons_of_config ~access (config : Workspace_utils.config) =
+  installed_addons ~access
     (load_addon_declarations ~base_path:config.base_path
        ~config_root:(config_root_of config))
 
@@ -1309,7 +1320,8 @@ let addon_port_views ~installed ~(access : Lane_addon_sources.access)
                   actions)
          in
          let addon_out_jacks =
-           List.filter_map (offered_out_jack_view ~installed owner)
+           List.filter_map
+             (offered_out_jack_view ~installed ~utilities:[] owner)
              (List.map
                 (fun output_id -> Patchbay_first_class.Out_addon_output output_id)
                 outputs
@@ -1619,7 +1631,7 @@ let load_snapshot ~(config : Workspace_utils.config)
   let base_path = config.base_path in
   let config_root = config_root_of config in
   let addon_declarations = load_addon_declarations ~base_path ~config_root in
-  let installed = installed_addons addon_declarations in
+  let installed = installed_addons ~access addon_declarations in
   let state, state_load = load_engine_state ~config_root in
   let goal_producer = Patchbay_goal_producer.stopped ~config in
   let state_index = index_engine_state state in
@@ -1730,7 +1742,7 @@ let load_snapshot ~(config : Workspace_utils.config)
         let member_names =
           Option.value ~default:[] (StringMap.find_opt gid_str members_by_group)
         in
-        project_group ~installed ~base_path ~state ~member_names group)
+        project_group ~base_path ~state ~member_names group)
       valid_groups
   in
   let unresolved_keepers =
@@ -2092,8 +2104,8 @@ let toml_declares_operator_cable toml =
    write takes: the id may have been taken since the editor last listed the
    patches, and a file that does not parse is not in that list at all. *)
 let save_patch ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) ~create_only ~id ~toml :
-    save_patch_outcome =
+    ~(caller : Patchbay_toml.caller) ~(access : Lane_addon_sources.access)
+    ~create_only ~id ~toml : save_patch_outcome =
   let config_root = config_root_of config in
   match Patchbay_toml.validate_patch_id id with
   | Error reason -> Save_patch_validation_failure reason
@@ -2205,7 +2217,7 @@ let save_patch ~(config : Workspace_utils.config)
               in
               let view =
                 project_patch
-                  ~installed:(installed_addons_of_config config)
+                  ~installed:(installed_addons_of_config ~access config)
                   ~all_patches ~state ~state_index normalized
               in
               Save_patch_ok view))
@@ -2214,12 +2226,11 @@ let save_patch ~(config : Workspace_utils.config)
    suggestions. Fusion presets, sub-boards and schedules are not listed yet:
    their questions take a typed id. *)
 let dock_catalog ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) : Patchbay_dock.catalog =
+    ~(access : Lane_addon_sources.access) ~addon_declarations ~installed :
+    Patchbay_dock.catalog =
   let base_path = config.base_path in
   let config_root = config_root_of config in
   let group_scan = Keeper_group_config.scan_dir ~config_root in
-  let addon_declarations = load_addon_declarations ~base_path ~config_root in
-  let installed = installed_addons addon_declarations in
   {
     addons =
       List.map
@@ -2259,6 +2270,7 @@ type dock_ground = {
   dock_others : Patchbay_toml.patch_doc list;
   dock_is_admin : bool;
   dock_catalog : Patchbay_dock.catalog;
+  dock_installed : Patchbay_jack_rings.installed_addon list;
 }
 
 (* The editor's unsaved document as a patch, and the stored patches other
@@ -2286,6 +2298,11 @@ let dock_ground ~(config : Workspace_utils.config)
     (draft : Graphql_patchbay_dock.draft) : (dock_ground, string) result =
   Result.map
     (fun (dock_draft, dock_others) ->
+      let addon_declarations =
+        load_addon_declarations ~base_path:config.base_path
+          ~config_root:(config_root_of config)
+      in
+      let dock_installed = installed_addons ~access addon_declarations in
       {
         dock_draft;
         dock_others;
@@ -2293,20 +2310,24 @@ let dock_ground ~(config : Workspace_utils.config)
           (match caller with
            | Patchbay_toml.Operator -> true
            | Patchbay_toml.Keeper _ -> false);
-        dock_catalog = dock_catalog ~config ~access;
+        dock_catalog =
+          dock_catalog ~config ~access ~addon_declarations
+            ~installed:dock_installed;
+        dock_installed;
       })
     (draft_among_stored ~config_root:(config_root_of config) draft)
 
 (* The draft as the screen draws a patch: its cards on their stages and its
    cables routed between them. Nothing is stored. *)
 let view_draft ~(config : Workspace_utils.config)
-    (draft : Graphql_patchbay_dock.draft) : (patch_view, string) result =
+    ~(access : Lane_addon_sources.access) (draft : Graphql_patchbay_dock.draft)
+    : (patch_view, string) result =
   let config_root = config_root_of config in
   Result.map
     (fun (doc, others) ->
       let state, _ = load_engine_state ~config_root in
       project_patch
-        ~installed:(installed_addons_of_config config)
+        ~installed:(installed_addons_of_config ~access config)
         ~all_patches:(doc :: others) ~state
         ~state_index:(index_engine_state state) doc)
     (draft_among_stored ~config_root draft)
@@ -2314,7 +2335,8 @@ let view_draft ~(config : Workspace_utils.config)
 (* The draft with [occupant] in the seat [seat] names, drawn like
    {!view_draft} draws a draft. Both are module addresses. Nothing is
    stored. *)
-let reseat_draft ~(config : Workspace_utils.config) ~seat ~occupant
+let reseat_draft ~(config : Workspace_utils.config)
+    ~(access : Lane_addon_sources.access) ~seat ~occupant
     (draft : Graphql_patchbay_dock.draft) : (patch_view, string) result =
   let ( let* ) = Result.bind in
   let config_root = config_root_of config in
@@ -2328,7 +2350,7 @@ let reseat_draft ~(config : Workspace_utils.config) ~seat ~occupant
   let state, _ = load_engine_state ~config_root in
   Ok
     (project_patch
-       ~installed:(installed_addons_of_config config)
+       ~installed:(installed_addons_of_config ~access config)
        ~all_patches:(reseated :: others) ~state
        ~state_index:(index_engine_state state) reseated)
 
@@ -2362,8 +2384,7 @@ let dock_patch ~(config : Workspace_utils.config)
           Graphql_patchbay_dock.Docked
             {
               patch =
-                project_patch
-                  ~installed:(installed_addons_of_config config)
+                project_patch ~installed:ground.dock_installed
                   ~all_patches:(doc :: ground.dock_others)
                   ~state ~state_index doc;
               focus;
@@ -2535,9 +2556,7 @@ let save_keeper_group ~(config : Workspace_utils.config) ~id ~name ~description
                 keeper_references_for_group ~exact_slug:true ~base_path valid_id
               in
               Save_group_ok
-                (project_group
-                   ~installed:(installed_addons_of_config config)
-                   ~base_path ~state ~member_names normalized)))
+                (project_group ~base_path ~state ~member_names normalized)))
 
 let delete_keeper_group ~(config : Workspace_utils.config) ~id :
     delete_group_outcome =
@@ -2678,7 +2697,10 @@ let make_fields (type ctx)
     ~(authorize_read :
        ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
     ~(authorize_patch_write :
-       ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result)
+       ctx ->
+       ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_sources.access,
+         string )
+       result)
     ~(authorize_patch_delete :
        ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result)
     ~(authorize_group_write : ctx -> (Workspace_utils.config, string) result)
@@ -2697,8 +2719,11 @@ let make_fields (type ctx)
        ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
          string )
        result)
-    ~(authorize_draft : ctx -> (Workspace_utils.config, string) result)
-    ~(authorize_reseat : ctx -> (Workspace_utils.config, string) result) :
+    ~(authorize_draft :
+       ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
+    ~(authorize_reseat :
+       ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
+    :
     (ctx, unit) Schema.field list * (ctx, unit) Schema.field list =
   let member_status_typ =
     Schema.enum "PatchbayMemberStatus"
@@ -3900,10 +3925,10 @@ let make_fields (type ctx)
       ~resolve:(fun info () patch_id toml ->
         match authorize_draft info.ctx with
         | Error msg -> Error msg
-        | Ok config ->
+        | Ok (config, access) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   match view_draft ~config { patch_id; toml } with
+                   match view_draft ~config ~access { patch_id; toml } with
                    | Ok patch -> draft_as_view patch
                    | Error reason -> draft_as_validation_failure reason)))
   in
@@ -3925,11 +3950,12 @@ let make_fields (type ctx)
       ~resolve:(fun info () patch_id toml seat occupant ->
         match authorize_reseat info.ctx with
         | Error msg -> Error msg
-        | Ok config ->
+        | Ok (config, access) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                    match
-                     reseat_draft ~config ~seat ~occupant { patch_id; toml }
+                     reseat_draft ~config ~access ~seat ~occupant
+                       { patch_id; toml }
                    with
                    | Ok patch -> draft_as_view patch
                    | Error reason -> draft_as_validation_failure reason)))
@@ -3952,11 +3978,12 @@ let make_fields (type ctx)
         ~resolve:(fun info () id toml create_only ->
           match authorize_patch_write info.ctx with
           | Error msg -> Error msg
-          | Ok (config, caller) ->
+          | Ok (config, caller, access) ->
               let create_only = Option.value create_only ~default:false in
               let outcome =
                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                  (fun () -> save_patch ~config ~caller ~create_only ~id ~toml)
+                  (fun () ->
+                    save_patch ~config ~caller ~access ~create_only ~id ~toml)
               in
               Ok
                 (match outcome with

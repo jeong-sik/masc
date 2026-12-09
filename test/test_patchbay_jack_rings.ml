@@ -20,17 +20,14 @@ let slug raw =
 let jack owner port : FC.out_jack = { owner; port }
 let addon installation_id = FC.Mod_addon { run_id = "r"; installation_id }
 
-(* The add-ons the server runs here. [reports] declares one output and one
-   action; [empty] declares neither. [missing] is not among them. *)
+(* The add-ons the server runs here. [reports] announces one output and
+   takes actions; [quiet] announces one output and takes none; [empty] does
+   neither. [missing] is not among them. *)
 let installed : R.installed_addon list =
   [
-    {
-      run_id = "r";
-      installation_id = "reports";
-      outputs = [ "rows" ];
-      actions = [ "compose" ];
-    };
-    { run_id = "r"; installation_id = "empty"; outputs = []; actions = [] };
+    { run_id = "r"; installation_id = "reports"; outputs = [ "rows" ]; acts = true };
+    { run_id = "r"; installation_id = "quiet"; outputs = [ "rows" ]; acts = false };
+    { run_id = "r"; installation_id = "empty"; outputs = []; acts = false };
   ]
 
 (* The utilities of the patch the utility jacks below are in. *)
@@ -57,8 +54,9 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
   | FC.Out_all ->
       [
         observer "out.all of domain:tasks" FC.Mod_tasks FC.Out_all;
-        ("out.all of an add-on that declares an output", jack (addon "reports") FC.Out_all, Rings);
-        ("out.all of an add-on that declares nothing", jack (addon "empty") FC.Out_all, Silent);
+        ("out.all of an add-on that announces and acts", jack (addon "reports") FC.Out_all, Rings);
+        ("out.all of an add-on that only announces", jack (addon "quiet") FC.Out_all, Rings);
+        ("out.all of an add-on that does neither", jack (addon "empty") FC.Out_all, Silent);
         ("out.all of an add-on the server does not run", jack (addon "missing") FC.Out_all, Silent);
       ]
   | FC.Out_turn_closed ->
@@ -138,15 +136,16 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
       ]
   | FC.Out_addon_output _ ->
       [
-        ("an output the add-on declares", jack (addon "reports") (FC.Out_addon_output "rows"), Rings);
-        ("an output the add-on does not declare", jack (addon "reports") (FC.Out_addon_output "other"), Silent);
+        ("an output the add-on announces", jack (addon "reports") (FC.Out_addon_output "rows"), Rings);
+        ("an output the add-on does not announce", jack (addon "reports") (FC.Out_addon_output "other"), Silent);
         ("an output of an add-on the server does not run", jack (addon "missing") (FC.Out_addon_output "rows"), Silent);
       ]
   | FC.Out_addon_action_completed _ ->
       [
-        ("an action the add-on declares", jack (addon "reports") (FC.Out_addon_action_completed "compose"), Rings);
-        ("an action the add-on does not declare", jack (addon "reports") (FC.Out_addon_action_completed "other"), Silent);
-        ("an action of an add-on the server does not run", jack (addon "missing") (FC.Out_addon_action_completed "compose"), Silent);
+        (* The id is the one an in.act cable sends, not a tool name. *)
+        ("an action of an add-on that acts", jack (addon "reports") (FC.Out_addon_action_completed "publish_card"), Rings);
+        ("an action of an add-on that takes none", jack (addon "quiet") (FC.Out_addon_action_completed "publish_card"), Silent);
+        ("an action of an add-on the server does not run", jack (addon "missing") (FC.Out_addon_action_completed "publish_card"), Silent);
       ]
   | FC.Out_tool_called -> [ observer "tool called" (FC.Mod_tool "t") FC.Out_tool_called ]
   | FC.Out_tool_succeeded ->
@@ -166,98 +165,141 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
         ("a branch the Switch does not declare", jack (FC.Mod_utility (slug "route")) (FC.Out_switch_branch "cold"), Silent);
       ]
 
-(* A new port stops this match from compiling. Give it the next rank, rows in
-   [rows_of_port], a sample in [ports], and count it in [port_count]. *)
-let port_rank : FC.out_port -> int = function
-  | FC.Out_all -> 0
-  | FC.Out_turn_closed -> 1
-  | FC.Out_task_submitted -> 2
-  | FC.Out_task_claimed -> 3
-  | FC.Out_task_started -> 4
-  | FC.Out_task_done -> 5
-  | FC.Out_task_cancelled -> 6
-  | FC.Out_verdict_approved -> 7
-  | FC.Out_verdict_rejected -> 8
-  | FC.Out_artifact_published -> 9
-  | FC.Out_group_all_idle -> 10
-  | FC.Out_stalled -> 11
-  | FC.Out_goal_phase_changed -> 12
-  | FC.Out_goal_verifying -> 13
-  | FC.Out_goal_awaiting_confirmation -> 14
-  | FC.Out_goal_completed -> 15
-  | FC.Out_goal_blocked -> 16
-  | FC.Out_goal_paused -> 17
-  | FC.Out_goal_dropped -> 18
-  | FC.Out_goal_criterion_reviewed -> 19
-  | FC.Out_fusion_settled -> 20
-  | FC.Out_fusion_degraded -> 21
-  | FC.Out_board_post_published -> 22
-  | FC.Out_board_comment_published -> 23
-  | FC.Out_board_upvoted -> 24
-  | FC.Out_schedule_tick -> 25
-  | FC.Out_schedule_completed -> 26
-  | FC.Out_schedule_failed -> 27
-  | FC.Out_connector_message_received -> 28
-  | FC.Out_connector_mention_received -> 29
-  | FC.Out_addon_output _ -> 30
-  | FC.Out_addon_action_completed _ -> 31
-  | FC.Out_tool_called -> 32
-  | FC.Out_tool_succeeded -> 33
-  | FC.Out_tool_failed -> 34
-  | FC.Out_candle_payout_recorded -> 35
-  | FC.Out_utility_fire -> 36
-  | FC.Out_switch_branch _ -> 37
+(* One constructor per out port, without its argument. A new port stops
+   [kind_of_port] from compiling until it has a kind, then [sample_of_kind]
+   until the kind has a sample; [all_of_kind] then lists it, so [ports]
+   cannot leave it out. *)
+type kind =
+  | K_all
+  | K_turn_closed
+  | K_task_submitted
+  | K_task_claimed
+  | K_task_started
+  | K_task_done
+  | K_task_cancelled
+  | K_verdict_approved
+  | K_verdict_rejected
+  | K_artifact_published
+  | K_group_all_idle
+  | K_stalled
+  | K_goal_phase_changed
+  | K_goal_verifying
+  | K_goal_awaiting_confirmation
+  | K_goal_completed
+  | K_goal_blocked
+  | K_goal_paused
+  | K_goal_dropped
+  | K_goal_criterion_reviewed
+  | K_fusion_settled
+  | K_fusion_degraded
+  | K_board_post_published
+  | K_board_comment_published
+  | K_board_upvoted
+  | K_schedule_tick
+  | K_schedule_completed
+  | K_schedule_failed
+  | K_connector_message_received
+  | K_connector_mention_received
+  | K_addon_output
+  | K_addon_action_completed
+  | K_tool_called
+  | K_tool_succeeded
+  | K_tool_failed
+  | K_candle_payout_recorded
+  | K_utility_fire
+  | K_switch_branch
+[@@deriving enumerate]
 
-let port_count = 38
+let kind_of_port : FC.out_port -> kind = function
+  | FC.Out_all -> K_all
+  | FC.Out_turn_closed -> K_turn_closed
+  | FC.Out_task_submitted -> K_task_submitted
+  | FC.Out_task_claimed -> K_task_claimed
+  | FC.Out_task_started -> K_task_started
+  | FC.Out_task_done -> K_task_done
+  | FC.Out_task_cancelled -> K_task_cancelled
+  | FC.Out_verdict_approved -> K_verdict_approved
+  | FC.Out_verdict_rejected -> K_verdict_rejected
+  | FC.Out_artifact_published -> K_artifact_published
+  | FC.Out_group_all_idle -> K_group_all_idle
+  | FC.Out_stalled -> K_stalled
+  | FC.Out_goal_phase_changed -> K_goal_phase_changed
+  | FC.Out_goal_verifying -> K_goal_verifying
+  | FC.Out_goal_awaiting_confirmation -> K_goal_awaiting_confirmation
+  | FC.Out_goal_completed -> K_goal_completed
+  | FC.Out_goal_blocked -> K_goal_blocked
+  | FC.Out_goal_paused -> K_goal_paused
+  | FC.Out_goal_dropped -> K_goal_dropped
+  | FC.Out_goal_criterion_reviewed -> K_goal_criterion_reviewed
+  | FC.Out_fusion_settled -> K_fusion_settled
+  | FC.Out_fusion_degraded -> K_fusion_degraded
+  | FC.Out_board_post_published -> K_board_post_published
+  | FC.Out_board_comment_published -> K_board_comment_published
+  | FC.Out_board_upvoted -> K_board_upvoted
+  | FC.Out_schedule_tick -> K_schedule_tick
+  | FC.Out_schedule_completed -> K_schedule_completed
+  | FC.Out_schedule_failed -> K_schedule_failed
+  | FC.Out_connector_message_received -> K_connector_message_received
+  | FC.Out_connector_mention_received -> K_connector_mention_received
+  | FC.Out_addon_output _ -> K_addon_output
+  | FC.Out_addon_action_completed _ -> K_addon_action_completed
+  | FC.Out_tool_called -> K_tool_called
+  | FC.Out_tool_succeeded -> K_tool_succeeded
+  | FC.Out_tool_failed -> K_tool_failed
+  | FC.Out_candle_payout_recorded -> K_candle_payout_recorded
+  | FC.Out_utility_fire -> K_utility_fire
+  | FC.Out_switch_branch _ -> K_switch_branch
 
-let ports =
-  FC.
-    [
-      Out_all;
-      Out_turn_closed;
-      Out_task_submitted;
-      Out_task_claimed;
-      Out_task_started;
-      Out_task_done;
-      Out_task_cancelled;
-      Out_verdict_approved;
-      Out_verdict_rejected;
-      Out_artifact_published;
-      Out_group_all_idle;
-      Out_stalled;
-      Out_goal_phase_changed;
-      Out_goal_verifying;
-      Out_goal_awaiting_confirmation;
-      Out_goal_completed;
-      Out_goal_blocked;
-      Out_goal_paused;
-      Out_goal_dropped;
-      Out_goal_criterion_reviewed;
-      Out_fusion_settled;
-      Out_fusion_degraded;
-      Out_board_post_published;
-      Out_board_comment_published;
-      Out_board_upvoted;
-      Out_schedule_tick;
-      Out_schedule_completed;
-      Out_schedule_failed;
-      Out_connector_message_received;
-      Out_connector_mention_received;
-      Out_addon_output "rows";
-      Out_addon_action_completed "compose";
-      Out_tool_called;
-      Out_tool_succeeded;
-      Out_tool_failed;
-      Out_candle_payout_recorded;
-      Out_utility_fire;
-      Out_switch_branch "hot";
-    ]
+let sample_of_kind : kind -> FC.out_port = function
+  | K_all -> FC.Out_all
+  | K_turn_closed -> FC.Out_turn_closed
+  | K_task_submitted -> FC.Out_task_submitted
+  | K_task_claimed -> FC.Out_task_claimed
+  | K_task_started -> FC.Out_task_started
+  | K_task_done -> FC.Out_task_done
+  | K_task_cancelled -> FC.Out_task_cancelled
+  | K_verdict_approved -> FC.Out_verdict_approved
+  | K_verdict_rejected -> FC.Out_verdict_rejected
+  | K_artifact_published -> FC.Out_artifact_published
+  | K_group_all_idle -> FC.Out_group_all_idle
+  | K_stalled -> FC.Out_stalled
+  | K_goal_phase_changed -> FC.Out_goal_phase_changed
+  | K_goal_verifying -> FC.Out_goal_verifying
+  | K_goal_awaiting_confirmation -> FC.Out_goal_awaiting_confirmation
+  | K_goal_completed -> FC.Out_goal_completed
+  | K_goal_blocked -> FC.Out_goal_blocked
+  | K_goal_paused -> FC.Out_goal_paused
+  | K_goal_dropped -> FC.Out_goal_dropped
+  | K_goal_criterion_reviewed -> FC.Out_goal_criterion_reviewed
+  | K_fusion_settled -> FC.Out_fusion_settled
+  | K_fusion_degraded -> FC.Out_fusion_degraded
+  | K_board_post_published -> FC.Out_board_post_published
+  | K_board_comment_published -> FC.Out_board_comment_published
+  | K_board_upvoted -> FC.Out_board_upvoted
+  | K_schedule_tick -> FC.Out_schedule_tick
+  | K_schedule_completed -> FC.Out_schedule_completed
+  | K_schedule_failed -> FC.Out_schedule_failed
+  | K_connector_message_received -> FC.Out_connector_message_received
+  | K_connector_mention_received -> FC.Out_connector_mention_received
+  | K_addon_output -> FC.Out_addon_output "rows"
+  | K_addon_action_completed -> FC.Out_addon_action_completed "publish_card"
+  | K_tool_called -> FC.Out_tool_called
+  | K_tool_succeeded -> FC.Out_tool_succeeded
+  | K_tool_failed -> FC.Out_tool_failed
+  | K_candle_payout_recorded -> FC.Out_candle_payout_recorded
+  | K_utility_fire -> FC.Out_utility_fire
+  | K_switch_branch -> FC.Out_switch_branch "hot"
 
-let test_every_port_has_rows () =
-  Alcotest.(check (list int))
-    "one rank per port, each sampled"
-    (List.init port_count Fun.id)
-    (List.sort_uniq Int.compare (List.map port_rank ports))
+let ports = List.map sample_of_kind all_of_kind
+
+let test_every_kind_has_its_sample () =
+  List.iter
+    (fun kind ->
+      Alcotest.(check bool)
+        (FC.out_port_to_string (sample_of_kind kind) ^ " samples its own kind")
+        true
+        (kind_of_port (sample_of_kind kind) = kind))
+    all_of_kind
 
 let test_each_row_answers () =
   List.iter
@@ -449,7 +491,8 @@ let () =
     [
       ( "can_ring",
         [
-          Alcotest.test_case "every port has rows" `Quick test_every_port_has_rows;
+          Alcotest.test_case "every kind of port has its sample" `Quick
+            test_every_kind_has_its_sample;
           Alcotest.test_case "each row answers" `Quick test_each_row_answers;
           Alcotest.test_case "every jack the engine rings can ring" `Quick
             test_every_jack_the_engine_rings_can_ring;

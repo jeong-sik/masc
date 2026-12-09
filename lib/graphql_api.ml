@@ -6973,7 +6973,10 @@ let patchbay_query_fields, patchbay_mutation_fields =
         (authorize_entry ctx ~parent:"Query" ~field:"patchbay"))
     ~authorize_patch_write:(fun ctx ->
       Result.map
-        (fun live -> (live.workspace_config, patchbay_caller_of_live live))
+        (fun live ->
+          ( live.workspace_config,
+            patchbay_caller_of_live live,
+            patchbay_read_access_of_live live ))
         (authorize_entry ctx ~parent:"Mutation" ~field:"savePatch"))
     ~authorize_patch_delete:(fun ctx ->
       Result.map
@@ -7011,11 +7014,11 @@ let patchbay_query_fields, patchbay_mutation_fields =
         (authorize_entry ctx ~parent:"Query" ~field:"patchbayDockTargets"))
     ~authorize_draft:(fun ctx ->
       Result.map
-        (fun live -> live.workspace_config)
+        (fun live -> (live.workspace_config, patchbay_read_access_of_live live))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbayDraft"))
     ~authorize_reseat:(fun ctx ->
       Result.map
-        (fun live -> live.workspace_config)
+        (fun live -> (live.workspace_config, patchbay_read_access_of_live live))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbayReseat"))
 
 let with_lane_cover_generator_for_test ~is_available ~generate f =

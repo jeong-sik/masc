@@ -396,7 +396,9 @@ modules = ["keeper:na"]
   - 두 값은 `Patchbay_jack_rings.can_ring` 하나가 정한다. 잭이 울리는 길은 셋이다.
     - 관찰자가 그 잭이 듣는 사건을 낸다(`produces`).
     - 엔진이 스스로 낸다. Keeper·그룹의 `out.stalled` 가 듣는 막힘 알림, Join·Gate 의 `out.fire`, Switch 의 `out.branch:<name>` 이다.
-    - 서버가 돌리는 Add-on 이 그 출력이나 동작을 선언한다. 선언이 있고 켜져 있어야 한다. 설치 정보는 부르는 쪽이 인자로 넘긴다.
+    - 서버가 돌리는 Add-on 이 그 출력의 커밋을 알리거나 동작을 받는다. 선언이 있고 켜져 있어야 하고, 읽는 사람이 그 Add-on 을 볼 수 있어야 한다. 설치 정보는 부르는 쪽이 인자로 넘긴다.
+      - 런타임은 패키지의 출력(`outputs`)만 알리고 exact output 은 알리지 않는다.
+      - 동작 완료의 id 는 `in.act` 케이블이 보낸 값이다. 그래서 동작 도구(`action_tool`)가 있는 Add-on 이면 어느 id 든 울릴 수 있다.
   - 패치의 utility 마다 `outJacks` 를 내린다. utility 잭은 그 패치가 선언한 utility 와 Switch 갈래만 울린다.
 
 ### 7.3 Goal 잭과 Goal 원장 생산자

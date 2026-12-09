@@ -1,5 +1,0 @@
-### Fixed
-
-- Patchbay refuses filter and gate values that no event can match: a `tool:` filter takes only a name the `tool:<name>` address takes, and a goal id in a `goal:` filter or a `goal_phase:` gate follows the Goal store's rule, so a padded id is refused. Such a patch was saved before and never fired. This is a hard cut on stored patches: a patch file that still holds such a value fails to load, and the next scan quarantines the whole patch as `invalid_schema`, so its other cables stop too. Only the Operator can overwrite an unreadable patch; fix or remove the value in the file. No converter reads the old values (#PR).
-- A gate expression is read in one left-to-right pass, so its parse time grows with its length at any nesting depth. Before, every nesting level copied the inner text, and a 500 KB gate took about 25 GB of allocation and 5.7 s on each save and scan (#PR).
-- Saving an enabled patch checks cross-patch cycles against every enabled patch on disk, quarantined ones included, and refuses only a cycle through the saved patch. Before, a patch that closed a cycle with a quarantined peer was saved and quarantined on the next scan (#PR).

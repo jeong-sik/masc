@@ -21,8 +21,8 @@ val prepare :
   t
 (** Eagerly render the admitted operation source and common Goal, Task, Skills
     and Lane context once. The original
-    conversation, approval observation, worktree, telemetry and instructions
-    are retained with it. Memory and wiki observations are captured, while their
+    conversation, approval observation, worktree, telemetry, instructions and
+    patchbay carry block are retained with it. Memory and wiki observations are captured, while their
     retrieval routes remain request-specific. A new turn, changed observation or
     changed common prompt fragment needs a new preparation. No global cache or
     effect result is shared. *)
@@ -42,5 +42,6 @@ val project_partition :
     assembly can place each: the Goal snapshot in the System through tools, the
     source in an official client's System or Agent Core's first end context, each
     Goal's latest review, measurement and held-Task link to
-    [Goal_observations], and the Goals in [Verifying] to
-    [Goals_awaiting_proof]. *)
+    [Goal_observations], the Goals in [Verifying] to
+    [Goals_awaiting_proof], and the patchbay carry block to [Patchbay_carry],
+    which follows the direct turn's text and is sent on every resume. *)

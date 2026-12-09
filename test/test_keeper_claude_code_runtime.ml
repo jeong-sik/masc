@@ -294,6 +294,7 @@ let with_fixture_sequence
     ?second_system_marker
     ?first_prompt_marker
     ?second_prompt_marker
+    ?second_argv_marker
     ?second_before_initialize_response
     ?third_system_marker
     ?third_argv_marker
@@ -306,6 +307,7 @@ let with_fixture_sequence
     fixture_script
       ?system_marker:second_system_marker
       ?prompt_marker:second_prompt_marker
+      ?argv_marker:second_argv_marker
       ?before_initialize_response:second_before_initialize_response
       second_lines
   in
@@ -1285,6 +1287,270 @@ let test_checkpointless_reads_cross_unified_owner_cycles () =
          (fun () ->
             with_fixture_sequence first_lines second_lines (fun cli_path ->
               run_unified_autonomous_read_cycles ~base_path ~cli_path)))
+;;
+
+(* An autonomous turn on an official client sends what its projection renders,
+   not the plain dynamic context. A pending patchbay carry receipt must reach
+   the CLI with the turn's first request, and the completed turn consumes it
+   (stages RFC §7.7). The receipts are the document [Patchbay_runtime] writes
+   when a [wake = "carry"] cable fires. *)
+let carry_receipt ~event_id =
+  `Assoc
+    [ "cable_id", `String "c-carry"
+    ; "event_id", `String event_id
+    ; "source", `String "domain:tasks"
+    ; "subject_key", `String "task-42"
+    ; "fact", `String "task_submitted"
+    ; "revision_digest", `String "task:7:task-42@5:rev-1"
+    ; ( "refs"
+      , `List
+          [ `Assoc
+              [ "kind", `String "task"
+              ; "id", `String "task-42"
+              ; "revision_digest", `String "rev-1"
+              ]
+          ] )
+    ; "actor", `String "submitter"
+    ; "recorded_at", `Float 1_700_000_100.0
+    ]
+;;
+
+(* What the Keeper reads for [carry_receipt]: a heading, then a sentence
+   that names the task, what happened to it and who did it. *)
+let carry_heading = "--- Since your last turn ---"
+
+let carry_task_line = "- Task task-42 was submitted for verification by submitter."
+
+let config_root_of config =
+  Config_dir_resolver.config_root_path_for_base_path ~base_path:config.Workspace.base_path
+;;
+
+let carry_path ~config ~keeper_name =
+  match
+    Patchbay_runtime.carry_file_path ~config_root:(config_root_of config) ~keeper_name
+  with
+  | Ok path -> path
+  | Error detail -> fail detail
+;;
+
+let save_carry_receipts ~config ~keeper_name receipts =
+  let path = carry_path ~config ~keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Fs_compat.save_file path
+    (Yojson.Safe.to_string
+       (`Assoc
+         [ "version", `Int 1
+         ; "keeper_name", `String keeper_name
+         ; "items", `List receipts
+         ]))
+;;
+
+let carry_receipts ~config ~keeper_name =
+  Yojson.Safe.Util.(
+    Yojson.Safe.from_string (Fs_compat.load_file (carry_path ~config ~keeper_name))
+    |> member "items"
+    |> to_list)
+;;
+
+let carry_consumed receipt = Yojson.Safe.Util.member "consumed_at" receipt <> `Null
+
+(* What the CLI was sent. A marker the CLI never wrote reads as empty, so the
+   checks on it fail instead of the read raising. *)
+let sent_to_cli markers =
+  String.concat "\n"
+    (List.map
+       (fun path -> if Sys.file_exists path then Fs_compat.load_file path else "")
+       markers)
+;;
+
+(* How many times [needle] occurs in [haystack], without overlaps. *)
+let occurrences haystack needle =
+  let rec count pos found =
+    match String_util.find_substring ~pos haystack needle with
+    | None -> found
+    | Some at -> count (at + String.length needle) (found + 1)
+  in
+  count 0 0
+;;
+
+let carry_turn_lines turn_id =
+  [ Emit_and_read mcp_initialize
+  ; Emit mcp_initialized_notification
+  ; Emit_and_read mcp_list
+  ; Emit (assistant ~turn_id "CARRY_SEEN")
+  ; Emit (result ~turn_id "CARRY_SEEN")
+  ]
+;;
+
+let completed_cycle = function
+  | Ok (Keeper_unified_turn.Turn_completed { meta; _ }) -> meta
+  | Ok
+      ( Keeper_unified_turn.Turn_checkpointed _
+      | Keeper_unified_turn.Turn_rolled_over _
+      | Keeper_unified_turn.Turn_input_required _
+      | Keeper_unified_turn.Turn_cancelled _
+      | Keeper_unified_turn.Turn_skipped _
+      | Keeper_unified_turn.Turn_rested _ ) ->
+    fail "the autonomous cycle did not complete"
+  | Error failure -> fail (Agent_core.Error.to_string failure.Keeper_unified_turn.error)
+;;
+
+let test_autonomous_turn_sends_patchbay_carry () =
+  let base_path = temp_workspace () in
+  let system_path = Filename.concat base_path "carry-system.txt" in
+  let prompt_path = Filename.concat base_path "carry-prompt.txt" in
+  Masc_test_deps.with_process_env
+    "MASC_KEEPER_AUTONOMOUS_ENABLED"
+    (Some "true")
+    (fun () ->
+       Fun.protect
+         ~finally:(fun () -> cleanup_tree base_path)
+         (fun () ->
+            with_fixture ~system_marker:system_path ~prompt_marker:prompt_path
+              (carry_turn_lines "carry-turn-1")
+              (fun cli_path ->
+                 with_unified_autonomous_cycle ~base_path ~cli_path
+                   (fun ~config ~keeper_name ~meta ~trace_id:_ ~checkpoint_path:_
+                        ~shared_context:_ ~run ->
+                      save_carry_receipts ~config ~keeper_name
+                        [ carry_receipt ~event_id:"ev-carry-1" ];
+                      ignore (completed_cycle (run meta));
+                      let sent = sent_to_cli [ system_path; prompt_path ] in
+                      check bool "the first request carries the carry block" true
+                        (String_util.contains_substring sent carry_heading);
+                      check bool "it says which task changed, how and by whom" true
+                        (String_util.contains_substring sent carry_task_line);
+                      check bool "it names no event id" false
+                        (String_util.contains_substring sent "ev-carry-1");
+                      check bool "the completed turn consumed the receipt" true
+                        (List.for_all carry_consumed (carry_receipts ~config ~keeper_name))))))
+;;
+
+(* A resumed session is sent the carry section on every resume (stages RFC
+   §7.7). Two turns in a row each carry one new receipt for the same task,
+   and the two read the same sentence. The second turn resumes the first
+   one's session, and its receipt must still reach the CLI: were the section
+   sent only when its text changed, the session would be taken to hold it
+   already, and the turn would consume a receipt the model never saw. *)
+let test_resumed_turn_sends_a_new_carry_receipt () =
+  let base_path = temp_workspace () in
+  let marker name = Filename.concat base_path name in
+  let first_system = marker "carry-first-system.txt"
+  and first_prompt = marker "carry-first-prompt.txt"
+  and second_system = marker "carry-second-system.txt"
+  and second_prompt = marker "carry-second-prompt.txt"
+  and second_argv = marker "carry-second-argv.txt" in
+  Masc_test_deps.with_process_env
+    "MASC_KEEPER_AUTONOMOUS_ENABLED"
+    (Some "true")
+    (fun () ->
+       Fun.protect
+         ~finally:(fun () -> cleanup_tree base_path)
+         (fun () ->
+            with_fixture_sequence
+              ~first_system_marker:first_system ~first_prompt_marker:first_prompt
+              ~second_system_marker:second_system ~second_prompt_marker:second_prompt
+              ~second_argv_marker:second_argv
+              (carry_turn_lines "carry-turn-1")
+              (carry_turn_lines "carry-turn-2")
+              (fun cli_path ->
+                 with_unified_autonomous_cycle ~base_path ~cli_path
+                   (fun ~config ~keeper_name ~meta ~trace_id:_ ~checkpoint_path:_
+                        ~shared_context ~run ->
+                      save_carry_receipts ~config ~keeper_name
+                        [ carry_receipt ~event_id:"ev-carry-1" ];
+                      let next_meta = completed_cycle (run meta) in
+                      (match
+                         Agent_core.Context.of_json ~eio:true
+                           (Agent_core.Context.to_json !shared_context)
+                       with
+                       | Ok restored -> shared_context := restored
+                       | Error error -> fail (Agent_core.Context.decode_error_to_string error));
+                      save_carry_receipts ~config ~keeper_name
+                        (carry_receipts ~config ~keeper_name
+                         @ [ carry_receipt ~event_id:"ev-carry-2" ]);
+                      ignore (completed_cycle (run next_meta));
+                      check bool "the first turn carries the block" true
+                        (String_util.contains_substring
+                           (sent_to_cli [ first_system; first_prompt ])
+                           carry_heading);
+                      check bool "the second turn resumes the first one's session" true
+                        (String_util.contains_substring (sent_to_cli [ second_argv ]) "--resume=");
+                      let resumed = sent_to_cli [ second_system; second_prompt ] in
+                      check bool "the resumed turn carries the block for its new receipt" true
+                        (String_util.contains_substring resumed carry_heading);
+                      check int "it reads the new receipt once, not the consumed one again" 1
+                        (occurrences resumed carry_task_line);
+                      check bool "each turn consumed the receipt it carried" true
+                        (List.for_all carry_consumed (carry_receipts ~config ~keeper_name))))))
+;;
+
+(* A workspace need not use the patchbay. With no patch and no carry file,
+   an autonomous turn runs as it would without the patchbay: it completes,
+   its request gains no carry block, and it writes no patchbay file. *)
+let test_turn_without_patchbay_adds_and_writes_nothing () =
+  let base_path = temp_workspace () in
+  let system_path = Filename.concat base_path "plain-system.txt" in
+  let prompt_path = Filename.concat base_path "plain-prompt.txt" in
+  Masc_test_deps.with_process_env
+    "MASC_KEEPER_AUTONOMOUS_ENABLED"
+    (Some "true")
+    (fun () ->
+       Fun.protect
+         ~finally:(fun () -> cleanup_tree base_path)
+         (fun () ->
+            with_fixture ~system_marker:system_path ~prompt_marker:prompt_path
+              (carry_turn_lines "plain-turn-1")
+              (fun cli_path ->
+                 with_unified_autonomous_cycle ~base_path ~cli_path
+                   (fun ~config ~keeper_name:_ ~meta ~trace_id:_ ~checkpoint_path:_
+                        ~shared_context:_ ~run ->
+                      ignore (completed_cycle (run meta));
+                      check bool "the CLI got the turn's request" true
+                        (sent_to_cli [ prompt_path ] <> "");
+                      check bool "the request has no carry block" false
+                        (String_util.contains_substring
+                           (sent_to_cli [ system_path; prompt_path ])
+                           carry_heading);
+                      let config_root = config_root_of config in
+                      check bool "the turn made no carry directory" false
+                        (Sys.file_exists (Filename.concat config_root "patchbay-carry"));
+                      check bool "the turn wrote no patchbay state" false
+                        (Sys.file_exists (Patchbay_runtime.state_file_path ~config_root))))))
+;;
+
+(* A carry file that does not parse costs the turn only its carry: the turn
+   completes without a carry block, and the file is left as it was. *)
+let test_turn_with_broken_carry_file_runs_without_carry () =
+  let base_path = temp_workspace () in
+  let system_path = Filename.concat base_path "broken-carry-system.txt" in
+  let prompt_path = Filename.concat base_path "broken-carry-prompt.txt" in
+  let broken = "{\"items\": [" in
+  Masc_test_deps.with_process_env
+    "MASC_KEEPER_AUTONOMOUS_ENABLED"
+    (Some "true")
+    (fun () ->
+       Fun.protect
+         ~finally:(fun () -> cleanup_tree base_path)
+         (fun () ->
+            with_fixture ~system_marker:system_path ~prompt_marker:prompt_path
+              (carry_turn_lines "broken-carry-turn-1")
+              (fun cli_path ->
+                 with_unified_autonomous_cycle ~base_path ~cli_path
+                   (fun ~config ~keeper_name ~meta ~trace_id:_ ~checkpoint_path:_
+                        ~shared_context:_ ~run ->
+                      let path = carry_path ~config ~keeper_name in
+                      Fs_compat.mkdir_p (Filename.dirname path);
+                      Fs_compat.save_file path broken;
+                      ignore (completed_cycle (run meta));
+                      check bool "the CLI got the turn's request" true
+                        (sent_to_cli [ prompt_path ] <> "");
+                      check bool "the request has no carry block" false
+                        (String_util.contains_substring
+                           (sent_to_cli [ system_path; prompt_path ])
+                           carry_heading);
+                      check string "the carry file is left as it was" broken
+                        (Fs_compat.load_file path)))))
 ;;
 
 (* WP1 completion trigger (native tool provenance): each official-client
@@ -8146,6 +8412,22 @@ let () =
             "checkpointless repeated reads cross Owner autonomous cycles"
             `Quick
             test_checkpointless_reads_cross_unified_owner_cycles
+        ; test_case
+            "an autonomous turn sends the patchbay carry"
+            `Quick
+            test_autonomous_turn_sends_patchbay_carry
+        ; test_case
+            "a resumed turn sends a new carry receipt"
+            `Quick
+            test_resumed_turn_sends_a_new_carry_receipt
+        ; test_case
+            "a turn without the patchbay adds and writes nothing"
+            `Quick
+            test_turn_without_patchbay_adds_and_writes_nothing
+        ; test_case
+            "a turn with a broken carry file runs without carry"
+            `Quick
+            test_turn_with_broken_carry_file_runs_without_carry
         ; test_case
             "distinguishes native and MASC tool provenance"
             `Quick

@@ -70,6 +70,11 @@ val trigger_fact_to_string : trigger_fact -> string
 (** One label per fact for logs and projections; a tool, output or action
     name follows a [':']. *)
 
+val trigger_fact_of_string : string -> trigger_fact option
+(** Reads back a label {!trigger_fact_to_string} wrote. The label leaves out
+    a verdict's producer, so a verdict reads back with [producer = None]. Any
+    other string is [None]. *)
+
 type trigger_envelope = {
   event_id : string;
   source : Patchbay_first_class.module_addr;

@@ -75,9 +75,26 @@ val on_keeper_idle :
     group are [Member_idle], emits [Group_all_idle] on [group:<id>.out.all_idle].
     Non-fatal on error (logs a warning). *)
 
+val chain_task_transition :
+  (Workspace.config ->
+  agent_name:string ->
+  task_id:string ->
+  transition:Masc_domain.task_action ->
+  details:Yojson.Safe.t ->
+  unit) ->
+  Workspace.config ->
+  agent_name:string ->
+  task_id:string ->
+  transition:Masc_domain.task_action ->
+  details:Yojson.Safe.t ->
+  unit
+(** [chain_task_transition prev] is the task-transition hook {!install} puts
+    in place of [prev]: it runs [prev], then routes the transition. *)
+
 val install : unit -> unit
 (** Idempotently chain workspace lifecycle hooks
-    ({!Workspace_hooks.observe_task_transition_fn},
+    ({!Workspace_hooks.observe_task_transition_fn} with
+    {!chain_task_transition},
     {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously
     installed hooks first, register the {!Tool_dispatch} dispatch observer, and
     install the Lane add-on runtime's action-settled and observation-committed
@@ -93,28 +110,55 @@ val register_active_config : Workspace.config -> unit
 (** Record the active server workspace configuration observed by process-wide
     tool-dispatch and turn-finished observers. *)
 
-val carry_context_text :
-  config:Workspace.config -> keeper_name:string -> string
-(** Pointer block for unconsumed [Wake_carry] receipts of one Keeper, for
-    injection into that Keeper's next turn context (carry never reserves a
-    wake). Records the presented receipts so a later successful turn
-    finish can mark exactly those consumed. Empty string when nothing is
-    pending. *)
+(** {2 Keeper turns}
 
-val settle_carry_presented :
+    A Keeper turn calls the patchbay twice: {!on_keeper_turn_started} while it
+    builds its first request, and {!on_keeper_turn_finished} as it ends. What
+    a turn carried, when that is consumed, and what a read error does are
+    decided here. *)
+
+type started_turn
+(** One Keeper turn as the patchbay saw it start: the turn's ref and the
+    [Wake_carry] receipts its first request names, none when nothing was
+    pending. Only that turn holds it, so a restart drops it and the receipts
+    stay pending (stages RFC §7.7). *)
+
+val on_keeper_turn_started :
   config:Workspace.config ->
   keeper_name:string ->
-  turn_completed:bool ->
-  now:float ->
-  unit
-(** At a turn boundary: when [turn_completed], mark the receipts presented
-    during the finished turn consumed; otherwise leave them pending for
-    the next turn. Synchronous; callers in turn cleanup fork it. *)
+  turn:Ids.Turn_ref.t ->
+  started_turn * string option
+(** Called once per turn, while it builds its first request. [turn] is the
+    turn's ref, the join key its turn record carries. Returns the carry block
+    for that request: a heading, then the Keeper's pending receipts in
+    recorded order, one sentence each, the one the event's wake would send.
+    A sentence names the Task or Goal, what happened to it and who did it;
+    the cable, module, event id and digests stay in the receipt. A receipt
+    that does not read back is left out and logged. [None] when nothing is
+    pending: the Keeper has no carry file, or the file cannot be read, or
+    reading it raised, which is logged. [Eio.Cancel.Cancelled] propagates.
+    Carry never reserves a wake. *)
 
 val on_keeper_turn_finished :
-  base_path:string -> keeper_name:string -> turn_completed:bool -> unit
-(** Non-blocking turn-completion notification called after
-    {!Keeper_registry.mark_turn_finished}. When {!install} has run and an Eio
-    root switch is live, forks a child fiber that yields before emitting
-    [Turn_closed], settling presented carry receipts, and calling {!on_keeper_idle}.
-    Safe no-op if uninstalled or shutting down. *)
+  config:Workspace.config ->
+  keeper_name:string ->
+  started:started_turn option ->
+  outcome:Keeper_transition_audit.completed_turn_outcome option ->
+  unit
+(** Called by the finishing turn after {!Keeper_registry.mark_turn_finished},
+    with its config, what {!on_keeper_turn_started} returned for it ([None]
+    when it ended before building its first request) and its outcome.
+
+    When {!install} has run and an Eio root switch is live, first forks a
+    fiber that yields, emits [Turn_closed] and calls {!on_keeper_idle} with
+    the registered config of [config]'s workspace. The [Turn_closed] event's
+    id is the turn's ref when [started] is [Some], and a minted one
+    otherwise. That part is skipped when
+    uninstalled, shutting down, or the workspace is not the registered one.
+
+    Then, on the calling fiber, marks the receipts [started] names consumed
+    when [outcome] is [Some Turn_substantive]. Any other outcome, or none,
+    leaves them pending for the next turn, as do receipts recorded after the
+    turn's first request was built. The Keeper's next turn reads the carry
+    file after this returns. A settle that fails is logged and leaves the
+    receipts pending. [Eio.Cancel.Cancelled] propagates. *)

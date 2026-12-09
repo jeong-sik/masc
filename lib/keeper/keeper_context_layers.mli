@@ -75,6 +75,11 @@ val author_of_layer : layer_id -> author
 
 type unattributed =
   | World_frame | Host_workspace_recall | Connector_personal_memory | Direct_turn | Unprojected_input
+  | Patchbay_carry
+      (** What happened since the Keeper's last turn: one sentence per
+          pending patchbay carry receipt, naming the Task or Goal it is about,
+          what happened and who did it. The names come from callers, so it is
+          {!Outside_text}. *)
 
 (** What one span of a rendered world state came from: a typed layer, or text
     the renderer adds around the layers. *)
@@ -99,9 +104,9 @@ type resend_on_resume =
   | Sent_every_resume
       (** What arrived for this turn only: its trigger and per-turn inbox
           events (Board activity, completion authority, cancellations, schedule
-          attention). The same bytes on a later turn are a new arrival, as an
-          operator repeating a note is a new utterance, so they are always
-          sent. *)
+          attention, pending patchbay carry receipts). The same bytes on a
+          later turn are a new arrival, as an operator repeating a note is a
+          new utterance, so they are always sent. *)
   | Sent_with_other_sections
       (** The frame that heads the sections and says the runtime assembled
           them. It goes out whenever any section does and is left out only

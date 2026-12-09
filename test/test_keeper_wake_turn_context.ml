@@ -874,6 +874,44 @@ let test_direct_turn_has_no_synthetic_task_context () =
   check string "non-task remainder and its original separator remain exact"
     "\n\nrecent owner message" (Layers.text remainder)
 
+(* A chat turn's carry block follows the direct turn's text in a section of
+   its own. A resumed session is sent that section on every resume, so a
+   block that reads like one the session holds still reaches the model. *)
+let test_direct_turn_carry_is_its_own_section () =
+  let carry =
+    "--- Since your last turn ---\n\
+     - Task task-42 was submitted for verification by ana."
+  in
+  let prepared =
+    Direct_context.prepare
+      ~direct_input_source:None
+      ~active_goal_summaries:(Ok [])
+      ~wiki_contents:Masc.Keeper_wiki_contents.Off
+      ~lane_updates:(Ok (`List []))
+      ~workspace_memory:Masc.Workspace_memory_ledger.Missing
+      ~current_task:Inputs.No_current_task
+      ~approval_authority_text:""
+      ~recent_direct_conversation_text:"recent owner message"
+      ~worktree_text:""
+      ~telemetry_feedback_text:""
+      ~turn_instructions_text:"" ~carry_text:carry ()
+  in
+  let module Layers = Masc.Keeper_context_layers in
+  let partition = Direct_context.project_partition prepared ~workspace_memory_access:None in
+  let _goals, partition = Layers.partition_layer Active_goals partition in
+  check string "the text puts the carry block after the direct turn's text"
+    ("\n\nrecent owner message\n\n" ^ carry) (Layers.text partition);
+  let carried, rest =
+    Layers.partition_source (Layers.Unattributed Layers.Patchbay_carry) partition
+  in
+  check string "the carry block is a section of its own" ("\n\n" ^ carry)
+    (Layers.text carried);
+  check string "the direct turn's text does not hold it" "\n\nrecent owner message"
+    (Layers.text rest);
+  check bool "a resumed session is sent it on every resume" true
+    (Layers.resend_on_resume (Layers.Unattributed Layers.Patchbay_carry)
+     = Layers.Sent_every_resume)
+
 let shared_reader_access ~offered ~deferred ~loader_alive =
   let tools = List.map (fun name -> Agent_core.Tool.create ~name
     ~description:"fixture tool" ~parameters:[]
@@ -1767,6 +1805,8 @@ let () =
             test_direct_turn_reuses_current_task_context;
           test_case "direct reply invents no task when none is held" `Quick
             test_direct_turn_has_no_synthetic_task_context;
+          test_case "direct reply carries the patchbay block in its own section" `Quick
+            test_direct_turn_carry_is_its_own_section;
           test_case "direct reply discovers shared proposal with source uncertainty" `Quick
             test_direct_turn_discovers_published_workspace_memory;
           test_case "workspace memory distinguishes briefing freshness and availability" `Quick

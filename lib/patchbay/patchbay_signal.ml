@@ -123,6 +123,44 @@ let trigger_fact_to_string = function
   | Barrier_released -> "barrier_released"
   | Quorum_settled -> "quorum_settled"
 
+let trigger_fact_of_string raw =
+  let head, name =
+    match String.index_opt raw ':' with
+    | None -> (raw, None)
+    | Some at ->
+        ( String.sub raw 0 at,
+          Some (String.sub raw (at + 1) (String.length raw - at - 1)) )
+  in
+  match (head, name) with
+  | "turn_opened", None -> Some Turn_opened
+  | "tool_called", Some tool_name -> Some (Tool_called { tool_name })
+  | "tool_succeeded", Some tool_name -> Some (Tool_succeeded { tool_name })
+  | "tool_failed", Some tool_name -> Some (Tool_failed { tool_name })
+  | "turn_closed", None -> Some Turn_closed
+  | "task_submitted", None -> Some Task_submitted
+  | "task_transitioned", Some transition ->
+      Option.map
+        (fun transition -> Task_transitioned transition)
+        (task_transition_of_string transition)
+  | "goal_phase_changed", Some phase ->
+      Option.map
+        (fun phase -> Goal_phase_changed phase)
+        (goal_phase_of_string phase)
+  | "verification_verdict", Some verdict ->
+      Option.map
+        (fun verdict -> Verification_verdict { verdict; producer = None })
+        (verdict_of_string verdict)
+  | "artifact_published", None -> Some Artifact_published
+  | "addon_output_committed", Some output_id ->
+      Some (Addon_output_committed { output_id })
+  | "addon_action_completed", Some action_id ->
+      Some (Addon_action_completed { action_id })
+  | "group_all_idle", None -> Some Group_all_idle
+  | "patch_stalled", None -> Some Patch_stalled
+  | "barrier_released", None -> Some Barrier_released
+  | "quorum_settled", None -> Some Quorum_settled
+  | _, (None | Some _) -> None
+
 type trigger_envelope = {
   event_id : string;
   source : FC.module_addr;

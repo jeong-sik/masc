@@ -400,6 +400,7 @@ modules = ["keeper:na"]
 - 단계 행은 스스로 읽힌다. 행마다 `phase`, `previous_phase`, `criterion_revision`, `actor`, `cause` 가 있다. `actor` 에는 주체의 종류(사람, Keeper, 서비스, 검증 실행)도 적는다. 기준 검토가 끝나면 `goal_criterion_reviewed` 행이 붙는다.
 - 서버는 주체의 종류를 이름이 아니라 자격 증명으로 정한다.
   - Keeper 의 자기 턴은 Keeper 다. Worker 자격 증명은 그 주인을 Keeper meta 파일이 가리키면 Keeper 다.
+  - 그래서 사람 멤버의 Worker 자격 증명도 주인 이름과 같은 Keeper meta 파일이 있으면 그 Keeper 로 적힌다. MCP 호출의 Lane 접근(`lane_access_for_caller`)과 같은 규칙이다.
   - 그 밖의 자격 증명은 주체를 따른다. 사람이면 사람, 서비스 주체면 서비스(`service`)다.
   - 검증 판정은 검증 실행이다. Keeper 등록부를 읽지 못하면 Goal 쓰기를 거절한다.
 - `goal_criterion_reviewed` 행은 남은 판정(`Judged`)을 게시해 검토가 끝날 때 붙는다. 끝 상태는 `Reviewed`(`viable`·`needs_revision`), `Deferred`, `Superseded` 다.

@@ -17,8 +17,9 @@ let runtime_id = "standing_claude.sonnet"
    home shares the process's CLI home, so both land in one quota scope. *)
 let sibling_id = "standing_claude.haiku"
 
-(* A provider whose declared key is not in the environment. *)
-let keyed_id = "standing_keyed.haiku"
+(* A provider whose declared key is not in the environment. An HTTP provider's
+   model must be one the model catalogue knows, or loading leaves it out. *)
+let keyed_id = "standing_keyed.catalogued_haiku"
 let absent_key = "MASC_RUNTIME_STANDING_TEST_ABSENT_KEY"
 
 let runtime_toml =
@@ -35,6 +36,10 @@ let runtime_toml =
    api-name = \"haiku\"\n\
    max-context = 200000\n\
    \n\
+   [models.catalogued_haiku]\n\
+   api-name = \"claude-haiku-5-5\"\n\
+   max-context = 200000\n\
+   \n\
    [standing_claude.sonnet]\n\
    \n\
    [standing_claude.haiku]\n\
@@ -47,7 +52,7 @@ let runtime_toml =
    type = \"env\"\n\
    key = \"MASC_RUNTIME_STANDING_TEST_ABSENT_KEY\"\n\
    \n\
-   [standing_keyed.haiku]\n\
+   [standing_keyed.catalogued_haiku]\n\
    \n\
    [runtime]\n\
    default = \"standing_claude.sonnet\"\n"

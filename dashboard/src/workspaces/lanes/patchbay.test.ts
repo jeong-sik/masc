@@ -2992,14 +2992,26 @@ describe('PatchbayRack DOM integration', () => {
       }],
     }
   }
-  /** Mounts a loading rack whose observer frames the test sends. The first
-   *  read answers `first`; each read after it answers what `next` holds. */
+  /** Mounts a loading rack whose observer frames, reconnects and gaps the
+   *  test sends. The first read answers `first`; each read after it answers
+   *  what `next` holds. */
   async function mountListening(first: PatchbaySnapshot, next: { current: PatchbaySnapshot }) {
     const frameListeners = new Set<ObserverListener>()
+    const reconnectListeners = new Set<() => void>()
+    const resyncListeners = new Set<(reason: string) => void>()
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
       frameListeners.add(listener)
       return () => { frameListeners.delete(listener) }
     })
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnectListeners.add(listener)
+      return () => { reconnectListeners.delete(listener) }
+    })
+    vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
+      resyncListeners.add(listener)
+      return () => { resyncListeners.delete(listener) }
+    })
+    const synced = vi.spyOn(observer, 'markViewSynced').mockImplementation(() => {})
     let reads = 0
     const transport: PatchbayTransport = {
       ...makeMockTransport([]),
@@ -3019,7 +3031,17 @@ describe('PatchbayRack DOM integration', () => {
         for (const listener of frameListeners) listener(frame)
       })
     }
-    return { transport, send }
+    const reconnect = async () => {
+      await act(async () => {
+        for (const listener of reconnectListeners) listener()
+      })
+    }
+    const resync = async () => {
+      await act(async () => {
+        for (const listener of resyncListeners) listener('gap')
+      })
+    }
+    return { transport, send, reconnect, resync, synced }
   }
 
   it('reads the patches again when the server says the patchbay changed, and on no other dataset', async () => {
@@ -3080,6 +3102,67 @@ describe('PatchbayRack DOM integration', () => {
       expect(cableCount()).toBe(1)
     })
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads again when the observer stream reconnects or reports a gap', async () => {
+    const next = { current: storedWithCable() }
+    const { transport, reconnect, resync } = await mountListening(blankRackSnapshot(), next)
+    expect(cableCount()).toBe(0)
+
+    await reconnect()
+    await waitFor(() => {
+      expect(cableCount()).toBe(1)
+    })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+
+    next.current = blankRackSnapshot()
+    await resync()
+    await waitFor(() => {
+      expect(cableCount()).toBe(0)
+    })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
+  })
+
+  it('tells the observer the view caught up only when a read lands', async () => {
+    const next = { current: storedWithCable() }
+    const { transport, send, synced } = await mountListening(blankRackSnapshot(), next)
+    expect(synced).not.toHaveBeenCalled()
+
+    await send(patchbayChanged())
+    await waitFor(() => {
+      expect(cableCount()).toBe(1)
+    })
+    expect(synced).toHaveBeenCalledTimes(1)
+
+    const answer = transport.loadSnapshot as ReturnType<typeof vi.fn>
+    answer.mockImplementationOnce(async () =>
+      err({ kind: 'server', status: 500, code: null, message: 'read failed', retryable: true }))
+    await send(patchbayChanged())
+    await waitFor(() => {
+      expect(q('patchbay-error')?.textContent).toContain('read failed')
+    })
+    expect(synced).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a read that throws as a failed read and reads again on the next change', async () => {
+    const next = { current: storedWithCable() }
+    const { transport, send } = await mountListening(blankRackSnapshot(), next)
+    const answer = transport.loadSnapshot as ReturnType<typeof vi.fn>
+    answer.mockImplementationOnce(async () => {
+      throw new Error('transport broke')
+    })
+
+    await send(patchbayChanged())
+    await waitFor(() => {
+      expect(q('patchbay-error')?.textContent).toContain('transport broke')
+    })
+
+    await send(patchbayChanged())
+    await waitFor(() => {
+      expect(cableCount()).toBe(1)
+    })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
+    expect(q('patchbay-error')).toBeNull()
   })
 
   /* ── Edits are not dropped without a word ───────────────────────── */

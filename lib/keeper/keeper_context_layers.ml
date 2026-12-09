@@ -267,22 +267,21 @@ let source_of_name name =
    dynamic context the renderer did not partition into layers
    ([Direct_turn], [Unprojected_input]) keeps the class the whole
    [Dynamic_context] block has ({!Prompt_block_id.resent_when_held}).
-   [Patchbay_carry] lists receipts that stay pending until a turn consumes
-   them. A session counts a section as held only once the turn that sent it
-   settled ([held_context_for_resume] in the session store), so an unchanged
-   section is already in that session. *)
+   [Patchbay_carry] lists the receipts still pending, one sentence each
+   about the Work, and two receipts can read the same. Held bytes do not show
+   that a receipt was sent, so the section goes out on every resume. *)
 let resend_on_resume = function
   | Layer
       ( Active_goals | Direct_input_source | Goal_observations | Current_task | Approval_authority | Connected_surfaces
       | Namespace_state | Workspace_memory | Wiki | Lane_updates
       | Pending_mentions | Own_board_posts | Own_recent_actions | Recent_work | Fleet_messages )
-  | Unattributed (Host_workspace_recall | Direct_turn | Unprojected_input | Patchbay_carry) ->
+  | Unattributed (Host_workspace_recall | Direct_turn | Unprojected_input) ->
     Sent_when_changed
   | Layer
       ( Goals_awaiting_proof | Autonomous_trigger | Scheduled_automation | Completion_authority
       | Task_cancellations | Board_activity ) ->
     Sent_every_resume
-  | Unattributed Connector_personal_memory -> Sent_every_resume
+  | Unattributed (Connector_personal_memory | Patchbay_carry) -> Sent_every_resume
   | Unattributed World_frame -> Sent_with_other_sections
 
 let sections rendered =

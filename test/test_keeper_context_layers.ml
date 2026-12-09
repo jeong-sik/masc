@@ -229,6 +229,12 @@ let test_pending_mentions_and_fleet_messages_resend_on_resume () =
   check bool "Board_activity remains Sent_every_resume" true
     (L.resend_on_resume (L.Layer L.Board_activity) = L.Sent_every_resume)
 
+(* Two pending carry receipts can read the same sentence, so bytes a session
+   holds do not show it was sent the receipts pending now. *)
+let test_patchbay_carry_resends_every_resume () =
+  check bool "Patchbay_carry is Sent_every_resume" true
+    (L.resend_on_resume (L.Unattributed L.Patchbay_carry) = L.Sent_every_resume)
+
 let test_partition_by_author_and_volatile_tail () =
   let rendered =
     L.assemble ~content_of:(function
@@ -347,6 +353,8 @@ let () =
             test_author_of_layer_partition;
           test_case "pending mentions and fleet messages resend when changed" `Quick
             test_pending_mentions_and_fleet_messages_resend_on_resume;
+          test_case "patchbay carry resends on every resume" `Quick
+            test_patchbay_carry_resends_every_resume;
         ] );
       ( "assemble",
         [

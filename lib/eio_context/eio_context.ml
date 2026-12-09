@@ -95,6 +95,13 @@ let set_mono_clock mc =
 let get_mono_clock_opt () =
   Atomic.get current_mono_clock
 
+(* [false] once [sw] is stopping or finished, when [Eio.Fiber.fork ~sw] no
+   longer starts a fiber. *)
+let takes_fibers sw =
+  match Eio.Switch.check sw with
+  | () -> true
+  | exception _ -> false  (* cancel-guard-ok: reports on [sw], not on the caller's fiber; check raises Cancelled for a stopping switch and Invalid_argument for a finished one, and both mean it takes no fiber *)
+
 let set_switch sw =
   let owner_domain = Domain.self () in
   (* No bound: a post never waits. A request's connection posts from inside
@@ -122,9 +129,18 @@ let set_switch sw =
     drain ());
   Eio.Fiber.fork_daemon ~sw (fun () ->
     while true do
-      let (Awaited task | Posted task) = Eio.Stream.take dispatch_stream in
-      Eio.Fiber.fork ~sw (fun () ->
-        try task () with _ -> ());  (* cancel-guard-ok: daemon safety net; a task's own catch resolves its promise first, so this arm only sees fork-teardown noise the daemon must survive. @observe-allowed: same reason -- what reaches here was already reported by the task, or is teardown *)
+      let owner_task = Eio.Stream.take dispatch_stream in
+      (match owner_task, takes_fibers sw with
+       | (Awaited task | Posted task), true ->
+         Eio.Fiber.fork ~sw (fun () ->
+           try task () with _ -> ())  (* cancel-guard-ok: daemon safety net; a task's own catch resolves its promise first, so this arm only sees fork-teardown noise the daemon must survive. @observe-allowed: same reason -- what reaches here was already reported by the task, or is teardown *)
+       | Awaited task, false ->
+         (* Taken after the switch began to stop: [Fiber.fork] would drop it
+            and the release hook no longer finds it in the stream, so its
+            caller would wait forever. It runs here, as it would in that
+            hook. *)
+         (try task () with _ -> ())  (* cancel-guard-ok: the task resolves its own promise, Cancelled included; what is left is teardown the stopping daemon must survive. @observe-allowed: the task reported its outcome to its caller *)
+       | Posted _, false -> ());
       (* One task starts per pass of this domain's run queue. Without the
          yield every queued task starts in this one run, and with the HTTP
          serving domain on that is every request in flight: 32 keep-alive

@@ -24,6 +24,10 @@ import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconn
 import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
 import { useAuthenticatedPortrait } from '../../lib/portrait-cache'
 import { keeperPortraitUrl, kSigil } from '../../components/keeper-badge'
+import {
+  KEEPER_ACTIVATION_MODES,
+  type KeeperActivationMode,
+} from '../../lib/keeper-activation-mode'
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import {
@@ -46,6 +50,7 @@ import {
   pauseKeeperAction,
   resumeKeeperAction,
   shutdownKeeperAction,
+  updateKeeperActivationModeAction,
 } from './keepers-api'
 import {
   KEEPER_ENTITY_TAB_LABELS,
@@ -81,6 +86,16 @@ const PURGE_ARTIFACTS: readonly string[] = [
   'TOML 설정 및 대화 기록',
   '격리 작업 디렉터리 및 토큰',
 ]
+
+const ACTIVATION_MODE_LABELS: Readonly<Record<KeeperActivationMode, string>> = {
+  manual: '수동',
+  on_demand: '호출 시',
+  autonomous: '자율',
+}
+
+function isKeeperActivationMode(value: string): value is KeeperActivationMode {
+  return (KEEPER_ACTIVATION_MODES as readonly string[]).includes(value)
+}
 
 const UNBOOTED_PHASES = new Set(['offline', 'stopped', 'crashed'])
 const UNBOOTED_STATUSES = new Set(['unbooted', 'offline', 'stopped', 'crashed', 'dead'])
@@ -519,6 +534,33 @@ export function KeeperHeader(props: KeeperHeaderProps) {
         ${canAdminLifecycle
           ? html`
               <div className="kp-lifecycle-bar" role="group" aria-label="Keeper 수명주기 제어">
+                <label className="kp-activation-mode">
+                  <span>활성화</span>
+                  <select
+                    data-testid="keeper-activation-mode-select"
+                    aria-label="Keeper 활성화 모드"
+                    value=${keeper.activation_mode}
+                    disabled=${busyAction !== null}
+                    onChange=${(event: SyntheticEvent<HTMLSelectElement>) => {
+                      const next = event.currentTarget.value
+                      if (next === keeper.activation_mode || !isKeeperActivationMode(next)) return
+                      void runLifecycle('활성화 모드', () =>
+                        updateKeeperActivationModeAction(keeper.name, next),
+                      )
+                    }}
+                  >
+                    ${[
+                      ...KEEPER_ACTIVATION_MODES,
+                      ...(isKeeperActivationMode(keeper.activation_mode)
+                        ? []
+                        : [keeper.activation_mode]),
+                    ].map((mode) => html`
+                      <option key=${mode} value=${mode}>
+                        ${isKeeperActivationMode(mode) ? ACTIVATION_MODE_LABELS[mode] : mode}
+                      </option>
+                    `)}
+                  </select>
+                </label>
                 ${!booted && html`
                   <button
                     type="button"

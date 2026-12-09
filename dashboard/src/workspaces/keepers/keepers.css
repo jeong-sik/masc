@@ -634,6 +634,25 @@
   gap: var(--sp-1);
 }
 
+.kp-activation-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.kp-activation-mode select {
+  min-height: var(--btn-h, 28px);
+  height: var(--btn-h, 28px);
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+}
+
 .kp-lifecycle-bar > .btn-primary,
 .kp-lifecycle-bar > .btn-ghost,
 .kp-lifecycle-bar > .kp-btn-danger,

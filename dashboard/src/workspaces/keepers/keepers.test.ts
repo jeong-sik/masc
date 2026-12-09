@@ -4284,6 +4284,61 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(isKeeperBooted(makeRosterKeeper({ keepalive_running: false, status: 'stopped', phase: 'stopped', paused: false }))).toBe(false)
   })
 
+  it('changes activation mode from the header with the current config revision', async () => {
+    const keeper = makeRosterKeeper({
+      activation_mode: 'manual',
+      keepalive_running: false,
+      status: 'unbooted',
+      phase: 'offline',
+      paused: false,
+    })
+    const revision = { manifest: { state: 'sha256', value: 'a'.repeat(64) } }
+    const configPath = `/api/v1/keepers/${keeper.name}/config`
+    const requests: Array<{
+      readonly method: string
+      readonly path: string
+      readonly body: unknown
+    }> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      const method = init?.method ?? 'GET'
+      requests.push({
+        method,
+        path: url.pathname,
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      })
+      if (url.pathname === configPath && method === 'GET') {
+        return Response.json({
+          name: keeper.name,
+          activation_mode: 'manual',
+          config_revision: revision,
+        })
+      }
+      if (url.pathname === configPath && method === 'POST') {
+        return Response.json({
+          name: keeper.name,
+          activation_mode: 'on_demand',
+          runtime_sync: 'lane_restarted',
+        })
+      }
+      return Response.json({})
+    }))
+    const onLifecycleMutated = vi.fn()
+    const r = render(
+      html`<${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${onLifecycleMutated} onDeleted=${vi.fn()} />`,
+    )
+    const select = r.getByTestId('keeper-activation-mode-select') as HTMLSelectElement
+    expect(select.value).toBe('manual')
+    fireEvent.change(select, { target: { value: 'on_demand' } })
+    await waitFor(() => expect(onLifecycleMutated).toHaveBeenCalled())
+    const post = requests.find((req) => req.method === 'POST' && req.path === configPath)
+    expect(post?.body).toEqual({
+      activation_mode: 'on_demand',
+      expected_config_revision: revision,
+    })
+    r.unmount()
+  })
+
   it('reads a Keeper declared but never started apart from a runtime row and refuses a requirement it does not know', () => {
     const items = decodeKeeperRoster({ keepers: [
       { name: 'alpha', status: 'running', phase: 'running', health: 'healthy' },

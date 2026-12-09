@@ -79,32 +79,49 @@ let envelope_of event =
   | Ok envelope -> envelope
   | Error detail -> Alcotest.failf "the producer refused the event: %s" detail
 
-(* Every Keeper an earlier step woke has run its turn before the next
-   envelope comes: a wake of an earlier envelope was taken, and none of
-   [envelope] was sent yet. *)
-let taken_before ~rosters (envelope : S.trigger_envelope) :
-    Patchbay_wake_guard.wake_fates =
- fun ~keeper_name:_ ~wake_id ->
-  let of_this_envelope =
-    String.equal wake_id envelope.event_id
-    || List.exists
-         (fun (roster : E.group_roster) ->
-           String.equal wake_id
-             (E.inbox_item_id ~group_id:roster.group_id
-                ~event_id:envelope.event_id))
-         rosters
-  in
-  if of_this_envelope then Patchbay_wake_guard.Wake_never_sent
-  else Patchbay_wake_guard.Wake_taken
+(* The engine state and the wakes earlier steps sent. *)
+type world = {
+  engine : E.state;
+  sent : (string * string) list;  (** Keeper and wake id. *)
+}
 
-let step doc ~rosters state event =
-  let envelope = envelope_of event in
-  E.step_trigger ~patches:[ doc ]
-    ~eval_gate:(fun (_ : S.gate_condition) -> true)
-    ~rosters
-    ~owner_of_subject:(fun ~subject_key:_ -> None)
-    ~wakes:(taken_before ~rosters envelope)
-    state envelope
+let start = { engine = E.empty_state; sent = [] }
+
+(* Every Keeper an earlier step woke has run its turn before the next
+   envelope comes: a wake an earlier step sent was taken. Any other wake was
+   never sent, the ones this step sends included, such as the wake a cable
+   from [out.stalled] sends for a stall the step raises. *)
+let taken_before world : Patchbay_wake_guard.wake_fates =
+ fun ~keeper_name ~wake_id ->
+  if List.mem (keeper_name, wake_id) world.sent then
+    Patchbay_wake_guard.Wake_taken
+  else Patchbay_wake_guard.Wake_never_sent
+
+let after world engine effects =
+  {
+    engine;
+    sent =
+      List.filter_map
+        (function
+          | E.Wake_keeper wake -> Some (wake.keeper_name, wake.wake_id)
+          | E.Enqueued_group_inbox _ | E.Announce_stall _
+          | E.Emit_derived_trigger _ | E.Quorum_understaffed _
+          | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
+          | E.Trigger_fusion_deliberate _ ->
+              None)
+        effects
+      @ world.sent;
+  }
+
+let step doc ~rosters world event =
+  let engine, effects =
+    E.step_trigger ~patches:[ doc ]
+      ~eval_gate:(fun (_ : S.gate_condition) -> true)
+      ~rosters
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      ~wakes:(taken_before world) world.engine (envelope_of event)
+  in
+  (after world engine effects, effects)
 
 let sources ((first : E.cable_source), rest) = first :: rest
 
@@ -152,20 +169,20 @@ let check_effects label expected effects =
     (sorted (List.concat_map describe effects))
 
 (* One step's effects, read as text. *)
-let effects_of doc ~rosters state event =
-  let state, effects = step doc ~rosters state event in
-  (state, List.concat_map describe effects)
+let effects_of doc ~rosters world event =
+  let world, effects = step doc ~rosters world event in
+  (world, List.concat_map describe effects)
 
-(* Runs [steps] in order against one engine state, checks what each one does,
-   and returns every cable a step rang. *)
+(* Runs [steps] in order against one world, checks what each one does, and
+   returns every cable a step rang. *)
 let walk doc ~rosters steps =
   let _, rung =
     List.fold_left
-      (fun (state, rung) (label, event, expected) ->
-        let state, effects = step doc ~rosters state event in
+      (fun (world, rung) (label, event, expected) ->
+        let world, effects = step doc ~rosters world event in
         check_effects label expected effects;
-        (state, List.concat_map cables_of effects @ rung))
-      (E.empty_state, []) steps
+        (world, List.concat_map cables_of effects @ rung))
+      (start, []) steps
   in
   rung
 
@@ -203,7 +220,7 @@ let test_complaint_walk () =
           [ "wake dh1 via c-assign (now)" ] );
         ( "the intake desk hands the same complaint over again, unchanged",
           submitted ~actor:"in1" ~task:"c-1-intake" ~digest:"d2",
-          [ "stall from group:intake-desk"; "wake dl1 via c-repeat-escalates (now)" ]
+          [ "stall from group:dept-handlers"; "wake dl1 via c-repeat-escalates (now)" ]
         );
         ( "the department's reply is approved",
           verdict ~producer:"dh1" ~task:"c-1-reply" ~verification:"vrf-1"
@@ -217,34 +234,34 @@ let test_complaint_walk () =
 let test_complaint_a_submission_from_outside_the_group_rings_nothing () =
   let doc = load complaint in
   let _, effects =
-    effects_of doc ~rosters:complaint_rosters E.empty_state
+    effects_of doc ~rosters:complaint_rosters start
       (submitted ~actor:"outsider" ~task:"c-1" ~digest:"d1")
   in
   Alcotest.(check (list string)) "rings" [] effects
 
 (* The second delivery of a verdict is the same delivery again, so the reply
-   desk is not woken twice. The stall it raises comes from the department,
-   which has no stalled cable. *)
+   desk is not woken twice. The stall rises where the delivery was held back,
+   at the reply desk, which has no stalled cable. *)
 let test_complaint_an_approval_delivered_twice_wakes_the_reply_desk_once () =
   let doc = load complaint in
   let approval =
     verdict ~producer:"dh1" ~task:"c-1-reply" ~verification:"vrf-1" S.Verdict_approved
   in
-  let state, first =
-    effects_of doc ~rosters:complaint_rosters E.empty_state approval
+  let world, first =
+    effects_of doc ~rosters:complaint_rosters start approval
   in
-  let _, second = effects_of doc ~rosters:complaint_rosters state approval in
+  let _, second = effects_of doc ~rosters:complaint_rosters world approval in
   Alcotest.(check (list string))
     "first" [ "wake rp1 via c-reply-approved (now)" ] first;
   Alcotest.(check (list string))
-    "second" [ "stall from group:dept-handlers" ] second
+    "second" [ "stall from group:reply-desk" ] second
 
 (* A rejection already goes back to the Keeper that submitted, through
    lib/completion_authority_wakeup.mli. The patch has no cable for it. *)
 let test_complaint_rejection_rings_nothing () =
   let doc = load complaint in
   let _, effects =
-    effects_of doc ~rosters:complaint_rosters E.empty_state
+    effects_of doc ~rosters:complaint_rosters start
       (verdict ~producer:"dh1" ~task:"c-1-reply" ~verification:"vrf-1"
          S.Verdict_rejected)
   in
@@ -253,7 +270,7 @@ let test_complaint_rejection_rings_nothing () =
 let test_complaint_verdict_on_another_groups_task_rings_nothing () =
   let doc = load complaint in
   let _, effects =
-    effects_of doc ~rosters:complaint_rosters E.empty_state
+    effects_of doc ~rosters:complaint_rosters start
       (verdict ~producer:"outsider" ~task:"c-1" ~verification:"vrf-1"
          S.Verdict_approved)
   in
@@ -264,13 +281,13 @@ let test_complaint_verdict_on_another_groups_task_rings_nothing () =
    this checks the digest rule, not a sequence the server produces. *)
 let test_complaint_a_redone_approval_is_not_a_repeat () =
   let doc = load complaint in
-  let state, first =
-    effects_of doc ~rosters:complaint_rosters E.empty_state
+  let world, first =
+    effects_of doc ~rosters:complaint_rosters start
       (verdict ~producer:"dh1" ~task:"c-1-reply" ~verification:"vrf-1"
          S.Verdict_approved)
   in
   let _, second =
-    effects_of doc ~rosters:complaint_rosters state
+    effects_of doc ~rosters:complaint_rosters world
       (verdict ~producer:"dh1" ~task:"c-1-reply" ~verification:"vrf-2"
          S.Verdict_approved)
   in
@@ -289,12 +306,12 @@ let test_complaint_idle_members_are_woken_in_turn () =
       roster "dept-handlers" [ idle "dh1"; idle "dh2" ];
     ]
   in
-  let handoff state task =
-    effects_of doc ~rosters state (submitted ~actor:"in1" ~task ~digest:task)
+  let handoff world task =
+    effects_of doc ~rosters world (submitted ~actor:"in1" ~task ~digest:task)
   in
-  let state, first = handoff E.empty_state "c-1" in
-  let state, second = handoff state "c-2" in
-  let _, third = handoff state "c-3" in
+  let world, first = handoff start "c-1" in
+  let world, second = handoff world "c-2" in
+  let _, third = handoff world "c-3" in
   Alcotest.(check (list string))
     "first" [ "wake dh1 via c-assign (now)" ] first;
   Alcotest.(check (list string))
@@ -315,7 +332,7 @@ let test_complaint_a_keeper_in_both_groups_is_woken_for_its_own_handoff () =
     ]
   in
   let _, effects =
-    effects_of doc ~rosters E.empty_state
+    effects_of doc ~rosters start
       (submitted ~actor:"in1" ~task:"c-1-intake" ~digest:"d2")
   in
   Alcotest.(check (list string))
@@ -330,17 +347,16 @@ let test_complaint_a_busy_group_keeps_the_work_until_a_member_is_idle () =
     ]
   in
   let handoff = submitted ~actor:"in1" ~task:"c-1-intake" ~digest:"d2" in
-  let state, queued = effects_of doc ~rosters E.empty_state handoff in
+  let world, queued = effects_of doc ~rosters start handoff in
   let dept = slug "dept-handlers" in
   Alcotest.(check (list string))
     "queued" [ "queue dept-handlers via c-assign" ] queued;
   Alcotest.(check int)
     "waiting" 1
-    (List.length (E.group_inbox state ~group_id:dept));
+    (List.length (E.group_inbox world.engine ~group_id:dept));
   let state, woke =
     E.drain_group_on_member_idle ~group_id:dept ~keeper_name:"dh2" ~rosters
-      ~wakes:(taken_before ~rosters (envelope_of handoff))
-      state
+      ~wakes:(taken_before world) world.engine
   in
   Alcotest.(check (list string))
     "woken when dh2 turns idle"
@@ -375,7 +391,7 @@ let test_approval_walk () =
           [ "wake tl1 via c-draft (now)" ] );
         ( "the drafter submits the same document again, unchanged",
           submitted ~actor:"dr1" ~task:"doc-1" ~digest:"d1",
-          [ "stall from group:drafters"; "wake ex1 via c-repeat-escalates (now)" ]
+          [ "stall from group:team-leads"; "wake ex1 via c-repeat-escalates (now)" ]
         );
         ( "the team lead hands it to finance and legal at the same time",
           submitted ~actor:"tl1" ~task:"doc-1-lead" ~digest:"d2",
@@ -400,20 +416,20 @@ let test_approval_an_approval_delivered_twice_wakes_the_records_office_once () =
   let judged =
     verdict ~producer:"ap1" ~task:"doc-1-approve" ~verification:"vrf-1" S.Verdict_approved
   in
-  let state, first =
-    effects_of doc ~rosters:approval_rosters E.empty_state judged
+  let world, first =
+    effects_of doc ~rosters:approval_rosters start judged
   in
-  let _, second = effects_of doc ~rosters:approval_rosters state judged in
+  let _, second = effects_of doc ~rosters:approval_rosters world judged in
   Alcotest.(check (list string))
     "first" [ "wake ro1 via c-execute (now)" ] first;
   Alcotest.(check (list string))
-    "second" [ "stall from group:approvers" ] second
+    "second" [ "stall from group:records-office" ] second
 
 (* Nothing waits for both desks: no join sits between them and the approvers. *)
 let test_approval_one_desk_alone_wakes_the_approvers () =
   let doc = load approval in
   let _, effects =
-    effects_of doc ~rosters:approval_rosters E.empty_state
+    effects_of doc ~rosters:approval_rosters start
       (submitted ~actor:"fd1" ~task:"fin-1" ~digest:"d3")
   in
   Alcotest.(check (list string))
@@ -445,7 +461,7 @@ let test_close_walk () =
           [ "wake cl1 via c-open (now)" ] );
         ( "the finance office opens the same close again, unchanged",
           submitted ~actor:"fo1" ~task:"close-1" ~digest:"d1",
-          [ "stall from group:finance-office"; "wake cf1 via c-repeat-escalates (now)" ]
+          [ "stall from group:close-leads"; "wake cf1 via c-repeat-escalates (now)" ]
         );
         ( "the close lead asks the three collector groups",
           submitted ~actor:"cl1" ~task:"close-1-lead" ~digest:"d2",
@@ -476,18 +492,18 @@ let test_close_an_approval_delivered_twice_wakes_the_reporters_once () =
   let judged =
     verdict ~producer:"rc1" ~task:"close-1-reconcile" ~verification:"vrf-1" S.Verdict_approved
   in
-  let state, first = effects_of doc ~rosters:close_rosters E.empty_state judged in
-  let _, second = effects_of doc ~rosters:close_rosters state judged in
+  let world, first = effects_of doc ~rosters:close_rosters start judged in
+  let _, second = effects_of doc ~rosters:close_rosters world judged in
   Alcotest.(check (list string)) "first" [ "wake rp1 via c-report (now)" ] first;
   Alcotest.(check (list string))
-    "second" [ "stall from group:reconcilers" ] second
+    "second" [ "stall from group:reporters" ] second
 
 (* The engine hands the host one wake for each collector's handoff. It does not
    hold the first two back until the third arrives. *)
 let test_close_one_collector_alone_wakes_a_reconciler () =
   let doc = load close in
   let _, effects =
-    effects_of doc ~rosters:close_rosters E.empty_state
+    effects_of doc ~rosters:close_rosters start
       (submitted ~actor:"sc1" ~task:"sales-1" ~digest:"d3")
   in
   Alcotest.(check (list string))

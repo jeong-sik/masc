@@ -72,7 +72,7 @@ exclude_actor = false
 
 [[cables]]
 id = "c-repeat-escalates"
-from = "group:finance-office.out.stalled"
+from = "group:close-leads.out.stalled"
 to = "group:cfo-office.in.dispatch_one"
 wake = "now"
 when = "any"

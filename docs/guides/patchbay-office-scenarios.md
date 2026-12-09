@@ -12,19 +12,19 @@
 |---|---|---|
 | `group:G.out.task_submitted` | G 의 Keeper 가 일을 제출해 검증을 요청했다. task 를 만든 것이 아니다. | `patchbay_runtime.ml` `task_move_of_action` |
 | `group:G.out.verdict_approved` `verdict_rejected` | G 의 Keeper 가 제출한 task 에 판정 권한이 판정을 냈다. 판정을 낸 쪽이 아니라 제출한 쪽의 그룹에서 울린다. | `workspace_task_lifecycle_laws.ml` `vd_producer = assignee` |
-| `group:G.out.stalled` | G 에서 시작한 케이블이 같은 건에 같은 지문(revision digest)으로 다시 도착했다. 두 번째 전달은 막히고 `stalled` 만 오른다. 시간이 지나도 움직이지 않는 것은 잡지 않는다. | `patchbay_engine.ml` `check_sample_hold`, `emit_stalled_for_cable` |
+| `group:G.out.stalled` | G 로 들어오는 케이블이 같은 건을 같은 지문(revision digest)으로 다시 가져왔다. 그 전달은 막히고 G 의 `stalled` 만 오른다. 시간이 지나도 움직이지 않는 것은 잡지 않는다. | `patchbay_engine.ml` `deliver_guarded`, `emit_stalled` |
 | `…in.dispatch_one` | 쉬는 구성원 한 명을 돌아가며 깨운다. 모두 바쁘면 그룹 inbox 에 쌓았다가 쉬는 구성원이 생기면 꺼낸다. | `dispatch_one_in_group` |
 | `…in.route_owner` | 그 건의 담당자가 그룹에 있으면 담당자를 깨운다. 없으면 `dispatch_one` 처럼 한다. | `patchbay_engine.ml` |
 | `wake = "now"` `"at_tick"` `"carry"` | 즉시 깨운다. 다음 틱에 모아서 깨운다. 깨우지 않고 그 Keeper 의 다음 턴 문맥에 넣는다. | `keeper_turn.ml` 의 `carry_context_text`, #58069 |
 | `join` | 슬롯이 모두 차면 한 번 열린다. 같은 subject 의 도착끼리만 묶는다. subject 는 task 사건이면 task id, 도구 사건이면 도구 이름, `turn_closed` 면 Keeper 이름, addon 출력이면 출력 id, `all_idle` 이면 그룹 id 다. | `patchbay_engine.ml` `join_arrivals`, `patchbay_producer.ml` `subject_key` |
 | `gate` | 지금 조건이 맞을 때만 통과시킨다. 닫혀 있으면 그 신호는 사라진다. | `patchbay_engine.ml` 게이트 분기 |
 
-`stalled` 는 막힌 케이블의 왼쪽 그룹에서 오른다(`stall_source`). 케이블이 유틸리티를 거치면 출발이 유틸리티가 되는데, 세 시나리오에는 유틸리티가 없다. 지문은 사건마다 다르게 만든다.
+`stalled` 는 전달이 막힌 곳에서 오른다. 케이블이 꽂힌 Keeper 나 그룹이다(`deliver_guarded` 의 `stall_at`). 지문은 사건마다 다르게 만든다.
 
-- 제출: task id, 동작, 매번 바뀌는 값을 뺀 세부로 만든다. 변경 없이 다시 제출하면 지문이 같다(`patchbay_runtime.ml` `task_transition_revision_digest`).
+- 제출: task id, 동작, 매번 바뀌는 값과 출발 상태를 뺀 세부로 만든다. 변경 없이 다시 제출하면 지문이 같다(`patchbay_runtime.ml` `task_transition_revision_digest`).
 - 판정: task id, 검증 id, 판정 값(승인·반려)으로 만든다(`patchbay_producer.ml`). 한 task 를 다시 검증하면 검증 id 가 새로 생겨 지문이 달라서, 같은 판정이 중복 전달될 때만 지문이 같다.
 
-그래서 같은 일이 변경 없이 되돌아오는 것은 제출 케이블이 있는 그룹에서만 잡힌다. 판정 케이블이 있는 그룹에서 `stalled` 를 꺼내면 중복 전달이 아닌 한 울리지 않는다. 서버 템플릿 `make-and-review` 가 막힘 케이블을 두지 않은 것도 같은 이유다.
+그래서 같은 일이 변경 없이 되돌아오는 것은 제출 케이블이 꽂힌 그룹에서만 잡힌다. 판정 케이블이 꽂힌 그룹에서 `stalled` 를 꺼내면 중복 전달이 아닌 한 울리지 않는다. 서버 템플릿 `make-and-review` 가 막힘 케이블을 두지 않은 것도 같은 이유다.
 
 판정 권한은 시스템 LLM 에이전트나 사람 운영자(`SYSTEM_LLM_AGENT`, `HUMAN_OPERATOR`)다. 패치 안의 그룹이 아니다.
 검토자·결재권자·통제 담당의 승인은 그룹이 아니라 이 판정으로 들어온다. 그룹의 Keeper 는 제출만 한다.
@@ -44,7 +44,7 @@
 
 반려 케이블은 두지 않는다. masc 가 반려를 작업을 낸 Keeper 의 큐에 이유와 함께 이미 넣고 깨운다.
 
-정체 케이블은 인계 케이블이 있는 그룹에서 꺼낸다. 민원은 접수 창구, 결재는 기안자, 결산은 결산 담당이 같은 일을 변경 없이 다시 넘기면 상급 그룹이 깨어난다. 받는 그룹은 다시 깨어나지 않는다.
+정체 케이블은 인계를 받는 그룹에서 꺼낸다. 민원은 부서 담당, 결재는 팀장, 결산은 결산 리더다. 앞 그룹이 같은 일을 변경 없이 다시 넘기면 받는 그룹은 다시 깨어나지 않고 상급 그룹이 깨어난다.
 
 ## 3. 시나리오
 
@@ -55,7 +55,7 @@ flowchart LR
   inbox["complaint-inbox"] -->|제출| intake["intake-desk"]
   intake -->|제출| dept["dept-handlers"]
   dept -->|판정 승인| reply["reply-desk"]
-  intake -.->|같은 민원 반복| leads["duty-leads"]
+  dept -.->|같은 민원 반복| leads["duty-leads"]
 ```
 
 접수 그룹이 제출하면 창구가 분류하고, 부서 담당이 답변을 쓴다. 답변 task 가 승인되면 회신 창구가 보낸다.
@@ -71,7 +71,7 @@ flowchart LR
   fin -->|제출| approvers
   legal -->|제출| approvers
   approvers -->|판정 승인| records["records-office"]
-  drafters -.->|같은 기안 반복| exec["executives"]
+  leads -.->|같은 기안 반복| exec["executives"]
 ```
 
 팀장이 제출하면 재무와 법무가 동시에 일한다. 두 곳이 각자 제출하면 결재권자 그룹이 깨어난다.
@@ -90,7 +90,7 @@ flowchart LR
   c -->|제출, at_tick| rec
   k -->|제출, at_tick| rec
   rec -->|판정 승인| rep["reporters"]
-  office -.->|같은 결산 반복| cfo["cfo-office"]
+  leads -.->|같은 결산 반복| cfo["cfo-office"]
 ```
 
 수집 세 곳의 제출은 각각 `at_tick` 으로 대사 그룹을 깨운다. 엔진은 제출마다 깨움 하나를 낸다. 한 틱에 한 번으로 합쳐 깨우는지는 서버의 깨움 처리 쪽이라 확인하지 못했다(6절). 셋이 모두 왔는지는 보지 않는다.
@@ -155,13 +155,14 @@ flowchart LR
 | 민원의 `c-assign` 을 `at_tick` 으로 바꿈 | 모든 케이블이 울리는지, 번갈아 깨우기, 두 그룹에 속한 Keeper, 바쁜 그룹의 inbox |
 | 민원의 승인 케이블을 지움 | 모든 케이블이 울리는지, 다시 검증한 승인, 승인 두 번 |
 | 민원에 반려 → `route_owner` 케이블을 더함 | 모든 케이블이 울리는지, 반려는 아무도 깨우지 않는지 |
-| 막힘 케이블을 판정 케이블이 있는 그룹으로 되돌림 | 모든 케이블이 울리는지, 승인 두 번 |
+| 민원의 막힘 케이블을 넘기는 쪽 `intake-desk` 에서 시작하게 바꿈 | 모든 케이블이 울리는지 |
+| 민원의 막힘 케이블을 승인을 받는 `reply-desk` 에서 시작하게 바꿈 | 모든 케이블이 울리는지, 승인 두 번 |
 | 아무것도 울리지 않는 케이블을 더함 | 모든 케이블이 울리는지 |
 | 결산의 `c-sales-in` 을 `now` 로 바꿈 | 모든 케이블이 울리는지, 수집 한 곳만으로 대사가 깨어나는지 |
 | 결산의 `c-ask-cost` 를 지움 | 모든 케이블이 울리는지 |
 | 결재의 `c-legal-done` 도착을 `executives` 로 바꿈 | 모든 케이블이 울리는지 |
 | 결재의 막힘 케이블을 지움 | 모든 케이블이 울리는지 |
-| 결산의 막힘 케이블을 `reconcilers` 에서 시작하게 바꿈 | 모든 케이블이 울리는지, 승인 두 번 |
+| 결산의 막힘 케이블을 `reconcilers` 에서 시작하게 바꿈 | 모든 케이블이 울리는지 |
 | 민원의 `c-assign` 에 `exclude_actor = true` | 두 그룹에 속한 Keeper |
 
 ## 5. 지금 패치가 할 수 없는 일
@@ -195,7 +196,7 @@ flowchart LR
 - **둘 다 끝나야 다음으로 가는 흐름.** `join` 은 subject 가 같은 도착끼리만 묶는다. task 사건의 subject 는 task id 라서, 서로 다른 Keeper 가 제출한 task 는 같은 슬롯 묶음에 들어가지 않는다. 같은 task 에는 승인 판정이 한 번뿐이라 재무와 법무가 같은 문서에 따로 승인할 수도 없다. 그래서 결재 시나리오의 결재권자 그룹은 재무와 법무가 각각 제출할 때마다 한 번씩, 두 번 깨어난다(엔진 시험으로 확인). 결산 시나리오는 `join` 대신 `at_tick` 으로 모은다.
 - **단계마다 반려해 앞 단계로 되돌리는 흐름.** 반려는 판정 권한이 task 에 내리는 것뿐이고, masc 가 그 task 를 낸 Keeper 에게 전한다. 팀장이나 재무가 이 기안은 안 된다고 다른 그룹으로 보내는 신호는 없다.
 - **기다렸다가 통과하는 흐름.** `gate` 는 조건이 닫혀 있으면 그 신호를 다음 케이블로 보내지 않는다. 닫힌 경우 분기는 `(st, [])` 로 끝나고(`patchbay_engine.ml`), 보류하거나 다시 시도하는 곳은 `eval_gate` 호출처 세 곳에 없다. 결재 문서와 결산은 신호가 사라지면 일이 아무에게도 가지 않아서 세 시나리오는 게이트를 쓰지 않는다. 모두 바쁠 때 기다려야 하면 게이트 대신 `dispatch_one` 을 쓴다. 바쁜 동안 그룹 inbox 가 항목을 들고 있다(엔진 시험으로 확인).
-- **시간이 지나도 움직이지 않는 일을 잡는 흐름.** `stalled` 는 같은 지문이 되풀이될 때만 오른다. 반려와 재제출이 도는 고리는 재제출이 변경 없이 되풀이될 때만 제출 쪽에서 잡힌다. 판정은 검증마다 지문이 달라서 판정 쪽에서는 잡지 못한다.
+- **시간이 지나도 움직이지 않는 일을 잡는 흐름.** `stalled` 는 같은 지문이 되풀이될 때만 오른다. 반려와 재제출이 도는 고리는 재제출이 변경 없이 되풀이될 때만 제출을 받는 쪽에서 잡힌다. 판정은 검증마다 지문이 달라서 판정 쪽에서는 잡지 못한다.
 
 `gate` 의 조건 둘은 이렇게 읽힌다.
 

@@ -375,9 +375,9 @@ let perform_task_transition
               { backlog_update.transitioned_task with handoff_context = task.handoff_context }
             in
             let backlog = backlog_update.backlog in
-            { backlog_update with
-              transitioned_task;
+            { Workspace_task_transition_executor.transitioned_task;
               replaced_unreadable_handoff = None;
+              persisted_handoff_context = None;
               backlog = { backlog with tasks =
                 List.map (fun (updated : task) ->
                   if String.equal updated.id task_id then transitioned_task else updated)
@@ -717,6 +717,7 @@ let perform_task_transition
                      ~to_status:new_status
                      ?notes:(if notes = "" then None else Some notes)
                      ?reason:(if reason = "" then None else Some reason)
+                     ~handoff:backlog_update.persisted_handoff_context
                      ?duration_ms
                      ());
               (* Done hooks (relation/hebbian) fire for every transition
@@ -1194,6 +1195,8 @@ let commit_verdict_r
                   ~from_status:task.task_status
                   ~to_status:new_status
                   ?notes:(if notes = "" then None else Some notes)
+                  (* An approval leaves the producer's handoff where it is. *)
+                  ~handoff:None
                   ?duration_ms:
                     (task_duration_ms_since
                        ~now:(Time_compat.now ())

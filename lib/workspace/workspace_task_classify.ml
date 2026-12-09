@@ -232,11 +232,49 @@ let task_duration_ms_since ~now status =
     else None)
 ;;
 
+(* What a handoff says, as one sha256 hex. [updated_at] and [updated_by] are
+   left out: the task tools stamp a new [updated_at] on every call, so the same
+   handoff sent again would never hash the same. The evidence refs are a set:
+   they are sorted and their repeats dropped. Every field is named in the
+   pattern, so a field added to the handoff has to be placed here (warning 9
+   in the dev build). *)
+let handoff_content_digest
+      ({ summary
+       ; reason
+       ; next_step
+       ; failure_mode
+       ; evidence_refs
+       ; updated_at = _
+       ; updated_by = _
+       } :
+        task_handoff_context)
+  =
+  let optional_field name = function
+    | Some value -> [ name, `String value ]
+    | None -> []
+  in
+  let content : Yojson.Safe.t =
+    `Assoc
+      ([ "summary", `String summary ]
+       @ optional_field "reason" reason
+       @ optional_field "next_step" next_step
+       @ optional_field "failure_mode" failure_mode
+       @ [ ( "evidence_refs"
+           , `List
+               (List.map
+                  (fun evidence_ref -> `String evidence_ref)
+                  (List.sort_uniq String.compare evidence_refs)) )
+         ])
+  in
+  Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
+;;
+
 let task_transition_details
       ~from_status
       ~to_status
       ?notes
       ?reason
+      ~(handoff : task_handoff_context option)
       ?duration_ms
       ()
   =
@@ -244,12 +282,22 @@ let task_transition_details
     | Some value -> [ name, value ]
     | None -> []
   in
+  let performer_field name status =
+    optional_field
+      name
+      (Option.map (fun performer -> `String performer) (task_performer_of_status status))
+  in
   `Assoc
     ([ "from_status", `String (task_status_to_string from_status)
      ; "to_status", `String (task_status_to_string to_status)
      ]
+     @ performer_field "from_performer" from_status
+     @ performer_field "to_performer" to_status
      @ optional_field "notes" (Option.map (fun value -> `String value) notes)
      @ optional_field "reason" (Option.map (fun value -> `String value) reason)
+     @ optional_field
+         "handoff_digest"
+         (Option.map (fun handoff -> `String (handoff_content_digest handoff)) handoff)
      @ optional_field "duration_ms" (Option.map (fun value -> `Int value) duration_ms))
 ;;
 

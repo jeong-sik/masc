@@ -2747,6 +2747,8 @@
 
 (include stanzas/test_lane_addon_lifecycle.inc)
 
+(include stanzas/test_patchbay_task_revision.inc)
+
 (include stanzas/test_discord_gateway_client.inc)
 
 (include stanzas/test_discord_tls_config_cache.inc)

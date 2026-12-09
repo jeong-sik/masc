@@ -1245,7 +1245,7 @@ let test_terminal_telemetry_preserves_duration_coverage () =
     let observe task_id transition from_status to_status now =
       let duration_ms = Workspace_task_classify.task_duration_ms_since ~now from_status in
       Workspace_task_classify.observe_task_transition config ~agent_name ~task_id ~transition
-        ~details:(Workspace_task_classify.task_transition_details ~from_status ~to_status ?duration_ms ())
+        ~details:(Workspace_task_classify.task_transition_details ~from_status ~to_status ~handoff:None ?duration_ms ())
     in
     let active = Masc_domain.InProgress { assignee = agent_name; started_at = at } in
     let submitted = Masc_domain.AwaitingVerification

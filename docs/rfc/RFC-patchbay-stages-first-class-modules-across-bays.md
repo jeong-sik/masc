@@ -392,7 +392,12 @@ modules = ["keeper:na"]
 - 봉투는 닫힌 variant `Patchbay_producer.t` 의 생성자로만 만든다. 관찰자(Task 전이, 판정, 도구, Keeper 턴, 그룹, Goal 원장, Board, Add-on, Fusion)는 모두 이 모듈을 거친다.
 - `Patchbay_producer.produces : out_jack -> bool` 은 생성자마다 내는 사실에서 끌어낸다. 손으로 쓴 두 번째 목록은 두지 않는다.
 - 시험은 두 방향을 본다. 관찰자가 내는 봉투의 잭은 모두 `produces` 이다. `produces` 인 잭은 모두 어떤 생성자가 낸다.
-- `Query.patchbay` 의 잭 목록은 `produced` 를 함께 내린다. 화면과 연결 검사는 이 값을 읽는다.
+- `Query.patchbay` 의 잭 목록은 `produced` 를 함께 내린다. 케이블은 출발 잭의 같은 값을 `fromJackProduced` 로 내린다. 화면과 연결 검사는 이 값을 읽는다.
+  - 두 값은 `Patchbay_jack_rings.can_ring` 하나가 정한다. 잭이 울리는 길은 셋이다.
+    - 관찰자가 그 잭이 듣는 사건을 낸다(`produces`).
+    - 엔진이 스스로 낸다. Keeper·그룹의 `out.stalled` 가 듣는 막힘 알림, Join·Gate 의 `out.fire`, Switch 의 `out.branch:<name>` 이다.
+    - 서버가 돌리는 Add-on 이 그 출력이나 동작을 선언한다. 선언이 있고 켜져 있어야 한다. 설치 정보는 부르는 쪽이 인자로 넘긴다.
+  - 패치의 utility 마다 `outJacks` 를 내린다. utility 잭은 그 패치가 선언한 utility 와 Switch 갈래만 울린다.
 
 ### 7.3 Goal 잭과 Goal 원장 생산자
 

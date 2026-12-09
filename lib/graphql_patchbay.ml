@@ -203,6 +203,7 @@ type utility_view = {
   utility_gate : string option;
   branches : switch_branch_view list;
   join_progress : join_progress_view list;
+  utility_out_jacks : out_jack_view list;
 }
 
 type cable_view = {
@@ -790,15 +791,17 @@ let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
 
 (* An offered jack is one a saved cable may name: each is built and checked by
    the grammar the save path uses, so a module or port that grammar refuses is
-   not offered. [produced] comes straight from [Patchbay_producer.produces]. *)
-let offered_out_jack_view owner port =
+   not offered. [produced] is [Patchbay_jack_rings.can_ring], the answer a
+   cable from the same jack gives. [installed] holds the add-ons the server
+   runs; [utilities] the utilities of the patch the jack is in. *)
+let offered_out_jack_view ~installed ?utilities owner port =
   let jack_val = { Patchbay_first_class.owner; port } in
-  match Patchbay_first_class.validate_out_jack jack_val with
+  match Patchbay_first_class.validate_out_jack ?utilities jack_val with
   | Ok () ->
       Some
         {
           jack = Patchbay_first_class.out_jack_to_string jack_val;
-          produced = Patchbay_producer.produces jack_val;
+          produced = Patchbay_jack_rings.can_ring ~installed ?utilities jack_val;
         }
   | Error _ -> None
 
@@ -843,10 +846,10 @@ let static_out_ports =
     Patchbay_first_class.Out_all;
   ]
 
-let offered_out_jacks_of_owner owner =
-  List.filter_map (offered_out_jack_view owner) static_out_ports
+let offered_out_jacks_of_owner ~installed owner =
+  List.filter_map (offered_out_jack_view ~installed owner) static_out_ports
 
-let project_group ~base_path ~state ~member_names
+let project_group ~installed ~base_path ~state ~member_names
     (group : Keeper_group_config.t) : group_view =
   let members =
     member_names
@@ -871,7 +874,8 @@ let project_group ~base_path ~state ~member_names
     inbox_depth = List.length inbox_items;
     inbox_items;
     group_out_jacks =
-      offered_out_jacks_of_owner (Patchbay_first_class.Mod_group group.id);
+      offered_out_jacks_of_owner ~installed
+        (Patchbay_first_class.Mod_group group.id);
   }
 
 let last_digest_for_cable ~state ~(state_index : state_index) ~patch_id
@@ -977,8 +981,22 @@ let project_layout (doc : Patchbay_toml.patch_doc) :
         (fun routed_cables -> { stage_bays; routed_cables })
         (route [] layout.cables)
 
-let project_patch ~all_patches ~state ~(state_index : state_index)
+let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
     (doc : Patchbay_toml.patch_doc) : patch_view =
+  (* What the cable grammar checks a utility jack against: each utility of
+     this patch with its slots or branch names. *)
+  let utility_pairs =
+    List.map
+      (fun (utility_slug, spec) ->
+        (utility_slug, Patchbay_signal.utility_kind_of_spec spec))
+      doc.utilities
+  in
+  let utility_out_jacks utility_slug ports =
+    List.filter_map
+      (offered_out_jack_view ~installed ~utilities:utility_pairs
+         (Patchbay_first_class.Mod_utility utility_slug))
+      ports
+  in
   let utilities =
     List.map
       (fun (utility_slug, spec) ->
@@ -1014,6 +1032,9 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
               utility_gate = None;
               branches = [];
               join_progress = progress_entries;
+              utility_out_jacks =
+                utility_out_jacks utility_slug
+                  [ Patchbay_first_class.Out_utility_fire ];
             }
         | `Gate cond ->
             {
@@ -1023,6 +1044,9 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
               utility_gate = Some (Patchbay_toml.gate_to_string cond);
               branches = [];
               join_progress = [];
+              utility_out_jacks =
+                utility_out_jacks utility_slug
+                  [ Patchbay_first_class.Out_utility_fire ];
             }
         | `Switch branch_specs ->
             let branches =
@@ -1041,6 +1065,12 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
               utility_gate = None;
               branches;
               join_progress = [];
+              utility_out_jacks =
+                utility_out_jacks utility_slug
+                  (List.map
+                     (fun (branch, _filter) ->
+                       Patchbay_first_class.Out_switch_branch branch)
+                     branch_specs);
             })
       doc.utilities
   in
@@ -1063,7 +1093,9 @@ let project_patch ~all_patches ~state ~(state_index : state_index)
         {
           cable_view_id = cable.id;
           from_jack = Patchbay_first_class.out_jack_to_string cable.from_jack;
-          from_jack_produced = Patchbay_producer.produces cable.from_jack;
+          from_jack_produced =
+            Patchbay_jack_rings.can_ring ~installed ~utilities:utility_pairs
+              cable.from_jack;
           to_jack = Patchbay_first_class.in_jack_to_string cable.to_jack;
           cable_wake = wake_mode_of cable.wake;
           when_filter = Patchbay_toml.filter_to_string cable.filter;
@@ -1122,7 +1154,10 @@ let project_template (doc : Patchbay_toml.patch_doc) : template_view =
   {
     template_id = doc.id;
     template_patch =
-      project_patch ~all_patches:[ doc ] ~state
+      (* Templates are projected at module init, before any workspace is
+         read, so no add-on is installed for them. A template seat names a
+         role, not an installation. *)
+      project_patch ~installed:[] ~all_patches:[ doc ] ~state
         ~state_index:(index_engine_state state) doc;
   }
 
@@ -1176,7 +1211,7 @@ let offered_in_jack target port =
   | Ok () -> Some (Patchbay_first_class.in_jack_to_string jack)
   | Error _ -> None
 
-let load_available_tools () : tool_port_view list =
+let load_available_tools ~installed : tool_port_view list =
   let names =
     List.fold_left
       (fun acc name ->
@@ -1190,7 +1225,7 @@ let load_available_tools () : tool_port_view list =
     (fun tool_name ->
       let owner = Patchbay_first_class.Mod_tool tool_name in
       match
-        List.filter_map (offered_out_jack_view owner)
+        List.filter_map (offered_out_jack_view ~installed owner)
           [
             Patchbay_first_class.Out_tool_called;
             Patchbay_first_class.Out_tool_succeeded;
@@ -1212,28 +1247,56 @@ let load_available_tools () : tool_port_view list =
             })
     names
 
-let load_available_addons ~base_path ~config_root
-    ~(access : Lane_addon_sources.access) : addon_port_view list =
+let load_addon_declarations ~base_path ~config_root =
   let packages = Config_dir_resolver.packages_dir ~base_path in
   let directory = Lane_addon_config.directory ~config_root in
-  let snap = Lane_addon_config.load ~packages ~workspace:base_path ~directory in
-  snap.declarations
+  (Lane_addon_config.load ~packages ~workspace:base_path ~directory)
+    .declarations
+
+let declared_outputs (decl : Lane_addon_config.declaration) =
+  (List.map fst decl.package.outputs
+  @ List.map
+      (fun (eo : Lane_addon_types.exact_output) -> eo.name)
+      decl.package.exact_outputs)
+  |> List.filter (fun s -> not (String.equal (String.trim s) ""))
+  |> List.sort_uniq String.compare
+
+let declared_actions (decl : Lane_addon_config.declaration) =
+  (Option.to_list decl.package.action_tool @ decl.package.exported_tools)
+  |> List.filter (fun s -> not (String.equal (String.trim s) ""))
+  |> List.sort_uniq String.compare
+
+(* The add-ons the server runs: an enabled declaration, whoever reads. A
+   disabled one has no worker and refuses its actions, so its jacks do not
+   ring. The list is not narrowed to the reader's view, so a jack gives the
+   same answer in every query; a cable already names the add-on it reads
+   from. *)
+let installed_addons declarations : Patchbay_jack_rings.installed_addon list =
+  List.filter_map
+    (fun (decl : Lane_addon_config.declaration) ->
+      if decl.enabled then
+        Some
+          {
+            Patchbay_jack_rings.run_id = decl.run_id;
+            installation_id = decl.id;
+            outputs = declared_outputs decl;
+            actions = declared_actions decl;
+          }
+      else None)
+    declarations
+
+let installed_addons_of_config (config : Workspace_utils.config) =
+  installed_addons
+    (load_addon_declarations ~base_path:config.base_path
+       ~config_root:(config_root_of config))
+
+let addon_port_views ~installed ~(access : Lane_addon_sources.access)
+    declarations : addon_port_view list =
+  declarations
   |> Lane_addon_runtime.filter_visible_declarations ~access
   |> List.map (fun (decl : Lane_addon_config.declaration) ->
-         let outputs =
-           (List.map fst decl.package.outputs
-           @ List.map
-               (fun (eo : Lane_addon_types.exact_output) -> eo.name)
-               decl.package.exact_outputs)
-           |> List.filter (fun s -> not (String.equal (String.trim s) ""))
-           |> List.sort_uniq String.compare
-         in
-         let actions =
-           (Option.to_list decl.package.action_tool
-           @ decl.package.exported_tools)
-           |> List.filter (fun s -> not (String.equal (String.trim s) ""))
-           |> List.sort_uniq String.compare
-         in
+         let outputs = declared_outputs decl in
+         let actions = declared_actions decl in
          let owner =
            Patchbay_first_class.Mod_addon
              { run_id = decl.run_id; installation_id = decl.id }
@@ -1246,7 +1309,7 @@ let load_available_addons ~base_path ~config_root
                   actions)
          in
          let addon_out_jacks =
-           List.filter_map (offered_out_jack_view owner)
+           List.filter_map (offered_out_jack_view ~installed owner)
              (List.map
                 (fun output_id -> Patchbay_first_class.Out_addon_output output_id)
                 outputs
@@ -1555,6 +1618,8 @@ let load_snapshot ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) : snapshot_view =
   let base_path = config.base_path in
   let config_root = config_root_of config in
+  let addon_declarations = load_addon_declarations ~base_path ~config_root in
+  let installed = installed_addons addon_declarations in
   let state, state_load = load_engine_state ~config_root in
   let goal_producer = Patchbay_goal_producer.stopped ~config in
   let state_index = index_engine_state state in
@@ -1665,7 +1730,7 @@ let load_snapshot ~(config : Workspace_utils.config)
         let member_names =
           Option.value ~default:[] (StringMap.find_opt gid_str members_by_group)
         in
-        project_group ~base_path ~state ~member_names group)
+        project_group ~installed ~base_path ~state ~member_names group)
       valid_groups
   in
   let unresolved_keepers =
@@ -1677,7 +1742,7 @@ let load_snapshot ~(config : Workspace_utils.config)
   let patch_docs, refused_patches = scan_patches_dir ~config_root in
   let patches =
     List.map
-      (project_patch ~all_patches:patch_docs ~state ~state_index)
+      (project_patch ~installed ~all_patches:patch_docs ~state ~state_index)
       patch_docs
   in
   let valid_group_ids =
@@ -1773,9 +1838,9 @@ let load_snapshot ~(config : Workspace_utils.config)
       linked_goal_ids = StringSet.elements linked_goal_ids;
     }
   in
-  let available_tools = load_available_tools () in
+  let available_tools = load_available_tools ~installed in
   let available_addons =
-    load_available_addons ~base_path ~config_root ~access
+    addon_port_views ~installed ~access addon_declarations
   in
   let static_owners =
     [
@@ -1806,7 +1871,7 @@ let load_snapshot ~(config : Workspace_utils.config)
         loaded_goals
   in
   let out_jacks =
-    List.concat_map offered_out_jacks_of_owner static_owners
+    List.concat_map (offered_out_jacks_of_owner ~installed) static_owners
     @ List.concat_map (fun (t : tool_port_view) -> t.tool_out_jacks)
         available_tools
     @ List.concat_map (fun (a : addon_port_view) -> a.addon_out_jacks)
@@ -2139,7 +2204,9 @@ let save_patch ~(config : Workspace_utils.config)
                 else normalized :: active_patches
               in
               let view =
-                project_patch ~all_patches ~state ~state_index normalized
+                project_patch
+                  ~installed:(installed_addons_of_config config)
+                  ~all_patches ~state ~state_index normalized
               in
               Save_patch_ok view))
 
@@ -2151,6 +2218,8 @@ let dock_catalog ~(config : Workspace_utils.config)
   let base_path = config.base_path in
   let config_root = config_root_of config in
   let group_scan = Keeper_group_config.scan_dir ~config_root in
+  let addon_declarations = load_addon_declarations ~base_path ~config_root in
+  let installed = installed_addons addon_declarations in
   {
     addons =
       List.map
@@ -2161,7 +2230,7 @@ let dock_catalog ~(config : Workspace_utils.config)
             outputs = addon.outputs;
             actions = addon.actions;
           })
-        (load_available_addons ~base_path ~config_root ~access);
+        (addon_port_views ~installed ~access addon_declarations);
     keepers =
       Keeper_types_profile.snapshot_configured_keeper_names
         (Keeper_types_profile.read_keeper_profile_snapshot ~base_path);
@@ -2182,7 +2251,7 @@ let dock_catalog ~(config : Workspace_utils.config)
     tools =
       List.map
         (fun (tool : tool_port_view) -> tool.tool_name)
-        (load_available_tools ());
+        (load_available_tools ~installed);
   }
 
 type dock_ground = {
@@ -2236,7 +2305,9 @@ let view_draft ~(config : Workspace_utils.config)
   Result.map
     (fun (doc, others) ->
       let state, _ = load_engine_state ~config_root in
-      project_patch ~all_patches:(doc :: others) ~state
+      project_patch
+        ~installed:(installed_addons_of_config config)
+        ~all_patches:(doc :: others) ~state
         ~state_index:(index_engine_state state) doc)
     (draft_among_stored ~config_root draft)
 
@@ -2256,7 +2327,9 @@ let reseat_draft ~(config : Workspace_utils.config) ~seat ~occupant
   in
   let state, _ = load_engine_state ~config_root in
   Ok
-    (project_patch ~all_patches:(reseated :: others) ~state
+    (project_patch
+       ~installed:(installed_addons_of_config config)
+       ~all_patches:(reseated :: others) ~state
        ~state_index:(index_engine_state state) reseated)
 
 let enabled_patches (patches : Patchbay_toml.patch_doc list) =
@@ -2290,6 +2363,7 @@ let dock_patch ~(config : Workspace_utils.config)
             {
               patch =
                 project_patch
+                  ~installed:(installed_addons_of_config config)
                   ~all_patches:(doc :: ground.dock_others)
                   ~state ~state_index doc;
               focus;
@@ -2461,7 +2535,9 @@ let save_keeper_group ~(config : Workspace_utils.config) ~id ~name ~description
                 keeper_references_for_group ~exact_slug:true ~base_path valid_id
               in
               Save_group_ok
-                (project_group ~base_path ~state ~member_names normalized)))
+                (project_group
+                   ~installed:(installed_addons_of_config config)
+                   ~base_path ~state ~member_names normalized)))
 
 let delete_keeper_group ~(config : Workspace_utils.config) ~id :
     delete_group_outcome =
@@ -2883,6 +2959,10 @@ let make_fields (type ctx)
                  (Schema.list (Schema.non_null join_progress_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (u : utility_view) -> u.join_progress)
+        ; Schema.field "outJacks"
+            ~typ:out_jack_list_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : utility_view) -> u.utility_out_jacks)
         ]
   in
   let cable_typ =

@@ -12,6 +12,7 @@
   keeper_group_config
   patchbay_signal
   patchbay_producer
+  patchbay_jack_rings
   patchbay_toml
   patchbay_dock
   patchbay_reseat

@@ -1281,6 +1281,7 @@ type PatchbayUtility {
   gate: String
   branches: [PatchbaySwitchBranch!]!
   joinProgress: [PatchbayJoinProgress!]!
+  outJacks: [PatchbayOutJack!]!
 }
 
 enum PatchbayUtilityKind {

@@ -3,10 +3,12 @@ module FC = Patchbay_first_class
 let unwrap = function Ok value -> value | Error detail -> Alcotest.fail detail
 let addr raw = unwrap (FC.parse_module_addr raw)
 
-let patch_of body =
+let patch_of ?(operator_authority = false) body =
   let toml =
-    "[patch]\nname = \"Seats\"\ndescription = \"\"\nenabled = false\n\
-     operator_authority = false\n" ^ body
+    Printf.sprintf
+      "[patch]\nname = \"Seats\"\ndescription = \"\"\nenabled = false\n\
+       operator_authority = %b\n%s"
+      operator_authority body
   in
   match Patchbay_toml.parse_toml ~id:"seats" toml with
   | Ok doc -> doc
@@ -20,6 +22,15 @@ let cable ?(when_ = "any") ?gate id from_jack to_jack =
     (match gate with
      | None -> ""
      | Some gate -> Printf.sprintf "gate = \"%s\"\n" gate)
+
+(* A patch that declares inserts must be the operator's. *)
+let insert ?addon ?gate id scope point =
+  let line key = function
+    | None -> ""
+    | Some value -> Printf.sprintf "%s = \"%s\"\n" key value
+  in
+  Printf.sprintf "\n[[inserts]]\nid = \"%s\"\nscope = \"%s\"\npoint = \"%s\"\n%s%s"
+    id scope point (line "addon" addon) (line "gate" gate)
 
 let reseated ~seat ~occupant doc =
   match Patchbay_reseat.reseat ~seat:(addr seat) ~occupant:(addr occupant) doc with
@@ -135,7 +146,8 @@ let places_left ~seat ~occupant doc =
       List.map Patchbay_reseat.place_to_string places
   | Error (Patchbay_reseat.Seat_not_on_patch _) ->
       Alcotest.fail "the seat is on the patch: a gate or a filter names it"
-  | Error (Patchbay_reseat.Result_not_a_patch reason) -> Alcotest.fail reason
+  | Error (Patchbay_reseat.Result_not_a_patch error) ->
+      Alcotest.fail (Patchbay_toml.parse_error_to_string error)
   | Ok next ->
       Alcotest.failf "the seat's name was left behind:\n%s" (text next)
 
@@ -185,16 +197,110 @@ let test_seat_name_is_not_left_in_a_gate_or_a_filter () =
      | Error refusal -> Patchbay_reseat.refusal_to_string refusal
      | Ok _ -> "seated")
 
+(* Two hooks: one asks before a tool for the workers, one hands a tool's
+   result to an Add-on for the coordinator. *)
+let hooks =
+  insert ~gate:"group_has_idle:workers" "ask-first" "group:workers"
+    "before_tool:masc_transition"
+  ^ insert ~addon:"telemetry/probe:audit" "audit" "keeper:coordinator"
+      "after_tool:masc_transition"
+
+let test_an_insert_follows_the_seat () =
+  let doc = patch_of ~operator_authority:true hooks in
+  (* A tool: only the points name it, and that is the seat being on the patch. *)
+  let with_tool =
+    reseated ~seat:"tool:masc_transition" ~occupant:"tool:masc_lane_act" doc
+  in
+  check_has "the point before" "point = \"before_tool:masc_lane_act\"" with_tool;
+  check_has "the point after" "point = \"after_tool:masc_lane_act\"" with_tool;
+  check_lacks "nothing names the old tool" "masc_transition" with_tool;
+  (* A group: the scope and the gate. *)
+  let with_group = reseated ~seat:"group:workers" ~occupant:"group:builders" doc in
+  check_has "the scope" "scope = \"group:builders\"" with_group;
+  check_has "the gate" "gate = \"group_has_idle:builders\"" with_group;
+  check_lacks "nothing names the old group" "workers" with_group;
+  (* A scope is a Keeper or a group: a group takes a Keeper's. *)
+  let with_scope =
+    reseated ~seat:"keeper:coordinator" ~occupant:"group:builders" doc
+  in
+  check_has "the group takes the Keeper's scope" "scope = \"group:builders\"" with_scope;
+  check_lacks "nothing names the Keeper" "coordinator" with_scope;
+  (* An Add-on: the handler moves and keeps its tool. *)
+  let with_addon =
+    reseated ~seat:"addon:telemetry/probe" ~occupant:"addon:telemetry/probe-2" doc
+  in
+  check_has "the handler" "addon = \"telemetry/probe-2:audit\"" with_addon;
+  check_lacks "nothing names the old installation" "probe:audit" with_addon;
+  (* A hook for other modules is kept as it is. *)
+  let untouched = reseated ~seat:"keeper:coordinator" ~occupant:"keeper:alice" doc in
+  check_has "the other scope" "scope = \"group:workers\"" untouched;
+  check_has "the other gate" "gate = \"group_has_idle:workers\"" untouched;
+  check_has "the points" "point = \"before_tool:masc_transition\"" untouched;
+  check_has "the handler" "addon = \"telemetry/probe:audit\"" untouched
+
+let test_seat_name_is_not_left_in_an_insert_or_a_switch () =
+  let doc = patch_of ~operator_authority:true hooks in
+  Alcotest.(check (list string))
+    "a Keeper takes the group's scope and has no name for its gate"
+    [ "the gate of insert ask-first" ]
+    (places_left ~seat:"group:workers" ~occupant:"keeper:bob" doc);
+  Alcotest.(check (list string))
+    "a tool is no scope and no group"
+    [ "the scope of insert ask-first"; "the gate of insert ask-first" ]
+    (places_left ~seat:"group:workers" ~occupant:"tool:masc_lane_act" doc);
+  Alcotest.(check (list string))
+    "a Keeper is no tool: both points"
+    [ "the point of insert ask-first"; "the point of insert audit" ]
+    (places_left ~seat:"tool:masc_transition" ~occupant:"keeper:bob" doc);
+  Alcotest.(check (list string))
+    "a Keeper is no Add-on"
+    [ "the Add-on handler of insert audit" ]
+    (places_left ~seat:"addon:telemetry/probe" ~occupant:"keeper:bob" doc);
+  (* A switch reads a filter on each branch, and a gate may nest. *)
+  let switched =
+    patch_of
+      ("\n[[utilities]]\nid = \"by-tool\"\nkind = \"switch\"\n\
+        branches = [\"moved=tool:masc_transition\", \"other=any\"]\n"
+      ^ cable "closed" "keeper:coordinator.out.turn_closed" "utility:by-tool.in.trigger"
+      ^ cable ~gate:"all(approval_clear,not(group_has_idle:workers))" "moved"
+          "utility:by-tool.out.branch:moved" "keeper:reader.in.inbox"
+      ^ cable "other" "utility:by-tool.out.branch:other" "keeper:reader.in.inbox")
+  in
+  Alcotest.(check (list string))
+    "the branch of the switch"
+    [ "branch moved of the switch by-tool" ]
+    (places_left ~seat:"tool:masc_transition" ~occupant:"keeper:bob" switched);
+  Alcotest.(check (list string))
+    "a gate inside all and not, once"
+    [ "the gate of cable moved" ]
+    (places_left ~seat:"group:workers" ~occupant:"keeper:bob" switched);
+  let with_tool =
+    reseated ~seat:"tool:masc_transition" ~occupant:"tool:masc_lane_act" switched
+  in
+  check_has "the branch names the other tool" "moved=tool:masc_lane_act" with_tool;
+  let with_group = reseated ~seat:"group:workers" ~occupant:"group:builders" switched in
+  check_has "the nested gate names the other group"
+    "all(approval_clear,not(group_has_idle:builders))" with_group
+
 let test_seat_is_refused_when_a_port_does_not_fit () =
   let doc = patch_of make_and_review in
   match
     Patchbay_reseat.reseat ~seat:(addr "keeper:coordinator")
       ~occupant:(addr "group:builders") doc
   with
-  | Error (Patchbay_reseat.Result_not_a_patch reason) ->
+  | Error (Patchbay_reseat.Result_not_a_patch (Patchbay_toml.Invalid_schema reason))
+    ->
+      (* The parser's own reason, as it gave it: the cable ends at a port a
+         group does not have. *)
       Alcotest.(check bool)
-        ("the parser's reason is given: " ^ reason) true
-        (String.length reason > 0)
+        ("the parser names the port: " ^ reason) true
+        (contains ~needle:"in.inbox" reason)
+  | Error
+      (Patchbay_reseat.Result_not_a_patch
+         ((Patchbay_toml.Invalid_toml _ | Patchbay_toml.Invalid_graph _) as error))
+    ->
+      Alcotest.failf "refused for another reason: %s"
+        (Patchbay_toml.parse_error_to_string error)
   | Error (Patchbay_reseat.Seat_not_on_patch _) ->
       Alcotest.fail "the seat is on the patch"
   | Error (Patchbay_reseat.Seat_named_where_occupant_cannot_go _) ->
@@ -212,7 +318,8 @@ let test_seat_not_on_the_patch () =
       Alcotest.(check string)
         "says so in words" "nothing in this patch names keeper:nobody"
         (Patchbay_reseat.refusal_to_string (Patchbay_reseat.Seat_not_on_patch seat))
-  | Error (Patchbay_reseat.Result_not_a_patch reason) -> Alcotest.fail reason
+  | Error (Patchbay_reseat.Result_not_a_patch error) ->
+      Alcotest.fail (Patchbay_toml.parse_error_to_string error)
   | Error (Patchbay_reseat.Seat_named_where_occupant_cannot_go _) ->
       Alcotest.fail "nothing names the seat"
   | Ok _ -> Alcotest.fail "a seat the patch does not name was filled"
@@ -266,6 +373,11 @@ let () =
         ; Alcotest.test_case
             "a seat's name is not left behind in a gate or a filter" `Quick
             test_seat_name_is_not_left_in_a_gate_or_a_filter
+        ; Alcotest.test_case "an insert follows the seat" `Quick
+            test_an_insert_follows_the_seat
+        ; Alcotest.test_case
+            "a seat's name is not left behind in an insert or a switch" `Quick
+            test_seat_name_is_not_left_in_an_insert_or_a_switch
         ; Alcotest.test_case "a seat is refused when a port does not fit" `Quick
             test_seat_is_refused_when_a_port_does_not_fit
         ; Alcotest.test_case "a seat the patch does not name" `Quick

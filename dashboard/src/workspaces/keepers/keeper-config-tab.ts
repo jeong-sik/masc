@@ -185,6 +185,12 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
   return html`<${OperatorKeeperConfigTab} ...${props} />`
 }
 
+// A patch reply and the exact changes the request sent.
+interface PatchOutcome {
+  readonly result: ConfigPatchResult
+  readonly sent: readonly ConfigPatchChange[]
+}
+
 function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const { keeperName, ownership } = props
   const ownershipKey = keeperOwnershipKey(ownership)
@@ -193,7 +199,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const [schema, setSchema] = useState<ConfigSchemaData | null>(null)
   const [activeCategoryId, setActiveCategoryId] = useState<string>('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const [patchResult, setPatchResult] = useState<ConfigPatchResult | null>(null)
+  const [patchOutcome, setPatchOutcome] = useState<PatchOutcome | null>(null)
   const [configError, setConfigError] = useState<string | null>(null)
   const [casConflict, setCasConflict] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -257,7 +263,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setSchema(schemaRes.value)
     setDrafts({})
     if (!preservePatchResult) {
-      setPatchResult(null)
+      setPatchOutcome(null)
     }
     const routeSection = currentRoute.peek().query.section
     const requestedCat = resolveSectionCategoryId(schemaRes.value.categories, routeSection)
@@ -317,7 +323,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setSchema(null)
     setActiveCategoryId('')
     setDrafts({})
-    setPatchResult(null)
+    setPatchOutcome(null)
     setConfigError(null)
     setCasConflict(false)
     setSecretName('')
@@ -364,6 +370,15 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     return { pendingChanges: out, invalidFieldKeys: invalid }
   }, [allFields, drafts])
 
+  // A dry-run diff shows only while "설정 적용" would send the same changes
+  // it was computed for. An edit or a schema reload makes a new
+  // `pendingChanges` array, so the diff goes away even when its reply lands
+  // after that change. An applied result records what was written and stays.
+  const patchResult =
+    patchOutcome && (patchOutcome.result.applied || patchOutcome.sent === pendingChanges)
+      ? patchOutcome.result
+      : null
+
   const runPatch = async (dryRun: boolean) => {
     if (adminLocked || !schema) return
     if (invalidFieldKeys.length > 0) {
@@ -371,6 +386,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       return
     }
     if (pendingChanges.length === 0) return
+    const sent = pendingChanges
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     setBusy(true)
@@ -380,7 +396,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       target: `keeper:${targetKeeper}`,
       expectedSha256: schema.file_sha256,
       dryRun,
-      changes: pendingChanges,
+      changes: sent,
     })
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) {
       return
@@ -393,7 +409,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       setConfigError(res.error.message)
       return
     }
-    setPatchResult(res.value)
+    setPatchOutcome({ result: res.value, sent })
     if (!dryRun && res.value.applied) {
       await loadSchema(true)
       if (mountedRef.current && activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch)) {

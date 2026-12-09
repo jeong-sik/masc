@@ -1,5 +1,6 @@
-(** The instructions of a Keeper's group in its System prompt
-    (RFC-keeper-group-is-a-config-file-that-names-its-goals D5). *)
+(** The instructions of a Keeper's group in its System prompt: a member reads
+    them behind its role. RFC-keeper-group-is-a-config-file-that-names-its-goals
+    D5 also asks for a prompt block id of their own; that is not part of this. *)
 
 open Alcotest
 

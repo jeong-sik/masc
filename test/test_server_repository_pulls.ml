@@ -904,7 +904,7 @@ let test_a_merge_commit_head_keeps_the_writing_keeper () =
           ~authored:
             [ authored_node ~parents:1 ~author:"older-keeper"
             ; authored_node ~parents:1 ~author:"edgar"
-            ; authored_node ~parents:2 ~author:"pr-updater"
+            ; authored_node ~parents:2 ~author:"merging-keeper"
             ]
           ~head_rollup:(rollup_json [ "IN_PROGRESS", 1 ])
       ; merge_head_node
@@ -912,14 +912,14 @@ let test_a_merge_commit_head_keeps_the_writing_keeper () =
           ~authored:
             [ authored_node ~parents:1 ~author:"edgar"
             ; authored_node ~parents:2 ~author:"jeong-sik"
-            ; authored_node ~parents:2 ~author:"pr-updater"
+            ; authored_node ~parents:2 ~author:"merging-keeper"
             ]
           ~head_rollup:(rollup_json [ "FAILURE", 1 ])
       ; merge_head_node
           ~number:3
           ~authored:
-            [ authored_node ~parents:2 ~author:"pr-updater"
-            ; authored_node ~parents:2 ~author:"pr-updater"
+            [ authored_node ~parents:2 ~author:"merging-keeper"
+            ; authored_node ~parents:2 ~author:"merging-keeper"
             ]
           ~head_rollup:"null"
       ]
@@ -927,7 +927,7 @@ let test_a_merge_commit_head_keeps_the_writing_keeper () =
   let http_post, _ = recording_stub [ ok_response body ] in
   let pulls, undecodable = Pulls.read_repository ~now ~http_post ~token:"t" "o/r" |> read_or_fail in
   Alcotest.(check int) "every row decodes" 0 undecodable;
-  let keepers = [ "edgar"; "older-keeper"; "pr-updater"; "jeong-sik" ] in
+  let keepers = [ "edgar"; "older-keeper"; "merging-keeper"; "jeong-sik" ] in
   let facts =
     List.map
       (fun (p : Facts.pull_request) ->

@@ -4,7 +4,7 @@ open Masc
 let envelope ?(sandbox_profile = Keeper_types_profile.Micro_vm)
     ?(network_mode = Keeper_types_profile.Network_none) () =
   Keeper_turn_up_create.create_response_json
-    ~name:"pr-updater"
+    ~name:"github-fixture-keeper"
     ~trace_id:"trace-1"
     ~instructions:"manage open PRs on github.com"
     ~activation_mode:Keeper_activation_mode.Autonomous
@@ -53,8 +53,8 @@ let test_envelope_follows_the_meta_not_a_default () =
    not narrow what a caller could already read. *)
 let test_envelope_keeps_its_existing_fields () =
   let json = envelope () in
-  check string "name" "pr-updater" (string_field "name" json);
-  check string "agent_name" "pr-updater" (string_field "agent_name" json);
+  check string "name" "github-fixture-keeper" (string_field "name" json);
+  check string "agent_name" "github-fixture-keeper" (string_field "agent_name" json);
   check string "trace_id" "trace-1" (string_field "trace_id" json);
   check string "instructions" "manage open PRs on github.com"
     (string_field "instructions" json);

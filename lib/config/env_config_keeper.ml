@@ -651,7 +651,7 @@ module KeeperKeepalive = struct
       It is a ceiling, not a fixed spacing: a queued stimulus wakes the lane
       inside [sleep_chunk_sec], so a keeper with work runs more often than
       this. Measured 2026-09-03: polisher 289 s and analyst 265 s median
-      between turns, pr-updater 88 s. *)
+      between turns, a third Keeper 88 s. *)
   let interval_sec () =
     let interval =
       get_int ~default:(Shipped_runtime_toml.int interval_sec_toml_key) interval_sec_env

@@ -530,7 +530,7 @@ let make_rich_model ~lang ~cols ~rows =
                 };
                 {
                   store_kind = "keeper";
-                  keeper_id = "pr-updater";
+                  keeper_id = "ci-watcher";
                   path = Some "board:p-2";
                   claim_sha256 = "2222bbbb";
                   resolved = false;

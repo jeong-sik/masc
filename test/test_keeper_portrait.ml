@@ -128,7 +128,7 @@ let live_keepers =
   [
     "code-reviewer"; "context-reviewer"; "e-masc-the-leader"; "geek-scout"; "glossary-maniac"; "goo-yang-bong";
     "hole-finder"; "indie-geek-blue"; "jazz-developer"; "lane-smith"; "masc-pro-builder"; "msx-retro-mania";
-    "ocaml-agent-ic"; "polisher"; "pr-updater"; "quill-tender"; "rust-hwp-guy"; "lamp-mender"; "simplifyer";
+    "ocaml-agent-ic"; "polisher"; "quill-tender"; "rust-hwp-guy"; "lamp-mender"; "simplifyer";
     "tui-developer"; "wkbl-data"; "wkbl-front"; "wkbl-growth"; "wkbl-web-leader"; "won-chik";
   ]
 

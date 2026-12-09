@@ -1988,6 +1988,11 @@ let persist_keeper_lane_binding config ~instance_id ~installation_id ~run_id ~ke
       ; ( "lifecycle"
         , Masc.Lane_addon_lifecycle.state_to_json Masc.Lane_addon_lifecycle.Attached )
       ; "execution_authority", `Null
+      ; (* Every retained record a live entry persists carries [resource]
+         (entry_fields_with), even when it is [Null]. A record without the
+         field is a fault before the authorization gate runs, which would
+         hide the refusal this fixture is here to assert. *)
+        "resource", `Null
       ; "visibility", `Assoc [ "kind", `String "keeper"; "keeper", `String keeper ]
       ; ( "source_access"
         , Masc.Lane_addon_sources.access_to_json (Masc.Lane_addon_sources.Keeper keeper) )

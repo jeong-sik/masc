@@ -1,0 +1,270 @@
+/**
+ * Quotas · 지금, the parts drawn from the server's standing (RFC
+ * quotas-says-who-works-what-is-usable-and-when-limits-free):
+ * - The Keeper line's 「확인된 계정 없음」 (D2): Keepers whose assigned lane
+ *   holds no verified account. It reads accounts, which only an Admin may
+ *   read, so only an Admin sees it.
+ * - The accounts by standing (D8): verified and blocked accounts open,
+ *   deferred accounts folded with the earliest end, and unverified accounts
+ *   with the accounts no lane uses folded on the last line. An account opens
+ *   to its runtimes' standings (D4).
+ */
+
+import { html } from '../../lib/html'
+import { useMemo } from 'react'
+import type { WorkspaceInspectPayload } from '../types'
+import type { EnrichedQuotaScope } from './quota-scope-view'
+import { formatQuotaInstant } from './quotas-freshness'
+import { accountTitlesByScopeId } from './quotas-overview-model'
+import { readNotice, type OverviewRead } from './quotas-overview-parts'
+import {
+  groupAccountsByStanding,
+  keepersWithoutVerifiedAccount,
+  latestSuccessAt,
+  standingDetail,
+  standingSentence,
+  standingStateLabel,
+} from './standing-view'
+import type { RuntimeResolution, RuntimeResolvedPayload, RuntimeStanding, SetupAccountEmail } from './types'
+import './quotas-now-accounts.css'
+
+export interface NowStandingsProps {
+  readonly resolved: OverviewRead<RuntimeResolvedPayload>
+  readonly accounts: OverviewRead<readonly EnrichedQuotaScope[]>
+  readonly accountEmails: ReadonlyMap<string, SetupAccountEmail>
+  readonly nowUnix: number
+  readonly canManageProviders: boolean
+  /** Where this session manages provider credentials. */
+  readonly credentialsHref: string
+  readonly onInspect: (payload: WorkspaceInspectPayload) => void
+  readonly onNavigate: (path: string) => void
+}
+
+/** The Keeper line (D2). Its turn counts come with the turns read; until
+ *  then it says only how many Keepers have no verified account, and only
+ *  when there is one. */
+export function NowKeeperLine(props: NowStandingsProps) {
+  const { resolved, accounts } = props
+  const keepers = useMemo(
+    () =>
+      resolved.kind === 'ready' && accounts.kind === 'ready'
+        ? keepersWithoutVerifiedAccount(
+            resolved.data.assignments,
+            resolved.data.lanes,
+            accounts.data.map((item) => item.scope),
+          )
+        : [],
+    [resolved, accounts],
+  )
+  if (keepers.length === 0) return null
+  const open = () =>
+    props.onInspect({
+      title: `확인된 계정 없는 Keeper · ${keepers.length}`,
+      subtitle: '배정 lane 에 확인된 계정이 없어요. 미룸·막힘 계정도 lane 에 다른 후보가 없으면 불러요.',
+      kind: 'keepers_without_verified_account',
+      data: { keepers },
+      render: () => html`
+        <ul className="qo-drawer-list" data-testid="qo-keepers-without-verified-list">
+          ${keepers.map((keeper) => html`<li key=${keeper}><span className="mono">${keeper}</span></li>`)}
+        </ul>
+      `,
+    })
+  return html`
+    <div className="qo-section">
+      <p className="qo-keeper-line" data-testid="qo-keeper-line">
+        <span className="qo-keeper-line-label">Keeper</span>
+        <button type="button" className="qo-keeper-line-note" data-testid="qo-keepers-without-verified" onClick=${open}>
+          확인된 계정 없음 <span className="mono tnum">${keepers.length}</span>
+        </button>
+      </p>
+    </div>
+  `
+}
+
+/** How many of an account's runtimes the server holds back, said after a
+ *  verified account (D4): 「막힘 n · 미룸 n」, each part only when it is
+ *  not zero. */
+function heldRuntimesNote(runtimes: readonly RuntimeResolution[]): string | null {
+  let blocked = 0
+  let deferred = 0
+  for (const rt of runtimes) {
+    switch (rt.standing.state) {
+      case 'blocked_account':
+      case 'blocked':
+        blocked += 1
+        break
+      case 'deferred':
+        deferred += 1
+        break
+      case 'verified':
+      case 'unverified':
+        break
+    }
+  }
+  const parts = [
+    ...(blocked > 0 ? [`${standingStateLabel('blocked')} ${blocked}`] : []),
+    ...(deferred > 0 ? [`${standingStateLabel('deferred')} ${deferred}`] : []),
+  ]
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
+function accountLine(standing: RuntimeStanding | null, runtimes: readonly RuntimeResolution[], nowUnix: number): string {
+  // An account no runtime uses has no standing: the server has nothing to judge.
+  if (standing === null) return '런타임 없음'
+  const detail = standingDetail(standing, { lastSuccessAt: latestSuccessAt(runtimes), failedAt: null }, nowUnix)
+  switch (standing.state) {
+    case 'verified': {
+      const note = heldRuntimesNote(runtimes)
+      return note === null ? detail : `${detail} · ${note}`
+    }
+    case 'blocked_account':
+    case 'deferred':
+    case 'blocked':
+    case 'unverified':
+      return detail
+  }
+}
+
+/** A block the operator fixes in the account's settings: a missing or a
+ *  refused key (D1). Other blocks have no setting to change. */
+function needsAccountSettings(standing: RuntimeStanding | null): boolean {
+  if (standing === null || standing.state !== 'blocked_account') return false
+  switch (standing.cause) {
+    case 'credential':
+    case 'key_missing':
+      return true
+    case 'rate':
+    case 'window':
+    case 'payment':
+    case 'provider':
+    case 'connection':
+    case 'request':
+    case null:
+      return false
+  }
+}
+
+function AccountRow(props: {
+  readonly item: EnrichedQuotaScope
+  readonly title: string
+  readonly nowUnix: number
+  readonly settingsHref: string | null
+  readonly onNavigate: (path: string) => void
+}) {
+  const { item, nowUnix, settingsHref } = props
+  const runtimes = item.scopeRuntimes
+  return html`
+    <div className="qo-now-acct" data-testid=${`qo-now-account-${item.key}`}>
+      <details className="qo-now-acct-body">
+        <summary className="qo-now-acct-line">
+          <span className="qo-now-acct-name">${props.title}</span>
+          <span className="qo-now-acct-standing" data-testid="qo-now-account-standing">
+            ${accountLine(item.scope.standing, runtimes, nowUnix)}
+          </span>
+        </summary>
+        ${runtimes.length > 0
+          ? html`
+              <ul className="qo-drawer-list qo-now-acct-runtimes">
+                ${runtimes.map((rt) => html`
+                  <li key=${rt.id}>
+                    <span className="mono">${rt.id}</span>
+                    <span className="qo-drawer-detail">
+                      ${standingSentence(
+                        rt.standing,
+                        { lastSuccessAt: rt.last_success?.at ?? null, failedAt: rt.failed_attempt?.noted_at ?? null },
+                        nowUnix,
+                      )}
+                    </span>
+                  </li>
+                `)}
+              </ul>
+            `
+          : html`<p className="qo-drawer-detail">이 계정을 쓰는 런타임이 없어요.</p>`}
+      </details>
+      ${settingsHref !== null && html`
+        <button
+          type="button"
+          className="btn-ghost qo-now-acct-settings"
+          data-testid=${`qo-now-account-settings-${item.key}`}
+          onClick=${() => props.onNavigate(settingsHref)}
+        >계정 설정</button>
+      `}
+    </div>
+  `
+}
+
+/** The accounts by the server's standing (D8). */
+export function NowAccountStandings(props: NowStandingsProps) {
+  const { accounts, accountEmails, nowUnix } = props
+  const items = accounts.kind === 'ready' ? accounts.data : null
+  const titles = useMemo(
+    () => (items === null ? new Map<string, string>() : accountTitlesByScopeId(items, accountEmails)),
+    [items, accountEmails],
+  )
+  const groups = useMemo(
+    () =>
+      groupAccountsByStanding(items ?? [], (item) => ({
+        standing: item.scope.standing,
+        inLane: item.impact.laneIds.length > 0,
+      })),
+    [items],
+  )
+  // A member reads no accounts and sees only the Keeper line (D1).
+  if (accounts.kind === 'admin_only') return null
+
+  const row = (item: EnrichedQuotaScope) => html`
+    <${AccountRow}
+      key=${item.key}
+      item=${item}
+      title=${titles.get(item.key) ?? item.displayName}
+      nowUnix=${nowUnix}
+      settingsHref=${props.canManageProviders && needsAccountSettings(item.scope.standing) ? props.credentialsHref : null}
+      onNavigate=${props.onNavigate}
+    />
+  `
+  const deferredHead = groups.deferredSoonestUntil === null
+    ? `${standingStateLabel('deferred')} ${groups.deferred.length}`
+    : `${standingStateLabel('deferred')} ${groups.deferred.length} · 가장 빠른 끝 ${formatQuotaInstant(groups.deferredSoonestUntil, nowUnix)}`
+  const quietHead = [
+    ...(groups.unverified.length > 0 ? [`${standingStateLabel('unverified')} ${groups.unverified.length}`] : []),
+    ...(groups.noLane.length > 0 ? [`lane 없음 ${groups.noLane.length}`] : []),
+  ].join(' · ')
+
+  return html`
+    <section className="qo-section qo-now-accounts" data-testid="qo-now-accounts" aria-label="계정">
+      <div className="qo-head"><h4>계정</h4></div>
+      ${accounts.kind !== 'ready'
+        ? readNotice(accounts)
+        : accounts.data.length === 0
+          ? html`<p className="qo-drawer-detail">읽은 계정이 없어요.</p>`
+          : html`
+              ${groups.verified.length > 0 && html`
+                <div className="qo-now-group" data-testid="qo-now-verified">
+                  <h5 className="qo-now-group-head">${standingStateLabel('verified')}</h5>
+                  ${groups.verified.map(row)}
+                </div>
+              `}
+              ${groups.blocked.length > 0 && html`
+                <div className="qo-now-group" data-testid="qo-now-blocked">
+                  <h5 className="qo-now-group-head">${standingStateLabel('blocked')}</h5>
+                  ${groups.blocked.map(row)}
+                </div>
+              `}
+              ${groups.deferred.length > 0 && html`
+                <details className="qo-now-group" data-testid="qo-now-deferred">
+                  <summary className="qo-now-group-head">${deferredHead}</summary>
+                  <p className="qo-drawer-detail">lane 에 다른 후보가 없으면 이 시각 전에도 불러요.</p>
+                  ${groups.deferred.map(row)}
+                </details>
+              `}
+              ${quietHead !== '' && html`
+                <details className="qo-now-group" data-testid="qo-now-quiet">
+                  <summary className="qo-now-group-head">${quietHead}</summary>
+                  ${groups.unverified.map(row)}
+                  ${groups.noLane.map(row)}
+                </details>
+              `}
+            `}
+    </section>
+  `
+}

@@ -3,16 +3,11 @@ import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
 import { enrichQuotaScopes } from './quota-scope-view'
 import {
   buildProviderPoolView,
-  computeFleetReadiness,
   formatRemainingPct,
   humanRuntimeLabel,
-  keeperRuntimeIds,
   parseOfficialClient,
   poolState,
   poolView,
-  runtimeStanding,
-  splitStandings,
-  standingCount,
   windowLengthLabel,
 } from './quotas-overview-model'
 import type {
@@ -21,7 +16,6 @@ import type {
   RuntimeAssignment,
   RuntimeLaneSnapshot,
   RuntimeResolution,
-  RuntimeResolvedPayload,
   SetupAccountEmail,
 } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
@@ -95,86 +89,6 @@ function enrich(
     nowUnix: NOW,
   })
 }
-
-describe('runtime standing and fleet readiness', () => {
-  it('names the first reason a runtime cannot answer', () => {
-    const resting = { cause: 'provider_quota_refused', reset_stated: true, until: NOW + 600 } as const
-    expect(runtimeStanding(runtime('a'), NOW)).toBe('usable')
-    expect(runtimeStanding(runtime('a', { credential_state: 'missing', quota_rest: resting }), NOW)).toBe('no_key')
-    expect(runtimeStanding(runtime('a', { credential_state: 'unconfigured' }), NOW)).toBe('no_key')
-    expect(runtimeStanding(runtime('a', { credential_refused_at: NOW - 60, quota_rest: resting }), NOW))
-      .toBe('credential_refused')
-    expect(runtimeStanding(runtime('a', { quota_rest: resting, rate_limited: true }), NOW)).toBe('resting')
-    expect(runtimeStanding(runtime('a', { rate_limited: true, rate_limit_resets_at: NOW + 30 }), NOW))
-      .toBe('rate_limited')
-  })
-
-  it('counts a rest or a rate limit whose end has passed as over', () => {
-    const over = { cause: 'usage_read', reset_stated: true, until: NOW - 1 } as const
-    expect(runtimeStanding(runtime('a', { quota_rest: over }), NOW)).toBe('usable')
-    expect(runtimeStanding(runtime('a', { rate_limited: true, rate_limit_resets_at: NOW - 1 }), NOW)).toBe('usable')
-  })
-
-  it('splits a population into every standing in a fixed order', () => {
-    const split = splitStandings([
-      runtime('c'),
-      runtime('a'),
-      runtime('b', { credential_state: 'missing' }),
-      runtime('d', { rate_limited: true }),
-    ], NOW)
-    expect(split.total).toBe(4)
-    expect(split.segments.map((s) => [s.standing, s.runtimeIds])).toEqual([
-      ['usable', ['a', 'c']],
-      ['resting', []],
-      ['rate_limited', ['d']],
-      ['credential_refused', []],
-      ['no_key', ['b']],
-    ])
-    expect(standingCount(split, 'usable')).toBe(2)
-  })
-
-  it('finds the runtimes the lanes of assigned Keepers walk', () => {
-    const lanes: RuntimeLaneSnapshot[] = [
-      { id: 'lane-a', declared: true, runtime_ids: ['rt-1', 'rt-2'] },
-      { id: 'lane-b', declared: true, runtime_ids: ['rt-3'] },
-      { id: 'lane-idle', declared: true, runtime_ids: ['rt-9'] },
-    ]
-    const assignments: RuntimeAssignment[] = [
-      { keeper: 'k1', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-a' } },
-      { keeper: 'k2', assignment_source: 'default', resolved: { kind: 'lane', id: 'lane-b' } },
-      { keeper: 'k3', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-a' } },
-      { keeper: 'k4', assignment_source: 'explicit', resolved: { kind: 'missing', id: 'lane-gone' } },
-      { keeper: 'k5', assignment_source: 'explicit', resolved: { kind: 'lane', id: null } },
-    ]
-    expect([...keeperRuntimeIds(lanes, assignments)].sort()).toEqual(['rt-1', 'rt-2', 'rt-3'])
-  })
-
-  it('computes per-Keeper work readiness and soonest recovery when a lane is fully blocked', () => {
-    const payload: RuntimeResolvedPayload = {
-      config_path: null,
-      default_route: 'lane-ok',
-      default_runtime: null,
-      runtimes: [
-        runtime('rt-ok'),
-        runtime('rt-rest-1', { quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + 1800 } }),
-        runtime('rt-rest-2', { quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + 7200 } }),
-      ],
-      lanes: [
-        { id: 'lane-ok', declared: true, runtime_ids: ['rt-rest-1', 'rt-ok'] },
-        { id: 'lane-blocked', declared: true, runtime_ids: ['rt-rest-1', 'rt-rest-2'] },
-      ],
-      assignments: [
-        { keeper: 'alice', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-ok' } },
-        { keeper: 'bob', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'lane-blocked' } },
-      ],
-    }
-    const summary = computeFleetReadiness(payload, NOW)
-    expect(summary.verdict).toBe('degraded')
-    expect(summary.runnableKeepers).toEqual(['alice'])
-    expect(summary.blockedKeepers).toEqual([{ keeper: 'bob', reason: 'resting', soonestRecoveryAt: NOW + 1800 }])
-    expect(summary.soonestBlockedRecoveryAt).toBe(NOW + 1800)
-  })
-})
 
 describe('provider pool grouping and human naming', () => {
   it('says a window length in words', () => {

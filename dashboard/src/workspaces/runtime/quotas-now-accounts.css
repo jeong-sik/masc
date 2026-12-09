@@ -1,0 +1,43 @@
+/* Quotas · 지금: the Keeper line and the accounts by the server's standing
+   (quotas-now-accounts.ts). */
+
+.qo-keeper-line {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+.qo-keeper-line-label { font-weight: 600; color: var(--fg-1); }
+.qo-keeper-line-note {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--warn-fg);
+  font: inherit;
+  cursor: pointer;
+}
+.qo-keeper-line-note:hover,
+.qo-keeper-line-note:focus-visible { text-decoration: underline; }
+
+.qo-now-group { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.qo-now-group + .qo-now-group { padding-top: var(--sp-1); border-top: 1px solid var(--line-1); }
+.qo-now-group-head { margin: 0; font-size: var(--fs-11); font-weight: 600; color: var(--fg-3); }
+summary.qo-now-group-head { cursor: pointer; }
+
+.qo-now-acct { display: flex; align-items: flex-start; gap: var(--sp-2); min-width: 0; }
+.qo-now-acct-body { flex: 1; min-width: 0; }
+.qo-now-acct-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--sp-3);
+  cursor: pointer;
+  font-size: var(--fs-12);
+}
+.qo-now-acct-name { color: var(--fg-1); overflow-wrap: anywhere; }
+.qo-now-acct-standing { color: var(--fg-2); }
+.qo-now-acct-runtimes { padding: var(--sp-1) 0 var(--sp-1) var(--sp-3); }
+.qo-now-acct-settings { padding: var(--sp-0) var(--sp-2); font-size: var(--fs-11); white-space: nowrap; }

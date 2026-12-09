@@ -2316,7 +2316,9 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
                   | Error (Keeper_group_config.No_group_file gid) ->
                       Error
                         (`Group_not_found (Patchbay_first_class.slug_to_string gid))
-                  | Error error ->
+                  | Error
+                      (( Keeper_group_config.Not_a_group_id _
+                       | Keeper_group_config.Unreadable_group_file _ ) as error) ->
                       Error
                         (`Validation
                           (Keeper_group_config.stored_group_error_to_string error))

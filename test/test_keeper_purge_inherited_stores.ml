@@ -50,7 +50,9 @@ let purge_exn config keeper_name =
   | Error detail -> failf "artifact purge of %s: %s" keeper_name detail
 ;;
 
-let sqlite_files db_path = [ db_path; db_path ^ "-wal"; db_path ^ "-shm" ]
+let sqlite_files db_path =
+  [ db_path; db_path ^ "-wal"; db_path ^ "-shm"; db_path ^ "-journal" ]
+;;
 
 (* One file for every store the purge removes by path, under the name each
    store's own path function gives. *)
@@ -121,38 +123,89 @@ let stored_overrides ~base_path =
       (List.map (fun (row : Approval.override_row) -> row.keeper_name) rows)
 ;;
 
+let set_mode registry ~base_path keeper_name mode =
+  match Approval.set registry ~base_path ~actor:"test" ~keeper_name mode with
+  | Ok (Approval.Applied | Approval.Applied_audit_failed _) -> ()
+  | Error detail -> failf "set tool approval of %s: %s" keeper_name detail
+;;
+
+(* The registry is one per process. Each case leaves both names at the
+   default, with the store file out of the way first so the reset can write. *)
+let with_registry ~base_path f =
+  let registry = Approval.shared () in
+  let store = Masc.Keeper_gate_path.tool_approval_modes ~base_path in
+  Fun.protect
+    ~finally:(fun () ->
+      (try Sys.remove store with
+       | Sys_error _ -> ());
+      List.iter
+        (fun keeper_name ->
+           ignore (Approval.set registry ~base_path ~actor:"test" ~keeper_name Approval.Auto))
+        [ purged; kept ])
+    (fun () -> f registry store)
+;;
+
+let contains ~sub text =
+  let sub_length = String.length sub in
+  let rec from index =
+    index + sub_length <= String.length text
+    && (String.equal (String.sub text index sub_length) sub || from (index + 1))
+  in
+  from 0
+;;
+
 (* Turns read the stance from the process registry, so the purge has to clear
    the registry and the stored row together: without a server restart the
    name reads [Auto] again. *)
 let test_purge_revokes_the_tool_approval_override () =
   with_base_path @@ fun config base_path ->
-  let registry = Approval.shared () in
-  let set keeper_name mode =
-    match Approval.set registry ~base_path ~actor:"test" ~keeper_name mode with
-    | Ok (Approval.Applied | Approval.Applied_audit_failed _) -> ()
-    | Error detail -> failf "set tool approval of %s: %s" keeper_name detail
-  in
-  Fun.protect
-    ~finally:(fun () ->
-      List.iter
-        (fun keeper_name ->
-           ignore (Approval.set registry ~base_path ~actor:"test" ~keeper_name Approval.Auto))
-        [ purged; kept ])
-    (fun () ->
-      set purged Approval.Yolo;
-      set kept Approval.Yolo;
-      check (list string) "both overrides are stored" [ kept; purged ]
-        (stored_overrides ~base_path);
-      purge_exn config purged;
-      check approval_mode "the purged name reads the default" Approval.Auto
-        (Approval.resolve registry ~keeper_name:purged);
-      check approval_mode "another Keeper keeps its stance" Approval.Yolo
-        (Approval.resolve registry ~keeper_name:kept);
-      check (list string) "only the other Keeper's row is stored" [ kept ]
-        (stored_overrides ~base_path);
-      purge_exn config purged;
-      check (list string) "a second purge changes nothing" [ kept ]
-        (stored_overrides ~base_path))
+  with_registry ~base_path @@ fun registry _store ->
+  set_mode registry ~base_path purged Approval.Yolo;
+  set_mode registry ~base_path kept Approval.Yolo;
+  check (list string) "both overrides are stored" [ kept; purged ] (stored_overrides ~base_path);
+  purge_exn config purged;
+  check approval_mode "the purged name reads the default" Approval.Auto
+    (Approval.resolve registry ~keeper_name:purged);
+  check approval_mode "another Keeper keeps its stance" Approval.Yolo
+    (Approval.resolve registry ~keeper_name:kept);
+  check (list string) "only the other Keeper's row is stored" [ kept ]
+    (stored_overrides ~base_path);
+  purge_exn config purged;
+  check (list string) "a second purge changes nothing" [ kept ] (stored_overrides ~base_path)
+;;
+
+(* An override can be live with no stored row, when the store file was taken
+   away by hand. The purge clears the registry all the same. *)
+let test_purge_revokes_an_override_that_is_only_live () =
+  with_base_path @@ fun config base_path ->
+  with_registry ~base_path @@ fun registry store ->
+  set_mode registry ~base_path purged Approval.Yolo;
+  Sys.remove store;
+  check (list string) "no row is stored" [] (stored_overrides ~base_path);
+  purge_exn config purged;
+  check approval_mode "the purged name reads the default" Approval.Auto
+    (Approval.resolve registry ~keeper_name:purged)
+;;
+
+(* Every Keeper's row is in one file. When that file cannot be read the purge
+   cannot tell whether this Keeper's row is in it and would come back at the
+   next server start, so it stops and names the file. The name reads the
+   default from that moment, and the purge passes once the file is repaired. *)
+let test_purge_stops_on_an_unreadable_tool_approval_store () =
+  with_base_path @@ fun config base_path ->
+  with_registry ~base_path @@ fun registry store ->
+  set_mode registry ~base_path purged Approval.Yolo;
+  check bool "the store is written" true (Sys.file_exists store);
+  write store "not json";
+  (match purge config purged with
+   | Ok () -> fail "the purge passed a tool approval store it could not read"
+   | Error detail ->
+     check bool "the error names the store file" true
+       (contains ~sub:(Filename.basename store) detail));
+  check approval_mode "the purged name reads the default at once" Approval.Auto
+    (Approval.resolve registry ~keeper_name:purged);
+  Sys.remove store;
+  purge_exn config purged
 ;;
 
 let () =
@@ -167,6 +220,14 @@ let () =
             "revokes the tool approval override"
             `Quick
             test_purge_revokes_the_tool_approval_override
+        ; test_case
+            "revokes an override that is only live"
+            `Quick
+            test_purge_revokes_an_override_that_is_only_live
+        ; test_case
+            "stops on an unreadable tool approval store"
+            `Quick
+            test_purge_stops_on_an_unreadable_tool_approval_store
         ] )
     ]
 ;;

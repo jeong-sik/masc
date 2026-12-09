@@ -380,9 +380,11 @@ let keeper_playground_paths config keeper_name =
   |> List.sort_uniq String.compare
 ;;
 
-(* A SQLite database in WAL mode keeps its log and its shared-memory index
-   beside it. *)
-let sqlite_store_paths db_path = [ db_path; db_path ^ "-wal"; db_path ^ "-shm" ]
+(* A SQLite database keeps its write-ahead log and shared-memory index beside
+   it, or a rollback journal when it is not in WAL mode. *)
+let sqlite_store_paths db_path =
+  [ db_path; db_path ^ "-wal"; db_path ^ "-shm"; db_path ^ "-journal" ]
+;;
 
 let keeper_path_store_paths config keeper_name store =
   let base_path = config.Workspace.base_path in
@@ -406,8 +408,8 @@ let keeper_path_store_paths config keeper_name store =
 ;;
 
 (* Who the audit record of a revoked tool approval names when a purge revokes
-   it. *)
-let keeper_purge_actor = "keeper_purge"
+   it. The colon keeps it from being a Keeper's name. *)
+let keeper_purge_actor = "dashboard:keeper-purge"
 
 (* A Keeper moved off [Auto] has a row in the gate file and an entry in the
    process registry, and turns read the registry. [set] takes both away and

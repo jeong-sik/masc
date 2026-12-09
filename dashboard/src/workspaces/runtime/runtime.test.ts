@@ -525,13 +525,13 @@ describe('workspaces/runtime', () => {
     const onNavigate = vi.fn()
     const onInspect = vi.fn()
 
-    render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${onNavigate} onInspect=${onInspect} />`,
+    const showTab = (tab: 'limits' | 'usage') => render(
+      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${onNavigate} onInspect=${onInspect} />`,
       { container },
     )
+    showTab('usage')
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="provider-usage-unavailable"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="qo-limit-row"]')).not.toBeNull()
     })
 
     // Verify days=14 clamp on 30d window
@@ -542,6 +542,20 @@ describe('workspaces/runtime', () => {
     const unavail = container.querySelector('[data-testid="provider-usage-unavailable"]')
     expect(unavail).not.toBeNull()
     expect(unavail!.textContent).toContain('usage history sqlite store disabled')
+
+    // The limits tab draws from the same reads without reading again. The
+    // accounts read waits on its schema import before it sends, so count
+    // after it has gone out.
+    const accountReads = () => seenUrls.filter((u) => u.startsWith('/api/v1/runtime/accounts')).length
+    await vi.waitFor(() => {
+      expect(accountReads()).toBeGreaterThan(0)
+    })
+    const readsBefore = accountReads()
+    showTab('limits')
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="qo-limit-row"]')).not.toBeNull()
+    })
+    expect(accountReads()).toBe(readsBefore)
 
     // Each reported provider renders one grouped pool row; credit balances stay inline
     // instead of spilling into a separate note dump; silent usable accounts fold once.
@@ -725,14 +739,14 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     const onInspect = vi.fn()
-    render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
+    const showTab = (tab: 'now' | 'limits' | 'usage') => render(
+      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${onInspect} />`,
       { container },
     )
+    showTab('now')
 
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="qo-token-totals"]')?.textContent).toContain('턴 55')
-      expect(container.querySelector('[data-testid="qo-limit-row"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="qo-standing-keeper"]')?.textContent).toContain('1 / 2')
     })
 
     // How many runtimes can answer: the Keeper lane's two, one of them resting; all three.
@@ -745,6 +759,10 @@ describe('workspaces/runtime', () => {
     expect(standingDrawer.textContent).toContain('사용량 100% 도달')
 
     // Usable provider pools appear first, exhausted pools follow. The names carry no path or variable.
+    showTab('limits')
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="qo-limit-row"]')).not.toBeNull()
+    })
     const rows = Array.from(container.querySelectorAll('[data-testid="qo-limit-row"]')).map((row) => row.textContent ?? '')
     expect(rows).toHaveLength(2)
     expect(rows[0]).toContain('Codex Account B')
@@ -756,11 +774,6 @@ describe('workspaces/runtime', () => {
     expect(overview).not.toContain('/home/op/.claude-sub')
     expect(overview).not.toContain('CODEX_B_API_KEY')
 
-    // The day's tokens by runtime count turns, not calls.
-    const claudeRow = container.querySelector('[data-testid="qo-runtime-claude_sub.sonnet"]')!
-    expect(claudeRow.textContent).toContain('턴 35')
-    expect(claudeRow.textContent).toContain('오류 3')
-    expect(container.querySelector('[data-testid="qo-tokens"]')!.textContent).toContain('이 서버는 시간당 기록을 보내지 않아요')
 
     // The account drawer holds cutoff timing, history, affected Keepers, the rest and where the credential lives.
     ;(container.querySelector('[data-testid="qo-account-scope-claude"]') as HTMLButtonElement).click()
@@ -781,6 +794,51 @@ describe('workspaces/runtime', () => {
     const codexDrawer = document.createElement('div')
     render(onInspect.mock.calls.at(-1)![0].render(), { container: codexDrawer })
     expect(codexDrawer.querySelector('[data-testid="quota-detail-credential-source"]')?.textContent).toBe('환경 변수 CODEX_B_API_KEY')
+
+    // The day's tokens by runtime count turns, not calls.
+    showTab('usage')
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="qo-token-totals"]')?.textContent).toContain('턴 55')
+    })
+    const claudeRow = container.querySelector('[data-testid="qo-runtime-claude_sub.sonnet"]')!
+    expect(claudeRow.textContent).toContain('턴 35')
+    expect(claudeRow.textContent).toContain('오류 3')
+    expect(container.querySelector('[data-testid="qo-tokens"]')!.textContent).toContain('이 서버는 시간당 기록을 보내지 않아요')
+  })
+
+  it('shows Quotas to an Admin as three tabs and moves between them by path', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/runtime/resolved')) {
+        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
+      if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+      return jsonResponse({})
+    }) as typeof fetch
+    const onNavigate = vi.fn()
+    const showTab = (tab: string | undefined) => render(
+      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+      { container },
+    )
+
+    showTab(undefined)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="quotas-view-now"]')).not.toBeNull()
+    })
+    const tabs = [...container.querySelectorAll('[role="tablist"][aria-label="Quotas 탭"] [role="tab"]')]
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual(['지금', '한도', '사용량'])
+    expect(container.querySelector('[data-testid="quotas-tab-now"]')?.getAttribute('aria-selected')).toBe('true')
+
+    ;(container.querySelector('[data-testid="quotas-tab-usage"]') as HTMLButtonElement).click()
+    expect(onNavigate).toHaveBeenCalledWith('/observability/quotas/usage')
+
+    showTab('usage')
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="quotas-view-usage"]')).not.toBeNull()
+    })
+    expect(container.querySelector('[data-testid="quotas-view-now"]')).toBeNull()
+    expect(container.querySelector('[data-testid="quotas-tab-usage"]')?.getAttribute('aria-selected')).toBe('true')
   })
 
   it.each([
@@ -4234,8 +4292,15 @@ describe('workspaces/runtime', () => {
     // The operator accounts and their history are Admin reads: no tab sent either request.
     expect(seenUrls.some((u) => u.startsWith('/api/v1/runtime/accounts'))).toBe(false)
     expect(seenUrls.some((u) => u.startsWith('/api/v1/dashboard/provider-usage-history'))).toBe(false)
-    expect(container.querySelector('[data-testid="quota-accounts-admin-only"]')?.textContent)
-      .toBe('운영자 계정 한도는 admin 만 봅니다')
+    // A worker has the now tab alone: no tab bar, and a link to limits or
+    // usage opens now.
+    expect(container.querySelector('[aria-label="Quotas 탭"]')).toBeNull()
+    for (const tab of ['limits', 'usage']) {
+      render(html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await flushUi(10)
+      expect(container.querySelector('[data-testid="quotas-view-now"]')).not.toBeNull()
+      expect(container.querySelector(`[data-testid="quotas-view-${tab}"]`)).toBeNull()
+    }
 
     // 4. Addons tab: Worker reads lane-addons & browser-lane (tolerating omitted wire arrays {})
     //    while Player sees addons-mode-notice with 0 fetches
@@ -4941,14 +5006,14 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     const onInspect = vi.fn()
-    render(
-      html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${onInspect} />`,
+    const showTab = (tab: 'now' | 'limits') => render(
+      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${onInspect} />`,
       { container },
     )
+    showTab('limits')
 
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="qo-account-scope-over"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="paused-runtimes-panel"]')).not.toBeNull()
     })
     const restLineOf = (scopeId: string) => {
       ;(container.querySelector(`[data-testid="qo-account-${scopeId}"]`) as HTMLButtonElement).click()
@@ -4964,6 +5029,10 @@ describe('workspaces/runtime', () => {
     expect(restLineOf('scope-over')).toBeNull()
     // The open panel says of that rest, next to its label, that the time has passed,
     // and says it once. The rest's own row keeps its word.
+    showTab('now')
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="paused-runtimes-panel"]')).not.toBeNull()
+    })
     const panel = container.querySelector('[data-testid="paused-runtimes-panel"]')?.textContent ?? ''
     expect(panel).toContain('가장 빠른 해제 시각 지남')
     expect(panel).not.toContain('가장 빠른 해제 해제됨')
@@ -4993,7 +5062,7 @@ describe('workspaces/runtime', () => {
     async (subroute) => {
       const seen: string[] = []
       globalThis.fetch = refusedAccountsFetch('admin', seen)
-      render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RuntimeWorkspace} subroute=${subroute} entityTab=${subroute === 'quotas' ? 'limits' : undefined} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => {
         expect(container.textContent).toContain(ACCOUNTS_REFUSAL)
         expect(seen.some((u) => u.startsWith('/api/v1/auth/whoami'))).toBe(true)
@@ -5010,20 +5079,26 @@ describe('workspaces/runtime', () => {
   )
 
   it.each(['quotas', 'efficiency'] as const)(
-    'ends on the admin-only line on %s when the role re-check after a 403 finds the session lost Admin',
+    'shows no refusal on %s when the role re-check after a 403 finds the session lost Admin',
     async (subroute) => {
       const seen: string[] = []
       globalThis.fetch = refusedAccountsFetch('worker', seen)
-      render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RuntimeWorkspace} subroute=${subroute} entityTab=${subroute === 'quotas' ? 'limits' : undefined} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => {
         expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' })
-        expect(container.textContent).toContain(OPERATOR_ACCOUNTS_ADMIN_ONLY)
+        if (subroute === 'quotas') {
+          // A member has the now tab alone, so the limits tab gives way to now.
+          expect(container.querySelector('[data-testid="quotas-view-now"]')).not.toBeNull()
+        } else {
+          expect(container.textContent).toContain(OPERATOR_ACCOUNTS_ADMIN_ONLY)
+        }
       })
       expect(seen.some((u) => u.startsWith('/api/v1/runtime/accounts') || u.startsWith('/api/v1/dashboard/provider-usage-history')))
         .toBe(true)
       expect(container.textContent).not.toContain(ACCOUNTS_REFUSAL)
       if (subroute === 'quotas') {
-        expect(container.querySelector('[data-testid="quota-accounts-admin-only"]')).not.toBeNull()
+        expect(container.querySelector('[data-testid="quotas-view-limits"]')).toBeNull()
+        expect(container.querySelector('[aria-label="Quotas 탭"]')).toBeNull()
       }
     },
   )
@@ -5053,7 +5128,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RuntimeWorkspace} subroute="quotas" entityTab="limits" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="qo-account-scope-acme"]')).not.toBeNull()
     })

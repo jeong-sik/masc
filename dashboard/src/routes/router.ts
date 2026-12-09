@@ -24,6 +24,8 @@ import {
   keeperPath,
   MUSIC_STUDIO_SEGMENT,
   musicStudioPath,
+  parseQuotasView,
+  quotasPath,
   ROUTE,
   settingsSectionPath,
   type KeeperEntityTab,
@@ -465,6 +467,23 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
     const valid = WORKSPACE_NAV_BY_ID.observability.subtabs
     const requested = (segments[1] ?? 'pulse').toLowerCase()
     const tab = valid.find((t) => t.id === requested) ?? valid[0]!
+    if (tab.id === 'quotas') {
+      // The bare path stays bare, like the Account profile; the time window
+      // reads only usage, the other two tabs are always now.
+      const segment = segments[2]?.toLowerCase()
+      const view = parseQuotasView(segment)
+      return {
+        path: segment === view ? quotasPath(view) : ROUTE.runtimeQuotas,
+        workspace: 'observability',
+        subroute: tab.id,
+        entityId: undefined,
+        entityTab: view,
+        query,
+        access: tab.access,
+        supportsTimeWindow: view === 'usage' && tab.supportsTimeWindow === true,
+        defaultProvenance: tab.defaultProvenance ?? 'SYNCED',
+      }
+    }
     return {
       path: tab.path,
       workspace: 'observability',

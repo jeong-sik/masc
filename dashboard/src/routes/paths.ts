@@ -78,6 +78,22 @@ export function keeperPath(name: string, tab: KeeperEntityTab): string {
   return `${ROUTE.keepers}/${encodeURIComponent(name)}/${tab}`
 }
 
+/** The tabs of the Quotas page, in the order the page shows them. The bare
+ *  Quotas path opens the first. */
+export const QUOTAS_VIEWS = ['now', 'limits', 'usage'] as const
+
+export type QuotasView = (typeof QUOTAS_VIEWS)[number]
+
+/** The Quotas tab a path segment names; an unknown or missing one is `now`. */
+export function parseQuotasView(segment: string | undefined): QuotasView {
+  return QUOTAS_VIEWS.find((view) => view === segment) ?? 'now'
+}
+
+/** The path of one Quotas tab. */
+export function quotasPath(view: QuotasView): string {
+  return `${ROUTE.runtimeQuotas}/${view}`
+}
+
 /** The path of one Settings section. */
 export function settingsSectionPath(section: string): string {
   return `${ROUTE.settings}/${encodeURIComponent(section)}`

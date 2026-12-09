@@ -19,7 +19,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
   - RunPod 런타임은 보이지 않고, 잔액도 알 수 없다.
   - 다 늘어놓으면 혼돈이다. 간결하게 보고 싶다.
 - 이 RFC 는 runtime-and-infra-screens-lead-with-counts-and-spend 의 D4(Quotas 화면)를 대체한다. 그 RFC 의 D1~D3 는 구현을 마쳤다.
-- 코드 좌표는 `origin/main` `32a6a32aeba` 에서 읽었다.
+- 코드 좌표는 `origin/main` `32a6a32aeba` 에서 읽었다. D4 의 「판정의 증명」은 `ce019b5dcdd` 에서 읽었다.
 - 실측은 운영 설치본 하나의 HTTP 응답, `.masc` 7일치 기록, 브라우저 화면으로 했다. 이 저장소는 공개라서 운영 수치·기간·계정 이름·lane 상태는 싣지 않는다. 방법과 결론만 적는다.
 - 결론을 모르는 검토자가 이 문서의 코드 주장을 반박해 보았다. 틀린 주장과 빠진 경우는 이 판에서 고쳤다.
 
@@ -53,7 +53,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
   1. **D1** Quotas 를 지금·한도·사용량 탭 셋으로 나눈다. 자격 증명 조치는 Account(개인)와 Settings(호스트)로 옮긴다.
   2. **D2** Keeper 줄은 턴 열린 Keeper 수를 세고 활동별로 쪼갠다.
   3. **D3** 런타임이 일하는 것은 계정 단위로 센다. 전송 방식(HTTP·CLI·ACP)으로 나누지 않는다.
-  4. **D4** 쓸 수 있음은 막힘·미룸·확인됨·미확인 4상태다. 계정의 사실, 서버의 미룸, 마지막 실제 호출 결과를 합친다.
+  4. **D4** 쓸 수 있음은 막힘·미룸·확인됨·미확인 4상태다. 계정의 사실, 서버의 미룸, 마지막 실제 호출 결과를 합친다. 판정은 Rocq 로 증명한 함수 하나이고, 서버가 그 함수로 상태를 정해 내보낸다.
   5. **D5** 한도는 분당·동시성, 사용 창, 결제 세 갈래로 나누고, 정확도를 떨어뜨리는 네 원인을 고친다.
   6. **D6** 한도 탭 계정 줄은 가장 빠듯한 한 가지를 보이고, 펼치면 전부 보인다.
   7. **D7** 사용량 탭은 실측만 보인다. 추정 카드와 평균 이력 차트를 지우고 계정·창별 사용률 선으로 바꾼다.
@@ -196,23 +196,25 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f  
 
 ### D4 쓸 수 있음 4상태
 
-- 서버는 런타임마다 마지막 성공과 마지막 실패를 따로 내보낸다(A1). 화면은 이 둘과 계정의 사실, 서버의 미룸으로 상태를 정한다.
+- 서버가 런타임마다 상태 하나를 정해 내보낸다(A1). 근거인 마지막 성공·마지막 실패·계정의 사실·미룸도 같이 내보낸다. 대시보드와 TUI 는 받은 상태를 그린다.
+- 판정은 Rocq 로 증명해 OCaml 로 뽑은 함수 하나다(아래 「판정의 증명」).
 - 런타임 하나는 아래 순서에서 먼저 맞는 상태 하나에 든다.
 
 | 순서 | 상태 | 조건 | 화면 |
 |---|---|---|---|
-| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), `credential_refused_at` 이 있다(인증 거절, quota scope 단위, `server_dashboard_runtime_resolved_json.ml:194`), 또는 날짜 없는 결제·창 거절이 그 scope 의 다음 성공 전까지 남아 있다 | 원인(키 없음·인증·결제·사용 창)과 시각, 「다시 확인 HH:MM」(cap 이 남았을 때), 계정 설정 링크 |
-| 2 | 미룸 | 서버가 다른 후보를 먼저 부른다. 끝나는 시각이 앞에 있다 | 원인 갈래, 「HH:MM 까지 다른 후보 먼저」, 그 시각을 누가 정했는지 |
-| 3 | 막힘 | 마지막 실패가 마지막 성공보다 뒤이고, 그 원인이 「막힘」 원인이다(아래 표) | 원인과 그 시각 |
+| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), `credential_refused_at` 이 있다(인증 거절, quota scope 단위, `server_dashboard_runtime_resolved_json.ml:194`), 또는 날짜 없는 결제·창 소진이 남아 있다. 거절로 왔든 usage-read 로 왔든 같다. 그 scope 의 답이 오거나 날짜 있는 창이 적히면 지워진다 | 원인(키 없음·인증·결제·사용 창)과 시각, 「다시 확인 HH:MM」(쉼이 남았을 때), 계정 설정 링크 |
+| 2 | 미룸 | 디스패처의 부류가 `Told_to_rest` 다. 제공사가 날짜를 밝힌 scope 의 쉼(사용 창·결제)이나 런타임의 429 쉼이 지금 남아 있다(`runtime_candidate_standing.ml:62-68`) | 원인 갈래, 「HH:MM 까지 다른 후보 먼저」, 그 시각을 누가 정했는지 |
+| 3 | 막힘 | 디스패처의 부류가 `Failed_without_rest` 다. 걸음이 남긴 실패 표시가 그대로 있다(아래 표의 「막힘」 원인) | 원인과 그 시각 |
 | 4 | 확인됨 | 마지막 성공이 있다 | 그 시각 |
-| 5 | 미확인 | 이 서버 프로세스가 그 런타임의 성공도 「막힘」 실패도 본 적이 없다 | 「호출 기록 없음」 |
+| 5 | 미확인 | 부류가 `Not_demoted` 이고 이 서버 프로세스가 본 성공이 없다 | 「확인된 성공 없음」 |
 
-- 「뒤」는 이미 있는 관측 칸의 규칙을 그대로 쓴다. 실패의 시각(끝난 때)이 성공 시도의 시작 시각보다 앞이면 그 성공이 실패를 덮는다(`runtime_candidate_backpressure_state.ml:55-65`, `note_candidate_success`). 그래서 응답 하나 안에서 미룸 증거와 「확인됨」이 어긋나지 않는다.
+- 실패 표시와 429 쉼은 그것이 끝난 뒤 시작한 시도가 답하면 지워진다. 이미 있는 관측 칸의 규칙이다(`runtime_candidate_backpressure_state.ml:55-68`, `note_candidate_success`). 그래서 응답 하나 안에서 미룸 증거와 「확인됨」이 어긋나지 않는다.
 - 상태 3·4·5 가 아닌 실패는 줄 끝에 덧붙이는 말로만 보인다. 「지난 429 HH:MM」, 「요청 거절 HH:MM」. 상태를 바꾸지 않는다.
-- 미룸의 원인 갈래는 scope 의 쉼 원인(`quota_rest.cause`)을 먼저 읽고, 없으면 `last_failure.cause` 를 읽는다. 날짜 없는 429 뒤 usage-read 가 창 소진을 밝히면 원인은 사용 창이다.
+- 미룸의 원인은 `until` 을 정한 쉼의 원인이다. scope 의 쉼이면 `quota_rest.cause`, 런타임의 429 쉼이면 `rate` 다. 날짜 없는 429 뒤 usage-read 가 창 소진을 밝히면 원인은 사용 창이다.
 - 미룸의 끝나는 시각은 둘로 나눈다. 둘은 뜻이 다르다.
   - 제공사가 밝힌 시각: `Runtime_candidate_standing.stated_until`. Retry-After, 제공사가 밝힌 리셋이다. 서버는 다른 후보가 있는 동안 이 시각 전에 부르지 않는다.
-  - MASC 가 정한 시각: 날짜 없는 hard quota 의 관측 시각 + cap, Retry-After 없는 429 의 관측 시각 + 60s floor. `stated_until` 은 이것에 일부러 `None` 을 준다(`runtime_candidate_standing.mli:37-48`). 서버는 이 동안 뒤로 미룰 뿐이다.
+  - MASC 가 정한 시각: Retry-After 없는 429 의 관측 시각 + floor 다(`keeper_runtime_failure_route.ml:564`). cap 은 floor 보다 작게 둘 수 없어서 이 쉼은 늘 floor 다(`env_config_keeper.ml:699-704`). `stated_until` 은 이것에 일부러 `None` 을 준다(`runtime_candidate_standing.mli:37-48`). 서버는 이 동안 뒤로 미룰 뿐이다.
+  - 날짜 없는 창 소진(거절, 리셋을 밝히지 않은 usage-read)도 관측 시각 + cap 동안 scope 를 미룬다(`runtime_candidate_standing.ml:174`, `:15-18`, `runtime_quota_window.ml:107-108`). 상태는 순서 1 이 먼저라 막힘(계정)이고, 그 끝은 「다시 확인 HH:MM」으로 보인다.
   - 화면은 둘 다 「다시 부르는 시각」으로 적고 「풀리는 시각」이라 하지 않는다. 다른 후보가 없는 lane 은 그 안에도 부른다는 것을 펼친 곳에 적는다.
   - 사용 창의 숫자로는 상태를 정하지 않는다(`runtime_provider_usage_window.mli:19-21`). 재시작 때 디스크에서 되살린 창도 상태를 바꾸지 않는다.
 - 실패 원인은 걸음의 typed 판정 `Keeper_runtime_failure_route.route` 에서 가져온다. A1 은 `route` 의 생성자를 모두 적는 함수 하나로 아래 표를 옮긴다. catch-all 은 쓰지 않는다. 문자열 비교를 새로 만들지 않는다.
@@ -229,24 +231,92 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f  
 | `Empty_completion` | — | 제공사가 답했다. 성공으로 남긴다(드라이버와 같다) |
 | `Connection_not_opened`, `Local_admission_timeout`, `Context_window_exceeded`, `Candidates_filtered`, `Resumable_cli_session`, `Runtime_exhausted`, `No_progress_*`, `Refusal_body_not_received`, `Admission`, `Provider_reported_failure`, `Provider_wire_defect`, `Exhausted_visible_alive _` | — | 남기지 않는다. 그 런타임이 다음 요청에 답할지에 대해 아무것도 말하지 않는다 |
 
+- 표의 「막힘」은 실패 표시를 남기는 Keeper 걸음의 결과다. Exact 걸음, 공식 클라이언트 one-shot, Fusion·vision 호출의 같은 실패는 표시를 남기지 않는다(`keeper_turn_driver.ml:1092`, `runtime_candidate_standing.ml:189-193`). 그 런타임은 확인됨·미확인에 덧붙이는 말로 보인다.
 - 사용자 spend limit 400 은 지금 `Request_refused` 로 온다. 그래서 Q1 이 정해지기 전에는 「확인됨 (옛 시각) · 요청 거절 HH:MM」으로 보인다. 확인된 시각이 오래되고 거절이 뒤에 쌓이는 것을 사람이 본다. Q1 의 (라)가 들어오면 순서 1 의 계정 막힘이 된다.
-- 계정 상태:
+- 계정 상태(서버가 같은 함수로 정해 계정 줄에 내보낸다):
   - 순서 1 의 사실이 있으면 계정은 막힘이다.
   - 아니면 런타임 하나라도 확인됨이면 확인됨이다. 줄 끝에 「막힘 n · 미룸 n」을 0 이 아닐 때만 붙인다.
   - 아니면 막힘 > 미룸 > 미확인 순서로, 그 상태인 런타임이 하나라도 있는 첫 상태다. 알려진 실패가 「미확인」 아래로 숨지 않는다.
   - 줄을 펼치면 런타임별 상태가 나온다.
+  - 런타임이 없는 계정 줄은 `standing` 이 `null` 이다. 기록만 남은 scope 가 이렇다(`server_dashboard_runtime_resolved_json.ml:499-513`). 판정할 런타임이 없다.
 - 경과 시간으로 상태를 바꾸지 않는다. 「확인됨 3시간 전」은 확인됨이고, 시각을 보고 판단하는 것은 사람이다.
 - 서버 필드(A1):
-  - `/api/v1/runtime/resolved` 의 런타임에 `last_success`(`null` 또는 `{ "started_at", "at" }`)와 `last_failure`(`null` 또는 `{ "cause", "started_at", "at" }`)를 더한다.
-  - `cause` 는 닫힌 합이다. `rate | window | payment | credential | provider | connection | request`. 위 표의 원인 일곱이다.
-  - 날짜 없는 결제·창 거절은 scope 에 둔다. `Runtime_credential_refusal` 의 표를 scope 거절 표로 넓히고 이유를 닫힌 합 `Credential_rejected | Payment_refused | Quota_refused_undated` 로 둔다. 지금 계약처럼 같은 자격 증명의 호출이 답하면 지우고, 순서는 바꾸지 않는다(보이기만 한다). Q1 의 (라)가 들어오면 이 합에 `Every_request_refused` 를 더한다.
-  - 걸음 밖 호출(Fusion, vision 도구, `observe_http_error`)은 `route` 가 아니라 `Runtime_candidate_standing.observation` 으로 같은 칸에 쓴다. A1 은 그 네 생성자(`Answered`, `Rate_limited`, `Hard_quota`, `Credential_refused`)도 같은 원인으로 옮긴다.
+  - `/api/v1/runtime/resolved` 의 런타임에 `standing` 을 더한다. `{ "state", "cause", "until", "until_by" }` 이다.
+    - `state` 는 닫힌 합 `blocked_account | deferred | blocked | verified | unverified` 다. 위 표의 순서 1~5 다.
+    - `cause` 는 막힘·미룸의 원인이다. 다른 상태에서는 `null` 이다. 값은 아래 원인 일곱에 `key_missing`(키 없음)을 더한 닫힌 합이다. 계정 사실이 여럿이면 키 없음 > 인증 > 결제 > 사용 창 순서로 하나를 고른다.
+    - `until`·`until_by` 는 남은 쉼 가운데 가장 늦게 끝나는 것의 시각과 그 시각을 정한 쪽(`provider | masc`)이다. 미룸과 막힘(계정)에서만 값이 있고, 쉼이 없으면 `null` 이다. 디스패처도 쉼이 모두 끝나야 그 후보를 미루지 않는다.
+  - `/api/v1/runtime/accounts` 의 계정 줄에도 같은 함수로 정한 `standing` 을 더한다. 계정 상태는 같은 읽기 안에서 정한 런타임 상태로 정한다. 두 응답은 따로 읽으므로 `now` 가 다를 수 있다.
+  - 근거도 더한다. `last_success`(`null` 또는 `{ "started_at", "at" }`)와 `last_failure`(`null` 또는 `{ "cause", "started_at", "at" }`)다. `last_failure` 는 원인과 상관없는 마지막 실패이고, 줄 끝에 덧붙이는 말에만 쓴다. 상태 3 은 이것이 아니라 실패 표시를 읽는다.
+  - 근거 필드는 방송할지 견주는 standing 투영에서 뺀다. admission 수를 뺀 것과 같은 이유다(`server_dashboard_runtime_resolved_json.ml:627-630`). 넣으면 답마다 방송한다. 그래서 「확인됨 HH:MM」의 시각은 화면이 마지막으로 읽은 값이다.
+  - 실패 원인은 닫힌 합이다. `rate | window | payment | credential | provider | connection | request`. 위 표의 원인 일곱이다.
+  - 날짜 없는 결제·창 거절은 scope 에 둔다. `Runtime_credential_refusal` 의 표를 scope 거절 표로 넓히고 이유를 닫힌 합 `Credential_rejected | Payment_refused | Quota_refused_undated` 로 둔다. 지금 계약처럼 같은 자격 증명의 호출이 답하면 지우고, 순서는 바꾸지 않는다(보이기만 한다).
+    - 날짜 있는 창이 적히면 `Quota_refused_undated` 를 지운다. 사용 창 칸도 이때 관측을 날짜 있는 창으로 바꾼다(`runtime_quota_window.ml:64-78`).
+    - 답은 시작 시각과 상관없이 지운다. 지금 규칙이다(`runtime_candidate_standing.ml:163-165`). 거절 전에 시작한 긴 호출이 답해도 지워지고, 다음 거절에서 다시 선다.
+    - 지금 Exact lane 의 답(`exact_lane_slots.ml:296-297`)과 lane add-on 표본(`server_lane_addon_sampling.ml:49-51`)은 인증 거절을 지우지 않는다. A1 은 이 둘도 이 표를 지우게 한다. 디스패처가 읽는 사용 창 칸은 건드리지 않는다. Q1 의 (라)가 들어오면 이 합에 `Every_request_refused` 를 더한다.
+  - 걸음 밖 호출(Fusion, vision 도구, `observe_http_error`, `runtime_exact_lane_backpressure.ml`, `exact_lane_slots.ml:291-297`, `server_lane_addon_sampling.ml:49-58`)은 `route` 가 아니라 `Runtime_candidate_standing.observation` 으로 같은 칸에 쓴다. A1 은 그 네 생성자(`Answered`, `Rate_limited`, `Hard_quota`, `Credential_refused`)도 같은 원인으로 옮긴다.
   - 자리는 런타임마다 이미 있는 관측 칸(`Runtime_candidate_backpressure.candidate`)이다. 이 칸은 지금도 429·실패 시도를 쥐고, 응답이 오면 지운다. 새 저장소를 만들지 않는다. Keeper 걸음은 공식 클라이언트에도 같은 곳에서 관측을 남긴다(`keeper_turn_driver.ml:1022-1032`).
   - 기존 기록에서 끌어내지 않는 이유: 런타임 metrics 장부는 턴의 결과를 그 턴에 답한 런타임(`executed_runtime_id`)에만 붙인다(`lib/model_inference_metrics/model_inference_metrics_entry.mli:177-210`). 걸음 중간에 거절된 런타임의 실패는 장부에 없다. 턴 receipt 는 시도마다 남지만 Keeper 마다 따로 있어, 읽을 때마다 전부 훑어야 한다.
   - 프로세스 메모리에 둔다. 재시작 뒤에는 둘 다 `null` 이고 화면은 「미확인」이다. 지난 프로세스의 결과를 지금 결과로 보이지 않는다.
-  - 이 값은 보이기만 한다. 디스패처는 읽지 않는다.
+  - 이 값은 보이기만 한다. 디스패처는 읽지 않는다. 상태를 디스패처의 부류로 정의했으므로 둘은 같은 말을 한다(L1). A1 은 OCaml 부류 함수와 견주는 시험을 두고, R 층에서 디스패처가 같은 함수를 부른다(§7).
   - 분류가 틀리면 상태도 틀린 칸에 든다(§1.3). ACP 주간 한도와 JSON-RPC 오류 안의 429 는 A1 에서 원인을 찾는다. 응답에 typed 필드(코드·구조 필드)가 있으면 그것으로 고치고, 문장뿐이면 Q3 에 올린다.
 - 지우는 것: `failed_attempt` 를 가용으로 세는 규칙, `credential_state` 가 없으면 가용으로 보는 규칙, 「가용」의 네 정의. 남는 정의는 이 표 하나다.
+  - 네 정의(§1.5)는 화면에서 센 것이다. 코드에서는 대시보드와 TUI 의 함수 여럿이 쓸 수 있음을 스스로 정한다(아래 「판정의 증명」 끝). 모두 서버의 `standing` 을 읽게 바꾼다.
+
+#### 판정의 증명
+
+- 화면 상태를 디스패처와 따로 정의한 뒤 둘이 같다고 증명하지 않는다. 화면 상태를 디스패처가 후보에 매기는 부류에서 바로 정의한다.
+  - 부류는 셋이다. `Not_demoted`, `Failed_without_rest`, `Told_to_rest`. Keeper 걸음은 이 순서로 후보를 놓는다(`runtime_candidate_standing.ml:13`, `:30-40`, `:62-68`).
+  - 미룸은 `Told_to_rest`, 막힘(런타임)은 `Failed_without_rest` 다. 그래서 「화면이 미룸·막힘이면 디스패처가 미룬다」는 정의에서 바로 나온다.
+- 이 저장소가 순수 상태기계를 증명하는 방식(`proofs/README.md`)을 따른다.
+  - suite 는 `proofs/runtime_standing/` 이다. 뽑은 OCaml 은 `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` 에 커밋한다.
+  - 부르는 곳은 resolved·accounts 응답을 쓰는 `server_dashboard_runtime_resolved_json.ml` 의 `build_projection`(resolved), `build_accounts`(accounts), 깨우기 시각 `next_standing_change_at` 이다. R 층 뒤에는 `Runtime_candidate_standing.order` 도 부른다.
+  - `proofs/verify.sh` 의 다섯 검사를 지킨다. 첫 검사는 `Admitted`·`admit`·`Axiom`·`Parameter`·`Conjecture` 를 막는다(`verify.sh:112`).
+  - 새 suite 는 `verify.sh` 의 `SUITES`(`:61-75`)에 닫힌 정리 수와 같이 올린다. 올리지 않은 suite 는 검사를 받지 않는다.
+  - CI `rocq-proofs.yml` 은 경로로 걸러 도는 검사이고 필수 검사가 아니다(`rocq-proofs.yml:6-8`). 그래서 A1·R PR 은 이 run 의 성공을 리뷰 근거로 남긴다.
+- Rocq 에 두는 것:
+  - 닫힌 타입. 실패 원인 일곱과 `key_missing`, 계정 사실의 이유, 상태 다섯, 부류 셋이다.
+  - 관측 칸과 관측을 더하는 함수. 지금 `runtime_candidate_backpressure_state.ml` 의 `note_rate_limit`·`note_failed_attempt`·`clear_before_answered_attempt`·`observe`(읽을 때 Retry-After 가 지난 429 를 지움)가 하는 일이다.
+    - 실패 표시는 남긴 Keeper(recorder)를 갖는다.
+    - 칸의 실패는 지금처럼 `attempt_failure` 넷이다(`runtime_candidate_backpressure_state.ml:4-8`). 원인으로 옮기면 `Network_transient` 는 connection, 나머지 셋은 provider 다.
+  - 부류 함수. 지금 `demotion_of_backpressure`·`failed_attempt_demotion`(`runtime_candidate_standing.ml:54-68`)이 하는 일이다. 걸음의 시작(`Fresh_walk_by` 인지)을 인자로 받는다.
+  - 런타임 상태 함수, 계정 상태 함수, 다음 변화 시각 함수.
+- OCaml 에 두는 것:
+  - `Keeper_runtime_failure_route.route` 를 원인 일곱으로 옮기는 함수. 생성자를 모두 적는 `match` 라서 새 생성자는 컴파일러가 잡는다. route 는 제공사 코드와 같이 자주 바뀌므로 Rocq 로 옮기지 않는다.
+  - 쉼이 끝나는 시각의 계산. 429 쉼은 `noted_at + rest_sec ~retry_after` 다(`keeper_turn_driver.ml:277-281`). OCaml 이 읽을 때마다 계산해 넘기고, Rocq 는 시각을 비교만 한다. scope 의 쉼은 `Runtime_quota_window.rest` 가 준다.
+  - `stated_until`·`order_exact`·`split_exact`. 부르는 파일은 `keeper_turn_driver.ml`, `keeper_lane_cli_oneshot.ml`, `keeper_vision_tool.ml`, `exact_lane_walk.ml`, `runtime_exact_lane_backpressure.ml`, `server_workspace_memory_curator.ml` 이다. Exact 걸음은 실패 표시를 읽지 않는다(`runtime_candidate_standing.mli:76`). 이 RFC 는 그 규칙을 옮기지 않는다.
+  - 시계 읽기, 프레임 읽기, scope 찾기.
+- 시각과 recorder 는 타입 인자로 받는다.
+  - 비교 함수와 같음 함수는 부르는 쪽이 넘긴다. 정리는 시각 비교가 전순서라고 가정한다. OCaml 쪽 비교는 `Float.compare` 로 만든다. `<` 는 NaN 에서 전순서가 아니다.
+  - 선례는 반만 있다. `task_lifecycle` 은 `timestamp`·`actor` 를 타입 인자로, `same_actor` 를 함수 인자로 받고 닫힌 정리 검사를 지난다(`TaskLifecycleLaws.v:24`, `:137`, `:155`). 그러나 시각을 비교하지 않는다.
+  - 비교가 전순서라는 가정은 Section 의 `Hypothesis` 로 둔다. `Hypothesis` 는 첫 검사가 막는 낱말이 아니다. Section 을 닫으면 정리의 전제가 되므로 닫힌 정리 검사도 지난다.
+  - 시각을 `nat` 으로 모델링하지 않는다. 지금 suite 는 모두 `ExtrOcamlBasic` 만 쓰므로 `nat` 은 한 자리씩 센 수로 뽑힌다.
+- 법칙. 판단을 바꾸는 것만 증명한다.
+  - **L1 디스패처와 같은 말.** 계정 사실이 없을 때, 상태가 미룸이면 부류는 `Told_to_rest`, 막힘이면 `Failed_without_rest`, 확인됨·미확인이면 `Not_demoted` 다. 반대 방향도 성립한다. 기준은 그 표시를 남기지 않은 Keeper 의 걸음이다. 이 걸음은 `Every_mark_demotes` 와 같은 부류를 매긴다(`runtime_candidate_standing.ml:50-60`).
+    - 정의에서 거의 바로 나온다. 값어치는 R 층 뒤에 디스패처와 화면이 같은 부류 함수를 부른다는 데 있다.
+    - 막힘(계정)이면 부류는 셋 가운데 아무것이나 될 수 있다. 화면은 쉼이 남았으면 「다시 확인 HH:MM」으로 그것을 보인다. 인증 거절은 순서를 바꾸지 않는다(`runtime_credential_refusal.mli:11`). 날짜 없는 결제·창 거절은 cap 동안 scope 를 미룬다.
+    - 실패를 마지막으로 남긴 Keeper 의 새 걸음(`Fresh_walk_by`)은 그 표시를 미루지 않는다(#38174, `runtime_candidate_standing.ml:54-60`). 칸에는 가장 최근 recorder 하나만 남는다(`runtime_candidate_backpressure_state.ml:49-53`). 화면은 펼친 곳에 그 Keeper 를 적는다.
+    - Exact 걸음과 공식 클라이언트 one-shot(`keeper_lane_cli_oneshot.ml`, `order_exact`)은 실패 표시를 읽지 않으므로 L1 밖이다(`runtime_candidate_standing.mli:76`). 드라이버의 `One_shot_walk` 는 표시를 남기지 않지만 `Every_mark_demotes` 로 읽으므로 L1 안이다(`keeper_turn_driver.ml:1092`).
+    - 응답의 시작 시각을 모르는 성공(`Answered { started_at = None }`)은 실패 표시를 지우지 않는다(`runtime_candidate_standing.ml:157-161`). Exact lane 의 답은 receipt 에 시작 시각이 없으면 이렇게 온다(`runtime_exact_lane_backpressure.ml:111-118`). 그래서 마지막 성공이 있어도 표시가 남으면 막힘이다. 디스패처도 그 후보를 미룬다.
+    - A1 에서는 OCaml 디스패처가 아직 자기 칸 전이와 부류 함수를 쓴다. 그래서 A1 은 같은 입력에서 OCaml 쪽과 뽑은 쪽이 같은 칸과 부류를 내는지 OCaml 시험으로 견준다. R 층이 둘을 뽑은 모듈로 바꾸면 이 시험을 지운다.
+  - **L2 칸의 뜻.** 관측을 시각 순서대로 더한 칸은 다음 정의와 같다. D4 표와 「지워진다」 문장이 칸의 실제 동작과 같은 말이라는 뜻이다.
+    - 실패 표시는 가장 늦은 실패다. 단, 그 실패가 끝난 뒤 시작해 답한 시도가 있으면 없다.
+    - 429 쉼도 같다. 읽는 시각에 Retry-After 가 지났으면 없다.
+    - 같은 시각의 두 관측은 나중에 온 것이 남는다(`runtime_candidate_backpressure_state.ml:45`, `:51`). 정의도 같은 시각에는 나중에 온 것을 고른다.
+    - 전제: 관측은 자기 시각 순서대로 칸에 온다. 오늘 코드는 시각을 읽고 양보 없이 같은 칸에 쓴다(`runtime_candidate_backpressure.ml:72-81`). 벽시계가 뒤로 가면 전제가 깨진다. 이 RFC 는 그 경우를 다루지 않는다.
+  - **L3 다음 변화 시각.** 다음 변화 시각 함수는 남은 쉼의 끝 가운데 가장 이른 것을 준다. 지금과 그 시각 사이에서는 상태가 바뀌지 않는다. 쉼이 없으면 새 관측 없이는 상태가 바뀌지 않는다.
+    - 지금 `next_standing_change_at` 은 Retry-After 없는 429 의 floor 끝을 놓친다. 지금은 `rate_limited` 가 성공까지 참이라 드러나지 않는다. A1 이 429 를 쉼 끝에 풀면(D5-4) 미룸이 화면에 남으므로, A1 은 이 함수를 L3 의 함수로 바꾼다.
+  - **L4 우선과 시작.** 계정 사실이 있으면 런타임 관측과 상관없이 막힘(계정)이다. 계정 사실이 없고, 관측 칸이 비고, scope 쉼도 없으면 미확인이다. 재시작 직후가 보통 이렇다.
+    - scope 쉼은 칸 밖(`Runtime_quota_window`)에 있다. 그래서 같은 scope 의 다른 런타임이 받은 날짜 있는 거절이나 usage-read 로, 칸이 빈 런타임도 미룸이 된다.
+  - **L5 계정 집계.** 런타임이 하나 이상이고 계정 사실이 없을 때, 계정이 확인됨인 것은 확인됨인 런타임이 하나라도 있는 것과 같다. 확인됨이 없으면 계정은 막힘 > 미룸 > 미확인 순서로 그 상태인 런타임이 있는 첫 상태다. 같은 읽기 안에서만 성립한다.
+- 증명이 하지 않는 것:
+  - 원인을 잘못 분류하면 상태도 틀린다(§1.3). 분류는 A1 이 고친다.
+  - OCaml 쪽 코드(route 옮기기, 쉼 끝 계산, 시계)는 증명 밖이다. 이 부분은 OCaml 시험이 본다.
+- 왜 vitest 만으로 하지 않나:
+  - 장점. 쓸 수 있음을 스스로 정하는 여러 곳이 하나로 모인다(아래). L2·L3 는 모든 순서와 시각에 대한 말이라 예시 시험으로는 덮지 못한다. 법칙을 적는 동안 D4 표가 디스패처와 어긋난 곳이 드러났다. 상태 3 이 읽던 칸과, 날짜 없는 창 소진이 두 상태로 갈리던 것이다.
+  - 단점. 원인·상태·부류를 더하려면 Rocq 를 고치고 다시 뽑아야 한다. 한 번에 끝나던 변경이 두 걸음이 된다.
+- 쓸 수 있음을 스스로 정하는 곳(`ce019b5dcdd`). B3·T1 이 서버의 `standing` 을 읽게 바꾸고 스스로 정하는 부분을 지운다.
+  - 대시보드: `quotas-overview-model.ts:54-73`(`runtimeStanding`), `quotas-overview-model.ts:155`(`runtimeRecoveryAt`, `standing.until` 이 대신한다), `quota-scope-view.ts:552`(`runtimeBlockReason`), `quota-scope-view.ts:599`(`computeScopeUsability`), `quota-rest-groups.ts:242-246`(`isRestingRuntime`·`groupRestingRuntimes`), `runtime-liveness.ts:43`(`collectRuntimeLiveness`), `runtime-liveness.ts:59`(`runtimeIsAvailable`, `types.ts:1057` 이 부른다).
+  - TUI: `runtime_store.ml:1562`(`standing_block_reason`), `runtime_store.ml:1622`(`account_usability`, 사용 창 숫자와 `cost_state` 로 정한다), `screen_runtime.ml:666`(`standing_override_for`).
 
 ### D5 한도 세 갈래와 정확도
 
@@ -262,7 +332,7 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f  
   1. **Anthropic 응답 헤더를 읽는다(A2).** 스트리밍 경로의 있는 hook `?on_rate_limit_headers`(`http_client.mli:836`)를 Keeper 걸음에 잇는다. 값은 그 계정의 분당 갈래로 보인다(요청·입력 토큰·출력 토큰의 남은 양과 회복 시각). 창의 출처로 새 typed `source`(Anthropic 응답 헤더)를 둔다. 기록기는 보고마다 디스크에 쓰므로, 이 `source` 의 창은 사용량 기록에 쓰지 않고 프로세스 메모리에만 둔다. 창 길이 값으로 거르지 않는다. Codex 처럼 창 길이를 직접 밝히는 제공사가 있기 때문이다(`runtime_provider_usage_window.ml:280-291`).
   2. **사용자 spend limit 400 을 결제로 다룬다.** 이 응답에는 `error_code` 가 없어서 §4 Q1 의 결정이 먼저다. 결정이 나기 전에는 이 층을 시작하지 않는다.
   3. **멈춘 사용률에 관측 시각을 붙인다(B4).** 창 값 옆에 관측 시각을 적는다. `resets_at < now` 인 창은 옛 % 대신 「리셋 뒤 관측 없음」을 적는다. 화면이 하는 일이고 서버는 바꾸지 않는다.
-  4. **429 판정을 서버와 맞춘다(A1·B3).** 화면은 429 를 「성공할 때까지 가용 밖」으로 두지 않는다. D4 의 미룸으로 보이고, 끝나는 시각은 서버가 내는 값을 그대로 쓴다. 서버는 런타임마다 `provider_stated_until` 과 `masc_demoted_until` 을 낸다. 같은 뜻의 옛 필드(`rate_limited`·`rate_limit_resets_at`)는 소비처(대시보드·TUI)를 같은 층에서 옮기고 지운다. ramp limit 은 `error_code` 로, Z.AI 동시성 429 는 이미 있는 typed 코드로 분당·동시성 갈래에 넣는다.
+  4. **429 판정을 서버와 맞춘다(A1·B3).** 화면은 429 를 「성공할 때까지 가용 밖」으로 두지 않는다. D4 의 미룸으로 보이고, 끝나는 시각은 서버가 내는 값을 그대로 쓴다. 서버는 런타임마다 `standing.until` 과 `until_by` 를 낸다(D4). 같은 뜻의 옛 필드(`rate_limited`·`rate_limit_resets_at`)는 소비처(대시보드·TUI)를 같은 층에서 옮기고 지운다. ramp limit 은 `error_code` 로, Z.AI 동시성 429 는 이미 있는 typed 코드로 분당·동시성 갈래에 넣는다.
 
 ### D6 한도 탭 계정 줄
 
@@ -374,7 +444,7 @@ Keeper  턴 열림 a   받는 중 b · 도구 c · 응답 대기 d · 실패 f
 
 ## 5. 바뀌지 않는 것
 
-- 디스패처가 후보를 고르는 규칙은 바꾸지 않는다. 예외는 Q1 이 정해진 뒤의 사용자 spend limit 400 하나다.
+- 디스패처가 후보를 고르는 규칙은 바꾸지 않는다. 예외는 Q1 이 정해진 뒤의 사용자 spend limit 400 하나다. R 층은 규칙을 증명된 함수로 옮기기만 한다. 같은 입력에는 같은 순서가 나온다.
 - Keeper 흐름에 누적 턴·시간·토큰·비용 게이트를 두지 않는다(헌법 `budget_gate`). 이 RFC 의 숫자는 모두 보이기만 한다.
 - 운영자 계정 한도를 Admin 만 읽는 규칙(operator-quota-under-accounts)은 그대로다.
 
@@ -415,9 +485,21 @@ stack 1 — 서버 필드가 필요 없는 화면(`main` 에서):
 2. B2 Quotas 를 탭 셋으로 나누고 경로를 단다. `quotas-tab.ts` 를 탭 경계로 나눈다(D1·D11).
 
 stack 2 — 지금 탭(stack 1 병합 뒤 `main` 에서):
-1. A1 `last_success`, `last_failure`, `provider_stated_until`, `masc_demoted_until` 을 resolved 응답에 더하고 옛 필드를 옮긴다(D4·D5-4). ACP 주간 한도와 JSON-RPC 안의 429 원인을 찾는다.
-2. B3 지금 탭(D2·D3·D4·D8). admission 슬롯 표시와 서버 필드를 지우고, 옛 RFC 의 D3 와 그 참조(`server_dashboard_admission_pools.mli:2`, `test/test_provider_usage_windows.ml:173`)를 같이 지운다.
-3. B6 Pulse 요약 한 줄(D10). 런타임 카드와 그 카드가 쓰던 사용량 기록 읽기를 지운다.
+1. A1 Rocq suite `runtime_standing` 과 뽑은 모듈을 더한다(D4 「판정의 증명」, 법칙 L1~L5).
+   - 그 함수로 정한 `standing` 을 resolved 응답과 accounts 응답에 더한다.
+   - 근거 필드 `last_success`, `last_failure` 를 더하고 옛 필드를 옮긴다(D4·D5-4).
+   - suite 를 `verify.sh` 의 `SUITES` 에 올린다. `next_standing_change_at` 을 L3 의 함수로 바꾼다.
+   - OCaml 쪽 칸 전이·부류 함수와 뽑은 것이 같은 입력에 같은 칸과 부류를 내는지 시험으로 견준다(L1).
+   - Exact lane 의 답과 lane add-on 표본이 scope 거절 표를 지우게 한다.
+   - ACP 주간 한도와 JSON-RPC 안의 429 원인을 찾는다.
+2. B3 지금 탭(D2·D3·D4·D8). 상태는 서버의 `standing` 을 그리고, 대시보드에서 쓸 수 있음을 스스로 정하는 함수(D4 「판정의 증명」 끝)에서 그 부분을 지운다. admission 슬롯 표시와 서버 필드를 지우고, 옛 RFC 의 D3 와 그 참조(`server_dashboard_admission_pools.mli:2`, `test/test_provider_usage_windows.ml:173`)를 같이 지운다.
+3. T1 TUI 가 `standing` 을 읽고, 쓸 수 있음을 스스로 정하는 곳 셋(`standing_block_reason`·`account_usability`·`standing_override_for`)에서 그 부분을 지운다.
+4. B6 Pulse 요약 한 줄(D10). 런타임 카드와 그 카드가 쓰던 사용량 기록 읽기를 지운다.
+
+R — 디스패처가 같은 함수를 부른다(A1 병합 뒤 `main` 에서, 다른 stack 과 따로):
+- `Runtime_candidate_standing.order` 의 부류 함수(`demotion_of_backpressure`)와 칸 전이(`Runtime_candidate_backpressure_state`)를 뽑은 모듈의 것으로 바꾼다. 부류 셋과 그 순서(`in_demotion_order`)는 그대로다.
+- `stated_until`·`order_exact`·`split_exact` 는 바꾸지 않는다.
+- A1 의 견주는 시험이 통과한 상태에서 바꾸고, 바꾼 뒤 그 시험을 지운다. 규칙은 바꾸지 않는다(§5).
 
 stack 3 — 한도 탭(A1 병합 뒤 `main` 에서. B4 가 A1 의 필드를 읽는다):
 1. A2 Anthropic 응답 헤더를 분당 갈래로 잇는다(D5-1).
@@ -434,5 +516,6 @@ stack 4 — 사용량 탭(stack 2 병합 뒤 `main` 에서. B6 이 Pulse 의 「
 
 검증:
 - OCaml: PR 의 `type-check` 가 타입을 본다. 바뀐 시험 suite 는 `test.yml` 을 dispatch 해 돌린다.
-- 대시보드: `npx tsc --noEmit` 과 바뀐 파일의 vitest. 4상태 판정, 계정 집계, 가장 빠듯한 한도 고르기, 예측 한 줄을 순수 함수로 두고 시험한다. 문구·배치 스냅숏 시험은 쓰지 않는다.
+- 증명: `proofs/verify.sh` 의 다섯 검사. CI 는 `rocq-proofs.yml` 이다(필수 검사가 아니라 run 결과를 리뷰 근거로 남긴다). 4상태 판정, 계정 집계, 다음 변화 시각은 법칙 L1~L5 로 본다. 뽑은 함수를 부르는 OCaml(응답 JSON, route 옮기기, 쉼 끝 계산)은 OCaml 시험으로 본다.
+- 대시보드: `npx tsc --noEmit` 과 바뀐 파일의 vitest. 가장 빠듯한 한도 고르기와 예측 한 줄을 순수 함수로 두고 시험한다. 4상태는 서버 값을 그리기만 하므로 판정 시험을 두지 않는다. 문구·배치 스냅숏 시험은 쓰지 않는다.
 - 화면: 층마다 값을 가린 fixture 응답으로 화면을 띄워 스크린숏을 찍는다. 같은 fixture 의 turns 응답과 지금 탭 숫자가 같은지 견준다. 운영 설치본 화면은 PR 에 올리지 않는다. 증거는 PR 본문과 CI 산출물에 둔다.

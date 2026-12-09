@@ -1121,10 +1121,10 @@ let build_observation_delivery_chain
   in
   validate_and_layout_chain
     ~preset_slug_str:"chain-observation-delivery"
-    ~title:"정기 관측 → 산출물 수집 → 담당 팀 전달"
+    ~title:"정기 관측 → 산출물 수집 → 담당 그룹 전달"
     ~summary:
       "정기 일정이 울리면 Add-on이 최신 상태를 관측하고, 새 산출물이 커밋되면 \
-       쉬고 있는 담당 팀원 1명에게 자동으로 전달하는 3단 연쇄 체인입니다."
+       쉬고 있는 담당 그룹의 구성원 1명에게 자동으로 전달하는 3단 연쇄 체인입니다."
     ~mounted:[ sched_mod; addon_mod; team_mod ]
     ~cables
 
@@ -1170,10 +1170,10 @@ let build_verification_deliberation_chain
   in
   validate_and_layout_chain
     ~preset_slug_str:"chain-verification-deliberation"
-    ~title:"태스크 제출 → 자동 검증 실행 → 다중 모델 합의 → 담당 팀 전달"
+    ~title:"태스크 제출 → 자동 검증 실행 → 다중 모델 합의 → 담당 그룹 전달"
     ~summary:
       "태스크가 제출되면 Add-on 자동 실행 결과를 근거 포인터로 넘겨 다중 모델 \
-       합의(Fusion)를 수행하고, 확정된 결론을 담당 팀에 배정하는 4단 연쇄 \
+       합의(Fusion)를 수행하고, 확정된 결론을 담당 그룹에 배정하는 4단 연쇄 \
        체인입니다."
     ~mounted:[ tasks_mod; addon_mod; fusion_mod; team_mod ]
     ~cables

@@ -653,6 +653,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "goalVerificationRuns"
     ; "runtimeObservables"
     ; "mcpClients"
+    ; "repositories"
     ; "keeperToolApprovals"
     ; "prompts"
     ; "keeperToolApprovalModes"

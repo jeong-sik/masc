@@ -1923,6 +1923,7 @@ type Query {
   verificationSummary: VerificationSummaryResult!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
   runtimeObservables: RuntimeObservablesSnapshot!
+  repositories: [Repository!]!
   mcpClients: McpClientsSnapshot!
   keeperToolApprovals: [KeeperToolApproval!]!
   keeperLateApprovalAttempts: KeeperLateApprovalResult!
@@ -1953,6 +1954,19 @@ type Query {
   patchbayReseat(occupant: String!, patchId: String!, seat: String!, toml: String!): PatchbayDraftResult!
 }
 
+type Repository {
+  id: String!
+  name: String!
+  url: String!
+  codebase: String
+  resolvedLocalPath: String!
+  defaultBranch: String!
+  status: RepositoryStatus!
+  errorMessage: String
+  keepers: [String!]!
+  autoSync: Boolean!
+}
+
 type RepositoryPulls {
   reader: PullsReader!
   repositoriesError: String
@@ -1967,6 +1981,13 @@ type RepositoryPullsEntry {
 }
 
 union RepositoryPullsState = PullsFailed | PullsNotGithub | PullsNotRead | PullsRead
+
+enum RepositoryStatus {
+  ACTIVE
+  PAUSED
+  CLONING
+  ERROR
+}
 
 type RuntimeConfigRaw {
   path: String!

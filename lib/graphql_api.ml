@@ -65,6 +65,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "goalVerificationRuns", Masc_domain.CanReadState)
   ; ("Query", "runtimeObservables", Masc_domain.CanReadState)
   ; ("Query", "mcpClients", Masc_domain.CanReadState)
+  ; ("Query", "repositories", Masc_domain.CanReadState)
   ; ("Query", "cacheStats", Masc_domain.CanReadState)
   ; ("Query", "runtimeDefaults", Masc_domain.CanReadState)
   ; ("Query", "presets", Masc_domain.CanReadState)
@@ -6160,6 +6161,93 @@ let mcp_client_typ =
 
 let mcp_client_as_node = Schema.add_type node_typ mcp_client_typ
 
+(* The repositories the workspace manages. [Repo_manager_types.Error] carries
+   its reason, and [Schema.enum] takes only constructors without an argument, so
+   the status is the word here and the reason is [errorMessage]. *)
+type repository_status_word =
+  | Repository_active
+  | Repository_paused
+  | Repository_cloning
+  | Repository_error
+
+let repository_status_word = function
+  | Repo_manager_types.Active -> Repository_active
+  | Repo_manager_types.Paused -> Repository_paused
+  | Repo_manager_types.Cloning -> Repository_cloning
+  | Repo_manager_types.Error _ -> Repository_error
+
+let repository_status_word_name = function
+  | Repository_active -> "ACTIVE"
+  | Repository_paused -> "PAUSED"
+  | Repository_cloning -> "CLONING"
+  | Repository_error -> "ERROR"
+
+let repository_status_typ =
+  Schema.enum "RepositoryStatus"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (repository_status_word_name v) ~value:v)
+         [ Repository_active; Repository_paused; Repository_cloning;
+           Repository_error ])
+
+(* [local_path] is the persisted declaration and may be relative. Only the
+   server knows the base path that resolves it, so the resolved path is read
+   once with the row and clients do not repeat the resolution. *)
+type repository_row = {
+  repository : Repo_manager_types.repository;
+  repository_resolved_local_path : string;
+}
+
+let repository_typ =
+  Schema.obj "Repository"
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) -> r.repository.id)
+      ; Schema.field "name"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) -> r.repository.name)
+      ; Schema.field "url"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) -> r.repository.url)
+      ; Schema.field "codebase"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) ->
+            Agent_observation.canonical_url_of_remote r.repository.url)
+      ; Schema.field "resolvedLocalPath"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) ->
+            r.repository_resolved_local_path)
+      ; Schema.field "defaultBranch"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) -> r.repository.default_branch)
+      ; Schema.field "status"
+          ~typ:(Schema.non_null repository_status_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) ->
+            repository_status_word r.repository.status)
+      ; Schema.field "errorMessage"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) ->
+            Repo_manager_types.status_error_message r.repository.status)
+      ; Schema.field "keepers"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) -> r.repository.keepers)
+      ; Schema.field "autoSync"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) -> r.repository.auto_sync)
+      ]
+
 let mcp_clients_snapshot_typ =
   Schema.obj "McpClientsSnapshot"
     ~fields:
@@ -9873,6 +9961,24 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok _live -> Ok (load_runtime_observables_snapshot ()))
+    ; Schema.io_field "repositories"
+        ~typ:(Schema.non_null (Schema.list (Schema.non_null repository_typ)))
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"repositories" with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (* Reads the repository store file. *)
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  Result.map
+                    (List.map (fun repository ->
+                         {
+                           repository;
+                           repository_resolved_local_path =
+                             Repo_store.local_path ~base_path repository;
+                         }))
+                    (Repo_store.load_all ~base_path)))
     ; Schema.io_field "mcpClients"
         ~typ:(Schema.non_null mcp_clients_snapshot_typ)
         ~args:Arg.[]

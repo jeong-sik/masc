@@ -11,6 +11,7 @@ let infra_sandbox_keeper_path ~keeper =
 
 let infra_sandboxes_probe_path = "/api/v1/infra/sandboxes/probe"
 let repositories_path = "/api/v1/repositories"
+let repositories_read_path = Repositories_graphql_query.get_path
 let repository_pulls_path = Repository_pulls_graphql_query.get_path
 
 let repository_detail_path ~repo_id =
@@ -888,51 +889,68 @@ type line_counts = {
   removed : int option;
 }
 
-(* The four words [Repo_manager_types.status_wire_name] writes. The server
-   sends [error_message] beside "error" every time, so an "error" without its
-   cause is not a status this can complete. *)
-let decode_repo_status json =
-  let* word = required_nonblank_string json "status" in
-  let* error_message = optional_nonblank_string json "error_message" in
-  match word with
-  | "active" -> Ok Repo_active
-  | "paused" -> Ok Repo_paused
-  | "cloning" -> Ok Repo_cloning
-  | "error" -> (
-      match error_message with
-      | Some message -> Ok (Repo_error message)
-      | None -> Error "repository status \"error\" carries no error_message")
-  | other -> Error (Printf.sprintf "unknown repository status %S" other)
-
-let decode_repository json =
-  let* id = required_nonblank_string json "id" in
-  let* name = required_nonblank_string json "name" in
-  let* codebase = optional_nonblank_string json "codebase" in
-  let* url = required_nonblank_string json "url" in
-  (* [local_path] is the stored declaration and is often relative to the
-     server's base path, which only the server knows. *)
-  let* resolved_local_path = required_nonblank_string json "resolved_local_path" in
-  let* default_branch = required_nonblank_string json "default_branch" in
-  let* status = decode_repo_status json in
-  let* keepers = optional_string_list json "keepers" in
-  let* auto_sync = decode_bool_field_or json "auto_sync" ~default:false in
+(* [ERROR] is the word for [Repo_manager_types.Error], and its reason arrives in
+   [errorMessage]. An [ERROR] without its cause is not a status this can
+   complete. *)
+let decode_repository (row : Repositories_graphql_t.repository) =
+  let require field value =
+    let trimmed = String.trim value in
+    if String.equal trimmed "" then Error (field ^ " must not be blank")
+    else Ok trimmed
+  in
+  let nonblank = function
+    | None -> None
+    | Some value ->
+        let trimmed = String.trim value in
+        if String.equal trimmed "" then None else Some trimmed
+  in
+  let* id = require "id" row.id in
+  let* name = require "name" row.name in
+  let* url = require "url" row.url in
+  (* The server resolves the stored [local_path], which is often relative to its
+     base path, and sends the absolute result. *)
+  let* resolved_local_path =
+    require "resolvedLocalPath" row.resolved_local_path
+  in
+  let* default_branch = require "defaultBranch" row.default_branch in
+  let* status =
+    match row.status with
+    | Repositories_graphql_t.ACTIVE -> Ok Repo_active
+    | Repositories_graphql_t.PAUSED -> Ok Repo_paused
+    | Repositories_graphql_t.CLONING -> Ok Repo_cloning
+    | Repositories_graphql_t.ERROR -> (
+        match nonblank row.error_message with
+        | Some message -> Ok (Repo_error message)
+        | None -> Error "status ERROR carries no errorMessage")
+  in
   Ok
     {
       id;
       name;
-      codebase;
+      codebase = nonblank row.codebase;
       url;
       resolved_local_path;
       default_branch;
       status;
-      keepers;
-      auto_sync;
+      keepers = row.keepers;
+      auto_sync = row.auto_sync;
     }
 
 let decode_repositories json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "repositories" in
-  decode_list "repositories" decode_repository items
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Repositories_graphql_t.query_root) =
+    try
+      Ok
+        (Repositories_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("repositories GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("repositories GraphQL JSON error: " ^ msg)
+  in
+  decode_list "repositories" decode_repository
+    root.Repositories_graphql_t.repositories
 
 (* Each change row is one logged file-writing tool call, as
    [Keeper_tool_call_file_change.to_json] writes it. *)

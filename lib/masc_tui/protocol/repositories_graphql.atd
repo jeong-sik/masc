@@ -1,0 +1,30 @@
+(* TUI read model for GraphQL [Query.repositories].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [repositories_graphql_query.ml] and
+   [repositories_graphql_query.mli]. *)
+
+type repository_status = [
+  | ACTIVE <json name="ACTIVE">
+  | PAUSED <json name="PAUSED">
+  | CLONING <json name="CLONING">
+  | ERROR <json name="ERROR">
+] <ocaml repr="classic">
+
+type repository = {
+  id : string;
+  name : string;
+  url : string;
+  codebase : string nullable;
+  resolved_local_path <json name="resolvedLocalPath"> : string;
+  default_branch <json name="defaultBranch"> : string;
+  status : repository_status;
+  error_message <json name="errorMessage"> : string nullable;
+  keepers : string list;
+  auto_sync <json name="autoSync"> : bool;
+}
+
+type query_root = {
+  repositories : repository list;
+}

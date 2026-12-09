@@ -881,6 +881,15 @@ status: reference
   순서가 시도할 실행 후보다.
   → [Keeper_board_attention_candidate](../../lib/keeper/keeper_board_attention_candidate.mli)
 
+**Board Attention Mark (Board 판단 표지)**
+: Keeper 문맥의 Board 사건 행이 그 사건이 어떻게 왔는지 담는 닫힌 값
+  (`Keeper_world_observation.attention_mark`). `Addressed`는 판단 없이 받은 글이다
+  (받는 사람, broadcast, thread 참여자). `Judged_relevant`는 판정이 이 Keeper와 관련 있다고
+  한 글이다. `Unjudged`는 판정이 실패해 판단 없이 온 글이다. Board 사건 종류에만 있고, Board가
+  아닌 사건에는 칸이 없다. `Unjudged` 행만 「판단 실패」 사실 하나를 더 싣는다. 원인은
+  싣지 않는다.
+  → [Keeper_world_observation](../../lib/keeper/keeper_world_observation.mli)
+
 **Board Attention Partition (Board 판정 구역)**
 : Board-attention 판정을 실행하고 추적하기 위한 durable 상태 머신 단위
   (`Keeper_board_attention_partition`). 아직 할당되지 않은 비종단 Candidate마다 하나의

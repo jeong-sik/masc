@@ -905,7 +905,7 @@ let test_followup_matches_committed_answer_input_tool_rows () =
   let source = match row.event_kind with
     | Keeper_world_observation.Ask_answered_row {answer_source_id=Some source;_} -> source
     | Ask_answered_row {answer_source_id=None;_}
-    | Board_post_created | Board_post_updated | Board_comment_added _
+    | Board_post_created _ | Board_post_updated _ | Board_comment_added _
     | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
     | Delegate_completed _ | Composition_completed | Owned_job_completed _
     | Schedule_due _ | External_attention _ | Completion_authority_rejected _

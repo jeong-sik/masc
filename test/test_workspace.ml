@@ -2393,7 +2393,7 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
       None
       snapshot.revision;
     let board_event : Keeper_world_observation.pending_board_event =
-      { event_kind = Board_post_created
+      { event_kind = Board_post_created Addressed
       ; post_id = "post-backlog-unreadable"
       ; author = "peer"
       ; title = Some "independent stimulus"

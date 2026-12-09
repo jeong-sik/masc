@@ -24,12 +24,17 @@ type answered_ask_input = {
   answered_at : float;
 }
 
+type attention_mark =
+  | Addressed
+  | Judged_relevant
+  | Unjudged
+
 type pending_board_event_kind =
-  | Board_post_created
-  | Board_post_updated
-  | Board_comment_added of Board_dispatch.board_comment_identity
-  | Board_reaction_changed of board_reaction_event
-  | Board_vote_cast of Board_dispatch.board_vote_change
+  | Board_post_created of attention_mark
+  | Board_post_updated of attention_mark
+  | Board_comment_added of attention_mark * Board_dispatch.board_comment_identity
+  | Board_reaction_changed of attention_mark * board_reaction_event
+  | Board_vote_cast of attention_mark * Board_dispatch.board_vote_change
   | Fusion_completed
   | Delegate_completed of Keeper_event_queue.delegate_terminal
   | Ask_answered_row of {
@@ -70,20 +75,26 @@ type pending_board_event =
 let same_board_event_identity (left : pending_board_event) (right : pending_board_event) =
   String.equal left.post_id right.post_id
   && match left.event_kind, right.event_kind with
-     | Board_comment_added left_comment, Board_comment_added right_comment ->
+     (* The mark says how the event reached the Keeper, not which event it
+        is: the same event read twice is one event. *)
+     | Board_comment_added (_, left_comment), Board_comment_added (_, right_comment) ->
        String.equal
          (Board.Comment_id.to_string left_comment.Board_dispatch.comment_id)
          (Board.Comment_id.to_string right_comment.Board_dispatch.comment_id)
-     | Board_post_updated, Board_post_updated -> Float.equal left.updated_at right.updated_at
+     | Board_post_updated _, Board_post_updated _ -> Float.equal left.updated_at right.updated_at
+     | Board_post_created _, Board_post_created _ -> true
+     | Board_reaction_changed (_, left_reaction), Board_reaction_changed (_, right_reaction) ->
+       left_reaction = right_reaction
+     | Board_vote_cast (_, left_vote), Board_vote_cast (_, right_vote) -> left_vote = right_vote
      | Ask_answered_row left, Ask_answered_row right ->
        left.answered_by = right.answered_by && left.answer_source_id = right.answer_source_id
-     | ( ( Board_post_created | Board_post_updated | Board_comment_added _
+     | ( ( Board_post_created _ | Board_post_updated _ | Board_comment_added _
          | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
          | Delegate_completed _ | Ask_answered_row _ | Composition_completed
          | Owned_job_completed _
          | Schedule_due _ | External_attention _ | Completion_authority_rejected _
          | Task_outcome _ | Task_cancelled _ )
-       , ( Board_post_created | Board_post_updated | Board_comment_added _
+       , ( Board_post_created _ | Board_post_updated _ | Board_comment_added _
          | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
          | Delegate_completed _ | Ask_answered_row _ | Composition_completed
          | Owned_job_completed _
@@ -94,8 +105,8 @@ let same_board_event_identity (left : pending_board_event) (right : pending_boar
 let is_board_activity_event (event : pending_board_event) =
   match event.event_kind with
   | Schedule_due _ -> false
-  | Board_post_created
-  | Board_post_updated
+  | Board_post_created _
+  | Board_post_updated _
   | Board_comment_added _
   | Board_reaction_changed _
   | Board_vote_cast _
@@ -124,7 +135,7 @@ let is_board_activity_event (event : pending_board_event) =
 let is_answered_ask_event (event : pending_board_event) =
   match event.event_kind with
   | Ask_answered_row _ -> true
-  | Board_post_created | Board_post_updated | Board_comment_added _
+  | Board_post_created _ | Board_post_updated _ | Board_comment_added _
   | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
   | Delegate_completed _ | Composition_completed | Owned_job_completed _
   | Schedule_due _ | External_attention _ | Completion_authority_rejected _
@@ -138,8 +149,8 @@ let is_board_context_event event =
 let is_scheduled_automation_event (event : pending_board_event) =
   match event.event_kind with
   | Schedule_due _ -> true
-  | Board_post_created
-  | Board_post_updated
+  | Board_post_created _
+  | Board_post_updated _
   | Board_comment_added _
   | Board_reaction_changed _
   | Board_vote_cast _
@@ -157,8 +168,8 @@ let is_scheduled_automation_event (event : pending_board_event) =
 let is_completion_authority_rejection_event (event : pending_board_event) =
   match event.event_kind with
   | Completion_authority_rejected _ -> true
-  | Board_post_created
-  | Board_post_updated
+  | Board_post_created _
+  | Board_post_updated _
   | Board_comment_added _
   | Board_reaction_changed _
   | Board_vote_cast _
@@ -178,8 +189,8 @@ let is_completion_authority_rejection_event (event : pending_board_event) =
 let is_task_outcome_event (event : pending_board_event) =
   match event.event_kind with
   | Task_outcome _ -> true
-  | Board_post_created
-  | Board_post_updated
+  | Board_post_created _
+  | Board_post_updated _
   | Board_comment_added _
   | Board_reaction_changed _
   | Board_vote_cast _
@@ -204,8 +215,8 @@ let is_task_cancellation_event (event : pending_board_event) =
   | Composition_completed
   | Owned_job_completed _
   | Ask_answered_row _
-  | Board_post_created
-  | Board_post_updated
+  | Board_post_created _
+  | Board_post_updated _
   | Board_comment_added _
   | Board_reaction_changed _
   | Board_vote_cast _
@@ -593,19 +604,28 @@ let board_reaction_event_of_dispatch
 ;;
 
 let pending_board_event_kind_of_observation
+      ~mark
       (observation : Board_signal.board_observation)
   =
   match observation.kind with
-  | Board_signal.Observed_post_created -> Board_post_created
-  | Board_signal.Observed_post_updated _ -> Board_post_updated
-  | Board_signal.Observed_comment_added identity -> Board_comment_added identity
+  | Board_signal.Observed_post_created -> Board_post_created mark
+  | Board_signal.Observed_post_updated _ -> Board_post_updated mark
+  | Board_signal.Observed_comment_added identity -> Board_comment_added (mark, identity)
   | Board_signal.Observed_reaction_changed reaction ->
-    Board_reaction_changed (board_reaction_event_of_dispatch reaction)
-  | Board_signal.Observed_vote_cast vote -> Board_vote_cast vote
+    Board_reaction_changed (mark, board_reaction_event_of_dispatch reaction)
+  | Board_signal.Observed_vote_cast vote -> Board_vote_cast (mark, vote)
 ;;
 
+let attention_mark_of_admission = function
+  | Keeper_event_queue.Judged_relevant -> Judged_relevant
+  | Keeper_event_queue.Judgment_failed -> Unjudged
+;;
+
+(* An addressed event reaches the Keeper whatever its parent's visibility; a
+   judged or unjudged one was found by discovery and keeps the parent's
+   discoverability rule. *)
 let pending_board_event_of_board_observation
-      ~discoverable
+      ~mark
       ~(meta : keeper_meta)
       ~(arrived_at : float)
       (observation : Board_signal.board_observation)
@@ -628,6 +648,11 @@ let pending_board_event_of_board_observation
       | (Board.Public | Board.Internal), _
       | Board.Unlisted, (Board_signal.Observed_post_created | Observed_post_updated _
           | Observed_reaction_changed _ | Observed_vote_cast _) -> true in
+    let discoverable =
+      match mark with
+      | Addressed -> false
+      | Judged_relevant | Unjudged -> true
+    in
     if not readable || (discoverable && not discoverable_parent) then Ok None else
     let matched =
       Board_signal.match_observation
@@ -652,7 +677,7 @@ let pending_board_event_of_board_observation
         ( None, None, None, post.post_kind
         , Option.value observation.updated_at ~default:arrived_at )
     in
-    let event_kind = pending_board_event_kind_of_observation observation in
+    let event_kind = pending_board_event_kind_of_observation ~mark observation in
     let latest_external_author, latest_external_preview =
       match observation.kind with
       | Board_signal.Observed_comment_added _ ->
@@ -1208,7 +1233,7 @@ let pending_board_event_of_stimulus
      | Board_signal.Available Keeper_board_audience.Ignore -> Ok None
      | Board_signal.Available (Keeper_board_audience.Deliver _) ->
        pending_board_event_of_board_observation
-         ~discoverable:false ~meta ~arrived_at:stimulus.arrived_at observation
+         ~mark:Addressed ~meta ~arrived_at:stimulus.arrived_at observation
      | Board_signal.Available Keeper_board_audience.Judge_discoverable ->
        let record_failed detail =
          { Board_signal.operation = Board_signal.Record_attention_candidate
@@ -1230,14 +1255,14 @@ let pending_board_event_of_stimulus
     Result.bind
       (Board_signal.board_observation_of_board_stimulus ~post_id:stimulus.post_id bs)
       (pending_board_event_of_board_observation
-         ~discoverable:false
+         ~mark:Addressed
          ~meta
          ~arrived_at:stimulus.arrived_at)
   | Keeper_event_queue.Board_attention attention ->
     Result.bind
       (Board_signal.board_observation_of_board_stimulus ~post_id:stimulus.post_id attention.signal)
       (pending_board_event_of_board_observation
-         ~discoverable:true
+         ~mark:(attention_mark_of_admission attention.admission)
          ~meta
          ~arrived_at:stimulus.arrived_at)
   | Keeper_event_queue.Fusion_completed fc ->
@@ -1521,7 +1546,7 @@ let collect_board_events_with_cursor_policy
                        ~signal
                        ~audience:pinned))
                  (pending_board_event_of_board_observation
-                    ~discoverable:false
+                    ~mark:Addressed
                     ~meta
                     ~arrived_at:(Time_compat.now ()))
                |> Result.map_error (fun error -> Source_unavailable error)
@@ -1889,7 +1914,7 @@ let keeper_cycle_decision
                  ~input_kind:Keeper_stimulus_wake_policy.Task_outcome_approved outcome.to_authority with
          | Keeper_stimulus_wake_policy.Carry -> wakes, true
          | Keeper_stimulus_wake_policy.Now | Keeper_stimulus_wake_policy.At_tick -> true, carried)
-      | Board_post_created | Board_post_updated | Board_comment_added _
+      | Board_post_created _ | Board_post_updated _ | Board_comment_added _
       | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
       | Delegate_completed _ | Ask_answered_row _ | Composition_completed
       | Owned_job_completed _ | Schedule_due _ | External_attention _

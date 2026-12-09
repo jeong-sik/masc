@@ -1396,8 +1396,8 @@ let heartbeat_event_intake
                 wake.Keeper_event_queue.schedule_id
                 event.Keeper_world_observation.post_id
                 meta_after_triage.name
-            | Keeper_world_observation.Board_post_created
-  | Keeper_world_observation.Board_post_updated
+            | Keeper_world_observation.Board_post_created _
+  | Keeper_world_observation.Board_post_updated _
             | Keeper_world_observation.Board_comment_added _
             | Keeper_world_observation.Board_reaction_changed _
             | Keeper_world_observation.Board_vote_cast _

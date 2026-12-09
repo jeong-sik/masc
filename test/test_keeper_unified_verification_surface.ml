@@ -67,7 +67,7 @@ let base_observation : WO.world_observation =
 
 let sample_board_event : WO.pending_board_event =
   {
-    event_kind = WO.Board_post_created;
+    event_kind = WO.Board_post_created WO.Addressed;
     post_id = "board-post-1";
     author = "alice";
     title = Some "Need help";
@@ -327,6 +327,22 @@ let test_board_authors_share_one_neutral_observation_boundary () =
     peer_fields
 ;;
 
+(* RFC board-attention-failure-reaches-the-keeper D2: only a row whose
+   relevance judgment failed carries the one extra fact. The test reads the
+   row's field, not its wording. *)
+let test_only_an_unjudged_board_row_names_the_failed_judgment () =
+  let fields_for mark =
+    Masc.Keeper_unified_prompt.For_testing.board_event_fields
+      { sample_board_event with event_kind = WO.Board_post_created mark }
+  in
+  check bool "an unjudged row names the failed judgment" true
+    (List.mem_assoc "relevance" (fields_for WO.Unjudged));
+  check bool "a judged row carries no judgment fact" false
+    (List.mem_assoc "relevance" (fields_for WO.Judged_relevant));
+  check bool "an addressed row carries no judgment fact" false
+    (List.mem_assoc "relevance" (fields_for WO.Addressed))
+;;
+
 let test_board_reaction_event_renders_reaction_context () =
   Masc_test_deps.init_unified_tool_registry ();
   let reaction_event =
@@ -334,13 +350,14 @@ let test_board_reaction_event_renders_reaction_context () =
       sample_board_event with
       event_kind =
         WO.Board_reaction_changed
+          ( WO.Addressed,
           {
             target_type = Masc.Board.Reaction_comment;
             target_id = "comment-1";
             user_id = "reactor";
             emoji = "👏";
             reacted = true;
-          };
+          } );
       post_id = "reaction-parent";
       author = "reactor";
     }
@@ -363,12 +380,13 @@ let test_board_vote_event_renders_voter_and_direction () =
       sample_board_event with
       event_kind =
         WO.Board_vote_cast
+          ( WO.Addressed,
           {
             target = Masc.Board_dispatch.Vote_on_comment "c-1";
             target_author = "test-keeper";
             voter = "peer-keeper";
             direction = Masc.Board.Down;
-          };
+          } );
       post_id = "vote-parent";
       author = "peer-keeper";
     }
@@ -892,8 +910,8 @@ let test_untitled_wake_keeps_pointer_out_of_prose () =
   | WO.Schedule_due carried ->
     check string "typed pointer survives the projection" wake.schedule_id
       carried.Keeper_event_queue.schedule_id
-  | WO.Board_post_created
-   | WO.Board_post_updated
+  | WO.Board_post_created _
+   | WO.Board_post_updated _
   | WO.Board_comment_added _
   | WO.Board_reaction_changed _
   | WO.Board_vote_cast _
@@ -1554,7 +1572,7 @@ let own_post_comment =
 let test_a_comment_on_your_own_post_says_who_and_what () =
   let commented_on_by_someone_else =
     { sample_board_event with
-      event_kind = WO.Board_comment_added own_post_comment
+      event_kind = WO.Board_comment_added (WO.Addressed, own_post_comment)
     ; title = None
     ; preview = None
     ; hearth = None
@@ -1663,6 +1681,9 @@ let () =
           test_case
             "prompt: all Board authors share one neutral observation boundary"
             `Quick test_board_authors_share_one_neutral_observation_boundary;
+          test_case
+            "prompt: only an unjudged Board row names the failed judgment"
+            `Quick test_only_an_unjudged_board_row_names_the_failed_judgment;
           test_case
             "prompt: board reaction event renders reaction context"
             `Quick test_board_reaction_event_renders_reaction_context;

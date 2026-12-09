@@ -357,9 +357,9 @@ data: [DONE]
   let comments, edits = List.fold_left
     (fun (comments, edits) (event : Keeper_world_observation.pending_board_event) ->
       match event.event_kind with
-      | Keeper_world_observation.Board_comment_added { Board_dispatch.comment_id; _ } ->
+      | Keeper_world_observation.Board_comment_added (_, { Board_dispatch.comment_id; _ }) ->
         Board.Comment_id.to_string comment_id :: comments, edits
-      | Keeper_world_observation.Board_post_updated -> comments, event.updated_at :: edits
+      | Keeper_world_observation.Board_post_updated _ -> comments, event.updated_at :: edits
       | _ -> failwith "unexpected event kind in follow-up intake")
     ([], []) intake.pending_board_events in
   require (List.sort String.compare comments = List.sort String.compare

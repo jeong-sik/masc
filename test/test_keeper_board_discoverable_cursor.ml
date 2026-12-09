@@ -903,7 +903,8 @@ let test_queued_creation_keeps_content_and_audience_after_edit () =
          fail (Keeper_world_observation_board_signal.unavailable_to_string unavailable))
     | [] -> fail "expected the queued creation for alice" in
   check bool "projection remains a typed creation" true
-    (event.Keeper_world_observation.event_kind = Keeper_world_observation.Board_post_created);
+    (event.Keeper_world_observation.event_kind
+     = Keeper_world_observation.(Board_post_created Addressed));
   check string "creation keeps its original title" post.title (Option.get event.title);
   check string "creation keeps its original body" original_body (Option.get event.preview);
   check (float 0.) "creation keeps its original time" post.created_at event.updated_at;
@@ -1018,7 +1019,8 @@ let test_queued_edits_keep_their_captured_content () =
     [first.content_updated_at; second.content_updated_at]
     (List.map (fun event -> event.Keeper_world_observation.updated_at) events);
   List.iter (fun event -> check bool "projection remains a typed edit" true
-    (event.Keeper_world_observation.event_kind = Keeper_world_observation.Board_post_updated)) events
+    (event.Keeper_world_observation.event_kind
+       = Keeper_world_observation.(Board_post_updated Addressed))) events
 ;;
 
 let test_queued_edits_keep_their_recorded_audience () =
@@ -1209,17 +1211,43 @@ let test_existing_durable_comment_candidates_respect_parent_visibility () =
                }
          }
        in
-       match
-         Keeper_world_observation.pending_board_event_of_stimulus
-           ~base_path:config.base_path
-           ~meta
-           attention_stimulus
-       with
-       | Ok (Some _) when expected_delivery = 1 -> ()
-       | Ok None when expected_delivery = 0 -> ()
-       | Ok _ -> fail (label ^ ": unexpected stimulus intake visibility outcome")
-       | Error unavailable ->
-         fail (Keeper_world_observation_board_signal.unavailable_to_string unavailable))
+       (* RFC board-attention-failure-reaches-the-keeper D2: a judged event
+          becomes a Board row marked Judged_relevant, and a failure fact one
+          marked Unjudged. Both keep the parent's visibility rule. *)
+       List.iter
+         (fun (admission, expected_mark) ->
+            let stimulus =
+              { attention_stimulus with
+                payload =
+                  Keeper_event_queue.Board_attention
+                    { candidate_id = persisted.candidate_id
+                    ; signal =
+                        Keeper_world_observation_board_signal.board_stimulus_of_board_signal
+                          addressed_comment
+                    ; admission
+                    }
+              }
+            in
+            match
+              Keeper_world_observation.pending_board_event_of_stimulus
+                ~base_path:config.base_path
+                ~meta
+                stimulus
+            with
+            | Ok
+                (Some
+                   { Keeper_world_observation.event_kind =
+                       Keeper_world_observation.Board_comment_added (mark, _)
+                   ; _
+                   })
+              when expected_delivery = 1 && mark = expected_mark -> ()
+            | Ok None when expected_delivery = 0 -> ()
+            | Ok _ -> fail (label ^ ": unexpected stimulus intake visibility or mark")
+            | Error unavailable ->
+              fail (Keeper_world_observation_board_signal.unavailable_to_string unavailable))
+         [ Keeper_event_queue.Judged_relevant, Keeper_world_observation.Judged_relevant
+         ; Keeper_event_queue.Judgment_failed, Keeper_world_observation.Unjudged
+         ])
     [ "public", Board.Public, 1
     ; "internal", Board.Internal, 1
     ; "unlisted", Board.Unlisted, 0

@@ -4031,6 +4031,8 @@
 
 (include stanzas/test_rest_approvals_because.inc)
 
+(include stanzas/test_graphql_keeper_tool_approvals.inc)
+
 (include stanzas/test_keeper_turns_route.inc)
 
 (include stanzas/test_keeper_ask.inc)

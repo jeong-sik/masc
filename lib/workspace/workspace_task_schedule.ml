@@ -15,13 +15,7 @@ open Workspace_backlog
     join claim-loop diagnostics on identical vocabulary.  Pure; exposed for
     tests. *)
 let task_status_label (status : Masc_domain.task_status) : string =
-  match status with
-  | Todo -> "todo"
-  | Claimed _ -> "claimed"
-  | InProgress _ -> "in_progress"
-  | AwaitingVerification _ -> "awaiting_verification"
-  | Done _ -> "done"
-  | Cancelled _ -> "cancelled"
+  Masc_domain.task_status_to_string status
 ;;
 
 let task_is_claim_pool_candidate (task : Masc_domain.task) =

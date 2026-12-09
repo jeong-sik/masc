@@ -293,11 +293,11 @@ type workflow_chain_template =
   ; layout : Patchbay_bay_layout.rack_layout
   }
 
-(** 3-stage observation chain ([Bay 0..2]):
-    [schedule:<id>] -> [addon:<run>/<inst>] ([in.refresh] / [out.<output_id>])
-    -> [group:<id>] ([in.dispatch_one]). *)
+(** 2-stage observation chain ([Bay 0..1]):
+    [addon:<run>/<inst>] ([out.<output_id>]) -> [group:<id>]
+    ([in.dispatch_one]). It starts where the Add-on commits an output: no
+    module rings an Add-on's [in.refresh] on a timer. *)
 val build_observation_delivery_chain :
-  schedule_id:string ->
   addon_run_id:string ->
   addon_installation_id:string ->
   output_id:string ->

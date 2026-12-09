@@ -77,7 +77,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
 
 ### 1.2 「지금 도는 요청」은 일부만 센다
 
-- `max-concurrent` 를 선언한 Agent Core HTTP 런타임의 admission 슬롯만 센다. Claude Code·Codex·ACP 는 0으로도 나오지 않고 빠진다(`lib/server/server_dashboard_admission_pools.ml:19-36`).
+- `max-concurrent` 를 선언한 Agent Core HTTP 런타임의 admission 슬롯만 센다. Claude Code·Codex·ACP 는 0으로도 나오지 않고 빠진다. admission 은 허용량을 선언한 설정만 거친다(`packages/agent_core/lib/llm_provider/provider_admission.ml:276-278`).
 - 슬롯 수가 바뀌어도 push 가 없다. standing 계산에서 일부러 뺐다(`server_dashboard_runtime_resolved_json.ml:628-630`). 숫자는 다른 이벤트가 올 때까지 남는다.
 - 그래서 공식 클라이언트 턴이 스트리밍 중이어도 「도는 요청 없음」이 나올 수 있다.
 
@@ -185,9 +185,10 @@ Keeper       확인된 계정 없음 e
 
 - 출처는 `GET /api/v1/keepers/turns` 와 SSE `keeper_turn_preview_changed` 다. 대시보드의 `fleet-turn-previews.ts` 가 이미 Keeper 마다 최신 미리보기를 쥔다. 이것을 다시 쓴다.
 - 줄 하나는 열린 턴 하나다.
-  - 활동은 미리보기의 최신 활동이다. 도구면 열린 도구 이름(`open_activities` 의 `tool_name`)을 같이 적는다.
-  - 계정과 모델은 미리보기의 `runtime_id` 로 찾는다. 모델은 resolved 문서에서 그 런타임의 `model`, 곧 MASC 가 요청한 모델이다. 계정은 accounts 의 `runtime_ids` 로 찾은 계정 이름이다. accounts 를 읽지 못하는 세션은 런타임의 제공사 이름을 적는다.
+  - 활동은 미리보기의 최신 활동이다. 도구면 열린 도구 이름(`open_activities` 의 `tool_name`)을 같이 적는다. 열린 도구를 읽지 못하면 미리보기의 `last_tool` 을 적는다. TUI Fleet 줄과 같은 규칙이다.
+  - 계정과 모델은 미리보기의 `runtime_id` 로 찾는다. 모델은 resolved 문서에서 그 런타임의 `model`, 곧 MASC 가 요청한 모델이다. 계정은 accounts 의 `runtime_ids` 로 찾은 계정 이름이다. accounts 에서 찾지 못하면 런타임의 제공사 이름을 적는다. accounts 를 읽지 못하는 세션, 아직 읽는 중이거나 읽기에 실패한 때, 어느 계정에도 없는 런타임이 그렇다.
   - `runtime_id` 는 지금 미리보기 JSON 에 필드로 없고 `status_text` 문장 안에만 있다. 문장에서 읽지 않는다. A7 이 필드로 더한다.
+  - `runtime_id` 는 턴이 마지막으로 고른 후보다. 보내기 전에 거절된 후보(admission 거절, 카탈로그에 없는 런타임)도 실패 기록을 거쳐 이름이 실린다. 그 턴은 「실패」로 보이고, 줄은 거절된 후보의 계정과 모델을 적는다.
   - `runtime_id` 가 없는 턴(준비)은 계정과 모델 칸에 `—` 를 적는다. resolved 문서에 없는 `runtime_id` 는 그 id 를 그대로 적는다. 버리지 않는다.
   - 시각은 미리보기의 `updated_at_unix` 다. 멈춘 턴을 쉬는 Keeper 와 가르는 근거다(#55067). 오래됐다고 상태를 바꾸지 않고 시각만 보인다.
   - 줄은 Keeper 이름 순이다. 활동이 바뀌어도 줄이 자리를 옮기지 않는다.
@@ -205,7 +206,7 @@ Keeper       확인된 계정 없음 e
 - 이 집계는 대시보드가 만든다. 미리보기와 resolved·accounts 응답에서 바로 나오는 파생 값이라 서버에 새 저장소를 두지 않는다.
 - admission 슬롯 표시(「지금 도는 요청」)는 지운다. 런타임 일함을 턴 미리보기로 세면 이 표시는 같은 질문에 일부만 답하는 두 번째 숫자다.
   - 서버의 `provider_admission_pools` 필드도 같은 층에서 지운다. 소비처는 `rg provider_admission_pools lib bin dashboard/src test` 로 찾는다.
-  - 모듈의 helper 는 `server_dashboard_http_runtime_info.ml:1578-1582` 도 쓴다. 그래서 모듈 전체가 아니라 응답 필드만 지운다.
+  - 모듈의 helper 둘(`scope_json`·`snapshot_json`)은 런타임 행(`server_dashboard_http_runtime_info.ml` 의 `runtime_admission_json`)도 쓴다. 필드를 지우면 쓰는 곳이 그 하나뿐이라, helper 를 그 자리로 옮기고 모듈은 지운다.
 
 ### D4 쓸 수 있음 4상태
 

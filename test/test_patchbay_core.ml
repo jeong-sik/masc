@@ -25,7 +25,7 @@ let with_temp_dir fn =
   Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> fn dir)
 
 let test_group_id_validation () =
-  let valid = [ "a"; "reviewers"; "build-team-1"; "x0-y1-z2"; String.make 64 'a' ] in
+  let valid = [ "a"; "reviewers"; "build-group-1"; "x0-y1-z2"; String.make 64 'a' ] in
   List.iter
     (fun raw ->
       match Patchbay_first_class.validate_slug raw with
@@ -58,7 +58,7 @@ let test_group_id_validation () =
     invalid
 
 let test_group_toml_round_trip () =
-  let id = must_id "review-team" in
+  let id = must_id "review-group" in
   let sample : Keeper_group_config.t =
     {
       id;
@@ -1227,8 +1227,8 @@ let test_patchbay_toml_strict_rejections () =
 let test_patchbay_two_tier_authority () =
   let base_doc : Patchbay_toml.patch_doc =
     {
-      id = "team-patch";
-      name = "Team patch";
+      id = "group-patch";
+      name = "Group patch";
       description = "";
       enabled = true;
       operator_authority = false;
@@ -1303,10 +1303,10 @@ let test_patchbay_two_tier_authority () =
        ~existing:(Some protected_doc)
        ~candidate:{ base_doc with enabled = false }
    with
-  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "group-patch") -> ()
   | _ -> Alcotest.fail "keeper must not disable/overwrite operator patch");
   (match Patchbay_toml.authorize_delete ~caller:keeper ~existing:protected_doc with
-  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "group-patch") -> ()
   | _ -> Alcotest.fail "keeper must not delete operator patch");
   (match Patchbay_toml.authorize_delete ~caller:keeper ~existing:base_doc with
   | Ok () -> ()
@@ -1363,20 +1363,20 @@ let test_patchbay_two_tier_authority () =
      Patchbay_toml.authorize_write ~caller:keeper ~existing:(Some auth_act_doc)
        ~candidate:{ base_doc with enabled = false }
    with
-  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "group-patch") -> ()
   | _ -> Alcotest.fail "keeper must not modify existing in.act patch");
   (match
      Patchbay_toml.authorize_write ~caller:keeper
        ~existing:(Some unauth_act_doc)
        ~candidate:{ base_doc with enabled = false }
    with
-  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "group-patch") -> ()
   | _ -> Alcotest.fail "is_protected must guard existing in.act even when flag false");
   (match Patchbay_toml.authorize_delete ~caller:keeper ~existing:auth_act_doc with
-  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "group-patch") -> ()
   | _ -> Alcotest.fail "keeper must not delete existing in.act patch");
   (match Patchbay_toml.authorize_delete ~caller:keeper ~existing:unauth_act_doc with
-  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "team-patch") -> ()
+  | Error (Patchbay_toml.Protected_patch_immutable_by_keeper "group-patch") -> ()
   | _ -> Alcotest.fail "keeper must not delete unflagged in.act patch");
   with_temp_dir (fun config_root ->
       (match
@@ -1386,10 +1386,10 @@ let test_patchbay_two_tier_authority () =
       | Ok () -> ()
       | Error msg -> Alcotest.failf "save_atomic failed: %s" msg);
       let path =
-        Patchbay_toml.patch_file_path ~config_root ~id:"team-patch"
+        Patchbay_toml.patch_file_path ~config_root ~id:"group-patch"
       in
-      let loaded = must_parse_patch ~id:"team-patch" (Fs_compat.load_file path) in
-      Alcotest.(check string) "loaded name" "Team patch" loaded.name)
+      let loaded = must_parse_patch ~id:"group-patch" (Fs_compat.load_file path) in
+      Alcotest.(check string) "loaded name" "Group patch" loaded.name)
 
 (* --- Layer 2: Patchbay_engine end-to-end tests --- *)
 
@@ -3540,7 +3540,7 @@ let first_class_patch_toml ~operator_authority =
   Printf.sprintf
     {|
 [patch]
-name = "Done task to fusion, goal to team"
+name = "Done task to fusion, goal to group"
 operator_authority = %b
 
 [[cables]]
@@ -3551,14 +3551,14 @@ wake = "now"
 exclude_actor = false
 
 [[cables]]
-id = "goal-team"
+id = "goal-group"
 from = "goal:g-1.out.verifying"
 to = "group:reviewers.in.dispatch_one"
 wake = "now"
 exclude_actor = false
 
 [[cables]]
-id = "settled-team"
+id = "settled-group"
 from = "fusion:joj.out.settled"
 to = "group:reviewers.in.dispatch_one"
 wake = "now"
@@ -3718,7 +3718,7 @@ let test_first_class_modules_parse_route_and_persist () =
   in
   (match fx4 with
   | [ Patchbay_engine.Enqueued_group_inbox item ] ->
-      Alcotest.(check string) "goal cable queued" "goal-team" item.cable_id
+      Alcotest.(check string) "goal cable queued" "goal-group" item.cable_id
   | _ -> Alcotest.fail "expected the busy group to queue the goal signal");
   (* The state file keeps the goal address and the typed facts. *)
   let wire = Patchbay_engine.state_to_yojson st4 in

@@ -295,24 +295,24 @@ type workflow_chain_template =
 
 (** 3-stage observation chain ([Bay 0..2]):
     [schedule:<id>] -> [addon:<run>/<inst>] ([in.refresh] / [out.<output_id>])
-    -> [group:<team>] ([in.dispatch_one]). *)
+    -> [group:<id>] ([in.dispatch_one]). *)
 val build_observation_delivery_chain :
   schedule_id:string ->
   addon_run_id:string ->
   addon_installation_id:string ->
   output_id:string ->
-  team_group:string ->
+  group_id:string ->
   (workflow_chain_template, string) result
 
 (** 4-stage verification & deliberation chain ([Bay 0..3],
     [requires_operator_authority = true]):
     [tasks] ([out.submitted]) -> [addon:<run>/<inst>] ([in.act:<action_id>] /
     [out.action_completed:<action_id>]) -> [fusion:<preset>] ([in.deliberate] /
-    [out.settled]) -> [group:<team>] ([in.dispatch_one]). *)
+    [out.settled]) -> [group:<id>] ([in.dispatch_one]). *)
 val build_verification_deliberation_chain :
   addon_run_id:string ->
   addon_installation_id:string ->
   action_id:string ->
   fusion_preset:string ->
-  team_group:string ->
+  group_id:string ->
   (workflow_chain_template, string) result

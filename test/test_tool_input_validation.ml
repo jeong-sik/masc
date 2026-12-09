@@ -1070,7 +1070,7 @@ let test_keeper_up_forwards_explicit_clears () =
       match validate [ field, `Int 42 ] with
       | Error _ -> ()
       | Ok _ -> Alcotest.failf "expected keeper_up to reject integer %s" field)
-    [ "group", "team"
+    [ "group", "builders"
     ; "microvm_backend", "microsandbox"
     ; "remote_endpoint", "fixture"
     ]

@@ -4,11 +4,15 @@ module Lifecycle = Lane_addon_lifecycle
 module String_set = Set.Make (String)
 open Result.Syntax
 type operation = Attach | Inspect | Observe | Detach | Retain | Slice | Evidence | Act | Action_status
-type error = Request_rejected of string | Runtime_failed of string
+type error =
+  | Request_rejected of string
+  | Policy_rejected of string
+  | Runtime_failed of string
 type evidence_destination = Preserve_only | To_keeper of Keeper_id.Keeper_name.t | To_broadcast
 type evidence_delivery = Delivery_receipt of Yojson.Safe.t | Delivery_failed of string
   | Delivery_outcome_unknown of string | Delivery_pending_commit of string
-let error_to_string = function Request_rejected detail | Runtime_failed detail -> detail
+let error_to_string = function
+  | Request_rejected detail | Policy_rejected detail | Runtime_failed detail -> detail
 let request_result result = Result.map_error (fun detail -> Request_rejected detail) result
 let runtime_result result = Result.map_error (fun detail -> Runtime_failed detail) result
 exception Fleet_commit_uncertain of string
@@ -399,7 +403,7 @@ let resolve_effective_keeper_caller ~access = function
      | Runtime_account_access.No_keeper_access -> Keeper_access.Unresolved_turn)
 let judge_keeper_visibility ~caller ~scope ~keeper =
   match Keeper_id.Keeper_name.of_string keeper with
-  | Error _ -> Error "caller is not authorized for this Keeper"
+  | Error _ -> Error (Policy_rejected "caller is not authorized for this Keeper")
   | Ok keeper_name ->
     (match
        Keeper_access.judge_named_keeper
@@ -409,15 +413,18 @@ let judge_keeper_visibility ~caller ~scope ~keeper =
          ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
      with
      | Keeper_access.Allowed -> Ok ()
-     | Keeper_access.Denied_access -> Error "caller is not authorized for this Keeper"
+     | Keeper_access.Denied_access ->
+         Error (Policy_rejected "caller is not authorized for this Keeper")
      | Keeper_access.Denied_pat_lacks_own_keeper ->
-       Error (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
+       Error
+         (Policy_rejected
+            (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
 let judge_operator_only_visibility ~caller ~scope =
   match caller with
   | Keeper_access.Operator_keeper_turn -> Ok ()
   | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
   | Keeper_access.Unresolved_turn ->
-    Error "caller is not authorized for this Keeper"
+    Error (Policy_rejected "caller is not authorized for this Keeper")
   | Keeper_access.Caller authenticated ->
     let operates =
       Keeper_access.is_admin_session authenticated
@@ -434,7 +441,7 @@ let judge_operator_only_visibility ~caller ~scope =
          false)
     in
     if not operates
-    then Error "caller is not authorized for this Keeper"
+    then Error (Policy_rejected "caller is not authorized for this Keeper")
     else (
       match scope with
       | Keeper_access_scope.Private_read -> Ok ()
@@ -443,12 +450,16 @@ let judge_operator_only_visibility ~caller ~scope =
       | Keeper_access_scope.Operator_admin ->
         if Keeper_access.pat_allows_keeper_mutation authenticated
         then Ok ()
-        else Error (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
+        else
+          Error
+            (Policy_rejected
+               (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
 let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
   match Runtime_account_access.keeper_access_environment () with
-  | Runtime_account_access.Test_operator_access -> require_read access visibility
+  | Runtime_account_access.Test_operator_access ->
+      request_result (require_read access visibility)
   | Runtime_account_access.No_keeper_access ->
-    Error "caller is not authorized for this Keeper"
+    Error (Policy_rejected "caller is not authorized for this Keeper")
   | Runtime_account_access.Multi_account_zone _ ->
     (match visibility with
      | Shared -> Ok ()
@@ -611,11 +622,13 @@ let authorize_retained_read ?keeper_caller ~bindings ~access json =
       (match read_authority stored with
        | Ok visibility ->
            let effective_keeper_caller = resolve_effective_keeper_caller ~access keeper_caller in
-           require_visibility_for_caller
-             ~access
-             ~keeper_caller:effective_keeper_caller
-             ~scope:Keeper_access_scope.Private_read
-             visibility
+           Result.map_error
+             error_to_string
+             (require_visibility_for_caller
+                ~access
+                ~keeper_caller:effective_keeper_caller
+                ~scope:Keeper_access_scope.Private_read
+                visibility)
        | Error reason -> Error (retained_fault_message reason))
   | _ -> Error "retained instance identity is ambiguous or absent"
 (* [persist] writes the binding a commit proposes; every other reader sees the
@@ -4070,7 +4083,7 @@ let log_attached ~configuration ~(package : package) ~run_id ~instance_id =
 
 let log_manual_attach_refused ~manifest_path ~run_id error =
   let level, outcome, reason = match error with
-    | Request_rejected reason -> Log.Warn, "rejected", reason
+    | Request_rejected reason | Policy_rejected reason -> Log.Warn, "rejected", reason
     | Runtime_failed reason -> Log.Error, "failed", reason in
   let optional = function Some text -> `String text | None -> `Null in
   Log.LaneAddon.emit level
@@ -5185,8 +5198,10 @@ let prepare_broadcast m ~base_path ~caller ~access ~keeper_caller ~instance_id ~
         let* fields = object_ previous in
         let* visibility = visibility_of_fields fields in
         let* () =
-          require_visibility_for_caller
-            ~access ~keeper_caller ~scope:Keeper_access_scope.Private_read visibility
+          Result.map_error
+            error_to_string
+            (require_visibility_for_caller
+               ~access ~keeper_caller ~scope:Keeper_access_scope.Private_read visibility)
         in
         let* digest = text fields "input_digest" in
         let* saved_request = text fields "request_id" in
@@ -5290,8 +5305,10 @@ let attach_visibility_multi_account m ~access ~keeper_caller binding =
       | Lane_addon_sources.Fusion_run { run_id; _ } ->
           let* keeper = Lane_addon_sources.fusion_run_keeper ~run_id in
           let* () =
-            judge_keeper_visibility
-              ~caller:keeper_caller ~scope:Keeper_access_scope.Private_mutate ~keeper
+            Result.map_error
+              error_to_string
+              (judge_keeper_visibility
+                 ~caller:keeper_caller ~scope:Keeper_access_scope.Private_mutate ~keeper)
           in
           Ok (Keeper_only keeper)
       | Lane_output { installation_id; _ } ->
@@ -5306,8 +5323,10 @@ let attach_visibility_multi_account m ~access ~keeper_caller binding =
               | _ -> Error "upstream installation identity is ambiguous"
           in
           let* () =
-            require_visibility_for_caller
-              ~access ~keeper_caller ~scope:Keeper_access_scope.Private_mutate visibility
+            Result.map_error
+              error_to_string
+              (require_visibility_for_caller
+                 ~access ~keeper_caller ~scope:Keeper_access_scope.Private_mutate visibility)
           in
           Ok visibility
       | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Browser_document _ -> Ok Shared
@@ -5351,9 +5370,8 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
         let* visibility = match Hashtbl.find_opt m.entries id with
           | Some e -> Ok e.visibility
           | None -> let* fields = persisted_binding m id in runtime_result (visibility_of_fields fields) in
-        request_result
-          (require_visibility_for_caller
-             ~access ~keeper_caller:effective_keeper_caller ~scope visibility) in
+        require_visibility_for_caller
+          ~access ~keeper_caller:effective_keeper_caller ~scope visibility in
   match operation with
   | Act -> enqueue_action ?caller m args
   | Action_status -> action_status m args
@@ -5404,10 +5422,10 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
            with
            | Keeper_access.Allowed -> Ok ()
            | Keeper_access.Denied_access ->
-             Error (Request_rejected "caller is not authorized for this Keeper")
+             Error (Policy_rejected "caller is not authorized for this Keeper")
            | Keeper_access.Denied_pat_lacks_own_keeper ->
              Error
-               (Request_rejected
+               (Policy_rejected
                   (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)))
         | Preserve_only | To_broadcast -> Ok ()
       in
@@ -5418,12 +5436,11 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
         let* fields = runtime_result (object_ binding) in
         let* visibility = runtime_result (visibility_of_fields fields) in
         let* () =
-          request_result
-            (require_visibility_for_caller
-               ~access
-               ~keeper_caller:effective_keeper_caller
-               ~scope:Keeper_access_scope.Private_read
-               visibility)
+          require_visibility_for_caller
+            ~access
+            ~keeper_caller:effective_keeper_caller
+            ~scope:Keeper_access_scope.Private_read
+            visibility
         in
         let* frozen = runtime_result (offload (fun () -> Lane_addon_store.freeze m.store
           ~instance_id:id ~binding ~row_ids:ids)) in

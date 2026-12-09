@@ -241,16 +241,10 @@ let dispatch ?ask_source_turn_ref ?(lane_access = Lane_addon_sources.Unauthentic
     | Lane_addon_sources.Keeper keeper -> keeper
     | Lane_addon_sources.Operator_configuration
     | Lane_addon_sources.Unauthenticated -> ctx.agent_name in
-  let is_keeper_policy_message message =
-    String.equal message "caller is not authorized for this Keeper"
-    || String.equal
-         message
-         (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
-  in
   let lane_error error =
     let message = Lane_addon_runtime.error_to_string error in
     match error with
-    | Lane_addon_runtime.Request_rejected _ when is_keeper_policy_message message ->
+    | Lane_addon_runtime.Policy_rejected _ ->
       Tool_result.make_err
         ~tool_name:name
         ~start_time:start

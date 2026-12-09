@@ -114,6 +114,11 @@ type reason =
 val is_unauthenticated : reason -> bool
 
 val reason_to_string : reason -> string
+val is_keeper_policy_message : string -> bool
+(** [true] exactly for the two Keeper-access refusal texts (denied access
+    and PAT lacking its own Keeper). For string-typed error channels whose
+    HTTP route must answer 403 for those refusals; typed channels carry
+    [Lane_addon_runtime.Policy_rejected] instead. *)
 
 (** [who] holds [permission]: the role's table grants it, and for a PAT the
     scope also allows the permission's effect. It does not authenticate: [who]

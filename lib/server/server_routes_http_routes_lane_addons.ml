@@ -42,15 +42,12 @@ let decode_slice_query fields =
 
 let respond request reqd = function
   | Ok json -> respond_json_value_with_cors request reqd json
-  | Error detail ->
+  | Error error ->
+      let detail = Runtime.error_to_string error in
       let status =
-        if
-          String.equal detail "caller is not authorized for this Keeper"
-          || String.equal
-               detail
-               (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
-        then `Forbidden
-        else `Bad_request
+        match error with
+        | Runtime.Policy_rejected _ -> `Forbidden
+        | Runtime.Request_rejected _ | Runtime.Runtime_failed _ -> `Bad_request
       in
       respond_json_value_with_cors ~status request reqd (error_json detail)
 
@@ -58,7 +55,6 @@ let dispatch ?caller ?access ?keeper_caller state operation args =
   Runtime.dispatch
     ?caller ?access ?keeper_caller
     ~config:(Mcp_server.workspace_config state) ~operation args
-  |> Result.map_error Runtime.error_to_string
 
 let http_keeper_caller () =
   match Server_auth_context.current () with

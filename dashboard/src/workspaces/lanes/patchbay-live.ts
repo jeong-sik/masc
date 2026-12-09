@@ -10,6 +10,7 @@
 import { useEffect, useRef } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
+  markViewSynced,
   subscribeObserverFrames,
   subscribeObserverReconnect,
   subscribeObserverResync,
@@ -37,6 +38,8 @@ export function isPatchbayChange(frame: ObserverFrame): boolean {
  * One read runs at a time. Changes heard while it runs start one more read
  * when it ends, so a burst costs two reads and the last one sees the last
  * change. A read the session outlived, or one the unmount aborted, is dropped.
+ * A read that lands tells the observer this view caught up, as the other
+ * views that recover on a reconnect do.
  */
 export function usePatchbayLiveReread(
   transport: PatchbayTransport,
@@ -59,7 +62,10 @@ export function usePatchbayLiveReread(
       const epoch = currentSessionEpoch()
       try {
         const result = await transport.loadSnapshot(controller.signal)
-        if (!disposed && !controller.signal.aborted && isEpochCurrent(epoch)) applyRef.current(result)
+        if (!disposed && !controller.signal.aborted && isEpochCurrent(epoch)) {
+          applyRef.current(result)
+          if (result.ok) markViewSynced()
+        }
       } finally {
         if (inFlight === controller) inFlight = null
       }

@@ -1,11 +1,19 @@
 (** Structured transition audit record types and JSON serializers. *)
 
+type transition_outcome =
+  | Transition_applied
+
+val transition_outcome_to_string : transition_outcome -> string
+val transition_outcome_of_string : string -> transition_outcome option
+(** Strict inverse of {!transition_outcome_to_string}; the timeline reader
+    shows an undecodable stored word as unknown rather than applied. *)
+
 type transition_record =
   { events_fired : Keeper_state_machine.event list
   ; selected_event : Keeper_state_machine.event
   ; prev_phase : Keeper_state_machine.phase
   ; new_phase : Keeper_state_machine.phase
-  ; transition_outcome : string
+  ; transition_outcome : transition_outcome
   ; wall_clock_at_decision : float
   }
 
@@ -35,11 +43,20 @@ type completed_turn_record =
       (** [None] means the audit row has no decodable wake observation. *)
   }
 
+type fsm_action =
+  | Fsm_initial
+  | Fsm_action of Turn_fsm.transition_action
+
+val fsm_action_to_string : fsm_action -> string
+val fsm_action_of_string : string -> fsm_action option
+(** Strict inverse of {!fsm_action_to_string} over the turn FSM action
+    enumeration plus the initial marker. *)
+
 type turn_fsm_transition_record =
   { turn_fsm_turn_id : int
   ; turn_fsm_prev_state : string
   ; turn_fsm_new_state : string
-  ; turn_fsm_action : string
+  ; turn_fsm_action : fsm_action
   ; turn_fsm_stop_signaled_before : bool option
   ; turn_fsm_stop_signaled_after : bool option
   ; turn_fsm_wall_clock_at : float

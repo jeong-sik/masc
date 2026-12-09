@@ -896,7 +896,7 @@ let rec dispatch_event_with_audit_internal
             ; selected_event = audit_selected_event
             ; prev_phase = tr.prev_phase
             ; new_phase = tr.new_phase
-            ; transition_outcome = "applied"
+            ; transition_outcome = Keeper_transition_audit.Transition_applied
             ; wall_clock_at_decision = now
             };
           (* Update in-memory running count, lifecycle metric, and state-change

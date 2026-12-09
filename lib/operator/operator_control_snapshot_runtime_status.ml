@@ -7,8 +7,8 @@ let remote_confirm_ttl_seconds = 900.0
 
 let remote_client_type_of_context (ctx : 'a context) =
   match ctx.mcp_session_id with
-  | Some _ -> "mcp_remote"
-  | None -> "local_api"
+  | Some _ -> Operator_control_snapshot_action_log.Mcp_remote
+  | None -> Operator_control_snapshot_action_log.Local_api
 ;;
 
 let operator_server_profile_json =

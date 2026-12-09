@@ -97,11 +97,9 @@ let emit_transition ?ctx ~keeper_name ~turn_id ?prev state =
   let action_label =
     match prev with
     | Some from_state ->
-        let action =
-          guard_transition ?ctx ~keeper_name ~turn_id ~from_state ~to_state:state ()
-        in
-        transition_action_label action
-    | None -> "initial"
+        Keeper_transition_audit.Fsm_action
+          (guard_transition ?ctx ~keeper_name ~turn_id ~from_state ~to_state:state ())
+    | None -> Keeper_transition_audit.Fsm_initial
   in
   (match advance_phase_clock ~keeper_name, prev with
    | Some span, Some _ ->
@@ -141,7 +139,7 @@ let emit_transition ?ctx ~keeper_name ~turn_id ?prev state =
     ~labels:
       [ ("from", prev_label);
         ("to", state_label);
-        ("action", action_label);
+        ("action", Keeper_transition_audit.fsm_action_to_string action_label);
         ("keeper", keeper_name);
       ]
     ()

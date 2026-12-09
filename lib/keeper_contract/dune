@@ -21,4 +21,5 @@
   masc.keeper_operation_identity
   masc.masc_core
   masc.masc_types
+  masc.masc_turn
   yojson))

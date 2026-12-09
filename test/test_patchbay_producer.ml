@@ -66,18 +66,7 @@ let producers : P.t list =
   @ List.map tool P.[ Succeeded; Failed ]
   @ List.map goal
       (P.Criterion_reviewed
-      :: List.map
-           (fun phase -> P.Phase_moved phase)
-           S.
-             [
-               Goal_executing;
-               Goal_verifying;
-               Goal_awaiting_confirmation;
-               Goal_completed;
-               Goal_dropped;
-               Goal_paused;
-               Goal_blocked;
-             ])
+      :: List.map (fun phase -> P.Phase_moved phase) S.all_goal_phases)
   @ [
       P.Keeper_turn_closed { event_id = "ev-turn"; keeper_name = "k" };
       P.Addon_output_committed
@@ -328,16 +317,18 @@ let test_a_goal_row_points_at_its_goal () =
          })
   in
   Alcotest.(check (list string))
-    "heard at the Goal and at every Goal" [ "goal:g1"; "domain:goals" ]
+    "heard at the Goal and at every Goal"
+    (List.map FC.module_addr_to_string
+       [ FC.Mod_goal (FC.Specific_goal "g1"); FC.Mod_goal FC.All_goals ])
     (List.map FC.module_addr_to_string
        (S.heard_at ~groups_of_keeper:(fun (_ : string) -> []) env));
+  let ref_text (r : FC.payload_ref) =
+    String.concat " " [ FC.payload_ref_kind_to_string r.kind; r.id; r.revision_digest ]
+  in
   Alcotest.(check (list string))
-    "one goal pointer" [ "goal g1 goal-rev" ]
-    (List.map
-       (fun (r : FC.payload_ref) ->
-         String.concat " "
-           [ FC.payload_ref_kind_to_string r.kind; r.id; r.revision_digest ])
-       env.refs);
+    "one goal pointer"
+    [ ref_text { FC.kind = FC.Goal_ref; id = "g1"; revision_digest = "goal-rev" } ]
+    (List.map ref_text env.refs);
   Alcotest.(check string) "the row's id" "row-1" env.event_id;
   Alcotest.(check string) "the Goal is the subject" "g1" env.subject_key
 

@@ -1755,10 +1755,13 @@ let timeout_sec_for_get : get_request -> float = function
       heavy_timeout_sec
   | Get_lsp_question _ -> lsp_question_timeout_sec
 
-let timeout_sec_for_post : post_request -> float = function
+type post_wait = Within of float | Until_answer
+
+let wait_for_post : post_request -> post_wait = function
+  (* The server answers a personal Keeper turn when the client ends it. *)
+  | Post_auth_keeper_turn _ -> Until_answer
   (* Standard tier: quick mutations *)
-  | Post_setup_account_verify _ -> provider_verify_timeout_sec
-  | Post_auth_keeper_turn _ -> Wire_personal_keepers.turn_timeout_sec
+  | Post_setup_account_verify _ -> Within provider_verify_timeout_sec
   | Post_ask_answer _
   | Post_tool_approval _
   | Post_gate_resolution _
@@ -1839,7 +1842,7 @@ let timeout_sec_for_post : post_request -> float = function
   | Post_lane_addon_evidence _
   | Post_lane_addon_act _
   | Post_lane_addon_operator _ ->
-      standard_timeout_sec
+      Within standard_timeout_sec
   (* Heavy tier: probes, fusion launches, config patches, memory recovery,
      OAuth/GitHub/repo/browser CLI or external-service calls *)
   | Post_sandbox_probe _
@@ -1870,7 +1873,7 @@ let timeout_sec_for_post : post_request -> float = function
             Keeper_boot | Keeper_shutdown | Keeper_resume _ | Keeper_reset);
         _;
       } ->
-      heavy_timeout_sec
+      Within heavy_timeout_sec
 
 let inspector_image_timeout_sec = 20.0
 
@@ -1878,5 +1881,13 @@ let read_after ~epoch ~now timeout_sec =
   Observed.read ~epoch ~since_ns:now ~deadline_ns:(Clock.Mono.after_s now timeout_sec)
 
 let read_of_get ~epoch ~now req = read_after ~epoch ~now (timeout_sec_for_get req)
-let read_of_post ~epoch ~now req = read_after ~epoch ~now (timeout_sec_for_post req)
+(* A POST answered when its work ends keeps its read out until the answer
+   comes or the epoch changes: no [now] reaches the end of the saturating
+   clock. *)
+let read_of_post ~epoch ~now req =
+  match wait_for_post req with
+  | Within timeout_sec -> read_after ~epoch ~now timeout_sec
+  | Until_answer ->
+      Observed.read ~epoch ~since_ns:now ~deadline_ns:(Clock.Mono.of_ns Int64.max_int)
+
 let read_of_inspector_image ~epoch ~now = read_after ~epoch ~now inspector_image_timeout_sec

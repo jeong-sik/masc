@@ -1037,7 +1037,23 @@ let personal_memory_read ~timeout_sec t ~keeper ~path =
       Msg.Refused_other_workspace
         { expected_instance; observed_instance; message }
 
-let personal_memory_retraction ~timeout_sec t ~path ~body request =
+(* A POST with the wait {!Cmd.wait_for_post} gives it: a window, or none when
+   the server answers at the end of the work the POST started. *)
+let post_response_for ~wait t ?extra_headers ~body ep ~path =
+  match wait with
+  | Cmd.Within timeout_sec ->
+      Http_client.post_response ~io:t.io ~clock:t.clock ~timeout_sec
+        ?extra_headers ~content_type:"application/json" ~body ep ~path
+  | Cmd.Until_answer ->
+      Http_client.post_response_until_answer ~io:t.io ~clock:t.clock
+        ?extra_headers ~content_type:"application/json" ~body ep ~path
+
+let post_raw_for ~wait t ~body ep ~path =
+  match post_response_for ~wait t ~body ep ~path with
+  | Ok response -> Ok response.body
+  | Error err -> Error err
+
+let personal_memory_retraction ~wait t ~path ~body request =
   let read ~status ~body =
     Msg.Route_answered
       (Wire_personal_memory.retraction_of_response request ~status ~body)
@@ -1049,8 +1065,7 @@ let personal_memory_retraction ~timeout_sec t ~path ~body request =
   in
   match
     match
-      Http_client.post_response ~io:t.io ~clock:t.clock ~timeout_sec
-        ~content_type:"application/json" ~body:(Yojson.Safe.to_string body)
+      post_response_for ~wait t ~body:(Yojson.Safe.to_string body)
         (Atomic.get t.endpoint) ~path
     with
     | Ok response -> read ~status:response.status ~body:response.body
@@ -1087,24 +1102,18 @@ let fetch_health_with_anon_fallback ~fetch (ep : Http_client.endpoint) =
       fetch (Http_client.with_credential ep Http_client.No_credential)
   | (Ok _ | Error _) as result -> result
 
-let post_and_decode ~timeout_sec t ~path ~body ~decode =
+let post_and_decode ~wait t ~path ~body ~decode =
   let ep = Atomic.get t.endpoint in
   let body_str = Yojson.Safe.to_string body in
-  match
-    Http_client.post_raw ~io:t.io ~clock:t.clock ~timeout_sec
-      ~content_type:"application/json" ~body:body_str ep ~path
-  with
+  match post_raw_for ~wait t ~body:body_str ep ~path with
   | Error err -> Error (msg_error_of_http err)
   | Ok raw -> decode_raw_json t ~decode raw
 
-let post_mcp_and_decode ~timeout_sec t ~method_ ~tool_name ~path ~body ~decode =
+let post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode =
   let ep = Atomic.get t.endpoint in
   let body_str = Yojson.Safe.to_string body in
   let extra_headers = Wire_runtime.mcp_headers ~method_ ?tool_name () in
-  match
-    Http_client.post_response ~io:t.io ~clock:t.clock ~timeout_sec ~extra_headers
-      ~content_type:"application/json" ~body:body_str ep ~path
-  with
+  match post_response_for ~wait t ~extra_headers ~body:body_str ep ~path with
   | Error err -> Error (msg_error_of_http err)
   | Ok response ->
       run_cpu_if_large t ~name:"tui_mcp_decode" ~bytes:(String.length response.body)
@@ -1187,13 +1196,10 @@ let parse_post_ack_body raw =
     | `List _ ->
         Ok ()
 
-let post_ack ~timeout_sec t ~path ~body =
+let post_ack ~wait t ~path ~body =
   let ep = Atomic.get t.endpoint in
   let body_str = Yojson.Safe.to_string body in
-  match
-    Http_client.post_raw ~io:t.io ~clock:t.clock ~timeout_sec
-      ~content_type:"application/json" ~body:body_str ep ~path
-  with
+  match post_raw_for ~wait t ~body:body_str ep ~path with
   | Error err -> Error (msg_error_of_http err)
   | Ok raw ->
       run_cpu_if_large t ~name:"tui_post_ack_decode"
@@ -3101,14 +3107,14 @@ let run_setup_login_stream
 let execute_post t ~epoch req =
   let path = Cmd.post_request_path req in
   let body = Cmd.post_request_body req in
-  let timeout_sec = Cmd.timeout_sec_for_post req in
+  let wait = Cmd.wait_for_post req in
   let post_and_decode t ~path ~body ~decode =
-    post_and_decode ~timeout_sec t ~path ~body ~decode
+    post_and_decode ~wait t ~path ~body ~decode
   in
   let post_mcp_and_decode t ~method_ ~tool_name ~path ~body ~decode =
-    post_mcp_and_decode ~timeout_sec t ~method_ ~tool_name ~path ~body ~decode
+    post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode
   in
-  let post_ack t ~path ~body = post_ack ~timeout_sec t ~path ~body in
+  let post_ack t ~path ~body = post_ack ~wait t ~path ~body in
   let post_mcp_ack tool_name ~label ~modal =
     let answer =
       post_mcp_and_decode t ~method_:"tools/call" ~tool_name:(Some tool_name)
@@ -3233,17 +3239,14 @@ let execute_post t ~epoch req =
               (request, post_and_decode t ~path ~body ~decode:Wire_wardrobe.decode_scene))
         | Cmd.Post_keeper_personal_memory_retraction request ->
             let answer =
-              personal_memory_retraction ~timeout_sec t ~path ~body request
+              personal_memory_retraction ~wait t ~path ~body request
             in
             Some (Msg.Reply_personal_memory_retraction { request; answer })
         | Cmd.Post_memory_act { keeper; _ } ->
             let ep = Atomic.get t.endpoint in
             let body_str = Yojson.Safe.to_string body in
             let result =
-              match
-                Http_client.post_raw ~io:t.io ~clock:t.clock ~timeout_sec
-                  ~content_type:"application/json" ~body:body_str ep ~path
-              with
+              match post_raw_for ~wait t ~body:body_str ep ~path with
               | Ok raw ->
                   decode_raw_json t
                     ~decode:
@@ -3464,10 +3467,7 @@ let execute_post t ~epoch req =
             let ep = Atomic.get t.endpoint in
             let body_str = Yojson.Safe.to_string body in
             let result =
-              match
-                Http_client.post_raw ~io:t.io ~clock:t.clock ~timeout_sec
-                  ~content_type:"application/json" ~body:body_str ep ~path
-              with
+              match post_raw_for ~wait t ~body:body_str ep ~path with
               | Ok raw ->
                   decode_raw_json t
                     ~decode:Wire_knowledge.decode_artifact_share_response raw

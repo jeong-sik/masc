@@ -2030,11 +2030,14 @@ let test_account_credentials () =
 let test_ma_personal_keepers_loopback_http () =
   (* Loopback HTTP roundtrip for all 7 /api/v1/auth/keepers routes via Cmd_executor *)
   let module Wpk = Masc_tui_protocol.Wire_personal_keepers in
-  Alcotest.(check bool) "Post_auth_keeper_turn timeout budget > 120s" true
-    (Cmd.timeout_sec_for_post
-       (Cmd.Post_auth_keeper_turn
-          { keeper_id = "alpha"; message = "hi"; expected_conversation_id = None })
-     > 120.0);
+  Alcotest.(check bool) "Post_auth_keeper_turn waits until the server answers" true
+    (match
+       Cmd.wait_for_post
+         (Cmd.Post_auth_keeper_turn
+            { keeper_id = "alpha"; message = "hi"; expected_conversation_id = None })
+     with
+     | Cmd.Until_answer -> true
+     | Cmd.Within _ -> false);
   let tmp = make_temp_dir () in
   Fun.protect
     ~finally:(fun () -> rm_rf tmp)
@@ -2313,8 +2316,6 @@ let test_ma_personal_keepers_loopback_http () =
                });
           Alcotest.(check bool) "delete_timeout_sec exceeds server 60s vendor timeout"
             true (Wpk.delete_timeout_sec > 60.0);
-          Alcotest.(check bool) "turn_timeout_sec outlasts the server's 120s admission window"
-            true (Wpk.turn_timeout_sec > 120.0);
           Alcotest.(check bool) "DELETE /conversation/conv-fail surfaces 503 conversation_not_deleted"
             true
             (match await_reply () with
@@ -5198,6 +5199,11 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
         (Cmd.timeout_sec_for_get req))
     fast_gets;
 
+  let window_of_post req =
+    match Cmd.wait_for_post req with
+    | Cmd.Within seconds -> Some seconds
+    | Cmd.Until_answer -> None
+  in
   let heavy_posts =
     [
       ("Post_sandbox_probe", Cmd.Post_sandbox_probe `All);
@@ -5276,8 +5282,8 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   in
   List.iter
     (fun (label, req) ->
-      Alcotest.(check (float 0.001)) ("heavy POST: " ^ label) 30.0
-        (Cmd.timeout_sec_for_post req))
+      Alcotest.(check (option (float 0.001))) ("heavy POST: " ^ label) (Some 30.0)
+        (window_of_post req))
     heavy_posts;
 
   let fast_posts =
@@ -5329,8 +5335,8 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
   in
   List.iter
     (fun (label, req) ->
-      Alcotest.(check (float 0.001)) ("fast POST: " ^ label) 12.0
-        (Cmd.timeout_sec_for_post req))
+      Alcotest.(check (option (float 0.001))) ("fast POST: " ^ label) (Some 12.0)
+        (window_of_post req))
     fast_posts;
 
   (* Chat stream reattach treats Timeout_detail identically to retryable Timeout/Stream_eof *)

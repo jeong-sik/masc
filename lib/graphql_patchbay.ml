@@ -3410,7 +3410,8 @@ let make_fields (type ctx)
               patchbay_state_as_read s.state_load)
         ; Schema.field "progressFailures"
             ~doc:
-              "What a committed Task move or Board post could not record                as Keeper progress. The commit stays."
+              "What a committed Task move or Board post could not record as Keeper \
+               progress. The commit stays."
             ~typ:
               (Schema.non_null
                  (Schema.list (Schema.non_null patchbay_progress_failure_typ)))

@@ -891,8 +891,8 @@ let patchbay_state_store =
   ; on_refusal =
       "every patchbay routing pass fails and logs `patchbay_runtime: <label> \
        emit_trigger failed`, so no patch cable fires, and the rack shows the \
-       error as Query.patchbay.stateError; with the server stopped, delete \
-       <config_root>/patchbay-state.json and <config_root>/patchbay-carry/ \
+       error as Query.patchbay.state (PatchbayStateMalformed); with the \
+       server stopped, delete <config_root>/patchbay-state.json \
        (docs/guides/DURABLE-STORE-HARD-CUT.md)"
   ; scan =
       (fun ~base_path ->

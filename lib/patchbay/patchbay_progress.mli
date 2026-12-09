@@ -6,9 +6,12 @@
     not left before:
     [progress K := sha256 (progress K, kind, ref id, content digest)].
 
-    The content last counted is kept for each [(Keeper, kind, ref id)]. The
-    same content sent again is not counted twice
-    ({!Patchbay_wake_laws.progress_of}). *)
+    The content last counted is kept for each [(Keeper, Task id)], so the
+    same Task content sent again is not counted twice
+    ({!Patchbay_wake_laws.progress_of}). A Board post is always counted and
+    never kept: its id is new every time. A Task's entries go when the Task
+    ends ({!forget_task}), so what is kept stays bounded by the Tasks still
+    open. *)
 
 (** What a Keeper left. *)
 type kind =
@@ -18,7 +21,7 @@ type kind =
           the transition's notes too: changed notes count again. *)
   | Board_post
       (** A Board post the Keeper wrote. The content is the sha256 of the post
-          row. *)
+          row. The ref id is the post id. *)
 
 type t
 
@@ -50,8 +53,12 @@ val record :
     {!Patchbay_wake_laws.progress_of} says so. [Skip_progress] returns [t]
     unchanged. A blank name, ref id or digest is an [Error]. *)
 
+val forget_task : t -> task_id:string -> t
+(** Drop the Task content kept for [task_id], for every Keeper. The Keepers'
+    digests stay as they are. *)
+
 val to_yojson : t -> Yojson.Safe.t
 
 val of_yojson : Yojson.Safe.t -> (t, string) result
 (** Refuses unknown fields, duplicate keys, a digest that is not sha256 hex,
-    and a counted content whose Keeper has no digest. *)
+    and a kept Task content whose Keeper has no digest. *)

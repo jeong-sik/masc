@@ -3086,6 +3086,7 @@
 
 (include stanzas/test_prompt_registry_dune_fallback.inc)
 (include stanzas/test_provider_usage_windows.inc)
+(include stanzas/test_resolved_exact_lanes.inc)
 
 (include stanzas/test_dated_jsonl_kept_days.inc)
 (include stanzas/test_log_stream_frames.inc)

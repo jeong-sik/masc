@@ -986,6 +986,21 @@ let live_lane_configuration registry lane_id =
       }
 ;;
 
+let lane_runtime_ids () =
+  match Runtime_exact_output_registry.current () with
+  | Error error ->
+    Error (Runtime_exact_output_registry.publication_error_to_string error)
+  | Ok registry ->
+    Ok
+      (Runtime_exact_output_registry.declared_lanes registry
+       |> List.filter_map (fun (lane : Runtime_schema.exact_output_lane_decl) ->
+         let lane_id = Runtime_schema.exact_lane_key lane.owner in
+         match live_lane_configuration registry lane_id with
+         | Configured { admitted_slots; cli_slots; _ } ->
+           Some (lane_id, admitted_slots @ cli_slots)
+         | Disabled _ | Unconfigured _ | Registry_unavailable _ -> None))
+;;
+
 type observation = {
   now : float;
   resolve_lane : string -> lane_configuration;

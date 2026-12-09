@@ -38,6 +38,14 @@ type lane_configuration =
   | Registry_unavailable of string
 
 val snapshot_json : unit -> Yojson.Safe.t
+
+val lane_runtime_ids : unit -> ((string * string list) list, string) result
+(** Every Exact lane runtime.toml declares and does not switch off, built-in
+    and Lane Add-on, in declaration order, with the runtime ids it walks: the
+    catalog slots publication admitted, then its CLI slots. A lane every slot
+    of which was dropped is listed with none. [Error] says why the registry
+    cannot be read. This is the admission {!configuration} reports, read
+    without the run registries (RFC quotas D12). *)
 type observation
 val observe : unit -> observation
 val configuration : observation -> Standalone_lane.t -> lane_configuration

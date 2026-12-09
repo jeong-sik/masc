@@ -44,7 +44,7 @@
 자동분류 기준은 두 화면에서 약간 다릅니다.
 
 - **Lanes → 목록** 카드: 연결된 목표(goal)가 있으면 `goal`입니다. 팀이 2개 이상이거나 담당 키퍼가 2명 이상이거나 모듈 간 연결이 있으면 `pipeline`입니다. 모듈·예약·구독 신호가 있으면 `watch`입니다. 그 외는 `solo`입니다.
-- **Lanes → 패치베이** 패치: `domain:goals.*` 출력이나 `goal_phase:` gate, `goal:` 필터를 직접 닿거나, 팀의 연결 목표로 패치에 케이블이 2개 이상 있으면 `goal`입니다. 참조하는 팀이 2개 이상이거나 유틸리티(`JOIN`·`GATE`·`SWITCH`)가 1개 이상이거나 케이블이 3개 이상이면 `pipeline`입니다. `addon:`·`tool:`·`domain:` 케이블에 닿으면 `watch`입니다. 그 외는 `solo`입니다.
+- **Lanes → 패치베이** 패치: `domain:goals.*` 출력이나 `goal_phase:` gate, `goal:` 필터를 직접 닿거나, 팀의 연결 목표로 패치에 케이블이 2개 이상 있으면 `goal`입니다. 참조하는 팀과 키퍼를 합쳐 2개 이상이거나 유틸리티(`JOIN`·`GATE`·`SWITCH`)가 1개 이상이거나 케이블이 3개 이상이면 `pipeline`입니다. `addon:`·`tool:`·`domain:` 케이블에 닿으면 `watch`입니다. 그 외는 `solo`입니다.
 
 ---
 

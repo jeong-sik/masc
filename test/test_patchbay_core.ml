@@ -160,6 +160,58 @@ let test_group_membership_resolution () =
         (Patchbay_first_class.equal_slug gid id_bad)
   | _ -> Alcotest.fail "expected Unreadable_group"
 
+(* One Keeper's membership read from the file its [keeper.group] names: the
+   same five states [resolve_membership] gives over a scanned table. *)
+let test_group_membership_loaded_for_one_keeper () =
+  with_temp_dir (fun config_root ->
+      let id = must_id "builders" in
+      let group : Keeper_group_config.t =
+        {
+          id;
+          name = "Builders";
+          description = "";
+          instructions = "Take the task the signal names.";
+          goals = [];
+        }
+      in
+      (match Keeper_group_config.save_atomic ~config_root group with
+      | Ok () -> ()
+      | Error msg -> Alcotest.failf "save_atomic failed: %s" msg);
+      let broken =
+        Keeper_group_config.group_file_path ~config_root ~id:(must_id "corrupt")
+      in
+      Out_channel.with_open_bin broken (fun oc ->
+          output_string oc "[group\nname = \"broken\"");
+      let load raw_group =
+        Keeper_group_config.load_membership ~config_root ~raw_group
+      in
+      (match load None with
+      | Keeper_group_config.No_group -> ()
+      | _ -> Alcotest.fail "expected No_group");
+      (match load (Some "builders") with
+      | Keeper_group_config.Member g ->
+          Alcotest.(check string)
+            "instructions" "Take the task the signal names."
+            g.Keeper_group_config.instructions
+      | _ -> Alcotest.fail "expected Member");
+      (match load (Some "ghost") with
+      | Keeper_group_config.Missing_group gid ->
+          Alcotest.(check string)
+            "missing id" "ghost"
+            (Patchbay_first_class.slug_to_string gid)
+      | _ -> Alcotest.fail "expected Missing_group");
+      (match load (Some "Bad Slug") with
+      | Keeper_group_config.Invalid_group_reference raw ->
+          Alcotest.(check string) "stored text" "Bad Slug" raw
+      | _ -> Alcotest.fail "expected Invalid_group_reference");
+      match load (Some "corrupt") with
+      | Keeper_group_config.Unreadable_group
+          (gid, Keeper_group_config.Invalid_toml _) ->
+          Alcotest.(check string)
+            "unreadable id" "corrupt"
+            (Patchbay_first_class.slug_to_string gid)
+      | _ -> Alcotest.fail "expected Unreadable_group with Invalid_toml")
+
 let test_group_store_and_delete_guard () =
   with_temp_dir (fun config_root ->
       let id = must_id "reviewers" in
@@ -3997,6 +4049,8 @@ let () =
             test_group_toml_strict_rejections;
           Alcotest.test_case "membership resolution 5 cases" `Quick
             test_group_membership_resolution;
+          Alcotest.test_case "membership loaded for one keeper" `Quick
+            test_group_membership_loaded_for_one_keeper;
           Alcotest.test_case "store and delete guard" `Quick
             test_group_store_and_delete_guard;
         ] );

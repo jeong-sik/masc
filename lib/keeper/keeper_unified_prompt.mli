@@ -186,15 +186,31 @@ val build_system_prompt :
     no ledger yet renders none. A ledger that exists but cannot be read is
     [Error]: the prompt is not built without its articles (#38354). When
     [?profile_defaults] is omitted, [instructions] falls back to
-    [meta.instructions]. *)
+    [meta.instructions].
+
+    The instructions of the keeper's group follow the role
+    ({!member_group}). *)
+
+val member_group :
+  config:Workspace.config ->
+  ?profile_defaults:Keeper_types_profile.keeper_profile_defaults ->
+  unit ->
+  Keeper_group_config.t option
+(** The group whose instructions the System carries: the one
+    [profile_defaults.group] names, when its file under the config root reads.
+    [None] for a keeper that names no group, for a group file that is gone or
+    cannot be read, for a stored value that is not a group id, and when
+    [?profile_defaults] is omitted. *)
 
 val render_system_prompt :
   workspace_root:string ->
   meta:Keeper_meta_contract.keeper_meta ->
   ?profile_defaults:Keeper_types_profile.keeper_profile_defaults ->
+  group:Keeper_group_config.t option ->
   World_constitution_types.t list ->
   string
-(** {!build_system_prompt} with the given articles in place of the ledger's.
+(** {!build_system_prompt} with the given articles in place of the ledger's
+    and [group] in place of the one it reads ({!member_group}).
     Raises [Invalid_argument] when a prompt slot is missing or fails to
     render. *)
 

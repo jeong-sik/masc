@@ -52,6 +52,11 @@ val load_one : config_root:string -> id:Patchbay_first_class.slug -> (t option, 
 (** Returns [Ok None] when the group file does not exist ([ENOENT]).
     Non-regular files and I/O errors return [Error (Io_error _)]. *)
 
+val load_membership : config_root:string -> raw_group:string option -> membership
+(** {!resolve_membership} for one Keeper, reading only the group file its
+    [keeper.group] names. A file that does not exist is [Missing_group]; one
+    that cannot be read or parsed is [Unreadable_group]. *)
+
 type directory_scan = {
   groups : (Patchbay_first_class.slug * (t, read_error) result) list;
   invalid_files : (string * string) list;

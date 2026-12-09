@@ -5598,6 +5598,13 @@
  (libraries alcotest yojson masc.patchbay masc.patchbay_stage fs_compat unix))
 
 (test
+ (name test_keeper_group_instructions_prompt)
+ (modules test_keeper_group_instructions_prompt)
+ (deps (source_tree %{workspace_root}/config/prompts))
+ (libraries masc_test_deps masc.prompt_registry masc.patchbay
+  masc.patchbay_stage))
+
+(test
  (name test_patchbay_dock)
  (modules test_patchbay_dock)
  (libraries alcotest masc.patchbay masc.patchbay_stage))

@@ -668,6 +668,12 @@ System 의 `<norms>` 에 적힌 조항은 이 System 을 만들 때의 것이다
 ### tags.instructions_close
 </role>
 
+### tags.group_open (vars: group_name)
+<group name="{{group_name}}">
+
+### tags.group_close
+</group>
+
 ### context.memory_os_recall.digest_header (vars: revision, fact_count, derived_count, sha256)
 Current ordinary memory digest (epoch revision={{revision}}; {{fact_count}} stored facts; {{derived_count}} derived; sha256={{sha256}}; frozen until next Librarian commit):
 

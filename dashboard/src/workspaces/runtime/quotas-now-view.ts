@@ -1,11 +1,12 @@
 /**
- * Quotas · 지금: the Keeper line, the accounts by the server's standing, and
- * the requests running now (RFC
+ * Quotas · 지금: the turns running now, the Keeper and Exact lane lines, and
+ * the accounts by the server's standing (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D1, D2, D8).
  */
 
 import { html } from '../../lib/html'
 import { QuotasNowOverview, type QuotasOverviewProps } from './quotas-overview'
+import { useRunningTurns } from './use-running-turns'
 
 export interface QuotasNowViewProps {
   readonly overview: QuotasOverviewProps
@@ -16,10 +17,12 @@ export interface QuotasNowViewProps {
 }
 
 export function QuotasNowView(props: QuotasNowViewProps) {
+  const running = useRunningTurns()
   return html`
     <div style=${{ display: 'contents' }} data-testid="quotas-view-now">
       <${QuotasNowOverview}
         ...${props.overview}
+        running=${running}
         canManageHost=${props.canManageHost}
         onNavigate=${props.onNavigate}
       />

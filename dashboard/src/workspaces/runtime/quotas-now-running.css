@@ -1,0 +1,63 @@
+/* Quotas · 지금, the top: the turns running now (quotas-now-running.ts). */
+
+.qo-now-running-head { font-size: var(--fs-12); color: var(--fg-2); }
+
+.qo-now-running-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: minmax(8ch, max-content) minmax(10ch, 1fr) minmax(12ch, 1.2fr) minmax(12ch, 1.2fr) max-content;
+  column-gap: var(--sp-3);
+  row-gap: var(--sp-1);
+  font-size: var(--fs-12);
+}
+.qo-now-turn { display: contents; }
+.qo-now-turn > * { min-width: 0; overflow-wrap: anywhere; }
+
+.qo-now-turn-keeper {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--fg-1);
+  text-align: left;
+  cursor: pointer;
+}
+.qo-now-turn-keeper:hover,
+.qo-now-turn-keeper:focus-visible { text-decoration: underline; }
+
+/* What the turn does, in its colour, as a dot before the word: the word says
+   it, the dot lets the eye find the turns receiving or failing. */
+.qo-now-turn-activity { color: var(--fg-1); }
+.qo-now-turn-activity::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: var(--sp-1);
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--qo-turn-tone, var(--idle-fg));
+}
+.qo-now-turn[data-activity="streaming"] { --qo-turn-tone: var(--ok-fg); }
+.qo-now-turn[data-activity="tool"] { --qo-turn-tone: var(--info-fg); }
+.qo-now-turn[data-activity="waiting"] { --qo-turn-tone: var(--warn-fg); }
+.qo-now-turn[data-activity="failed"] { --qo-turn-tone: var(--err-fg); }
+.qo-now-turn[data-activity="failed"] .qo-now-turn-activity { color: var(--err-fg); }
+@media (forced-colors: active) {
+  .qo-now-turn-activity::before { background: CanvasText; }
+}
+
+.qo-now-turn-account { color: var(--fg-2); }
+.qo-now-turn-model { color: var(--fg-1); }
+.qo-now-turn-moved { color: var(--fg-2); white-space: nowrap; }
+.qo-now-turn-ago { color: var(--fg-3); }
+
+/* A narrow pane stacks each turn: the Keeper and what it does, then where it
+   runs and when it moved. */
+@media (max-width: 640px) {
+  .qo-now-running-list { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .qo-now-turn-moved { white-space: normal; }
+}

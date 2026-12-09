@@ -1,5 +1,5 @@
 import { previewForObservedTurn, retainTurnPreview, type ReceivedTurnPreview } from './chat-turn-progress'
-import type { KeeperRosterItem } from './types'
+import type { KeeperActiveTurn, KeeperRosterItem } from './types'
 
 // The turns read is a snapshot taken when a turn begins or ends. What the turn
 // does in between arrives as preview frames on the Observer stream. The Chat
@@ -39,11 +39,22 @@ export function withObservedTurn(
   received: readonly ReceivedTurnPreview[] | undefined,
 ): KeeperRosterItem {
   const turn = keeper.active_turn
-  if (!turn || !received) return keeper
+  if (!turn) return keeper
+  const observed = observedTurn(turn, received)
+  return observed === turn ? keeper : { ...keeper, active_turn: observed }
+}
+
+/**
+ * The turn as last seen: a preview received for this same turn after the
+ * snapshot is laid over the snapshot's own. Returns the same turn when
+ * nothing is laid over it.
+ */
+export function observedTurn(
+  turn: KeeperActiveTurn,
+  received: readonly ReceivedTurnPreview[] | undefined,
+): KeeperActiveTurn {
+  if (!received) return turn
   const newer = previewForObservedTurn(received, turn, undefined)
-  if (!newer) return keeper
-  return {
-    ...keeper,
-    active_turn: { ...turn, preview: newer.preview, preview_observed_through: newer.preview.revision },
-  }
+  if (!newer) return turn
+  return { ...turn, preview: newer.preview, preview_observed_through: newer.preview.revision }
 }

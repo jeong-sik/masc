@@ -122,7 +122,7 @@ flowchart LR
 이 시작점들은 서버에서 잭을 울리는 사건이 없다.
 
 잰 방법: 잭 하나씩 케이블 시작에 놓고 `Patchbay_producer.produces` 와 시험의 `rung_by_the_engine` 으로 물었다. 시험과 같은 함수다.
-기준은 `origin/main` `407d92c4dc9` 에 이 브랜치를 얹은 상태다.
+기준은 `origin/main` `6d155234c3c` 에 이 브랜치를 얹은 상태다.
 
 | 울린다 | 울리지 않는다 |
 |---|---|

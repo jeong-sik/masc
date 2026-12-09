@@ -19,6 +19,18 @@ let refusal_to_string (r : Patchbay_toml.refused_patch) =
     (Patchbay_toml.refused_reason_to_string r.reason)
     r.detail
 
+(* A refusal names a file by its path and a template by its id. *)
+let refusal_key : Patchbay_templates.refusal -> string = function
+  | Patchbay_templates.Invalid_file_name { file; detail = _ } ->
+      "file " ^ file
+  | Patchbay_templates.Unreadable { template_id } ->
+      "unreadable " ^ FC.slug_to_string template_id
+  | Patchbay_templates.Unparsable { template_id; error } ->
+      Printf.sprintf "%s %s"
+        (Patchbay_toml.refused_reason_to_string
+           (Patchbay_toml.refused_reason_of_parse_error error))
+        (FC.slug_to_string template_id)
+
 let rec rm_rf path =
   match Unix.lstat path with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
@@ -34,7 +46,9 @@ let with_temp_dir fn =
 
 let test_every_template_reads () =
   List.iter
-    (fun r -> Alcotest.failf "template refused: %s" (refusal_to_string r))
+    (fun r ->
+      Alcotest.failf "template refused: %s"
+        (refusal_to_string (Patchbay_templates.to_refused_patch r)))
     shipped.refused;
   Alcotest.(check bool)
     "this build ships a template" true (shipped.templates <> [])
@@ -109,12 +123,23 @@ let test_templates_are_read_in_place () =
     shipped.templates
 
 let test_scan_reports_what_it_cannot_offer () =
+  let cable_a target =
+    Printf.sprintf
+      "[[cables]]\nid = \"a\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"keeper:%s.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+       exclude_actor = false\n"
+      target
+  in
+  (* Two cables named [a]: the file reads, and the graph check refuses it. *)
+  let graph = "[patch]\nname = \"graph\"\n\n" ^ cable_a "k1" ^ "\n" ^ cable_a "k2" in
   let contents =
     [
       ("patch-templates/ok.toml", "[patch]\nname = \"ok\"\n");
       ("patch-templates/Bad_Name.toml", "[patch]\nname = \"bad\"\n");
       ("patch-templates/nested/deep.toml", "[patch]\nname = \"deep\"\n");
       ("patch-templates/broken.toml", "[patch\n");
+      ("patch-templates/empty.toml", "");
+      ("patch-templates/graph.toml", graph);
       ("patch-templates/notes.md", "not a template");
       ("patches/saved.toml", "[patch]\nname = \"saved\"\n");
       ("runtime.toml", "");
@@ -127,18 +152,49 @@ let test_scan_reports_what_it_cannot_offer () =
   Alcotest.(check (list string))
     "offered" [ "ok" ]
     (List.map (fun (d : Patchbay_toml.patch_doc) -> d.id) scan.templates);
-  Alcotest.(check (list (pair string string)))
+  Alcotest.(check (list string))
     "refused"
     [
-      ("patch-templates/Bad_Name.toml", "invalid_filename");
-      ("broken", "invalid_toml");
-      ("gone", "io_error");
-      ("patch-templates/nested/deep.toml", "invalid_filename");
-      ("patch-templates/notes.md", "invalid_filename");
+      "file patch-templates/Bad_Name.toml";
+      "invalid_toml broken";
+      "invalid_schema empty";
+      "unreadable gone";
+      "invalid_graph graph";
+      "file patch-templates/nested/deep.toml";
+      "file patch-templates/notes.md";
+    ]
+    (List.map refusal_key scan.refused);
+  (* The details the parser and the id check give, so a detail that went to
+     the wrong refusal shows. *)
+  let parse_detail id content =
+    match Patchbay_toml.parse_toml ~id content with
+    | Error error -> Patchbay_toml.parse_error_to_string error
+    | Ok (_ : Patchbay_toml.patch_doc) -> Alcotest.failf "%s parses" id
+  in
+  let id_detail raw =
+    match Patchbay_toml.validate_patch_id raw with
+    | Error detail -> detail
+    | Ok (_ : string) -> Alcotest.failf "%s is a patch id" raw
+  in
+  Alcotest.(check (list (triple string string string)))
+    "listed as"
+    [
+      ("patch-templates/Bad_Name.toml", "invalid_filename", id_detail "Bad_Name");
+      ("broken", "invalid_toml", parse_detail "broken" "[patch\n");
+      ("empty", "invalid_schema", parse_detail "empty" "");
+      ("gone", "io_error", "config/patch-templates/gone.toml is not in this build");
+      ("graph", "invalid_graph", parse_detail "graph" graph);
+      ( "patch-templates/nested/deep.toml",
+        "invalid_filename",
+        id_detail "nested/deep" );
+      ("patch-templates/notes.md", "invalid_filename", "a patch template is a .toml file");
     ]
     (List.map
-       (fun (r : Patchbay_toml.refused_patch) ->
-         (r.id_or_file, Patchbay_toml.refused_reason_to_string r.reason))
+       (fun refusal ->
+         let (r : Patchbay_toml.refused_patch) =
+           Patchbay_templates.to_refused_patch refusal
+         in
+         (r.id_or_file, Patchbay_toml.refused_reason_to_string r.reason, r.detail))
        scan.refused);
   let in_folder =
     List.filter

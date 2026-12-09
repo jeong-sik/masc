@@ -34,6 +34,9 @@ val validate_patch_id : string -> (string, string) result
 (** Validate a lowercase ASCII slug matching [[a-z0-9]+(-[a-z0-9]+)*] up to 64
     characters. *)
 
+val validate_patch_slug : string -> (Patchbay_first_class.slug, string) result
+(** {!validate_patch_id} that keeps the id as a slug. *)
+
 val parse_filter : string -> (Patchbay_signal.cable_filter, string) result
 (** [tool:<name>] takes a name the [tool:<name>] address takes, and
     [goal:<id>] a goal id {!Goal_id_rule.validate} takes. Any other

@@ -1122,7 +1122,10 @@ let project_template (doc : Patchbay_toml.patch_doc) : template_view =
 let shipped_template_views, shipped_template_refusals =
   let shipped = Patchbay_templates.shipped () in
   ( List.map project_template shipped.templates,
-    List.map refused_file_of_patch shipped.refused )
+    List.map
+      (fun refusal ->
+        refused_file_of_patch (Patchbay_templates.to_refused_patch refusal))
+      shipped.refused )
 
 let category_of_module_tag = function
   | Tool_dispatch.Mod_plan -> Toolcat_plan

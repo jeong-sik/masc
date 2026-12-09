@@ -97,10 +97,13 @@ let validate_cover raw =
              "invalid cover '%s'; expected lowercase slug [a-z0-9]+(-[a-z0-9]+)* (1..64) or same-origin root-relative path ^/[A-Za-z0-9._/-]+$ (2..256)"
              raw)
 
-let validate_patch_id raw =
+let validate_patch_slug raw =
   match Patchbay_first_class.validate_slug raw with
-  | Ok id -> Ok (Patchbay_first_class.slug_to_string id)
+  | Ok id -> Ok id
   | Error msg -> Error ("invalid patch id: " ^ msg)
+
+let validate_patch_id raw =
+  Result.map Patchbay_first_class.slug_to_string (validate_patch_slug raw)
 
 let split_once ch s =
   match String.index_opt s ch with

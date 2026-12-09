@@ -228,6 +228,12 @@ val step_trigger :
     [route_owner] cable with no eligible member delivers nothing, as a
     [broadcast] cable does.
 
+    A group remembers the refs its members were woken with, by a group cable
+    or by an inbox item handed to them, one pointer per kind and id. The
+    group's [all_idle] envelope carries them as its refs, and the next round
+    starts empty. Its origin stays the group's progress
+    ({!Patchbay_wake_guard.origin}).
+
     Incoming or re-injected [Patch_stalled] envelopes are routed strictly with
     [stalled_only = true] and [allow_stall_route = false], so they match only
     [Out_stalled] cables (never [Out_all]) and cannot cascade further
@@ -244,7 +250,8 @@ val drain_group_on_member_idle :
     oldest [group_inbox_item] whose [exclude_actor <> Some keeper_name] and
     whose envelope [wakes] knows no wake of [keeper_name] for, and return
     [Some (Wake_keeper _)]. Every cable whose delivered wake waited on the
-    item now waits on a turn of [keeper_name]. When [?now_unix] is [Some ts],
+    item now waits on a turn of [keeper_name], and the group remembers the
+    item's refs for its next [all_idle] ({!step_trigger}). When [?now_unix] is [Some ts],
     updates {!cable_last_activity} of each of the item's cables to [Some ts];
     otherwise preserves existing activity unchanged. *)
 

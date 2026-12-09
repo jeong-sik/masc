@@ -125,6 +125,9 @@ type state = {
   cable_activity : cable_activity_entry Cable_map.t;
   group_rr_cursor : int Group_map.t;
   group_inboxes : group_inbox_item list Group_map.t;
+  group_woken : Patchbay_first_class.payload_ref list Group_map.t;
+      (** Per group, what its members were woken for since the group's last
+          all_idle: one pointer per kind and id, latest revision last. *)
 }
 
 let empty_state =
@@ -135,7 +138,35 @@ let empty_state =
     cable_activity = Cable_map.empty;
     group_rr_cursor = Group_map.empty;
     group_inboxes = Group_map.empty;
+    group_woken = Group_map.empty;
   }
+
+(* One pointer per kind and id: a later revision of the same object moves it
+   to the end. *)
+let add_woken_refs held (refs : Patchbay_first_class.payload_ref list) =
+  List.fold_left
+    (fun acc (r : Patchbay_first_class.payload_ref) ->
+      List.filter
+        (fun (h : Patchbay_first_class.payload_ref) ->
+          not
+            (Patchbay_first_class.equal_payload_ref_kind h.kind r.kind
+            && String.equal h.id r.id))
+        acc
+      @ [ r ])
+    held refs
+
+let note_group_woken st ~group_id (env : Patchbay_signal.trigger_envelope) =
+  match env.refs with
+  | [] -> st
+  | _ :: _ ->
+      let held =
+        Option.value (Group_map.find_opt group_id st.group_woken) ~default:[]
+      in
+      {
+        st with
+        group_woken =
+          Group_map.add group_id (add_woken_refs held env.refs) st.group_woken;
+      }
 
 let find_join_slots ~patches ~patch_id ~utility_id =
   let rec scan_patches = function
@@ -636,7 +667,7 @@ let take_waiting_item ~(wakes : Patchbay_wake_guard.wake_fates) ~fired_at st
             sources = item.sources;
           }
       in
-      (st2, Some fx)
+      (note_group_woken st2 ~group_id item.envelope, Some fx)
 
 (* A routing into a group can find a member idle while items still wait in
    the group's inbox: the roster the item was queued on was read before that
@@ -970,11 +1001,31 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
           eligible_members ~exclude_actor:cable.exclude_actor ~actor:env.actor
             members
         in
+        let wakes_a_member =
+          List.exists (function
+            | Wake_keeper _ -> true
+            | Enqueued_group_inbox _
+            | Announce_stall _
+            | Emit_derived_trigger _
+            | Quorum_understaffed _
+            | Trigger_addon_refresh _
+            | Trigger_addon_act _
+            | Trigger_fusion_deliberate _ ->
+                false)
+        in
         let deliver_to_group st deliver =
           deliver_guarded ~allow_stall_route ~patch
             ~stall_at:(Patchbay_first_class.Mod_group gid)
             ~value:(group_value st ~origin gid)
-            st cable env (Into_turns deliver)
+            st cable env
+            (Into_turns
+               (fun s ->
+                 let s1, fx, awaiting = deliver s in
+                 let s2 =
+                   if wakes_a_member fx then note_group_woken s1 ~group_id:gid env
+                   else s1
+                 in
+                 (s2, fx, awaiting)))
         in
         let dispatch_one s =
           let s1, fx, awaiting =
@@ -1344,6 +1395,22 @@ let step_trigger ~patches ~eval_gate ~rosters ~owner_of_subject
     | Patchbay_first_class.Mod_artifacts
     | Patchbay_first_class.Mod_candle ->
         (st, [])
+  in
+  (* A group's all_idle carries what its members were woken for since its
+     last all_idle, and the next round starts empty. *)
+  let initial_state, initial_env =
+    match Patchbay_signal.all_idle_group initial_env with
+    | None -> (initial_state, initial_env)
+    | Some gid ->
+        let woken =
+          Option.value (Group_map.find_opt gid initial_state.group_woken)
+            ~default:[]
+        in
+        ( {
+            initial_state with
+            group_woken = Group_map.remove gid initial_state.group_woken;
+          },
+          { initial_env with refs = add_woken_refs initial_env.refs woken } )
   in
   let final_st, raw_fx =
     if is_patch_stalled_fact initial_env.Patchbay_signal.fact then
@@ -1787,6 +1854,23 @@ let decode_inbox_row i row =
   in
   (gid, items)
 
+let decode_woken_row i row =
+  let rctx = Printf.sprintf "group_woken_refs[%d]" i in
+  let* rf = expect_assoc ~ctx:rctx row in
+  let* () =
+    check_allowed_fields ~ctx:rctx ~allowed:[ "group_id"; "refs" ] rf
+  in
+  let* g_raw = require_string ~ctx:rctx rf "group_id" in
+  let* gid = Patchbay_first_class.validate_slug g_raw in
+  let* rrows = require_list ~ctx:rctx rf "refs" in
+  let+ refs =
+    map_result_indexed
+      (fun j rj ->
+        payload_ref_of_yojson ~ctx:(Printf.sprintf "%s.refs[%d]" rctx j) rj)
+      rrows
+  in
+  (gid, refs)
+
 let build_unique_scoped_map ~section rows =
   let rec loop acc = function
     | [] -> Ok acc
@@ -1870,9 +1954,10 @@ let check_inbox_waits ~guard ~group_inboxes =
 (* 3: a Sample & Hold entry remembers whether it announced a stall, a cable
    remembers which Keepers its last wake went to, a group inbox item holds
    one envelope and every cable that queued it with the jack each leaves, a
-   Join arrival keeps its origin digest, and the state carries Keeper
-   progress. Ids are read from content, so there is no counter. Turn feedback
-   digests are gone. *)
+   Join arrival keeps its origin digest, a group keeps what its members were
+   woken for since its last all_idle, and the state carries Keeper progress.
+   Ids are read from content, so there is no counter. Turn feedback digests
+   are gone. *)
 let state_version = 3
 let state_file_name = "patchbay-state.json"
 
@@ -1931,6 +2016,15 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
                ("items", `List (List.map inbox_item_to_yojson items));
              ])
   in
+  let woken =
+    Group_map.bindings st.group_woken
+    |> List.map (fun (gid, refs) ->
+           `Assoc
+             [
+               ("group_id", `String (Patchbay_first_class.slug_to_string gid));
+               ("refs", `List (List.map payload_ref_to_yojson refs));
+             ])
+  in
   `Assoc
     ([
        ("version", `Int state_version);
@@ -1942,6 +2036,7 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
         ("cable_activity", `List activity);
         ("group_rr_cursor", `List cursors);
         ("group_inboxes", `List inboxes);
+        ("group_woken_refs", `List woken);
       ])
 
 let state_of_yojson j =
@@ -1968,6 +2063,7 @@ let state_of_yojson j =
            "cable_activity";
            "group_rr_cursor";
            "group_inboxes";
+           "group_woken_refs";
          ]
         @ Patchbay_wake_guard.field_names)
       fields
@@ -1985,6 +2081,8 @@ let state_of_yojson j =
   let* cursors = map_result_indexed decode_cursor_row cursor_rows in
   let* inbox_rows = require_list ~ctx fields "group_inboxes" in
   let* inboxes = map_result_indexed decode_inbox_row inbox_rows in
+  let* woken_rows = require_list ~ctx fields "group_woken_refs" in
+  let* woken = map_result_indexed decode_woken_row woken_rows in
   let* join_arrivals =
     build_unique_scoped_map ~section:"join_arrivals" joins
   in
@@ -2001,5 +2099,18 @@ let state_of_yojson j =
       ~keep_value:(fun items -> items <> [])
       inboxes
   in
+  let* group_woken =
+    build_unique_group_map ~section:"group_woken_refs"
+      ~keep_value:(fun refs -> refs <> [])
+      woken
+  in
   let+ () = check_inbox_waits ~guard ~group_inboxes in
-  { join_arrivals; guard; progress; cable_activity; group_rr_cursor; group_inboxes }
+  {
+    join_arrivals;
+    guard;
+    progress;
+    cable_activity;
+    group_rr_cursor;
+    group_inboxes;
+    group_woken;
+  }

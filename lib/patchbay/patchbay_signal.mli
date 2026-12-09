@@ -172,6 +172,9 @@ val heard_at :
 
 val filter_matches_envelope : cable_filter -> trigger_envelope -> bool
 
+val all_idle_group : trigger_envelope -> Patchbay_first_class.slug option
+(** [Some g] for the [all_idle] of [group:g], [None] for any other envelope. *)
+
 val envelope_revision_digest : trigger_envelope -> string
 (** Deterministic, length-prefixed digest representing the committed revisions
     referenced by an envelope (collision-free across [':'], ['@'], and ['|']),

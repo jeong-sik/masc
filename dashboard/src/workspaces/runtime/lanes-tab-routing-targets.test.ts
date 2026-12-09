@@ -7,6 +7,7 @@ import { bumpSessionEpoch, authSession } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { LanesTab, routingTargetCandidates } from './lanes-tab'
+import { UNVERIFIED } from './runtime-standing.test-fixture'
 
 afterEach(() => {
   cleanup()
@@ -25,6 +26,8 @@ const runtime = (id: string, isDefault: boolean) => ({
   is_local: false,
   is_default: isDefault,
   quota_rest: null,
+  standing: UNVERIFIED,
+  last_success: null,
   capabilities: { supports_image_input: true, supports_image_output: true },
 })
 

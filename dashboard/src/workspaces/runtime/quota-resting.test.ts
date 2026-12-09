@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { quotaRestSummary, restingProviderIds, type RuntimeResolution } from './types'
+import { UNVERIFIED } from './runtime-standing.test-fixture'
 
 function runtime(id: string, provider: string, providerId: string, resting: boolean): RuntimeResolution {
   return {
     id, provider, provider_id: providerId, model: 'm', effective_max_context: 1, max_context_source: 'capability',
     max_output_tokens: null, is_local: false, is_default: false,
     quota_rest: resting ? { cause: 'provider_quota_refused', reset_stated: false, until: 100 } : null,
+    standing: UNVERIFIED,
+    last_success: null,
   }
 }
 

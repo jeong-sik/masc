@@ -103,6 +103,39 @@ export interface ProviderUsageWindow {
   readonly role: 'gates_model_calls' | 'counts_other_use' | 'unclassified_limit'
 }
 
+/** The standing the server gives a runtime or an account (RFC
+ *  quotas-says-who-works-what-is-usable-and-when-limits-free D4). */
+export type StandingState = 'blocked_account' | 'deferred' | 'blocked' | 'verified' | 'unverified'
+
+/** Why a runtime or an account is blocked or deferred. `request` on a
+ *  `blocked_account` is every request refused; elsewhere it is a refused request. */
+export type StandingCause =
+  | 'rate'
+  | 'window'
+  | 'payment'
+  | 'credential'
+  | 'provider'
+  | 'connection'
+  | 'request'
+  | 'key_missing'
+
+export interface RuntimeStanding {
+  readonly state: StandingState
+  /** Null unless the state is a block or a deferral. */
+  readonly cause: StandingCause | null
+  /** When the last rest that holds it ends, and who set that time. Null
+   *  when no rest is left. */
+  readonly until: number | null
+  readonly until_by: 'provider' | 'masc' | null
+}
+
+/** The last answer this server process saw on a runtime. */
+export interface RuntimeLastSuccess {
+  /** When the call that answered started; null when its caller did not say. */
+  readonly started_at: number | null
+  readonly at: number
+}
+
 /** Where an operator account's credential lives: a reference, never the secret. */
 export type ProviderCredentialSource =
   | { readonly kind: 'env'; readonly name: string }
@@ -124,6 +157,8 @@ export interface ProviderUsageScope {
   readonly observed_at?: number
   readonly source?: string
   readonly windows: readonly ProviderUsageWindow[]
+  /** Null for an account no runtime uses now. */
+  readonly standing: RuntimeStanding | null
 }
 
 export interface RuntimeQuotaRest {
@@ -187,6 +222,8 @@ export interface RuntimeResolution {
   readonly rate_limited?: boolean
   readonly rate_limit_resets_at?: number | null
   readonly failed_attempt?: RuntimeFailedAttempt | null
+  readonly standing: RuntimeStanding
+  readonly last_success: RuntimeLastSuccess | null
 }
 
 export type RuntimeLaneOrder = 'fixed' | 'spread_by_keeper'

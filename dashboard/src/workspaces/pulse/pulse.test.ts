@@ -48,6 +48,7 @@ import { PulseWorkspace } from './index'
 import { REFRESH_BUSY_LABEL, REFRESH_MIN_BUSY_MS } from '../../components/primitives/refresh-button'
 import type { PulseKeeperRow } from './types'
 import type { ProviderUsageScope, RuntimeAccountsPayload, RuntimeResolvedPayload } from '../runtime/types'
+import { standingOf, UNVERIFIED } from '../runtime/runtime-standing.test-fixture'
 
 function makeKeeper(overrides: Partial<PulseKeeperRow> = {}): PulseKeeperRow {
   return {
@@ -87,7 +88,7 @@ const EMPTY_RESOLVED: RuntimeResolvedPayload = {
   assignments: [],
 }
 
-type AccountFields = 'scope_id' | 'credential_source'
+type AccountFields = 'scope_id' | 'credential_source' | 'standing'
 type AccountRow = Omit<ProviderUsageScope, AccountFields | 'runtime_ids'>
   & Partial<Pick<ProviderUsageScope, AccountFields>>
   & { readonly runtime_ids: readonly [string, ...string[]] }
@@ -106,6 +107,7 @@ function accountsOf(rows: readonly AccountRow[]): RuntimeAccountsPayload {
       return {
         scope_id: `scope-${providerId}`,
         credential_source: { kind: 'provider_row', provider: providerId },
+        standing: UNVERIFIED,
         ...row,
       }
     }),
@@ -128,6 +130,8 @@ function resolvedFor(accounts: RuntimeAccountsPayload): RuntimeResolvedPayload {
       is_local: false,
       is_default: false,
       quota_rest: null,
+      standing: UNVERIFIED,
+      last_success: null,
     }))),
   }
 }
@@ -962,6 +966,7 @@ describe('PulseWorkspace DOM Integration', () => {
               scope_id: 'scope-openrouter',
               credential_state: 'configured',
               providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
+              standing: UNVERIFIED,
               state: 'reported',
               windows: [{
                 limit_id: null,
@@ -980,6 +985,7 @@ describe('PulseWorkspace DOM Integration', () => {
               runtime_ids: ['openai.gpt-5'],
               credential_state: 'configured',
               providers: [{ id: 'openai', display_name: 'OpenAI' }],
+              standing: UNVERIFIED,
               state: 'not_reported_since_start',
               windows: [],
             },
@@ -990,6 +996,7 @@ describe('PulseWorkspace DOM Integration', () => {
               runtime_ids: ['xai.grok'],
               credential_state: 'missing',
               providers: [{ id: 'xai', display_name: 'xAI' }],
+              standing: standingOf('blocked_account', 'key_missing'),
               state: 'not_reported_since_start',
               windows: [],
             },
@@ -1835,6 +1842,7 @@ describe('PulseWorkspace DOM Integration', () => {
         runtime_ids: ['openrouter.claude'] as const,
         credential_state: 'configured' as const,
         providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
+        standing: UNVERIFIED,
         state: 'reported' as const,
         windows: [{
           limit_id: null,
@@ -1853,6 +1861,7 @@ describe('PulseWorkspace DOM Integration', () => {
         runtime_ids: [`${id}.default`] as const,
         credential_state: 'configured' as const,
         providers: [{ id, display_name: id.toUpperCase() }],
+        standing: UNVERIFIED,
         state: 'not_reported_since_start' as const,
         windows: [],
       })),

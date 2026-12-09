@@ -62,6 +62,7 @@ import { MCP_CLIENTS_TTL_MS, mcpClientsRead, preloadToolsTabMcpClients } from '.
 import { EfficiencyTab } from './efficiency-tab'
 import { CACHE_STATS_TTL_MS, cacheStatsRead } from './cache-stats-reads'
 import { loadRuntimeAccounts, OPERATOR_ACCOUNTS_ADMIN_ONLY } from './operator-accounts-read'
+import { UNVERIFIED } from './runtime-standing.test-fixture'
 
 /** The words a server 403 carries; a view that shows the failed read shows them. */
 const ACCOUNTS_REFUSAL = 'operator accounts refused for this session'
@@ -73,7 +74,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-type AccountFields = Pick<ProviderUsageScope, 'scope_id' | 'credential_source' | 'credential_state'>
+type AccountFields = Pick<ProviderUsageScope, 'scope_id' | 'credential_source' | 'credential_state' | 'standing'>
 type AccountRow = Omit<ProviderUsageScope, keyof AccountFields | 'runtime_ids'>
   & Partial<AccountFields>
   & { readonly runtime_ids: readonly [string, ...string[]] }
@@ -89,6 +90,7 @@ function account(row: AccountRow): ProviderUsageScope {
     scope_id: `scope-${providerId}`,
     credential_source: { kind: 'provider_row', provider: providerId },
     credential_state: 'configured',
+    standing: UNVERIFIED,
     ...row,
   }
 }
@@ -106,6 +108,8 @@ function runtimeRow(id: string, providerId: string, overrides: Partial<RuntimeRe
     is_local: false,
     is_default: false,
     quota_rest: null,
+    standing: UNVERIFIED,
+    last_success: null,
     ...overrides,
   }
 }
@@ -651,6 +655,8 @@ describe('workspaces/runtime', () => {
               is_local: false,
               is_default: false,
               quota_rest: { cause: 'usage_read', reset_stated: true, until: nowSec + 10_800 },
+              standing: UNVERIFIED,
+              last_success: null,
             },
             {
               id: 'codex_b.gpt',
@@ -663,6 +669,8 @@ describe('workspaces/runtime', () => {
               is_local: false,
               is_default: false,
               quota_rest: null,
+              standing: UNVERIFIED,
+              last_success: null,
             },
             runtimeRow('vibe_acp.devstral', 'vibe_acp'),
           ],
@@ -3699,6 +3707,8 @@ describe('workspaces/runtime', () => {
       is_local: false,
       is_default: isDefault,
       quota_rest: quotaRest,
+      standing: UNVERIFIED,
+      last_success: null,
     })
 
     const runtimes: RuntimeResolution[] = [
@@ -3788,6 +3798,8 @@ describe('workspaces/runtime', () => {
       is_local: false,
       is_default: isDefault,
       quota_rest: quotaRest,
+      standing: UNVERIFIED,
+      last_success: null,
     })
 
     const runtimes: RuntimeResolution[] = [
@@ -3961,6 +3973,8 @@ describe('workspaces/runtime', () => {
         is_local: false,
         is_default: false,
         quota_rest: null,
+        standing: UNVERIFIED,
+        last_success: null,
         ...extra,
       })
 
@@ -4070,16 +4084,19 @@ describe('workspaces/runtime', () => {
         id: 'rt-refused', provider: 'openai', provider_id: 'openai', model: 'gpt-5',
         effective_max_context: 128_000, max_context_source: 'capability', max_output_tokens: null,
         is_local: false, is_default: false, quota_rest: null, credential_refused_at: nowSec - 120,
+        standing: UNVERIFIED, last_success: null,
       },
       {
         id: 'rt-limited', provider: 'anthropic', provider_id: 'anthropic', model: 'claude-4',
         effective_max_context: 200_000, max_context_source: 'capability', max_output_tokens: null,
         is_local: false, is_default: false, quota_rest: null, rate_limited: true, rate_limit_resets_at: nowSec + 180,
+        standing: UNVERIFIED, last_success: null,
       },
       {
         id: 'rt-paused', provider: 'gemini', provider_id: 'gemini', model: 'gemini-2.5',
         effective_max_context: 200_000, max_context_source: 'capability', max_output_tokens: null,
         is_local: false, is_default: false, quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 },
+        standing: UNVERIFIED, last_success: null,
       },
     ]
 
@@ -4242,6 +4259,8 @@ describe('workspaces/runtime', () => {
             source: 'config',
             status: 'configured',
             quota_rest: {
+            standing: UNVERIFIED,
+            last_success: null,
               cause: 'payment_refused',
               until_unix: Math.floor(Date.now() / 1000) + 3600,
               detail: 'payment required',
@@ -5343,6 +5362,8 @@ describe('workspaces/runtime', () => {
               is_local: false,
               is_default: false,
               quota_rest: resting ? { cause: 'provider_quota_refused', reset_stated: true, until: restEndUnix } : null,
+              standing: UNVERIFIED,
+              last_success: null,
             }],
             lanes: [],
             assignments: [],
@@ -5409,6 +5430,8 @@ describe('workspaces/runtime', () => {
             default_runtime: null,
             runtimes: [runtimeRow('acme.coder', 'acme', {
               quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: restEndUnix },
+              standing: UNVERIFIED,
+              last_success: null,
             })],
             lanes: [],
             assignments: [],

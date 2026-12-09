@@ -20,6 +20,7 @@ import type {
   RuntimeResolution,
   SetupAccountEmail,
 } from './types'
+import { UNVERIFIED } from './runtime-standing.test-fixture'
 
 const NOW = 1_795_760_000
 
@@ -44,6 +45,7 @@ function makeScope(overrides: Partial<ProviderUsageScope> = {}): ProviderUsageSc
     runtime_ids: [],
     credential_state: 'configured',
     providers: [{ id: 'claude_a', display_name: 'Claude · A' }],
+    standing: UNVERIFIED,
     state: 'reported',
     windows: [makeWindow()],
     ...overrides,
@@ -267,6 +269,8 @@ describe('quota-scope-view', () => {
         is_local: false,
         is_default: false,
         quota_rest: null,
+        standing: UNVERIFIED,
+        last_success: null,
       },
       {
         id: 'claude_exhausted.opus',
@@ -279,6 +283,8 @@ describe('quota-scope-view', () => {
         is_local: false,
         is_default: false,
         quota_rest: { cause: 'usage_read', reset_stated: true, until: NOW + 7200 },
+        standing: UNVERIFIED,
+        last_success: null,
       },
     ]
     const accountEmails = new Map<string, SetupAccountEmail>([
@@ -479,6 +485,8 @@ describe('quota-scope-view', () => {
         is_default: false,
         credential_state: 'configured',
         quota_rest: null,
+        standing: UNVERIFIED,
+        last_success: null,
       },
       {
         id: 'mixed_bad.a',
@@ -492,6 +500,8 @@ describe('quota-scope-view', () => {
         is_default: false,
         credential_state: 'missing',
         quota_rest: null,
+        standing: UNVERIFIED,
+        last_success: null,
       },
       {
         id: 'mixed_bad.b',
@@ -505,6 +515,8 @@ describe('quota-scope-view', () => {
         is_default: false,
         credential_state: 'unconfigured',
         quota_rest: null,
+        standing: UNVERIFIED,
+        last_success: null,
       },
       {
         id: 'auth_refused.m',
@@ -519,6 +531,8 @@ describe('quota-scope-view', () => {
         credential_state: 'configured',
         credential_refused_at: NOW - 30,
         quota_rest: null,
+        standing: UNVERIFIED,
+        last_success: null,
       },
       {
         id: 'expired_rest.m',
@@ -532,6 +546,8 @@ describe('quota-scope-view', () => {
         is_default: false,
         credential_state: 'configured',
         quota_rest: { cause: 'provider_quota_refused', until: NOW - 10, reset_stated: true },
+        standing: UNVERIFIED,
+        last_success: null,
       },
     ]
 
@@ -769,6 +785,8 @@ describe('quota-scope-view', () => {
       is_default: false,
       credential_state: 'configured',
       quota_rest,
+      standing: UNVERIFIED,
+      last_success: null,
     })
     const runtimes: RuntimeResolution[] = [
       openai('openai.gpt5_team_a', null),
@@ -888,6 +906,8 @@ describe('quota-scope-view', () => {
         is_default: false,
         credential_state: 'configured',
         quota_rest: null,
+        standing: UNVERIFIED,
+        last_success: null,
       },
       {
         id: 'openai.gpt5_b',
@@ -901,6 +921,8 @@ describe('quota-scope-view', () => {
         is_default: false,
         credential_state: 'configured',
         quota_rest: null,
+        standing: UNVERIFIED,
+        last_success: null,
       },
     ]
     runtimes.push({ ...runtimes[0]!, id: 'openai.unscoped' })

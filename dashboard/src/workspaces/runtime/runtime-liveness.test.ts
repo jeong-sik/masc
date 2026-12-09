@@ -7,6 +7,7 @@ import {
   runtimeStandingBadge,
 } from './runtime-liveness'
 import type { RuntimeResolution } from './types'
+import { UNVERIFIED } from './runtime-standing.test-fixture'
 
 const NOW = 1_794_500_000
 
@@ -22,6 +23,8 @@ function runtime(id: string, extra: Partial<RuntimeResolution> = {}): RuntimeRes
     is_local: false,
     is_default: false,
     quota_rest: null,
+    standing: UNVERIFIED,
+    last_success: null,
     ...extra,
   }
 }

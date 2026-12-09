@@ -9,6 +9,7 @@ import type {
   ProviderUsageWindow,
   RuntimeResolution,
 } from './types'
+import { UNVERIFIED } from './runtime-standing.test-fixture'
 
 const NOW = 1_796_620_000
 const HOUR = 3600
@@ -32,6 +33,8 @@ function runtime(id: string, providerId: string, extra: Partial<RuntimeResolutio
     is_local: false,
     is_default: false,
     quota_rest: null,
+    standing: UNVERIFIED,
+    last_success: null,
     ...extra,
   }
 }
@@ -57,6 +60,7 @@ function scope(id: string, extra: Partial<ProviderUsageScope> = {}): ProviderUsa
     runtime_ids: [`${id}.opus`],
     credential_state: 'client_managed',
     providers: [{ id, display_name: id }],
+    standing: UNVERIFIED,
     state: 'reported',
     windows: [],
     ...extra,

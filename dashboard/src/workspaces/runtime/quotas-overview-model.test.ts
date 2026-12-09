@@ -24,6 +24,7 @@ import type {
   RuntimeResolvedPayload,
   SetupAccountEmail,
 } from './types'
+import { UNVERIFIED } from './runtime-standing.test-fixture'
 
 const NOW = 1_794_500_000
 const HOUR = 3600
@@ -41,6 +42,8 @@ function runtime(id: string, extra: Partial<RuntimeResolution> = {}): RuntimeRes
     is_local: false,
     is_default: false,
     quota_rest: null,
+    standing: UNVERIFIED,
+    last_success: null,
     ...extra,
   }
 }
@@ -66,6 +69,7 @@ function scope(id: string, extra: Partial<ProviderUsageScope> = {}): ProviderUsa
     runtime_ids: [],
     credential_state: 'configured',
     providers: [{ id: `provider-${id}`, display_name: `Provider ${id}` }],
+    standing: UNVERIFIED,
     state: 'reported',
     windows: [],
     ...extra,

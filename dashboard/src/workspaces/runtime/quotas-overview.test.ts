@@ -7,6 +7,7 @@ import { decodeRuntimeMetrics24h, enrichQuotaScopes } from './quota-scope-view'
 import { QuotasLimitsOverview, QuotasNowOverview, QuotasUsageOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import type { ProviderUsageScope, RuntimeResolution, RuntimeResolvedPayload, SetupAccountEmail } from './types'
+import { UNVERIFIED } from './runtime-standing.test-fixture'
 
 const NOW = 1_700_000_000
 const DAY = 86_400
@@ -46,6 +47,8 @@ const runtimeRow = (id: string, providerId: string, model: string): RuntimeResol
   is_local: false,
   is_default: false,
   quota_rest: null,
+  standing: UNVERIFIED,
+  last_success: null,
 })
 
 describe('Quotas overview tabs', () => {
@@ -115,6 +118,7 @@ describe('Quotas overview tabs', () => {
         runtime_ids: ['claude_code_f2458adc.opus'],
         credential_state: 'client_managed',
         providers: [{ id: 'claude_code_f2458adc', display_name: 'claude_code_f2458adc' }],
+        standing: UNVERIFIED,
         state: 'reported',
         windows: [{
           limit_id: null,
@@ -133,6 +137,7 @@ describe('Quotas overview tabs', () => {
         runtime_ids: ['claude_code_ac22c1f2.opus'],
         credential_state: 'client_managed',
         providers: [{ id: 'claude_code_ac22c1f2', display_name: 'claude_code_ac22c1f2' }],
+        standing: UNVERIFIED,
         state: 'reported',
         windows: [{
           limit_id: null,
@@ -263,6 +268,7 @@ describe('Quotas overview tabs', () => {
         runtime_ids: ['or.opus'],
         credential_state: 'configured',
         providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
+        standing: UNVERIFIED,
         state: 'reported',
         windows: [{
           limit_id: null,

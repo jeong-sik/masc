@@ -685,7 +685,7 @@ let carry_refs_pointers entry =
               refs
           in
           if rendered = [] then ""
-          else Printf.sprintf " refs:[%s]" (String.concat "; " rendered))
+          else Printf.sprintf " refs=[%s]" (String.concat "; " rendered))
 
 type carry_key = { carried_cable_id : string; carried_event_id : string }
 
@@ -706,10 +706,13 @@ let carry_entry_key entry =
       Some { carried_cable_id = cable_id; carried_event_id = event_id }
   | Some _, None | None, Some _ | None, None -> None
 
-(* One pending receipt as its pointer line: the cable, then the module and the
-   event that left through it. A cable that listens on [out.all] names no
-   single jack, and the module with the event name finds it (stages RFC §7.7).
-   An entry [persist_carry_receipt] could not have written has no line. *)
+(* One pending receipt as its pointer line: the cable, the event's name, the
+   module it left and who caused it, then the event's id and the refs. A cable
+   that listens on [out.all] names no single jack, and the module with the
+   event name finds it (stages RFC §7.7). The event id keeps two receipts of
+   one cable, module, event name and refs on different lines, so a resumed
+   session that holds the first line is still sent the second. An entry
+   [persist_carry_receipt] could not have written has no line. *)
 let carry_pointer entry =
   match
     ( carry_entry_key entry
@@ -717,10 +720,15 @@ let carry_pointer entry =
     , carry_field_string entry "fact" )
   with
   | Some key, Some source, Some fact ->
+      let actor =
+        match carry_field_string entry "actor" with
+        | Some actor -> " actor=" ^ actor
+        | None -> ""
+      in
       Some
         ( key
-        , Printf.sprintf "cable %s from %s event %s%s" key.carried_cable_id source
-            fact
+        , Printf.sprintf "cable=%s fact=%s source=%s%s event=%s%s"
+            key.carried_cable_id fact source actor key.carried_event_id
             (carry_refs_pointers entry) )
   | (Some _ | None), (Some _ | None), (Some _ | None) -> None
 

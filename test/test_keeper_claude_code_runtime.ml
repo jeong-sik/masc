@@ -1400,10 +1400,10 @@ let test_autonomous_turn_sends_patchbay_carry () =
                       let sent = sent_to_cli [ system_path; prompt_path ] in
                       check bool "the first request carries the carry block" true
                         (String_util.contains_substring sent "--- Patchbay carry ---");
-                      check bool "it names the cable, the module and the event" true
+                      check bool "it names the cable, the event and its refs" true
                         (String_util.contains_substring sent
-                           "cable c-carry from domain:tasks event task_submitted \
-                            refs:[task:task-42@rev-1]");
+                           "cable=c-carry fact=task_submitted source=domain:tasks \
+                            actor=submitter event=ev-carry-1 refs=[task:task-42@rev-1]");
                       check bool "the completed turn consumed the receipt" true
                         (List.for_all carry_consumed (carry_receipts ~config ~keeper_name))))))
 ;;

@@ -110,8 +110,9 @@ val on_keeper_turn_started :
   config:Workspace.config -> keeper_name:string -> started_turn * string option
 (** Called once per turn, while it builds its first request. Returns the
     carry block for that request: the Keeper's pending receipts in recorded
-    order, one pointer line each with the cable id, the module, the event name
-    and the ref pointers. The referenced text is never included. [None] when
+    order, one pointer line each with the cable id, the event's name, the
+    module it left, who caused it when known, the event's id and the ref
+    pointers. The referenced text is never included. [None] when
     nothing is pending: the Keeper has no carry file, or the file cannot be
     read, which is logged. Carry never reserves a wake. *)
 

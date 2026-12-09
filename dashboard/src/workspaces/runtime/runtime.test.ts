@@ -63,7 +63,7 @@ import { EfficiencyTab } from './efficiency-tab'
 import { CACHE_STATS_TTL_MS, cacheStatsRead } from './cache-stats-reads'
 import { loadRuntimeAccounts, OPERATOR_ACCOUNTS_ADMIN_ONLY } from './operator-accounts-read'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
-import { standingCauseLabel, standingStateLabel } from './standing-view'
+import { standingCauseLabel, standingShortLabel, standingStateLabel } from './standing-view'
 
 /** The words a server 403 carries; a view that shows the failed read shows them. */
 const ACCOUNTS_REFUSAL = 'operator accounts refused for this session'
@@ -4159,10 +4159,11 @@ describe('workspaces/runtime', () => {
     expect(configToggle.textContent).toContain('라우팅 · 레인 설정')
     expect(container.querySelector('[data-testid="lane-config-body"]')).toBeNull()
 
-    // Probes rows immediately show compact liveness badges + provider attention highlighting
-    expect(container.querySelector('[data-testid="probe-liveness-rt-refused"]')?.textContent).toBe('인증 거부')
-    expect(container.querySelector('[data-testid="probe-liveness-rt-limited"]')?.textContent).toBe('속도 제한')
-    expect(container.querySelector('[data-testid="probe-liveness-rt-paused"]')?.textContent).toBe('일시 중지')
+    // Probe rows show each runtime's held-back standing as the server gave it, and highlight its provider
+    const badgeOf = (id: string) => standingShortLabel(runtimes.find((rt) => rt.id === id)!.standing)
+    for (const id of ['rt-refused', 'rt-limited', 'rt-paused']) {
+      expect(container.querySelector(`[data-testid="probe-liveness-${id}"]`)?.textContent).toBe(badgeOf(id))
+    }
     expect(container.querySelector('[data-probe-runtime="rt-refused"]')?.getAttribute('data-provider-attention')).toBe('true')
     expect(container.querySelector('[data-probe-runtime="rt-limited"]')?.getAttribute('data-provider-attention')).toBe('true')
 
@@ -4171,9 +4172,9 @@ describe('workspaces/runtime', () => {
     await flushUi(15)
     expect(configToggle.getAttribute('aria-expanded')).toBe('true')
     const laneRow = container.querySelector('[data-lane-row="failover:primary"]')!
-    expect(laneRow.textContent).toContain('인증 거부')
-    expect(laneRow.textContent).toContain('속도 제한')
-    expect(laneRow.textContent).toContain('일시 중지')
+    for (const id of ['rt-refused', 'rt-limited', 'rt-paused']) {
+      expect(laneRow.textContent).toContain(badgeOf(id))
+    }
   })
   it('decodes OCaml tool_inventory + tool_usage.by_tool, handles is_warming, and formats ISO last_seen', () => {
     const warming = decodeToolsCatalogPayload({ is_warming: true, tool_inventory: { count: 0, tools: [] }, tool_usage: {} })

@@ -7,7 +7,8 @@ import { bumpSessionEpoch, authSession } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { LanesTab, routingTargetCandidates } from './lanes-tab'
-import { UNVERIFIED } from './runtime-standing.test-fixture'
+import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
+import { standingShortLabel } from './standing-view'
 
 afterEach(() => {
   cleanup()
@@ -134,7 +135,7 @@ describe('LanesTab routing target candidates', () => {
           runtimes: [
             { ...runtime('openai.gpt-4o', true), api_max_concurrent: 8 },
             runtime('anthropic.sonnet', false),
-            { ...runtime('openai.gpt-4o', false), id: 'coding', credential_refused_at: 123 },
+            { ...runtime('openai.gpt-4o', false), id: 'coding', credential_refused_at: 123, standing: standingOf('blocked_account', 'credential') },
           ],
           lanes: [
             { id: 'coding', declared: true, runtime_ids: ['anthropic.sonnet', 'openai.gpt-4o'] },
@@ -242,7 +243,7 @@ describe('LanesTab routing target candidates', () => {
     const media = view.getByLabelText('Vision Reader 오버라이드') as HTMLInputElement
     expect(media.getAttribute('list')).not.toBe(defaultRoute.getAttribute('list'))
     expect(optionValuesOf(container, media)).toEqual(['openai.gpt-4o', 'anthropic.sonnet', 'coding'])
-    expect(optionLabelsOf(container, media)).toContain('coding (인증 거부)')
+    expect(optionLabelsOf(container, media)).toContain(`coding (${standingShortLabel(standingOf('blocked_account', 'credential'))})`)
 
     const runtimeSelect = () =>
       view.getByLabelText('동시 실행 한도를 변경할 API 런타임') as HTMLSelectElement

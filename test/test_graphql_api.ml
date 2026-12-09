@@ -65,10 +65,12 @@ let read_schema_file () =
   | Some path -> read_raw path
   | None -> Alcotest.fail "schema.graphql not found in test working directory"
 
-let exec_ok ~config ?caller ?read_cache_stats ?allow_mutations ?variables_json
-    ?operation_name query =
+(* A case that tests who calls names its caller; the rest run as the
+   operator. *)
+let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
+    ?read_cache_stats ?allow_mutations ?variables_json ?operation_name query =
   let response =
-    Graphql_api.handle_query ~config ?caller ?read_cache_stats ?allow_mutations
+    Graphql_api.handle_query ~config ~caller ?read_cache_stats ?allow_mutations
       ?variables_json ?operation_name ~query ()
   in
   (match response.status with
@@ -652,7 +654,8 @@ let test_pre_execution_validation_and_mutation_gate () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let assert_bad_request label ?(allow_mutations = true) query =
     let resp =
-      Graphql_api.handle_query ~config ~allow_mutations ~query ()
+      Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ()) ~allow_mutations
+        ~query ()
     in
     match resp.status with
     | `Bad_request -> ()
@@ -682,7 +685,7 @@ let test_pre_execution_validation_and_mutation_gate () =
         | Ok () -> Alcotest.fail "expected deep query to be rejected"));
   (* POST JSON body with non-object variables is rejected with Bad_request. *)
   let bad_vars =
-    Graphql_api.handle_request ~config
+    Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
       {|{"query":"{ __typename }","variables":[1,2,3]}|}
   in
   Alcotest.(check bool)
@@ -4529,14 +4532,16 @@ let test_patchbay_rbac_and_get_mutation_rejection () =
     "read-only narrowed worker denied Mutation.deletePatch" true
     (List.length (gql_list (gql_member "errors" denied_write)) >= 1);
   let get_mut =
-    Graphql_api.handle_query ~config ~allow_mutations:false
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~allow_mutations:false
       ~query:{|mutation { savePatch(id: "x", toml: "") { __typename } }|} ()
   in
   Alcotest.(check bool)
     "GET rejects Mutation.savePatch with Bad_request" true
     (get_mut.status = `Bad_request);
   let unknown_mut =
-    Graphql_api.handle_query ~config ~allow_mutations:true
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~allow_mutations:true
       ~query:"mutation { bogusMutation { __typename } }" ()
   in
   Alcotest.(check bool)
@@ -4681,7 +4686,8 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
     "worker denied setKeeperGroup" true
     (List.length (gql_list (gql_member "errors" denied)) >= 1);
   let get_rej =
-    Graphql_api.handle_query ~config ~allow_mutations:false
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~allow_mutations:false
       ~query:
         {|mutation { setKeeperGroup(keeperName: "dev-one", groupId: "builders") { __typename } }|}
       ()

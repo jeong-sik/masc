@@ -12,6 +12,25 @@ open Alcotest
 module Obs = Masc.Otel_runtime_observables
 module Graphql_api = Masc.Graphql_api
 
+(* The operator caller {!Masc_test_deps.operator_caller} builds. This suite
+   does not link masc_test_deps, whose start publishes a test access. *)
+let operator_caller () : Masc.Auth_gate.authenticated =
+  let id label = function
+    | Ok id -> id
+    | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
+  in
+  { Masc.Auth_gate.principal =
+      Authz_types.Principal.Human
+        (id "user id" (Authz_types.User_id.of_string "test-operator"))
+  ; binding =
+      Masc.Auth_gate.Session
+        (id "session id" (Authz_types.Session_id.of_string "test-operator-session"))
+  ; pat_binding = Authz_types.Pat_binding.Not_pat
+  ; role = Masc_domain.Admin
+  ; narrowing = Auth.Unnarrowed
+  }
+;;
+
 let member key = function
   | `Assoc fields -> List.assoc_opt key fields
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
@@ -42,8 +61,8 @@ let runtime_observables_query =
 let fetch_runtime_observables ~root =
   let config = Masc.Workspace.default_config root in
   let resp =
-    Graphql_api.handle_query ~config ~allow_mutations:false
-      ~query:runtime_observables_query ()
+    Graphql_api.handle_query ~config ~caller:(operator_caller ())
+      ~allow_mutations:false ~query:runtime_observables_query ()
   in
   (match resp.status with
    | `OK -> ()

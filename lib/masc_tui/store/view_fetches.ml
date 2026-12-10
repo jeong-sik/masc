@@ -1176,7 +1176,7 @@ let fetches_for_workspace ~force (m : Model.t) =
           |> add_if (needs_fetch ~force m.knowledge.wiki_lint) Cmd.Get_wiki_lint
           |> add_if
                (needs_fetch ~force m.knowledge.wiki_log)
-               (Cmd.Get_wiki_log { limit = Some 30; page = None })
+               (Cmd.Get_wiki_log { limit = 30 })
           |> add_if needs_wiki_search
                (Cmd.Get_wiki_search { query = wiki_search_q; limit = Some 30 }))
           @ selected_wiki_page_reqs ~force m

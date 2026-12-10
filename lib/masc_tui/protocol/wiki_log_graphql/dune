@@ -1,0 +1,11 @@
+(rule
+ (targets wiki_log_graphql_t.ml wiki_log_graphql_t.mli)
+ (deps wiki_log_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets wiki_log_graphql_j.ml wiki_log_graphql_j.mli)
+ (deps wiki_log_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

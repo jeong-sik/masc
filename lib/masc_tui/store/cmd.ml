@@ -62,7 +62,7 @@ type get_request =
       sort : string option;
     }
   | Get_wiki_page of { page : string }
-  | Get_wiki_log of { limit : int option; page : string option }
+  | Get_wiki_log of { limit : int }
   | Get_wiki_search of { query : string; limit : int option }
   | Get_wiki_lint
   | Get_artifacts of { generation : int }
@@ -823,8 +823,7 @@ let get_request_path = function
   | Get_wiki_index { tag; source; sort } ->
       Wire_knowledge.wiki_index_path ?tag ?source ?sort ()
   | Get_wiki_page { page } -> Wire_knowledge.wiki_page_path ~page
-  | Get_wiki_log { limit; page } ->
-      Wire_knowledge.wiki_log_path ?limit ?page ()
+  | Get_wiki_log { limit } -> Wire_knowledge.wiki_log_path ~limit
   | Get_wiki_search { query; limit } ->
       Wire_knowledge.wiki_search_path ~query ?limit ()
   | Get_wiki_lint -> Wire_knowledge.wiki_lint_path

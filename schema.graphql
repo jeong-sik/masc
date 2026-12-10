@@ -2031,6 +2031,7 @@ type Query {
   tuiPreferences: TuiPreferences!
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
+  wikiLog(limit: Int): WikiLog!
   patchbay: PatchbaySnapshot!
   patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!
   patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
@@ -2688,6 +2689,24 @@ type VerificationToolObservation {
 type VerificationUnreadableRequest {
   path: String!
   detail: String!
+}
+
+type WikiLog {
+  totalLines: Int!
+  unknownAction: Int!
+  unreadableLine: Int!
+  limit: Int!
+  entries: [WikiLogEntry!]!
+}
+
+type WikiLogEntry {
+  idx: Int!
+  writtenAt: Float!
+  action: String!
+  revision: Int!
+  page: String!
+  author: String
+  note: String
 }
 
 type WorkspaceMemoryContext {

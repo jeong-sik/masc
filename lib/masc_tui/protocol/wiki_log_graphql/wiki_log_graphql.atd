@@ -1,0 +1,35 @@
+(* TUI read model for GraphQL [Query.wikiLog].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [wiki_log_graphql_query.ml] and [wiki_log_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~limit]. *)
+
+type entry = {
+  idx : int;
+  written_at <json name="writtenAt"> : float;
+  action : string;
+  revision : int;
+  page : string;
+  author : string nullable;
+  note : string nullable;
+}
+
+type wiki_log = {
+  total_lines <json name="totalLines"> : int;
+  unknown_action <json name="unknownAction"> : int;
+  unreadable_line <json name="unreadableLine"> : int;
+  limit : int;
+  entries : entry list;
+}
+
+type query_variables = {
+  limit : int;
+}
+
+type query_root = {
+  wiki_log <json name="wikiLog"> : wiki_log;
+}

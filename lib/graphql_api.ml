@@ -99,6 +99,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "keeperToolApprovalModes", Masc_domain.CanReadState)
   ; ("Query", "boardHearths", Masc_domain.CanReadState)
   ; ("Query", "asyncRequests", Masc_domain.CanAdmin)
+  ; ("Query", "wikiLog", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
@@ -10552,6 +10553,73 @@ let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
 
+(* ------------------------------------------------------------------------- *)
+(* Wiki log                                                                   *)
+(*                                                                           *)
+(* The newest lines of the wiki's log.md. The route [GET /api/v1/wiki/log]    *)
+(* reads the same Wiki_log_page, so the two answers cannot drift apart.      *)
+(* ------------------------------------------------------------------------- *)
+
+let wiki_log_entry_typ =
+  Schema.obj "WikiLogEntry"
+    ~fields:
+      [ Schema.field "idx"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_log_page.entry) -> e.idx)
+      ; Schema.field "writtenAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_log_page.entry) -> e.written_at)
+      ; Schema.field "action"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_log_page.entry) -> e.action)
+      ; Schema.field "revision"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_log_page.entry) -> e.revision)
+      ; Schema.field "page"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_log_page.entry) -> e.page)
+      ; Schema.field "author"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_log_page.entry) -> e.author)
+      ; Schema.field "note"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Wiki_log_page.entry) -> e.note)
+      ]
+
+let wiki_log_typ =
+  Schema.obj "WikiLog"
+    ~fields:
+      [ Schema.field "totalLines"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_log_page.t) -> l.total_lines)
+      ; Schema.field "unknownAction"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_log_page.t) -> l.unknown_action)
+      ; Schema.field "unreadableLine"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_log_page.t) -> l.unreadable_line)
+      ; Schema.field "limit"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_log_page.t) -> l.limit)
+      ; Schema.field "entries"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null wiki_log_entry_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Wiki_log_page.t) -> l.entries)
+      ]
+
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
     ~mutations:patchbay_mutation_fields
@@ -11401,6 +11469,17 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok _live -> Ok (Repository_pulls.current ()))
+    ; Schema.io_field "wikiLog"
+        ~typ:(Schema.non_null wiki_log_typ)
+        ~args:Arg.[ Arg.arg "limit" ~typ:Arg.int ]
+        ~resolve:(fun info () limit ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"wikiLog" with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (* Reads log.md from disk. *)
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  Wiki_log_page.read ?limit ~base_path ()))
     ]
     @ patchbay_query_fields)
 

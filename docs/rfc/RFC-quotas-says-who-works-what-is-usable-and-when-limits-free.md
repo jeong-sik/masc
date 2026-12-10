@@ -143,6 +143,11 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
 - Account 화면은 제공사 계정을 Quotas 에서 다루라고 안내만 한다(`dashboard/src/workspaces/account/index.ts:41-54`).
 - 화면을 모두 펼치면 블록 13개, 1만 px 이 훌쩍 넘는다. 런타임 표 하나가 런타임 전체를 한 줄씩 나열한다.
 
+### 1.8 Exact lane 이 보이지 않는다
+
+- 12-10 에 본 화면은 Keeper lane 만 셌다. Librarian·Verifier·큐레이터가 쓰는 Exact lane 은 resolved 문서의 `lanes` 에 없었다. 그 계정은 Librarian 이 계속 불러도 「lane에 안 넣은 계정」에 접혔다(D12).
+- 지금 도는 Exact lane run 은 지금 탭이 읽는 응답 어디에도 없었다. Librarian 이 도는 동안에도 화면에는 아무 줄이 없었다(D13).
+
 ## 2. 근거
 
 - 운영자는 6주 동안 같은 불만을 말했다. Working 표시와 실제 스트리밍이 다르다, 지난 실패와 지금 실패가 구분되지 않는다, 한도와 잔고가 선명하지 않다. 11-13 에는 「휴리스틱은 아니도록」이라고 정했다.
@@ -549,13 +554,13 @@ Exact lane run · 도는 것 r
   - 이것을 내보내는 일은 따로 정한다. §7 에는 아직 없다.
 - 읽기:
   - D12 는 lane 목록 하나를 위해 읽기를 둘 늘리지 않았다. D13 은 읽기를 하나 늘린다. 도는 run 은 지금 탭이 읽는 다른 응답 어디에도 없어서, 늘리지 않으면 보일 수 없다.
-  - 늘어난 읽기의 신선도와 실패 처리는 D11 을 그대로 따른다. 탭 머리의 읽은 시각에 run 목록도 들어간다. 다시 읽기에 실패하면 옛 줄을 두고 묶음 머리에 「읽기 실패 · 마지막 성공 HH:MM」과 이유를 적는다. 옛 줄이 없으면 「읽기 실패 ✕」와 이유를 적는다.
+  - 늘어난 읽기의 신선도와 실패 처리는 D11 을 그대로 따른다. 탭 머리의 읽은 시각에 run 목록도 들어간다. 다시 시도할 수 있는 실패면 옛 줄을 두고 묶음 머리에 「읽기 실패 · 마지막 성공 HH:MM」과 이유를 적는다. 옛 줄이 없거나, 다시 시도해도 같을 실패(decode 실패·400)면 옛 줄을 버리고 「읽기 실패 ✕」와 이유를 적는다(`use-running-lane-runs.ts` 의 `retainOnRetryableError`, `resource-cache.ts`).
   - 첫 읽기가 끝나기 전에는 「읽는 중」을 적는다. 도는 run 이 없으면 「도는 것 0」과 세지 않는 것 줄을 적는다. 0 과 읽지 못함을 섞지 않는다.
 - run 목록은 Admin 만 읽는다(`exact_lane_run_permission = CanAdmin`). Admin 이 아닌 세션에는 이 묶음을 그리지 않는다. 「확인된 계정 없음」 줄과 같은 규칙이다.
 - 다시 읽기:
   - 서버는 run 저장소가 바뀌면 `internal_agent_runs_changed` 를 방송한다(`server_runtime_bootstrap.ml`). 세 저장소 모두 run 을 등록할 때와 끝낼 때 알린다. 사건에는 저장소 이름(`exact_lane`·`verification`·`goal_verification`)만 있다.
   - 브라우저 스트림(`/api/v1/auth/events`)은 Workspace 사건을 이름 목록으로만 통과시킨다(`server_account_dashboard_bridge.ml` 의 `observer_event_visible_to`). A8b 전에는 이 이름이 목록에 없어서 대시보드가 이 사건을 받지 못했다.
-  - TUI 도 같은 스트림을 듣고 이 사건의 처리기(`update_sse.ml` 의 `apply_internal_agent_runs_changed`)를 갖고 있다. 같은 거름 때문에 그 처리기는 A8b 전까지 불린 적이 없다. A8b 뒤에는 Admin TUI 도 이 사건으로 run 목록과 검증 대기열을 다시 읽는다.
+  - TUI 도 같은 스트림을 듣고 이 사건의 처리기(`update_sse.ml` 의 `apply_internal_agent_runs_changed`)를 갖고 있다. 같은 거름 때문에 그 처리기는 A8b 전까지 불린 적이 없다. A8b 뒤에는 Admin TUI 도 이 사건으로 run 목록과 검증 대기열을 다시 읽는다. 세션 쿠키로 연 TUI 만 그렇다. TUI 는 로컬 세션 쿠키가 없으면 토큰(PAT)으로 연다(`cmd_executor.ml` 의 `load_disk_local_credential`). 거름의 `is_admin_session` 은 PAT 가 아닐 때만 참이라(`keeper_access.ml`), PAT 로 연 TUI 는 Admin 이어도 이 사건을 받지 못한다.
   - A8b(#58246)는 이 사건을 run 목록을 읽을 수 있는 세션(`CanAdmin`)에만 통과시킨다. 사건의 주제(`Workspace`)는 바꾸지 않는다.
   - 화면은 이 사건을 받으면 run 목록을 다시 읽는다. 사건이 몰리면 D2 의 턴 다시 읽기처럼 250ms 에 한 번으로 묶는다. 스트림이 다시 붙거나 다시 맞출 때도 다시 읽는다.
 

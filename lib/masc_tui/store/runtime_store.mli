@@ -763,9 +763,17 @@ val mark_runtime_standings_failed : string -> t -> t
 val standing_for :
   runtime_id:string -> t -> Wire_runtime_standing.t option
 
-val runtime_held_back : runtime_id:string -> t -> bool
-(** Whether the server's standing for [runtime_id] holds its calls back
-    (RFC D4). A runtime with no standing read yet is not held back. *)
+(** What the server's standing says about calling a runtime now (RFC D4). *)
+type runtime_readiness =
+  | Runtime_clear of Wire_runtime_standing.t
+      (** The standing holds nothing back. *)
+  | Runtime_held of Wire_runtime_standing.t
+      (** The standing holds the runtime's calls back. *)
+  | Runtime_standing_unread
+      (** No standing for this id: the standings read failed, or the runtime
+          was not in the last one read. Neither usable nor held back. *)
+
+val runtime_readiness : runtime_id:string -> t -> runtime_readiness
 
 val held_back_runtimes : t -> (string * Wire_runtime_standing.t) list
 (** The runtimes whose standing holds their calls back, by id. *)

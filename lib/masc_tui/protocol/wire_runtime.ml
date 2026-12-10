@@ -1926,8 +1926,9 @@ let decode_runtime_resolved json =
 
 (* Every runtime row carries the standing the server proved for it
    ([lib/runtime/runtime_standing.mli], RFC D4). A row without one, or with
-   one this client cannot read, fails the whole read: a runtime silently
-   dropped would draw as usable. *)
+   one this client cannot read, fails the standings read rather than being
+   dropped; the Runtime screen then draws the runtimes it has no standing for
+   as unread, never as usable. *)
 let decode_runtime_standing_row json =
   let* id = required_nonblank_string json "id" in
   let* raw = required_member json "standing" in

@@ -3028,7 +3028,22 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
   Alcotest.(check bool)
     "Reply_runtime_standings Error preserves prior degraded standings" true
     (Option.is_some
-       (Runtime_store.standing_for ~runtime_id:"rt-a" m_after_err.runtime))
+       (Runtime_store.standing_for ~runtime_id:"rt-a" m_after_err.runtime));
+  Alcotest.(check bool) "the runtime held before the failed read stays held"
+    true
+    (match
+       Runtime_store.runtime_readiness ~runtime_id:"rt-a" m_after_err.runtime
+     with
+    | Runtime_store.Runtime_held _ -> true
+    | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_standing_unread ->
+        false);
+  Alcotest.(check bool)
+    "a runtime with no standing read is unread, not usable" true
+    (match
+       Runtime_store.runtime_readiness ~runtime_id:"rt-b" m_after_err.runtime
+     with
+    | Runtime_store.Runtime_standing_unread -> true
+    | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_held _ -> false)
 
 let test_terminal_blur_and_popup_sidebar_scrim () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in

@@ -534,23 +534,41 @@ let group_held_back_by_provider ~runtimes ~runtimes_tbl
   in
   (!paused_runtimes_n, groups, List.rev !others_rev)
 
+(* A held-back runtime names its standing; one with no standing read says
+   so instead of falling through to the probe's "Ready". *)
 let standing_override_for ~now_unix ~lang ~(rt : Runtime_store.t) rid =
-  match Runtime_store.standing_for ~runtime_id:rid rt with
-  | Some st when Wire_runtime_standing.holds_calls_back st ->
+  match Runtime_store.runtime_readiness ~runtime_id:rid rt with
+  | Runtime_store.Runtime_held st ->
       let tone, glyph = Runtime_standing_view.tone st in
       Some (glyph, tone, Runtime_standing_view.runtime_label ~lang ~now_unix st, "")
-  | Some _ | None -> None
+  | Runtime_store.Runtime_standing_unread ->
+      Some
+        ( Glyph.Missing_unreported
+        , Theme.Status_historical
+        , Say.resolve lang
+            (Say.make ~ko:"상태 읽지 못함" ~en:"Standing unread")
+        , "" )
+  | Runtime_store.Runtime_clear _ -> None
 
-(* A probe counts as ready only when the server holds nothing back from its
-   runtime and the probe reached the provider. A spent window alone holds no
-   runtime back; the server's standing says when one is (RFC D4). *)
+let runtime_is_clear ~rt rid =
+  match Runtime_store.runtime_readiness ~runtime_id:rid rt with
+  | Runtime_store.Runtime_clear _ -> true
+  | Runtime_store.Runtime_held _ | Runtime_store.Runtime_standing_unread -> false
+
+(* A probe counts as ready only when the server's standing for its runtime
+   holds nothing back and the probe reached the provider. A spent window alone
+   holds no runtime back; the server's standing says when one is (RFC D4). A
+   runtime with no standing read is neither ready nor failed. *)
 let is_probe_effectively_ok ~rt (p : Wire_runtime.provider_probe_row) =
-  (not (Runtime_store.runtime_held_back ~runtime_id:p.runtime_id rt))
+  runtime_is_clear ~rt p.runtime_id
   &&
   match p.reachable with Some true -> true | Some false | None -> false
 
 let is_probe_effectively_failed ~rt (p : Wire_runtime.provider_probe_row) =
-  Runtime_store.runtime_held_back ~runtime_id:p.runtime_id rt
+  (match Runtime_store.runtime_readiness ~runtime_id:p.runtime_id rt with
+   | Runtime_store.Runtime_held _ -> true
+   | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_standing_unread ->
+       false)
   ||
   match p.reachable with Some false -> true | Some true | None -> false
 
@@ -725,7 +743,7 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
                   String.equal p.runtime_id r.id)
                 active_http_bad
             in
-            if Runtime_store.runtime_held_back ~runtime_id:r.id rt || http_bad then
+            if (not (runtime_is_clear ~rt r.id)) || http_bad then
               acc + 1
             else acc)
           0 runtimes
@@ -3674,7 +3692,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
         let reach_n =
           List.fold_left
             (fun acc rid ->
-              if Runtime_store.runtime_held_back ~runtime_id:rid rt then acc
+              if not (runtime_is_clear ~rt rid) then acc
               else
                 match Hashtbl.find_opt probe_tbl rid with
                 | Some { reachable = Some true; _ } -> acc + 1

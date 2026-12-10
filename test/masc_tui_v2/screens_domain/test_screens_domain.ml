@@ -3155,7 +3155,9 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
       skipped_count = 0;
       providers =
         [
-          (* Probe says reachable=true 297ms, BUT account has Exhausted_zero ($0 소진)! *)
+          (* The probe reached it in 297ms while its account reports
+             Exhausted_zero. Only the server's standing holds a runtime back
+             (RFC quotas D4); this fixture sends none, so the row is unread. *)
           {
             runtime_id = "slot-ollama";
             transport = `Http;

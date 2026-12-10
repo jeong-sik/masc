@@ -3763,10 +3763,18 @@ let mark_runtime_standings_failed reason t =
 let standing_for ~runtime_id t =
   String_map.find_opt runtime_id t.runtime_standings
 
-let runtime_held_back ~runtime_id t =
+type runtime_readiness =
+  | Runtime_clear of Wire_runtime_standing.t
+  | Runtime_held of Wire_runtime_standing.t
+  | Runtime_standing_unread
+
+let runtime_readiness ~runtime_id t =
   match standing_for ~runtime_id t with
-  | Some standing -> Wire_runtime_standing.holds_calls_back standing
-  | None -> false
+  | Some standing ->
+      if Wire_runtime_standing.holds_calls_back standing then
+        Runtime_held standing
+      else Runtime_clear standing
+  | None -> Runtime_standing_unread
 
 let held_back_runtimes t =
   String_map.fold

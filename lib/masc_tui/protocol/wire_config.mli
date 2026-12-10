@@ -13,6 +13,7 @@ type config_target =
   | Target_keeper_create
 
 val tui_preferences_path : string
+val tui_preferences_read_path : string
 val config_schema_path : config_target -> string
 val config_patch_path : string
 

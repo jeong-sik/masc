@@ -1,0 +1,22 @@
+(* TUI read model for GraphQL [Query.tuiPreferences].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [tui_preferences_graphql_query.ml] and
+   [tui_preferences_graphql_query.mli]. *)
+
+type tui_preferences = {
+  theme : string nullable;
+  language : string nullable;
+  board_sort <json name="boardSort"> : string nullable;
+  reduce_motion <json name="reduceMotion"> : bool nullable;
+  hints_visible <json name="hintsVisible"> : bool nullable;
+  coalesce_queued_input <json name="coalesceQueuedInput"> : bool nullable;
+  send_on_stop <json name="sendOnStop"> : bool nullable;
+  audio_input_device <json name="audioInputDevice"> : string nullable;
+  pele_timeout_s <json name="peleTimeoutS"> : float nullable;
+}
+
+type query_root = {
+  tui_preferences <json name="tuiPreferences"> : tui_preferences;
+}

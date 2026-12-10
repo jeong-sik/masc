@@ -1432,7 +1432,20 @@ let test_visibility_enter_refresh_and_resize () =
     | Knowledge_store.Diagram_render_failed _ -> true
     | Knowledge_store.(Diagram_rendering _ | Diagram_rendered _) -> false);
   let preferences =
-    match Wire_config.decode_tui_preferences (`Assoc [ "pele_timeout_s", `Float 17.5 ]) with
+    match
+      Wire_config.decode_tui_preferences
+        (`Assoc
+          [ ( "data",
+              `Assoc
+                [ ( "tuiPreferences",
+                    `Assoc
+                      [ ("theme", `Null); ("language", `Null);
+                        ("boardSort", `Null); ("reduceMotion", `Null);
+                        ("hintsVisible", `Null);
+                        ("coalesceQueuedInput", `Null);
+                        ("sendOnStop", `Null); ("audioInputDevice", `Null);
+                        ("peleTimeoutS", `Float 17.5) ] ) ] ) ])
+    with
     | Ok preferences -> preferences
     | Error detail -> fail detail
   in

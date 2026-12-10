@@ -585,6 +585,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("verificationTlcResults", "{ verificationTlcResults { generatedAt } }")
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
+    ; ("tuiPreferences", "{ tuiPreferences { theme } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
@@ -665,6 +666,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "harnessHealth"
     ; "tasks"
     ; "repositoryPulls"
+    ; "tuiPreferences"
     ; "node"
     ];
   List.iter
@@ -1970,7 +1972,8 @@ let test_runtime_defaults_query () =
       Alcotest.(check bool)
         ("player denied on Query." ^ label)
         true (List.length errs >= 1))
-    [ ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
+    [ ("tuiPreferences", "{ tuiPreferences { theme } }")
+    ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")

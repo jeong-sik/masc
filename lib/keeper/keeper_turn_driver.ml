@@ -1489,22 +1489,7 @@ let attempt_runtime_candidates
        if not request_retry_admitted
        then lane_terminal (this_candidate error)
        else if not effect_retry_admitted
-       then (
-         (* A fence on an unobserved effect forbids handing the input to
-            another candidate, but not resuming this chat operation from
-            its checkpoint: the saved tool results are not run again, and
-            only the step that failed is asked again. A stalled stream
-            whose attempt had already shown text to the user reaches this
-            branch with a route that passes with time, so without this
-            call the operation ended where the unfenced branches resume.
-            [Effect_attempted] stays terminal: a tool handler was entered
-            and its result may not be saved. *)
-         (match effect_disposition with
-          | Keeper_provider_attempt_effect.Observation_unavailable ->
-            defer_to_the_failed_path ()
-          | Keeper_provider_attempt_effect.No_effect_observed
-          | Keeper_provider_attempt_effect.Effect_attempted -> ());
-         lane_terminal (this_candidate terminal_error))
+       then lane_terminal (this_candidate terminal_error)
        else if retry_admitted && error_is_retryable
        then (
          match callable_rest, waiting_rest with

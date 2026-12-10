@@ -4103,59 +4103,6 @@ let test_attempt_loop_fails_closed_without_effect_observation () =
     "observation unavailable"
     Masc.Keeper_provider_attempt_effect.Observation_unavailable
 
-(* An unobserved effect fences the hand-over to another candidate. A chat
-   operation with saved tool results still resumes on the candidate it failed
-   on when the failure passes with time, as it does without a fence. An
-   attempted effect stays terminal: the handler's result may not be saved. *)
-let check_fence_resumes_on_the_failed_path label effect_disposition ~resumed =
-  let deferred = ref [] in
-  let result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
-      ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
-      ~tool_results_saved:(fun () -> true)
-      ~retry_deferral:(collecting_deferral resume_chat_operation deferred)
-      ~runtime_id:"primary.test_model"
-      ~runtime_id_of:Fun.id
-      ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-      ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
-        ( Error (retryable_network_error "stream stalled after text was shown")
-        , None
-        , effect_disposition
-        , Masc.Keeper_attempt_dispatch.Dispatched ))
-      [ "primary.test_model" ]
-  in
-  (match result with
-   | Error error ->
-     (match Driver.classify_masc_internal_error error with
-      | Some (Driver.Provider_attempt_effect_fenced _) -> ()
-      | Some _ | None ->
-        Alcotest.failf "%s lost the typed effect fence" label)
-   | Ok _ -> Alcotest.failf "%s unexpectedly succeeded" label);
-  match resumed, !deferred with
-  | true, [ hint ] ->
-    Alcotest.(check string)
-      (label ^ " resumes on the candidate it failed on")
-      "primary.test_model"
-      hint.Driver.next_runtime_id
-  | false, [] -> ()
-  | true, hints ->
-    Alcotest.failf "%s deferred %d times, expected once" label (List.length hints)
-  | false, hints ->
-    Alcotest.failf "%s deferred %d times, expected none" label (List.length hints)
-
-let test_fence_on_unobserved_effect_resumes_the_chat_operation () =
-  check_fence_resumes_on_the_failed_path
-    "observation unavailable"
-    Masc.Keeper_provider_attempt_effect.Observation_unavailable
-    ~resumed:true
-
-let test_fence_on_attempted_effect_does_not_resume () =
-  check_fence_resumes_on_the_failed_path
-    "effect attempted"
-    Masc.Keeper_provider_attempt_effect.Effect_attempted
-    ~resumed:false
-
 let test_no_effect_observed_and_account_busy_rotate_to_backup () =
   (* Observed stream drop with zero tool calls ([No_effect_observed]) and
      non-blocking seat contention ([Account_busy]) both rotate cleanly to
@@ -9896,14 +9843,6 @@ let () =
             "missing effect observation fails closed"
             `Quick
             test_attempt_loop_fails_closed_without_effect_observation;
-          Alcotest.test_case
-            "fence on an unobserved effect resumes the chat operation"
-            `Quick
-            test_fence_on_unobserved_effect_resumes_the_chat_operation;
-          Alcotest.test_case
-            "fence on an attempted effect does not resume"
-            `Quick
-            test_fence_on_attempted_effect_does_not_resume;
           Alcotest.test_case
             "No_effect_observed and Account_busy rotate cleanly to backup"
             `Quick

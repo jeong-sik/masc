@@ -849,10 +849,7 @@ module For_testing : sig
       tool results; without it the walk reads [false]. A [retry_deferral] with
       [Resume_operation_checkpoint] defers a candidate to itself only when no
       [Untried] candidate is left to defer to, it reads [true], and the
-      failure's route passes with time. An attempt fenced with
-      [Observation_unavailable] defers to itself on the same terms, even
-      with candidates left: the fence stops the hand-over, not the resume.
-      [member_of] says what each candidate
+      failure's route passes with time. [member_of] says what each candidate
       is to the chain of the hint the walk resumes; without it every
       candidate is [Untried], as in a walk that resumes no hint. A walk that
       stops before its last candidate defers the [Untried] candidates it did

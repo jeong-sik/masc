@@ -201,6 +201,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiPreferencesQuery",
         description="tuiPreferences",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/workspace_memory_ledger_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/workspace_memory_ledger_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/workspace_memory_ledger_graphql_query.ml",
+        operation_name="TuiWorkspaceMemoryLedgerQuery",
+        description="workspaceMemoryLedger",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

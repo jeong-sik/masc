@@ -1926,6 +1926,7 @@ type Query {
   runtimeObservables: RuntimeObservablesSnapshot!
   repositories: [Repository!]!
   mcpClients: McpClientsSnapshot!
+  workspaceMemoryLedger: WorkspaceMemoryLedger!
   keeperToolApprovals: [KeeperToolApproval!]!
   keeperLateApprovalAttempts: KeeperLateApprovalResult!
   prompts: PromptCatalog!
@@ -2607,4 +2608,45 @@ type VerificationToolObservation {
 type VerificationUnreadableRequest {
   path: String!
   detail: String!
+}
+
+type WorkspaceMemoryLedger {
+  status: WorkspaceMemoryLedgerStatus!
+  ledgerSha256: String
+  claims: [WorkspaceMemoryLedgerEntry!]!
+  conflicts: [WorkspaceMemoryLedgerEntry!]!
+  facts: [WorkspaceMemoryLedgerFact!]!
+}
+
+type WorkspaceMemoryLedgerDisposition {
+  kind: WorkspaceMemoryLedgerDispositionKind!
+  detail: String!
+}
+
+enum WorkspaceMemoryLedgerDispositionKind {
+  CLAIM
+  CONFLICT
+  EXCLUDED
+}
+
+type WorkspaceMemoryLedgerEntry {
+  id: String!
+  text: String!
+}
+
+type WorkspaceMemoryLedgerFact {
+  disposition: WorkspaceMemoryLedgerDisposition!
+  currentClaim: String
+  sourceState: WorkspaceMemoryLedgerSourceState!
+}
+
+enum WorkspaceMemoryLedgerSourceState {
+  PRESENT
+  ABSENT
+  UNAVAILABLE
+}
+
+enum WorkspaceMemoryLedgerStatus {
+  MISSING
+  AVAILABLE
 }

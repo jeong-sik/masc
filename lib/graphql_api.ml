@@ -66,6 +66,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "runtimeObservables", Masc_domain.CanReadState)
   ; ("Query", "mcpClients", Masc_domain.CanReadState)
   ; ("Query", "repositories", Masc_domain.CanReadState)
+  ; ("Query", "workspaceMemoryLedger", Masc_domain.CanReadState)
   ; ("Query", "cacheStats", Masc_domain.CanReadState)
   ; ("Query", "runtimeDefaults", Masc_domain.CanReadState)
   ; ("Query", "presets", Masc_domain.CanReadState)
@@ -9188,6 +9189,157 @@ let load_harness_health_snapshot ?since ?until ~base_path () :
     hhs_recent_verdicts_unreadable_count = recent_window.unreadable_rows;
   }
 
+(* The shared World Memory ledger the Curator writes. A missing ledger is a
+   status, not an error; a corrupt one fails the read. Claims and conflicts are
+   both an id with a text, so they share one row type. *)
+type workspace_memory_ledger_status_word =
+  | Ledger_status_missing
+  | Ledger_status_available
+
+let workspace_memory_ledger_status_word = function
+  | Workspace_memory_ledger_view.Ledger_missing -> Ledger_status_missing
+  | Workspace_memory_ledger_view.Ledger_available _ -> Ledger_status_available
+
+let workspace_memory_ledger_status_typ =
+  Schema.enum "WorkspaceMemoryLedgerStatus"
+    ~values:
+      [ Schema.enum_value "MISSING" ~value:Ledger_status_missing
+      ; Schema.enum_value "AVAILABLE" ~value:Ledger_status_available
+      ]
+
+let workspace_memory_ledger_source_state_typ =
+  Schema.enum "WorkspaceMemoryLedgerSourceState"
+    ~values:
+      [ Schema.enum_value "PRESENT"
+          ~value:Workspace_memory_ledger_view.Source_present
+      ; Schema.enum_value "ABSENT"
+          ~value:Workspace_memory_ledger_view.Source_absent
+      ; Schema.enum_value "UNAVAILABLE"
+          ~value:Workspace_memory_ledger_view.Source_unavailable
+      ]
+
+type workspace_memory_ledger_disposition_word =
+  | Ledger_disposition_claim
+  | Ledger_disposition_conflict
+  | Ledger_disposition_excluded
+
+let workspace_memory_ledger_disposition_word = function
+  | Workspace_memory_ledger.Claim_member _ -> Ledger_disposition_claim
+  | Workspace_memory_ledger.Conflict_member _ -> Ledger_disposition_conflict
+  | Workspace_memory_ledger.Excluded _ -> Ledger_disposition_excluded
+
+let workspace_memory_ledger_disposition_kind_typ =
+  Schema.enum "WorkspaceMemoryLedgerDispositionKind"
+    ~values:
+      [ Schema.enum_value "CLAIM" ~value:Ledger_disposition_claim
+      ; Schema.enum_value "CONFLICT" ~value:Ledger_disposition_conflict
+      ; Schema.enum_value "EXCLUDED" ~value:Ledger_disposition_excluded
+      ]
+
+let workspace_memory_ledger_entry_typ =
+  Schema.obj "WorkspaceMemoryLedgerEntry"
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~doc:"The claim id or the conflict id."
+          ~resolve:(fun _ ((id, _) : string * string) -> id)
+      ; Schema.field "text"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~doc:"The claim, or the conflict description."
+          ~resolve:(fun _ ((_, text) : string * string) -> text)
+      ]
+
+let workspace_memory_ledger_disposition_typ =
+  Schema.obj "WorkspaceMemoryLedgerDisposition"
+    ~fields:
+      [ Schema.field "kind"
+          ~typ:(Schema.non_null workspace_memory_ledger_disposition_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : Workspace_memory_ledger.disposition) ->
+            workspace_memory_ledger_disposition_word d)
+      ; Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~doc:
+            "The claim id, the conflict id, or the Curator's reason for \
+             leaving the fact out, by kind."
+          ~resolve:(fun _ (d : Workspace_memory_ledger.disposition) ->
+            match d with
+            | Workspace_memory_ledger.Claim_member id -> id
+            | Workspace_memory_ledger.Conflict_member id -> id
+            | Workspace_memory_ledger.Excluded reason -> reason)
+      ]
+
+let workspace_memory_ledger_fact_typ =
+  Schema.obj "WorkspaceMemoryLedgerFact"
+    ~fields:
+      [ Schema.field "disposition"
+          ~typ:(Schema.non_null workspace_memory_ledger_disposition_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Workspace_memory_ledger_view.fact_row) ->
+            f.disposition)
+      ; Schema.field "currentClaim"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~doc:"The claim the fact's Keeper store holds now, when it holds one."
+          ~resolve:(fun _ (f : Workspace_memory_ledger_view.fact_row) ->
+            f.current_claim)
+      ; Schema.field "sourceState"
+          ~typ:(Schema.non_null workspace_memory_ledger_source_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Workspace_memory_ledger_view.fact_row) ->
+            f.source_state)
+      ]
+
+let workspace_memory_ledger_typ =
+  Schema.obj "WorkspaceMemoryLedger"
+    ~fields:
+      [ Schema.field "status"
+          ~typ:(Schema.non_null workspace_memory_ledger_status_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Workspace_memory_ledger_view.view) ->
+            workspace_memory_ledger_status_word v)
+      ; Schema.field "ledgerSha256"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Workspace_memory_ledger_view.view) ->
+            match v with
+            | Workspace_memory_ledger_view.Ledger_missing -> None
+            | Workspace_memory_ledger_view.Ledger_available { ledger_sha256; _ }
+              -> Some ledger_sha256)
+      ; Schema.field "claims"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null workspace_memory_ledger_entry_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Workspace_memory_ledger_view.view) ->
+            match v with
+            | Workspace_memory_ledger_view.Ledger_missing -> []
+            | Workspace_memory_ledger_view.Ledger_available { ledger; _ } ->
+                Workspace_memory_ledger.claims ledger)
+      ; Schema.field "conflicts"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null workspace_memory_ledger_entry_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Workspace_memory_ledger_view.view) ->
+            match v with
+            | Workspace_memory_ledger_view.Ledger_missing -> []
+            | Workspace_memory_ledger_view.Ledger_available { ledger; _ } ->
+                Workspace_memory_ledger.conflicts ledger)
+      ; Schema.field "facts"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null workspace_memory_ledger_fact_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : Workspace_memory_ledger_view.view) ->
+            match v with
+            | Workspace_memory_ledger_view.Ledger_missing -> []
+            | Workspace_memory_ledger_view.Ledger_available { facts; _ } -> facts)
+      ]
+
 let harness_rail_status_typ =
   Schema.enum "HarnessRailStatus"
     ~values:
@@ -10226,6 +10378,19 @@ let schema : ctx Schema.schema =
                        mcp_clients = sorted;
                        mcp_read_failures = read_failures;
                      })))
+    ; Schema.io_field "workspaceMemoryLedger"
+        ~typ:(Schema.non_null workspace_memory_ledger_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"workspaceMemoryLedger"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (* Reads the ledger file and every Keeper memory store. *)
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  Workspace_memory_ledger_view.observe ~base_path))
     ; Schema.io_field "keeperToolApprovals"
         ~typ:
           (Schema.non_null

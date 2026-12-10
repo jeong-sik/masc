@@ -1,0 +1,51 @@
+(* TUI read model for GraphQL [Query.workspaceMemoryLedger].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [workspace_memory_ledger_graphql_query.ml] and
+   [workspace_memory_ledger_graphql_query.mli]. *)
+
+type ledger_status = [
+  | MISSING <json name="MISSING">
+  | AVAILABLE <json name="AVAILABLE">
+] <ocaml repr="classic">
+
+type source_state = [
+  | PRESENT <json name="PRESENT">
+  | ABSENT <json name="ABSENT">
+  | UNAVAILABLE <json name="UNAVAILABLE">
+] <ocaml repr="classic">
+
+type disposition_kind = [
+  | CLAIM <json name="CLAIM">
+  | CONFLICT <json name="CONFLICT">
+  | EXCLUDED <json name="EXCLUDED">
+] <ocaml repr="classic">
+
+type entry = {
+  id : string;
+  text : string;
+}
+
+type disposition = {
+  kind : disposition_kind;
+  detail : string;
+}
+
+type fact = {
+  disposition : disposition;
+  current_claim <json name="currentClaim"> : string nullable;
+  source_state <json name="sourceState"> : source_state;
+}
+
+type workspace_memory_ledger = {
+  status : ledger_status;
+  ledger_sha256 <json name="ledgerSha256"> : string nullable;
+  claims : entry list;
+  conflicts : entry list;
+  facts : fact list;
+}
+
+type query_root = {
+  workspace_memory_ledger <json name="workspaceMemoryLedger"> : workspace_memory_ledger;
+}

@@ -50,7 +50,7 @@ export interface KeeperStatusReading {
 const PHASES = ['offline', 'running', 'draining', 'paused', 'stopped', 'crashed', 'restarting'] as const
 type Phase = (typeof PHASES)[number]
 
-const HEALTHS = ['healthy', 'idle', 'failing', 'offline'] as const
+const HEALTHS = ['healthy', 'idle', 'failing', 'offline', 'unknown'] as const
 type Health = (typeof HEALTHS)[number]
 
 const DISPOSITIONS = [
@@ -111,6 +111,16 @@ function restartStep(button: KeeperRestartButton): string | null {
   }
 }
 
+// A Keeper that has never run is switched on, not back on.
+function firstBootStep(button: KeeperRestartButton): string | null {
+  switch (button) {
+    case 'boot': return 'Boot를 눌러 켜 주세요.'
+    case 'resume':
+    case 'none':
+      return restartStep(button)
+  }
+}
+
 function requirementStep(requirement: KeeperPreparationRequirement): string {
   switch (requirement) {
     case 'declaration_invalid': return '설정 선언을 고쳐 주세요.'
@@ -122,7 +132,7 @@ function requirementStep(requirement: KeeperPreparationRequirement): string {
 function notStarted(declaration: KeeperDeclaration, button: KeeperRestartButton): KeeperStatusSentence {
   const blocking = REQUIREMENT_ORDER.find((requirement) => declaration.requirements.includes(requirement))
   return blocking === undefined
-    ? sentence('warn', '설정에만 있고 아직 한 번도 켜지 않았어요.', restartStep(button))
+    ? sentence('warn', '설정에만 있고 아직 한 번도 켜지 않았어요.', firstBootStep(button))
     : sentence('warn', '설정에만 있고 아직 켤 준비가 안 됐어요.', requirementStep(blocking))
 }
 
@@ -204,6 +214,8 @@ function running(reading: KeeperStatusReading): KeeperStatusSentence {
   switch (health) {
     // A running phase never reads offline on the server; the two reads disagree.
     case 'offline': return sentence('unknown', STATE_UNREAD_SAYS)
+    // The server could not read the Keeper's health itself (KH_unknown).
+    case 'unknown': return sentence('unknown', '서버도 지금 상태를 알지 못해요.')
     case 'healthy':
     case 'idle':
       return ready(reading, health)

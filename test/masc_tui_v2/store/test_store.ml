@@ -11496,10 +11496,10 @@ let test_context_tab_reads_turn_records_and_costs () =
     (Some "alpha") (Model.target_keeper m1);
   let turn_records = Cmd.Get_keeper_turn_records { keeper = "alpha"; limit = 60 } in
   Alcotest.(check string) "the request asks the server for 60 turns"
-    "/api/v1/keepers/alpha/turn-records?limit=60"
+    (Keeper_turn_records_graphql_query.get_path ~keeper:"alpha" ~limit:60)
     (Cmd.get_request_path turn_records);
   Alcotest.(check string) "a limit above the server's 500 is clamped"
-    "/api/v1/keepers/alpha/turn-records?limit=500"
+    (Keeper_turn_records_graphql_query.get_path ~keeper:"alpha" ~limit:500)
     (Cmd.get_request_path
        (Cmd.Get_keeper_turn_records { keeper = "alpha"; limit = 900 }));
   let m_queue, queue_cmds =

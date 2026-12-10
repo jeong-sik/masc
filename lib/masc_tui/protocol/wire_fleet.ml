@@ -1975,57 +1975,60 @@ type keeper_turn_records = {
 let keeper_turn_records_max_limit = 500
 
 let keeper_turn_records_path ~keeper ~limit =
-  Printf.sprintf "/api/v1/keepers/%s/turn-records?limit=%d"
-    (percent_encode keeper)
-    (max 1 (min keeper_turn_records_max_limit limit))
+  Keeper_turn_records_graphql_query.get_path ~keeper:(String.trim keeper)
+    ~limit:(max 1 (min keeper_turn_records_max_limit limit))
 
-let turn_usage_scope_of_string = function
-  | "per_request" -> Some Usage_per_request
-  | "turn_total" -> Some Usage_turn_total
-  | "conversation_cumulative" -> Some Usage_conversation_cumulative
-  | "unavailable" -> Some Usage_scope_unavailable
-  | _ -> None
+let turn_usage_scope_of_wire : Keeper_turn_records_graphql_t.usage_scope -> turn_usage_scope =
+  function
+  | Per_request -> Usage_per_request
+  | Turn_total -> Usage_turn_total
+  | Conversation_cumulative -> Usage_conversation_cumulative
+  | Unavailable -> Usage_scope_unavailable
 
-let turn_input_provenance_of_string = function
-  | "measured_request" -> Some Input_measured_request
-  | "context_estimate" -> Some Input_context_estimate
-  | "agent_held_context" -> Some Input_agent_held_context
-  | _ -> None
+let turn_input_provenance_of_wire :
+    Keeper_turn_records_graphql_t.input_provenance -> turn_input_provenance =
+  function
+  | Measured_request -> Input_measured_request
+  | Context_estimate -> Input_context_estimate
+  | Agent_held_context -> Input_agent_held_context
 
-(* One [entries] item is [{record: Turn_record.to_json, diff_vs_prev}]. Only
-   the fields the context-fill rule reads are decoded. *)
-let decode_turn_record_row json =
-  let* record = required_object_field json "record" in
-  let* absolute_turn = required_int_field record "absolute_turn" in
-  let* input_tokens = optional_int_field record "input_tokens" in
-  let* usage_scope =
-    decode_enum ~field:"usage_scope" turn_usage_scope_of_string record
-  in
-  let* input_provenance =
-    decode_optional_enum ~field:"input_provenance"
-      turn_input_provenance_of_string record
-  in
-  let* context_window = optional_int_field record "context_window" in
-  let* provider_context_window =
-    optional_int_field record "provider_context_window"
-  in
-  Ok
-    {
-      absolute_turn;
-      input_tokens;
-      usage_scope;
-      input_provenance;
-      context_window;
-      provider_context_window;
-    }
+(* Only the fields the context-fill rule reads are selected. *)
+let decode_turn_record_row (row : Keeper_turn_records_graphql_t.row) =
+  {
+    absolute_turn = row.absolute_turn;
+    input_tokens = row.input_tokens;
+    usage_scope = turn_usage_scope_of_wire row.usage_scope;
+    input_provenance = Option.map turn_input_provenance_of_wire row.input_provenance;
+    context_window = row.context_window;
+    provider_context_window = row.provider_context_window;
+  }
 
 let decode_keeper_turn_records json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* keeper = required_nonblank_string body "keeper" in
-  let* skipped_rows = required_nonnegative_int_field body "skipped_rows" in
-  let* entries = required_list_field body "entries" in
-  let* rows = decode_list "entries" decode_turn_record_row entries in
-  Ok { keeper; skipped_rows; rows }
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_turn_records_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_turn_records_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeper turn records GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeper turn records GraphQL JSON error: " ^ msg)
+  in
+  let records = root.keeper_turn_records in
+  let* keeper =
+    if String.equal (String.trim records.keeper) "" then
+      Error "keeperTurnRecords keeper must not be blank"
+    else Ok records.keeper
+  in
+  let* skipped_rows =
+    if records.skipped_rows < 0 then
+      Error "keeperTurnRecords skippedRows must not be negative"
+    else Ok records.skipped_rows
+  in
+  Ok { keeper; skipped_rows; rows = List.map decode_turn_record_row records.rows }
 
 (* The same rule Keeper_context_observation_projection applies to the newest
    record: a fill is measured only for per-request usage whose input is a

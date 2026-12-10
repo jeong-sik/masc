@@ -570,7 +570,7 @@ val decode_named_roster_row :
 (** The requested row and the workspace-wide Candle observation on the same
     response. A missing Candle projection conveys no Gate balance access. *)
 
-(** {1 Keeper Turn Records ([GET /api/v1/keepers/:name/turn-records])} *)
+(** {1 Keeper Turn Records ([Query.keeperTurnRecords])} *)
 
 type turn_usage_scope =
   | Usage_per_request
@@ -599,7 +599,8 @@ type keeper_turn_records = {
 }
 
 val keeper_turn_records_path : keeper:string -> limit:int -> string
-(** [limit] is clamped to the server's [1..500]. *)
+(** [GET /graphql] with the generated query. The Keeper name is trimmed and
+    [limit] is clamped to the server's [1..500]. *)
 
 val decode_keeper_turn_records :
   Yojson.Safe.t -> (keeper_turn_records, string) result

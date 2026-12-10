@@ -1,3 +1,5 @@
+let default_limit = 50
+
 let read ~store ~limit =
   Result.map
     (fun rows ->

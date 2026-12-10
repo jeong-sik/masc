@@ -71,6 +71,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "keeperBoardAttention", Masc_domain.CanReadState)
   ; ("Query", "keeperWaitingInventory", Masc_domain.CanReadState)
   ; ("Query", "keeperToolStats", Masc_domain.CanReadState)
+  ; ("Query", "keeperTurnRecords", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
@@ -6670,7 +6671,8 @@ let keeper_board_attention_typ =
 (* A read of one Keeper's records. The caller's private-read right for that
    Keeper is judged before the name is looked at, and a context that supplies
    no judge fails the read instead of listing a Keeper nobody could judge. *)
-let read_readable_keeper ~name (live : live_ctx) keeper read =
+let read_readable_keeper ?(submit = Domain_pool_ref.submit_io_or_inline) ~name
+    (live : live_ctx) keeper read =
   match live.reads_keeper with
   | None -> Error "Keeper read judge is not configured"
   | Some reads_keeper ->
@@ -6678,7 +6680,7 @@ let read_readable_keeper ~name (live : live_ctx) keeper read =
         Error "caller is not authorized for this Keeper"
       else if not (Keeper_config.validate_name keeper) then
         Error (Keeper_config.invalid_name_error keeper)
-      else Ok (Domain_pool_ref.submit_io_or_inline ~name read)
+      else Ok (submit ~name read)
 
 (* One Keeper's waiting inventory: the rows the Keeper waits on beside the
    rows no Keeper owns. [source] and [wakeProducer] carry the names the
@@ -6866,6 +6868,87 @@ let keeper_tool_stats_typ =
                (Schema.list (Schema.non_null keeper_tool_hourly_bucket_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (s : Keeper_tool_stats.t) -> s.timeline)
+      ]
+
+(* The recent turn records of one Keeper, as far as the fleet screen needs
+   them to show how full the context is. *)
+type keeper_turn_records =
+  { keeper : string
+  ; skipped_rows : int
+  ; records : Turn_record.t list
+  }
+
+let runtime_usage_scope_name = function
+  | Runtime_usage_scope.Per_request -> "PER_REQUEST"
+  | Runtime_usage_scope.Turn_total -> "TURN_TOTAL"
+  | Runtime_usage_scope.Conversation_cumulative -> "CONVERSATION_CUMULATIVE"
+  | Runtime_usage_scope.Usage_scope_unavailable -> "UNAVAILABLE"
+
+let turn_usage_scope_typ =
+  Schema.enum "TurnUsageScope"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_usage_scope_name v) ~value:v)
+         Runtime_usage_scope.all)
+
+let turn_input_provenance_name = function
+  | Turn_input_provenance.Measured_request -> "MEASURED_REQUEST"
+  | Turn_input_provenance.Context_estimate -> "CONTEXT_ESTIMATE"
+  | Turn_input_provenance.Agent_held_context -> "AGENT_HELD_CONTEXT"
+
+let turn_input_provenance_typ =
+  Schema.enum "TurnInputProvenance"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (turn_input_provenance_name v) ~value:v)
+         Turn_input_provenance.all)
+
+let keeper_turn_record_row_typ =
+  Schema.obj "KeeperTurnRecordRow"
+    ~fields:
+      [ Schema.field "absoluteTurn"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Turn_record.t) -> r.absolute_turn)
+      ; Schema.field "inputTokens"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Turn_record.t) -> r.usage.input_tokens)
+      ; Schema.field "usageScope"
+          ~typ:(Schema.non_null turn_usage_scope_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Turn_record.t) -> r.usage.scope)
+      ; Schema.field "inputProvenance"
+          ~typ:turn_input_provenance_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Turn_record.t) -> r.usage.input_provenance)
+      ; Schema.field "contextWindow"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Turn_record.t) -> r.context_window)
+      ; Schema.field "providerContextWindow"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Turn_record.t) -> r.provider_context_window)
+      ]
+
+let keeper_turn_records_typ =
+  Schema.obj "KeeperTurnRecords"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : keeper_turn_records) -> t.keeper)
+      ; Schema.field "skippedRows"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : keeper_turn_records) -> t.skipped_rows)
+      ; Schema.field "rows"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_turn_record_row_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : keeper_turn_records) -> t.records)
       ]
 
 let runtime_defaults_snapshot_typ =
@@ -8554,6 +8637,36 @@ let schema : ctx Schema.schema =
                          (Option.value
                             ~default:Keeper_tool_stats.default_window_hours
                             window_hours))))
+    ; Schema.io_field "keeperTurnRecords"
+        ~typ:(Schema.non_null keeper_turn_records_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
+            ; Arg.arg "limit" ~typ:Arg.int
+            ]
+        ~resolve:(fun info () keeper limit ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"keeperTurnRecords"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              let limit =
+                Option.value ~default:Server_keeper_turn_records.default_limit
+                  limit
+                |> max 1
+                |> min Server_dashboard_http_keeper_read_limits.trajectory_max_limit
+              in
+              Result.join
+                (read_readable_keeper ~submit:Domain_pool_ref.submit_cpu_or_inline
+                   ~name:__FUNCTION__ live keeper (fun () ->
+                     let store =
+                       Keeper_types_support.keeper_turn_record_store
+                         live.workspace_config keeper
+                     in
+                     match Server_keeper_turn_records.read ~store ~limit with
+                     | Error error -> Error (Dated_jsonl.read_error_to_string error)
+                     | Ok (records, skipped_rows) ->
+                         Ok { keeper; skipped_rows; records })))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

@@ -937,6 +937,21 @@ type KeeperToolStats {
   timeline: [KeeperToolHourlyBucket!]!
 }
 
+type KeeperTurnRecordRow {
+  absoluteTurn: Int!
+  inputTokens: Int
+  usageScope: TurnUsageScope!
+  inputProvenance: TurnInputProvenance
+  contextWindow: Int
+  providerContextWindow: Int
+}
+
+type KeeperTurnRecords {
+  keeper: String!
+  skippedRows: Int!
+  rows: [KeeperTurnRecordRow!]!
+}
+
 type KeeperWaitingInventory {
   keeperCount: Int!
   waitingKeeperCount: Int!
@@ -1520,6 +1535,7 @@ type Query {
   keeperBoardAttention(keeper: String!): KeeperBoardAttention!
   keeperWaitingInventory(keeper: String!): KeeperWaitingInventory!
   keeperToolStats(keeper: String!, windowHours: Int): KeeperToolStats!
+  keeperTurnRecords(keeper: String!, limit: Int): KeeperTurnRecords!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!
@@ -1880,6 +1896,19 @@ type TasksSnapshot {
   currentTasks: [Task!]!
   backlog: TaskBacklogCounts!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
+}
+
+enum TurnInputProvenance {
+  MEASURED_REQUEST
+  CONTEXT_ESTIMATE
+  AGENT_HELD_CONTEXT
+}
+
+enum TurnUsageScope {
+  PER_REQUEST
+  TURN_TOTAL
+  CONVERSATION_CUMULATIVE
+  UNAVAILABLE
 }
 
 enum VerificationInfrastructureStage {

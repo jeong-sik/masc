@@ -43,6 +43,7 @@
   httpun
   masc
   masc.agent_core
+  masc.auth
   ;; The served image path case compares the TUI prefixes with the routes'.
   masc.attachment_store
   masc.media_ref_scan

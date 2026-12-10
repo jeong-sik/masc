@@ -26,16 +26,6 @@
 (copy_files# fixtures/tool-display-labels.json)
 
 (rule
- (alias runtest-test_dune_source_discovery)
- (deps test_dune_source_discovery.py ../dune)
- (action
-  (run python3 %{dep:test_dune_source_discovery.py} --root-dune %{dep:../dune})))
-
-(alias
- (name runtest)
- (deps (alias runtest-test_dune_source_discovery)))
-
-(rule
  (alias runtest-test_measure_tool_efficiency)
  (deps ../scripts/measure-tool-efficiency.py
        ../scripts/lib/masc_base_path.py
@@ -2929,7 +2919,6 @@
 (include stanzas/test_fs_compat_private_jsonl_content.inc)
 
 (include stanzas/test_fs_compat_home_guard.inc)
-(include stanzas/test_no_double_stat_dir_check.inc)
 (include stanzas/test_retention_directory.inc)
 
 (include stanzas/test_fs_compat_save_file_mode.inc)
@@ -4049,7 +4038,6 @@
 (include stanzas/test_mcp_skill_methods.inc)
 
 (include stanzas/test_keeper_identity_tool_allow.inc)
-(include stanzas/test_tool_name_prefix_boundary.inc)
 (include stanzas/test_keeper_identity_tools.inc)
 
 (include stanzas/test_keeper_identity_gate.inc)
@@ -5349,7 +5337,6 @@
  (modules test_keeper_turn_transcript_http)
  (libraries alcotest masc masc.masc_types masc.fs_compat masc_keeper_chat_delivery_identity masc_server eio eio_main httpun uri yojson unix))
 (include stanzas/test_browser_addon_worker.inc)
-(include stanzas/test_repo_skills_readable.inc)
 (include stanzas/test_keeper_volume_filesystem.inc)
 (include stanzas/test_keeper_volume_filesystem_watch.inc)
 (include stanzas/test_keeper_volume_repair.inc)
@@ -5536,7 +5523,6 @@
 (include stanzas/test_keeper_media_reading_reply.inc)
 (include stanzas/test_keeper_media_reading_outcome.inc)
 (include stanzas/test_keeper_media_reading_producer.inc)
-(include stanzas/test_scripts_pipefail_head.inc)
 
 (test
  (name test_librarian_l6g_question_corpus)

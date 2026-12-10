@@ -1,0 +1,15 @@
+(* TUI read model for GraphQL [Query.boardHearths].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [board_hearths_graphql_query.ml] and
+   [board_hearths_graphql_query.mli]. *)
+
+type board_hearth = {
+  name : string;
+  count : int;
+}
+
+type query_root = {
+  board_hearths <json name="boardHearths"> : board_hearth list;
+}

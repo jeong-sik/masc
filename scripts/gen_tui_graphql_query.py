@@ -215,6 +215,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiWorkspaceMemoryContextQuery",
         description="workspaceMemoryContext",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/board_hearths_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/board_hearths_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/board_hearths_graphql_query.ml",
+        operation_name="TuiBoardHearthsQuery",
+        description="Board hearths",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

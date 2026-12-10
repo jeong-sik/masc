@@ -41,6 +41,11 @@ type ArtifactChecksUnavailable {
   detail: String!
 }
 
+type BoardHearth {
+  name: String!
+  count: Int!
+}
+
 enum CheckpointErrorKind {
   NOT_FOUND
   SUPERSEDED_VERSION
@@ -1931,6 +1936,7 @@ type Query {
   keeperLateApprovalAttempts: KeeperLateApprovalResult!
   prompts: PromptCatalog!
   keeperToolApprovalModes: KeeperToolApprovalModes!
+  boardHearths: [BoardHearth!]!
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   presets: PresetsListing!

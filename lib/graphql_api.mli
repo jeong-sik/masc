@@ -169,6 +169,7 @@ val handle_query :
   caller:Auth_gate.authenticated ->
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?reads_keeper:(string -> bool) ->
+  ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?allow_mutations:bool ->
   ?variables_json:Yojson.Safe.t ->
   ?operation_name:string ->
@@ -184,13 +185,16 @@ val handle_query :
     fail closed with a GraphQL error. [reads_keeper keeper] says whether the
     caller may read that Keeper's private records. When it is omitted, queries
     selecting [Query.keeperToolApprovals] or a [KeeperToolApproval] node fail
-    closed with a GraphQL error. *)
+    closed with a GraphQL error. [board_reader] is the caller's Board reader;
+    when it is omitted, queries selecting [Query.boardHearths] fail closed with
+    a GraphQL error. *)
 
 val handle_request :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
   ?read_cache_stats:(unit -> cache_stats_snapshot) ->
   ?reads_keeper:(string -> bool) ->
+  ?board_reader:Masc_board_handlers.Board_access.reader ->
   string ->
   response
 (** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}])

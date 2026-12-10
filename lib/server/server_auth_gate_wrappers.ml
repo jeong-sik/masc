@@ -133,13 +133,9 @@ let with_human_member reqd ~on_member =
   match Ctx.current () with
   | None -> respond_forbidden reqd "member access requires an active workspace member"
   | Some { Ctx.caller; state } ->
-    (match caller.Auth_gate.principal, caller.Auth_gate.role with
-     | Authz_types.Principal.Human (_ : Authz_types.User_id.t), (Masc_domain.Admin | Masc_domain.Worker) ->
-       on_member caller state
-     | Authz_types.Principal.Human (_ : Authz_types.User_id.t), Masc_domain.Player
-     | Authz_types.Principal.Service (_ : Authz_types.Service_id.t),
-       (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player) ->
-       respond_forbidden reqd "member access requires an active workspace member")
+    if Auth_gate.is_human_member caller
+    then on_member caller state
+    else respond_forbidden reqd "member access requires an active workspace member"
 ;;
 
 let with_keeper_access reqd ~scope ~keeper f =

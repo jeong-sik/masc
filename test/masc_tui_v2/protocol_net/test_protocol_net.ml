@@ -7230,7 +7230,8 @@ let test_wave2_live_wire_codecs () =
     (sh_resp.outcome = `Conflict && sh_resp.version = 4 && sh_resp.shared);
 
   let hearths_json =
-    parse_json {|{ "hearths": [{ "name": "ops", "count": 12 }, { "name": "goals", "count": 4 }] }|}
+    parse_json
+      {|{ "data": { "boardHearths": [{ "name": "ops", "count": 12 }, { "name": "goals", "count": 4 }] } }|}
   in
   let hearths =
     expect_ok "decode_board_hearths"

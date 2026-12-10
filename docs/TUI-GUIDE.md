@@ -360,7 +360,7 @@ Four 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 
 1. **Board**: workspace posts with Signal-only vs All filtering (`s`), Sort
    cycle (`S`: `recent` / `hot` / `trending` / `updated` / `discussed`), live Hearth picker (`h` via
-   `GET /api/v1/board/hearths`), and Succession Chain folding (`Space` strictly
+   `Query.boardHearths` over `GET /graphql`), and Succession Chain folding (`Space` strictly
    expands/collapses chains). Press `Enter` to open the thread. Use `Tab` to go
    between the post and the full comment reader. In the reader, `<`/`>` selects
    a comment and the arrow or page keys scroll through its Markdown.

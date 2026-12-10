@@ -287,6 +287,13 @@ let pat_effect : Masc_domain.permission -> Effect.t option = function
   | Masc_domain.CanAdmin -> None
 ;;
 
+let is_human_member (who : authenticated) =
+  match who.principal, who.role with
+  | Authz_types.Principal.Human (_ : Authz_types.User_id.t), (Masc_domain.Admin | Masc_domain.Worker) -> true
+  | Authz_types.Principal.Human (_ : Authz_types.User_id.t), Masc_domain.Player
+  | Authz_types.Principal.Service (_ : Authz_types.Service_id.t),
+    (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player) -> false
+
 let holds (who : authenticated) permission =
   match Auth.check_permission ~role:who.role ~narrowing:who.narrowing ~permission with
   | Auth.Permission_outside_role -> Error (Permission_denied permission)

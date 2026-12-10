@@ -2732,8 +2732,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:
-                        Wire_keeper_context.decode_keeper_checkpoints_inventory;
+                      ~decode:Wire_keeper_context.decode_keeper_checkpoints;
                 }
             in
             Msg.Http_reply { epoch; reply }

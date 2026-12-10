@@ -25,12 +25,7 @@ val handle_keeper_operator_note_post :
 
 val stat_json_of_path : string -> Yojson.Safe.t
 val agent_core_checkpoint_summary_json :
-  source_kind:string ->
-  snapshot_id:string ->
-  path:string ->
-  is_current:bool ->
-  string Keeper_checkpoint_store.checkpoint_summary ->
-  Yojson.Safe.t
+  Keeper_checkpoint_inventory.summary -> Yojson.Safe.t
 val keeper_checkpoint_inventory_json :
   Workspace.config -> string -> [ `Not_found | `OK ] * Yojson.Safe.t
 

@@ -46,6 +46,10 @@ val keeper_sandbox_logs_path : keeper:string -> ?tail:int -> unit -> string
 val keeper_turn_flow_path :
   keeper:string -> trace_id:string -> turn_id:int -> ?cursor:string -> ?limit:int -> unit -> string
 val keeper_checkpoints_path : keeper:string -> string
+(** The route a checkpoint purge or delete POSTs to. *)
+
+val keeper_checkpoints_read_path : keeper:string -> string
+(** The GraphQL read of one Keeper's checkpoints. *)
 val keeper_operator_note_path : keeper:string -> string
 val keeper_boot_path : keeper:string -> string
 val keeper_up_path : keeper:string -> string
@@ -661,6 +665,11 @@ type keeper_directive =
 
 val decode_keeper_checkpoints_inventory :
   Yojson.Safe.t -> (keeper_checkpoints_inventory, string) result
+(** The inventory a purge or delete answer carries. *)
+
+val decode_keeper_checkpoints :
+  Yojson.Safe.t -> (keeper_checkpoints_inventory, string) result
+(** The answer to {!keeper_checkpoints_read_path}. *)
 val decode_checkpoint_purge_result :
   Yojson.Safe.t -> (checkpoint_purge_result, string) result
 val decode_checkpoint_delete_result :

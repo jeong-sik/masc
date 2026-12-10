@@ -9113,6 +9113,161 @@ let test_keeper_turn_records_wire () =
   refuses "an answer with errors and no data"
     (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
 
+let test_keeper_checkpoints_wire () =
+  let path = Wire_keeper_context.keeper_checkpoints_read_path in
+  Alcotest.(check bool) "the read is a GET of /graphql" true
+    (String.starts_with ~prefix:"/graphql?query=" (path ~keeper:"alpha"));
+  Alcotest.(check bool) "the trimmed Keeper travels as a variable" true
+    (String.ends_with
+       ~suffix:
+         ("&variables=" ^ Wire_common.percent_encode {|{"keeper":"alpha"}|})
+       (path ~keeper:" alpha "));
+  Alcotest.(check string) "a purge or delete still POSTs to the route"
+    "/api/v1/keepers/alpha/checkpoints"
+    (Wire_keeper_context.keeper_checkpoints_path ~keeper:"alpha");
+  let summary ~id ~kind ~size =
+    Printf.sprintf
+      {|{"snapshotId":"%s","sourceKind":"%s","createdAt":1795252000.5,"messageCount":42,"systemPromptPresent":true,"latestPreview":"hello","sizeBytes":%s}|}
+      id kind size
+  in
+  let load_error ~status ~kind ~detail =
+    Printf.sprintf {|{"status":"%s","kind":"%s","detail":%s}|} status kind detail
+  in
+  let answer ~current_status ~current ~current_error ~history ~history_errors =
+    parse_json
+      (Printf.sprintf
+         {|{"data":{"keeperCheckpoints":{"keeper":"alpha","traceId":" tr-1 ","currentStatus":"%s","current":%s,"currentError":%s,"history":[%s],"historyErrors":[%s]}}}|}
+         current_status current current_error history history_errors)
+  in
+  let decoded =
+    expect_ok "decode_keeper_checkpoints"
+      (Wire_keeper_context.decode_keeper_checkpoints
+         (answer ~current_status:"AVAILABLE"
+            ~current:(summary ~id:"tr-1.json" ~kind:"AGENT_CORE_CURRENT" ~size:"8192")
+            ~current_error:"null"
+            ~history:
+              (summary ~id:"tr-1-1795251000000.json" ~kind:"AGENT_CORE_HISTORY"
+                 ~size:"null")
+            ~history_errors:
+              ({|{"snapshotId":"tr-1-1795250000000.json","sizeBytes":12,"error":|}
+              ^ load_error ~status:"UNAVAILABLE" ~kind:"PARSE_ERROR"
+                  ~detail:{|"invalid checkpoint"|}
+              ^ "}")))
+  in
+  let expected : Wire_keeper_context.keeper_checkpoints_inventory =
+    {
+      keeper = "alpha";
+      trace_id = "tr-1";
+      current_status = "available";
+      current =
+        Some
+          {
+            snapshot_id = "tr-1.json";
+            source_kind = "agent_core_current";
+            is_current = true;
+            status = "available";
+            created_at = Some 1795252000.5;
+            message_count = Some 42;
+            system_prompt_present = Some true;
+            latest_preview = Some "hello";
+            size_bytes = Some 8192;
+            error_kind = None;
+            error_detail = None;
+          };
+      current_error_kind = None;
+      current_error_detail = None;
+      history =
+        [
+          {
+            snapshot_id = "tr-1-1795251000000.json";
+            source_kind = "agent_core_history";
+            is_current = false;
+            status = "available";
+            created_at = Some 1795252000.5;
+            message_count = Some 42;
+            system_prompt_present = Some true;
+            latest_preview = Some "hello";
+            size_bytes = None;
+            error_kind = None;
+            error_detail = None;
+          };
+        ];
+      history_errors =
+        [
+          {
+            snapshot_id = "tr-1-1795250000000.json";
+            source_kind = "agent_core_history";
+            is_current = false;
+            status = "unavailable";
+            created_at = None;
+            message_count = None;
+            system_prompt_present = None;
+            latest_preview = None;
+            size_bytes = Some 12;
+            error_kind = Some "parse_error";
+            error_detail = Some "invalid checkpoint";
+          };
+        ];
+    }
+  in
+  Alcotest.(check bool) "the rows decode as the server answers them" true
+    (decoded = expected);
+  let missing =
+    expect_ok "an absent canonical"
+      (Wire_keeper_context.decode_keeper_checkpoints
+         (answer ~current_status:"MISSING" ~current:"null" ~current_error:"null"
+            ~history:"" ~history_errors:""))
+  in
+  Alcotest.(check (triple string (option string) (option string)))
+    "an absent canonical is missing and names no error"
+    ("missing", None, None)
+    (missing.current_status, missing.current_error_kind,
+     missing.current_error_detail);
+  let unavailable =
+    expect_ok "an unreadable canonical"
+      (Wire_keeper_context.decode_keeper_checkpoints
+         (answer ~current_status:"UNAVAILABLE" ~current:"null"
+            ~current_error:
+              (load_error ~status:"UNAVAILABLE" ~kind:"SUPERSEDED_VERSION"
+                 ~detail:{|"expected 3, found 2"|})
+            ~history:"" ~history_errors:""))
+  in
+  Alcotest.(check (triple string (option string) (option string)))
+    "an unreadable canonical keeps its kind and detail"
+    ("unavailable", Some "superseded_version", Some "expected 3, found 2")
+    (unavailable.current_status, unavailable.current_error_kind,
+     unavailable.current_error_detail);
+  let refuses name json =
+    match Wire_keeper_context.decode_keeper_checkpoints json with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.fail (name ^ " must not decode")
+  in
+  refuses "a status the TUI does not know"
+    (answer ~current_status:"GONE" ~current:"null" ~current_error:"null"
+       ~history:"" ~history_errors:"");
+  refuses "a source kind the TUI does not know"
+    (answer ~current_status:"AVAILABLE"
+       ~current:(summary ~id:"tr-1.json" ~kind:"DISK" ~size:"1")
+       ~current_error:"null" ~history:"" ~history_errors:"");
+  refuses "an error kind the TUI does not know"
+    (answer ~current_status:"UNAVAILABLE" ~current:"null"
+       ~current_error:
+         (load_error ~status:"UNAVAILABLE" ~kind:"BAD_DISK" ~detail:"null")
+       ~history:"" ~history_errors:"");
+  refuses "a blank snapshot id"
+    (answer ~current_status:"AVAILABLE"
+       ~current:(summary ~id:" " ~kind:"AGENT_CORE_CURRENT" ~size:"1")
+       ~current_error:"null" ~history:"" ~history_errors:"");
+  refuses "a negative size"
+    (answer ~current_status:"AVAILABLE"
+       ~current:(summary ~id:"tr-1.json" ~kind:"AGENT_CORE_CURRENT" ~size:"-1")
+       ~current_error:"null" ~history:"" ~history_errors:"");
+  refuses "an answer with no history"
+    (parse_json
+       {|{"data":{"keeperCheckpoints":{"keeper":"alpha","traceId":"t","currentStatus":"MISSING","current":null,"currentError":null,"historyErrors":[]}}}|});
+  refuses "an answer with errors and no data"
+    (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
+
 let test_keeper_tool_stats_wire () =
   let path = Wire_keeper_context.keeper_tool_stats_path ~keeper:" alpha " ~window_hours:500 () in
   Alcotest.(check bool) "the read is a GET of /graphql" true
@@ -11234,6 +11389,8 @@ let () =
             test_keeper_tool_stats_wire;
           Alcotest.test_case "Keeper turn records wire" `Quick
             test_keeper_turn_records_wire;
+          Alcotest.test_case "Keeper checkpoints wire" `Quick
+            test_keeper_checkpoints_wire;
           Alcotest.test_case "Feature Wave 4 Layer 3: Skills Editor/CRUD, Async Requests, Prompts, Presets & Runtime Params" `Quick
             test_wave4_layer3_wire_codecs;
           Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Add-ons & Browser Operator" `Quick

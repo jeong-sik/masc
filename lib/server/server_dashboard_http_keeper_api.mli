@@ -54,11 +54,6 @@ val handle_keeper_operator_note_post :
     2026-05-16). Re-exported via include below. *)
 include module type of Server_dashboard_http_keeper_api_types
 
-(** Trajectory preview helpers (trim_to_opt / truncate_text /
-    preview_of_message)
-    moved to Server_dashboard_http_keeper_api_types — re-exported via
-    [include module type of] above. *)
-
 (** {1 GET route permission} *)
 
 val keeper_get_permission

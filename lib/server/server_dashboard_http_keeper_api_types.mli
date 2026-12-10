@@ -125,18 +125,6 @@ val extract_keeper_name_for_post : string -> string -> string
     spelling of {!extract_keeper_name_for_suffix}, and the same function --
     the path grammar does not depend on the method. *)
 
-(** {1 Trajectory preview helpers} *)
-
-val trim_to_opt : string -> string option
-(** Trim and return [None] if empty. *)
-
-val truncate_text : max_chars:int -> string -> string
-(** Truncate [text] to [max_chars] (UTF-8 safe). *)
-
-val preview_of_message : Agent_core.Types.message -> string option
-(** A non-system message's text, trimmed and cut for the dashboard list view;
-    [None] when it has none. The list shows the latest message that has one. *)
-
 (** {1 Keeper name validation} *)
 
 val is_valid_keeper_name : String.t -> bool

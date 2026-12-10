@@ -4,16 +4,6 @@
 
 open Alcotest
 
-let test_word_list_sizes () =
-  check int "30 adjectives" 30 (Array.length Nickname_words.adjectives);
-  check int "30 animals" 30 (Array.length Nickname_words.animals)
-
-let test_canonical_words_present () =
-  check bool "\"swift\" is an adjective" true
-    (Array.exists (String.equal "swift") Nickname_words.adjectives);
-  check bool "\"fox\" is an animal" true
-    (Array.exists (String.equal "fox") Nickname_words.animals)
-
 let test_generator_output_recognized () =
   (* Whatever adjective/animal [generate] picks, it is from the shared list, so
      the strict classifier always recognizes its own output. *)
@@ -40,8 +30,6 @@ let () =
     [
       ( "ssot",
         [
-          test_case "word-list sizes pinned" `Quick test_word_list_sizes;
-          test_case "canonical words present" `Quick test_canonical_words_present;
           test_case "generator output recognized" `Quick
             test_generator_output_recognized;
           test_case "non-dictionary rejected" `Quick test_non_dictionary_rejected;

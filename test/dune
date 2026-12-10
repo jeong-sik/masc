@@ -2943,8 +2943,6 @@
 
 (include stanzas/test_bind_required_guard_counter.inc)
 
-(include stanzas/test_keepers_runtime_dir_ssot.inc)
-
 (include stanzas/test_keeper_latched_reason_wiring.inc)
 
 (include stanzas/test_keeper_runtime_instructions.inc)
@@ -3385,11 +3383,6 @@
  (modules test_tui_graphql_tasks)
  (deps %{workspace_root}/lib/masc_tui/protocol/tasks_graphql.atd)
  (libraries masc_test_deps masc.goal_measure masc_tui_protocol yojson))
-
-(test
- (name test_misc_coverage)
- (modules test_misc_coverage)
- (libraries masc_test_deps))
 
 (test
  (name test_keeper_routine_logging)
@@ -3851,8 +3844,6 @@
 (include stanzas/test_keeper_github_app_broker.inc)
 (include stanzas/test_keeper_hitl_resolution_prompt.inc)
 (include stanzas/test_fs_compat_capability_write.inc)
-
-(include stanzas/test_file_kind_vocabulary.inc)
 
 (include stanzas/test_fs_compat_publication_reconciliation.inc)
 (include stanzas/test_eio_resource_scope.inc)

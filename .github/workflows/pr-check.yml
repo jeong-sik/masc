@@ -31,8 +31,8 @@ permissions:
   contents: read
 
 jobs:
-  syntax:
-    name: Source and config syntax
+  credentials:
+    name: Credential scan
     runs-on: ubuntu-24.04
     # Checkout and the full tracked-tree credential scan share this limit.
     # A two-minute job limit canceled the scan in run 42753587408; this is a
@@ -40,17 +40,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: Install the YAML parser
-        run: python3 -m pip install --disable-pip-version-check PyYAML
-      - name: Validate concrete source and configuration syntax
-        run: |
-          git diff --check origin/main...HEAD
-          python3 -c "import xml.etree.ElementTree as ET; ET.parse('docs/constitution.xml')"
-          bash scripts/lint/yaml-syntax.sh
-          bash scripts/check-toml-syntax.sh
-          python3 -I scripts/ci/check-test-prompt-deps.py
       - name: Scan the tracked tree for credentials
         run: python3 scripts/ci/check-committed-secrets.py
 

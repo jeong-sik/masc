@@ -55,7 +55,6 @@ dune 은 어느 stanza 의 `(modules ...)` 에도 없는 `.ml` 을 경고 없이
 
 - `scripts/ci/stanza_env.py`(619줄): 표적 실행이 실행 파일을 셸에서 돌리느라 stanza 의 env·deps 를 다시 읽었어요. #53685 가 표적 실행을 dune 의 `@@DIR/runtest-NAME` 별칭으로 바꾸고, 이 파일을 예산 밖 선빌드 대상만 말하는 `scripts/ci/alias_prebuild_deps.py` 로 줄여요.
 - `scripts/ci-run-targeted-tests.sh:47-75`: shard 모드가 `test/dune`, `test/stanzas/*.inc`, `test/*/dune` 을 정규식으로 읽어 시험 이름을 모아요. 이 shard 모드를 부르는 workflow 는 없어요(`rg SHARD_COUNT .github` 0건).
-- `scripts/ci/check-test-prompt-deps.py:126-132`: `.inc` 면 모듈이 한 단계 위 디렉터리에 있다고 따로 처리해요.
 - `.github/workflows/test.yml:146-160` 과 러너의 이름 풀이: `test/<name>.ml` 이 있는지로 스위트를 찾아요.
 
 ### 옮길 때 걸리는 것
@@ -108,10 +107,10 @@ codemod 한 번으로 옮겨요. 손으로 옮기지 않아요.
 |---|---|---|
 | S0 | 표적 실행을 dune 의 `runtest-NAME` 별칭으로 돌리고 `stanza_env.py` 를 선빌드 리더로 줄인다 | #53685. `scripts/ci/tests/test_targeted_stanza_isolation.py` |
 | S1 | 같이 쓰는 모듈 셋(`test_keeper_state_machine_preconditions`, `test_operator_control_confirm`, `oidc_id_token_vectors`)과 `copy_files` 한 lib 모듈을 library 로 만든다 | 각 시험이 자기 모듈만 가져요. Merge compile |
-| S2 | 러너·`test.yml`·`check-test-prompt-deps.py` 가 `test/<name>/<name>.ml` 을 찾게 한다(D3) | 경계 시험에 새 경로 사례 |
+| S2 | 러너·`test.yml` 이 `test/<name>/<name>.ml` 을 찾게 한다(D3) | 경계 시험에 새 경로 사례 |
 | S3 | codemod 스크립트와 그 비교 스크립트를 더한다. 첫 묶음(이름 a~d)을 옮긴다 | 위 「확인」 넷 |
 | S4 | 나머지 묶음을 옮긴다. 묶음은 열린 PR 이 `test/dune` 을 적게 고칠 때 연다(D4) | 같은 넷 |
-| S5 | `test/stanzas/`·README, 러너 shard 모드의 `.inc` 읽기, `check-test-prompt-deps.py` 의 `.inc` 분기, `CONTRIBUTING.md:134` 를 지운다 | `rg 'stanzas/' scripts .github test docs` 0건 |
+| S5 | `test/stanzas/`·README, 러너 shard 모드의 `.inc` 읽기, `CONTRIBUTING.md:134` 를 지운다 | `rg 'stanzas/' scripts .github test docs` 0건 |
 
 묶음 PR 이 열린 PR 과 충돌하면 충돌을 손으로 풀지 않아요. main 위에서 codemod 를 다시 돌려요.
 codemod 는 결정적이라 같은 입력이면 같은 결과가 나와요.

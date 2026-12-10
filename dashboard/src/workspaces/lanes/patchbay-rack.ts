@@ -2082,9 +2082,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     if (await handleSavePatch()) performMove(move, saving === undefined ? [] : [saving])
   }
 
-  /** Resolves to true when the patch on the rack was written. A preset
-   *  preview does not get here: its save button is off, and 「이 프리셋 적용」
-   *  writes it together with the groups it needs. */
   // Hiding a module takes away what the reader had open in it: a member's card under a hidden group, and the
   // selected cable when one of its ends is hidden. Left set, they would come back unseen with the module.
   const forgetFocusInto = (moduleKey: string) => {
@@ -2103,6 +2100,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
     hiddenModulesByPatch.value = withOnlyWired(hiddenModulesByPatch.peek(), saved.id, rackScopeOf(saved.cables))
   }
 
+  /** Resolves to true when the patch on the rack was written. A preset
+   *  preview does not get here: its save button is off, and 「이 프리셋 적용」
+   *  writes it together with the groups it needs. */
   const handleSavePatch = async (): Promise<boolean> => {
     if (draft === null || isReadOnly || inWalkthrough || saving) return false
     if (hooksBlockSave) {

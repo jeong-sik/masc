@@ -570,7 +570,6 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
       in
 
       let restore_publication_state () =
-        Keeper_types_profile.invalidate_keeper_profile_snapshots ();
         (* The original durable before-images remain authoritative throughout
            compensation. Recovery needs no additional phase write. *)
         let runtime_restore =
@@ -588,6 +587,10 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
           | Error detail -> Error detail
         in
         let manifest_restore = restore_snapshot path snapshot in
+        (* After both restores: a snapshot read between the write and here
+           held the rolled-back declaration, and a reader the invalidation
+           wakes has to see the restored one. *)
+        Keeper_types_profile.invalidate_keeper_profile_snapshots ();
         match manifest_restore, runtime_restore with
         | Ok (), Ok _ -> Ok ()
         | ((Ok () | Error _) as manifest_result), ((Ok _ | Error _) as runtime_result) ->

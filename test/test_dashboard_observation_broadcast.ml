@@ -32,7 +32,7 @@ let observation (event : Sse.external_event) =
            | Clients | Account_emails | Provider_usage | Provider_standing
            | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
            | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
-           | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats)
+           | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay)
        | Error _ -> None)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;

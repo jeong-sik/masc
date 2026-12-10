@@ -237,7 +237,16 @@ val load_declarative_materialization_defaults_or_merged :
 
 val invalidate_keeper_profile_snapshots : unit -> unit
 (** Drops every held directory snapshot. Per-file parses remain eligible for
-    exact-byte reuse; each capture still lists and rereads every declaration. *)
+    exact-byte reuse; each capture still lists and rereads every declaration.
+    Then calls the observer {!install_snapshots_invalidated_observer} set. *)
+
+val install_snapshots_invalidated_observer : (unit -> unit) -> unit
+(** Set what runs after each {!invalidate_keeper_profile_snapshots}, on the
+    caller's fiber and possibly under the caller's file lock. The observer
+    must not yield or raise. It hears only the writes that call
+    {!invalidate_keeper_profile_snapshots}; a write that skips the call, such
+    as a prompt preset restoring instructions or a GraphQL group save, is not
+    heard. A later install replaces the earlier one. *)
 
 type keeper_toml_config_error =
   { keeper_name : string

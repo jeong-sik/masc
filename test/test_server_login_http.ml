@@ -3495,6 +3495,16 @@ let dashboard_bridge_rbac_and_sse_matrix () =
            ; "visibility", `Assoc [ "kind", `String "shared" ]
            ]);
       check_sse
+        "patchbay dataset reaches every reader"
+        ~about:Masc.Sse.About.Workspace
+        ~admin_sees:true
+        ~worker_sees:true
+        (`Assoc
+           [ "type", `String "workspace_dataset_changed"
+           ; "dataset", `String "patchbay"
+           ; "ts_unix", `Float 1_700_000_200.0
+           ]);
+      check_sse
         "shared tui_v2_dataset_changed"
         ~about:Masc.Sse.About.Workspace
         ~admin_sees:true

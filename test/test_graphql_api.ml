@@ -3774,6 +3774,122 @@ let test_patchbay_save_create_only () =
   Alcotest.(check string)
     "unreadable file is unchanged" "this is not a patch\n" (stored "patch-2")
 
+(* The [patchbay] notices an observer hears while [f] runs. *)
+let heard_patchbay_notices ~id f =
+  let heard = ref 0 in
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+    ~callback:(fun (event : Masc.Sse.external_event) ->
+      match event.ext_payload with
+      | `Assoc fields
+        when List.assoc_opt "type" fields
+             = Some (`String Masc.Workspace_dataset_event.event_type)
+             && Masc.Workspace_dataset_event.of_fields fields
+                = Ok Masc.Workspace_dataset_event.Patchbay ->
+          incr heard
+      | _ -> ())
+    ();
+  Fun.protect
+    ~finally:(fun () -> Masc.Sse.unsubscribe_external id)
+    (fun () ->
+      let answer = f () in
+      (answer, !heard))
+
+(* A patchbay mutation that stores something tells the open racks to read
+   again with one notice; a refused one stored nothing and sends none. A
+   group seat is announced by the Keeper snapshot invalidation, wired as the
+   server wires it, so a seat write sends one notice, not two. *)
+let test_patchbay_mutations_announce_only_what_they_store () =
+  with_workspace @@ fun ~base_path ~config ->
+  Masc.Workspace_dataset_event.install_store_observers ();
+  mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+  write_raw
+    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "alpha")
+    "[keeper]\ninstructions = \"Seated by the test.\"\n";
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let mutate ~label ~field ~variables query =
+    heard_patchbay_notices ~id:("patchbay-notice:" ^ label) (fun () ->
+        exec_ok ~config ~caller:admin ~variables_json:(`Assoc variables) query
+        |> gql_member "data" |> gql_member field |> gql_member "__typename"
+        |> gql_string)
+  in
+  let expect label ~answer ~notices (got_answer, got_notices) =
+    Alcotest.(check string) (label ^ ": answer") answer got_answer;
+    Alcotest.(check int) (label ^ ": patchbay notices") notices got_notices
+  in
+  let save ~label toml =
+    mutate ~label ~field:"savePatch"
+      ~variables:[ ("id", `String "announced"); ("toml", `String toml) ]
+      {|mutation($id: String!, $toml: String!) {
+          savePatch(id: $id, toml: $toml) { __typename } }|}
+  in
+  let delete ~label =
+    mutate ~label ~field:"deletePatch"
+      ~variables:[ ("id", `String "announced") ]
+      {|mutation($id: String!) { deletePatch(id: $id) { __typename } }|}
+  in
+  let save_group ~label goals =
+    mutate ~label ~field:"saveKeeperGroup"
+      ~variables:
+        [ ("id", `String "builders")
+        ; ("name", `String "Builders")
+        ; ("description", `String "")
+        ; ("instructions", `String "")
+        ; ("goals", `List (List.map (fun goal -> `String goal) goals))
+        ]
+      {|mutation($id: String!, $name: String!, $description: String!,
+                 $instructions: String!, $goals: [String!]!) {
+          saveKeeperGroup(id: $id, name: $name, description: $description,
+                          instructions: $instructions, goals: $goals) {
+            __typename } }|}
+  in
+  let delete_group ~label =
+    mutate ~label ~field:"deleteKeeperGroup"
+      ~variables:[ ("id", `String "builders") ]
+      {|mutation($id: String!) { deleteKeeperGroup(id: $id) { __typename } }|}
+  in
+  let seat ~label group =
+    mutate ~label ~field:"setKeeperGroup"
+      ~variables:
+        [ ("keeperName", `String "alpha")
+        ; ("groupId", match group with Some id -> `String id | None -> `Null)
+        ]
+      {|mutation($keeperName: String!, $groupId: String) {
+          setKeeperGroup(keeperName: $keeperName, groupId: $groupId) {
+            __typename } }|}
+  in
+  let stored_toml =
+    "[patch]\nname = \"Announced\"\ndescription = \"\"\n\
+     enabled = true\noperator_authority = false\n\n\
+     [[cables]]\nid = \"c1\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n"
+  in
+  expect "a stored patch" ~answer:"SavePatchSuccess" ~notices:1
+    (save ~label:"save" stored_toml);
+  expect "a refused patch" ~answer:"PatchValidationFailure" ~notices:0
+    (save ~label:"save-refused" "this is not a patch\n");
+  expect "a removed patch" ~answer:"DeletePatchSuccess" ~notices:1
+    (delete ~label:"delete");
+  expect "a patch that is not there" ~answer:"PatchNotFound" ~notices:0
+    (delete ~label:"delete-missing");
+  expect "a stored group" ~answer:"SaveKeeperGroupSuccess" ~notices:1
+    (save_group ~label:"group" []);
+  expect "a refused group" ~answer:"KeeperGroupValidationFailure" ~notices:0
+    (save_group ~label:"group-refused" [ "goal-does-not-exist" ]);
+  expect "a Keeper seated in the group" ~answer:"SetKeeperGroupSuccess" ~notices:1
+    (seat ~label:"seat" (Some "builders"));
+  expect "a seat in a group that is not there" ~answer:"KeeperGroupNotFound"
+    ~notices:0
+    (seat ~label:"seat-missing" (Some "no-such-group"));
+  expect "a group that still has a member" ~answer:"GroupHasMembers" ~notices:0
+    (delete_group ~label:"group-delete-held");
+  expect "a Keeper unseated" ~answer:"SetKeeperGroupSuccess" ~notices:1
+    (seat ~label:"unseat" None);
+  expect "a removed group" ~answer:"DeleteKeeperGroupSuccess" ~notices:1
+    (delete_group ~label:"group-delete");
+  expect "a group that is not there" ~answer:"KeeperGroupNotFound" ~notices:0
+    (delete_group ~label:"group-delete-missing")
+
 (* 15. Mutation.savePatch / deletePatch enforce strict TOML validation and
        2-tier authority (Worker -> Keeper vs Admin -> Operator). *)
 let test_patchbay_save_and_delete_patch_authority () =
@@ -6259,6 +6375,8 @@ let () =
             `Quick test_patchbay_query_and_state_error
         ; test_case "savePatch and deletePatch validation and 2-tier authority"
             `Quick test_patchbay_save_and_delete_patch_authority
+        ; test_case "a patchbay mutation announces only what it stores"
+            `Quick test_patchbay_mutations_announce_only_what_they_store
         ; test_case "savePatch createOnly refuses an id a file already holds"
             `Quick test_patchbay_save_create_only
         ; test_case

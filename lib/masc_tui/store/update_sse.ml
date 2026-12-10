@@ -768,9 +768,9 @@ let apply_dataset_notice (m : Model.t)
      model_metrics and a telemetry observation from every such notice, and
      [apply_observation_changed] turns the slot stale on either.
      [machine_live] says a machine has a new frame, and the machine view
-     takes its frames from its own stream. The two Play notices name data
-     this client draws on no screen. *)
-  | `Runtime_metrics | `Machine_live | `Play_seats | `Play_room -> (m, [])
+     takes its frames from its own stream. The two Play notices and the
+     patchbay notice name data this client draws on no screen. *)
+  | `Runtime_metrics | `Machine_live | `Play_seats | `Play_room | `Patchbay -> (m, [])
 
 let apply_tui_dataset (m : Model.t) = function
   | Wire_observer.Tui_infra_sandboxes -> apply_sandbox_invalidation m

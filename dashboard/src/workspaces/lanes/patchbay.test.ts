@@ -7,6 +7,8 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { err, ok } from '../../lib/result'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import * as observer from '../../core/observer'
+import type { ObserverFrame, ObserverListener } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { SUBSCRIPTIONS_PATH } from '../runtime/addon-subscriptions'
@@ -2963,6 +2965,189 @@ describe('PatchbayRack DOM integration', () => {
     expect(cableCount()).toBe(0)
   })
 
+  /* ── The server says the patchbay changed ───────────────────────── */
+
+  const patchbayChanged = (): ObserverFrame => ({
+    id: null,
+    event: 'message',
+    raw: '',
+    data: { type: 'workspace_dataset_changed', dataset: 'patchbay', ts_unix: 1_700_000_200 },
+  })
+  const storedWithCable = (): PatchbaySnapshot => {
+    const base = blankRackSnapshot()
+    return {
+      ...base,
+      patches: [{
+        ...base.patches[0]!,
+        cables: [{
+          id: 'stored-cable',
+          fromJack: OUT_JACK,
+          toJack: IN_JACK,
+          wake: 'NOW',
+          whenFilter: 'any',
+          excludeActor: false,
+          gate: null,
+          lastDigest: 'rev-1',
+        }],
+      }],
+    }
+  }
+  /** Mounts a loading rack whose observer frames, reconnects and gaps the
+   *  test sends. The first read answers `first`; each read after it answers
+   *  what `next` holds. */
+  async function mountListening(
+    first: PatchbaySnapshot,
+    next: { current: PatchbaySnapshot },
+    onShownPatchChange?: (patchId: string | null) => void,
+  ) {
+    const frameListeners = new Set<ObserverListener>()
+    const reconnectListeners = new Set<() => void>()
+    const resyncListeners = new Set<(reason: string) => void>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      frameListeners.add(listener)
+      return () => { frameListeners.delete(listener) }
+    })
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnectListeners.add(listener)
+      return () => { reconnectListeners.delete(listener) }
+    })
+    vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
+      resyncListeners.add(listener)
+      return () => { resyncListeners.delete(listener) }
+    })
+    const synced = vi.spyOn(observer, 'markViewSynced').mockImplementation(() => {})
+    let reads = 0
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      loadSnapshot: vi.fn(async () => {
+        reads += 1
+        return ok(reads === 1 ? first : next.current)
+      }),
+    }
+    await act(async () => {
+      render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport, onShownPatchChange }), { container })
+    })
+    await waitFor(() => {
+      expect(chassisEl().getAttribute('data-loading')).toBe('false')
+    })
+    const send = async (frame: ObserverFrame) => {
+      await act(async () => {
+        for (const listener of frameListeners) listener(frame)
+      })
+    }
+    const reconnect = async () => {
+      await act(async () => {
+        for (const listener of reconnectListeners) listener()
+      })
+    }
+    const resync = async () => {
+      await act(async () => {
+        for (const listener of resyncListeners) listener('gap')
+      })
+    }
+    return { transport, send, reconnect, resync, synced }
+  }
+
+  it('reads the patches again when the server says the patchbay changed, and on no other dataset', async () => {
+    const next = { current: storedWithCable() }
+    const { transport, send } = await mountListening(blankRackSnapshot(), next)
+    expect(cableCount()).toBe(0)
+
+    await send({ ...patchbayChanged(), data: { type: 'workspace_dataset_changed', dataset: 'lanes' } })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(1)
+
+    await send(patchbayChanged())
+    await waitFor(() => {
+      expect(cableCount()).toBe(1)
+    })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+    // A stored copy is not an edit.
+    expect(leavePage()).toBe(false)
+  })
+
+  it('keeps unsaved edits through an announced change and says nothing about it', async () => {
+    const next = { current: blankRackSnapshot() }
+    const { transport, send } = await mountListening(blankRackSnapshot(), next)
+    await connectByDrag()
+    expect(cableCount()).toBe(1)
+    const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+
+    await send(patchbayChanged())
+    await waitFor(() => {
+      expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+    })
+    expect(cableCount()).toBe(1)
+    expect(saveButton().disabled).toBe(false)
+    expect(leavePage()).toBe(true)
+    expect(shellToasts.peek().filter((t) => t.id > toastMark)).toHaveLength(0)
+    forgetUnsavedPatch()
+  })
+
+  it('reads once more after a burst, not once per frame', async () => {
+    const next = { current: storedWithCable() }
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const { transport, send } = await mountListening(blankRackSnapshot(), next)
+    const answer = transport.loadSnapshot as ReturnType<typeof vi.fn>
+    answer.mockImplementationOnce(async () => {
+      await held
+      return ok(blankRackSnapshot())
+    })
+
+    await send(patchbayChanged())
+    await send(patchbayChanged())
+    await send(patchbayChanged())
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      release()
+    })
+    // The changes heard while the read ran start one read, and it sees the last one.
+    await waitFor(() => {
+      expect(cableCount()).toBe(1)
+    })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads again when the observer stream reconnects or reports a gap', async () => {
+    const next = { current: storedWithCable() }
+    const { transport, reconnect, resync } = await mountListening(blankRackSnapshot(), next)
+    expect(cableCount()).toBe(0)
+
+    await reconnect()
+    await waitFor(() => {
+      expect(cableCount()).toBe(1)
+    })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+
+    next.current = blankRackSnapshot()
+    await resync()
+    await waitFor(() => {
+      expect(cableCount()).toBe(0)
+    })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
+  })
+
+  it('tells the observer the view caught up only when a read lands', async () => {
+    const next = { current: storedWithCable() }
+    const { transport, send, synced } = await mountListening(blankRackSnapshot(), next)
+    expect(synced).not.toHaveBeenCalled()
+
+    await send(patchbayChanged())
+    await waitFor(() => {
+      expect(cableCount()).toBe(1)
+    })
+    expect(synced).toHaveBeenCalledTimes(1)
+
+    const answer = transport.loadSnapshot as ReturnType<typeof vi.fn>
+    answer.mockImplementationOnce(async () =>
+      err({ kind: 'server', status: 500, code: null, message: 'read failed', retryable: true }))
+    await send(patchbayChanged())
+    await waitFor(() => {
+      expect(q('patchbay-error')?.textContent).toContain('read failed')
+    })
+    expect(synced).toHaveBeenCalledTimes(1)
+  })
+
   /* ── Edits are not dropped without a word ───────────────────────── */
 
   const twoPatchSnapshot = (): PatchbaySnapshot => {
@@ -2974,6 +3159,33 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.change(patchSelect(), { target: { value: id } })
     })
   }
+
+  it('moves to the first patch when the one on the rack was removed elsewhere', async () => {
+    const base = blankRackSnapshot()
+    const wired = { ...storedWithCable().patches[0]!, id: 'other', name: 'other' }
+    const next = { current: blankRackSnapshot() }
+    // The saved patch the rack reports showing. A select whose value names no option
+    // still shows its first one, so the select alone cannot tell the choice moved.
+    const shown: Array<string | null> = []
+    const { send } = await mountListening(
+      { ...base, patches: [base.patches[0]!, wired] },
+      next,
+      (patchId) => shown.push(patchId),
+    )
+    await choosePatch('other')
+    expect(cableCount()).toBe(1)
+    expect(shown.at(-1)).toBe('other')
+
+    await send(patchbayChanged())
+    await waitFor(() => {
+      expect(shown.at(-1)).toBe('blank-rack')
+    })
+    // The first patch is on the rack: its identity line is drawn, and the removed
+    // patch's cable left with it.
+    expect(q('pb-lane-head-btn')).not.toBeNull()
+    expect(cableCount()).toBe(0)
+    expect(leavePage()).toBe(false)
+  })
 
   it('opens another patch at once when nothing is unsaved', async () => {
     await mountRack(twoPatchSnapshot())

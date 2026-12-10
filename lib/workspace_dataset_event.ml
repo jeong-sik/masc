@@ -41,6 +41,7 @@ type dataset =
   | Play_room of { machine : Machine_lane.t }
   | Lane_addons of { instance_id : string }
   | Browser_observation of browser_observation
+  | Patchbay
 
 let kind : dataset -> Sse_event.Workspace_dataset.kind = function
   | Repositories -> `Repositories
@@ -69,6 +70,7 @@ let kind : dataset -> Sse_event.Workspace_dataset.kind = function
   | Play_room _ -> `Play_room
   | Lane_addons _ -> `Lane_addons
   | Browser_observation _ -> `Browser_observation
+  | Patchbay -> `Patchbay
 
 let dataset_to_wire dataset = Sse_event.Workspace_dataset.kind_to_wire (kind dataset)
 let dataset_name = dataset_to_wire
@@ -181,7 +183,7 @@ let browser_observation_of_fields fields =
 let keeper_field = function
   | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals | Runtime_config
   | Clients | Account_emails | Provider_usage | Provider_standing | Keeper_costs
-  | Runtime_probe | Runtime_metrics | Lanes | World_memory | Play_seats -> []
+  | Runtime_probe | Runtime_metrics | Lanes | World_memory | Play_seats | Patchbay -> []
   | Machine_live { machine } | Play_room { machine } ->
       [ "machine", `String (Machine_lane.to_wire machine) ]
   | Lane_addons { instance_id } -> [ "instance_id", `String instance_id ]
@@ -252,7 +254,8 @@ let of_fields fields =
        Result.map (fun instance_id -> Lane_addons { instance_id }) (instance_of_fields fields)
      | Some `Browser_observation ->
        Result.map (fun observation -> Browser_observation observation)
-          (browser_observation_of_fields fields))
+          (browser_observation_of_fields fields)
+     | Some `Patchbay -> Ok Patchbay)
   | Some _ | None -> Error (event_type ^ " carries no dataset name")
 
 (* What a dataset change is about (RFC keeper-events-reach-their-readers D3).
@@ -263,7 +266,7 @@ let about = function
   | Harness_verdicts | Goals | Runtime_config | Clients
   | Account_emails | Provider_usage | Provider_standing | Keeper_costs | Runtime_probe
   | Runtime_metrics | Lanes | World_memory | Play_seats | Machine_live _ | Play_room _
-  | Lane_addons _ | Browser_observation _ -> Some Sse_about.Workspace
+  | Lane_addons _ | Browser_observation _ | Patchbay -> Some Sse_about.Workspace
   | Keeper_metrics { keeper }
   | Keeper_oauth_attempts { keeper }
   | Memory_health { keeper } -> Keeper_event_topic.of_keeper_name keeper
@@ -318,4 +321,6 @@ let install_store_observers ?before_backlog_announce () =
        announce Backlog));
   Keeper_oauth_pending.install_change_observer (fun ~base_path:_ ~keeper ->
     announce (Keeper_oauth_attempts { keeper }));
-  Workspace_agent_record.install_rows_changed_observer (fun _ -> announce Clients)
+  Workspace_agent_record.install_rows_changed_observer (fun _ -> announce Clients);
+  Keeper_types_profile.install_snapshots_invalidated_observer (fun () ->
+    announce Patchbay)

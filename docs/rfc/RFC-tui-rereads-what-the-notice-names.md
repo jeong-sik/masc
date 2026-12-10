@@ -193,11 +193,12 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 - Keepers 목록은 개인 모드가 아닐 때만 해당한다.
 - Lane 목록은 서버가 404 로 답했거나 세션을 거절한 뒤에는 알림이 와도 다시 묻지 않는다.
 
-읽기를 시작하지 않는 네 이름:
+읽기를 시작하지 않는 다섯 이름:
 
 - `runtime_metrics`: 서버가 이 알림마다 `model_metrics` 와 `telemetry` 관찰 알림을 같이 보낸다. TUI 는 그 관찰 알림으로 runtime 지표 칸을 stale 로 만든다. 3.2절이 그대로 둔 규칙이다.
 - `machine_live`: machine 화면은 frame 을 자기 stream 으로 받는다.
 - `play_seats`·`play_room`: TUI 에 그 화면이 없다.
+- `patchbay`: TUI 에 패치베이 랙 화면이 없다. 대시보드 랙이 이 알림으로 다시 읽는다.
 
 알림 뒤의 읽기가 쓰기 전의 답을 받지 않게 하는 짝:
 

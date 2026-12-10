@@ -224,6 +224,64 @@ let test_a_group_with_no_group_file_writes_nothing () = with_receiver (fun confi
     (load config "alpha").group;
   Alcotest.(check bool) "the candidate is published" true !published)
 
+(* The [patchbay] notices an observer hears while [f] runs. *)
+let heard_patchbay_notices ~id f =
+  let heard = ref 0 in
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+    ~callback:(fun (event : Masc.Sse.external_event) ->
+      match event.ext_payload with
+      | `Assoc fields
+        when List.assoc_opt "type" fields
+             = Some (`String Masc.Workspace_dataset_event.event_type)
+             && Masc.Workspace_dataset_event.of_fields fields
+                = Ok Masc.Workspace_dataset_event.Patchbay ->
+          incr heard
+      | _ -> ())
+    ();
+  Fun.protect
+    ~finally:(fun () -> Masc.Sse.unsubscribe_external id)
+    (fun () -> f (); !heard)
+
+(* The patchbay rack draws Keepers from their declarations, so each stored
+   declaration tells the open racks to read again, once, through the Keeper
+   snapshot invalidation wired as the server wires it. A refused one stored
+   nothing and says nothing. *)
+let test_a_stored_declaration_announces_the_patchbay () = with_receiver (fun config ->
+  Masc.Workspace_dataset_event.install_store_observers ();
+  let groups_dir =
+    Filename.concat
+      (Config_dir_resolver.config_root_path_for_base_path
+         ~base_path:config.Masc.Workspace.base_path)
+      "groups"
+  in
+  Fs_compat.mkdir_p groups_dir;
+  write (Filename.concat groups_dir "reviewers.toml") "[group]\nname = \"Reviewers\"\n";
+  let declaring ?group instructions =
+    Printf.sprintf "[keeper]\ninstructions = %S\n%s" instructions
+      (match group with
+       | Some group -> Printf.sprintf "group = %S\n" group
+       | None -> "")
+  in
+  let storing ~id content =
+    heard_patchbay_notices ~id (fun () ->
+      commit ~config ~keeper_name:"alpha" ~expected_revision:(observe config "alpha")
+        ~content ~publish:(fun _ _ -> ()))
+  in
+  Alcotest.(check int) "a new Keeper seated in a group" 1
+    (storing ~id:"declaration-new" (declaring ~group:"reviewers" "first"));
+  Alcotest.(check int) "the same Keeper with other instructions" 1
+    (storing ~id:"declaration-edit" (declaring ~group:"reviewers" "second"));
+  Alcotest.(check int) "a declaration naming a group with no file is refused" 0
+    (heard_patchbay_notices ~id:"declaration-refused" (fun () ->
+       match
+         P.commit_declaration ~config ~keeper_name:"alpha"
+           ~expected_revision:(observe config "alpha")
+           ~content:(declaring ~group:"ghost" "third") ~publish:(fun _ _ -> ()) ()
+       with
+       | Error (P.Invalid_group _) -> ()
+       | Error error -> Alcotest.fail (P.declaration_error_to_string error)
+       | Ok _ -> Alcotest.fail "a declaration naming a missing group was committed")))
+
 let test_later_owner_refusal_retains_committed_source () = with_receiver (fun config ->
   let expected_revision = observe config "alpha" in
   let result, revision = commit ~config ~keeper_name:"alpha" ~expected_revision
@@ -244,5 +302,7 @@ let () = Alcotest.run "Keeper declaration import"
       Alcotest.test_case "refuse invalid declaration before effects" `Quick test_invalid_source_writes_nothing;
       Alcotest.test_case "refuse a group with no group file before effects" `Quick
         test_a_group_with_no_group_file_writes_nothing;
+      Alcotest.test_case "a stored declaration announces the patchbay" `Quick
+        test_a_stored_declaration_announces_the_patchbay;
       Alcotest.test_case "retain commit after owner refusal" `Quick test_later_owner_refusal_retains_committed_source
     ] ]

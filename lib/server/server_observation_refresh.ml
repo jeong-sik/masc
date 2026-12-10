@@ -20,7 +20,7 @@ let affects_trust = function
       | Account_emails | Provider_usage | Keeper_costs
       | Lanes | Machine_live _ | Play_room _ | Lane_addons _
       | Browser_observation _ | Keeper_oauth_attempts _ | Memory_health _
-      | World_memory | Play_seats | Dashboard_observation _)
+      | World_memory | Play_seats | Patchbay | Dashboard_observation _)
   | Telemetry_gap { source = None; _ }
   | Telemetry_gap { source = Some (Keeper_metric | Agent_event | Tool_call_io
       | Trajectory_tool_call | Tool_usage | Agent_core_event | Goal_event | Tool_metric); _ }
@@ -47,7 +47,7 @@ let affects_execution input =
   | Dataset (Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Harness_verdicts | Account_emails | Provider_usage
       | Lanes | Machine_live _ | Play_room _ | Lane_addons _
       | Browser_observation _ | Keeper_oauth_attempts _ | Memory_health _
-      | World_memory | Play_seats | Dashboard_observation _)
+      | World_memory | Play_seats | Patchbay | Dashboard_observation _)
   | Telemetry_gap {source = None; _}
   | Telemetry_gap {source = Some (Keeper_metric | Agent_event | Tool_call_io
       | Trajectory_tool_call | Tool_usage | Agent_core_event | Goal_event | Tool_metric); _}

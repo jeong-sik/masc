@@ -1357,7 +1357,7 @@ let test_notices_that_start_no_read_here () =
             ("no read on " ^ workspace_name ws)
             0
             (get_count (fun _ -> true) cmds))
-        [ `Runtime_metrics; `Machine_live; `Play_seats; `Play_room ])
+        [ `Runtime_metrics; `Machine_live; `Play_seats; `Play_room; `Patchbay ])
     Nav.all_workspaces
 
 let () =

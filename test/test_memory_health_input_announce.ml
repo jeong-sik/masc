@@ -21,7 +21,7 @@ let memory_health_keeper (payload : Yojson.Safe.t) =
            | Clients | Account_emails | Provider_usage | Provider_standing
            | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
            | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
-           | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats
+           | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay
            | Dashboard_observation _ ))
      | (Some _ | None), Error _ -> None)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
@@ -220,7 +220,7 @@ let test_world_writes_invalidate_before_announcing () =
            | Clients | Account_emails | Provider_usage | Provider_standing
            | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
            | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
-           | Keeper_oauth_attempts _ | Memory_health _ | Play_seats | Dashboard_observation _ ))
+           | Keeper_oauth_attempts _ | Memory_health _ | Play_seats | Patchbay | Dashboard_observation _ ))
        | Error _ -> false)
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
   in

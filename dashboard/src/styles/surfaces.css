@@ -1197,7 +1197,7 @@ body[data-resizing="row"] {
   overflow-wrap: anywhere;
 }
 
-/* Runtime → Add-ons: the rack. A lamp colour is always paired with its written state. */
+/* Lanes → Add-ons: the rack. A lamp colour is always paired with its written state. */
 .rack { position: relative; display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
 .rack-group { border: 1px solid var(--line-1); border-radius: var(--radius-md); background: var(--bg-1); }
 .rack-group-h {

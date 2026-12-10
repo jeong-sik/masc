@@ -4096,7 +4096,8 @@ let decode_keeper_memory_health_single json =
 (* --- Workspace Memory Ledger, Context & Keeper Journal --- *)
 
 let workspace_memory_ledger_path = Workspace_memory_ledger_graphql_query.get_path
-let workspace_memory_context_path = "/api/v1/dashboard/workspace-memory-context"
+let workspace_memory_context_path =
+  Workspace_memory_context_graphql_query.get_path
 
 let keeper_memory_journal_path ~keeper ?(limit = 50) ?(activity = true) () =
   Printf.sprintf "/api/v1/keepers/%s/memory-journal?limit=%d%s"
@@ -4121,7 +4122,7 @@ type workspace_memory_ledger = {
 type workspace_context_obs =
   | Ctx_missing
   | Ctx_unavailable of string
-  | Ctx_available of { revision : int option; fact_count : int }
+  | Ctx_available of { revision : int; fact_count : int }
 
 type workspace_context_keeper = {
   keeper_id : string;
@@ -4129,11 +4130,15 @@ type workspace_context_keeper = {
   source_bound : workspace_context_obs;
 }
 
+(* A failed Keeper inventory leaves no Keeper rows, so the two cases do not
+   share a list. *)
+type workspace_context_discovery =
+  | Discovery_available of workspace_context_keeper list
+  | Discovery_unavailable of string
+
 type workspace_memory_context = {
   generated_at : float;
-  discovery_status : string;
-  discovery_detail : string option;
-  keepers : workspace_context_keeper list;
+  discovery : workspace_context_discovery;
 }
 
 type memory_journal_entry = {
@@ -4246,67 +4251,56 @@ let decode_workspace_memory_ledger json =
       facts = List.map decode_workspace_ledger_fact ledger.facts;
     }
 
-let decode_workspace_context_obs json =
-  let* status = required_nonblank_string json "status" in
-  match status with
-  | "missing" -> Ok Ctx_missing
-  | "unavailable" ->
-      let detail =
-        match optional_string_field json "detail" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> "unavailable"
-      in
-      Ok (Ctx_unavailable detail)
-  | "available" ->
-      let rev, count =
-        match optional_object_field json "snapshot" with
-        | Ok (Some snap) ->
-            let r =
-              match optional_int_field snap "revision" with
-              | Ok v -> v
-              | Error _ -> None
-            in
-            let fc =
-              match optional_list_field snap "facts" with
-              | Ok xs -> List.length xs
-              | Error _ -> 0
-            in
-            (r, fc)
-        | Ok None | Error _ -> (None, 0)
-      in
-      Ok (Ctx_available { revision = rev; fact_count = count })
-  | other -> Error (Printf.sprintf "unknown workspace context status %S" other)
+let decode_workspace_context_obs = function
+  | Workspace_memory_context_graphql_t.WorkspaceMemoryContextStoreMissing _ ->
+      Ctx_missing
+  | Workspace_memory_context_graphql_t.WorkspaceMemoryContextStoreUnavailable
+      { detail } ->
+      Ctx_unavailable detail
+  | Workspace_memory_context_graphql_t.WorkspaceMemoryContextStoreAvailable
+      { revision; fact_count } ->
+      Ctx_available { revision; fact_count }
 
-let decode_workspace_context_keeper json =
-  let* keeper_id = required_nonblank_string json "keeper_id" in
-  let* ord_obj = required_object_field json "ordinary" in
-  let* ordinary = decode_workspace_context_obs ord_obj in
-  let* src_obj = required_object_field json "source_bound" in
-  let* source_bound = decode_workspace_context_obs src_obj in
-  Ok { keeper_id; ordinary; source_bound }
+(* A Keeper's id names its row, so a blank one is a malformed reply. *)
+let decode_workspace_context_keeper
+    (keeper : Workspace_memory_context_graphql_t.keeper) =
+  let keeper_id = String.trim keeper.keeper_id in
+  if String.equal keeper_id "" then Error "keeper has a blank keeperId"
+  else
+    Ok
+      {
+        keeper_id;
+        ordinary = decode_workspace_context_obs keeper.ordinary;
+        source_bound = decode_workspace_context_obs keeper.source_bound;
+      }
 
 let decode_workspace_memory_context json =
-  let* _, body = unwrap_v2_or_raw json in
-  let generated_at = float_or_zero_k body "generated_at" in
-  let discovery_status, discovery_detail =
-    match optional_object_field body "discovery" with
-    | Ok (Some d) ->
-        let st =
-          match optional_nonblank_string d "status" with
-          | Ok (Some s) -> s
-          | Ok None | Error _ -> "available"
-        in
-        let det =
-          match optional_nonblank_string d "detail" with
-          | Ok v -> v
-          | Error _ -> None
-        in
-        (st, det)
-    | Ok None | Error _ -> ("available", None)
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Workspace_memory_context_graphql_t.query_root) =
+    try
+      Ok
+        (Workspace_memory_context_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("workspace memory context GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("workspace memory context GraphQL JSON error: " ^ msg)
   in
-  let* items = optional_list_field body "keepers" in
-  let* keepers = decode_list "keepers" decode_workspace_context_keeper items in
-  Ok { generated_at; discovery_status; discovery_detail; keepers }
+  let context = root.Workspace_memory_context_graphql_t.workspace_memory_context in
+  let* discovery =
+    match context.discovery with
+    | Workspace_memory_context_graphql_t.WorkspaceMemoryContextDiscovered
+        { keepers } ->
+        let* keepers =
+          decode_list "keepers" decode_workspace_context_keeper keepers
+        in
+        Ok (Discovery_available keepers)
+    | Workspace_memory_context_graphql_t.WorkspaceMemoryContextDiscoveryFailed
+        { detail } ->
+        Ok (Discovery_unavailable detail)
+  in
+  Ok { generated_at = context.generated_at; discovery }
 
 let decode_memory_journal_entry json =
   let structural_id =

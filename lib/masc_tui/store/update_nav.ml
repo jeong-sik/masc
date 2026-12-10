@@ -6168,28 +6168,29 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
                  " (requires CanReadState — press [r] to retry)"
                else ""))
       | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
-          push "  (loading /api/v1/dashboard/workspace-memory-context...)"
+          push "  (loading workspace memory context...)"
       | Observed.Value { data = ctx; _ } ->
-          push
-            (Printf.sprintf "  Discovery: %s (%d keepers)" ctx.discovery_status
-               (List.length ctx.keepers));
-          Option.iter (fun d -> push ("  Detail: " ^ d)) ctx.discovery_detail;
           let obs_str = function
             | Wire_knowledge.Ctx_missing -> "missing"
             | Wire_knowledge.Ctx_unavailable r -> "unavailable(" ^ r ^ ")"
             | Wire_knowledge.Ctx_available { revision; fact_count } ->
-                let r =
-                  match revision with Some n -> Printf.sprintf "r%d " n | None -> ""
-                in
-                Printf.sprintf "%s%d facts" r fact_count
+                Printf.sprintf "r%d %d facts" revision fact_count
           in
-          List.iter
-            (fun (kp : Wire_knowledge.workspace_context_keeper) ->
+          (match ctx.discovery with
+          | Wire_knowledge.Discovery_available keepers ->
               push
-                (Printf.sprintf "  %-20s ordinary: %-18s source: %s"
-                   kp.keeper_id (obs_str kp.ordinary)
-                   (obs_str kp.source_bound)))
-            ctx.keepers);
+                (Printf.sprintf "  Discovery: available (%d keepers)"
+                   (List.length keepers));
+              List.iter
+                (fun (kp : Wire_knowledge.workspace_context_keeper) ->
+                  push
+                    (Printf.sprintf "  %-20s ordinary: %-18s source: %s"
+                       kp.keeper_id (obs_str kp.ordinary)
+                       (obs_str kp.source_bound)))
+                keepers
+          | Wire_knowledge.Discovery_unavailable detail ->
+              push "  Discovery: unavailable (0 keepers)";
+              push ("  Detail: " ^ detail)));
       List.rev !lines
 
 let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :

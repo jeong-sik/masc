@@ -1246,7 +1246,7 @@ type workspace_memory_ledger = {
 type workspace_context_obs =
   | Ctx_missing
   | Ctx_unavailable of string
-  | Ctx_available of { revision : int option; fact_count : int }
+  | Ctx_available of { revision : int; fact_count : int }
 
 type workspace_context_keeper = {
   keeper_id : string;
@@ -1254,11 +1254,13 @@ type workspace_context_keeper = {
   source_bound : workspace_context_obs;
 }
 
+type workspace_context_discovery =
+  | Discovery_available of workspace_context_keeper list
+  | Discovery_unavailable of string
+
 type workspace_memory_context = {
   generated_at : float;
-  discovery_status : string;
-  discovery_detail : string option;
-  keepers : workspace_context_keeper list;
+  discovery : workspace_context_discovery;
 }
 
 type memory_journal_entry = {

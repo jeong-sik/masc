@@ -587,6 +587,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
     ; ("tuiPreferences", "{ tuiPreferences { theme } }")
     ; ("workspaceMemoryLedger", "{ workspaceMemoryLedger { status } }")
+    ; ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
@@ -665,6 +666,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "runtimeDefaults"
     ; "presets"
     ; "taskLoop"
+    ; "workspaceMemoryContext"
     ; "harnessHealth"
     ; "tasks"
     ; "repositoryPulls"
@@ -1974,7 +1976,8 @@ let test_runtime_defaults_query () =
       Alcotest.(check bool)
         ("player denied on Query." ^ label)
         true (List.length errs >= 1))
-    [ ("workspaceMemoryLedger", "{ workspaceMemoryLedger { status } }")
+    [ ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
+    ; ("workspaceMemoryLedger", "{ workspaceMemoryLedger { status } }")
     ; ("tuiPreferences", "{ tuiPreferences { theme } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")

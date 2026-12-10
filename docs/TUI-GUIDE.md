@@ -399,7 +399,7 @@ Four 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      (`GET /api/v1/dashboard/keeper-memory-health`) and workspace memory ledger
      (`Query.workspaceMemoryLedger` via `GET /graphql`).
    - **Context**: workspace-wide ordinary & source-bound memory context summary
-     (`GET /api/v1/dashboard/workspace-memory-context`).
+     (`Query.workspaceMemoryContext` via `GET /graphql`).
 
 ### `4` Keepers
 

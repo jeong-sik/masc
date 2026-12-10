@@ -5,6 +5,24 @@ open Masc_tui_protocol
 open Masc_tui_store
 open Masc_tui_screens_domain
 
+(* The standings the server sends with an account (RFC
+   quotas-says-who-works-what-is-usable-and-when-limits-free D4). *)
+let verified_standing : Wire_runtime_standing.t option =
+  Some
+    { Wire_runtime_standing.state = Wire_runtime_standing.Verified;
+      cause = None; until = None }
+
+let window_deferral ~until : Wire_runtime_standing.t option =
+  Some
+    { Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+      cause = Some Wire_runtime_standing.Cause_window;
+      until = Some (until, Wire_runtime_standing.Until_by_provider) }
+
+let payment_block : Wire_runtime_standing.t option =
+  Some
+    { Wire_runtime_standing.state = Wire_runtime_standing.Blocked;
+      cause = Some Wire_runtime_standing.Cause_payment; until = None }
+
 (* A measured context reading: [ratio] of a 200k-token window. *)
 let measured_context ratio : Wire_fleet.context_reading =
   Wire_fleet.Context_measured
@@ -756,6 +774,7 @@ let make_rich_model ~lang ~cols ~rows =
             };
           ];
       cost_state = Format_val.Subscription_zero;
+      standing = verified_standing;
     }
   in
   let acct_sub_cooldown : Wire_runtime.account_usage =
@@ -780,6 +799,7 @@ let make_rich_model ~lang ~cols ~rows =
             };
           ];
       cost_state = Format_val.Subscription_zero;
+      standing = window_deferral ~until:(now_unix +. 1800.0);
     }
   in
   let acct_api_openrouter : Wire_runtime.account_usage =
@@ -806,6 +826,7 @@ let make_rich_model ~lang ~cols ~rows =
             };
           ];
       cost_state = Format_val.Amount 39.05;
+      standing = verified_standing;
     }
   in
   let acct_api_exhausted : Wire_runtime.account_usage =
@@ -832,6 +853,7 @@ let make_rich_model ~lang ~cols ~rows =
             };
           ];
       cost_state = Format_val.Exhausted_zero;
+      standing = payment_block;
     }
   in
   let acct_unreported : Wire_runtime.account_usage =
@@ -844,6 +866,7 @@ let make_rich_model ~lang ~cols ~rows =
       providers = [ { id = "anthropic"; display_name = "Claude API" } ];
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
+      standing = None;
     }
   in
   let velocity =
@@ -2347,6 +2370,7 @@ let test_v25_runtime_quotas_collapsed_and_expanded_unreported () =
       providers = [ { id; display_name = disp } ];
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
+      standing = None;
     }
   in
   let acct_zai : Wire_runtime.account_usage =
@@ -2371,6 +2395,7 @@ let test_v25_runtime_quotas_collapsed_and_expanded_unreported () =
             };
           ];
       cost_state = Format_val.Subscription_zero;
+      standing = verified_standing;
     }
   in
   let acct_or : Wire_runtime.account_usage =
@@ -2397,6 +2422,7 @@ let test_v25_runtime_quotas_collapsed_and_expanded_unreported () =
             };
           ];
       cost_state = Format_val.Amount 2.50;
+      standing = verified_standing;
     }
   in
   let acct_exh : Wire_runtime.account_usage =
@@ -2423,6 +2449,7 @@ let test_v25_runtime_quotas_collapsed_and_expanded_unreported () =
             };
           ];
       cost_state = Format_val.Exhausted_zero;
+      standing = payment_block;
     }
   in
   let resolved : Wire_runtime.runtime_resolved_snapshot =
@@ -2947,6 +2974,7 @@ let test_runtime_quota_status_follows_runtime_ids () =
       providers = [ { id = "openai"; display_name = "OpenAI" } ];
       state;
       cost_state;
+      standing = verified_standing;
     }
   in
   let accounts : Wire_runtime.provider_usage_windows =
@@ -3008,6 +3036,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
             };
           ];
       cost_state = Format_val.Subscription_zero;
+      standing = window_deferral ~until:(now_unix +. (5.0 *. 86400.0) +. (21.0 *. 3600.0));
     }
   in
   let mk_cooldown_sub ~id ~disp ~reset_sec : Wire_runtime.account_usage =
@@ -3032,6 +3061,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
             };
           ];
       cost_state = Format_val.Subscription_zero;
+      standing = window_deferral ~until:(now_unix +. reset_sec);
     }
   in
   let acct_cd_43h =
@@ -3066,6 +3096,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
             };
           ];
       cost_state = Format_val.Exhausted_zero;
+      standing = payment_block;
     }
   in
   (* Extra healthy subscription accounts so left Quotas pane overflows (>16 rows) *)
@@ -3093,6 +3124,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
                 };
               ];
           cost_state = Format_val.Subscription_zero;
+          standing = verified_standing;
         })
   in
   let accounts =

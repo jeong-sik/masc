@@ -3,6 +3,15 @@ open Masc_tui_keymap
 open Masc_tui_protocol
 open Masc_tui_store
 
+(* The standings the server sends with an account (RFC
+   quotas-says-who-works-what-is-usable-and-when-limits-free D4). *)
+let standing ?cause ?until state : Wire_runtime_standing.t =
+  { Wire_runtime_standing.state; cause;
+    until =
+      Option.map (fun at -> (at, Wire_runtime_standing.Until_by_provider)) until }
+
+let verified_standing = Some (standing Wire_runtime_standing.Verified)
+
 let operation_provenance id transcript_slot =
   let open Keeper_chat_delivery_identity in
   match Request_id.of_string id with
@@ -3593,7 +3602,8 @@ let test_v25_data_pipeline_and_settings_2pane () =
     | Runtime_store.Velocity_tool_calls_and_p95 _
     | Runtime_store.Velocity_empty -> false);
   (* 4. Quotas & Credits partition + unreported collapse + 'u' toggle *)
-  let mk_acc scope_id cost_state state : Wire_runtime.account_usage =
+  let mk_acc ?(standing = verified_standing) scope_id cost_state state :
+      Wire_runtime.account_usage =
     {
       scope = "provider:" ^ scope_id;
       scope_id;
@@ -3603,6 +3613,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
       providers = [ { id = scope_id; display_name = scope_id } ];
       state;
       cost_state;
+      standing;
     }
   in
   let usage : Wire_runtime.provider_usage_windows =
@@ -3610,7 +3621,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
       since_unix = 1795250000.0;
       accounts =
         [
-          mk_acc "unrep-a" Format_val.Unreported
+          mk_acc ~standing:None "unrep-a" Format_val.Unreported
             Wire_runtime.Account_not_reported_since_start;
           mk_acc "openrouter" (Format_val.Amount 12.5)
             (Wire_runtime.Account_reported
@@ -17674,6 +17685,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
       cost_state =
         Wire_runtime.classify_account_cost_state
           Wire_runtime.Account_not_reported_since_start;
+      standing = verified_standing;
     }
   in
   let m_quotas =
@@ -29823,7 +29835,8 @@ let test_config_schema_meta_atomic_replace () =
 let test_runtime_usability_partition_and_currency_summary () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let now_unix = 1795250000.0 in
-  let mk_acc ?(runtime_ids = []) ~id ~cred ~state () : Wire_runtime.account_usage =
+  let mk_acc ?(runtime_ids = []) ?(standing = verified_standing) ~id ~cred
+      ~state () : Wire_runtime.account_usage =
     {
       scope = "provider:" ^ id;
       scope_id = id;
@@ -29833,6 +29846,7 @@ let test_runtime_usability_partition_and_currency_summary () =
       providers = [ { id; display_name = id } ];
       state;
       cost_state = Wire_runtime.classify_account_cost_state state;
+      standing;
     }
   in
   let win ?(role = Wire_runtime.Role_gates_model_calls)
@@ -29923,12 +29937,22 @@ let test_runtime_usability_partition_and_currency_summary () =
              };
            ]) ()
   in
+  let key_missing =
+    standing ~cause:Wire_runtime_standing.Cause_key_missing
+      Wire_runtime_standing.Blocked_account
+  in
   let acc_xai_missing =
     mk_acc ~id:"xai" ~cred:(Some Wire_runtime.Credential_missing)
+      ~standing:(Some key_missing)
       ~state:Wire_runtime.Account_not_reported_since_start ()
+  in
+  let window_spent =
+    standing ~cause:Wire_runtime_standing.Cause_window
+      ~until:(now_unix +. 3600.0) Wire_runtime_standing.Deferred
   in
   let acc_exhausted_sub =
     mk_acc ~id:"kimi" ~cred:(Some Wire_runtime.Credential_configured)
+      ~standing:(Some window_spent)
       ~state:
         (Wire_runtime.Account_reported
            [
@@ -29939,8 +29963,13 @@ let test_runtime_usability_partition_and_currency_summary () =
                   { currency = "CNY"; total = Some 100.0; remaining = 50.0 });
            ]) ()
   in
+  let credential_refused =
+    standing ~cause:Wire_runtime_standing.Cause_credential
+      Wire_runtime_standing.Blocked
+  in
   let acc_refused =
     mk_acc ~runtime_ids:[ "anthropic_bad.sonnet" ] ~id:"anthropic_bad" ~cred:(Some Wire_runtime.Credential_configured)
+      ~standing:(Some credential_refused)
       ~state:Wire_runtime.Account_not_reported_since_start ()
   in
   let resolved : Wire_runtime.runtime_resolved_snapshot =
@@ -30008,19 +30037,6 @@ let test_runtime_usability_partition_and_currency_summary () =
       media = None;
     }
   in
-  let refused_standing : Wire_runtime.runtime_standing =
-    {
-      quota_rest_cause = None;
-      quota_rest_until_unix = None;
-      quota_rest_reset_stated = false;
-      credential_refused_at_unix = Some (now_unix -. 60.0);
-      rate_limited = false;
-      rate_limit_resets_at_unix = None;
-      failed_attempt_failure = None;
-      failed_attempt_noted_at_unix = None;
-      failed_attempt_by = None;
-    }
-  in
   let rt =
     Runtime_store.empty
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
@@ -30042,15 +30058,15 @@ let test_runtime_usability_partition_and_currency_summary () =
                 acc_refused;
               ];
           }
-    |> Runtime_store.apply_runtime_standings [ ("anthropic_bad.sonnet", refused_standing) ]
   in
-  (* Two accounts on one provider: the account read names each one's runtimes,
-     so a refused credential blocks only the account it belongs to. *)
+  (* Two accounts on one provider: the server sends each its own standing,
+     so a refused credential holds back only the account it belongs to. *)
   let blocked =
     { acc_refused with scope = "account:1"; scope_id = "blocked";
       runtime_ids = [ "anthropic_bad.sonnet" ] } in
   let ready =
-    { acc_refused with scope = "account:2"; scope_id = "ready"; runtime_ids = [ "sibling" ] } in
+    { acc_refused with scope = "account:2"; scope_id = "ready"; runtime_ids = [ "sibling" ];
+      standing = verified_standing } in
   let shared = List.find
       (fun (r : Wire_runtime.runtime_option) -> String.equal r.id "anthropic_bad.sonnet")
       resolved.runtimes in
@@ -30061,16 +30077,12 @@ let test_runtime_usability_partition_and_currency_summary () =
     |> Runtime_store.apply_usage_windows ~observed_at:t0
          { since_unix = now_unix; accounts = [ blocked; ready ] }
   in
-  let blocked_after_refresh = { blocked with scope = ready.scope } in
-  let ready_after_refresh = { ready with scope = blocked.scope } in
-  let scoped_store = scoped_store |> Runtime_store.apply_usage_windows ~observed_at:t0
-      { since_unix = now_unix; accounts = [ready_after_refresh; blocked_after_refresh] } in
   Alcotest.(check bool) "a sibling using the same provider stays ready" true
-    (Runtime_store.account_usability ~now_unix scoped_store ready_after_refresh
+    (Runtime_store.account_usability scoped_store ready
      = Runtime_store.Usable_api_unreported Runtime_store.Api_configured_unreported);
-  Alcotest.(check bool) "separate usage refresh preserves the refused account by stable ID" true
-    (Runtime_store.account_usability ~now_unix scoped_store blocked_after_refresh
-     = Runtime_store.Unusable Runtime_store.Unusable_credential_refused);
+  Alcotest.(check bool) "the refused account is held back by its own standing" true
+    (Runtime_store.account_usability scoped_store blocked
+     = Runtime_store.Held_back credential_refused);
   let up = Runtime_store.partition_accounts_by_usability ~now_unix rt in
   Alcotest.(check int) "3 usable credits/overage (openrouter, deepseek, claude_code)"
     3 (List.length up.usable_credits);
@@ -30078,31 +30090,41 @@ let test_runtime_usability_partition_and_currency_summary () =
     2 (List.length up.usable_subscriptions);
   Alcotest.(check int) "3 usable api_ready (openai key + local ollama w/token + remote open)"
     3 (List.length up.usable_api_ready);
-  Alcotest.(check int) "3 unusable hidden by default (xai missing, kimi 100% + booster, anthropic_bad 401)"
+  Alcotest.(check int) "3 held back, hidden by default (xai key missing, kimi window, anthropic_bad credential)"
     3 (List.length up.unusable);
+  Alcotest.(check (list string)) "the held-back rest that ends sooner comes first"
+    [ "kimi"; "anthropic_bad"; "xai" ]
+    (List.map (fun ((a : Wire_runtime.account_usage), _) -> a.scope_id) up.unusable);
   Alcotest.(check bool) "openai_key is Api_configured_unreported" true
-    (Runtime_store.account_usability ~now_unix rt acc_openai_key
+    (Runtime_store.account_usability rt acc_openai_key
      = Runtime_store.Usable_api_unreported
          Runtime_store.Api_configured_unreported);
   Alcotest.(check bool) "local ollama with token is Api_local_runtime" true
-    (Runtime_store.account_usability ~now_unix rt acc_ollama_local
+    (Runtime_store.account_usability rt acc_ollama_local
      = Runtime_store.Usable_api_unreported Runtime_store.Api_local_runtime);
   Alcotest.(check bool) "remote not_required is Api_no_credential_required" true
-    (Runtime_store.account_usability ~now_unix rt acc_remote_open
+    (Runtime_store.account_usability rt acc_remote_open
      = Runtime_store.Usable_api_unreported
          Runtime_store.Api_no_credential_required);
-  Alcotest.(check bool) "post-reset Exhausted_zero recovers to Usable_subscription" true
-    (Runtime_store.account_usability ~now_unix rt acc_ollama_post_reset
+  Alcotest.(check bool) "a spent limit the server does not hold back stays a subscription" true
+    (Runtime_store.account_usability rt acc_ollama_post_reset
      = Runtime_store.Usable_subscription);
-  Alcotest.(check bool) "kimi 100% + display-only booster is Unusable_exhausted_or_resting" true
-    (Runtime_store.account_usability ~now_unix rt acc_exhausted_sub
-     = Runtime_store.Unusable Runtime_store.Unusable_exhausted_or_resting);
-  Alcotest.(check bool) "anthropic_bad is Unusable_credential_refused" true
-    (Runtime_store.account_usability ~now_unix rt acc_refused
-     = Runtime_store.Unusable Runtime_store.Unusable_credential_refused);
-  Alcotest.(check bool) "xai_missing is Unusable_missing_credential" true
-    (Runtime_store.account_usability ~now_unix rt acc_xai_missing
-     = Runtime_store.Unusable Runtime_store.Unusable_missing_credential);
+  Alcotest.(check bool) "kimi, deferred on its window, is held back" true
+    (Runtime_store.account_usability rt acc_exhausted_sub
+     = Runtime_store.Held_back window_spent);
+  Alcotest.(check bool) "anthropic_bad, blocked on its credential, is held back" true
+    (Runtime_store.account_usability rt acc_refused
+     = Runtime_store.Held_back credential_refused);
+  Alcotest.(check bool) "xai, blocked for its missing key, is held back" true
+    (Runtime_store.account_usability rt acc_xai_missing
+     = Runtime_store.Held_back key_missing);
+  Alcotest.(check bool) "an account no runtime uses is No_runtime" true
+    (Runtime_store.account_usability rt { acc_openai_key with standing = None }
+     = Runtime_store.No_runtime);
+  Alcotest.(check bool) "a spent window alone holds nothing back (D4)" true
+    (Runtime_store.account_usability rt
+       { acc_exhausted_sub with standing = verified_standing }
+     = Runtime_store.Usable_subscription);
   Alcotest.(check (list string)) "multi-currency credit totals (USD first, RMB->CNY; excludes kimi booster)"
     [ "$42.50"; "CNY 50.00" ]
     (Runtime_store.summarize_credit_balances_by_currency ~now_unix rt);
@@ -30129,7 +30151,7 @@ let test_runtime_usability_partition_and_currency_summary () =
   in
   Alcotest.(check bool) "collapsing clamps quota_scroll_offset" true
     (rt_collapsed_scroll.quota_scroll_offset
-     < Runtime_store.subscription_window_count ~now_unix rt_collapsed_scroll
+     < Runtime_store.subscription_window_count rt_collapsed_scroll
      || rt_collapsed_scroll.quota_scroll_offset = 0)
 
 let test_antigravity_subscription_gates () =
@@ -30165,6 +30187,14 @@ let test_antigravity_subscription_gates () =
           ("providers", `List [ `Assoc [ ("id", `String "cli"); ("display_name", `String "CLI") ] ]);
           ("state", `String "reported");
           ("windows", `List windows);
+          ( "standing",
+            `Assoc
+              [
+                ("state", `String "verified");
+                ("cause", `Null);
+                ("until", `Null);
+                ("until_by", `Null);
+              ] );
         ]
     in
     let json =
@@ -30186,22 +30216,25 @@ let test_antigravity_subscription_gates () =
   let independently_blocked =
     account [ spent; open_limit; bucket ~source:"kimi_coding.usages" "weekly" 1.0 ]
   in
-  let ready ~now_unix = Runtime_store.is_account_usable ~now_unix Runtime_store.empty in
-  Alcotest.(check bool) "one remaining Antigravity bucket keeps the account callable"
-    true (ready ~now_unix partial);
-  Alcotest.(check bool) "the same report keeps the Quotas badge unsaturated" false
-    (Runtime_store.subscription_gates_spent ~now_unix partial);
-  Alcotest.(check bool) "a report with every Antigravity bucket spent blocks calls"
-    false (ready ~now_unix all_spent);
-  Alcotest.(check bool) "an elapsed reset restores room"
-    true (ready ~now_unix:reset all_spent);
-  Alcotest.(check bool) "a spent shared subscription gate remains blocking"
-    false (ready ~now_unix independently_blocked)
+  (* The windows say whether the Quotas row draws a spent limit; whether
+     calls are held back is the server's standing alone (D4). *)
+  let spent_at ~now_unix = Runtime_store.subscription_gates_spent ~now_unix in
+  Alcotest.(check bool) "one remaining Antigravity bucket keeps the Quotas badge unsaturated"
+    false (spent_at ~now_unix partial);
+  Alcotest.(check bool) "every Antigravity bucket spent draws the limit as spent"
+    true (spent_at ~now_unix all_spent);
+  Alcotest.(check bool) "an elapsed reset draws room again"
+    false (spent_at ~now_unix:reset all_spent);
+  Alcotest.(check bool) "a spent shared subscription gate is drawn as spent"
+    true (spent_at ~now_unix independently_blocked);
+  Alcotest.(check bool) "a spent report the server does not hold back stays usable"
+    true (Runtime_store.is_account_usable Runtime_store.empty all_spent)
 
 let test_runtime_ids_separate_accounts_sharing_a_provider () =
   let t0 = Clock.Mono.of_ns 2_000_000_000L in
   let now_unix = 1795250000.0 in
-  let mk_acc ~scope ~scope_id ~provider_id ~runtime_ids : Wire_runtime.account_usage =
+  let mk_acc ?(standing = verified_standing) ~scope ~scope_id ~provider_id
+      ~runtime_ids () : Wire_runtime.account_usage =
     {
       scope;
       scope_id;
@@ -30211,19 +30244,25 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
       providers = [ { id = provider_id; display_name = provider_id } ];
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
+      standing;
     }
+  in
+  let payment_refused =
+    standing ~cause:Wire_runtime_standing.Cause_payment
+      Wire_runtime_standing.Blocked
   in
   let acc_team_a =
     mk_acc ~scope:"account:1" ~scope_id:"team-a" ~provider_id:"openai"
-      ~runtime_ids:[ "openai.team_a" ]
+      ~runtime_ids:[ "openai.team_a" ] ()
   in
   let acc_team_b =
     mk_acc ~scope:"account:2" ~scope_id:"team-b" ~provider_id:"openai"
-      ~runtime_ids:[ "openai.team_b"; "openai.team_b_mini" ]
+      ~standing:(Some payment_refused)
+      ~runtime_ids:[ "openai.team_b"; "openai.team_b_mini" ] ()
   in
   let acc_legacy =
     mk_acc ~scope:"account:3" ~scope_id:"legacy" ~provider_id:"legacy"
-      ~runtime_ids:[ "legacy.m1" ]
+      ~runtime_ids:[ "legacy.m1" ] ()
   in
   let mk_rt ~id ~provider_id : Wire_runtime.runtime_option =
     {
@@ -30311,48 +30350,24 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
       fleet_tool_calls = 0;
     }
   in
-  let payment_refused_standing : Wire_runtime.runtime_standing =
-    {
-      quota_rest_cause = Some "payment_refused";
-      quota_rest_until_unix = Some (now_unix +. 3600.0);
-      quota_rest_reset_stated = true;
-      credential_refused_at_unix = None;
-      rate_limited = false;
-      rate_limit_resets_at_unix = None;
-      failed_attempt_failure = None;
-      failed_attempt_noted_at_unix = None;
-      failed_attempt_by = None;
-    }
-  in
   let rt =
     Runtime_store.empty
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
     |> Runtime_store.apply_usage_windows ~observed_at:t0 usage
     |> Runtime_store.apply_runtime_metrics ~observed_at:t0 metrics
-    |> Runtime_store.apply_runtime_standings
-         [ ("openai.team_b", payment_refused_standing);
-           ("openai.team_b_mini", payment_refused_standing) ]
   in
   Alcotest.(check bool)
     "team-a stays usable while the other openai account is refused" true
-    (Runtime_store.account_usability ~now_unix rt acc_team_a
+    (Runtime_store.account_usability rt acc_team_a
      = Runtime_store.Usable_api_unreported
          Runtime_store.Api_configured_unreported);
   Alcotest.(check bool)
-    "team-b, with every runtime it lists refused, is Unusable_payment_refused" true
-    (Runtime_store.account_usability ~now_unix rt acc_team_b
-     = Runtime_store.Unusable Runtime_store.Unusable_payment_refused);
+    "team-b is held back by the standing the server sends with it" true
+    (Runtime_store.account_usability rt acc_team_b
+     = Runtime_store.Held_back payment_refused);
   Alcotest.(check bool)
-    "an account reads only the runtimes it lists" true
-    (Runtime_store.account_usability ~now_unix rt acc_legacy
-     = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_configured_unreported);
-  Alcotest.(check bool)
-    "one open runtime the account lists keeps the account usable" true
-    (Runtime_store.account_usability ~now_unix
-       (Runtime_store.apply_runtime_standings
-          [ ("openai.team_b", payment_refused_standing) ] rt)
-       acc_team_b
+    "an account names its key from the runtimes it lists" true
+    (Runtime_store.account_usability rt acc_legacy
      = Runtime_store.Usable_api_unreported
          Runtime_store.Api_configured_unreported);
   let observed_at = Clock.Mono.after_ms t0 1 in
@@ -30375,6 +30390,61 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
     "calls and costs stay on their recorded runtime IDs after credential changes"
     true (Observed.to_option after_reconfigure.runtime_metrics = Some metrics)
 
+(* The account read carries the standing the server decided (RFC quotas D4):
+   an object, or null for an account no runtime uses. A word the TUI does not
+   know, a half-given end time and a missing field are errors, not a guess. *)
+let test_account_standing_wire () =
+  let decode fields =
+    let account =
+      `Assoc
+        ([
+           ("scope", `String "account:1");
+           ("scope_id", `String "acct");
+           ("credential_source", `Assoc [ ("kind", `String "env"); ("name", `String "K") ]);
+           ("runtime_ids", `List [ `String "rt.a" ]);
+           ("providers", `List []);
+           ("state", `String "not_reported_since_start");
+           ("windows", `List []);
+         ]
+        @ fields)
+    in
+    Result.map
+      (fun (u : Wire_runtime.provider_usage_windows) ->
+        List.map (fun (a : Wire_runtime.account_usage) -> a.standing) u.accounts)
+      (Wire_runtime.decode_provider_usage_windows
+         (`Assoc
+            [
+              ("provider_usage_windows_since", `Float 1795250000.0);
+              ("provider_usage_windows", `List [ account ]);
+            ]))
+  in
+  let standing_json ?(cause = `Null) ?(until = `Null) ?(until_by = `Null) state =
+    ( "standing",
+      `Assoc
+        [ ("state", `String state); ("cause", cause); ("until", until); ("until_by", until_by) ] )
+  in
+  Alcotest.(check bool) "a verified standing decodes" true
+    (decode [ standing_json "verified" ] = Ok [ verified_standing ]);
+  Alcotest.(check bool) "a deferral keeps its end and who set it" true
+    (decode
+       [ standing_json ~cause:(`String "rate") ~until:(`Float 1795250600.0)
+           ~until_by:(`String "masc") "deferred" ]
+     = Ok
+         [ Some
+             { Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+               cause = Some Wire_runtime_standing.Cause_rate;
+               until = Some (1795250600.0, Wire_runtime_standing.Until_by_masc) } ]);
+  Alcotest.(check bool) "null is an account no runtime uses" true
+    (decode [ ("standing", `Null) ] = Ok [ None ]);
+  Alcotest.(check bool) "an unknown state is refused" true
+    (Result.is_error (decode [ standing_json "resting" ]));
+  Alcotest.(check bool) "an unknown cause is refused" true
+    (Result.is_error (decode [ standing_json ~cause:(`String "quota") "blocked" ]));
+  Alcotest.(check bool) "an end without who set it is refused" true
+    (Result.is_error (decode [ standing_json ~until:(`Float 1795250600.0) "deferred" ]));
+  Alcotest.(check bool) "an account without standing is refused" true
+    (Result.is_error (decode []))
+
 let () =
   Alcotest.run "masc_tui_store"
     [
@@ -30384,7 +30454,9 @@ let () =
           Alcotest.test_case "Antigravity gates alternatives as a group"
             `Quick test_antigravity_subscription_gates;
           Alcotest.test_case "runtime_ids separate accounts sharing a provider"
-            `Quick test_runtime_ids_separate_accounts_sharing_a_provider ] );
+            `Quick test_runtime_ids_separate_accounts_sharing_a_provider;
+          Alcotest.test_case "the account read carries the server's standing"
+            `Quick test_account_standing_wire ] );
       ( "keeper_failing_since"
       , [ Alcotest.test_case "failing_since only while the keeper is unhealthy" `Quick
             test_keeper_failing_since

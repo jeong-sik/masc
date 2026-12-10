@@ -202,6 +202,7 @@ let one_account : Wire_runtime.provider_usage_windows =
           providers = [ { id = "openai"; display_name = "OpenAI" } ];
           state = Wire_runtime.Account_not_reported_since_start;
           cost_state = Format_val.Unreported;
+          standing = None;
         };
       ];
   }

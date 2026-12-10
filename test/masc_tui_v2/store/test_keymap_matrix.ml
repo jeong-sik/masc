@@ -8,6 +8,12 @@ open Masc_tui_screens_core
 open Masc_tui_screens_ops
 open Masc_tui_screens_domain
 
+(* The standing the server sends with a usable account (RFC quotas D4). *)
+let verified_standing : Wire_runtime_standing.t option =
+  Some
+    { Wire_runtime_standing.state = Wire_runtime_standing.Verified;
+      cause = None; until = None }
+
 (* A measured context reading: [ratio] of a 200k-token window. *)
 let measured_context ratio : Wire_fleet.context_reading =
   Wire_fleet.Context_measured
@@ -714,6 +720,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                   };
                 ];
             cost_state = Format_val.Subscription_zero;
+            standing = verified_standing;
           };
           {
             scope = "openai";
@@ -738,6 +745,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                   };
                 ];
             cost_state = Format_val.Amount 42.0;
+            standing = verified_standing;
           };
         ];
     }
@@ -2403,6 +2411,7 @@ let test_journeys_tab_multipane_dives_safety () =
                       };
                     ];
                 cost_state = Format_val.Subscription_zero;
+                standing = verified_standing;
               });
       }
     in
@@ -4930,6 +4939,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                 };
               ];
           cost_state = Format_val.Subscription_zero;
+          standing = verified_standing;
         })
   in
   let m_quotas0 =

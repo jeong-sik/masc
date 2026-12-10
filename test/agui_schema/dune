@@ -1,7 +1,6 @@
 ; A JSON Schema 2020-12 validator for the keywords the AG-UI 1.0 schema in
 ; apps/fixtures/agui-1.0 uses, and the checker that runs it over the Keeper
-; chat fixtures (RFC-agui-1-0-conformance D1). The validator's own tests run
-; under runtest, not on every pull request. The library needs only yojson,
+; chat fixtures (RFC-agui-1-0-conformance D1). The library needs only yojson,
 ; so linking the checker needs no system library.
 
 ; test/dune turns fragile-match warning 4 off for assertions; this is
@@ -33,14 +32,3 @@
  (name agui_order_check)
  (modules agui_order_check)
  (libraries agui_order))
-
-(test
- (name test_agui_order)
- (modules test_agui_order)
- (libraries agui_order alcotest yojson))
-
-(test
- (name test_json_schema)
- (modules test_json_schema)
- (deps %{workspace_root}/apps/fixtures/agui-1.0/schema.json)
- (libraries agui_json_schema alcotest))

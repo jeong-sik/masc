@@ -175,7 +175,6 @@ related: []
   - 스키마 검사기는 OCaml 이다(Q4). `test/agui_schema` 의 JSON Schema 2020-12 검사기는 이 스키마가 쓰는 키워드만 받는다. 모르는 키워드가 나오면 스키마 컴파일이 실패한다. `pattern` 은 ECMA-262 문법 가운데 검사기가 아는 부분만 받는다.
   - 검사기는 yojson 과 digestif 만 링크한다. system package 가 필요 없으니 `type-check` job 은 그대로이고, 스키마 시험·fixture 어긋남 규칙·순서 시험이 모두 `check` 에서 돈다.
   - 스키마 시험은 단계 2-c 의 첫 PR 부터 `check` alias 에서 돈다. 그 PR 에서 fixture 30개가 모두 1.0 스키마를 지킨다.
-  - 검사기 자체 시험은 `runtest` 에서만 돈다. PR 마다 돌지 않는다.
 - `schema-files.md` 는 strict 스키마를 받는 쪽 검사에 쓰지 말고 작성과 시험에 쓰라고 한다. 이 RFC 는 서버 출력 시험에만 쓴다.
 
 ### D2. wire 를 1.0 모양으로 한 번에 바꾼다

@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 """Generate TUI GraphQL query OCaml modules from ATD read specifications.
 
-Walks from [query_root] in each target in [DEFAULT_TARGETS] (or a single
+Walks from [query_root] in each target in [DEFAULT_TARGETS], then in every
+[lib/masc_tui/protocol/<folder>/<name>_graphql.atd] it finds (or a single
 explicit [--atd/--mli/--ml/--operation-name] override) and writes the paired
-[*_graphql_query.mli] and [*_graphql_query.ml] modules.
+[<name>_graphql_query.mli] and [<name>_graphql_query.ml] modules.
+
+A new read gets its own folder under [lib/masc_tui/protocol/]
+holding its ATD file, its two generated modules and a [dune] file with the two
+atdgen rules (copy [presets_graphql/dune]). Nothing shared is edited, so two
+reads added at the same time do not conflict. The operation name is
+[Tui<Name>Query] and the description is the folder's name with spaces.
 
 A query that takes arguments declares a record [query_variables] in its ATD.
 Each field is a required GraphQL variable of the same JSON name (int, string,
@@ -96,13 +103,6 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         ml=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql_query.ml",
         operation_name="TuiHarnessHealthQuery",
         description="harness health",
-    ),
-    Target(
-        atd=REPO_ROOT / "lib/masc_tui/protocol/presets_graphql.atd",
-        mli=REPO_ROOT / "lib/masc_tui/protocol/presets_graphql_query.mli",
-        ml=REPO_ROOT / "lib/masc_tui/protocol/presets_graphql_query.ml",
-        operation_name="TuiPresetsQuery",
-        description="prompt presets",
     ),
     Target(
         atd=REPO_ROOT / "lib/masc_tui/protocol/tasks_graphql.atd",
@@ -513,6 +513,27 @@ def generate_modules(
     return mli, ml
 
 
+PROTOCOL_DIR = REPO_ROOT / "lib/masc_tui/protocol"
+ATD_SUFFIX = "_graphql.atd"
+
+
+def discovered_targets() -> tuple[Target, ...]:
+    """One target per [<folder>/<name>_graphql.atd] directly under PROTOCOL_DIR."""
+    found: list[Target] = []
+    for atd in sorted(PROTOCOL_DIR.glob(f"*/*{ATD_SUFFIX}")):
+        name = atd.name[: -len(ATD_SUFFIX)]
+        found.append(
+            Target(
+                atd=atd,
+                mli=atd.with_name(f"{name}_graphql_query.mli"),
+                ml=atd.with_name(f"{name}_graphql_query.ml"),
+                operation_name="Tui" + "".join(w.capitalize() for w in name.split("_")) + "Query",
+                description=name.replace("_", " "),
+            )
+        )
+    return tuple(found)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--atd", type=pathlib.Path, default=None)
@@ -539,7 +560,7 @@ def main(argv: list[str]) -> int:
             ),
         )
     else:
-        targets = DEFAULT_TARGETS
+        targets = (*DEFAULT_TARGETS, *discovered_targets())
 
     if args.check:
         mismatches: list[str] = []

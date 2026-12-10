@@ -1,4 +1,4 @@
-(include_subdirs no)
+(include_subdirs unqualified)
 
 (library
  (name masc_tui_protocol)
@@ -86,18 +86,6 @@
 (rule
  (targets harness_health_graphql_j.ml harness_health_graphql_j.mli)
  (deps harness_health_graphql.atd)
- (action
-  (run atdgen -j -j-std %{deps})))
-
-(rule
- (targets presets_graphql_t.ml presets_graphql_t.mli)
- (deps presets_graphql.atd)
- (action
-  (run atdgen -t %{deps})))
-
-(rule
- (targets presets_graphql_j.ml presets_graphql_j.mli)
- (deps presets_graphql.atd)
  (action
   (run atdgen -j -j-std %{deps})))
 

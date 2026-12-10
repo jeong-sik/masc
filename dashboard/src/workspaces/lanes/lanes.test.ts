@@ -338,8 +338,11 @@ function stubSingleKeeperLaneServer(server: {
   readonly idleKeepers?: readonly { readonly name: string; readonly group?: string }[]
   /** Why the server could not read what the cables last fired for; it read the record when absent. */
   readonly firingsUnreadable?: string
-  /** The list's read of the patches answers only after this settles. */
-  readonly listPatchReadGate?: Promise<void>
+  /**
+   * The list's read of the patches answers only after this settles. Given a function, it is asked for each
+   * read by its number, counted from 1. The answer held is the one the server had when the read came.
+   */
+  readonly listPatchReadGate?: Promise<void> | ((read: number) => Promise<void> | undefined)
   /** Changes the answer to the list's read before it is sent, to answer what a later server might. */
   readonly rewriteListAnswer?: (patchbay: ListPatchbayAnswer) => unknown
 } = {}): void {
@@ -348,14 +351,17 @@ function stubSingleKeeperLaneServer(server: {
     return typeof answer === 'function' ? answer() : answer
   }
   const refusedOf = (files: readonly RefusedPatchFile[] | undefined) => (files ?? []).map((file) => ({ ...file }))
+  let listReads = 0
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (url.startsWith('/graphql')) {
       const bodyText = typeof init?.body === 'string' ? init.body : ''
       const asked = `${url} ${bodyText}`
       if (asked.includes('LanesPatchLinksQuery')) {
-        if (server.listPatchReadGate !== undefined) await server.listPatchReadGate
+        listReads += 1
         const patches = readPatches()
+        const gate = server.listPatchReadGate
+        await (typeof gate === 'function' ? gate(listReads) : gate)
         if (patches === 'unreadable') return jsonResponse({ error: 'patch store unavailable' }, 503)
         const state = server.firingsUnreadable === undefined
           ? { __typename: 'PatchbayStateLoaded', loaded: true }
@@ -5841,7 +5847,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelector('[data-testid^="lane-cables-"]')).toBeNull()
   })
 
-  it('reads the patch list again on an event that may have fired a cable, at most once in ten seconds', async () => {
+  it('reads the patch list again when the server says the patchbay changed, and for no other event', async () => {
     const listeners: Array<(frame: observer.ObserverFrame) => void> = []
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
       listeners.push(listener)
@@ -5850,9 +5856,9 @@ describe('WorkflowsTab DOM integration', () => {
         if (idx >= 0) listeners.splice(idx, 1)
       }
     })
-    const taskEvent = async () => {
+    const send = async (type: string, fields: Record<string, unknown> = {}) => {
       await act(async () => {
-        const frame = observer.observerFrame('task_updated', '{"type":"task_updated"}')
+        const frame = observer.observerFrame(type, JSON.stringify({ type, ...fields }))
         for (const listener of listeners) listener(frame)
       })
     }
@@ -5871,27 +5877,164 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => expect(lastFire()?.textContent?.trim()).toBe('아직 울린 적 없어요'))
     expect(graphqlReads('LanesPatchLinksQuery')).toBe(1)
 
-    // Ten seconds after the last read began, the next event reads the list again and the row shows the firing.
+    // An event about a Task refreshes the list's other sources. The patch list is not read for it.
     fired = true
-    const realNow = Date.now
-    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 11_000)
-    await taskEvent()
+    await send('task_updated')
+    await new Promise((r) => setTimeout(r, 400))
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(1)
+    expect(lastFire()?.textContent?.trim()).toBe('아직 울린 적 없어요')
+
+    // The server's word that the patchbay changed reads it again, and the row shows the firing.
+    await send('workspace_dataset_changed', { dataset: 'patchbay', ts_unix: 1_797_000_001 })
     await waitFor(() => expect(lastFire()?.textContent).toContain('울림 · t-1'))
     expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
+  })
 
-    // An event right after that read waits for the ten seconds to pass: it starts no read of its own.
-    await taskEvent()
+  it('reads the patch list again with the next refresh of the list after a read of it failed', async () => {
+    const listeners: Array<(frame: observer.ObserverFrame) => void> = []
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.push(listener)
+      return () => {
+        const idx = listeners.indexOf(listener)
+        if (idx >= 0) listeners.splice(idx, 1)
+      }
+    })
+    const send = async (type: string, fields: Record<string, unknown> = {}) => {
+      await act(async () => {
+        const frame = observer.observerFrame(type, JSON.stringify({ type, ...fields }))
+        for (const listener of listeners) listener(frame)
+      })
+    }
+    let readable = false
+    stubSingleKeeperLaneServer({
+      patches: () => readable
+        ? [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })]
+        : 'unreadable',
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const gap = () => container.querySelector('[data-testid="lanes-patch-list-gap"]')
+    const row = () => container.querySelector('[data-testid="lane-cable-lane:keeper:k-solo-solo-wake/c-0"]')
+    await waitFor(() => expect(gap()).not.toBeNull())
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(1)
+
+    // The server answers again, and says nothing of the patchbay: nothing in it changed. An event that
+    // refreshes the list's other sources reads the patch list with them.
+    readable = true
+    await send('task_updated')
+    await waitFor(() => expect(row()).not.toBeNull())
+    expect(gap()).toBeNull()
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
+
+    // Once a read answered, such an event reads the patch list no more.
+    await send('task_updated')
     await new Promise((r) => setTimeout(r, 400))
     expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
   })
 
-  it('reads the patch list at once when the event stream resyncs, without waiting out the ten seconds', async () => {
+  describe('a patchbay change that comes while the patch list is being read', () => {
+    const frameOf = () =>
+      observer.observerFrame('workspace_dataset_changed', '{"type":"workspace_dataset_changed","dataset":"patchbay"}')
+    const lastFire = () => container.querySelector('[data-testid="lane-cable-lane:keeper:k-solo-solo-wake/c-0"] .ln-cable-last')
+
+    /**
+     * The list with its first read drawn and its second read, which carries the answer from before the
+     * cable fired, held on its way back. The cable has fired when this returns.
+     */
+    const mountWithSecondReadHeld = async () => {
+      const listeners: Array<(frame: observer.ObserverFrame) => void> = []
+      vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+        listeners.push(listener)
+        return () => {
+          const idx = listeners.indexOf(listener)
+          if (idx >= 0) listeners.splice(idx, 1)
+        }
+      })
+      const sayPatchbayChanged = () => {
+        for (const listener of listeners) listener(frameOf())
+      }
+      let releaseSecondRead: () => void = () => undefined
+      const secondReadHeld = new Promise<void>((resolve) => { releaseSecondRead = resolve })
+      let fired = false
+      stubSingleKeeperLaneServer({
+        listPatchReadGate: (read) => (read === 2 ? secondReadHeld : undefined),
+        patches: () => [
+          relayPatch('solo-wake', {
+            cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox', fired ? { lastFiredAt: 1_797_000_000, lastSubjectKey: 't-1' } : {}]],
+          }),
+        ],
+      })
+      await act(async () => {
+        render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+      })
+      await waitFor(() => expect(lastFire()?.textContent?.trim()).toBe('아직 울린 적 없어요'))
+      await act(async () => { sayPatchbayChanged() })
+      await waitFor(() => expect(graphqlReads('LanesPatchLinksQuery')).toBe(2))
+      fired = true
+      return { sayPatchbayChanged, releaseSecondRead: () => releaseSecondRead() }
+    }
+
+    it('lets the read under way end and reads once more after it, however many changes came meanwhile', async () => {
+      const { sayPatchbayChanged, releaseSecondRead } = await mountWithSecondReadHeld()
+      // A steady run of changes, each flushed while the second read is still on its way back.
+      for (let i = 0; i < 3; i += 1) {
+        await act(async () => {
+          sayPatchbayChanged()
+          await new Promise((r) => setTimeout(r, 300))
+        })
+      }
+      // None of them ended that read or started another beside it.
+      expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
+      expect(lastFire()?.textContent?.trim()).toBe('아직 울린 적 없어요')
+
+      // The held answer lands; one more read follows for the changes heard meanwhile and carries the firing.
+      await act(async () => { releaseSecondRead() })
+      await waitFor(() => expect(lastFire()?.textContent).toContain('울림 · t-1'))
+      expect(graphqlReads('LanesPatchLinksQuery')).toBe(3)
+    })
+
+    it('starts the read over for another session and reads no more than that', async () => {
+      const { releaseSecondRead } = await mountWithSecondReadHeld()
+      // The session changes while the second read is on its way back. That read is given up and one
+      // starts for the new session; the reset of what the list knew asks for none beside it.
+      await act(async () => {
+        sessionEpoch.value += 1
+        authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-next-session' })
+      })
+      await waitFor(() => expect(lastFire()?.textContent).toContain('울림 · t-1'))
+      expect(graphqlReads('LanesPatchLinksQuery')).toBe(3)
+      await act(async () => { releaseSecondRead() })
+      await new Promise((r) => setTimeout(r, 400))
+      expect(graphqlReads('LanesPatchLinksQuery')).toBe(3)
+    })
+
+    it('still reads for a change whose ask lands just as the read under way ends', async () => {
+      const { sayPatchbayChanged, releaseSecondRead } = await mountWithSecondReadHeld()
+      // The list asks a quarter second after the frame. The held answer is let go at that same moment,
+      // outside `act`, so React takes the ask and the answer in whatever order they come.
+      sayPatchbayChanged()
+      setTimeout(releaseSecondRead, 250)
+      await waitFor(() => expect(lastFire()?.textContent).toContain('울림 · t-1'), { timeout: 3000 })
+      expect(graphqlReads('LanesPatchLinksQuery')).toBe(3)
+    })
+  })
+
+  it('reads the patch list again when the event stream resyncs, since a change may have been missed', async () => {
     const resyncListeners: observer.ResyncListener[] = []
     vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
       resyncListeners.push(listener)
       return () => {
         const idx = resyncListeners.indexOf(listener)
         if (idx >= 0) resyncListeners.splice(idx, 1)
+      }
+    })
+    const reconnectListeners: Array<() => void> = []
+    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
+      reconnectListeners.push(listener)
+      return () => {
+        const idx = reconnectListeners.indexOf(listener)
+        if (idx >= 0) reconnectListeners.splice(idx, 1)
       }
     })
     let fired = false
@@ -5909,13 +6052,19 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => expect(lastFire()?.textContent?.trim()).toBe('아직 울린 적 없어요'))
     expect(graphqlReads('LanesPatchLinksQuery')).toBe(1)
 
-    // The stream was cut and a cable fired meanwhile. The first read began a moment ago.
+    // The stream was cut and a cable fired meanwhile, so no word of the change came.
     fired = true
     await act(async () => {
       for (const listener of resyncListeners) listener('stream-gap')
     })
     await waitFor(() => expect(lastFire()?.textContent).toContain('울림 · t-1'))
     expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
+
+    // A stream that connects again may have missed a change as well.
+    await act(async () => {
+      for (const listener of reconnectListeners) listener()
+    })
+    await waitFor(() => expect(graphqlReads('LanesPatchLinksQuery')).toBe(3))
   })
 
   it('waits for a lane only cables wire while the first read of the patch list failed, and finds it once a read answers', async () => {
@@ -5973,6 +6122,42 @@ describe('WorkflowsTab DOM integration', () => {
     // The tab forgot the wiring of the session before; the rack reads again and the lane is named again.
     await waitFor(() => expect(graphqlReads('PatchbayRelayQuery')).toBeGreaterThan(rackReads))
     await waitFor(() => expect(laneNamed()).toBe(true))
+    forgetUnsavedPatch()
+  })
+
+  it('reads the patch list again when the session changes and when the list is shown again after the rack', async () => {
+    forgetUnsavedPatch()
+    stubSingleKeeperLaneServer({
+      patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const band = () => container.querySelector('[data-testid="lane-cables-lane:keeper:k-solo"]')
+    await waitFor(() => expect(band()).not.toBeNull())
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(1)
+
+    // Another session: the list forgets what it read and reads for the new one.
+    await act(async () => {
+      sessionEpoch.value += 1
+      authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-next-session' })
+    })
+    await waitFor(() => expect(graphqlReads('LanesPatchLinksQuery')).toBe(2))
+    await waitFor(() => expect(band()).not.toBeNull())
+
+    // The rack hands the list its own read, which answers less about a cable than the list asks. The
+    // list does not read while the rack is shown, and reads itself once it is shown again.
+    await act(async () => {
+      navigate(`${ROUTE.lanes}?view=patchbay`)
+    })
+    await waitFor(() => expect(container.querySelector('[data-testid="patchbay-rack-root"]')).not.toBeNull())
+    await waitFor(() => expect(graphqlReads('PatchbayRelayQuery')).toBeGreaterThan(0))
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
+    await act(async () => {
+      navigate(ROUTE.lanes)
+    })
+    await waitFor(() => expect(graphqlReads('LanesPatchLinksQuery')).toBe(3))
+    await waitFor(() => expect(band()).not.toBeNull())
     forgetUnsavedPatch()
   })
 

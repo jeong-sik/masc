@@ -299,7 +299,7 @@ RFC-0422 의 주제는 judge 를 건너뛸 관측 증명이었다. Effect 를 �
   - root 아닌 계정에서 payload 가 부모(`/proc/$PPID`)의 `environ`·`maps` 를 읽지 못한다(root 에서는 skip). 상자 밖의 같은 계정 프로세스, 시험 프로세스 자신도 부모의 `environ` 을 열지 못한다. payload 가 시작한 뒤에만 묻는다. 끝난 프로세스의 `/proc` 항목도 root 소유로 바뀌어 닫혀 보이기 때문이다.
 - shim 설정 시험(`test/test_exec_shim.ml`): `read_roots` 가 `remote_root` 와 겹치면 거절, `path=` 가 목록 밖이면 거절. host 가 microVM guest 에 쓰는 설정(`shim_config_content`)이 `parse_config` 를 통과하고 `read_roots`·`write_roots` 가 그대로 읽힌다. 풀린 경로의 규칙은 규칙만 따로 시험한다. 커널에 묻지 않아서 어느 호스트·계정에서나 돈다. 글자 검사와 풀린 경로 검사 둘 다에서 이름만 같게 시작하는 이웃 디렉터리(`/masc-shared/team` 와 `/masc-shared/team-sdk`)는 겹치지 않고, endpoint root 자체는 「안」으로 센다. 찾은 프로그램의 규칙도 규칙만 따로 시험한다(쓰기 root 로 가는 링크와 다른 Keeper root 로 가는 링크는 거절, 깨끗한 디렉터리의 프로그램은 통과, 찾았는데 풀리지 않는 프로그램은 거절).
 - 서버 시험: probe 에 `effect_box` 가 없으면 Effect 요청을 보내지 않고 typed 거절을 낸다. `private_home = true` 가 없는 OpenSSH endpoint 의 `Observe` 는 `No_box`(`test_keeper_sandbox_remote.ml`).
-- bootstrap 시험(`test_keeper_remote_git_config.ml`): 그 두 줄을 `/bin/sh` 가 계정 `HOME` 에서 돌린다. gh 와 git 은 진짜다. Keeper root 에 helper 와 계정의 email 이 생기고, 계정의 파일은 그대로다. 프로필이 `GIT_CONFIG_GLOBAL` 로 다른 파일을 가리키는 세션에서도 같고, 그 파일은 그대로다. root 이름에 작은따옴표와 공백을 넣어 따옴표를 본다. gh 나 git 이 없는 host 는 skip 한다. `test_exec_ssh_bootstrap.py` 는 bootstrap 이 그 줄을 ssh 로 보내는지를 본다.
+- bootstrap 시험(`test_exec_ssh_bootstrap.py`): bootstrap 이 그 두 줄을 ssh 로 보내는지를 본다.
 - 실측(운영자, 배포 뒤):
   - 같은 계정의 Keeper A 로 `cat <remote_root>/<B>/.config/gh/hosts.yml` 을 돌린다. tool call 결과에 `Permission denied` 가 남는다. 장부의 영수증 `plan` 은 Effect 를 `"unrestricted"` 로 적으므로(§7-5) 장부만으로 상자 안에서 돈 것인지는 알 수 없다.
   - A 의 `gh pr view`, `git fetch`, `git push`, `dune build`, `npm ci` 가 성공한다.

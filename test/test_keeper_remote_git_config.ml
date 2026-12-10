@@ -96,9 +96,27 @@ let run_line ~env line =
 
 (* The environment of the ssh session: the account's HOME and little else, so
    nothing of the host running the test reaches the lines. [more] is what an
-   account's profile might add. *)
+   account's profile might add.
+
+   The lines run in this test's working directory, which dune puts under
+   _build/.sandbox/<name>/default/test. dune's sandbox leaves a zero-byte
+   .git at _build/.sandbox/.git to stand for the VCS metadata a sandboxed
+   action must not see (Dune_vcs), and git walks up from the working
+   directory, finds that file, and refuses every command with "fatal: invalid
+   gitfile format". No account profile has such a file above its working
+   directory, so the session stops the walk at the working directory's
+   parent. A ceiling equal to the working directory does not stop it -- git
+   still reads the parent -- which is why it is the parent, not the
+   directory. Every path the lines touch is under a fresh temporary
+   directory, so the boundaries git could look for are their own. *)
 let session_of ?(more = []) home =
-  Array.of_list ([ "HOME=" ^ home; "PATH=" ^ Sys.getenv "PATH"; "LANG=C" ] @ more)
+  Array.of_list
+    ([ "HOME=" ^ home
+     ; "PATH=" ^ Sys.getenv "PATH"
+     ; "LANG=C"
+     ; "GIT_CEILING_DIRECTORIES=" ^ Filename.dirname (Sys.getcwd ())
+     ]
+    @ more)
 ;;
 
 let has command =

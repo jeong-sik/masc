@@ -320,6 +320,30 @@ val report_openssh : scope:dispatch_scope -> base_path:string -> openssh -> lane
 val report : t -> lane_report
 (** The endpoint's shared probe and this runner's Keeper-specific last dispatch. *)
 
+(** What this server process last saw of one Keeper's lane. [Lane_failed]
+    is a probe that gave no usable answer, or a dispatch the endpoint did not
+    deliver ([Transport_failed], or a [Local_timeout] before the shim
+    answered); an Execute is refused or fails while it holds.
+    [Lane_answering] is a probe that answered or a dispatch the shim replied
+    to, whether or not the command succeeded. A failure of the payload or the
+    shim's refusal does not make the lane fail. *)
+type lane_standing =
+  | Lane_answering of { at : float }
+  | Lane_failed of
+      { at : float
+      ; endpoint : string
+      ; detail : string
+      }
+
+val lane_standing : base_path:string -> keeper_name:string -> lane_standing option
+(** The newest {!lane_standing} this process recorded for the Keeper of that
+    workspace, on any endpoint it used. [None] before the Keeper's first probe or dispatch and
+    after a server restart. Reads one in-memory list: it names no endpoint, so
+    it parses no configuration and asks nothing of the remote, and it is safe
+    to call for every Keeper on every status read. A Keeper that stops
+    dispatching keeps its last standing, so a [Lane_failed] is the last
+    observation and not a fresh probe. *)
+
 (** Whether the shim confirmed, on the front of its stderr, that it accepted
     this request. Evidence kept beside an unknown effect for the operator and
     for measuring how many unknowns never reached the shim; no classification

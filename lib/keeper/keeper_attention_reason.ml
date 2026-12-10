@@ -5,6 +5,7 @@ type t =
   | Runtime_attempts_exhausted
   | Provider_runtime_error
   | Fiber_unresolved
+  | Sandbox_lane_failed
   | Runtime_blocked
   | Paused
   | Keepalive_stopped
@@ -16,6 +17,7 @@ let to_wire = function
   | Runtime_attempts_exhausted -> "runtime_attempts_exhausted"
   | Provider_runtime_error -> "provider_runtime_error"
   | Fiber_unresolved -> "fiber_unresolved"
+  | Sandbox_lane_failed -> "sandbox_lane_failed"
   | Runtime_blocked -> "runtime_blocked"
   | Keepalive_stopped -> "keepalive_stopped"
 ;;
@@ -27,6 +29,7 @@ let next_human_action = function
   | Runtime_attempts_exhausted -> "inspect_runtime_attempts"
   | Provider_runtime_error -> "inspect_provider_runtime_cause"
   | Fiber_unresolved -> "inspect_turn_finalization"
+  | Sandbox_lane_failed -> "restore_execution_lane"
   | Runtime_blocked -> "inspect_runtime_blocker"
   | Paused -> "resume_or_review"
   | Keepalive_stopped -> "inspect_latest_error"

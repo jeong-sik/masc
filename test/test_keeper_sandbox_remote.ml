@@ -967,9 +967,22 @@ let test_the_lane_report_is_what_the_last_dispatch_said () =
      fail ("payload status " ^ Keeper_sandbox_exec_failure.status_label status)
    | { last_dispatch = Some (Dispatch_failed { detail; _ }); _ } -> fail ("lane failed: " ^ detail)
    | { last_dispatch = None; _ } -> fail "exit3 left no record");
+  (* The Keeper-keyed standing is what the status surface reads without an
+     endpoint declaration: a payload that exits 3 is the lane delivering. *)
+  let standing () = Keeper_sandbox_remote.lane_standing ~base_path ~keeper_name:"keeper-a" in
+  (match standing () with
+   | Some (Keeper_sandbox_remote.Lane_answering _) -> ()
+   | Some (Keeper_sandbox_remote.Lane_failed { detail; _ }) ->
+     fail ("a finished payload left the lane failed: " ^ detail)
+   | None -> fail "a finished payload left no standing");
   let cli, _ = make_stub ~dir:base_path ~mode:"shim-error" in
   let state = make_state ~base_path ~cli in
   let _ = run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ~cwd:None () in
+  (match standing () with
+   | Some (Keeper_sandbox_remote.Lane_answering _) -> ()
+   | Some (Keeper_sandbox_remote.Lane_failed { detail; _ }) ->
+     fail ("a shim refusal is the shim answering, not the lane failing: " ^ detail)
+   | None -> fail "a shim refusal left no standing");
   (match (Keeper_sandbox_remote.report state).last_dispatch with
    | Some (Dispatch_failed { failure = Shim_refused; detail; _ }) ->
      check bool "the shim's own words" true (contains "remote_ssh_path_jail_violation" detail)
@@ -979,11 +992,27 @@ let test_the_lane_report_is_what_the_last_dispatch_said () =
   let cli, _ = make_stub ~dir:base_path ~mode:"malformed" in
   let state = make_state ~base_path ~cli in
   let _ = run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ~cwd:None () in
-  match (Keeper_sandbox_remote.report state).last_dispatch with
-  | Some (Dispatch_failed { failure = Transport_failed; _ }) -> ()
-  | Some (Dispatch_failed { failure = Local_timeout | Remote_timeout | Shim_refused | Trailer_disagreement; detail; _ }) ->
-    fail ("wrong class for an unreadable trailer: " ^ detail)
-  | Some (Payload_finished _) | None -> fail "an unreadable trailer is a lane failure"
+  (match (Keeper_sandbox_remote.report state).last_dispatch with
+   | Some (Dispatch_failed { failure = Transport_failed; _ }) -> ()
+   | Some (Dispatch_failed { failure = Local_timeout | Remote_timeout | Shim_refused | Trailer_disagreement; detail; _ }) ->
+     fail ("wrong class for an unreadable trailer: " ^ detail)
+   | Some (Payload_finished _) | None -> fail "an unreadable trailer is a lane failure");
+  (match standing () with
+   | Some (Keeper_sandbox_remote.Lane_failed { endpoint; _ }) ->
+     check string "the standing names the endpoint that did not deliver"
+       (Keeper_sandbox_remote.name state) endpoint
+   | Some (Keeper_sandbox_remote.Lane_answering _) ->
+     fail "a transport failure left the lane answering"
+   | None -> fail "a transport failure left no standing");
+  (* The lane delivering again clears it, with no one resetting anything. *)
+  let cli, _ = make_stub ~dir:base_path ~mode:"exit3" in
+  let state = make_state ~base_path ~cli in
+  let _ = run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ~cwd:None () in
+  match standing () with
+  | Some (Keeper_sandbox_remote.Lane_answering _) -> ()
+  | Some (Keeper_sandbox_remote.Lane_failed { detail; _ }) ->
+    fail ("a delivered request left the lane failed: " ^ detail)
+  | None -> fail "a delivered request left no standing"
 ;;
 
 let test_fresh_probe_and_boot_comparison () =

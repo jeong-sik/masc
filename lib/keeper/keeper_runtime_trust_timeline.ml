@@ -433,7 +433,8 @@ let blocker_timeline_event ?task_id ?(goal_ids = []) ?trace_id
          ~summary:(Lazy.force blocker.summary)
          ~severity:
            (match blocker.blocker_class with
-            | Keeper_status_bridge_blocker.Blocked_by_runtime_exhaustion -> "bad"
+            | Keeper_status_bridge_blocker.Blocked_by_runtime_exhaustion
+            | Keeper_status_bridge_blocker.Blocked_by_sandbox_lane -> "bad"
             | Keeper_status_bridge_blocker.Blocked_by_heartbeat_failures
             | Keeper_status_bridge_blocker.Blocked_by_turn_failures
             | Keeper_status_bridge_blocker.Blocked_by_provider_runtime_error

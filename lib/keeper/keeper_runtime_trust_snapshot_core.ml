@@ -36,7 +36,8 @@ let runtime_blocker_reason_to_wire
   | Blocked_by_official_client_recovery
   | Blocked_by_turn_configuration_error
   | Blocked_by_exception
-  | Blocked_by_operator_interrupt ->
+  | Blocked_by_operator_interrupt
+  | Blocked_by_sandbox_lane ->
     Keeper_status_bridge_blocker.runtime_blocker_class_to_string blocker_class
 ;;
 

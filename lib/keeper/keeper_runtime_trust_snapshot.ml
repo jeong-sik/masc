@@ -112,7 +112,8 @@ let disposition_of_runtime_blocker_class
   | Keeper_status_bridge.Blocked_by_official_client_recovery
   | Keeper_status_bridge.Blocked_by_turn_configuration_error
   | Keeper_status_bridge.Blocked_by_exception
-  | Keeper_status_bridge.Blocked_by_operator_interrupt ->
+  | Keeper_status_bridge.Blocked_by_operator_interrupt
+  | Keeper_status_bridge.Blocked_by_sandbox_lane ->
     Keeper_turn_disposition.Unknown { raw_error = label }
 
 let terminal_reason_of_runtime_blocker

@@ -10,6 +10,9 @@ type t =
   | Runtime_attempts_exhausted
   | Provider_runtime_error
   | Fiber_unresolved
+  | Sandbox_lane_failed
+      (** The Keeper's execution lane did not deliver its last probe or
+          request, so every Execute fails while its turns keep completing. *)
   | Runtime_blocked
       (** Any other runtime blocker class. *)
   | Paused  (** Paused with no runtime blocker. *)

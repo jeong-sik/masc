@@ -11,7 +11,9 @@ open Keeper_types_profile
 
 (** What blocks a keeper's runtime, one per [Keeper_registry.failure_reason]
     arm ([Provider_runtime_error] splits on whether it carries a typed
-    exhaustion reason). *)
+    exhaustion reason), and [Blocked_by_sandbox_lane], which no registry arm
+    records: it is read from the lane's own observation
+    ({!Keeper_sandbox_remote.lane_standing}). *)
 type runtime_blocker_class =
   | Blocked_by_heartbeat_failures
   | Blocked_by_turn_failures
@@ -22,6 +24,7 @@ type runtime_blocker_class =
   | Blocked_by_unresolved_fiber
   | Blocked_by_exception
   | Blocked_by_operator_interrupt
+  | Blocked_by_sandbox_lane
 
 val runtime_blocker_class_to_string : runtime_blocker_class -> string
 (** The [runtime_blocker_class] label the status JSON carries. Readers in
@@ -102,3 +105,8 @@ val attention_of_blocker :
     [{"state":"blocked","summary":…}]: the [attention] field of a Keeper
     row. Forces the summary only for [Attention_blocked]. *)
 val attention_to_yojson : attention -> Yojson.Safe.t
+(** The blocker a Keeper shows while its execution lane did not deliver the
+    last probe or request. [endpoint] and [detail] are what
+    {!Keeper_sandbox_remote.Lane_failed} carries. *)
+val runtime_blocker_surface_of_lane_failure :
+  endpoint:string -> detail:string -> runtime_blocker_surface

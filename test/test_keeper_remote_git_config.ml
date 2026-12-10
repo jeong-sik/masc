@@ -98,21 +98,23 @@ let run_line ~env line =
    nothing of the host running the test reaches the lines. [more] is what an
    account's profile might add.
 
-   The endpoint's tree sits under this repository's _build, and dune's
-   sandbox leaves a zero-byte .git at _build/.sandbox/.git to stand for the
-   VCS metadata a sandboxed action must not see (Dune_vcs). git walks up from
-   the working directory, finds that file, and refuses the whole command with
-   "fatal: invalid gitfile format". No account profile would have that file
-   above its HOME, so the session stops the walk where it begins: the ceiling
-   is the HOME the line runs in. A ceiling equal to the working directory
-   does not stop it (git still looks at the parent), which is why the ceiling
-   is the HOME and every line runs below it. *)
+   The lines run in this test's working directory, which dune puts under
+   _build/.sandbox/<name>/default/test. dune's sandbox leaves a zero-byte
+   .git at _build/.sandbox/.git to stand for the VCS metadata a sandboxed
+   action must not see (Dune_vcs), and git walks up from the working
+   directory, finds that file, and refuses every command with "fatal: invalid
+   gitfile format". No account profile has such a file above its working
+   directory, so the session stops the walk at the working directory's
+   parent. A ceiling equal to the working directory does not stop it -- git
+   still reads the parent -- which is why it is the parent, not the
+   directory. Every path the lines touch is under a fresh temporary
+   directory, so the boundaries git could look for are their own. *)
 let session_of ?(more = []) home =
   Array.of_list
     ([ "HOME=" ^ home
      ; "PATH=" ^ Sys.getenv "PATH"
      ; "LANG=C"
-     ; "GIT_CEILING_DIRECTORIES=" ^ home
+     ; "GIT_CEILING_DIRECTORIES=" ^ Filename.dirname (Sys.getcwd ())
      ]
     @ more)
 ;;

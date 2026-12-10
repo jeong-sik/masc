@@ -261,8 +261,8 @@ describe('lane cable band: a cable that starts at a Goal', () => {
     })))
     const row = container.querySelector('[data-testid="lane-cable-lane:keeper:maker-goal-wake/from-goal"]')
     expect(row?.querySelector('.ln-cable-flow-text')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('목표 출시 준비 · 확인 대기 → makers (빈 담당 1명)')
-    // The title can be cut in the row; the button says it whole.
-    expect(row?.querySelector('.ln-cable-goal')?.getAttribute('title')).toBe('출시 준비')
+    // The title can be cut in the row, and two Goals can share one: the hover says it whole with the id.
+    expect(row?.querySelector('.ln-cable-goal')?.getAttribute('title')).toBe('출시 준비 · g-1')
     expect(row?.querySelector('.ln-cable-flow')?.getAttribute('aria-label')).toContain('목표 「출시 준비」 · 확인 대기 → makers (빈 담당 1명)')
     fireEvent.click(row?.querySelector('.ln-peer-jump') as HTMLButtonElement)
     expect(onJumpToLane).toHaveBeenCalledWith('lane:goal:g-1')
@@ -280,6 +280,14 @@ describe('lane cable band: a cable that starts at a Goal', () => {
     expect(lastOf('g-1')).toMatch(/울림$/)
     // Another subject is still said.
     expect(lastOf('task-009')).toMatch(/울림 · task-009$/)
+  })
+
+  it('writes a Goal the list does not hold by its id once, in the row and in the hover', () => {
+    const rows = makerRows([patch('goal-wake', [fromGoal('GOAL_COMPLETED')])])
+    const { container } = render(h(LaneCableBand, bandProps(rows, { goalTitleOf: () => null })))
+    const goal = container.querySelector('.ln-cable-goal')
+    expect(goal?.textContent).toBe('g-1')
+    expect(goal?.getAttribute('title')).toBe('g-1')
   })
 })
 

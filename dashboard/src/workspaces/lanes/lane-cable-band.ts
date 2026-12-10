@@ -253,6 +253,11 @@ export function LaneCableBand(props: LaneCableBandProps) {
             ? `목표 「${goalSource.name}」 · ${goalSource.event}`
             : shortJackLabel(row.cable.fromJack)
           const flow = `${fromText} → ${toText}`
+          // The row writes a Goal by its title, which two Goals can share and the row can cut short. The
+          // hover says the title whole and the id beside it; a Goal known only by its id has just the id.
+          const goalHover = goalSource === null || goalSource.name === goalSource.goalId
+            ? goalSource?.name
+            : `${goalSource.name} · ${goalSource.goalId}`
           const patchName = row.patch.name || row.patch.id
           const effect = laneCableEffect(row)
           const silent = laneCableSilence(row) !== null
@@ -275,7 +280,7 @@ export function LaneCableBand(props: LaneCableBandProps) {
               >
                 <span className="ln-cable-flow-text">
                   ${goalSource !== null
-                    ? html`목표 <span className="ln-cable-goal" title=${goalSource.name}>${goalSource.name}</span> · ${goalSource.event} → ${toText}`
+                    ? html`목표 <span className="ln-cable-goal" title=${goalHover}>${goalSource.name}</span> · ${goalSource.event} → ${toText}`
                     : flow}
                 </span>
                 <span className="ln-cable-patch">${patchName}</span>

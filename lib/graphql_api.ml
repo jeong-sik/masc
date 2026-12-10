@@ -97,6 +97,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "keeperLateApprovalAttempts", Masc_domain.CanAdmin)
   ; ("Query", "prompts", Masc_domain.CanReadState)
   ; ("Query", "keeperToolApprovalModes", Masc_domain.CanReadState)
+  ; ("Query", "boardHearths", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
@@ -737,6 +738,10 @@ type live_ctx = {
      entry point did not supply a judge; a field that lists per-Keeper rows
      then fails instead of listing every Keeper's. *)
   reads_keeper : (string -> bool) option;
+  (* The Board reader of the caller: which posts the caller may read. [None]
+     when the entry point did not supply one; a field that reads the Board
+     then fails instead of reading it as anyone. *)
+  board_reader : Masc_board_handlers.Board_access.reader option;
   criterion_review_lookup : (Goal_store.goal -> criterion_review_view) Lazy.t;
   verification_lookup :
     (Goal_store.goal -> (verification_record_view, string) result) Lazy.t;
@@ -1316,7 +1321,7 @@ let project_goal_activity config goal_links_lookup =
       Ok lookup
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
-    ?reads_keeper () =
+    ?reads_keeper ?board_reader () =
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> load_tasks_uncached config)
@@ -1338,6 +1343,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       caller;
       read_cache_stats;
       reads_keeper;
+      board_reader;
       criterion_review_lookup =
         lazy (project_criterion_review (Goal_criterion_review.load config));
       verification_lookup = lazy (project_verification config);
@@ -6515,6 +6521,34 @@ let visible_keeper_tool_approval_modes (live : live_ctx) =
             Keeper_tool_approval_mode.last_restore_error store;
         }
 
+(* A hearth is a Board topic; the count is the posts of it the caller may read.
+   The REST route answered a Service or a Player with 403, so the read keeps
+   that refusal, and a caller without a Board reader gets an error instead of
+   the Board read as anyone. *)
+let board_hearth_typ =
+  Schema.obj "BoardHearth"
+    ~fields:
+      [ Schema.field "name"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((name, _) : string * int) -> name)
+      ; Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, count) : string * int) -> count)
+      ]
+
+let read_board_hearths (live : live_ctx) =
+  if not (Auth_gate.is_human_member live.caller) then
+    Error "member access requires an active workspace member"
+  else
+    match live.board_reader with
+    | None -> Error "Board reader is not configured"
+    | Some reader ->
+        Ok
+          (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+               Board_dispatch.list_hearths ~reader ()))
+
 let dashboard_cache_ready_state_typ =
   Schema.enum "DashboardCacheReadyState"
     ~values:
@@ -10603,6 +10637,13 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok live -> visible_keeper_tool_approval_modes live)
+    ; Schema.io_field "boardHearths"
+        ~typ:(Schema.non_null (Schema.list (Schema.non_null board_hearth_typ)))
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"boardHearths" with
+          | Error msg -> Error msg
+          | Ok live -> read_board_hearths live)
     ; Schema.io_field "cacheStats"
         ~typ:(Schema.non_null dashboard_cache_stats_typ)
         ~args:Arg.[]
@@ -11088,7 +11129,7 @@ let parse_query_safe query =
   try Graphql_parser.parse query
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
-let handle_query ~config ~caller ?read_cache_stats ?reads_keeper
+let handle_query ~config ~caller ?read_cache_stats ?reads_keeper ?board_reader
     ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     response =
   let operation_name = normalize_operation_name operation_name in
@@ -11112,7 +11153,7 @@ let handle_query ~config ~caller ?read_cache_stats ?reads_keeper
                  | Ok variables ->
                      let ctx =
                        make_live_ctx ~config ~caller ?read_cache_stats
-                         ?reads_keeper ()
+                         ?reads_keeper ?board_reader ()
                      in
                      let result =
                        match variables with
@@ -11136,7 +11177,8 @@ let handle_query ~config ~caller ?read_cache_stats ?reads_keeper
                             body = Yojson.Basic.to_string err_json;
                           }))))
 
-let handle_request ~config ~caller ?read_cache_stats ?reads_keeper body_str :
+let handle_request ~config ~caller ?read_cache_stats ?reads_keeper
+    ?board_reader body_str :
     response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
@@ -11164,7 +11206,7 @@ let handle_request ~config ~caller ?read_cache_stats ?reads_keeper body_str :
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query ~config ~caller ?read_cache_stats ?reads_keeper
-                  ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?board_reader ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
            {

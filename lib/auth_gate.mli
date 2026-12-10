@@ -127,6 +127,11 @@ val is_keeper_policy_message : string -> bool
     keeper-events-reach-their-readers D6). *)
 val holds : authenticated -> Masc_domain.permission -> (allowed, reason) result
 
+(** [who] is a person who acts in the workspace: a [Human] principal whose role
+    is [Admin] or [Worker]. A [Player] and every [Service] are not. A route that
+    reads what only a member may read asks it of the admitted caller. *)
+val is_human_member : authenticated -> bool
+
 (** The role of [principal] in [state]: [Admin] for an active principal
     with an Admin assignment in force, [Player] for an active Player, and
     [Worker] for everyone else, an inactive or unknown human and every

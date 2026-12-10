@@ -36,7 +36,7 @@ let board_post_path ~post_id ?comment_offset ?comment_limit () =
   Printf.sprintf "/api/v1/board/%s?%s" (percent_encode post_id)
     (String.concat "&" params)
 
-let board_hearths_path = "/api/v1/board/hearths"
+let board_hearths_path = Board_hearths_graphql_query.get_path
 let board_comment_path = "/api/v1/tools/masc_board_comment"
 let board_vote_path = "/api/v1/tools/masc_board_vote"
 let board_comment_vote_path = "/api/v1/tools/masc_board_comment_vote"
@@ -1819,15 +1819,27 @@ type board_hearth_entry = {
   count : int;
 }
 
-let decode_board_hearth_entry json =
-  let* name = required_nonblank_string json "name" in
-  let* count = required_nonnegative_int_field json "count" in
-  Ok { name; count }
+let decode_board_hearth_entry (row : Board_hearths_graphql_t.board_hearth) =
+  let name = String.trim row.name in
+  if String.equal name "" then Error "boardHearths[].name must not be blank"
+  else if row.count < 0 then Error "boardHearths[].count must not be negative"
+  else Ok { name; count = row.count }
 
 let decode_board_hearths json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "hearths" in
-  decode_list "hearths" decode_board_hearth_entry items
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Board_hearths_graphql_t.query_root) =
+    try
+      Ok
+        (Board_hearths_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("boardHearths GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("boardHearths GraphQL JSON error: " ^ msg)
+  in
+  decode_list "boardHearths" decode_board_hearth_entry
+    root.Board_hearths_graphql_t.board_hearths
 
 let encode_board_create ~title ~body ?hearth ?(attachment_ids = []) () =
   let base = [ ("title", `String title); ("body", `String body) ] in

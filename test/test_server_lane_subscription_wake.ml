@@ -4,7 +4,7 @@ open Masc
 module Sub = Lane_addon_subscription
 module Store = Lane_addon_store
 module T = Lane_addon_types
-module Wake = Server_lane_subscription_wake
+module Wake = Lane_subscription_wake
 
 let ok = function Ok value -> value | Error detail -> fail detail
 

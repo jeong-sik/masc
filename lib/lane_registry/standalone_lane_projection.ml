@@ -685,7 +685,7 @@ let lane_json
     ; ( "declared_cli_slots"
       , `List (List.map (fun slot -> `String slot) declared_cli_slots) )
     ; "admission_error", json_string_opt admission_error
-    ; "slot_states", Server_exact_slot_projection.slots_json ~owner:(Runtime_schema.Builtin spec.lane)
+    ; "slot_states", Exact_slot_projection.slots_json ~owner:(Runtime_schema.Builtin spec.lane)
         ~current_http:(match configuration with Configured configured -> configured.bindings
           | Disabled _ | Unconfigured _ | Registry_unavailable _ -> [])
         ~declared_http:declared_slots ~declared_cli:declared_cli_slots
@@ -992,7 +992,7 @@ let slot_states observation owner =
     Option.value ~default:[]
       (Hashtbl.find_opt observation.exact_runs_by_obs_lane_key lane_key)
   in
-  Server_exact_slot_projection.slots_json ~owner ~current_http ~declared_http ~declared_cli
+  Exact_slot_projection.slots_json ~owner ~current_http ~declared_http ~declared_cli
     ~runs
 let slot_observation_unavailable_run_count observation =
   List.fold_left (fun count (run:Exact_lane_run_registry.run) ->

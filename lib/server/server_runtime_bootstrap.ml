@@ -497,7 +497,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Workspace_dataset_event.install_store_observers
     ~before_backlog_announce:(fun ~base_path:_ ~committed_tasks_dir:_ ->
       Server_dashboard_http_core_cache.invalidate_planning_projections ()) ();
-  Server_lane_inventory.install ();
+  Lane_inventory.install ();
   Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
   Server_dashboard_http_keeper_memory_health.install ~sw ();
   Server_tla_source_events.start ~sw ~mono_clock ~report:(fun _ ->

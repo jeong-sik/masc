@@ -481,7 +481,7 @@ describe('exact observation origin, timing and provider usage', () => {
   })
 })
 
-// Rows as server_standalone_lane_projection.ml writes them for the listing
+// Rows as standalone_lane_projection.ml writes them for the listing
 // without a run_kind filter.
 const exactRow = {
   run_kind: 'exact_output', run_id: 'exact-1', lane: 'librarian_exact', subject_id: null, actor: 'keeper-a',

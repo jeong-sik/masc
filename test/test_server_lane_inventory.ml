@@ -1,6 +1,6 @@
 open Alcotest
 open Masc
-module Inventory = Server_lane_inventory
+module Inventory = Lane_inventory
 module Addon = Lane_addon_runtime
 module Config = Lane_addon_config
 let member = Yojson.Safe.Util.member
@@ -119,12 +119,12 @@ schema = "out.json"
   let d = match declarations.declarations with
     | [d] -> d
     | _ -> fail (String.concat "; " (List.map (fun (issue : Config.issue) -> issue.message) declarations.issues)) in
-  let configured = Server_standalone_lane_projection.Configured {bindings=[];admitted_slots=["a.m"];cli_slots=[];
+  let configured = Standalone_lane_projection.Configured {bindings=[];admitted_slots=["a.m"];cli_slots=[];
     declared_slots=["a.m"];declared_cli_slots=[];dropped_slots=[];admission_error=None} in
   let configuration (addon : Runtime_schema.addon_lane) = match addon.output with
     | "author" when addon.declaration_id = "quiz" -> configured
-    | "grade" -> Server_standalone_lane_projection.Unconfigured "no table"
-    | _ -> Server_standalone_lane_projection.Disabled {declared_slots=[];declared_cli_slots=[]} in
+    | "grade" -> Standalone_lane_projection.Unconfigured "no table"
+    | _ -> Standalone_lane_projection.Disabled {declared_slots=[];declared_cli_slots=[]} in
   let tables ~declaration_id = if declaration_id = "quiz" then ["author"; "old"] else ["other"] in
   let outputs = Inventory.For_testing.exact_outputs ~configuration ~tables d in
   check (list string) "declared outputs, then a table the package does not declare"
@@ -132,7 +132,7 @@ schema = "out.json"
     (List.map (fun (o : Inventory.exact_output) -> Printf.sprintf "%s/%s/%s" o.output
        (match o.source with Inventory.Declared -> "declared" | Table_only -> "table_only")
        (match o.configuration with
-        | Server_standalone_lane_projection.Configured _ -> "configured" | Disabled _ -> "off"
+        | Standalone_lane_projection.Configured _ -> "configured" | Disabled _ -> "off"
         | Unconfigured _ -> "unconfigured" | Registry_unavailable _ -> "unavailable")) outputs);
   match Inventory.For_testing.package_rows ~applications:[] ~declarations ~instances:[]
           ~exact_outputs:(Inventory.For_testing.exact_outputs ~configuration ~tables) with

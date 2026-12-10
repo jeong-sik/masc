@@ -1,6 +1,6 @@
 open Alcotest
 
-module Projection = Server_standalone_lane_projection
+module Projection = Masc.Standalone_lane_projection
 module Exact = Masc.Exact_lane_run_registry
 module Verification = Masc.Verification_run_registry
 module Goal_verification = Masc.Goal_verification_run_registry
@@ -1270,7 +1270,7 @@ body_timeout_s=30.0
   let ignored_binding = match E.admit_target_ref ignored_snapshot "A" with
     | Ok value -> E.admitted_target_binding value
     | Error _ -> fail "duplicate fixture target rejected" in
-  let rows=Server_exact_slot_projection.slots_json
+  let rows=Masc.Exact_slot_projection.slots_json
     ~owner:(Runtime_schema.Builtin Standalone_lane.Librarian)
     ~current_http:["A",current_binding;"A",ignored_binding]
     ~declared_http:["A";"B";"C";"A"] ~declared_cli:["A";"A"]
@@ -1306,7 +1306,7 @@ body_timeout_s=30.0
     slot_observations=Some (Ok [accepted; cli (Admission_rejected Preparation_failed)])} in
   let last = {run with run_id="z";
     slot_observations=Some (Ok [observation "H" failed 20. 21.; accepted; cli Semantic_rejected])} in
-  let rows = Server_exact_slot_projection.slots_json ~owner ~current_http:[]
+  let rows = Masc.Exact_slot_projection.slots_json ~owner ~current_http:[]
       ~declared_http:["A";"A"] ~declared_cli:["A";"A"]
       ~runs:[other_owner;first;last]
     |> Yojson.Safe.Util.to_list in

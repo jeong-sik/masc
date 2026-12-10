@@ -584,6 +584,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
+    ; ("presets", "{ presets { presets { name } } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ];
@@ -633,6 +634,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "keeperToolApprovals"
     ; "cacheStats"
     ; "runtimeDefaults"
+    ; "presets"
     ; "taskLoop"
     ; "harnessHealth"
     ; "tasks"
@@ -1940,6 +1942,7 @@ let test_runtime_defaults_query () =
         ("player denied on Query." ^ label)
         true (List.length errs >= 1))
     [ ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
+    ; ("presets", "{ presets { presets { name } } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ]

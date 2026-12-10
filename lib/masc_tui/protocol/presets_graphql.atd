@@ -1,0 +1,31 @@
+(* TUI read model for GraphQL [Query.presets]
+   (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [presets_graphql_query.ml] and [presets_graphql_query.mli]. *)
+
+type preset_manifest = {
+  name : string;
+  description : string;
+  created_at <json name="createdAt"> : string;
+  override_count <json name="overrideCount"> : int;
+  override_keys <json name="overrideKeys"> : string list;
+  keepers : string list;
+  assignment_count <json name="assignmentCount"> : int;
+  lane_count <json name="laneCount"> : int;
+}
+
+type preset_unreadable = {
+  name : string;
+  reason : string;
+}
+
+type presets_listing = {
+  presets : preset_manifest list;
+  unreadable : preset_unreadable list;
+}
+
+type query_root = {
+  presets : presets_listing;
+}

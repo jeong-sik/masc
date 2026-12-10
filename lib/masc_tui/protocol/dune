@@ -90,6 +90,18 @@
   (run atdgen -j -j-std %{deps})))
 
 (rule
+ (targets presets_graphql_t.ml presets_graphql_t.mli)
+ (deps presets_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets presets_graphql_j.ml presets_graphql_j.mli)
+ (deps presets_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))
+
+(rule
  (targets tasks_graphql_t.ml tasks_graphql_t.mli)
  (deps tasks_graphql.atd)
  (action

@@ -1273,6 +1273,27 @@ type PlanningSnapshot {
   taskBacklog: TaskBacklogCounts!
 }
 
+type PresetManifest {
+  name: String!
+  description: String!
+  createdAt: String!
+  overrideCount: Int!
+  overrideKeys: [String!]!
+  keepers: [String!]!
+  assignmentCount: Int!
+  laneCount: Int!
+}
+
+type PresetUnreadable {
+  name: String!
+  reason: String!
+}
+
+type PresetsListing {
+  presets: [PresetManifest!]!
+  unreadable: [PresetUnreadable!]!
+}
+
 type Query {
   node(id: ID!): Node
   planning: PlanningResult!
@@ -1286,6 +1307,7 @@ type Query {
   keeperLateApprovalAttempts: KeeperLateApprovalResult!
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
+  presets: PresetsListing!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!

@@ -257,6 +257,66 @@ let test_dashboard_fixture_holds_every_label () =
     labels
 ;;
 
+(* ── One fault verdict for every Keeper surface ───────────────── *)
+
+module Rcpt = Masc.Keeper_execution_receipt
+
+let surface blocker_class =
+  { KSB.blocker_class; summary = lazy "cause sentence"; signature = None }
+;;
+
+let attention_json ?disposition blocker =
+  KSB.attention_of_blocker ~disposition blocker
+  |> KSB.attention_to_yojson
+  |> Yojson.Safe.to_string
+;;
+
+let retrying_json = {|{"state":"retrying"}|}
+let blocked_json = {|{"state":"blocked","summary":"cause sentence"}|}
+
+(* The classes a Keeper's next attempt clears on its own, named here so a
+   change to the policy shows up as a change to this list. *)
+let test_only_attempt_faults_read_as_retrying () =
+  let retrying_classes =
+    List.filter KSB.clears_on_retry KSB.all_of_runtime_blocker_class
+    |> List.map KSB.runtime_blocker_class_to_string
+  in
+  check (list string) "classes that clear on the next attempt"
+    [ "turn_failures"; "provider_runtime_error"; "operator_interrupt" ]
+    retrying_classes;
+  List.iter
+    (fun blocker_class ->
+       let expected =
+         if KSB.clears_on_retry blocker_class then retrying_json else blocked_json
+       in
+       check string
+         (KSB.runtime_blocker_class_to_string blocker_class)
+         expected
+         (attention_json (Some (surface blocker_class))))
+    KSB.all_of_runtime_blocker_class
+;;
+
+let test_no_blocker_is_clear () =
+  check string "no blocker" {|{"state":"clear"}|} (attention_json None);
+  check string "no blocker, whatever the receipt says" {|{"state":"clear"}|}
+    (attention_json ~disposition:Rcpt.Disp_operator_action_required None)
+;;
+
+(* A receipt that waits on a person keeps a retryable fault red: the next
+   attempt does not run until someone acts. *)
+let test_a_disposition_waiting_on_a_person_blocks () =
+  let provider = Some (surface KSB.Blocked_by_provider_runtime_error) in
+  List.iter
+    (fun (label, disposition, expected) ->
+       check string label expected (attention_json ~disposition provider))
+    [ "retry later", Rcpt.Disp_retry_later, retrying_json
+    ; "next runtime", Rcpt.Disp_fail_open_next_runtime, retrying_json
+    ; "operator action", Rcpt.Disp_operator_action_required, blocked_json
+    ; "effect review", Rcpt.Disp_effect_review_required, blocked_json
+    ; "unknown", Rcpt.Disp_unknown, blocked_json
+    ]
+;;
+
 (* ── Runner ────────────────────────────────────────────────────── *)
 
 let () =
@@ -283,6 +343,13 @@ let () =
     ; ( "agent_error_decision"
       , [ test_case "every agent_error follows its decision" `Quick
             test_agent_errors_follow_their_decision
+        ] )
+    ; ( "attention"
+      , [ test_case "only attempt faults read as retrying" `Quick
+            test_only_attempt_faults_read_as_retrying
+        ; test_case "no blocker is clear" `Quick test_no_blocker_is_clear
+        ; test_case "a disposition waiting on a person blocks" `Quick
+            test_a_disposition_waiting_on_a_person_blocks
         ] )
     ; ( "dashboard_labels"
       , [ test_case "the dashboard fixture holds every class" `Quick

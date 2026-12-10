@@ -76,6 +76,13 @@ lane_admission_wait_budget_sec = 60.0
 # more records in memory for a hard kill to lose. Stopping the server writes
 # what is queued.
 crash_persist_drain_interval_sec = 2.0
+# Seconds a Keeper waits after a turn failed because its provider stream went
+# silent or its connection dropped, before the pending input runs again from
+# its start, above 0.
+stall_retry_interval_sec = 10.0
+# Consecutive stalled turns a Keeper runs again after that wait, from 0 to
+# 1000; 0 keeps the plain cadence. A turn that finishes resets the count.
+stall_retry_max = 10
 # Largest batch one Keeper cycle processes, from 10 to 2000.
 batch_limit = 200
 # Sampling temperature a Keeper turn sends when its runtime entry sets none,

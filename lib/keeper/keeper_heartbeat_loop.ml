@@ -183,7 +183,14 @@ let owner_turn_rejection_cycle_status
    so these cycles end when no candidate is left.
    [Wait_for_path_release]: the sleep lasts until [release_at]; [waiting_on]
    names the runtime or assignment whose release that is. A wakeup does not
-   cut the wait short (#34653). *)
+   cut the wait short (#34653).
+   [Turn_stalled]: the turn failed because the provider stream went silent or
+   the connection dropped or did not open, no path rests, and no suffix was
+   deferred. The
+   plain cadence would run the pending input again in minutes; [settle_stall_retry]
+   turns this into a [Wait_for_path_release] of the stall retry interval while
+   the keeper's consecutive stalled turns stay within [stall_retry_max], and
+   leaves it as it is, a plain cadence, after that. *)
 type after_failure =
   | Continue_on_deferred_lane of { next_runtime_id : string }
   | Wait_for_path_release of
@@ -191,6 +198,7 @@ type after_failure =
       ; waiting_on : string
       ; basis : Keeper_turn_driver.wait_basis
       }
+  | Turn_stalled of { runtime_id : string }
 
 (* Whether the cycle's turn served a due schedule: the turn ran to its end,
    the cycle acked every queue entry it admitted, and one of them was a due
@@ -440,7 +448,30 @@ let after_failure ?keeper_name ~now ~assignment_id (failure : Keeper_unified_tur
       ~assignment_id
       failure.deferred_runtime_lane
   with
-  | None -> None
+  | None ->
+    (* No path rests and no suffix is deferred: the turn's input is still
+       pending and the plain cadence would run it again. A failure that only
+       the clock heals is the one worth running again at once. *)
+    (match failure.route with
+     | Keeper_runtime_failure_route.Retry_after_observed
+         { retry_class =
+             ( Keeper_runtime_failure_route.Network_transient
+             | Keeper_runtime_failure_route.Connection_not_opened
+             | Keeper_runtime_failure_route.Provider_timeout )
+         ; retry_after = _
+         } -> Some (Turn_stalled { runtime_id = failure.runtime_id })
+     | Keeper_runtime_failure_route.Retry_after_observed
+         { retry_class =
+             ( Keeper_runtime_failure_route.Rate_limited
+             | Keeper_runtime_failure_route.Hard_quota _
+             | Keeper_runtime_failure_route.Provider_capacity
+             | Keeper_runtime_failure_route.Empty_completion _
+             | Keeper_runtime_failure_route.Server_error
+             | Keeper_runtime_failure_route.Local_admission_timeout )
+         ; retry_after = _
+         }
+     | Keeper_runtime_failure_route.Rotate_now _
+     | Keeper_runtime_failure_route.Exhausted_visible_alive _ -> None)
   | Some (Keeper_turn_driver.Dispatch_now { runtime_id }) ->
     Some (Continue_on_deferred_lane { next_runtime_id = runtime_id })
   | Some (Keeper_turn_driver.Wait_until { release_at; waiting_on; basis }) ->
@@ -477,6 +508,38 @@ let after_failure_of_cycle_outcome ~now
       | Cycle.Cancelled _
       | Cycle.Skipped _ )
   | None -> None
+;;
+
+(* The stall retry. A turn that failed on a silent stream or a dropped
+   connection did not run to its end, so its input runs again from the start
+   after [interval_sec], at most [max_retries] times in a row. The input is
+   still in the event queue (a failed cycle acks nothing), so the next cycle
+   takes the same stimuli into a new turn; nothing is resumed.
+   Returns the keeper's consecutive stalled turns after this cycle and the
+   after_failure the sleep follows. A turn that ran and did not stall ends the
+   run of stalls; a cycle that ran no turn leaves the count where it was.
+   [limits] is read only for a stall, so a setting nobody uses is never read. *)
+let settle_stall_retry ~now ~limits ~stalled_turns ~cycle_status after_failure =
+  match after_failure with
+  | Some (Turn_stalled { runtime_id }) ->
+    let interval_sec, max_retries = limits () in
+    let stalled_turns = stalled_turns + 1 in
+    if stalled_turns <= max_retries
+    then
+      ( stalled_turns
+      , Some
+          (Wait_for_path_release
+             { release_at = now +. interval_sec
+             ; waiting_on = runtime_id
+             ; basis = Keeper_turn_driver.Failure_response
+             }) )
+    else stalled_turns, after_failure
+  | Some (Continue_on_deferred_lane _ | Wait_for_path_release _) | None ->
+    (match cycle_status with
+     | Turn_cycle_turn_succeeded | Turn_cycle_turn_failed -> 0, after_failure
+     | Turn_cycle_without_turn | Turn_cycle_lifecycle_blocked | Turn_cycle_owner_rejected
+     | Turn_cycle_interrupted | Turn_cycle_crashed | Turn_cycle_busy _ | Turn_cycle_rested ->
+       stalled_turns, after_failure)
 ;;
 
 exception Event_queue_cycle_failed of string
@@ -1068,7 +1131,7 @@ let next_cycle_starts_now ~after_failure ~rollover ~stimuli_acked ~pending_stimu
      turn-rolls-over-when-one-turn-overflows-the-window, R4). A rolled-over
      cycle leaves no wait; one that did would keep it. *)
   | None, Turn_was_rolled_over -> true
-  | Some (Wait_for_path_release _), (Turn_was_rolled_over | No_rollover)
+  | Some (Wait_for_path_release _ | Turn_stalled _), (Turn_was_rolled_over | No_rollover)
   | None, No_rollover ->
     stimuli_acked && pending_stimulus ()
 ;;
@@ -1930,6 +1993,10 @@ let run_heartbeat_loop
   let base_interval_sec () =
     float_of_int (Keeper_heartbeat_snapshot.keepalive_interval_sec ())
   in
+  (* Consecutive turns that failed on a silent stream or a dropped connection,
+     read and written by [settle_stall_retry] once per cycle. Single-fiber
+     owned, like the other loop-local refs above. *)
+  let stalled_turns = ref 0 in
   let adaptive_idle =
     ref
       (Keeper_keepalive_signal.adaptive_idle_init
@@ -2089,6 +2156,37 @@ let run_heartbeat_loop
             Keeper_keepalive_signal.post_turn_complete_heartbeat ~turn_running;
             r)
         in
+        let turn_outcome, stall_retry_pending =
+          let count, after_failure =
+            settle_stall_retry
+              ~now:(Time_compat.now ())
+              ~limits:(fun () ->
+                ( Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ()
+                , Env_config_keeper.KeeperKeepalive.stall_retry_max () ))
+              ~stalled_turns:(!stalled_turns)
+              ~cycle_status:turn_outcome.cycle_status
+              turn_outcome.after_failure
+          in
+          stalled_turns := count;
+          let stall_retry_pending =
+            match turn_outcome.after_failure, after_failure with
+            | Some (Turn_stalled { runtime_id }), Some (Wait_for_path_release { release_at; _ }) ->
+              Log.Keeper.info
+                ~keeper_name:m.name
+                "%s: %s stalled; the pending input runs again from its start in %.0fs \
+                 (stalled turn %d in a row)"
+                m.name
+                runtime_id
+                (Float.max 0.0 (release_at -. Time_compat.now ()))
+                count;
+              true
+            | ( ( Some (Turn_stalled _ | Continue_on_deferred_lane _ | Wait_for_path_release _)
+                | None )
+              , ( Some (Turn_stalled _ | Continue_on_deferred_lane _ | Wait_for_path_release _)
+                | None ) ) -> false
+          in
+          { turn_outcome with after_failure }, stall_retry_pending
+        in
         let meta_after_proactive = turn_outcome.meta in
         (match decide_keepalive_cycle_action turn_outcome.cycle_status with
          | Defer_autonomous_work block ->
@@ -2189,9 +2287,12 @@ let run_heartbeat_loop
         (* A rolled-over turn did not finish the work its wake was for. The
            boundary stays as it was, so the turn that takes the work up at once
            runs under the same wake. *)
-        (match turn_outcome.rollover with
-         | Turn_was_rolled_over -> ()
-         | No_rollover ->
+        (* The same holds for a stalled turn that runs again: a periodic turn
+           with an empty queue finds nothing to run once its boundary is
+           consumed, so the retry would end in a cycle without a turn. *)
+        (match turn_outcome.rollover, stall_retry_pending with
+         | Turn_was_rolled_over, (true | false) | No_rollover, true -> ()
+         | No_rollover, false ->
            adaptive_idle :=
              adaptive_idle_after_cycle
                ~wake:turn_outcome.wake
@@ -2208,7 +2309,8 @@ let run_heartbeat_loop
               the next cycle takes it without waiting"
              m.name
              next_runtime_id
-         | Some (Wait_for_path_release { release_at; waiting_on; basis = _ }) ->
+         | Some (Wait_for_path_release { release_at; waiting_on; basis = _ })
+           when not stall_retry_pending ->
            Log.Keeper.warn
              ~keeper_name:m.name
              "%s: the next dispatch waits %.0fs for %s to be released at %.0f; \
@@ -2217,12 +2319,21 @@ let run_heartbeat_loop
              (Float.max 0.0 (release_at -. Time_compat.now ()))
              waiting_on
              release_at
+         | Some (Wait_for_path_release _) -> ()
+         | Some (Turn_stalled { runtime_id }) ->
+           Log.Keeper.warn
+             ~keeper_name:m.name
+             "%s: %s stalled again, %d stalled turns in a row; the stall retry \
+              stops here and the pending input runs again on the plain cadence"
+             m.name
+             runtime_id
+             !stalled_turns
          | None -> ());
         let wake_policy =
           match turn_outcome.after_failure with
           | Some (Wait_for_path_release _) ->
             Keeper_keepalive_signal.Serve_wakeup_after_duration
-          | Some (Continue_on_deferred_lane _) | None ->
+          | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
             Keeper_keepalive_signal.Interrupt_on_wakeup
         in
         let interrupt_when =
@@ -2237,7 +2348,7 @@ let run_heartbeat_loop
                 ~assignment_id ~deferred_runtime_lane ~basis
             in
             (fun () -> invalidated ~now:(Time_compat.now ()))
-          | Some (Continue_on_deferred_lane _) | None ->
+          | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
             (fun () ->
               Keeper_keepalive_signal.at_tick_due
                 ~base_path:ctx.config.base_path
@@ -2255,7 +2366,7 @@ let run_heartbeat_loop
           match turn_outcome.after_failure with
           | Some (Wait_for_path_release { release_at; waiting_on = _; basis = _ }) ->
             Float.max 0.0 (release_at -. Time_compat.now ())
-          | Some (Continue_on_deferred_lane _) | None ->
+          | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
             let periodic_wait =
               Keeper_keepalive_signal.adaptive_idle_remaining
                 ~base_interval_sec:(base_interval_sec ())
@@ -2363,6 +2474,7 @@ module For_testing = struct
   let after_failure ~now ~assignment_id failure =
     after_failure ~now ~assignment_id failure
   ;;
+  let settle_stall_retry = settle_stall_retry
   let next_cycle_starts_now = next_cycle_starts_now
   let cycle_wake = cycle_wake
   let periodic_cadence_after_cycle = periodic_cadence_after_cycle

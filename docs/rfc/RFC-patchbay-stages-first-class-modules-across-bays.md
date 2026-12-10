@@ -497,7 +497,12 @@ cursor:
 
 진척을 넣는 때:
 
-- 진척은 그것을 커밋한 호출 안에서 엔진에 바로 넣는다. Task 전이, Board 글, 측정(Goal 쓰기가 끝난 뒤, 기록 호출이 돌아가기 전), Goal 전이 안의 `request_complete` 가 그렇다. 그래서 그 턴의 `turn_closed` 를 라우팅할 때 진척은 이미 들어와 있다.
+- 진척은 그것을 커밋한 호출 안에서 엔진에 바로 넣는다. Task 전이, Board 글, 측정(Goal 쓰기가 끝난 뒤, 기록 호출이 돌아가기 전), Goal 전이 안의 `request_complete` 가 그렇다. 그래서 그 턴의 `turn_closed` 를 라우팅할 때 진척은 보통 이미 들어와 있다.
+  - Task 전이는 예외가 둘 있다. Task 관찰자는 backlog 잠금을 놓은 뒤에 돈다(`Workspace_task_observation.with_backlog_lock`).
+    - 다른 fiber 가 같은 Task 의 줄을 비우는 중이면, 전이 호출은 기다리지 않고 돌아간다.
+    - 전이 호출의 fiber 가 취소되면, 그 호출은 기다리지 않는다.
+    - 두 경우 모두 진척은 호출이 돌아간 뒤에 들어간다.
+  - 그때는 그 턴의 `turn_closed` 가 진척보다 먼저 라우팅되어, 그 턴을 한 번 「진척 없음」으로 읽을 수 있다. 이것은 #58183 의 계약이라 바꾸지 않는다.
 - 진척 넣기는 엔진 상태의 진척 칸만 쓴다. 봉투를 라우팅하지 않고 Goal 저장소를 읽지 않는다. 잠금 순서는 Goal 잠금 → 엔진 잠금이다. 엔진은 Goal 잠금을 잡지 않는다.
 - 진척 넣기가 실패해도 삼키지 않는다. 커밋은 그대로 두고, 실패를 `Query.patchbay.progressFailures` 로 보인다. 세지 못한 Keeper 진척(`PatchbayProgressNotCounted`)은 그 Keeper 의 다음 진척이 세어질 때 빠진다. 끝난 Task 의 내용을 지우지 못한 것(`PatchbayTaskProgressNotDropped`)은 남는다. 서버 메모리에만 두므로 재시작하면 사라진다.
 

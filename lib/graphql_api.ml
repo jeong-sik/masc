@@ -6729,7 +6729,7 @@ let keeper_waiting_row_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Server_keeper_waiting_inventory.waiting_row) ->
-            r.next_action)
+            Server_keeper_waiting_inventory.next_action_to_string r.next_action)
       ]
 
 let keeper_waiting_inventory_typ =

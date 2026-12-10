@@ -33,6 +33,11 @@ export const NO_RUNTIME_ASSIGNMENT_LABEL = '배정 없음 (기본 라우트)'
  *  latest read failed. */
 export const RUNTIME_REFRESH_FAILED_NOTICE = '런타임 상태를 새로 읽지 못해 이전에 읽은 상태로 보여요.'
 
+/** Said when no lane or runtime is known to answer, so the select offers
+ *  nothing to pick. The server keeps answers in process memory, so this is
+ *  what a field shows after a restart until a runtime is called. */
+export const NOTHING_ANSWERED_NOTICE = '아직 응답이 확인된 레인·런타임이 없어요. Keeper 가 한 번 부르면 여기에 나와요.'
+
 export interface RuntimeTargetSelectProps {
   readonly label: string
   readonly className: string
@@ -73,7 +78,9 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
       ? '런타임 상태를 읽지 못해 상태 없이 보여요.'
       : resolved.kind === 'value' && resolved.refreshError !== undefined
         ? RUNTIME_REFRESH_FAILED_NOTICE
-        : null
+        : offer !== null && offer.lanes.length === 0 && offer.runtimes.length === 0
+          ? NOTHING_ANSWERED_NOTICE
+          : null
 
   // One element, so a field row that lays out its label and editor side by
   // side keeps its two columns when the notice shows.

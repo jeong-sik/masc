@@ -3,7 +3,7 @@ import { html } from '../../lib/html'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resourceCache } from '../../core/resource-cache'
-import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from './runtime-target-select'
+import { NOTHING_ANSWERED_NOTICE, NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from './runtime-target-select'
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
@@ -88,6 +88,18 @@ describe('RuntimeTargetSelect', () => {
 
     await waitFor(() => expect(select.querySelector('optgroup')).not.toBeNull())
     expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['', 'rt-b'])
+  })
+
+  // The server keeps answers in process memory, so after a restart nothing
+  // reads verified until a runtime is called. The field says why it offers
+  // nothing instead of showing an empty select.
+  it('says why when nothing is known to answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ...document, runtimes: [runtime('rt-a', 'blocked')] })))
+    const view = drawSelect('')
+    const select = view.getByLabelText('runtime') as HTMLSelectElement
+
+    await waitFor(() => expect(view.getByRole('status').textContent).toBe(NOTHING_ANSWERED_NOTICE))
+    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual([''])
   })
 
   it('says so, and keeps the flat list, when the document cannot be read', async () => {

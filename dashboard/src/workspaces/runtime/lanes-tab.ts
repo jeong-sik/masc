@@ -97,7 +97,7 @@ import {
 } from './types'
 import { laneRunCompletionGap, persistenceStateLabel } from './lane-run-view'
 import { causeBadgeStyle } from './quota-rest-groups'
-import { standingBadge } from './standing-view'
+import { holdsCallsBack, standingBadge } from './standing-view'
 import { runtimeAnswers, runtimeTargetOffer, targetChoiceLabel } from './runtime-target-offer'
 import { isImeComposing } from '../../lib/keyboard'
 
@@ -209,11 +209,6 @@ export function partitionProbeRows(
   return { active, outside, all: [...active, ...outside] }
 }
 
-export interface RoutingTargetCandidate {
-  readonly id: string
-  readonly kind: 'runtime' | 'lane'
-}
-
 /**
  * What the default route and a Keeper assignment may name: a declared lane or
  * a runtime. The server looks a lane up first, so a lane id of the same
@@ -222,6 +217,11 @@ export interface RoutingTargetCandidate {
  * declared, the bare runtime ids that assignments resolve through: one of
  * those is offered as the runtime it is.
  */
+export interface RoutingTargetCandidate {
+  readonly id: string
+  readonly kind: 'runtime' | 'lane'
+}
+
 const ROUTING_SUGGESTIONS_ID = 'lane-routing-target-candidates'
 const MEDIA_VISION_SUGGESTIONS_ID = 'lane-media-vision-candidates'
 const MEDIA_IMAGE_SUGGESTIONS_ID = 'lane-media-image-candidates'
@@ -820,15 +820,24 @@ export function LanesTab(props: WorkspaceViewProps) {
   }, [resolvedData, routingTargets])
 
   const mediaSuggestions = useMemo(() => {
-    const suggest = (wanted: (caps: RuntimeMediaCapabilities) => boolean): readonly TargetSuggestion[] =>
+    type DocumentRuntime = RuntimeResolvedPayload['runtimes'][number]
+    const suggest = (
+      wanted: (caps: RuntimeMediaCapabilities) => boolean,
+      usable: (rt: DocumentRuntime) => boolean,
+    ): readonly TargetSuggestion[] =>
       resolvedData === null
         ? availableRuntimeIds.map((id) => ({ value: id, label: id }))
         : resolvedData.runtimes
-            .filter((rt) => runtimeAnswers(rt) && wanted(resolveRuntimeMediaCapabilities(rt)))
+            .filter((rt) => usable(rt) && wanted(resolveRuntimeMediaCapabilities(rt)))
             .map((rt) => ({ value: rt.id, label: `${rt.model} (${rt.provider})` }))
     return {
-      vision: suggest((caps) => caps.visionInput),
-      image: suggest((caps) => caps.imageOutput),
+      // The vision tool records each answer, so a vision runtime is suggested
+      // once it is known to answer.
+      vision: suggest((caps) => caps.visionInput, runtimeAnswers),
+      // Image generation records no answer (keeper_generate_image.ml has no
+      // Runtime_candidate_standing.observe), so an image runtime never reads
+      // verified. It is suggested unless its standing holds calls back.
+      image: suggest((caps) => caps.imageOutput, (rt) => !holdsCallsBack(rt.standing)),
     }
   }, [resolvedData, availableRuntimeIds])
 

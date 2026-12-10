@@ -133,6 +133,8 @@ describe('LanesTab routing target candidates', () => {
           default_runtime: runtime('openai.gpt-4o', true),
           // Both named runtimes have answered; only openai.gpt-4o reads
           // images. The runtime named like the lane is blocked.
+          // openai.gpt-image only makes images, and image generation records
+          // no answer, so it never reads verified.
           runtimes: [
             { ...runtime('openai.gpt-4o', true), api_max_concurrent: 8, standing: standingOf('verified') },
             {
@@ -141,6 +143,10 @@ describe('LanesTab routing target candidates', () => {
               capabilities: { supports_image_input: false, supports_image_output: false },
             },
             { ...runtime('openai.gpt-4o', false), id: 'coding', credential_refused_at: 123, standing: standingOf('blocked_account', 'credential') },
+            {
+              ...runtime('openai.gpt-image', false),
+              capabilities: { supports_image_input: false, supports_image_output: true },
+            },
           ],
           lanes: [
             { id: 'coding', declared: true, runtime_ids: ['anthropic.sonnet', 'openai.gpt-4o'] },
@@ -246,6 +252,11 @@ describe('LanesTab routing target candidates', () => {
     // Only a runtime that has answered and reads images: not the blocked
     // `coding`, not `anthropic.sonnet`, which reads no images.
     expect(optionValuesOf(container, media)).toEqual(['openai.gpt-4o'])
+    // Image generation records no answer, so a runtime that makes images is
+    // suggested unless it is held back: openai.gpt-image, not the blocked
+    // `coding`.
+    const imageGenerator = view.getByLabelText('Image Generator 오버라이드') as HTMLInputElement
+    expect(optionValuesOf(container, imageGenerator)).toEqual(['openai.gpt-4o', 'openai.gpt-image'])
 
     const runtimeSelect = () =>
       view.getByLabelText('동시 실행 한도를 변경할 API 런타임') as HTMLSelectElement

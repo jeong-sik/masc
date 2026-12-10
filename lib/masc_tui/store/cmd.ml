@@ -975,7 +975,7 @@ let get_request_path = function
       Wire_keeper_context.keeper_checkpoints_read_path ~keeper
   | Get_keeper_operator_note { keeper; _ } ->
       Wire_keeper_context.keeper_operator_note_path ~keeper
-  | Get_tool_approval_modes -> Wire_work.keeper_tool_approval_mode_path
+  | Get_tool_approval_modes -> Wire_work.tool_approval_modes_path
   | Get_late_approval_attempts -> Wire_work.hitl_late_approval_attempts_path
   | Get_tool_quality { n; window_hours } ->
       Wire_runtime.tool_quality_path ?n ?window_hours ()

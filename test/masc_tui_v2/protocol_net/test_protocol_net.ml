@@ -9577,7 +9577,7 @@ let test_wave4_layer2_wire_codecs () =
     expect_ok "decode_tool_approval_modes"
       (Wire_work.decode_tool_approval_modes
          (parse_json
-            {|{"overrides":[{"keeper":"alpha","mode":"yolo"}],"default":"auto","restore_error":null}|}))
+            {|{"data":{"keeperToolApprovalModes":{"overrides":[{"keeper":"alpha","mode":"YOLO"}],"defaultMode":"AUTO","restoreError":null}}}|}))
   in
   Alcotest.(check int) "1 override" 1 (List.length modes.overrides);
   let attempts =

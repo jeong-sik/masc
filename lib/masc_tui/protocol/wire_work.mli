@@ -25,6 +25,7 @@ val gate_rules_delete_path : string
 val gate_retry_path : string
 val gate_tool_events_path : ?window_minutes:int -> unit -> string
 val keeper_tool_approval_mode_path : string
+val tool_approval_modes_path : string
 val hitl_late_approval_attempts_path : string
 val hitl_late_approval_restore_path : string
 val hitl_approval_recover_path : approval_id:string -> string

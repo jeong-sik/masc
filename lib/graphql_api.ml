@@ -90,6 +90,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "keeperToolApprovals", Masc_domain.CanReadState)
   ; ("Query", "keeperLateApprovalAttempts", Masc_domain.CanAdmin)
   ; ("Query", "prompts", Masc_domain.CanReadState)
+  ; ("Query", "keeperToolApprovalModes", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
@@ -6342,6 +6343,85 @@ let find_keeper_tool_approval approval_id (live : live_ctx) =
          String.equal p.approval_id approval_id))
     (visible_keeper_tool_approvals live)
 
+(* The per-Keeper approval stance. A Keeper no one has moved off [Auto] is not
+   listed; [defaultMode] is the stance such a Keeper has. *)
+let keeper_tool_approval_mode_name = function
+  | Keeper_tool_approval_mode.Auto -> "AUTO"
+  | Keeper_tool_approval_mode.Yolo -> "YOLO"
+
+let keeper_tool_approval_mode_typ =
+  Schema.enum "KeeperToolApprovalMode"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (keeper_tool_approval_mode_name v) ~value:v)
+         [ Keeper_tool_approval_mode.Auto; Keeper_tool_approval_mode.Yolo ])
+
+type keeper_tool_approval_modes_snapshot = {
+  approval_modes_overrides : (string * Keeper_tool_approval_mode.mode) list;
+  approval_modes_restore_error : string option;
+}
+
+let keeper_tool_approval_mode_override_typ =
+  Schema.obj "KeeperToolApprovalModeOverride"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ ((keeper_name, _) : string * Keeper_tool_approval_mode.mode)
+               -> keeper_name)
+      ; Schema.field "mode"
+          ~typ:(Schema.non_null keeper_tool_approval_mode_typ)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ ((_, mode) : string * Keeper_tool_approval_mode.mode) ->
+              mode)
+      ]
+
+(* [defaultMode] is the stance of a Keeper that is not in [overrides]:
+   [Keeper_tool_approval_mode.resolve] answers [Auto] for it. *)
+let keeper_tool_approval_modes_typ =
+  Schema.obj "KeeperToolApprovalModes"
+    ~fields:
+      [ Schema.field "overrides"
+          ~typ:
+            (Schema.non_null
+               (Schema.list
+                  (Schema.non_null keeper_tool_approval_mode_override_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : keeper_tool_approval_modes_snapshot) ->
+            s.approval_modes_overrides)
+      ; Schema.field "defaultMode"
+          ~typ:(Schema.non_null keeper_tool_approval_mode_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (_ : keeper_tool_approval_modes_snapshot) ->
+            Keeper_tool_approval_mode.Auto)
+      ; Schema.field "restoreError"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : keeper_tool_approval_modes_snapshot) ->
+            s.approval_modes_restore_error)
+      ]
+
+(* The overrides the caller may read, in the order they were set. Each row is
+   judged by the caller's per-Keeper read right; an entry point that supplied no
+   judge fails the read, as [visible_keeper_tool_approvals] does. *)
+let visible_keeper_tool_approval_modes (live : live_ctx) =
+  match live.reads_keeper with
+  | None -> Error "Keeper read judge is not configured"
+  | Some reads_keeper ->
+      let store = Keeper_tool_approval_mode.shared () in
+      Ok
+        {
+          approval_modes_overrides =
+            List.filter
+              (fun (keeper_name, _) -> reads_keeper keeper_name)
+              (Keeper_tool_approval_mode.overrides store);
+          approval_modes_restore_error =
+            Keeper_tool_approval_mode.last_restore_error store;
+        }
+
 let dashboard_cache_ready_state_typ =
   Schema.enum "DashboardCacheReadyState"
     ~values:
@@ -9847,6 +9927,16 @@ let schema : ctx Schema.schema =
                        pc_prompts = Prompt_registry.list_prompt_items ();
                        pc_held_back = Prompt_registry.held_back_overrides ();
                      })))
+    ; Schema.io_field "keeperToolApprovalModes"
+        ~typ:(Schema.non_null keeper_tool_approval_modes_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query"
+              ~field:"keeperToolApprovalModes"
+          with
+          | Error msg -> Error msg
+          | Ok live -> visible_keeper_tool_approval_modes live)
     ; Schema.io_field "cacheStats"
         ~typ:(Schema.non_null dashboard_cache_stats_typ)
         ~args:Arg.[]

@@ -1651,7 +1651,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 data-testid="lanes-create-workflow-btn"
                 onClick=${() => setComposerInit({})}
               >
-                + FLOW
+                흐름 도우미
               </button>
             `}
             <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.lanesAddons)}>
@@ -3969,7 +3969,7 @@ function WorkflowsTabBoard(
                   `}
                   ${canWrite && html`
                     <button type="button" className="btn-primary" onClick=${() => setComposerInit({})}>
-                      + 첫 작업 흐름 배치
+                      흐름 도우미
                     </button>
                   `}
                   <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workGoals)}>

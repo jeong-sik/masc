@@ -6993,3 +6993,59 @@ describe('LanesComposer Goal select', () => {
     view.unmount()
   })
 })
+
+describe('LanesComposer wake for a new Task', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    sessionEpoch.value += 1
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-1' })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  // The wake named the new Task by title only. `keeper_task_claim` without an
+  // id takes the backlog's highest-priority, oldest Task, so the woken Keeper
+  // could claim another one. A typed instruction also dropped the Task line.
+  it('names the created task id in the wake for the chosen Keeper, also under a typed instruction', async () => {
+    const scheduleBodies: Record<string, unknown>[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/mcp' && init?.method === 'POST') {
+        const rpc = JSON.parse(String(init.body)) as { id?: unknown }
+        const text = JSON.stringify({ ok: true, task_id: 'task-77', title: '문서 정리' })
+        return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text }] } })
+      }
+      if (url === '/api/v1/tools/masc_schedule_create') {
+        scheduleBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        return jsonResponse({ ok: true })
+      }
+      return jsonResponse({})
+    })
+    const onCreated = vi.fn()
+    const view = render(h(LanesComposer, {
+      keepers: ['maker'],
+      goals: [],
+      rack: null,
+      subscriptionConfig: null,
+      canEditSubscriptions: false,
+      onCreated,
+      onClose: vi.fn(),
+    }))
+    fireEvent.input(view.getByTestId('lanes-composer-task-title'), { target: { value: '문서 정리' } })
+    fireEvent.input(view.getByTestId('lanes-composer-message'), { target: { value: '오늘 안에 끝내 주세요.' } })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('lanes-composer-form'))
+    })
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(scheduleBodies).toHaveLength(1)
+    expect(scheduleBodies[0]).toMatchObject({
+      keeper_name: 'maker',
+      recurrence_kind: 'one_shot',
+      message: 'Task task-77 "문서 정리" 를 맡아 진행하세요. 오늘 안에 끝내 주세요.',
+    })
+    view.unmount()
+  })
+})

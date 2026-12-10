@@ -1,5 +1,8 @@
 /**
- * Quick Composer modal for `1 Lanes → Workflows` ("+ 새 작업 흐름 만들기").
+ * Flow helper modal for `1 Lanes → Workflows` ("흐름 도우미").
+ *
+ * A lane is not a stored record: `buildWorkflowLanes` draws it from the records
+ * below whenever they exist. This form only writes them in one place.
  *
  * Lets operators place a Keeper and loosely attach any combination of:
  *   - an initial Task (optionally linked to a Goal),
@@ -181,6 +184,7 @@ export function LanesComposer(props: LanesComposerProps) {
     const actions: string[] = []
     let needsPartialRefresh = false
     const partialPrefix = () => (actions.length > 0 ? `(${actions.join(', ')} 이미 생성되어 유지됨) ` : '')
+    let createdTaskId: string | null = null
     try {
       if (wantsTask) {
         const res = await callMcpToolViaCore('masc_add_task', {
@@ -194,12 +198,18 @@ export function LanesComposer(props: LanesComposerProps) {
           if (stillActive()) setError(`${partialPrefix()}Task 생성 실패: ${res.error.message}`)
           return
         }
-        actions.push(`Task "${trimmedTask}"`)
+        const taskId = isRecord(res.value.parsed) ? asNonEmptyString(res.value.parsed.task_id) : null
+        actions.push(taskId === null ? `Task "${trimmedTask}"` : `Task ${taskId} "${trimmedTask}"`)
         needsPartialRefresh = true
         if (stillActive()) {
           setTaskTitle('')
           setTaskDesc('')
         }
+        if (taskId === null) {
+          if (stillActive()) setError(`${partialPrefix()}Task 응답에 task_id 가 없어 다음 단계를 멈췄어요.`)
+          return
+        }
+        createdTaskId = taskId
       }
 
       if (wantsSchedule) {
@@ -210,8 +220,13 @@ export function LanesComposer(props: LanesComposerProps) {
         const goalHint = selectedGoal
           ? `[Goal ${selectedGoal.id}: ${selectedGoal.title}] `
           : ''
-        const taskHint = wantsTask ? `방금 등록된 Task "${trimmedTask}" 중심으로 진행하세요. ` : ''
-        const message = trimmedWakeMsg || `${goalHint}${taskHint}현재 맡은 작업과 목표 도달 상태를 점검하고 다음 단계를 수행하세요.`
+        // A Task is handed over by the Keeper claiming it. The wake names the Task by id even
+        // under a typed instruction: `keeper_task_claim` without an id takes the backlog's
+        // highest-priority, oldest Task, which may be another one.
+        const taskHint = createdTaskId !== null ? `Task ${createdTaskId} "${trimmedTask}" 를 맡아 진행하세요. ` : ''
+        const message = trimmedWakeMsg !== ''
+          ? `${taskHint}${trimmedWakeMsg}`
+          : `${goalHint}${taskHint}현재 맡은 작업과 목표 도달 상태를 점검하고 다음 단계를 수행하세요.`
         const body: Record<string, unknown> = {
           keeper_name: targetKeeper,
           title: selectedGoal ? `${selectedGoal.title} · ${targetKeeper}` : `${targetKeeper} 작업 깨우기`,
@@ -306,9 +321,10 @@ export function LanesComposer(props: LanesComposerProps) {
     >
       <form className="ln-composer" data-testid="lanes-composer-form" onSubmit=${(e: SyntheticEvent) => void handleSubmit(e)}>
         <header className="ln-composer-head">
-          <h2 id=${titleId}>새 작업 흐름</h2>
+          <h2 id=${titleId}>흐름 도우미</h2>
           <button type="button" className="btn-ghost" disabled=${busy} aria-label="닫기" onClick=${props.onClose}>닫기</button>
         </header>
+        <p className="ap-muted">Task·깨우기 예약·Add-on 구독을 한 번에 만들어요. 흐름 칸은 이 기록들이 있으면 저절로 생겨요.</p>
 
         ${error && html`<div className="ap-error" role="alert">${error}</div>`}
 
@@ -429,7 +445,7 @@ export function LanesComposer(props: LanesComposerProps) {
         <footer className="ln-composer-foot">
           <button type="button" className="btn-ghost" disabled=${busy} onClick=${props.onClose}>취소</button>
           <button type="submit" className="btn-primary" disabled=${busy} data-testid="lanes-composer-submit">
-            ${busy ? '배치 중…' : '흐름 배치'}
+            ${busy ? '만드는 중…' : '만들기'}
           </button>
         </footer>
       </form>

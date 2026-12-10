@@ -544,6 +544,28 @@ let run_keeper_invocation_turn_admitted_inner
            (Keeper_request_failure.Turn_continuation_unpersisted
               { stage = Keeper_request_failure.Continuation_load; detail })
        | Ok (native_binding, native_resume, direct_resume, source, operation) ->
+      (* An operation that stalled with nothing saved waits in the queue as an
+         input restart. Claiming it takes the restart up, and this turn then
+         starts from the admitted input like any other. An operation that
+         resumes a checkpoint or a native call owns its own state, so it never
+         carries one. *)
+      let input_restarts_used = match native_resume, direct_resume with
+        | None, None ->
+          Keeper_direct_input_restart.begin_ ~base_path:ctx.config.base_path
+            ~keeper_name:meta.name ~operation_id
+        | Some _, (None | Some _) | None, Some _ -> Ok 0 in
+      match input_restarts_used with
+       | Error detail ->
+         dispatch_failed
+           ~class_:Tool_result.Runtime_failure
+           ~turn_ref:(Some turn_ref)
+           (Keeper_request_failure.Turn_continuation_unpersisted
+              { stage = Keeper_request_failure.Continuation_load; detail })
+       | Ok input_restarts_used ->
+      let starts_from_input = match native_resume, direct_resume with
+        | None, None -> true
+        | Some _, (None | Some _) | None, Some _ -> false in
+      let input_restart_requested = ref false in
       let person_caller = source.person_caller in
       let connector_recall () =
         match continuation_channel, native_resume, direct_resume,
@@ -879,7 +901,16 @@ let run_keeper_invocation_turn_admitted_inner
                                       ~runtime_retry_deferral:
                                         { Keeper_turn_driver.continuation =
                                             Keeper_turn_driver.Resume_operation_checkpoint
-                                              { operation_id }
+                                              { operation_id
+                                              ; on_input_restart =
+                                                  (fun () ->
+                                                    let admitted =
+                                                      starts_from_input
+                                                      && Keeper_direct_input_restart.admits
+                                                           ~restarts_so_far:input_restarts_used in
+                                                    if admitted then input_restart_requested := true;
+                                                    admitted)
+                                              }
                                         ; on_deferred = (fun lane -> deferred_lane := Some lane)
                                         }
                                       ~on_produced_checkpoint:(fun ~runtime_id ~attempt checkpoint ->
@@ -1052,6 +1083,32 @@ let run_keeper_invocation_turn_admitted_inner
                     ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
                     ~session_dir ~session_id ~dispatch_snapshot lane
                     |> Result.map on_continuation_committed in
+              commit_ended_turn ();
+              Progress.stop_tracking turn_task_id;
+              (match deferred with
+               | Error detail ->
+                 dispatch_failed
+                   ~class_:Tool_result.Runtime_failure
+                   ~turn_ref:(Some turn_ref)
+                   (Keeper_request_failure.Turn_continuation_unpersisted
+                      { stage = Keeper_request_failure.Runtime_continuation_defer; detail })
+               | Ok () ->
+                 dispatch_ok
+                 @@ Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
+                   ~start_time:(Tool_timing.start ())
+                   ~data:(`Assoc [
+                     "reply", `String "";
+                     Keeper_turn_outcome.wire_key,
+                       `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Continuation_checkpoint);
+                     Keeper_turn_outcome.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref;
+                     "tool_call_evidence", `List []]) ())
+            | Error _
+              when !input_restart_requested ->
+              let deferred =
+                Keeper_direct_input_restart.defer
+                  ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
+                  ~restarts_so_far:input_restarts_used ~now:(Time_compat.now ())
+                |> Result.map on_continuation_committed in
               commit_ended_turn ();
               Progress.stop_tracking turn_task_id;
               (match deferred with

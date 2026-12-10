@@ -77,11 +77,16 @@ lane_admission_wait_budget_sec = 60.0
 # what is queued.
 crash_persist_drain_interval_sec = 2.0
 # Seconds a Keeper waits after a turn failed because its provider stream went
-# silent or its connection dropped, before the pending input runs again from
-# its start, above 0.
+# silent or its connection dropped, before the input runs again from its
+# start, above 0. A chat operation that saved no tool result before the stall
+# waits the same time; one that saved some resumes from its checkpoint
+# instead.
 stall_retry_interval_sec = 10.0
-# Consecutive stalled turns a Keeper runs again after that wait, from 0 to
-# 1000; 0 keeps the plain cadence. A turn that finishes resets the count.
+# Times the input runs again after that wait, from 0 to 1000; 0 keeps the
+# plain cadence for a heartbeat turn and ends a stalled chat operation as
+# failed. A heartbeat turn counts in a row and a turn that finishes resets the
+# count; a chat operation counts its own restarts, which a server restart
+# keeps.
 stall_retry_max = 10
 # Largest batch one Keeper cycle processes, from 10 to 2000.
 batch_limit = 200

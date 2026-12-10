@@ -325,6 +325,15 @@ val response_observed : route -> bool
     without a no-progress hint: the route cannot tell that apart from an
     unhandled exception, so the evidence keeps its wake. *)
 
+val route_is_stall : route -> bool
+(** Whether the failure is one only the clock heals, where running the same
+    input again is the natural answer and no rest, rotation or operator is
+    involved: [Network_transient], [Connection_not_opened] and
+    [Provider_timeout]. Every route that carries the provider's own statement
+    about when it recovers, every rotation and every terminal route is
+    [false]. A [Provider_timeout] also covers a wall-clock deadline, not only a
+    silent stream, because the route does not keep the timeout phase. *)
+
 val route_resumes_on_same_path : route -> bool
 (** Whether a failure passes with time on the path that answered it, so a chat
     operation whose last candidate failed after saving tool results continues

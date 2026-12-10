@@ -153,7 +153,10 @@ let resumed_member hint runtime_id =
   else Retry_of_tried
 
 type failure_continuation =
-  | Resume_operation_checkpoint of { operation_id : Keeper_operation_id.t }
+  | Resume_operation_checkpoint of
+      { operation_id : Keeper_operation_id.t
+      ; on_input_restart : unit -> bool
+      }
   | Restart_cycle
 
 type runtime_retry_deferral =
@@ -1431,7 +1434,7 @@ let attempt_runtime_candidates
        let defer_to_the_failed_path () =
          match retry_deferral with
          | Some
-             { continuation = Resume_operation_checkpoint { operation_id }
+             { continuation = Resume_operation_checkpoint { operation_id; on_input_restart = _ }
              ; on_deferred
              }
            when tool_results_saved ()
@@ -1469,6 +1472,41 @@ let attempt_runtime_candidates
              ; failure = error
              ; resumed = Not_resumed
              }
+         | Some
+             { continuation = Resume_operation_checkpoint { operation_id; on_input_restart }
+             ; on_deferred = _
+             }
+           when (not (tool_results_saved ()))
+                && Keeper_runtime_failure_route.route_is_stall route ->
+           (* Nothing saved means nothing to resume from: the operation runs
+              again from its admitted input. Which of the two a stalled chat
+              turn takes is decided by whether tool results were saved, so a
+              turn never resumes and restarts at once. *)
+           if on_input_restart ()
+           then begin
+             Log.Keeper.info
+               "restarting operation %s from its input after a stall \
+                (runtime_id=%s assignment=%s route=%s:%s)"
+               (Keeper_operation_id.to_string operation_id)
+               attempt_runtime_id
+               runtime_id
+               (Keeper_runtime_failure_route.route_kind_label route)
+               (Keeper_runtime_failure_route.route_class_label route);
+             emit_runtime_manifest
+               ~status:"restart_from_input"
+               ~decision:
+                 (`Assoc
+                   [ "idx", `Int idx
+                   ; "runtime_id", `String attempt_runtime_id
+                   ; "operation_id", `String (Keeper_operation_id.to_string operation_id)
+                   ; ( "route"
+                     , `String
+                         (Keeper_runtime_failure_route.route_kind_label route
+                          ^ ":"
+                          ^ Keeper_runtime_failure_route.route_class_label route) )
+                   ])
+               Keeper_runtime_manifest.Runtime_routed
+           end
          | Some
              { continuation = Resume_operation_checkpoint _ | Restart_cycle
              ; on_deferred = _

@@ -762,6 +762,27 @@ let response_observed = function
           land. *)
        true)
 
+let route_is_stall = function
+  | Retry_after_observed { retry_class; retry_after = _ } ->
+    (match retry_class with
+     | Network_transient
+     (* the transport dropped or the stream went silent. *)
+     | Connection_not_opened
+     (* the connection did not open. *)
+     | Provider_timeout ->
+       (* a deadline expired before the answer ended. *)
+       true
+     | Rate_limited
+     | Hard_quota _
+     | Provider_capacity
+     | Empty_completion _
+     | Server_error
+     | Local_admission_timeout ->
+       (* The provider answered, refused, or dated its own recovery: the next
+          call does not simply run again. *)
+       false)
+  | Rotate_now _ | Exhausted_visible_alive _ -> false
+
 let route_resumes_on_same_path = function
   | Retry_after_observed { retry_class; retry_after } ->
     (match retry_class with

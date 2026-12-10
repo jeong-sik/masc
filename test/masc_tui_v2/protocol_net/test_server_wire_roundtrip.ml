@@ -870,7 +870,6 @@ let test_tools_warming_roundtrip () =
    registries, each with its own status words. Every status any of them can
    name decodes, and the TUI spells it back the way the server did. *)
 let test_lane_run_statuses_roundtrip () =
-  let module Projection = Server_standalone_lane_projection in
   let module Exact = Masc.Exact_lane_run_registry in
   let module Verification = Masc.Verification_run_registry in
   let module Goal = Masc.Goal_verification_run_registry in
@@ -1013,14 +1012,44 @@ let test_lane_run_statuses_roundtrip () =
     @ List.map (fun (r : Goal.run) -> (r.run_id, Goal.status_label r.status))
         goal_verification_runs
   in
+  (* Query.laneRuns writes each row's enums as the upper-cased token. *)
+  let wire_row (r : Masc.Retained_lane_runs.row) =
+    `Assoc
+      [
+        ("runId", `String r.run_id);
+        ( "runKind",
+          `String
+            (String.uppercase_ascii
+               (Masc.Retained_lane_runs.run_kind_label r.run_kind))
+        );
+        ("lane", `String r.lane);
+        ( "subjectId",
+          match r.subject_id with None -> `Null | Some id -> `String id );
+        ( "status",
+          `String (String.uppercase_ascii (Masc.Lane_run_status.label r.status))
+        );
+        ( "failure",
+          match r.failure with
+          | None -> `Null
+          | Some { code; detail } ->
+              `Assoc [ ("code", `String code); ("detail", `String detail) ] );
+        ("startedAt", `Float r.started_at);
+      ]
+  in
   let page =
-    match
-      Projection.For_testing.recent_run_page_json_with ~limit:100 ~before:None
-        ~lane:None ~run_kind:None ~status:None ~exact_runs ~verification_runs
-        ~goal_verification_runs
-    with
-    | Ok json -> json
-    | Error detail -> Alcotest.fail ("server run page failed: " ^ detail)
+    `Assoc
+      [
+        ( "data",
+          `Assoc
+            [
+              ( "laneRuns",
+                `List
+                  (List.map wire_row
+                     (Masc.Retained_lane_runs.rows_with ~limit:100
+                        ~exact_runs ~verification_runs ~goal_verification_runs))
+              );
+            ] );
+      ]
   in
   match Wire_runtime.decode_exact_lane_runs page with
   | Error e -> Alcotest.fail ("exact-lane runs decode failed: " ^ e)
@@ -3160,7 +3189,7 @@ let () =
             `Quick test_tools_access_fields_roundtrip;
           Alcotest.test_case "declared inventory groups reach the TUI" `Quick
             test_tools_declared_groups_roundtrip;
-          Alcotest.test_case "lane run page -> decode_exact_lane_runs" `Quick
+          Alcotest.test_case "lane run rows -> decode_exact_lane_runs" `Quick
             test_lane_run_statuses_roundtrip;
         ] );
       ( "fleet",

@@ -125,7 +125,7 @@ type get_request =
       login_id : string;
     }
   | Get_runtime_probe of { force : bool }
-  | Get_exact_lane_runs of { lane : string option; limit : int option }
+  | Get_exact_lane_runs of { limit : int }
   | Get_fusion_runs
   | Get_tool_series of { bucket : [ `Hour | `Day ]; since_hours : int }
   | Get_tool_series_filtered of {
@@ -886,8 +886,7 @@ let get_request_path = function
   | Get_setup_login_status { owner; login_id } ->
       Wire_runtime.setup_login_status_path owner ~login_id
   | Get_runtime_probe { force } -> Wire_runtime.runtime_probe_path ~force ()
-  | Get_exact_lane_runs { lane; limit } ->
-      Wire_runtime.exact_lane_runs_path ?lane ?limit ()
+  | Get_exact_lane_runs { limit } -> Wire_runtime.exact_lane_runs_path ~limit
   | Get_fusion_runs -> Wire_runtime.fusion_runs_path
   | Get_tool_series { bucket; since_hours } ->
       Wire_runtime.tool_series_path ~bucket ~since_hours

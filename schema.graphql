@@ -1210,6 +1210,50 @@ type LaneCoverValidationFailure {
   reason: String!
 }
 
+type LaneRun {
+  runId: String!
+  runKind: LaneRunKind!
+  lane: String!
+  subjectId: String
+  status: LaneRunStatus!
+  failure: LaneRunFailure
+  startedAt: Float!
+}
+
+type LaneRunFailure {
+  code: String!
+  detail: String!
+}
+
+enum LaneRunKind {
+  EXACT_OUTPUT
+  TASK_VERIFICATION
+  GOAL_VERIFICATION
+}
+
+enum LaneRunStatus {
+  RUNNING
+  SUCCEEDED
+  CANCELLED
+  FAILED
+  COMPLETION_PERSISTENCE_FAILED
+  COMPLETION_DURABILITY_UNKNOWN
+  APPROVED
+  REJECTED
+  INFRASTRUCTURE_UNAVAILABLE
+  NOT_REVIEWED
+  COMMIT_FAILED
+  EXECUTION_PENDING
+  EXECUTION_REPAIR_REQUIRED
+  RAISED
+  REVIEW_CANCELLED
+  SUPERSEDED_BY
+  REVIEWED
+  COMMITTED
+  SUPERSEDED
+  DEFERRED
+}
+
 type McpClient implements Node {
   id: ID!
   name: String!
@@ -2043,6 +2087,7 @@ type Query {
   verificationTlcResults: VerificationTlcResultsSnapshot!
   verificationSummary: VerificationSummaryResult!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
+  laneRuns(limit: Int): [LaneRun!]!
   runtimeObservables: RuntimeObservablesSnapshot!
   repositories: [Repository!]!
   mcpClients: McpClientsSnapshot!

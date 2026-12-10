@@ -12,20 +12,6 @@ type sort_order =
 
 val sort_order_of_string : string -> sort_order option
 
-type duplicate_title_candidate =
-  { page_a : string
-  ; title_a : string
-  ; page_b : string
-  ; title_b : string
-  ; reason : string
-  }
-
-val detect_duplicate_titles :
-  (string * string) list -> duplicate_title_candidate list
-(** Pure duplicate and near-duplicate title detector over [(slug, title)] pairs.
-    Detects exact case/whitespace-normalized title duplicates and high token
-    Jaccard overlap via {!Wiki_rank.terms}. *)
-
 val list_json :
   ?now:float ->
   ?tag:string ->

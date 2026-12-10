@@ -1404,33 +1404,47 @@ let test_wire_knowledge () =
     | `Int n -> n
     | _ -> Alcotest.fail "expected int offset")
 
-(* The server's embed lint kinds reach the TUI by name, and the header counts
-   an embed to nothing as broken and a kind this build does not know as
-   other. *)
+(* The server's embed lint kinds reach the TUI as GraphQL enum values, and the
+   header counts an embed to nothing as broken. A kind the TUI has no value for
+   fails the whole read instead of becoming a finding of an unknown kind. *)
 let test_wiki_lint_embed_kinds_and_tally () =
-  let lint_json =
+  let lint_of body =
     parse_json
-      {|{
-        "pages_total": 1, "pages_unreadable": 0, "log_hole_suppressed": false,
-        "log_unknown_action": 0, "log_unreadable_line": 0,
-        "counts": {
-          "duplicate_title_candidates": 1, "broken_link": 1, "broken_media_embed": 2,
-          "broken_wiki_embed": 1, "broken_artifact_embed": 1, "invalid_embed": 1,
-          "unsupported_embed": 0, "orphan": 1, "missing_sources": 0
-        },
-        "duplicate_title_candidates": [],
-        "findings": [
-          { "kind": "broken_media_embed", "subject": "p", "page": "p", "line": 3, "target": "media:0001" },
-          { "kind": "broken_wiki_embed", "subject": "p", "page": "p", "line": 4, "target": "wiki:gone" },
-          { "kind": "broken_artifact_embed", "subject": "p", "page": "p", "line": 5, "target": "artifact:gone" },
-          { "kind": "invalid_embed", "subject": "p", "page": "p", "line": 6, "target": "media:xyz" },
-          { "kind": "unsupported_embed", "subject": "p", "page": "p", "line": 7, "target": "x:y" },
-          { "kind": "kind_from_a_newer_server", "subject": "p", "page": "p" }
-        ]
-      }|}
+      (Printf.sprintf
+         {|{ "data": { "wikiLint": {
+           "pagesTotal": 1, "pagesUnreadable": 0, "logHoleSuppressed": false,
+           "logUnknownAction": 0, "logUnreadableLine": 0,
+           "counts": %s,
+           "duplicateTitleCandidates": [
+             { "pageA": "a", "titleA": "A", "pageB": "b", "titleB": "a", "reason": "exact_normalized_title" }
+           ],
+           "findings": %s
+         } } }|}
+         (fst body) (snd body))
+  in
+  let finding kind =
+    Printf.sprintf
+      {|{ "kind": %S, "subject": "p", "page": "p", "file": null, "line": 3,
+          "target": "t", "form": null, "reason": null, "logRevision": null,
+          "pageRevision": null, "missingRevision": null }|}
+      kind
+  in
+  let counts =
+    {|[ { "kind": "BROKEN_LINK", "count": 1 }, { "kind": "BROKEN_MEDIA_EMBED", "count": 2 },
+        { "kind": "BROKEN_WIKI_EMBED", "count": 1 }, { "kind": "BROKEN_ARTIFACT_EMBED", "count": 1 },
+        { "kind": "INVALID_EMBED", "count": 1 }, { "kind": "ORPHAN", "count": 1 } ]|}
+  in
+  let kinds_json =
+    "["
+    ^ String.concat ","
+        (List.map finding
+           [ "BROKEN_MEDIA_EMBED"; "BROKEN_WIKI_EMBED"; "BROKEN_ARTIFACT_EMBED"
+           ; "INVALID_EMBED"; "UNSUPPORTED_EMBED" ])
+    ^ "]"
   in
   let lint =
-    expect_ok "wiki lint report" (Wire_knowledge.decode_wiki_lint lint_json)
+    expect_ok "wiki lint report"
+      (Wire_knowledge.decode_wiki_lint (lint_of (counts, kinds_json)))
   in
   let kinds = List.map (fun (f : Wire_knowledge.wiki_lint_finding) -> f.kind) lint.findings in
   Alcotest.(check bool) "every embed kind decodes to its own constructor" true
@@ -1442,14 +1456,24 @@ let test_wiki_lint_embed_kinds_and_tally () =
            Broken_artifact_embed;
            Invalid_embed;
            Unsupported_embed;
-           Other_lint "kind_from_a_newer_server";
          ]);
   Alcotest.(check int) "broken media embed count" 2 lint.counts.broken_media_embed;
+  Alcotest.(check int) "a kind the list omits counts 0" 0 lint.counts.unsupported_embed;
+  Alcotest.(check int) "duplicate count is the candidate list's length" 1
+    lint.counts.duplicate_title_candidates;
   let tally = Wire_knowledge.wiki_lint_tally lint.counts ~findings:lint.findings in
-  Alcotest.(check (list int))
-    "duplicates, orphans, broken (link and embeds), other (with the unknown kind)"
-    [ 1; 1; 5; 2 ]
-    [ tally.duplicates; tally.orphans; tally.broken; tally.other ]
+  Alcotest.(check (list int)) "duplicates, orphans, broken (link and embeds), other"
+    [ 1; 1; 5; 1 ]
+    [ tally.duplicates; tally.orphans; tally.broken; tally.other ];
+  let refused label body =
+    ignore (expect_err label (Wire_knowledge.decode_wiki_lint (lint_of body)))
+  in
+  refused "a kind from a newer server" (counts, "[" ^ finding "KIND_FROM_A_NEWER_SERVER" ^ "]");
+  refused "a repeated count kind"
+    ({|[ { "kind": "ORPHAN", "count": 1 }, { "kind": "ORPHAN", "count": 2 } ]|}, "[]");
+  refused "a negative count" ({|[ { "kind": "ORPHAN", "count": -1 } ]|}, "[]");
+  Alcotest.(check bool) "lint read is a GET of /graphql" true
+    (String.starts_with ~prefix:"/graphql?query=" Wire_knowledge.wiki_lint_path)
 
 (* 5. Wire_runtime: $0 Sub/$0 Exhausted/? Unreported, real paths, nested probe, browser-lane, clients *)
 let test_wire_runtime () =

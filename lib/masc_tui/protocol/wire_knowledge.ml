@@ -63,7 +63,7 @@ let wiki_log_path ~limit =
 let wiki_search_path ~query ~limit =
   Wiki_search_graphql_query.get_path ~limit:(max 1 limit) ~query
 
-let wiki_lint_path = "/api/v1/wiki/lint"
+let wiki_lint_path = Wiki_lint_graphql_query.get_path
 let published_artifacts_path = "/api/v1/published-artifacts"
 
 let published_artifact_detail_path ~id ?revision () =
@@ -1626,28 +1626,164 @@ let decode_wiki_search json =
   in
   Ok { query; limit; results }
 
-let decode_wiki_lint json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* pages_total = required_nonnegative_int_field body "pages_total" in
-  let* pages_unreadable =
-    required_nonnegative_int_field body "pages_unreadable"
+let wiki_lint_kind_of_graphql = function
+  | Wiki_lint_graphql_t.Kind_broken_link -> Broken_link
+  | Wiki_lint_graphql_t.Kind_unsupported_link -> Unsupported_link
+  | Wiki_lint_graphql_t.Kind_broken_media_embed -> Broken_media_embed
+  | Wiki_lint_graphql_t.Kind_broken_wiki_embed -> Broken_wiki_embed
+  | Wiki_lint_graphql_t.Kind_broken_artifact_embed -> Broken_artifact_embed
+  | Wiki_lint_graphql_t.Kind_invalid_embed -> Invalid_embed
+  | Wiki_lint_graphql_t.Kind_unsupported_embed -> Unsupported_embed
+  | Wiki_lint_graphql_t.Kind_orphan -> Orphan_page
+  | Wiki_lint_graphql_t.Kind_orphan_unconfirmed -> Orphan_unconfirmed
+  | Wiki_lint_graphql_t.Kind_missing_sources -> Missing_sources
+  | Wiki_lint_graphql_t.Kind_hearsay_only -> Hearsay_only
+  | Wiki_lint_graphql_t.Kind_unreadable_page -> Unreadable_page
+  | Wiki_lint_graphql_t.Kind_revision_log_gap -> Revision_log_gap
+  | Wiki_lint_graphql_t.Kind_revision_log_hole -> Revision_log_hole
+
+let zero_wiki_lint_counts =
+  {
+    broken_link = 0;
+    unsupported_link = 0;
+    broken_media_embed = 0;
+    broken_wiki_embed = 0;
+    broken_artifact_embed = 0;
+    invalid_embed = 0;
+    unsupported_embed = 0;
+    orphan = 0;
+    orphan_unconfirmed = 0;
+    missing_sources = 0;
+    hearsay_only = 0;
+    unreadable_page = 0;
+    revision_log_gap = 0;
+    revision_log_hole = 0;
+    duplicate_title_candidates = 0;
+  }
+
+let set_wiki_lint_count (counts : wiki_lint_counts)
+    (kind : Wiki_lint_graphql_t.wiki_lint_kind) n =
+  match kind with
+  | Wiki_lint_graphql_t.Kind_broken_link -> { counts with broken_link = n }
+  | Wiki_lint_graphql_t.Kind_unsupported_link ->
+      { counts with unsupported_link = n }
+  | Wiki_lint_graphql_t.Kind_broken_media_embed ->
+      { counts with broken_media_embed = n }
+  | Wiki_lint_graphql_t.Kind_broken_wiki_embed ->
+      { counts with broken_wiki_embed = n }
+  | Wiki_lint_graphql_t.Kind_broken_artifact_embed ->
+      { counts with broken_artifact_embed = n }
+  | Wiki_lint_graphql_t.Kind_invalid_embed -> { counts with invalid_embed = n }
+  | Wiki_lint_graphql_t.Kind_unsupported_embed ->
+      { counts with unsupported_embed = n }
+  | Wiki_lint_graphql_t.Kind_orphan -> { counts with orphan = n }
+  | Wiki_lint_graphql_t.Kind_orphan_unconfirmed ->
+      { counts with orphan_unconfirmed = n }
+  | Wiki_lint_graphql_t.Kind_missing_sources ->
+      { counts with missing_sources = n }
+  | Wiki_lint_graphql_t.Kind_hearsay_only -> { counts with hearsay_only = n }
+  | Wiki_lint_graphql_t.Kind_unreadable_page ->
+      { counts with unreadable_page = n }
+  | Wiki_lint_graphql_t.Kind_revision_log_gap ->
+      { counts with revision_log_gap = n }
+  | Wiki_lint_graphql_t.Kind_revision_log_hole ->
+      { counts with revision_log_hole = n }
+
+(* The server lists only the kinds that have a finding, once each. A repeated
+   kind is two answers for one number, so it is refused rather than summed. *)
+let decode_wiki_lint_count_list ~duplicates
+    (rows : Wiki_lint_graphql_t.count list) =
+  let step acc (row : Wiki_lint_graphql_t.count) =
+    let* counts, seen = acc in
+    if row.count < 0 then Error "wikiLint.counts[].count must not be negative"
+    else if List.mem row.kind seen then
+      Error "wikiLint.counts must list each kind once"
+    else Ok (set_wiki_lint_count counts row.kind row.count, row.kind :: seen)
   in
-  let* log_hole_suppressed = required_bool_field body "log_hole_suppressed" in
+  let* counts, _ =
+    List.fold_left step
+      (Ok ({ zero_wiki_lint_counts with duplicate_title_candidates = duplicates }, []))
+      rows
+  in
+  Ok counts
+
+let decode_wiki_lint_finding_row (row : Wiki_lint_graphql_t.finding) =
+  let blank_is_absent = function
+    | None -> None
+    | Some text ->
+        let trimmed = String.trim text in
+        if String.equal trimmed "" then None else Some trimmed
+  in
+  let* subject =
+    match String.trim row.subject with
+    | "" -> Error "wikiLint.findings[].subject must not be blank"
+    | trimmed -> Ok trimmed
+  in
+  Ok
+    {
+      kind = wiki_lint_kind_of_graphql row.kind;
+      subject;
+      page = blank_is_absent row.page;
+      file = blank_is_absent row.file;
+      line = row.line;
+      target = blank_is_absent row.target;
+      form = blank_is_absent row.form;
+      reason = blank_is_absent row.reason;
+      log_revision = row.log_revision;
+      page_revision = row.page_revision;
+      missing_revision = row.missing_revision;
+    }
+
+let decode_wiki_lint_duplicate_row (row : Wiki_lint_graphql_t.duplicate) =
+  let nonblank field value =
+    match String.trim value with
+    | "" ->
+        Error
+          (Printf.sprintf
+             "wikiLint.duplicateTitleCandidates[].%s must not be blank" field)
+    | trimmed -> Ok trimmed
+  in
+  let* page_a = nonblank "pageA" row.page_a in
+  let* page_b = nonblank "pageB" row.page_b in
+  let* reason = nonblank "reason" row.reason in
+  Ok { page_a; title_a = row.title_a; page_b; title_b = row.title_b; reason }
+
+let decode_wiki_lint json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Wiki_lint_graphql_t.query_root) =
+    try
+      Ok
+        (Wiki_lint_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("wikiLint GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg -> Error ("wikiLint GraphQL JSON error: " ^ msg)
+  in
+  let lint = root.Wiki_lint_graphql_t.wiki_lint in
+  let nonnegative what n =
+    if n < 0 then Error (Printf.sprintf "wikiLint.%s must not be negative" what)
+    else Ok n
+  in
+  let* pages_total = nonnegative "pagesTotal" lint.pages_total in
+  let* pages_unreadable = nonnegative "pagesUnreadable" lint.pages_unreadable in
   let* log_unknown_action =
-    required_nonnegative_int_field body "log_unknown_action"
+    nonnegative "logUnknownAction" lint.log_unknown_action
   in
   let* log_unreadable_line =
-    required_nonnegative_int_field body "log_unreadable_line"
+    nonnegative "logUnreadableLine" lint.log_unreadable_line
   in
-  let* counts_obj = required_object_field body "counts" in
-  let* counts = decode_wiki_lint_counts counts_obj in
-  let* dup_items = optional_list_field body "duplicate_title_candidates" in
   let* duplicate_title_candidates =
-    decode_list "duplicate_title_candidates" decode_wiki_duplicate_candidate
-      dup_items
+    decode_list "duplicateTitleCandidates" decode_wiki_lint_duplicate_row
+      lint.duplicate_title_candidates
   in
-  let* items = required_list_field body "findings" in
-  let* findings = decode_list "findings" decode_wiki_lint_finding items in
+  let* counts =
+    decode_wiki_lint_count_list
+      ~duplicates:(List.length duplicate_title_candidates)
+      lint.counts
+  in
+  let* findings =
+    decode_list "findings" decode_wiki_lint_finding_row lint.findings
+  in
   Ok
     {
       pages_total;
@@ -1655,7 +1791,7 @@ let decode_wiki_lint json =
       findings;
       counts;
       duplicate_title_candidates;
-      log_hole_suppressed;
+      log_hole_suppressed = lint.log_hole_suppressed;
       log_unknown_action;
       log_unreadable_line;
     }

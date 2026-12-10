@@ -2196,6 +2196,7 @@ type Query {
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
   wikiLog(limit: Int): WikiLog!
+  wikiLint: WikiLint!
   wikiSearch(limit: Int, query: String!): WikiSearch!
   patchbay: PatchbaySnapshot!
   patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!
@@ -2933,6 +2934,61 @@ type VerificationToolObservation {
 type VerificationUnreadableRequest {
   path: String!
   detail: String!
+}
+
+type WikiDuplicateTitleCandidate {
+  pageA: String!
+  titleA: String!
+  pageB: String!
+  titleB: String!
+  reason: String!
+}
+
+type WikiLint {
+  pagesTotal: Int!
+  pagesUnreadable: Int!
+  logHoleSuppressed: Boolean!
+  logUnknownAction: Int!
+  logUnreadableLine: Int!
+  counts: [WikiLintCount!]!
+  duplicateTitleCandidates: [WikiDuplicateTitleCandidate!]!
+  findings: [WikiLintFinding!]!
+}
+
+type WikiLintCount {
+  kind: WikiLintKind!
+  count: Int!
+}
+
+type WikiLintFinding {
+  kind: WikiLintKind!
+  subject: String!
+  page: String
+  file: String
+  line: Int
+  target: String
+  form: String
+  reason: String
+  logRevision: Int
+  pageRevision: Int
+  missingRevision: Int
+}
+
+enum WikiLintKind {
+  BROKEN_LINK
+  UNSUPPORTED_LINK
+  BROKEN_MEDIA_EMBED
+  BROKEN_WIKI_EMBED
+  BROKEN_ARTIFACT_EMBED
+  INVALID_EMBED
+  UNSUPPORTED_EMBED
+  ORPHAN
+  ORPHAN_UNCONFIRMED
+  MISSING_SOURCES
+  HEARSAY_ONLY
+  UNREADABLE_PAGE
+  REVISION_LOG_GAP
+  REVISION_LOG_HOLE
 }
 
 type WikiLog {

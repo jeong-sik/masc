@@ -13,14 +13,6 @@ type refusal =
   | Zone_not_opened of Authz_zone.open_error
   | Zone_not_trusted of Authz_zone.uncertain
   | Zone_not_multi_account of Authz_mode_state.t
-  | Keeper_definitions_not_named of
-      { folder : string
-      ; files : string * string list
-      }
-  | Keeper_definitions_not_read of
-      { folder : string
-      ; detail : string
-      }
   | Keeper_configuration_change_left of { journal : string }
   | Keeper_configuration_journal_not_read of
       { journal : string
@@ -50,15 +42,6 @@ let refusal_to_string = function
     Printf.sprintf
       "the authorization log changed since the boot judged it Multi_account: its mode is now %s"
       (Authz_mode_state.to_string mode)
-  | Keeper_definitions_not_named { folder; files = first, rest } ->
-    Printf.sprintf
-      "%s holds definitions the authorization log does not name as person Keepers: %s. A multi-account \
-       installation currently runs person Keepers, and its boot stops while these files \
-       are in the folder"
-      folder
-      (String.concat ", " (first :: rest))
-  | Keeper_definitions_not_read { folder; detail } ->
-    Printf.sprintf "the folder of Keeper definitions %s cannot be read: %s" folder detail
   | Keeper_configuration_change_left { journal } ->
     Printf.sprintf
       "%s records a change of a Keeper configuration that did not finish. From a journal \
@@ -233,6 +216,21 @@ let judged_again zone =
        as mode -> Error (Zone_not_multi_account mode))
 ;;
 
+type keeper_migration_refusal =
+  | Boot_check_refused of refusal
+  | Keeper_definitions_not_read of
+      { folder : string
+      ; detail : string
+      }
+  | Invalid_definition of { path : string; detail : string }
+
+let keeper_migration_refusal_to_string = function
+  | Boot_check_refused refusal -> refusal_to_string refusal
+  | Keeper_definitions_not_read { folder; detail } ->
+    Printf.sprintf "the folder of Keeper definitions %s cannot be read: %s" folder detail
+  | Invalid_definition { path; detail } -> Printf.sprintf "%s: %s" path detail
+;;
+
 let keeper_definition_paths folder =
   let not_read detail = Error (Keeper_definitions_not_read { folder; detail }) in
   match Unix.stat folder with
@@ -244,25 +242,6 @@ let keeper_definition_paths folder =
      | exception Sys_error detail -> not_read detail
      | Some files -> Ok files
      | None -> not_read "expected a directory")
-;;
-
-(* Every TOML under keepers/ must be registered in authz.jsonl either as a
-   Person Keeper or as an Operator Keeper (#55931). Unregistered TOMLs on an
-   already-bootstrapped workspace stay fail-closed. *)
-let no_keeper_definition ~base_path ~(authz_state : Authz_state.t) =
-  let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let* paths = keeper_definition_paths folder in
-  let named path =
-    match Filename.chop_suffix_opt ~suffix:".toml" (Filename.basename path) with
-    | None -> false
-    | Some name ->
-      (match Authz_keeper_state.engine_owner authz_state.Authz_state.keepers name with
-       | Some (Authz_keeper_state.Person _) | Some Authz_keeper_state.Operator -> true
-       | None -> false)
-  in
-  match List.filter (fun path -> not (named path)) paths |> List.map Filename.basename with
-  | [] -> Ok ()
-  | first :: rest -> Error (Keeper_definitions_not_named { folder; files = first, rest })
 ;;
 
 (* The journal of a change of a Keeper configuration that did not finish.
@@ -281,25 +260,18 @@ let no_keeper_configuration_change ~base_path =
   | (_ : Unix.stats) -> Error (Keeper_configuration_change_left { journal })
 ;;
 
-type keeper_migration_refusal =
-  | Boot_check_refused of refusal
-  | Invalid_definition of { path : string; detail : string }
-
-let keeper_migration_refusal_to_string = function
-  | Boot_check_refused refusal -> refusal_to_string refusal
-  | Invalid_definition { path; detail } -> Printf.sprintf "%s: %s" path detail
-;;
-
-let validate_keepers_for_boot ~base_path ~(authz_state : Authz_state.t) =
-  let* () = no_keeper_definition ~base_path ~authz_state in
-  no_keeper_configuration_change ~base_path
+(* A definition the authorization log does not name does not stop the boot:
+   the engine admits each Keeper by its owner
+   ([Runtime_account_access.engine_keeper_admission]) and does not start one
+   it finds no owner for, and a Patchbay group does not count it. *)
+let validate_keepers_for_boot ~base_path = no_keeper_configuration_change ~base_path
 ;;
 
 let preflight_operator_keepers ~base_path =
   let boot_check result = Result.map_error (fun refusal -> Boot_check_refused refusal) result in
   let* () = boot_check (no_keeper_configuration_change ~base_path) in
   let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let* paths = boot_check (keeper_definition_paths folder) in
+  let* paths = keeper_definition_paths folder in
   let read names path =
     let* names = names in
     let invalid detail = Error (Invalid_definition { path; detail }) in
@@ -499,9 +471,8 @@ let run
          ~log_path:(Authz_log.path_of_base_path ~base_path)
          ~store_path:(M.multi_account_external_store multi_account))
   in
-  let* authz_state = judged_again zone in
-  let* () = no_keeper_definition ~base_path ~authz_state in
-  let* () = no_keeper_configuration_change ~base_path in
+  let* (_ : Authz_state.t) = judged_again zone in
+  let* () = validate_keepers_for_boot ~base_path in
   let log_login_refusal refusal =
     let provider, reason = Server_account_login.disabled_reason_of_refusal refusal in
     let provider_name =

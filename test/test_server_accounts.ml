@@ -292,10 +292,6 @@ let refusal_label : Server_accounts.refusal -> string = function
   | Server_accounts.Zone_not_opened error -> "zone not opened: " ^ open_error_label error
   | Server_accounts.Zone_not_trusted uncertain -> "zone not trusted: " ^ uncertain_label uncertain
   | Server_accounts.Zone_not_multi_account mode -> "zone not multi-account: " ^ mode_label mode
-  | Server_accounts.Keeper_definitions_not_named { folder = _; files = first, rest } ->
-    "Keeper definitions not named: " ^ String.concat ", " (first :: rest)
-  | Server_accounts.Keeper_definitions_not_read { folder = _; detail = _ } ->
-    "Keeper definitions not read"
   | Server_accounts.Keeper_configuration_change_left { journal = _ } ->
     "Keeper configuration change left"
   | Server_accounts.Keeper_configuration_journal_not_read { journal = _; detail = _ } ->
@@ -482,24 +478,13 @@ let test_stops_when_the_accounts_were_turned_off () =
       (boot_outcome env ~port:(free_port ()) multi_account))
 ;;
 
-(* A multi-account installation runs only the Keepers its authorization log
-   names, and the log names none by the name of a definition yet. A definition
-   in the folder the engine reads them from stops the boot, and the refusal
-   names its file. The folder is the one the engine resolves for the base. *)
-let test_stops_when_the_folder_holds_a_keeper_definition () =
-  with_installation (fun env { base; config = _; store = _; multi_account } ->
-    let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
-    write_file (Filename.concat folder "made-up.toml") "[keeper]\n";
-    write_file (Filename.concat folder "made-up.md") "not a definition";
-    Alcotest.(check string)
-      "the boot over a folder that holds a definition"
-      "Keeper definitions not named: made-up.toml"
-      (boot_outcome env ~port:(free_port ()) multi_account))
-;;
-
-(* Definitions explicitly named by Authz_keeper_state in authz.jsonl are allowed
-   while any unnamed definition in keepers_dir still stops the boot. *)
-let test_allows_authz_named_keeper_definition_and_stops_on_unnamed () =
+(* The folder the engine reads definitions from holds one the authorization
+   log names as a Person Keeper, one it names as an Operator Keeper, and one
+   it does not name. The boot does not look in the folder, so none of them
+   stops it; the case keeps that stop from coming back. The base URL names no
+   HTTP identity, so the boot stops at the trust policy, a step after the
+   Keeper checks and before the engine starts. *)
+let test_keeper_definitions_do_not_stop_the_boot () =
   with_installation (fun env { base; config = _; store; multi_account } ->
     let ok_exn = function
       | Ok v -> v
@@ -585,31 +570,17 @@ let test_allows_authz_named_keeper_definition_and_stops_on_unnamed () =
      | Ok () -> ()
      | Error e -> Alcotest.fail (Authz_keeper.error_detail e));
     write_file (Filename.concat folder "stray.toml") "[keeper]\n";
+    Unix.putenv "MASC_HTTP_BASE_URL" "ftp://127.0.0.1";
     Alcotest.(check string)
-      "named Person + Operator authz keeper TOMLs allowed while unnamed stray.toml stops boot"
-      "Keeper definitions not named: stray.toml"
-      (boot_outcome env ~port:(free_port ()) multi_account))
-;;
-
-(* A folder of definitions in a state the boot cannot read stops it, where
-   the listing alone reads it as absent. The folder is a symbolic link to
-   itself, which cannot be stat-ed (ELOOP) whoever runs the case. *)
-let test_stops_when_the_folder_of_definitions_cannot_be_read () =
-  with_installation (fun env { base; config = _; store = _; multi_account } ->
-    let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
-    Fs_compat.mkdir_p (Filename.dirname folder);
-    Unix.symlink (Filename.basename folder) folder;
-    Alcotest.(check string)
-      "the boot over a folder of definitions in an unknown state"
-      "Keeper definitions not read"
+      "named Person and Operator definitions and an unnamed one pass the Keeper checks"
+      "trust policy refused"
       (boot_outcome env ~port:(free_port ()) multi_account))
 ;;
 
 (* A journal of a change of a Keeper configuration that did not finish stops
    the boot, with no definition in the folder: the first step of the engine
-   would roll the change back by writing the definition the journal records,
-   after the folder was looked in. The journal is the one the engine resolves
-   for the base. *)
+   would roll the change back by writing the definition the journal records.
+   The journal is the one the engine resolves for the base. *)
 let test_stops_on_a_keeper_configuration_journal () =
   with_installation (fun env { base; config = _; store = _; multi_account } ->
     let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
@@ -640,7 +611,7 @@ let test_operator_keeper_migration_preflight () =
     let preflight () = Server_accounts.preflight_operator_keepers ~base_path:base in
     write_file folder "a file at the Keepers directory path";
     (match preflight () with
-     | Error (Server_accounts.Boot_check_refused (Server_accounts.Keeper_definitions_not_read _)) -> ()
+     | Error (Server_accounts.Keeper_definitions_not_read _) -> ()
      | Error _ | Ok _ -> Alcotest.fail "a non-directory Keepers path must prevent preflight");
     Unix.unlink folder;
     write_file (definition "fleet-b") "[keeper]\ninstructions = \"Review the work.\"\n";
@@ -661,8 +632,10 @@ let test_operator_keeper_migration_preflight () =
          match preflight () with
          | Error (Server_accounts.Invalid_definition { path; detail = _ }) ->
            Alcotest.(check string) label invalid_definition path
-         | Error (Server_accounts.Boot_check_refused _) | Ok _ ->
-           Alcotest.fail (label ^ " was not refused"))
+         | Error
+             ( Server_accounts.Boot_check_refused _
+             | Server_accounts.Keeper_definitions_not_read _ )
+         | Ok _ -> Alcotest.fail (label ^ " was not refused"))
       [ ( "a mismatched name"
         , "[keeper]\nname = \"fleet-b\"\ninstructions = \"Review the work.\"\n" )
       ; "missing instructions", "[keeper]\n"
@@ -2026,17 +1999,9 @@ let () =
             `Quick
             test_stops_when_the_accounts_were_turned_off
         ; Alcotest.test_case
-            "the boot stops when the folder holds a Keeper definition"
+            "Keeper definitions, named or not, do not stop the boot"
             `Quick
-            test_stops_when_the_folder_holds_a_keeper_definition
-        ; Alcotest.test_case
-            "the boot allows an authz-named Keeper definition and still stops on unnamed ones"
-            `Quick
-            test_allows_authz_named_keeper_definition_and_stops_on_unnamed
-        ; Alcotest.test_case
-            "the boot stops when the folder of definitions cannot be read"
-            `Quick
-            test_stops_when_the_folder_of_definitions_cannot_be_read
+            test_keeper_definitions_do_not_stop_the_boot
         ; Alcotest.test_case
             "the boot stops on a Keeper configuration journal"
             `Quick

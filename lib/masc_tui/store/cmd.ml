@@ -908,7 +908,7 @@ let get_request_path = function
   | Get_sandboxes -> Wire_infra.infra_sandboxes_path
   | Get_keeper_sandbox { keeper } ->
       Wire_infra.infra_sandbox_keeper_path ~keeper
-  | Get_repositories -> Wire_infra.repositories_path
+  | Get_repositories -> Wire_infra.repositories_read_path
   | Get_repository_pulls -> Wire_infra.repository_pulls_path
   | Get_repository_detail { repo_id } ->
       Wire_infra.repository_detail_path ~repo_id

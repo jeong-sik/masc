@@ -180,6 +180,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiRuntimeConfigRawQuery",
         description="runtime configuration source",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/repositories_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/repositories_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/repositories_graphql_query.ml",
+        operation_name="TuiRepositoriesQuery",
+        description="repositories",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

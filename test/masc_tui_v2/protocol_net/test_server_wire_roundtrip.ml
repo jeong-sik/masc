@@ -1810,9 +1810,9 @@ let test_wiki_put_roundtrip () =
       Alcotest.(check (list string))
         "no journal or index write failed" [] updated.warnings)
 
-(* GET /api/v1/repositories. The match is exhaustive over the server's
-   status type, so a status added there stops this file from compiling until
-   the TUI reads it. *)
+(* Query.repositories. The match is exhaustive over the server's status type,
+   so a status added there stops this file from compiling until the TUI reads
+   it. *)
 let tui_status_of_server (status : Repo_manager_types.repository_status) :
     Wire_infra.repo_status =
   match status with
@@ -1859,13 +1859,39 @@ let test_repositories_roundtrip () =
   let body =
     `Assoc
       [
-        ( "repositories",
-          `List
-            (List.map
-               (Server_routes_http_routes_repositories.repository_json
-                  ~base_path)
-               repos) );
-        ("total", `Int (List.length repos));
+        ( "data",
+          `Assoc
+            [
+              ( "repositories",
+                `List
+                  (List.map
+                     (fun (r : Repo_manager_types.repository) ->
+                       `Assoc
+                         [
+                           ("id", `String r.id);
+                           ("name", `String r.name);
+                           ("url", `String r.url);
+                           ("codebase", `Null);
+                           ( "resolvedLocalPath",
+                             `String (Repo_store.local_path ~base_path r) );
+                           ("defaultBranch", `String r.default_branch);
+                           ( "status",
+                             `String
+                               (String.uppercase_ascii
+                                  (Repo_manager_types.status_wire_name r.status))
+                           );
+                           ( "errorMessage",
+                             match
+                               Repo_manager_types.status_error_message r.status
+                             with
+                             | Some message -> `String message
+                             | None -> `Null );
+                           ( "keepers",
+                             `List (List.map (fun k -> `String k) r.keepers) );
+                           ("autoSync", `Bool r.auto_sync);
+                         ])
+                     repos) );
+            ] );
       ]
   in
   match Wire_infra.decode_repositories body with
@@ -3184,7 +3210,7 @@ let () =
         ] );
       ( "infra",
         [
-          Alcotest.test_case "repository_json -> decode_repositories" `Quick
+          Alcotest.test_case "repositories rows -> decode_repositories" `Quick
             test_repositories_roundtrip;
           Alcotest.test_case
             "file change to_json -> decode_repository_activity" `Quick

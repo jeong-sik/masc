@@ -10,6 +10,7 @@ val infra_sandboxes_path : string
 val infra_sandbox_keeper_path : keeper:string -> string
 val infra_sandboxes_probe_path : string
 val repositories_path : string
+val repositories_read_path : string
 val repository_pulls_path : string
 val repository_detail_path : repo_id:string -> string
 val repository_activity_path : repo_id:string -> string

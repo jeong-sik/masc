@@ -1,0 +1,153 @@
+/* Keeper runtime picker (keeper-runtime-picker.ts). The picker takes the whole
+   field row: the current lane's chips need the width the label column would keep. */
+
+.kp-field-row > .kp-rtpick {
+  grid-column: 1 / -1;
+}
+
+.kp-rtpick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-rtpick-current {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+}
+
+.kp-rtpick-label {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.kp-rtpick-head {
+  margin: var(--sp-1) 0;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.kp-rtpick-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.kp-rtpick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  width: 100%;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.kp-rtpick-row:hover {
+  border-color: var(--line-1);
+}
+
+.kp-rtpick-row[aria-pressed="true"] {
+  border-color: var(--info-border);
+  background: var(--info-soft);
+}
+
+.kp-rtpick-name {
+  font-weight: 600;
+}
+
+.kp-rtpick-id {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  overflow-wrap: anywhere;
+}
+
+.kp-rtpick-note {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.kp-rtpick-standing {
+  font-size: var(--fs-11);
+}
+
+.kp-rtpick-standing[data-tone="ok"] { color: var(--ok-fg); }
+.kp-rtpick-standing[data-tone="info"] { color: var(--fg-3); }
+.kp-rtpick-standing[data-tone="warn"] { color: var(--warn-fg); }
+.kp-rtpick-standing[data-tone="bad"] { color: var(--err-fg); }
+
+.kp-rtpick-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  flex-basis: 100%;
+}
+
+.kp-rtpick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-11);
+  min-width: 0;
+}
+
+.kp-rtpick-dots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+
+.kp-rtpick-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid var(--line-1);
+}
+
+.kp-rtpick-dot[data-tone="ok"] { background: var(--ok-fg); border-color: var(--ok-fg); }
+.kp-rtpick-dot[data-tone="info"] { background: none; border-color: var(--fg-3); }
+.kp-rtpick-dot[data-tone="warn"] { background: var(--warn-fg); border-color: var(--warn-fg); }
+.kp-rtpick-dot[data-tone="bad"] { background: var(--err-fg); border-color: var(--err-fg); }
+
+.kp-rtpick-runtimes > summary,
+.kp-rtpick-account > summary,
+.kp-rtpick-held > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  cursor: pointer;
+  padding: var(--sp-1) 0;
+}
+
+.kp-rtpick-account {
+  margin-left: var(--sp-3);
+}
+
+.kp-rtpick-held {
+  margin-left: var(--sp-3);
+  font-size: var(--fs-12);
+}

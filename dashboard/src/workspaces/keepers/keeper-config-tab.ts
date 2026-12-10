@@ -33,9 +33,9 @@ import {
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { currentRoute } from '../../routes/router'
-import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
+import { KeeperRuntimePicker } from './keeper-runtime-picker'
 import {
   fetchKeeperOAuthAttachedToolsApi,
   mutateKeeperSecretApi,
@@ -119,14 +119,12 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
       `
     case 'runtime_target':
       return html`
-        <${RuntimeTargetSelect}
-          className="kp-input"
-          label=${field.full_key}
-          values=${kind.values}
+        <${KeeperRuntimePicker}
+          fullKey=${field.full_key}
+          choices=${kind.values}
           value=${currentText}
-          emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}
-          emptySelectable=${false}
-          onChange=${setDraft}
+          saved=${serializeConfigValue(field.current_value)}
+          onPick=${setDraft}
         />
       `
     case 'text':

@@ -66,7 +66,7 @@ function placementMessage(placement: Exclude<Placement, { readonly kind: 'here' 
     case 'elsewhere':
       return `실행 중인 Music Studio Lane 은 다른 Add-on 설치(${placement.address})에 있습니다.`
     case 'nowhere':
-      return '실행 중인 Music Studio Lane 을 가진 Add-on 설치를 찾지 못했습니다. Runtime → Add-ons 에서 확인하세요.'
+      return '실행 중인 Music Studio Lane 을 가진 Add-on 설치를 찾지 못했습니다. Lanes → Add-ons 에서 확인하세요.'
     case 'unread':
       return placement.reason
   }
@@ -99,7 +99,7 @@ export function companionNotice(companion: CompanionRevision): string | null {
 
 /**
  * The Music Studio of one Add-on installation, at
- * `#/runtime/addons/<installation_id>/studio`. The companion serves the studio
+ * `#/lanes/addons/<installation_id>/studio`. The companion serves the studio
  * module; this view loads it into the host node and hands it the active Music
  * lane. The view follows the lane's lifecycle itself, so a restarted lane
  * remounts the studio while it is open.

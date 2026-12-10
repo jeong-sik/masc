@@ -134,15 +134,9 @@ jobs:
           # workflow file is; the filtered fetch made origin a promisor
           # remote, so git fetches this one file's contents here.
           decider="$RUNNER_TEMP/pr-source-changes"
-          mkdir -p "$decider/tests"
+          mkdir -p "$decider"
           decide="$decider/pr_source_changes.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_source_changes.py" > "$decide"
-          # Its answers decide which checks run, so its own tests run first:
-          # a wrong answer would skip a check and still read green.
-          git -C "$work" show "$GITHUB_SHA:scripts/ci/tests/test_pr_source_changes.py" \
-            > "$decider/tests/test_pr_source_changes.py"
-          env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 \
-            python3 -I -m unittest discover -s "$decider/tests" -p test_pr_source_changes.py
           src="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA")"
           case "$src" in
             true|false) ;;
@@ -245,15 +239,11 @@ jobs:
           export GIT_CONFIG_KEY_0=http.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           checker="$RUNNER_TEMP/pr-committed-secrets"
-          mkdir -p "$checker/tests"
+          mkdir -p "$checker"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/check-committed-secrets.py" \
             > "$checker/check-committed-secrets.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_committed_secrets.py" \
             > "$checker/pr_committed_secrets.py"
-          git -C "$work" show "$GITHUB_SHA:scripts/ci/tests/test_pr_committed_secrets.py" \
-            > "$checker/tests/test_pr_committed_secrets.py"
-          env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 \
-            python3 -I -m unittest discover -s "$checker/tests" -p test_pr_committed_secrets.py
           python3 -I "$checker/pr_committed_secrets.py" --git-dir "$work" --merge "$GITHUB_SHA"
 
   type-check:

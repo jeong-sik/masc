@@ -1016,7 +1016,7 @@ let test_lane_run_statuses_roundtrip () =
   let page =
     match
       Projection.For_testing.recent_run_page_json_with ~limit:100 ~before:None
-        ~lane:None ~run_kind:None ~exact_runs ~verification_runs
+        ~lane:None ~run_kind:None ~status:None ~exact_runs ~verification_runs
         ~goal_verification_runs
     with
     | Ok json -> json

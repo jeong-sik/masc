@@ -120,15 +120,17 @@ let search ?(limit = default_limit) ~base_path ~query () =
              page, text)
           pages
       in
-      let ordered = rank_matches ~query searchable |> List.take limit in
+      (* A page whose header does not read is ranked by its file name, so it
+         takes part in the scores of the others, but it is never a hit. It is
+         dropped before the cut, or it would use up a place of [limit]. *)
       let hits =
-        List.filter_map
-          (fun (page, tier, score) ->
-             match page with
-             | Wiki_pages.Loaded_unreadable _ -> None
-             | Loaded_readable p ->
-               Some { page = p; tier; score; snippets = extract_snippets ~query p.body })
-          ordered
+        rank_matches ~query searchable
+        |> List.filter_map (fun (page, tier, score) ->
+          match page with
+          | Wiki_pages.Loaded_unreadable _ -> None
+          | Loaded_readable p ->
+            Some { page = p; tier; score; snippets = extract_snippets ~query p.body })
+        |> List.take limit
       in
       Ok { query; limit; hits })
 ;;

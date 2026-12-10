@@ -1,6 +1,6 @@
-(** Add-on action chain for the patchbay: the receipt ledger, the
-    [Lane_addon_runtime] wire adapter and the plain-Korean chain templates
-    behind [addon:<run_id>/<installation_id>.in.act:<action_id>] ->
+(** Add-on action chain for the patchbay: the receipt ledger and the
+    [Lane_addon_runtime] wire adapter behind
+    [addon:<run_id>/<installation_id>.in.act:<action_id>] ->
     [out.action_completed:<action_id>].
 
     The contract is the [in.act:<action_id>] execution contract of
@@ -280,39 +280,3 @@ val owed_step : chain_receipt -> (recovery_action option, string) result
     {!Unreadable_receipt} and the others are still returned. [Error] means the
     directory itself could not be listed. *)
 val recover_all : masc_dir:string -> (recovery_action list, string) result
-
-(** {1 Plain-Korean multi-stage workflow chain templates} *)
-
-type workflow_chain_template =
-  { preset_id : Patchbay_first_class.slug
-  ; title : string
-  ; summary : string
-  ; requires_operator_authority : bool
-  ; mounted : Patchbay_first_class.module_addr list
-  ; cables : Patchbay_bay_layout.cable_edge list
-  ; layout : Patchbay_bay_layout.rack_layout
-  }
-
-(** 2-stage observation chain ([Bay 0..1]):
-    [addon:<run>/<inst>] ([out.<output_id>]) -> [group:<id>]
-    ([in.dispatch_one]). It starts where the Add-on commits an output: no
-    module rings an Add-on's [in.refresh] on a timer. *)
-val build_observation_delivery_chain :
-  addon_run_id:string ->
-  addon_installation_id:string ->
-  output_id:string ->
-  group_id:string ->
-  (workflow_chain_template, string) result
-
-(** 4-stage verification & deliberation chain ([Bay 0..3],
-    [requires_operator_authority = true]):
-    [tasks] ([out.submitted]) -> [addon:<run>/<inst>] ([in.act:<action_id>] /
-    [out.action_completed:<action_id>]) -> [fusion:<preset>] ([in.deliberate] /
-    [out.settled]) -> [group:<id>] ([in.dispatch_one]). *)
-val build_verification_deliberation_chain :
-  addon_run_id:string ->
-  addon_installation_id:string ->
-  action_id:string ->
-  fusion_preset:string ->
-  group_id:string ->
-  (workflow_chain_template, string) result

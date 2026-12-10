@@ -159,6 +159,16 @@ export interface LaneStageActivity {
   readonly goalAttention: boolean
 }
 
+/**
+ * One thing that stops a flow, with what a reader opens to act on it: a Keeper in an active fault, a
+ * Keeper an operator has to start, a Goal in `Blocked`, or an open Task whose rejection nobody answered.
+ */
+export type LaneBlocker =
+  | { readonly kind: 'keeper_fault'; readonly keeper: string }
+  | { readonly kind: 'keeper_needs_start'; readonly keeper: string }
+  | { readonly kind: 'goal_blocked'; readonly goalId: string; readonly title: string }
+  | { readonly kind: 'rejection_unanswered'; readonly taskId: string }
+
 /** Provenance of `WorkflowLaneCard.title`; `'default'` is the defensive fallback in `deriveLaneTitle`. */
 export type LaneTitleSource =
   | 'goal'
@@ -177,7 +187,8 @@ export interface WorkflowLaneCard {
   readonly runIds: readonly string[]
   readonly groups: readonly string[]
   readonly flowPulse: LaneFlowPulse
-  readonly hasBlocker: boolean
+  /** What stops the flow now. A flow is blocked exactly when this is not empty. */
+  readonly blockers: readonly LaneBlocker[]
   readonly stageActivity: LaneStageActivity
   readonly schedules: readonly ScheduleRow[]
   readonly laneSchedules: readonly ScheduleRow[]
@@ -583,6 +594,18 @@ function isGoalNeedsAttention(goal: GoalItem): boolean {
   return goal.phase === 'Verifying' || goal.phase === 'Awaiting_confirmation' || goal.phase === 'Blocked'
 }
 
+/**
+ * Whether a flow waits on a verdict or a confirmation: a Goal in `Verifying` or `Awaiting_confirmation`,
+ * or a Task awaiting verification. A `Blocked` Goal needs attention too; the card names it among its
+ * blockers, so it is not counted here.
+ */
+export function laneAwaitsReview(card: Pick<WorkflowLaneCard, 'goals' | 'tasks'>): boolean {
+  return (
+    card.goals.some((g) => g.phase === 'Verifying' || g.phase === 'Awaiting_confirmation')
+    || card.tasks.some((t) => t.status === 'AwaitingVerification')
+  )
+}
+
 function isScheduleActiveNow(row: ScheduleRow): boolean {
   return scheduleDrive(row) === 'live'
 }
@@ -833,6 +856,16 @@ function countTasks(tasks: readonly TaskItem[]): LaneTaskCounts {
   return { total: todo + inProgress + awaitingVerification + done, todo, inProgress, awaitingVerification, done }
 }
 
+/**
+ * A flow's Tasks in one phrase. A finished Task joins a flow only through an open Goal, so a ratio of
+ * finished Tasks means something only on a flow that holds a Goal; any other flow says how many are open.
+ */
+export function laneTaskSummary(card: Pick<WorkflowLaneCard, 'goals' | 'taskCounts'>): string {
+  const { total, done } = card.taskCounts
+  if (total === 0) return '없음'
+  return card.goals.length > 0 ? `${done}/${total} 완료` : `열린 ${total - done}`
+}
+
 function deriveLaneTitle(
   goals: readonly GoalItem[],
   runIds: readonly string[],
@@ -923,16 +956,21 @@ function compareKeepersInLane(a: LaneKeeperNode, b: LaneKeeperNode): number {
   )
 }
 
-function hasLaneBlocker(
+/** Every blocker of a flow, in the order the card lists them: Keepers, then Goals, then Tasks by id. */
+function laneBlockers(
   keepers: readonly LaneKeeperNode[],
   goals: readonly GoalItem[],
   tasks: readonly TaskItem[],
-): boolean {
-  return (
-    keepers.some((k) => k.failing || k.needsOperatorStart)
-    || goals.some((g) => g.phase === 'Blocked')
-    || tasks.some((t) => t.status !== 'Done' && t.unansweredRejection !== null)
-  )
+): readonly LaneBlocker[] {
+  return [
+    ...keepers.filter((k) => k.failing).map((k) => ({ kind: 'keeper_fault' as const, keeper: k.name })),
+    ...keepers.filter((k) => k.needsOperatorStart).map((k) => ({ kind: 'keeper_needs_start' as const, keeper: k.name })),
+    ...goals.filter((g) => g.phase === 'Blocked').map((g) => ({ kind: 'goal_blocked' as const, goalId: g.id, title: g.title })),
+    ...tasks
+      .filter((t) => t.status !== 'Done' && t.unansweredRejection !== null)
+      .map((t) => ({ kind: 'rejection_unanswered' as const, taskId: t.id }))
+      .sort((a, b) => a.taskId.localeCompare(b.taskId, undefined, { numeric: true })),
+  ]
 }
 
 function deriveFlowPulse(
@@ -976,7 +1014,7 @@ export function matchesLaneLens(card: WorkflowLaneCard, lens: LaneFilterLens): b
       return card.flowPulse === 'running' || card.flowPulse === 'blocked' || card.flowPulse === 'attention'
     case 'blocked':
       return (
-        card.hasBlocker
+        card.blockers.length > 0
         || card.stageActivity.goalAttention
         || card.keepers.some((k) => k.queuedHoldingCount > 0 || k.resting || k.waitingUnavailable !== null)
       )
@@ -1040,7 +1078,7 @@ export function matchesLaneQuery(card: WorkflowLaneCard, rawQuery: string): bool
 function compareLanes(a: WorkflowLaneCard, b: WorkflowLaneCard): number {
   return (
     compareBoolDesc(a.stageActivity.keeperActive, b.stageActivity.keeperActive)
-    || compareBoolDesc(a.hasBlocker, b.hasBlocker)
+    || compareBoolDesc(a.blockers.length > 0, b.blockers.length > 0)
     || compareBoolDesc(a.stageActivity.goalAttention, b.stageActivity.goalAttention)
     || compareBoolDesc(a.stageActivity.triggerActive, b.stageActivity.triggerActive)
     || compareBoolDesc(a.stageActivity.addonActive, b.stageActivity.addonActive)
@@ -1163,7 +1201,7 @@ function buildSpotlightActor(
         : `검증 대기 ${k.awaitingVerificationCount}건`
       break
     case 'queued':
-      whatText = k.waitingHeads[0]?.what ?? `대기 큐 ${k.queuedHoldingCount}건`
+      whatText = k.waitingHeads[0]?.what ?? `대기열 ${k.queuedHoldingCount}건`
       break
     case 'working':
       whatText = firstAssigned
@@ -1192,7 +1230,7 @@ function buildSpotlightActor(
   } else if ((k.queuedHoldingCount > 0 || k.needsOperatorStart) && k.waitingHeads[0] && statusKind !== 'queued' && statusKind !== 'needs_start') {
     whyText = `대기: ${k.waitingHeads[0].what}`
   } else if (k.running && k.queuedHoldingCount > 0) {
-    whyText = `대기 큐 ${k.queuedHoldingCount}건`
+    whyText = `대기열 ${k.queuedHoldingCount}건`
   } else if (k.inboundSchedules[0]?.directedByKeeper) {
     whyText = `지령: ${k.inboundSchedules[0].directedByKeeper} →`
   }
@@ -1861,11 +1899,11 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     const goalAttention = goals.some(isGoalNeedsAttention)
       || tasks.some((t) => t.status === 'AwaitingVerification')
     const stageActivity: LaneStageActivity = { triggerActive, addonActive, keeperActive, goalAttention }
-    const hasBlocker = hasLaneBlocker(keeperNodes, goals, tasks)
+    const blockers = laneBlockers(keeperNodes, goals, tasks)
     const cableWired = sortedKeeperNames.some(isCableWired)
     const flowPulse = deriveFlowPulse(
       stageActivity,
-      hasBlocker,
+      blockers.length > 0,
       keeperNodes,
       goals,
       tasks,
@@ -1901,7 +1939,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
       runIds: sortedRuns,
       groups: sortedGroups,
       flowPulse,
-      hasBlocker,
+      blockers,
       stageActivity,
       schedules,
       laneSchedules,
@@ -2070,7 +2108,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     + modules.reduce((acc, m) => acc + m.openAsks, 0)
   const attentionGoalCount = uniqueGoals.filter(isGoalNeedsAttention).length
   const activeFlowCount = lanes.filter((card) => matchesLaneLens(card, 'active')).length
-  const blockedCount = lanes.filter((card) => card.hasBlocker).length
+  const blockedCount = lanes.filter((card) => card.blockers.length > 0).length
   const attentionFlowCount = lanes.filter((card) => matchesLaneLens(card, 'blocked')).length
   const liveAddonCount = addonServices.filter((s) => s.lamp === 'on').length
   const refusedAddonCount = input.rack?.refusedFiles.length ?? 0

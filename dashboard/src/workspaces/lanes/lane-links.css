@@ -98,14 +98,6 @@
   min-width: 0;
 }
 
-.ln-cables--empty {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2);
-  border-style: dashed;
-}
-
 .ln-cables-head {
   display: flex;
   flex-wrap: wrap;
@@ -119,8 +111,7 @@
   color: var(--fg-2);
 }
 
-.ln-cables-count,
-.ln-cables-none {
+.ln-cables-count {
   font-size: var(--fs-11);
   color: var(--fg-3, var(--fg-2));
 }

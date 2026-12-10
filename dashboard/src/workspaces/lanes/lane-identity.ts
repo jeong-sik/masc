@@ -586,7 +586,7 @@ export function classifyWorkflowLaneScaleTier(
   focusedLaneId: string | null = null,
 ): LaneScaleTier {
   const allWaitingAvailable = card.keepers.every((k) => k.waitingUnavailable === null)
-  if (isQuietLane(card) && !card.hasBlocker && allWaitingAvailable && focusedLaneId !== card.id) {
+  if (isQuietLane(card) && card.blockers.length === 0 && allWaitingAvailable && focusedLaneId !== card.id) {
     return 'slim'
   }
   if (card.keepers.length >= 3 || card.groups.length >= 2) return 'flagship'

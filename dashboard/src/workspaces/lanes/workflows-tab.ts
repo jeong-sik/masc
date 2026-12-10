@@ -114,7 +114,6 @@ import {
   assignAutoLaneHeads,
   LANE_ARCHETYPE_META,
   LANE_ARCHETYPES,
-  LANE_TIER_LABELS,
   LANE_TOPIC_LABELS,
   isQuietLane,
   loadLaneHeadOverrides,
@@ -156,6 +155,8 @@ import {
   keeperFaultText,
   keeperRuntimeText,
   laneActivity,
+  laneAwaitsReview,
+  laneTaskSummary,
   taskDrive,
   taskDriveSummary,
   turnViewOf,
@@ -163,6 +164,7 @@ import {
   matchesLaneQuery,
   scheduleDrive,
   type LaneAddonServiceItem,
+  type LaneBlocker,
   type LaneFilterLens,
   type LaneFlowPulse,
   type LaneKeeperFaultState,
@@ -345,6 +347,45 @@ const LAMP_TONE: Readonly<Record<RackLamp, 'ok' | 'info' | 'idle' | 'err'>> = {
   busy: 'info',
   off: 'idle',
   trouble: 'err',
+}
+
+/** A blocker in the words its own row uses, and the page a reader opens to act on it. */
+export function laneBlockerChip(blocker: LaneBlocker): {
+  readonly key: string
+  readonly label: string
+  readonly hint: string
+  readonly path: string
+} {
+  switch (blocker.kind) {
+    case 'keeper_fault':
+      return {
+        key: `keeper-fault:${blocker.keeper}`,
+        label: `오류 · ${blocker.keeper}`,
+        hint: '이 Keeper 가 고장 상태예요',
+        path: keeperPath(blocker.keeper, 'chat'),
+      }
+    case 'keeper_needs_start':
+      return {
+        key: `keeper-start:${blocker.keeper}`,
+        label: `기동 필요 · ${blocker.keeper}`,
+        hint: '운영자가 이 Keeper 를 띄워야 해요',
+        path: keeperPath(blocker.keeper, 'chat'),
+      }
+    case 'goal_blocked':
+      return {
+        key: `goal:${blocker.goalId}`,
+        label: `Goal ${goalPhaseLabel('Blocked')} · ${blocker.title}`,
+        hint: '이 Goal 이 Blocked 단계예요',
+        path: entityPath(ROUTE.workGoals, blocker.goalId),
+      }
+    case 'rejection_unanswered':
+      return {
+        key: `task:${blocker.taskId}`,
+        label: `반려 미응답 · ${blocker.taskId}`,
+        hint: '이 Task 의 반려에 아직 답이 없어요',
+        path: entityPath(ROUTE.workTasks, blocker.taskId),
+      }
+  }
 }
 
 const PULSE_META: Readonly<Record<LaneFlowPulse, { readonly label: string; readonly tone: 'info' | 'bad' | 'warn' | 'idle' }>> = {
@@ -1770,7 +1811,7 @@ function useWorkflowLaneData(
     const firstUnavailable = mergedKeepers.find((k) => isWaitingUnavailable(k.waiting_summary))
     if (firstUnavailable && isWaitingUnavailable(firstUnavailable.waiting_summary)) {
       const reason = firstUnavailable.waiting_summary.reason
-      sourceWarnings.push(`대기 큐 조회 실패${reason ? `: ${reason}` : ''}`)
+      sourceWarnings.push(`대기열 조회 실패${reason ? `: ${reason}` : ''}`)
     }
   }
 
@@ -2358,7 +2399,7 @@ function WorkflowsTabBoard(
             <span className="ln-spot-name">${item.name}</span>
           </span>
           <span className="ln-spot-status">
-            <${ModuleLamps} activity=${item.activity} fault="none" />
+            <${ModuleLamps} activity=${item.activity} />
             ${item.statusKind !== 'running' && html`
               <span className="ln-pill" data-tone=${item.tone}>${item.statusLabel}</span>
             `}
@@ -2562,7 +2603,7 @@ function WorkflowsTabBoard(
         data-running=${k.running ? 'true' : 'false'}
         data-tone=${tone}
       >
-        <div className="ln-cell ln-cell--in" aria-label=${`${k.name} 입력 트리거 및 대기 큐`}>
+        <div className="ln-cell ln-cell--in" aria-label=${`${k.name} 입력과 대기열`}>
           ${!hasAnyInput
             ? html`
                 <div className="ln-empty-slot ln-empty-slot--compact">
@@ -2692,7 +2733,7 @@ function WorkflowsTabBoard(
                         `
                       : html`
                           <span className="ln-queue-head tnum">
-                            대기 큐 ${k.queuedHoldingCount}건
+                            대기열 ${k.queuedHoldingCount}건
                             ${k.needsOperatorStart && html`<span className="ln-pill" data-tone="warn">기동 필요</span>`}
                           </span>
                           ${k.waitingHeads.map((head, idx) => html`
@@ -2738,7 +2779,7 @@ function WorkflowsTabBoard(
                 : html`<span className="ln-actor-name mono">${k.name}</span>`}
             </div>
             <div className="ln-actor-badges">
-              <${ModuleLamps} activity=${keeperActivity(k, turnView)} fault="none" />
+              <${ModuleLamps} activity=${keeperActivity(k, turnView)} />
               ${detail !== null && html`<span className="ln-pill" data-tone=${detail.tone}>${detail.text}</span>`}
               ${k.activeTurnStartedAtMs !== null && turnsObservation !== null && html`
                 <${KeeperTurnElapsed}
@@ -2942,15 +2983,14 @@ function WorkflowsTabBoard(
   }
 
   const renderCableBand = (card: WorkflowLaneCard) => {
-    // The band draws only on a read of the patch list that ran to its end: a card must not say that no
-    // cable reaches it before the list has read the patches, or after a read that failed.
+    // The band draws only for a flow a cable reaches, and only on a read of the patch list that ran to its
+    // end: before the list has read the patches, or after a read that failed, the card says nothing of cables.
     if (!knownPatchbay.read) return null
     return html`
       <${LaneCableBand}
         laneId=${card.id}
         laneTitle=${card.title}
         rows=${cablesByLane.get(card.id) ?? []}
-        patchesPartlyRead=${knownPatchbay.gap?.kind === 'refused'}
         firingsUnread=${knownPatchbay.firingsError !== null}
         peerLaneOf=${(row: LaneCableRow) => {
           if (row.peer === null) return null
@@ -2962,11 +3002,25 @@ function WorkflowsTabBoard(
           return title === undefined ? null : { id: peerLaneId, title }
         }}
         onOpenPatch=${(patchId: string) => props.onNavigate(patchbayPatchPath(patchId))}
-        onOpenPatchbay=${() => props.onNavigate(lanesViewPath('patchbay'))}
         onJumpToLane=${(laneId: string) => jumpToLane(laneId)}
       />
     `
   }
+
+  // The way to the rack for a flow no cable reaches, among the buttons that change the flow. It shows only
+  // on a read of the patch list that ran to its end, like the band it stands in for.
+  const renderCableOpenButton = (card: WorkflowLaneCard) =>
+    canWrite && knownPatchbay.read && (cablesByLane.get(card.id) ?? []).length === 0 && html`
+      <button
+        type="button"
+        className="btn-ghost ln-wake-btn"
+        data-testid=${`lane-cables-open-${card.id}`}
+        title="패치베이에서 무엇이 일어나면 이 흐름을 깨울지 정해요"
+        onClick=${() => props.onNavigate(lanesViewPath('patchbay'))}
+      >
+        + 케이블 연결
+      </button>
+    `
 
   const renderGroupChips = (card: WorkflowLaneCard) =>
     card.groups.map((g) => {
@@ -3000,7 +3054,26 @@ function WorkflowsTabBoard(
           </button>
         `
       }
+      if (card.titleSource === 'group_fallback') return null
       return html`<span key=${g} className="ln-pill">그룹:${g}</span>`
+    })
+
+  const renderBlockerChips = (card: WorkflowLaneCard) =>
+    card.blockers.map((blocker) => {
+      const chip = laneBlockerChip(blocker)
+      return html`
+        <button
+          key=${chip.key}
+          type="button"
+          className="ln-pill ln-pill--interactive"
+          data-tone="bad"
+          data-testid=${`lane-blocker-${card.id}-${chip.key}`}
+          title=${chip.hint}
+          onClick=${() => props.onNavigate(chip.path)}
+        >
+          ${chip.label}
+        </button>
+      `
     })
 
   const renderHeadControl = (
@@ -3071,14 +3144,12 @@ function WorkflowsTabBoard(
     `
   }
 
-  const renderSpecStrip = (
-    card: WorkflowLaneCard,
-    identity: ResolvedLaneIdentity,
-    donePct: number,
-    pulse: { readonly label: string; readonly tone: 'info' | 'bad' | 'warn' | 'idle' },
-  ) => {
-    const tierLabel = LANE_TIER_LABELS[identity.tier]
+  const renderSpecStrip = (card: WorkflowLaneCard, identity: ResolvedLaneIdentity) => {
     const isFlagship = identity.tier === 'flagship'
+    // Cables are counted only on a read of the patch list that ran to its end. After a read the server
+    // partly refused, a patch the list did not get may still reach the flow, so the count is a floor.
+    const cableCount = knownPatchbay.read ? (cablesByLane.get(card.id) ?? []).length : null
+    const patchesPartlyRead = knownPatchbay.gap?.kind === 'refused'
     return html`
       <dl
         className=${`ln-spec-grid ${isFlagship ? 'ln-spec-grid--flagship' : 'ln-spec-grid--standard'}`}
@@ -3086,37 +3157,28 @@ function WorkflowsTabBoard(
         aria-label="흐름 요약 표"
       >
         <div className="ln-spec-cell">
-          <dt>종류 · 크기</dt>
-          <dd>${identity.archetype !== null ? `${LANE_ARCHETYPE_META[identity.archetype].label} · ${tierLabel}` : tierLabel}</dd>
+          <dt>담당</dt>
+          <dd className="tnum">${card.keepers.length}명</dd>
         </div>
         <div className="ln-spec-cell">
-          <dt>담당 · 그룹</dt>
-          <dd className="tnum">
-            ${card.keepers.length}명${card.groups.length > 0 ? ` · ${card.groups.length}그룹` : ''}
-          </dd>
-        </div>
-        <div className="ln-spec-cell ln-spec-cell--progress">
-          <dt>완료 · 진행률</dt>
-          <dd className="tnum">
-            ${card.taskCounts.total > 0
-              ? html`
-                  <span className="ln-spec-prog-wrap">
-                    <span className="ln-spec-prog-bar" aria-hidden="true">
-                      <span className="ln-spec-prog-fill" style=${{ width: `${donePct}%` }}></span>
-                    </span>
-                    <span>${donePct}% (${card.taskCounts.done}/${card.taskCounts.total})</span>
-                  </span>
-                `
-              : '작업 없음'}
-          </dd>
+          <dt>Task</dt>
+          <dd className="tnum">${laneTaskSummary(card)}</dd>
         </div>
         <div className="ln-spec-cell">
-          <dt>Add-on · 예약</dt>
-          <dd className="tnum">Add-on ${card.modules.length} · 예약 ${card.schedules.length}</dd>
+          <dt>예약</dt>
+          <dd className="tnum">${card.schedules.length}</dd>
         </div>
+        ${cableCount !== null && html`
+          <div className="ln-spec-cell">
+            <dt>케이블</dt>
+            <dd className="tnum" title=${patchesPartlyRead ? '읽지 못한 패치가 있어 더 있을 수 있어요' : undefined}>
+              ${patchesPartlyRead ? `${cableCount} 이상` : cableCount}
+            </dd>
+          </div>
+        `}
         <div className="ln-spec-cell">
-          <dt>상태</dt>
-          <dd data-tone=${pulse.tone}>${pulse.label}</dd>
+          <dt>Add-on</dt>
+          <dd className="tnum">${card.modules.length}</dd>
         </div>
       </dl>
     `
@@ -3164,7 +3226,7 @@ function WorkflowsTabBoard(
     }
     const hiddenKeeperHints: string[] = []
     if (hiddenVerifyCount > 0) hiddenKeeperHints.push(`검증 대기 ${hiddenVerifyCount}명`)
-    if (hiddenQueuedCount > 0) hiddenKeeperHints.push(`대기 큐 ${hiddenQueuedCount}명`)
+    if (hiddenQueuedCount > 0) hiddenKeeperHints.push(`대기열 ${hiddenQueuedCount}명`)
     if (hiddenActiveCount > 0) hiddenKeeperHints.push(`작업 진행 ${hiddenActiveCount}명`)
     if (hiddenWaitErrCount > 0) hiddenKeeperHints.push(`대기 조회 실패 ${hiddenWaitErrCount}명`)
     if (hiddenRestingCount > 0) hiddenKeeperHints.push(`휴식 ${hiddenRestingCount}명`)
@@ -3186,11 +3248,11 @@ function WorkflowsTabBoard(
         ? html`
             <div className="ln-flow-table">
               <div className="ln-flow-columns" aria-hidden="true">
-                <span>입력 · 트리거 / 대기열</span>
+                <span>입력 · 대기열</span>
                 <span></span>
-                <span>담당 키퍼</span>
+                <span>담당 Keeper</span>
                 <span></span>
-                <span>담당 작업</span>
+                <span>담당 Task</span>
               </div>
               ${visibleKeepers.map((k) => renderSwimlaneRow(card, k))}
               ${(hiddenKeeperCount > 0 || (keepersUserExpanded && !hasSearch && card.keepers.length > keepersVisibleLimit)) && html`
@@ -3291,12 +3353,14 @@ function WorkflowsTabBoard(
           ${card.taskCounts.total > 0 && html`
             <div className="ln-goal-progress">
               <div className="ln-node-top tnum">
-                <span>Task 진행</span>
-                <span>${card.taskCounts.done}/${card.taskCounts.total} (${donePct}%)</span>
+                <span>Task</span>
+                <span>${laneTaskSummary(card)}</span>
               </div>
-              <div className="ln-progress" aria-hidden="true">
-                <div className="ln-progress-bar" style=${{ width: `${donePct}%` }}></div>
-              </div>
+              ${card.goals.length > 0 && html`
+                <div className="ln-progress" aria-hidden="true">
+                  <div className="ln-progress-bar" style=${{ width: `${donePct}%` }}></div>
+                </div>
+              `}
               ${(card.taskCounts.inProgress > 0 || drives.moving > 0 || drives.unknown > 0) && html`
                 <span className="ln-goal-moving tnum" data-moving=${driveSummary.light === 'pulse' ? 'true' : 'false'}>
                   <${GateLed} light=${driveSummary.light} />
@@ -3304,7 +3368,7 @@ function WorkflowsTabBoard(
                 </span>
               `}
               <span className="ln-node-sub tnum">
-                대기 ${card.taskCounts.todo} · 진행 ${card.taskCounts.inProgress} · 검증대기 ${card.taskCounts.awaitingVerification} · 완료 ${card.taskCounts.done}
+                대기 ${card.taskCounts.todo} · 진행 ${card.taskCounts.inProgress} · 검증대기 ${card.taskCounts.awaitingVerification}${card.goals.length > 0 ? ` · 완료 ${card.taskCounts.done}` : ''}
               </span>
             </div>
           `}
@@ -3315,7 +3379,8 @@ function WorkflowsTabBoard(
 
   const renderPrimaryLaneCard = ({ card, identity }: { readonly card: WorkflowLaneCard; readonly identity: ResolvedLaneIdentity }) => {
     const pulse = PULSE_META[card.flowPulse]
-    // The lamps carry `running` and `blocked`; the pulse pill stays for what they do not say (attention, standby, dormant).
+    // The ACT lamp carries `running` and the blocker chips name what blocks the flow; the pulse pill stays
+    // for what they do not say (attention, standby, dormant).
     const flowActivity = laneActivity(card.keepers, turnView)
     const isLive = card.flowPulse === 'running' || card.stageActivity.triggerActive || card.stageActivity.addonActive
     const keepersSeen = card.keepers.filter((k) => keeperActivity(k, turnView) !== 'unobserved').length
@@ -3346,9 +3411,7 @@ function WorkflowsTabBoard(
             <div className="ln-card-head-copy">
               <div className="ln-card-title-row">
                 ${archMeta !== null && html`
-                  <span className="ln-pill ln-arch-pill" data-archetype=${archMeta.id}>
-                    ${isFlagship ? `${archMeta.label} · 대형` : archMeta.label}
-                  </span>
+                  <span className="ln-pill ln-arch-pill" data-archetype=${archMeta.id}>${archMeta.label}</span>
                 `}
                 ${identity.hasOverride && html`
                   <span className="ln-pill ln-override-pill" title="사용자가 직접 지정한 흐름 종류/헤드">수동 지정</span>
@@ -3356,24 +3419,23 @@ function WorkflowsTabBoard(
                 ${flowActivity !== null && html`
                   <${ModuleLamps}
                     activity=${flowActivity}
-                    fault=${card.hasBlocker ? 'err' : 'none'}
                     turning=${{ count: card.keepers.filter((k) => keeperActivity(k, turnView) === 'turning').length, of: keepersSeen }}
-                    faultLabel="막힘"
                   />
                 `}
-                ${(flowActivity === null || (card.flowPulse !== 'running' && card.flowPulse !== 'blocked')) && html`
+                ${card.flowPulse !== 'blocked' && card.flowPulse !== 'running' && html`
                   <span className="ln-pill" data-tone=${pulse.tone}>${pulse.label}</span>
                 `}
                 <h2 className=${`ln-card-title ${isFlagship ? 'ln-card-title--flagship' : ''}`}>${card.title}</h2>
               </div>
               <div className="ln-card-meta">
+                ${renderBlockerChips(card)}
                 ${renderGroupChips(card)}
                 ${card.runIds.map((r) => html`<span key=${r} className="ln-pill mono">run:${r}</span>`)}
                 ${renderPatchChips(card)}
                 ${card.stageActivity.addonActive && html`<span className="ln-pill" data-tone="warn">새 관측 대기</span>`}
-                ${card.stageActivity.goalAttention && html`<span className="ln-pill" data-tone="warn">검증 · 확인 필요</span>`}
+                ${laneAwaitsReview(card) && html`<span className="ln-pill" data-tone="warn">검증 · 확인 필요</span>`}
               </div>
-              ${renderSpecStrip(card, identity, donePct, pulse)}
+              ${renderSpecStrip(card, identity)}
             </div>
           </div>
           <div className="ln-card-actions">
@@ -3382,13 +3444,14 @@ function WorkflowsTabBoard(
                 + Add-on 연결
               </button>
             `}
+            ${renderCableOpenButton(card)}
             ${canWrite && html`
               <button
                 type="button"
                 className="btn-ghost ln-wake-btn"
                 onClick=${() => setComposerInit({ keeper: card.keepers.find((k) => k.actorKind === 'keeper')?.name, goalId: card.goals[0]?.id })}
               >
-                + 작업 · 예약 추가
+                + Task · 예약 추가
               </button>
             `}
           </div>
@@ -3487,15 +3550,16 @@ function WorkflowsTabBoard(
           </div>
           <div className="ln-slim-cell ln-slim-cell--tasks">
             <span className="ln-slim-task-count tnum">
-              ${card.taskCounts.total > 0 ? `${card.taskCounts.done}/${card.taskCounts.total}` : '—'}
+              ${card.taskCounts.total > 0 ? laneTaskSummary(card) : '—'}
             </span>
+            ${isSlimExpanded && renderCableOpenButton(card)}
             ${canWrite && html`
               <button
                 type="button"
                 className="btn-ghost ln-wake-btn"
                 onClick=${() => setComposerInit({ keeper: card.keepers.find((k) => k.actorKind === 'keeper')?.name, goalId: card.goals[0]?.id })}
               >
-                + 작업 · 예약
+                + Task · 예약
               </button>
             `}
           </div>
@@ -3957,7 +4021,7 @@ function WorkflowsTabBoard(
                           <span>종류</span>
                           <span>담당 · 대상</span>
                           <span>주기 · 상태</span>
-                          <span>작업</span>
+                          <span>Task</span>
                           <span>상세</span>
                         </div>
                         ${quietFoldedEntries.map(renderSlimLaneRow)}

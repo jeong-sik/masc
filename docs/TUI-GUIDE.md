@@ -563,7 +563,7 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 6. **Connectors**: dedicated 3-pane screen (`Tab` switches panes). Left top:
    Channel Gate Connectors with their bound channels and binding count (`n`
    opens the Connector bind form: connector name such as `discord`, channel ID
-   with live `/api/v1/gate/connector/names` picker via `←`/`→`, and the Keeper
+   with live names picker (GraphQL `Query.gateConnectorNames`) via `←`/`→`, and the Keeper
    to bind via `?name=<connector>`). Left bottom: the selected connector's
    bindings (channel name, channel ID, Keeper); `U` twice within 2.5 seconds
    unbinds the selected row. Right: Connected MCP Clients + Browser/Addons

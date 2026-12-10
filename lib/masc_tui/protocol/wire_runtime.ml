@@ -148,7 +148,6 @@ let browser_lane_interact_path = "/api/v1/dashboard/browser-lane/interact"
 let lane_addons_path = "/api/v1/lane-addons"
 let runtime_config_raw_preview_path = "/api/v1/runtime/config/raw/preview"
 let lanes_inventory_path = "/api/v1/lanes"
-let standalone_lanes_path = "/api/v1/dashboard/standalone-lanes"
 
 let exact_lane_run_detail_path ~run_id =
   "/api/v1/dashboard/exact-lane-runs/" ^ percent_encode (String.trim run_id)
@@ -7749,119 +7748,6 @@ let decode_lane_inventory json =
     | Ok None | Error _ -> ("", true, false, [])
   in
   Ok { observed_at; directory; complete; owner_present; rows; issues }
-
-type standalone_lane_row = {
-  lane_id : string;
-  label : string;
-  purpose : string;
-  required : bool;
-  configuration_state : string;
-  status : string;
-  admitted_slots : string list;
-  cli_slots : string list;
-  dropped_slots : string list;
-  declared_slots : string list;
-  admission_error : string option;
-  retained_run_count : int;
-  running_count : int;
-  succeeded_count : int;
-  failed_count : int;
-  cancelled_count : int;
-  last_outcome : string option;
-  p50_elapsed_s : float option;
-}
-
-type standalone_lanes_snapshot = {
-  generated_at : string;
-  observed_at_unix : float;
-  lanes : standalone_lane_row list;
-}
-
-let decode_standalone_lane_row row =
-  let* lane_id = required_nonblank_string row "lane_id" in
-  let label =
-    match optional_nonblank_string row "label" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> lane_id
-  in
-  let purpose =
-    match optional_string_field row "purpose" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let required =
-    match optional_bool_field row "required" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> false
-  in
-  let configuration_state =
-    match optional_nonblank_string row "configuration_state" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "unknown"
-  in
-  let status =
-    match optional_nonblank_string row "status" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "unknown"
-  in
-  let str_list k =
-    match optional_string_list row k with Ok xs -> xs | Error _ -> []
-  in
-  let int_or0 k =
-    match optional_int_field row k with Ok (Some n) -> n | Ok None | Error _ -> 0
-  in
-  let admission_error =
-    match optional_nonblank_string row "admission_error" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let last_outcome =
-    match optional_nonblank_string row "last_outcome" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let p50_elapsed_s =
-    match optional_float_field row "p50_elapsed_s" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  Ok
-    {
-      lane_id;
-      label;
-      purpose;
-      required;
-      configuration_state;
-      status;
-      admitted_slots = str_list "admitted_slots";
-      cli_slots = str_list "cli_slots";
-      dropped_slots = str_list "dropped_slots";
-      declared_slots = str_list "declared_slots";
-      admission_error;
-      retained_run_count = int_or0 "retained_run_count";
-      running_count = int_or0 "running_count";
-      succeeded_count = int_or0 "succeeded_count";
-      failed_count = int_or0 "failed_count";
-      cancelled_count = int_or0 "cancelled_count";
-      last_outcome;
-      p50_elapsed_s;
-    }
-
-let decode_standalone_lanes json =
-  let* _, body = unwrap_v2_or_raw json in
-  let generated_at =
-    match optional_string_field body "generated_at" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let observed_at_unix =
-    match optional_float_field body "observed_at_unix" with
-    | Ok (Some f) -> f
-    | Ok None | Error _ -> 0.0
-  in
-  let* raw = required_list_field body "lanes" in
-  let* lanes = decode_list "lanes" decode_standalone_lane_row raw in
-  Ok { generated_at; observed_at_unix; lanes }
 
 type exact_lane_run_detail = {
   run_id : string;

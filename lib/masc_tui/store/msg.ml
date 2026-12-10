@@ -939,8 +939,6 @@ type http_reply =
     }
   | Reply_lanes_inventory of
       (Wire_runtime.lane_inventory_snapshot, http_error) result
-  | Reply_standalone_lanes of
-      (Wire_runtime.standalone_lanes_snapshot, http_error) result
   | Reply_exact_lane_run_detail of {
       run_id : string;
       result : (Wire_runtime.exact_lane_run_detail, http_error) result;

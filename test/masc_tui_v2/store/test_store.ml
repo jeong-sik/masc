@@ -294,7 +294,6 @@ let has_get_health cmds =
               | Cmd.Get_preset_show _
               | Cmd.Get_runtime_params
               | Cmd.Get_lanes_inventory
-              | Cmd.Get_standalone_lanes
               | Cmd.Get_exact_lane_run_detail _
               | Cmd.Get_verification_runs
               | Cmd.Get_goal_verification_runs
@@ -32379,42 +32378,12 @@ let () =
                 }
               in
               let fetches = View_fetches.fetches_for_current_view m1 in
-              Alcotest.(check bool) "Failover_lanes fetches standalone lanes" true
-                (List.exists
-                   (function
-                     | Cmd.Http_get { req = Cmd.Get_standalone_lanes; _ } -> true
-                     | _ -> false)
-                   fetches);
               Alcotest.(check bool) "Failover_lanes fetches verification runs" true
                 (List.exists
                    (function
                      | Cmd.Http_get { req = Cmd.Get_verification_runs; _ } -> true
                      | _ -> false)
                    fetches);
-              (* 403 latch on standalone lanes prevents refetch *)
-              let m_403, _ =
-                Update.step ~now:t0 m1
-                  (Msg.Http_reply
-                     {
-                       epoch = m1.epoch;
-                       reply =
-                         Msg.Reply_standalone_lanes
-                           (Error
-                              (Msg.Http_error
-                                 { status = 403; body = "forbidden"; api_error = None }));
-                     })
-              in
-              Alcotest.(check bool) "standalone_lanes_auth_denied latched" true
-                m_403.runtime.standalone_lanes_auth_denied;
-              Alcotest.(check bool) "latched standalone_lanes not refetched" false
-                (List.exists
-                   (function
-                     | Cmd.Http_get { req = Cmd.Get_standalone_lanes; _ } -> true
-                     | _ -> false)
-                   (View_fetches.fetches_for_current_view m_403));
-              let rt_reset = Runtime_store.mark_stale_all m_403.runtime in
-              Alcotest.(check bool) "mark_stale_all resets standalone_lanes_auth_denied"
-                false rt_reset.standalone_lanes_auth_denied;
               let press ch m =
                 let m', cmds = Update.step ~now:t0 m (Msg.Key_event (char_key ch)) in
                 (m', Cmd.flatten cmds)

@@ -225,7 +225,6 @@ type get_request =
   | Get_preset_show of { name : string }
   | Get_runtime_params
   | Get_lanes_inventory
-  | Get_standalone_lanes
   | Get_exact_lane_run_detail of { run_id : string }
   | Get_verification_runs
   | Get_goal_verification_runs
@@ -989,7 +988,6 @@ let get_request_path = function
   | Get_preset_show { name } -> Wire_runtime.preset_show_path ~name
   | Get_runtime_params -> Wire_runtime.runtime_params_path
   | Get_lanes_inventory -> Wire_runtime.lanes_inventory_path
-  | Get_standalone_lanes -> Wire_runtime.standalone_lanes_path
   | Get_exact_lane_run_detail { run_id } ->
       Wire_runtime.exact_lane_run_detail_path ~run_id
   | Get_verification_runs -> Wire_runtime.verification_runs_path
@@ -1638,7 +1636,6 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_preset_show _
   | Get_runtime_params
   | Get_lanes_inventory
-  | Get_standalone_lanes
   | Get_exact_lane_run_detail _
   | Get_verification_runs
   | Get_goal_verification_runs

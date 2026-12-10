@@ -1434,7 +1434,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_preset_show _
   | Cmd.Get_runtime_params
   | Cmd.Get_lanes_inventory
-  | Cmd.Get_standalone_lanes
   | Cmd.Get_exact_lane_run_detail _
   | Cmd.Get_verification_runs
   | Cmd.Get_goal_verification_runs
@@ -2849,13 +2848,6 @@ let rec execute_get t ~epoch req =
               Msg.Reply_lanes_inventory
                 (fetch_and_decode_get t ~path
                    ~decode:Wire_runtime.decode_lane_inventory)
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_standalone_lanes ->
-            let reply =
-              Msg.Reply_standalone_lanes
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_standalone_lanes)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_exact_lane_run_detail { run_id } ->

@@ -7375,46 +7375,6 @@ let apply_http_reply ~now (m : Model.t) reply =
                    })))
             ~source:(Health.Source_runtime "lanes") ~ko:"전체 레인 인벤토리 조회"
             ~en:"All lanes inventory fetch" err)
-  | Msg.Reply_standalone_lanes (Ok snap) ->
-      ( {
-          m with
-          runtime = Runtime_store.apply_standalone_lanes ~observed_at:now snap m.runtime;
-        }
-      , [] )
-  | Msg.Reply_standalone_lanes (Error err) -> (
-      match err with
-      | Msg.Http_error { status = 404; _ } ->
-          ( on_runtime
-              (fun (x : Runtime_store.t) ->
-                {
-                  x with
-                  standalone_lanes = Observed.absent;
-                  standalone_lanes_absent = true;
-                })
-              m
-          , [] )
-      | Msg.Http_error { status = 401 | 403; _ } ->
-          ( on_runtime
-              (fun (x : Runtime_store.t) ->
-                {
-                  x with
-                  standalone_lanes = Observed.absent;
-                  standalone_lanes_auth_denied = true;
-                })
-              m
-          , [] )
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          read_err_reply
-            ~fail:
-              (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
-                   {
-                     x with
-                     standalone_lanes = settle_failed_read x.standalone_lanes;
-                   })))
-            ~source:(Health.Source_runtime "lanes") ~ko:"스탠드얼론 레인 조회"
-            ~en:"Standalone lanes fetch" err)
   | Msg.Reply_exact_lane_run_detail { run_id; result = Ok detail } ->
       let matches_dive =
         match Model.active_inspector m with
@@ -7705,7 +7665,6 @@ let apply_http_reply ~now (m : Model.t) reply =
           runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
           runtime_config_raw = Observed.invalidate m.runtime.runtime_config_raw;
           lanes_inventory = Observed.invalidate m.runtime.lanes_inventory;
-          standalone_lanes = Observed.invalidate m.runtime.standalone_lanes;
         }
       in
       let refetch =
@@ -7713,13 +7672,6 @@ let apply_http_reply ~now (m : Model.t) reply =
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
         ]
-        @ (if
-             not
-               (m.runtime.standalone_lanes_absent
-               || m.runtime.standalone_lanes_auth_denied)
-           then
-             [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_standalone_lanes } ]
-           else [])
         @
         if
           not

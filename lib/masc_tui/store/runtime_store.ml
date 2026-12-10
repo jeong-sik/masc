@@ -169,9 +169,6 @@ type t = {
   lanes_inventory : Wire_runtime.lane_inventory_snapshot Observed.t;
   lanes_inventory_absent : bool;
   lanes_inventory_auth_denied : bool;
-  standalone_lanes : Wire_runtime.standalone_lanes_snapshot Observed.t;
-  standalone_lanes_absent : bool;
-  standalone_lanes_auth_denied : bool;
   exact_run_detail : (string * Wire_runtime.exact_lane_run_detail) Observed.t;
   verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
   goal_verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
@@ -386,9 +383,6 @@ let empty =
     lanes_inventory = Observed.unreported;
     lanes_inventory_absent = false;
     lanes_inventory_auth_denied = false;
-    standalone_lanes = Observed.unreported;
-    standalone_lanes_absent = false;
-    standalone_lanes_auth_denied = false;
     exact_run_detail = Observed.absent;
     verification_runs = Observed.unreported;
     goal_verification_runs = Observed.unreported;
@@ -3460,9 +3454,6 @@ let mark_stale_all t =
     lanes_inventory = Observed.invalidate t.lanes_inventory;
     lanes_inventory_absent = false;
     lanes_inventory_auth_denied = false;
-    standalone_lanes = Observed.invalidate t.standalone_lanes;
-    standalone_lanes_absent = false;
-    standalone_lanes_auth_denied = false;
     exact_run_detail = Observed.invalidate t.exact_run_detail;
     verification_runs = Observed.invalidate t.verification_runs;
     goal_verification_runs = Observed.invalidate t.goal_verification_runs;
@@ -3808,15 +3799,6 @@ let apply_lanes_inventory ~observed_at inv t =
       Observed.settle (Observed.answer ~observed_at inv) t.lanes_inventory;
     lanes_inventory_absent = false;
     lanes_inventory_auth_denied = false;
-  }
-
-let apply_standalone_lanes ~observed_at snap t =
-  {
-    t with
-    standalone_lanes =
-      Observed.settle (Observed.answer ~observed_at snap) t.standalone_lanes;
-    standalone_lanes_absent = false;
-    standalone_lanes_auth_denied = false;
   }
 
 let apply_exact_run_detail ~observed_at ~run_id detail t =

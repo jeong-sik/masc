@@ -185,9 +185,6 @@ type t = {
   lanes_inventory : Wire_runtime.lane_inventory_snapshot Observed.t;
   lanes_inventory_absent : bool;
   lanes_inventory_auth_denied : bool;
-  standalone_lanes : Wire_runtime.standalone_lanes_snapshot Observed.t;
-  standalone_lanes_absent : bool;
-  standalone_lanes_auth_denied : bool;
   exact_run_detail : (string * Wire_runtime.exact_lane_run_detail) Observed.t;
   verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
   goal_verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
@@ -839,8 +836,6 @@ val selected_async_request : t -> Wire_runtime.async_request_row option
 
 val apply_lanes_inventory :
   observed_at:Clock.Mono.t -> Wire_runtime.lane_inventory_snapshot -> t -> t
-val apply_standalone_lanes :
-  observed_at:Clock.Mono.t -> Wire_runtime.standalone_lanes_snapshot -> t -> t
 val apply_exact_run_detail :
   observed_at:Clock.Mono.t ->
   run_id:string ->

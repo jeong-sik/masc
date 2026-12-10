@@ -34,7 +34,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_machine_screen _ -> Rbac.Machine_play
   (* Admin_only reads (CanAdmin browser/local operator session) *)
   | Cmd.Get_config_schema _
-  | Cmd.Get_standalone_lanes
   | Cmd.Get_exact_lane_runs _
   | Cmd.Get_exact_lane_run_detail _
   | Cmd.Get_keeper_checkpoints _

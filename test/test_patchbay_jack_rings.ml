@@ -565,6 +565,7 @@ let submission event_id =
       event_id;
       task_id = "task-1";
       move = P.Submitted;
+      goal_ids = [];
       revision_digest = "rev-1";
       actor = Some "k";
     }
@@ -588,6 +589,7 @@ let approval =
       task_id = "task-1";
       verification_id = "ver-1";
       verdict = S.Verdict_approved;
+      goal_ids = [];
       producer = Some "k";
       actor = Some "run-1";
     }

@@ -254,7 +254,8 @@ let created ?created_by task_id =
     {
       event_id = "ev-" ^ task_id;
       task_id;
-      move = P.Created { goal_id = None };
+      move = P.Created;
+      goal_ids = [];
       revision_digest = "created:" ^ task_id;
       actor = created_by;
     }
@@ -266,6 +267,7 @@ let verdict ~producer ~verification_id verdict =
       task_id = "task-1";
       verification_id;
       verdict;
+      goal_ids = [];
       producer = Some producer;
       actor = Some "verifier-run";
     }

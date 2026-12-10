@@ -1562,6 +1562,77 @@ let test_a_goal_filter_hears_tasks_created_under_its_goal () =
         "no other creation wakes the planner" [ "planner" ]
         (woken_keepers config))
 
+(* A submission reads its Task's Goals from the link registry, so a goal
+   filter on task_submitted hears a Task linked to that Goal, and a filter on
+   another Goal does not. *)
+let test_a_goal_filter_hears_a_submitted_task_linked_to_its_goal () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "goal-watch.toml")
+    "[patch]\nname = \"Goal Watch\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"goal-1-submitted\"\n\
+     from = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:planner.in.inbox\"\nwake = \"now\"\nwhen = \"goal:goal-1\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"goal-2-submitted\"\n\
+     from = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:auditor.in.inbox\"\nwake = \"now\"\nwhen = \"goal:goal-2\"\n\
+     exclude_actor = false\n";
+  let task_id =
+    match
+      Workspace.add_task_with_result ~goal_id:"goal-1" config
+        ~title:"under goal-1" ~priority:2 ~description:""
+    with
+    | Ok created -> created.Workspace.task_id
+    | Error err ->
+        Alcotest.failf "add_task_with_result: %s"
+          (Workspace.add_task_error_to_string err)
+  in
+  Patchbay_runtime.chain_task_transition
+    (fun _config _observation -> ())
+    config
+    (submitted_move ~agent_name:"builder" ~task_id ());
+  Alcotest.(check (list string))
+    "only the goal-1 cable wakes its Keeper" [ "planner" ]
+    (woken_keepers config)
+
+(* A verdict reads its Task's Goals from the link registry too, so a goal
+   filter on verdict_approved hears the approval of a Task linked to that
+   Goal, and a filter on another Goal does not. *)
+let test_a_goal_filter_hears_an_approved_task_linked_to_its_goal () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "goal-watch.toml")
+    "[patch]\nname = \"Goal Watch\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"goal-1-approved\"\n\
+     from = \"domain:verifier.out.verdict_approved\"\n\
+     to = \"keeper:approver.in.inbox\"\nwake = \"now\"\nwhen = \"goal:goal-1\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"goal-2-approved\"\n\
+     from = \"domain:verifier.out.verdict_approved\"\n\
+     to = \"keeper:auditor.in.inbox\"\nwake = \"now\"\nwhen = \"goal:goal-2\"\n\
+     exclude_actor = false\n";
+  let task_id =
+    match
+      Workspace.add_task_with_result ~goal_id:"goal-1" config
+        ~title:"under goal-1" ~priority:2 ~description:""
+    with
+    | Ok created -> created.Workspace.task_id
+    | Error err ->
+        Alcotest.failf "add_task_with_result: %s"
+          (Workspace.add_task_error_to_string err)
+  in
+  with_installed_runtime ~config (fun () ->
+      (Atomic.get Workspace_hooks.verification_notify_verdict_fn)
+        config ~task_id ~producer:"builder"
+        ~authority:(Masc_domain.System_llm_agent { agent_run_id = "judge-1" })
+        ~verification_id:"vrf-goal-1" ~decision:(`Approve "shipped"));
+  Alcotest.(check (list string))
+    "only the goal-1 cable wakes its Keeper" [ "approver" ]
+    (woken_keepers config)
+
 let test_boot_nonce_event_ids_and_group_all_idle () =
   let is_lower_hex16 s =
     String.length s = 16
@@ -1742,6 +1813,12 @@ let () =
         ; Alcotest.test_case
             "a goal filter hears Tasks created under its Goal" `Quick
             test_a_goal_filter_hears_tasks_created_under_its_goal
+        ; Alcotest.test_case
+            "a goal filter hears a submitted Task linked to its Goal" `Quick
+            test_a_goal_filter_hears_a_submitted_task_linked_to_its_goal
+        ; Alcotest.test_case
+            "a goal filter hears an approved Task linked to its Goal" `Quick
+            test_a_goal_filter_hears_an_approved_task_linked_to_its_goal
         ; Alcotest.test_case "install routes a created Task" `Quick
             test_install_routes_a_created_task
         ; Alcotest.test_case "a batch announces each Goal trimmed" `Quick

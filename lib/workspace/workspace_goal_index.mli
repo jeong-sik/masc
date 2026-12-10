@@ -84,6 +84,15 @@ val read_goal_task_links_r :
 val read_goal_task_links :
   Workspace_utils_backend_setup.config -> (string * string list) list
 
+(** Task id to the Goals it is linked to, for {!goals_for_task_in_map}. No
+    registry at all is an empty map. A primary that cannot be read or parsed
+    is answered from the recovery snapshot. A primary that does not decode, a
+    recovery snapshot with no primary, or no readable copy is [Error].
+    {!build_task_goal_map_for_config} folds [Error] into an empty map. *)
+val read_task_goal_map_r :
+  Workspace_utils_backend_setup.config ->
+  (string list Task_id_map.t, string) result
+
 val read_goal_task_links_authoritative_r :
   Workspace_utils_backend_setup.config ->
   ((string * string list) list, string) result

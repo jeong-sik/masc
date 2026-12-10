@@ -21,12 +21,13 @@ let pointer kind id : FC.payload_ref = { kind; id; revision_digest = "rev-1" }
 (* One producer of every constructor and every case, with the names the
    modules below use. *)
 let producers : P.t list =
-  let task move =
+  let task ~goal_ids move =
     P.Task_moved
       {
         event_id = "ev-task";
         task_id = "task-1";
         move;
+        goal_ids;
         revision_digest = "rev-1";
         actor = Some "k";
       }
@@ -38,6 +39,7 @@ let producers : P.t list =
         task_id = "task-1";
         verification_id = "ver-1";
         verdict;
+        goal_ids = [];
         producer = Some "k";
         actor = Some "run-1";
       }
@@ -56,12 +58,13 @@ let producers : P.t list =
         actor = Some "k";
       }
   in
-  List.map task
-    (P.Created { goal_id = None } :: P.Created { goal_id = Some "g1" } :: P.Submitted
-    :: List.map
-         (fun transition -> P.Transitioned transition)
-         S.[ Task_claimed; Task_started; Task_done; Task_cancelled; Task_released ]
-    )
+  task ~goal_ids:[ "g1" ] P.Created
+  :: List.map (task ~goal_ids:[])
+       (P.Created :: P.Submitted
+       :: List.map
+            (fun transition -> P.Transitioned transition)
+            S.[ Task_claimed; Task_started; Task_done; Task_cancelled; Task_released ]
+       )
   @ List.map verdict S.[ Verdict_approved; Verdict_rejected ]
   @ List.map tool P.[ Succeeded; Failed ]
   @ List.map goal
@@ -257,9 +260,14 @@ let test_every_produced_jack_is_rung_by_a_producer () =
           (List.mem_assoc id rung))
     cabled
 
-(* Only a creation knows its Goal. A Task created under one carries a [goal]
-   pointer at it, so a goal filter on a created Task's jack hears that Task
-   and no other. *)
+let pointers (env : S.trigger_envelope) =
+  List.map
+    (fun (r : FC.payload_ref) ->
+      FC.payload_ref_kind_to_string r.kind ^ " " ^ r.id)
+    env.refs
+
+(* A Task created under a Goal carries a [goal] pointer at it, so a goal
+   filter on a created Task's jack hears that Task and no other. *)
 let test_a_task_created_under_a_goal_points_at_it () =
   let created goal_id =
     P.envelope
@@ -267,16 +275,11 @@ let test_a_task_created_under_a_goal_points_at_it () =
          {
            event_id = "ev-created";
            task_id = "task-1";
-           move = P.Created { goal_id };
+           move = P.Created;
+           goal_ids = Option.to_list goal_id;
            revision_digest = "rev-1";
            actor = Some "k";
          })
-  in
-  let pointers (env : S.trigger_envelope) =
-    List.map
-      (fun (r : FC.payload_ref) ->
-        FC.payload_ref_kind_to_string r.kind ^ " " ^ r.id)
-      env.refs
   in
   let under_goal = created (Some "goal-1") in
   let loose = created None in
@@ -301,6 +304,57 @@ let test_a_task_created_under_a_goal_points_at_it () =
   Alcotest.(check bool)
     "has_ref:goal does not hear a Task created under no Goal" false
     (hears (S.Filter_has_ref FC.Goal_ref) loose)
+
+(* A submission and a verdict point at each Goal their Task is linked to,
+   and at none when it is linked to none. *)
+let test_a_submission_and_a_verdict_point_at_the_tasks_goals () =
+  let submitted goal_ids =
+    P.envelope
+      (P.Task_moved
+         {
+           event_id = "ev-submitted";
+           task_id = "task-1";
+           move = P.Submitted;
+           goal_ids;
+           revision_digest = "rev-1";
+           actor = Some "k";
+         })
+  in
+  let approved goal_ids =
+    P.envelope
+      (P.Verdict_given
+         {
+           event_id = "ev-verdict";
+           task_id = "task-1";
+           verification_id = "ver-1";
+           verdict = S.Verdict_approved;
+           goal_ids;
+           producer = Some "k";
+           actor = Some "run-1";
+         })
+  in
+  let hears_g1 env = S.filter_matches_envelope (S.Filter_goal_id "g1") env in
+  Alcotest.(check (list string))
+    "a submission of a Task under g1" [ "task task-1"; "goal g1" ]
+    (pointers (submitted [ "g1" ]));
+  Alcotest.(check (list string))
+    "a submission of a Task under no Goal" [ "task task-1" ]
+    (pointers (submitted []));
+  Alcotest.(check (list string))
+    "an approval of a Task under g1"
+    [ "task task-1"; "verification ver-1"; "goal g1" ]
+    (pointers (approved [ "g1" ]));
+  Alcotest.(check (list string))
+    "an approval of a Task under no Goal"
+    [ "task task-1"; "verification ver-1" ]
+    (pointers (approved []));
+  Alcotest.(check bool)
+    "goal:g1 hears the submission" true (hears_g1 (submitted [ "g1" ]));
+  Alcotest.(check bool)
+    "goal:g1 hears the approval" true (hears_g1 (approved [ "g1" ]));
+  Alcotest.(check bool)
+    "goal:g1 hears neither with no Goal" false
+    (hears_g1 (submitted []) || hears_g1 (approved []))
 
 (* A Goal ledger row is heard at its own Goal and at every Goal, with one
    [goal] pointer whose revision is the Goal's. *)
@@ -346,6 +400,8 @@ let () =
         [
           Alcotest.test_case "a Task created under a Goal points at it" `Quick
             test_a_task_created_under_a_goal_points_at_it;
+          Alcotest.test_case "a submission and a verdict point at the Task's Goals"
+            `Quick test_a_submission_and_a_verdict_point_at_the_tasks_goals;
           Alcotest.test_case "a Goal row points at its Goal" `Quick
             test_a_goal_row_points_at_its_goal;
         ] );

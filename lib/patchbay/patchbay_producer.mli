@@ -10,10 +10,10 @@
     or a Switch passes on. {!produces} is [false] for [out.stalled] and for a
     utility's ports. *)
 
-(** Where a Task went. [Created] is a new Task in the backlog, with the Goal
-    it was linked to, and [Submitted] is the move into verification. *)
+(** Where a Task went. [Created] is a new Task in the backlog, and
+    [Submitted] is the move into verification. *)
 type task_move =
-  | Created of { goal_id : string option }
+  | Created
   | Submitted
   | Transitioned of Patchbay_signal.task_transition
 
@@ -41,6 +41,9 @@ type t =
       event_id : string;
       task_id : string;
       move : task_move;
+      goal_ids : string list;
+          (** The Goals the Task is linked to when the move is heard. A
+              creation names the Goal it was created under. *)
       revision_digest : string;
           (** Of the move: its action and its details without the fields
               that change on every write. *)
@@ -48,21 +51,24 @@ type t =
           (** The agent that created or moved the Task. With none, the
               event is heard only at [domain:tasks]. *)
     }
-      (** From [domain:tasks], with one [task] pointer. A Task created under
-          a Goal also carries a [goal] pointer at that Goal, with the same
-          revision. *)
+      (** From [domain:tasks], with one [task] pointer and one [goal] pointer
+          per Goal in [goal_ids], all with the move's revision. *)
   | Verdict_given of {
       event_id : string;
       task_id : string;
       verification_id : string;
       verdict : Patchbay_signal.verdict;
+      goal_ids : string list;
+          (** The Goals the Task is linked to when the verdict is heard. *)
       producer : string option;
           (** The Keeper whose work was judged, when known. Blank strings are
               normalized to [None]. *)
       actor : string option;  (** The verification run or the operator. *)
     }
-      (** From [domain:verifier], with a [task] pointer at the verification
-          and a [verification] pointer at the verdict. *)
+      (** From [domain:verifier], with a [task] pointer at the verification,
+          a [verification] pointer at the verdict, and one [goal] pointer per
+          Goal in [goal_ids]. The [task] and [goal] pointers take the
+          verification id as their revision. *)
   | Tool_settled of {
       event_id : string;
       tool_name : string;

@@ -2742,6 +2742,60 @@ let test_persistent_state_requires_exact_owner () =
     (Result.is_error (State.ensure ~run:(fun ~operation:_ _ -> Error "daemon unavailable") first));
   check int "refusals never recreate or delete state" 1 !creates
 
+(* A host_process worker keeps persistent state in a directory below the store
+   root. The owner is recorded beside the directory the worker is handed, and a
+   directory that this owner did not make is refused. *)
+let test_native_state_directory_has_one_owner () =
+  let module State = Masc.Lane_addon_worker_state in
+  let root = Filename.temp_dir "native-state-" "" in
+  Fun.protect ~finally:(fun () -> remove_tree root) (fun () ->
+    let owner installation_id package_id =
+      match State.create_owner ~workspace_root:root ~installation_id ~package_id with
+      | Ok owner -> owner | Error message -> fail message in
+    let first = owner "installation-a" "machine" in
+    let ensure owner = State.ensure_native_directory ~root owner in
+    let state = match ensure first with Ok state -> state | Error message -> fail message in
+    check bool "the worker's directory is absolute and below the store root" true
+      (not (Filename.is_relative state) && String.starts_with ~prefix:root state);
+    check int "the worker's directory is private" 0o700 ((Unix.stat state).Unix.st_perm land 0o777);
+    check (list string) "the owner is recorded beside the worker's directory, not inside it" []
+      (Array.to_list (Sys.readdir state));
+    Out_channel.with_open_bin (Filename.concat state "saved") (fun out -> output_string out "keep");
+    check (result string string) "a second attach receives the same directory" (Ok state) (ensure first);
+    check bool "what the worker wrote is still there" true (Sys.file_exists (Filename.concat state "saved"));
+    let other = match ensure (owner "installation-b" "machine") with
+      | Ok state -> state | Error message -> fail message in
+    check bool "another installation does not share state" false (String.equal state other);
+    let entry = Filename.dirname state in
+    let owner_file = Filename.concat entry "owner" in
+    Out_channel.with_open_bin owner_file (fun out -> output_string out "[\"someone-else\",\"machine\"]");
+    Unix.chmod owner_file 0o600;
+    check bool "a directory another owner recorded is refused, not reused" true
+      (Result.is_error (ensure first));
+    check bool "the refused directory keeps its contents" true
+      (Sys.file_exists (Filename.concat state "saved"));
+    Sys.remove owner_file;
+    check bool "an entry with contents and no owner is not claimed" true (Result.is_error (ensure first));
+    Sys.remove (Filename.concat state "saved");
+    check (result string string) "an entry left empty by an interrupted attach is completed"
+      (Ok state) (ensure first);
+    (* The owner is published whole, so a crash leaves at most a staged file;
+       it does not make the entry look used, and an empty owner record is a
+       refusal, not a claim. *)
+    Sys.remove owner_file;
+    Out_channel.with_open_bin (Filename.concat entry "owner.leftover.new") (fun out -> output_string out "half");
+    check (result string string) "a staged leftover does not hide an unclaimed entry" (Ok state) (ensure first);
+    check string "the owner is written whole" "[\"installation-a\",\"machine\"]"
+      (In_channel.with_open_bin owner_file In_channel.input_all);
+    Sys.remove owner_file;
+    Out_channel.with_open_bin owner_file (fun _ -> ());
+    Unix.chmod owner_file 0o600;
+    check bool "an empty owner record is refused, not reclaimed" true (Result.is_error (ensure first));
+    Unix.chmod entry 0o750;
+    check bool "an entry open to the group is refused" true (Result.is_error (ensure first));
+    check bool "a relative store root is refused" true
+      (Result.is_error (State.ensure_native_directory ~root:"relative" first)))
+
 let test_caller_context_is_a_separate_envelope () =
   let module Context = Lane_addon_call_context in
   let arguments = `Assoc ["caller", `String "forged"] in
@@ -2778,6 +2832,7 @@ let () = run "Lane Add-on worker" [ "lifecycle", [
     (test_sampling_fallback_rejects_external_links "symlink" (fun target path -> Unix.symlink target path));
   test_case "caller context stays outside model arguments" `Quick test_caller_context_is_a_separate_envelope;
   test_case "persistent worker state verifies exact ownership" `Quick test_persistent_state_requires_exact_owner;
+  test_case "native persistent state has one owner and survives attach" `Quick test_native_state_directory_has_one_owner;
   test_case "sampling fallback rejects external hardlinks" `Quick
     (test_sampling_fallback_rejects_external_links "hardlink" (fun target path -> Unix.link target path));
   test_case "sampling reads preserve canonical failures" `Quick test_sampling_blob_read_preserves_canonical_failure;

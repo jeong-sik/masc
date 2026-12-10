@@ -165,6 +165,15 @@ val container : package -> (container, string) result
 (** Refine a package at a container-only boundary; host processes have no image
     or container resource declaration. *)
 val container_runtime : package -> runtime option
+val state_directory_placeholder : string
+(** The whole command argument that the host replaces with a [host_process]
+    package's persistent state directory. A persistent [host_process] command
+    carries exactly one, after the executable. No other command carries one. *)
+val state_directory_arguments : string list -> int
+(** How many arguments after the executable are {!state_directory_placeholder}. *)
+val with_state_directory : directory:string -> string list -> string list
+(** Replace every whole {!state_directory_placeholder} argument after the
+    executable by [directory]. *)
 val validate_exported_tools : action_tool:string option -> string list -> (string list, string) result
 (** Validate exact names, exclude worker control ports, and canonicalize order. *)
 

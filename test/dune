@@ -4913,6 +4913,9 @@
        ../addons/value-difference/lane.toml ../addons/output-statistics/lane.toml
        ; The host manifest is compared with lane.toml.
        ../addons/output-statistics/lane.host.toml
+       ; The DOS and MSX host manifests are compared with their lane.toml.
+       ../addons/dos-machine/lane.toml ../addons/dos-machine/lane.host.toml
+       ../addons/msx-machine/lane.toml ../addons/msx-machine/lane.host.toml
        ../docs/examples/lane-addons/dos-value-difference.toml
        ../docs/examples/lane-addons/dos-value-statistics.toml
        ../docs/examples/lane-addons/dos-statistics.toml

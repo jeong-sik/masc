@@ -1971,9 +1971,6 @@ let prepare_native ~store ~installation_id ~instance_id ~cleanup_context ~is_liv
           native_settled ~store claim in
   offload (fun () -> Native_addon_lease.prepare ~directories ~instance_id ~cleanup_context) |> native_result
 let native_package_ready (package : package) =
-  let* () = match package.state_storage with
-    | Ephemeral -> Ok ()
-    | Persistent -> Error "native persistent state requires a host state-directory contract" in
   let* () = match package.model_access with
     | Model_disabled -> Ok ()
     | Host_sampling -> Error "native observation sampling is not connected to the host broker" in
@@ -2014,7 +2011,24 @@ let backend ~store ~artifact_store () = match !override with
             let* fs = Option.to_result ~none:(Lifecycle.Worker_failed "native filesystem is unavailable") (Fs_compat.get_fs_opt ()) in
             let* contract = Lane_addon_worker_protocol.contract_of_package package
               |> Result.map_error (fun _ -> Lifecycle.Worker_failed "invalid native MCP contract") in
-            let* command = match package.command with
+            let* () = match package.state_storage, state_owner with
+              | Persistent, None -> Error (Lifecycle.Worker_failed
+                  "persistent state requires a host-owned installation identity")
+              | Ephemeral, Some _ -> Error (Lifecycle.Worker_failed "package did not declare persistent state")
+              | Persistent, Some owner when not (Lane_addon_worker_state.belongs_to owner ~package_id:package.id) ->
+                  Error (Lifecycle.Worker_failed "persistent state owner belongs to a different package")
+              | Persistent, Some _ | Ephemeral, None -> Ok () in
+            (* The directory exists before the worker starts, so an owner that
+               another installation holds refuses the attach instead of being
+               discovered by the worker's first write. *)
+            let* arguments_of_command = match state_owner with
+              | None -> Ok Fun.id
+              | Some owner ->
+                  let* directory = offload (fun () ->
+                    Lane_addon_worker_state.ensure_native_directory ~root:(Lane_addon_store.root store) owner)
+                    |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
+                  Ok (Lane_addon_types.with_state_directory ~directory) in
+            let* command = match arguments_of_command package.command with
               | [] -> Error (Lifecycle.Worker_failed "native command is empty")
               | executable::arguments -> Ok {Lane_addon_native_worker.executable;arguments} in
             let env = match package.worker_service with

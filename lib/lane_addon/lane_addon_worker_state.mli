@@ -19,3 +19,12 @@ val ensure :
 (** Creates or verifies an exactly owned runtime-local volume, then returns the
     /state mount. Failed enumeration is not interpreted as absence. Callers
     must serialize active writers for a logical installation. *)
+val native_state_directory : string
+(** The directory below the Lane store that holds every native state entry. *)
+val ensure_native_directory : root:string -> owner -> (string, string) result
+(** For a [host_process] worker: creates or verifies this owner's private state
+    directory below [root], the store root, and returns its absolute path. The
+    owner is recorded beside that directory and checked on every call; a
+    directory another installation or package made is refused, never reused.
+    Blocking. Nothing here deletes state. The caller serializes active writers,
+    which a native installation's admission already does. *)

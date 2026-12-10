@@ -74,6 +74,7 @@ let lane_addons =
         ; no_reference Lane_addon_document_owner.dirname
         ; no_reference Lane_addon_runtime.kept_files_dirname
         ; no_reference Lane_addon_runtime.native_claims_directory
+        ; no_reference Lane_addon_worker_state.native_state_directory
         ; finder_metadata
         ; unpublished_writes
         ]

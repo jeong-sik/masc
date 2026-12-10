@@ -185,7 +185,8 @@ let owner_turn_rejection_cycle_status
    names the runtime or assignment whose release that is. A wakeup does not
    cut the wait short (#34653).
    [Turn_stalled]: the turn failed because the provider stream went silent or
-   the connection dropped, no path rests, and no suffix was deferred. The
+   the connection dropped or did not open, no path rests, and no suffix was
+   deferred. The
    plain cadence would run the pending input again in minutes; [settle_stall_retry]
    turns this into a [Wait_for_path_release] of the stall retry interval while
    the keeper's consecutive stalled turns stay within [stall_retry_max], and
@@ -455,6 +456,7 @@ let after_failure ?keeper_name ~now ~assignment_id (failure : Keeper_unified_tur
      | Keeper_runtime_failure_route.Retry_after_observed
          { retry_class =
              ( Keeper_runtime_failure_route.Network_transient
+             | Keeper_runtime_failure_route.Connection_not_opened
              | Keeper_runtime_failure_route.Provider_timeout )
          ; retry_after = _
          } -> Some (Turn_stalled { runtime_id = failure.runtime_id })
@@ -465,7 +467,6 @@ let after_failure ?keeper_name ~now ~assignment_id (failure : Keeper_unified_tur
              | Keeper_runtime_failure_route.Provider_capacity
              | Keeper_runtime_failure_route.Empty_completion _
              | Keeper_runtime_failure_route.Server_error
-             | Keeper_runtime_failure_route.Connection_not_opened
              | Keeper_runtime_failure_route.Local_admission_timeout )
          ; retry_after = _
          }

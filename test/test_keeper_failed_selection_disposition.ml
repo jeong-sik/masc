@@ -156,8 +156,8 @@ let test_other_failures_without_a_suffix_keep_the_cadence () =
     ]
 ;;
 
-(* A silent stream or a dropped connection heals with the clock, not with
-   another path: with nothing resting and no suffix deferred, the failure is a
+(* A silent stream or a connection that dropped or did not open heals with the
+   clock, not with another path: with nothing resting and no suffix deferred, the failure is a
    stall the loop can run again from its start. A suffix still continues on its
    own head. *)
 let test_a_stall_with_nothing_resting_is_a_stalled_turn () =
@@ -168,7 +168,10 @@ let test_a_stall_with_nothing_resting_is_a_stalled_turn () =
        check_decision (label ^ " with a serving suffix")
          (Some (Loop.Continue_on_deferred_lane { next_runtime_id = "lane-b" }))
          (decide ~deferred_runtime_lane:deferred_lane route))
-    [ "network transient", KFR.Network_transient; "provider timeout", KFR.Provider_timeout ]
+    [ "network transient", KFR.Network_transient
+    ; "connection not opened", KFR.Connection_not_opened
+    ; "provider timeout", KFR.Provider_timeout
+    ]
 ;;
 
 let stall_limits = fun () -> 10.0, 3

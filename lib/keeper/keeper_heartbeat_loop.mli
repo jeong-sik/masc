@@ -154,8 +154,8 @@ val owner_turn_rejection_cycle_status :
     runtime or assignment whose release that is. A wakeup does not cut it
     short (#34653).
     [Turn_stalled] is a turn that failed because the provider stream went
-    silent or the connection dropped, with no path resting and no suffix
-    deferred. The plain cadence would run its pending input again in minutes.
+    silent or the connection dropped or did not open, with no path resting and
+    no suffix deferred. The plain cadence would run its pending input again in minutes.
     While the keeper's consecutive stalled turns stay within
     [stall_retry_max], the loop turns it into a [Wait_for_path_release] of
     [stall_retry_interval_sec] and the next cycle runs the same input from its

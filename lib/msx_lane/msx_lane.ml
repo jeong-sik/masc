@@ -1133,9 +1133,9 @@ let change_disk ~path ~backup_path =
 
 (* The digest ocaml-msx reports for the sources at OCAML_MSX_SHA in
    scripts/opam-pin-external-deps.sh. Bump the two together: CI links the
-   pinned core, and test_msx_tools checks that the linked digest equals this
-   one, so a SHA bumped alone turns that test red with the new digest in its
-   message. Read the digest of a commit from its build:
+   pinned core, and a SHA bumped alone leaves [core.matches_pin] false, with
+   the linked digest in [core.source_digest]. Read the digest of a commit
+   from its build:
    _build/default/lib/identity/msx_core_identity.ml. The digest covers only
    lib/ top-level (dune plus *.ml/*.mli, by base name), so an additive-only
    core change in a subdirectory keeps the value. *)
@@ -1145,8 +1145,8 @@ let pinned_core_source_digest = "e01ef0dc768c1ff252b8c78d3ea57038"
    This is the build-time identity of the core a pinned build links, recorded
    so a vendor/pin build — which has no [.git] for [Msx_core_identity] to ask —
    still names the exact commit. Bump together with the script and with
-   [pinned_core_source_digest]; a SHA bumped alone turns the provenance test
-   red naming the new digest. *)
+   [pinned_core_source_digest]; after a SHA bumped alone [linked_core_commit]
+   is the commit the core recorded itself, which a vendor/pin build lacks. *)
 let pinned_core_commit = "581da9079377968474da3cf10310b5a65b66b505"
 
 (* The exact commit of the linked core, when this build can establish it:

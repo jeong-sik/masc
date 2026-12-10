@@ -168,7 +168,7 @@ type t = {
   models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
   runtime_metrics : Wire_runtime.runtime_metrics_snapshot Observed.t;
   runtime_resolved : Wire_runtime.runtime_resolved_snapshot Observed.t;
-  runtime_standings : Wire_runtime.runtime_standing String_map.t;
+  runtime_standings : Wire_runtime_standing.t String_map.t;
   runtime_standings_error : string option;
   runtime_config_raw : Wire_runtime.runtime_config_raw_meta Observed.t;
   setup_inventory : Wire_runtime.setup_inventory Observed.t;
@@ -754,17 +754,21 @@ val update_keeper_board_attention_status :
     [Observed.unreported] when [keeper] has no entry yet. *)
 
 val apply_runtime_standings :
-  (string * Wire_runtime.runtime_standing) list -> t -> t
+  (string * Wire_runtime_standing.t) list -> t -> t
 
 val mark_runtime_standings_failed : string -> t -> t
-(** Record a standings decode failure without wiping previously observed
-    degraded standings. *)
+(** Record a standings decode failure without wiping the standings read
+    before it. *)
 
 val standing_for :
-  runtime_id:string -> t -> Wire_runtime.runtime_standing option
+  runtime_id:string -> t -> Wire_runtime_standing.t option
 
-val degraded_standings :
-  now_unix:float -> t -> (string * Wire_runtime.runtime_standing) list
+val runtime_held_back : runtime_id:string -> t -> bool
+(** Whether the server's standing for [runtime_id] holds its calls back
+    (RFC D4). A runtime with no standing read yet is not held back. *)
+
+val held_back_runtimes : t -> (string * Wire_runtime_standing.t) list
+(** The runtimes whose standing holds their calls back, by id. *)
 val apply_mcp_tools_list :
   observed_at:Clock.Mono.t -> Wire_runtime.mcp_tool_schema_entry list -> t -> t
 val mcp_tool_schema_for :

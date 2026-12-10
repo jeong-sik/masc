@@ -4,17 +4,16 @@ type kind =
   | Task
   | Board_post
   | Measurement
+[@@deriving enumerate]
 
 let kind_to_string = function
   | Task -> "task"
   | Board_post -> "board_post"
   | Measurement -> "measurement"
 
-(* Every kind once: a row's tag is read back by the kind that writes it. *)
-let kinds = [ Task; Board_post; Measurement ]
-
+(* A row's tag is read back by the kind that writes it. *)
 let kind_of_string tag =
-  List.find_opt (fun kind -> String.equal (kind_to_string kind) tag) kinds
+  List.find_opt (fun kind -> String.equal (kind_to_string kind) tag) all_of_kind
 
 let compare_kind a b =
   let rank = function

@@ -283,6 +283,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 
 | 가리키는 것 | 화면에 쓰는 말 | 뜻 |
 |-------------|----------------|-----|
+| Workflows 탭의 카드 하나 | 흐름 | 서로 이어진 Keeper·Task·예약·Add-on 을 브라우저가 묶어 그린 덩어리. 서버에 저장된 물건이 아니다. 서버의 Lane(고정 실행 경로, `docs/spec/00-glossary.md`)과 다른 것이라 레인이라 부르지 않는다. |
 | Lane Add-on | Add-on | 선언 파일로 띄우는 worker. Keeper 에게 도구나 관측을 준다. |
 | 랙에 꽂힌 한 단 | 모듈 | Add-on 랙에서는 Add-on 하나다. 패치베이 랙에서는 Keeper·그룹·목표·도구·제어·Add-on 출력 한 단이다. |
 

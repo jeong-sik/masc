@@ -232,7 +232,7 @@ export const WORKSPACE_NAV_BY_ID: Readonly<Record<WorkspaceId, WorkspaceNavDef>>
  * All 22+ canonical Proposal A+ routes indexed by `⌘K` Command Palette and RBAC guard.
  */
 export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
-  { id: 'lanes-workflows', workspace: 'lanes', subroute: 'workflows', path: ROUTE.lanes, label: '1 Lanes — Workflows & Goal Reach', keywords: ['lane', 'flow', 'workflow', 'home', 'schedule', 'keeper', 'goal', '레인', '워크플로우', '홈'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
+  { id: 'lanes-workflows', workspace: 'lanes', subroute: 'workflows', path: ROUTE.lanes, label: '1 Lanes — Workflows & Goal Reach', keywords: ['lane', 'flow', 'workflow', 'home', 'schedule', 'keeper', 'goal', '레인', '흐름', '워크플로우', '홈'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'lanes-addons', workspace: 'lanes', subroute: 'addons', path: ROUTE.lanesAddons, label: '1 Lanes → Add-ons & Browser Lane', keywords: ['addon', 'browser', 'plugin', 'rack', '애드온', '모듈'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'work-goals', workspace: 'work', subroute: 'goals', path: ROUTE.workGoals, label: '2 Work → Goals', keywords: ['goal', 'criterion', 'verification', '목표'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-tasks', workspace: 'work', subroute: 'tasks', path: ROUTE.workTasks, label: '2 Work → Tasks & Schedules', keywords: ['task', 'schedule', 'backlog', 'cron', '작업', '일정'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },

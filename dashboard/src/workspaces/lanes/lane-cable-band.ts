@@ -63,10 +63,10 @@ const EFFECT_LABEL: Readonly<Record<LaneCableEffect, string>> = {
 }
 
 const EFFECT_HINT: Readonly<Record<LaneCableEffect, string>> = {
-  wakes: '이 레인의 Keeper 를 깨우는 케이블',
-  tells: '이 레인의 Keeper 를 깨우지 않고 다음 턴에 알리는 케이블',
-  enters: '이 레인의 Add-on 으로 들어오는 케이블',
-  leaves: '이 레인에서 일어난 일을 다른 곳으로 보내는 케이블',
+  wakes: '이 흐름의 Keeper 를 깨우는 케이블',
+  tells: '이 흐름의 Keeper 를 깨우지 않고 다음 턴에 알리는 케이블',
+  enters: '이 흐름의 Add-on 으로 들어오는 케이블',
+  leaves: '이 흐름에서 일어난 일을 다른 곳으로 보내는 케이블',
 }
 
 /** The band reads top to bottom as a flow: what comes into the lane first, then where its events go. */
@@ -233,14 +233,14 @@ export function LaneCableBand(props: LaneCableBandProps) {
         <span className="ln-cables-title">패치베이</span>
         <span className="ln-cables-none">
           ${props.patchesPartlyRead
-            ? '읽은 패치에는 이 레인에 닿는 케이블이 없어요.'
-            : '이 레인에 닿는 케이블이 없어요.'}
+            ? '읽은 패치에는 이 흐름에 닿는 케이블이 없어요.'
+            : '이 흐름에 닿는 케이블이 없어요.'}
         </span>
         <button
           type="button"
           className="btn-ghost ln-wake-btn"
           data-testid=${`lane-cables-open-${props.laneId}`}
-          title="패치베이에서 무엇이 일어나면 이 레인을 깨울지 정해요"
+          title="패치베이에서 무엇이 일어나면 이 흐름을 깨울지 정해요"
           onClick=${props.onOpenPatchbay}
         >
           패치베이에서 잇기
@@ -299,8 +299,8 @@ export function LaneCableBand(props: LaneCableBandProps) {
                     type="button"
                     className="ln-peer-jump"
                     data-testid=${`lane-cable-peer-${props.laneId}-${row.patch.id}/${row.cable.id}`}
-                    aria-label=${`${peerLane.title} 레인으로 이동`}
-                    title=${`${peerLane.title} 레인으로 이동`}
+                    aria-label=${`${peerLane.title} 흐름으로 이동`}
+                    title=${`${peerLane.title} 흐름으로 이동`}
                     onClick=${() => props.onJumpToLane(peerLane.id)}
                   >
                     ${peerLane.title} ↗

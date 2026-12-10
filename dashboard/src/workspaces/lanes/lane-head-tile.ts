@@ -270,7 +270,7 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
       </div>
 
       <div className="lh-pop-section">
-        <span className="lh-pop-label">레인 종류</span>
+        <span className="lh-pop-label">흐름 종류</span>
         <p className="lh-pop-note" data-testid=${`${props.testId}-arch-note`}>
           종류는 표시·분류용이에요. 신호 흐름은 바뀌지 않아요.
         </p>
@@ -327,7 +327,7 @@ export function LaneHeadPopover(props: LaneHeadPopoverProps) {
             data-testid=${`${props.testId}-cover-svg`}
             aria-pressed=${props.currentCover === null}
             disabled=${disabled}
-            title="키워드에 맞는 테마 커버를 자동 매칭하고, 같은 테마 형제 레인은 고유 포스터로 구분합니다"
+            title="키워드에 맞는 테마 커버를 자동 매칭하고, 같은 테마 형제 흐름은 고유 포스터로 구분합니다"
             onClick=${() => props.onSelectCover(null)}
           >
             <${LaneHeadTile}

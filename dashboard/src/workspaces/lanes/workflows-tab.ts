@@ -950,7 +950,7 @@ type PatchListGap =
 function patchListGapNote(gap: PatchListGap): string {
   switch (gap.kind) {
     case 'unread':
-      return `패치 목록을 읽지 못해 케이블로 이어진 레인과 카드의 패치·케이블을 표시하지 않았어요: ${gap.message}`
+      return `패치 목록을 읽지 못해 케이블로 이어진 흐름과 카드의 패치·케이블을 표시하지 않았어요: ${gap.message}`
     case 'stale':
       return `패치 목록을 다시 읽지 못했어요. 패치와 케이블은 마지막으로 읽은 내용이에요: ${gap.message}`
     case 'refused':
@@ -1567,7 +1567,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         className="ln-root"
         data-workspace="lanes"
         data-testid="lanes-workflows-root"
-        aria-label="Lanes 워크플로우 보드"
+        aria-label="Lanes 흐름 보드"
         onClick=${() => {
           if (openHeadEditorId !== null) setOpenHeadEditorId(null)
         }}
@@ -2187,7 +2187,7 @@ function WorkflowsTabBoard(
     // names the missing source.
     if (sourceWarningCount > 0 || patchWiring.kind === 'unread') return
     appliedLaneRequestRef.current = requestedLaneId
-    pushShellToast('고른 레인이 지금 목록에 없어요.', 'info')
+    pushShellToast('고른 흐름이 지금 목록에 없어요.', 'info')
   }, [
     requestedLaneId,
     firstLoadSettled,
@@ -3027,7 +3027,7 @@ function WorkflowsTabBoard(
           aria-haspopup="dialog"
           aria-expanded=${isOpen}
           aria-label=${`${card.title} 종류 · 대표 헤드 설정`}
-          title="클릭하여 레인 종류 · 대표 헤드 설정"
+          title="클릭하여 흐름 종류 · 대표 헤드 설정"
           onClick=${() => setOpenHeadEditorId((cur) => (cur === card.id ? null : card.id))}
         >
           <${LaneHeadTile}
@@ -3083,7 +3083,7 @@ function WorkflowsTabBoard(
       <dl
         className=${`ln-spec-grid ${isFlagship ? 'ln-spec-grid--flagship' : 'ln-spec-grid--standard'}`}
         data-testid=${`lane-spec-grid-${card.id}`}
-        aria-label="레인 요약 표"
+        aria-label="흐름 요약 표"
       >
         <div className="ln-spec-cell">
           <dt>종류 · 크기</dt>
@@ -3351,7 +3351,7 @@ function WorkflowsTabBoard(
                   </span>
                 `}
                 ${identity.hasOverride && html`
-                  <span className="ln-pill ln-override-pill" title="사용자가 직접 지정한 레인 종류/헤드">수동 지정</span>
+                  <span className="ln-pill ln-override-pill" title="사용자가 직접 지정한 흐름 종류/헤드">수동 지정</span>
                 `}
                 ${flowActivity !== null && html`
                   <${ModuleLamps}
@@ -3753,7 +3753,7 @@ function WorkflowsTabBoard(
               </button>
             </div>
             ${snapshot.lanes.length > 0 && html`
-              <div className="ln-arch-filter" role="group" aria-label="레인 종류 필터">
+              <div className="ln-arch-filter" role="group" aria-label="흐름 종류 필터">
                 <button
                   type="button"
                   className="ln-arch-filter-btn"
@@ -3865,7 +3865,7 @@ function WorkflowsTabBoard(
                           : '현재 검색 조건에 맞는 작업 흐름이나 미접속 세션 · 옛 Keeper 보유 Task가 없습니다.'
                         : snapshot.disconnectedSessions.length > 0
                           ? `연결된 활성 작업 흐름은 없으며, 아래 미접속 세션 · 옛 Keeper 보유 Task ${snapshot.disconnectedSessions.length}세션(${snapshot.summary.disconnectedSessionTaskCount}건)이 유지되고 있습니다.`
-                          : '아직 연결된 작업 흐름이 없습니다. Keeper를 배치하거나 Schedule·Add-on 을 연결해 시작하세요.'}
+                          : '아직 연결된 작업 흐름이 없습니다. Keeper를 배치하거나 예약·Add-on 을 연결해 시작하세요.'}
                 </p>
                 <div className="ap-placeholder-actions">
                   ${searchQuery.trim() !== '' && html`
@@ -3924,10 +3924,10 @@ function WorkflowsTabBoard(
                   <section
                     className="ln-zone ln-zone--primary"
                     data-testid="lanes-zone-primary"
-                    aria-label="움직이는 레인"
+                    aria-label="움직이는 흐름"
                   >
                     <header className="ln-zone-head">
-                      <span className="ln-zone-name">움직이는 레인</span>
+                      <span className="ln-zone-name">움직이는 흐름</span>
                       <span className="ln-zone-count tnum">${primaryLaneEntries.length}개 흐름</span>
                     </header>
                     <div className="ln-zone-list">
@@ -3939,10 +3939,10 @@ function WorkflowsTabBoard(
                   <section
                     className="ln-zone ln-zone--compact"
                     data-testid="lanes-zone-compact"
-                    aria-label="조용한 레인"
+                    aria-label="조용한 흐름"
                   >
                     <header className="ln-zone-head">
-                      <span className="ln-zone-name">조용한 레인</span>
+                      <span className="ln-zone-name">조용한 흐름</span>
                       <span className="ln-zone-count tnum">${quietLaneEntries.length}개 흐름</span>
                     </header>
                     ${quietOpenEntries.length > 0 && html`
@@ -3951,9 +3951,9 @@ function WorkflowsTabBoard(
                       </div>
                     `}
                     ${quietFoldedEntries.length > 0 && html`
-                      <div className="ln-slim-table" role="region" aria-label="조용한 레인 표">
+                      <div className="ln-slim-table" role="region" aria-label="조용한 흐름 표">
                         <div className="ln-slim-table-head" aria-hidden="true">
-                          <span>대표 헤드 · 레인</span>
+                          <span>대표 헤드 · 흐름</span>
                           <span>종류</span>
                           <span>담당 · 대상</span>
                           <span>주기 · 상태</span>

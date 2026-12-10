@@ -145,7 +145,7 @@ export function LanesComposer(props: LanesComposerProps) {
     const wantsSub = selectedOutput !== null
 
     if ((wantsTask || wantsSchedule) && !canWriteWorkspaceContent(liveSession)) {
-      setError('현재 세션은 읽기 전용이어서 Task나 Schedule을 생성할 수 없습니다.')
+      setError('현재 세션은 읽기 전용이어서 Task나 예약을 생성할 수 없습니다.')
       return
     }
     if (!targetKeeper && (wantsSchedule || wantsSub)) {

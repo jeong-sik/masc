@@ -3733,7 +3733,7 @@ describe('PatchbayRack DOM integration', () => {
             [{
               name: 'r-1',
               laneId: 'lane-review',
-              laneTitle: '리뷰 레인',
+              laneTitle: '리뷰 흐름',
               statusLabel: '턴 진행 중',
               tone: 'ok' as const,
               whatText: 'task-42 검토 중',
@@ -3794,7 +3794,7 @@ describe('PatchbayRack DOM integration', () => {
             [{
               name: 'r-1',
               laneId: 'lane-review',
-              laneTitle: '리뷰 레인',
+              laneTitle: '리뷰 흐름',
               statusLabel: '작업 진행',
               tone: 'ok' as const,
               whatText: 'task-42 검토 중',

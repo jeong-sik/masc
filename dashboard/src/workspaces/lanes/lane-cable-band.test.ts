@@ -216,14 +216,14 @@ describe('lane cable band: what a lane card says about the patchbay', () => {
     const onOpenPatchbay = vi.fn()
     const view = render(h(LaneCableBand, bandProps([], { onOpenPatchbay })))
     expect(view.getByTestId('lane-cables-lane:keeper:maker').querySelector('.ln-cables-none')?.textContent?.trim())
-      .toBe('이 레인에 닿는 케이블이 없어요.')
+      .toBe('이 흐름에 닿는 케이블이 없어요.')
     fireEvent.click(view.getByTestId('lane-cables-open-lane:keeper:maker'))
     expect(onOpenPatchbay).toHaveBeenCalledTimes(1)
     cleanup()
 
     const partial = render(h(LaneCableBand, bandProps([], { patchesPartlyRead: true })))
     expect(partial.getByTestId('lane-cables-lane:keeper:maker').querySelector('.ln-cables-none')?.textContent?.trim())
-      .toBe('읽은 패치에는 이 레인에 닿는 케이블이 없어요.')
+      .toBe('읽은 패치에는 이 흐름에 닿는 케이블이 없어요.')
   })
 
   it('sums a lane up in one line for a quiet row, and draws nothing for a lane without cables', () => {

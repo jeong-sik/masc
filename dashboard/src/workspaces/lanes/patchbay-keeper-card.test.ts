@@ -16,7 +16,7 @@ function actor(overrides: Partial<SpotlightActor> & Pick<SpotlightActor, 'name' 
   return {
     key: `${overrides.laneId}::${overrides.name}`,
     actorKind: 'keeper',
-    laneTitle: `레인 ${overrides.laneId}`,
+    laneTitle: `흐름 ${overrides.laneId}`,
     group: null,
     statusKind: 'running',
     faultState: 'none',

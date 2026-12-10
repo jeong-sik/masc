@@ -1,5 +1,258 @@
 ## [Unreleased]
 
+## [0.83.57] - 2026-12-10
+
+### Upgrade notes
+
+- Rows written before the upgrade keep their earlier shape; the ledger is not rewritten. A reader that took `payload.actor` as a string reads `payload.actor.id` and `payload.actor.kind`. The Goal ledger producer that stages RFC section 7.3 plans starts at the end of the file on its first run, so it will not read the earlier rows (#58047).
+- An earlier build refuses a `goals.json` whose outbox still holds a `goal_criterion_reviewed` intent, one the ledger refused and no later flush delivered. Before going back to an earlier build, let a maintenance pass or a Goal transition empty the outbox (#58047).
+- An earlier build refuses a `goals.json` whose outbox still holds a `measured` intent, one the ledger refused and no later flush delivered. Before going back to an earlier build, let a maintenance pass or a Goal write empty the outbox (#58063).
+- A GraphQL client that does not know the new `GoalCriterionReview` union
+  fails on `criterionReview`; regenerate typed clients before upgrading
+  (#58152).
+- Rolling back to a build without this change: the older build does not know the `task_created` fact. While a `task_created` event waits in a group inbox, it cannot read `patchbay-state.json`, and patchbay routing stops until that file is restored from before the upgrade or removed (#58156).
+
+### Added
+
+- Publishing a criterion review judgment adds a `goal_criterion_reviewed` row with the Goal's `phase`, `criterion_revision`, `request_id`, `verdict` (`viable`, `needs_revision`, `deferred` or `superseded`), the reviewer's `reason` and an actor of kind `criterion_review` (#58047).
+- Recording a Goal measurement adds a `measured` row to `<base-path>/.masc/goal_events.jsonl` with `measurement_id`, `goal_id`, `criterion_revision`, `observed_value`, `evidence`, `actor` (`{"kind", "id"}`) and `recorded_at`. The Goal write that records the measurement queues the row, the same call moves it to the ledger, and a maintenance pass retries a move that failed. `goal_measurements.json` still keeps only the latest observation per Goal, so the ledger holds the history (#58063).
+- The patch grammar accepts `goal:<id>.out.executing` and `domain:goals.out.executing`: a Goal move back to executing fires it beside `out.phase_changed`. No producer rings Goal jacks yet, so `Query.patchbay` lists them with `produced: false` (#58085).
+- The Lanes Patchbay rack has a 선반 / 신호 단 switch. 신호 단 draws the selected patch on the stages the server laid out: one card per module, and each cable on the route the server gave it. An edited patch is laid out again through `Query.patchbayDraft` (#58107).
+- A group card on the Lanes Patchbay rack has a 「Keeper 넣기·빼기」 list for admins: it puts a Keeper in the group, moves one from another group, or takes one out. A Keeper without a profile file cannot be chosen and says why, in the list and in the preset role sheet (#58111).
+- 「이름」 on the Patchbay rack opens a strip that changes a patch's name and description; the id stays (#58113).
+- Patchbay: the server ships patch templates in its binary under
+  `config/patch-templates/` and lists them on `Query.patchbay` as `templates`,
+  with the files it cannot offer in `refusedTemplates`. A template is read by
+  the same parser and graph checks as a saved patch and is never copied into
+  a workspace. The first template, `make-and-review`, wakes a coordinator
+  Keeper when the verifier approves a task a worker group submitted. It ships
+  turned off, with role names to replace (#58121).
+- `KeeperGroup.groupId` exposes the domain id (`named:<name>` or `ungrouped`) beside the global id, the pattern every other Node type already follows (#58122).
+- `GET /api/v1/runtime/resolved` gives each runtime a `standing`
+  (`{ state, cause, until, until_by }`) and a `last_success`
+  (`{ started_at, at }` or `null`), and `GET /api/v1/runtime/accounts` gives
+  each account row a `standing` decided from its runtimes' standings in the
+  same read. The server decides the state with the function proved in
+  `proofs/runtime_standing` (#58108): `blocked_account`, `deferred`,
+  `blocked`, `verified` or `unverified`. An account whose smallest request
+  was refused without a reason too (#58118) is `blocked_account` with the
+  cause `request`. The last answer lives in server
+  memory, so after a restart every runtime is `unverified` until one answers.
+  No screen reads these fields yet (#58127).
+- On the Lanes 신호 단 view a card has 「잇기」: it draws a cable to another card. The server says which cards take it and asks its questions (port, quorum, how a loop wakes) in a form; the patch after the drop becomes the unsaved patch on the rack (#58129).
+- `Patchbay_reseat.reseat` rewrites every place a patch names a seat (cable ends, `mounted`, bay pins, and the names in gates, filters and inserts) so that it names another module. A reseat that would leave the seat's name where the occupant has no name of that kind is refused with the places; the parser a save goes through decides whether the result is a patch (#58134).
+- `Query.patchbayReseat` answers with an unsaved patch document in which another module sits in a seat the document names, drawn on its stages; nothing is stored (#58135).
+- The config schema and config patch accept a `group:<id>` target, so a group file's name, description, instructions and goals are read and written through the same path as a Keeper file (RFC keeper-group D6). A group file written without a `[group]` header is served read-only, and a patch on it is refused with the reason (#58139).
+- On the Lanes 신호 단 view 「+ 모듈 꽂기」 puts a new module on a stage and 「옮기기」 moves a card to another stage or to a new one. The server says where each can go, and the stages stay where they are while a thing is carried (#58144).
+- A group card on the Lanes 신호 단 view lists its members. A member, or a Keeper card whose Keeper is in a group, opens the status card the shelf opens, in one place (#58145).
+- On the Lanes 신호 단 view a cable, a card or a new module can be dragged. The nearest place within reach that takes it is lit, and letting go drops there; a press that does not move stays a click (#58146).
+- The Lanes preset menu lists the patch templates the server ships. Choosing one opens it as an unsaved patch that is switched off, under a free id, after asking about unsaved edits; a template file the server could not read is listed with the other configuration faults (#58151).
+- A patchbay `task_created` jack: each Task a Keeper creates rings it at `domain:tasks.out.task_created`, at the creator's `keeper:<name>.out.task_created` and at its groups' `group:<id>.out.task_created`, after the creation's locks are released. A Task created under a Goal carries a `goal` pointer, so `goal:<id>` and `has_ref:goal` filters hear it. The rack offers the jack on Keeper, group and `domain:tasks` modules (#58156).
+- The `make-and-review` template wakes one idle worker when the coordinator creates a Task, and queues it in the group when no worker is idle (#58156).
+- On the Lanes 신호 단 view a Keeper card and a group card have 「바꾸기」: it lists the Keepers and groups the rack knows, and seating one rewrites every place the patch names that seat (cable ends, conditions, filters) through `Query.patchbayReseat`, as an unsaved edit. A Keeper or group card whose name the rack does not know is marked 「빈 자리」 (#58163).
+- `GET /api/v1/runtime/resolved` lists the Exact lanes runtime.toml declares
+  and does not switch off, built-in and Lane Add-on, with the runtime ids each
+  walks, as `exact_lanes`; a registry that cannot be read is
+  `{state: unavailable, reason}` (#58171).
+- `Query.presets` lists the saved prompt presets and the preset directories
+  that could not be read, with the same `CanReadState` permission as
+  `GET /api/v1/presets`. The TUI Presets section reads it through GraphQL;
+  the REST route stays for the dashboard presets panel (#58177).
+- Goal jacks ring. Each phase row and each criterion review row of `goal_events.jsonl` rings `goal:<id>.out.phase_changed` and the port of its phase (`out.executing`, `out.verifying`, ...) or `out.criterion_reviewed`, at the Goal and at `domain:goals`, right after the Goal write that added it. A superseded review rings nothing. The event carries one `goal` pointer whose revision changes when a person or a service moves the Goal, or when a review of the current criterion ends another way (`viable`, `needs_revision`, `deferred`). It stays the same when a Keeper, a verification run or a criterion review moves the Goal back to a phase it had (#58184).
+- The server keeps what it has read of the Goal ledger in `<config_root>/patchbay-goal-producer.json`. On the first start of this build it begins after the ledger's last row, so earlier Goal rows do not ring. A deleted file starts the next read after the ledger's last row again. A Goal leaves the file when it is completed or dropped (#58184).
+- `Query.patchbay.goalProducerHold` shows why the Goal ledger producer stopped: the row the engine refused and why (`STATE_LOCK_FAILED`, `STATE_UNREADABLE`, `STATE_MALFORMED`, `STATE_UNSAVED`), a ledger it could not read, a pass that raised, or a producer file it cannot read. It is `null` while the producer reads on, and the next pass that reads to the end clears it (#58184).
+- Lanes list: a Keeper that only a saved, enabled patch wires, by its own name or through a group, is drawn as a lane. Each lane card carries a Patchbay band with the cables that reach the lane: what each one does to it (wakes, tells on the next turn, enters, leaves), both ends, the wake mode, and when and for which subject it last fired. A cable that cannot ring, because its patch is off or the server reports that its jack is not produced, says so and is counted apart. Quiet lane rows and the Keeper trigger slot count the cables that wake the lane (#58196).
+- The Keeper turn preview, in `GET /api/v1/keepers/turns` and the
+  `keeper_turn_preview_changed` event, carries `runtime_id`: the runtime of
+  the turn's latest candidate, a candidate refused before dispatch included,
+  and null before the first (#58197).
+
+### Changed
+
+- Every `goal_phase` row in `<base-path>/.masc/goal_events.jsonl` names `phase`, `previous_phase`, `criterion_revision`, `actor` and `cause`. `phase` and `previous_phase` are Goal lifecycle values: a string, or `{"state", "resume_phase"}` for a suspension. `cause` is the lifecycle action (`request_complete`, `record_proof_refuted`, `pause`, …) or `criterion_edit`. A proof row keeps `verification_run_id`, `request_id`, `criterion`, `evidence`, `recorded_at` and a refutation's `reason`; a confirmation row keeps `request_id` and `verification_run_id`. Phase rows no longer carry `resume_phase`, `previous_resume_phase`, `action`, `authority_kind` or `outcome` (#58047).
+- Every row a Goal write adds names its `actor` as `{"kind", "id"}` instead of a bare name. The credential decides the kind: a Keeper's own turn, or a Worker credential whose owner a Keeper meta file names, is `keeper`; any other credential is `person` or, for a service principal, `service`; a completion proof is `verification_run` (#58047).
+- A Goal upsert or transition is refused when the Keeper registry entry of the caller's credential cannot be read, so its row would not know the caller's kind (#58047).
+- `masc_goal_measure` is refused, like a Goal upsert or transition, when the entry point cannot tell who holds the caller's credential (#58063).
+- A measurement recorded with a Worker credential that a Keeper owns stores that Keeper's name as its `actor`, the id its `measured` row names, instead of the session name (#58063).
+- On the Lanes Patchbay rack a new patch starts switched off, the on/off button names what a press does (켜기 / 끄기) with the state beside it, and saving a patch that is off says how to turn it on (#58113).
+- The provider standing broadcast wakes when a rate limit without a stated
+  wait reaches the throttle floor, and when a credential refusal is noted or
+  cleared. Exact CLI slots and lane add-on samples clear a credential refusal
+  when they get an answer (#58127).
+- Every patchbay wake schedule now tells the Keeper only about the Work. Its title is the Task or Goal the event names, or `Check for work`, and its message is one sentence: which Task or Goal changed, what changed and who did it, or what happened and that the Keeper should check for work. The title and message no longer name the cable, fact, event id or digest (#58137).
+- The carry block of a Keeper's next turn is headed `--- Since your last turn ---` and holds one such sentence per pending receipt, in place of `--- Patchbay carry ---` and its pointer lines. The receipt file still records the cable, source module, fact and event id (#58137).
+- A resumed official-client session is sent the carry section on every resume, even when its text matches the one the session holds, because two receipts can read the same. A chat turn's carry is a section of its own right after the direct turn's text (#58137).
+- A verification verdict event is identified by its verification id and a `turn_closed` event by the turn's ref, so the same verdict or turn end delivered twice leaves one carry receipt per cable (#58137).
+- The Keepers tab's group chips get a 설정 button that edits the group's name, description, instructions and goals. Until now no screen could edit them: the Patchbay tab's 새 그룹 form only took an id, a name and goals, and typing an existing id there erased the description and instructions (#58139).
+- The patchbay engine's Sample & Hold check now calls the extracted wake
+  decision table (`Patchbay_wake_laws.decide`) instead of comparing digests on
+  its own, so the table the Rocq suite proves is the table the engine runs
+  (#58150). `hold_update_of`, `pending_after` and `progress_of` are not wired
+  yet: the engine keeps no "already announced" or "wake not yet taken" marks,
+  so it passes `announced=false` and `pending=false` and stores nothing back.
+  Those come with the state v3 layer. (#58150)
+- One user-visible change follows from the table (#58150). On a turn-bearing
+  target whose cable uses `wake = "carry"`, a repeated comparison value used to
+  emit `out.stalled` like any other repeat. The proven table says carry blocks
+  quietly, so that repeat now emits nothing. Every other
+  (wake, target, hold) combination keeps its previous verdict. (#58150)
+- **Breaking**: the GraphQL `GoalCriterionReview` is now a union of ten member
+  types (`GoalCriterionReviewUnchecked`, `GoalCriterionReviewPending`,
+  `GoalCriterionReviewDispatching`, `GoalCriterionReviewJudgmentPending`,
+  `GoalCriterionReviewViable`, `GoalCriterionReviewNeedsRevision`,
+  `GoalCriterionReviewDeferred`, `GoalCriterionReviewExecutionUnknown`,
+  `GoalCriterionReviewSuperseded`, `GoalCriterionReviewUnavailable`), each
+  carrying only its own fields, instead of an object that mixed a state enum
+  with four nullable fields. The `GoalCriterionReviewState` enum is removed;
+  dashboard mappers and the TUI wire types branch on the member type (#58152).
+- Task transition rows in the task log and the audit log carry `from_performer` and `to_performer`, the Keeper each status names, and `handoff_digest`, a sha256 of the handoff the transition wrote. The handoff text itself is not in these rows (#58154).
+- A saved patch's `out.all` cable also fires once for each created Task (#58156).
+- The Lanes patch rack no longer invents Keepers when it previews a preset or a walkthrough. A group the server does not have is drawn empty ("배정된 담당자 없음") instead of with made-up names and idle or busy dots, a gate that asks whether such a group has an idle member reads as unknown instead of closed, the group delete button is hidden in the preview, and the header idle/busy tally shows "—" in a preset preview because nothing was counted (#58161).
+- The dashboard's Quotas "Now" tab, Lanes runtime badges, account drawer,
+  quota tab and Pulse draw the `standing` the server sends instead of deciding
+  usability on the client. The "Keeper N/M running" card, the runtime status
+  table, the resting-runtime panel and the liveness panel are removed; in
+  their place are Keeper rows and per-state account groups (#58165).
+- An account is unusable only when the server's standing blocks or defers it
+  (`held_back`); an account with no resolved runtime is reported separately as
+  `no_runtime`. Lanes badges show blocked runtimes red and deferred ones amber
+  (#58165).
+- The account-settings button appears only on rows blocked by a missing key
+  or an authentication refusal and opens that provider's key settings
+  (#58165).
+- Task observers (the patchbay and the task metrics) run after the backlog lock is released, in a fiber of the server's root switch, in the order each Task's moves were committed, and receive a typed move instead of JSON details. A move's patchbay revision digest is unchanged. A commit waits until its own moves are observed, not for moves other commits queued after them. An observer failure is logged with the move and no longer reaches the caller: a transition returns `Ok`, and a release's `post_commit_errors` no longer include it (#58183).
+- The operator task recovery result no longer carries `fully_observed`; read `post_commit_errors` (#58183).
+- Lanes list: when a later read of the patch list fails, the list keeps the patches of the last read and says they are from that read, where it used to drop every patch chip. After returning from the rack, the list draws the patches the rack read and reads them once more itself (#58196).
+- Quotas · now counts an account any Exact lane walks, such as the Librarian
+  or the Verifier, as in a lane. A line under the Keeper line names the Exact
+  lanes with no runtime of a verified account, and says when the server could
+  not read the Exact lane registry (#58204).
+- Quotas · now leads with the turns running now: one row per open turn with
+  the Keeper, what it does, the account and the model of the runtime it uses,
+  and when it last moved (#58205).
+- Lanes list: the patch list is read again when the server announces that the patchbay changed (`workspace_dataset_changed` with dataset `patchbay`), and after the event stream reconnects or reports a gap, so a cable row shows its last firing without a refresh. The re-read on other events, at most once in ten seconds, is removed. One read runs at a time: a request that comes while it runs does not end it and starts one more read when it ends. After a read that failed, the next refresh of the list's other sources reads the patch list again. (#58216)
+
+### Removed
+
+- GraphQL `Goal.linkedTaskCount` and `Goal.linkedTasks` are gone. Counts come from `linkedTaskSummary.total`; task lists come from the canonical `Task` nodes in `tasks` and `tasksConnection` (#58122).
+- Duplicated GraphQL fields are gone: `ApprovalQueueUnavailable.severity`, the `HarnessHealthOverview` copies of calibration values (`distinctRuntimeRate`, `distinctRuntimeCount`, `verdictsWithGeneratorRuntime`, `modelIdentityObservation`, `evaluatorLastEventAt`), `GoalsSnapshot.linkedTasksTotal` and `linkedTasksDone`, `GoalVerificationRecord.goalId`, and `TasksSnapshot.tasks`. Read the canonical fields instead (#58122).
+- `GET /api/v1/keepers/tool-approvals` is removed. The TUI approvals screen now
+  reads `Query.keeperToolApprovals` through GraphQL, as the Dashboard does, and
+  keeps the per-Keeper read right the REST list applied (#58142).
+- `GET /api/v1/keepers/hitl/late-approval-attempts` is removed. The TUI inbox
+  now reads `Query.keeperLateApprovalAttempts` through GraphQL, which needs
+  `CanAdmin` as the route did. A corrupt or unreadable journal comes back as
+  the `KeeperLateApprovalUnavailable` member with a closed `reason`, and the
+  refusal code `late_approval_journal_unavailable` is gone (#58172).
+- `GET /api/v1/dashboard/gate/tool-events` is removed. The TUI Quality and Gate
+  pane now reads `Query.gateToolEvents(windowMinutes:)` through GraphQL, with the
+  same `CanReadState` permission. An approval queue that cannot be read comes
+  back as the `GateApprovalQueueUnavailable` member, not as an empty queue
+  (#58173).
+- `GET /api/v1/runtime/resolved` no longer carries `provider_admission_pools`,
+  and Quotas · now no longer shows admission pools; the per-runtime
+  `provider_admission` rows stay (#58205).
+
+### Fixed
+
+- The Lanes Patchbay rack asks before unsaved edits are replaced: choosing another patch or making a new one offers save, drop or cancel, and a refresh leaves the edited patch as it is. A 「변경 버리기」 button puts a stored patch back as saved (#58112).
+- A preset preview is no longer written through the save button, which skipped the groups the preset needs; the button is off during a preview. The edited patch a preview set aside survives choosing another patch or a refresh (#58112).
+- An ACP provider row whose id happens to equal a driver name is no longer
+  treated as that driver when its quota window scope is chosen; a row without
+  a driver takes the explicit provider-row scope (#58116).
+- `masc keeper-create` decodes the `--sandbox-profile`, `--network-mode`,
+  `--microvm-backend` and `--activation-mode` spellings once at the CLI
+  boundary and refuses an unknown spelling there, listing the valid
+  spellings, before the declaration reaches the server (#58116).
+- A kind or cover picked on a Lanes card stays when a Goal joins the lane, a
+  Keeper comes, leaves, moves in from another lane or takes over the Goal's
+  next Task, or the order of the lane's Goals changes. A pick is saved under
+  each Goal, Add-on run, Keeper, module and schedule of the lane, and a card
+  shows the pick it shares most of those with, Goals counted first. Lane kinds
+  and covers picked before this update disappear once; pick them again (#58124).
+- An autonomous Keeper turn on any runtime no longer marks `wake = "carry"` receipts consumed without sending them: the receipts ride the `patchbay_carry` section of its first request. Only a turn that ends `Turn_substantive` consumes what it carried; a rested, deferred, failed or outcome-less turn leaves the receipts for the next turn (#58137).
+- A Keeper's next turn no longer carries a receipt the previous turn consumed: the finishing turn marks its receipts consumed before it returns (#58137).
+- The Keeper config tab shows a Dry-Run diff only while 「설정 적용」 would send the same changes. Editing a field after a preview, or while it is in flight, no longer leaves a diff that omits the new edit; an applied result stays on screen (#58141).
+- The patchbay walkthrough wires only jacks the server rings. Course 3 joins the
+  builders group's Task submission with the approval of that Task, in place of
+  `artifact_published`, which nothing emits. Course 2's practice tools show only
+  their `succeeded` and `failed` ports, also when the server lists `called`
+  (#58148).
+- The walkthrough steps teach dragging a jack onto a jack, and the guide's
+  `carry` entry shows the lines a Keeper's next turn reads. A new guide section
+  says where a verdict goes without a cable: a rejection returns to the Keeper
+  that submitted the Task, and an approval is read on its next turn (#58148).
+- Patchbay presets no longer carry made-up pass history: their cables show as waiting for the first signal until the server reports a real pass, and their Join utilities start with no arrivals (#58149).
+- After a rejection, a Task resubmitted with a new result, new evidence or new notes rings its `out.task_submitted` cables again. Before, the Task revision digest held only the two statuses and the notes, so a resubmission that changed only the result or the evidence left the same Sample & Hold value and the reviewers were not woken. A resubmission after a rejection that repeats the last one from the same status is still held back (#58154).
+- A Task released and then claimed by another Keeper rings `out.task_claimed` again. The same Keeper claiming it again is still held back (#58154).
+- Large Relay-style queries such as the Goals list are no longer refused with
+  `Query selection count exceeds maximum (2048)`: the GraphQL validator counts
+  only field selections toward the visit budget and treats inline fragments
+  and fragment spreads as transparent markers. Fragment-bomb expansions are
+  still rejected, because their expanded leaves are fields (#58162).
+- The Dashboard Goals tab loads again: `GoalsTabGoalsQuery` needs 1205 selection visits and was refused at the budget of 1024, which is now 2048. The field merge check remembers the selection sets it collected and the field pairs it compared, so a fragment spread in many places is worked through once, and it charges every pair of fields that share a response key. A document that repeats one response key more than 127 times in one place is refused (#58164).
+- An observer failure no longer skips the done and cancel hooks of the transition that triggered it (#58183).
+- A task another domain hands to the owner domain while the server's root switch begins to stop now runs, instead of leaving its caller waiting (#58183).
+- An open patchbay rack on the dashboard reads the patchbay again when it
+  changes, without a refresh: the server announces a typed `patchbay`
+  workspace dataset after the engine commits a pass that fired, after a
+  patchbay mutation stores or removes a patch or group, and after every server
+  write that invalidates the Keeper declaration snapshots, such as a Keeper's
+  settings, group seat, creation or removal, or a group file (#58192).
+
+### Performance
+
+- The runtime and model metrics no longer open Keeper decision logs last
+  written before their window starts. After a restart the first read
+  parses only the logs written inside the window instead of every log
+  kept on disk, so it no longer holds a read pool worker for tens of
+  seconds while other dashboard reads wait (#58095).
+
+### Documentation
+
+- The Patchbay guide and the cable RFC summary introduce the Patchbay as the feature that connects hooks to each Task, Goal and Additional State. A table lists what calls a hook and which of them send a signal today: the Task moves, the verdicts, tool success and failure, a closed turn, add-on outputs and completion, and a group going all idle do. The Goal jacks and the other states can be cabled but do not send a signal yet. Before, the guide opened with a modular patchboard comparison (#58140).
+- The patchbay RFCs send every patch cable through the Keeper's event queue
+  and let a cable choose only when to wake its Keeper: now, at the next tick,
+  or not at all so the next turn that reads the queue carries it. The stages
+  RFC (7.7) records why the queue and not a one-shot schedule, what the queue
+  keeps and where a row can be lost, what the change deletes with its callers,
+  and that leftover carry receipt files are not read (#58157).
+- The patchbay walkthrough guide describes examples 05 and 06 as the files now
+  read: example 05 joins the builders' Task submission with any approval, so an
+  approval of a Task the builders did not submit stays unpaired, and example 06
+  sends Task submissions, not Board posts, to the patrol group at the next tick
+  (#58158).
+- The patchbay wake model guide says what carry does today, a receipt file
+  the next turn's first request carries, apart from the planned Keeper-queue
+  path of stages RFC 7.7.2, and that a wake is a schedule today (#58166).
+- The Quotas RFC leads the now tab with the turns running now, one row per
+  open turn with its Keeper, activity, account and requested model, and
+  counts Exact lanes such as the Librarian as lanes (D2, D3, D8, D12; layers
+  A6, A7, B3b, B3c) (#58170).
+
+### Internal
+
+- `Patchbay_goal_source.read` steps through `goal_events.jsonl` one line at a time after a cursor that holds the line before it, and passes over a line that is not a ledger row with one warning, and `route` turns a phase or criterion review row into the fact, `Goal_ref.revision_digest` and actor the Goal ledger producer will ring. `Patchbay_signal.Goal_criterion_reviewed` is the fact that fires `out.criterion_reviewed` (#58085).
+- Prove the runtime standing the Quotas now tab will show in Rocq
+  (`proofs/runtime_standing/`, 13 closed theorems): the state is the class the
+  dispatcher gives a candidate, a recorder's own fresh walk does not demote its
+  mark, a rate rest ends at the earlier of the read Retry-After and the path
+  rest, the observation cell equals its declarative definition for every
+  time-ordered sequence, the standing does not change before the next rest
+  end, an account fact (missing key, refused credential, undated payment or
+  window refusal, every request refused) blocks every runtime, and an
+  account aggregates its runtimes as verified, then blocked, deferred,
+  unverified. The functions are
+  extracted to `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}`; a
+  test compares them with the dispatcher's cell transitions and class
+  function. Nothing calls them yet (#58108).
+- The dashboard transport can ask `Query.patchbayDock` and `Query.patchbayDockTargets` what a drop on the Patchbay rack does to an unsaved patch. No screen calls it yet (#58110).
+- Blob maintenance decodes history payloads by type instead of a string
+  pre-filter, and the server injects the envelope recognizers and
+  submission-evidence decoders by scope, so the maintenance library no longer
+  depends on Keeper-layer types (#58116).
+- The purge timeout detail names the CLI run that was still going when the budget ran out (`--version` or `purge`) and, for `purge`, how long `--version` took; no behavior changes (#58132).
+
 ## [0.83.56] - 2026-12-09
 
 ### Upgrade notes

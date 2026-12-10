@@ -176,8 +176,7 @@ module Transport = struct
       other value that is not a port in [\[1, 65535\]] raises
       {!Env_config_core.Config_error}. Read once at boot. *)
   (* [Toml_only]: the name is only where the boot load stores the runtime.toml
-     value, so two servers on one host are told apart by their workspaces'
-     files, not by the shell that started them. *)
+     value. A process variable of the same name is not read. *)
   let https_port_name = "MASC_HTTPS_PORT"
   let https_port_toml_key = "transport.https_port"
   let https_port_max = 65535

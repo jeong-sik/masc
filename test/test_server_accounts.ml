@@ -231,8 +231,10 @@ let with_google_client = with_login_client ~member:"google"
 let https_redirect = "https://masc.example" ^ Server_login_http.github_callback_path
 
 let with_installation ?(auth_config = no_login_client) f =
-  (* No TLS listener: the port is where the boot load of runtime.toml puts
-     it, and the process environment does not reach it. *)
+  (* No TLS listener, whatever the shell of the run holds: the name is
+     declared file-owned as the boot load of runtime.toml declares it, and
+     the port is where that load puts it. *)
+  Config_boot_overrides.declare_file_owned [ Env_config.Transport.https_port_name ];
   Config_boot_overrides.set_typed
     Env_config.Transport.https_port_name
     (Config_boot_overrides.Int 0);

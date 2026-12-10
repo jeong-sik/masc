@@ -8,7 +8,6 @@ import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { LanesTab, routingTargetCandidates } from './lanes-tab'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
-import { standingShortLabel } from './standing-view'
 
 afterEach(() => {
   cleanup()
@@ -132,10 +131,22 @@ describe('LanesTab routing target candidates', () => {
           config_path: '/cfg/runtime.toml',
           default_route: 'coding',
           default_runtime: runtime('openai.gpt-4o', true),
+          // Both named runtimes have answered; only openai.gpt-4o reads
+          // images. The runtime named like the lane is blocked.
+          // openai.gpt-image only makes images, and image generation records
+          // no answer, so it never reads verified.
           runtimes: [
-            { ...runtime('openai.gpt-4o', true), api_max_concurrent: 8 },
-            runtime('anthropic.sonnet', false),
+            { ...runtime('openai.gpt-4o', true), api_max_concurrent: 8, standing: standingOf('verified') },
+            {
+              ...runtime('anthropic.sonnet', false),
+              standing: standingOf('verified'),
+              capabilities: { supports_image_input: false, supports_image_output: false },
+            },
             { ...runtime('openai.gpt-4o', false), id: 'coding', credential_refused_at: 123, standing: standingOf('blocked_account', 'credential') },
+            {
+              ...runtime('openai.gpt-image', false),
+              capabilities: { supports_image_input: false, supports_image_output: true },
+            },
           ],
           lanes: [
             { id: 'coding', declared: true, runtime_ids: ['anthropic.sonnet', 'openai.gpt-4o'] },
@@ -231,19 +242,21 @@ describe('LanesTab routing target candidates', () => {
     expect(optionValuesOf(container, defaultRoute)).toEqual(['coding', 'openai.gpt-4o', 'anthropic.sonnet'])
     // The declared lane says so; the bare runtime id an assignment resolves
     // through does not pose as a lane.
-    expect(optionLabelsOf(container, defaultRoute)).toEqual([
-      'coding (lane)',
-      expect.stringMatching(/^openai\.gpt-4o( \(.+\))?$/),
-      expect.stringMatching(/^anthropic\.sonnet( \(.+\))?$/),
-    ])
+    expect(optionLabelsOf(container, defaultRoute)).toEqual(['coding (레인)', 'gpt-4o (openai)', 'sonnet (anthropic)'])
 
     const assignment = view.getByLabelText('할당할 Runtime 또는 Lane ID') as HTMLInputElement
     expect(assignment.getAttribute('list')).toBe(defaultRoute.getAttribute('list'))
 
     const media = view.getByLabelText('Vision Reader 오버라이드') as HTMLInputElement
     expect(media.getAttribute('list')).not.toBe(defaultRoute.getAttribute('list'))
-    expect(optionValuesOf(container, media)).toEqual(['openai.gpt-4o', 'anthropic.sonnet', 'coding'])
-    expect(optionLabelsOf(container, media)).toContain(`coding (${standingShortLabel(standingOf('blocked_account', 'credential'))})`)
+    // Only a runtime that has answered and reads images: not the blocked
+    // `coding`, not `anthropic.sonnet`, which reads no images.
+    expect(optionValuesOf(container, media)).toEqual(['openai.gpt-4o'])
+    // Image generation records no answer, so a runtime that makes images is
+    // suggested unless it is held back: openai.gpt-image, not the blocked
+    // `coding`.
+    const imageGenerator = view.getByLabelText('Image Generator 오버라이드') as HTMLInputElement
+    expect(optionValuesOf(container, imageGenerator)).toEqual(['openai.gpt-4o', 'openai.gpt-image'])
 
     const runtimeSelect = () =>
       view.getByLabelText('동시 실행 한도를 변경할 API 런타임') as HTMLSelectElement

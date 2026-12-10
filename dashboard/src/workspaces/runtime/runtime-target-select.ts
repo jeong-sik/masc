@@ -1,15 +1,23 @@
 /**
  * The select for a configuration field that names a runtime or a lane (field
- * kind `runtime_target`). It offers the server's values grouped by standing,
- * verified first. While the runtime document is not read it offers them as the
- * server sent them, so the field stays editable.
+ * kind `runtime_target`). Once the runtime document is read it offers only the
+ * lanes and runtimes known to answer (runtime-target-offer.ts), and the value
+ * the field holds, with its reason when it is not known to answer. While the
+ * document is not read it offers the server's values as sent, so the field
+ * stays editable.
  */
 
 import { useEffect, useMemo, type SyntheticEvent } from 'react'
 import { sessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import { groupRuntimeTargets } from './runtime-target-groups'
+import {
+  runtimeTargetOffer,
+  targetChoiceId,
+  targetChoiceLabel,
+  targetNotAnsweringReason,
+  type RuntimeTargetOffer,
+} from './runtime-target-offer'
 import {
   loadRuntimeResolved,
   RUNTIME_RESOLVED_KEY,
@@ -24,6 +32,11 @@ export const NO_RUNTIME_ASSIGNMENT_LABEL = '배정 없음 (기본 라우트)'
 /** Said while a field shows runtime standing from an earlier read because the
  *  latest read failed. */
 export const RUNTIME_REFRESH_FAILED_NOTICE = '런타임 상태를 새로 읽지 못해 이전에 읽은 상태로 보여요.'
+
+/** Said when no lane or runtime is known to answer, so the select offers
+ *  nothing to pick. The server keeps answers in process memory, so this is
+ *  what a field shows after a restart until a runtime is called. */
+export const NOTHING_ANSWERED_NOTICE = '아직 응답이 확인된 레인·런타임이 없어요. Keeper 가 한 번 부르면 여기에 나와요.'
 
 export interface RuntimeTargetSelectProps {
   readonly label: string
@@ -56,16 +69,18 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
     })
   }, [epoch, heldIsStale])
 
-  const groups = useMemo(
-    () => (resolved.kind === 'value' ? groupRuntimeTargets(values, resolved.data) : null),
-    [resolved, values],
+  const offer = useMemo(
+    () => (resolved.kind === 'value' ? runtimeTargetOffer(values, resolved.data, { current: value, saved: value }, '') : null),
+    [resolved, values, value],
   )
   const notice =
     resolved.kind === 'failed'
       ? '런타임 상태를 읽지 못해 상태 없이 보여요.'
       : resolved.kind === 'value' && resolved.refreshError !== undefined
         ? RUNTIME_REFRESH_FAILED_NOTICE
-        : null
+        : offer !== null && offer.lanes.length === 0 && offer.runtimes.length === 0
+          ? NOTHING_ANSWERED_NOTICE
+          : null
 
   // One element, so a field row that lays out its label and editor side by
   // side keeps its two columns when the notice shows.
@@ -81,15 +96,39 @@ export function RuntimeTargetSelect(props: RuntimeTargetSelectProps) {
         ${(props.emptySelectable || value === '') && html`
           <option value="" disabled=${!props.emptySelectable}>${props.emptyLabel}</option>
         `}
-        ${groups === null
+        ${offer === null
           ? values.map((id) => html`<option key=${id} value=${id}>${id}</option>`)
-          : groups.map((group) => html`
-              <optgroup key=${group.key} label=${group.label}>
-                ${group.options.map((option) => html`<option key=${option.value} value=${option.value}>${option.label}</option>`)}
-              </optgroup>
-            `)}
+          : offeredOptions(offer)}
       </select>
       ${notice !== null && html`<div className="kp-roster-sub" role="status">${notice}</div>`}
     </div>
+  `
+}
+
+/** The held value when the offer leaves it out, then the offered lanes and
+ *  runtimes. A select must hold an option for its value, so a held value not
+ *  known to answer stays as one option that says why. */
+function offeredOptions(offer: RuntimeTargetOffer) {
+  const offered = new Set([...offer.lanes.map((lane) => lane.id), ...offer.runtimes.map((rt) => rt.id)])
+  const held = offer.current !== null && !offered.has(targetChoiceId(offer.current)) ? offer.current : null
+  const heldReason = held === null ? null : targetNotAnsweringReason(held)
+  return html`
+    ${held !== null && html`
+      <option value=${targetChoiceId(held)}>
+        ${targetChoiceLabel(held)}${heldReason === null ? '' : ` · ${heldReason}`}
+      </option>
+    `}
+    ${offer.lanes.length > 0 && html`
+      <optgroup label="레인">
+        ${offer.lanes.map((lane) => html`<option key=${lane.id} value=${lane.id}>${lane.id}</option>`)}
+      </optgroup>
+    `}
+    ${offer.runtimes.length > 0 && html`
+      <optgroup label="런타임">
+        ${offer.runtimes.map((rt) => html`
+          <option key=${rt.id} value=${rt.id}>${targetChoiceLabel({ kind: 'runtime', runtime: rt })}</option>
+        `)}
+      </optgroup>
+    `}
   `
 }

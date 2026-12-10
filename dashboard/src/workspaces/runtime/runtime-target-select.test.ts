@@ -3,7 +3,7 @@ import { html } from '../../lib/html'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resourceCache } from '../../core/resource-cache'
-import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from './runtime-target-select'
+import { NOTHING_ANSWERED_NOTICE, NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from './runtime-target-select'
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
@@ -56,9 +56,9 @@ describe('RuntimeTargetSelect', () => {
   })
 
   // Until the document is read the field must stay usable, and the value the
-  // Keeper holds must still be the one selected once the groups replace the
-  // flat list.
-  it('lists the values as sent while the document loads, and keeps the chosen one when it arrives', async () => {
+  // Keeper holds must still be the one selected once the offer replaces the
+  // flat list, even when it is not known to answer.
+  it('lists the values as sent while the document loads, then offers what answers and keeps the held value', async () => {
     const gate: { release: (() => void) | null } = { release: null }
     vi.stubGlobal('fetch', vi.fn(async () => {
       await new Promise<void>((resolve) => { gate.release = resolve })
@@ -75,8 +75,31 @@ describe('RuntimeTargetSelect', () => {
     await waitFor(() => expect(gate.release).not.toBeNull())
     gate.release!()
     await waitFor(() => expect(select.querySelector('optgroup')).not.toBeNull())
-    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['rt-b', 'rt-a'])
+    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['rt-a', 'rt-b'])
+    expect(select.querySelector('option[value="rt-a"]')?.textContent).toContain('막힘')
+    expect(select.querySelector('optgroup option[value="rt-a"]')).toBeNull()
     expect(select.value).toBe('rt-a')
+  })
+
+  it('does not offer a runtime that is not known to answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(document)))
+    const view = drawSelect('')
+    const select = view.getByLabelText('runtime') as HTMLSelectElement
+
+    await waitFor(() => expect(select.querySelector('optgroup')).not.toBeNull())
+    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual(['', 'rt-b'])
+  })
+
+  // The server keeps answers in process memory, so after a restart nothing
+  // reads verified until a runtime is called. The field says why it offers
+  // nothing instead of showing an empty select.
+  it('says why when nothing is known to answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ...document, runtimes: [runtime('rt-a', 'blocked')] })))
+    const view = drawSelect('')
+    const select = view.getByLabelText('runtime') as HTMLSelectElement
+
+    await waitFor(() => expect(view.getByRole('status').textContent).toBe(NOTHING_ANSWERED_NOTICE))
+    expect([...select.querySelectorAll('option')].map((option) => option.value)).toEqual([''])
   })
 
   it('says so, and keeps the flat list, when the document cannot be read', async () => {

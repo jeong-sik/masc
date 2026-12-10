@@ -27,6 +27,7 @@ const keeperNamed = (name: string, activeTurn: KeeperActiveTurn | null): KeeperR
   name, ownership: { kind: 'operator' }, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
   activation_mode: 'autonomous', runtime_id: 'rt-1', sandbox_profile: null, group: 'co',
   context_ratio: null, context_tokens: null, context_max: null, context_unavailable_reason: null,
+  attention: { state: 'clear' },
   runtime_blocker_summary: null, last_failure: null, directory_issue: null, turns_24h: null,
   candle_balance_milli: null, portrait_equipment: null, chat_control_token: null, active_turn: activeTurn,
 })
@@ -182,7 +183,7 @@ describe('the Keepers workspace between two reads of the turns', () => {
     })
     const row = (name: string) => ({
       name, ownership: { kind: 'operator' }, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
-      runtime_id: 'rt-1', context_ratio: 0.4,
+      runtime_id: 'rt-1', context_ratio: 0.4, attention: { state: 'clear' },
     })
     let turnsRead = 0
     let observer!: ReadableStreamDefaultController<Uint8Array>

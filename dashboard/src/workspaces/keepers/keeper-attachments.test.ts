@@ -88,6 +88,7 @@ function makeKeeper(): KeeperRosterItem {
     context_tokens: 32000,
     context_max: 128000,
     context_unavailable_reason: null,
+    attention: { state: 'clear' },
     runtime_blocker_summary: null,
     last_failure: null,
     directory_issue: null,

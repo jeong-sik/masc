@@ -4,7 +4,7 @@ import {
   decodeKeeperLaneFailures,
   decodeKeeperPathRest,
   formatMilliCandleObserved,
-  isKeeperHealthFailing,
+  decodeKeeperAttention,
 } from './keeper-diagnostics'
 import { patchOpForField } from './config-schema'
 
@@ -20,16 +20,22 @@ describe('keeper-diagnostics SSOT', () => {
     expect(formatMilliCandleObserved(null).kind).toBe('absent')
   })
 
-  it('applies unified context severity thresholds and health failure status', () => {
+  it('applies unified context severity thresholds', () => {
     expect(contextSeverityTone(null)).toBe('absent')
     expect(contextSeverityTone(64)).toBe('ok')
     expect(contextSeverityTone(65)).toBe('warn')
     expect(contextSeverityTone(84)).toBe('warn')
     expect(contextSeverityTone(85)).toBe('bad')
+  })
 
-    expect(isKeeperHealthFailing({ health: 'healthy', status: 'error' })).toBe(true)
-    expect(isKeeperHealthFailing({ health: 'healthy', status: 'running' })).toBe(false)
-    expect(isKeeperHealthFailing({ health: 'healthy', directory_issue: 'bad toml' })).toBe(true)
+  it('reads the server attention verdict and shows an unreadable one as blocked', () => {
+    expect(decodeKeeperAttention({ state: 'clear' })).toEqual({ state: 'clear' })
+    expect(decodeKeeperAttention({ state: 'retrying' })).toEqual({ state: 'retrying' })
+    expect(decodeKeeperAttention({ state: 'blocked', summary: 'config invalid' }))
+      .toEqual({ state: 'blocked', summary: 'config invalid' })
+    for (const raw of [undefined, null, { state: 'blocked' }, { state: 'later' }]) {
+      expect(decodeKeeperAttention(raw).state).toBe('blocked')
+    }
   })
 
   it('decodes path rest and lane failures once across Pulse and Keepers', () => {

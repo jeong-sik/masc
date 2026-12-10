@@ -65,6 +65,7 @@ function makeKeeper(overrides: Partial<PulseKeeperRow> = {}): PulseKeeperRow {
     context_max: 200_000,
     context_unavailable_reason: null,
     next_action: null,
+    attention: { state: 'clear' },
     runtime_blocker_summary: null,
     last_failure: null,
     recent_turns: null,
@@ -324,7 +325,12 @@ describe('Pulse Workspace — Model & Formatters', () => {
     const queue = buildAttentionQueue({
       approvals: [{ approval_id: 'a1', keeper: 'code-reviewer-sister', tool_call_id: 'tc1', tool: 'bash', question: 'Run test?', because: null, asked_at: now - 30, timeout_sec: null }],
       asks: [{ ask_id: 'ask1', keeper: 'e-masc-the-leader', summary: 'Choose release tag', created_at: now - 120, question_count: 1 }],
-      keepers: [makeKeeper({ name: 'broken-keeper', health: 'failing', runtime_blocker_summary: 'provider 429' })],
+      keepers: [makeKeeper({
+        name: 'broken-keeper',
+        health: 'failing',
+        attention: { state: 'blocked', summary: 'provider 429' },
+        runtime_blocker_summary: 'provider 429',
+      })],
     })
 
     expect(queue).toHaveLength(3)
@@ -585,6 +591,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
     const failingKeeper = makeKeeper({
       name: 'failing-keeper',
       health: 'failing',
+      attention: { state: 'retrying' },
       operator_disposition: 'retry_later',
       failing_since: now - 180,
       runtime_lane_failures: [
@@ -596,11 +603,9 @@ describe('Pulse Workspace — Model & Formatters', () => {
       asks: [],
       keepers: [restingKeeper, pausedOnRestingRuntime, failingKeeper],
     })
-    expect(queue).toHaveLength(2)
+    expect(queue).toHaveLength(1)
     expect(queue.some((q) => q.keeper === 'paused-keeper')).toBe(false)
     expect(queue.find((q) => q.keeper === 'resting-keeper')?.title).toContain('경로 휴식')
-    expect(queue.find((q) => q.keeper === 'failing-keeper')?.detail).toContain('ollama_cloud')
-    expect(queue.find((q) => q.keeper === 'failing-keeper')?.detail).toContain('retry_later')
 
     const groups = buildCompanyFleetGroups({
       keepers: [restingKeeper, pausedOnRestingRuntime, failingKeeper],
@@ -609,7 +614,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
       nowSec: now,
     })
     const restGroup = groups.find((g) => g.keepers.some((k) => k.name === 'resting-keeper'))!
-    expect(restGroup.activeCount).toBe(0)
+    expect(restGroup.activeCount).toBe(1)
     expect(restGroup.restingCount).toBe(1)
     expect(restGroup.okTurnsInWindow).toBe(1)
     expect(restGroup.restedTurnsInWindow).toBe(3)
@@ -623,6 +628,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
       health: 'failing',
       failing_since: now - 180,
       turn_failure_streak: { count: 3, since: now - 180 },
+      attention: { state: 'blocked', summary: 'Runtime attempts exhausted' },
       runtime_blocker_summary: 'Runtime attempts exhausted',
       operator_disposition: 'retry_later',
     })
@@ -634,6 +640,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
       name: 'failing-keeper',
       health: 'failing',
       failing_since: now - 180,
+      attention: { state: 'blocked', summary: 'Runtime attempts exhausted' },
       runtime_blocker_summary: 'Runtime attempts exhausted',
     })
     const [plain] = buildAttentionQueue({ approvals: [], asks: [], keepers: [noStreak] })
@@ -644,22 +651,17 @@ describe('Pulse Workspace — Model & Formatters', () => {
     const now = 1_780_000_000
     // The row the server sends right after a restart: the durable store kept
     // the count and not the start, and the latched reason is the count itself,
-    // so the blocker summary names it too. The row's age is the last failure,
-    // which is not how long the Keeper has been failing.
+    // so the blocker summary names it too.
     const restored = makeKeeper({
       name: 'failing-keeper',
       health: 'failing',
       failing_since: null,
       turn_failure_streak: { count: 63, since: null },
+      attention: { state: 'retrying' },
       runtime_blocker_summary: 'Keeper turn failed 63 consecutive cycle(s); no execution receipt names the cause',
       last_failure: { cause: 'turn', at_unix: now - 420 },
     })
     expect(failingStreakLabel(restored)).toBe('연속 실패 63회 (시작 시각 모름)')
-    const [row] = buildAttentionQueue({ approvals: [], asks: [], keepers: [restored] })
-    expect(row?.detail).toBe(
-      '연속 실패 63회 (시작 시각 모름) · Keeper turn failed 63 consecutive cycle(s); no execution receipt names the cause',
-    )
-    expect(row?.sinceSec).toBe(now - 420)
 
     // A heartbeat failure gives the row a start. It is not the streak's.
     const restoredWithHeartbeatFailure = makeKeeper({
@@ -934,8 +936,8 @@ describe('PulseWorkspace DOM Integration', () => {
       if (url.includes('/api/v1/gate/keepers')) {
         return json({
           keepers: [
-            { name: 'code-reviewer-sister', status: 'running', phase: 'idle', health: 'healthy', paused: false, keepalive_running: true, runtime_id: 'claude-code', context_ratio: 0.35 },
-            { name: 'e-masc-the-leader', status: 'running', phase: 'idle', health: 'failing', paused: false, keepalive_running: true, runtime_id: 'codex', context_ratio: 0.78, runtime_blocker_summary: 'rate limited' },
+            { name: 'code-reviewer-sister', status: 'running', phase: 'idle', health: 'healthy', attention: { state: 'clear' }, paused: false, keepalive_running: true, runtime_id: 'claude-code', context_ratio: 0.35 },
+            { name: 'e-masc-the-leader', status: 'running', phase: 'idle', health: 'failing', attention: { state: 'retrying' }, paused: false, keepalive_running: true, runtime_id: 'codex', context_ratio: 0.78, runtime_blocker_summary: 'rate limited' },
           ],
         })
       }
@@ -1144,7 +1146,7 @@ describe('PulseWorkspace DOM Integration', () => {
       const fail = () => json({ error: 'source temporarily unavailable' }, 503)
       if (path.includes('/api/v1/gate/keepers')) {
         return unavailable !== 'none' ? fail() : json({
-          keepers: [{ name: `keeper-${revision}`, phase: 'idle', health: 'healthy' }],
+          keepers: [{ name: `keeper-${revision}`, phase: 'idle', health: 'healthy', attention: { state: 'clear' } }],
         })
       }
       if (path.includes('/api/v1/dashboard/board')) {
@@ -1325,6 +1327,7 @@ describe('PulseWorkspace DOM Integration', () => {
               paused: false,
               keepalive_running: true,
               runtime_id: 'claude-code',
+              attention: keeperHealth === 'failing' ? { state: 'blocked', summary: 'provider 429' } : { state: 'clear' },
               runtime_blocker_summary: keeperHealth === 'failing' ? 'provider 429' : null,
             },
           ],

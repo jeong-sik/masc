@@ -346,7 +346,7 @@ For a remote Dashboard, install it on the server. The music workspace is
 
 In the TUI, enter `/music open /path/to/song.gp5` or choose a project with
 `/music`. In an operator Dashboard, select the Music Studio Add-on under
-**Runtime → Add-ons**, choose **Music Studio 열기** and import the file.
+**Lanes → Add-ons**, choose **Music Studio 열기** and import the file.
 Studio reads GP3–GP8 scores, including GPX, and single-performance PPQ MIDI. The TUI's `/music midi PATH` opens the native MIDI editor, including
 its SMPTE and independent-pattern workflows.
 

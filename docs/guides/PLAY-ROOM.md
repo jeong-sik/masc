@@ -5,7 +5,7 @@ conversation per workspace. Each message names MSX or DOS, and both machines
 share the same history. Sending a room message never advances either machine
 and does not take the DOS controller.
 
-In Dashboard, open **Runtime → Add-ons → Machine 스트림** and choose **DOS** or
+In Dashboard, open **Lanes → Add-ons → Machine 스트림** and choose **DOS** or
 **MSX** as the output source. You can also select the existing DOS or
 MSX machine in the Add-ons list and choose **실시간 관전** from its controls.
 In the TUI, open **Runtime → Addons & Browser**, select the live DOS or MSX

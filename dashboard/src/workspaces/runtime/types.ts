@@ -388,14 +388,10 @@ export interface MultiAccountProviderAccount {
   readonly account_ref?: string
   readonly integration_id?: string
   readonly provider?: string
-  readonly display_name?: string
   readonly kind?: 'login' | 'key' | string
   readonly key?: string
   readonly removal?: string
   readonly replacement?: string
-  readonly status?: string
-  readonly verified?: boolean
-  readonly label?: string
 }
 
 export interface MultiAccountProviderAccountsResponse {

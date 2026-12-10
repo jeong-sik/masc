@@ -52,6 +52,13 @@ function verifiedBody(runtimeId: string) {
 const buttons = (root: ParentNode) => [...root.querySelectorAll<HTMLButtonElement>('button')]
 const buttonNamed = (root: ParentNode, label: string) => buttons(root).find((b) => b.textContent?.trim() === label)
 
+/** Opens a row's check and sends it with the model the row offers. */
+async function runCheck(root: HTMLElement): Promise<void> {
+  buttonNamed(root, '검증')!.click()
+  await vi.waitFor(() => expect(buttonNamed(root, '검증하기')?.disabled).toBe(false))
+  buttonNamed(root, '검증하기')!.click()
+}
+
 describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
@@ -140,11 +147,10 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')?.textContent)
         .toContain('내 제공자 계정 (1)')
     }, { timeout: 3000 })
-    expect(container.textContent).toContain('pa-codex-01')
-    expect(container.textContent).toContain('openai_codex')
+    expect(container.textContent).not.toContain('pa-codex-01')
 
     // Verify account sends exact 2-member { provider_account_id, model }
-    buttonNamed(container, '검증')!.click()
+    await runCheck(container)
     await flushUi(30)
 
     expect(postBodies[0]).toEqual({
@@ -188,7 +194,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       await vi.waitFor(() => expect(authSession.peek().kind).toBe('account_changed'))
       return
     }
-    await vi.waitFor(() => expect(container.textContent).toContain(newAccount.provider_account_id))
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(2))
     expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
     if (outcome === 'receipt lost') {
       expect(container.textContent).toContain('개인 API 키가 등록됐는지 확인하지 못했어요.')
@@ -333,8 +339,8 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       if (url.includes('/api/v1/auth/provider-accounts')) {
         return jsonResponse({
           provider_accounts: [
-            { provider_account_id: 'pa-login', integration_id: 'openai', kind: 'login', status: 'active' },
-            { provider_account_id: 'pa-key', integration_id: 'anthropic', kind: 'key', key: 'sk-***', status: 'active' },
+            { provider_account_id: 'pa-login', integration_id: 'openai', kind: 'login' },
+            { provider_account_id: 'pa-key', integration_id: 'anthropic', kind: 'key', key: 'sk-***' },
           ],
         })
       }
@@ -343,14 +349,14 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
 
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('pa-login')
-      expect(container.textContent).toContain('pa-key')
+      expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(2)
     })
-    const rowOf = (ref: string) => [...container.querySelectorAll('[data-testid="provider-account-row"]')]
-      .find((row) => row.textContent?.includes(ref))!
-    const labels = (ref: string) => buttons(rowOf(ref)).map((b) => b.textContent?.trim())
-    expect(labels('pa-login')).toEqual(['검증', 'Re-auth'])
-    expect(labels('pa-key')).toEqual(['검증', '제거'])
+    // The integrations were not read, so a row is named by its provider id.
+    const rowOf = (provider: string) => [...container.querySelectorAll('[data-testid="provider-account-row"]')]
+      .find((row) => row.textContent?.includes(provider))!
+    const labels = (provider: string) => buttons(rowOf(provider)).map((b) => b.textContent?.trim())
+    expect(labels('openai')).toEqual(['검증', 'Re-auth'])
+    expect(labels('anthropic')).toEqual(['검증', '제거'])
   })
 
   it('sends no check without a model: a provider that lists none asks for one, and a finished login is not checked', async () => {
@@ -381,9 +387,10 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     }) as typeof fetch
 
     render(html`<${ProviderAccountsTab} />`, { container })
-    await vi.waitFor(() => expect(container.textContent).toContain('pa-old'))
-    buttons(container).find((b) => b.textContent?.trim() === '검증')!.click()
-    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('검증할 모델명이 필요합니다'))
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1))
+    buttonNamed(container, '검증')!.click()
+    await vi.waitFor(() => expect(container.querySelector<HTMLInputElement>('input[aria-label="검증할 모델"]')?.value).toBe(''))
+    expect(buttonNamed(container, '검증하기')?.disabled).toBe(true)
 
     buttons(container).find((b) => b.textContent?.trim() === 'Re-auth')!.click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('complete'))
@@ -465,14 +472,10 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
         .toContain('내 제공자 계정 (1)')
     })
 
-    const clickVerify = () => {
-      const btn = buttonNamed(container, '검증')
-      expect(btn).toBeDefined()
-      btn!.click()
-    }
+    const clickVerify = () => runCheck(container)
 
     // 1. HTTP 200 with verification.status === "failed" -> error banner + error toast, NO green success
-    clickVerify()
+    await clickVerify()
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('The provider refused the API key of this account.')
     })
@@ -481,7 +484,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     expect(shellToasts.value.at(-1)?.message).toContain('The provider refused the API key of this account.')
 
     // 2. HTTP 200 with verification.status === "unavailable" -> error banner + error toast, NO green success
-    clickVerify()
+    await clickVerify()
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('The configured client reports no sign-in.')
     })
@@ -489,7 +492,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     expect(shellToasts.value.at(-1)?.tone).toBe('error')
 
     // 3. HTTP 200 with malformed payload -> fail-closed error banner + error toast, NO green success
-    clickVerify()
+    await clickVerify()
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('서버 검증 응답 형식을 읽지 못했습니다.')
     })
@@ -497,11 +500,11 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     expect(shellToasts.value.at(-1)?.tone).toBe('error')
 
     // 4. HTTP 200 with verification.status === "verified" + runtime -> clears error banner and emits green success toast
-    clickVerify()
+    await clickVerify()
     await vi.waitFor(() => {
       expect(shellToasts.value.at(-1)?.tone).toBe('success')
     })
-    expect(shellToasts.value.at(-1)?.message).toContain('pa-codex-01 (gpt-5-codex) 계정 검증 완료.')
+    expect(shellToasts.value.at(-1)?.message).not.toContain('pa-codex-01')
     expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 

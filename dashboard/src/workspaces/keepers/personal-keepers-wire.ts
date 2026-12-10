@@ -16,6 +16,7 @@ import { authSession } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
 import { err, type Result } from '../../lib/result'
+import { keyStateOf, knownCode, type KeyState } from '../provider-credentials/account-facts'
 import { isSignedInAccountMember } from './keeper-access'
 import {
   describeWireType,
@@ -75,19 +76,40 @@ export interface PersonalProviderAccount {
   readonly provider_account_id: string
   readonly kind: 'login' | 'key'
   readonly integration_id: string
-  readonly key: string | null
+  /** The key of a key account; null when the server names none. */
+  readonly key: KeyState | null
   readonly removal: string | null
   readonly replacement: string | null
 }
 
-export interface PersonalRuntimeOption {
+/** The codes lib/auth_preview.ml `model_unread_code` writes when it names no
+    model for a runtime: it could not read the runtime settings, or the
+    account's binding gives no model (lib/runtime/runtime_account_runtime.ml
+    `error_code`). */
+const MODEL_UNREAD_CODES = [
+  'configuration_unavailable',
+  'template_not_declared',
+  'model_not_bound',
+  'runtime_not_bound',
+  'key_missing',
+  'key_unreadable',
+  'not_materialized',
+] as const
+
+/** Why the server names no model for a runtime; a code this page does not
+    know, or none, stays `unrecognised`. */
+type ModelUnread = typeof MODEL_UNREAD_CODES[number] | 'unrecognised'
+
+interface PersonalRuntimeFacts {
   readonly runtime_id: string
   readonly provider_account_id: string
   readonly integration_id: string | null
-  readonly account_kind: 'login' | 'key' | null
-  readonly model: string | null
-  readonly unread: string | null
 }
+
+/** A runtime has the model the server names for it, or why it names none. */
+export type PersonalRuntimeOption =
+  | (PersonalRuntimeFacts & { readonly model: string })
+  | (PersonalRuntimeFacts & { readonly model: null; readonly unread: ModelUnread })
 
 export interface PersonalProviderAccountsData {
   readonly provider_accounts: readonly PersonalProviderAccount[]
@@ -415,6 +437,14 @@ export function decodePersonalKeepersList(raw: unknown): readonly PersonalKeeper
   return out
 }
 
+function keyOf(code: string | null): KeyState | null {
+  return code === null ? null : keyStateOf(code)
+}
+
+function modelUnreadOf(code: string | null): ModelUnread {
+  return code === null ? 'unrecognised' : knownCode(MODEL_UNREAD_CODES, code)
+}
+
 export function decodePersonalProviderAccounts(raw: unknown): PersonalProviderAccountsData {
   const ctx = `GET ${PERSONAL_PROVIDER_ACCOUNTS_PATH}`
   const rec = expectWireRecord(raw, ctx)
@@ -441,7 +471,7 @@ export function decodePersonalProviderAccounts(raw: unknown): PersonalProviderAc
       provider_account_id: providerAccountId,
       kind: kindRaw,
       integration_id: integrationId,
-      key: expectOptionalStringField(row, 'key', rowCtx),
+      key: keyOf(expectOptionalStringField(row, 'key', rowCtx)),
       removal: expectOptionalStringField(row, 'removal', rowCtx),
       replacement: expectOptionalStringField(row, 'replacement', rowCtx),
     }
@@ -457,20 +487,19 @@ export function decodePersonalProviderAccounts(raw: unknown): PersonalProviderAc
     const runtimeId = expectNonEmptyStringField(row, 'runtime_id', rowCtx)
     const providerAccountId = expectNonEmptyStringField(row, 'provider_account_id', rowCtx)
     const model = expectNullableStringField(row, 'model', rowCtx)
-    const unread = expectOptionalStringField(row, 'unread', rowCtx)
     if (seenRuntimes.has(runtimeId)) {
       throw new Error(`${ctx}: 중복된 runtime_id "${runtimeId}"가 응답에 포함되었습니다.`)
     }
     seenRuntimes.add(runtimeId)
     const linked = accountById.get(providerAccountId)
-    runtimes.push({
+    const facts: PersonalRuntimeFacts = {
       runtime_id: runtimeId,
       provider_account_id: providerAccountId,
       integration_id: linked?.integration_id ?? null,
-      account_kind: linked?.kind ?? null,
-      model,
-      unread,
-    })
+    }
+    runtimes.push(model === null
+      ? { ...facts, model, unread: modelUnreadOf(expectOptionalStringField(row, 'unread', rowCtx)) }
+      : { ...facts, model })
   }
 
   return { provider_accounts: providerAccounts, runtimes }

@@ -7,7 +7,7 @@ import type { KeeperGroupName } from '../../lib/keeper-group'
  */
 
 import type uPlot from 'uplot'
-import { formatMilliCandleObserved, isKeeperHealthFailing } from '../../api/keeper-diagnostics'
+import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import {
   observedAbsent,
   observedFailed,
@@ -135,9 +135,7 @@ export function isKeeperActive(keeper: PulseKeeperRow): boolean {
   const p = keeper.phase.toLowerCase()
   const s = keeper.status.toLowerCase()
   if (
-    h === 'failing'
-    || h === 'failed'
-    || h === 'offline'
+    h === 'offline'
     || p === 'stopped'
     || p === 'paused'
     || p === 'offline'
@@ -153,8 +151,10 @@ export function isKeeperActive(keeper: PulseKeeperRow): boolean {
     || s === 'active'
 }
 
+/** A Keeper a person has to look at. One whose next attempt clears its
+ *  fault is still active: the fault is its provider's, shown there. */
 export function isKeeperFailing(keeper: PulseKeeperRow): boolean {
-  return isKeeperHealthFailing(keeper)
+  return keeper.attention.state === 'blocked'
 }
 
 /**
@@ -595,20 +595,9 @@ export function buildAttentionQueue(params: {
   }
 
   for (const k of keepers) {
-    if (isKeeperFailing(k)) {
+    if (k.attention.state === 'blocked') {
       const streak = failingStreakLabel(k)
-      const failSummary = k.directory_issue
-        ?? k.runtime_blocker_summary
-        ?? (k.runtime_lane_failures && k.runtime_lane_failures.length > 0
-          ? (() => {
-              const first = k.runtime_lane_failures[0]!
-              const base = `${first.runtime_id ?? 'lane'}: ${first.summary}`
-              return k.runtime_lane_failures.length > 1
-                ? `${base} (+${k.runtime_lane_failures.length - 1} 폴백)`
-                : base
-            })()
-          : null)
-        ?? (k.last_failure ? `최근 실패: ${k.last_failure.cause}` : `상태: ${k.health}`)
+      const failSummary = k.attention.summary
       const actionableDisposition =
         k.operator_disposition && k.operator_disposition !== 'pass'
           ? k.operator_disposition

@@ -10,7 +10,6 @@
  * Any piece may be absent.
  */
 
-import { isKeeperHealthFailing } from '../../api/keeper-diagnostics'
 import type { Observed } from '../../core/resource-cache'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isKeeperPathResting, needsRosterAttention } from '../keepers/keepers-api'
@@ -32,9 +31,10 @@ export type LaneActorKind = 'keeper' | 'external_agent' | 'unlisted_keeper' | 'u
 
 export type ExternalAgentConnection = 'connected' | 'disconnected' | 'unknown'
 
-/** Closed sum distinguishing a hard/active fault blocking progress right now
- *  from a prior turn/attempt failure while the current turn is actively progressing. */
-export type LaneKeeperFaultState = 'none' | 'active_fault' | 'recovering_turn'
+/** A fault that waits on a person or stops the attempt in view
+ *  (`active_fault`), apart from one the Keeper's next attempt clears on its
+ *  own (`retrying`). The server's `attention` decides the second. */
+export type LaneKeeperFaultState = 'none' | 'active_fault' | 'retrying'
 
 export interface LaneAddonToolLink {
   readonly moduleId: string
@@ -533,30 +533,6 @@ const SPOTLIGHT_ORDER: Readonly<Record<SpotlightStatusKind, number>> = {
   working: 5,
 }
 
-// Closed allowlists mirroring OCaml wire encodings (`keeper_tool_surface_ops.ml:302-309`,
-// `keeper_execution_receipt.ml:49-58`, `keeper_status_bridge_blocker.ml:27-36`).
-// `Disp_unknown` ("unknown") and any unrecognized/future wire values fail closed to `active_fault`.
-const RECOVERABLE_KEEPER_FAILURE_CAUSES = new Set([
-  'turn',
-  'provider',
-  'operator_interrupt',
-])
-
-const RECOVERABLE_OPERATOR_DISPOSITIONS = new Set([
-  'pass',
-  'fail_open_next_runtime',
-  'retry_later',
-  'pass_next_model',
-  'user_cancelled',
-  'skipped',
-])
-
-const RECOVERABLE_RUNTIME_BLOCKER_CLASSES = new Set([
-  'turn_failures',
-  'provider_runtime_error',
-  'operator_interrupt',
-])
-
 export function collapseSingleLine(raw: string | null | undefined, maxLen = 140): string | null {
   if (typeof raw !== 'string') return null
   const normalized = raw.replace(/\s+/g, ' ').trim()
@@ -665,15 +641,6 @@ function extractActiveReach(roster: KeeperRosterItem): string | null {
   return openActivityReachLabel(lead.lead)
 }
 
-function extractBlockerText(roster: KeeperRosterItem): string | null {
-  return (
-    collapseSingleLine(roster.runtime_blocker_summary, 140)
-    ?? collapseSingleLine(roster.directory_issue, 140)
-    ?? collapseSingleLine(roster.active_turn?.preview?.last_failure, 140)
-    ?? collapseSingleLine(roster.last_failure?.cause, 140)
-  )
-}
-
 function extractActiveToolNames(roster: KeeperRosterItem | null): readonly string[] {
   const preview = roster?.active_turn?.preview
   if (!preview || preview.preparation !== null || preview.activity === 'failed' || preview.activity === 'preparing') {
@@ -760,23 +727,13 @@ function summarizeKeeperTurn(
     : preview != null
       ? turnDoing(preview)
       : { phrase: TURN_RUNNING_PHRASE, sinceUnix: null, tone: 'info' as const }
-  const hasPreviewPriorFailure =
-    running && preview !== null && typeof preview.last_failure === 'string' && preview.last_failure.trim() !== ''
-  const hasHealthFault = isKeeperHealthFailing(roster) || roster.failing_since != null || hasPreviewPriorFailure
   const hasCurrentTurnFault = running && (activeTurnDoing?.tone === 'bad' || preview?.activity === 'failed')
-  const hasHardStructuralBlocker =
-    Boolean(roster.directory_issue)
-    || roster.status.trim().toLowerCase() === 'error'
-    || (roster.last_failure !== null && !RECOVERABLE_KEEPER_FAILURE_CAUSES.has(roster.last_failure.cause))
-    || (roster.operator_disposition != null && !RECOVERABLE_OPERATOR_DISPOSITIONS.has(roster.operator_disposition))
-    || roster.operator_disposition_reason === 'runtime_exhausted'
-    || (roster.runtime_blocker_class != null && !RECOVERABLE_RUNTIME_BLOCKER_CLASSES.has(roster.runtime_blocker_class))
   const faultState: LaneKeeperFaultState =
-    !hasHealthFault && !hasCurrentTurnFault
-      ? 'none'
-      : running && preview !== null && !hasCurrentTurnFault && !hasHardStructuralBlocker
-        ? 'recovering_turn'
-        : 'active_fault'
+    roster.attention.state === 'blocked' || hasCurrentTurnFault
+      ? 'active_fault'
+      : roster.attention.state === 'retrying'
+        ? 'retrying'
+        : 'none'
   const failing = faultState === 'active_fault'
   const resting = isKeeperPathResting(roster) && !running
   const offline = isKeeperOffline(roster)
@@ -799,7 +756,13 @@ function summarizeKeeperTurn(
   const turnStartReasons = [...new Set(rawReasons.map(startReasonLabel))]
   const turnTaskId = active?.preview?.work_context?.task_id ?? null
   const turnTextTail = running ? collapseSingleLine(active.preview?.text_tail, 140) : null
-  const blockerText = faultState !== 'none' ? extractBlockerText(roster) : null
+  // Only a fault a person acts on, or the attempt in view, has a sentence
+  // here. A fault the next attempt clears is the provider's, said with it.
+  const blockerText = roster.attention.state === 'blocked'
+    ? collapseSingleLine(roster.attention.summary, 140)
+    : hasCurrentTurnFault
+      ? collapseSingleLine(preview?.last_failure, 140)
+      : null
 
   return {
     running,
@@ -943,7 +906,7 @@ function compareKeepersInLane(a: LaneKeeperNode, b: LaneKeeperNode): number {
   return (
     compareBoolDesc(a.running, b.running)
     || compareBoolDesc(a.failing, b.failing)
-    || compareBoolDesc(a.faultState === 'recovering_turn', b.faultState === 'recovering_turn')
+    || compareBoolDesc(a.faultState === 'retrying', b.faultState === 'retrying')
     || compareBoolDesc(a.needsOperatorStart, b.needsOperatorStart)
     || compareBoolDesc(a.awaitingVerificationCount > 0, b.awaitingVerificationCount > 0)
     || compareBoolDesc(a.queuedHoldingCount > 0, b.queuedHoldingCount > 0)
@@ -1090,15 +1053,12 @@ function compareLanes(a: WorkflowLaneCard, b: WorkflowLaneCard): number {
 }
 
 /**
- * The Keeper's blocker, or `직전 실패: …` while a turn recovers. Observability reads failures better than the
- * Lanes list does, so the list folds this text behind a detail button.
+ * The Keeper's blocker. A fault the next attempt clears has no sentence (`blockerText` is null), so a retrying
+ * Keeper folds nothing. Observability reads failures better than the Lanes list does, so the list folds this
+ * text behind a detail button.
  */
-export function keeperFaultText(k: {
-  readonly blockerText: string | null
-  readonly faultState: LaneKeeperFaultState
-}): string | null {
-  if (k.blockerText === null) return null
-  return k.faultState === 'recovering_turn' ? `직전 실패: ${k.blockerText}` : k.blockerText
+export function keeperFaultText(k: { readonly blockerText: string | null }): string | null {
+  return k.blockerText
 }
 
 /**
@@ -1127,7 +1087,7 @@ function buildSpotlightActor(
     statusKind = 'running'
     statusLabel = k.failing
       ? '실행 중 · 오류'
-      : k.faultState === 'recovering_turn'
+      : k.faultState === 'retrying'
         ? '실행 중 · 재시도'
         : '실행 중'
     tone = k.failing ? 'bad' : 'info'
@@ -1514,7 +1474,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
   for (const keeper of rosterByName.values()) {
     const waiting = waitingByKeeper.get(keeper.name)
     const hasQueue = (waiting?.queuedHoldingCount ?? 0) > 0 || (waiting?.needsOperatorStart ?? false)
-    const needsAttention = needsRosterAttention(keeper) || keeper.failing_since != null
+    const needsAttention = needsRosterAttention(keeper)
     if ((keeper.active_turn !== null || hasQueue || needsAttention) && !participatingKeepers.has(keeper.name)) {
       participatingKeepers.add(keeper.name)
       ds.add(kKeeper(keeper.name))
@@ -1982,7 +1942,7 @@ export function buildWorkflowLanes(input: BuildWorkflowLanesInput): WorkflowLane
     (a, b) =>
       SPOTLIGHT_ORDER[a.statusKind] - SPOTLIGHT_ORDER[b.statusKind]
       || compareBoolDesc(a.faultState === 'active_fault', b.faultState === 'active_fault')
-      || compareBoolDesc(a.faultState === 'recovering_turn', b.faultState === 'recovering_turn')
+      || compareBoolDesc(a.faultState === 'retrying', b.faultState === 'retrying')
       || b.queuedHoldingCount - a.queuedHoldingCount
       || b.activeTaskCount - a.activeTaskCount
       || a.name.localeCompare(b.name),

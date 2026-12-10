@@ -2885,8 +2885,7 @@ function WorkflowsTabBoard(
           ${renderFoldedDetail({
             label: k.name,
             testId: `lane-keeper-fold-${k.name}`,
-            faultTestId:
-              k.faultState === 'recovering_turn' ? `lane-keeper-prior-fault-${k.name}` : `lane-keeper-fault-${k.name}`,
+            faultTestId: `lane-keeper-fault-${k.name}`,
             runtimeText: keeperRuntimeText(k),
             faultText: keeperFaultText(k),
             faultState: k.faultState,

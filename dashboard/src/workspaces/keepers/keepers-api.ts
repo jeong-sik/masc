@@ -34,8 +34,8 @@ import {
   contextSeverityTone,
   decodeKeeperLaneFailures,
   decodeKeeperPathRest,
+  decodeKeeperAttention,
   formatMilliCandleObserved,
-  isKeeperHealthFailing,
 } from '../../api/keeper-diagnostics'
 import { err, ok, type Result } from '../../lib/result'
 import { decodeTurnRecordLookup, decodeTurnRecordsResponse, type TurnRecordEntry, type TurnRecordsResponse } from '../../api/dashboard-turn-records'
@@ -488,6 +488,7 @@ export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
       context_provenance: contextProvenance,
       estimated_context_ratio: asNum(raw.estimated_context_ratio),
       context_unavailable_reason: asStr(raw.context_metrics_unavailable_reason),
+      attention: issue !== null ? { state: 'blocked', summary: issue } : decodeKeeperAttention(raw.attention),
       runtime_blocker_summary: asStr(raw.runtime_blocker_summary),
       runtime_blocker_signature: asStr(raw.runtime_blocker_signature),
       runtime_blocker_class: asStr(raw.runtime_blocker_class),
@@ -513,7 +514,7 @@ export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
 }
 
 export function needsRosterAttention(k: KeeperRosterItem): boolean {
-  return isKeeperHealthFailing(k)
+  return k.attention.state === 'blocked'
 }
 
 export function filterAndSortRoster(

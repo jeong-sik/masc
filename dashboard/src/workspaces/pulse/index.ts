@@ -738,8 +738,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                   const active = isKeeperActive(k)
                                   const failing = isKeeperFailing(k)
                                   const resting = !failing && isKeeperPathResting(k)
-                                  const tileSub = failing
-                                    ? `⚠ ${k.runtime_blocker_summary ?? k.last_failure?.cause ?? k.directory_issue ?? k.health}`
+                                  const tileSub = k.attention.state === 'blocked'
+                                    ? `⚠ ${k.attention.summary}`
                                     : resting
                                       ? `⏸ 휴식${k.runtime_path_rest?.runtime_id ? ` · ${k.runtime_path_rest.runtime_id}` : ''}`
                                       : k.paused

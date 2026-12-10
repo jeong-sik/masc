@@ -138,19 +138,37 @@ export function contextSeverityTone(pct: number | null): ContextSeverityTone {
   return 'ok'
 }
 
-export function isKeeperHealthFailing(k: {
-  readonly directory_issue?: string | null
-  readonly runtime_blocker_summary?: string | null
-  readonly health: string
-  readonly status?: string | null
-}): boolean {
-  if (k.directory_issue || k.runtime_blocker_summary) return true
-  const h = k.health.toLowerCase()
-  const s = (k.status ?? '').toLowerCase()
-  return h === 'failing'
-    || h === 'failed'
-    || h === 'degraded'
-    || h === 'error'
-    || h === 'crashed'
-    || s === 'error'
+/** What every Keeper surface says about a Keeper's fault. The server decides
+ *  it once on the Keeper row (`attention`), so no surface decides it again
+ *  from health, the blocker sentence, the failure cause or the disposition.
+ *
+ *  `retrying`: the fault ended one attempt and the Keeper's next wake tries
+ *  again on its own. Its cause belongs to the provider path the attempt ran
+ *  on, shown where that path is shown, so a Keeper surface says only this.
+ *  `blocked`: the fault stays until a person acts; `summary` says what. */
+export type KeeperAttention =
+  | { readonly state: 'clear' }
+  | { readonly state: 'retrying' }
+  | { readonly state: 'blocked'; readonly summary: string }
+
+export const KEEPER_RETRYING_LABEL = '재시도 중'
+const KEEPER_ATTENTION_UNREADABLE = '이 Keeper 의 상태를 읽지 못했어요'
+
+/** A row whose `attention` this dashboard cannot read is shown as blocked:
+ *  a fault nobody can name is the one a person has to look at. */
+export function decodeKeeperAttention(raw: unknown): KeeperAttention {
+  if (isRecord(raw)) {
+    switch (raw.state) {
+      case 'clear':
+        return { state: 'clear' }
+      case 'retrying':
+        return { state: 'retrying' }
+      case 'blocked':
+        if (typeof raw.summary === 'string' && raw.summary.trim() !== '') {
+          return { state: 'blocked', summary: raw.summary }
+        }
+        break
+    }
+  }
+  return { state: 'blocked', summary: KEEPER_ATTENTION_UNREADABLE }
 }

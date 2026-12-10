@@ -6,6 +6,7 @@ import type { DashboardShellGroup } from '../../types/dashboard-execution'
 import type { KeeperGroupName } from '../../lib/keeper-group'
 import type { Observed } from '../../core/resource-cache'
 import type uPlot from 'uplot'
+import type { KeeperAttention } from '../../api/keeper-diagnostics'
 
 export interface PulseTurnSlot {
   readonly starts_at: number
@@ -64,6 +65,8 @@ export interface PulseKeeperRow {
   readonly estimated_context_ratio?: number | null
   readonly context_unavailable_reason: string | null
   readonly next_action: string | null
+  /** The one fault verdict every Keeper surface shows. */
+  readonly attention: KeeperAttention
   readonly runtime_blocker_summary: string | null
   readonly runtime_blocker_signature?: string | null
   readonly runtime_blocker_class?: string | null

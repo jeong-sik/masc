@@ -52,6 +52,7 @@ import {
   shutdownKeeperAction,
   updateKeeperActivationModeAction,
 } from './keepers-api'
+import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
 import {
   KEEPER_ENTITY_TAB_LABELS,
   KEEPER_ENTITY_TABS,
@@ -220,8 +221,12 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const isPaused = keeper.paused || keeper.phase.trim().toLowerCase() === 'paused'
   const resting = isKeeperPathResting(keeper)
   const idleHealth = keeper.health === 'idle'
-  const showHealth = !idleHealth || keeper.active_turn === null || failing || resting || keeper.paused
-  const healthLabel = idleHealth && failing ? '점검 필요' : keeper.health
+  // A fault the next attempt clears says one word; its cause is the
+  // provider's, shown with the provider. Only a fault that waits on a person
+  // is red here.
+  const retrying = keeper.attention.state === 'retrying'
+  const showHealth = !idleHealth || keeper.active_turn === null || failing || retrying || resting || keeper.paused
+  const healthLabel = failing ? '막힘' : retrying ? KEEPER_RETRYING_LABEL : keeper.health
   // The turn in the Chat progress line's words. The server's own sentence stays behind the pill.
   const turnPreview = keeper.active_turn?.preview ?? null
   const turnIsDoing = turnPreview ? turnDoing(turnPreview) : null
@@ -366,7 +371,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 </span>
               `}
               ${showHealth && html`
-                <span className="kp-pill" data-tone=${failing ? 'bad' : resting || keeper.paused ? 'warn' : 'ok'}>
+                <span className="kp-pill" data-tone=${failing ? 'bad' : retrying ? 'info' : resting || keeper.paused ? 'warn' : 'ok'}>
                   ${failing ? `⚠ ${healthLabel}` : resting ? '⏸ 휴식 중' : keeper.paused ? 'Paused' : healthLabel}
                 </span>
               `}

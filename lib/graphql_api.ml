@@ -82,6 +82,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "publishedArtifactChecks", Masc_domain.CanAdmin)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
+  ; ("Query", "setupInventory", Masc_domain.CanAdmin)
   ; ("Query", "tasks", Masc_domain.CanReadState)
   ; ("Query", "repositoryPulls", Masc_domain.CanReadState)
   ; ("Query", "patchbay", Masc_domain.CanReadState)
@@ -9349,6 +9350,180 @@ let harness_calibration_stats_typ =
             c.hcs_unreadable_record_count)
       ]
 
+(* The runtime setup inventory the TUI Setup screen offers: the integrations a
+   runtime can be connected to and the account each official client is signed
+   in to. Both come from the typed rows the HTTP projection is built from, so
+   the two cannot disagree on a row. *)
+let setup_support_name = function
+  | Runtime_wizard_inventory.Existing_binding -> "EXISTING_BINDING"
+  | Runtime_wizard_inventory.New_connection -> "NEW_CONNECTION"
+  | Runtime_wizard_inventory.Unsupported -> "UNSUPPORTED"
+
+let setup_support_typ =
+  Schema.enum "SetupSupport"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (setup_support_name v) ~value:v)
+         Runtime_wizard_inventory.
+           [ Existing_binding; New_connection; Unsupported ])
+
+let setup_integration_origin_name = function
+  | Runtime_wizard_inventory.Runtime_config -> "RUNTIME_CONFIG"
+  | Runtime_wizard_inventory.Agent_core_catalog -> "AGENT_CORE_CATALOG"
+  | Runtime_wizard_inventory.Masc_integration -> "MASC_INTEGRATION"
+
+let setup_integration_origin_typ =
+  Schema.enum "SetupIntegrationOrigin"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (setup_integration_origin_name v) ~value:v)
+         Runtime_wizard_inventory.
+           [ Runtime_config; Agent_core_catalog; Masc_integration ])
+
+let setup_credential_kind_name = function
+  | Runtime_wizard_inventory.Credential_env -> "ENV"
+  | Runtime_wizard_inventory.Credential_file -> "FILE"
+  | Runtime_wizard_inventory.Credential_inline -> "INLINE"
+  | Runtime_wizard_inventory.Credential_none -> "NONE"
+
+let setup_credential_kind_typ =
+  Schema.enum "SetupCredentialKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (setup_credential_kind_name v) ~value:v)
+         Runtime_wizard_inventory.
+           [ Credential_env; Credential_file; Credential_inline;
+             Credential_none ])
+
+let setup_integration_typ =
+  Schema.obj "SetupIntegration"
+    ~fields:
+      [ Schema.field "id"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) -> r.id)
+      ; Schema.field "displayName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
+            r.display_name)
+      ; Schema.field "protocol"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
+            r.protocol)
+      ; Schema.field "origin"
+          ~typ:(Schema.non_null setup_integration_origin_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
+            r.origin)
+      ; Schema.field "setupSupport"
+          ~typ:(Schema.non_null setup_support_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
+            r.setup_support)
+      ; Schema.field "enabled"
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
+            r.enabled)
+      ; Schema.field "credentialKind"
+          ~typ:setup_credential_kind_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
+            r.credential_kind)
+      ; Schema.field "configuredRuntimeIds"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
+            r.configured_runtime_ids)
+      ]
+
+let setup_account_read_typ =
+  Schema.obj "SetupAccountRead"
+    ~fields:
+      [ Schema.field "email"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Runtime_account_email.account) ->
+            Runtime_account_email.to_string a.email)
+      ; Schema.field "plan"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Runtime_account_email.account) -> a.plan)
+      ]
+
+let setup_account_not_read_typ =
+  Schema.obj "SetupAccountNotRead"
+    ~fields:
+      [ Schema.field "cause"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime_account_email.missing) ->
+            Runtime_account_email.missing_to_wire m)
+      ]
+
+let setup_account_state_typ :
+    (ctx, [ `SetupAccountState ]) Schema.abstract_typ =
+  Schema.union "SetupAccountState"
+
+let setup_account_as_read =
+  Schema.add_type setup_account_state_typ setup_account_read_typ
+
+let setup_account_as_not_read =
+  Schema.add_type setup_account_state_typ setup_account_not_read_typ
+
+let setup_account_email_typ =
+  Schema.obj "SetupAccountEmail"
+    ~fields:
+      [ Schema.field "integrationId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (o : Runtime_account_email.account Runtime_account_email.observation) ->
+            o.integration_id)
+      ; Schema.field "account"
+          ~typ:(Schema.non_null setup_account_state_typ)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (o : Runtime_account_email.account Runtime_account_email.observation) ->
+            match o.email with
+            | Ok account -> setup_account_as_read account
+            | Error missing -> setup_account_as_not_read missing)
+      ]
+
+type setup_inventory_view = {
+  setup_default_runtime_id : string option;
+  setup_integrations : Runtime_wizard_inventory.integration list;
+  setup_account_emails :
+    Runtime_account_email.account Runtime_account_email.observation list;
+}
+
+let setup_inventory_typ =
+  Schema.obj "SetupInventory"
+    ~fields:
+      [ Schema.field "defaultRuntimeId"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : setup_inventory_view) ->
+            v.setup_default_runtime_id)
+      ; Schema.field "integrations"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null setup_integration_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : setup_inventory_view) -> v.setup_integrations)
+      ; Schema.field "accountEmails"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null setup_account_email_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : setup_inventory_view) -> v.setup_account_emails)
+      ]
+
 let harness_health_overview_typ =
   Schema.obj "HarnessHealthOverview"
     ~fields:
@@ -10342,6 +10517,34 @@ let schema : ctx Schema.schema =
                 (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                    (fun () ->
                      load_task_loop_result live.workspace_config window)))
+    ; Schema.io_field "setupInventory"
+        ~typ:(Schema.non_null setup_inventory_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"setupInventory" with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (* Reads runtime.toml and the clients' login files. *)
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  match Runtime_setup_batch.observe_inventory ~base_path with
+                  | Error _ -> Error "Runtime configuration is unavailable."
+                  | Ok (_revision, observation) -> (
+                      match Runtime_toml.parse_string observation.source_text with
+                      | Error _ -> Error "Runtime configuration needs correction."
+                      | Ok config ->
+                          Ok
+                            {
+                              setup_default_runtime_id =
+                                config.default_runtime_id;
+                              setup_integrations =
+                                Runtime_wizard_inventory.integrations
+                                  ~include_credential_references:false config;
+                              setup_account_emails =
+                                Runtime_account_email.observe_providers
+                                  ~read:Runtime_account_email.read_account
+                                  config.providers;
+                            })))
     ; Schema.io_field "harnessHealth"
         ~typ:(Schema.non_null harness_health_snapshot_typ)
         ~args:

@@ -3975,23 +3975,23 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
     (Yojson.Safe.Util.member "expected_assignment_revision" assign_body <> `Null);
   let inv_json =
     parse_json
-      {|{
-        "default_runtime_id": "primary",
+      {|{"data": {"setupInventory": {
+        "defaultRuntimeId": "primary",
         "integrations": [{
           "id": "vibe_acp",
-          "display_name": "Mistral Vibe",
+          "displayName": "Mistral Vibe",
           "protocol": "acp",
-          "origin": "configured",
-          "setup_support": "existing_binding",
+          "origin": "RUNTIME_CONFIG",
+          "setupSupport": "EXISTING_BINDING",
           "enabled": true,
-          "credential_kind": "none",
-          "configured_runtime_ids": ["vibe_acp.devstral-2"]
+          "credentialKind": "NONE",
+          "configuredRuntimeIds": ["vibe_acp.devstral-2"]
         }],
-        "account_emails": [
-          {"integration_id": "codex_a", "state": "read", "email": "a@example.com", "plan": ["promax"]},
-          {"integration_id": "claude_b", "state": "not_read", "cause": "environment_credential"}
+        "accountEmails": [
+          {"integrationId": "codex_a", "account": {"__typename": "SetupAccountRead", "email": "a@example.com", "plan": ["promax"]}},
+          {"integrationId": "claude_b", "account": {"__typename": "SetupAccountNotRead", "cause": "environment_credential"}}
         ]
-      }|}
+      }}}|}
   in
   let inv = expect_ok "setup_inventory" (Wire_runtime.decode_setup_inventory inv_json) in
   Alcotest.(check int) "1 setup integration" 1 (List.length inv.integrations);

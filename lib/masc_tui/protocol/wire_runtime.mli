@@ -22,7 +22,7 @@ val standalone_lanes_path : string
 val exact_lane_run_detail_path : run_id:string -> string
 val verification_runs_path : string
 val goal_verification_runs_path : string
-val setup_inventory_path : string
+val setup_inventory_read_path : string
 val setup_credential_path : string
 
 (** Whose account a setup login makes. A person's login makes their own

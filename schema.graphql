@@ -1944,6 +1944,7 @@ type Query {
   publishedArtifactChecks: ArtifactChecksResult!
   runtimeConfigRaw: RuntimeConfigRaw!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
+  setupInventory: SetupInventory!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!
   tasks: TasksResult!
@@ -2201,6 +2202,58 @@ union SetKeeperGroupResult = KeeperGroupNotFound | KeeperGroupValidationFailure 
 type SetKeeperGroupSuccess {
   keeperName: String!
   groupId: String
+}
+
+type SetupAccountEmail {
+  integrationId: String!
+  account: SetupAccountState!
+}
+
+type SetupAccountNotRead {
+  cause: String!
+}
+
+type SetupAccountRead {
+  email: String!
+  plan: [String!]!
+}
+
+union SetupAccountState = SetupAccountNotRead | SetupAccountRead
+
+enum SetupCredentialKind {
+  ENV
+  FILE
+  INLINE
+  NONE
+}
+
+type SetupIntegration {
+  id: String!
+  displayName: String!
+  protocol: String
+  origin: SetupIntegrationOrigin!
+  setupSupport: SetupSupport!
+  enabled: Boolean
+  credentialKind: SetupCredentialKind
+  configuredRuntimeIds: [String!]!
+}
+
+enum SetupIntegrationOrigin {
+  RUNTIME_CONFIG
+  AGENT_CORE_CATALOG
+  MASC_INTEGRATION
+}
+
+type SetupInventory {
+  defaultRuntimeId: String
+  integrations: [SetupIntegration!]!
+  accountEmails: [SetupAccountEmail!]!
+}
+
+enum SetupSupport {
+  EXISTING_BINDING
+  NEW_CONNECTION
+  UNSUPPORTED
 }
 
 type Task implements Node {

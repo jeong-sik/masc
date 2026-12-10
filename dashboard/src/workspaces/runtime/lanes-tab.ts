@@ -99,6 +99,7 @@ import { laneRunCompletionGap, persistenceStateLabel } from './lane-run-view'
 import { causeBadgeStyle } from './quota-rest-groups'
 import { holdsCallsBack, standingBadge } from './standing-view'
 import { runtimeAnswers, runtimeTargetOffer, targetChoiceLabel } from './runtime-target-offer'
+import { probeRefreshLabel, probeStatusView, probeTonePillStyle } from './probe-status-view'
 import { isImeComposing } from '../../lib/keyboard'
 
 type LanesMode = 'failover' | 'exact' | 'fusion'
@@ -182,6 +183,8 @@ function configCommitWarnings(receipt: CommittedRuntimeTomlConfig, kind: ConfigW
   }
   return warnings
 }
+
+type ProbeFilter = 'all' | 'active_lane' | 'outside_lane'
 
 interface ProbePartitionRow extends RuntimeProbeProviderRow {
   readonly scopeBand: 'active_lane' | 'outside_lane'
@@ -277,7 +280,7 @@ function statusPillStyle(status: string) {
   if (s === 'reachable' || s === 'succeeded' || s === 'completed' || s === 'approved' || s === 'committed') {
     return { background: 'var(--ok-soft)', border: '1px solid var(--ok-border)', color: 'var(--ok-fg)' }
   }
-  if (s === 'running' || s === 'skipped_cli' || s === 'skipped_native_auth' || s === 'warming_up') {
+  if (s === 'running' || s === 'warming_up') {
     return { background: 'var(--info-soft)', border: '1px solid var(--info-border)', color: 'var(--info-fg)' }
   }
   if (s === 'cancelled' || s === 'superseded' || s === 'deferred') {
@@ -293,7 +296,8 @@ export function LanesTab(props: WorkspaceViewProps) {
   const canAdminLocalConfig = !adminLocked
   const canLaunchFusion = canReadMember
   const [mode, setMode] = useState<LanesMode>(() => resolveInitialMode(props.entityTab))
-  const [probeFilter, setProbeFilter] = useState<'all' | 'active_lane' | 'outside_lane'>('all')
+  // null until the person picks a band; see `probeFilter` below.
+  const [pickedProbeFilter, setProbeFilter] = useState<ProbeFilter | null>(null)
   const [laneConfigOpen, setLaneConfigOpen] = useState(false)
   const [banner, setBanner] = useState<{ kind: 'err' | 'lane-source-error' | 'write-warning'; text: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -601,6 +605,11 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   const resolvedData = resolvedObs.kind === 'value' ? resolvedObs.data : null
   const probeData = probeObs.kind === 'value' ? probeObs.data : null
+  // The probe list opens on the runtimes the lanes use: those are the ones a
+  // Keeper calls, and the others are one click away. Which runtimes the lanes
+  // use comes from the runtime document; until it is read every row would
+  // fall outside, so the list opens on all of them.
+  const probeFilter: ProbeFilter = pickedProbeFilter ?? (resolvedData === null ? 'all' : 'active_lane')
 
   useEffect(() => {
     if (resolvedData) {
@@ -798,6 +807,17 @@ export function LanesTab(props: WorkspaceViewProps) {
       : (probeData?.probe?.providers ?? []).map((provider) => provider.runtime_id)
     return [...new Set(ids.filter(Boolean))]
   }, [resolvedData, probeData])
+
+  // The slot table answers "is a runtime held by its account's request
+  // limit". A runtime with no limit and no traffic has nothing to say there.
+  const limitedAdmission = useMemo(
+    () =>
+      (resolvedData?.provider_admission ?? []).filter(({ admission }) =>
+        admission.enforced_for_runtime
+        || (admission.snapshot !== null
+          && (admission.snapshot.active > 0 || admission.snapshot.queue_length > 0))),
+    [resolvedData],
+  )
 
   const routingTargets = useMemo(
     () => routingTargetCandidates(availableRuntimeIds, resolvedData?.lanes),
@@ -1354,22 +1374,21 @@ export function LanesTab(props: WorkspaceViewProps) {
               ${canReadMember && probeObs.kind === 'failed' ? `런타임 프로브 조회 실패: ${probeObs.error.message}` : ''}
             </div>
           `}
-          ${resolvedData?.provider_admission && resolvedData.provider_admission.length > 0 && html`
+          ${limitedAdmission.length > 0 && html`
             <section className="wka-card" aria-label="제공자 동시 요청 슬롯">
               <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                 <h2 style=${{ margin: 0 }}>제공자 동시 요청 슬롯</h2>
                 <button type="button" className="btn-ghost" onClick=${() => void loadResolved('manual')}>슬롯 새로 고침</button>
               </div>
               <p className="ap-muted">
-                이 서버 프로세스에서 제공자 종류, 엔드포인트, 자격 증명이 같은 런타임은 슬롯을 공유합니다.
-                ${resolvedObs.kind === 'value' && resolvedObs.stale ? '이전 조회 결과입니다.' : ''}
-                ${resolvedData.generated_at_iso && html` <time dateTime=${resolvedData.generated_at_iso}>${resolvedData.generated_at_iso}</time>`}
+                한도가 걸렸거나 요청이 오가는 런타임만 보여요. 제공자 종류, 엔드포인트, 자격 증명이 같은 런타임은 슬롯을 같이 써요.
+                ${resolvedObs.kind === 'value' && resolvedObs.stale ? ' 이전 조회 결과예요.' : ''}
               </p>
               <div style=${{ maxHeight: '16rem', overflow: 'auto' }}>
                 <table>
                   <thead><tr><th>런타임</th><th>설정 한도</th><th>사용</th><th>빈 슬롯</th><th>대기</th></tr></thead>
                   <tbody>
-                    ${resolvedData.provider_admission.map(({ runtime_id, admission }) => html`
+                    ${limitedAdmission.map(({ runtime_id, admission }) => html`
                       <tr key=${runtime_id}>
                         <td className="mono">${runtime_id}</td>
                         <td>${admission.enforced_for_runtime ? admission.declared_max ?? '미관측' : '미적용'}</td>
@@ -2024,14 +2043,16 @@ export function LanesTab(props: WorkspaceViewProps) {
                   전체 (${probePartition.all.length})
                 </button>
                 <button type="button" className=${`ap-viewbtn ${probeFilter === 'active_lane' ? 'on' : ''}`} onClick=${() => setProbeFilter('active_lane')}>
-                  활성 레인 (${probePartition.active.length})
+                  레인 안 (${probePartition.active.length})
                 </button>
                 <button type="button" className=${`ap-viewbtn ${probeFilter === 'outside_lane' ? 'on' : ''}`} onClick=${() => setProbeFilter('outside_lane')}>
-                  외부 레인 (${probePartition.outside.length})
+                  레인 밖 (${probePartition.outside.length})
                 </button>
               </div>
               <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                ${probeData ? `상태: ${probeData.refresh_state} · 캐시 ${probeData.cache_hit ? 'HIT' : 'MISS'}` : '대기 중'}
+                ${probeObs.kind === 'value'
+                  ? probeRefreshLabel(probeObs.data.refresh_state)
+                  : probeObs.kind === 'loading' && canReadMember ? '확인하는 중이에요' : null}
               </span>
             </div>
 
@@ -2123,7 +2144,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                           textAlign: 'center',
                         }}
                       >
-                        ${r.scopeBand === 'active_lane' ? 'ACTIVE' : 'OUTSIDE'}
+                        ${r.scopeBand === 'active_lane' ? '레인 안' : '레인 밖'}
                       </span>
                       <span className="mono" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', overflow: 'hidden', minWidth: 0 }}>
                         <span style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${r.runtime_id}</span>
@@ -2133,8 +2154,8 @@ export function LanesTab(props: WorkspaceViewProps) {
                         ${r.provider_display_name} · <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${r.model_id}</span>
                       </span>
                       <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', minWidth: 0, overflow: 'hidden' }}>
-                        <span className="mono" style=${{ ...statusPillStyle(r.status), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}>
-                          ${r.status}
+                        <span title=${r.status} style=${{ ...probeTonePillStyle(probeStatusView(r.status).tone), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}>
+                          ${probeStatusView(r.status).label}
                         </span>
                         ${liveness && html`
                           <span

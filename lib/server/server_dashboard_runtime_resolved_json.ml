@@ -442,6 +442,29 @@ let dispatchable_lanes ~keeper_names (snapshot : Runtime.dashboard_runtime_resol
   @ List.map (fun lane -> lane, From_assignment) implicit
 ;;
 
+(* The Exact lanes and the runtimes each walks (RFC quotas D12). A Librarian
+   or Verifier call moves a runtime's standing like a Keeper call does, so a
+   reader that knows only [lanes] would put an account only an Exact lane
+   uses in no lane. A registry that cannot be read is said, never shown as no
+   lanes. *)
+let exact_lanes_json : ((string * string list) list, string) result -> Yojson.Safe.t =
+  function
+  | Ok lanes ->
+    `Assoc
+      [ "state", `String "read"
+      ; ( "lanes"
+        , `List
+            (List.map
+               (fun (id, runtime_ids) ->
+                  `Assoc
+                    [ "id", `String id
+                    ; "runtime_ids", Json_util.json_string_list runtime_ids
+                    ])
+               lanes) )
+      ]
+  | Error reason -> `Assoc [ "state", `String "unavailable"; "reason", `String reason ]
+;;
+
 (* Provider-reported usage windows ([Runtime_provider_usage_window]), served
    only by the admin account read [GET /api/v1/runtime/accounts] (RFC
    operator-quota-under-accounts §4.2). Nothing here says whether a provider is
@@ -654,6 +677,16 @@ let build_projection ~purpose ~now ~generated_at_iso ~(config : Workspace.config
       ]
     | Standing_comparison -> []
   in
+  (* The Exact lanes' makeup is not a standing, and the registry reads as
+     unavailable while a replacement holds its fence: in the comparison it
+     would announce a standing change that did not happen. A config commit
+     re-reads this document through the [Runtime_config] event. *)
+  let exact_lane_fields =
+    match purpose with
+    | Read ->
+      [ "exact_lanes", exact_lanes_json (Server_standalone_lane_projection.lane_runtime_ids ()) ]
+    | Standing_comparison -> []
+  in
   `Assoc
     ([ "generated_at_iso", `String generated_at_iso
     ; "source", `String "/api/v1/runtime/resolved"
@@ -671,7 +704,7 @@ let build_projection ~purpose ~now ~generated_at_iso ~(config : Workspace.config
           ] )
     ; "lanes", `List (List.map lane_json (dispatchable_lanes ~keeper_names snapshot))
     ; "assignments", `List (List.map (assignment_json snapshot) keeper_names)
-    ] @ admission_fields)
+    ] @ exact_lane_fields @ admission_fields)
 ;;
 
 (* The admin account read (RFC operator-quota-under-accounts §4.2). The

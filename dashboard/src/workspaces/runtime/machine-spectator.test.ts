@@ -140,6 +140,25 @@ it.each(machineStreamSources)('draws successive $id frames from one request and 
   expect(stream.cancel).toHaveBeenCalledTimes(1)
 })
 
+it('says why the screen is unavailable when the server names a reason', async () => {
+  const machine = machineStreamSources[0]
+  const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(stream.response)
+  stubFetch(fetchMock)
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+
+  stream.push('unavailable', {})
+  await waitFor(() => expect(view.getByRole('status').textContent).toBe('현재 화면을 받아올 수 없습니다.'))
+  stream.push('unavailable', { detail: 'machine screen reference must be a png' })
+  await waitFor(() => expect(view.getByRole('status').textContent)
+    .toBe('현재 화면을 받아올 수 없습니다. machine screen reference must be a png'))
+  stream.push('unavailable', { detail: 42 })
+  await waitFor(() => expect(view.getByRole('status').textContent).toBe('현재 화면을 받아올 수 없습니다.'))
+  view.unmount()
+})
+
 it('closes the decoded bitmap when a frame cannot be drawn', async () => {
   const machine = machineStreamSources[0]
   const stream = machineStream()

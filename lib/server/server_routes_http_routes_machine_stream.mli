@@ -12,7 +12,12 @@
     view reads the PNG from [GET /api/v1/lane-addons/live/screen.png]
     (#49804). No attached worker or loaded machine yields
     [no_machine]. [unavailable] carries no frame and a further publication
-    can recover the stream. A retired workspace or bearer ends the stream.
+    can recover the stream. When a read refused, the [unavailable] that opens
+    the stretch carries the refusal's text as [detail], and the server logs it
+    once for that connection; later refusals in the same stretch send nothing.
+    The text is the same one the live route answers with in its 503 body. The
+    [unavailable] that ends a retired stream has no detail. A retired
+    workspace or bearer ends the stream.
     Reconnection starts with the latest sample. *)
 
 val add_routes :

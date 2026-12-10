@@ -260,6 +260,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 interface RelayCableAnswer {
   readonly wake?: 'NOW' | 'AT_TICK' | 'CARRY'
+  readonly whenFilter?: string
   readonly fromJackProduced?: boolean
   readonly lastSubjectKey?: string
   readonly lastFiredAt?: number
@@ -323,7 +324,7 @@ function relayPatch(
       from: fixtureEnd(FIXTURE_SOURCES, fromJack),
       to: fixtureEnd(FIXTURE_SINKS, toJack),
       wake: answer?.wake ?? 'NOW',
-      whenFilter: 'any',
+      whenFilter: answer?.whenFilter ?? 'any',
       excludeActor: false,
       gate: null,
       lastDigest: null,
@@ -2395,7 +2396,7 @@ describe('laneReachOf: a lane offers the patchbay the modules it draws', () => {
     const reach = laneReachOf(card)
     expect(reach.addonModules).toEqual([{ runId: 'rpa', installationId: 'priv-a' }])
     expect(patchTouchesLane({ cables: [], mounted: ['addon:rpa/priv-a'] }, reach)).toBe(true)
-    expect(patchTouchesLane({ cables: [{ fromJack: 'addon:rpa/priv-a.out.summary', toJack: 'group:ops.in.dispatch_one' }] }, reach)).toBe(true)
+    expect(patchTouchesLane({ cables: [{ fromJack: 'addon:rpa/priv-a.out.summary', toJack: 'group:ops.in.dispatch_one', whenFilter: 'any' }] }, reach)).toBe(true)
   })
 })
 
@@ -5841,6 +5842,61 @@ describe('WorkflowsTab DOM integration', () => {
     const goalLaneTitle = goalBand.closest('[data-testid="lane-workflow-card"]')?.querySelector('.ln-card-title')?.textContent?.trim()
     expect(goalLaneTitle === undefined || goalLaneTitle === '').toBe(false)
     expect(waking.querySelector('.ln-peer-jump')?.getAttribute('title')).toBe(`${goalLaneTitle} 카드로 이동`)
+  })
+
+  it('draws a cable that carries one Goal\'s signals on the lane of that Goal and on the lane it wakes, each with the way to the other', async () => {
+    stubSingleKeeperLaneServer({
+      // The Task of `k-solo` serves the Goal, so one lane holds the Goal and `k-solo`.
+      taskGoalId: () => 'g-1',
+      idleKeepers: [{ name: 'k-wired' }],
+      patches: [
+        relayPatch('goal-tasks', {
+          cables: [
+            // The Task store rings both; only the first is narrowed to Tasks of the Goal.
+            ['domain:tasks.out.task_submitted', 'keeper:k-wired.in.inbox', { whenFilter: 'goal:g-1' }],
+            ['domain:tasks.out.task_created', 'keeper:k-wired.in.inbox'],
+          ],
+        }),
+      ],
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const goalBand = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lane-cables-lane:goal:g-1"]')
+      expect(el?.getAttribute('data-count')).toBe('1')
+      return el!
+    })
+    const leaving = goalBand.querySelector('[data-testid="lane-cable-lane:goal:g-1-goal-tasks/c-0"]')
+    expect([leaving?.getAttribute('data-direction'), leaving?.getAttribute('data-effect')]).toEqual(['out', 'leaves'])
+    expect(leaving?.querySelector('.ln-cable-cond')?.textContent).toBe('목표 「출시」 신호만')
+    // The far end of the row on the Goal's card is the lane of the Keeper the cable ends at.
+    expect(leaving?.querySelector('.ln-peer-jump')?.getAttribute('title')).toBe('k-wired 작업 흐름 카드로 이동')
+
+    // The lane of `k-wired` stands by, so it is among every lane rather than the moving ones.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-lens-all"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(await waitFor(() => {
+        const btn = container.querySelector('[data-testid="lane-slim-expand-lane:keeper:k-wired"]') as HTMLButtonElement | null
+        expect(btn).not.toBeNull()
+        return btn!
+      }))
+    })
+    const narrowed = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lane-cable-lane:keeper:k-wired-goal-tasks/c-0"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect([narrowed.getAttribute('data-direction'), narrowed.getAttribute('data-effect')]).toEqual(['in', 'wakes'])
+    const goalLaneTitle = goalBand.closest('[data-testid="lane-workflow-card"]')?.querySelector('.ln-card-title')?.textContent?.trim()
+    expect(goalLaneTitle === undefined || goalLaneTitle === '').toBe(false)
+    expect(narrowed.querySelector('.ln-peer-jump')?.getAttribute('title')).toBe(`${goalLaneTitle} 카드로 이동`)
+    // The cable with no filter comes from the Task store alone, which no lane holds.
+    const open = container.querySelector('[data-testid="lane-cable-lane:keeper:k-wired-goal-tasks/c-1"]')
+    expect(open?.getAttribute('data-direction')).toBe('in')
+    expect(open?.querySelector('.ln-peer-jump')).toBeNull()
   })
 
   it('brings a lane only cables wire into view from the address, however late the patch list answers', async () => {

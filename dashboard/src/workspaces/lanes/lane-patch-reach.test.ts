@@ -5,6 +5,7 @@ import {
   lanesTouchedByPatch,
   patchTouchesLane,
   patchWiringOf,
+  type CableEnd,
   type LaneReach,
   type PatchReachFields,
   type ReachCable,
@@ -218,5 +219,96 @@ describe('a Goal at a cable end: the server names it, the patchbay parsers do no
     }
     expect(reach([fromEveryGoal], { goalIds: ['g-1'] })).toEqual([])
     expect(reach([fromEveryGoal], { keeperNames: ['qa'] })).toEqual([['in', null, { kind: 'keeper', name: 'qa' }]])
+  })
+})
+
+describe('a cable that carries one Goal\'s signals leaves the lane of that Goal', () => {
+  // As the list reads it: the Task store rings the cable, the filter lets only Tasks of g-1 through.
+  const submitted = (whenFilter: string): ReachCable => ({
+    ...cable('domain:tasks.out.task_submitted', 'keeper:lead.in.inbox'),
+    whenFilter,
+    ends: { source: { kind: 'outside' }, sink: { kind: 'keeper', name: 'lead' } },
+  })
+  const reach = (cables: readonly ReachCable[], over: Partial<LaneReach>) =>
+    cablesReachingLane([{ cables }], lane(over)).map((row) => [row.direction, row.peer, row.receiver])
+  const lead = { kind: 'keeper', name: 'lead' }
+  const g1 = { kind: 'goal', goalId: 'g-1' }
+
+  it('goes out of the lane that holds the Goal, and names the Goal as the far end of the lane it ends in', () => {
+    expect(reach([submitted('goal:g-1')], { goalIds: ['g-1'] })).toEqual([['out', lead, null]])
+    expect(reach([submitted('goal:g-1')], { keeperNames: ['lead'] })).toEqual([['in', g1, lead]])
+    // Among several Goals of one lane, the one the filter names is enough.
+    expect(reach([submitted('goal:g-1')], { goalIds: ['g-0', 'g-1', 'g-2'] })).toEqual([['out', lead, null]])
+    // Another Goal, and a Keeper or group named like the Goal, are other modules.
+    expect(reach([submitted('goal:g-1')], { goalIds: ['g-10', 'g'] })).toEqual([])
+    expect(reach([submitted('goal:g-1')], { keeperNames: ['g-1'], groups: ['g-1'] })).toEqual([])
+  })
+
+  it('reaches no Goal lane through a filter that names no one Goal', () => {
+    for (const whenFilter of ['any', '', 'goal:', 'has_ref:goal', 'verdict:approved', 'tool:goal:g-1', 'g-1', 'priority>3']) {
+      expect(reach([submitted(whenFilter)], { goalIds: ['g-1'] })).toEqual([])
+      expect(reach([submitted(whenFilter)], { keeperNames: ['lead'] })).toEqual([['in', null, lead]])
+      expect(patchTouchesLane({ cables: [submitted(whenFilter)] }, lane({ goalIds: ['g-1'] }))).toBe(false)
+    }
+  })
+
+  it('lets the two ends decide a cable that ends in the lane, whichever Goal it carries', () => {
+    const fromMaker: ReachCable = {
+      ...cable('keeper:maker.out.task_submitted', 'keeper:lead.in.inbox'),
+      whenFilter: 'goal:g-1',
+      ends: { source: { kind: 'keeper', name: 'maker' }, sink: { kind: 'keeper', name: 'lead' } },
+    }
+    const maker = { kind: 'keeper', name: 'maker' }
+    // The lane of the Goal that also holds the receiver: the cable still comes in from the Keeper of another lane.
+    expect(reach([fromMaker], { goalIds: ['g-1'], keeperNames: ['lead'] })).toEqual([['in', maker, lead]])
+    expect(reach([fromMaker], { keeperNames: ['lead'] })).toEqual([['in', maker, lead]])
+    expect(reach([fromMaker], { keeperNames: ['maker'] })).toEqual([['out', lead, null]])
+    // The lane of the Goal alone, and the one that also holds the source Keeper, list the cable once as leaving.
+    expect(reach([fromMaker], { goalIds: ['g-1'] })).toEqual([['out', lead, null]])
+    expect(reach([fromMaker], { goalIds: ['g-1'], keeperNames: ['maker'] })).toEqual([['out', lead, null]])
+    expect(reach([fromMaker], { goalIds: ['g-1'], keeperNames: ['maker', 'lead'] })).toEqual([['within', null, lead]])
+    // From the Task store into the lane that holds both the Goal and the receiver: a Goal of the lane is no far end.
+    expect(reach([submitted('goal:g-1')], { goalIds: ['g-1'], keeperNames: ['lead'] })).toEqual([['in', null, lead]])
+  })
+
+  it('names the Goal as the far end only when the source is no Keeper, group or Goal', () => {
+    const from = (source: CableEnd, fromJack: string): ReachCable => ({
+      ...cable(fromJack, 'keeper:lead.in.inbox'),
+      whenFilter: 'goal:g-1',
+      ends: { source, sink: { kind: 'keeper', name: 'lead' } },
+    })
+    const addon: CableEnd = { kind: 'addon', runId: 'run1', installationId: 'wkbl' }
+    const group: CableEnd = { kind: 'group', id: 'makers' }
+    expect(reach([from(addon, 'addon:run1/wkbl.out.action_completed:publish')], { keeperNames: ['lead'] })).toEqual([['in', g1, lead]])
+    expect(reach([from(group, 'group:makers.out.task_submitted')], { keeperNames: ['lead'] })).toEqual([['in', group, lead]])
+    expect(reach([from(group, 'group:makers.out.task_submitted')], { goalIds: ['g-1'] })).toEqual([['out', lead, null]])
+  })
+
+  it('reads no carried Goal off a cable plugged into a Goal\'s own jack, which rings for that Goal alone', () => {
+    const fromOtherGoal: ReachCable = {
+      ...cable('goal:g-2.out.completed', 'keeper:lead.in.inbox'),
+      whenFilter: 'goal:g-1',
+      ends: { source: { kind: 'goal', goalId: 'g-2' }, sink: { kind: 'keeper', name: 'lead' } },
+    }
+    // No signal of g-2 points at g-1, so the cable carries nothing of g-1 and stays off its card.
+    expect(reach([fromOtherGoal], { goalIds: ['g-1'] })).toEqual([])
+    expect(patchTouchesLane({ cables: [fromOtherGoal] }, lane({ goalIds: ['g-1'] }))).toBe(false)
+    expect(reach([fromOtherGoal], { goalIds: ['g-2'] })).toEqual([['out', lead, null]])
+    expect(reach([fromOtherGoal], { keeperNames: ['lead'] })).toEqual([['in', { kind: 'goal', goalId: 'g-2' }, lead]])
+  })
+
+  it('reads the filter of a cable the rack handed over, whose jacks name no Goal', () => {
+    const handedOver = { ...cable('domain:tasks.out.task_submitted', 'keeper:lead.in.inbox'), whenFilter: 'goal:g-1' }
+    expect(reach([handedOver], { goalIds: ['g-1'] })).toEqual([['out', lead, null]])
+    expect(reach([handedOver], { keeperNames: ['lead'] })).toEqual([['in', g1, lead]])
+  })
+
+  it('makes the patch touch the lane of the Goal, and wires no one new', () => {
+    const patch = { cables: [submitted('goal:g-1')] }
+    expect(patchTouchesLane(patch, lane({ goalIds: ['g-1'] }))).toBe(true)
+    expect(patchTouchesLane(patch, lane({ goalIds: ['g-2'] }))).toBe(false)
+    const lanes = [lane({ laneId: 'lane:goal:g-1', goalIds: ['g-1'] }), lane({ laneId: 'lane:goal:g-2', goalIds: ['g-2'] }), lane({ laneId: 'lane:keeper:lead', keeperNames: ['lead'] })]
+    expect(lanesTouchedByPatch(patch, lanes).map((l) => l.laneId)).toEqual(['lane:goal:g-1', 'lane:keeper:lead'])
+    expect(patchWiringOf([{ enabled: true, ...patch }])).toEqual({ keepers: new Set(['lead']), groups: new Set() })
   })
 })

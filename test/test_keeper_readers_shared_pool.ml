@@ -1014,6 +1014,7 @@ let with_mcp_workspace publication use =
             Masc_test_deps.declare_fixture_keeper
               ~base_path:workspace
               ~sandbox_profile:(Some (Masc_test_deps.fixture_sandbox_profile ()))
+              ~sandbox_image:"base"
               name;
             let meta = keeper_meta name in
             (match Masc.Keeper_meta_store.replace_snapshot config meta with

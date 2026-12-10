@@ -3103,6 +3103,9 @@ describe('WorkflowsTab DOM integration', () => {
       expect(goalCard()).not.toBeNull()
       expect(viewProvenance.peek()).toBe('SYNCED')
     })
+    // The press keeps its label up for its minimum time; a test that ends first leaves that
+    // timer to set state after the file's window is gone.
+    await refreshSettled()
   })
 
   it('reports a source it never read as unread, with nothing to keep', async () => {

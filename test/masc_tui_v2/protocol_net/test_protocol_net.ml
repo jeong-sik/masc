@@ -6738,25 +6738,7 @@ let test_wave2_live_wire_codecs () =
   in
   Alcotest.(check bool) "turn_transcript found" true tt.found;
 
-  (* 5. Per-keeper tool stats, tool calls, tool result + unfold_json_strings *)
-  let ts_json =
-    parse_json
-      {|{
-        "keeper": "alpha",
-        "window_hours": 24,
-        "total_entries": 18,
-        "tools": [
-          { "name": "masc_board_post", "call_count": 10, "success_count": 9, "failure_count": 1,
-            "avg_duration_ms": 42, "p95_duration_ms": 110, "max_duration_ms": 200, "last_used_at": "2026-11-23T05:00:00Z" }
-        ],
-        "timeline": [{ "hour": "05:00", "call_count": 6, "error_count": 1 }]
-      }|}
-  in
-  let ts =
-    expect_ok "decode_keeper_tool_stats"
-      (Wire_keeper_context.decode_keeper_tool_stats ts_json)
-  in
-  Alcotest.(check int) "keeper tool stats 18 entries" 18 ts.total_entries;
+  (* 5. Per-keeper tool calls, tool result + unfold_json_strings *)
 
   let tc_json =
     parse_json
@@ -9014,6 +8996,88 @@ let test_board_attention_status_wire () =
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "an answer with errors and no data must fail to decode"
 
+let test_keeper_tool_stats_wire () =
+  let path = Wire_keeper_context.keeper_tool_stats_path ~keeper:" alpha " ~window_hours:500 () in
+  Alcotest.(check bool) "the read is a GET of /graphql" true
+    (String.starts_with ~prefix:"/graphql?query=" path);
+  Alcotest.(check bool) "the trimmed keeper name and the clamped window travel as variables" true
+    (String.ends_with
+       ~suffix:
+         ("&variables="
+          ^ Wire_common.percent_encode {|{"keeper":"alpha","windowHours":168}|})
+       path);
+  Alcotest.(check bool) "the window defaults to a day" true
+    (String.ends_with
+       ~suffix:
+         ("&variables="
+          ^ Wire_common.percent_encode {|{"keeper":"alpha","windowHours":24}|})
+       (Wire_keeper_context.keeper_tool_stats_path ~keeper:"alpha" ()));
+  let stats =
+    expect_ok "decode_keeper_tool_stats"
+      (Wire_keeper_context.decode_keeper_tool_stats
+         (parse_json
+            {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":24,"totalEntries":18,"health":"fresh","staleReason":null,
+               "tools":[{"name":"masc_board_post","callCount":10,"successCount":9,"failureCount":1,"avgDurationMs":42,"p95DurationMs":110,"maxDurationMs":200,"lastUsedAt":"2026-11-23T05:00:00Z"}],
+               "timeline":[{"hour":"2026-11-23T05:00:00Z","callCount":6,"errorCount":1}]}}}|}))
+  in
+  let expected : Wire_keeper_context.keeper_tool_stats =
+    { keeper = "alpha"
+    ; window_hours = 24
+    ; total_entries = 18
+    ; health = Some "fresh"
+    ; stale_reason = None
+    ; tools =
+        [ { name = "masc_board_post"
+          ; call_count = 10
+          ; success_count = 9
+          ; failure_count = 1
+          ; avg_duration_ms = 42
+          ; p95_duration_ms = 110
+          ; max_duration_ms = 200
+          ; last_used_at = "2026-11-23T05:00:00Z"
+          } ]
+    ; timeline = [ { hour = "2026-11-23T05:00:00Z"; call_count = 6; error_count = 1 } ]
+    }
+  in
+  Alcotest.(check bool) "the statistics decode as the server answers them" true
+    (stats = expected);
+  (match
+     Wire_keeper_context.decode_keeper_tool_stats
+       (parse_json
+          {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":0,"health":"coverage_gap","staleReason":"store behind",
+             "tools":[],"timeline":[]}}}|})
+   with
+   | Ok { health = Some "coverage_gap"; stale_reason = Some "store behind"; tools = []; _ } -> ()
+   | Ok _ | Error _ -> Alcotest.fail "a stale source decodes with its reason");
+  (match
+     Wire_keeper_context.decode_keeper_tool_stats
+       (parse_json
+          {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":-1,"health":"fresh","staleReason":null,"tools":[],"timeline":[]}}}|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a negative total must not decode");
+  (match
+     Wire_keeper_context.decode_keeper_tool_stats
+       (parse_json
+          {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":1,"health":"fresh","staleReason":null,
+             "tools":[{"name":" ","callCount":1,"successCount":1,"failureCount":0,"avgDurationMs":1,"p95DurationMs":1,"maxDurationMs":1,"lastUsedAt":""}],"timeline":[]}}}|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a blank tool name must not decode");
+  (match
+     Wire_keeper_context.decode_keeper_tool_stats
+       (parse_json
+          {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":1,"health":"fresh","staleReason":null,"tools":[]}}}|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a missing timeline must not read as an empty one");
+  match
+    Wire_keeper_context.decode_keeper_tool_stats
+      (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
+  with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "an answer with errors and no data must fail to decode"
+
 let test_keeper_waiting_inventory_wire () =
   let path = Wire_runtime.keeper_waiting_inventory_path ~keeper:" alpha 1 " in
   Alcotest.(check bool) "the read is a GET of /graphql" true
@@ -11049,6 +11113,8 @@ let () =
             test_board_attention_status_wire;
           Alcotest.test_case "Keeper waiting inventory wire" `Quick
             test_keeper_waiting_inventory_wire;
+          Alcotest.test_case "Keeper tool stats wire" `Quick
+            test_keeper_tool_stats_wire;
           Alcotest.test_case "Feature Wave 4 Layer 3: Skills Editor/CRUD, Async Requests, Prompts, Presets & Runtime Params" `Quick
             test_wave4_layer3_wire_codecs;
           Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Add-ons & Browser Operator" `Quick

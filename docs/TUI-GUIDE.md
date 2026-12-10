@@ -462,7 +462,7 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
      captured turns). Also
      summarized in `Ctrl+T` → **Context** drawer (`Enter` dives straight into full
      view). Keeper lifecycle & context actions are available via `/ctl`.
-   - **Tools** (`Trace_tool_calls`): per-Keeper `/tool-stats` summary, `/tool-calls` table,
+   - **Tools** (`Trace_tool_calls`): per-Keeper tool statistics summary (`Query.keeperToolStats`), `/tool-calls` table,
      unfolded `Json_tree` payload viewer, and lazy `Enter` `/tool-result` fetch.
    - **Logs** (`Trace_metrics_logs`): remote-safe HTTP telemetry & sandbox stdout/stderr viewer (`v`
      toggles `/api/v1/keepers/:name/metrics` vs

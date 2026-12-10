@@ -29,7 +29,7 @@ let shell_surface_cache_ttl_s = 60.0
 
 (** Keeper freshness SLO — 5 minutes. Data older than this is
     reported as stale in keeper tool-stats and tool-calls. *)
-let freshness_slo_s = 300.0
+let freshness_slo_s = Dashboard_tool_source_freshness.tool_call_freshness_slo_s
 
 (** Config cache TTL — 30 seconds. Feature flags and provider rollups
     that change infrequently. *)

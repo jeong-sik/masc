@@ -910,6 +910,33 @@ type KeeperToolApproval implements Node {
   timeoutSec: Float!
 }
 
+type KeeperToolHourlyBucket {
+  hour: String!
+  callCount: Int!
+  errorCount: Int!
+}
+
+type KeeperToolStat {
+  name: String!
+  callCount: Int!
+  successCount: Int!
+  failureCount: Int!
+  avgDurationMs: Int!
+  p95DurationMs: Int!
+  maxDurationMs: Int!
+  lastUsedAt: String!
+}
+
+type KeeperToolStats {
+  keeper: String!
+  windowHours: Int!
+  totalEntries: Int!
+  health: String!
+  staleReason: String
+  tools: [KeeperToolStat!]!
+  timeline: [KeeperToolHourlyBucket!]!
+}
+
 type KeeperWaitingInventory {
   keeperCount: Int!
   waitingKeeperCount: Int!
@@ -1492,6 +1519,7 @@ type Query {
   gateConnectorNames(connector: String!, scope: GateConnectorNameScope!): GateConnectorNames!
   keeperBoardAttention(keeper: String!): KeeperBoardAttention!
   keeperWaitingInventory(keeper: String!): KeeperWaitingInventory!
+  keeperToolStats(keeper: String!, windowHours: Int): KeeperToolStats!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!

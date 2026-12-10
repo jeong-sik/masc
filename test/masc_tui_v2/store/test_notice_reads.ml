@@ -805,7 +805,6 @@ let is_harness_health = function Cmd.Get_harness_health -> true | _ -> false
 let is_mcp_clients = function Cmd.Get_mcp_clients -> true | _ -> false
 let is_setup_inventory = function Cmd.Get_setup_inventory -> true | _ -> false
 let is_lanes_inventory = function Cmd.Get_lanes_inventory -> true | _ -> false
-let is_standalone_lanes = function Cmd.Get_standalone_lanes -> true | _ -> false
 let is_repositories = function Cmd.Get_repositories -> true | _ -> false
 let is_repository_pulls = function Cmd.Get_repository_pulls -> true | _ -> false
 let is_repository_detail = function
@@ -1042,9 +1041,6 @@ let empty_lane_inventory : Wire_runtime.lane_inventory_snapshot =
     issues = [];
   }
 
-let empty_standalone_lanes : Wire_runtime.standalone_lanes_snapshot =
-  { generated_at = ""; observed_at_unix = 0.0; lanes = [] }
-
 let on_failover_lanes (m : Model.t) =
   let m = with_runtime_tab Nav.Runtime_failover_lanes m in
   {
@@ -1053,21 +1049,16 @@ let on_failover_lanes (m : Model.t) =
       {
         m.runtime with
         lanes_inventory = fresh empty_lane_inventory;
-        standalone_lanes = fresh empty_standalone_lanes;
       };
   }
 
-let test_lanes_notice_rereads_the_inventory_only () =
+let test_lanes_notice_rereads_the_inventory () =
   let m = on_failover_lanes (on_workspace Nav.Runtime) in
   let next, cmds = notice `Lanes m in
   Alcotest.(check int) "the Failover lanes tab reads the inventory once" 1
     (get_count is_lanes_inventory cmds);
-  Alcotest.(check int) "the standalone lanes are not read" 0
-    (get_count is_standalone_lanes cmds);
   Alcotest.(check bool) "the inventory is stale" true
-    (Observed.is_stale next.runtime.lanes_inventory);
-  Alcotest.(check bool) "the standalone lanes stay fresh" false
-    (Observed.is_stale next.runtime.standalone_lanes)
+    (Observed.is_stale next.runtime.lanes_inventory)
 
 (* The view plan asks neither a server that answered 404 nor one that refused
    the session, and the notice sends its read under the same condition. *)
@@ -1426,8 +1417,8 @@ let () =
             test_account_emails_notice_reads_where_they_are_drawn;
           Alcotest.test_case "account emails elsewhere only mark stale" `Quick
             test_account_emails_notice_elsewhere_only_marks_stale;
-          Alcotest.test_case "lanes re-read the inventory and not the standalone lanes" `Quick
-            test_lanes_notice_rereads_the_inventory_only;
+          Alcotest.test_case "lanes re-read the inventory" `Quick
+            test_lanes_notice_rereads_the_inventory;
           Alcotest.test_case "lanes ask no server that answered 404 or refused" `Quick
             test_lanes_notice_asks_no_server_that_answered_no;
           Alcotest.test_case "lanes on another tab wait for the tab" `Quick

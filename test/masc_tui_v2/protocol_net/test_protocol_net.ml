@@ -10043,17 +10043,6 @@ let test_wave4_layer4_wire_codecs () =
   in
   Alcotest.(check int) "lanes inventory rows" 1 (List.length inv.rows);
   Alcotest.(check string) "lanes inventory dir" ".masc/lanes" inv.directory;
-  let sl =
-    expect_ok "decode_standalone_lanes"
-      (Wire_runtime.decode_standalone_lanes
-         (parse_json
-            {|{"generated_at":"2026-11-24T00:00:00Z","observed_at_unix":1700000000.0,
-               "lanes":[{"lane_id":"verifier","label":"Verifier","purpose":"verify","required":true,
-                         "configuration_state":"configured","status":"ready",
-                         "admitted_slots":["s1"],"cli_slots":[],"dropped_slots":[],"declared_slots":["s1"],
-                         "retained_run_count":3,"running_count":0,"succeeded_count":2,"failed_count":1,"cancelled_count":0}]}|}))
-  in
-  Alcotest.(check int) "standalone lanes count" 1 (List.length sl.lanes);
   let rd =
     expect_ok "decode_exact_lane_run_detail"
       (Wire_runtime.decode_exact_lane_run_detail

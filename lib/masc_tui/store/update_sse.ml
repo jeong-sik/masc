@@ -657,9 +657,8 @@ let reread_account_emails (m : Model.t) =
   in
   ({ m with runtime }, cmds)
 
-(* The notice names the operator Lane inventory alone, so [standalone_lanes]
-   is left as it is. The read is sent under the view plan's own condition: a
-   server that answered 404 or refused the session is not asked again here. *)
+(* The read is sent under the view plan's own condition: a server that
+   answered 404 or refused the session is not asked again here. *)
 let reread_lanes (m : Model.t) =
   let runtime =
     {
@@ -1154,8 +1153,8 @@ let keeper_turns_changed ?keeper ?(preview_only = false) (m : Model.t) =
   ({ m with fleet }, cmds)
 
 (* A run registry changed. Which slot each registry feeds follows the server's
-   endpoints: the run list, the lane table and a run's detail are built from
-   all three registries; each verifier run list from its own; and the
+   endpoints: the run list and a run's detail are built from all three
+   registries; each verifier run list from its own; and the
    Verification queue's rows read their review from the verification
    registry. *)
 let apply_internal_agent_runs_changed (m : Model.t)
@@ -1173,7 +1172,6 @@ let apply_internal_agent_runs_changed (m : Model.t)
     {
       rt with
       exact_lane_runs = Observed.invalidate rt.exact_lane_runs;
-      standalone_lanes = Observed.invalidate rt.standalone_lanes;
       exact_run_detail = Observed.invalidate rt.exact_run_detail;
     }
   in

@@ -148,10 +148,6 @@ let add_runtime_accounts ~force (m : Model.t) acc =
 
 let exact_lane_runs_read = Cmd.Get_exact_lane_runs { lane = None; limit = Some 30 }
 
-let standalone_lanes_due ~force (rt : Runtime_store.t) =
-  (force || ((not rt.standalone_lanes_absent) && not rt.standalone_lanes_auth_denied))
-  && needs_fetch ~force rt.standalone_lanes
-
 let exact_run_detail_due ~force ~run_id (rt : Runtime_store.t) =
   match rt.exact_run_detail with
   | Observed.Value { data = rid, _; freshness = Observed.Fresh; _ } ->
@@ -169,7 +165,6 @@ let exact_run_detail_due ~force ~run_id (rt : Runtime_store.t) =
 let add_failover_run_reads ~force (rt : Runtime_store.t) acc =
   acc
   |> add_if (needs_fetch ~force rt.exact_lane_runs) exact_lane_runs_read
-  |> add_if (standalone_lanes_due ~force rt) Cmd.Get_standalone_lanes
   |> add_if (needs_fetch ~force rt.verification_runs) Cmd.Get_verification_runs
   |> add_if
        (needs_fetch ~force rt.goal_verification_runs)

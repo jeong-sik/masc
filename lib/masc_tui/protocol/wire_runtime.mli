@@ -18,7 +18,6 @@ val runtime_config_raw_preview_path : string
 val runtime_assignment_path : string
 val runtime_routing_path : string
 val lanes_inventory_path : string
-val standalone_lanes_path : string
 val exact_lane_run_detail_path : run_id:string -> string
 val verification_runs_path : string
 val goal_verification_runs_path : string
@@ -2015,36 +2014,6 @@ type lane_inventory_snapshot = {
 
 val decode_lane_inventory :
   Yojson.Safe.t -> (lane_inventory_snapshot, string) result
-
-type standalone_lane_row = {
-  lane_id : string;
-  label : string;
-  purpose : string;
-  required : bool;
-  configuration_state : string;
-  status : string;
-  admitted_slots : string list;
-  cli_slots : string list;
-  dropped_slots : string list;
-  declared_slots : string list;
-  admission_error : string option;
-  retained_run_count : int;
-  running_count : int;
-  succeeded_count : int;
-  failed_count : int;
-  cancelled_count : int;
-  last_outcome : string option;
-  p50_elapsed_s : float option;
-}
-
-type standalone_lanes_snapshot = {
-  generated_at : string;
-  observed_at_unix : float;
-  lanes : standalone_lane_row list;
-}
-
-val decode_standalone_lanes :
-  Yojson.Safe.t -> (standalone_lanes_snapshot, string) result
 
 type exact_lane_run_detail = {
   run_id : string;

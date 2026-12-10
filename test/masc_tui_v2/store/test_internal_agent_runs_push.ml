@@ -9,9 +9,6 @@ module Runs = Sse_event.Internal_agent_runs
 let t0 = Clock.Mono.of_ns 1_000_000_000L
 let t1 = Clock.Mono.of_ns 2_000_000_000L
 
-let no_lanes : Wire_runtime.standalone_lanes_snapshot =
-  { generated_at = ""; observed_at_unix = 0.0; lanes = [] }
-
 let no_runs : Wire_runtime.verifier_runs_snapshot =
   { generated_at = ""; count = 0; runs = [] }
 
@@ -39,7 +36,6 @@ let seeded (m : Model.t) =
     Model.runtime =
       m.runtime
       |> Runtime_store.apply_exact_lane_runs ~observed_at:t0 []
-      |> Runtime_store.apply_standalone_lanes ~observed_at:t0 no_lanes
       |> Runtime_store.apply_verification_runs ~observed_at:t0 no_runs
       |> Runtime_store.apply_goal_verification_runs ~observed_at:t0 no_runs;
   }
@@ -71,7 +67,6 @@ let asks wanted cmds =
     cmds
 
 let is_exact_runs = function Cmd.Get_exact_lane_runs _ -> true | _ -> false
-let is_standalone_lanes = function Cmd.Get_standalone_lanes -> true | _ -> false
 let is_verification_runs = function Cmd.Get_verification_runs -> true | _ -> false
 
 let is_goal_verification_runs = function
@@ -91,13 +86,6 @@ let registry_name = function
   | Runs.Verification -> "verification"
   | Runs.Goal_verification -> "goal_verification"
   | Runs.Exact_lane -> "exact_lane"
-
-(* A reply the way the HTTP layer delivers it, so a slot reaches its state by
-   the store's own path. *)
-let reply (m : Model.t) http_reply =
-  fst (Update_http.apply_http_reply ~now:t0 m http_reply)
-
-let refused status = Msg.Http_error { status; body = ""; api_error = None }
 
 (* decoder *)
 
@@ -145,11 +133,8 @@ let u1_verification_on_failover () =
     (Observed.is_stale rt.Runtime_store.verification_runs);
   check_bool "exact_lane_runs stale" true
     (Observed.is_stale rt.Runtime_store.exact_lane_runs);
-  check_bool "standalone_lanes stale" true
-    (Observed.is_stale rt.Runtime_store.standalone_lanes);
   check_bool "reads verifier runs" true (asks is_verification_runs cmds);
-  check_bool "reads run list" true (asks is_exact_runs cmds);
-  check_bool "reads lane table" true (asks is_standalone_lanes cmds)
+  check_bool "reads run list" true (asks is_exact_runs cmds)
 
 let u2_verification_leaves_goal_slot () =
   let m, cmds = push (failover ()) Runs.Verification in
@@ -172,10 +157,7 @@ let u4_exact_lane_on_failover () =
   let rt = runtime_of m in
   check_bool "run list stale" true
     (Observed.is_stale rt.Runtime_store.exact_lane_runs);
-  check_bool "lane table stale" true
-    (Observed.is_stale rt.Runtime_store.standalone_lanes);
   check_bool "reads run list" true (asks is_exact_runs cmds);
-  check_bool "reads lane table" true (asks is_standalone_lanes cmds);
   check_bool "verification slot fresh" false
     (Observed.is_stale rt.Runtime_store.verification_runs);
   check_bool "goal slot fresh" false
@@ -184,22 +166,9 @@ let u4_exact_lane_on_failover () =
   check_bool "no goal read" false (asks is_goal_verification_runs cmds)
 
 let u5_exact_lane_on_fusion () =
-  let m, cmds =
+  let _, cmds =
     push (initial () |> on_runtime_tab Nav.Runtime_fusion) Runs.Exact_lane
   in
-  check_bool "reads run list" true (asks is_exact_runs cmds);
-  check_bool "no lane table read" false (asks is_standalone_lanes cmds);
-  check_bool "lane table stale" true
-    (Observed.is_stale (runtime_of m).Runtime_store.standalone_lanes)
-
-let u12_refused_lane_table_is_not_asked_again () =
-  let m =
-    reply (failover ()) (Msg.Reply_standalone_lanes (Error (refused 403)))
-  in
-  check_bool "the 403 reply refused the lane table" true
-    (runtime_of m).Runtime_store.standalone_lanes_auth_denied;
-  let _, cmds = push m Runs.Exact_lane in
-  check_bool "no lane table read" false (asks is_standalone_lanes cmds);
   check_bool "reads run list" true (asks is_exact_runs cmds)
 
 let tab_cases =
@@ -212,8 +181,6 @@ let tab_cases =
       u3_goal_verification_on_failover;
     Alcotest.test_case "exact_lane on Failover" `Quick u4_exact_lane_on_failover;
     Alcotest.test_case "exact_lane on Fusion" `Quick u5_exact_lane_on_fusion;
-    Alcotest.test_case "refused lane table" `Quick
-      u12_refused_lane_table_is_not_asked_again;
   ]
 
 (* Other screens *)
@@ -224,9 +191,7 @@ let u6_other_workspace_only_marks_stale () =
   in
   check_bool "no request" true (cmds = []);
   check_bool "run list stale" true
-    (Observed.is_stale (runtime_of m).Runtime_store.exact_lane_runs);
-  check_bool "lane table stale" true
-    (Observed.is_stale (runtime_of m).Runtime_store.standalone_lanes)
+    (Observed.is_stale (runtime_of m).Runtime_store.exact_lane_runs)
 
 let u7_opening_the_tab_later_reads () =
   let m, _ = push (initial () |> on_workspace Nav.Knowledge) Runs.Exact_lane in
@@ -329,8 +294,8 @@ let u11_closed_detail_is_not_read () =
   let _, cmds = push m Runs.Exact_lane in
   check_bool "no detail read" false (asks is_run_detail cmds)
 
-(* The server builds the run list, the lane table and a run's detail from all
-   three registries, so each registry's push reaches all three. *)
+(* The server builds the run list and a run's detail from all three
+   registries, so each registry's push reaches both. *)
 let u13_every_registry_rereads_the_common_slots () =
   List.iter
     (fun registry ->
@@ -339,13 +304,9 @@ let u13_every_registry_rereads_the_common_slots () =
       let rt = runtime_of m in
       check_bool (name ^ ": run list stale") true
         (Observed.is_stale rt.Runtime_store.exact_lane_runs);
-      check_bool (name ^ ": lane table stale") true
-        (Observed.is_stale rt.Runtime_store.standalone_lanes);
       check_bool (name ^ ": detail stale") true
         (Observed.is_stale rt.Runtime_store.exact_run_detail);
       check_bool (name ^ ": reads run list") true (asks is_exact_runs cmds);
-      check_bool (name ^ ": reads lane table") true
-        (asks is_standalone_lanes cmds);
       check_bool (name ^ ": reads detail") true (asks is_run_detail cmds))
     every_registry
 

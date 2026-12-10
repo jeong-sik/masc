@@ -125,7 +125,6 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         {
           m.runtime with
           exact_lane_runs = Observed.unreported;
-          standalone_lanes = Observed.unreported;
           exact_run_detail = Observed.unreported;
           runtime_config_raw = Observed.unreported;
           setup_inventory = Observed.unreported;

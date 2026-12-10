@@ -275,18 +275,24 @@ let cable_last_activity st ~patch_id ~cable_id =
   | Some entry -> Some (entry.subject_key, entry.digest, entry.fired_at)
 
 (* A cable's definition, every field in a fixed order. The dashboard can give
-   a new cable the id of one it deleted: the definition tells them apart. *)
+   a new cable the id of one it deleted: the definition tells them apart. The
+   fields are named without [_], so a field added to the cable stops the
+   build here until the digest reads it. *)
 let cable_definition_digest (cable : Patchbay_signal.cable) =
+  let { Patchbay_signal.id; from_jack; to_jack; wake; filter; exclude_actor; gate }
+      =
+    cable
+  in
   Patchbay_progress.digest_parts
     [
       "patchbay-cable-definition";
-      cable.id;
-      Patchbay_first_class.out_jack_to_string cable.from_jack;
-      Patchbay_first_class.in_jack_to_string cable.to_jack;
-      Patchbay_first_class.wake_mode_to_string cable.wake;
-      Patchbay_toml.filter_to_string cable.filter;
-      (if cable.exclude_actor then "exclude-actor" else "keep-actor");
-      (match cable.gate with
+      id;
+      Patchbay_first_class.out_jack_to_string from_jack;
+      Patchbay_first_class.in_jack_to_string to_jack;
+      Patchbay_first_class.wake_mode_to_string wake;
+      Patchbay_toml.filter_to_string filter;
+      (if exclude_actor then "exclude-actor" else "keep-actor");
+      (match gate with
       | None -> "no-gate"
       | Some gate -> "gate:" ^ Patchbay_toml.gate_to_string gate);
     ]

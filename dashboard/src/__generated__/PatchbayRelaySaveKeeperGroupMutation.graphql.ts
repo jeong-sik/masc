@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<75e073a7c5abd14ce34363702094357a>>
+ * @generated SignedSource<<d6ddb80112f25412304d09cfa8318590>>
  * @lightSyntaxTransform
  */
 
@@ -232,6 +232,31 @@ v8 = [
       }
     ],
     "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "concreteType": "PatchbayOutJack",
+    "kind": "LinkedField",
+    "name": "outJacks",
+    "plural": true,
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "jack",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "produced",
+        "storageKey": null
+      }
+    ],
+    "storageKey": null
   }
 ],
 v9 = {
@@ -348,12 +373,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "19f29783798c8719b622f31789ddefe2",
+    "cacheID": "68a8de0bff9c44ddd8b4598c12510350",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelaySaveKeeperGroupMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelaySaveKeeperGroupMutation(\n  $id: String!\n  $name: String!\n  $description: String!\n  $instructions: String!\n  $goals: [String!]!\n) {\n  saveKeeperGroup(id: $id, name: $name, description: $description, instructions: $instructions, goals: $goals) {\n    __typename\n    ... on SaveKeeperGroupSuccess {\n      group {\n        ...PatchbayRelayGroup_group\n      }\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  members {\n    name\n    status\n  }\n  inboxDepth\n  inboxItems {\n    itemId\n    eventId\n    source\n    subjectKey\n    fact\n    wake\n    excludeActor\n    cableId\n    patchId\n  }\n}\n"
+    "text": "mutation PatchbayRelaySaveKeeperGroupMutation(\n  $id: String!\n  $name: String!\n  $description: String!\n  $instructions: String!\n  $goals: [String!]!\n) {\n  saveKeeperGroup(id: $id, name: $name, description: $description, instructions: $instructions, goals: $goals) {\n    __typename\n    ... on SaveKeeperGroupSuccess {\n      group {\n        ...PatchbayRelayGroup_group\n      }\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  members {\n    name\n    status\n  }\n  inboxDepth\n  inboxItems {\n    itemId\n    eventId\n    source\n    subjectKey\n    fact\n    wake\n    excludeActor\n    cableId\n    patchId\n  }\n  outJacks {\n    jack\n    produced\n  }\n}\n"
   }
 };
 })();

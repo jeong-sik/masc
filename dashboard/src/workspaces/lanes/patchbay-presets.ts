@@ -1025,6 +1025,7 @@ export function buildPresetPreviewGroups(
       members: [],
       inboxDepth: 0,
       inboxItems: [],
+      outJacks: [],
     }
   })
   return { groups, roleByGroupId, previewOnlyGroupIds }

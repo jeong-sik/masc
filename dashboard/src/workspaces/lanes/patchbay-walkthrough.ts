@@ -300,6 +300,7 @@ export function buildWalkthroughSandboxGroups(
       members: [],
       inboxDepth: 0,
       inboxItems: [],
+      outJacks: [],
     }
   })
   return { groups, roleByGroupId, previewOnlyGroupIds }

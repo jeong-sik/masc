@@ -391,13 +391,6 @@ function stubSingleKeeperLaneServer(server: {
               availableTools: [],
               availableAddons: [],
               goalThroughput: {
-                activeGoalCount: 0,
-                patchedGroupCount: 0,
-                idleVoiceCount: 0,
-                busyVoiceCount: 0,
-                queuedInboxCount: 0,
-                stalledDigestCount: 0,
-                activeCableCount: 0,
                 linkedGoalIds: [],
               },
               state: { __typename: 'PatchbayStateLoaded', loaded: true },
@@ -3110,6 +3103,9 @@ describe('WorkflowsTab DOM integration', () => {
       expect(goalCard()).not.toBeNull()
       expect(viewProvenance.peek()).toBe('SYNCED')
     })
+    // The press keeps its label up for its minimum time; a test that ends first leaves that
+    // timer to set state after the file's window is gone.
+    await refreshSettled()
   })
 
   it('reports a source it never read as unread, with nothing to keep', async () => {
@@ -5305,13 +5301,6 @@ describe('WorkflowsTab DOM integration', () => {
                 availableTools: [],
                 availableAddons: [],
                 goalThroughput: {
-                  activeGoalCount: 1,
-                  patchedGroupCount: 0,
-                  idleVoiceCount: 1,
-                  busyVoiceCount: 0,
-                  queuedInboxCount: 0,
-                  stalledDigestCount: 0,
-                  activeCableCount: 0,
                   linkedGoalIds: [],
                 },
                 state: { __typename: 'PatchbayStateLoaded', loaded: true },
@@ -6464,6 +6453,7 @@ describe('WorkflowsTab DOM integration', () => {
                     members: [{ name: 'k-rack', status: 'IDLE' }],
                     inboxDepth: 0,
                     inboxItems: [],
+                    outJacks: [],
                   },
                 ],
                 refusedGroups: [],
@@ -6475,13 +6465,6 @@ describe('WorkflowsTab DOM integration', () => {
                 availableTools: [],
                 availableAddons: [],
                 goalThroughput: {
-                  activeGoalCount: 2,
-                  patchedGroupCount: 0,
-                  idleVoiceCount: 1,
-                  busyVoiceCount: 0,
-                  queuedInboxCount: 0,
-                  stalledDigestCount: 0,
-                  activeCableCount: 0,
                   linkedGoalIds: [],
                 },
                 state: { __typename: 'PatchbayStateLoaded', loaded: true },
@@ -6579,13 +6562,6 @@ describe('WorkflowsTab DOM integration', () => {
                 availableTools: [],
                 availableAddons: [],
                 goalThroughput: {
-                  activeGoalCount: 0,
-                  patchedGroupCount: 0,
-                  idleVoiceCount: 0,
-                  busyVoiceCount: 0,
-                  queuedInboxCount: 0,
-                  stalledDigestCount: 0,
-                  activeCableCount: 0,
                   linkedGoalIds: [],
                 },
                 state: { __typename: 'PatchbayStateLoaded', loaded: true },

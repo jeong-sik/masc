@@ -80,6 +80,8 @@ export interface PatchbayGroup {
   readonly members: readonly PatchbayGroupMember[]
   readonly inboxDepth: number
   readonly inboxItems: readonly PatchbayInboxItem[]
+  /** The group's 내보냄 jacks the server offers. A group the server did not send, as in a preview, offers none. */
+  readonly outJacks: readonly PatchbayOutJack[]
 }
 
 export interface PatchbayRefusedFile {
@@ -227,16 +229,16 @@ export interface PatchbayAddonPort {
   readonly actions: readonly string[]
   readonly inPorts: readonly string[]
   readonly outPorts: readonly string[]
+  readonly outJacks: readonly PatchbayOutJack[]
+}
+
+/** A 내보냄 jack the server offers, and whether something on the server rings it. */
+export interface PatchbayOutJack {
+  readonly jack: string
+  readonly produced: boolean
 }
 
 export interface PatchbayGoalThroughput {
-  readonly activeGoalCount: number
-  readonly patchedGroupCount: number
-  readonly idleVoiceCount: number
-  readonly busyVoiceCount: number
-  readonly queuedInboxCount: number
-  readonly stalledDigestCount: number
-  readonly activeCableCount: number
   readonly linkedGoalIds: readonly string[]
 }
 
@@ -1782,7 +1784,7 @@ export function classifyCableTemporalState(
   const subject = cable.lastSubjectKey != null && cable.lastSubjectKey.trim().length > 0
     ? cable.lastSubjectKey.trim()
     : null
-  const hasHistory = firedAt !== null || cable.lastDigest !== null || subject !== null
+  const hasHistory = cableHasPassed(cable)
 
   if (kind === 'stalled' && hasHistory) return 'stalled'
 
@@ -1793,6 +1795,13 @@ export function classifyCableTemporalState(
   if (isTargetBusyOnSubject(cable.toJack, subject, ctx.groups)) return 'live'
   if (hasHistory) return 'warm'
   return 'standby'
+}
+
+/** Whether the server kept a record of a signal passing the cable. The 통과 이력 of the drawing reads this. */
+export function cableHasPassed(cable: Pick<PatchbayCable, 'lastDigest' | 'lastSubjectKey' | 'lastFiredAt'>): boolean {
+  return (typeof cable.lastFiredAt === 'number' && Number.isFinite(cable.lastFiredAt))
+    || cable.lastDigest !== null
+    || (cable.lastSubjectKey != null && cable.lastSubjectKey.trim().length > 0)
 }
 
 export function cableFlowStateLabel(state: CableFlowState): string {

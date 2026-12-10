@@ -99,6 +99,7 @@ import { forgetUnsavedPatch, keepUnsavedPatch } from './patchbay-drafts'
 import {
   HOOKS_BLOCK_SAVE_MESSAGE,
   HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE,
+  HOOKS_BLOCK_SAVE_VIEW_MESSAGE,
   PatchbayRack,
   hookScopeOptionsFor,
   initialHookDraft,
@@ -254,6 +255,7 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
         ],
         inboxDepth: 0,
         inboxItems: [],
+        outJacks: [],
       },
       {
         id: 'reviewers',
@@ -270,6 +272,7 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
           { eventId: 'ev-1', subjectKey: 'task-42', cableId: 'gate-to-review', actor: 'b-1' },
           { eventId: 'ev-2', subjectKey: 'task-43', cableId: 'gate-to-review', actor: 'b-2' },
         ],
+        outJacks: [],
       },
     ],
     refusedGroups: [],
@@ -290,20 +293,28 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
         actions: ['publish_card'],
         inPorts: ['refresh', 'act:publish_card'],
         outPorts: ['summary', 'action_completed:publish_card', 'all'],
+        outJacks: [
+          { jack: 'addon:run1/wkbl.out.summary', produced: true },
+          { jack: 'addon:run1/wkbl.out.action_completed:publish_card', produced: false },
+          { jack: 'addon:run1/wkbl.out.all', produced: true },
+        ],
       },
     ],
     goalThroughput: {
-      activeGoalCount: 2,
-      patchedGroupCount: 2,
-      idleVoiceCount: 2,
-      busyVoiceCount: 2,
-      queuedInboxCount: 2,
-      stalledDigestCount: 1,
-      activeCableCount: 6,
       linkedGoalIds: ['g-alpha', 'g-beta'],
     },
     stateError: null,
   }
+}
+
+/** A saved patch with a cable opens in 보기, and wiring it starts with 「편집 시작」. */
+async function startEditing(root: ParentNode): Promise<void> {
+  const toggle = root.querySelector<HTMLButtonElement>('[data-testid="pb-mode-toggle"]')
+  expect(toggle?.dataset.mode).toBe('view')
+  await act(async () => {
+    fireEvent.click(toggle!)
+  })
+  expect(toggle?.dataset.mode).toBe('edit')
 }
 
 describe('patchbay-model', () => {
@@ -899,7 +910,7 @@ describe('PatchbayRack DOM integration', () => {
       deletePatch: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       saveGroup: vi.fn(async (input) => ok({
         kind: 'saved' as const,
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
       })),
       deleteGroup: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) => {
@@ -940,6 +951,7 @@ describe('PatchbayRack DOM integration', () => {
         { container },
       )
     })
+    await startEditing(container)
 
     // Zero nested buttons & strictly 2 compact header bars (Bar 1 + Bar 2).
     expect(container.querySelectorAll('button button')).toHaveLength(0)
@@ -979,7 +991,25 @@ describe('PatchbayRack DOM integration', () => {
     // 4. `stalled-escalate` -> `stalled` with alert mark
     expect(container.querySelector('[data-testid="patchbay-cable-stalled-escalate"]')?.getAttribute('data-flow-state')).toBe('stalled')
     expect(container.querySelector('[data-testid="patchbay-cable-stalled-escalate"] .pb-stall-mark')).not.toBeNull()
-    expect(container.querySelector('[data-testid="pb-flow-legend"]')).not.toBeNull()
+    // The 상태 row says the same in words, and each chip names its state.
+    expect(container.querySelector('[data-testid="pb-flow-legend"]')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      '켜짐 · 마지막 통과 12초 전 · 지금 흐름 1 · 차단 0',
+    )
+    // ① submit → gate → review holds the cable that fired 12s ago, so its chip reads 지금 흐름.
+    // ③ holds `stalled-escalate`, drawn 정체 알림, so the chip says 정체 알림 too, and 차단 does not count it.
+    expect([...container.querySelectorAll('.pb-flow-state')].map((el) => el.textContent?.trim())).toEqual([
+      '지금 흐름',
+      '첫 신호 대기',
+      '정체 알림',
+      '통과 이력',
+    ])
+    const chipState = (n: number) => container.querySelector(`[data-testid="pb-flow-chip-${n}"]`)?.getAttribute('data-state')
+    const drawnState = (id: string) => container.querySelector(`[data-testid="patchbay-cable-${id}"]`)?.getAttribute('data-flow-state')
+    expect(chipState(1)).toBe(drawnState('submit-to-gate'))
+    expect(chipState(3)).toBe(drawnState('stalled-escalate'))
+    expect(chipState(4)).toBe(drawnState('tool-to-refresh'))
+    expect(container.querySelectorAll('.pb-cable[data-flow-state="live"]')).toHaveLength(1)
 
     // Flow summary chip highlights its chain, swaps Bar 2 in-place to Cable Inspector (still 1 `.pb-bar2`!).
     const firstChip = container.querySelector('[data-testid="pb-flow-chip-1"]') as HTMLButtonElement
@@ -1085,6 +1115,8 @@ describe('PatchbayRack DOM integration', () => {
         { container },
       )
     })
+    // 편집 shows the whole rack to a reader who cannot change it; each control there stays off.
+    await startEditing(container)
 
     expect(container.querySelector('[data-testid="patchbay-lock-badge"]')?.textContent?.trim()).toBe('운영자 전용')
     // Attached [[inserts]] hook pill renders inline directly on the owning Group card!
@@ -1178,6 +1210,8 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="patchbay-power-state"]')?.textContent?.trim()).toBe('꺼짐')
     expect(container.querySelector('[data-testid="patchbay-save-btn"]')?.textContent?.trim()).toBe('저장 *')
 
+    // The switch and the save above ran in 보기. Deleting is a 편집 step.
+    await startEditing(container)
     // 2-click delete guard: first click asks confirmation, cancel aborts without calling deletePatch.
     const delBtn = container.querySelector('[data-testid="patchbay-delete-btn"]') as HTMLButtonElement
     await act(async () => {
@@ -1278,13 +1312,12 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="patchbay-hook-builder"]')).toBeNull()
   })
 
-  it('renders wired secondary .out.all / group / keeper ports without dropping cables and displays honest 0 patchedGroupCount', async () => {
+  it('renders wired secondary .out.all / group / keeper ports without dropping cables and says no signal has passed yet', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const transport = makeMockTransport(savedCalls)
     const base = makeFixtureSnapshot()
     const snap: PatchbaySnapshot = {
       ...base,
-      goalThroughput: { ...base.goalThroughput, patchedGroupCount: 0 },
       patches: [{
         ...base.patches[0]!,
         cables: [
@@ -1354,8 +1387,10 @@ describe('PatchbayRack DOM integration', () => {
       )
     })
 
-    // GROUPS meter shows honest 0/2 instead of masking 0 with groups.length.
-    expect(container.querySelector('[data-testid="pb-meter-groups"] dd')?.textContent?.trim()).toBe('0/2')
+    // No cable has activity yet, so the 상태 row says so instead of a count.
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      '켜짐 · 마지막 통과 아직 없음 · 지금 흐름 0 · 차단 0',
+    )
     // All 5 secondary-port cables render with sockets present.
     expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(5)
     expect(container.querySelector('[data-testid="patchbay-cable-c-tool-all"]')).not.toBeNull()
@@ -1375,7 +1410,7 @@ describe('PatchbayRack DOM integration', () => {
     }
   })
 
-  it('draws a walkthrough group the server lacks empty, with no delete button, and keeps the server tally', async () => {
+  it('draws a walkthrough group the server lacks empty, with no delete button, and says its cables have passed nothing', async () => {
     const snap = makeFixtureSnapshot()
     await act(async () => {
       render(
@@ -1400,9 +1435,8 @@ describe('PatchbayRack DOM integration', () => {
       expect(card.querySelector('.pb-member')).toBeNull()
     }
     expect(container.querySelectorAll('button[title="그룹 삭제"]')).toHaveLength(0)
-    // The header tally is the server's, not the sandbox's: the sandbox has no members to count.
-    const tally = container.querySelector('[title="대기 / 작업 중 담당자"] dd')
-    expect(tally?.textContent).toBe(`${snap.goalThroughput.idleVoiceCount}/${snap.goalThroughput.busyVoiceCount}`)
+    // The 상태 sentence reads the sandbox's own cables, which no signal has passed yet.
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('마지막 통과 아직 없음 · 지금 흐름 0 · 차단 0')
   })
 
   it('reads a gate over a group the preview does not have as unknown, not closed', async () => {
@@ -1427,8 +1461,8 @@ describe('PatchbayRack DOM integration', () => {
     // `group_has_idle:incident-group` asks who is idle in a group no one has been assigned to yet.
     const states = [...container.querySelectorAll('.pb-gate-status')].map((el) => el.getAttribute('data-state'))
     expect(states).toEqual(['dynamic'])
-    // The tally of idle and busy members is unknown for a group that is not stored, not 0/0.
-    expect(container.querySelector('[title*="서버에 없는 그룹에는 담당자가 없어서"] dd')?.textContent).toBe('—')
+    // The 상태 sentence does not count a gate it cannot read as a stop.
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('차단 0')
     // A signal sent from the tool jack passes the gate: it is not read as closed.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]') as HTMLButtonElement, { shiftKey: true })
@@ -1548,6 +1582,7 @@ describe('PatchbayRack DOM integration', () => {
           members: [{ name: 'real-dev-1', status: 'IDLE' }],
           inboxDepth: 0,
           inboxItems: [],
+          outJacks: [],
         },
       ],
     }
@@ -2248,7 +2283,8 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.change(keeperMoves(groupId)!, { target: { value } })
     })
   }
-  /** `spare` has a profile and no group; `acct` is a Keeper the workspace lists without a profile. */
+  /** `spare` has a profile and no group; `acct` is a Keeper the workspace lists without a profile.
+   *  Moving members is a 편집 step, so the rack opens in 편집. */
   const mountWithSpareKeepers = async (
     transport: PatchbayTransport,
     options: { readonly isAdmin?: boolean; readonly moreGroups?: PatchbaySnapshot['groups'] } = {},
@@ -2271,6 +2307,7 @@ describe('PatchbayRack DOM integration', () => {
         { container },
       )
     })
+    await startEditing(container)
   }
 
   it('lists who can join a group and who can leave it, and says why a Keeper cannot join', async () => {
@@ -2348,8 +2385,10 @@ describe('PatchbayRack DOM integration', () => {
         members: [],
         inboxDepth: 0,
         inboxItems: [],
+        outJacks: [],
       }],
     })
+    // No cable reaches app-builders: its card is drawn because the rack is in 편집.
     expect(keeperMoves('builders')).not.toBeNull()
     expect(keeperMoves('app-builders')).not.toBeNull()
     await act(async () => {
@@ -2403,6 +2442,7 @@ describe('PatchbayRack DOM integration', () => {
       }),
     }
     await mountRack(snapshot, { transport })
+    await startEditing(container)
     const onRack = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
 
     expect(onRack('patchbay-chassis')).not.toBeNull()
@@ -2533,6 +2573,7 @@ describe('PatchbayRack DOM integration', () => {
       }),
     }
     await mountRack({ ...base, patches: [seated('coordinator')], configuredKeeperNames: ['alice', 'b-1'] }, { transport })
+    await startEditing(container)
     const onRack = (testId: string) => container.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
     const press = async (testId: string) => {
       await act(async () => {
@@ -2624,6 +2665,7 @@ describe('PatchbayRack DOM integration', () => {
       reseat: vi.fn(async () => ok({ kind: 'validation_failure' as const, reason: 'not asked here' })),
     }
     await mountRack({ ...base, groups: [base.groups[0]!, twin], patches: [patch], configuredKeeperNames: [] }, { transport })
+    await startEditing(container)
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-view-stage"]')!)
     })
@@ -3063,6 +3105,34 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
     // A stored copy is not an edit.
     expect(leavePage()).toBe(false)
+  })
+
+  it('reads the clock again with the patches, so a cable that rang between two ticks is drawn 지금 흐름', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const tick = 1_800_000_000
+      vi.setSystemTime(tick * 1000)
+      const rang = storedWithCable()
+      const next = {
+        current: {
+          ...rang,
+          patches: [{
+            ...rang.patches[0]!,
+            cables: rang.patches[0]!.cables.map((c) => ({ ...c, lastFiredAt: tick + 5.5, lastSubjectKey: 'task-1' })),
+          }],
+        },
+      }
+      const { send } = await mountListening(storedWithCable(), next)
+      expect(container.querySelector('[data-testid="patchbay-cable-stored-cable"]')?.getAttribute('data-flow-state')).toBe('warm')
+      // 5.5 s after the last tick the cable rings and the server says so; the next tick is 4.5 s away.
+      vi.setSystemTime((tick + 5.5) * 1000)
+      await send(patchbayChanged())
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="patchbay-cable-stored-cable"]')?.getAttribute('data-flow-state')).toBe('live')
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps unsaved edits through an announced change and says nothing about it', async () => {
@@ -3656,6 +3726,721 @@ describe('PatchbayRack DOM integration', () => {
     }
   })
 
+  describe('보기 and 편집', () => {
+    // 「WKBL 넘겨주기」: one domain port wired to three Keepers, on a rack whose Add-on, groups,
+    // tools and other Keeper this patch does not use. A second patch has no cable yet.
+    const handoffSnapshot = (): PatchbaySnapshot => {
+      const base = makeFixtureSnapshot()
+      const toKeeper = (id: string, keeper: string): PatchbayCable => ({
+        id,
+        fromJack: 'domain:verifier.out.verdict_approved',
+        toJack: `keeper:${keeper}.in.inbox`,
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      })
+      return {
+        ...base,
+        configuredKeeperNames: ['wkbl-data', 'wkbl-front', 'wkbl-web-leader', 'music-keeper'],
+        patches: [
+          {
+            id: 'wkbl-handoff',
+            name: 'WKBL 넘겨주기',
+            description: '',
+            enabled: true,
+            operatorAuthority: false,
+            toml: '',
+            utilities: [],
+            inserts: [],
+            cables: [toKeeper('c1', 'wkbl-data'), toKeeper('c2', 'wkbl-front'), toKeeper('c3', 'wkbl-web-leader')],
+          },
+          blankRackSnapshot().patches[0]!,
+        ],
+      }
+    }
+    const onRack = (testId: string) => container.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    const press = async (testId: string) => {
+      await act(async () => {
+        fireEvent.click(onRack(testId)!)
+      })
+    }
+    const choosePatch = async (patchId: string) => {
+      await act(async () => {
+        fireEvent.change(onRack('patchbay-patch-select')!, { target: { value: patchId } })
+      })
+    }
+    const mode = () => onRack('pb-mode-toggle')?.dataset.mode
+
+    it('opens a saved patch with cables in 보기 and draws only the modules its cables name', async () => {
+      await mountRack(handoffSnapshot())
+      expect(mode()).toBe('view')
+      expect(onRack('pb-mode-toggle')?.textContent?.trim()).toBe('편집 시작')
+
+      expect(onRack('pb-jack-domain:verifier.out.verdict_approved')).not.toBeNull()
+      expect(onRack('pb-jack-domain:tasks.out.task_submitted')).toBeNull()
+      for (const keeper of ['wkbl-data', 'wkbl-front', 'wkbl-web-leader']) {
+        expect(onRack(`pb-jack-keeper:${keeper}.in.inbox`)).not.toBeNull()
+      }
+      expect(onRack('pb-jack-keeper:music-keeper.in.inbox')).toBeNull()
+      expect(onRack('pb-jack-keeper:b-1.in.inbox')).toBeNull()
+      expect(onRack('pb-mod-addon-run1-wkbl')).toBeNull()
+      expect(onRack('pb-mod-group-builders')).toBeNull()
+      expect(onRack('pb-mod-tools')).toBeNull()
+      expect(onRack('pb-zone-logic')).toBeNull()
+
+      // Adding, saving and deleting are 편집 steps; a patch with nothing unsaved has nothing to save.
+      expect(onRack('pb-add-menu-btn')).toBeNull()
+      expect(onRack('patchbay-delete-btn')).toBeNull()
+      expect(onRack('patchbay-save-btn')).toBeNull()
+
+      // A jack does not pick up a cable here, and says how to change that.
+      const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+      await press('pb-jack-domain:verifier.out.verdict_approved')
+      expect(onRack('patchbay-armed-strip')).toBeNull()
+      expect(shellToasts.peek().filter((t) => t.id > toastMark).map((t) => t.message))
+        .toEqual(['보기 중입니다. 연결을 바꾸려면 「편집 시작」을 누르세요.'])
+
+      // A cable's settings are shown, not changed.
+      await press('pb-flow-chip-1')
+      expect(onRack('patchbay-cable-strip')).not.toBeNull()
+      expect(onRack('pb-cable-unplug')).toBeNull()
+      expect((onRack('pb-wake-NOW') as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('lets a pinned flow chip go when Esc puts it down, though the pointer never left it', async () => {
+      await mountRack(handoffSnapshot())
+      // Pressing the chip swaps the chip row for the cable strip under the pointer, so no mouseleave comes.
+      await act(async () => {
+        fireEvent.mouseEnter(onRack('pb-flow-chip-1')!)
+      })
+      await press('pb-flow-chip-1')
+      expect(onRack('patchbay-cable-strip')).not.toBeNull()
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'Escape' })
+      })
+      expect(onRack('patchbay-cable-strip')).toBeNull()
+      expect(onRack('pb-flow-chip-1')?.dataset.active).toBe('false')
+      expect(container.querySelector('.pb-cable--focused')).toBeNull()
+    })
+
+    it('draws the whole rack in 편집 and marks the modules the patch does not use', async () => {
+      await mountRack(handoffSnapshot())
+      await startEditing(container)
+      expect(onRack('pb-mode-toggle')?.textContent?.trim()).toBe('보기로 돌아가기')
+
+      expect(onRack('pb-mod-domain')?.dataset.unused).toBe('false')
+      expect(onRack('pb-mod-keepers')?.dataset.unused).toBe('false')
+      expect(onRack('pb-mod-addon-run1-wkbl')?.dataset.unused).toBe('true')
+      expect(onRack('pb-mod-group-builders')?.dataset.unused).toBe('true')
+      expect(onRack('pb-mod-tools')?.dataset.unused).toBe('true')
+      expect(onRack('pb-mod-util-release-join')).toBeNull()
+      expect(onRack('pb-jack-keeper:music-keeper.in.inbox')).not.toBeNull()
+      expect(onRack('pb-add-menu-btn')).not.toBeNull()
+      expect(onRack('patchbay-delete-btn')).not.toBeNull()
+      expect((onRack('patchbay-save-btn') as HTMLButtonElement).disabled).toBe(true)
+
+      await press('pb-jack-domain:verifier.out.verdict_approved')
+      expect(onRack('patchbay-armed-strip')).not.toBeNull()
+      // Going back to 보기 puts the cable down.
+      await press('pb-mode-toggle')
+      expect(mode()).toBe('view')
+      expect(onRack('patchbay-armed-strip')).toBeNull()
+    })
+
+    it('opens each patch in its own mode: a patch with no cable, a new patch, a preset and a walkthrough in 편집', async () => {
+      const snap = handoffSnapshot()
+      const handoff = snap.patches[0]!
+      const template: PatchbayTemplate = {
+        templateId: 'handoff-template',
+        patch: { ...handoff, id: 'handoff-template', name: 'WKBL 넘겨주기 틀' },
+      }
+      await mountRack({ ...snap, templates: [template] })
+      // Every step starts in 보기, so each 편집 below comes from the patch shown, not from the last mode.
+      expect(mode()).toBe('view')
+      await choosePatch('blank-rack')
+      expect(mode()).toBe('edit')
+      // The choice made on one patch is not carried to the next.
+      await choosePatch('wkbl-handoff')
+      expect(mode()).toBe('view')
+
+      await press('pb-preset-menu-btn')
+      await press(`pb-preset-${PATCHBAY_PRESETS[0]!.id}`)
+      expect(mode()).toBe('edit')
+      await press('pb-preset-exit')
+      expect(mode()).toBe('view')
+
+      await press('pb-walkthrough-menu-btn')
+      await press(`pb-walkthrough-${PATCHBAY_WALKTHROUGH_TRACKS[0]!.id}`)
+      expect(mode()).toBe('edit')
+      expect((onRack('pb-mode-toggle') as HTMLButtonElement).disabled).toBe(true)
+      await press('pb-walkthrough-exit')
+      expect(mode()).toBe('view')
+
+      // A template opened from 보기 is a new patch with cables: it opens in 편집, unsaved.
+      await press('pb-preset-menu-btn')
+      await press('pb-template-handoff-template')
+      expect((onRack('patchbay-patch-select') as HTMLSelectElement).value).toBe('handoff-template')
+      expect(onRack('patchbay-unsaved-tag')).not.toBeNull()
+      expect(mode()).toBe('edit')
+    })
+
+    // The handoff with a tool cable into the builders group, a hook on that group, and an empty group it reaches.
+    const handoffWithGroups = (): PatchbaySnapshot => {
+      const snap = handoffSnapshot()
+      const handoff = snap.patches[0]!
+      const extra = (id: string, fromJack: string, toJack: string): PatchbayCable => ({
+        id,
+        fromJack,
+        toJack,
+        wake: 'NOW',
+        whenFilter: 'any',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+      })
+      const emptyCrew: PatchbayGroup = { ...snap.groups[0]!, id: 'empty-crew', name: 'empty-crew', members: [], inboxDepth: 0, inboxItems: [] }
+      return {
+        ...snap,
+        groups: [...snap.groups, emptyCrew],
+        patches: [
+          {
+            ...handoff,
+            operatorAuthority: true,
+            cables: [
+              ...handoff.cables,
+              extra('c4', 'tool:masc_transition.out.succeeded', 'group:builders.in.dispatch_one'),
+              extra('c5', 'domain:verifier.out.verdict_rejected', 'group:empty-crew.in.dispatch_one'),
+            ],
+            inserts: [{ id: 'h1', scope: 'group:builders', point: 'before_tool:masc_transition', addon: null, gate: null }],
+          },
+          snap.patches[1]!,
+        ],
+      }
+    }
+
+    it('changes neither the patch nor the server\'s groups in 보기: no hook removal, no member moves, no group delete', async () => {
+      const assigned: Array<{ keeperName: string; groupId: string | null }> = []
+      await mountRack(handoffWithGroups(), { transport: makeMockTransport([], assigned) })
+      expect(mode()).toBe('view')
+      expect(onRack('pb-mod-group-builders')).not.toBeNull()
+      expect(onRack('pb-mod-group-empty-crew')).not.toBeNull()
+
+      // The hook can be read, not removed, and the save note says where removing it is.
+      await press('pb-hook-pill-h1')
+      expect(onRack('patchbay-hook-strip')).not.toBeNull()
+      expect(onRack('pb-hook-remove')).toBeNull()
+      await press('patchbay-toggle-enabled')
+      expect(onRack('patchbay-save-blocked')?.textContent?.trim()).toBe(HOOKS_BLOCK_SAVE_VIEW_MESSAGE)
+      // Members stay where they are, and an empty group stays.
+      expect(onRack('pb-group-keepers-builders')).toBeNull()
+      expect(onRack('pb-mod-group-empty-crew')?.querySelector('button[title="그룹 삭제"]')).toBeNull()
+
+      await startEditing(container)
+      expect(onRack('patchbay-save-blocked')?.textContent?.trim()).toBe(HOOKS_BLOCK_SAVE_MESSAGE)
+      expect(onRack('pb-group-keepers-builders')).not.toBeNull()
+      expect(onRack('pb-mod-group-empty-crew')?.querySelector('button[title="그룹 삭제"]')).not.toBeNull()
+      // A hook opened in 편집 closes when the rack goes back to 보기.
+      expect(onRack('patchbay-hook-strip')).not.toBeNull()
+      expect(onRack('pb-hook-remove')).not.toBeNull()
+      await press('pb-mode-toggle')
+      expect(mode()).toBe('view')
+      expect(onRack('patchbay-hook-strip')).toBeNull()
+      expect(assigned).toEqual([])
+    })
+
+    const wiredTool = 'pb-jack-tool:masc_transition.out.succeeded'
+    const searchTools = async (text: string) => {
+      if (onRack('pb-tool-filter') === null) await press('pb-expand-tools')
+      await act(async () => {
+        fireEvent.input(onRack('pb-tool-filter')!, { target: { value: text } })
+      })
+    }
+
+    it('keeps the tool search to 편집: 보기 draws every wired tool, and 편집 gets the search back', async () => {
+      await mountRack(handoffWithGroups())
+      expect(onRack(wiredTool)).not.toBeNull()
+
+      await startEditing(container)
+      await searchTools('zzz')
+      expect(onRack(wiredTool)).toBeNull()
+      await press('pb-mode-toggle')
+      expect(mode()).toBe('view')
+      expect(onRack(wiredTool)).not.toBeNull()
+      expect(onRack('pb-tool-filter')).toBeNull()
+
+      await startEditing(container)
+      expect((onRack('pb-tool-filter') as HTMLInputElement).value).toBe('zzz')
+      expect(onRack(wiredTool)).toBeNull()
+    })
+
+    it('draws the wired tool when a delete leaves the rack in 보기 on the next patch', async () => {
+      const snap = handoffWithGroups()
+      const handoff = snap.patches[0]!
+      const oldRoute: PatchbayPatch = { ...handoff, id: 'old-route', name: '옛 길', inserts: [], cables: handoff.cables.slice(0, 1) }
+      await mountRack({ ...snap, patches: [oldRoute, handoff] })
+      expect((onRack('patchbay-patch-select') as HTMLSelectElement).value).toBe('old-route')
+
+      await startEditing(container)
+      await searchTools('zzz')
+      await press('patchbay-delete-btn')
+      await press('patchbay-delete-btn')
+      await waitFor(() => {
+        expect((onRack('patchbay-patch-select') as HTMLSelectElement).value).toBe('wkbl-handoff')
+      })
+      expect(mode()).toBe('view')
+      expect(onRack(wiredTool)).not.toBeNull()
+    })
+
+    it('draws the wired tool when closing a preset preview brings the rack back to 보기', async () => {
+      await mountRack(handoffWithGroups())
+      await startEditing(container)
+      await searchTools('zzz')
+      await press('pb-preset-menu-btn')
+      await press(`pb-preset-${PATCHBAY_PRESETS[0]!.id}`)
+      expect(mode()).toBe('edit')
+      await press('pb-preset-exit')
+      expect(mode()).toBe('view')
+      expect(onRack(wiredTool)).not.toBeNull()
+    })
+
+    it('hides 「이 프리셋 적용」 in 보기: applying makes groups and seats Keepers', async () => {
+      await mountRack(handoffSnapshot())
+      await press('pb-preset-menu-btn')
+      await press(`pb-preset-${PATCHBAY_PRESETS[0]!.id}`)
+      expect(mode()).toBe('edit')
+      expect(onRack('pb-preset-apply')).not.toBeNull()
+      await press('pb-mode-toggle')
+      expect(mode()).toBe('view')
+      expect(onRack('pb-preset-apply')).toBeNull()
+    })
+
+    it('keeps a failed save on the notice line when the mode changes', async () => {
+      const transport: PatchbayTransport = {
+        ...makeMockTransport([]),
+        savePatch: vi.fn(async () =>
+          err({ kind: 'server' as const, status: 500, code: null, message: 'write failed', retryable: true })),
+      }
+      await mountRack(handoffSnapshot(), { transport })
+      expect(mode()).toBe('view')
+      await press('patchbay-toggle-enabled')
+      await press('patchbay-save-btn')
+      await waitFor(() => {
+        expect(onRack('patchbay-error')?.textContent).toContain('write failed')
+      })
+      await press('pb-mode-toggle')
+      expect(mode()).toBe('edit')
+      expect(onRack('patchbay-error')?.textContent).toContain('write failed')
+    })
+
+    it('words a hook that blocks saving for the mode the rack is in', async () => {
+      const noticeLine = () => onRack('patchbay-error')?.querySelector('span')?.textContent?.trim()
+      await mountRack(handoffWithGroups())
+      expect(mode()).toBe('view')
+      await press('patchbay-toggle-enabled')
+      await choosePatch('blank-rack')
+      await press('patchbay-unsaved-save')
+      expect(noticeLine()).toBe(HOOKS_BLOCK_SAVE_VIEW_MESSAGE)
+      await press('pb-mode-toggle')
+      expect(mode()).toBe('edit')
+      expect(noticeLine()).toBe(HOOKS_BLOCK_SAVE_MESSAGE)
+      await press('pb-mode-toggle')
+      expect(noticeLine()).toBe(HOOKS_BLOCK_SAVE_VIEW_MESSAGE)
+    })
+
+    it('opens the 분류 menu from its button\'s right edge, since the 보기 group sits at the right end', async () => {
+      await mountRack(handoffSnapshot())
+      await press('pb-filter-menu-btn')
+      expect(onRack('pb-group-view')?.querySelector('[role="menu"]')?.classList.contains('pb-popover--end')).toBe(true)
+    })
+
+    it('keeps unsaved edits and the save button in sight after leaving 편집', async () => {
+      const savedCalls: Array<{ id: string; toml: string }> = []
+      await mountRack(handoffSnapshot(), { savedCalls })
+      await startEditing(container)
+      await press('patchbay-toggle-enabled')
+      expect(onRack('patchbay-unsaved-tag')?.textContent?.trim()).toBe('저장 안 한 변경')
+
+      expect(onRack('pb-group-edit')?.contains(onRack('patchbay-save-btn'))).toBe(true)
+
+      await press('pb-mode-toggle')
+      expect(mode()).toBe('view')
+      expect(onRack('patchbay-unsaved-tag')).not.toBeNull()
+      expect(onRack('patchbay-power-state')?.textContent?.trim()).toBe('꺼짐')
+      const save = onRack('patchbay-save-btn') as HTMLButtonElement
+      // 보기 has no 편집 tools, so the save button waits in the 상태 row.
+      expect(onRack('pb-bar-state')?.contains(save)).toBe(true)
+      expect(save.disabled).toBe(false)
+      expect(save.textContent?.trim()).toBe('저장 *')
+
+      await press('patchbay-save-btn')
+      await waitFor(() => {
+        expect(savedCalls.map((c) => c.id)).toEqual(['wkbl-handoff'])
+      })
+      expect(savedCalls[0]!.toml).toContain('enabled = false')
+      await waitFor(() => {
+        expect(onRack('patchbay-unsaved-tag')).toBeNull()
+      })
+      expect(onRack('patchbay-save-btn')).toBeNull()
+      expect(mode()).toBe('view')
+    })
+
+    it('says in words whether the handoff is working, and gives each chip its state', async () => {
+      const nowSec = 1_700_000_000
+      const snap = handoffSnapshot()
+      const handoff = snap.patches[0]!
+      const fired = {
+        c1: { lastFiredAt: nowSec - 30, lastSubjectKey: 'task-7' },
+        c2: { lastFiredAt: nowSec - 600, lastDigest: 'd2' },
+      } as const
+      const withActivity: PatchbaySnapshot = {
+        ...snap,
+        patches: [
+          { ...handoff, cables: handoff.cables.map((c) => (c.id === 'c1' || c.id === 'c2' ? { ...c, ...fired[c.id] } : c)) },
+          snap.patches[1]!,
+        ],
+      }
+      await act(async () => {
+        render(
+          h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: withActivity, transport: makeMockTransport([]), nowSec }),
+          { container },
+        )
+      })
+      expect(mode()).toBe('view')
+      const status = onRack('pb-status-line')
+      expect(status?.textContent?.replace(/\s+/g, ' ').trim()).toBe('켜짐 · 마지막 통과 30초 전 · 지금 흐름 1 · 차단 0')
+      expect(status?.dataset.blocked).toBe('false')
+      expect(onRack('pb-bar-state')?.contains(status ?? null)).toBe(true)
+      expect([...container.querySelectorAll<HTMLElement>('.pb-flow-chip')].map((chip) => [
+        chip.querySelector('.pb-flow-text')?.textContent?.trim(),
+        chip.dataset.state,
+        chip.querySelector('.pb-flow-state')?.textContent?.trim(),
+      ])).toEqual([
+        ['검증 승인 → wkbl-data', 'live', '지금 흐름'],
+        ['검증 승인 → wkbl-front', 'warm', '통과 이력'],
+        ['검증 승인 → wkbl-web-leader', 'standby', '첫 신호 대기'],
+      ])
+      // Each chip holds one cable here; the chip and the drawn cable give the same state.
+      for (const [n, id] of [[1, 'c1'], [2, 'c2'], [3, 'c3']] as const) {
+        expect(onRack(`pb-flow-chip-${n}`)?.dataset.state).toBe(onRack(`patchbay-cable-${id}`)?.getAttribute('data-flow-state'))
+      }
+      expect(container.querySelectorAll('.pb-cable[data-flow-state="live"]')).toHaveLength(1)
+
+      // The old count row and its line legend are gone.
+      expect(onRack('pb-flow-legend')).toBeNull()
+      expect(onRack('pb-meter-groups')).toBeNull()
+    })
+
+    it('says 차단 for a cable behind a closed gate on the chip, in the sentence and in the drawing', async () => {
+      const nowSec = 1_700_000_000
+      const snap = handoffSnapshot()
+      const handoff = snap.patches[0]!
+      const gated: PatchbaySnapshot = {
+        ...snap,
+        patches: [
+          { ...handoff, cables: handoff.cables.map((c) => (c.id === 'c2' ? { ...c, gate: 'false', lastFiredAt: nowSec - 20 } : c)) },
+          snap.patches[1]!,
+        ],
+      }
+      await act(async () => {
+        render(
+          h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: gated, transport: makeMockTransport([]), nowSec }),
+          { container },
+        )
+      })
+      expect(onRack('patchbay-cable-c2')?.getAttribute('data-flow-state')).toBe('blocked')
+      expect(onRack('pb-flow-chip-2')?.dataset.state).toBe('blocked')
+      expect(onRack('pb-flow-chip-state-2')?.textContent?.trim()).toBe('차단됨')
+      expect(onRack('pb-flow-chip-2')?.title).toContain('통과 조건 닫힘: 항상 차단')
+      const status = onRack('pb-status-line')
+      expect(status?.dataset.blocked).toBe('true')
+      expect(status?.textContent?.replace(/\s+/g, ' ').trim())
+        .toBe('켜짐 · 마지막 통과 20초 전 · 지금 흐름 0 · 차단 1 (검증 승인 → wkbl-front · 받은함: 통과 조건 닫힘: 항상 차단)')
+    })
+
+    describe('module summary card', () => {
+      const nowSec = 1_700_000_000
+      const ADDON_CARD = 'pb-mod-addon-run1-wkbl'
+      // One cable from the wkbl Add-on's 요약 output to wkbl-data, fired 30 seconds ago.
+      const addonRoute = (): PatchbaySnapshot => {
+        const snap = handoffSnapshot()
+        const handoff = snap.patches[0]!
+        const fromAddon: PatchbayCable = {
+          ...handoff.cables[0]!,
+          id: 'addon-to-data',
+          fromJack: 'addon:run1/wkbl.out.summary',
+          lastFiredAt: nowSec - 30,
+          lastSubjectKey: 'task-9',
+        }
+        return { ...snap, patches: [{ ...handoff, id: 'addon-route', name: 'wkbl 요약 넘기기', cables: [fromAddon] }, snap.patches[1]!] }
+      }
+      const mountAt = async (snapshot: PatchbaySnapshot) => {
+        await act(async () => {
+          render(
+            h(PatchbayRack, { isAdmin: true, canWrite: true, initialSnapshot: snapshot, transport: makeMockTransport([]), nowSec }),
+            { container },
+          )
+        })
+      }
+      const rows = (testId: string) =>
+        [...(onRack(testId)?.querySelectorAll('li') ?? [])].map((li) => li.textContent?.replace(/\s+/g, ' ').trim())
+
+      it('opens on hover in 보기 with what the Add-on sends out, where it goes and what it takes', async () => {
+        await mountAt(addonRoute())
+        expect(mode()).toBe('view')
+        const card = onRack(ADDON_CARD)!
+        expect(card.getAttribute('title')).toBeNull()
+        await act(async () => {
+          fireEvent.mouseEnter(card)
+        })
+        expect(onRack('pb-module-summary')?.getAttribute('role')).toBe('tooltip')
+        expect(onRack('pb-module-summary')?.querySelector('strong')?.textContent).toBe('wkbl (run1)')
+        expect(card.getAttribute('aria-describedby')).toBe('pb-module-summary')
+        // 내보내는 것: the card's 내보냄 jacks, whether the server rings each, and the state of its cable.
+        expect(rows('pb-module-summary-emits')).toEqual([
+          '요약 · 울릴 수 있음 · 지금 흐름',
+          '완료: publish_card · 울리지 않음',
+        ])
+        // 가는 곳: the cable leaving 요약, named as the receiving end, in the state it is drawn in.
+        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 흐름'])
+        expect(onRack('patchbay-cable-addon-to-data')?.getAttribute('data-flow-state')).toBe('live')
+        expect(onRack('pb-flow-chip-state-1')?.textContent?.trim()).toBe('지금 흐름')
+        // 받는 것: the 받음 jacks, the Add-on's actions among them. No cable arrives at either.
+        expect(rows('pb-module-summary-takes')).toEqual(['새로고침', '실행: publish_card'])
+        // The server sends no Add-on description yet, so the line is not drawn.
+        expect(onRack('pb-module-summary-description')).toBeNull()
+
+        await act(async () => {
+          fireEvent.mouseLeave(card)
+        })
+        expect(onRack('pb-module-summary')).toBeNull()
+        expect(card.getAttribute('aria-describedby')).toBeNull()
+      })
+
+      it('says no cable leaves the Add-on when none does', async () => {
+        await mountAt(addonRoute())
+        await choosePatch('blank-rack')
+        expect(mode()).toBe('edit')
+        await act(async () => {
+          fireEvent.mouseEnter(onRack(ADDON_CARD)!)
+        })
+        expect(rows('pb-module-summary-destinations')).toEqual(['여기서 나가는 케이블 없음'])
+        expect(rows('pb-module-summary-emits')).toEqual(['요약 · 울릴 수 있음', '완료: publish_card · 울리지 않음'])
+      })
+
+      it('names each cable that arrives at a 받음 jack, from its sending end, in the state it is drawn in', async () => {
+        const snap = addonRoute()
+        const route = snap.patches[0]!
+        const intoRefresh: PatchbayCable = {
+          ...route.cables[0]!,
+          id: 'verdict-to-refresh',
+          fromJack: 'domain:verifier.out.verdict_approved',
+          toJack: 'addon:run1/wkbl.in.refresh',
+          lastFiredAt: undefined,
+          lastSubjectKey: undefined,
+        }
+        await mountAt({ ...snap, patches: [{ ...route, cables: [...route.cables, intoRefresh] }, snap.patches[1]!] })
+        await act(async () => {
+          fireEvent.mouseEnter(onRack(ADDON_CARD)!)
+        })
+        expect(rows('pb-module-summary-takes')).toEqual(['검증 승인 → 새로고침 · 첫 신호 대기', '실행: publish_card'])
+        expect(onRack('patchbay-cable-verdict-to-refresh')?.getAttribute('data-flow-state')).toBe('standby')
+        // A module that only receives is still in the patch; the empty line is about what leaves it.
+        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 흐름'])
+      })
+
+      it('opens on keyboard focus, stays open while focus moves inside the card, and closes on Esc and on leaving', async () => {
+        await mountAt(addonRoute())
+        const card = onRack(ADDON_CARD)!
+        expect(card.tabIndex).toBe(0)
+        await act(async () => {
+          card.focus()
+        })
+        expect(onRack('pb-module-summary')).not.toBeNull()
+
+        const jack = card.querySelector<HTMLButtonElement>('button')!
+        await act(async () => {
+          jack.focus()
+        })
+        expect(onRack('pb-module-summary')).not.toBeNull()
+
+        await act(async () => {
+          fireEvent.keyDown(jack, { key: 'Escape' })
+        })
+        expect(onRack('pb-module-summary')).toBeNull()
+
+        await act(async () => {
+          card.focus()
+        })
+        expect(onRack('pb-module-summary')).not.toBeNull()
+        await act(async () => {
+          onRack('pb-mode-toggle')!.focus()
+        })
+        expect(onRack('pb-module-summary')).toBeNull()
+      })
+
+      it('opens in 편집 too, and a group card gives its duty as the line under the title', async () => {
+        await mountAt(addonRoute())
+        await startEditing(container)
+        await act(async () => {
+          fireEvent.mouseEnter(onRack(ADDON_CARD)!)
+        })
+        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 흐름'])
+        await act(async () => {
+          fireEvent.mouseLeave(onRack(ADDON_CARD)!)
+        })
+
+        await act(async () => {
+          fireEvent.mouseEnter(onRack('pb-mod-group-builders')!)
+        })
+        expect(onRack('pb-module-summary-description')?.textContent?.trim()).toBe('Build pool')
+        expect(rows('pb-module-summary-destinations')).toEqual(['여기서 나가는 케이블 없음'])
+      })
+
+      it('gives the card back to the focused module when the pointer leaves another one', async () => {
+        await mountAt(addonRoute())
+        // 편집 draws the groups this patch does not use.
+        await startEditing(container)
+        const addon = onRack(ADDON_CARD)!
+        const group = onRack('pb-mod-group-builders')!
+        await act(async () => {
+          addon.focus()
+        })
+        await act(async () => {
+          fireEvent.mouseEnter(group)
+        })
+        expect(group.getAttribute('aria-describedby')).toBe('pb-module-summary')
+        expect(addon.getAttribute('aria-describedby')).toBeNull()
+        await act(async () => {
+          fireEvent.mouseLeave(group)
+        })
+        expect(onRack('pb-module-summary')?.querySelector('strong')?.textContent).toBe('wkbl (run1)')
+        expect(addon.getAttribute('aria-describedby')).toBe('pb-module-summary')
+        expect(group.getAttribute('aria-describedby')).toBeNull()
+      })
+
+      it('names the card in aria-describedby only while it is drawn, and a cable in hand hides it', async () => {
+        await mountAt(addonRoute())
+        await startEditing(container)
+        await press('pb-jack-addon:run1/wkbl.out.summary')
+        const addon = onRack(ADDON_CARD)!
+        await act(async () => {
+          fireEvent.mouseEnter(addon)
+        })
+        expect(onRack('pb-module-summary')).toBeNull()
+        expect(addon.getAttribute('aria-describedby')).toBeNull()
+        // Esc puts the cable down; the card, no longer in the way, opens over the module the pointer is on.
+        await act(async () => {
+          fireEvent.keyDown(document.body, { key: 'Escape' })
+        })
+        expect(onRack('pb-module-summary')).not.toBeNull()
+        expect(addon.getAttribute('aria-describedby')).toBe('pb-module-summary')
+      })
+
+      it('places the card again when the page scrolls, inside the window', async () => {
+        await mountAt(addonRoute())
+        const addon = onRack(ADDON_CARD)!
+        let moduleLeft = 100
+        // This module is measured on its own; the suite's stub gives the card a 120 px wide box.
+        const cardWidth = 120
+        addon.getBoundingClientRect = () => new DOMRect(moduleLeft, 20, 160, 80)
+        await act(async () => {
+          fireEvent.mouseEnter(addon)
+        })
+        const card = () => onRack('pb-module-summary')!
+        expect(card().style.left).toBe('100px')
+        moduleLeft = window.innerWidth + 400
+        await act(async () => {
+          fireEvent.scroll(container)
+        })
+        // The module is now past the window's right edge; the card's right edge stops 8 px short of it.
+        expect(card().style.left).toBe(`${window.innerWidth - 8 - cardWidth}px`)
+      })
+
+      it('leaves Esc to a text field and to an IME composition, and closes on the next plain Esc', async () => {
+        await mountAt(addonRoute())
+        await startEditing(container)
+        if (onRack('pb-tool-filter') === null) await press('pb-expand-tools')
+        await act(async () => {
+          fireEvent.mouseEnter(onRack(ADDON_CARD)!)
+        })
+        expect(onRack('pb-module-summary')).not.toBeNull()
+        const search = onRack('pb-tool-filter')!
+        await act(async () => {
+          search.focus()
+          fireEvent.keyDown(search, { key: 'Escape' })
+        })
+        expect(onRack('pb-module-summary')).not.toBeNull()
+        await act(async () => {
+          fireEvent.keyDown(document.body, { key: 'Escape', isComposing: true })
+        })
+        expect(onRack('pb-module-summary')).not.toBeNull()
+        await act(async () => {
+          fireEvent.keyDown(document.body, { key: 'Escape' })
+        })
+        expect(onRack('pb-module-summary')).toBeNull()
+      })
+
+      it('closes when its module leaves the page', async () => {
+        await mountAt(addonRoute())
+        const addon = onRack(ADDON_CARD)!
+        await act(async () => {
+          fireEvent.mouseEnter(addon)
+        })
+        expect(onRack('pb-module-summary')).not.toBeNull()
+        // The module goes without a mouseleave, as when a refresh drops it; the next placement finds it gone.
+        addon.remove()
+        await act(async () => {
+          fireEvent.scroll(container)
+        })
+        expect(onRack('pb-module-summary')).toBeNull()
+      })
+
+      it('closes on Esc inside 따라해보기 and leaves the walkthrough running', async () => {
+        await mountAt(addonRoute())
+        await press('pb-walkthrough-menu-btn')
+        await press(`pb-walkthrough-${PATCHBAY_WALKTHROUGH_TRACKS[0]!.id}`)
+        expect(onRack('pb-walkthrough-exit')).not.toBeNull()
+        await act(async () => {
+          fireEvent.mouseEnter(onRack('pb-mod-group-builders')!)
+        })
+        expect(onRack('pb-module-summary')).not.toBeNull()
+        await act(async () => {
+          fireEvent.keyDown(document.body, { key: 'Escape' })
+        })
+        expect(onRack('pb-module-summary')).toBeNull()
+        expect(onRack('pb-walkthrough-exit')).not.toBeNull()
+        // The next Esc, with no card open, is the rack's again.
+        await act(async () => {
+          fireEvent.keyDown(document.body, { key: 'Escape' })
+        })
+        expect(onRack('pb-walkthrough-exit')).toBeNull()
+      })
+
+      it('closes on Esc inside 전체화면 and keeps the rack in fullscreen', async () => {
+        await mountAt(addonRoute())
+        await press('pb-fullscreen-toggle')
+        const root = () => onRack('patchbay-rack-root')!.dataset.fullscreen
+        expect(root()).toBe('true')
+        const addon = onRack(ADDON_CARD)!
+        await act(async () => {
+          addon.focus()
+        })
+        expect(onRack('pb-module-summary')).not.toBeNull()
+        await act(async () => {
+          fireEvent.keyDown(addon, { key: 'Escape' })
+        })
+        expect(onRack('pb-module-summary')).toBeNull()
+        expect(root()).toBe('true')
+        await act(async () => {
+          fireEvent.keyDown(addon, { key: 'Escape' })
+        })
+        expect(root()).toBe('false')
+      })
+    })
+  })
+
   describe('전체화면', () => {
     const rootEl = () => container.querySelector('[data-testid="patchbay-rack-root"]') as HTMLElement
     const toggleEl = () => container.querySelector('[data-testid="pb-fullscreen-toggle"]') as HTMLButtonElement
@@ -3817,6 +4602,7 @@ describe('PatchbayRack DOM integration', () => {
 
     it('keeps an armed out jack when a member is pressed, because a member is not empty rack', async () => {
       await mountWithKeeperNow(new Map())
+      await startEditing(container)
       const outJack = container.querySelector('button.pb-sock--out[data-readonly="false"]') as HTMLButtonElement
       expect(outJack).not.toBeNull()
       await click(outJack)
@@ -4052,6 +4838,7 @@ describe('preset previews', () => {
       members: [{ name: 'real-dev-1', status: 'BUSY' }],
       inboxDepth: 2,
       inboxItems: [],
+      outJacks: [],
     }
     const preview = buildPresetPreviewGroups(preset, [stored])
     const builders = preview.groups.find((g) => g.id === 'builders')!
@@ -4073,6 +4860,7 @@ describe('preset previews', () => {
       members: [],
       inboxDepth: 0,
       inboxItems: [],
+      outJacks: [],
     }
     const preview = buildPresetPreviewGroups(preset, [empty])
     expect(preview.groups.find((g) => g.id === 'builders')?.instructions).toBe('stored instructions')
@@ -4098,6 +4886,7 @@ describe('walkthrough sandbox groups', () => {
         members: [{ name: 'real-dev-1', status: 'BUSY' }],
         inboxDepth: 0,
         inboxItems: [],
+        outJacks: [],
       }
       const some = buildWalkthroughSandboxGroups(track, [stored])
       expect(some.groups.find((g) => g.id === first.id)?.members).toEqual(stored.members)
@@ -4118,6 +4907,7 @@ describe('walkthrough sandbox groups', () => {
       members: [],
       inboxDepth: 0,
       inboxItems: [],
+      outJacks: [],
     }
     const built = buildWalkthroughSandboxGroups(track, [empty])
     const group = built.groups.find((g) => g.id === first.id)!
@@ -4169,6 +4959,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       patchId: 'patch-a',
                     },
                   ],
+                  outJacks: [],
                 },
               ],
               refusedGroups: [],
@@ -4339,16 +5130,13 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   actions: ['publish_card'],
                   inPorts: ['addon:run1/wkbl.in.refresh', 'addon:run1/wkbl.in.act:publish_card'],
                   outPorts: ['addon:run1/wkbl.out.summary', 'addon:run1/wkbl.out.action_completed:publish_card'],
+                  outJacks: [
+                    { jack: 'addon:run1/wkbl.out.summary', produced: true },
+                    { jack: 'addon:run1/wkbl.out.action_completed:publish_card', produced: false },
+                  ],
                 },
               ],
               goalThroughput: {
-                activeGoalCount: 1,
-                patchedGroupCount: 1,
-                idleVoiceCount: 1,
-                busyVoiceCount: 0,
-                queuedInboxCount: 1,
-                stalledDigestCount: 0,
-                activeCableCount: 2,
                 linkedGoalIds: ['g-1'],
               },
               state: { __typename: 'PatchbayStateLoaded', loaded: true },
@@ -4395,6 +5183,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.patches[1]?.layout).toBeUndefined()
     expect(res.value.availableTools[0]?.outPorts).toEqual(['all', 'called', 'succeeded', 'failed'])
     expect(res.value.availableAddons[0]?.inPorts).toEqual(['refresh', 'act:publish_card'])
+    expect(res.value.availableAddons[0]?.outJacks).toEqual([
+      { jack: 'addon:run1/wkbl.out.summary', produced: true },
+      { jack: 'addon:run1/wkbl.out.action_completed:publish_card', produced: false },
+    ])
     expect(res.value.unresolvedKeepers[0]?.groupRef).toBe('ghost')
     expect(res.value.patches[0]?.utilities[0]?.branches).toEqual(['ok=verdict:approved'])
     expect(res.value.patches[0]?.archetype).toBe('pipeline')
@@ -5104,7 +5896,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       loadSnapshot: async () => ok(snap),
       savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...snap.patches[0]!, id, toml } }),
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [] } }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] } }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
     const lastToastId = () => Math.max(0, ...shellToasts.peek().map((t) => t.id))
@@ -5281,7 +6073,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
@@ -5298,9 +6090,9 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       )
     })
 
-    // Strictly 2 header bars + Railway spec strip + bounded functional zones
+    // Strictly 2 header bars + the 상태 sentence + bounded functional zones
     expect(container.querySelectorAll('.pb-header, .pb-bar2')).toHaveLength(2)
-    expect(container.querySelector('[data-testid="pb-header-spec-strip"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-status-line"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-zone-sources"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-zone-logic"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-zone-voices"]')).not.toBeNull()
@@ -5382,7 +6174,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
@@ -5485,7 +6277,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
@@ -5578,7 +6370,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
@@ -5757,7 +6549,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
         createdGroupIds.push(input.id)
         return ok({
           kind: 'saved',
-          group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+          group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
         })
       },
       setKeeperGroup: async (keeperName, groupId) => {
@@ -5844,7 +6636,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       loadSnapshot: async () => ok(quietSnap),
       savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } }),
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [] } }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] } }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       generateLaneCover: async () => ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }),
     }
@@ -6039,8 +6831,9 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
         resolveDeferred(ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }))
         await Promise.resolve()
       })
-      const saveBtn = switchContainer.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
-      expect(saveBtn.disabled).toBe(true)
+      // p-beta opens in 보기. A cover written into it would show 「저장 안 한 변경」 and its save button.
+      expect(switchContainer.querySelector('[data-testid="patchbay-unsaved-tag"]')).toBeNull()
+      expect(switchContainer.querySelector('[data-testid="patchbay-save-btn"]')).toBeNull()
       expect(switchContainer.querySelector('[data-testid="lane-head-ai-note"]')).toBeNull()
       expect(shellToasts.peek().filter((t) => t.id > toastMark && t.message.includes('AI 커버가 생성되었습니다'))).toEqual([])
     } finally {
@@ -6076,7 +6869,7 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
       },
       savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } }),
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [] } }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] } }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       generateLaneCover: async () => {
         generateCalls += 1
@@ -6508,7 +7301,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       deletePatch: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       saveGroup: vi.fn(async (input) => ok({
         kind: 'saved' as const,
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [] },
+        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
       })),
       deleteGroup: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) =>
@@ -6530,6 +7323,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
         members: [{ name: `${id}-voice`, status: 'IDLE' as const }],
         inboxDepth: 0,
         inboxItems: [],
+        outJacks: [],
       })),
     }
   }

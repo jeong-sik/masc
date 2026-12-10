@@ -13,19 +13,16 @@ import { html } from '../../lib/html'
 import { useLayoutEffect, useState, type CSSProperties } from 'react'
 import {
   cableFlowStateLabel,
-  classifyCableSignal,
-  classifyCableTemporalState,
   describeCableFlow,
-  evaluateGateState,
   formatLastActivityKo,
   WAKE_OPTIONS,
   type GateEvalContext,
   type PatchbayCable,
-  type PatchbayGateState,
   type PatchbayGroup,
   type PatchbaySignalKind,
   type PatchbayUtility,
 } from './patchbay-model'
+import { drawnCableState, type CableDrawContext } from './patchbay-rack-status'
 import type { SignalHop, SignalWave } from './patchbay-signal-flow'
 
 export type JackShelf = 'top' | 'bot'
@@ -261,24 +258,6 @@ function useMeasuredSockets(
   return measured
 }
 
-function cableGateState(
-  cable: PatchbayCable,
-  utilities: readonly PatchbayUtility[],
-  gateContext: GateEvalContext,
-): PatchbayGateState {
-  if (cable.gate !== null && cable.gate.trim().length > 0) {
-    return evaluateGateState(cable.gate, gateContext)
-  }
-  const fromUtil = cable.fromJack.startsWith('utility:')
-    ? cable.fromJack.slice('utility:'.length).split('.out.')[0]
-    : null
-  if (fromUtil) {
-    const util = utilities.find((u) => u.id === fromUtil)
-    if (util?.kind === 'GATE') return evaluateGateState(util.gate, gateContext)
-  }
-  return 'open'
-}
-
 function cableColorTone(
   cable: PatchbayCable,
   kind: PatchbaySignalKind,
@@ -315,6 +294,12 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     || (props.focusedCableIds !== null && props.focusedCableIds.size > 0)
 
   const utilById = new Map(props.utilities.map((u) => [u.id, u]))
+  const drawContext: CableDrawContext = {
+    utilities: props.utilities,
+    gateContext: props.gateContext,
+    groups: props.groups,
+    nowSec: props.nowSec,
+  }
   const hopByCable = new Map<string, SignalHop>()
   if (props.activeWave !== null) {
     for (const hop of props.activeWave.hops) {
@@ -360,15 +345,9 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
       layout.corridor,
       isSelected || isHovered || isChipFocused,
     )
-    const kind = classifyCableSignal(cable, props.utilities)
-    const tone = cableColorTone(cable, kind, utilById)
-    const gateState = cableGateState(cable, props.utilities, props.gateContext)
     const hop = hopByCable.get(cable.id) ?? null
-    const flowState = classifyCableTemporalState(cable, kind, gateState, {
-      nowSec: props.nowSec,
-      isPulsing: hop !== null,
-      groups: props.groups,
-    })
+    const { kind, gateState, flowState } = drawnCableState(cable, drawContext, hop !== null)
+    const tone = cableColorTone(cable, kind, utilById)
     const isUnsaved = props.unsavedCableIds.has(cable.id)
 
     return [{

@@ -193,6 +193,7 @@ describe('KeeperGroupBar', () => {
           members: [],
           inboxDepth: 0,
           inboxItems: [],
+          outJacks: [],
         },
       }))
 

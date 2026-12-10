@@ -73,6 +73,7 @@ import type {
   PatchbayJoinProgress,
   PatchbayMemberStatus,
   PatchbayModuleKind,
+  PatchbayOutJack,
   PatchbayPatch,
   PatchbayRackLayout,
   PatchbayRefusedFile,
@@ -212,6 +213,10 @@ const patchbayRelayGroupFragment = graphql`
       excludeActor
       cableId
       patchId
+    }
+    outJacks {
+      jack
+      produced
     }
   }
 `
@@ -399,15 +404,12 @@ const patchbayRelayQuery = graphql`
         actions
         inPorts
         outPorts
+        outJacks {
+          jack
+          produced
+        }
       }
       goalThroughput {
-        activeGoalCount
-        patchedGroupCount
-        idleVoiceCount
-        busyVoiceCount
-        queuedInboxCount
-        stalledDigestCount
-        activeCableCount
         linkedGoalIds
       }
       state {
@@ -704,6 +706,10 @@ export function normalizeInPortSuffix(raw: string): string {
   return marker >= 0 ? raw.slice(marker + 4) : raw
 }
 
+function mapOutJack(j: { readonly jack: string; readonly produced: boolean }): PatchbayOutJack {
+  return { jack: j.jack, produced: j.produced }
+}
+
 function mapGroup(g: PatchbayRelayGroup_group$data): PatchbayGroup {
   const members: PatchbayGroupMember[] = g.members.map((m) => ({
     name: m.name,
@@ -725,6 +731,7 @@ function mapGroup(g: PatchbayRelayGroup_group$data): PatchbayGroup {
     members,
     inboxDepth: g.inboxDepth,
     inboxItems,
+    outJacks: g.outJacks.map(mapOutJack),
   }
 }
 
@@ -831,6 +838,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     actions: [...a.actions],
     inPorts: a.inPorts.map(normalizeInPortSuffix),
     outPorts: a.outPorts.map(normalizeOutPortSuffix),
+    outJacks: a.outJacks.map(mapOutJack),
   }))
   return {
     groups,
@@ -848,13 +856,6 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     configuredKeeperNames: [...data.configuredKeeperNames],
     aiCoverAvailable: data.aiCoverAvailable,
     goalThroughput: {
-      activeGoalCount: data.goalThroughput.activeGoalCount,
-      patchedGroupCount: data.goalThroughput.patchedGroupCount,
-      idleVoiceCount: data.goalThroughput.idleVoiceCount,
-      busyVoiceCount: data.goalThroughput.busyVoiceCount,
-      queuedInboxCount: data.goalThroughput.queuedInboxCount,
-      stalledDigestCount: data.goalThroughput.stalledDigestCount,
-      activeCableCount: data.goalThroughput.activeCableCount,
       linkedGoalIds: [...data.goalThroughput.linkedGoalIds],
     },
     stateError: patchbayStateErrorOf(data.state),

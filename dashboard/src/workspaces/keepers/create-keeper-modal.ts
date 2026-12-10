@@ -17,7 +17,7 @@ import {
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { err, ok, type Result } from '../../lib/result'
-import { RuntimeTargetSelect } from '../runtime/runtime-target-select'
+import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
 
 export interface CreateKeeperModalProps {
   readonly onClose: () => void
@@ -49,24 +49,16 @@ function renderRuntimeEditor(
           label=${field.label ?? field.full_key}
           values=${kind.values}
           value=${value}
-          emptyLabel=${`(기본값: ${String(field.default_value ?? '없음')})`}
+          emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}
           emptySelectable=${true}
           disabled=${disabled}
           onChange=${update}
         />
       `
-    // The server sends a plain line when it has no runtime to list.
+    // The server sends a plain line when it has no runtime to list
+    // (runtime.toml is missing or names none). A typed id there is refused on
+    // create, so the dialog says to pick it later instead of asking.
     case 'string':
-      return html`
-        <input
-          type="text"
-          className="kp-input"
-          aria-label=${field.label ?? field.full_key}
-          disabled=${disabled}
-          value=${value}
-          onInput=${(e: SyntheticEvent) => update((e.currentTarget as HTMLInputElement).value)}
-        />
-      `
     case 'boolean':
     case 'integer':
     case 'float':

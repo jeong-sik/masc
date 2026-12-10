@@ -38923,7 +38923,6 @@ let () =
               let resp_match : Wire_knowledge.wiki_search_response =
                 {
                   query = "  OCaml ";
-                  count = 2;
                   limit = 30;
                   results =
                     [
@@ -38935,7 +38934,6 @@ let () =
               let resp_stale : Wire_knowledge.wiki_search_response =
                 {
                   query = "rust";
-                  count = 1;
                   limit = 30;
                   results =
                     [ mk_hit ~slug:"stale-slug" ~title:"Stale" ~score:1.0 ];

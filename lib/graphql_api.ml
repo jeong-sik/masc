@@ -102,6 +102,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "boardHearths", Masc_domain.CanReadState)
   ; ("Query", "asyncRequests", Masc_domain.CanAdmin)
   ; ("Query", "wikiLog", Masc_domain.CanReadState)
+  ; ("Query", "wikiSearch", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
@@ -11001,6 +11002,125 @@ let wiki_log_typ =
           ~resolve:(fun _ (l : Wiki_log_page.t) -> l.entries)
       ]
 
+(* ------------------------------------------------------------------------- *)
+(* Wiki search                                                                *)
+(*                                                                           *)
+(* The pages that match a query, best first. The route                       *)
+(* [GET /api/v1/wiki/search] answers from the same Wiki_search, so the two   *)
+(* cannot rank or cut one query differently.                                 *)
+(* ------------------------------------------------------------------------- *)
+
+type wiki_source = Wiki_page.wiki_source =
+  | Direct_experience
+  | Research
+  | Experiment
+  | Observation
+[@@deriving enumerate]
+
+let wiki_source_name = function
+  | Direct_experience -> "DIRECT_EXPERIENCE"
+  | Research -> "RESEARCH"
+  | Experiment -> "EXPERIMENT"
+  | Observation -> "OBSERVATION"
+
+let wiki_source_typ =
+  Schema.enum "WikiSource"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (wiki_source_name v) ~value:v)
+         all_of_wiki_source)
+
+let wiki_search_tier_name = function
+  | Wiki_search.Whole_query -> "WHOLE_QUERY"
+  | Wiki_search.Every_term -> "EVERY_TERM"
+
+let wiki_search_tier_typ =
+  Schema.enum "WikiSearchTier"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (wiki_search_tier_name v) ~value:v)
+         Wiki_search.all_of_tier)
+
+let wiki_search_snippet_typ =
+  Schema.obj "WikiSearchSnippet"
+    ~fields:
+      [ Schema.field "line"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Wiki_search.snippet) -> s.line)
+      ; Schema.field "text"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Wiki_search.snippet) -> s.text)
+      ]
+
+let wiki_search_hit_typ =
+  Schema.obj "WikiSearchHit"
+    ~fields:
+      [ Schema.field "slug"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Wiki_search.hit) -> h.page.slug)
+      ; Schema.field "title"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Wiki_search.hit) -> (h.page.fm.title :> string))
+      ; Schema.field "summary"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Wiki_search.hit) -> (h.page.fm.summary :> string))
+      ; Schema.field "source"
+          ~typ:(Schema.non_null wiki_source_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Wiki_search.hit) -> h.page.fm.source)
+      ; Schema.field "updated"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Wiki_search.hit) -> h.page.updated)
+      ; Schema.field "revision"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Wiki_search.hit) -> h.page.fm.revision)
+      ; Schema.field "tags"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Wiki_search.hit) ->
+            List.map (fun (t : Wiki_page.Tag.t) -> (t :> string)) h.page.fm.tags)
+      ; Schema.field "score"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Wiki_search.hit) -> h.score)
+      ; Schema.field "matchTier"
+          ~typ:(Schema.non_null wiki_search_tier_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Wiki_search.hit) -> h.tier)
+      ; Schema.field "snippets"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null wiki_search_snippet_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Wiki_search.hit) -> h.snippets)
+      ]
+
+let wiki_search_typ =
+  Schema.obj "WikiSearch"
+    ~fields:
+      [ Schema.field "query"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_search.t) -> r.query)
+      ; Schema.field "limit"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_search.t) -> r.limit)
+      ; Schema.field "results"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null wiki_search_hit_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Wiki_search.t) -> r.hits)
+      ]
+
 let schema : ctx Schema.schema =
   Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
     ~mutations:patchbay_mutation_fields
@@ -11889,6 +12009,27 @@ let schema : ctx Schema.schema =
               (* Reads log.md from disk. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                   Wiki_log_page.read ?limit ~base_path ()))
+    ; Schema.io_field "wikiSearch"
+        ~typ:(Schema.non_null wiki_search_typ)
+        ~args:
+          Arg.
+            [ Arg.arg "limit" ~typ:Arg.int
+            ; Arg.arg "query" ~typ:(Arg.non_null Arg.string)
+            ]
+        ~resolve:(fun info () limit query ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"wikiSearch" with
+          | Error msg -> Error msg
+          | Ok live ->
+              let base_path = live.workspace_config.base_path in
+              (* Reads every page file. *)
+              (match
+                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () -> Wiki_search.search ?limit ~base_path ~query ())
+               with
+               | Ok found -> Ok found
+               | Error Wiki_search.Blank_query -> Error "query must not be blank"
+               | Error (Wiki_search.Pages_unavailable detail) ->
+                   Error ("wiki pages unavailable: " ^ detail)))
     ]
     @ patchbay_query_fields)
 

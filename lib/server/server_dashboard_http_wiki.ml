@@ -100,109 +100,11 @@ let duplicate_candidate_to_json c =
     ]
 ;;
 
-let extract_updated_header raw =
-  let lines = String.split_on_char '\n' raw in
-  match lines with
-  | first :: rest when String.equal (String.trim first) "---" ->
-    let rec scan = function
-      | [] -> None
-      | line :: _ when String.equal (String.trim line) "---" -> None
-      | line :: tl ->
-        (match String.index_opt line ':' with
-         | Some idx ->
-           let key = String.sub line 0 idx |> String.trim |> String.lowercase_ascii in
-           if String.equal key "updated"
-           then
-             let value =
-               String.sub line (idx + 1) (String.length line - idx - 1) |> String.trim
-             in
-             if String.equal value "" then None else Some value
-           else scan tl
-         | None -> scan tl)
-    in
-    scan rest
-  | _ -> None
-;;
+(* The page types, [read_file_safe] and the loader live in [Wiki_pages], which
+   the GraphQL wiki fields read too. *)
+open Wiki_pages
 
-let read_file_safe path =
-  match Fs_compat.load_file path with
-  | content -> Ok content
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception Sys_error msg -> Error msg
-  | exception Unix.Unix_error (err, op, _) ->
-    Error (Printf.sprintf "%s: %s" op (Unix.error_message err))
-;;
-
-type readable_page =
-  { slug : string
-  ; file : string
-  ; sha256 : string
-  ; fm : Wiki_page.frontmatter
-  ; updated : string
-  ; body : string
-  ; links : Wiki_link.link list
-  ; embeds : Wiki_link.embed list
-  ; sources : Wiki_sources.t
-  }
-
-type unreadable_page =
-  { file : string
-  ; reason : string
-  }
-
-type loaded_page =
-  | Loaded_readable of readable_page
-  | Loaded_unreadable of unreadable_page
-
-let load_pages ~base_path =
-  match Tool_wiki.list_pages ~base_path with
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception Sys_error msg -> Error msg
-  | paths ->
-    let pages =
-      List.filter_map
-        (fun path ->
-           let file = Filename.basename path in
-           match read_file_safe path with
-           | Error msg ->
-             if Sys.file_exists path
-             then
-               Some
-                 (Loaded_unreadable
-                    { file
-                    ; reason = Printf.sprintf "the file could not be opened: %s" msg
-                    })
-             else None
-           | Ok raw ->
-             (match Wiki_page.parse_frontmatter raw with
-              | Error err ->
-                Some
-                  (Loaded_unreadable
-                     { file; reason = Wiki_page.frontmatter_error_to_string err })
-              | Ok fm ->
-                let slug = Filename.chop_suffix file ".md" in
-                let body = Wiki_page.page_body raw in
-                let updated =
-                  match extract_updated_header raw with
-                  | Some value -> value
-                  | None -> (fm.created :> string)
-                in
-                Some
-                  (Loaded_readable
-                     { slug
-                     ; file
-                     ; sha256 = Env.sha256_hex raw
-                     ; fm
-                     ; updated
-                     ; body
-                     ; links = Wiki_link.extract body
-                     ; embeds = Wiki_link.extract_embeds body
-                     ; sources = Wiki_sources.of_body body
-                     })))
-        paths
-    in
-    Ok pages
-;;
+let load_pages = load
 
 let graph_of_loaded pages =
   pages
@@ -597,138 +499,12 @@ let log_json ?now ?limit ?before_idx ?page ~base_path () =
   | Ok log -> Ok (Env.ok ?now (Wiki_log_page.to_json log))
 ;;
 
-let extract_snippets ~query body =
-  let lines = String.split_on_char '\n' body in
-  let rec collect idx acc = function
-    | [] -> List.rev acc
-    | _ when List.length acc >= 3 -> List.rev acc
-    | line :: rest ->
-      let trimmed = String.trim line in
-      let matched =
-        (not (String.equal trimmed ""))
-        && (String_util.contains_query_term_ci trimmed query
-            || String_util.contains_all_query_terms_ci trimmed query)
-      in
-      let acc =
-        if matched
-        then
-          let clipped =
-            if String.length trimmed > 200
-            then String_util.utf8_prefix ~max_bytes:200 trimmed ^ "..."
-            else trimmed
-          in
-          `Assoc [ "line", `Int idx; "text", `String clipped ] :: acc
-        else acc
-      in
-      collect (idx + 1) acc rest
-  in
-  collect 1 [] lines
-;;
-
-type match_tier =
-  | Whole_query
-  | Every_term
-
-let match_tier_label = function
-  | Whole_query -> "whole_query"
-  | Every_term -> "every_term"
-;;
-
-let search_text ~title ~summary ~tags ~body =
-  String.concat "\n" [ title; summary; String.concat " " tags; body ]
-;;
-
-let rank_matches ~query searchable =
-  let scores = Wiki_rank.scores ~query (List.map snd searchable) in
-  let hits =
-    List.combine searchable scores
-    |> List.filter_map (fun ((page, text), score) ->
-         let tier =
-           if String_util.contains_query_term_ci text query
-           then Some Whole_query
-           else if String_util.contains_all_query_terms_ci text query
-           then Some Every_term
-           else None
-         in
-         Option.map (fun tier -> page, tier, score) tier)
-  in
-  let whole, every_term =
-    List.partition
-      (fun (_, tier, _) ->
-         match tier with
-         | Whole_query -> true
-         | Every_term -> false)
-      hits
-  in
-  let by_score_desc =
-    List.stable_sort (fun (_, _, left) (_, _, right) -> Float.compare right left)
-  in
-  by_score_desc whole @ by_score_desc every_term
-;;
-
-let default_search_limit = 30
-let max_search_limit = 100
-
-let search_json ?now ?(limit = default_search_limit) ~base_path ~query () =
-  let query = String.trim query in
-  if String.equal query ""
-  then Error search_without_words
-  else (
-    let limit = Server_utils.clamp ~min_v:1 ~max_v:max_search_limit limit in
-    match load_pages ~base_path with
-    | Error msg -> error_result Env.Store_unavailable msg
-    | Ok pages ->
-      let searchable =
-        List.map
-          (fun page ->
-             let text =
-               match page with
-               | Loaded_readable p ->
-                 search_text
-                   ~title:(p.fm.title :> string)
-                   ~summary:(p.fm.summary :> string)
-                   ~tags:(List.map (fun (t : Wiki_page.Tag.t) -> (t :> string)) p.fm.tags)
-                   ~body:p.body
-               | Loaded_unreadable u -> u.file
-             in
-             page, text)
-          pages
-      in
-      let ordered = rank_matches ~query searchable |> Server_utils.take limit in
-      let results_json =
-        List.filter_map
-          (fun (page, tier, score) ->
-             match page with
-             | Loaded_unreadable _ -> None
-             | Loaded_readable p ->
-               Some
-                 (`Assoc
-                   [ "slug", `String p.slug
-                   ; "title", `String (p.fm.title :> string)
-                   ; "summary", `String (p.fm.summary :> string)
-                   ; "source", `String (Wiki_page.source_to_string p.fm.source)
-                   ; "updated", `String p.updated
-                   ; "revision", `Int p.fm.revision
-                   ; ( "tags"
-                     , `List
-                         (List.map
-                            (fun (t : Wiki_page.Tag.t) -> `String (t :> string))
-                            p.fm.tags) )
-                   ; "score", `Float score
-                   ; "match_tier", `String (match_tier_label tier)
-                   ; "snippets", `List (extract_snippets ~query p.body)
-                   ]))
-          ordered
-      in
-      let data =
-        `Assoc
-          [ "query", `String query
-          ; "count", `Int (List.length results_json)
-          ; "limit", `Int limit
-          ; "results", `List results_json
-          ]
-      in
-      Ok (Env.ok ?now data))
+let search_json ?now ?limit ~base_path ~query () =
+  match Wiki_search.search ?limit ~base_path ~query () with
+  | Error Wiki_search.Blank_query -> Error search_without_words
+  | Error (Wiki_search.Pages_unavailable msg) ->
+    error_result Env.Store_unavailable msg
+  | Ok found -> Ok (Env.ok ?now (Wiki_search.to_json found))
 ;;
 
 let lint_json ?now ?page ~base_path () =
@@ -1442,7 +1218,7 @@ let add_routes router =
               Option.value ~default:"" (Server_utils.query_param req "query")
           in
           let limit =
-            Server_utils.int_query_param req "limit" ~default:default_search_limit
+            Server_utils.int_query_param req "limit" ~default:Wiki_search.default_limit
           in
           let result =
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->

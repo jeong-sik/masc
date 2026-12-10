@@ -31,7 +31,7 @@ val wiki_index_path :
 
 val wiki_page_path : page:string -> string
 val wiki_log_path : limit:int -> string
-val wiki_search_path : query:string -> ?limit:int -> unit -> string
+val wiki_search_path : query:string -> limit:int -> string
 val wiki_lint_path : string
 val published_artifacts_path : string
 val published_artifact_detail_path : id:string -> ?revision:int -> unit -> string
@@ -422,7 +422,6 @@ type wiki_search_result = {
 
 type wiki_search_response = {
   query : string;
-  count : int;
   limit : int;
   results : wiki_search_result list;
 }

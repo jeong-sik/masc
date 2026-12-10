@@ -1924,7 +1924,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
         Some
           (Printf.sprintf " · %s %d"
              (Say.resolve lang (Say.make ~ko:"검색" ~en:"search"))
-             resp.count)
+             (List.length resp.results))
     | None -> None
   in
   let mode_pills =

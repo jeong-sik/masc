@@ -1,0 +1,55 @@
+(* TUI read model for GraphQL [Query.wikiSearch].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [wiki_search_graphql_query.ml] and
+   [wiki_search_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~limit ~query]. *)
+
+type wiki_source = [
+  | Source_direct_experience <json name="DIRECT_EXPERIENCE">
+  | Source_research <json name="RESEARCH">
+  | Source_experiment <json name="EXPERIMENT">
+  | Source_observation <json name="OBSERVATION">
+] <ocaml repr="classic">
+
+type wiki_search_tier = [
+  | Tier_whole_query <json name="WHOLE_QUERY">
+  | Tier_every_term <json name="EVERY_TERM">
+] <ocaml repr="classic">
+
+type snippet = {
+  line : int;
+  text : string;
+}
+
+type hit = {
+  slug : string;
+  title : string;
+  summary : string;
+  source : wiki_source;
+  updated : string;
+  revision : int;
+  tags : string list;
+  score : float;
+  match_tier <json name="matchTier"> : wiki_search_tier;
+  snippets : snippet list;
+}
+
+type wiki_search = {
+  query : string;
+  limit : int;
+  results : hit list;
+}
+
+type query_variables = {
+  limit : int;
+  query : string;
+}
+
+type query_root = {
+  wiki_search <json name="wikiSearch"> : wiki_search;
+}

@@ -3003,17 +3003,11 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
   in
   Alcotest.(check bool) "freshness_pill uses Status_attention on fleet_degradation"
     true (pill_tone = Theme.Status_attention);
-  let degraded_st : Wire_runtime.runtime_standing =
+  let degraded_st : Wire_runtime_standing.t =
     {
-      quota_rest_cause = Some "daily_quota";
-      quota_rest_until_unix = Some 1795260000.0;
-      quota_rest_reset_stated = true;
-      credential_refused_at_unix = None;
-      rate_limited = true;
-      rate_limit_resets_at_unix = None;
-      failed_attempt_failure = None;
-      failed_attempt_noted_at_unix = None;
-      failed_attempt_by = None;
+      Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+      cause = Some Wire_runtime_standing.Cause_window;
+      until = Some (1795260000.0, Wire_runtime_standing.Until_by_provider);
     }
   in
   let rt_before =
@@ -3034,7 +3028,22 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
   Alcotest.(check bool)
     "Reply_runtime_standings Error preserves prior degraded standings" true
     (Option.is_some
-       (Runtime_store.standing_for ~runtime_id:"rt-a" m_after_err.runtime))
+       (Runtime_store.standing_for ~runtime_id:"rt-a" m_after_err.runtime));
+  Alcotest.(check bool) "the runtime held before the failed read stays held"
+    true
+    (match
+       Runtime_store.runtime_readiness ~runtime_id:"rt-a" m_after_err.runtime
+     with
+    | Runtime_store.Runtime_held _ -> true
+    | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_standing_unread ->
+        false);
+  Alcotest.(check bool)
+    "a runtime with no standing read is unread, not usable" true
+    (match
+       Runtime_store.runtime_readiness ~runtime_id:"rt-b" m_after_err.runtime
+     with
+    | Runtime_store.Runtime_standing_unread -> true
+    | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_held _ -> false)
 
 let test_terminal_blur_and_popup_sidebar_scrim () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in

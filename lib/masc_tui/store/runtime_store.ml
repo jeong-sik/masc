@@ -152,7 +152,7 @@ type t = {
   models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
   runtime_metrics : Wire_runtime.runtime_metrics_snapshot Observed.t;
   runtime_resolved : Wire_runtime.runtime_resolved_snapshot Observed.t;
-  runtime_standings : Wire_runtime.runtime_standing String_map.t;
+  runtime_standings : Wire_runtime_standing.t String_map.t;
   runtime_standings_error : string option;
   runtime_config_raw : Wire_runtime.runtime_config_raw_meta Observed.t;
   setup_inventory : Wire_runtime.setup_inventory Observed.t;
@@ -3763,10 +3763,23 @@ let mark_runtime_standings_failed reason t =
 let standing_for ~runtime_id t =
   String_map.find_opt runtime_id t.runtime_standings
 
-let degraded_standings ~now_unix t =
+type runtime_readiness =
+  | Runtime_clear of Wire_runtime_standing.t
+  | Runtime_held of Wire_runtime_standing.t
+  | Runtime_standing_unread
+
+let runtime_readiness ~runtime_id t =
+  match standing_for ~runtime_id t with
+  | Some standing ->
+      if Wire_runtime_standing.holds_calls_back standing then
+        Runtime_held standing
+      else Runtime_clear standing
+  | None -> Runtime_standing_unread
+
+let held_back_runtimes t =
   String_map.fold
     (fun rid st acc ->
-      if Wire_runtime.standing_is_degraded ~now_unix st then (rid, st) :: acc
+      if Wire_runtime_standing.holds_calls_back st then (rid, st) :: acc
       else acc)
     t.runtime_standings []
   |> List.rev

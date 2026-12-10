@@ -10473,32 +10473,36 @@ let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
   Alcotest.(check int) "24h rested" 2 rested_n;
   Alcotest.(check int) "24h failed" 1 failed_n;
 
-  (* 2. Runtime standings sidecar decoder & degradation predicate *)
+  (* 2. Each runtime's standing is the server's: the TUI reads it whole and
+     rejects a row it cannot read rather than drawing that runtime usable. *)
   let resolved_json =
     parse_json
       {|{
+        "default_runtime": {
+          "id": "rt-quota",
+          "standing": { "state": "deferred", "cause": "window",
+                        "until": 1795257600.0, "until_by": "provider" }
+        },
         "runtimes": [
           {
             "id": "rt-quota",
-            "quota_rest": { "cause": "weekly_cap", "reset_stated": true, "until": 1795257600.0 }
-          },
-          {
-            "id": "rt-429",
-            "rate_limited": true,
-            "rate_limit_resets_at": 1795254300.0
-          },
-          {
-            "id": "rt-expired",
-            "rate_limited": true,
-            "rate_limit_resets_at": 1795250000.0
+            "standing": { "state": "deferred", "cause": "window",
+                          "until": 1795257600.0, "until_by": "provider" }
           },
           {
             "id": "rt-refused",
-            "credential_refused_at": 1795253900.0
+            "standing": { "state": "blocked_account", "cause": "credential",
+                          "until": null, "until_by": null }
           },
           {
             "id": "rt-attempt",
-            "failed_attempt": { "noted_at": 1795253900.0, "failure": "network_transient", "recorded_by": "alpha" }
+            "standing": { "state": "blocked", "cause": "connection",
+                          "until": null, "until_by": null }
+          },
+          {
+            "id": "rt-ok",
+            "standing": { "state": "verified", "cause": null,
+                          "until": null, "until_by": null }
           }
         ]
       }|}
@@ -10507,21 +10511,33 @@ let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
     expect_ok "decode_runtime_standings"
       (Wire_runtime.decode_runtime_standings resolved_json)
   in
-  Alcotest.(check bool) "rt-quota degraded while until > now" true
-    (Wire_runtime.standing_is_degraded ~now_unix (List.assoc "rt-quota" standings));
-  Alcotest.(check bool) "rt-429 degraded while resets_at > now" true
-    (Wire_runtime.standing_is_degraded ~now_unix (List.assoc "rt-429" standings));
-  Alcotest.(check bool) "rt-expired NOT degraded once resets_at <= now" false
-    (Wire_runtime.standing_is_degraded ~now_unix (List.assoc "rt-expired" standings));
-  Alcotest.(check bool) "rt-refused degraded on credential_refused_at" true
-    (Wire_runtime.standing_is_degraded ~now_unix (List.assoc "rt-refused" standings));
-  Alcotest.(check bool) "the previous request failure remains a diagnostic" true
-    (Wire_runtime.standing_is_degraded ~now_unix (List.assoc "rt-attempt" standings));
-  List.iter (fun (id, restricted) ->
-      Alcotest.(check bool) (id ^ " effective readiness") restricted
-        (Wire_runtime.standing_restricts_readiness ~now_unix (List.assoc id standings)))
-    ["rt-attempt", false; "rt-expired", false; "rt-quota", true; "rt-429", true;
-     "rt-refused", true];
+  Alcotest.(check (list string)) "one standing per runtime id"
+    [ "rt-quota"; "rt-refused"; "rt-attempt"; "rt-ok" ]
+    (List.map fst standings);
+  Alcotest.(check bool) "the window deferral keeps the time the provider stated"
+    true
+    (List.assoc "rt-quota" standings
+    = { Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+        cause = Some Wire_runtime_standing.Cause_window;
+        until = Some (1795257600.0, Wire_runtime_standing.Until_by_provider) });
+  List.iter
+    (fun (id, held) ->
+      Alcotest.(check bool) (id ^ " held back") held
+        (Wire_runtime_standing.holds_calls_back (List.assoc id standings)))
+    [ "rt-quota", true; "rt-refused", true; "rt-attempt", true; "rt-ok", false ];
+  let rejects label json =
+    match Wire_runtime.decode_runtime_standings (parse_json json) with
+    | Ok _ -> Alcotest.failf "%s: expected the read to fail" label
+    | Error _ -> ()
+  in
+  rejects "a runtime without a standing"
+    {|{ "runtimes": [ { "id": "rt-a" } ] }|};
+  rejects "a standing this client cannot read"
+    {|{ "runtimes": [ { "id": "rt-a",
+         "standing": { "state": "resting", "cause": null,
+                       "until": null, "until_by": null } } ] }|};
+  rejects "a default runtime without a standing"
+    {|{ "default_runtime": { "id": "rt-d" }, "runtimes": [] }|};
 
   (* 3. Observer distinguishes chat_operation vs non-chat waiting inventory events *)
   let chat_ev_json =
@@ -10970,10 +10986,6 @@ let test_r2_pr7_closed_sum_decoders () =
     (Int.compare
        (Wire_runtime.tool_domain_rank Wire_runtime.Domain_board)
        (Wire_runtime.tool_domain_rank Wire_runtime.Domain_system));
-  Alcotest.(check bool) "payment_refused predicate" true
-    (Wire_runtime.is_payment_refused_cause " payment_refused ");
-  Alcotest.(check bool) "quota_refused is not payment_refused" false
-    (Wire_runtime.is_payment_refused_cause "provider_quota_refused");
   (match Wire_runtime.classify_window_provider_label "Weekly" with
   | Wire_runtime.Window_label_weekly -> ()
   | Wire_runtime.Window_label_session

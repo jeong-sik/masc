@@ -516,33 +516,15 @@ type runtime_resolved_snapshot = {
   media : runtime_media_overrides option;
 }
 
-type runtime_standing = {
-  quota_rest_cause : string option;
-  quota_rest_until_unix : float option;
-  quota_rest_reset_stated : bool;
-  credential_refused_at_unix : float option;
-  rate_limited : bool;
-  rate_limit_resets_at_unix : float option;
-  failed_attempt_failure : string option;
-  failed_attempt_noted_at_unix : float option;
-  failed_attempt_by : string option;
-}
-
-val standing_restricts_readiness : now_unix:float -> runtime_standing -> bool
-(** An active quota or rate-limit window, or an unanswered credential refusal. *)
-
-val standing_is_degraded : now_unix:float -> runtime_standing -> bool
-(** [true] when the runtime is actively resting on quota, rate-limited,
-    credential-refused, or holds an un-cleared failed attempt. *)
-
 val decode_runtime_resolved :
   Yojson.Safe.t -> (runtime_resolved_snapshot, string) result
 
 val decode_runtime_standings :
-  Yojson.Safe.t -> ((string * runtime_standing) list, string) result
-(** Decode live per-runtime standing fields ([quota_rest], [rate_limited],
-    [rate_limit_resets_at], [credential_refused_at], [failed_attempt]) from
-    [/api/v1/runtime/resolved]. *)
+  Yojson.Safe.t ->
+  ((string * Wire_runtime_standing.t) list, string) result
+(** Each runtime's [standing] in [/api/v1/runtime/resolved], keyed by runtime
+    id: what the server proved about calling it now (RFC D4). A row without an
+    id or a readable standing fails the read. *)
 
 (** {1 Human Provider & Runtime Slot Aliases} *)
 
@@ -2268,15 +2250,6 @@ type window_label_kind =
   | Window_label_other of string
 
 val classify_window_provider_label : string -> window_label_kind
-
-type quota_rest_cause =
-  | Rest_provider_quota_refused
-  | Rest_payment_refused
-  | Rest_usage_read
-  | Rest_other of string
-
-val classify_quota_rest_cause : string -> quota_rest_cause
-val is_payment_refused_cause : string -> bool
 
 type setup_support_kind =
   | Setup_unsupported

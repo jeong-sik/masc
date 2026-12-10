@@ -381,129 +381,6 @@ let format_cooldown_duration ~now_unix resets_at_unix =
 let quota_unreported_label ~lang =
   Say.resolve lang (Say.make ~ko:"한도 미보고" ~en:"Quota unreported")
 
-type runtime_quota_state =
-  | Quota_unreported
-  | Quota_ok
-  | Quota_cooldown of string
-  | Quota_exhausted
-
-(* The accounts a runtime uses are the ones that list its id
-   ([runtime_ids], RFC operator-quota-under-accounts §4.2). Two accounts of
-   one provider stay apart: a spent one rests only its own runtimes. *)
-let runtime_quota_status ~now_unix ~runtime_id
-    (uw_opt : Wire_runtime.provider_usage_windows option) : runtime_quota_state =
-  match uw_opt with
-  | None -> Quota_unreported
-  | Some uw ->
-      let matching =
-        List.filter
-          (fun (a : Wire_runtime.account_usage) ->
-            List.exists (String.equal runtime_id) a.runtime_ids)
-          uw.accounts
-      in
-      let any_exhausted_credit =
-        List.exists
-          (fun (a : Wire_runtime.account_usage) ->
-            match a.cost_state with
-            | Format_val.Exhausted_zero -> true
-            | Format_val.Amount _ | Format_val.Credit_amount _
-            | Format_val.Overage _ | Format_val.Subscription_zero
-            | Format_val.Unreported ->
-                false)
-          matching
-      in
-      if any_exhausted_credit then Quota_exhausted
-      else
-        let exhausted_windows =
-          List.concat_map
-            (fun (a : Wire_runtime.account_usage) ->
-              if has_credit_unlimited a then []
-              else
-                match a.cost_state with
-                | Format_val.Credit_amount _ | Format_val.Overage _ -> []
-                | Format_val.Amount _ | Format_val.Subscription_zero
-                | Format_val.Exhausted_zero | Format_val.Unreported -> (
-                    match a.state with
-                    | Wire_runtime.Account_reported ws ->
-                        Wire_runtime.spent_gating_windows
-                          ~is_spent:is_window_exhausted ws
-                    | Wire_runtime.Account_not_reported_since_start
-                    | Wire_runtime.Account_reported_no_windows _ ->
-                        []))
-            matching
-        in
-        match exhausted_windows with
-        | [] ->
-            (* A reachable provider and a recorded zero are different
-               observations. Missing or retracted windows supply no quota. *)
-            if
-              matching = []
-              || List.exists
-                   (fun (a : Wire_runtime.account_usage) ->
-                     match a.cost_state with
-                     | Format_val.Unreported -> true
-                     | Format_val.Amount _ | Format_val.Credit_amount _
-                     | Format_val.Overage _ | Format_val.Subscription_zero
-                     | Format_val.Exhausted_zero -> false)
-                   matching
-            then Quota_unreported
-            else Quota_ok
-        | ws -> (
-            let max_reset =
-              List.fold_left
-                (fun acc (w : Wire_runtime.usage_window) ->
-                  match (acc, w.resets_at_unix) with
-                  | Some a, Some b -> Some (Float.max a b)
-                  | None, Some b -> Some b
-                  | Some a, None -> Some a
-                  | None, None -> None)
-                None ws
-            in
-            match max_reset with
-            | Some ts -> (
-                match format_cooldown_duration ~now_unix ts with
-                | Some dur -> Quota_cooldown dur
-                | None -> Quota_exhausted)
-            | None -> Quota_exhausted)
-
-let probe_quota_status ~now_unix ~runtimes_tbl ~usage_windows
-    (p : Wire_runtime.provider_probe_row) : runtime_quota_state =
-  match Hashtbl.find_opt runtimes_tbl p.runtime_id with
-  | Some (r : Wire_runtime.runtime_option) ->
-      runtime_quota_status ~now_unix ~runtime_id:r.id usage_windows
-  | None -> Quota_unreported
-
-let standing_restricts_readiness ~now_unix ~(rt : Runtime_store.t) rid =
-  match Runtime_store.standing_for ~runtime_id:rid rt with
-  | Some st -> Wire_runtime.standing_restricts_readiness ~now_unix st
-  | None -> false
-
-let quota_rest_cause_presentation ~lang cause =
-  match Wire_runtime.classify_quota_rest_cause cause with
-  | Wire_runtime.Rest_provider_quota_refused ->
-      ( Glyph.Live_paused
-      , Theme.Status_attention
-      , Say.resolve lang (Say.make ~ko:"한도 초과" ~en:"Quota limit") )
-  | Wire_runtime.Rest_payment_refused ->
-      ( Glyph.Live_failing
-      , Theme.Status_critical
-      , Say.resolve lang (Say.make ~ko:"결제 거절" ~en:"Payment refused") )
-  | Wire_runtime.Rest_usage_read ->
-      ( Glyph.Live_paused
-      , Theme.Status_attention
-      , Say.resolve lang (Say.make ~ko:"사용량 100%" ~en:"Usage 100%") )
-  | Wire_runtime.Rest_other other ->
-      let lbl =
-        if String.equal other "" then
-          Say.resolve lang (Say.make ~ko:"일시 중지" ~en:"Paused")
-        else
-          Say.resolve lang
-            (Say.make
-               ~ko:(Printf.sprintf "일시 중지 (%s)" other)
-               ~en:(Printf.sprintf "Paused (%s)" other))
-      in
-      (Glyph.Live_paused, Theme.Status_attention, lbl)
-
 let format_local_release_clock ~tz_offset_sec ~now_unix ts =
   if
     (not (Float.is_finite now_unix))
@@ -525,24 +402,37 @@ let format_local_release_clock ~tz_offset_sec ~now_unix ts =
              (String.sub ts_s 5 2) (String.sub ts_s 8 2) hhmm)
     else None
 
-type quota_rest_provider_group = {
+(* A window or a payment rest belongs to the account, so every runtime of a
+   provider that hits it rests together; one row per provider says so. The
+   row names one of their standings as the server gave it: a block, which
+   waits on a fix, before a deferral, and the soonest end first. *)
+type held_provider_group = {
   provider_id : string;
   paused_count : int;
   total_count : int;
-  primary_cause : string;
-  soonest_until : float option;
-  soonest_reset_stated : bool;
+  standing : Wire_runtime_standing.t;
 }
 
-let active_quota_rest_cause ~now_unix (st : Wire_runtime.runtime_standing) =
-  match (st.credential_refused_at_unix, st.quota_rest_cause) with
-  | Some _, _ -> None
-  | None, Some cause -> (
-      match st.quota_rest_until_unix with
-      | None -> Some cause
-      | Some u when u > now_unix -> Some cause
-      | Some _ -> None)
-  | None, None -> None
+let rests_with_its_account (st : Wire_runtime_standing.t) =
+  match st.Wire_runtime_standing.cause with
+  | Some (Wire_runtime_standing.Cause_window | Wire_runtime_standing.Cause_payment)
+    ->
+      true
+  | Some
+      ( Wire_runtime_standing.Cause_rate | Wire_runtime_standing.Cause_credential
+      | Wire_runtime_standing.Cause_provider
+      | Wire_runtime_standing.Cause_connection
+      | Wire_runtime_standing.Cause_request
+      | Wire_runtime_standing.Cause_key_missing )
+  | None ->
+      false
+
+let waits_on_a_fix (st : Wire_runtime_standing.t) =
+  match st.Wire_runtime_standing.state with
+  | Wire_runtime_standing.Blocked_account | Wire_runtime_standing.Blocked -> true
+  | Wire_runtime_standing.Deferred | Wire_runtime_standing.Verified
+  | Wire_runtime_standing.Unverified ->
+      false
 
 let compare_opt_until a b =
   match (a, b) with
@@ -550,6 +440,15 @@ let compare_opt_until a b =
   | Some _, None -> -1
   | None, Some _ -> 1
   | None, None -> 0
+
+let compare_named_standing (a : Wire_runtime_standing.t)
+    (b : Wire_runtime_standing.t) =
+  let c = Bool.compare (waits_on_a_fix b) (waits_on_a_fix a) in
+  if c <> 0 then c
+  else
+    compare_opt_until
+      (Option.map fst a.Wire_runtime_standing.until)
+      (Option.map fst b.Wire_runtime_standing.until)
 
 let provider_disambiguator provider_id =
   let trimmed = String.trim provider_id in
@@ -569,8 +468,8 @@ let provider_disambiguator provider_id =
   in
   String.concat "" (take_suffix [] 0 (List.rev clusters))
 
-let group_active_quota_rest_standings ~now_unix ~runtimes ~runtimes_tbl
-    (degraded : (string * Wire_runtime.runtime_standing) list) =
+let group_held_back_by_provider ~runtimes ~runtimes_tbl
+    (held : (string * Wire_runtime_standing.t) list) =
   let provider_totals : (string, int) Hashtbl.t = Hashtbl.create 16 in
   List.iter
     (fun (r : Wire_runtime.runtime_option) ->
@@ -581,80 +480,52 @@ let group_active_quota_rest_standings ~now_unix ~runtimes ~runtimes_tbl
       in
       Hashtbl.replace provider_totals r.provider_id (cur + 1))
     runtimes;
-  let grouped : (string, quota_rest_provider_group) Hashtbl.t =
-    Hashtbl.create 16
-  in
+  let grouped : (string, held_provider_group) Hashtbl.t = Hashtbl.create 16 in
   let paused_runtimes_n = ref 0 in
   let others_rev = ref [] in
   List.iter
     (fun ((rid, st) as entry) ->
-      match active_quota_rest_cause ~now_unix st with
-      | None -> others_rev := entry :: !others_rev
-      | Some cause ->
-          incr paused_runtimes_n;
-          let provider_id =
-            match Hashtbl.find_opt runtimes_tbl rid with
-            | Some (r : Wire_runtime.runtime_option) -> r.provider_id
-            | None -> rid
-          in
-          let until_opt =
-            match st.quota_rest_until_unix with
-            | Some u when Float.is_finite u && u > 0.0 -> Some u
-            | Some _ | None -> None
-          in
-          let total_for_prov =
-            match Hashtbl.find_opt provider_totals provider_id with
-            | Some n -> n
-            | None -> 1
-          in
-          let next =
-            match Hashtbl.find_opt grouped provider_id with
-            | None ->
-                {
-                  provider_id;
-                  paused_count = 1;
-                  total_count = Int.max 1 total_for_prov;
-                  primary_cause = cause;
-                  soonest_until = until_opt;
-                  soonest_reset_stated = st.quota_rest_reset_stated;
-                }
-            | Some cur ->
-                let paused_count = cur.paused_count + 1 in
-                let total_count = Int.max paused_count cur.total_count in
-                let soonest_until, soonest_reset_stated =
-                  match (cur.soonest_until, until_opt) with
-                  | Some a, Some b ->
-                      if b < a then (Some b, st.quota_rest_reset_stated)
-                      else if Float.equal a b then
-                        (Some a, cur.soonest_reset_stated || st.quota_rest_reset_stated)
-                      else (Some a, cur.soonest_reset_stated)
-                  | None, Some b -> (Some b, st.quota_rest_reset_stated)
-                  | Some a, None -> (Some a, cur.soonest_reset_stated)
-                  | None, None ->
-                      (None, cur.soonest_reset_stated && st.quota_rest_reset_stated)
-                in
-                let primary_cause =
-                  if Wire_runtime.is_payment_refused_cause cur.primary_cause
-                  then cur.primary_cause
-                  else if Wire_runtime.is_payment_refused_cause cause then cause
-                  else cur.primary_cause
-                in
-                {
-                  provider_id;
-                  paused_count;
-                  total_count;
-                  primary_cause;
-                  soonest_until;
-                  soonest_reset_stated;
-                }
-          in
-          Hashtbl.replace grouped provider_id next)
-    degraded;
+      if not (rests_with_its_account st) then others_rev := entry :: !others_rev
+      else begin
+        incr paused_runtimes_n;
+        let provider_id =
+          match Hashtbl.find_opt runtimes_tbl rid with
+          | Some (r : Wire_runtime.runtime_option) -> r.provider_id
+          | None -> rid
+        in
+        let total_for_prov =
+          match Hashtbl.find_opt provider_totals provider_id with
+          | Some n -> n
+          | None -> 1
+        in
+        let next =
+          match Hashtbl.find_opt grouped provider_id with
+          | None ->
+              {
+                provider_id;
+                paused_count = 1;
+                total_count = Int.max 1 total_for_prov;
+                standing = st;
+              }
+          | Some cur ->
+              let paused_count = cur.paused_count + 1 in
+              {
+                provider_id;
+                paused_count;
+                total_count = Int.max paused_count cur.total_count;
+                standing =
+                  (if compare_named_standing st cur.standing < 0 then st
+                   else cur.standing);
+              }
+        in
+        Hashtbl.replace grouped provider_id next
+      end)
+    held;
   let groups =
     Hashtbl.to_seq_values grouped
     |> List.of_seq
     |> List.sort (fun a b ->
-           let c = compare_opt_until a.soonest_until b.soonest_until in
+           let c = compare_named_standing a.standing b.standing in
            if c <> 0 then c
            else
              let c2 = Int.compare b.paused_count a.paused_count in
@@ -663,78 +534,43 @@ let group_active_quota_rest_standings ~now_unix ~runtimes ~runtimes_tbl
   in
   (!paused_runtimes_n, groups, List.rev !others_rev)
 
+(* A held-back runtime names its standing; one with no standing read says
+   so instead of falling through to the probe's "Ready". *)
 let standing_override_for ~now_unix ~lang ~(rt : Runtime_store.t) rid =
-  match Runtime_store.standing_for ~runtime_id:rid rt with
-  | Some st when Wire_runtime.standing_is_degraded ~now_unix st -> (
-      match st.credential_refused_at_unix with
-      | Some _ ->
-          Some
-            ( Glyph.Live_failing
-            , Theme.Status_critical
-            , Say.resolve lang (Say.make ~ko:"인증 거부" ~en:"Cred refused")
-            , "" )
-      | None -> (
-          match st.quota_rest_cause with
-          | Some cause
-            when match st.quota_rest_until_unix with
-                 | None -> true
-                 | Some u -> u > now_unix ->
-              let glyph, tone, cause_lbl =
-                quota_rest_cause_presentation ~lang cause
-              in
-              let eta =
-                match st.quota_rest_until_unix with
-                | Some ts -> " " ^ H.format_countdown ~now_unix ts
-                | None -> ""
-              in
-              Some (glyph, tone, cause_lbl ^ eta, "")
-          | Some _ | None ->
-              if
-                st.rate_limited
-                && match st.rate_limit_resets_at_unix with
-                   | None -> true
-                   | Some u -> u > now_unix
-              then
-                let eta =
-                  match st.rate_limit_resets_at_unix with
-                  | Some ts -> " " ^ H.format_countdown ~now_unix ts
-                  | None -> ""
-                in
-                Some
-                  ( Glyph.Live_paused
-                  , Theme.Status_attention
-                  , Say.resolve lang (Say.make ~ko:"속도 제한" ~en:"Rate limit")
-                    ^ eta
-                  , "429" )
-              else
-                match st.failed_attempt_failure with
-                | Some f ->
-                    Some (Glyph.Warning_triangle, Theme.Status_attention, f, "")
-                | None -> None))
-  | Some _ | None -> None
+  match Runtime_store.runtime_readiness ~runtime_id:rid rt with
+  | Runtime_store.Runtime_held st ->
+      let tone, glyph = Runtime_standing_view.tone st in
+      Some (glyph, tone, Runtime_standing_view.runtime_label ~lang ~now_unix st, "")
+  | Runtime_store.Runtime_standing_unread ->
+      Some
+        ( Glyph.Missing_unreported
+        , Theme.Status_historical
+        , Say.resolve lang
+            (Say.make ~ko:"상태 읽지 못함" ~en:"Standing unread")
+        , "" )
+  | Runtime_store.Runtime_clear _ -> None
 
-let is_probe_effectively_ok ~now_unix ~rt ~runtimes_tbl ~usage_windows
-    (p : Wire_runtime.provider_probe_row) =
-  if standing_restricts_readiness ~now_unix ~rt p.runtime_id then false
-  else
-    match p.reachable with
-    | Some true -> (
-        match probe_quota_status ~now_unix ~runtimes_tbl ~usage_windows p with
-        | Quota_ok | Quota_unreported -> true
-        | Quota_cooldown _ | Quota_exhausted -> false)
-    | Some false | None -> false
+let runtime_is_clear ~rt rid =
+  match Runtime_store.runtime_readiness ~runtime_id:rid rt with
+  | Runtime_store.Runtime_clear _ -> true
+  | Runtime_store.Runtime_held _ | Runtime_store.Runtime_standing_unread -> false
 
-let is_probe_effectively_failed ~now_unix ~rt ~runtimes_tbl ~usage_windows
-    (p : Wire_runtime.provider_probe_row) =
-  if standing_restricts_readiness ~now_unix ~rt p.runtime_id then true
-  else
-    match p.reachable with
-    | Some false -> true
-    | Some true -> (
-        match probe_quota_status ~now_unix ~runtimes_tbl ~usage_windows p with
-        | Quota_ok | Quota_unreported -> false
-        | Quota_cooldown _ | Quota_exhausted -> true)
-    | None -> false
+(* A probe counts as ready only when the server's standing for its runtime
+   holds nothing back and the probe reached the provider. A spent window alone
+   holds no runtime back; the server's standing says when one is (RFC D4). A
+   runtime with no standing read is neither ready nor failed. *)
+let is_probe_effectively_ok ~rt (p : Wire_runtime.provider_probe_row) =
+  runtime_is_clear ~rt p.runtime_id
+  &&
+  match p.reachable with Some true -> true | Some false | None -> false
+
+let is_probe_effectively_failed ~rt (p : Wire_runtime.provider_probe_row) =
+  (match Runtime_store.runtime_readiness ~runtime_id:p.runtime_id rt with
+   | Runtime_store.Runtime_held _ -> true
+   | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_standing_unread ->
+       false)
+  ||
+  match p.reachable with Some false -> true | Some true | None -> false
 
 let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp ~lang ~now_unix ~tz_offset_sec ~(rt : Runtime_store.t)
@@ -754,36 +590,24 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
   List.iter
     (fun (r : Wire_runtime.runtime_option) -> Hashtbl.replace runtimes_tbl r.id r)
     runtimes;
-  let usage_windows = Observed.to_option rt.usage_windows in
   let active_ok =
     List.fold_left
-      (fun acc p ->
-        if is_probe_effectively_ok ~now_unix ~rt ~runtimes_tbl ~usage_windows p
-        then acc + 1
-        else acc)
+      (fun acc p -> if is_probe_effectively_ok ~rt p then acc + 1 else acc)
       0 active_probes
   in
-  let active_bad =
-    List.filter
-      (is_probe_effectively_failed ~now_unix ~rt ~runtimes_tbl ~usage_windows)
-      active_probes
-  in
+  let active_bad = List.filter (is_probe_effectively_failed ~rt) active_probes in
   let active_http_bad =
     List.filter
       (fun (p : Wire_runtime.provider_probe_row) ->
         match p.reachable with Some false -> true | Some true | None -> false)
       active_probes
   in
-  let degraded_standings = Runtime_store.degraded_standings ~now_unix rt in
-  let paused_runtimes_n, quota_rest_groups, other_degraded_standings =
-    group_active_quota_rest_standings ~now_unix ~runtimes ~runtimes_tbl
-      degraded_standings
+  let held_back = Runtime_store.held_back_runtimes rt in
+  let paused_runtimes_n, held_groups, other_held_back =
+    group_held_back_by_provider ~runtimes ~runtimes_tbl held_back
   in
-  let has_payment_refused =
-    List.exists
-      (fun (g : quota_rest_provider_group) ->
-        Wire_runtime.is_payment_refused_cause g.primary_cause)
-      quota_rest_groups
+  let any_waits_on_a_fix =
+    List.exists (fun (_, st) -> waits_on_a_fix st) held_back
   in
   let any_failed =
     Observed.is_failed rt.runtime_resolved
@@ -815,15 +639,15 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
     let alerts =
       List.length cooldown_accts
       + List.length active_http_bad
-      + List.length degraded_standings
+      + List.length held_back
     in
     if alerts > 0 then
       let tone =
-        if has_payment_refused then Theme.Status_critical
+        if any_waits_on_a_fix then Theme.Status_critical
         else Theme.Status_attention
       in
       let glyph =
-        if has_payment_refused then Glyph.Live_failing
+        if any_waits_on_a_fix then Glyph.Live_failing
         else Glyph.Action_required
       in
       Some
@@ -919,7 +743,7 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
                   String.equal p.runtime_id r.id)
                 active_http_bad
             in
-            if standing_restricts_readiness ~now_unix ~rt r.id || http_bad then
+            if (not (runtime_is_clear ~rt r.id)) || http_bad then
               acc + 1
             else acc)
           0 runtimes
@@ -951,7 +775,7 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
       H.draw_divider ~grid ~rect:content ~y:!y ~theme ~label:alerts_label ();
       incr y
     end;
-    if cooldown_accts = [] && active_bad = [] && degraded_standings = [] then begin
+    if cooldown_accts = [] && active_bad = [] && held_back = [] then begin
       if !y < bottom then begin
         let tone, glyph, msg =
           if any_failed then
@@ -998,8 +822,8 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
     end
     else begin
       let total_alert_rows =
-        List.length other_degraded_standings
-        + List.length quota_rest_groups
+        List.length other_held_back
+        + List.length held_groups
         + List.length cooldown_accts
         + List.length active_http_bad
       in
@@ -1011,41 +835,11 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
       in
       let shown = ref 0 in
       List.iter
-        (fun (rid, (st : Wire_runtime.runtime_standing)) ->
+        (fun (rid, st) ->
           if !y < bottom && !shown < max_alerts then begin
             let lbl = Wire_runtime.human_runtime_slot_label ~runtimes rid in
-            let glyph, tone, detail =
-              match st.credential_refused_at_unix with
-              | Some _ ->
-                  ( Glyph.Live_failing
-                  , Theme.Status_critical
-                  , Say.resolve lang (Say.make ~ko:"인증 거부" ~en:"Cred refused") )
-              | None ->
-                  if
-                    st.rate_limited
-                    && match st.rate_limit_resets_at_unix with
-                       | None -> true
-                       | Some u -> u > now_unix
-                  then
-                    let eta =
-                      match st.rate_limit_resets_at_unix with
-                      | Some ts -> " " ^ H.format_countdown ~now_unix ts
-                      | None -> ""
-                    in
-                    ( Glyph.Live_paused
-                    , Theme.Status_attention
-                    , Say.resolve lang (Say.make ~ko:"속도 제한" ~en:"Rate limit")
-                      ^ eta )
-                  else
-                    match st.failed_attempt_failure with
-                    | Some f ->
-                        (Glyph.Warning_triangle, Theme.Status_attention, f)
-                    | None ->
-                        ( Glyph.Live_paused
-                        , Theme.Status_attention
-                        , Say.resolve lang
-                            (Say.make ~ko:"런타임 저하" ~en:"Degraded") )
-            in
+            let tone, glyph = Runtime_standing_view.tone st in
+            let detail = Runtime_standing_view.runtime_label ~lang ~now_unix st in
             Card.draw_left_rail ~bg ~tone grid ~x:content.x ~y:!y ~h:1 ~theme;
             ignore
               (H.put_clipped ~grid ~clip:content ~x:(content.x + 2) ~y:!y
@@ -1057,10 +851,10 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
             incr y;
             incr shown
           end)
-        other_degraded_standings;
+        other_held_back;
       let group_label_counts : (string, int) Hashtbl.t = Hashtbl.create 16 in
       List.iter
-        (fun (grp : quota_rest_provider_group) ->
+        (fun (grp : held_provider_group) ->
           let base =
             Wire_runtime.human_provider_id_label ~runtimes grp.provider_id
           in
@@ -1070,9 +864,9 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
             | None -> 0
           in
           Hashtbl.replace group_label_counts base (n + 1))
-        quota_rest_groups;
+        held_groups;
       List.iter
-        (fun (grp : quota_rest_provider_group) ->
+        (fun (grp : held_provider_group) ->
           if !y < bottom && !shown < max_alerts then begin
             let base_lbl =
               Wire_runtime.human_provider_id_label ~runtimes grp.provider_id
@@ -1085,19 +879,22 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
               | Some _ | None -> ""
             in
             let prov_lbl = base_lbl ^ disambig_suffix in
-            let glyph, tone, cause_lbl =
-              quota_rest_cause_presentation ~lang grp.primary_cause
-            in
+            let tone, glyph = Runtime_standing_view.tone grp.standing in
+            let cause_lbl = Runtime_standing_view.reason_label ~lang grp.standing in
             let eta_s =
-              match grp.soonest_until with
-              | Some ts ->
+              match grp.standing.Wire_runtime_standing.until with
+              | Some (ts, by) ->
                   let dur =
                     match format_cooldown_duration ~now_unix ts with
                     | Some d -> d
                     | None -> H.format_countdown ~now_unix ts
                   in
+                  (* "~" marks a time MASC set from what it observed; the
+                     provider stated none. *)
                   let est_prefix =
-                    if grp.soonest_reset_stated then "" else "~"
+                    match by with
+                    | Wire_runtime_standing.Until_by_provider -> ""
+                    | Wire_runtime_standing.Until_by_masc -> "~"
                   in
                   let clock =
                     match format_local_release_clock ~tz_offset_sec ~now_unix ts with
@@ -1148,7 +945,7 @@ let draw_cooldown_health_summary ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t
             incr y;
             incr shown
           end)
-        quota_rest_groups;
+        held_groups;
       List.iter
         (fun (a : Wire_runtime.account_usage) ->
           if !y < bottom && !shown < max_alerts then begin
@@ -3275,23 +3072,14 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
   List.iter
     (fun (r : Wire_runtime.runtime_option) -> Hashtbl.replace runtimes_tbl r.id r)
     runtimes;
-  let usage_windows = Observed.to_option rt.usage_windows in
   let active_ok =
     List.fold_left
-      (fun acc p ->
-        if is_probe_effectively_ok ~now_unix ~rt ~runtimes_tbl ~usage_windows p
-        then acc + 1
-        else acc)
+      (fun acc p -> if is_probe_effectively_ok ~rt p then acc + 1 else acc)
       0 active_probes
   in
   let active_failed =
     List.fold_left
-      (fun acc p ->
-        if
-          is_probe_effectively_failed ~now_unix ~rt ~runtimes_tbl ~usage_windows
-            p
-        then acc + 1
-        else acc)
+      (fun acc p -> if is_probe_effectively_failed ~rt p then acc + 1 else acc)
       0 active_probes
   in
   let outside_failed =
@@ -3671,44 +3459,12 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                   Wire_runtime.human_runtime_slot_label ~runtimes rid
                   ^ cap_badges
                 in
-                let quota_st =
-                  match rt_opt with
-                  | Some (r : Wire_runtime.runtime_option) ->
-                      runtime_quota_status ~now_unix ~runtime_id:r.id
-                        (Observed.to_option rt.usage_windows)
-                  | None -> Quota_unreported
-                in
-                let standing_override =
-                  standing_override_for ~now_unix ~lang ~rt rid
-                in
                 let status_g, status_tone, status_txt, rtt_txt =
-                  match quota_st, standing_override with
-                  | Quota_exhausted, _ ->
-                      ( Glyph.Live_failing
-                      , Theme.Status_critical
-                      , Format_val.format_cost Format_val.Exhausted_zero ~lang
-                      , "" )
-                  | (Quota_ok | Quota_unreported | Quota_cooldown _), Some s -> s
-                  | (Quota_ok | Quota_unreported | Quota_cooldown _), None ->
-                  match (Hashtbl.find_opt probe_tbl rid, quota_st) with
-                  | _, Quota_exhausted ->
-                      ( Glyph.Live_failing
-                      , Theme.Status_critical
-                      , Format_val.format_cost Format_val.Exhausted_zero ~lang
-                      , "" )
-                  | Some pr, Quota_cooldown dur when pr.reachable = Some false -> (
-                      match pr.http_status with
-                      | Some 429 ->
-                          ( Glyph.Live_paused
-                          , Theme.Status_attention
-                          , "Cooldown " ^ dur
-                          , "429" )
-                      | Some _ | None ->
-                          ( Glyph.Live_failing
-                          , Theme.Status_critical
-                          , format_failover_reason pr
-                          , "" ))
-                  | Some pr, (Quota_ok | Quota_unreported) when pr.reachable = Some false -> (
+                  match standing_override_for ~now_unix ~lang ~rt rid with
+                  | Some s -> s
+                  | None ->
+                  match Hashtbl.find_opt probe_tbl rid with
+                  | Some pr when pr.reachable = Some false -> (
                       match pr.http_status with
                       | Some 429 ->
                           ( Glyph.Live_paused
@@ -3720,12 +3476,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                           , Theme.Status_critical
                           , format_failover_reason pr
                           , "" ))
-                  | _, Quota_cooldown dur ->
-                      ( Glyph.Live_paused
-                      , Theme.Status_attention
-                      , "Cooldown " ^ dur
-                      , "" )
-                  | Some pr, (Quota_ok | Quota_unreported) -> (
+                  | Some pr -> (
                       match pr.reachable with
                       | Some true ->
                           let lat =
@@ -3746,7 +3497,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                           , Theme.Status_active
                           , (if is_primary then "Active" else "Ready")
                           , "" ))
-                  | None, (Quota_ok | Quota_unreported) ->
+                  | None ->
                       ( (if is_primary then Glyph.Live_healthy
                          else Glyph.Live_idle)
                       , (if is_primary then Theme.Status_ok
@@ -3937,25 +3688,15 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
           (Json_tree.draw grid ~rect:(H.pad_content ~bp insp_inner) ~theme
              ~scroll:rt.detail_scroll_offset lines)
     | Some lane ->
-        let slot_quota_st rid =
-          match Hashtbl.find_opt runtimes_tbl rid with
-          | Some (r : Wire_runtime.runtime_option) ->
-              runtime_quota_status ~now_unix ~runtime_id:r.id
-                (Observed.to_option rt.usage_windows)
-          | None -> Quota_unreported
-        in
         let slot_n = List.length lane.runtime_ids in
         let reach_n =
           List.fold_left
             (fun acc rid ->
-              if standing_restricts_readiness ~now_unix ~rt rid then acc
+              if not (runtime_is_clear ~rt rid) then acc
               else
-                match slot_quota_st rid with
-                | Quota_cooldown _ | Quota_exhausted -> acc
-                | Quota_ok | Quota_unreported -> (
-                    match Hashtbl.find_opt probe_tbl rid with
-                    | Some { reachable = Some true; _ } -> acc + 1
-                    | Some { reachable = Some false | None; _ } | None -> acc))
+                match Hashtbl.find_opt probe_tbl rid with
+                | Some { reachable = Some true; _ } -> acc + 1
+                | Some { reachable = Some false | None; _ } | None -> acc)
             0 lane.runtime_ids
         in
         let primary_rid = match lane.runtime_ids with r :: _ -> r | [] -> "" in
@@ -4069,21 +3810,9 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                   | Some { transport = None; _ } | None -> "—"
                 in
                 let st_g, st_tone, st_val =
-                  match
-                    ( slot_quota_st rid
-                    , standing_override_for ~now_unix ~lang ~rt rid )
-                  with
-                  | Quota_exhausted, _ ->
-                      ( Glyph.Live_failing
-                      , Theme.Status_critical
-                      , Format_val.format_cost Format_val.Exhausted_zero ~lang )
-                  | (Quota_ok | Quota_unreported | Quota_cooldown _), Some (g, tone, txt, _) ->
-                      (g, tone, txt)
-                  | Quota_cooldown dur, None ->
-                      ( Glyph.Live_paused
-                      , Theme.Status_attention
-                      , "Cooldown " ^ dur )
-                  | (Quota_ok | Quota_unreported), None -> (
+                  match standing_override_for ~now_unix ~lang ~rt rid with
+                  | Some (g, tone, txt, _) -> (g, tone, txt)
+                  | None -> (
                       match Hashtbl.find_opt probe_tbl rid with
                       | Some pr -> (
                           match pr.reachable with

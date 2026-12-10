@@ -26,23 +26,31 @@ let cause_label ~lang state = function
           say lang ~ko:"요청 거절" ~en:"Request refused")
   | S.Cause_key_missing -> say lang ~ko:"키 없음" ~en:"Key missing"
 
-let short_label ~lang ~now_unix ({ S.state; cause; until } : S.t) =
-  let cause = Option.map (cause_label ~lang state) cause in
-  let with_cause () =
-    match cause with
-    | None -> state_label ~lang state
-    | Some c -> state_label ~lang state ^ " · " ^ c
-  in
-  match state with
+let reason_label ~lang ({ S.state; cause; until = _ } : S.t) =
+  match cause with
+  | None -> state_label ~lang state
+  | Some c -> state_label ~lang state ^ " · " ^ cause_label ~lang state c
+
+let with_deferral_countdown ~now_unix (st : S.t) label =
+  match (st.S.state, st.S.until) with
+  | S.Deferred, Some (at, _) ->
+      label ^ " · " ^ Domain_helpers.format_countdown ~now_unix at
+  | S.Deferred, None
+  | (S.Blocked_account | S.Blocked | S.Verified | S.Unverified), _ ->
+      label
+
+let short_label ~lang ~now_unix (st : S.t) =
+  match st.S.state with
   | S.Blocked_account -> (
-      match cause with Some c -> c | None -> state_label ~lang state)
-  | S.Deferred -> (
-      match until with
-      | None -> with_cause ()
-      | Some (at, _) ->
-          with_cause () ^ " · " ^ Domain_helpers.format_countdown ~now_unix at)
-  | S.Blocked -> with_cause ()
-  | S.Verified | S.Unverified -> state_label ~lang state
+      match st.S.cause with
+      | Some c -> cause_label ~lang S.Blocked_account c
+      | None -> state_label ~lang S.Blocked_account)
+  | S.Deferred | S.Blocked ->
+      with_deferral_countdown ~now_unix st (reason_label ~lang st)
+  | (S.Verified | S.Unverified) as state -> state_label ~lang state
+
+let runtime_label ~lang ~now_unix st =
+  with_deferral_countdown ~now_unix st (reason_label ~lang st)
 
 let until_by_label ~lang = function
   | S.Until_by_provider ->

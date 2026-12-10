@@ -2954,55 +2954,6 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   | Runtime_store.Spend_window_none ->
       Alcotest.fail "expected Spend_window_month_complete(2026-10, 31)")
 
-(* RFC operator-quota-under-accounts §4.2: a runtime's quota comes from the
-   accounts that list its id. Two accounts of one provider stay apart, so a
-   spent one rests only its own runtime. *)
-let test_runtime_quota_status_follows_runtime_ids () =
-  let state_name = function
-    | Screen_runtime.Quota_unreported -> "unreported"
-    | Screen_runtime.Quota_ok -> "ok"
-    | Screen_runtime.Quota_cooldown d -> "cooldown " ^ d
-    | Screen_runtime.Quota_exhausted -> "exhausted"
-  in
-  let account ~scope_id ~runtime_ids ~cost_state ~state : Wire_runtime.account_usage =
-    {
-      scope = "account:1";
-      scope_id;
-      credential_source = Wire_runtime.Source_env ("OPENAI_KEY_" ^ scope_id);
-      runtime_ids;
-      credential_state = None;
-      providers = [ { id = "openai"; display_name = "OpenAI" } ];
-      state;
-      cost_state;
-      standing = verified_standing;
-    }
-  in
-  let accounts : Wire_runtime.provider_usage_windows =
-    {
-      since_unix = 0.0;
-      accounts =
-        [
-          account ~scope_id:"team_a" ~runtime_ids:[ "openai.team_a" ]
-            ~cost_state:Format_val.Exhausted_zero
-            ~state:Wire_runtime.Account_not_reported_since_start;
-          account ~scope_id:"team_b" ~runtime_ids:[ "openai.team_b" ]
-            ~cost_state:Format_val.Subscription_zero
-            ~state:(Wire_runtime.Account_reported []);
-        ];
-    }
-  in
-  let status runtime_id uw =
-    state_name (Screen_runtime.runtime_quota_status ~now_unix:1000.0 ~runtime_id uw)
-  in
-  Alcotest.(check string) "the spent account rests its own runtime" "exhausted"
-    (status "openai.team_a" (Some accounts));
-  Alcotest.(check string) "the other account of the same provider stays open" "ok"
-    (status "openai.team_b" (Some accounts));
-  Alcotest.(check string) "a runtime no account lists is unreported" "unreported"
-    (status "openai.team_c" (Some accounts));
-  Alcotest.(check string) "unread accounts are unreported" "unreported"
-    (status "openai.team_a" None)
-
 (* A held-back account's detail says when the server looks at it again and
    who set that time, in the dashboard's words (RFC quotas D4). *)
 let test_standing_detail_names_the_end_and_who_set_it () =
@@ -3204,7 +3155,9 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
       skipped_count = 0;
       providers =
         [
-          (* Probe says reachable=true 297ms, BUT account has Exhausted_zero ($0 소진)! *)
+          (* The probe reached it in 297ms while its account reports
+             Exhausted_zero. Only the server's standing holds a runtime back
+             (RFC quotas D4); this fixture sends none, so the row is unread. *)
           {
             runtime_id = "slot-ollama";
             transport = `Http;
@@ -3940,17 +3893,11 @@ let test_runtime_quotas_grouped_paused_runtimes_parity () =
       supports_image_output = None;
     }
   in
-  let mk_standing ~cause ~until ~reset_stated : Wire_runtime.runtime_standing =
+  let mk_standing ~cause ~until ~by : Wire_runtime_standing.t =
     {
-      quota_rest_cause = Some cause;
-      quota_rest_until_unix = Some until;
-      quota_rest_reset_stated = reset_stated;
-      credential_refused_at_unix = None;
-      rate_limited = false;
-      rate_limit_resets_at_unix = None;
-      failed_attempt_failure = None;
-      failed_attempt_noted_at_unix = None;
-      failed_attempt_by = None;
+      Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+      cause = Some cause;
+      until = Some (until, by);
     }
   in
   let resolved : Wire_runtime.runtime_resolved_snapshot =
@@ -3975,20 +3922,24 @@ let test_runtime_quotas_grouped_paused_runtimes_parity () =
   let standings =
     [
       ( "claude_code_8ad4ff55:opus"
-      , mk_standing ~cause:"provider_quota_refused" ~until:(now_unix +. 172_800.0)
-          ~reset_stated:true );
+      , mk_standing ~cause:Wire_runtime_standing.Cause_window
+          ~until:(now_unix +. 172_800.0)
+          ~by:Wire_runtime_standing.Until_by_provider );
       ( "claude_code_8ad4ff55:sonnet"
-      , mk_standing ~cause:"provider_quota_refused" ~until:(now_unix +. 172_800.0)
-          ~reset_stated:true );
+      , mk_standing ~cause:Wire_runtime_standing.Cause_window
+          ~until:(now_unix +. 172_800.0)
+          ~by:Wire_runtime_standing.Until_by_provider );
       ( "codex_e641909e:gpt5"
-      , mk_standing ~cause:"provider_quota_refused" ~until:(now_unix +. 300.0)
-          ~reset_stated:true );
+      , mk_standing ~cause:Wire_runtime_standing.Cause_window
+          ~until:(now_unix +. 300.0)
+          ~by:Wire_runtime_standing.Until_by_provider );
       ( "codex_5675bb80:gpt5"
-      , mk_standing ~cause:"provider_quota_refused" ~until:(now_unix +. 360.0)
-          ~reset_stated:true );
+      , mk_standing ~cause:Wire_runtime_standing.Cause_window
+          ~until:(now_unix +. 360.0)
+          ~by:Wire_runtime_standing.Until_by_provider );
       ( "gemini:pro"
-      , mk_standing ~cause:"payment_refused" ~until:(now_unix +. 420.0)
-          ~reset_stated:false );
+      , mk_standing ~cause:Wire_runtime_standing.Cause_payment
+          ~until:(now_unix +. 420.0) ~by:Wire_runtime_standing.Until_by_masc );
     ]
   in
   let rt =
@@ -4004,7 +3955,15 @@ let test_runtime_quotas_grouped_paused_runtimes_parity () =
         Screen_runtime.render ~model:{ m0 with freshness; runtime = rt } ~cache
           ~rect gr)
   in
-  assert_grid_invariants ~label:"Quotas/GroupedPausedRuntimes" g
+  assert_grid_invariants ~label:"Quotas/GroupedPausedRuntimes" g;
+  (* Each provider row names the standing the server gave, not a judgment
+     the TUI made from usage windows (RFC quotas D4). *)
+  let txt = grid_all_text g in
+  List.iter
+    (fun needle ->
+      Alcotest.(check bool) ("a provider row says " ^ needle) true
+        (contains_sub ~needle ~haystack:txt))
+    [ "뒤로 밀림 · 사용 창"; "뒤로 밀림 · 결제" ]
 
 let test_pr2_rail_focus_and_runtime_p3_invariants () =
   let now_unix = 1795658400.0 in
@@ -4097,31 +4056,20 @@ let test_pr2_rail_focus_and_runtime_p3_invariants () =
       media = None;
     }
   in
-  let standings : (string * Wire_runtime.runtime_standing) list =
+  let standings : (string * Wire_runtime_standing.t) list =
     [
       ( "claude_팀프로덕션갑:opus"
       , {
-          quota_rest_cause = Some "provider_quota_refused";
-          quota_rest_until_unix = Some (now_unix +. 3600.0);
-          quota_rest_reset_stated = true;
-          credential_refused_at_unix = None;
-          rate_limited = false;
-          rate_limit_resets_at_unix = None;
-          failed_attempt_failure = None;
-          failed_attempt_noted_at_unix = None;
-          failed_attempt_by = None;
+          Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+          cause = Some Wire_runtime_standing.Cause_window;
+          until =
+            Some (now_unix +. 3600.0, Wire_runtime_standing.Until_by_provider);
         } );
       ( "claude_팀프로덕션을:sonnet"
       , {
-          quota_rest_cause = None;
-          quota_rest_until_unix = None;
-          quota_rest_reset_stated = false;
-          credential_refused_at_unix = None;
-          rate_limited = true;
-          rate_limit_resets_at_unix = Some (now_unix +. 120.0);
-          failed_attempt_failure = None;
-          failed_attempt_noted_at_unix = None;
-          failed_attempt_by = None;
+          Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+          cause = Some Wire_runtime_standing.Cause_rate;
+          until = Some (now_unix +. 120.0, Wire_runtime_standing.Until_by_masc);
         } );
     ]
   in
@@ -4478,8 +4426,6 @@ let () =
           Alcotest.test_case
             "P1-9/P1-10 Quotas, Failover Lanes and Exhausted+429 keep grid invariants"
             `Quick test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns;
-          Alcotest.test_case "runtime quota status follows runtime_ids"
-            `Quick test_runtime_quota_status_follows_runtime_ids;
           Alcotest.test_case "a held-back account's detail names its end"
             `Quick test_standing_detail_names_the_end_and_who_set_it;
           Alcotest.test_case

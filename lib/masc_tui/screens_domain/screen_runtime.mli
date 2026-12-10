@@ -22,19 +22,3 @@ val render_inspector :
   Masc_tui_term.Cell_grid.t ->
   unit
 
-(** What a runtime's provider accounts say about calling it now. *)
-type runtime_quota_state =
-  | Quota_unreported
-  | Quota_ok
-  | Quota_cooldown of string
-  | Quota_exhausted
-
-(** The quota state of [runtime_id], read from the accounts that list it in
-    [runtime_ids] (RFC operator-quota-under-accounts §4.2). [None] (the
-    accounts are not read, or the session may not read them) and an id no
-    account lists are [Quota_unreported]. *)
-val runtime_quota_status :
-  now_unix:float ->
-  runtime_id:string ->
-  Masc_tui_protocol.Wire_runtime.provider_usage_windows option ->
-  runtime_quota_state

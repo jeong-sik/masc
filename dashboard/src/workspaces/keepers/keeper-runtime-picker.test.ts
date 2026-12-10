@@ -145,6 +145,29 @@ describe('KeeperRuntimePicker', () => {
     }))
   }
 
+  // `open` reaches the element as a boolean: a closed fold carries no `open`
+  // attribute at all, not `open="false"`, which a browser would show open.
+  it('opens the runtime fold for a runtime picked when the field opened, and for a search', async () => {
+    stubResolved(() => new Response(JSON.stringify(RESOLVED), { headers: { 'Content-Type': 'application/json' } }))
+    const fold = (view: ReturnType<typeof render>) =>
+      view.container.querySelector<HTMLDetailsElement>('details.kp-rtpick-runtimes')
+
+    const lanePicked = render(html`
+      <${KeeperRuntimePicker} fullKey="runtime.assignments.runtime" choices=${CHOICES} value="team" saved="team" onPick=${vi.fn()} />
+    `)
+    await lanePicked.findByText('레인 2개')
+    expect(fold(lanePicked)?.hasAttribute('open')).toBe(false)
+    fireEvent.input(lanePicked.getByLabelText('런타임 찾기'), { target: { value: 'model of' } })
+    await waitFor(() => expect(fold(lanePicked)?.open).toBe(true))
+    cleanup()
+
+    const runtimePicked = render(html`
+      <${KeeperRuntimePicker} fullKey="runtime.assignments.runtime" choices=${CHOICES} value="live.a" saved="live.a" onPick=${vi.fn()} />
+    `)
+    await runtimePicked.findByText('레인 2개')
+    expect(fold(runtimePicked)?.open).toBe(true)
+  })
+
   it('picks a lane by its row and names each candidate with its standing', async () => {
     stubResolved(() => new Response(JSON.stringify(RESOLVED), { headers: { 'Content-Type': 'application/json' } }))
     const onPick = vi.fn()

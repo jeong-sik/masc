@@ -11,7 +11,8 @@
     active directory that no pending entry contradicts. A refusal says why in
     a [canonical_terminal_error] or a [canonical_queued_error].
     [list_for_keeper] lists the unsettled pending entries of one caller,
-    newest first, for all Keepers or for one. [entry_to_fields] and
+    newest first, for all Keepers or for one. [worker_ownership_resolver]
+    tells which disk records this process holds. [entry_to_fields] and
     [entry_to_json] render an entry.
     [Keeper_msg_async] includes this module. *)
 open Keeper_msg_async_types
@@ -53,6 +54,17 @@ val list_for_keeper :
   (entry list,
    access_rejection)
   result
+
+type worker_ownership =
+  | Runtime_owned
+  | Disk_only_ownership_unknown
+
+val worker_ownership_resolver :
+  base_path:string -> entry list -> entry -> worker_ownership
+(** [worker_ownership_resolver ~base_path entries] reads the pending entries
+    of every lane that submitted one of [entries] once, and answers for each
+    entry whether this process holds it. A lane whose pending entries cannot
+    be listed owns nothing. *)
 
 val entry_to_fields : entry -> (string * Yojson.Safe.t) list
 

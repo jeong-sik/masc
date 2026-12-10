@@ -560,7 +560,7 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    - **Prompts & Presets**: 4-section manager (`< / >`) for system
      **Prompts** (`e` override, `x` reset), **Presets** (`n` create, `a`
      restore, `x` delete), **Runtime Params** (`e` set, `x` clear), and live
-     **Async Requests** (`/api/v1/async-requests`).
+     **Async Requests** (GraphQL `Query.asyncRequests`).
 6. **Connectors**: dedicated 3-pane screen (`Tab` switches panes). Left top:
    Channel Gate Connectors with their bound channels and binding count (`n`
    opens the Connector bind form: connector name such as `discord`, channel ID

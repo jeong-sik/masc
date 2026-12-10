@@ -172,6 +172,41 @@ let list_for_keeper ~base_path ~caller ?keeper_name () :
   Ok entries
 ;;
 
+type worker_ownership =
+  | Runtime_owned
+  | Disk_only_ownership_unknown
+
+module String_set = Set.Make (String)
+
+(* A disk record is runtime owned when this process holds a pending entry for
+   its request id under the lane that submitted it. A lane whose pending
+   entries cannot be listed owns nothing here. *)
+let worker_ownership_resolver ~base_path (entries : entry list) =
+  let callers =
+    List.fold_left
+      (fun callers (entry : entry) -> String_set.add entry.submitted_by callers)
+      String_set.empty
+      entries
+  in
+  let owned =
+    String_set.fold
+      (fun caller owned ->
+         match list_for_keeper ~base_path ~caller () with
+         | Error _ -> owned
+         | Ok pending ->
+           List.fold_left
+             (fun owned (entry : entry) -> String_set.add entry.request_id owned)
+             owned
+             pending)
+      callers
+      String_set.empty
+  in
+  fun (entry : entry) ->
+    if String_set.mem entry.request_id owned
+    then Runtime_owned
+    else Disk_only_ownership_unknown
+;;
+
 let entry_to_fields (e : entry) =
   let now =
     match e.completed_at with

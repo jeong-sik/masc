@@ -9776,21 +9776,24 @@ let test_wave4_layer3_wire_codecs () =
       (Wire_runtime.decode_async_requests
          (parse_json
             {|{
-              "schema": "masc.async-request-observation/v1",
-              "status": "ready",
-              "summary": { "active": 1, "runtime_owned": 1, "ownership_unknown": 0, "record_errors": 0 },
-              "requests": [
-                {
-                  "request_id": "req-1",
-                  "keeper_name": "alpha",
-                  "submitted_by": "operator",
-                  "status": "running",
-                  "worker_ownership": "runtime_owned",
-                  "submitted_at": 1795250000.0,
-                  "elapsed_sec": 3.5
+              "data": {
+                "asyncRequests": {
+                  "__typename": "AsyncRequestsReady",
+                  "requests": [
+                    {
+                      "requestId": "req-1",
+                      "keeperName": "alpha",
+                      "submittedBy": "operator",
+                      "status": { "__typename": "AsyncRequestInFlight", "phase": "RUNNING" },
+                      "workerOwnership": "RUNTIME_OWNED",
+                      "submittedAt": 1795250000.0,
+                      "completedAt": null,
+                      "elapsedSec": 3.5
+                    }
+                  ],
+                  "recordErrors": 0
                 }
-              ],
-              "record_errors": []
+              }
             }|}))
   in
   (match async_snap.state with
@@ -9804,17 +9807,20 @@ let test_wave4_layer3_wire_codecs () =
       (Wire_runtime.decode_async_requests
          (parse_json
             {|{
-              "schema": "masc.async-request-observation/v1",
-              "status": "unavailable",
-              "error": { "kind": "store_error", "reason": "disk full" },
-              "requests": []
+              "data": {
+                "asyncRequests": {
+                  "__typename": "AsyncRequestsUnavailable",
+                  "kind": "DIRECTORY_READ_FAILED",
+                  "reason": "disk full"
+                }
+              }
             }|}))
   in
   (match async_unavail.state with
   | Wire_runtime.Async_unavailable { status; error_detail } ->
       Alcotest.(check string) "unavailable status" "unavailable" status;
       Alcotest.(check (option string)) "unavailable detail"
-        (Some "store_error: disk full") error_detail
+        (Some "directory_read_failed: disk full") error_detail
   | Wire_runtime.Async_ready _ ->
       Alcotest.fail "unavailable broker must not fabricate Async_ready zeros");
   (* 4. Prompts *)

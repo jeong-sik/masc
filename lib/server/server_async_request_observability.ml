@@ -54,37 +54,16 @@ let store_error_to_yojson = function
       ]
 ;;
 
-module String_set = Set.Make (String)
-
-let runtime_owned_request_ids ~base_path entries =
-  let callers =
-    List.fold_left
-      (fun callers (entry : Keeper_msg_async.entry) ->
-         String_set.add entry.submitted_by callers)
-      String_set.empty
-      entries
-  in
-  String_set.fold
-    (fun caller owned ->
-       match Keeper_msg_async.list_for_keeper ~base_path ~caller () with
-       | Error _ -> owned
-       | Ok entries ->
-         List.fold_left
-           (fun owned (entry : Keeper_msg_async.entry) ->
-              String_set.add entry.request_id owned)
-           owned
-           entries)
-    callers
-    String_set.empty
+let worker_ownership_to_string = function
+  | Keeper_msg_async.Runtime_owned -> "runtime_owned"
+  | Disk_only_ownership_unknown -> "disk_only_ownership_unknown"
 ;;
 
-let entry_to_yojson ~runtime_owned_ids (entry : Keeper_msg_async.entry) =
-  let ownership =
-    if String_set.mem entry.request_id runtime_owned_ids
-    then "runtime_owned"
-    else "disk_only_ownership_unknown"
-  in
-  `Assoc (("worker_ownership", `String ownership) :: Keeper_msg_async.entry_to_fields entry)
+let entry_to_yojson ~ownership_of (entry : Keeper_msg_async.entry) =
+  `Assoc
+    (( "worker_ownership"
+     , `String (worker_ownership_to_string (ownership_of entry)) )
+     :: Keeper_msg_async.entry_to_fields entry)
 ;;
 
 let recovery_store_to_string = function
@@ -152,11 +131,11 @@ let project ~base_path =
       ; "startup_recovery", startup_recovery
       ]
   | Ok inventory ->
-    let runtime_owned_ids =
-      runtime_owned_request_ids ~base_path inventory.entries
+    let ownership_of =
+      Keeper_msg_async.worker_ownership_resolver ~base_path inventory.entries
     in
     let requests =
-      List.map (entry_to_yojson ~runtime_owned_ids) inventory.entries
+      List.map (entry_to_yojson ~ownership_of) inventory.entries
     in
     let runtime_owned =
       List.fold_left

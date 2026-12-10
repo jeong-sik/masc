@@ -222,6 +222,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         operation_name="TuiBoardHearthsQuery",
         description="Board hearths",
     ),
+    Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/async_requests_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/async_requests_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/async_requests_graphql_query.ml",
+        operation_name="TuiAsyncRequestsQuery",
+        description="async requests",
+    ),
 )
 
 DEFAULT_ATD = DEFAULT_TARGETS[0].atd

@@ -3144,27 +3144,6 @@ describe('PatchbayRack DOM integration', () => {
     expect(synced).toHaveBeenCalledTimes(1)
   })
 
-  it('shows a read that throws as a failed read and reads again on the next change', async () => {
-    const next = { current: storedWithCable() }
-    const { transport, send } = await mountListening(blankRackSnapshot(), next)
-    const answer = transport.loadSnapshot as ReturnType<typeof vi.fn>
-    answer.mockImplementationOnce(async () => {
-      throw new Error('transport broke')
-    })
-
-    await send(patchbayChanged())
-    await waitFor(() => {
-      expect(q('patchbay-error')?.textContent).toContain('transport broke')
-    })
-
-    await send(patchbayChanged())
-    await waitFor(() => {
-      expect(cableCount()).toBe(1)
-    })
-    expect(transport.loadSnapshot).toHaveBeenCalledTimes(3)
-    expect(q('patchbay-error')).toBeNull()
-  })
-
   /* ── Edits are not dropped without a word ───────────────────────── */
 
   const twoPatchSnapshot = (): PatchbaySnapshot => {

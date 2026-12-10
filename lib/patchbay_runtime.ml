@@ -1686,8 +1686,9 @@ let run_saved_effects (work : unit -> unit) =
    call. The runtime suite cancels the caller as soon as the state file
    appears and checks that the wake's schedule is written. *)
 let run_pass ~(config : Workspace.config) ~config_root ~now ~emit
-    (pass : unit -> (Patchbay_engine.dispatched_effect list * 'a, string) result)
-    =
+    (pass :
+      unit ->
+      (Patchbay_engine.dispatched_effect list * bool * 'a, string) result) =
   let marked = ref [] in
   let handed_on = ref false in
   Fun.protect
@@ -1699,16 +1700,22 @@ let run_pass ~(config : Workspace.config) ~config_root ~now ~emit
           ~path:(state_file_path ~config_root) (fun () ->
             match pass () with
             | Error _ as err -> err
-            | Ok (effects, extra) ->
+            | Ok (effects, changed, extra) ->
                 let ids = scheduled_wake_ids effects in
                 mark_on_their_way ~config_root ids;
                 marked := ids;
-                Ok (effects, extra))
+                Ok (effects, changed, extra))
       with
       | Error _ as err -> err
-      | Ok (effects, extra) ->
+      | Ok (effects, changed, extra) ->
           let ids = !marked in
           handed_on := true;
+          (* The rack shows the saved state, so it hears of a pass that
+             changed it or fired before the effects run: a slow effect does
+             not hold the news back, and a cancel while they run does not
+             drop it. Announcing does not yield. A pass an effect starts
+             saves and announces on its own. *)
+          if changed || effects <> [] then broadcast_patchbay_updated ();
           run_saved_effects (fun () ->
               Fun.protect
                 ~finally:(fun () -> unmark_on_their_way ~config_root ids)
@@ -1722,7 +1729,6 @@ type drained = {
       (** The wakes handed: [carry] ones, then at most one that starts a
           turn. *)
   inbox_empty : bool;  (** The group's inbox after the turn. *)
-  changed : bool;  (** The state changed: an item left the inbox. *)
 }
 
 (* One member takes its turn at its group's inbox: [carry] items handed until
@@ -1731,8 +1737,7 @@ type drained = {
 let drain_group_once ~(config : Workspace.config) ~config_root ~now ~emit
     ~rosters ~group_id ~keeper_name =
   Result.map
-    (fun (effects, (inbox_empty, changed)) ->
-      { sent = effects; inbox_empty; changed })
+    (fun (effects, inbox_empty) -> { sent = effects; inbox_empty })
     (run_pass ~config ~config_root ~now ~emit (fun () ->
          match load_state_unlocked ~config_root with
          | Error _ as err -> err
@@ -1748,8 +1753,8 @@ let drain_group_once ~(config : Workspace.config) ~config_root ~now ~emit
              Result.map
                (fun changed ->
                  ( handed,
-                   (Patchbay_engine.group_inbox next_state ~group_id = [], changed)
-                 ))
+                   changed,
+                   Patchbay_engine.group_inbox next_state ~group_id = [] ))
                (save_if_changed ~config_root ~prev_wire next_state)))
 
 (* Keepers a pass sent a wake that starts a turn. *)
@@ -1810,7 +1815,7 @@ let drain_for_idle_members ~(config : Workspace.config) ~config_root ~now ~emit
                     keeper_name
                     (Patchbay_first_class.slug_to_string group_id)
                     detail
-              | Ok { sent = _; inbox_empty; changed = _ } ->
+              | Ok { sent = _; inbox_empty } ->
                   if not inbox_empty then drain rest)
       in
       drain roster.members
@@ -1921,14 +1926,12 @@ let rec route_trigger ~(config : Workspace.config) ?now ~subject_owner
                     prev_state envelope
                 in
                 Result.map
-                  (fun changed -> (effects, changed))
+                  (fun changed -> (effects, changed, ()))
                   (save_if_changed ~config_root ~prev_wire next_state))
       with
       | Error _ as err -> err
-      | Ok (effects, changed) ->
+      | Ok (effects, ()) ->
           drain_enqueued_groups ~config ~config_root ~now ~emit effects;
-          if changed || effects <> [] then
-            broadcast_patchbay_updated ();
           Ok effects)
 
 (* What an add-on act publishes when it completes. It starts a routing pass of
@@ -2012,8 +2015,7 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
               ~emit:(emit_for_addon_host ~config) ~rosters ~group_id:group.id
               ~keeper_name
           with
-          | Ok { sent; inbox_empty; changed } ->
-              if changed then broadcast_patchbay_updated ();
+          | Ok { sent; inbox_empty } ->
               (* A [carry] wake starts no turn: a member handed only those
                  is still idle. *)
               if StringSet.is_empty (woken_by sent) && inbox_empty then (

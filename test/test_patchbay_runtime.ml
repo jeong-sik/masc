@@ -1694,6 +1694,54 @@ let test_a_pass_that_fires_announces_the_patchbay () =
   | frames ->
       Alcotest.failf "expected one announcement, heard %d" (List.length frames)
 
+(* The rack shows the saved state, so the announcement goes out once the pass
+   is saved, before its wake is written: a slow or cancelled effect does not
+   hold it back. A [carry] wake writes the Keeper's carry file, so whether
+   that file exists when the frame arrives tells the order. *)
+let test_a_pass_announces_before_its_wakes_are_written () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "announce.toml")
+    "[patch]\nname = \"Announce\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-carry\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alpha.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let carry_path =
+    match Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"alpha" with
+    | Ok path -> path
+    | Error e -> Alcotest.fail e
+  in
+  let written_at_frame = ref [] in
+  let id = "patchbay-announce-order" in
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+    ~callback:(fun (event : Masc.Sse.external_event) ->
+      match event.ext_payload with
+      | `Assoc fields
+        when List.assoc_opt "type" fields
+             = Some (`String Masc.Workspace_dataset_event.event_type)
+             && Masc.Workspace_dataset_event.of_fields fields
+                = Ok Masc.Workspace_dataset_event.Patchbay ->
+          written_at_frame := Sys.file_exists carry_path :: !written_at_frame
+      | _ -> ())
+    ();
+  Fun.protect
+    ~finally:(fun () -> Masc.Sse.unsubscribe_external id)
+    (fun () ->
+      match
+        Patchbay_runtime.emit_trigger ~config ~now:1_700_000_300.0
+          (task_submitted_envelope ~event_id:"ev-order")
+      with
+      | Ok [ _ ] -> ()
+      | Ok effects ->
+          Alcotest.failf "expected one wake, got %d" (List.length effects)
+      | Error err -> Alcotest.failf "emit_trigger failed: %s" err);
+  Alcotest.(check (list bool))
+    "the one frame went out before the carry file was written" [ false ]
+    (List.rev !written_at_frame);
+  Alcotest.(check bool) "then the wake wrote the carry file" true
+    (Sys.file_exists carry_path)
+
 (* A batch hears each Task's Goal as the link stores it: trimmed, and none for
    a blank id. *)
 let test_a_batch_announces_each_goal_trimmed () =
@@ -2398,5 +2446,7 @@ let () =
     ; ( "observers"
       , [ Alcotest.test_case "a pass that fires announces the patchbay" `Quick
             test_a_pass_that_fires_announces_the_patchbay
+        ; Alcotest.test_case "a pass announces before its wakes are written"
+            `Quick test_a_pass_announces_before_its_wakes_are_written
         ] )
     ]

@@ -166,9 +166,6 @@ type t = {
          stream the user left behind cannot rewrite the login now shown. *)
   runtime_probe : Wire_runtime.runtime_probe_snapshot Observed.t;
   exact_lane_runs : Wire_runtime.exact_lane_run list Observed.t;
-  lanes_inventory : Wire_runtime.lane_inventory_snapshot Observed.t;
-  lanes_inventory_absent : bool;
-  lanes_inventory_auth_denied : bool;
   exact_run_detail : (string * Wire_runtime.exact_lane_run_detail) Observed.t;
   verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
   goal_verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
@@ -380,9 +377,6 @@ let empty =
     setup_login_attempt = 0;
     runtime_probe = Observed.unreported;
     exact_lane_runs = Observed.unreported;
-    lanes_inventory = Observed.unreported;
-    lanes_inventory_absent = false;
-    lanes_inventory_auth_denied = false;
     exact_run_detail = Observed.absent;
     verification_runs = Observed.unreported;
     goal_verification_runs = Observed.unreported;
@@ -3451,9 +3445,6 @@ let mark_stale_all t =
     setup_inventory = Observed.invalidate t.setup_inventory;
     runtime_probe = Observed.invalidate t.runtime_probe;
     exact_lane_runs = Observed.invalidate t.exact_lane_runs;
-    lanes_inventory = Observed.invalidate t.lanes_inventory;
-    lanes_inventory_absent = false;
-    lanes_inventory_auth_denied = false;
     exact_run_detail = Observed.invalidate t.exact_run_detail;
     verification_runs = Observed.invalidate t.verification_runs;
     goal_verification_runs = Observed.invalidate t.goal_verification_runs;
@@ -3791,15 +3782,6 @@ let apply_mcp_call_result ~observed_at res t =
 let next_mcp_rpc_id t =
   let id = t.mcp_next_rpc_id in
   ({ t with mcp_next_rpc_id = id + 1 }, id)
-
-let apply_lanes_inventory ~observed_at inv t =
-  {
-    t with
-    lanes_inventory =
-      Observed.settle (Observed.answer ~observed_at inv) t.lanes_inventory;
-    lanes_inventory_absent = false;
-    lanes_inventory_auth_denied = false;
-  }
 
 let apply_exact_run_detail ~observed_at ~run_id detail t =
   {

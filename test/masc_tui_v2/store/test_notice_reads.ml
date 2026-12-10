@@ -804,7 +804,6 @@ let get_count pred cmds =
 let is_harness_health = function Cmd.Get_harness_health -> true | _ -> false
 let is_mcp_clients = function Cmd.Get_mcp_clients -> true | _ -> false
 let is_setup_inventory = function Cmd.Get_setup_inventory -> true | _ -> false
-let is_lanes_inventory = function Cmd.Get_lanes_inventory -> true | _ -> false
 let is_repositories = function Cmd.Get_repositories -> true | _ -> false
 let is_repository_pulls = function Cmd.Get_repository_pulls -> true | _ -> false
 let is_repository_detail = function
@@ -1030,82 +1029,6 @@ let test_account_emails_notice_elsewhere_only_marks_stale () =
         with_runtime_tab Nav.Runtime_quotas_credits
           (on_workspace ~auth_session:Rbac.worker_session Nav.Runtime) );
     ]
-
-let empty_lane_inventory : Wire_runtime.lane_inventory_snapshot =
-  {
-    observed_at = 0.0;
-    directory = "";
-    complete = true;
-    owner_present = true;
-    rows = [];
-    issues = [];
-  }
-
-let on_failover_lanes (m : Model.t) =
-  let m = with_runtime_tab Nav.Runtime_failover_lanes m in
-  {
-    m with
-    runtime =
-      {
-        m.runtime with
-        lanes_inventory = fresh empty_lane_inventory;
-      };
-  }
-
-let test_lanes_notice_rereads_the_inventory () =
-  let m = on_failover_lanes (on_workspace Nav.Runtime) in
-  let next, cmds = notice `Lanes m in
-  Alcotest.(check int) "the Failover lanes tab reads the inventory once" 1
-    (get_count is_lanes_inventory cmds);
-  Alcotest.(check bool) "the inventory is stale" true
-    (Observed.is_stale next.runtime.lanes_inventory)
-
-(* The view plan asks neither a server that answered 404 nor one that refused
-   the session, and the notice sends its read under the same condition. *)
-let test_lanes_notice_asks_no_server_that_answered_no () =
-  let shown = on_failover_lanes (on_workspace Nav.Runtime) in
-  List.iter
-    (fun (label, (m : Model.t)) ->
-      let next, cmds = notice `Lanes m in
-      Alcotest.(check int) (label ^ " reads nothing") 0
-        (get_count is_lanes_inventory cmds);
-      Alcotest.(check bool) (label ^ " keeps the absent flag") true
-        (Bool.equal next.runtime.lanes_inventory_absent
-           m.runtime.lanes_inventory_absent);
-      Alcotest.(check bool) (label ^ " keeps the refusal") true
-        (Bool.equal next.runtime.lanes_inventory_auth_denied
-           m.runtime.lanes_inventory_auth_denied))
-    [
-      ( "a 404",
-        {
-          shown with
-          runtime =
-            {
-              shown.runtime with
-              lanes_inventory = Observed.absent;
-              lanes_inventory_absent = true;
-            };
-        } );
-      ( "a refusal",
-        {
-          shown with
-          runtime =
-            {
-              shown.runtime with
-              lanes_inventory = Observed.absent;
-              lanes_inventory_auth_denied = true;
-            };
-        } );
-    ]
-
-let test_lanes_notice_on_another_tab_waits () =
-  let m = on_failover_lanes (on_workspace Nav.Runtime) in
-  let m = with_runtime_tab Nav.Runtime_connectors m in
-  let next, cmds = notice `Lanes m in
-  Alcotest.(check int) "another Runtime tab reads nothing" 0
-    (get_count is_lanes_inventory cmds);
-  Alcotest.(check bool) "the inventory is stale" true
-    (Observed.is_stale next.runtime.lanes_inventory)
 
 let repository_detail : Wire_infra.repository_observation =
   { repo_id = "repo-1"; git_status = None; sync_currency = None }
@@ -1417,12 +1340,6 @@ let () =
             test_account_emails_notice_reads_where_they_are_drawn;
           Alcotest.test_case "account emails elsewhere only mark stale" `Quick
             test_account_emails_notice_elsewhere_only_marks_stale;
-          Alcotest.test_case "lanes re-read the inventory" `Quick
-            test_lanes_notice_rereads_the_inventory;
-          Alcotest.test_case "lanes ask no server that answered 404 or refused" `Quick
-            test_lanes_notice_asks_no_server_that_answered_no;
-          Alcotest.test_case "lanes on another tab wait for the tab" `Quick
-            test_lanes_notice_on_another_tab_waits;
           Alcotest.test_case "repositories re-read the list and stale every detail" `Quick
             test_repositories_notice_rereads_the_list_only;
           Alcotest.test_case "repositories on another tab wait for the tab" `Quick

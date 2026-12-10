@@ -3134,20 +3134,6 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
         Say.resolve lang (Say.make ~ko:"프로브 미수신" ~en:"Probe pending")
   in
   let extra_lane_pills =
-    let inv_pill =
-      match Observed.to_option rt.lanes_inventory with
-      | Some inv ->
-          [
-            {
-              H.label =
-                Printf.sprintf "All %d" (List.length inv.rows);
-              active = false;
-              tone = Some Theme.Status_historical;
-              glyph = None;
-            };
-          ]
-      | None -> []
-    in
     let verif_pill =
       let tc =
         match Observed.to_option rt.verification_runs with
@@ -3212,7 +3198,7 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
           ]
       | Some _ | None -> []
     in
-    inv_pill @ verif_pill @ preview_pill @ media_pill
+    verif_pill @ preview_pill @ media_pill
   in
   let narrow_header = header_rect.w < 120 in
   let probe_age_pills =

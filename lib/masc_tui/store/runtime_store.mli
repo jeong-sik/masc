@@ -182,9 +182,6 @@ type t = {
          stream the user left behind cannot rewrite the login now shown. *)
   runtime_probe : Wire_runtime.runtime_probe_snapshot Observed.t;
   exact_lane_runs : Wire_runtime.exact_lane_run list Observed.t;
-  lanes_inventory : Wire_runtime.lane_inventory_snapshot Observed.t;
-  lanes_inventory_absent : bool;
-  lanes_inventory_auth_denied : bool;
   exact_run_detail : (string * Wire_runtime.exact_lane_run_detail) Observed.t;
   verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
   goal_verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
@@ -834,8 +831,6 @@ val selected_runtime_param : t -> Wire_runtime.runtime_param_item option
 val filtered_async_requests : t -> Wire_runtime.async_request_row list
 val selected_async_request : t -> Wire_runtime.async_request_row option
 
-val apply_lanes_inventory :
-  observed_at:Clock.Mono.t -> Wire_runtime.lane_inventory_snapshot -> t -> t
 val apply_exact_run_detail :
   observed_at:Clock.Mono.t ->
   run_id:string ->

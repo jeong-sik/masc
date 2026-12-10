@@ -10025,24 +10025,13 @@ let test_wave4_layer4_wire_codecs () =
     (j_move |> member "action" |> to_string);
   Alcotest.(check string) "exact move direction" "first"
     (j_move |> member "direction" |> to_string);
-  (* 2. Raw preview, lane inventory, standalone lanes, exact run detail & verifiers *)
+  (* 2. Raw preview, exact run detail & verifiers *)
   let pv =
     expect_ok "decode_runtime_raw_preview"
       (Wire_runtime.decode_runtime_raw_preview
          (parse_json {|{"ok":true,"can_save":true,"runtime_validation":"ok"}|}))
   in
   Alcotest.(check bool) "raw preview ok && can_save" true (pv.ok && pv.can_save);
-  let inv =
-    expect_ok "decode_lane_inventory"
-      (Wire_runtime.decode_lane_inventory
-         (parse_json
-            {|{"observed_at":1700000000.0,
-               "package_read":{"directory":".masc/lanes","complete":true,"owner_present":true,"issues":[]},
-               "rows":[{"id":"default","label":"Default","purpose":"chat",
-                        "selection":{"kind":"failover"},"state":{"kind":"ready"}}]}|}))
-  in
-  Alcotest.(check int) "lanes inventory rows" 1 (List.length inv.rows);
-  Alcotest.(check string) "lanes inventory dir" ".masc/lanes" inv.directory;
   let rd =
     expect_ok "decode_exact_lane_run_detail"
       (Wire_runtime.decode_exact_lane_run_detail

@@ -17,7 +17,6 @@ val runtime_config_raw_read_path : string
 val runtime_config_raw_preview_path : string
 val runtime_assignment_path : string
 val runtime_routing_path : string
-val lanes_inventory_path : string
 val exact_lane_run_detail_path : run_id:string -> string
 val verification_runs_path : string
 val goal_verification_runs_path : string
@@ -1992,28 +1991,6 @@ type runtime_raw_preview_result = {
 val encode_runtime_raw_preview : source_text:string -> Yojson.Safe.t
 val decode_runtime_raw_preview :
   Yojson.Safe.t -> (runtime_raw_preview_result, string) result
-
-type lane_inventory_row = {
-  id : string;
-  label : string;
-  purpose : string;
-  selection_kind : string;
-  state_kind : string;
-  ui_category : string option;
-  summary : string option;
-}
-
-type lane_inventory_snapshot = {
-  observed_at : float;
-  directory : string;
-  complete : bool;
-  owner_present : bool;
-  rows : lane_inventory_row list;
-  issues : (string * string) list;
-}
-
-val decode_lane_inventory :
-  Yojson.Safe.t -> (lane_inventory_snapshot, string) result
 
 type exact_lane_run_detail = {
   run_id : string;

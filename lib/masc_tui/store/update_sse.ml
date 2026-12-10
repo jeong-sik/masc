@@ -657,27 +657,6 @@ let reread_account_emails (m : Model.t) =
   in
   ({ m with runtime }, cmds)
 
-(* The read is sent under the view plan's own condition: a server that
-   answered 404 or refused the session is not asked again here. *)
-let reread_lanes (m : Model.t) =
-  let runtime =
-    {
-      m.runtime with
-      lanes_inventory = Observed.invalidate m.runtime.lanes_inventory;
-    }
-  in
-  let cmds =
-    if
-      Nav.equal_workspace m.nav.workspace Nav.Runtime
-      && Nav.equal_runtime_tab runtime.active_tab Nav.Runtime_failover_lanes
-      && not
-           (runtime.lanes_inventory_absent
-           || runtime.lanes_inventory_auth_denied)
-    then [ get_cmd m.epoch Cmd.Get_lanes_inventory ]
-    else []
-  in
-  ({ m with runtime }, cmds)
-
 (* The costs are read where the view plan reads them: Pulse, the Keepers list
    outside the personal mode, the Quotas and Efficiency tabs, and the context
    drawer when it has a target Keeper. On any other view the slot only turns
@@ -773,16 +752,18 @@ let apply_dataset_notice (m : Model.t)
   | `Harness_verdicts -> reread_harness_verdicts m
   | `Clients -> reread_clients m
   | `Account_emails -> reread_account_emails m
-  | `Lanes -> reread_lanes m
   | `Keeper_costs -> reread_keeper_costs m
   | `Keeper_metrics -> reread_keeper_metrics ?keeper m
   (* [runtime_metrics] starts nothing here: the server derives a
      model_metrics and a telemetry observation from every such notice, and
      [apply_observation_changed] turns the slot stale on either.
      [machine_live] says a machine has a new frame, and the machine view
-     takes its frames from its own stream. The two Play notices and the
-     patchbay notice name data this client draws on no screen. *)
-  | `Runtime_metrics | `Machine_live | `Play_seats | `Play_room | `Patchbay -> (m, [])
+     takes its frames from its own stream. The Lanes notice, the two Play
+     notices and the patchbay notice name data this client draws on no
+     screen. *)
+  | `Lanes | `Runtime_metrics | `Machine_live | `Play_seats | `Play_room
+  | `Patchbay ->
+      (m, [])
 
 let apply_tui_dataset (m : Model.t) = function
   | Wire_observer.Tui_infra_sandboxes -> apply_sandbox_invalidation m

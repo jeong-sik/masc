@@ -60,7 +60,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   (* The operator's account usage (RFC operator-quota-under-accounts §4.2). *)
   | Cmd.Get_runtime_accounts
   | Cmd.Get_runtime_metrics
-  | Cmd.Get_lanes_inventory
   | Cmd.Get_fusion_config
   | Cmd.Get_skill_editor_sources
   | Cmd.Get_skill_editor_tools

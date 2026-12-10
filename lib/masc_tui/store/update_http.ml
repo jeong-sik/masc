@@ -7335,46 +7335,6 @@ let apply_http_reply ~now (m : Model.t) reply =
           (Msg.http_error_summary err) next
       , cmds )
   (* ── Wave 4 Layer 4 Replies ── *)
-  | Msg.Reply_lanes_inventory (Ok inv) ->
-      ( {
-          m with
-          runtime = Runtime_store.apply_lanes_inventory ~observed_at:now inv m.runtime;
-        }
-      , [] )
-  | Msg.Reply_lanes_inventory (Error err) -> (
-      match err with
-      | Msg.Http_error { status = 404; _ } ->
-          ( on_runtime
-              (fun (x : Runtime_store.t) ->
-                {
-                  x with
-                  lanes_inventory = Observed.absent;
-                  lanes_inventory_absent = true;
-                })
-              m
-          , [] )
-      | Msg.Http_error { status = 401 | 403; _ } ->
-          ( on_runtime
-              (fun (x : Runtime_store.t) ->
-                {
-                  x with
-                  lanes_inventory = Observed.absent;
-                  lanes_inventory_auth_denied = true;
-                })
-              m
-          , [] )
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          read_err_reply
-            ~fail:
-              (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_store.t) ->
-                   {
-                     x with
-                     lanes_inventory = settle_failed_read x.lanes_inventory;
-                   })))
-            ~source:(Health.Source_runtime "lanes") ~ko:"전체 레인 인벤토리 조회"
-            ~en:"All lanes inventory fetch" err)
   | Msg.Reply_exact_lane_run_detail { run_id; result = Ok detail } ->
       let matches_dive =
         match Model.active_inspector m with
@@ -7664,7 +7624,6 @@ let apply_http_reply ~now (m : Model.t) reply =
           m.runtime with
           runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
           runtime_config_raw = Observed.invalidate m.runtime.runtime_config_raw;
-          lanes_inventory = Observed.invalidate m.runtime.lanes_inventory;
         }
       in
       let refetch =
@@ -7672,13 +7631,6 @@ let apply_http_reply ~now (m : Model.t) reply =
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
           Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
         ]
-        @
-        if
-          not
-            (m.runtime.lanes_inventory_absent
-            || m.runtime.lanes_inventory_auth_denied)
-        then [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lanes_inventory } ]
-        else []
       in
       ( { m with nav; inline_modal; runtime }
         |> Model.with_toast ~now ~level:Model.Toast_success label
@@ -7946,7 +7898,6 @@ let apply_http_reply ~now (m : Model.t) reply =
         {
           runtime with
           lane_addons = Observed.invalidate runtime.lane_addons;
-          lanes_inventory = Observed.invalidate runtime.lanes_inventory;
         }
       in
       let toast =

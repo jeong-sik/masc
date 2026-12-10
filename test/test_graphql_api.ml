@@ -5058,6 +5058,76 @@ manifest_path = %S
     "the worker's draft reads the same output as not produced" false
     (draft_produced worker)
 
+(* The rack shows what an Add-on does from the package's own
+   [interface.presentation] description; a package that writes none answers
+   null, not an empty string. *)
+let test_patchbay_available_addons_carry_package_description () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let addons_dir = Filename.concat config_root "lane-addons" in
+  Fs_compat.mkdir_p addons_dir;
+  let package ~id ~interface =
+    Printf.sprintf
+      {|id = %S
+revision = "1"
+title = "Description Fixture"
+contributions = ["observe"]
+image = "fixture/image"
+command = ["fixture"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+[world.outputs.report]
+all_lanes = true
+%s|}
+      id interface
+  in
+  let described_manifest = Filename.concat base_path "described.toml" in
+  write_raw described_manifest
+    (package ~id:"gql-described-pkg"
+       ~interface:
+         {|[interface]
+presentation = '''{"description":"Summarizes the run reports"}'''
+|});
+  let plain_manifest = Filename.concat base_path "plain.toml" in
+  write_raw plain_manifest (package ~id:"gql-plain-pkg" ~interface:"");
+  let declare ~id ~manifest_path =
+    write_raw
+      (Filename.concat addons_dir (id ^ ".toml"))
+      (Printf.sprintf
+         {|id = %S
+enabled = false
+run_id = "r1"
+manifest_path = %S
+[binding]
+sources = []
+|}
+         id manifest_path)
+  in
+  declare ~id:"described-addon" ~manifest_path:described_manifest;
+  declare ~id:"plain-addon" ~manifest_path:plain_manifest;
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let rows =
+    exec_ok ~config ~caller:admin
+      "{ patchbay { availableAddons { installationId description } } }"
+    |> gql_member "data" |> gql_member "patchbay"
+    |> gql_member "availableAddons" |> gql_list
+    |> List.map (fun row ->
+           ( gql_string (gql_member "installationId" row),
+             gql_string_opt (gql_member "description" row) ))
+  in
+  Alcotest.(check (list (pair string (option string))))
+    "the described package's text, null for the one that writes none"
+    [
+      ("described-addon", Some "Summarizes the run reports");
+      ("plain-addon", None);
+    ]
+    rows
+
 let test_patchbay_cross_patch_cycle_enforcement () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root =
@@ -7121,6 +7191,8 @@ let () =
         ; test_case
             "Query.patchbay refusedAddons names an unreadable declaration load"
             `Quick test_patchbay_refused_addons_name_an_unreadable_declaration_load
+        ; test_case "Query.patchbay availableAddons carry the package description"
+            `Quick test_patchbay_available_addons_carry_package_description
         ; test_case "cross-patch turnless cycle refusal and offline quarantine"
             `Quick test_patchbay_cross_patch_cycle_enforcement
         ; test_case "saveKeeperGroup and deleteKeeperGroup CanAdmin and GroupHasMembers"

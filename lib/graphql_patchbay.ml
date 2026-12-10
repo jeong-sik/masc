@@ -307,6 +307,9 @@ type addon_port_view = {
   installation_id : string;
   addon_enabled : bool;
   addon_title : string;
+  addon_description : string option;
+  (** The package manifest's [interface.presentation] description, the same
+      text the package catalog lists. [None] when the package writes none. *)
   outputs : string list;
   actions : string list;
   addon_in_ports : string list;
@@ -1320,6 +1323,7 @@ let addon_port_views ~rings (Visible declarations) : addon_port_view list =
            installation_id = decl.id;
            addon_enabled = decl.enabled;
            addon_title = decl.package.title;
+           addon_description = decl.package.presentation.description;
            outputs;
            actions;
            addon_in_ports;
@@ -3344,6 +3348,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (a : addon_port_view) -> a.addon_title)
+        ; Schema.field "description"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (a : addon_port_view) -> a.addon_description)
         ; Schema.field "outputs"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

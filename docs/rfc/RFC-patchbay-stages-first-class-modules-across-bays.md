@@ -131,7 +131,7 @@ type payload_ref_kind =
 | 생성자 | wire 태그 | `id` 형식 | 권위 있는 저장소 좌표 | `revision_digest` 정의 |
 |---|---|---|---|---|
 | `Task_ref` | `"task"` | `task_id` | `lib/types/types_core.mli` (backlog) | `전이 ^ ":" ^ sha256(task_id, 전이, 전이 내용)`. 전이 내용은 앞뒤 상태, 그 상태가 적은 사람(맡은·제출한·끝낸 사람), 메모, 이유, 이 전이가 쓴 `handoff_context`(결과·증거)의 digest 다. 판정이 낸 완료는 판정한 주체도 묶는다. 시각과 verification id 는 넣지 않는다(§7.5) |
-| `Goal_ref` | `"goal"` | `goal_id` | `lib/goal/goal_phase.mli` / `goal_store.mli` | `sha256(goal_id, Goal_phase, criterion_revision, 고리 밖 주체가 낸 마지막 단계 행의 event_id)` (§7.3) |
+| `Goal_ref` | `"goal"` | `goal_id` | `lib/goal/goal_phase.mli` / `goal_store.mli` | `sha256(goal_id, Goal_phase, criterion_revision, 고리 밖 주체가 낸 마지막 단계 행의 event_id, 그 criterion_revision 의 마지막 검토 결과)` (§7.3) |
 | `Verification_ref` | `"verification"` | `verification_id` | `lib/completion_authority_agent.mli` | `verdict_tag ^ ":" ^ verification_id` (`approved` \| `rejected`) |
 | `Addon_output_ref` | `"addon_output"` | `run_id ^ "/" ^ installation_id ^ ":" ^ (output_id \| "act:" ^ action_id)` | `lib/lane_addon/` | 관측 fingerprint 또는 액션 영수증 `sha256` |
 | `Board_post_ref` | `"board_post"` | `post_id` (댓글 `post_id ^ "#c:" ^ comment_id`, 추천 `post_id ^ "#v:" ^ voter`) | `lib/board/` | 원장 행 내용 `sha256` |
@@ -409,14 +409,17 @@ modules = ["keeper:na"]
 - `goal_criterion_reviewed` 행은 남은 판정(`Judged`)을 게시해 검토가 끝날 때 붙는다. 끝 상태는 `Reviewed`(`viable`·`needs_revision`), `Deferred`, `Superseded` 다.
   - 이미 끝난 검토를 다시 게시하거나 `Execution_unknown` 으로 끝난 검토에는 붙지 않는다.
   - 이 행의 주체 종류는 `criterion_review` 이고, id 는 검토 요청이다.
-  - 이 행에는 검토가 끝난 때의 Goal 단계(`phase`)도 적는다. 생산자는 이 행과 그 Goal 의 바깥 주체 행(아래)으로 `Goal_ref.revision_digest` 를 만든다. goals.json 은 읽지 않는다.
+  - 이 행에는 검토가 끝난 때의 Goal 단계(`phase`)와 판정한 기준 리비전도 적는다. 생산자는 이 행과, 그 Goal 에 대해 기억한 바깥 주체 행과 검토 결과(아래)로 `Goal_ref.revision_digest` 를 만든다. goals.json 은 읽지 않는다.
 - 기준 검토는 검토 장부를 먼저 쓰고 goals.json 을 쓴다.
   - 두 쓰기 사이에 서버가 죽거나 goals.json 쓰기가 실패하면, 검토는 끝난 채로 남고 그 행만 빠진다. §7.11 이 `measured` 행에 받아들인 것과 같은 창이다.
   - 빠진 행을 같은 `event_id` 로 다시 내지 않는다. 다시 낸 행은 시각과 store revision 이 달라서, outbox 가 같은 id·다른 내용으로 거절한다.
-- `Goal_ref.revision_digest` 는 `sha256(goal_id, Goal_phase, criterion_revision, 고리 밖 주체가 낸 마지막 단계 행의 event_id)` 다(§2.3).
+- `Goal_ref.revision_digest` 는 `sha256(goal_id, Goal_phase, criterion_revision, 고리 밖 주체가 낸 마지막 단계 행의 event_id, 그 criterion_revision 의 마지막 검토 결과)` 다(§2.3).
   - 고리 밖 주체는 사람과 서비스다. Keeper, 검증 실행, 기준 검토는 고리 안이다.
   - 고리 안 주체만 오간 전이는 같은 단계로 돌아오면 같은 값이다. 그 사이의 진척은 §7.5 가 따로 본다.
   - 사람이나 서비스가 Resume·Unblock 하면 값이 바뀐다. 그래서 Keeper 진척이 없어도 그 Goal 의 케이블은 Keeper 를 다시 깨운다.
+  - 검토 결과는 `viable`·`needs_revision`·`deferred`·아직 없음 넷 중 하나다. `superseded` 는 울리지 않으므로(위) 넣지 않는다. 생산자는 Goal 마다 마지막 검토의 기준 리비전과 결과를 기억한다. 그 리비전이 행의 `criterion_revision` 과 다르면 아직 없음이다.
+  - 같은 기준을 다시 검토해 결과가 달라지면(`deferred` 뒤 `viable`) 값이 바뀌어 울린다. 같은 결과가 다시 나오면 값이 같아 엔진이 잡아 둔다.
+  - 기준 수정 행과 그 기준의 검토 행을 한 케이블(`out.all`)이 들어도 둘 다 울린다. 수정 행은 아직 없음, 검토 행은 그 결과를 넣는다.
 - 봉투의 `actor` 는 Keeper 가 낸 행에만 그 Keeper 이름을 넣는다. `exclude_actor` 는 `actor` 를 Keeper 이름과 견주므로, 이름이 같은 사람 때문에 Keeper 가 빠지지 않게 한다.
 
 원장에 붙는 때:
@@ -427,9 +430,11 @@ modules = ["keeper:na"]
 cursor:
 
 - cursor 는 마지막으로 다 읽은 줄 바로 뒤의 byte 위치와 그 줄의 `sha256` 이다. 원장에 다 쓴 줄이 없으면 파일 처음이다.
-- cursor 와 Goal 마다 고리 밖 주체가 낸 마지막 단계 행은 Goal 생산자가 자기 파일에 둔다. 엔진 상태에는 넣지 않는다. 엔진은 Goal 을 몰라도 된다.
+- cursor 와 Goal 마다 기억하는 것(고리 밖 주체가 낸 마지막 단계 행, 마지막 검토의 기준 리비전과 결과)은 Goal 생산자가 자기 파일에 둔다. 엔진 상태에는 넣지 않는다. 엔진은 Goal 을 몰라도 된다.
+  - `completed`·`dropped` 로 간 Goal 은 파일에서 지운다. 다시 열리면 사람이 연 행이 새 바깥 행이 되고, Keeper 가 연 Goal 은 기억 없이 시작한다. 그래서 파일은 끝난 Goal 로 자라지 않는다.
   - 생산자는 엔진이 사건을 처리하고 상태를 저장한 뒤에 cursor 를 쓴다.
-  - 두 쓰기 사이에 서버가 죽으면 행 몇 개를 다시 읽고, 깨움이 한 번 더 갈 수 있다. 받아들인다.
+  - 두 쓰기 사이에 서버가 죽으면 그 행을 다시 읽는다. 그 행을 들은 케이블마다 엔진은 그 행의 revision 을 이미 잡고 있어서(Held_same) Keeper 를 다시 깨우지 않는다.
+  - 반대쪽 창은 남는다. 엔진이 상태를 저장한 뒤 깨움을 실행하기 전에 서버가 죽으면 그 깨움은 사라진다. 다시 읽어도 Held_same 이라 다시 가지 않는다. 엔진 v3 도 이 창을 둔다(§7.13).
 - 읽을 때 그 위치 바로 앞 줄의 `sha256` 을 맞춰 본다. 다르거나 cursor 가 파일 끝을 넘으면, 누가 원장을 손으로 바꾸거나 자른 것이다.
   - 이때 생산자는 로그를 한 번 남기고 cursor 를 그때 파일 끝으로 옮긴 뒤 계속한다. Goal 잭은 멈추지 않는다.
   - 처음부터 다시 읽지 않는다. 옛 사건이 한꺼번에 깨움으로 쏟아진다.
@@ -443,7 +448,14 @@ cursor:
 
 - 생산자는 원장에 행이 붙을 때(`Goal_event_observation`), 부팅 때, 감사 기록 옮기기가 끝난 뒤에 깨어난다.
 - `Goal_event_observation` callback 은 멈추면 안 된다(`lib/goal/goal_event_observation.mli:3-4`). 그래서 생산자 fiber 를 깨우기만 한다.
-- 원장은 엔진 잠금 밖에서 읽는다. 잠금 안에서는 cursor 가 그대로인지만 본다. 잠금 한 번에 행 하나를 라우팅한다.
+- 생산자는 어느 workspace 의 원장 쓰기에도 깨어난다. 새 행이 없는 깨어남은 생산자 잠금도 엔진 잠금도 잡지 않고, 아무것도 쓰지 않는다. 앞선 읽기가 멈춘 이유가 파일에 남아 있을 때만 그것을 지우려고 한 번 쓴다.
+- 원장은 생산자 파일의 잠금 밖에서 읽는다. 울리지 않는 행은 메모리에서만 cursor 를 옮긴다. 울리는 행은 잠금을 잡고, 파일이 이 읽기가 마지막으로 본 것 그대로인지 본 뒤, 그 행을 엔진에 넘기고 그 앞의 행까지 담아 파일을 쓴다. 엔진 잠금은 그 안에서 잡는다. 잠금 한 번에 울리는 행 하나를 라우팅한다. 원장 끝에서는 그 사이 읽은 행이 있을 때만 한 번 쓴다.
+- 다른 읽기가 파일을 옮겼으면 그 파일에서 다시 읽는다.
+- 엔진이 사건을 받지 못하면(상태 파일을 읽지 못함 등) 생산자는 그 행 앞에서 멈춘다. 파일에는 그 행 앞의 cursor 와 멈춘 행(`event_id`, 엔진의 거절 이유, 처음 거절된 시각)을 쓴다. 같은 행이 같은 이유로 다시 거절되면 파일을 쓰지 않는다. 다음 깨어남이 그 행부터 다시 읽고, cursor 가 그 행을 지나면 멈춘 행은 지워진다.
+  - 엔진의 거절 이유는 닫힌 타입이다(`Patchbay_runtime.emit_refusal`: 잠금, 읽기, 형식, 저장).
+- 원장을 읽지 못하거나 읽기 한 번이 예외를 던져도 생산자는 그 이유와 처음 멈춘 시각을 파일에 쓴다. 파일이 아직 없으면 쓰지 않는다. 원장 끝까지 읽은 읽기는 남은 이유를 지운다.
+- 멈춘 이유는 `Query.patchbay.goalProducerHold` 로 보인다. 생산자 파일을 읽을 수 없을 때도 같은 자리에 보인다. 이 값은 보여 주기만 한다. 생산자는 이 값으로 행을 건너뛰지 않는다.
+- 구현은 `lib/patchbay_goal_producer.ml` 이고, 파일은 `<config_root>/patchbay-goal-producer.json` 이다(`Patchbay_runtime.goal_producer_file_path`).
 
 ### 7.4 지우는 모듈·포트·ref kind
 
@@ -502,7 +514,7 @@ cursor:
 ### 7.6 사건 id
 
 - 사건에 원래 id 가 있으면 그 id 를 쓴다.
-  - Goal 원장 봉투는 Goal 생산자가 생기면 원장의 `event_id` 를 쓴다.
+  - Goal 원장 봉투는 원장의 `event_id` 를 쓴다.
   - 검증 판정은 검증 id(`verification_id`)다. 판정은 그 검증을 기다리는 task 에만 받아서, 검증 하나에 판정이 하나다.
   - 턴이 끝난 사건은 그 턴의 ref(`<trace>#<n>`)다. 턴 기록이 같은 ref 로 이어진다.
   - 턴이 끝날 때 부르는 쪽이 그 턴의 ref 를 넘긴다. 첫 요청을 만들기 전에 끝난 턴은 ref 가 없어 새로 뽑은 id 를 쓴다(§7.7.6).
@@ -737,7 +749,7 @@ cursor:
   - Sample & Hold 항목마다 「막혔다고 이미 알렸다」 표시([RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2).
   - Sample & Hold 항목마다 아직 턴으로 돌지 않은 깨우기 표시(같은 §6.2). 열쇠는 저장 값과 같은 `(patch_id, cable_id, subject_key)` 다. 지우는 때는 §7.14 에 있다.
   - 라우팅이 만들고 아직 보내지 않은 효과. 엔진 상태와 같은 쓰기로 저장하고, 보낸 뒤 지운다. 그래서 저장한 뒤 죽어도 깨우기를 잃지 않는다.
-- Goal 원장 cursor 와 Goal 마다 고리 밖 주체가 낸 마지막 단계 행은 엔진 상태에 두지 않는다. Goal 생산자의 파일에 둔다(§7.3).
+- Goal 원장 cursor 와 Goal 마다 기억하는 것(고리 밖 주체가 낸 마지막 단계 행, 마지막 검토 결과)은 엔진 상태에 두지 않는다. Goal 생산자의 파일에 둔다(§7.3).
 - 지우는 칸: `turn_feedback_digests`.
 - v2 파일은 읽지 않고 오류로 거절한다(hard cut). changelog 에 Fresh state required 로 적는다.
 - v2 와 같이 버리는 것: 대기 중인 `group_inboxes` 와 반쯤 찬 `join_arrivals` 도 사라진다. carry 영수증 파일(`<config_root>/patchbay-carry/`)은 §7.7 뒤로 읽지 않는다.
@@ -814,6 +826,7 @@ Goal 생명주기는 옮기지 않는다. 기준 검토, 검증자 시작·재�
 - 포트별 `produced_ref_kinds` 가 실제보다 넓다. 도구 사건과 `turn_closed` 는 ref 를 싣지 않는데 모든 kind 를 낸다고 적혀 있다.
 - Pause·Resume·Block·Unblock 에 적은 메모는 `last_review_note` 를 덮는다(`lib/workspace_goals.ml:1214-1217`). 거절 → 메모 있는 Pause → Resume 이면 Goal 블록은 메모를 보이고 거절 이유는 사라진다. 판정은 검증 원장에 남는다.
 - Goal 블록의 그 줄에는 판정 결과 낱말, 시각, 기준 리비전이 없다(`config/prompts/keeper.md:157-158`). Drop 이유와 Pause·Reopen 메모도 같은 줄을 쓴다.
+- Goal 생산자가 넘긴 행으로 엔진이 상태를 저장한 뒤, 깨움을 실행하기 전에 서버가 죽으면 그 깨움은 사라진다. 그 행을 다시 읽어도 엔진이 같은 revision 을 잡고 있어 다시 깨우지 않는다(§7.3). 엔진 v3(E1)도 이 창을 둔다(2026-12-09 결정). 막으려면 보내지 않은 효과를 상태와 같은 쓰기로 저장해야 한다.
 
 ### 7.14 증명
 

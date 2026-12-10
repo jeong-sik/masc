@@ -999,6 +999,36 @@ type PatchbayDraftView {
   patch: PatchbayPatch!
 }
 
+enum PatchbayEngineRefusal {
+  STATE_LOCK_FAILED
+  STATE_UNREADABLE
+  STATE_MALFORMED
+  STATE_UNSAVED
+}
+
+type PatchbayGoalProducerFileUnreadable {
+  detail: String!
+}
+
+union PatchbayGoalProducerHold = PatchbayGoalProducerFileUnreadable | PatchbayGoalProducerLedgerUnreadable | PatchbayGoalProducerPassRaised | PatchbayGoalProducerRefused
+
+type PatchbayGoalProducerLedgerUnreadable {
+  detail: String!
+  since: Float!
+}
+
+type PatchbayGoalProducerPassRaised {
+  detail: String!
+  since: Float!
+}
+
+type PatchbayGoalProducerRefused {
+  eventId: String!
+  refusal: PatchbayEngineRefusal!
+  detail: String!
+  since: Float!
+}
+
 type PatchbayGoalThroughput {
   activeGoalCount: Int!
   patchedGroupCount: Int!
@@ -1159,6 +1189,7 @@ type PatchbaySnapshot {
   outJacks: [PatchbayOutJack!]!
   goalThroughput: PatchbayGoalThroughput!
   state: PatchbayStateRead!
+  goalProducerHold: PatchbayGoalProducerHold
   configuredKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
 }

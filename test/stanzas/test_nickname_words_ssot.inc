@@ -5,4 +5,4 @@
 (test
  (name test_nickname_words_ssot)
  (modules test_nickname_words_ssot)
- (libraries masc.config masc.masc_workspace masc.auth alcotest))
+ (libraries masc.masc_workspace masc.auth alcotest))

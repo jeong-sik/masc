@@ -163,26 +163,26 @@ export type DiffStatusKey = keyof typeof DIFF_STATUS_COPY
 
 export const RELOAD_SCOPE_COPY = Object.freeze({
   hot_reload: {
-    label: { ko: '즉시 반영 (hot_reload)', en: 'Hot-reload (hot_reload)' },
+    label: { ko: '바로 반영', en: 'Applies now' },
     detail: {
-      ko: '적용 즉시 실행 중인 서버에 반영됩니다. 재시작이 필요하지 않습니다.',
+      ko: '적용하면 돌고 있는 서버에 바로 반영돼요. 다시 시작하지 않아도 돼요.',
       en: 'Takes effect immediately on the running server. No restart required.',
     },
     tone: 'ok' as const,
   },
   next_turn: {
-    label: { ko: '다음 턴 반영 (next_turn)', en: 'Next turn (next_turn)' },
+    label: { ko: '다음 턴부터 반영', en: 'From the next turn' },
     detail: {
-      ko: '이미 진행 중인 턴은 유지되며 다음 턴부터 새 설정이 적용됩니다.',
+      ko: '지금 하고 있는 턴은 그대로 두고, 다음 턴부터 새 설정을 써요.',
       en: 'In-flight turns continue unchanged; new settings apply on the next turn.',
     },
     tone: 'info' as const,
   },
   restart_required: {
-    label: { ko: '서버 재시작 필요 (restart_required)', en: 'Restart required (restart_required)' },
+    label: { ko: '서버 재시작 필요', en: 'Restart required' },
     detail: {
-      ko: '이 변경은 TOML에 저장되지만 MASC 서버를 재시작해야 완전히 반영됩니다.',
-      en: 'Saved to TOML, but the MASC server must restart for full effect.',
+      ko: '설정 파일에는 저장되지만, MASC 서버를 다시 시작해야 모두 반영돼요.',
+      en: 'Saved to the settings file, but the MASC server must restart for full effect.',
     },
     tone: 'warn' as const,
   },

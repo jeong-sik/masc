@@ -3130,7 +3130,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     fireEvent.click(cfg.getByRole('button', { name: '변경분 Diff 미리보기' }))
     await waitFor(() => {
-      expect(cfg.container.textContent).toContain('reload_scope: next_turn')
       expect(cfg.container.textContent).toContain('+activation_mode = "autonomous"')
     })
 

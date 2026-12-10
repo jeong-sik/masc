@@ -209,7 +209,7 @@ describe('workspaces/settings', () => {
 
     // Verify unified diff & reload_scope honesty notice rendered
     expect(container.querySelector('[data-testid="settings-unified-diff"]')!.textContent).toContain('+log_level = "debug"')
-    expect(container.querySelector('[data-testid="settings-reload-scope-notice"]')!.textContent).toContain('restart_required')
+    expect(container.querySelector('[data-testid="settings-reload-scope-notice"]')!.className).toContain('set-reload-notice--warn')
 
     // Apply Patch (dry_run: false) -> renders snapshot_id receipt
     const applyBtn = Array.from(container.querySelectorAll('button')).find((b) =>

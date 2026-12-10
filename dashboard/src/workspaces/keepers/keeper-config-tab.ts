@@ -3,7 +3,8 @@
  *
  * - Schema-driven Keeper editor (`/api/v1/config/schema?target=keeper::k`, V2Envelope)
  * - `POST /api/v1/config/patch` `dry_run: true` unified diff preview + CAS `expected_sha256` apply
- *   + `reload_scope` badge (`hot_reload | next_turn | restart_required`) + `409 conflict_cas` handling
+ *   + plain reload notice after a patch (`reloadScopeNotice`) + `409 conflict_cas` handling
+ *   A field shows where its value came from only when the person acts on it.
  * - Secrets (`POST /api/v1/keepers/:k/secrets`) & OAuth Identity Providers (`/api/v1/keepers/oauth/attached-tools`)
  */
 
@@ -33,6 +34,7 @@ import {
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { currentRoute } from '../../routes/router'
+import { reloadScopeNotice } from '../settings/types'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import { KeeperRuntimePicker } from './keeper-runtime-picker'
@@ -87,6 +89,31 @@ function derivedCapabilityBadge(fullKey: string, currentValue: unknown): { reado
 }
 
 const TEXT_FIELD_ROWS = 8
+
+/** Where a field's value comes from, as the config schema names it
+ *  (`provenance_to_string`, server_dashboard_http_candle_config.ml). */
+type FieldSource = 'default' | 'global' | 'project' | 'keeper' | 'env_override'
+const FIELD_SOURCES: readonly FieldSource[] = ['default', 'global', 'project', 'keeper', 'env_override']
+
+function fieldSourceOf(raw: string): FieldSource | null {
+  return FIELD_SOURCES.find((source) => source === raw) ?? null
+}
+
+// A source is worth a line only when the person acts on it: a value set for
+// this Keeper alone, or one an environment variable decides. The rest hold
+// what every Keeper gets, and the field already shows that value.
+function fieldSourceNote(raw: string): string | null {
+  const source = fieldSourceOf(raw)
+  if (source === null) return '이 값이 어디서 왔는지 알 수 없어요'
+  switch (source) {
+    case 'keeper': return '기본값 대신 이 Keeper 에 따로 정한 값이에요'
+    case 'env_override': return '환경 변수가 이 값을 덮어쓰고 있어요'
+    case 'default':
+    case 'global':
+    case 'project':
+      return null
+  }
+}
 
 // The field kind alone picks the editor. A `text` field opens in a
 // `<textarea>`: an `<input type="text">` drops line breaks from its value, so
@@ -544,25 +571,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               ${activeCategory.fields.map((field) => {
                 const currentText = drafts[field.full_key] ?? serializeConfigValue(field.current_value)
                 const capBadge = !field.writable ? derivedCapabilityBadge(field.full_key, field.current_value) : null
+                const sourceNote = fieldSourceNote(field.provenance)
                 return html`
                   <div key=${field.full_key} className="kp-field-row">
                     <div>
-                      <div className="kp-roster-name">
-                        ${field.label ?? field.full_key}
-                        ${field.reload_scope !== 'hot_reload' && html`
-                          <span className="kp-pill" data-tone=${field.reload_scope === 'restart_required' ? 'warn' : 'info'}>
-                            ${field.reload_scope}
-                          </span>
-                        `}
-                      </div>
+                      <div className="kp-roster-name">${field.label ?? field.full_key}</div>
                       ${field.description && html`<${MarkdownContent} class="kp-roster-sub" text=${field.description} />`}
-                      ${(() => {
-                        const showProvenance = field.provenance !== 'default'
-                        const meta = field.description
-                          ? (showProvenance ? field.provenance : null)
-                          : (showProvenance ? `${field.kind.type} · ${field.provenance}` : field.kind.type)
-                        return meta ? html`<div className="kp-roster-sub">${meta}</div>` : null
-                      })()}
+                      ${sourceNote && html`<div className="kp-roster-sub">${sourceNote}</div>`}
                     </div>
                     ${!field.writable
                       ? capBadge
@@ -608,9 +623,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               >
                 ${patchResult.applied ? '적용 완료' : 'Dry-Run 미리보기'}
               </span>
-              <span className="kp-pill" data-tone=${patchResult.reload_scope === 'restart_required' ? 'warn' : 'brass'}>
-                reload_scope: ${patchResult.reload_scope}
-              </span>
+              ${(() => {
+                const notice = reloadScopeNotice(patchResult.reload_scope)
+                return html`<span className="kp-pill" data-tone=${notice.tone} title=${notice.detail}>${notice.label}</span>`
+              })()}
             </div>
             ${patchResult.validation_warnings.map((w, i) => html`
               <div key=${i} className="ap-error sev-warn">⚠ ${w}</div>

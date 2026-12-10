@@ -4357,7 +4357,7 @@ describe('workspaces/work', () => {
 
       const pruneBtn = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')
       expect(pruneBtn).not.toBeNull()
-      expect(pruneBtn?.textContent?.trim()).toBe('완료된 일정 정리')
+      expect(pruneBtn?.textContent?.trim()).toBe('완료된 예약 정리')
       if (session.kind === 'signed_in' && session.contentAccess === 'shared_read_only') {
         expect(container.textContent).not.toContain('+ 새 예약')
       }
@@ -4371,7 +4371,7 @@ describe('workspaces/work', () => {
 
       expect(pruneCalls).toBe(1)
       expect(scheduleFetches).toBeGreaterThan(beforeScheduleFetches)
-      expect(shellToasts.value.some((t) => t.message.includes('완료된 일정 3건을 정리했습니다.'))).toBe(true)
+      expect(shellToasts.value.some((t) => t.message.includes('완료된 예약 3건을 정리했습니다.'))).toBe(true)
 
       render(null, { container })
       await flushUi(1)
@@ -4498,7 +4498,7 @@ describe('workspaces/work', () => {
     await flushUi(4)
     expect(pruneBtnAfter.disabled).toBe(true)
     expect(container.querySelector('[role="dialog"]')).not.toBeNull()
-    expect(shellToasts.value.some((t) => t.message.includes('완료된 일정 2건을 정리했습니다.'))).toBe(false)
+    expect(shellToasts.value.some((t) => t.message.includes('완료된 예약 2건을 정리했습니다.'))).toBe(false)
 
     deferReload = true
     resolvePrunes[1]!(jsonResponse({ ok: true, pruned_count: 3 }))
@@ -4507,7 +4507,7 @@ describe('workspaces/work', () => {
     resolveReload()
     await flushUi(4)
     expect(pruneBtnAfter.disabled).toBe(false)
-    expect(shellToasts.value.some((t) => t.message.includes('완료된 일정 3건을 정리했습니다.'))).toBe(true)
+    expect(shellToasts.value.some((t) => t.message.includes('완료된 예약 3건을 정리했습니다.'))).toBe(true)
   })
 
   it('Player sessions issue zero speculative reads in Tasks and Inbox (including non-all manual refresh)', async () => {

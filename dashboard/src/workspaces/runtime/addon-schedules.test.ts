@@ -325,7 +325,7 @@ describe('AddonSchedulesCard', () => {
       },
     })
     expect(container.querySelector('[data-testid="addon-schedule-form"]')).toBeNull()
-    expect(shellToasts.value.some((t) => t.message.includes('새 일정 등록됨'))).toBe(true)
+    expect(shellToasts.value.some((t) => t.message.includes('새 예약 등록됨'))).toBe(true)
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="addon-schedule-row"]')).toHaveLength(4))
 
     // 2. Edit active lane schedule (content-only default omits due/recurrence and includes CAS instance id).

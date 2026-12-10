@@ -791,7 +791,7 @@ const inboxReads = {
   },
   schedule_failure: {
     key: 'work:inbox:schedule-failures',
-    label: '일정 전달 실패',
+    label: '예약 전달 실패',
     path: schedulePagePath(false, ''),
     topics: ['schedules', 'schedule_store_changed', 'scheduled_automation_changed', 'scheduled_automation'],
     decode: decodeScheduleFailures,
@@ -2042,7 +2042,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             </div>
             <div className="wk-kv-grid">
               ${selectedEntry.item.summary && html`
-                <div className="wk-kv"><span className="wk-kv-k">일정</span><span className="wk-kv-v">${selectedEntry.item.summary}</span></div>
+                <div className="wk-kv"><span className="wk-kv-k">예약</span><span className="wk-kv-v">${selectedEntry.item.summary}</span></div>
               `}
               ${selectedEntry.item.target && html`
                 <div className="wk-kv"><span className="wk-kv-k">전달 대상</span><span className="wk-kv-v mono">${selectedEntry.item.target}</span></div>

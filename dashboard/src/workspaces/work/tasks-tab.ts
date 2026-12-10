@@ -897,7 +897,7 @@ export function TasksTab(props: TasksTabProps) {
         const { pruned_count: count } = await pruneSchedules(row && instance
           ? { scheduleId: row.scheduleId, instanceId: instance } : undefined)
         if (kind === 'delete' && count !== 1) throw new Error('삭제된 예약이 없습니다. 현재 이력을 다시 확인하세요.')
-        message = count > 0 ? `완료된 일정 ${count}건을 정리했습니다.` : '정리할 완료된 일정이 없습니다.'
+        message = count > 0 ? `완료된 예약 ${count}건을 정리했습니다.` : '정리할 완료된 예약이 없습니다.'
       } else {
         const tool = kind === 'create' ? 'masc_schedule_create'
           : kind === 'cancel' ? 'masc_schedule_cancel'
@@ -972,7 +972,7 @@ export function TasksTab(props: TasksTabProps) {
       <div className="wk-pane-head">
         <h2 className="wk-pane-title">
           ${isSchedulesView && html`<${ShellIcon} name="layers" size=${17} />`}
-          ${chip === 'schedules' ? '일정' : 'Tasks'}
+          ${chip === 'schedules' ? '예약' : 'Tasks'}
         </h2>
         <div className="wk-pane-status-slot" data-testid="tasks-sync-slot">
           ${tasksSyncPill}
@@ -986,7 +986,7 @@ export function TasksTab(props: TasksTabProps) {
               disabled=${busyAction !== null}
               onClick=${() => openScheduleDialog({ kind: 'prune' })}
             >
-              완료된 일정 정리
+              완료된 예약 정리
             </button>
           `}
           ${isSchedulesView

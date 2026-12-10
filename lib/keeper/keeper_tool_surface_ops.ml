@@ -546,8 +546,16 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
           Keeper_execution_receipt.runtime_lane_observation_of_receipt_json receipt
           |> Keeper_execution_receipt.runtime_lane_observation_to_yojson
       in
+      let disposition =
+        Option.bind latest_receipt Keeper_execution_receipt.receipt_operator_disposition
+      in
+      let attention =
+        Keeper_status_bridge_blocker.attention_of_blocker
+          ~disposition:(Option.map fst disposition)
+          runtime_blocker
+      in
       let operator_disposition, operator_disposition_reason =
-        match Option.bind latest_receipt Keeper_execution_receipt.receipt_operator_disposition with
+        match disposition with
         | Some (kind, reason) ->
             ( `String (Keeper_execution_receipt.operator_disposition_kind_to_string kind)
             , `String (Keeper_execution_receipt.operator_disposition_reason_to_string reason) )
@@ -582,6 +590,7 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
             ("last_failure", Option.value last_failure ~default:`Null);
             ("runtime_blocker_summary", Json_util.string_opt_to_json runtime_blocker_summary);
             ("runtime_blocker_signature", Json_util.string_opt_to_json runtime_blocker_signature);
+            ("attention", Keeper_status_bridge_blocker.attention_to_yojson attention);
             ("runtime_lane_observation", runtime_lane_observation);
             ("runtime_path_rest", runtime_path_rest);
             ("operator_disposition", operator_disposition);

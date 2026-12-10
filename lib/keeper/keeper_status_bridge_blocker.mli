@@ -58,3 +58,33 @@ val runtime_blocker_surface_of_failure_reason :
 val runtime_blocker_surface_of_heartbeat_failure :
   Keeper_registry.heartbeat_failure -> runtime_blocker_surface
 
+
+(** What every Keeper surface says about a Keeper's fault, decided once here
+    so no surface decides it again from the fields beside it.
+
+    [Attention_retrying]: the fault ends one attempt and the Keeper's next
+    wake tries again on its own. Its cause belongs to the provider path the
+    attempt ran on, which is shown where that path is shown, so a Keeper
+    surface says only that the Keeper is retrying.
+
+    [Attention_blocked]: the fault stays until a person acts, so a Keeper
+    surface says it with its sentence. *)
+type attention =
+  | Attention_clear
+  | Attention_retrying
+  | Attention_blocked of string Lazy.t
+
+val clears_on_retry : runtime_blocker_class -> bool
+
+(** [disposition] is the newest receipt's disposition kind, when the
+    receipt names one. A kind that waits on a person turns a fault that
+    would clear on retry into [Attention_blocked]. *)
+val attention_of_blocker :
+  disposition:Keeper_execution_receipt.operator_disposition_kind option ->
+  runtime_blocker_surface option ->
+  attention
+
+(** [{"state":"clear"}], [{"state":"retrying"}] or
+    [{"state":"blocked","summary":…}]: the [attention] field of a Keeper
+    row. Forces the summary only for [Attention_blocked]. *)
+val attention_to_yojson : attention -> Yojson.Safe.t

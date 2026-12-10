@@ -342,3 +342,64 @@ let runtime_blocker_surface_of_heartbeat_failure
   ; signature = None
   }
 ;;
+
+(* ── What a Keeper surface says about a fault ──────────────── *)
+
+type attention =
+  | Attention_clear
+  | Attention_retrying
+  | Attention_blocked of string Lazy.t
+
+(* A stalled stream, a refused credit, a run of failed turns or an
+   interrupt ends one attempt; the Keeper's next wake tries again on its
+   own. The other classes stay until a person acts: a spent lane, a broken
+   configuration, a client that needs recovery, a fiber or exception the
+   runtime could not settle, a heartbeat the supervisor must restart. *)
+let clears_on_retry = function
+  | Blocked_by_turn_failures
+  | Blocked_by_provider_runtime_error
+  | Blocked_by_operator_interrupt -> true
+  | Blocked_by_heartbeat_failures
+  | Blocked_by_runtime_exhaustion
+  | Blocked_by_official_client_recovery
+  | Blocked_by_turn_configuration_error
+  | Blocked_by_unresolved_fiber
+  | Blocked_by_exception -> false
+;;
+
+(* The newest receipt's disposition names the turns that end waiting on a
+   person even when the blocker behind them would clear on a retry: an
+   effect nobody can prove did not happen, an action only an operator can
+   take, or a kind the reader could not name. *)
+let disposition_waits_on_person = function
+  | Keeper_execution_receipt.Disp_pass
+  | Keeper_execution_receipt.Disp_fail_open_next_runtime
+  | Keeper_execution_receipt.Disp_retry_later
+  | Keeper_execution_receipt.Disp_pass_next_model
+  | Keeper_execution_receipt.Disp_user_cancelled
+  | Keeper_execution_receipt.Disp_skipped -> false
+  | Keeper_execution_receipt.Disp_operator_action_required
+  | Keeper_execution_receipt.Disp_effect_review_required
+  | Keeper_execution_receipt.Disp_unknown -> true
+;;
+
+let attention_of_blocker ~disposition blocker =
+  match blocker with
+  | None -> Attention_clear
+  | Some { blocker_class; summary; signature = _ } ->
+    let waits_on_person =
+      match disposition with
+      | Some kind -> disposition_waits_on_person kind
+      | None -> false
+    in
+    if clears_on_retry blocker_class && not waits_on_person
+    then Attention_retrying
+    else Attention_blocked summary
+;;
+
+let attention_to_yojson = function
+  | Attention_clear -> `Assoc [ "state", `String "clear" ]
+  | Attention_retrying -> `Assoc [ "state", `String "retrying" ]
+  | Attention_blocked summary ->
+    `Assoc [ "state", `String "blocked"; "summary", `String (Lazy.force summary) ]
+;;

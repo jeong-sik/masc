@@ -93,7 +93,6 @@ export type LaneHeadSize =
   | 'standard'
   | 'slim'
   | 'pb-flagship'
-  | 'pb-standard'
   | 'pb-slim'
   | 'thumb'
   | 'gallery'

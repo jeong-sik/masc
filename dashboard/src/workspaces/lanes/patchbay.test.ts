@@ -29,7 +29,6 @@ import {
 import {
   assignAutoLaneHeads,
   BUILT_IN_COVER_SLUGS,
-  classifyPatchScaleTier,
   classifyWorkflowLaneScaleTier,
   detectLaneCoverTheme,
   detectLaneTopicDomain,
@@ -5790,59 +5789,6 @@ describe('v6 lane identity, hybrid covers, 3-tier scale hierarchy & TOML metadat
     })
     expect(picked.archetype).toBe('goal')
     expect(picked.tier).toBe('slim')
-
-    // Patch scale reads the kind its TOML holds
-    const tinyWatch: PatchbayPatch = {
-      id: 'watch-1',
-      name: 'Signal',
-      description: '',
-      enabled: true,
-      operatorAuthority: false,
-      toml: '',
-      utilities: [],
-      cables: [{
-        id: 'c1',
-        fromJack: 'addon:run1/wkbl.out.summary',
-        toJack: 'keeper:scout.in.inbox',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-        lastDigest: null,
-      }],
-      inserts: [],
-    }
-    expect(classifyPatchScaleTier(tinyWatch, [], 'watch')).toBe('slim')
-    expect(classifyPatchScaleTier(tinyWatch, [], null)).toBe('standard')
-  })
-
-  // `solo` means one owner working alone (LANE_ARCHETYPES, walkthrough). A patch
-  // that hands work from one Keeper to another has two owners (#58028).
-  it('keeps the head of a patch that hands work from one Keeper to another out of slim', () => {
-    const handoff: PatchbayPatch = {
-      id: 'keeper-handoff',
-      name: '작성 → 검토',
-      description: '',
-      enabled: true,
-      operatorAuthority: false,
-      toml: '',
-      utilities: [],
-      cables: [{
-        id: 'c1',
-        fromJack: 'keeper:writer.out.turn_closed',
-        toJack: 'keeper:reviewer.in.inbox',
-        wake: 'NOW',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-        lastDigest: null,
-      }],
-      inserts: [],
-    }
-    // `slim` is for a quiet one-owner lane; the count of owners keeps a hand-off out of it.
-    expect(classifyPatchScaleTier(handoff, [], null)).toBe('standard')
-    expect(classifyPatchScaleTier(handoff, [], 'watch')).toBe('standard')
-    expect(classifyPatchScaleTier(handoff, [], 'solo')).toBe('standard')
   })
 
   it('leaves the kind empty until a person picks it: no card or patch gets one from its contents', () => {

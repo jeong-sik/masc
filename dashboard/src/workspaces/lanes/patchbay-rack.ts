@@ -31,14 +31,11 @@ import {
   LaneHeadPopover,
   LaneHeadTile,
   tripAiCoverQuotaCircuitBreaker,
-  type LaneHeadSize,
 } from './lane-head-tile'
 import {
-  classifyPatchScaleTier,
   detectPatchTopic,
   isPosterCoverSlug,
   LANE_ARCHETYPE_META,
-  LANE_TIER_LABELS,
   LANE_TOPIC_LABELS,
   resolvePatchIdentity,
   type LaneArchetype,
@@ -3762,12 +3759,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
     () => (activePreset !== null ? nextUniqueSlug(activePreset.patch.id, takenPatchIds) : ''),
     [activePreset, patches],
   )
-  const patchHeadSize: LaneHeadSize =
-    patchIdentity?.tier === 'flagship'
-      ? 'pb-flagship'
-      : patchIdentity?.tier === 'slim'
-        ? 'pb-slim'
-        : 'pb-standard'
   const pulsingCableSet = useMemo(
     () => new Set(activeWave?.hops.map((h) => h.cableId) ?? []),
     [activeWave],
@@ -4462,12 +4453,11 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   type="button"
                   className="pb-lane-head"
                   data-testid="pb-lane-head-btn"
-                  data-tier=${patchIdentity.tier}
                   data-archetype=${patchIdentity.archetype ?? undefined}
                   aria-haspopup="dialog"
                   aria-expanded=${openPopover === 'head'}
                   aria-label="패치 종류 · 대표 헤드 설정"
-                  title=${`${patchIdentity.archetype !== null ? `${LANE_ARCHETYPE_META[patchIdentity.archetype].label} · ` : ''}${LANE_TIER_LABELS[patchIdentity.tier]} (클릭하여 변경)`}
+                  title=${`${patchIdentity.archetype !== null ? LANE_ARCHETYPE_META[patchIdentity.archetype].label : '종류 고르지 않음'} (클릭하여 변경)`}
                   onClick=${() => setOpenPopover((p) => (p === 'head' ? null : 'head'))}
                 >
                   <${LaneHeadTile}
@@ -4477,21 +4467,21 @@ export function PatchbayRack(props: PatchbayRackProps) {
                     seed=${`${draft.id}::${draft.name}`}
                     cover=${patchIdentity.cover ?? patchIdentity.autoTheme}
                     autoMode=${patchIdentity.cover === null ? 'curated' : (isPosterCoverSlug(patchIdentity.cover) ? 'poster' : 'pinned')}
-                    size=${patchHeadSize}
+                    size="pb-flagship"
                     live=${patchStatus !== null && patchStatus.enabled && patchStatus.flowingCount > 0}
                     tone=${patchStatus !== null && patchStatus.blockedCount > 0 ? 'warn' : 'idle'}
                     alt=""
                   />
-                  <span className="pb-lane-head-meta">
-                    ${patchIdentity.archetype !== null && html`
-                      <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
-                        ${LANE_ARCHETYPE_META[patchIdentity.archetype].label}
-                      </span>
-                    `}
-                    <span className="pb-lane-head-tier">
-                      ${LANE_TIER_LABELS[patchIdentity.tier]}${isHeadManualOverride ? ' · 수동' : ''}
+                  ${(patchIdentity.archetype !== null || isHeadManualOverride) && html`
+                    <span className="pb-lane-head-meta">
+                      ${patchIdentity.archetype !== null && html`
+                        <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
+                          ${LANE_ARCHETYPE_META[patchIdentity.archetype].label}
+                        </span>
+                      `}
+                      ${isHeadManualOverride && html`<span className="pb-lane-head-manual">수동</span>`}
                     </span>
-                  </span>
+                  `}
                 </button>
                 ${openPopover === 'head' && html`
                   <${LaneHeadPopover}
@@ -4686,7 +4676,6 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       <div key=${cat.id} className="pb-preset-cat" data-testid=${`pb-preset-cat-${cat.id}`}>
                         <div className="pb-preset-cat-head">${cat.label}</div>
                         ${items.map((preset) => {
-                          const pTier = classifyPatchScaleTier(preset.patch, [], preset.archetype)
                           const pTopic = detectPatchTopic(preset.patch, [])
                           return html`
                             <button
@@ -4711,7 +4700,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                                   <span className="pb-pop-title">${preset.shortLabel}</span>
                                   <span className="pb-pop-badge pb-pop-badge--count">${preset.patch.cables.length}선</span>
                                   <span className="pb-pop-badge" data-archetype=${preset.archetype}>
-                                    ${LANE_ARCHETYPE_META[preset.archetype].label} · ${LANE_TIER_LABELS[pTier]}
+                                    ${LANE_ARCHETYPE_META[preset.archetype].label}
                                   </span>
                                 </span>
                                 <span className="pb-pop-desc">${preset.summary}</span>
@@ -5134,7 +5123,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                   <div className="pb-sheet-title-row">
                     <h3 className="pb-sheet-title">${activePreset.shortLabel} 적용</h3>
                     <span className="pb-pop-badge" data-archetype=${activePreset.archetype}>
-                      ${LANE_ARCHETYPE_META[activePreset.archetype].label} · ${LANE_TIER_LABELS[classifyPatchScaleTier(activePreset.patch, [], activePreset.archetype)]}
+                      ${LANE_ARCHETYPE_META[activePreset.archetype].label}
                     </span>
                   </div>
                   <p className="pb-sheet-sub">

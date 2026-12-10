@@ -1,7 +1,7 @@
 /**
  * Shared lane identity, 12-theme cover matching, sibling de-duplication,
  * procedural `poster-<hex>` slugs, cover validation, override persistence,
- * and 3-tier scale hierarchy unified across `Lanes -> 목록` and `Lanes -> 패치베이`.
+ * and the 3-tier scale hierarchy of `Lanes -> 목록` cards.
  *
  * Pure TypeScript, zero unsafe `as T` wire casts, 100% plain Korean labels,
  * and strict CSP-safe cover validation matching `lib/patchbay/patchbay_toml.ml`.
@@ -77,12 +77,6 @@ export const LANE_TOPIC_LABELS: Readonly<Record<LaneTopicDomain, string>> = {
   media: '음악·미디어',
   ops: '관측·인프라',
   research: '탐색·분석',
-}
-
-export const LANE_TIER_LABELS: Readonly<Record<LaneScaleTier, string>> = {
-  flagship: '대형',
-  standard: '표준',
-  slim: '슬림',
 }
 
 export const BUILT_IN_COVER_SLUGS: readonly BuiltInCoverSlug[] = [
@@ -498,75 +492,6 @@ function collectPatchGroupIds(patch: PatchbayPatch): ReadonlySet<string> {
   return ids
 }
 
-function collectPatchKeeperNames(patch: PatchbayPatch): ReadonlySet<string> {
-  const names = new Set<string>()
-  const extract = (addr: string) => {
-    if (!addr.startsWith('keeper:')) return
-    const rest = addr.slice('keeper:'.length)
-    const dot = rest.indexOf('.')
-    const k = (dot >= 0 ? rest.slice(0, dot) : rest).trim()
-    if (k.length > 0) names.add(k)
-  }
-  for (const c of patch.cables) {
-    extract(c.fromJack)
-    extract(c.toJack)
-  }
-  for (const ins of patch.inserts) {
-    extract(ins.scope)
-  }
-  return names
-}
-
-function collectPatchGoalIds(patch: PatchbayPatch, groups: readonly PatchbayGroup[]): ReadonlySet<string> {
-  const goals = new Set<string>()
-  const refGroups = collectPatchGroupIds(patch)
-  for (const g of groups) {
-    if (refGroups.has(g.id)) {
-      for (const gid of g.goals) goals.add(gid)
-    }
-  }
-  const scanGate = (gate: string | null) => {
-    if (!gate) return
-    const matches = gate.matchAll(/goal_phase:([^=,\s)]+)=/g)
-    for (const m of matches) {
-      if (m[1]) goals.add(m[1])
-    }
-  }
-  for (const c of patch.cables) {
-    if (c.whenFilter.startsWith('goal:')) {
-      const gid = c.whenFilter.slice('goal:'.length).trim()
-      if (gid.length > 0) goals.add(gid)
-    }
-    scanGate(c.gate)
-  }
-  for (const u of patch.utilities) scanGate(u.gate)
-  for (const ins of patch.inserts) scanGate(ins.gate)
-  return goals
-}
-
-function patchHasDirectGoalSignal(patch: PatchbayPatch): boolean {
-  for (const c of patch.cables) {
-    if (c.fromJack.startsWith('domain:goals.')) return true
-    if (c.whenFilter.startsWith('goal:')) return true
-    if (c.gate && c.gate.includes('goal_phase:')) return true
-  }
-  for (const u of patch.utilities) {
-    if (u.gate && u.gate.includes('goal_phase:')) return true
-  }
-  for (const ins of patch.inserts) {
-    if (ins.gate && ins.gate.includes('goal_phase:')) return true
-  }
-  return false
-}
-
-/**
- * How many groups and Keepers a patch names. Two or more hand work from one owner to
- * another, so the head of such a patch never folds to `slim` (one owner working alone).
- */
-function countPatchParticipants(patch: PatchbayPatch): number {
-  return collectPatchGroupIds(patch).size + collectPatchKeeperNames(patch).size
-}
-
 /** A lane that is only waiting (`standby`) or idle (`dormant`): the list draws it under the quiet lanes. */
 export function isQuietLane(card: Pick<WorkflowLaneCard, 'flowPulse'>): boolean {
   return card.flowPulse === 'standby' || card.flowPulse === 'dormant'
@@ -575,10 +500,10 @@ export function isQuietLane(card: Pick<WorkflowLaneCard, 'flowPulse'>): boolean 
 /**
  * 3-tier scale hierarchy for `Lanes -> 목록` workflow cards, read from what the lane is doing
  * and never from its kind:
- * - `slim` (슬림): a quiet lane (`standby` or `dormant` pulse) with zero blockers, zero
+ * - `slim`: a quiet lane (`standby` or `dormant` pulse) with zero blockers, zero
  *   `waitingUnavailable` errors, and not currently focused folds into one row.
- * - `flagship` (대형): a lane that moves with three or more Keepers or two or more groups.
- * - `standard` (표준): every other moving lane — urgent/running/blocked/attention/focused
+ * - `flagship`: a lane that moves with three or more Keepers or two or more groups.
+ * - `standard`: every other moving lane — urgent/running/blocked/attention/focused
  *   lanes are never folded.
  */
 export function classifyWorkflowLaneScaleTier(
@@ -590,35 +515,6 @@ export function classifyWorkflowLaneScaleTier(
     return 'slim'
   }
   if (card.keepers.length >= 3 || card.groups.length >= 2) return 'flagship'
-  return 'standard'
-}
-
-/**
- * 3-tier scale hierarchy for a `Lanes -> 패치베이` patch, read with the kind its TOML holds
- * (or a preset declares). A patch with no kind meets no kind clause.
- */
-export function classifyPatchScaleTier(
-  patch: PatchbayPatch,
-  groups: readonly PatchbayGroup[],
-  archetype: LaneArchetype | null,
-): LaneScaleTier {
-  const refGroupIds = collectPatchGroupIds(patch)
-  const hasGoalLink = patchHasDirectGoalSignal(patch) || collectPatchGoalIds(patch, groups).size > 0
-  if (
-    refGroupIds.size >= 2
-    || (archetype === 'goal' && patch.cables.length >= 2)
-    || (hasGoalLink && patch.cables.length >= 3)
-  ) {
-    return 'flagship'
-  }
-  if (
-    (archetype === 'watch' || archetype === 'solo')
-    && countPatchParticipants(patch) <= 1
-    && patch.utilities.length === 0
-    && patch.cables.length <= 2
-  ) {
-    return 'slim'
-  }
   return 'standard'
 }
 
@@ -968,7 +864,6 @@ export interface ResolvedPatchIdentity {
   readonly cover: string | null
   readonly autoTheme: BuiltInCoverSlug
   readonly topic: LaneTopicDomain
-  readonly tier: LaneScaleTier
   readonly hasOverride: boolean
 }
 
@@ -983,7 +878,6 @@ export function resolvePatchIdentity(
     cover,
     autoTheme: detectPatchCoverTheme(patch, groups, archetype),
     topic: detectPatchTopic(patch, groups),
-    tier: classifyPatchScaleTier(patch, groups, archetype),
     hasOverride: archetype !== null || cover !== null,
   }
 }

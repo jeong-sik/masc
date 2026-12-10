@@ -51,15 +51,19 @@ export function useRunningTurns(): RunningTurnsRead {
     if (!canRead) return undefined
     void loadKeeperRoster('mount')
     // A turns signal rereads the open-turn census alone; the tab shows no
-    // part of the Keeper listing. The listing is read again with it only
-    // when the stream reconnects or resyncs, where the workspace behind both
-    // may have changed.
+    // part of the Keeper listing. The turns show only under a listing of the
+    // same workspace, so while no listing is held the signal reads both, and
+    // a listing read that failed is tried again by the next turn that moves.
+    // A reconnect or resync reads both, as the workspace behind them may have
+    // changed.
     let timer: ReturnType<typeof setTimeout> | null = null
     const rereadTurnsSoon = () => {
       if (timer !== null) return
       timer = setTimeout(() => {
         timer = null
-        if (isEpochCurrent(epoch)) void loadKeeperRosterSource('turns', 'sse')
+        if (!isEpochCurrent(epoch)) return
+        if (readKeeperRosterSources().roster.kind === 'value') void loadKeeperRosterSource('turns', 'sse')
+        else void loadKeeperRoster('sse')
       }, REREAD_PAUSE_MS)
     }
     const rereadBoth = () => {
@@ -91,5 +95,16 @@ export function useRunningTurns(): RunningTurnsRead {
     }
   }, [epoch, canRead])
 
-  return { turns: readKeeperRosterSources().turns, previews }
+  const sources = readKeeperRosterSources()
+  return { turns: shownTurns(sources.roster, sources.turns), previews }
+}
+
+/** The turns read the tab shows. The roster holds turns back until a listing
+ *  of the same workspace is read, so a listing read that failed would leave
+ *  them loading; its failure is shown instead. */
+export function shownTurns<T>(
+  roster: Observed<unknown>,
+  turns: Observed<T>,
+): Observed<T> {
+  return roster.kind === 'failed' && turns.kind !== 'value' ? roster : turns
 }

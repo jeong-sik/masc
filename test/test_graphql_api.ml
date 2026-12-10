@@ -581,6 +581,7 @@ let test_permission_set_narrowing_denies_reads () =
         true
         (List.length errs >= 1))
     [ ("verificationRuns", "{ verificationRuns { __typename } }")
+    ; ("verificationSpecs", "{ verificationSpecs { generatedAt } }")
     ; ("verificationTlcResults", "{ verificationTlcResults { generatedAt } }")
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
@@ -643,6 +644,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "goals"
     ; "keeperGroups"
     ; "verificationRuns"
+    ; "verificationSpecs"
     ; "verificationTlcResults"
     ; "goalVerificationRuns"
     ; "runtimeObservables"
@@ -1670,6 +1672,7 @@ let test_runtime_observables_query_and_coverage () =
             ("player denied on Query." ^ label)
             true (List.length errs >= 1))
         [ ("verificationRuns", "{ verificationRuns { __typename } }")
+        ; ("verificationSpecs", "{ verificationSpecs { generatedAt } }")
         ; ("verificationTlcResults", "{ verificationTlcResults { generatedAt } }")
         ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
         ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")

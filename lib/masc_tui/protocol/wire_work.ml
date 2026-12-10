@@ -2501,7 +2501,7 @@ let verification_evidence_path ~task_id ~verification_id =
     (percent_encode task_id) (percent_encode verification_id)
 
 let verification_summary_path = "/api/v1/verification/summary"
-let verification_specs_path = "/api/v1/verification/specs"
+let verification_specs_path = Verification_specs_graphql_query.get_path
 let verification_tlc_results_path =
   Verification_tlc_results_graphql_query.get_path
 
@@ -2955,46 +2955,53 @@ let decode_verification_summary json =
   in
   Ok { updated_at; total; pending; approved; rejected; raw = body }
 
-let decode_tla_spec_entry json =
-  let* name = required_nonblank_string json "name" in
-  let path =
-    match optional_string_field json "path" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> name
-  in
-  let category =
-    match optional_string_field json "category" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "general"
-  in
-  let has_clean_cfg =
-    match optional_bool_field json "has_clean_cfg" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> false
-  in
-  let has_buggy_cfg =
-    match optional_bool_field json "has_buggy_cfg" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> false
-  in
-  let mtime_iso =
-    match optional_string_field json "mtime_iso" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  Ok { name; path; category; has_clean_cfg; has_buggy_cfg; mtime_iso }
+let decode_tla_spec_entry_graphql
+    (row : Verification_specs_graphql_t.verification_spec) :
+    (tla_spec_entry, string) result =
+  let name = String.trim row.name in
+  if String.equal name "" then
+    Error "verificationSpecs.entries[].name must not be blank"
+  else
+    Ok
+      {
+        name;
+        path = row.path;
+        category = row.category;
+        has_clean_cfg = row.has_clean_cfg;
+        has_buggy_cfg = row.has_buggy_cfg;
+        mtime_iso = row.mtime;
+      }
 
 let decode_verification_specs json =
-  let* _, body = unwrap_v2_or_raw json in
-  let updated_at =
-    match optional_string_field body "updated_at" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Verification_specs_graphql_t.query_root) =
+    try
+      Ok
+        (Verification_specs_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("verificationSpecs GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("verificationSpecs GraphQL JSON error: " ^ msg)
   in
-  let* specs_dir = optional_nonblank_string body "specs_dir" in
-  let* items = optional_list_field body "entries" in
-  let* entries = decode_list "entries" decode_tla_spec_entry items in
-  Ok { updated_at; specs_dir; entries }
+  let snap = root.Verification_specs_graphql_t.verification_specs in
+  let* entries =
+    List.fold_left
+      (fun acc row ->
+        let* xs = acc in
+        let* decoded = decode_tla_spec_entry_graphql row in
+        Ok (decoded :: xs))
+      (Ok []) snap.entries
+    |> Result.map List.rev
+  in
+  Ok
+    {
+      updated_at = snap.generated_at;
+      specs_dir = nonblank_opt snap.specs_dir;
+      entries;
+    }
 
 let verification_tlc_status_to_string = function
   | Verification_tlc_results_graphql_t.PASSED -> "passed"

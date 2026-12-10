@@ -110,34 +110,21 @@ let list_specs () =
 
 ;;
 
-let entry_to_json e : Yojson.Safe.t =
-  `Assoc
-    [ "name", `String e.name
-    ; "path", `String e.path
-    ; "category", `String e.category
-    ; "has_clean_cfg", `Bool e.has_clean_cfg
-    ; "has_buggy_cfg", `Bool e.has_buggy_cfg
-    ; "mtime_iso", `String (Masc_domain.iso8601_of_unix_seconds e.mtime)
-    ]
-;;
+type specs_snapshot = {
+  specs_dir : string option;
+  entries : spec_entry list;
+}
 
-let specs_dir_json root =
-  if not (file_exists_safe root)
-  then `Null
-  else (
-    try `String (Unix.realpath root) with
-    | Unix.Unix_error _ -> `String root)
-;;
-
-let specs_json () : Yojson.Safe.t =
+let specs_snapshot () : specs_snapshot =
   let root = specs_dir () in
-  let entries = list_specs () in
-  `Assoc
-    [ "updated_at", `String (Masc_domain.now_iso ())
-    ; "specs_dir", specs_dir_json root
-    ; "count", `Int (List.length entries)
-    ; "entries", `List (List.map entry_to_json entries)
-    ]
+  { specs_dir =
+      (if not (file_exists_safe root)
+       then None
+       else (
+         try Some (Unix.realpath root) with
+         | Unix.Unix_error _ -> Some root))
+  ; entries = list_specs ()
+  }
 ;;
 
 let read_file_safe path =

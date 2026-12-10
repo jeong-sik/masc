@@ -9,8 +9,8 @@
     - Read-only scan: {!list_specs} walks at most two directory levels under
       [specs_dir] and performs one [stat] per file.
     - Returns [[]] when [specs_dir] is missing (runtime deployment without the
-      repo checked out); {!specs_json} then reports [count = 0] and
-      [specs_dir = null].
+      repo checked out); {!specs_snapshot} then has no [specs_dir] and no
+      entries.
     - Entries sorted by [(category, name)] so repeated dashboard reads compare equal.
 
     @since 0.9.6 *)
@@ -28,26 +28,16 @@ val list_specs : unit -> spec_entry list
 (** Enumerate all [.tla] files under [specs_dir].  Returns [[]] when the
     directory does not exist.  Sort order: [(category, name)] ascending. *)
 
-val specs_json : unit -> Yojson.Safe.t
-(** JSON bundle suitable for [/api/v1/verification/specs].
+type specs_snapshot = {
+  specs_dir : string option;
+      (** The specs directory with symlinks resolved, or [None] when it does
+          not exist. *)
+  entries : spec_entry list;
+}
 
-    Shape:
-    {[
-      {
-        "updated_at": "2026-04-17T00:00:00Z",
-        "specs_dir": "/abs/path/to/specs" | null,
-        "count": 12,
-        "entries": [
-          { "name": "RuntimeStrategy",
-            "path": "boundary/RuntimeStrategy.tla",
-            "category": "boundary",
-            "has_clean_cfg": true,
-            "has_buggy_cfg": true,
-            "mtime_iso": "2026-04-15T12:34:56Z" }, ...
-        ]
-      }
-    ]}
-*)
+val specs_snapshot : unit -> specs_snapshot
+(** The specs directory and {!list_specs} read together. The GraphQL field
+    [Query.verificationSpecs] projects this value. *)
 
 type tlc_status =
   | Tlc_passed

@@ -1,0 +1,26 @@
+(* TUI read model for GraphQL [Query.verificationSpecs]
+   (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [verification_specs_graphql_query.ml] and
+   [verification_specs_graphql_query.mli]. *)
+
+type verification_spec = {
+  name : string;
+  path : string;
+  category : string;
+  has_clean_cfg <json name="hasCleanCfg"> : bool;
+  has_buggy_cfg <json name="hasBuggyCfg"> : bool;
+  mtime : string;
+}
+
+type verification_specs_snapshot = {
+  generated_at <json name="generatedAt"> : string;
+  specs_dir <json name="specsDir"> : string nullable;
+  entries : verification_spec list;
+}
+
+type query_root = {
+  verification_specs <json name="verificationSpecs"> : verification_specs_snapshot;
+}

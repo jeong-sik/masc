@@ -6835,7 +6835,7 @@ let verification_dive_tab_lines ~width (m : Model.t)
       List.rev !lines
   | Work_store.Verif_tab_specs ->
       (match m.work.verification_specs with
-      | Observed.Loading _ -> push_wrap "(loading /api/v1/verification/specs...)"
+      | Observed.Loading _ -> push_wrap "(loading verification specs...)"
       | Observed.Failed { reason; _ } ->
           push_kv ~tone:Line_error
             ~prefix:"Error loading verification specs: " reason

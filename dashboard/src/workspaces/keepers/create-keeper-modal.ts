@@ -14,7 +14,6 @@ import {
   postConfigPatchApi,
   type ConfigFieldSpec,
   type ConfigPatchChange,
-  type ConfigPatchResult,
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { err, ok, type Result } from '../../lib/result'
@@ -90,7 +89,6 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const [error, setError] = useState<string | null>(null)
   const [keeperName, setKeeperName] = useState('')
   const [runtimeValue, setRuntimeValue] = useState('')
-  const [preview, setPreview] = useState<ConfigPatchResult | null>(null)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const mountedRef = useRef(true)
@@ -160,7 +158,6 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
 
   const updateRuntime = (value: string) => {
     setRuntimeValue(value)
-    setPreview(null)
     setError(null)
   }
 
@@ -171,7 +168,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     return change ? ok([change]) : err(`${RUNTIME_LABEL} 값을 다시 골라 주세요.`)
   }
 
-  const runPatch = async (dryRun: boolean) => {
+  const create = async () => {
     if (busyRef.current || !schema) return
     const trimmed = keeperName.trim()
     if (!trimmed) {
@@ -190,18 +187,18 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       const res = await postConfigPatchApi({
         target: 'keeper_create',
         keeperName: trimmed,
-        dryRun,
+        dryRun: false,
         changes: changes.value,
       })
       if (!mountedRef.current) return
+      // A refused create comes back as an error, and its reason shows above
+      // the button. An answer that is not an error is a written file: the
+      // receipt decoder refuses one whose `applied` is not true.
       if (!res.ok) {
         setError(res.error.message)
         return
       }
-      setPreview(res.value)
-      if (!dryRun && res.value.applied) {
-        props.onCreated(trimmed)
-      }
+      props.onCreated(trimmed)
     } catch (err) {
       if (mountedRef.current) {
         setError(err instanceof Error ? err.message : String(err))
@@ -242,7 +239,6 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
             disabled=${busy}
             onInput=${(e: SyntheticEvent) => {
               setKeeperName((e.currentTarget as HTMLInputElement).value)
-              setPreview(null)
               if (schema) setError(null)
             }}
           />
@@ -262,27 +258,11 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
               </div>
             `}
 
-        ${preview && html`
-          <div>
-            ${preview.validation_warnings.length > 0 && html`
-              <div className="kp-pill-row">
-                ${preview.validation_warnings.map((w, i) => html`
-                  <span key=${i} className="kp-pill" data-tone="warn">⚠ ${w}</span>
-                `)}
-              </div>
-            `}
-            <pre className="kp-diff">${preview.unified_diff || '(변경 diff 없음)'}</pre>
-          </div>
-        `}
-
         ${schema && error && html`
           <div ref=${actionErrorRef} className="ap-error" role="alert">${error}</div>
         `}
         <div className="kp-lifecycle-bar">
-          <button type="button" className="btn-ghost" disabled=${busy || !schema} onClick=${() => void runPatch(true)}>
-            미리보기
-          </button>
-          <button type="button" className="btn-primary" disabled=${busy || !schema} onClick=${() => void runPatch(false)}>
+          <button type="button" className="btn-primary" disabled=${busy || !schema} onClick=${() => void create()}>
             만들기
           </button>
         </div>

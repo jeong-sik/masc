@@ -32,21 +32,18 @@ function form() {
   const onCreated = vi.fn()
   const view = render(html`<${CreateKeeperModal} onCreated=${onCreated} onClose=${vi.fn()} />`)
   fireEvent.input(view.getByLabelText('이름'), { target: { value: 'keeper-alpha' } })
-  const request = (dryRun: boolean) => fireEvent.click(view.getByRole('button', {
-    name: dryRun ? '미리보기' : '만들기',
-  }))
-  return { view, request, onCreated }
+  const create = () => fireEvent.click(view.getByRole('button', { name: '만들기' }))
+  return { view, create, onCreated }
 }
 
 describe('Keeper creation asks for a name and a runtime', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 503 })))
-    vi.mocked(postConfigPatchApi).mockImplementation(async ({ dryRun }) => ok({
-      applied: !dryRun, dry_run: dryRun, target: 'keeper_create', changed: true,
-      before_sha256: 'before', new_sha256: 'after', snapshot_id: dryRun ? null : 'snapshot',
-      reload_scope: 'next_turn', unified_diff: 'current draft diff',
-      diff_hunks: [], validation_warnings: [],
+    vi.mocked(postConfigPatchApi).mockResolvedValue(ok({
+      applied: true, dry_run: false, target: 'keeper_create', changed: true,
+      before_sha256: 'before', new_sha256: 'after', snapshot_id: 'snapshot',
+      reload_scope: 'next_turn', unified_diff: '', diff_hunks: [], validation_warnings: [],
     }))
   })
 
@@ -63,18 +60,19 @@ describe('Keeper creation asks for a name and a runtime', () => {
       field('keeper', 'instructions', { type: 'text' }, ''),
       field('keeper', 'max_context_override', { type: 'integer' }, 32768),
     ])
-    const { view, request, onCreated } = form()
+    const { view, create, onCreated } = form()
     const picker = await view.findByRole('combobox', { name: '런타임' })
     expect(view.getAllByRole('textbox')).toEqual([view.getByLabelText('이름')])
     expect(view.getAllByRole('combobox')).toEqual([picker])
 
-    request(true)
-    await view.findByText('current draft diff')
-    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ changes: [] }))
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: false, changes: [] }))
 
     fireEvent.change(picker, { target: { value: 'lane-b' } })
-    request(false)
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(2))
+    expect(onCreated).toHaveBeenLastCalledWith('keeper-alpha')
     expect(postConfigPatchApi).toHaveBeenLastCalledWith({
       target: 'keeper_create', keeperName: 'keeper-alpha', dryRun: false,
       changes: [{ op: 'set_string', table: runtime.table, key: runtime.key, full_key: runtime.full_key, value: 'lane-b' }],
@@ -86,10 +84,10 @@ describe('Keeper creation asks for a name and a runtime', () => {
     vi.mocked(postConfigPatchApi).mockResolvedValueOnce(err({
       kind: 'server', message: 'keeper already exists', status: 409, code: null, retryable: false,
     }))
-    const { view, request, onCreated } = form()
+    const { view, create, onCreated } = form()
     const apply = view.getByRole('button', { name: '만들기' })
     await waitFor(() => expect(apply.hasAttribute('disabled')).toBe(false))
-    request(false)
+    create()
     const alert = await view.findByRole('alert')
     expect(alert.textContent).toContain('keeper already exists')
     expect(apply.parentElement?.previousElementSibling).toBe(alert)
@@ -100,12 +98,11 @@ describe('Keeper creation asks for a name and a runtime', () => {
     vi.mocked(fetchConfigSchemaApi).mockResolvedValue(err({
       kind: 'server', message: 'schema unavailable', status: 503, code: null, retryable: true,
     }))
-    const { view, request } = form()
+    const { view, create } = form()
     await view.findByRole('alert')
     fireEvent.input(view.getByLabelText('이름'), { target: { value: 'keeper-beta' } })
     expect(view.getByRole('alert').textContent).toContain('schema unavailable')
-    request(true)
-    request(false)
+    create()
     expect(postConfigPatchApi).not.toHaveBeenCalled()
   })
 })

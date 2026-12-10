@@ -124,8 +124,12 @@ function normalizeApprovalRulesState(raw: unknown): KeeperApprovalRulesState {
   return gateSnapshotProtocolDrift('approval_rules_state is not a current closed variant')
 }
 
-function normalizeGateModeValue(raw: unknown): GateMode | null {
-  return raw === 'manual' || raw === 'auto_judge' || raw === 'always_allow' ? raw : null
+/** Every Gate mode the server names (`Keeper_gate_mode.t`), in the order a
+ *  screen lists them. */
+export const GATE_MODES: readonly GateMode[] = ['manual', 'auto_judge', 'always_allow']
+
+export function normalizeGateModeValue(raw: unknown): GateMode | null {
+  return GATE_MODES.find((mode) => mode === raw) ?? null
 }
 
 function hasExactKeys(raw: Record<string, unknown>, expected: string[]): boolean {

@@ -584,6 +584,21 @@ export function goalPhaseIsOpen(phase: GoalPhase): boolean {
   }
 }
 
+/** The goals a select offers: the open ones, plus the one it already holds
+ *  when that goal has closed since it was picked, so the select still shows
+ *  what it will send. */
+export function goalSelectChoices<G extends Pick<GoalItem, 'id' | 'phase'>>(
+  goals: readonly G[],
+  selectedId: string,
+): readonly G[] {
+  return goals.filter((g) => goalPhaseIsOpen(g.phase) || g.id === selectedId)
+}
+
+/** A goal as a select option names it: the title, and a closed one says so. */
+export function goalChoiceLabel(goal: Pick<GoalItem, 'title' | 'phase'>): string {
+  return goalPhaseIsOpen(goal.phase) ? goal.title : `${goal.title} · 이미 닫힌 Goal`
+}
+
 export function goalPhaseTone(phase: GoalPhase): 'ok' | 'info' | 'warn' | 'err' | 'stalled' | 'idle' {
   return goalPhaseSemanticTone(phase)
 }

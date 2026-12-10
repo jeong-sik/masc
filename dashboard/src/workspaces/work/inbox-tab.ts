@@ -66,7 +66,9 @@ import {
 import {
   decodeGateJudgeLane,
   deleteGateApprovalRule,
+  GATE_MODES,
   normalizeGateDecisionSource,
+  normalizeGateModeValue,
   retryGateAutoJudge,
   setExternalGateMode,
   setGateMode,
@@ -223,8 +225,13 @@ function decodeResolvedAuditRow(row: unknown): GateResolvedAuditRow | null {
   }
 }
 
-function parseGateModeValue(raw: unknown): GateMode | null {
-  return raw === 'manual' || raw === 'auto_judge' || raw === 'always_allow' ? raw : null
+/** A Gate mode in the words a person reads; the server keeps its own name. */
+function gateModeLabel(mode: GateMode): string {
+  switch (mode) {
+    case 'manual': return '사람이 하나씩 승인해요'
+    case 'auto_judge': return '판정 모델이 승인할지 정해요'
+    case 'always_allow': return '모두 자동으로 허용해요'
+  }
 }
 
 function isBlockedDisposition(
@@ -272,7 +279,7 @@ function decodeApprovalRuleRow(raw: unknown): KeeperApprovalRule | null {
 
 function decodeGateModeEntry(raw: unknown): { mode: GateMode | null; error: string | null } {
   if (!isRecord(raw)) return { mode: null, error: null }
-  const mode = parseGateModeValue(raw.mode)
+  const mode = normalizeGateModeValue(raw.mode)
   const state = typeof raw.state === 'string' ? raw.state : null
   if (state !== null && state !== 'ready') {
     const detail = asNonEmptyString(raw.read_error) ?? asNonEmptyString(raw.reason) ?? state
@@ -1398,12 +1405,12 @@ export function InboxTab(props: WorkspaceViewProps) {
         const detail = res.recovery_error ? ` (${res.recovery_error})` : ''
         setFeedback({
           kind: 'err',
-          message: `${label} Gate 모드 → ${nextMode} · 대기 건 복구 ${res.recovery_status}${detail}`,
+          message: `${label} Gate 모드: ${gateModeLabel(nextMode)} · 대기 건 복구 ${res.recovery_status}${detail}`,
         })
       } else {
         setFeedback({
           kind: 'ok',
-          message: `${label} Gate 모드 → ${nextMode}`,
+          message: `${label} Gate 모드: ${gateModeLabel(nextMode)}`,
         })
       }
       resourceCache.invalidateTopic('gate')
@@ -2141,7 +2148,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                   onChange=${(e: SyntheticEvent) => {
                     const sel = e.target as HTMLSelectElement
                     const prev = gate.gateMode
-                    const next = parseGateModeValue(sel.value)
+                    const next = normalizeGateModeValue(sel.value)
                     if (!next || !prev || next === prev) return
                     if (next === 'always_allow') {
                       sel.value = prev
@@ -2152,9 +2159,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                     void handleSetGateMode('workspace', next, prev, sel)
                   }}
                 >
-                  <option value="manual">manual</option>
-                  <option value="auto_judge">auto_judge</option>
-                  <option value="always_allow">always_allow</option>
+                  ${GATE_MODES.map((mode) => html`<option key=${mode} value=${mode}>${gateModeLabel(mode)}</option>`)}
                 </select>
                 ${pendingAlwaysAllow === 'workspace' && html`
                   <span className="wk-row-wrap" data-testid="confirm-always-allow-workspace">
@@ -2195,7 +2200,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                   onChange=${(e: SyntheticEvent) => {
                     const sel = e.target as HTMLSelectElement
                     const prev = gate.externalGateMode
-                    const next = parseGateModeValue(sel.value)
+                    const next = normalizeGateModeValue(sel.value)
                     if (!next || !prev || next === prev) return
                     if (next === 'always_allow') {
                       sel.value = prev
@@ -2206,9 +2211,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                     void handleSetGateMode('external', next, prev, sel)
                   }}
                 >
-                  <option value="manual">manual</option>
-                  <option value="auto_judge">auto_judge</option>
-                  <option value="always_allow">always_allow</option>
+                  ${GATE_MODES.map((mode) => html`<option key=${mode} value=${mode}>${gateModeLabel(mode)}</option>`)}
                 </select>
                 ${pendingAlwaysAllow === 'external' && html`
                   <span className="wk-row-wrap" data-testid="confirm-always-allow-external">

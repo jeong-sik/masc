@@ -37,7 +37,7 @@ import {
   withSubscriptionWake,
   type SubscriptionConfig,
 } from '../runtime/addon-subscriptions'
-import { asNonEmptyString, callMcpToolViaCore, isRecord, type GoalItem } from '../work/types'
+import { asNonEmptyString, callMcpToolViaCore, goalChoiceLabel, goalSelectChoices, isRecord, type GoalItem } from '../work/types'
 
 export interface AddonOutputOption {
   readonly key: string
@@ -100,10 +100,6 @@ export function LanesComposer(props: LanesComposerProps) {
     }
   }, [])
 
-  const openGoals = useMemo(
-    () => props.goals.filter((g) => g.phase !== 'Completed' && g.phase !== 'Dropped'),
-    [props.goals],
-  )
   const outputOptions = useMemo(() => addonOutputOptionsOf(props.rack), [props.rack])
 
   const [keeper, setKeeper] = useState(props.initialKeeper ?? props.keepers[0] ?? '')
@@ -114,6 +110,9 @@ export function LanesComposer(props: LanesComposerProps) {
   }, [keeper, props.keepers])
 
   const [goalId, setGoalId] = useState(props.initialGoalId ?? '')
+  // The held Goal stays listed after it closes, so the select shows the goal
+  // the lane will be created under instead of falling back to no Goal.
+  const goalChoices = useMemo(() => goalSelectChoices(props.goals, goalId), [props.goals, goalId])
   const [taskTitle, setTaskTitle] = useState('')
   const [taskDesc, setTaskDesc] = useState('')
   const [scheduleMode, setScheduleMode] = useState<ScheduleMode>('one_shot')
@@ -128,7 +127,7 @@ export function LanesComposer(props: LanesComposerProps) {
     if (submitOwnerRef.current === null) onCloseRef.current()
   }, [])
 
-  const selectedGoal = openGoals.find((g) => g.id === goalId) ?? null
+  const selectedGoal = goalChoices.find((g) => g.id === goalId) ?? null
   const selectedOutput = outputOptions.find((o) => o.key === selectedOutputKey) ?? null
   const hasUnregisteredKeeper = keeper !== '' && !props.keepers.includes(keeper)
 
@@ -339,7 +338,7 @@ export function LanesComposer(props: LanesComposerProps) {
               onChange=${(e: SyntheticEvent) => setGoalId((e.currentTarget as HTMLSelectElement).value)}
             >
               <option value="">Goal 없이 단독 실행</option>
-              ${openGoals.map((g) => html`<option key=${g.id} value=${g.id}>${g.title} (${g.phase})</option>`)}
+              ${goalChoices.map((g) => html`<option key=${g.id} value=${g.id}>${goalChoiceLabel(g)}</option>`)}
             </select>
           </label>
         </div>

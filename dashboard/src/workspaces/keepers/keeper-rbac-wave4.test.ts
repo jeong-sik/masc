@@ -707,7 +707,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
                     type: 'string',
                     current_value: 'initial-note',
                     default_value: '',
-                    provenance: 'toml',
+                    provenance: 'keeper',
                     reload_scope: 'next_turn',
                     secret: false,
                     writable: true,

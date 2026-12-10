@@ -26,7 +26,7 @@ import {
   type SubscriptionLink,
 } from '../runtime/addon-subscriptions'
 import { isActiveScheduleStatus, scheduleKey, type ScheduleRow } from '../work/schedule-observation'
-import type { GoalItem, TaskItem } from '../work/types'
+import { goalPhaseIsOpen, type GoalItem, type TaskItem } from '../work/types'
 
 export type LaneActorKind = 'keeper' | 'external_agent' | 'unlisted_keeper' | 'unknown'
 
@@ -587,7 +587,7 @@ function extractKeeperWakeTarget(row: ScheduleRow): string | null {
 }
 
 function isGoalOpen(goal: GoalItem): boolean {
-  return goal.phase !== 'Completed' && goal.phase !== 'Dropped'
+  return goalPhaseIsOpen(goal.phase)
 }
 
 function isGoalNeedsAttention(goal: GoalItem): boolean {

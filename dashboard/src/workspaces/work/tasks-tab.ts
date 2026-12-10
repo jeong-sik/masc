@@ -86,6 +86,8 @@ import {
   computeTaskFilterCounts,
   decodeVerificationRequestItem,
   filterTasksByChip,
+  goalChoiceLabel,
+  goalSelectChoices,
   isRecord,
   readWorkspacePrecondition,
   toExpectedWorkspaceBody,
@@ -1118,7 +1120,7 @@ export function TasksTab(props: TasksTabProps) {
               <label htmlFor="new-task-goal">연결 Goal (선택 — 미지정 시 독립 Task)</label>
               <select id="new-task-goal" className="wk-select" value=${newTaskGoalId} onChange=${(e: SyntheticEvent) => setNewTaskGoalId((e.target as HTMLSelectElement).value)}>
                 <option value="">(없음 — 독립 Task)</option>
-                ${planning?.goals.map((g) => html`<option key=${g.id} value=${g.id}>${g.title} (${g.phase})</option>`)}
+                ${goalSelectChoices(planning?.goals ?? [], newTaskGoalId).map((g) => html`<option key=${g.id} value=${g.id}>${goalChoiceLabel(g)}</option>`)}
               </select>
             </div>
           </div>
@@ -1673,7 +1675,7 @@ export function TasksTab(props: TasksTabProps) {
                           aria-label="연결할 Goal 선택"
                         >
                           <option value="">Goal 선택…</option>
-                          ${planning?.goals.map((g) => html`<option key=${g.id} value=${g.id}>${g.title} (${g.phase})</option>`)}
+                          ${goalSelectChoices(planning?.goals ?? [], linkGoalId).map((g) => html`<option key=${g.id} value=${g.id}>${goalChoiceLabel(g)}</option>`)}
                         </select>
                         <button
                           type="button"

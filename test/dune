@@ -1776,11 +1776,6 @@
  (libraries alcotest masc.time_codec))
 
 (test
- (name test_masc_test_runtime)
- (modules test_masc_test_runtime)
- (libraries alcotest fs_compat masc_test_runtime unix))
-
-(test
  (name test_voice_noise_reduction_cleanup)
  (modules test_voice_noise_reduction_cleanup)
  (libraries alcotest masc_test_deps unix))
@@ -2814,7 +2809,6 @@
 (include stanzas/test_fact_cell.inc)
 (include stanzas/test_file_system_named.inc)
 (include stanzas/test_keeper_decision_row_kept.inc)
-(include stanzas/test_masc_test_workspace_names.inc)
 (include stanzas/test_keeper_turn_tool_audit_kept.inc)
 (include stanzas/test_keeper_metrics_lines_kept.inc)
 

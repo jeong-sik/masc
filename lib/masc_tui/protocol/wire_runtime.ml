@@ -62,7 +62,7 @@ let models_metrics_stream_path =
   Printf.sprintf "/api/v1/models/metrics/stream?window=%d&bucket_min=%d"
     models_chart_window_minutes models_chart_bucket_minutes
 
-let runtime_metrics_path = "/api/v1/runtime/metrics"
+let runtime_metrics_path = Runtime_metrics_graphql_query.get_path
 
 let tool_series_path ~bucket ~since_hours =
   let b = match bucket with `Hour -> "hour" | `Day -> "day" in
@@ -1139,9 +1139,17 @@ type models_metrics_snapshot = {
   fleet_p95_latency_ms : float option;
 }
 
+type runtime_metrics_unavailable_cause =
+  | Runtime_metrics_directory_unavailable
+  | Runtime_metrics_files_unreadable of int
+  | Runtime_metrics_rows_invalid of {
+      malformed_rows : int;
+      schema_violation_rows : int;
+    }
+
 type runtime_metrics_state =
   | Runtime_metrics_ready
-  | Runtime_metrics_unavailable of string
+  | Runtime_metrics_unavailable of runtime_metrics_unavailable_cause
 
 type runtime_metrics_snapshot = {
   state : runtime_metrics_state;
@@ -1160,6 +1168,15 @@ type runtime_metrics_snapshot = {
   fleet_tool_calls : int;
 }
 
+let paired_cached_input_of ~input_tokens ~cache_read_tokens ~sample_count =
+  if
+    input_tokens <= 0 || cache_read_tokens < 0
+    || cache_read_tokens > input_tokens
+    || sample_count <= 0
+  then
+    Error "cached_input needs positive samples, input, and cache reads within input"
+  else Ok { input_tokens; cache_read_tokens; sample_count }
+
 let decode_paired_cached_input json =
   match optional_object_field json "cached_input" with
   | Error _ as err -> err
@@ -1170,10 +1187,10 @@ let decode_paired_cached_input json =
         required_nonnegative_int_field ci "cache_read_tokens"
       in
       let* sample_count = required_nonnegative_int_field ci "sample_count" in
-      if input_tokens <= 0 || cache_read_tokens > input_tokens || sample_count <= 0 then
-        Error "cached_input needs positive samples, input, and cache reads within input"
-      else
-        Ok (Some { input_tokens; cache_read_tokens; sample_count })
+      let* paired =
+        paired_cached_input_of ~input_tokens ~cache_read_tokens ~sample_count
+      in
+      Ok (Some paired)
 
 let decode_model_metrics_bucket json =
   let* ts_start = required_finite_float json "ts_start" in
@@ -1501,21 +1518,141 @@ let decode_models_metrics ~observed_at json =
       fleet_p95_latency_ms;
     }
 
-let decode_runtime_metrics ~observed_at json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* history = required_object_field body "history" in
-  let* state_str = required_nonblank_string history "state" in
-  match state_str with
-  | "unavailable" ->
-      let* reason =
-        match optional_nonblank_string history "reason" with
-        | Ok (Some r) -> Ok r
-        | Ok None -> Ok "unavailable"
-        | Error _ as err -> err
+let nonnegative ~what n =
+  if n < 0 then Error (Printf.sprintf "%s must not be negative" what) else Ok n
+
+let nonnegative_opt ~what = function
+  | None -> Ok None
+  | Some n ->
+      let* n = nonnegative ~what n in
+      Ok (Some n)
+
+let decode_runtime_cached_input = function
+  | None -> Ok None
+  | Some (c : Runtime_metrics_graphql_t.cached_input) ->
+      let* paired =
+        paired_cached_input_of ~input_tokens:c.input_tokens
+          ~cache_read_tokens:c.cache_read_tokens ~sample_count:c.sample_count
       in
+      Ok (Some paired)
+
+let decode_runtime_metrics_bucket
+    (b : Runtime_metrics_graphql_t.runtime_metrics_bucket) :
+    (model_metrics_bucket, string) result =
+  let* entry_count = nonnegative ~what:"bucket entryCount" b.entry_count in
+  let* cached_input = decode_runtime_cached_input b.cached_input in
+  let* input_tokens = nonnegative_opt ~what:"bucket inputTokens" b.input_tokens in
+  let* output_tokens =
+    nonnegative_opt ~what:"bucket outputTokens" b.output_tokens
+  in
+  let* cache_read_tokens =
+    nonnegative_opt ~what:"bucket cacheReadTokens" b.cache_read_tokens
+  in
+  Ok
+    {
+      ts_start = b.ts_start;
+      entry_count;
+      success_count = b.success_count;
+      error_count = b.error_count;
+      p50_latency_ms = b.p50_latency_ms;
+      p95_latency_ms = b.p95_latency_ms;
+      error_rate = b.error_rate;
+      total_cost_usd = b.total_cost_usd;
+      cache_hit_ratio = b.cache_hit_ratio;
+      cached_input;
+      input_tokens;
+      output_tokens;
+      cache_read_tokens;
+    }
+
+let decode_runtime_metrics_runtime
+    (r : Runtime_metrics_graphql_t.runtime_metrics_runtime) :
+    (model_metrics_row, string) result =
+  let model_id = String.trim r.runtime_id in
+  if String.equal model_id "" then
+    Error "runtimeMetrics.runtimes[].runtimeId must not be blank"
+  else
+    let* entry_count = nonnegative ~what:"runtime entryCount" r.entry_count in
+    let* total_input_tokens =
+      nonnegative_opt ~what:"runtime totalInputTokens" r.total_input_tokens
+    in
+    let* total_output_tokens =
+      nonnegative_opt ~what:"runtime totalOutputTokens" r.total_output_tokens
+    in
+    let* total_cache_read_tokens =
+      nonnegative_opt ~what:"runtime totalCacheReadTokens"
+        r.total_cache_read_tokens
+    in
+    let* total_cache_creation_tokens =
+      nonnegative_opt ~what:"runtime totalCacheCreationTokens"
+        r.total_cache_creation_tokens
+    in
+    let* cached_input = decode_runtime_cached_input r.cached_input in
+    let* buckets =
+      List.fold_left
+        (fun acc b ->
+          let* xs = acc in
+          let* decoded = decode_runtime_metrics_bucket b in
+          Ok (decoded :: xs))
+        (Ok []) r.buckets
+      |> Result.map List.rev
+    in
+    Ok
+      {
+        model_id;
+        entry_count;
+        success_count = r.success_count;
+        error_count = r.error_count;
+        avg_tok_per_sec = r.avg_tok_per_sec;
+        p50_latency_ms = r.p50_latency_ms;
+        p95_latency_ms = r.p95_latency_ms;
+        total_input_tokens;
+        total_output_tokens;
+        total_cache_read_tokens;
+        total_cache_creation_tokens;
+        cached_input;
+        total_cost_usd = r.total_cost_usd;
+        total_tool_calls = r.total_tool_calls;
+        buckets;
+      }
+
+(* Each unavailable cause answers its own counts; a count the cause does not
+   carry, or one it lacks, is a decode error. *)
+let decode_runtime_metrics_unavailable
+    (u : Runtime_metrics_graphql_t.runtime_metrics_unavailable) =
+  match (u.cause, u.unreadable_files, u.malformed_rows, u.schema_violation_rows)
+  with
+  | Runtime_metrics_graphql_t.DIRECTORY_UNAVAILABLE, None, None, None ->
+      Ok Runtime_metrics_directory_unavailable
+  | FILES_UNREADABLE, Some count, None, None ->
+      Ok (Runtime_metrics_files_unreadable count)
+  | ROWS_INVALID, None, Some malformed_rows, Some schema_violation_rows ->
+      Ok (Runtime_metrics_rows_invalid { malformed_rows; schema_violation_rows })
+  | DIRECTORY_UNAVAILABLE, _, _, _
+  | FILES_UNREADABLE, _, _, _
+  | ROWS_INVALID, _, _, _ ->
+      Error "runtimeMetrics unavailable answer carries the wrong counts for its cause"
+
+let decode_runtime_metrics ~observed_at json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Runtime_metrics_graphql_t.query_root) =
+    try
+      Ok
+        (Runtime_metrics_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("runtime metrics GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("runtime metrics GraphQL JSON error: " ^ msg)
+  in
+  match root.Runtime_metrics_graphql_t.runtime_metrics with
+  | Runtime_metrics_graphql_t.RuntimeMetricsUnavailable u ->
+      let* cause = decode_runtime_metrics_unavailable u in
       Ok
         {
-          state = Runtime_metrics_unavailable reason;
+          state = Runtime_metrics_unavailable cause;
           observed_at_unix = None;
           window_minutes = 0;
           attributed_entries = 0;
@@ -1530,19 +1667,26 @@ let decode_runtime_metrics ~observed_at json =
           fleet_cache_creation_tokens = 0;
           fleet_tool_calls = 0;
         }
-  | "ready" ->
-      let* observed_at_unix = optional_finite_float history "observed_at" in
-      let* window_minutes = int_field_or history "window_minutes" ~default:1440 in
+  | RuntimeMetricsReady ready ->
+      let* window_minutes =
+        nonnegative ~what:"runtimeMetrics windowMinutes" ready.window_minutes
+      in
       let* attributed_entries =
-        int_field_or history "attributed_entries" ~default:0
+        nonnegative ~what:"runtimeMetrics attributedEntries"
+          ready.attributed_entries
       in
       let* unattributed_entries =
-        int_field_or history "unattributed_entries" ~default:0
+        nonnegative ~what:"runtimeMetrics unattributedEntries"
+          ready.unattributed_entries
       in
-      let* rt_items = optional_list_field history "runtimes" in
       let* runtimes =
-        decode_list "runtimes" (decode_model_metrics_row ~id_field:"runtime_id")
-          rt_items
+        List.fold_left
+          (fun acc r ->
+            let* xs = acc in
+            let* decoded = decode_runtime_metrics_runtime r in
+            Ok (decoded :: xs))
+          (Ok []) ready.runtimes
+        |> Result.map List.rev
       in
       let hourly_buckets = aggregate_model_buckets runtimes in
       let ( fleet_cache_hit_pct
@@ -1558,7 +1702,7 @@ let decode_runtime_metrics ~observed_at json =
       Ok
         {
           state = Runtime_metrics_ready;
-          observed_at_unix;
+          observed_at_unix = Some ready.observed_at;
           window_minutes;
           attributed_entries;
           unattributed_entries;
@@ -1572,8 +1716,6 @@ let decode_runtime_metrics ~observed_at json =
           fleet_cache_creation_tokens;
           fleet_tool_calls;
         }
-  | other ->
-      Error (Printf.sprintf "unknown runtime/metrics history state %S" other)
 
 type failover_lane = {
   id : string;

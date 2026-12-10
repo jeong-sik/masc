@@ -350,7 +350,7 @@ val compute_cache_hit_pct :
 val decode_efficiency_month :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (efficiency_month, string) result
 
-(** {1 24h Model & Runtime Inference Metrics ([/api/v1/models/metrics], [/api/v1/runtime/metrics])} *)
+(** {1 24h Model & Runtime Inference Metrics ([/api/v1/models/metrics], GraphQL [Query.runtimeMetrics])} *)
 
 type paired_cached_input = {
   input_tokens : int;
@@ -422,9 +422,18 @@ type models_metrics_snapshot = {
   fleet_p95_latency_ms : float option;
 }
 
+(** Why the history cannot be answered: the decision log did not read. *)
+type runtime_metrics_unavailable_cause =
+  | Runtime_metrics_directory_unavailable
+  | Runtime_metrics_files_unreadable of int
+  | Runtime_metrics_rows_invalid of {
+      malformed_rows : int;
+      schema_violation_rows : int;
+    }
+
 type runtime_metrics_state =
   | Runtime_metrics_ready
-  | Runtime_metrics_unavailable of string
+  | Runtime_metrics_unavailable of runtime_metrics_unavailable_cause
 
 type runtime_metrics_snapshot = {
   state : runtime_metrics_state;

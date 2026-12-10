@@ -492,7 +492,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Server_dashboard_observation_broadcast.install ~state ~sw ~mono_clock;
   Server_provider_rest_broadcast.install ~sw ~clock ~config;
   Server_keeper_cost_broadcast.install ~sw ~clock ~config;
-  Server_runtime_metrics.install ~sw ~clock ~config;
+  Runtime_metrics_history.install ~sw ~clock ~config;
   Server_turn_preview_broadcast.install ~sw ~clock;
   Workspace_dataset_event.install_store_observers
     ~before_backlog_announce:(fun ~base_path:_ ~committed_tasks_dir:_ ->

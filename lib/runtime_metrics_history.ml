@@ -11,7 +11,7 @@ let kept_observer : (base_path:string -> unit) Atomic.t = Atomic.make (fun ~base
 
 (* Two reads can start from the same kept value; each stores a whole reading
    of its own moment, and the next read continues from whichever it finds. *)
-let read ~base_path ~now =
+let refresh ~base_path ~now =
   let previous =
     Stdlib.Mutex.protect kept_mu (fun () ->
       Option.value ~default:Model_inference_metrics_kept.empty (Hashtbl.find_opt kept base_path))
@@ -19,8 +19,16 @@ let read ~base_path ~now =
   let next, reading = Model_inference_metrics_kept.refresh ~base_path ~now ~window_minutes previous in
   Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.replace kept base_path next);
   (Atomic.get kept_observer) ~base_path;
+  reading
+;;
+
+let read ~base_path ~now =
   Model_inference_metrics.runtime_metrics_json ~observed_at:now ~window_minutes ~bucket_minutes
-    reading
+    (refresh ~base_path ~now)
+;;
+
+let history ~base_path ~now =
+  Model_inference_metrics.runtime_history ~bucket_minutes (refresh ~base_path ~now)
 ;;
 
 let next_change ~base_path ~after =

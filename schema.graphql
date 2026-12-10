@@ -1308,6 +1308,7 @@ type Query {
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   presets: PresetsListing!
+  runtimeMetrics: RuntimeMetricsObservation!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!
@@ -1380,6 +1381,69 @@ type RuntimeFdResourceErrorCount {
 type RuntimeMediaOverrides {
   visionReader: String
   imageGenerator: String
+}
+
+type RuntimeMetricsBucket {
+  tsStart: Float!
+  entryCount: Int!
+  successCount: Int!
+  errorCount: Int!
+  p50LatencyMs: Float
+  p95LatencyMs: Float
+  errorRate: Float!
+  totalCostUsd: Float
+  cacheHitRatio: Float
+  cachedInput: RuntimeMetricsCachedInput
+  inputTokens: Int
+  outputTokens: Int
+  cacheReadTokens: Int
+}
+
+type RuntimeMetricsCachedInput {
+  inputTokens: Int!
+  cacheReadTokens: Int!
+  sampleCount: Int!
+}
+
+union RuntimeMetricsObservation = RuntimeMetricsReady | RuntimeMetricsUnavailable
+
+type RuntimeMetricsReady {
+  observedAt: Float!
+  windowMinutes: Int!
+  attributedEntries: Int!
+  unattributedEntries: Int!
+  runtimes: [RuntimeMetricsRuntime!]!
+}
+
+type RuntimeMetricsRuntime {
+  runtimeId: String!
+  entryCount: Int!
+  successCount: Int!
+  errorCount: Int!
+  avgTokPerSec: Float
+  p50LatencyMs: Float
+  p95LatencyMs: Float
+  totalInputTokens: Int
+  totalOutputTokens: Int
+  totalCacheReadTokens: Int
+  totalCacheCreationTokens: Int
+  cachedInput: RuntimeMetricsCachedInput
+  totalCostUsd: Float
+  totalToolCalls: Int!
+  buckets: [RuntimeMetricsBucket!]!
+}
+
+type RuntimeMetricsUnavailable {
+  cause: RuntimeMetricsUnavailableCause!
+  unreadableFiles: Int
+  malformedRows: Int
+  schemaViolationRows: Int
+}
+
+enum RuntimeMetricsUnavailableCause {
+  DIRECTORY_UNAVAILABLE
+  FILES_UNREADABLE
+  ROWS_INVALID
 }
 
 type RuntimeObservablesSnapshot {

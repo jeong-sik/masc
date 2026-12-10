@@ -679,32 +679,6 @@ module Router = struct
     router.log.count <- router.log.count + 1;
     router
 
-  (* Dispatch gives a method and a path to the route registered last:
-     [Hashtbl.replace] for an exact path, and the newest route first among equal
-     prefixes. A registration that a later one replaced is still in [routes]. *)
-  let effective_routes router =
-    let seen = Hashtbl.create 256 in
-    let reachable method_ = Option.is_some (method_routes router method_) in
-    let replaced route method_ =
-      let key = route.kind, route.path, Httpun.Method.to_string method_ in
-      if Hashtbl.mem seen key
-      then true
-      else (
-        Hashtbl.add seen key ();
-        false)
-    in
-    List.filter_map
-      (fun route ->
-         match
-           List.filter
-             (fun method_ -> reachable method_ && not (replaced route method_))
-             route.methods
-         with
-         | [] -> None
-         | methods -> Some { route with methods })
-      router.log.entries
-    |> List.rev
-
   (* Typed registration. [Make_typed] is the only way to register a route: it
      applies the wrapper that goes with the kind to the handler and records the
      kind in the same call, so a route cannot say [Permission] and run a handler

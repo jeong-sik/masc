@@ -81,7 +81,3 @@ type t =
           [Manage_own_provider] is, with [Manage_own_keeper] in the scope of a
           PAT. *)
   | Self_authenticated of self_authenticated_reason
-
-(** JSON for the route inventory. [kind] is the constructor in snake case;
-    permissions use {!Masc_domain.permission_to_string}. *)
-val to_json : t -> Yojson.Safe.t

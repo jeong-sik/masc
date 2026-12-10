@@ -125,6 +125,16 @@ let run_kind_of_string = function
       value)
 ;;
 
+(* The run list's [status] query. Only [running] exists: the Quotas now tab
+   asks for the runs still open, and a client that filtered one page of
+   recent runs would lose a long run behind newer ones (Quotas RFC D13). *)
+type status_filter = Running_only
+
+let status_filter_of_string = function
+  | "running" -> Ok Running_only
+  | value -> Error (Printf.sprintf "unknown run status %S; expected running" value)
+;;
+
 let retained_run_kind = function
   | Exact_run _ -> Exact_output
   | Task_verification_run _ -> Task_verification
@@ -151,6 +161,24 @@ let retained_run_id = function
   | Exact_run run -> run.Exact_lane_run_registry.run_id
   | Task_verification_run run -> run.Verification_run_registry.verification_id
   | Goal_verification_run run -> run.Goal_verification_run_registry.run_id
+;;
+
+(* Registered and not yet finished. A completion that failed to persist has
+   finished, so it is not running. *)
+let retained_run_is_running = function
+  | Exact_run run ->
+    (match run.Exact_lane_run_registry.status with
+     | Exact_lane_run_registry.Running -> true
+     | Exact_lane_run_registry.Completed _
+     | Exact_lane_run_registry.Completion_persistence_failed _ -> false)
+  | Task_verification_run run ->
+    (match run.Verification_run_registry.status with
+     | Verification_run_registry.Running -> true
+     | Verification_run_registry.Completed _ -> false)
+  | Goal_verification_run run ->
+    (match run.Goal_verification_run_registry.status with
+     | Goal_verification_run_registry.Running -> true
+     | Goal_verification_run_registry.Completed _ -> false)
 ;;
 
 let retained_run_lane = function
@@ -349,6 +377,7 @@ let recent_run_page_json_with
       ~before
       ~lane
       ~run_kind
+      ~status
       ~exact_runs
       ~verification_runs
       ~goal_verification_runs
@@ -359,6 +388,10 @@ let recent_run_page_json_with
   | None | Some _ ->
     let all =
       retained_runs ~exact_runs ~verification_runs ~goal_verification_runs
+      |> List.filter (fun run ->
+        match status with
+        | None -> true
+        | Some Running_only -> retained_run_is_running run)
       |> List.filter (fun run ->
         match run_kind with
         | None -> true
@@ -384,12 +417,13 @@ let recent_run_page_json_with
         ])
 ;;
 
-let recent_run_page_json ~limit ~before ~lane ~run_kind =
+let recent_run_page_json ~limit ~before ~lane ~run_kind ~status =
   recent_run_page_json_with
     ~limit
     ~before
     ~lane
     ~run_kind
+    ~status
     ~exact_runs:
       (Exact_lane_run_registry.list_runs (Exact_lane_run_registry.global ()))
     ~verification_runs:

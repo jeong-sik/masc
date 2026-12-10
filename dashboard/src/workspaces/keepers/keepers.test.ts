@@ -3182,7 +3182,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/api/v1/gate/keepers')) {
         return json({
           keepers: [
-            { name: 'code-reviewer-sister', ownership: { kind: 'operator' }, status: 'running', phase: 'idle', health: 'healthy', paused: false, keepalive_running: true, runtime_id: 'claude-code', context_ratio: 0.4 },
+            { name: 'code-reviewer-sister', ownership: { kind: 'operator' }, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true, runtime_id: 'claude-code', context_ratio: 0.4 },
           ],
         })
       }
@@ -3254,7 +3254,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(ws.container.querySelector('main.kp-stage')).toBeNull()
     expect(ws.container.querySelector('section.kp-stage[aria-label="Keeper 워크스페이스"]')).not.toBeNull()
     fireEvent.click(ws.getByTestId('keeper-meta-menu'))
-    expect(ws.getByTestId('keeper-meta-popover').textContent).toContain('조회 중…')
+    expect(ws.getByTestId('keeper-status-says').textContent).toBe('지금 일하는지 확인하는 중이에요.')
     fireEvent.click(ws.getByTestId('keeper-meta-menu'))
     expect(ws.container.querySelectorAll('*').length).toBeLessThan(1200)
     fireEvent.click(ws.getByRole('tab', { name: 'Memory' }))
@@ -4581,10 +4581,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     mem.unmount()
 
-    // A healthy pass disposition has no diagnostic detail.
+    // A healthy pass disposition asks nothing of a person, and its codes stay in the closed debug fold.
     const healthyKeeper = {
       ...makeRosterKeeper(),
       name: 'healthy-keeper',
+      phase: 'running',
       operator_disposition: 'pass',
       operator_disposition_reason: 'healthy',
     }
@@ -4605,8 +4606,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         onDeleted=${vi.fn()}
       />`,
     )
-    fireEvent.click(cleanHdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
-    expect(cleanHdr.queryByRole('region', { name: 'Keeper 런타임 진단' })).toBeNull()
+    const cleanTrigger = cleanHdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' })
+    expect(cleanTrigger.textContent).toBe('상태 ▾')
+    fireEvent.click(cleanTrigger)
+    expect(cleanHdr.getByTestId('keeper-status-says').textContent).toBe('켜져 있고 다음 일을 기다려요.')
+    expect(cleanHdr.queryByTestId('keeper-status-next')).toBeNull()
+    const fold = cleanHdr.getByRole('region', { name: 'Keeper 런타임 진단' }).closest('details')
+    expect(fold?.open).toBe(false)
+    expect(fold?.textContent).toContain('disposition=pass')
     cleanHdr.unmount()
   })
 

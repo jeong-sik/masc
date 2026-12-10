@@ -64,6 +64,12 @@ import type { KeeperRosterItem, KeeperToolApprovalModesData } from './types'
 import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
 import { isWaitingUnavailable } from './turn-context'
 import { isImeComposing } from '../../lib/keyboard'
+import {
+  DEBUG_FOLD_LABEL,
+  formatDueAt,
+  keeperStatusSentence,
+  type KeeperRestartButton,
+} from './keeper-status-sentence'
 
 export interface KeeperHeaderProps {
   readonly keeper: KeeperRosterItem
@@ -74,18 +80,14 @@ export interface KeeperHeaderProps {
   readonly onDeleted: () => void
 }
 
-/** A server due time as local time; the ISO text when it does not parse. */
-function formatDueAt(iso: string): string {
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
-}
-
 const PURGE_ARTIFACTS: readonly string[] = [
   '메트릭·결정·상태 전이 로그',
   'Memory OS 스냅샷과 저널',
   'TOML 설정 및 대화 기록',
   '격리 작업 디렉터리 및 토큰',
 ]
+
+const APPROVAL_RESTORE_WARNING = '승인 모드 복구 오류'
 
 const ACTIVATION_MODE_LABELS: Readonly<Record<KeeperActivationMode, string>> = {
   manual: '수동',
@@ -228,32 +230,12 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     ? keeper.waiting_summary : null
   const laneFailures = keeper.runtime_lane_failures ?? []
   const turnBreakdown = keeper.turns_24h_breakdown
-  const actionableDisposition =
-    keeper.operator_disposition && keeper.operator_disposition !== 'pass'
-      ? keeper.operator_disposition
-      : null
-  const hasDiagnostics = Boolean(
-    resting
-    || keeper.directory_issue
-    || keeper.runtime_blocker_summary
-    || approvalModeRestoreError
-    || waitingUnavailable
-    || (waitingSummary && waitingSummary.count > 0)
-    || actionableDisposition
-    || keeper.last_failure
-    || laneFailures.length > 0
-    || (turnBreakdown && (turnBreakdown.failed > 0 || turnBreakdown.rested > 0)),
-  )
-  const turnStatusLabel = props.turnStatus === 'loading'
-    ? '조회 중…'
-    : props.turnStatus === 'failed'
-      ? '조회 실패'
-      : keeper.active_turn
-        ? `실행 중 (${keeper.active_turn.lane})`
-        : '유휴'
-  const statusWarning = approvalModeRestoreError ? '승인 모드 복구 오류'
-    : props.turnStatus === 'failed' ? '턴 상태 조회 실패'
-    : actionableDisposition ? `조치: ${actionableDisposition}` : null
+  // The lifecycle button this viewer sees below, so the next step can name it.
+  let restartButton: KeeperRestartButton = 'none'
+  if (canAdminLifecycle && !booted) restartButton = 'boot'
+  else if (canAdminLifecycle && isPaused) restartButton = 'resume'
+  const status = keeperStatusSentence({ keeper, turnStatus: props.turnStatus, restartButton })
+  const statusWarning = approvalModeRestoreError !== null || status.tone === 'bad' || status.tone === 'unknown'
   const metaTriggerClass = approvalMode === 'yolo'
     ? 'kp-meta-trigger kp-meta-trigger--bad'
     : statusWarning
@@ -425,22 +407,18 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 role="dialog"
                 ariaLabel="Keeper 런타임 상태 세부정보"
                 triggerTitle=${[
-                  `Phase: ${keeper.phase}`, `Runtime: ${keeper.runtime_id}`,
+                  status.says,
                   approvalMode === 'yolo' ? '도구 승인: YOLO (자동 통과)' : null,
-                  statusWarning,
+                  approvalModeRestoreError ? APPROVAL_RESTORE_WARNING : null,
                 ].filter(Boolean).join(' · ')}
               >
-                <div className="kp-meta-row">
-                  <span className="kp-meta-key">Phase</span>
-                  <span className="kp-meta-val">${keeper.phase}</span>
-                </div>
+                <p className="kp-status-says" data-tone=${status.tone} data-testid="keeper-status-says">${status.says}</p>
+                ${status.next !== null && html`
+                  <p className="kp-status-next" data-testid="keeper-status-next">${status.next}</p>
+                `}
                 <div className="kp-meta-row">
                   <span className="kp-meta-key">Runtime</span>
                   <span className="kp-meta-val">${runtimeWithAccount(setupInventory, keeper.runtime_id)}</span>
-                </div>
-                <div className="kp-meta-row">
-                  <span className="kp-meta-key">턴 상태</span>
-                  <span className="kp-meta-val">${turnStatusLabel}</span>
                 </div>
                 ${approvalMode !== null && html`
                   <div className="kp-meta-row">
@@ -450,9 +428,18 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     </span>
                   </div>
                 `}
-                ${hasDiagnostics && html`
+                ${approvalModeRestoreError && html`
+                  <p className="kp-status-next">도구 승인 설정을 다시 읽지 못했어요.</p>
+                `}
+                <details className="ap-disclosure kp-diag-fold">
+                  <summary className="ap-disclosure-trigger">${DEBUG_FOLD_LABEL}</summary>
                   <section className="kp-diag-body" aria-label="Keeper 런타임 진단" tabIndex="0">
-                    <strong>런타임 진단</strong>
+                    <div className="kp-diag-row kp-diag-readings">
+                      phase=${keeper.phase} · health=${keeper.health}
+                      ${keeper.next_action ? ` · next_action=${keeper.next_action}` : ''}
+                      ${keeper.operator_disposition ? ` · disposition=${keeper.operator_disposition}` : ''}
+                      ${keeper.operator_disposition_reason ? ` (${keeper.operator_disposition_reason})` : ''}
+                    </div>
                     ${keeper.directory_issue && html`
                       <div className="kp-diag-row"><strong>설정 오류</strong>: ${keeper.directory_issue}</div>
                     `}
@@ -470,12 +457,8 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                         ${keeper.runtime_path_rest.release_basis ? ` (${keeper.runtime_path_rest.release_basis})` : ''}
                       </div>
                     `}
-                    ${(keeper.last_failure || actionableDisposition || (keeper.next_action && (failing || resting || keeper.next_action !== 'direct_message'))) && html`
-                      <div className="kp-diag-row">
-                        ${keeper.last_failure ? `최근 실패: ${keeper.last_failure.cause}` : ''}
-                        ${actionableDisposition ? `${keeper.last_failure ? ' · ' : ''}조치: ${actionableDisposition}${keeper.operator_disposition_reason ? ` (${keeper.operator_disposition_reason})` : ''}` : ''}
-                        ${keeper.next_action && (failing || resting || keeper.next_action !== 'direct_message') ? `${keeper.last_failure || actionableDisposition ? ' · ' : ''}다음 단계: ${keeper.next_action}` : ''}
-                      </div>
+                    ${keeper.last_failure && html`
+                      <div className="kp-diag-row"><strong>최근 실패</strong>: ${keeper.last_failure.cause}</div>
                     `}
                     ${waitingSummary && waitingSummary.count > 0 && html`
                       <div className="kp-diag-row">
@@ -516,7 +499,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       </div>
                     `}
                     ${approvalModeRestoreError && html`
-                      <div className="kp-diag-row"><strong>승인 모드 복구 오류</strong>: ${approvalModeRestoreError}</div>
+                      <div className="kp-diag-row"><strong>${APPROVAL_RESTORE_WARNING}</strong>: ${approvalModeRestoreError}</div>
                     `}
                     ${turnBreakdown && (turnBreakdown.failed > 0 || turnBreakdown.rested > 0) && html`
                       <div className="kp-diag-row">
@@ -525,7 +508,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       </div>
                     `}
                   </section>
-                `}
+                </details>
               <//>
             </div>
           </div>

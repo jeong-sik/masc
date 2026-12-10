@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest'
+import { keeperStatusSentence, type KeeperStatusReading } from './keeper-status-sentence'
+
+const running: KeeperStatusReading['keeper'] = {
+  phase: 'running',
+  health: 'healthy',
+  paused: false,
+  declaration: null,
+  directory_issue: null,
+  runtime_blocker_summary: null,
+  runtime_path_rest: null,
+  operator_disposition: 'pass',
+  operator_disposition_reason: 'healthy',
+  active_turn: null,
+}
+
+const read = (
+  keeper: Partial<KeeperStatusReading['keeper']>,
+  rest: Partial<Omit<KeeperStatusReading, 'keeper'>> = {},
+) => keeperStatusSentence({ keeper: { ...running, ...keeper }, turnStatus: 'value', restartButton: 'none', ...rest })
+
+describe('the Keeper status sentence', () => {
+  it('asks a person for a step only when the Keeper needs one, and names the step the reading points to', () => {
+    expect(read({})).toEqual({ tone: 'ok', says: '켜져 있고 다음 일을 기다려요.', next: null })
+    // The server words for a turn that retries by itself ask nothing of a person.
+    expect(read({ operator_disposition: 'retry_later', operator_disposition_reason: 'transient_runtime_retry' }).next).toBeNull()
+    expect(read({ operator_disposition: 'operator_action_required', operator_disposition_reason: 'authorization_refused' }))
+      .toEqual({ tone: 'bad', says: '모델 제공자가 권한을 이유로 요청을 거절했어요.', next: '다른 런타임으로 바꿔 주세요.' })
+    expect(read({ health: 'failing' })).toMatchObject({ tone: 'bad', next: '아래 디버깅용 세부 정보에서 최근 오류를 읽어 주세요.' })
+    // The step names the lifecycle button only when this viewer has it.
+    expect(read({ phase: 'stopped' }, { restartButton: 'boot' })).toEqual({ tone: 'warn', says: '꺼져 있어요.', next: 'Boot를 눌러 다시 켜 주세요.' })
+    expect(read({ phase: 'stopped' }).next).toBeNull()
+  })
+
+  it('says it does not know when a reading is missing or outside the words the server writes', () => {
+    expect(read({ phase: 'idle' })).toEqual({ tone: 'unknown', says: '지금 상태를 읽지 못했어요.', next: null })
+    expect(read({ health: 'degraded' }).tone).toBe('unknown')
+    expect(read({ operator_disposition: 'fresh_new_word' })).toEqual({ tone: 'unknown', says: '마지막 턴이 어떻게 끝났는지 알 수 없어요.', next: null })
+    expect(read({}, { turnStatus: 'failed' })).toEqual({ tone: 'unknown', says: '켜져 있지만 지금 일하는지는 읽지 못했어요.', next: null })
+  })
+})

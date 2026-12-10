@@ -4,7 +4,8 @@
  * - Fetches GET /api/v1/config/schema?target=runtime (V2Envelope per #36).
  * - Renders TUI's 7 Categories (General & UI, Providers & Models, Routing & Failover,
  *   Keepers & Companies, Sandbox & SSH, Voice & Integrations, Board, Memory & Candle),
- *   provenance pills (default|global|project|keeper|env), secret redaction, inline descriptions.
+ *   provenance pills (default|global|project|keeper|env_override, or unknown when the
+ *   server names none), secret redaction, inline descriptions.
  * - Embeds AppearancePanel under General & UI and the host provider keys
  *   (HostProvidersPanel) under Providers & Models.
  * - Supports Cards & compact Table views (`SegmentedControl`), responsive mobile
@@ -60,6 +61,7 @@ import {
   type ConfigFieldSpec as ConfigField,
   type ConfigPatchChange,
   type ConfigPatchResult,
+  type ConfigProvenance,
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import type { WorkspaceViewProps } from '../types'
@@ -95,12 +97,17 @@ interface ConfigPreview {
   readonly result: ConfigPatchResult
 }
 
-function provenanceClass(prov: string): string {
-  const p = prov.toLowerCase()
-  if (p === 'env_override' || p === 'env') return 'set-pill set-pill--env'
-  if (p === 'keeper') return 'set-pill set-pill--keeper'
-  if (p === 'project' || p === 'global') return 'set-pill set-pill--file'
-  return 'set-pill'
+function provenanceClass(prov: ConfigProvenance): string {
+  switch (prov) {
+    case 'env_override': return 'set-pill set-pill--env'
+    case 'keeper': return 'set-pill set-pill--keeper'
+    case 'project':
+    case 'global':
+      return 'set-pill set-pill--file'
+    case 'default':
+    case 'unknown':
+      return 'set-pill'
+  }
 }
 
 function formatFieldDisplayValue(field: ConfigField): string {

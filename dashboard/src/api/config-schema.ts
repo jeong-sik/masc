@@ -4,6 +4,18 @@ import { isRecord, isStringArray } from '../lib/type-guards'
 
 export type ConfigReloadScope = 'hot_reload' | 'next_turn' | 'restart_required'
 
+/** Where a field's value comes from, as the server names it
+ *  (`provenance_to_string`, server_dashboard_http_candle_config.ml). */
+const WIRE_PROVENANCES = ['default', 'global', 'project', 'keeper', 'env_override'] as const
+
+/** A wire provenance, or `unknown` when the field carries none or one this
+ *  dashboard does not know. Unknown is never read as `default`. */
+export type ConfigProvenance = (typeof WIRE_PROVENANCES)[number] | 'unknown'
+
+function decodeProvenance(raw: unknown): ConfigProvenance {
+  return WIRE_PROVENANCES.find((provenance) => provenance === raw) ?? 'unknown'
+}
+
 /**
  * What a settings field holds, as the server's `type` names it. A screen picks
  * the editor from this alone. `string` is one line; `text` keeps line breaks,
@@ -29,7 +41,7 @@ export interface ConfigFieldSpec {
   readonly kind: ConfigFieldKind
   readonly current_value: unknown
   readonly default_value: unknown
-  readonly provenance: string
+  readonly provenance: ConfigProvenance
   readonly reload_scope: ConfigReloadScope
   readonly secret: boolean
   readonly writable: boolean
@@ -189,7 +201,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       kind: decodeFieldKind(field.full_key, field.type, field.enum_values),
       current_value: field.current_value,
       default_value: field.default_value,
-      provenance: typeof field.provenance === 'string' ? field.provenance : 'default',
+      provenance: decodeProvenance(field.provenance),
       reload_scope: field.reload_scope,
       secret: field.secret !== false,
       writable: field.writable === true,

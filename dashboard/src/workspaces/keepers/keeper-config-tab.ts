@@ -32,6 +32,7 @@ import {
   type ConfigFieldSpec,
   type ConfigPatchChange,
   type ConfigPatchResult,
+  type ConfigProvenance,
   type ConfigReloadScope,
   type ConfigSchemaData,
 } from '../../api/config-schema'
@@ -92,22 +93,12 @@ function derivedCapabilityBadge(fullKey: string, currentValue: unknown): { reado
 
 const TEXT_FIELD_ROWS = 8
 
-/** Where a field's value comes from, as the config schema names it
- *  (`provenance_to_string`, server_dashboard_http_candle_config.ml). */
-type FieldSource = 'default' | 'global' | 'project' | 'keeper' | 'env_override'
-const FIELD_SOURCES: readonly FieldSource[] = ['default', 'global', 'project', 'keeper', 'env_override']
-
-function fieldSourceOf(raw: string): FieldSource | null {
-  return FIELD_SOURCES.find((source) => source === raw) ?? null
-}
-
 // A source is worth a line only when the person acts on it: a value set for
 // this Keeper alone, or one an environment variable decides. The rest hold
 // what every Keeper gets, and the field already shows that value.
-function fieldSourceNote(raw: string): string | null {
-  const source = fieldSourceOf(raw)
-  if (source === null) return '이 값이 어디서 왔는지 알 수 없어요'
+function fieldSourceNote(source: ConfigProvenance): string | null {
   switch (source) {
+    case 'unknown': return '이 값이 어디서 왔는지 알 수 없어요'
     case 'keeper': return '기본값 대신 이 Keeper 에 따로 정한 값이에요'
     case 'env_override': return '환경 변수가 이 값을 덮어쓰고 있어요'
     case 'default':

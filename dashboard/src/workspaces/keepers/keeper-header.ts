@@ -371,7 +371,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 </span>
               `}
               ${showHealth && html`
-                <span className="kp-pill" data-tone=${failing ? 'bad' : retrying ? 'info' : resting || keeper.paused ? 'warn' : 'ok'}>
+                <span className="kp-pill" data-tone=${failing ? 'bad' : resting || keeper.paused ? 'warn' : retrying ? 'info' : 'ok'}>
                   ${failing ? `⚠ ${healthLabel}` : resting ? '⏸ 휴식 중' : keeper.paused ? 'Paused' : healthLabel}
                 </span>
               `}

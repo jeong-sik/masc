@@ -18,7 +18,7 @@ type certificate =
   }
 
 type status =
-  | Off  (** [MASC_HTTPS_PORT] is 0, or the boot has not configured the listener *)
+  | Off  (** [transport.https_port] is 0, or the boot has not configured the listener *)
   | Not_started  (** configured, socket not yet bound *)
   | Bind_failed  (** the port could not be bound; HTTPS stays off until the next boot *)
   | Listening

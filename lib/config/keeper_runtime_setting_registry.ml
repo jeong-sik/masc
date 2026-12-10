@@ -872,15 +872,15 @@ let all =
       ~consumers:["Server_bootstrap_http HTTP/1.1 connections on the H1, Auto and HTTPS listeners"]
       ~category:Transport
       "Bytes an HTTP/1.1 connection reads a request into; the request line and each header line must fit"
-  ; shipped_setting
-      ~range:(int_range ~min:0 ~max:65535 ())
+  ; shipped_file_setting
+      ~range:(int_range ~min:0 ~max:Env_config_runtime.Transport.https_port_max ())
       ~effective:
         (Reader
            (fun () ->
               (match Env_config_runtime.Transport.https_port () with
                | Some port -> display_int port
                | None -> "0")))
-      ~env_name:"MASC_HTTPS_PORT"
+      ~env_name:Env_config_runtime.Transport.https_port_name
       ~toml_key:Env_config_runtime.Transport.https_port_toml_key
       ~value_kind:Integer
       ~consumers:["Server_bootstrap_http TLS listener"]

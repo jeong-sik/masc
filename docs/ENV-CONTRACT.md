@@ -54,7 +54,7 @@ should be treated as restart-required.
 | Scope | Examples | Why |
 | --- | --- | --- |
 | Runtime root and config root | `MASC_BASE_PATH`, `MASC_CONFIG_DIR`, `HOME` | `Config_dir_resolver` caches the resolved root for the life of the process (`<base-path>/.masc/` owns all runtime state) |
-| Server bind and socket topology | `MASC_HTTP_PORT`, `MASC_HTTPS_PORT` (`[transport] https_port`; the shipped `config/runtime.toml` holds `8938`), `MASC_TLS_CERT_FILE`, `MASC_TLS_KEY_FILE` | listeners and advertised base URLs are fixed during server startup |
+| Server bind and socket topology | `MASC_HTTP_PORT`, `[transport] https_port` (`runtime.toml` only; the shipped `config/runtime.toml` holds `8938`), `MASC_TLS_CERT_FILE`, `MASC_TLS_KEY_FILE` | listeners and advertised base URLs are fixed during server startup |
 | HTTP listener address | `MASC_HOST` (`[transport] host`) | the server takes its address before the workspace lease: `--host`, then `MASC_HOST`, then the workspace's `runtime.toml`, then the shipped `config/runtime.toml`, which binds `127.0.0.1`. `restart`, `mcp-config` and `keeper-create` find the same address. The address is an IPv4 or IPv6 address; a name such as `localhost` is refused |
 | Backend/bootstrap wiring | `[bootstrap] startup_stall_sec`, `[maintenance] jsonl_retention_days` | boot-time stall watchdog setup (seconds without boot progress before the process ends; `runtime.toml` only, the shipped `config/runtime.toml` holds `240.0`, clamped to `[30, 600]`) and unified dated JSONL retention (`runtime.toml` only, the shipped `config/runtime.toml` holds `30` days, at least 1) |
 | Sandbox DNS | `[sandbox] microvm_dns` | the nameserver a microVM guest is booted with (`runtime.toml` only; one IPv4 or IPv6 address) |

@@ -65,7 +65,8 @@ let cookie_transport_warning = function
     Some
       "This login page is served over plain http:// on a non-loopback host. Browsers discard \
        __Host- Secure cookies over plain HTTP, so OAuth callbacks will return 401. Serve over \
-       HTTPS (MASC_HTTPS_PORT or a TLS reverse proxy with MASC_HTTP_BASE_URL=https://...)."
+       HTTPS ([transport] https_port in runtime.toml, or a TLS reverse proxy with \
+       MASC_HTTP_BASE_URL=https://...)."
 ;;
 
 type method_ =

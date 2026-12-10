@@ -95,7 +95,7 @@ type https_listener =
 
 val https_listener_of_env :
   base_path:string -> bind_host:string -> (https_listener option, string) result
-(** [Ok None] when [MASC_HTTPS_PORT] is 0. Otherwise loads or generates the
+(** [Ok None] when [transport.https_port] is 0. Otherwise loads or generates the
     certificate ({!Server_tls_material.load_or_generate}) and records it in
     {!Https_listener_metrics}. [Error] is the reason the listener cannot
     exist, for the operator; the caller refuses the boot with it. *)

@@ -95,6 +95,7 @@ class WorkspaceSampling(unittest.TestCase):
             config.mkdir(parents=True)
             template = (ROOT / "test/fixtures/item-http/runtime.toml").read_text()
             config_text = template.replace("http://127.0.0.1:9/v1", f"http://127.0.0.1:{provider.server_port}/v1")
+            config_text += "\n[transport]\nhttps_port = 0\n"  # no TLS listener on the shipped port
             (config / "runtime.toml").write_text(config_text)
             scenario = Path(tmp) / "scenario.json"
             scenario.write_text(json.dumps({"system_prompt": "Use the fixture.", "prompts": ["reply ready"]}))
@@ -105,7 +106,7 @@ class WorkspaceSampling(unittest.TestCase):
             env = {"HOME": str(home), "PATH": os.defpath, "TMPDIR": str(home),
                    "MASC_CONFIG_DIR": str(config), "MASC_BASE_PATH": str(base),
                    "MASC_CONFIG_BOOTSTRAP": "skip", "MASC_KEEPER_AUTONOMOUS_ENABLED": "0",
-                   "MASC_HTTPS_PORT": "0", "MASC_OTEL_ENABLED": "0"}
+                   "MASC_OTEL_ENABLED": "0"}
             common = ["--port", str(port), "--base-path", str(base)]
             def launch(arguments, output):
                 process = subprocess.Popen([str(BINARY), *arguments], cwd=base, env=env, stdout=output,

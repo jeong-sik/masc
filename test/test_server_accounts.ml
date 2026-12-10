@@ -231,7 +231,11 @@ let with_google_client = with_login_client ~member:"google"
 let https_redirect = "https://masc.example" ^ Server_login_http.github_callback_path
 
 let with_installation ?(auth_config = no_login_client) f =
-  Unix.putenv "MASC_HTTPS_PORT" "0";
+  (* No TLS listener: the port is where the boot load of runtime.toml puts
+     it, and the process environment does not reach it. *)
+  Config_boot_overrides.set_typed
+    Env_config.Transport.https_port_name
+    (Config_boot_overrides.Int 0);
   Unix.putenv "MASC_HTTP_BASE_URL" "";
   Unix.putenv "MASC_USE_H2" "auto";
   (* The folder of definitions and the journal are the ones of the base,

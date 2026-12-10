@@ -1158,7 +1158,7 @@ class Journey(StepByStep):
             Path(home, 'external').mkdir()
             environment = {key: value for key, value in os.environ.items()
                            if not key.startswith(('MASC_', 'AGENT_CORE_'))}
-            environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb', MASC_HTTPS_PORT='0')
+            environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb')
 
             def masc(*arguments, **extra):
                 return subprocess.run([BINARY, *arguments, '--base-path', str(base)], env=dict(environment, **extra),
@@ -1202,7 +1202,7 @@ class Journey(StepByStep):
             Path(home, 'external').mkdir()
             environment = {key: value for key, value in os.environ.items()
                            if not key.startswith(('MASC_', 'AGENT_CORE_'))}
-            environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb', MASC_HTTPS_PORT='0')
+            environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb')
             ports = []
             for _ in range(2):
                 with socket.socket() as listener:
@@ -1223,6 +1223,11 @@ class Journey(StepByStep):
             declared = base / '.masc/config/runtime.toml'
             self.assertEqual(declared.read_bytes(), (ROOT / 'config/runtime.toml').read_bytes())
             self.assertEqual(declared.stat().st_mode & 0o777, 0o600)
+            # No TLS listener: the port of the shipped file may be another
+            # server's on this host, and the server reads it from this file only.
+            turned_off, replaced = re.subn(r'(?m)^https_port = \d+$', 'https_port = 0', declared.read_text())
+            self.assertEqual(replaced, 1)
+            declared.write_text(turned_off)
             started = masc('restart', '--port', port, '--host', '127.0.0.1')
             named = re.search(r'^Started pid (\d+)\.', started.stdout, re.MULTILINE)
             self.assertIsNotNone(named, started.stdout + started.stderr)

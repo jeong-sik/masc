@@ -98,15 +98,21 @@ module Transport : sig
   val effective_h2_mode : unit -> h2_mode
   val h2_snapshot_entry : Env_config_snapshot_collector.t
 
+  val https_port_name : string
+  (** The registry name of {!https_port}. The setting is read from
+      runtime.toml only. *)
+
   val https_port_toml_key : string
   (** ["transport.https_port"]. *)
 
+  val https_port_max : int
+  (** The largest TCP port, [65535]. *)
+
   val https_port : unit -> int option
   (** The HTTPS listener port (TLS 1.3, ALPN [h2] and [http/1.1]), from
-      [MASC_HTTPS_PORT] or TOML [transport.https_port]. [None] when the value
-      is ["0"]: no HTTPS listener. Unset or blank is [transport] https_port of
-      the runtime.toml this build carries.
-      Any other value that is not a port in [\[1, 65535\]] raises
+      [transport] https_port of the workspace's runtime.toml, else of the
+      runtime.toml this build carries. [None] when the value is [0]: no HTTPS
+      listener. Any other value that is not a port in [\[1, 65535\]] raises
       {!Env_config_core.Config_error}. *)
 
   val h1_read_buffer_size_name : string

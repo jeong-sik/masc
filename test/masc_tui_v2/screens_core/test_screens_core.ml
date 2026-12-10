@@ -998,7 +998,8 @@ let test_operator_account_viewport () =
     { scope = "credential"; scope_id = Printf.sprintf "operator-%02d" index;
       credential_source = Source_env "OPERATOR_TEST_KEY"; runtime_ids = [];
       credential_state = Some Credential_configured; providers = [];
-      state = Account_reported (List.init 24 usage_window); cost_state = Format_val.Unreported }
+      state = Account_reported (List.init 24 usage_window); cost_state = Format_val.Unreported;
+      standing = Some { Wire_runtime_standing.state = Wire_runtime_standing.Verified; cause = None; until = None } }
   in
   let initial = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
   let model =
@@ -1031,7 +1032,8 @@ let test_short_account_overlay_draws_the_selected_group () =
     { scope = "credential"; scope_id = Printf.sprintf "operator-%02d" index;
       credential_source = Source_env "OPERATOR_TEST_KEY"; runtime_ids = [];
       credential_state = Some Credential_configured; providers = [];
-      state = Account_reported []; cost_state = Format_val.Unreported }
+      state = Account_reported []; cost_state = Format_val.Unreported;
+      standing = Some { Wire_runtime_standing.state = Wire_runtime_standing.Verified; cause = None; until = None } }
   in
   let own index : Wire_account.provider_account =
     { provider_account_id = Printf.sprintf "own-%02d" index; integration_id = "claude";

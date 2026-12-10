@@ -8658,8 +8658,7 @@ let runtime_detail_max_scroll (m : Model.t) =
           ~left_ratio ~top_ratio:0.48 bp body_rect
       in
       let total =
-        Runtime_store.subscription_window_count
-          ~now_unix:m.freshness.last_wall_unix m.runtime
+        Runtime_store.subscription_window_count m.runtime
       in
       let top_sub_h =
         Masc_tui_ui.Layout.adaptive_list_height ~items:total ~overhead:4

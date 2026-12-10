@@ -29,19 +29,17 @@ type partitioned_accounts = {
   unreported : Wire_runtime.account_usage list;
 }
 
-type unusable_reason =
-  | Unusable_missing_credential
-  | Unusable_unconfigured
-  | Unusable_credential_refused
-  | Unusable_payment_refused
-  | Unusable_exhausted_or_resting
-
 type api_unreported_kind =
   | Api_local_runtime
   | Api_no_credential_required
   | Api_configured_unreported
   | Api_client_managed_unreported
   | Api_person_scoped
+  | Api_key_missing
+      (** The credential state says no key, while the server's standing holds
+          nothing back. The server blocks an account with no key (D4), so
+          this means two server reads disagree. *)
+  | Api_credential_unreported  (** No read says how the account signs in. *)
   | Api_spend_only
 
 type account_usability =
@@ -49,13 +47,18 @@ type account_usability =
   | Usable_overage of { in_use : bool }
   | Usable_subscription
   | Usable_api_unreported of api_unreported_kind
-  | Unusable of unusable_reason
+  | Held_back of Wire_runtime_standing.t
+      (** The server's standing holds the account's calls back: blocked,
+          blocked as an account, or deferred (D4). *)
+  | No_runtime  (** No runtime uses the account, so it has no standing. *)
 
 type usability_partition = {
   usable_credits : Wire_runtime.account_usage list;
   usable_subscriptions : Wire_runtime.account_usage list;
   usable_api_ready : Wire_runtime.account_usage list;
-  unusable : (Wire_runtime.account_usage * unusable_reason option) list;
+  unusable : (Wire_runtime.account_usage * Wire_runtime_standing.t option) list;
+      (** Each with its held-back standing, or [None] when no runtime uses
+          it. *)
 }
 
 type velocity_series_kind =
@@ -441,19 +444,22 @@ val toggle_unreported_accounts : ?now_unix:float -> t -> t
 val set_show_unreported_accounts : ?now_unix:float -> bool -> t -> t
 
 val filtered_accounts : t -> Wire_runtime.account_usage list
-val subscription_window_count : ?now_unix:float -> t -> int
+val subscription_window_count : t -> int
 val partition_accounts : t -> partitioned_accounts
 (** Legacy 3-tier account partition kept for health-bucket summaries. *)
 
-val account_usability :
-  ?now_unix:float -> t -> Wire_runtime.account_usage -> account_usability
-(** Classify whether an account can currently accept model calls using its
-    [credential_state], live [runtime_standings], and reported windows. *)
+val account_usability : t -> Wire_runtime.account_usage -> account_usability
+(** Whether the server's standing holds the account back; for one it does
+    not, the account's kind from its reported windows and how it signs in.
+    A spent window does not make an account held back here: only the
+    standing does (D4). *)
 
-val is_account_usable : ?now_unix:float -> t -> Wire_runtime.account_usage -> bool
+val is_account_usable : t -> Wire_runtime.account_usage -> bool
 
 val subscription_gates_spent : now_unix:float -> Wire_runtime.account_usage -> bool
-(** Whether the currently reported subscription windows refuse model calls. *)
+(** Whether a reported window that gates model calls is spent now. The
+    Quotas row draws such a limit as spent; only the account's standing says
+    whether its calls are held back (D4). *)
 
 val partition_accounts_by_usability : ?now_unix:float -> t -> usability_partition
 (** Usability-first partition for Quotas & Pulse:
@@ -461,9 +467,9 @@ val partition_accounts_by_usability : ?now_unix:float -> t -> usability_partitio
     2. [usable_subscriptions] (active plan windows sorted by headroom asc),
     3. [usable_api_ready] (configured API keys & local runtimes without a
        reported balance),
-    4. [unusable] (missing/unconfigured credentials, refused credentials,
-       payment refused, or exhausted/resting — hidden by default behind
-       [show_unreported_accounts]). *)
+    4. [unusable] (held back by the server's standing, or used by no
+       runtime; held-back ones whose rest ends sooner first — hidden by
+       default behind [show_unreported_accounts]). *)
 
 val account_credit_balances_summary :
   ?now_unix:float -> Wire_runtime.account_usage -> string list

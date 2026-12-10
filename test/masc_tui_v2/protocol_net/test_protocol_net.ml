@@ -1433,21 +1433,24 @@ let test_wire_runtime () =
             "credential_source": {"kind": "provider_row", "provider": "openai"}, "runtime_ids": [],
             "providers": [ { "id": "openai", "display_name": "OpenAI Codex" } ],
             "state": "reported",
-            "windows": [{ "limit_id": "5h", "window": { "kind": "five_hour" }, "role": "gates_model_calls", "utilization": { "unit": "percent", "value": 34 }, "resets_at": 1795260000.0, "observed_at": 1795252000.0 }]
+            "windows": [{ "limit_id": "5h", "window": { "kind": "five_hour" }, "role": "gates_model_calls", "utilization": { "unit": "percent", "value": 34 }, "resets_at": 1795260000.0, "observed_at": 1795252000.0 }],
+            "standing": null
           },
           {
             "scope": "account", "scope_id": "openrouter-empty",
             "credential_source": {"kind": "provider_row", "provider": "openrouter"}, "runtime_ids": [],
             "providers": [ { "id": "openrouter", "display_name": "OpenRouter" } ],
             "state": "reported",
-            "windows": [{ "limit_id": "credits", "window": { "kind": "provider_label", "label": "balance" }, "role": "gates_model_calls", "utilization": { "unit": "credit_balance", "currency": "USD", "total": 50.0, "remaining": 0.0 }, "resets_at": null, "observed_at": 1795252000.0 }]
+            "windows": [{ "limit_id": "credits", "window": { "kind": "provider_label", "label": "balance" }, "role": "gates_model_calls", "utilization": { "unit": "credit_balance", "currency": "USD", "total": 50.0, "remaining": 0.0 }, "resets_at": null, "observed_at": 1795252000.0 }],
+            "standing": null
           },
           {
             "scope": "account", "scope_id": "local-ollama",
             "credential_source": {"kind": "provider_row", "provider": "ollama"}, "runtime_ids": [],
             "providers": [ { "id": "ollama", "display_name": "Ollama" } ],
             "state": "not_reported_since_start",
-            "windows": []
+            "windows": [],
+            "standing": null
           }
         ]
       }|}
@@ -3281,6 +3284,7 @@ let test_v25_data_pipeline_decoders () =
           pids;
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
+      standing = None;
     }
   in
   let a_alice = mk_acct "claude_code_a1b2c3d4" [ "claude_code_a1b2c3d4" ] in
@@ -5765,7 +5769,8 @@ let test_account_cost_state_credit_and_quota () =
                   "credential_state": "configured",
                   "providers": [{"id": "openai", "display_name": "OpenAI"}],
                   "state": "not_reported_since_start",
-                  "windows": []
+                  "windows": [],
+                  "standing": {"state": "verified", "cause": null, "until": null, "until_by": null}
                 },
                 {
                   "scope": "provider:xai",
@@ -5775,7 +5780,8 @@ let test_account_cost_state_credit_and_quota () =
                   "credential_state": "missing",
                   "providers": [{"id": "xai", "display_name": "xAI"}],
                   "state": "not_reported_since_start",
-                  "windows": []
+                  "windows": [],
+                  "standing": null
                 },
                 {
                   "scope": "provider:claude_code",
@@ -5800,7 +5806,8 @@ let test_account_cost_state_credit_and_quota () =
                       "utilization": {"unit": "credit_overage", "in_use": true},
                       "observed_at": 1700000100.0
                     }
-                  ]
+                  ],
+                  "standing": {"state": "deferred", "cause": "window", "until": 1700018000.0, "until_by": "provider"}
                 }
               ]
             }|}))

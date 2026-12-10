@@ -24,19 +24,14 @@ type partitioned_accounts = {
   unreported : Wire_runtime.account_usage list;
 }
 
-type unusable_reason =
-  | Unusable_missing_credential
-  | Unusable_unconfigured
-  | Unusable_credential_refused
-  | Unusable_payment_refused
-  | Unusable_exhausted_or_resting
-
 type api_unreported_kind =
   | Api_local_runtime
   | Api_no_credential_required
   | Api_configured_unreported
   | Api_client_managed_unreported
   | Api_person_scoped
+  | Api_key_missing
+  | Api_credential_unreported
   | Api_spend_only
 
 type account_usability =
@@ -44,13 +39,14 @@ type account_usability =
   | Usable_overage of { in_use : bool }
   | Usable_subscription
   | Usable_api_unreported of api_unreported_kind
-  | Unusable of unusable_reason
+  | Held_back of Wire_runtime_standing.t
+  | No_runtime
 
 type usability_partition = {
   usable_credits : Wire_runtime.account_usage list;
   usable_subscriptions : Wire_runtime.account_usage list;
   usable_api_ready : Wire_runtime.account_usage list;
-  unusable : (Wire_runtime.account_usage * unusable_reason option) list;
+  unusable : (Wire_runtime.account_usage * Wire_runtime_standing.t option) list;
 }
 
 type velocity_series_kind =
@@ -1559,32 +1555,6 @@ let gates_spent_at ~now_unix (acct : Wire_runtime.account_usage) =
 let subscription_gates_spent ~now_unix acct =
   gates_spent_at ~now_unix:(valid_now_unix (Some now_unix)) acct
 
-let standing_block_reason ~now_unix (st : Wire_runtime.runtime_standing) =
-  if Option.is_some st.credential_refused_at_unix then
-    Some Unusable_credential_refused
-  else
-    let rest_active =
-      match (st.quota_rest_cause, st.quota_rest_until_unix) with
-      | None, _ -> false
-      | Some _, None -> true
-      | Some _, Some u -> (
-          match now_unix with
-          | None -> true
-          | Some now -> Float.compare u now > 0)
-    in
-    if rest_active then
-      match st.quota_rest_cause with
-      | Some "payment_refused" -> Some Unusable_payment_refused
-      | Some _ | None -> Some Unusable_exhausted_or_resting
-    else if
-      st.rate_limited
-      &&
-      match (now_unix, st.rate_limit_resets_at_unix) with
-      | None, _ | Some _, None -> true
-      | Some now, Some r -> Float.compare r now > 0
-    then Some Unusable_exhausted_or_resting
-    else None
-
 let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
   match Observed.to_option t.runtime_resolved with
   | None -> []
@@ -1619,184 +1589,91 @@ let resolve_account_credential_state (acct : Wire_runtime.account_usage)
               else best)
         None matching_runtimes
 
-let account_usability ?now_unix t (acct : Wire_runtime.account_usage) =
-  let now_unix = valid_now_unix now_unix in
+let has_balance_or_cap (acct : Wire_runtime.account_usage) =
+  match acct.state with
+  | Wire_runtime.Account_reported ws ->
+      List.exists
+        (fun (w : Wire_runtime.usage_window) ->
+          match w.utilization with
+          | Wire_runtime.Util_usd { limit = Some lim; _ } ->
+              Float.is_finite lim && lim > 0.0
+          | Wire_runtime.Util_credit_balance { remaining; _ } ->
+              Float.is_finite remaining && remaining > 0.0
+              && not (Wire_runtime.is_display_only_booster_credit w)
+          | Wire_runtime.Util_usd { limit = None; _ }
+          | Wire_runtime.Util_fraction _
+          | Wire_runtime.Util_percent _
+          | Wire_runtime.Util_credit_unlimited
+          | Wire_runtime.Util_credit_overage _
+          | Wire_runtime.Util_credit_retracted ->
+              false)
+        ws
+  | Wire_runtime.Account_not_reported_since_start
+  | Wire_runtime.Account_reported_no_windows _ ->
+      false
+
+(* What kind of key an account that reports no balance uses. The server
+   blocks an account whose key is missing (D4, order 1), so
+   [Api_key_missing] here means the two server reads disagree; the row then
+   shows both. *)
+let api_kind_of t (acct : Wire_runtime.account_usage) =
   let matching_runtimes = matching_runtimes_of t acct in
-  let cred_state = resolve_account_credential_state acct matching_runtimes in
   let is_local_scope =
     matching_runtimes <> []
-    && List.for_all (fun (r : Wire_runtime.runtime_option) -> r.is_local)
+    && List.for_all
+         (fun (r : Wire_runtime.runtime_option) -> r.is_local)
          matching_runtimes
   in
-  match cred_state with
-  | Some Wire_runtime.Credential_missing ->
-      Unusable Unusable_missing_credential
-  | Some Wire_runtime.Credential_unconfigured ->
-      Unusable Unusable_unconfigured
-  | Some
-      ( Wire_runtime.Credential_configured
-      | Wire_runtime.Credential_not_required
-      | Wire_runtime.Credential_client_managed
-      | Wire_runtime.Credential_person_scoped )
-  | None -> (
-      let all_runtimes_blocked =
-        if matching_runtimes = [] then None
-        else
-          let reasons =
-            List.map
-              (fun (r : Wire_runtime.runtime_option) ->
-                match String_map.find_opt r.id t.runtime_standings with
-                | None -> None
-                | Some st -> standing_block_reason ~now_unix st)
-              matching_runtimes
-          in
-          if List.for_all Option.is_some reasons then
-            let unwrapped = List.filter_map Fun.id reasons in
-            if List.mem Unusable_credential_refused unwrapped then
-              Some Unusable_credential_refused
-            else if List.mem Unusable_payment_refused unwrapped then
-              Some Unusable_payment_refused
-            else Some Unusable_exhausted_or_resting
-          else None
-      in
-      match all_runtimes_blocked with
-      | Some reason -> Unusable reason
-      | None -> (
-          match acct.cost_state with
-          | Format_val.Exhausted_zero -> (
-              match acct.state with
-              | Wire_runtime.Account_reported ws ->
-                  let has_reset_gating =
-                    List.exists
-                      (fun (w : Wire_runtime.usage_window) ->
-                        match w.role with
-                        | Wire_runtime.Role_gates_model_calls ->
-                            is_window_reset_elapsed ~now_unix w
-                        | Wire_runtime.Role_counts_other_use
-                        | Wire_runtime.Role_unclassified_limit ->
-                            false)
-                      ws
-                  in
-                  let still_gating_spent =
-                    List.exists
-                      (fun (w : Wire_runtime.usage_window) ->
-                        match w.role with
-                        | Wire_runtime.Role_gates_model_calls ->
-                            is_window_spent_at ~now_unix w
-                        | Wire_runtime.Role_counts_other_use
-                        | Wire_runtime.Role_unclassified_limit ->
-                            false)
-                      ws
-                  in
-                  if has_reset_gating && not still_gating_spent then
-                    Usable_subscription
-                  else Unusable Unusable_exhausted_or_resting
-              | Wire_runtime.Account_not_reported_since_start
-              | Wire_runtime.Account_reported_no_windows _ ->
-                  Unusable Unusable_exhausted_or_resting)
-          | Format_val.Credit_amount _ -> Usable_credit
-          | Format_val.Amount _ ->
-              let has_balance_or_cap =
-                match acct.state with
-                | Wire_runtime.Account_reported ws ->
-                    List.exists
-                      (fun (w : Wire_runtime.usage_window) ->
-                        match w.utilization with
-                        | Wire_runtime.Util_usd { limit = Some lim; _ } ->
-                            Float.is_finite lim && lim > 0.0
-                        | Wire_runtime.Util_credit_balance { remaining; _ } ->
-                            Float.is_finite remaining && remaining > 0.0
-                            && not (Wire_runtime.is_display_only_booster_credit w)
-                        | Wire_runtime.Util_usd { limit = None; _ }
-                        | Wire_runtime.Util_fraction _
-                        | Wire_runtime.Util_percent _
-                        | Wire_runtime.Util_credit_unlimited
-                        | Wire_runtime.Util_credit_overage _
-                        | Wire_runtime.Util_credit_retracted ->
-                            false)
-                      ws
-                | Wire_runtime.Account_not_reported_since_start
-                | Wire_runtime.Account_reported_no_windows _ ->
-                    false
-              in
-              if has_balance_or_cap then Usable_credit
-              else Usable_api_unreported Api_spend_only
-          | Format_val.Overage { in_use } -> Usable_overage { in_use }
-          | Format_val.Subscription_zero -> (
-              match acct.state with
-              | Wire_runtime.Account_reported ws ->
-                  let has_bypass =
-                    List.exists
-                      (fun (w : Wire_runtime.usage_window) ->
-                        match w.utilization with
-                        | Wire_runtime.Util_credit_unlimited
-                        | Wire_runtime.Util_credit_overage _ ->
-                            true
-                        | Wire_runtime.Util_credit_balance { remaining; _ } ->
-                            Float.is_finite remaining && remaining > 0.0
-                            && not (Wire_runtime.is_display_only_booster_credit w)
-                        | Wire_runtime.Util_fraction _
-                        | Wire_runtime.Util_percent _
-                        | Wire_runtime.Util_usd _
-                        | Wire_runtime.Util_credit_retracted ->
-                            false)
-                      ws
-                  in
-                  if gates_spent_at ~now_unix acct && not has_bypass then
-                    Unusable Unusable_exhausted_or_resting
-                  else Usable_subscription
-              | Wire_runtime.Account_not_reported_since_start
-              | Wire_runtime.Account_reported_no_windows _ ->
-                  Usable_subscription)
-          | Format_val.Unreported -> (
-              if is_local_scope then Usable_api_unreported Api_local_runtime
-              else
-                match cred_state with
-                | Some Wire_runtime.Credential_not_required ->
-                    if matching_runtimes = [] then
-                      Usable_api_unreported Api_local_runtime
-                    else Usable_api_unreported Api_no_credential_required
-                | Some Wire_runtime.Credential_configured ->
-                    Usable_api_unreported Api_configured_unreported
-                | Some Wire_runtime.Credential_client_managed ->
-                    Usable_api_unreported Api_client_managed_unreported
-                | Some Wire_runtime.Credential_person_scoped ->
-                    Usable_api_unreported Api_person_scoped
-                | Some
-                    ( Wire_runtime.Credential_missing
-                    | Wire_runtime.Credential_unconfigured )
-                | None ->
-                    Unusable Unusable_unconfigured)))
+  if is_local_scope then Api_local_runtime
+  else
+    match resolve_account_credential_state acct matching_runtimes with
+    | Some Wire_runtime.Credential_not_required ->
+        if matching_runtimes = [] then Api_local_runtime
+        else Api_no_credential_required
+    | Some Wire_runtime.Credential_configured -> Api_configured_unreported
+    | Some Wire_runtime.Credential_client_managed ->
+        Api_client_managed_unreported
+    | Some Wire_runtime.Credential_person_scoped -> Api_person_scoped
+    | Some
+        (Wire_runtime.Credential_missing | Wire_runtime.Credential_unconfigured)
+      ->
+        Api_key_missing
+    | None -> Api_credential_unreported
 
-let is_account_usable ?now_unix t acct =
-  match account_usability ?now_unix t acct with
+let account_usability t (acct : Wire_runtime.account_usage) =
+  match acct.standing with
+  | None -> No_runtime
+  | Some standing -> (
+      if Wire_runtime_standing.holds_calls_back standing then Held_back standing
+      else
+        (* A spent window or balance is a limit the account row draws; only
+           the server's standing says whether calls are held back (D4). *)
+        match acct.cost_state with
+        | Format_val.Exhausted_zero | Format_val.Subscription_zero ->
+            Usable_subscription
+        | Format_val.Credit_amount _ -> Usable_credit
+        | Format_val.Amount _ ->
+            if has_balance_or_cap acct then Usable_credit
+            else Usable_api_unreported Api_spend_only
+        | Format_val.Overage { in_use } -> Usable_overage { in_use }
+        | Format_val.Unreported -> Usable_api_unreported (api_kind_of t acct))
+
+let is_account_usable t acct =
+  match account_usability t acct with
   | Usable_credit | Usable_overage _ | Usable_subscription
   | Usable_api_unreported _ ->
       true
-  | Unusable _ -> false
+  | Held_back _ | No_runtime -> false
 
-let soonest_reset_opt ~now_unix (acct : Wire_runtime.account_usage) =
-  match acct.state with
-  | Wire_runtime.Account_reported ws ->
-      List.fold_left
-        (fun best (w : Wire_runtime.usage_window) ->
-          match w.resets_at_unix with
-          | Some r when Float.is_finite r && r > 0.0 -> (
-              let is_future =
-                match now_unix with
-                | None -> true
-                | Some now -> Float.compare r now > 0
-              in
-              if not is_future then best
-              else
-                match best with
-                | None -> Some r
-                | Some b -> Some (Float.min b r))
-          | Some _ | None -> best)
-        None ws
-  | Wire_runtime.Account_not_reported_since_start
-  | Wire_runtime.Account_reported_no_windows _ ->
-      None
+(* When the server says a held-back account's last rest ends, if that is
+   still ahead. A block that waits on a fix has no such time. *)
+let held_until ~now_unix (standing : Wire_runtime_standing.t option) =
+  match standing with
+  | Some { Wire_runtime_standing.until = Some (at, _); _ } -> (
+      match now_unix with
+      | Some now when Float.compare at now <= 0 -> None
+      | Some _ | None -> Some at)
+  | Some { Wire_runtime_standing.until = None; _ } | None -> None
 
 let partition_accounts_by_usability ?now_unix t =
   let now_unix = valid_now_unix now_unix in
@@ -1807,26 +1684,12 @@ let partition_accounts_by_usability ?now_unix t =
   let unusable = ref [] in
   List.iter
     (fun (acc : Wire_runtime.account_usage) ->
-      match account_usability ?now_unix t acc with
+      match account_usability t acc with
       | Usable_credit | Usable_overage _ -> credits := acc :: !credits
       | Usable_subscription -> subs := acc :: !subs
       | Usable_api_unreported _ -> api_ready := acc :: !api_ready
-      | Unusable reason ->
-          let explicit_reason =
-            match reason with
-            | Unusable_unconfigured
-              when Option.is_none
-                     (resolve_account_credential_state acc
-                        (matching_runtimes_of t acc)) ->
-                None
-            | Unusable_missing_credential
-            | Unusable_unconfigured
-            | Unusable_credential_refused
-            | Unusable_payment_refused
-            | Unusable_exhausted_or_resting ->
-                Some reason
-          in
-          unusable := (acc, explicit_reason) :: !unusable)
+      | Held_back standing -> unusable := (acc, Some standing) :: !unusable
+      | No_runtime -> unusable := (acc, None) :: !unusable)
     accounts;
   let sort_credits =
     List.stable_sort
@@ -1865,22 +1728,29 @@ let partition_accounts_by_usability ?now_unix t =
         String.compare (account_display_name t a) (account_display_name t b))
       (List.rev !api_ready)
   in
+  (* Holds that end on their own come first, soonest end first; then holds
+     that wait on a fix; then accounts no runtime uses, as the dashboard
+     folds them last (D8). *)
+  let unusable_rank standing =
+    match (standing, held_until ~now_unix standing) with
+    | Some _, Some _ -> 0
+    | Some _, None -> 1
+    | None, (Some _ | None) -> 2
+  in
   let sort_unusable =
     List.stable_sort
-      (fun (a, _) (b, _) ->
-        match
-          (soonest_reset_opt ~now_unix a, soonest_reset_opt ~now_unix b)
-        with
-        | Some ra, Some rb ->
-            let c = Float.compare ra rb in
-            if c <> 0 then c
-            else
-              String.compare (account_display_name t a)
-                (account_display_name t b)
-        | Some _, None -> -1
-        | None, Some _ -> 1
-        | None, None ->
-            String.compare (account_display_name t a) (account_display_name t b))
+      (fun (a, sa) (b, sb) ->
+        let by_name () =
+          String.compare (account_display_name t a) (account_display_name t b)
+        in
+        match Int.compare (unusable_rank sa) (unusable_rank sb) with
+        | 0 -> (
+            match (held_until ~now_unix sa, held_until ~now_unix sb) with
+            | Some ra, Some rb ->
+                let c = Float.compare ra rb in
+                if c <> 0 then c else by_name ()
+            | Some _, None | None, Some _ | None, None -> by_name ())
+        | c -> c)
       (List.rev !unusable)
   in
   {
@@ -3018,11 +2888,10 @@ let apply_connectors ~observed_at connectors t =
       Int.min t.connector_binding_scroll_offset connector_binding_selected_index;
   }
 
-let subscription_window_count ?now_unix t =
+let subscription_window_count t =
   let accounts =
     List.filter
-      (fun acc ->
-        t.show_unreported_accounts || is_account_usable ?now_unix t acc)
+      (fun acc -> t.show_unreported_accounts || is_account_usable t acc)
       (filtered_accounts t)
   in
   List.fold_left
@@ -3128,7 +2997,7 @@ let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
   match t.active_tab with
   | Nav.Runtime_quotas_credits ->
       if pane_index = 0 then
-        let total = subscription_window_count ?now_unix t in
+        let total = subscription_window_count t in
         let max_scroll =
           match max_detail_scroll with
           | Some ms -> max 0 ms
@@ -3543,7 +3412,7 @@ let set_show_unreported_accounts ?now_unix show_unreported_accounts t =
     else next.scroll_offset
   in
   let max_quota_scroll =
-    Int.max 0 (subscription_window_count ?now_unix next - 1)
+    Int.max 0 (subscription_window_count next - 1)
   in
   let quota_scroll_offset =
     Store_scroll.clamp_scroll ~max_scroll:max_quota_scroll

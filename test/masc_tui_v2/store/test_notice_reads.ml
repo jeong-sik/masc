@@ -78,8 +78,10 @@ let reads_runtime_accounts cmds =
     (Cmd.flatten cmds)
 
 (* RFC operator-quota-under-accounts §4.2: the operator's account usage is an
-   admin read. A usage or config notice re-reads it on the views that draw it,
-   for an admin only; a worker's session never asks for it. *)
+   admin read. A usage, config or standing notice re-reads it on the views
+   that draw it, for an admin only; a worker's session never asks for it. The
+   account read carries the standing the server decides (RFC quotas D4), so a
+   standing notice moves it. *)
 let test_usage_notices_read_accounts_for_admins_only () =
   List.iter
     (fun dataset ->
@@ -94,14 +96,7 @@ let test_usage_notices_read_accounts_for_admins_only () =
                (after_notice dataset
                   (on_workspace ~auth_session:Rbac.worker_session ws))))
         [ Nav.Pulse; Nav.Runtime ])
-    [ `Provider_usage; `Runtime_config ];
-  List.iter
-    (fun ws ->
-      Alcotest.(check bool)
-        "a standing notice leaves the accounts alone" false
-        (reads_runtime_accounts
-           (after_notice `Provider_standing (on_workspace ws))))
-    [ Nav.Pulse; Nav.Runtime ];
+    [ `Provider_usage; `Runtime_config; `Provider_standing ];
   Alcotest.(check bool)
     "a forced Pulse plan reads the accounts for an admin" true
     (reads_runtime_accounts
@@ -166,9 +161,10 @@ let observe topic m =
   deliver_notice (Wire_observer.Observation_changed { topic; scope = `Workspace }) m
 
 (* The server sends the [Runtime_resolved] observation with every provider
-   standing change and usage report. It names the runtime document, which
-   holds no account usage, so it never re-reads the accounts. A runtime
-   config commit sends [Runtime_config_changed], which moves both. *)
+   standing change and usage report. Each of those has its own notice that
+   re-reads the accounts, so the observation re-reads the runtime document
+   only. A runtime config commit sends [Runtime_config_changed], which moves
+   both. *)
 let test_runtime_document_observation_leaves_the_accounts_alone () =
   List.iter
     (fun ws ->
@@ -202,6 +198,7 @@ let one_account : Wire_runtime.provider_usage_windows =
           providers = [ { id = "openai"; display_name = "OpenAI" } ];
           state = Wire_runtime.Account_not_reported_since_start;
           cost_state = Format_val.Unreported;
+          standing = None;
         };
       ];
   }

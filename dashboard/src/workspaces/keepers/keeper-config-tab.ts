@@ -36,6 +36,7 @@ import { currentRoute } from '../../routes/router'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
+import { KeeperRuntimePicker } from './keeper-runtime-picker'
 import {
   fetchKeeperOAuthAttachedToolsApi,
   mutateKeeperSecretApi,
@@ -88,6 +89,11 @@ function derivedCapabilityBadge(fullKey: string, currentValue: unknown): { reado
 
 const TEXT_FIELD_ROWS = 8
 
+// The field the server fills with every declared lane and enabled runtime
+// (server_dashboard_http_candle_config.ml, keeper_schema_fields). Its list is
+// long enough to need the runtime picker instead of a plain select.
+const RUNTIME_ASSIGNMENT_KEY = 'runtime.assignments.runtime'
+
 // The field kind alone picks the editor. A `text` field opens in a
 // `<textarea>`: an `<input type="text">` drops line breaks from its value, so
 // a multi-line instruction saved from it lost every break (#55490).
@@ -107,6 +113,16 @@ function renderFieldEditor(field: ConfigFieldSpec, currentText: string, setDraft
         </select>
       `
     case 'enum':
+      if (field.full_key === RUNTIME_ASSIGNMENT_KEY) {
+        return html`
+          <${KeeperRuntimePicker}
+            fullKey=${field.full_key}
+            choices=${kind.values}
+            value=${currentText}
+            onPick=${setDraft}
+          />
+        `
+      }
       return html`
         <select
           className="kp-input"

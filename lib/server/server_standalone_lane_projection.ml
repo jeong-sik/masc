@@ -113,13 +113,29 @@ type retained_run =
   | Task_verification_run of Verification_run_registry.run
   | Goal_verification_run of Goal_verification_run_registry.run
 
-type run_kind = Exact_output | Task_verification | Goal_verification
+(* The run list serves this many runs when no limit is asked for, and never
+   more than the maximum. Both are bounded because a retained exact output run
+   carries its whole prompt. *)
+let run_page_default = 50
+let run_page_max = 200
 
-let run_kind_of_string = function
-  | "exact_output" -> Ok Exact_output
-  | "task_verification" -> Ok Task_verification
-  | "goal_verification" -> Ok Goal_verification
-  | value ->
+type run_kind = Exact_output | Task_verification | Goal_verification
+[@@deriving enumerate]
+
+let run_kind_label = function
+  | Exact_output -> "exact_output"
+  | Task_verification -> "task_verification"
+  | Goal_verification -> "goal_verification"
+;;
+
+let run_kind_of_string value =
+  match
+    List.find_opt
+      (fun kind -> String.equal (run_kind_label kind) value)
+      all_of_run_kind
+  with
+  | Some kind -> Ok kind
+  | None ->
     Error (Printf.sprintf
       "unknown standalone run kind %S; expected exact_output, task_verification, or goal_verification"
       value)
@@ -211,7 +227,7 @@ let task_verification_summary_fields (run : Verification_run_registry.run) =
       [ "elapsed_s", `Float elapsed_s; selected_slot_field evaluator_runtime ]
   in
   [ "run_id", `String run.verification_id
-  ; "run_kind", `String "task_verification"
+  ; "run_kind", `String (run_kind_label Task_verification)
   ; "lane", `String (Lane_run_identity.to_id Lane_run_identity.Verifier)
   ; "subject_id", `String run.task_id
   ; "actor", `String run.authority_actor
@@ -230,7 +246,7 @@ let goal_verification_summary_fields (run : Goal_verification_run_registry.run) 
       [ "elapsed_s", `Float elapsed_s; selected_slot_field evaluator_runtime ]
   in
   [ "run_id", `String run.run_id
-  ; "run_kind", `String "goal_verification"
+  ; "run_kind", `String (run_kind_label Goal_verification)
   ; "lane", `String (Lane_run_identity.to_id Lane_run_identity.Verifier)
   ; "subject_id", `String run.goal_id
   ; "actor", `String run.authority_actor
@@ -248,7 +264,7 @@ let assoc_fields = function
 let retained_run_summary_json = function
   | Exact_run run ->
     `Assoc
-      (("run_kind", `String "exact_output")
+      (("run_kind", `String (run_kind_label Exact_output))
        :: assoc_fields (Exact_lane_run_registry.run_summary_to_yojson run))
   | Task_verification_run run -> `Assoc (task_verification_summary_fields run)
   | Goal_verification_run run -> `Assoc (goal_verification_summary_fields run)
@@ -299,7 +315,7 @@ let retained_run_detail_json run =
   match run with
   | Exact_run run ->
     with_skill_evidence
-      (("run_kind", `String "exact_output")
+      (("run_kind", `String (run_kind_label Exact_output))
        :: assoc_fields (Exact_lane_run_registry.run_to_yojson run))
   | Task_verification_run run ->
     let output =
@@ -312,7 +328,7 @@ let retained_run_detail_json run =
       (task_verification_summary_fields run
        @ [ ( "input"
            , verifier_input
-               ~kind:"task_verification"
+               ~kind:(run_kind_label Task_verification)
                ~subject_key:"task_id"
                ~subject_id:run.task_id
                [ "producer", `String run.producer
@@ -331,7 +347,7 @@ let retained_run_detail_json run =
       (goal_verification_summary_fields run
        @ [ ( "input"
            , verifier_input
-               ~kind:"goal_verification"
+               ~kind:(run_kind_label Goal_verification)
                ~subject_key:"goal_id"
                ~subject_id:run.goal_id
                [ "review_kind", `String "proof"
@@ -372,6 +388,48 @@ let take_page ~limit runs =
   if limit <= 0 then [], false else loop [] 0 runs
 ;;
 
+type run_page =
+  { page_runs : retained_run list
+  ; page_total : int
+  ; page_has_more : bool
+  }
+
+(* The filters apply before the page is cut, so [total] counts every run the
+   filters let through and a quiet lane is not hidden behind a busier one. *)
+let select_run_page
+      ~limit
+      ~before
+      ~lane
+      ~run_kind
+      ~status
+      ~exact_runs
+      ~verification_runs
+      ~goal_verification_runs
+  =
+  let all =
+    retained_runs ~exact_runs ~verification_runs ~goal_verification_runs
+    |> List.filter (fun run ->
+      match status with
+      | None -> true
+      | Some Running_only -> retained_run_is_running run)
+    |> List.filter (fun run ->
+      match run_kind with
+      | None -> true
+      | Some kind -> retained_run_kind run = kind)
+  in
+  let relevant =
+    match lane with
+    | None -> all
+    | Some lane_id ->
+      List.filter (fun run -> String.equal (retained_run_lane run) lane_id) all
+  in
+  let candidates =
+    relevant |> List.filter (is_older_than ~before) |> List.sort newer_first
+  in
+  let runs, has_more = take_page ~limit candidates in
+  { page_runs = runs; page_total = List.length relevant; page_has_more = has_more }
+;;
+
 let recent_run_page_json_with
       ~limit
       ~before
@@ -386,49 +444,44 @@ let recent_run_page_json_with
   | Some lane_id when not (known_lane lane_id) ->
     Error (Printf.sprintf "unknown standalone lane %S" lane_id)
   | None | Some _ ->
-    let all =
-      retained_runs ~exact_runs ~verification_runs ~goal_verification_runs
-      |> List.filter (fun run ->
-        match status with
-        | None -> true
-        | Some Running_only -> retained_run_is_running run)
-      |> List.filter (fun run ->
-        match run_kind with
-        | None -> true
-        | Some kind -> retained_run_kind run = kind)
+    let page =
+      select_run_page
+        ~limit
+        ~before
+        ~lane
+        ~run_kind
+        ~status
+        ~exact_runs
+        ~verification_runs
+        ~goal_verification_runs
     in
-    let relevant =
-      match lane with
-      | None -> all
-      | Some lane_id ->
-        List.filter (fun run -> String.equal (retained_run_lane run) lane_id) all
-    in
-    let candidates =
-      relevant |> List.filter (is_older_than ~before) |> List.sort newer_first
-    in
-    let runs, has_more = take_page ~limit candidates in
     Ok
       (`Assoc
         [ "generated_at", `String (Masc_domain.now_iso ())
-        ; "count", `Int (List.length runs)
-        ; "total", `Int (List.length relevant)
-        ; "has_more", `Bool has_more
-        ; "runs", `List (List.map retained_run_summary_json runs)
+        ; "count", `Int (List.length page.page_runs)
+        ; "total", `Int page.page_total
+        ; "has_more", `Bool page.page_has_more
+        ; "runs", `List (List.map retained_run_summary_json page.page_runs)
         ])
 ;;
 
+let registered_runs () =
+  ( Exact_lane_run_registry.list_runs (Exact_lane_run_registry.global ())
+  , Verification_run_registry.list_runs (Verification_run_registry.global ())
+  , retained_goal_reviews () )
+;;
+
 let recent_run_page_json ~limit ~before ~lane ~run_kind ~status =
+  let exact_runs, verification_runs, goal_verification_runs = registered_runs () in
   recent_run_page_json_with
     ~limit
     ~before
     ~lane
     ~run_kind
     ~status
-    ~exact_runs:
-      (Exact_lane_run_registry.list_runs (Exact_lane_run_registry.global ()))
-    ~verification_runs:
-      (Verification_run_registry.list_runs (Verification_run_registry.global ()))
-    ~goal_verification_runs:(retained_goal_reviews ())
+    ~exact_runs
+    ~verification_runs
+    ~goal_verification_runs
 ;;
 
 let run_detail_json_with
@@ -1115,8 +1168,63 @@ let observation_to_json observation =
     ~goal_verification_runs:observation.goal_verification_runs
 let snapshot_json () = observation_to_json (observe ())
 
+type run_row =
+  { run_id : string
+  ; run_kind : run_kind
+  ; lane : string
+  ; subject_id : string option
+  ; status : Lane_run_status.t
+  ; failure : Lane_run_status.failure option
+  ; started_at : float
+  }
+
+let retained_run_row run =
+  let status, failure =
+    match run with
+    | Exact_run run -> Lane_run_status.of_exact run.Exact_lane_run_registry.status
+    | Task_verification_run run ->
+      Lane_run_status.of_task run.Verification_run_registry.status, None
+    | Goal_verification_run run ->
+      Lane_run_status.of_goal run.Goal_verification_run_registry.status, None
+  in
+  let subject_id =
+    match run with
+    | Exact_run _ -> None
+    | Task_verification_run run -> Some run.Verification_run_registry.task_id
+    | Goal_verification_run run -> Some run.Goal_verification_run_registry.goal_id
+  in
+  { run_id = retained_run_id run
+  ; run_kind = retained_run_kind run
+  ; lane = retained_run_lane run
+  ; subject_id
+  ; status
+  ; failure
+  ; started_at = retained_run_started_at run
+  }
+;;
+
+let recent_run_rows_with ~limit ~exact_runs ~verification_runs ~goal_verification_runs =
+  (select_run_page
+     ~limit
+     ~before:None
+     ~lane:None
+     ~run_kind:None
+     ~status:None
+     ~exact_runs
+     ~verification_runs
+     ~goal_verification_runs)
+    .page_runs
+  |> List.map retained_run_row
+;;
+
+let recent_run_rows ~limit =
+  let exact_runs, verification_runs, goal_verification_runs = registered_runs () in
+  recent_run_rows_with ~limit ~exact_runs ~verification_runs ~goal_verification_runs
+;;
+
 module For_testing = struct
   let snapshot_json_with = snapshot_json_with
   let recent_run_page_json_with = recent_run_page_json_with
+  let recent_run_rows_with = recent_run_rows_with
   let run_detail_json_with = run_detail_json_with
 end

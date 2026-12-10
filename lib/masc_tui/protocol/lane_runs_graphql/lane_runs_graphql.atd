@@ -1,0 +1,62 @@
+(* TUI read model for GraphQL [Query.laneRuns].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [lane_runs_graphql_query.ml] and
+   [lane_runs_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~limit]. *)
+
+type run_kind = [
+  | Exact_output <json name="EXACT_OUTPUT">
+  | Task_verification <json name="TASK_VERIFICATION">
+  | Goal_verification <json name="GOAL_VERIFICATION">
+] <ocaml repr="classic">
+
+type status = [
+  | Running <json name="RUNNING">
+  | Succeeded <json name="SUCCEEDED">
+  | Cancelled <json name="CANCELLED">
+  | Failed <json name="FAILED">
+  | Completion_persistence_failed <json name="COMPLETION_PERSISTENCE_FAILED">
+  | Completion_durability_unknown <json name="COMPLETION_DURABILITY_UNKNOWN">
+  | Approved <json name="APPROVED">
+  | Rejected <json name="REJECTED">
+  | Infrastructure_unavailable <json name="INFRASTRUCTURE_UNAVAILABLE">
+  | Not_reviewed <json name="NOT_REVIEWED">
+  | Commit_failed <json name="COMMIT_FAILED">
+  | Execution_pending <json name="EXECUTION_PENDING">
+  | Execution_repair_required <json name="EXECUTION_REPAIR_REQUIRED">
+  | Raised <json name="RAISED">
+  | Review_cancelled <json name="REVIEW_CANCELLED">
+  | Superseded_by <json name="SUPERSEDED_BY">
+  | Reviewed <json name="REVIEWED">
+  | Committed <json name="COMMITTED">
+  | Superseded <json name="SUPERSEDED">
+  | Deferred <json name="DEFERRED">
+] <ocaml repr="classic">
+
+type failure = {
+  code : string;
+  detail : string;
+}
+
+type run = {
+  run_id <json name="runId"> : string;
+  run_kind <json name="runKind"> : run_kind;
+  lane : string;
+  subject_id <json name="subjectId"> : string nullable;
+  status : status;
+  failure : failure nullable;
+  started_at <json name="startedAt"> : float;
+}
+
+type query_variables = {
+  limit : int;
+}
+
+type query_root = {
+  lane_runs <json name="laneRuns"> : run list;
+}

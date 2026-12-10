@@ -89,7 +89,7 @@ val fusion_run_detail_path : run_id:string -> string
 val fusion_config_path : string
 val fusion_board_post_path : post_id:string -> string
 val fusion_launch_path : keeper:string -> string
-val exact_lane_runs_path : ?lane:string -> ?limit:int -> unit -> string
+val exact_lane_runs_path : limit:int -> string
 val connectors_path : string
 
 val connector_bind_path : connector:string -> string

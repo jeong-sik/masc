@@ -1,0 +1,11 @@
+(rule
+ (targets lane_runs_graphql_t.ml lane_runs_graphql_t.mli)
+ (deps lane_runs_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets lane_runs_graphql_j.ml lane_runs_graphql_j.mli)
+ (deps lane_runs_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

@@ -80,6 +80,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "keeperCheckpoints", Masc_domain.CanAdmin)
   ; ("Query", "runtimeConfigRaw", Masc_domain.CanAdmin)
   ; ("Query", "runtimeParams", Masc_domain.CanReadState)
+  ; ("Query", "laneRuns", Masc_domain.CanAdmin)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "publishedArtifactChecks", Masc_domain.CanAdmin)
   ; ("Query", "workspaceMemoryContext", Masc_domain.CanReadState)
@@ -5474,6 +5475,84 @@ let goal_verification_runs_snapshot_typ =
           ~map_node:wrap_goal_verification_row
           ~conn_typ:goal_verification_row_connection_typ
           ~items:(fun (s : goal_verification_runs_snapshot) -> s.gvr_rows)
+      ]
+
+let lane_run_kind_typ =
+  Schema.enum "LaneRunKind"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value
+             (String.uppercase_ascii
+                (Server_standalone_lane_projection.run_kind_label v))
+             ~value:v)
+         Server_standalone_lane_projection.all_of_run_kind)
+
+let lane_run_status_typ =
+  Schema.enum "LaneRunStatus"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value
+             (String.uppercase_ascii (Lane_run_status.label v))
+             ~value:v)
+         Lane_run_status.all)
+
+let lane_run_failure_typ =
+  Schema.obj "LaneRunFailure"
+    ~fields:
+      [ Schema.field "code"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Lane_run_status.failure) -> f.code)
+      ; Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Lane_run_status.failure) -> f.detail)
+      ]
+
+let lane_run_typ =
+  Schema.obj "LaneRun"
+    ~doc:
+      "One run retained by the exact output, Task verification or Goal \
+       verification registry. failure is set exactly when an exact output run \
+       FAILED."
+    ~fields:
+      [ Schema.field "runId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
+            r.run_id)
+      ; Schema.field "runKind"
+          ~typ:(Schema.non_null lane_run_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
+            r.run_kind)
+      ; Schema.field "lane"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
+            r.lane)
+      ; Schema.field "subjectId"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
+            r.subject_id)
+      ; Schema.field "status"
+          ~typ:(Schema.non_null lane_run_status_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
+            r.status)
+      ; Schema.field "failure"
+          ~typ:lane_run_failure_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
+            r.failure)
+      ; Schema.field "startedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_standalone_lane_projection.run_row) ->
+            r.started_at)
       ]
 
 (* ------------------------------------------------------------------------- *)
@@ -11525,6 +11604,25 @@ let schema : ctx Schema.schema =
                   gvr_generated_at = Masc_domain.now_iso ();
                   gvr_rows = (load_goal_verification_runs_memoized live).mgvr_rows;
                 })
+    ; Schema.io_field "laneRuns"
+        ~doc:
+          "The newest runs retained by the exact output, Task verification and \
+           Goal verification registries, newest first. limit defaults to 50 \
+           and is at most 200."
+        ~typ:(Schema.non_null (Schema.list (Schema.non_null lane_run_typ)))
+        ~args:Arg.[ Arg.arg "limit" ~typ:Arg.int ]
+        ~resolve:(fun info () limit ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"laneRuns" with
+          | Error msg -> Error msg
+          | Ok _live ->
+              let limit =
+                Option.value
+                  ~default:Server_standalone_lane_projection.run_page_default
+                  limit
+                |> max 1
+                |> min Server_standalone_lane_projection.run_page_max
+              in
+              Ok (Server_standalone_lane_projection.recent_run_rows ~limit))
     ; Schema.io_field "runtimeObservables"
         ~typ:(Schema.non_null runtime_observables_snapshot_typ)
         ~args:Arg.[]

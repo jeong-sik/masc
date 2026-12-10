@@ -23,8 +23,8 @@ let runtime_probe_read_permission = Masc_domain.CanReadState
 (* The panel draws a table; a page an operator can actually scan is ~50 rows.
    The ceiling exists so a caller cannot ask for the whole store back and
    reinstate the 246 MB response this paging replaced. *)
-let exact_lane_run_page_default = 50
-let exact_lane_run_page_max = 200
+let exact_lane_run_page_default = Server_standalone_lane_projection.run_page_default
+let exact_lane_run_page_max = Server_standalone_lane_projection.run_page_max
 let exact_lane_run_detail_prefix = "/api/v1/dashboard/exact-lane-runs/"
 
 let fusion_run_list_response ~reader ~reads_keeper ~registry =

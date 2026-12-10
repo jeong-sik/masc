@@ -123,12 +123,7 @@ let fusion_runs_path = "/api/v1/dashboard/fusion-runs"
 let fusion_launch_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/fusion" (percent_encode keeper)
 
-let exact_lane_runs_path ?lane ?(limit = 20) () =
-  let params =
-    [ Printf.sprintf "limit=%d" (max 1 limit) ]
-    @ match lane with None -> [] | Some l -> [ "lane=" ^ percent_encode l ]
-  in
-  "/api/v1/dashboard/exact-lane-runs?" ^ String.concat "&" params
+let exact_lane_runs_path ~limit = Lane_runs_graphql_query.get_path ~limit:(max 1 limit)
 
 let connectors_path = Connectors_graphql_query.get_path
 
@@ -1287,6 +1282,20 @@ let nonnegative_opt ~what = function
       let* n = nonnegative ~what n in
       Ok (Some n)
 
+let required_text ~what text =
+  if String.equal (String.trim text) "" then
+    Error (Printf.sprintf "%s must not be blank" what)
+  else Ok text
+
+let map_result f items =
+  List.fold_left
+    (fun acc item ->
+      let* decoded = acc in
+      let* value = f item in
+      Ok (value :: decoded))
+    (Ok []) items
+  |> Result.map List.rev
+
 let decode_runtime_cached_input = function
   | None -> Ok None
   | Some (c : Runtime_metrics_graphql_t.cached_input) ->
@@ -2140,70 +2149,122 @@ let lane_run_status_label = function
   | Goal_verification Goal_review_raised -> "raised"
   | Goal_verification Goal_review_cancelled -> "review_cancelled"
 
-let decode_exact_output_status json = function
-  | "running" -> Ok Exact_running
-  | "succeeded" -> Ok Exact_succeeded
-  | "cancelled" -> Ok Exact_cancelled
-  | "failed" ->
-      let* code = required_string_field json "code" in
-      let* detail = required_string_field json "detail" in
-      Ok (Exact_failed { code; detail })
-  | "completion_persistence_failed" -> Ok Exact_completion_persistence_failed
-  | "completion_durability_unknown" -> Ok Exact_completion_durability_unknown
-  | other -> Error (Printf.sprintf "unknown exact_output run status %S" other)
+(* The spelling the server's registries write for each status; it is the
+   word an error names when a run kind cannot end that way. *)
+let lane_run_wire_status_name : Lane_runs_graphql_t.status -> string = function
+  | Running -> "running"
+  | Succeeded -> "succeeded"
+  | Cancelled -> "cancelled"
+  | Failed -> "failed"
+  | Completion_persistence_failed -> "completion_persistence_failed"
+  | Completion_durability_unknown -> "completion_durability_unknown"
+  | Approved -> "approved"
+  | Rejected -> "rejected"
+  | Infrastructure_unavailable -> "infrastructure_unavailable"
+  | Not_reviewed -> "not_reviewed"
+  | Commit_failed -> "commit_failed"
+  | Execution_pending -> "execution_pending"
+  | Execution_repair_required -> "execution_repair_required"
+  | Raised -> "raised"
+  | Review_cancelled -> "review_cancelled"
+  | Superseded_by -> "superseded_by"
+  | Reviewed -> "reviewed"
+  | Committed -> "committed"
+  | Superseded -> "superseded"
+  | Deferred -> "deferred"
 
-let decode_task_review_status = function
-  | "running" -> Ok Task_review_running
-  | "approved" -> Ok Task_review_approved
-  | "rejected" -> Ok Task_review_rejected
-  | "infrastructure_unavailable" -> Ok Task_review_infrastructure_unavailable
-  | "not_reviewed" -> Ok Task_review_not_reviewed
-  | "commit_failed" -> Ok Task_review_commit_failed
-  | "execution_pending" -> Ok Task_review_execution_pending
-  | "execution_repair_required" -> Ok Task_review_execution_repair_required
-  | "raised" -> Ok Task_review_raised
-  | "review_cancelled" -> Ok Task_review_cancelled
-  | "superseded_by" -> Ok Task_review_superseded
-  | other ->
-      Error (Printf.sprintf "unknown task_verification run status %S" other)
+let exact_output_status_of_wire ~(failure : Lane_runs_graphql_t.failure option)
+    (status : Lane_runs_graphql_t.status) =
+  match status with
+  | Running -> Ok Exact_running
+  | Succeeded -> Ok Exact_succeeded
+  | Cancelled -> Ok Exact_cancelled
+  | Failed -> (
+      match failure with
+      | Some { code; detail } -> Ok (Exact_failed { code; detail })
+      | None -> Error "laneRuns exact_output run is failed but names no failure")
+  | Completion_persistence_failed -> Ok Exact_completion_persistence_failed
+  | Completion_durability_unknown -> Ok Exact_completion_durability_unknown
+  | Approved | Rejected | Infrastructure_unavailable | Not_reviewed
+  | Commit_failed | Execution_pending | Execution_repair_required | Raised
+  | Review_cancelled | Superseded_by | Reviewed | Committed | Superseded
+  | Deferred ->
+      Error
+        (Printf.sprintf "unknown exact_output run status %S"
+           (lane_run_wire_status_name status))
 
-let decode_goal_review_status = function
-  | "running" -> Ok Goal_review_running
-  | "reviewed" -> Ok Goal_review_reviewed
-  | "committed" -> Ok Goal_review_committed
-  | "superseded" -> Ok Goal_review_superseded
-  | "deferred" -> Ok Goal_review_deferred
-  | "raised" -> Ok Goal_review_raised
-  | "review_cancelled" -> Ok Goal_review_cancelled
-  | other ->
-      Error (Printf.sprintf "unknown goal_verification run status %S" other)
+let task_review_status_of_wire (status : Lane_runs_graphql_t.status) =
+  match status with
+  | Running -> Ok Task_review_running
+  | Approved -> Ok Task_review_approved
+  | Rejected -> Ok Task_review_rejected
+  | Infrastructure_unavailable -> Ok Task_review_infrastructure_unavailable
+  | Not_reviewed -> Ok Task_review_not_reviewed
+  | Commit_failed -> Ok Task_review_commit_failed
+  | Execution_pending -> Ok Task_review_execution_pending
+  | Execution_repair_required -> Ok Task_review_execution_repair_required
+  | Raised -> Ok Task_review_raised
+  | Review_cancelled -> Ok Task_review_cancelled
+  | Superseded_by -> Ok Task_review_superseded
+  | Succeeded | Cancelled | Failed | Completion_persistence_failed
+  | Completion_durability_unknown | Reviewed | Committed | Superseded
+  | Deferred ->
+      Error
+        (Printf.sprintf "unknown task_verification run status %S"
+           (lane_run_wire_status_name status))
 
-let decode_exact_lane_run json =
-  let* run_id = required_nonblank_string json "run_id" in
-  let* run_kind = required_nonblank_string json "run_kind" in
-  let* lane = required_nonblank_string json "lane" in
-  let* subject_id = optional_nonblank_string json "subject_id" in
-  let* status_label = required_nonblank_string json "status" in
-  let* started_at_unix = required_finite_float json "started_at" in
-  let* status =
-    match run_kind with
-    | "exact_output" ->
-        let* s = decode_exact_output_status json status_label in
-        Ok (Exact_output s)
-    | "task_verification" ->
-        let* s = decode_task_review_status status_label in
-        Ok (Task_verification s)
-    | "goal_verification" ->
-        let* s = decode_goal_review_status status_label in
-        Ok (Goal_verification s)
-    | other -> Error (Printf.sprintf "unknown lane run_kind %S" other)
+let goal_review_status_of_wire (status : Lane_runs_graphql_t.status) =
+  match status with
+  | Running -> Ok Goal_review_running
+  | Reviewed -> Ok Goal_review_reviewed
+  | Committed -> Ok Goal_review_committed
+  | Superseded -> Ok Goal_review_superseded
+  | Deferred -> Ok Goal_review_deferred
+  | Raised -> Ok Goal_review_raised
+  | Review_cancelled -> Ok Goal_review_cancelled
+  | Succeeded | Cancelled | Failed | Completion_persistence_failed
+  | Completion_durability_unknown | Approved | Rejected
+  | Infrastructure_unavailable | Not_reviewed | Commit_failed
+  | Execution_pending | Execution_repair_required | Superseded_by ->
+      Error
+        (Printf.sprintf "unknown goal_verification run status %S"
+           (lane_run_wire_status_name status))
+
+let decode_lane_run (run : Lane_runs_graphql_t.run) =
+  let* run_id = required_text ~what:"laneRuns runId" run.run_id in
+  let* lane = required_text ~what:"laneRuns lane" run.lane in
+  let subject_id =
+    Option.bind run.subject_id (fun id ->
+        if String.equal (String.trim id) "" then None else Some id)
   in
-  Ok { run_id; lane; subject_id; status; started_at_unix }
+  let* status =
+    match run.run_kind with
+    | Exact_output ->
+        let* s = exact_output_status_of_wire ~failure:run.failure run.status in
+        Ok (Exact_output s)
+    | Task_verification ->
+        let* s = task_review_status_of_wire run.status in
+        Ok (Task_verification s)
+    | Goal_verification ->
+        let* s = goal_review_status_of_wire run.status in
+        Ok (Goal_verification s)
+  in
+  Ok { run_id; lane; subject_id; status; started_at_unix = run.started_at }
 
 let decode_exact_lane_runs json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "runs" in
-  decode_list "runs" decode_exact_lane_run items
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Lane_runs_graphql_t.query_root) =
+    try
+      Ok
+        (Lane_runs_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("lane runs GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg -> Error ("lane runs GraphQL JSON error: " ^ msg)
+  in
+  map_result decode_lane_run root.lane_runs
 
 type fusion_topology =
   | Simple

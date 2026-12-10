@@ -146,7 +146,7 @@ let add_runtime_accounts ~force (m : Model.t) acc =
      && needs_fetch ~force m.runtime.usage_windows)
     Cmd.Get_runtime_accounts acc
 
-let exact_lane_runs_read = Cmd.Get_exact_lane_runs { lane = None; limit = Some 30 }
+let exact_lane_runs_read = Cmd.Get_exact_lane_runs { limit = 30 }
 
 let exact_run_detail_due ~force ~run_id (rt : Runtime_store.t) =
   match rt.exact_run_detail with

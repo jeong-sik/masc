@@ -36,6 +36,7 @@ val wiki_lint_path : string
 val published_artifacts_path : string
 val published_artifact_detail_path : id:string -> ?revision:int -> unit -> string
 val published_artifact_checks_path : string
+val published_artifact_checks_read_path : string
 val published_artifact_shares_path : string
 val world_memory_path : string
 val workspace_memory_inventory_path : string

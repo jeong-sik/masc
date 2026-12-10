@@ -1,0 +1,39 @@
+(* TUI read model for GraphQL [Query.publishedArtifactChecks]
+   (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [published_artifact_checks_graphql_query.ml] and
+   [published_artifact_checks_graphql_query.mli]. *)
+
+type artifact_check_state = [
+  | CHECKED <json name="CHECKED">
+  | UNCHECKED <json name="UNCHECKED">
+] <ocaml repr="classic">
+
+type artifact_check = {
+  id : string;
+  revision : int;
+  body_sha256 <json name="bodySha256"> : string;
+  state : artifact_check_state;
+  change_id <json name="changeId"> : string;
+  changed_by <json name="changedBy"> : string;
+  changed_at <json name="changedAt"> : string;
+}
+
+type artifact_checks_listing = {
+  checks : artifact_check list;
+}
+
+type artifact_checks_unavailable = {
+  detail : string;
+}
+
+type artifact_checks_result = [
+  | ArtifactChecksListing <json name="ArtifactChecksListing"> of artifact_checks_listing
+  | ArtifactChecksUnavailable <json name="ArtifactChecksUnavailable"> of artifact_checks_unavailable
+] <ocaml repr="classic">
+
+type query_root = {
+  published_artifact_checks <json name="publishedArtifactChecks"> : artifact_checks_result;
+}

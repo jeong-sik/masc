@@ -4401,8 +4401,8 @@ export function PatchbayRack(props: PatchbayRackProps) {
           `}
 
           ${reachedLanes !== null && html`
-            <div className="pb-lane-reach" data-testid="pb-lane-reach" role="group" aria-label="이 패치가 닿는 레인">
-              <span className="pb-lane-reach-label">닿는 레인</span>
+            <div className="pb-lane-reach" data-testid="pb-lane-reach" role="group" aria-label="이 패치가 닿는 흐름 카드">
+              <span className="pb-lane-reach-label">닿는 흐름 카드</span>
               ${reachedLanes.length === 0
                 ? html`<span className="pb-lane-reach-none">없음</span>`
                 : reachedLanes.map((lane) => html`
@@ -4411,7 +4411,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       type="button"
                       className="pb-lane-reach-btn"
                       data-testid=${`pb-lane-reach-${lane.laneId}`}
-                      title="목록에서 이 레인 카드 보기"
+                      title="목록에서 이 흐름 카드 보기"
                       disabled=${props.onOpenLane === undefined}
                       onClick=${() => props.onOpenLane?.(lane.laneId)}
                     >
@@ -4501,7 +4501,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
               프리셋 ▾
             </button>
             ${openPopover === 'preset' && html`
-              <div className="pb-popover pb-popover--presets" data-testid="pb-preset-deck" role="menu" aria-label="예시 워크플로우">
+              <div className="pb-popover pb-popover--presets" data-testid="pb-preset-deck" role="menu" aria-label="프리셋">
                 ${serverTemplates.length > 0 && html`
                   <div className="pb-preset-cat" data-testid="pb-template-list">
                     <div className="pb-preset-cat-head">서버 템플릿 · 꺼진 초안으로 열려요</div>

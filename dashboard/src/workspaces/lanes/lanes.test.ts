@@ -5629,7 +5629,7 @@ describe('WorkflowsTab DOM integration', () => {
       expect(el?.getAttribute('data-gap')).toBe('unread')
       return el!
     })
-    expect(note.textContent).toContain('케이블로 이어진 레인')
+    expect(note.textContent).toContain('케이블로 이어진 흐름')
     expect(container.querySelector('.ln-patch-chip')).toBeNull()
     // No band either: a card must not say that no cable reaches it on a list that was not read.
     expect(container.querySelector('[data-testid^="lane-cables-"]')).toBeNull()
@@ -5786,7 +5786,7 @@ describe('WorkflowsTab DOM integration', () => {
     const laneId = 'lane:keeper:k-wired'
     navigate(`${ROUTE.lanes}?lane=${encodeURIComponent(laneId)}`)
     const mark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
-    const missingSaid = () => shellToasts.peek().some((t) => t.id > mark && t.message === '고른 레인이 지금 목록에 없어요.')
+    const missingSaid = () => shellToasts.peek().some((t) => t.id > mark && t.message === '고른 흐름이 지금 목록에 없어요.')
     await act(async () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
     })
@@ -6083,7 +6083,7 @@ describe('WorkflowsTab DOM integration', () => {
     const laneId = 'lane:keeper:k-wired'
     navigate(`${ROUTE.lanes}?lane=${encodeURIComponent(laneId)}`)
     const mark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
-    const missingSaid = () => shellToasts.peek().some((t) => t.id > mark && t.message === '고른 레인이 지금 목록에 없어요.')
+    const missingSaid = () => shellToasts.peek().some((t) => t.id > mark && t.message === '고른 흐름이 지금 목록에 없어요.')
     await act(async () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
     })
@@ -6171,7 +6171,7 @@ describe('WorkflowsTab DOM integration', () => {
     stubSingleKeeperLaneServer({ scheduleAnswers: () => scheduleAnswers })
     navigate(`${ROUTE.lanes}?lane=${encodeURIComponent('lane:keeper:k-ghost')}`)
     const mark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
-    const missingSaid = () => shellToasts.peek().some((t) => t.id > mark && t.message === '고른 레인이 지금 목록에 없어요.')
+    const missingSaid = () => shellToasts.peek().some((t) => t.id > mark && t.message === '고른 흐름이 지금 목록에 없어요.')
     await act(async () => {
       render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
     })

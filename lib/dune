@@ -146,6 +146,9 @@
   masc.sse_queue_inventory
   masc.draft_block
   masc.keeper_cost_coverage
+  ; Query.verificationTlcResults reads the TLC logs through it. It depends only
+  ; on extracted leaf libraries, so this edge cannot close a cycle.
+  masc.dashboard_tla_specs
   mcp_protocol
   mcp_protocol.eio
   fpath

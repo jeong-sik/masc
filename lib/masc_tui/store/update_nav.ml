@@ -6861,7 +6861,7 @@ let verification_dive_tab_lines ~width (m : Model.t)
       List.rev !lines
   | Work_store.Verif_tab_tlc ->
       (match m.work.verification_tlc_results with
-      | Observed.Loading _ -> push_wrap "(loading /api/v1/verification/tlc-results...)"
+      | Observed.Loading _ -> push_wrap "(loading TLC results...)"
       | Observed.Failed { reason; _ } ->
           push_kv ~tone:Line_error ~prefix:"Error loading TLC results: " reason
       | Observed.Absent ->

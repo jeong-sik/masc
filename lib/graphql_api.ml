@@ -59,6 +59,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "goals", Masc_domain.CanReadState)
   ; ("Query", "keeperGroups", Masc_domain.CanReadState)
   ; ("Query", "verificationRuns", Masc_domain.CanReadState)
+  ; ("Query", "verificationTlcResults", Masc_domain.CanReadState)
   ; ("Query", "goalVerificationRuns", Masc_domain.CanReadState)
   ; ("Query", "runtimeObservables", Masc_domain.CanReadState)
   ; ("Query", "mcpClients", Masc_domain.CanReadState)
@@ -4415,6 +4416,119 @@ let verification_runs_as_snapshot =
 let verification_runs_as_unavailable =
   Schema.add_type verification_runs_result_typ verification_runs_unavailable_typ
 
+type verification_tlc_status =
+  | Vts_passed
+  | Vts_violated
+  | Vts_running
+  | Vts_error
+  | Vts_not_run
+[@@deriving enumerate]
+
+let verification_tlc_status_of = function
+  | Dashboard_tla_specs.Tlc_passed -> Vts_passed
+  | Dashboard_tla_specs.Tlc_violated -> Vts_violated
+  | Dashboard_tla_specs.Tlc_running -> Vts_running
+  | Dashboard_tla_specs.Tlc_error -> Vts_error
+  | Dashboard_tla_specs.Tlc_not_run -> Vts_not_run
+
+let verification_tlc_status_name = function
+  | Vts_passed -> "PASSED"
+  | Vts_violated -> "VIOLATED"
+  | Vts_running -> "RUNNING"
+  | Vts_error -> "ERROR"
+  | Vts_not_run -> "NOT_RUN"
+
+type verification_tlc_results_snapshot = {
+  vtr_generated_at : string;
+  vtr_results_dir : string option;
+  vtr_entries : Dashboard_tla_specs.tlc_result_entry list;
+}
+
+let verification_tlc_status_typ =
+  Schema.enum "VerificationTlcStatus"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (verification_tlc_status_name v) ~value:v)
+         all_of_verification_tlc_status)
+
+let verification_tlc_result_typ =
+  Schema.obj "VerificationTlcResult"
+    ~fields:
+      [ Schema.field "specName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
+            e.spec_name)
+      ; Schema.field "cfgName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
+            e.cfg_name)
+      ; Schema.field "category"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
+            e.category)
+      ; Schema.field "status"
+          ~typ:(Schema.non_null verification_tlc_status_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
+            verification_tlc_status_of e.status)
+      ; Schema.field "statesExplored"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
+            e.states_explored)
+      ; Schema.field "distinctStates"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
+            e.distinct_states)
+      ; Schema.field "diameter"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
+            e.diameter)
+      ; Schema.field "lastRunAt"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
+            Option.map Masc_domain.iso8601_of_unix_seconds e.last_run_at)
+      ; Schema.field "violation"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
+            e.violation)
+      ; Schema.field "logPath"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
+            e.log_path)
+      ]
+
+let verification_tlc_results_snapshot_typ =
+  Schema.obj "VerificationTlcResultsSnapshot"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_tlc_results_snapshot) ->
+            s.vtr_generated_at)
+      ; Schema.field "resultsDir"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_tlc_results_snapshot) ->
+            s.vtr_results_dir)
+      ; Schema.field "entries"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null verification_tlc_result_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : verification_tlc_results_snapshot) ->
+            s.vtr_entries)
+      ]
+
 let tasks_snapshot_typ =
   Schema.obj "TasksSnapshot"
     ~fields:
@@ -8572,6 +8686,26 @@ let schema : ctx Schema.schema =
                | Ok snapshot -> Ok (verification_runs_as_snapshot snapshot)
                | Error detail ->
                    Ok (verification_runs_as_unavailable detail)))
+    ; Schema.io_field "verificationTlcResults"
+        ~typ:(Schema.non_null verification_tlc_results_snapshot_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query"
+              ~field:"verificationTlcResults"
+          with
+          | Error msg -> Error msg
+          | Ok _live ->
+              (* Scans the specs directory and reads the TLC logs. *)
+              Ok
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                   (fun () ->
+                     let snapshot = Dashboard_tla_specs.tlc_results_snapshot () in
+                     {
+                       vtr_generated_at = Masc_domain.now_iso ();
+                       vtr_results_dir = snapshot.results_dir;
+                       vtr_entries = snapshot.entries;
+                     })))
     ; Schema.io_field "goalVerificationRuns"
         ~typ:(Schema.non_null goal_verification_runs_snapshot_typ)
         ~args:Arg.[]

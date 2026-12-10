@@ -9,8 +9,6 @@
     - [GET /api/v1/verification/summary] — immutable submission count.
     - [GET /api/v1/verification/specs] — TLA+ spec index with clean / buggy
       cfg coverage (see {!Dashboard_tla_specs}).
-    - [GET /api/v1/verification/tlc-results] — latest observed TLC log
-      projection for each clean / buggy cfg.
     - [GET /api/v1/verification/evidence] — exact retained Task/submission
       evidence for an authenticated operator.
     - [POST /api/v1/verification/verdict] — authenticated operator verdict.
@@ -510,10 +508,6 @@ let add_routes router =
        )
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/verification/specs" (fun _state req reqd ->
          let json = Dashboard_tla_specs.specs_json () in
-         Http.Response.json_value ~compress:true ~request:req json reqd
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/verification/tlc-results" (fun _state req reqd ->
-         let json = Dashboard_tla_specs.tlc_results_json () in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/verification/evidence" (fun state operator_id req reqd ->

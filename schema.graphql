@@ -1688,6 +1688,7 @@ type Query {
   goals: GoalsResult!
   keeperGroups: KeeperGroupsResult!
   verificationRuns: VerificationRunsResult!
+  verificationTlcResults: VerificationTlcResultsSnapshot!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
   runtimeObservables: RuntimeObservablesSnapshot!
   mcpClients: McpClientsSnapshot!
@@ -2184,6 +2185,33 @@ type VerificationRunsSnapshot {
 
 type VerificationRunsUnavailable {
   detail: String!
+}
+
+type VerificationTlcResult {
+  specName: String!
+  cfgName: String!
+  category: String!
+  status: VerificationTlcStatus!
+  statesExplored: Int
+  distinctStates: Int
+  diameter: Int
+  lastRunAt: String
+  violation: String
+  logPath: String
+}
+
+type VerificationTlcResultsSnapshot {
+  generatedAt: String!
+  resultsDir: String
+  entries: [VerificationTlcResult!]!
+}
+
+enum VerificationTlcStatus {
+  PASSED
+  VIOLATED
+  RUNNING
+  ERROR
+  NOT_RUN
 }
 
 enum VerificationToolDisposition {

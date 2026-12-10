@@ -804,7 +804,7 @@ describe('buildWorkflowLanes (loose connected-component model)', () => {
     expect(spotA.statusLabel).toBe('실행 중 · 오류')
     expect(spotA.tone).toBe('bad')
     expect(spotA.faultText).toContain('rate limit reached')
-    // The lamps read it as two facts: a turn runs (ACT) and the fault blocks it (ERR).
+    // A turn runs (ACT) and the fault blocks it. The list folds the failure; the fault state still reads `err`.
     expect(spotA.activity).toBe('turning')
     expect(keeperFaultLight(spotA.faultState)).toBe('err')
 
@@ -2370,14 +2370,14 @@ describe('laneReachOf: a lane offers the patchbay the modules it draws', () => {
   })
 })
 
-describe('Keeper lamps: ACT and ERR are read apart', () => {
+describe('Keeper lamps: the ACT lamp and the fault state are read apart', () => {
   const turn = (activity: string) => ({
     lane: 'main',
     started_at_unix: 100,
     preview: { status_text: 'running', activity, updated_at_unix: 101, preparation: null, open_activities: [], work_context: null, text_tail: '', last_tool: null, last_failure: null, runtime_id: null, revision: 1 },
   })
 
-  it('maps the roster fault state one-to-one onto the ERR lamp', () => {
+  it('maps the roster fault state one-to-one onto how the folded failure reads', () => {
     expect(keeperFaultLight('none')).toBe('none')
     expect(keeperFaultLight('active_fault')).toBe('err')
     expect(keeperFaultLight('recovering_turn')).toBe('retry')

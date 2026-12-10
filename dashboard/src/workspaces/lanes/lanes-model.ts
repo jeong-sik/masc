@@ -1063,8 +1063,15 @@ export function keeperFaultText(k: {
   return k.faultState === 'recovering_turn' ? `직전 실패: ${k.blockerText}` : k.blockerText
 }
 
-/** The Keeper's runtime, reach and sandbox on one line, or null when none is known. Folded like `keeperFaultText`. */
-export function keeperRuntimeText(k: { readonly whereSummary: readonly string[] }): string | null {
+/**
+ * The Keeper's runtime, reach and sandbox on one line, or null when none is known. Folded like `keeperFaultText`.
+ * An external session has no runtime: its `whereSummary` names the kind of actor, which the list keeps in view.
+ */
+export function keeperRuntimeText(k: {
+  readonly actorKind: LaneActorKind
+  readonly whereSummary: readonly string[]
+}): string | null {
+  if (k.actorKind !== 'keeper') return null
   return k.whereSummary.length > 0 ? k.whereSummary.join(' · ') : null
 }
 

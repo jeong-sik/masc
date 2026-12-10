@@ -713,7 +713,7 @@ function keeperTone(node: LaneKeeperNode): 'info' | 'bad' | 'warn' | 'idle' {
   return 'idle'
 }
 
-/** What the ACT and ERR lamps leave unsaid: why a stopped Keeper stays stopped, what kind of actor it is, or its queue. */
+/** What the ACT lamp leaves unsaid: why a stopped Keeper stays stopped, what kind of actor it is, or its queue. */
 function keeperDetail(node: LaneKeeperNode): { readonly text: string; readonly tone: 'warn' | 'idle' } | null {
   if (node.needsOperatorStart) return { text: '기동 필요', tone: 'warn' }
   if (node.actorKind === 'external_agent') {
@@ -2309,6 +2309,7 @@ function WorkflowsTabBoard(
    * one `세부` button. A native `<details>` holds the open state, so a re-render of the list keeps it open.
    */
   const renderFoldedDetail = (fold: {
+    readonly label: string
     readonly testId: string
     readonly faultTestId: string
     readonly runtimeText: string | null
@@ -2319,7 +2320,7 @@ function WorkflowsTabBoard(
       ? null
       : html`
           <details className="ln-fold" data-testid=${fold.testId}>
-            <summary className="btn-ghost ln-wake-btn ln-fold-summary">세부</summary>
+            <summary className="btn-ghost ln-wake-btn ln-fold-summary" aria-label=${`${fold.label} 세부`}>세부</summary>
             <dl className="ln-fold-body">
               ${fold.runtimeText !== null && html`
                 <dt>실행 환경</dt>
@@ -2370,12 +2371,25 @@ function WorkflowsTabBoard(
             `}
           </span>
         </span>
-        <span className="ln-spot-where" title=${item.group === null ? item.laneTitle : `${item.laneTitle} · ${item.group}`}>
-          <span className="ln-truncate">${item.laneTitle}</span>
-          ${item.group !== null && html`
-            <span aria-hidden="true">·</span>
-            <span className="ln-truncate">${item.group}</span>
-          `}
+        <span
+          className="ln-spot-where"
+          title=${item.actorKind === 'keeper'
+            ? (item.group === null ? item.laneTitle : `${item.laneTitle} · ${item.group}`)
+            : `${item.whereText} · ${item.laneTitle}`}
+        >
+          ${item.actorKind === 'keeper'
+            ? html`
+                <span className="ln-truncate">${item.laneTitle}</span>
+                ${item.group !== null && html`
+                  <span aria-hidden="true">·</span>
+                  <span className="ln-truncate">${item.group}</span>
+                `}
+              `
+            : html`
+                <span className="ln-truncate mono">${item.whereText}</span>
+                <span aria-hidden="true">·</span>
+                <span className="ln-truncate">${item.laneTitle}</span>
+              `}
         </span>
         <span className="ln-spot-what" data-tone=${item.tone}>${item.whatText}</span>
         ${item.taskSummaryText !== null && html`
@@ -2389,6 +2403,7 @@ function WorkflowsTabBoard(
       ${(item.actorKind === 'keeper' || item.runtimeText !== null || item.faultText !== null) && html`
         <div className="ln-spot-foot">
           ${renderFoldedDetail({
+            label: item.name,
             testId: `lanes-spotlight-fold-${item.name}`,
             faultTestId: `lanes-spotlight-fault-${item.name}`,
             runtimeText: item.runtimeText,
@@ -2735,9 +2750,12 @@ function WorkflowsTabBoard(
             </div>
           </div>
 
-          ${k.group !== null && card.groups.length > 1 && html`
+          ${((k.actorKind !== 'keeper' && k.whereSummary.length > 0) || (k.group !== null && card.groups.length > 1)) && html`
             <div className="ln-where-row">
-              <span className="ln-where-chip">${k.group}</span>
+              ${k.actorKind !== 'keeper' && k.whereSummary.map((part) => html`<span key=${part} className="ln-where-chip mono">${part}</span>`)}
+              ${k.group !== null && card.groups.length > 1 && html`
+                <span className="ln-where-chip">${k.group}</span>
+              `}
             </div>
           `}
 
@@ -2785,7 +2803,7 @@ function WorkflowsTabBoard(
                   ${k.turnTextTail !== null && html`<span className="ln-tail">${k.turnTextTail}</span>`}
                 </div>
               `
-            : k.failing
+            : k.failing && k.blockerText !== null
               ? html`<span className="ln-doing" data-tone="bad">상태 점검 필요</span>`
               : k.needsOperatorStart
                 ? html`
@@ -2802,6 +2820,7 @@ function WorkflowsTabBoard(
                   `}
 
           ${renderFoldedDetail({
+            label: k.name,
             testId: `lane-keeper-fold-${k.name}`,
             faultTestId:
               k.faultState === 'recovering_turn' ? `lane-keeper-prior-fault-${k.name}` : `lane-keeper-fault-${k.name}`,

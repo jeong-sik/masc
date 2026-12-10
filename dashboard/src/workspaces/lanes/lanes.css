@@ -310,11 +310,12 @@
 
 /* The runtime and failure Observability reads better stay behind one `세부` button. */
 .ln-fold {
-  flex: 1 1 auto;
   min-width: 0;
   font-size: var(--fs-10);
   color: var(--fg-3);
 }
+
+.ln-spot-foot > .ln-fold { flex: 1 1 auto; }
 
 .ln-fold-summary {
   display: inline-block;
@@ -1477,12 +1478,6 @@
 }
 .ln-lamp-label[data-lamp="err"] { color: var(--err-fg); }
 .ln-lamps[data-fault="err"] { border-color: var(--err-border); }
-.ln-lamps[data-fault="retry"] { border-color: var(--warn-border); }
-.ln-lamps[data-fault="retry"] .ln-lamp[data-lamp="err"] {
-  background: var(--led-warn);
-  box-shadow: 0 0 6px color-mix(in oklch, var(--led-warn) 70%, transparent);
-}
-.ln-lamps[data-fault="retry"] .ln-lamp-label[data-lamp="err"] { color: var(--warn-fg); }
 
 @keyframes ln-lamp-gate {
   0%, 100% { opacity: 1; }

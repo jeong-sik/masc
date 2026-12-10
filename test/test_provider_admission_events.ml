@@ -160,10 +160,22 @@ let fleet_grant_order ~run_limit =
   List.rev !granted
 ;;
 
+(* With a declared run limit the Standard class is bounded so a lower class is
+   not starved, but classes are never reordered above Standard: each Standard
+   grant is followed by one Background (Librarian memory) grant while the
+   quota is spent, and the last Standard grant releases the rest of the
+   Background backlog. Standard keeps arrival order, so the Standard verdicts
+   (Verifier) come after the Standard Keeper calls that arrived first. That is
+   "lower classes receive bounded service while higher classes keep arriving"
+   with "within each class, grants follow arrival order"
+   (Provider_admission.with_admission; classes from
+   Standalone_lane.admission_class). *)
 let test_keeper_calls_pass_the_memory_backlog_without_starving_it () =
   check (list string) "judgments, Keeper calls and memory all receive service"
-    [ "judgment-1"; "memory-1"; "keeper-1"; "memory-2"
-    ; "judgment-2"; "memory-3"; "keeper-2"; "keeper-3" ]
+    [ "keeper-1"; "memory-1"
+    ; "keeper-2"; "memory-2"
+    ; "keeper-3"; "memory-3"
+    ; "judgment-1"; "judgment-2" ]
     (fleet_grant_order ~run_limit:(Some 1))
 ;;
 

@@ -767,9 +767,9 @@ describe('workspaces/runtime', () => {
     // Accounts sit in their server standing's group; nothing is verified, so that group is absent.
     expect(container.querySelector('[data-testid="qo-now-verified"]')).toBeNull()
     expect(container.querySelector('[data-testid="qo-now-deferred"] [data-testid="qo-now-account-scope-claude"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="qo-now-quiet"] [data-testid="qo-now-account-scope-codex"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="qo-now-unverified"] [data-testid="qo-now-account-scope-codex"]')).not.toBeNull()
     // Mistral Vibe's runtime is in no lane.
-    expect(container.querySelector('[data-testid="qo-now-quiet"] [data-testid="qo-now-account-scope-vibe"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="qo-now-no-lane"] [data-testid="qo-now-account-scope-vibe"]')).not.toBeNull()
     // An account opens to its runtimes' standings.
     expect(container.querySelector('[data-testid="qo-now-account-scope-claude"]')!.textContent).toContain('claude_sub.sonnet')
 
@@ -5029,7 +5029,7 @@ describe('workspaces/runtime', () => {
         expect(container.querySelector('[data-testid="qo-now-deferred"]')).toBeNull()
       }, { timeout: 5000 })
       expect(resolvedReads).toBe(2)
-      expect(container.querySelector('[data-testid="qo-now-quiet"] [data-testid="qo-now-account-scope-acme_coding"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="qo-now-unverified"] [data-testid="qo-now-account-scope-acme_coding"]')).not.toBeNull()
 
       // Nothing rests: the tab sets no further timer and reads no more.
       await vi.advanceTimersByTimeAsync(10 * 60_000)

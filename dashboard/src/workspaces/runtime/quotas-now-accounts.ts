@@ -87,7 +87,7 @@ export function NowLaneLines(props: NowStandingsProps) {
   const openKeepers = () =>
     props.onInspect({
       title: `확인된 계정 없는 Keeper · ${keepers.length}`,
-      subtitle: '배정 lane 에 확인된 계정이 없어요. 미룸·막힘 계정도 lane 에 다른 후보가 없으면 불러요.',
+      subtitle: '배정 lane 에 확인된 계정이 없어요. 뒤로 밀리거나 막힌 계정도 lane 에 다른 후보가 없으면 불러요.',
       kind: 'keepers_without_verified_account',
       data: { keepers },
       render: () => html`
@@ -99,7 +99,7 @@ export function NowLaneLines(props: NowStandingsProps) {
   const openExactLanes = () =>
     props.onInspect({
       title: `확인된 계정 없는 Exact lane · ${exactLanes.length}`,
-      subtitle: 'Librarian·Verifier 같은 Exact lane 에 확인된 계정이 없어요. 미룸·막힘 계정도 다른 후보가 없으면 불러요.',
+      subtitle: 'Librarian·Verifier 같은 Exact lane 에 확인된 계정이 없어요. 뒤로 밀리거나 막힌 계정도 다른 후보가 없으면 불러요.',
       kind: 'exact_lanes_without_verified_account',
       data: { lanes: exactLanes },
       render: () => html`
@@ -140,7 +140,7 @@ export function NowLaneLines(props: NowStandingsProps) {
 }
 
 /** How many of an account's runtimes the server holds back, said after a
- *  verified account (D4): 「막힘 n · 미룸 n」, each part only when it is
+ *  verified account (D4): 「막힘 n · 뒤로 밀림 n」, each part only when it is
  *  not zero. */
 function heldRuntimesNote(runtimes: readonly RuntimeResolution[]): string | null {
   let blocked = 0
@@ -304,11 +304,6 @@ export function NowAccountStandings(props: NowStandingsProps) {
   const deferredHead = groups.deferredSoonestUntil === null
     ? `${standingStateLabel('deferred')} ${groups.deferred.length}`
     : `${standingStateLabel('deferred')} ${groups.deferred.length} · 가장 빠른 끝 ${formatQuotaInstant(groups.deferredSoonestUntil, nowUnix)}`
-  const quietHead = [
-    ...(groups.unverified.length > 0 ? [`${standingStateLabel('unverified')} ${groups.unverified.length}`] : []),
-    ...(groups.noLane.length > 0 ? [`lane 없음 ${groups.noLane.length}`] : []),
-  ].join(' · ')
-
   return html`
     <section className="qo-section qo-now-accounts" data-testid="qo-now-accounts" aria-label="계정">
       <div className="qo-head"><h4>계정</h4></div>
@@ -340,15 +335,22 @@ export function NowAccountStandings(props: NowStandingsProps) {
                   ${groups.deferred.map(row)}
                 </details>
               `}
-              ${quietHead !== '' && html`
-                <details className="qo-now-group" data-testid="qo-now-quiet">
-                  <summary className="qo-now-group-head" data-tone="idle">${quietHead}</summary>
-                  ${exactLanesUnread && groups.noLane.length > 0 && html`
+              ${groups.unverified.length > 0 && html`
+                <details className="qo-now-group" data-testid="qo-now-unverified">
+                  <summary className="qo-now-group-head" data-tone="idle">
+                    ${standingStateLabel('unverified')} ${groups.unverified.length}
+                  </summary>
+                  ${groups.unverified.map(row)}
+                </details>
+              `}
+              ${groups.noLane.length > 0 && html`
+                <details className="qo-now-group" data-testid="qo-now-no-lane">
+                  <summary className="qo-now-group-head" data-tone="idle">lane에 안 넣은 계정 ${groups.noLane.length}</summary>
+                  ${exactLanesUnread && html`
                     <p className="qo-now-note" data-testid="qo-now-no-lane-keeper-only">
                       Exact lane 을 읽지 못해 Keeper lane 만 견줬어요.
                     </p>
                   `}
-                  ${groups.unverified.map(row)}
                   ${groups.noLane.map(row)}
                 </details>
               `}

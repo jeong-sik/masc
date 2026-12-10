@@ -39,13 +39,13 @@ export function standingStateLabel(state: StandingState): string {
     case 'blocked_account':
       return '막힘 (계정)'
     case 'deferred':
-      return '미룸'
+      return '뒤로 밀림'
     case 'blocked':
       return '막힘'
     case 'verified':
       return '확인됨'
     case 'unverified':
-      return '미확인'
+      return '성공 기록 없음'
   }
 }
 
@@ -195,15 +195,15 @@ export function standingDetail(
     case 'verified':
       return times.lastSuccessAt === null ? '확인됨' : `확인됨 ${formatPastInstant(times.lastSuccessAt, nowUnix)}`
     case 'unverified':
-      return '확인된 성공 없음'
+      return standingStateLabel(standing.state)
   }
 }
 
 /** The accounts of the now tab by standing (D8). Shown open: verified
- *  accounts and blocked ones. Folded: deferred accounts, with the earliest
- *  end, then unverified accounts and accounts no lane uses, on the last line.
- *  An account no lane uses goes to that last line whatever its standing: no
- *  Keeper calls it now. */
+ *  accounts and blocked ones. Folded, each on its own line: deferred
+ *  accounts, with the earliest end, then unverified accounts, then accounts no
+ *  lane uses. An account no lane uses goes to that last group whatever its
+ *  standing: no Keeper calls it now. */
 export interface AccountStandingGroups<T> {
   readonly verified: readonly T[]
   readonly blocked: readonly T[]

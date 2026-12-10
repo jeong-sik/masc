@@ -127,7 +127,7 @@ describe('the now tab accounts by standing', () => {
   const inGroup = (group: string, id: string) =>
     host.querySelector(`[data-testid="qo-now-${group}"] [data-testid="qo-now-account-${id}"]`) !== null
 
-  it('opens verified and blocked accounts, folds deferred ones, and puts unverified and lane-less accounts last', () => {
+  it('opens verified and blocked accounts and folds deferred, unverified and lane-less ones apart', () => {
     const rows = [
       account('ok', standingOf('verified')),
       account('nokey', standingOf('blocked_account', 'key_missing')),
@@ -144,18 +144,19 @@ describe('the now tab accounts by standing', () => {
     expect(inGroup('blocked', 'down')).toBe(true)
     expect(inGroup('deferred', 'later')).toBe(true)
     expect(inGroup('deferred', 'sooner')).toBe(true)
-    expect(inGroup('quiet', 'quiet')).toBe(true)
+    expect(inGroup('unverified', 'quiet')).toBe(true)
     // No lane calls it, so it is not counted as verified for any Keeper.
-    expect(inGroup('quiet', 'outside')).toBe(true)
+    expect(inGroup('no-lane', 'outside')).toBe(true)
     expect(inGroup('verified', 'outside')).toBe(false)
 
-    // Shown open are plain groups; the deferred and the last line are folded.
+    // Shown open are plain groups; the other three are folded.
     expect(host.querySelector('[data-testid="qo-now-verified"]')!.tagName).toBe('DIV')
     expect(host.querySelector('[data-testid="qo-now-blocked"]')!.tagName).toBe('DIV')
     const deferred = host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!
     expect(deferred.open).toBe(false)
-    expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-quiet"]')!.open).toBe(false)
-    // The folded line names the earliest end, not the other one.
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-unverified"]')!.open).toBe(false)
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-no-lane"]')!.open).toBe(false)
+    // The folded head names the earliest end, not the other one.
     const head = deferred.querySelector('summary')!.textContent ?? ''
     expect(head).toContain(formatQuotaInstant(NOW + 120, NOW))
     expect(head).not.toContain(formatQuotaInstant(NOW + 600, NOW))
@@ -234,7 +235,7 @@ describe('the now tab accounts by standing', () => {
 
     expect(host.querySelector('[data-testid="qo-exact-lanes-unread"]')!.textContent).toContain('registry busy')
     expect(host.querySelector('[data-testid="qo-exact-lanes-without-verified"]')).toBeNull()
-    expect(inGroup('quiet', 'outside')).toBe(true)
+    expect(inGroup('no-lane', 'outside')).toBe(true)
     expect(host.querySelector('[data-testid="qo-now-no-lane-keeper-only"]')).not.toBeNull()
   })
 

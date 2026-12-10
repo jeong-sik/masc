@@ -159,13 +159,23 @@ let collect ~base_path =
 
 let keepers t = t.keepers
 let fingerprint t = hash (`List (List.map keeper_json t.keepers))
-let http_json ~base_path =
-  let captured = collect ~base_path in
-  let observed_at = match captured with Ok t -> t.observed_at | Error _ -> Time_compat.now () in
-  `Assoc (["schema", `String "workspace.memory.context.v1"; "generated_at", `Float observed_at;
+type view =
+  { generated_at : float
+  ; discovery : (keeper list, string) result
+  }
+
+let observe ~base_path =
+  match collect ~base_path with
+  | Ok t -> { generated_at = t.observed_at; discovery = Ok t.keepers }
+  | Error detail -> { generated_at = Time_compat.now (); discovery = Error detail }
+
+let view_json view =
+  `Assoc (["schema", `String "workspace.memory.context.v1"; "generated_at", `Float view.generated_at;
     "source_validation", `String "stored_bindings_not_revalidated";
-    "consistency", `String "individual_store_snapshots"] @ match captured with
-    | Ok t -> ["discovery", `Assoc ["status", `String "available"];
-               "keepers", `List (List.map keeper_json t.keepers)]
+    "consistency", `String "individual_store_snapshots"] @ match view.discovery with
+    | Ok keepers -> ["discovery", `Assoc ["status", `String "available"];
+               "keepers", `List (List.map keeper_json keepers)]
     | Error detail -> ["discovery", `Assoc ["status", `String "unavailable"; "detail", `String detail];
                       "keepers", `List []])
+
+let http_json ~base_path = view_json (observe ~base_path)

@@ -1943,6 +1943,7 @@ type Query {
   keeperCheckpoints(keeper: String!): KeeperCheckpoints!
   publishedArtifactChecks: ArtifactChecksResult!
   runtimeConfigRaw: RuntimeConfigRaw!
+  workspaceMemoryContext: WorkspaceMemoryContext!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   setupInventory: SetupInventory!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
@@ -2606,6 +2607,42 @@ type VerificationToolObservation {
 
 type VerificationUnreadableRequest {
   path: String!
+  detail: String!
+}
+
+type WorkspaceMemoryContext {
+  generatedAt: Float!
+  discovery: WorkspaceMemoryContextDiscovery!
+}
+
+type WorkspaceMemoryContextDiscovered {
+  keepers: [WorkspaceMemoryContextKeeper!]!
+}
+
+union WorkspaceMemoryContextDiscovery = WorkspaceMemoryContextDiscovered | WorkspaceMemoryContextDiscoveryFailed
+
+type WorkspaceMemoryContextDiscoveryFailed {
+  detail: String!
+}
+
+type WorkspaceMemoryContextKeeper {
+  keeperId: String!
+  ordinary: WorkspaceMemoryContextStore!
+  sourceBound: WorkspaceMemoryContextStore!
+}
+
+union WorkspaceMemoryContextStore = WorkspaceMemoryContextStoreAvailable | WorkspaceMemoryContextStoreMissing | WorkspaceMemoryContextStoreUnavailable
+
+type WorkspaceMemoryContextStoreAvailable {
+  revision: Int!
+  factCount: Int!
+}
+
+type WorkspaceMemoryContextStoreMissing {
+  missing: Boolean!
+}
+
+type WorkspaceMemoryContextStoreUnavailable {
   detail: String!
 }
 

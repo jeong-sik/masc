@@ -7979,9 +7979,14 @@ let test_wave3_live_wire_codecs () =
   let wmc =
     expect_ok "decode_workspace_memory_context"
       (Wire_knowledge.decode_workspace_memory_context
-         (parse_json {|{ "generated_at": 1795254000.0, "discovery": { "status": "available" }, "keepers": [{ "keeper_id": "alpha", "ordinary": { "status": "available", "snapshot": { "revision": 5, "facts": [1,2] } }, "source_bound": { "status": "missing" } }] }|}))
+         (parse_json {|{ "data": { "workspaceMemoryContext": { "generatedAt": 1795254000.0, "discovery": { "__typename": "WorkspaceMemoryContextDiscovered", "keepers": [{ "keeperId": "alpha", "ordinary": { "__typename": "WorkspaceMemoryContextStoreAvailable", "revision": 5, "factCount": 2 }, "sourceBound": { "__typename": "WorkspaceMemoryContextStoreMissing", "missing": true } }] } } } }|}))
   in
-  Alcotest.(check int) "1 workspace context keeper" 1 (List.length wmc.keepers);
+  let context_keepers =
+    match wmc.discovery with
+    | Wire_knowledge.Discovery_available keepers -> keepers
+    | Wire_knowledge.Discovery_unavailable detail -> Alcotest.fail detail
+  in
+  Alcotest.(check int) "1 workspace context keeper" 1 (List.length context_keepers);
   let kmf =
     expect_ok "decode_keeper_memory_facts"
       (Wire_knowledge.decode_keeper_memory_facts

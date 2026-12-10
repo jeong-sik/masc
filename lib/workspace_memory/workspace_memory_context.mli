@@ -37,4 +37,12 @@ val fingerprint : t -> string
 (** Compute the stable identity from the captured inventory, excluding
     observation time. Uses only its immutable snapshots; does not reread stores.
     Collection and HTTP observation do not compute this identity. *)
+(** The inventory {!http_json} writes, before it becomes JSON. [generated_at] is
+    the capture time, or the time of the failure when discovery failed. *)
+type view =
+  { generated_at : float
+  ; discovery : (keeper list, string) result
+  }
+
+val observe : base_path:string -> view
 val http_json : base_path:string -> Yojson.Safe.t

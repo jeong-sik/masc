@@ -1,0 +1,58 @@
+(* TUI read model for GraphQL [Query.workspaceMemoryContext].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [workspace_memory_context_graphql_query.ml] and
+   [workspace_memory_context_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding. *)
+
+type store_missing = {
+  missing : bool;
+}
+
+type store_unavailable = {
+  detail : string;
+}
+
+type store_available = {
+  revision : int;
+  fact_count <json name="factCount"> : int;
+}
+
+type store = [
+  | WorkspaceMemoryContextStoreMissing <json name="WorkspaceMemoryContextStoreMissing"> of store_missing
+  | WorkspaceMemoryContextStoreUnavailable <json name="WorkspaceMemoryContextStoreUnavailable"> of store_unavailable
+  | WorkspaceMemoryContextStoreAvailable <json name="WorkspaceMemoryContextStoreAvailable"> of store_available
+] <ocaml repr="classic">
+
+type keeper = {
+  keeper_id <json name="keeperId"> : string;
+  ordinary : store;
+  source_bound <json name="sourceBound"> : store;
+}
+
+type discovered = {
+  keepers : keeper list;
+}
+
+type discovery_failed = {
+  detail : string;
+}
+
+type discovery = [
+  | WorkspaceMemoryContextDiscovered <json name="WorkspaceMemoryContextDiscovered"> of discovered
+  | WorkspaceMemoryContextDiscoveryFailed <json name="WorkspaceMemoryContextDiscoveryFailed"> of discovery_failed
+] <ocaml repr="classic">
+
+type workspace_memory_context = {
+  generated_at <json name="generatedAt"> : float;
+  discovery : discovery;
+}
+
+type query_root = {
+  workspace_memory_context <json name="workspaceMemoryContext"> : workspace_memory_context;
+}

@@ -4,7 +4,8 @@
  * - Schema-driven Keeper editor (`/api/v1/config/schema?target=keeper::k`, V2Envelope)
  * - `POST /api/v1/config/patch` `dry_run: true` unified diff preview + CAS `expected_sha256` apply
  *   + plain reload notice after a patch (`reloadScopeNotice`) + `409 conflict_cas` handling
- *   A field shows where its value came from only when the person acts on it.
+ *   A field shows where its value came from only when the person acts on it,
+ *   and says so when a change to it waits for a server restart.
  * - Secrets (`POST /api/v1/keepers/:k/secrets`) & OAuth Identity Providers (`/api/v1/keepers/oauth/attached-tools`)
  */
 
@@ -31,6 +32,7 @@ import {
   type ConfigFieldSpec,
   type ConfigPatchChange,
   type ConfigPatchResult,
+  type ConfigReloadScope,
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { currentRoute } from '../../routes/router'
@@ -111,6 +113,18 @@ function fieldSourceNote(raw: string): string | null {
     case 'default':
     case 'global':
     case 'project':
+      return null
+  }
+}
+
+// Whether a change takes effect by itself is part of deciding to make it, so a
+// field that waits for a restart says so before preview. The other scopes
+// apply on their own and stay silent.
+function fieldReloadNotice(scope: ConfigReloadScope): ReturnType<typeof reloadScopeNotice> | null {
+  switch (scope) {
+    case 'restart_required': return reloadScopeNotice(scope)
+    case 'hot_reload':
+    case 'next_turn':
       return null
   }
 }
@@ -572,12 +586,16 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 const currentText = drafts[field.full_key] ?? serializeConfigValue(field.current_value)
                 const capBadge = !field.writable ? derivedCapabilityBadge(field.full_key, field.current_value) : null
                 const sourceNote = fieldSourceNote(field.provenance)
+                const reloadNotice = fieldReloadNotice(field.reload_scope)
                 return html`
                   <div key=${field.full_key} className="kp-field-row">
                     <div>
                       <div className="kp-roster-name">${field.label ?? field.full_key}</div>
                       ${field.description && html`<${MarkdownContent} class="kp-roster-sub" text=${field.description} />`}
                       ${sourceNote && html`<div className="kp-roster-sub">${sourceNote}</div>`}
+                      ${reloadNotice && html`
+                        <div><span className="kp-pill" data-tone=${reloadNotice.tone} title=${reloadNotice.detail}>${reloadNotice.label}</span></div>
+                      `}
                     </div>
                     ${!field.writable
                       ? capBadge

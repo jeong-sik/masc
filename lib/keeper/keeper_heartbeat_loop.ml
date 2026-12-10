@@ -2155,7 +2155,7 @@ let run_heartbeat_loop
             Keeper_keepalive_signal.post_turn_complete_heartbeat ~turn_running;
             r)
         in
-        let turn_outcome =
+        let turn_outcome, stall_retry_pending =
           let count, after_failure =
             settle_stall_retry
               ~now:(Time_compat.now ())
@@ -2167,21 +2167,24 @@ let run_heartbeat_loop
               turn_outcome.after_failure
           in
           stalled_turns := count;
-          (match turn_outcome.after_failure, after_failure with
-           | Some (Turn_stalled { runtime_id }), Some (Wait_for_path_release { release_at; _ }) ->
-             Log.Keeper.info
-               ~keeper_name:m.name
-               "%s: %s stalled; the pending input runs again from its start in %.0fs \
-                (stalled turn %d in a row)"
-               m.name
-               runtime_id
-               (Float.max 0.0 (release_at -. Time_compat.now ()))
-               count
-           | ( ( Some (Turn_stalled _ | Continue_on_deferred_lane _ | Wait_for_path_release _)
-               | None )
-             , ( Some (Turn_stalled _ | Continue_on_deferred_lane _ | Wait_for_path_release _)
-               | None ) ) -> ());
-          { turn_outcome with after_failure }
+          let stall_retry_pending =
+            match turn_outcome.after_failure, after_failure with
+            | Some (Turn_stalled { runtime_id }), Some (Wait_for_path_release { release_at; _ }) ->
+              Log.Keeper.info
+                ~keeper_name:m.name
+                "%s: %s stalled; the pending input runs again from its start in %.0fs \
+                 (stalled turn %d in a row)"
+                m.name
+                runtime_id
+                (Float.max 0.0 (release_at -. Time_compat.now ()))
+                count;
+              true
+            | ( ( Some (Turn_stalled _ | Continue_on_deferred_lane _ | Wait_for_path_release _)
+                | None )
+              , ( Some (Turn_stalled _ | Continue_on_deferred_lane _ | Wait_for_path_release _)
+                | None ) ) -> false
+          in
+          { turn_outcome with after_failure }, stall_retry_pending
         in
         let meta_after_proactive = turn_outcome.meta in
         (match decide_keepalive_cycle_action turn_outcome.cycle_status with
@@ -2283,9 +2286,12 @@ let run_heartbeat_loop
         (* A rolled-over turn did not finish the work its wake was for. The
            boundary stays as it was, so the turn that takes the work up at once
            runs under the same wake. *)
-        (match turn_outcome.rollover with
-         | Turn_was_rolled_over -> ()
-         | No_rollover ->
+        (* The same holds for a stalled turn that runs again: a periodic turn
+           with an empty queue finds nothing to run once its boundary is
+           consumed, so the retry would end in a cycle without a turn. *)
+        (match turn_outcome.rollover, stall_retry_pending with
+         | Turn_was_rolled_over, (true | false) | No_rollover, true -> ()
+         | No_rollover, false ->
            adaptive_idle :=
              adaptive_idle_after_cycle
                ~wake:turn_outcome.wake
@@ -2302,7 +2308,8 @@ let run_heartbeat_loop
               the next cycle takes it without waiting"
              m.name
              next_runtime_id
-         | Some (Wait_for_path_release { release_at; waiting_on; basis = _ }) ->
+         | Some (Wait_for_path_release { release_at; waiting_on; basis = _ })
+           when not stall_retry_pending ->
            Log.Keeper.warn
              ~keeper_name:m.name
              "%s: the next dispatch waits %.0fs for %s to be released at %.0f; \
@@ -2311,6 +2318,7 @@ let run_heartbeat_loop
              (Float.max 0.0 (release_at -. Time_compat.now ()))
              waiting_on
              release_at
+         | Some (Wait_for_path_release _) -> ()
          | Some (Turn_stalled { runtime_id }) ->
            Log.Keeper.warn
              ~keeper_name:m.name

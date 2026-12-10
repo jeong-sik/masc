@@ -315,7 +315,8 @@ let all =
       ~effective:
         (Reader
            (fun () ->
-              display_float (Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ())))
+              display_file_float
+                (Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ())))
       ~env_name:Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec_env
       ~toml_key:Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec_toml_key
       ~value_kind:Float

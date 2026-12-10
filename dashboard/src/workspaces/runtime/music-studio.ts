@@ -224,7 +224,7 @@ export function MusicStudio({ installationId }: { installationId: string }) {
         ? 'Music Studio companion을 설치한 뒤 Lanes → Add-ons에서 Music Studio Lane을 연결하세요.'
         : available === 'inactive'
           ? `Music Studio 동반 프로그램(${latestCapability?.state === 'inactive' ? latestCapability.revision.slice(0, 12) : '설치됨'})은 준비되었으나 일치하는 Music Studio Lane이 실행 중이지 않습니다. Lanes → Add-ons에서 연결 상태와 리비전을 확인하세요.`
-        : 'Music 애드온을 확인할 수 없습니다.'}
+        : 'Music Add-on 을 확인할 수 없습니다.'}
       ${available === 'inactive' && html`
         <button type="button" className="btn-ghost btn-compact" onClick=${() => navigate(entityPath(ROUTE.lanesAddons, installationId))}>
           Add-on 설치 보기

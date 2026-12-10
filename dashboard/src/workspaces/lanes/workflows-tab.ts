@@ -456,12 +456,12 @@ function describeModuleOnlyCard(modules: readonly RackModule[]): string {
   if (openAsks > 0) parts.push(`운영자 응답 대기 질문 ${openAsks}건`)
   if (parts.length > 0) return `${parts.join(' · ')} · 구독 연결된 Keeper 없음`
   if (modules.every((m) => !m.live && !m.workerHidden)) {
-    return '중지된 Add-on 모듈 · 구독 연결된 Keeper 없음'
+    return '중지된 Add-on · 구독 연결된 Keeper 없음'
   }
   if (privateOwners.size === 1) {
-    return `${[...privateOwners][0]!} 전용 Add-on 모듈 · 미등록 또는 비활성`
+    return `${[...privateOwners][0]!} 전용 Add-on · 미등록 또는 비활성`
   }
-  return '독립 Add-on 관측 모듈 · 구독 연결된 Keeper 없음'
+  return '독립 관측 Add-on · 구독 연결된 Keeper 없음'
 }
 
 function extractGoalsFromPlanning(planning: WorkflowsTabQueryData['planning']): {
@@ -660,7 +660,7 @@ function scheduleTitle(row: ScheduleRow): string {
     return row.definition.title?.trim() || `${row.definition.keeper} 깨우기`
   }
   if (row.definition?.kind === 'lane') {
-    return `Lane 실행 · ${row.definition.installation}`
+    return `Add-on 실행 · ${row.definition.installation}`
   }
   return row.summary ?? row.scheduleId
 }
@@ -2269,7 +2269,7 @@ function WorkflowsTabBoard(
   const inspectModule = (mod: RackModule) => {
     props.onInspect({
       title: mod.title,
-      subtitle: mod.runId ? `Add-on · 묶음 ${mod.runId}` : 'Add-on 모듈',
+      subtitle: mod.runId ? `Add-on · 묶음 ${mod.runId}` : 'Add-on',
       kind: 'lane-addon',
       data: { id: mod.id, installationId: mod.installationId, runId: mod.runId, lamp: mod.lamp, openAsks: mod.openAsks },
     })
@@ -2434,7 +2434,7 @@ function WorkflowsTabBoard(
     }
 
     return html`
-      <div className="ln-module-bar" aria-label="Add-on 모듈 파이프라인">
+      <div className="ln-module-bar" aria-label="Add-on 파이프라인">
         <span className="ln-module-bar-label">Add-on 체인</span>
         <div className="ln-module-chain">
           ${card.laneSchedules.map((row) => {
@@ -3111,8 +3111,8 @@ function WorkflowsTabBoard(
           </dd>
         </div>
         <div className="ln-spec-cell">
-          <dt>모듈 · 예약</dt>
-          <dd className="tnum">플러그인 ${card.modules.length} · 예약 ${card.schedules.length}</dd>
+          <dt>Add-on · 예약</dt>
+          <dd className="tnum">Add-on ${card.modules.length} · 예약 ${card.schedules.length}</dd>
         </div>
         <div className="ln-spec-cell">
           <dt>상태</dt>
@@ -3379,7 +3379,7 @@ function WorkflowsTabBoard(
           <div className="ln-card-actions">
             ${isAdmin && card.modules.length === 0 && html`
               <button type="button" className="btn-ghost ln-wake-btn" onClick=${() => props.onNavigate(ROUTE.lanesAddons)}>
-                + 모듈 연결
+                + Add-on 연결
               </button>
             `}
             ${canWrite && html`
@@ -3417,7 +3417,7 @@ function WorkflowsTabBoard(
     const cadenceLabel = primarySchedule !== null
       ? scheduleRepeatText(primarySchedule)
       : card.modules.length > 0
-        ? `플러그인 ${card.modules.length}`
+        ? `Add-on ${card.modules.length}`
         : movedByCable
           ? null
           : '자율'
@@ -3477,7 +3477,7 @@ function WorkflowsTabBoard(
               </span>
             `)}
             ${card.keepers.length === 0 && card.modules.length > 0 && html`
-              <span className="ln-slim-muted">독립 모듈 ${card.modules.length}개</span>
+              <span className="ln-slim-muted">독립 Add-on ${card.modules.length}개</span>
             `}
           </div>
           <div className="ln-slim-cell ln-slim-cell--status">
@@ -3657,7 +3657,7 @@ function WorkflowsTabBoard(
               className="btn-ghost ln-wake-btn"
               onClick=${() => props.onNavigate(ROUTE.lanesAddons)}
             >
-              모듈 랙 관리 →
+              Add-on 랙 관리 →
             </button>
           </header>
           ${snapshot.addonServices.length > 0 && html`
@@ -3807,7 +3807,7 @@ function WorkflowsTabBoard(
             ${snapshot.summary.hiddenAddonCount > 0 && html`
               <span
                 className="ln-pill"
-                title="선언되지 않고 종료된 과거 Add-on 인스턴스는 흐름 보드에서 자동 숨김됩니다. 모듈 랙에서 확인할 수 있습니다."
+                title="선언되지 않고 종료된 과거 Add-on 인스턴스는 흐름 보드에서 자동 숨김됩니다. Add-on 랙에서 확인할 수 있습니다."
               >
                 종료 Add-on ${snapshot.summary.hiddenAddonCount}건 숨김
               </span>
@@ -3865,7 +3865,7 @@ function WorkflowsTabBoard(
                           : '현재 검색 조건에 맞는 작업 흐름이나 미접속 세션 · 옛 Keeper 보유 Task가 없습니다.'
                         : snapshot.disconnectedSessions.length > 0
                           ? `연결된 활성 작업 흐름은 없으며, 아래 미접속 세션 · 옛 Keeper 보유 Task ${snapshot.disconnectedSessions.length}세션(${snapshot.summary.disconnectedSessionTaskCount}건)이 유지되고 있습니다.`
-                          : '아직 연결된 작업 흐름이 없습니다. Keeper를 배치하거나 Schedule·Add-on 모듈을 연결해 시작하세요.'}
+                          : '아직 연결된 작업 흐름이 없습니다. Keeper를 배치하거나 Schedule·Add-on 을 연결해 시작하세요.'}
                 </p>
                 <div className="ap-placeholder-actions">
                   ${searchQuery.trim() !== '' && html`
@@ -3889,7 +3889,7 @@ function WorkflowsTabBoard(
                   ${snapshot.summary.hiddenAddonCount > 0 && html`
                     <span
                       className="ln-pill"
-                      title="선언되지 않고 종료된 과거 Add-on 인스턴스는 흐름 보드에서 자동 숨김됩니다. 모듈 랙에서 확인할 수 있습니다."
+                      title="선언되지 않고 종료된 과거 Add-on 인스턴스는 흐름 보드에서 자동 숨김됩니다. Add-on 랙에서 확인할 수 있습니다."
                     >
                       종료 Add-on ${snapshot.summary.hiddenAddonCount}건 숨김
                     </span>

@@ -159,7 +159,7 @@ const CATEGORY_TABS: readonly { readonly id: PatchbayCategoryFilter; readonly la
   { id: 'all', label: '전체' },
   { id: 'goals', label: '목표' },
   { id: 'tools', label: '도구' },
-  { id: 'plugins', label: '플러그인' },
+  { id: 'plugins', label: 'Add-on' },
   { id: 'groups', label: '그룹' },
 ]
 
@@ -183,7 +183,7 @@ const FILTER_KIND_OPTIONS: readonly { readonly kind: Exclude<ParsedFilterKind, '
   { kind: 'has_ref_goal', label: '목표 첨부됨' },
   { kind: 'has_ref_artifact', label: '산출물 첨부됨' },
   { kind: 'has_ref_verification', label: '검증 첨부됨' },
-  { kind: 'has_ref_addon_output', label: '플러그인 출력' },
+  { kind: 'has_ref_addon_output', label: 'Add-on 출력' },
   { kind: 'tool', label: '특정 도구' },
   { kind: 'goal', label: '특정 목표' },
 ]
@@ -325,7 +325,7 @@ export function insertFromHookDraft(
   const addon = draft.addon.trim() ? draft.addon.trim() : null
   const gate = draft.gate && draft.gate.trim() ? draft.gate.trim() : null
   if (addon === null && gate === null) {
-    return { ok: false, message: '중간 훅은 플러그인 도구 또는 통과 조건 중 하나 이상을 지정해야 합니다' }
+    return { ok: false, message: '중간 훅은 Add-on 도구 또는 통과 조건 중 하나 이상을 지정해야 합니다' }
   }
   return {
     ok: true,
@@ -2993,7 +2993,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
     const bodyEl = html`
       <div className="pb-strip-body" data-pb-zone=${shelf === 'top' ? 'top-control' : 'bot-voice'}>
         <div className="pb-strip-kicker-row">
-          <span className="pb-kicker">${isBidirectional ? '플러그인 · 양방향' : '플러그인'}</span>
+          <span className="pb-kicker">${isBidirectional ? 'Add-on · 양방향' : 'Add-on'}</span>
           ${(hiddenCount > 0 || isExpanded) && html`
             <button
               type="button"
@@ -3875,14 +3875,14 @@ export function PatchbayRack(props: PatchbayRackProps) {
           <select
             className="pb-dsl-select"
             data-testid="pb-hook-addon"
-            aria-label="플러그인 도구"
+            aria-label="Add-on 도구"
             value=${hookDraft.addon}
             onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
               const addon = e.currentTarget.value
               setHookDraft((p) => ({ ...p, addon }))
             }}
           >
-            <option value="">플러그인 없음</option>
+            <option value="">Add-on 없음</option>
             ${addonHandlerOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
           </select>
           ${renderGateBuilder(
@@ -3960,13 +3960,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
             `}
             <select
               className="pb-dsl-select"
-              aria-label="훅 플러그인"
+              aria-label="훅 Add-on"
               disabled
               value=${selectedInsert.addon ?? ''}
               onChange=${(e: SyntheticEvent<HTMLSelectElement>) =>
                 updateSelectedInsert({ addon: e.currentTarget.value || null })}
             >
-              <option value="">플러그인 없음</option>
+              <option value="">Add-on 없음</option>
               ${addonHandlerOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
             </select>
             ${renderGateBuilder(
@@ -5371,7 +5371,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
           ${(showDomain || (showPlugins && topAddons.length > 0) || showTools) && html`
             <div className="pb-zone pb-zone--top pb-zone--sources" data-testid="pb-zone-sources">
               <div className="pb-zone-head">
-                <span>신호원 · 플러그인 구획</span>
+                <span>신호원 · Add-on 구획</span>
               </div>
               <div className="pb-zone-cards">
                 ${showDomain && renderDomainStrip()}

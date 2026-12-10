@@ -938,7 +938,7 @@ export function rejectReasonCode(reason: JackRejectReason): string {
     case 'combinational_cycle':
       return '즉시 순환 금지'
     case 'turnless_addon_cycle':
-      return '플러그인 즉시 순환 금지'
+      return 'Add-on 즉시 순환 금지'
     case 'conflicting_tool_filter':
       return '도구 필터 불일치'
     case 'incompatible_payload_ref':
@@ -1432,7 +1432,7 @@ export function humanFilterLabel(filter: string): string {
     case 'has_ref:artifact':
       return '산출물 포함'
     case 'has_ref:addon_output':
-      return '플러그인 출력 포함'
+      return 'Add-on 출력 포함'
     case 'has_ref:board_post':
       return '보드 글 포함'
     case 'has_ref:turn_receipt':

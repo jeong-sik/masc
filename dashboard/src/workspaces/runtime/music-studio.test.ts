@@ -81,6 +81,6 @@ describe('Music Studio companion revision (#57537)', () => {
 
   it('refuses a revision state it cannot read rather than filling one in', async () => {
     expect(await show(installed(other, { state: 'differs', expected: built }))).toBeNull()
-    expect(container.textContent).toContain('Music 애드온을 확인할 수 없습니다.')
+    expect(container.textContent).toContain('Music Add-on 을 확인할 수 없습니다.')
   })
 })

@@ -33,7 +33,7 @@ export interface PatchbayPresetCategoryMeta {
 
 export const PATCHBAY_PRESET_CATEGORIES: readonly PatchbayPresetCategoryMeta[] = [
   { id: 'starter', label: '입문 · 1~2선 기본 흐름' },
-  { id: 'tools_addons', label: '도구 감지 · 플러그인 패치' },
+  { id: 'tools_addons', label: '도구 감지 · Add-on 패치' },
   { id: 'operations', label: '운영 · 합류 보고 · 보드 순찰' },
   // A category named after a kind uses that kind's one name.
   { id: 'pipeline', label: `${LANE_ARCHETYPE_META.pipeline.label} (심화 8선)` },
@@ -338,9 +338,9 @@ const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
   id: 'preset-addon-bidirectional',
   code: '05',
   category: 'tools_addons',
-  shortLabel: '플러그인 · 양방향 관측',
-  name: '플러그인 · 이상 감지 → 판정 → 재관측',
-  summary: '플러그인 이상 신호로 분석 그룹을 깨우고, 판정 분기에 따라 플러그인 관측을 새로고침하거나 재점검합니다.',
+  shortLabel: 'Add-on · 양방향 관측',
+  name: 'Add-on · 이상 감지 → 판정 → 재관측',
+  summary: 'Add-on 이상 신호로 분석 그룹을 깨우고, 판정 분기에 따라 Add-on 관측을 새로고침하거나 재점검합니다.',
   archetype: 'watch',
   cover: 'data-prism',
   groups: [
@@ -354,7 +354,7 @@ const ADDON_BIDIRECTIONAL_PRESET: PatchbayPreset = {
   ],
   patch: buildPatch({
     id: 'preset-addon-bidirectional',
-    name: '플러그인 · 이상 감지 → 판정 → 재관측',
+    name: 'Add-on · 이상 감지 → 판정 → 재관측',
     description: 'Addon out -> triage-analysts -> SWITCH -> addon in.refresh / recheck owner',
     archetype: 'watch',
     cover: 'data-prism',

@@ -387,7 +387,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       if (res.error.status === 503) {
         setBrowserState({
           kind: 'unattached_503',
-          reason: res.error.message || '브라우저 레인 애드온이 아직 연결되지 않았습니다.',
+          reason: res.error.message || '브라우저 레인 Add-on 이 아직 연결되지 않았습니다.',
         })
       } else {
         setBrowserState({ kind: 'failed', message: res.error.message })
@@ -628,7 +628,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     // The catalog already asked the engine about this image and got a reason:
     // Attach would only send the request to be refused for that same reason.
     if (target.execution.imageIssue !== null) {
-      setBanner({ kind: 'err', text: `애드온 Attach 불가: 이미지를 확인할 수 없음 · ${target.execution.imageIssue}` })
+      setBanner({ kind: 'err', text: `Add-on Attach 불가: 이미지를 확인할 수 없음 · ${target.execution.imageIssue}` })
       return
     }
     const manifestPath = target.manifest_path
@@ -645,7 +645,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
-      setBanner({ kind: 'err', text: `애드온 Attach 실패: ${res.error.message}` })
+      setBanner({ kind: 'err', text: `Add-on Attach 실패: ${res.error.message}` })
       return
     }
     setBanner(null)
@@ -656,7 +656,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       setCreatedSelectSourcePath(null)
       setAttachedSelectId(newInstanceId)
     }
-    pushShellToast(`애드온 연결됨 (${manifestPath}).`, 'success')
+    pushShellToast(`Add-on 연결됨 (${manifestPath}).`, 'success')
     setPreview((current) => current === target ? null : current)
     void loadAddons('manual')
     void loadBrowserLane()
@@ -766,11 +766,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
-      setBanner({ kind: 'err', text: `애드온 질문 응답 실패: ${res.error.message}` })
+      setBanner({ kind: 'err', text: `Add-on 질문 응답 실패: ${res.error.message}` })
       return
     }
     setBanner(null)
-    pushShellToast(`애드온 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
+    pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
     void loadAddons('manual')
   }
 
@@ -1039,7 +1039,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
 
       ${addonsObs.kind === 'failed'
-        ? html`<div className="ap-error" role="alert">Lane-Addons 조회 실패: ${addonsObs.error.message}</div>`
+        ? html`<div className="ap-error" role="alert">Add-on 조회 실패: ${addonsObs.error.message}</div>`
         : !showPast
           ? rack === null
             ? html`<div className="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '선언된 Add-on 이 없습니다.'}</div>`
@@ -1060,7 +1060,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               items=${past}
               estimateSize=${64}
               height=${Math.min(520, Math.max(120, past.length * 68))}
-              ariaLabel="Lane-Addon 인스턴스 목록"
+              ariaLabel="Add-on 인스턴스 목록"
               renderItem=${(inst: LaneAddonInstanceRow) => {
                 const isSel = selectedInstance?.instance_id === inst.instance_id
                 return html`
@@ -1436,7 +1436,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   `
                 : html`
                     <div className="dtable-absent" data-testid="addon-attach-admin-locked" role="status">
-                      애드온 Attach/Detach는 관리자 전용입니다.
+                      Add-on Attach/Detach는 관리자 전용입니다.
                     </div>
                   `}
             </div>
@@ -1545,13 +1545,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
 
       ${asksObs.kind === 'failed' && html`
-        <div className="ap-error" role="alert">Lane-Addon 질문 조회 실패: ${asksObs.error.message}</div>
+        <div className="ap-error" role="alert">Add-on 질문 조회 실패: ${asksObs.error.message}</div>
       `}
 
       ${asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
         <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
           <div className="wka-h">
-            <h3>열린 Lane-Addon 질문 (${scopedAsks.visible.length})</h3>
+            <h3>열린 Add-on 질문 (${scopedAsks.visible.length})</h3>
           </div>
           ${scopedAsks.visible.map((ask, askIndex) => html`
             <div key=${ask.ask_id} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
@@ -1594,7 +1594,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   `
                 : html`
                     <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">
-                      애드온 질문 응답 제출은 관리자 전용입니다.
+                      Add-on 질문 응답 제출은 관리자 전용입니다.
                     </div>
                   `}
             </div>
@@ -1609,7 +1609,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
         <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
-          다른 모듈에 열린 Lane-Addon 질문 ${scopedAsks.otherCount}건이 있어요.
+          다른 모듈에 열린 Add-on 질문 ${scopedAsks.otherCount}건이 있어요.
         </div>
       `}
 
@@ -1658,7 +1658,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${browserState.reason}
             </div>
             <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-              <button type="button" className="btn-ghost" onClick=${() => void loadCatalog()}>왼쪽 카탈로그에서 애드온 Attach</button>
+              <button type="button" className="btn-ghost" onClick=${() => void loadCatalog()}>왼쪽 카탈로그에서 Add-on Attach</button>
               <${RefreshButton} label="다시 확인" onRefresh=${() => loadBrowserLane()} />
             </div>
           </div>
@@ -1755,7 +1755,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${!canUseAddons
         ? html`
             <div className="wka-card" data-testid="addons-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-              Lane-Addons 및 Browser Lane 제어는 워크스페이스 접근 권한이 있는 구성원(Admin/Worker) 세션에서만 사용할 수 있습니다.
+              Add-on 및 Browser Lane 제어는 워크스페이스 접근 권한이 있는 구성원(Admin/Worker) 세션에서만 사용할 수 있습니다.
             </div>
           `
         : html`

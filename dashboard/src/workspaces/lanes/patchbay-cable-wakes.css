@@ -17,8 +17,9 @@
   color: var(--pb-muted);
 }
 
+/* As wide as a name, a status and a time need, so they read as one line however wide the strip is. */
 .pb-cable-wakes-list {
-  flex: 1 1 320px;
+  flex: 0 1 520px;
   min-width: 0;
   margin: 0;
   padding: 0;

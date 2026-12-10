@@ -8,7 +8,9 @@
 
     A cable whose wake the engine merged into another cable's wake for the
     same Keeper and event has no schedule of its own, and a [carry] cable
-    writes a receipt instead of a schedule. Neither shows a wake here.
+    writes a receipt instead of a schedule. Neither shows a wake here. The
+    ledger drops a finished schedule after [schedule.terminal_retention_days],
+    so a wake older than that is gone from here too.
 
     @stability Evolving *)
 
@@ -24,7 +26,7 @@ type wake =
 type wakes =
   { newest : wake list
       (** At most the [limit] asked for, newest [requested_at] first. *)
-  ; total : int  (** Every wake the ledger holds for the cable. *)
+  ; total : int  (** Every wake the ledger still holds for the cable. *)
   }
 
 type outcome =

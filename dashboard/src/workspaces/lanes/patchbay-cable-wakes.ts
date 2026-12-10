@@ -4,7 +4,8 @@
  * The server reads them from the schedule ledger by the patch and the cable (`Query.patchbayCableWakes`).
  * The ledger is the record, so the list shows what the server keeps and nothing is stored for it.
  * A carry cable makes no wake, and a pass merged into another cable's wake of the same Keeper is kept
- * under that other cable, so neither shows here.
+ * under that other cable, so neither shows here. The ledger also drops a finished wake after its retention
+ * window, so the list says what is left, not everything the cable ever did.
  * The list is read when the reader opens it and on 다시 읽기. It does not refresh by itself.
  */
 
@@ -16,7 +17,7 @@ import { html } from '../../lib/html'
 import { err, ok, type Result } from '../../lib/result'
 import { scheduleStatus } from '../work/schedule-observation'
 import type { ScheduleStatus } from '../work/schedule-status'
-import { formatRelativeTimeKo, type PatchbayWakeMode } from './patchbay-model'
+import { formatRelativeTimeKo, parseInJack, type PatchbayCable, type PatchbayWakeMode } from './patchbay-model'
 import './patchbay-cable-wakes.css'
 
 export const patchbayCableWakesQuery = graphql`
@@ -42,6 +43,26 @@ export const patchbayCableWakesQuery = graphql`
 
 /** How many of a cable's wakes the strip lists. */
 export const CABLE_WAKES_SHOWN = 10
+
+/** Whether the cable ends where the engine wakes a Keeper: a Keeper's inbox or a group's port.
+ *  A cable into a utility or an Add-on never asks for a wake, so it has no log. */
+export function cableCanWakeKeeper(cable: Pick<PatchbayCable, 'toJack'>): boolean {
+  const target = parseInJack(cable.toJack)
+  if (target === null) return false
+  switch (target.port.kind) {
+    case 'keeper_inbox':
+    case 'group_dispatch_one':
+    case 'group_route_owner':
+    case 'group_broadcast':
+    case 'group_quorum':
+      return true
+    case 'utility_slot':
+    case 'utility_trigger':
+    case 'addon_refresh':
+    case 'addon_act':
+      return false
+  }
+}
 
 export interface CableWake {
   readonly scheduleId: string
@@ -117,7 +138,7 @@ export const CABLE_WAKES_TEXT = {
   region: '이 케이블이 깨운 기록',
   reading: '깨운 기록을 읽는 중…',
   reread: '다시 읽기',
-  none: '이 케이블이 아직 Keeper 를 깨우지 않았어요.',
+  none: '이 케이블이 Keeper 를 깨운 기록이 남아 있지 않아요.',
   carry: '다음 턴에 동봉하는 케이블은 Keeper 를 깨우지 않아서 기록이 남지 않아요.',
   unnamedKeeper: '이름 없는 Keeper',
 } as const
@@ -127,7 +148,7 @@ export function cableWakesFailedText(reason: string): string {
 }
 
 export function cableWakesCountText(shown: number, total: number): string {
-  return `최근 ${shown}건 · 전체 ${total}건`
+  return `최근 ${shown}건 · 남아 있는 ${total}건`
 }
 
 function wakeTitle(wake: CableWake): string {
@@ -144,13 +165,15 @@ type LogState =
 export interface CableWakeLogProps {
   readonly patchId: string
   readonly cableId: string
+  /** The saved cable's wake mode: the log is the saved cable's, whatever the draft says now. */
   readonly wake: PatchbayWakeMode
   readonly read: ReadCableWakes
   readonly nowSec: number
 }
 
 /** The strip's 깨운 기록 button and, while open, the list under the strip's controls.
- *  Mount it with a key of the patch and the cable, so another cable starts closed. */
+ *  Mount it only for a saved cable that can wake a Keeper (`cableCanWakeKeeper`), with a key of the
+ *  patch and the cable, so another cable starts closed. */
 export function CableWakeLog(props: CableWakeLogProps) {
   const [state, setState] = useState<LogState>({ kind: 'closed' })
   const pending = useRef<AbortController | null>(null)

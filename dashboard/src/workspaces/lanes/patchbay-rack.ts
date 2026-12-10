@@ -25,7 +25,7 @@ import {
 } from 'react'
 import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
 import type { GoalItem } from '../work/types'
-import { CableWakeLog } from './patchbay-cable-wakes'
+import { CableWakeLog, cableCanWakeKeeper } from './patchbay-cable-wakes'
 import {
   AI_COVER_EXHAUSTED_NOTE,
   isAiCoverQuotaExhausted,
@@ -2580,6 +2580,10 @@ export function PatchbayRack(props: PatchbayRackProps) {
   const selectedCable = selectedCableId !== null
     ? cables.find((c) => c.id === selectedCableId) ?? null
     : null
+  // The picked cable as the saved patch has it: its wake log is read by the saved cable, not the draft's.
+  const savedSelectedCable = selectedCableId !== null
+    ? savedShownCables.find((c) => c.id === selectedCableId)
+    : undefined
   const hoveredCable = hoveredCableId !== null
     ? cables.find((c) => c.id === hoveredCableId) ?? null
     : null
@@ -4240,12 +4244,13 @@ export function PatchbayRack(props: PatchbayRackProps) {
           >
             작성자 본인 제외
           </button>
-          ${savedPatchId !== null && transport.cableWakes !== undefined && html`
+          ${savedPatchId !== null && savedSelectedCable !== undefined && cableCanWakeKeeper(savedSelectedCable)
+            && transport.cableWakes !== undefined && html`
             <${CableWakeLog}
-              key=${`${savedPatchId}/${selectedCable.id}`}
+              key=${`${savedPatchId}/${savedSelectedCable.id}`}
               patchId=${savedPatchId}
-              cableId=${selectedCable.id}
-              wake=${selectedCable.wake}
+              cableId=${savedSelectedCable.id}
+              wake=${savedSelectedCable.wake}
               read=${transport.cableWakes}
               nowSec=${nowSec}
             />

@@ -3380,20 +3380,6 @@ let non_blank_opt = function
   | None -> None
   | Some text -> if String.equal (String.trim text) "" then None else Some text
 
-let map_result f items =
-  List.fold_left
-    (fun acc item ->
-      let* decoded = acc in
-      let* value = f item in
-      Ok (value :: decoded))
-    (Ok []) items
-  |> Result.map List.rev
-
-let required_text ~what text =
-  if String.equal (String.trim text) "" then
-    Error (Printf.sprintf "%s must not be blank" what)
-  else Ok text
-
 let nonnegative_float ~what f =
   if Float.is_finite f && f >= 0.0 then Ok f
   else Error (Printf.sprintf "%s must be a finite number, not negative" what)

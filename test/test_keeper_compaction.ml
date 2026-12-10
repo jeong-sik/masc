@@ -651,13 +651,18 @@ let test_transcript_evidence_survives_restart () =
         | O.Tool_requested _ | Tool_result_recorded _ | Assistant_said _ -> None)
       entries
   in
-  check bool "20 failed occurrences, later success and uncertain writer retain their own tool"
+  check bool "20 failed occurrences and an uncertain writer keep their own tool; the success leaves no line"
     true
     (results
      = List.init 20 (fun i -> Some ("schedule-" ^ string_of_int i), failed)
-       @ [ Some "read", Tool_succeeded; Some "write", writer_exited ]);
-  check bool "unanswered request remains a request" true
-    (List.mem (O.Tool_requested { call_id = "reused"; name = "pending" }) entries);
+       @ [ Some "write", writer_exited ]);
+  check bool "only the unanswered request remains a request" true
+    (List.filter_map
+       (function
+         | O.Tool_requested { name; call_id = _ } -> Some name
+         | Tool_result_recorded _ | Assistant_said _ -> None)
+       entries
+     = [ "pending" ]);
   check bool "assistant claim remains attributed prose" true
     (List.mem (O.Assistant_said statement) entries);
   let rendered a = (C.anchor_to_message a).content |> text_of_content in
@@ -667,30 +672,25 @@ let test_transcript_evidence_survives_restart () =
     (contains ~needle:"\nDecisions Made:" (rendered anchor));
   check bool "observations name their atoms in the rendered anchor" true
     (contains ~needle:"[atom:ev#1/" (rendered anchor));
-  let success_atom =
+  let write_atom =
     List.find_map
       (function
-        | O.Tool_result_recorded { name = Some "read"; _ }, name -> Some name
+        | O.Tool_result_recorded { name = Some "write"; _ }, name -> Some name
         | (O.Tool_requested _ | Tool_result_recorded _ | Assistant_said _), _ -> None)
       anchor.observations
     |> Option.get
   in
   let receipt_is_archived () =
-    match
-      List.find_opt
-        (fun (_, name, _) -> A.equal_name name success_atom)
-        (archived_atoms ~keepers_dir ~keeper_id)
-    with
-    | Some (_, _, raw) ->
-      check string "the request and its structured receipt are archived under the atom's name"
-        (encoded [ request "read"; result Tool_succeeded "execution receipt" ])
-        raw
-    | None -> fail "the receipt's atom is not archived"
+    check bool "a succeeded call's request and structured receipt stay in the archived turn" true
+      (List.exists
+         (fun (_, _, raw) ->
+            String.equal raw (encoded [ request "read"; result Tool_succeeded "execution receipt" ]))
+         (archived_atoms ~keepers_dir ~keeper_id))
   in
   receipt_is_archived ();
   let loud =
     { anchor with
-      observations = anchor.observations @ [ O.Assistant_said (String.make 8192 'a'), success_atom ]
+      observations = anchor.observations @ [ O.Assistant_said (String.make 8192 'a'), write_atom ]
     }
   in
   let bounded =
@@ -719,7 +719,7 @@ let test_transcript_evidence_survives_restart () =
   let follow_up =
     [ message ~metadata:(stamped "ev#2") User [ Text "follow up" ]
     ; request "follow-up"
-    ; result Tool_succeeded "new receipt"
+    ; result failed "new receipt"
     ]
   in
   let history = first_turn @ follow_up in
@@ -728,10 +728,7 @@ let test_transcript_evidence_survives_restart () =
   check bool "the next epoch adds only the new atoms' evidence" true
     (List.map fst next.observations
      = entries
-       @ [ O.Tool_requested { call_id = "reused"; name = "follow-up" }
-         ; O.Tool_result_recorded
-             { call_id = "reused"; name = Some "follow-up"; outcome = Tool_succeeded }
-         ]);
+       @ [ O.Tool_result_recorded { call_id = "reused"; name = Some "follow-up"; outcome = failed } ]);
   check int "every archived atom is archived once" (first_atoms + 2)
     (List.length (archived_atoms ~keepers_dir ~keeper_id));
   receipt_is_archived ();

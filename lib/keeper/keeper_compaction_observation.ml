@@ -37,9 +37,47 @@ let of_messages messages =
   in
   match P.of_messages messages with
   | Ok resolved ->
-    List.concat_map
-      (fun msg -> List.filter_map (of_block (P.original_message msg).role) (P.content msg))
-      (P.messages resolved)
+    (* An assistant ToolUse batch owns only the Tool result batch that
+       follows it, so a request is answered by a correlated result of the
+       same batch. That result names the tool, so the request leaves no line.
+       A succeeded result leaves none either: its receipt stays in the
+       archived turn. A failed result and a request with no result remain. *)
+    let batched =
+      List.rev
+        (snd
+           (List.fold_left
+              (fun (batch, acc) msg ->
+                 let batch =
+                   if (P.original_message msg).role = Assistant then batch + 1 else batch
+                 in
+                 batch, (batch, msg) :: acc)
+              (0, [])
+              (P.messages resolved)))
+    in
+    let observed (batch, msg) =
+      List.map
+        (fun item -> batch, of_block (P.original_message msg).role item)
+        (P.content msg)
+    in
+    let observations = List.concat_map observed batched in
+    let answered = Hashtbl.create 16 in
+    List.iter
+      (function
+        | batch, Some (Tool_result_recorded { call_id; name = Some _; outcome = _ }) ->
+          Hashtbl.replace answered (batch, call_id) ()
+        | _, Some (Tool_result_recorded { name = None; _ } | Tool_requested _ | Assistant_said _)
+        | _, None -> ())
+      observations;
+    List.filter_map
+      (function
+        | batch, Some (Tool_requested { call_id; _ }) when Hashtbl.mem answered (batch, call_id) ->
+          None
+        | _, Some (Tool_result_recorded { name = Some _; outcome = Tool_succeeded; _ }) -> None
+        | _, (Some (Tool_result_recorded { name = Some _; outcome = Tool_failed _; _ }) as kept)
+        | _, (Some (Tool_result_recorded { name = None; outcome = Tool_succeeded | Tool_failed _; _ }) as kept)
+        | _, (Some (Tool_requested _ | Assistant_said _) as kept) -> kept
+        | _, None -> None)
+      observations
   | Error _ ->
     (* Incomplete or ambiguous history can still prove which blocks arrived.
        The ID alone cannot attribute a result to a named handler. *)

@@ -571,7 +571,13 @@ let advance st n =
   (* Invalidate before mutating even if stepping raises after partial progress. *)
   st.pixels <- None;
   Msx.step st.m ~frames:n;
-  st.frame <- st.frame + n
+  st.frame <- st.frame + n;
+  (* DIAGNOSTIC (temporary): where the CPU is after each advance, to tell a
+     C-BIOS scan still in progress from one that gave up. *)
+  let regs = Msx.vdp_regs st.m in
+  Printf.eprintf
+    "[diag-adv] frame=%d pc=%04x r0=%02x r1=%02x r7=%02x\n%!"
+    st.frame (Msx.dump_pc st.m) regs.(0) regs.(1) regs.(7)
 ;;
 
 let step ~frames =
@@ -781,11 +787,13 @@ let step_frame ~frames =
 
 let capture () =
   with_machine (fun st ->
-    (* DIAGNOSTIC (temporary): VDP register state and the derived mode. *)
+    (* DIAGNOSTIC (temporary): VDP register state, derived mode, and where the
+       CPU actually is. A cart INIT entry of 0x4010 that never appears means
+       C-BIOS never called it. *)
     let regs = Msx.vdp_regs st.m in
     Printf.eprintf
-      "[diag-r1] pc=%04x r0=%02x r1=%02x r7=%02x mode=%s\n%!"
-      (Msx.dump_pc st.m) regs.(0) regs.(1) regs.(7)
+      "[diag-r1] frame=%d pc=%04x r0=%02x r1=%02x r7=%02x mode=%s\n%!"
+      st.frame (Msx.dump_pc st.m) regs.(0) regs.(1) regs.(7)
       (Msx.display_mode_to_string (Msx.display_mode st.m));
     Ok (observe st, frame_of st))
 ;;

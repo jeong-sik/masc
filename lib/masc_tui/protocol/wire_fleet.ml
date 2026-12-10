@@ -642,6 +642,16 @@ let keeper_health_of_string raw =
   | "booting" | "starting" -> Some Keeper_booting
   | _ -> None
 
+(* The Keeper row's one fault verdict ([attention.state]): whether a fault
+   waits on a person or clears on the Keeper's next attempt. *)
+type keeper_attention = Attention_clear | Attention_retrying | Attention_blocked
+
+let keeper_attention_of_string = function
+  | "clear" -> Some Attention_clear
+  | "retrying" -> Some Attention_retrying
+  | "blocked" -> Some Attention_blocked
+  | _ -> None
+
 let activation_mode_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
   | "manual" -> Some Activation_manual
@@ -1521,6 +1531,26 @@ let decode_keeper_summary ~observed_at json =
   let* name = required_nonblank_string json "name" in
   let* group = optional_nonblank_string json "group" in
   let* health = decode_enum ~field:"health" keeper_health_of_string json in
+  let* attention =
+    let* attention_obj = optional_object_field json "attention" in
+    match attention_obj with
+    | None -> Ok None
+    | Some obj ->
+        let* state = decode_enum ~field:"state" keeper_attention_of_string obj in
+        Ok (Some state)
+  in
+  (* A fault the Keeper's next attempt clears is its provider's, said where
+     the provider is shown, so the fleet reads such a Keeper as recovering
+     rather than failing. *)
+  let health =
+    match (health, attention) with
+    | Keeper_failing, Some Attention_retrying -> Keeper_recovering
+    | ( ( Keeper_healthy | Keeper_working | Keeper_idle | Keeper_degraded
+        | Keeper_recovering | Keeper_failing | Keeper_paused | Keeper_offline
+        | Keeper_booting ),
+        (Some (Attention_clear | Attention_retrying | Attention_blocked) | None) ) ->
+        health
+  in
   let* paused = required_bool_field json "paused" in
   let* keepalive_running = required_bool_field json "keepalive_running" in
   let* activation_mode =

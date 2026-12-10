@@ -70,7 +70,7 @@ type get_request =
     }
   | Get_wiki_page of { page : string }
   | Get_wiki_log of { limit : int }
-  | Get_wiki_search of { query : string; limit : int option }
+  | Get_wiki_search of { query : string; limit : int }
   | Get_wiki_lint
   | Get_artifacts of { generation : int }
   | Get_artifact_detail of { id : string; revision : int option }

@@ -60,15 +60,8 @@ let wiki_page_path ~page = "/api/v1/wiki/" ^ percent_encode page
 let wiki_log_path ~limit =
   Wiki_log_graphql_query.get_path ~limit:(max 1 limit)
 
-let wiki_search_path ~query ?limit () =
-  let params =
-    [ "q=" ^ percent_encode query ]
-    @
-    match limit with
-    | None -> []
-    | Some n -> [ Printf.sprintf "limit=%d" (max 1 n) ]
-  in
-  "/api/v1/wiki/search?" ^ String.concat "&" params
+let wiki_search_path ~query ~limit =
+  Wiki_search_graphql_query.get_path ~limit:(max 1 limit) ~query
 
 let wiki_lint_path = "/api/v1/wiki/lint"
 let published_artifacts_path = "/api/v1/published-artifacts"
@@ -1132,7 +1125,6 @@ type wiki_search_result = {
 
 type wiki_search_response = {
   query : string;
-  count : int;
   limit : int;
   results : wiki_search_result list;
 }
@@ -1554,54 +1546,85 @@ let decode_wiki_log json =
   let* entries = decode_list "wikiLog.entries" decode_wiki_log_entry log.entries in
   Ok { total_lines; entries; unknown_action; unreadable_line; limit }
 
-let wiki_search_tier_of_string = function
-  | "whole_query" -> Some Tier_whole_query
-  | "every_term" -> Some Tier_every_term
-  | _ -> None
-
-let decode_wiki_search_snippet json =
-  let* line = required_nonnegative_int_field json "line" in
-  let* text = required_string_field json "text" in
-  Ok { line; text }
-
-let decode_wiki_search_result json =
-  let* slug = required_nonblank_string json "slug" in
-  let* title = required_nonblank_string json "title" in
-  let* summary = required_string_field json "summary" in
-  let* source = decode_enum ~field:"source" wiki_source_of_string json in
-  let* updated = required_nonblank_string json "updated" in
-  let* revision = required_nonnegative_int_field json "revision" in
-  let* tags = required_string_list json "tags" in
-  let* score = required_finite_float json "score" in
-  let* match_tier =
-    decode_enum ~field:"match_tier" wiki_search_tier_of_string json
+let decode_wiki_search_hit (row : Wiki_search_graphql_t.hit) =
+  let nonblank field value =
+    let trimmed = String.trim value in
+    if String.equal trimmed "" then
+      Error (Printf.sprintf "wikiSearch.results[].%s must not be blank" field)
+    else Ok trimmed
   in
-  let* snip_items = required_list_field json "snippets" in
+  let* slug = nonblank "slug" row.slug in
+  let* title = nonblank "title" row.title in
+  let source =
+    match row.source with
+    | Wiki_search_graphql_t.Source_direct_experience -> Source_direct_experience
+    | Wiki_search_graphql_t.Source_research -> Source_research
+    | Wiki_search_graphql_t.Source_experiment -> Source_experiment
+    | Wiki_search_graphql_t.Source_observation -> Source_observation
+  in
+  let* updated = nonblank "updated" row.updated in
+  let* revision =
+    if row.revision < 0 then
+      Error "wikiSearch.results[].revision must not be negative"
+    else Ok row.revision
+  in
+  let* score =
+    if Float.is_finite row.score then Ok row.score
+    else Error "wikiSearch.results[].score must be finite"
+  in
+  let match_tier =
+    match row.match_tier with
+    | Wiki_search_graphql_t.Tier_whole_query -> Tier_whole_query
+    | Wiki_search_graphql_t.Tier_every_term -> Tier_every_term
+  in
   let* snippets =
-    decode_list "snippets" decode_wiki_search_snippet snip_items
+    decode_list "snippets"
+      (fun (s : Wiki_search_graphql_t.snippet) ->
+        if s.line < 0 then
+          Error "wikiSearch.results[].snippets[].line must not be negative"
+        else Ok { line = s.line; text = s.text })
+      row.snippets
   in
   Ok
     {
       slug;
       title;
-      summary;
+      summary = row.summary;
       source;
       updated;
       revision;
-      tags;
+      tags = row.tags;
       score;
       match_tier;
       snippets;
     }
 
 let decode_wiki_search json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* query = required_nonblank_string body "query" in
-  let* count = required_nonnegative_int_field body "count" in
-  let* limit = required_nonnegative_int_field body "limit" in
-  let* items = required_list_field body "results" in
-  let* results = decode_list "results" decode_wiki_search_result items in
-  Ok { query; count; limit; results }
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Wiki_search_graphql_t.query_root) =
+    try
+      Ok
+        (Wiki_search_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("wikiSearch GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg -> Error ("wikiSearch GraphQL JSON error: " ^ msg)
+  in
+  let search = root.Wiki_search_graphql_t.wiki_search in
+  let* query =
+    match String.trim search.query with
+    | "" -> Error "wikiSearch.query must not be blank"
+    | trimmed -> Ok trimmed
+  in
+  let* limit =
+    if search.limit < 0 then Error "wikiSearch.limit must not be negative"
+    else Ok search.limit
+  in
+  let* results =
+    decode_list "results" decode_wiki_search_hit search.results
+  in
+  Ok { query; limit; results }
 
 let decode_wiki_lint json =
   let* _, body = unwrap_v2_or_raw json in

@@ -2928,7 +2928,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             epoch = next_m.epoch;
                             req =
                               Cmd.Get_wiki_search
-                                { query = q; limit = Some 30 };
+                                { query = q; limit = 30 };
                           };
                       ] )
             else (next_m, cmds)
@@ -4826,7 +4826,7 @@ let apply_paste ~now (m : Model.t) text =
                     {
                       epoch = next_m.epoch;
                       req =
-                        Cmd.Get_wiki_search { query = trimmed; limit = Some 30 };
+                        Cmd.Get_wiki_search { query = trimmed; limit = 30 };
                     };
                 ] )
           else (next_m, cmds)

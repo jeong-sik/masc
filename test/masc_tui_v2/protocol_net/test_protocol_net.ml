@@ -1140,16 +1140,39 @@ let test_wire_knowledge () =
     expect_ok "wiki search"
       (Wire_knowledge.decode_wiki_search
          (parse_json
-            {|{
-              "query": "ops", "count": 1, "limit": 30,
+            {|{ "data": { "wikiSearch": {
+              "query": "ops", "limit": 30,
               "results": [{
-                "slug": "ops-runbook", "title": "Ops Runbook", "summary": "Steps", "source": "direct_experience",
-                "updated": "2026-11-21", "revision": 3, "tags": ["ops"], "score": 1.5, "match_tier": "whole_query",
+                "slug": "ops-runbook", "title": "Ops Runbook", "summary": "Steps", "source": "DIRECT_EXPERIENCE",
+                "updated": "2026-11-21", "revision": 3, "tags": ["ops"], "score": 1.5, "matchTier": "WHOLE_QUERY",
                 "snippets": [{ "line": 1, "text": "# Ops" }]
               }]
-            }|}))
+            } } }|}))
   in
   Alcotest.(check int) "search results" 1 (List.length ws.results);
+  Alcotest.(check bool) "search source and tier are read from the enums" true
+    (match ws.results with
+     | [ r ] ->
+         r.source = Wire_knowledge.Source_direct_experience
+         && r.match_tier = Wire_knowledge.Tier_whole_query
+     | _ -> false);
+  Alcotest.(check bool) "search refuses a negative revision" true
+    (Result.is_error
+       (Wire_knowledge.decode_wiki_search
+          (parse_json
+             {|{ "data": { "wikiSearch": {
+               "query": "ops", "limit": 30,
+               "results": [{
+                 "slug": "ops-runbook", "title": "Ops Runbook", "summary": "", "source": "RESEARCH",
+                 "updated": "2026-11-21", "revision": -1, "tags": [], "score": 1.5, "matchTier": "EVERY_TERM",
+                 "snippets": []
+               }]
+             } } }|})));
+  Alcotest.(check bool) "search path asks for the query and the limit" true
+    (let path = Wire_knowledge.wiki_search_path ~query:"ops runbook" ~limit:30 in
+     String.length path > 9
+     && String.sub path 0 9 = "/graphql?"
+     && String.ends_with ~suffix:"%7B%22limit%22%3A30%2C%22query%22%3A%22ops%20runbook%22%7D" path);
   let put_create =
     Wire_knowledge.encode_wiki_put_request
       {

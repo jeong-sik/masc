@@ -2034,6 +2034,7 @@ type Query {
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
   wikiLog(limit: Int): WikiLog!
+  wikiSearch(limit: Int, query: String!): WikiSearch!
   patchbay: PatchbaySnapshot!
   patchbayDock(answers: [PatchbayDockAnswerInput!]!, patchId: String!, subject: PatchbayDockSubjectInput!, target: PatchbayDockTargetInput!, toml: String!): PatchbayDockResult!
   patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
@@ -2788,6 +2789,42 @@ type WikiLogEntry {
   page: String!
   author: String
   note: String
+}
+
+type WikiSearch {
+  query: String!
+  limit: Int!
+  results: [WikiSearchHit!]!
+}
+
+type WikiSearchHit {
+  slug: String!
+  title: String!
+  summary: String!
+  source: WikiSource!
+  updated: String!
+  revision: Int!
+  tags: [String!]!
+  score: Float!
+  matchTier: WikiSearchTier!
+  snippets: [WikiSearchSnippet!]!
+}
+
+type WikiSearchSnippet {
+  line: Int!
+  text: String!
+}
+
+enum WikiSearchTier {
+  WHOLE_QUERY
+  EVERY_TERM
+}
+
+enum WikiSource {
+  DIRECT_EXPERIENCE
+  RESEARCH
+  EXPERIMENT
+  OBSERVATION
 }
 
 type WorkspaceMemoryContext {

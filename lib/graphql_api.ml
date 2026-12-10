@@ -68,6 +68,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "runtimeMetrics", Masc_domain.CanAdmin)
   ; ("Query", "gateConnectors", Masc_domain.CanReadState)
   ; ("Query", "gateConnectorNames", Masc_domain.CanReadState)
+  ; ("Query", "keeperBoardAttention", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
@@ -6473,6 +6474,197 @@ let gate_connector_names_typ =
             r.gcn_page.mappings)
       ]
 
+(* One Keeper's Board-attention counts, read from its candidate and partition
+   ledgers. A section that is [null] is absent, and a ledger that could not be
+   read is a read error, never an empty section. *)
+let keeper_board_attention_held_reason_name :
+    Keeper_board_attention_status.held_reason -> string = function
+  | Keeper_board_attention_status.Candidate_membership_conflict ->
+      "CANDIDATE_MEMBERSHIP_CONFLICT"
+  | Keeper_board_attention_status.Durable_partition_invariant ->
+      "DURABLE_PARTITION_INVARIANT"
+  | Keeper_board_attention_status.Exact_flow_replayed -> "EXACT_FLOW_REPLAYED"
+  | Keeper_board_attention_status.Exact_flow_bookkeeping_failed ->
+      "EXACT_FLOW_BOOKKEEPING_FAILED"
+  | Keeper_board_attention_status.Exact_completion_failed ->
+      "EXACT_COMPLETION_FAILED"
+  | Keeper_board_attention_status.Unexpected_worker_failure ->
+      "UNEXPECTED_WORKER_FAILURE"
+  | Keeper_board_attention_status.Exact_execution_quarantined ->
+      "EXACT_EXECUTION_QUARANTINED"
+
+let keeper_board_attention_held_reason_typ =
+  Schema.enum "KeeperBoardAttentionHeldReason"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value
+             (keeper_board_attention_held_reason_name v)
+             ~value:v)
+         Keeper_board_attention_status.all_of_held_reason)
+
+let keeper_board_attention_waiting_typ =
+  Schema.obj "KeeperBoardAttentionWaiting"
+    ~fields:
+      [ Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_board_attention_status.waiting) ->
+            w.count)
+      ; Schema.field "oldestCreatedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_board_attention_status.waiting) ->
+            w.oldest_created_at)
+      ]
+
+let keeper_board_attention_failed_typ =
+  Schema.obj "KeeperBoardAttentionFailed"
+    ~fields:
+      [ Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_board_attention_status.failed) ->
+            f.count)
+      ; Schema.field "latestFailedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_board_attention_status.failed) ->
+            f.latest_failed_at)
+      ]
+
+let keeper_board_attention_held_typ =
+  Schema.obj "KeeperBoardAttentionHeld"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null keeper_board_attention_held_reason_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Keeper_board_attention_status.held) ->
+            h.reason)
+      ; Schema.field "count"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Keeper_board_attention_status.held) -> h.count)
+      ; Schema.field "latestBlockedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Keeper_board_attention_status.held) ->
+            h.latest_blocked_at)
+      ]
+
+let keeper_board_attention_keeper_typ =
+  Schema.obj "KeeperBoardAttentionKeeper"
+    ~fields:
+      [ Schema.field "keeperName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_board_attention_status.keeper_status) ->
+            k.keeper_name)
+      ; Schema.field "waiting"
+          ~typ:keeper_board_attention_waiting_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_board_attention_status.keeper_status) ->
+            k.waiting)
+      ; Schema.field "failed"
+          ~typ:keeper_board_attention_failed_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_board_attention_status.keeper_status) ->
+            k.failed)
+      ; Schema.field "held"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_board_attention_held_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (k : Keeper_board_attention_status.keeper_status) ->
+            k.held)
+      ]
+
+let keeper_board_attention_ledger_typ =
+  Schema.enum "KeeperBoardAttentionLedger"
+    ~values:
+      [ Schema.enum_value "CANDIDATE"
+          ~value:Keeper_board_attention_status.Candidate_ledger
+      ; Schema.enum_value "PARTITION"
+          ~value:Keeper_board_attention_status.Partition_ledger
+      ]
+
+let keeper_board_attention_ledger_unavailable_typ =
+  Schema.obj "KeeperBoardAttentionLedgerUnavailable"
+    ~fields:
+      [ Schema.field "keeperName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_board_attention_status.read_error) ->
+            e.keeper_name)
+      ; Schema.field "ledger"
+          ~typ:(Schema.non_null keeper_board_attention_ledger_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : Keeper_board_attention_status.read_error) ->
+            e.ledger)
+      ]
+
+let keeper_board_attention_rows_unreadable_typ =
+  Schema.obj "KeeperBoardAttentionRowsUnreadable"
+    ~fields:
+      [ Schema.field "keeperName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ ((e, _rows) : Keeper_board_attention_status.read_error * int) ->
+            e.keeper_name)
+      ; Schema.field "ledger"
+          ~typ:(Schema.non_null keeper_board_attention_ledger_typ)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ ((e, _rows) : Keeper_board_attention_status.read_error * int) ->
+            e.ledger)
+      ; Schema.field "rows"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ ((_e, rows) : Keeper_board_attention_status.read_error * int) ->
+            rows)
+      ]
+
+let keeper_board_attention_read_error_typ :
+    (ctx, [ `KeeperBoardAttentionReadError ]) Schema.abstract_typ =
+  Schema.union "KeeperBoardAttentionReadError"
+
+let keeper_board_attention_error_as_unavailable =
+  Schema.add_type keeper_board_attention_read_error_typ
+    keeper_board_attention_ledger_unavailable_typ
+
+let keeper_board_attention_error_as_rows_unreadable =
+  Schema.add_type keeper_board_attention_read_error_typ
+    keeper_board_attention_rows_unreadable_typ
+
+let wrap_keeper_board_attention_error
+    (e : Keeper_board_attention_status.read_error) =
+  match e.problem with
+  | Keeper_board_attention_status.Ledger_unavailable ->
+      keeper_board_attention_error_as_unavailable e
+  | Keeper_board_attention_status.Rows_unreadable rows ->
+      keeper_board_attention_error_as_rows_unreadable (e, rows)
+
+let keeper_board_attention_typ =
+  Schema.obj "KeeperBoardAttention"
+    ~fields:
+      [ Schema.field "keepers"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_board_attention_keeper_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Keeper_board_attention_status.t) -> t.keepers)
+      ; Schema.field "errors"
+          ~typ:
+            (Schema.non_null
+               (Schema.list
+                  (Schema.non_null keeper_board_attention_read_error_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : Keeper_board_attention_status.t) ->
+            List.map wrap_keeper_board_attention_error t.errors)
+      ]
+
 let runtime_defaults_snapshot_typ =
   Schema.obj "RuntimeDefaultsSnapshot"
     ~fields:
@@ -8098,6 +8290,32 @@ let schema : ctx Schema.schema =
                                  ~offset:0 ~after_id:None
                                  ~limit:Keeper_connector_names.default_page_limit
                            }))))
+    ; Schema.io_field "keeperBoardAttention"
+        ~typ:(Schema.non_null keeper_board_attention_typ)
+        ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
+        ~resolve:(fun info () keeper ->
+          match
+            authorize_entry info.ctx ~parent:"Query"
+              ~field:"keeperBoardAttention"
+          with
+          | Error msg -> Error msg
+          | Ok live -> (
+              (* The route judges the Keeper's private-read right before it
+                 looks at the name. *)
+              match live.reads_keeper with
+              | None -> Error "Keeper read judge is not configured"
+              | Some reads_keeper ->
+                  if not (reads_keeper keeper) then
+                    Error "caller is not authorized for this Keeper"
+                  else if not (Keeper_config.validate_name keeper) then
+                    Error (Keeper_config.invalid_name_error keeper)
+                  else
+                    Ok
+                      (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                         (fun () ->
+                           Keeper_board_attention_status.read
+                             ~base_path:live.workspace_config.base_path
+                             ~keeper_names:[ keeper ]))))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

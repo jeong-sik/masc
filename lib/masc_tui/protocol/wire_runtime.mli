@@ -1667,13 +1667,26 @@ val decode_keeper_waiting_inventory :
   Yojson.Safe.t -> (keeper_waiting_inventory, string) result
 
 (** One Keeper's Board-attention judging as the server counts it
-    ([GET /api/v1/keepers/<name>/board-attention/status]). Read only. *)
+    ([Query.keeperBoardAttention]). Read only. *)
 type board_attention_waiting = { count : int; oldest_created_at : float }
 
 type board_attention_failed = { count : int; latest_failed_at : float }
 
+(** The partition ledger's own kinds of a record failure that held a root. *)
+type board_attention_held_reason =
+  | Board_attention_candidate_membership_conflict
+  | Board_attention_durable_partition_invariant
+  | Board_attention_exact_flow_replayed
+  | Board_attention_exact_flow_bookkeeping_failed
+  | Board_attention_exact_completion_failed
+  | Board_attention_unexpected_worker_failure
+  | Board_attention_exact_execution_quarantined
+
+val board_attention_held_reason_to_string : board_attention_held_reason -> string
+(** The ledger's own kind name, shown as is. *)
+
 type board_attention_held = {
-  reason : string;  (** The partition ledger's kind name, shown as is. *)
+  reason : board_attention_held_reason;
   count : int;
   latest_blocked_at : float;
 }

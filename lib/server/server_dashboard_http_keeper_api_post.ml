@@ -393,8 +393,6 @@ let handle_keeper_fusion_post state req reqd body_str =
     | Yojson.Json_error msg -> respond_error reqd ("invalid JSON body: " ^ msg)
 ;;
 
-(* Trajectory preview helpers moved to Server_dashboard_http_keeper_api_types. *)
-
 let stat_json_of_path = Checkpoints.stat_json_of_path
 let agent_core_checkpoint_summary_json = Checkpoints.agent_core_checkpoint_summary_json
 let keeper_checkpoint_inventory_json = Checkpoints.inventory_json

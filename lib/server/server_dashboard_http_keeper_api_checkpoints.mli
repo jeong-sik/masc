@@ -3,12 +3,7 @@
 val stat_json_of_path : string -> Yojson.Safe.t
 
 val agent_core_checkpoint_summary_json :
-  source_kind:string ->
-  snapshot_id:string ->
-  path:string ->
-  is_current:bool ->
-  string Keeper_checkpoint_store.checkpoint_summary ->
-  Yojson.Safe.t
+  Keeper_checkpoint_inventory.summary -> Yojson.Safe.t
 
 (** Total dashboard projection of a typed checkpoint load failure. [Not_found]
     is a normal missing asset; every other constructor is an unavailable asset

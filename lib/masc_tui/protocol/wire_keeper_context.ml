@@ -1639,6 +1639,9 @@ let keeper_turn_flow_path ~keeper ~trace_id ~turn_id ?cursor ?(limit = 500) () =
 let keeper_checkpoints_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/checkpoints" (percent_encode keeper)
 
+let keeper_checkpoints_read_path ~keeper =
+  Keeper_checkpoints_graphql_query.get_path ~keeper:(String.trim keeper)
+
 let keeper_operator_note_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/operator-note" (percent_encode keeper)
 
@@ -2086,6 +2089,134 @@ let decode_keeper_checkpoints_inventory json =
       current;
       current_error_kind;
       current_error_detail;
+      history;
+      history_errors;
+    }
+
+(* The names a checkpoint row shows, as the route spelled them. *)
+let checkpoint_source_kind_token :
+    Keeper_checkpoints_graphql_t.source_kind -> string = function
+  | Agent_core_current -> "agent_core_current"
+  | Agent_core_history -> "agent_core_history"
+
+let checkpoint_status_token : Keeper_checkpoints_graphql_t.status -> string =
+  function
+  | Available -> "available"
+  | Missing -> "missing"
+  | Unavailable -> "unavailable"
+
+let checkpoint_error_kind_token :
+    Keeper_checkpoints_graphql_t.error_kind -> string = function
+  | Kind_not_found -> "not_found"
+  | Kind_superseded_version -> "superseded_version"
+  | Kind_store_error -> "store_error"
+  | Kind_parse_error -> "parse_error"
+  | Kind_io_error -> "io_error"
+  | Kind_agent_core_error -> "agent_core_error"
+  | Kind_objects_invalid -> "objects_invalid"
+
+let decode_checkpoint_wire_summary (s : Keeper_checkpoints_graphql_t.summary) =
+  let* snapshot_id =
+    required_text ~what:"keeperCheckpoints snapshotId" s.snapshot_id
+  in
+  let* message_count =
+    nonnegative ~what:"keeperCheckpoints messageCount" s.message_count
+  in
+  let* size_bytes =
+    match s.size_bytes with
+    | None -> Ok None
+    | Some n ->
+        Result.map Option.some (nonnegative ~what:"keeperCheckpoints sizeBytes" n)
+  in
+  Ok
+    {
+      snapshot_id;
+      source_kind = checkpoint_source_kind_token s.source_kind;
+      is_current =
+        (match s.source_kind with
+        | Agent_core_current -> true
+        | Agent_core_history -> false);
+      status = checkpoint_status_token Keeper_checkpoints_graphql_t.Available;
+      created_at = Some s.created_at;
+      message_count = Some message_count;
+      system_prompt_present = Some s.system_prompt_present;
+      latest_preview = Option.bind s.latest_preview nonblank_text;
+      size_bytes;
+      error_kind = None;
+      error_detail = None;
+    }
+
+let decode_checkpoint_wire_failure (f : Keeper_checkpoints_graphql_t.failure) =
+  let* snapshot_id =
+    required_text ~what:"keeperCheckpoints historyErrors snapshotId"
+      f.snapshot_id
+  in
+  let* size_bytes =
+    match f.size_bytes with
+    | None -> Ok None
+    | Some n ->
+        Result.map Option.some
+          (nonnegative ~what:"keeperCheckpoints historyErrors sizeBytes" n)
+  in
+  Ok
+    {
+      snapshot_id;
+      source_kind =
+        checkpoint_source_kind_token Keeper_checkpoints_graphql_t.Agent_core_history;
+      is_current = false;
+      status = checkpoint_status_token f.error.status;
+      created_at = None;
+      message_count = None;
+      system_prompt_present = None;
+      latest_preview = None;
+      size_bytes;
+      error_kind = Some (checkpoint_error_kind_token f.error.kind);
+      error_detail = Option.bind f.error.detail nonblank_text;
+    }
+
+let decode_keeper_checkpoints json =
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_checkpoints_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_checkpoints_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeper checkpoints GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeper checkpoints GraphQL JSON error: " ^ msg)
+  in
+  let inventory = root.keeper_checkpoints in
+  let* keeper = required_text ~what:"keeperCheckpoints keeper" inventory.keeper in
+  let* current =
+    match inventory.current with
+    | None -> Ok None
+    | Some c -> Result.map Option.some (decode_checkpoint_wire_summary c)
+  in
+  let* history =
+    decode_list "history" decode_checkpoint_wire_summary inventory.history
+  in
+  let* history_errors =
+    decode_list "historyErrors" decode_checkpoint_wire_failure
+      inventory.history_errors
+  in
+  Ok
+    {
+      keeper;
+      trace_id = String.trim inventory.trace_id;
+      current_status = checkpoint_status_token inventory.current_status;
+      current;
+      current_error_kind =
+        Option.map
+          (fun (e : Keeper_checkpoints_graphql_t.load_error) ->
+            checkpoint_error_kind_token e.kind)
+          inventory.current_error;
+      current_error_detail =
+        Option.bind inventory.current_error
+          (fun (e : Keeper_checkpoints_graphql_t.load_error) ->
+            Option.bind e.detail nonblank_text);
       history;
       history_errors;
     }

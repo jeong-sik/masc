@@ -1,79 +1,64 @@
-open Server_dashboard_http_keeper_api_types
+module Inventory = Keeper_checkpoint_inventory
 
-let stat_json_of_path (path : string) =
-  try
-    let stat = Unix.stat path in
-    `Assoc [ "size_bytes", `Int stat.st_size; "mtime", `Float stat.st_mtime ]
-  with
-  | Unix.Unix_error _ -> `Null
+let json_of_file_stat = function
+  | None -> `Null
+  | Some ({ size_bytes; mtime } : Inventory.file_stat) ->
+    `Assoc [ "size_bytes", `Int size_bytes; "mtime", `Float mtime ]
 ;;
 
-(* Read from the head and the few objects the row needs. *)
-let agent_core_checkpoint_summary_json
-      ~(source_kind : string)
-      ~(snapshot_id : string)
-      ~(path : string)
-      ~(is_current : bool)
-      (summary : string Keeper_checkpoint_store.checkpoint_summary)
-  =
+let stat_json_of_path (path : string) =
+  json_of_file_stat (Inventory.file_stat_of_path path)
+;;
+
+let is_current_source = function
+  | Inventory.Agent_core_current -> true
+  | Inventory.Agent_core_history -> false
+;;
+
+let agent_core_checkpoint_summary_json (summary : Inventory.summary) =
   `Assoc
-    [ "snapshot_id", `String snapshot_id
-    ; "source_kind", `String source_kind
-    ; "is_current", `Bool is_current
-    ; "status", `String "available"
-    ; "path", `String path
+    [ "snapshot_id", `String summary.snapshot_id
+    ; "source_kind", `String (Inventory.source_kind_to_string summary.source_kind)
+    ; "is_current", `Bool (is_current_source summary.source_kind)
+    ; "status", `String (Inventory.status_to_string Inventory.Available)
+    ; "path", `String summary.path
     ; "created_at", `Float summary.created_at
     ; "message_count", `Int summary.message_count
-    ; ( "system_prompt_present"
-      , `Bool
-          (match summary.system_prompt with
-           | Some prompt -> Option.is_some (String_util.trim_nonempty prompt)
-           | None -> false) )
-    ; "latest_preview", Json_util.string_opt_to_json summary.latest
-    ; "file_stat", stat_json_of_path path
+    ; "system_prompt_present", `Bool summary.system_prompt_present
+    ; "latest_preview", Json_util.string_opt_to_json summary.latest_preview
+    ; "file_stat", json_of_file_stat summary.file_stat
     ]
+;;
+
+(* A superseded checkpoint carries both versions as numbers; every other
+   failure carries the text [Inventory.error_detail] gives. *)
+let checkpoint_load_error_detail_json
+      (error : Keeper_checkpoint_store.checkpoint_load_error)
+  =
+  match error with
+  | Keeper_checkpoint_store.Superseded_version { expected; got } ->
+    `Assoc [ "expected", `Int expected; "found", `Int got ]
+  | Not_found
+  | Store_error _
+  | Parse_error _
+  | Newer_version _
+  | Io_error _
+  | Read_failed _
+  | Agent_core_error _
+  | Objects_invalid _ -> Json_util.string_opt_to_json (Inventory.error_detail error)
 ;;
 
 (* The fields, not the object: callers that splice this into a larger row need
    the association list, and taking it back apart from a [Yojson.Safe.t] forced
    them to handle a shape this function cannot produce. *)
-(* The dashboard wire has no kind for a later-version checkpoint, so it is
-   shown as a parse error that names both versions. *)
-let newer_version_detail ~expected ~got =
-  Printf.sprintf "version mismatch: expected %d, got %d" expected got
-;;
-
 let checkpoint_load_error_fields
       (error : Keeper_checkpoint_store.checkpoint_load_error)
   : (string * Yojson.Safe.t) list
   =
-  let status, kind, detail =
-    match error with
-    | Not_found -> "missing", "not_found", `Null
-    (* The keeper starts fresh and the next save replaces the file, so the
-       dashboard reads this as an absent checkpoint rather than an outage the
-       operator has to clear. The version pair is carried so a fleet-wide cut
-       is legible as one. *)
-    | Superseded_version { expected; got } ->
-      ( "missing"
-      , "superseded_version"
-      , `Assoc [ "expected", `Int expected; "found", `Int got ] )
-    | Store_error detail -> "unavailable", "store_error", `String detail
-    | Parse_error detail -> "unavailable", "parse_error", `String detail
-    | Newer_version { expected; got } ->
-      "unavailable", "parse_error", `String (newer_version_detail ~expected ~got)
-    | Io_error detail | Read_failed { detail; _ } ->
-      "unavailable", "io_error", `String detail
-    | Agent_core_error detail ->
-      "unavailable", "agent_core_error", `String detail
-    | Objects_invalid _ as error ->
-      ( "unavailable"
-      , "objects_invalid"
-      , `String (Keeper_checkpoint_store.checkpoint_load_error_to_string error) )
-  in
-  [ "status", `String status
-  ; "error_kind", `String kind
-  ; "error_detail", detail
+  [ "status", `String (Inventory.status_to_string (Inventory.status_of_error error))
+  ; ( "error_kind"
+    , `String (Inventory.error_kind_to_string (Inventory.error_kind error)) )
+  ; "error_detail", checkpoint_load_error_detail_json error
   ]
 ;;
 
@@ -86,144 +71,71 @@ let checkpoint_load_error_json
 let current_checkpoint_error_json
       (error : Keeper_checkpoint_store.checkpoint_load_error)
   =
+  let kind = `String (Inventory.error_kind_to_string (Inventory.error_kind error)) in
   match error with
-  | Not_found -> `Null
+  | Keeper_checkpoint_store.Not_found -> `Null
   | Superseded_version { expected; got } ->
-    `Assoc
-      [ "kind", `String "superseded_version"
-      ; "expected", `Int expected
-      ; "found", `Int got
-      ]
-  | Store_error detail ->
-    `Assoc [ "kind", `String "store_error"; "detail", `String detail ]
-  | Parse_error detail ->
-    `Assoc [ "kind", `String "parse_error"; "detail", `String detail ]
-  | Newer_version { expected; got } ->
-    `Assoc
-      [ "kind", `String "parse_error"
-      ; "detail", `String (newer_version_detail ~expected ~got)
-      ]
-  | Io_error detail | Read_failed { detail; _ } ->
-    `Assoc [ "kind", `String "io_error"; "detail", `String detail ]
-  | Agent_core_error detail ->
-    `Assoc [ "kind", `String "agent_core_error"; "detail", `String detail ]
-  | Objects_invalid _ as error ->
-    `Assoc
-      [ "kind", `String "objects_invalid"
-      ; "detail", `String (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
-      ]
+    `Assoc [ "kind", kind; "expected", `Int expected; "found", `Int got ]
+  | Store_error _
+  | Parse_error _
+  | Newer_version _
+  | Io_error _
+  | Read_failed _
+  | Agent_core_error _
+  | Objects_invalid _ ->
+    `Assoc [ "kind", kind; "detail", Json_util.string_opt_to_json (Inventory.error_detail error) ]
 ;;
 
-let checkpoint_load_failure_json
-      ~(source_kind : string)
-      ~(snapshot_id : string)
-      ~(path : string)
-      ~(is_current : bool)
-      (error : Keeper_checkpoint_store.checkpoint_load_error)
-  =
+let checkpoint_load_failure_json (failure : Inventory.unreadable) =
   let identity_fields =
-    [ "snapshot_id", `String snapshot_id
-    ; "source_kind", `String source_kind
-    ; "is_current", `Bool is_current
-    ; "path", `String path
-    ; "file_stat", stat_json_of_path path
+    [ "snapshot_id", `String failure.snapshot_id
+    ; ( "source_kind"
+      , `String (Inventory.source_kind_to_string Inventory.Agent_core_history) )
+    ; "is_current", `Bool false
+    ; "path", `String failure.path
+    ; "file_stat", json_of_file_stat failure.file_stat
     ]
   in
-  `Assoc (identity_fields @ checkpoint_load_error_fields error)
+  `Assoc (identity_fields @ checkpoint_load_error_fields failure.error)
 ;;
 
 let inventory_json (config : Workspace.config) (name : string)
   : [ `OK | `Not_found ] * Yojson.Safe.t
   =
-  match Keeper_meta_store.read_meta_resolved config name with
-  | Error msg -> `Not_found, `Assoc [ "error", `String msg ]
-  | Ok None ->
+  match Inventory.read config name with
+  | Error (Inventory.Meta_unreadable message) ->
+    `Not_found, `Assoc [ "error", `String message ]
+  | Error Inventory.Keeper_not_found ->
     ( `Not_found
     , `Assoc [ "error", `String (Printf.sprintf "keeper %S not found" name) ] )
-  | Ok (Some (_, meta)) ->
-    let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-    let session_dir = Keeper_types_support.keeper_session_dir config trace_id in
-    let current_path =
-      Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:trace_id
-    in
-    let current_json, current_history_snapshot_id, current_status, current_error =
-      match
-        Keeper_checkpoint_store.summarize_canonical ~session_dir ~session_id:trace_id
-          ~latest:preview_of_message
-      with
-      | Ok summary ->
-        agent_core_checkpoint_summary_json
-          ~source_kind:"agent_core_current"
-          ~snapshot_id:(Filename.basename current_path)
-          ~path:current_path
-          ~is_current:true
-          summary
-        |> fun json ->
-        ( Some json
-        , Keeper_checkpoint_store.agent_core_history_snapshot_id_of_created_at summary.created_at
-        , "available"
-        , `Null )
-      | Error error ->
-        let status =
-          match error with
-          | Keeper_checkpoint_store.Not_found | Superseded_version _ -> "missing"
-          | Newer_version _ | Store_error _ | Parse_error _ | Io_error _
-          | Read_failed _ | Agent_core_error _ | Objects_invalid _ ->
-            "unavailable"
-        in
-        None, "", status, current_checkpoint_error_json error
-    in
-    let history_json, history_errors =
-      Keeper_checkpoint_store.list_agent_core_history_files ~session_dir
-      |> List.filter (fun snapshot_id ->
-        snapshot_id <> current_history_snapshot_id)
-      |> List.fold_left
-           (fun (available, failures) snapshot_id ->
-             let path =
-               Keeper_checkpoint_store.agent_core_history_path ~session_dir ~snapshot_id
-             in
-             match
-               Keeper_checkpoint_store.summarize_agent_core_history_file ~session_dir ~snapshot_id
-                 ~latest:preview_of_message
-             with
-             | Ok summary ->
-               ( agent_core_checkpoint_summary_json
-                   ~source_kind:"agent_core_history"
-                   ~snapshot_id
-                   ~path
-                   ~is_current:false
-                   summary
-                 :: available
-               , failures )
-             | Error error ->
-               ( available
-               , checkpoint_load_failure_json
-                   ~source_kind:"agent_core_history"
-                   ~snapshot_id
-                   ~path
-                   ~is_current:false
-                   error
-                 :: failures ))
-           ([], [])
-      |> fun (available, failures) -> List.rev available, List.rev failures
+  | Ok inventory ->
+    let current_json, current_error =
+      match inventory.current with
+      | Inventory.Current_available summary ->
+        agent_core_checkpoint_summary_json summary, `Null
+      | Current_unavailable error -> `Null, current_checkpoint_error_json error
     in
     ( `OK
     , `Assoc
         [ "keeper", `String name
-        ; "trace_id", `String trace_id
-        ; "session_dir", `String session_dir
-        ; ( "current"
-          , match current_json with
-            | Some json -> json
-            | None -> `Null )
-        ; "current_status", `String current_status
+        ; "trace_id", `String (Keeper_id.Trace_id.to_string inventory.trace_id)
+        ; "session_dir", `String inventory.session_dir
+        ; "current", current_json
+        ; ( "current_status"
+          , `String
+              (Inventory.status_to_string (Inventory.current_status inventory.current)) )
         ; "current_error", current_error
-        ; "input_wait_observation", Keeper_input_wait_observation.to_json
-            (Keeper_input_wait_observation.read ~base_path:config.base_path ~keeper_name:meta.name
-               ~expected_trace:meta.runtime.trace_id)
-        ; "history", `List history_json
-        ; "history_errors", `List history_errors
-        ] )
+        ; ( "input_wait_observation"
+          , Keeper_input_wait_observation.to_json
+              (Keeper_input_wait_observation.read
+                 ~base_path:config.base_path
+                 ~keeper_name:inventory.keeper_name
+                 ~expected_trace:inventory.trace_id) )
+        ; "history", `List (List.map agent_core_checkpoint_summary_json inventory.history)
+        ; ( "history_errors"
+          , `List (List.map checkpoint_load_failure_json inventory.history_errors) )
+        ]
+    )
 ;;
 
 type purge_report =

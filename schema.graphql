@@ -10,6 +10,27 @@ type ApprovalQueueUnavailable {
   operatorDetail: String!
 }
 
+enum CheckpointErrorKind {
+  NOT_FOUND
+  SUPERSEDED_VERSION
+  STORE_ERROR
+  PARSE_ERROR
+  IO_ERROR
+  AGENT_CORE_ERROR
+  OBJECTS_INVALID
+}
+
+enum CheckpointSourceKind {
+  AGENT_CORE_CURRENT
+  AGENT_CORE_HISTORY
+}
+
+enum CheckpointStatus {
+  AVAILABLE
+  MISSING
+  UNAVAILABLE
+}
+
 enum CompletionAuthorityKind {
   SYSTEM_LLM_AGENT
   HUMAN_OPERATOR
@@ -844,6 +865,38 @@ type KeeperBoardAttentionWaiting {
   oldestCreatedAt: Float!
 }
 
+type KeeperCheckpointFailure {
+  snapshotId: String!
+  sizeBytes: Int
+  error: KeeperCheckpointLoadError!
+}
+
+type KeeperCheckpointLoadError {
+  status: CheckpointStatus!
+  kind: CheckpointErrorKind!
+  detail: String
+}
+
+type KeeperCheckpointSummary {
+  snapshotId: String!
+  sourceKind: CheckpointSourceKind!
+  createdAt: Float!
+  messageCount: Int!
+  systemPromptPresent: Boolean!
+  latestPreview: String
+  sizeBytes: Int
+}
+
+type KeeperCheckpoints {
+  keeper: String!
+  traceId: String!
+  currentStatus: CheckpointStatus!
+  current: KeeperCheckpointSummary
+  currentError: KeeperCheckpointLoadError
+  history: [KeeperCheckpointSummary!]!
+  historyErrors: [KeeperCheckpointFailure!]!
+}
+
 type KeeperGroup implements Node {
   id: ID!
   groupId: String!
@@ -1536,6 +1589,7 @@ type Query {
   keeperWaitingInventory(keeper: String!): KeeperWaitingInventory!
   keeperToolStats(keeper: String!, windowHours: Int): KeeperToolStats!
   keeperTurnRecords(keeper: String!, limit: Int): KeeperTurnRecords!
+  keeperCheckpoints(keeper: String!): KeeperCheckpoints!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!

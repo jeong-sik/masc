@@ -1,0 +1,71 @@
+(* TUI read model for GraphQL [Query.keeperCheckpoints].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_checkpoints_graphql_query.ml] and
+   [keeper_checkpoints_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~keeper]. *)
+
+type source_kind = [
+  | Agent_core_current <json name="AGENT_CORE_CURRENT">
+  | Agent_core_history <json name="AGENT_CORE_HISTORY">
+] <ocaml repr="classic">
+
+type status = [
+  | Available <json name="AVAILABLE">
+  | Missing <json name="MISSING">
+  | Unavailable <json name="UNAVAILABLE">
+] <ocaml repr="classic">
+
+type error_kind = [
+  | Kind_not_found <json name="NOT_FOUND">
+  | Kind_superseded_version <json name="SUPERSEDED_VERSION">
+  | Kind_store_error <json name="STORE_ERROR">
+  | Kind_parse_error <json name="PARSE_ERROR">
+  | Kind_io_error <json name="IO_ERROR">
+  | Kind_agent_core_error <json name="AGENT_CORE_ERROR">
+  | Kind_objects_invalid <json name="OBJECTS_INVALID">
+] <ocaml repr="classic">
+
+type summary = {
+  snapshot_id <json name="snapshotId"> : string;
+  source_kind <json name="sourceKind"> : source_kind;
+  created_at <json name="createdAt"> : float;
+  message_count <json name="messageCount"> : int;
+  system_prompt_present <json name="systemPromptPresent"> : bool;
+  latest_preview <json name="latestPreview"> : string nullable;
+  size_bytes <json name="sizeBytes"> : int nullable;
+}
+
+type load_error = {
+  status : status;
+  kind : error_kind;
+  detail : string nullable;
+}
+
+type failure = {
+  snapshot_id <json name="snapshotId"> : string;
+  size_bytes <json name="sizeBytes"> : int nullable;
+  error : load_error;
+}
+
+type checkpoints = {
+  keeper : string;
+  trace_id <json name="traceId"> : string;
+  current_status <json name="currentStatus"> : status;
+  current : summary nullable;
+  current_error <json name="currentError"> : load_error nullable;
+  history : summary list;
+  history_errors <json name="historyErrors"> : failure list;
+}
+
+type query_variables = {
+  keeper : string;
+}
+
+type query_root = {
+  keeper_checkpoints <json name="keeperCheckpoints"> : checkpoints;
+}

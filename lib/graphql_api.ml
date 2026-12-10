@@ -72,6 +72,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "keeperWaitingInventory", Masc_domain.CanReadState)
   ; ("Query", "keeperToolStats", Masc_domain.CanReadState)
   ; ("Query", "keeperTurnRecords", Masc_domain.CanReadState)
+  ; ("Query", "keeperCheckpoints", Masc_domain.CanAdmin)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
@@ -6951,6 +6952,203 @@ let keeper_turn_records_typ =
           ~resolve:(fun _ (t : keeper_turn_records) -> t.records)
       ]
 
+(* The checkpoints one Keeper's trace holds. The route is an Admin read: a
+   row carries the preview of the last message. No file path leaves the
+   server; the sizes are enough for the screen. *)
+type keeper_checkpoints =
+  { keeper : string
+  ; inventory : Keeper_checkpoint_inventory.t
+  }
+
+let checkpoint_source_kind_name = function
+  | Keeper_checkpoint_inventory.Agent_core_current -> "AGENT_CORE_CURRENT"
+  | Keeper_checkpoint_inventory.Agent_core_history -> "AGENT_CORE_HISTORY"
+
+let checkpoint_source_kind_typ =
+  Schema.enum "CheckpointSourceKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (checkpoint_source_kind_name v) ~value:v)
+         Keeper_checkpoint_inventory.all_of_source_kind)
+
+let checkpoint_status_name = function
+  | Keeper_checkpoint_inventory.Available -> "AVAILABLE"
+  | Keeper_checkpoint_inventory.Missing -> "MISSING"
+  | Keeper_checkpoint_inventory.Unavailable -> "UNAVAILABLE"
+
+let checkpoint_status_typ =
+  Schema.enum "CheckpointStatus"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (checkpoint_status_name v) ~value:v)
+         Keeper_checkpoint_inventory.all_of_status)
+
+let checkpoint_error_kind_name = function
+  | Keeper_checkpoint_inventory.Kind_not_found -> "NOT_FOUND"
+  | Keeper_checkpoint_inventory.Kind_superseded_version -> "SUPERSEDED_VERSION"
+  | Keeper_checkpoint_inventory.Kind_store_error -> "STORE_ERROR"
+  | Keeper_checkpoint_inventory.Kind_parse_error -> "PARSE_ERROR"
+  | Keeper_checkpoint_inventory.Kind_io_error -> "IO_ERROR"
+  | Keeper_checkpoint_inventory.Kind_agent_core_error -> "AGENT_CORE_ERROR"
+  | Keeper_checkpoint_inventory.Kind_objects_invalid -> "OBJECTS_INVALID"
+
+let checkpoint_error_kind_typ =
+  Schema.enum "CheckpointErrorKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (checkpoint_error_kind_name v) ~value:v)
+         Keeper_checkpoint_inventory.all_of_error_kind)
+
+let checkpoint_size_bytes
+    (stat : Keeper_checkpoint_inventory.file_stat option) =
+  Option.map
+    (fun (s : Keeper_checkpoint_inventory.file_stat) -> s.size_bytes)
+    stat
+
+let keeper_checkpoint_summary_typ =
+  Schema.obj "KeeperCheckpointSummary"
+    ~fields:
+      [ Schema.field "snapshotId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_checkpoint_inventory.summary) ->
+            s.snapshot_id)
+      ; Schema.field "sourceKind"
+          ~typ:(Schema.non_null checkpoint_source_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_checkpoint_inventory.summary) ->
+            s.source_kind)
+      ; Schema.field "createdAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_checkpoint_inventory.summary) ->
+            s.created_at)
+      ; Schema.field "messageCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_checkpoint_inventory.summary) ->
+            s.message_count)
+      ; Schema.field "systemPromptPresent"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_checkpoint_inventory.summary) ->
+            s.system_prompt_present)
+      ; Schema.field "latestPreview"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_checkpoint_inventory.summary) ->
+            s.latest_preview)
+      ; Schema.field "sizeBytes"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Keeper_checkpoint_inventory.summary) ->
+            checkpoint_size_bytes s.file_stat)
+      ]
+
+let keeper_checkpoint_load_error_typ =
+  Schema.obj "KeeperCheckpointLoadError"
+    ~fields:
+      [ Schema.field "status"
+          ~typ:(Schema.non_null checkpoint_status_typ)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (e : Keeper_checkpoint_store.checkpoint_load_error) ->
+            Keeper_checkpoint_inventory.status_of_error e)
+      ; Schema.field "kind"
+          ~typ:(Schema.non_null checkpoint_error_kind_typ)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (e : Keeper_checkpoint_store.checkpoint_load_error) ->
+            Keeper_checkpoint_inventory.error_kind e)
+      ; Schema.field "detail"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (e : Keeper_checkpoint_store.checkpoint_load_error) ->
+            Keeper_checkpoint_inventory.error_detail e)
+      ]
+
+let keeper_checkpoint_failure_typ =
+  Schema.obj "KeeperCheckpointFailure"
+    ~fields:
+      [ Schema.field "snapshotId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_checkpoint_inventory.unreadable) ->
+            f.snapshot_id)
+      ; Schema.field "sizeBytes"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_checkpoint_inventory.unreadable) ->
+            checkpoint_size_bytes f.file_stat)
+      ; Schema.field "error"
+          ~typ:(Schema.non_null keeper_checkpoint_load_error_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : Keeper_checkpoint_inventory.unreadable) ->
+            f.error)
+      ]
+
+(* An absent canonical is not an error to show: the Keeper has not saved a
+   checkpoint yet, so [currentStatus] says MISSING and [currentError] stays
+   null, as the route answers. *)
+let current_checkpoint_error (inventory : Keeper_checkpoint_inventory.t) =
+  match inventory.current with
+  | Keeper_checkpoint_inventory.Current_available _ -> None
+  | Keeper_checkpoint_inventory.Current_unavailable error -> (
+      match Keeper_checkpoint_inventory.error_kind error with
+      | Keeper_checkpoint_inventory.Kind_not_found -> None
+      | Keeper_checkpoint_inventory.Kind_superseded_version
+      | Keeper_checkpoint_inventory.Kind_store_error
+      | Keeper_checkpoint_inventory.Kind_parse_error
+      | Keeper_checkpoint_inventory.Kind_io_error
+      | Keeper_checkpoint_inventory.Kind_agent_core_error
+      | Keeper_checkpoint_inventory.Kind_objects_invalid -> Some error)
+
+let keeper_checkpoints_typ =
+  Schema.obj "KeeperCheckpoints"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : keeper_checkpoints) -> t.keeper)
+      ; Schema.field "traceId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : keeper_checkpoints) ->
+            Keeper_id.Trace_id.to_string t.inventory.trace_id)
+      ; Schema.field "currentStatus"
+          ~typ:(Schema.non_null checkpoint_status_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : keeper_checkpoints) ->
+            Keeper_checkpoint_inventory.current_status t.inventory.current)
+      ; Schema.field "current"
+          ~typ:keeper_checkpoint_summary_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : keeper_checkpoints) ->
+            match t.inventory.current with
+            | Keeper_checkpoint_inventory.Current_available summary ->
+                Some summary
+            | Keeper_checkpoint_inventory.Current_unavailable _ -> None)
+      ; Schema.field "currentError"
+          ~typ:keeper_checkpoint_load_error_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : keeper_checkpoints) ->
+            current_checkpoint_error t.inventory)
+      ; Schema.field "history"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_checkpoint_summary_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : keeper_checkpoints) -> t.inventory.history)
+      ; Schema.field "historyErrors"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_checkpoint_failure_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (t : keeper_checkpoints) ->
+            t.inventory.history_errors)
+      ]
+
 let runtime_defaults_snapshot_typ =
   Schema.obj "RuntimeDefaultsSnapshot"
     ~fields:
@@ -8667,6 +8865,26 @@ let schema : ctx Schema.schema =
                      | Error error -> Error (Dated_jsonl.read_error_to_string error)
                      | Ok (records, skipped_rows) ->
                          Ok { keeper; skipped_rows; records })))
+    ; Schema.io_field "keeperCheckpoints"
+        ~typ:(Schema.non_null keeper_checkpoints_typ)
+        ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
+        ~resolve:(fun info () keeper ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"keeperCheckpoints"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              Result.join
+                (read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+                     match
+                       Keeper_checkpoint_inventory.read live.workspace_config
+                         keeper
+                     with
+                     | Ok inventory -> Ok { keeper; inventory }
+                     | Error (Keeper_checkpoint_inventory.Meta_unreadable msg)
+                       -> Error msg
+                     | Error Keeper_checkpoint_inventory.Keeper_not_found ->
+                         Error (Printf.sprintf "keeper %S not found" keeper))))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

@@ -972,7 +972,7 @@ let get_request_path = function
   | Get_keeper_turn_flow { keeper; trace_id; turn_id; cursor; _ } ->
       Wire_keeper_context.keeper_turn_flow_path ~keeper ~trace_id ~turn_id ?cursor ()
   | Get_keeper_checkpoints { keeper } ->
-      Wire_keeper_context.keeper_checkpoints_path ~keeper
+      Wire_keeper_context.keeper_checkpoints_read_path ~keeper
   | Get_keeper_operator_note { keeper; _ } ->
       Wire_keeper_context.keeper_operator_note_path ~keeper
   | Get_tool_approval_modes -> Wire_work.keeper_tool_approval_mode_path

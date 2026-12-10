@@ -445,7 +445,7 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    - **Context** (`Trace_context`): per-turn context window & execution-flow inspector backed
      by live `/turn-records`, `/turn-flow`, `/provider-input`, `/cache-outcome`,
      `/next-request`, `/prompt-captures`, `/prompt-capture`, `/prompt-diff`,
-     `/turn-transcript`, `/tool-calls`, `/checkpoints`, and
+     `/turn-transcript`, `/tool-calls`, `Query.keeperCheckpoints`, and
      `/operator-note`, with SSE auto-refresh and live retry/checkpoint/native-tool
      progress tracking. Press `<`/`>` to step turns and `v` to cycle all **6 views**:
      **Composition** (context occupancy bar, carried history reach, stacked

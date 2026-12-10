@@ -660,7 +660,7 @@ function scheduleTitle(row: ScheduleRow): string {
     return row.definition.title?.trim() || `${row.definition.keeper} 깨우기`
   }
   if (row.definition?.kind === 'lane') {
-    return `Lane 실행 · ${row.definition.installation}`
+    return `Add-on 실행 · ${row.definition.installation}`
   }
   return row.summary ?? row.scheduleId
 }

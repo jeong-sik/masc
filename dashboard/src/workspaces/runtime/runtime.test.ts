@@ -4072,7 +4072,7 @@ describe('workspaces/runtime', () => {
 
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('Lane-Addons 조회 실패')
+      expect(container.textContent).toContain('Add-on 조회 실패')
       expect(container.textContent).toContain('instances')
       expect(container.textContent).toContain('Browser Lane 조회 실패')
       expect(container.textContent).toContain('clients')

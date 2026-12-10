@@ -279,12 +279,12 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 
 ### 7.4 Lanes 화면 낱말
 
-`Lanes` 워크스페이스(Workflows · Add-ons · 패치베이)의 문구는 같은 것을 아래 한 낱말로 부른다.
+대시보드 `Lanes` 워크스페이스(Workflows · Add-ons · 패치베이)의 문구는 같은 것을 아래 한 낱말로 부른다.
 
 | 가리키는 것 | 화면에 쓰는 말 | 뜻 |
 |-------------|----------------|-----|
 | Lane Add-on | Add-on | 선언 파일로 띄우는 worker. Keeper 에게 도구나 관측을 준다. |
-| 랙에 꽂힌 한 단 | 모듈 | 랙 화면 안에서만 쓴다. Add-on 랙에서는 Add-on 하나, 패치베이 랙에서는 Keeper·그룹·제어·Add-on 출력 한 단이다. |
+| 랙에 꽂힌 한 단 | 모듈 | Add-on 랙에서는 Add-on 하나다. 패치베이 랙에서는 Keeper·그룹·목표·도구·제어·Add-on 출력 한 단이다. |
 
 ---
 

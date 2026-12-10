@@ -71,7 +71,7 @@ const PREPARATION_PHASE_LABEL: Readonly<Record<string, string>> = {
   prompt: '프롬프트',
   tools: '도구',
   skills: '스킬',
-  lane_inputs: '레인 입력',
+  lane_inputs: 'Add-on 입력',
   workspace_memory: '작업공간 메모리',
   wiki: '위키',
 }

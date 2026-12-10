@@ -1369,13 +1369,13 @@ let template_identity_questions (ctx : patch_context) (tpl : module_template) =
       [
         {
           field_id = "run_id";
-          prompt_ko = "플러그인 run_id";
+          prompt_ko = "Add-on run_id";
           required = true;
           kind = Q_ident { placeholder = "run1"; suggestions = [] };
         };
         {
           field_id = "installation_id";
-          prompt_ko = "플러그인 installation_id";
+          prompt_ko = "Add-on installation_id";
           required = true;
           kind = Q_ident { placeholder = "ego"; suggestions = [] };
         };

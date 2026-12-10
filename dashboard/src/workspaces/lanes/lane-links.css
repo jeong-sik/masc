@@ -191,6 +191,17 @@
   overflow-wrap: anywhere;
 }
 
+/* A Goal's title inside a cable row. It can be a whole sentence, so it is cut here; its title attribute
+   and the button's label keep the full name. */
+.ln-cable-goal {
+  display: inline-block;
+  max-width: 22em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
 .ln-cable-patch {
   font-size: var(--fs-10);
   color: var(--fg-3, var(--fg-2));

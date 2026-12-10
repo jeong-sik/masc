@@ -16,8 +16,9 @@ import {
   type LaneCableBandProps,
   type LaneCableRow,
 } from './lane-cable-band'
+import { goalTitlesById, laneCableGoalSource } from './lane-cable-goal'
 import { cablesReachingLane } from './lane-patch-reach'
-import type { LaneCableFields, LanePatchLink } from './lanes-patch-links'
+import type { LaneCableFields, LaneCableOutPort, LanePatchLink } from './lanes-patch-links'
 
 afterEach(cleanup)
 
@@ -44,6 +45,7 @@ const cycle = patch('cycle', [
 const MAKER_LANE = {
   keeperNames: ['maker'],
   groups: ['makers'],
+  goalIds: [],
   addonModules: [{ runId: 'run1', installationId: 'wkbl' }],
 }
 
@@ -58,6 +60,7 @@ function bandProps(rows: readonly LaneCableRow[], over: Partial<LaneCableBandPro
     rows,
     firingsUnread: false,
     peerLaneOf: () => null,
+    goalTitleOf: () => null,
     onOpenPatch: vi.fn(),
     onJumpToLane: vi.fn(),
     ...over,
@@ -223,5 +226,78 @@ describe('lane cable band: what a lane card says about the patchbay', () => {
     cleanup()
     const none = render(h(LaneCableSummary, { laneId: 'lane:keeper:maker', rows: [] }))
     expect(none.container.textContent).toBe('')
+  })
+})
+
+describe('lane cable band: a cable that starts at a Goal', () => {
+  const goalEnds = { source: { kind: 'goal', goalId: 'g-1' }, sink: { kind: 'group', id: 'makers' } } as const
+  const fromGoal = (fromPort: LaneCableOutPort) =>
+    cable('from-goal', 'goal:g-1.out.awaiting_confirmation', 'group:makers.in.dispatch_one', { ends: goalEnds, fromPort })
+  const titleOf = (goalId: string) => (goalId === 'g-1' ? '출시 준비' : null)
+
+  it('names the Goal by its title, or by its id when the list holds no such Goal, and each event in words', () => {
+    expect(laneCableGoalSource(fromGoal('GOAL_AWAITING_CONFIRMATION'), titleOf)).toEqual({ goalId: 'g-1', name: '출시 준비', event: '확인 대기' })
+    expect(laneCableGoalSource(fromGoal('GOAL_AWAITING_CONFIRMATION'), () => null)?.name).toBe('g-1')
+    const events: readonly LaneCableOutPort[] = [
+      'ALL', 'GOAL_PHASE_CHANGED', 'GOAL_EXECUTING', 'GOAL_VERIFYING', 'GOAL_AWAITING_CONFIRMATION',
+      'GOAL_COMPLETED', 'GOAL_BLOCKED', 'GOAL_PAUSED', 'GOAL_DROPPED', 'GOAL_CRITERION_REVIEWED',
+    ]
+    // A phase is called what the rack calls it; none is left as the token the server spells.
+    expect(events.map((event) => laneCableGoalSource(fromGoal(event), titleOf)?.event)).toEqual([
+      '모든 이벤트', '단계 바뀜', '실행 중', '검증 중', '확인 대기', '완료', '차단됨', '일시 정지', '중단', '기준 검토',
+    ])
+    // An event no Goal has, and a cable the rack handed over, are drawn from the jack as written.
+    expect(laneCableGoalSource(fromGoal('TASK_CREATED'), titleOf)).toBeNull()
+    expect(laneCableGoalSource(cable('handed-over', 'goal:g-1.out.completed', 'group:makers.in.dispatch_one'), titleOf)).toBeNull()
+  })
+
+  it('draws the row with the Goal and its event, and offers the way to the lane of that Goal', () => {
+    const rows = makerRows([patch('goal-wake', [fromGoal('GOAL_AWAITING_CONFIRMATION')])])
+    const onJumpToLane = vi.fn()
+    const { container } = render(h(LaneCableBand, bandProps(rows, {
+      goalTitleOf: titleOf,
+      peerLaneOf: (row) => (row.peer?.kind === 'goal' ? { id: `lane:goal:${row.peer.goalId}`, title: '출시 준비' } : null),
+      onJumpToLane,
+    })))
+    const row = container.querySelector('[data-testid="lane-cable-lane:keeper:maker-goal-wake/from-goal"]')
+    expect(row?.querySelector('.ln-cable-flow-text')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('목표 출시 준비 · 확인 대기 → makers (빈 담당 1명)')
+    // The title can be cut in the row, and two Goals can share one: the hover says it whole with the id.
+    expect(row?.querySelector('.ln-cable-goal')?.getAttribute('title')).toBe('출시 준비 · g-1')
+    expect(row?.querySelector('.ln-cable-flow')?.getAttribute('aria-label')).toContain('목표 「출시 준비」 · 확인 대기 → makers (빈 담당 1명)')
+    fireEvent.click(row?.querySelector('.ln-peer-jump') as HTMLButtonElement)
+    expect(onJumpToLane).toHaveBeenCalledWith('lane:goal:g-1')
+  })
+
+  it('does not write the Goal a second time as what the cable last fired for', () => {
+    const lastOf = (lastSubjectKey: string) => {
+      const fired = { ...fromGoal('GOAL_COMPLETED'), lastFiredAt: 1_797_000_000, lastSubjectKey }
+      const { container } = render(h(LaneCableBand, bandProps(makerRows([patch('goal-wake', [fired])]), { goalTitleOf: titleOf })))
+      const text = container.querySelector('.ln-cable-last')?.textContent?.replace(/\s+/g, ' ').trim()
+      cleanup()
+      return text
+    }
+    // The firing of a Goal's own jack is about that Goal: the row names it once, by its title.
+    expect(lastOf('g-1')).toMatch(/울림$/)
+    // Another subject is still said.
+    expect(lastOf('task-009')).toMatch(/울림 · task-009$/)
+  })
+
+  it('writes a Goal the list does not hold by its id once, in the row and in the hover', () => {
+    const rows = makerRows([patch('goal-wake', [fromGoal('GOAL_COMPLETED')])])
+    const { container } = render(h(LaneCableBand, bandProps(rows, { goalTitleOf: () => null })))
+    const goal = container.querySelector('.ln-cable-goal')
+    expect(goal?.textContent).toBe('g-1')
+    expect(goal?.getAttribute('title')).toBe('g-1')
+  })
+})
+
+describe('the titles of the Goals the list holds', () => {
+  it('names a Goal on a lane card and an active Goal no lane holds by its own title', () => {
+    const titles = goalTitlesById(
+      [{ goals: [{ id: 'g-1', title: '출시' }, { id: 'g-2', title: '회고' }] }, { goals: [] }],
+      [{ id: 'g-3', title: '다음 분기' }],
+    )
+    expect([...titles].sort()).toEqual([['g-1', '출시'], ['g-2', '회고'], ['g-3', '다음 분기']])
+    expect(titles.get('g-closed')).toBeUndefined()
   })
 })

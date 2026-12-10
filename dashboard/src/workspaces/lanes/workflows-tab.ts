@@ -132,8 +132,10 @@ import {
   LaneCableSummary,
   type LaneCableRow,
 } from './lane-cable-band'
+import { goalTitlesById } from './lane-cable-goal'
 import {
   cablesReachingLane,
+  type CablePeer,
   laneReachOf,
   patchWiringOf,
   patchesTouchingLane,
@@ -2003,6 +2005,19 @@ function WorkflowsTabBoard(
     return map
   }, [snapshot.lanes])
 
+  // A Goal belongs to one lane: the list joins a Goal and everything linked to it into one card.
+  const laneIdByGoal = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const card of snapshot.lanes) {
+      for (const goal of card.goals) map.set(goal.id, card.id)
+    }
+    return map
+  }, [snapshot.lanes])
+  const goalTitleById = useMemo(
+    () => goalTitlesById(snapshot.lanes, snapshot.unassignedGoals),
+    [snapshot.lanes, snapshot.unassignedGoals],
+  )
+
   const laneCountByGroup = useMemo(() => {
     const map = new Map<string, number>()
     for (const card of snapshot.lanes) {
@@ -2982,6 +2997,17 @@ function WorkflowsTabBoard(
     `
   }
 
+  const peerLaneIdOf = (peer: CablePeer): string | undefined => {
+    switch (peer.kind) {
+      case 'keeper':
+        return laneIdByKeeper.get(peer.name)
+      case 'group':
+        return soleLaneIdByGroup.get(peer.id)
+      case 'goal':
+        return laneIdByGoal.get(peer.goalId)
+    }
+  }
+
   const renderCableBand = (card: WorkflowLaneCard) => {
     // The band draws only for a flow a cable reaches, and only on a read of the patch list that ran to its
     // end: before the list has read the patches, or after a read that failed, the card says nothing of cables.
@@ -2994,13 +3020,12 @@ function WorkflowsTabBoard(
         firingsUnread=${knownPatchbay.firingsError !== null}
         peerLaneOf=${(row: LaneCableRow) => {
           if (row.peer === null) return null
-          const peerLaneId = row.peer.kind === 'keeper'
-            ? laneIdByKeeper.get(row.peer.name)
-            : soleLaneIdByGroup.get(row.peer.id)
+          const peerLaneId = peerLaneIdOf(row.peer)
           if (peerLaneId === undefined || peerLaneId === card.id) return null
           const title = laneTitleById.get(peerLaneId)
           return title === undefined ? null : { id: peerLaneId, title }
         }}
+        goalTitleOf=${(goalId: string) => goalTitleById.get(goalId) ?? null}
         onOpenPatch=${(patchId: string) => props.onNavigate(patchbayPatchPath(patchId))}
         onJumpToLane=${(laneId: string) => jumpToLane(laneId)}
       />

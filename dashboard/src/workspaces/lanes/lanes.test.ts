@@ -264,6 +264,34 @@ interface RelayCableAnswer {
   readonly lastFiredAt?: number
 }
 
+const NO_MODULE_IDS = { name: null, runId: null, installationId: null }
+
+/**
+ * What the stubbed server answers for the source of each jack the fixtures use: its module and its event.
+ * A fixture with another jack states the answer here; nothing reads the jack to guess it.
+ */
+const FIXTURE_SOURCES: Readonly<Record<string, { readonly module: object; readonly port: string }>> = {
+  'domain:tasks.out.task_submitted': { module: { ...NO_MODULE_IDS, kind: 'TASKS' }, port: 'TASK_SUBMITTED' },
+  'domain:tasks.out.task_created': { module: { ...NO_MODULE_IDS, kind: 'TASKS' }, port: 'TASK_CREATED' },
+  'goal:g-1.out.executing': { module: { ...NO_MODULE_IDS, kind: 'GOAL', name: 'g-1' }, port: 'GOAL_EXECUTING' },
+  'goal:g-1.out.completed': { module: { ...NO_MODULE_IDS, kind: 'GOAL', name: 'g-1' }, port: 'GOAL_COMPLETED' },
+  'keeper:k-solo.out.verdict_approved': { module: { ...NO_MODULE_IDS, kind: 'KEEPER', name: 'k-solo' }, port: 'VERDICT_APPROVED' },
+}
+
+/** The same for the sink of each jack the fixtures use. */
+const FIXTURE_SINKS: Readonly<Record<string, { readonly module: object }>> = {
+  'keeper:k-solo.in.inbox': { module: { ...NO_MODULE_IDS, kind: 'KEEPER', name: 'k-solo' } },
+  'keeper:k-solo-2.in.inbox': { module: { ...NO_MODULE_IDS, kind: 'KEEPER', name: 'k-solo-2' } },
+  'keeper:k-wired.in.inbox': { module: { ...NO_MODULE_IDS, kind: 'KEEPER', name: 'k-wired' } },
+  'group:makers.in.dispatch_one': { module: { ...NO_MODULE_IDS, kind: 'GROUP', name: 'makers' } },
+}
+
+function fixtureEnd<E>(table: Readonly<Record<string, E>>, jack: string): E {
+  const end = table[jack]
+  if (end === undefined) throw new Error(`The fixture tables hold no server answer for the jack ${jack}`)
+  return end
+}
+
 /** A patch as `PatchbayRelayPatch_patch` and the list's own read see it, with one cable per pair. */
 function relayPatch(
   id: string,
@@ -291,6 +319,8 @@ function relayPatch(
       fromJack,
       fromJackProduced: answer?.fromJackProduced ?? true,
       toJack,
+      from: fixtureEnd(FIXTURE_SOURCES, fromJack),
+      to: fixtureEnd(FIXTURE_SINKS, toJack),
       wake: answer?.wake ?? 'NOW',
       whenFilter: 'any',
       excludeActor: false,
@@ -5769,6 +5799,49 @@ describe('WorkflowsTab DOM integration', () => {
     expect(wiredCard?.querySelector('.ln-cell--in')?.textContent).toContain('케이블 1개가 깨워요 · 그룹으로 오는 케이블 1개')
   })
 
+  it('draws a cable that starts at a Goal on the lane of that Goal and on the lane it wakes, each with the way to the other', async () => {
+    stubSingleKeeperLaneServer({
+      // The Task of `k-solo` serves the Goal, so one lane holds the Goal and `k-solo`.
+      taskGoalId: () => 'g-1',
+      idleKeepers: [{ name: 'k-wired' }],
+      patches: [relayPatch('goal-done', { cables: [['goal:g-1.out.completed', 'keeper:k-wired.in.inbox']] })],
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const goalBand = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lane-cables-lane:goal:g-1"]')
+      expect(el?.getAttribute('data-count')).toBe('1')
+      return el!
+    })
+    const leaving = goalBand.querySelector('[data-testid="lane-cable-lane:goal:g-1-goal-done/c-0"]')
+    expect(leaving?.getAttribute('data-direction')).toBe('out')
+    // The Goal is named by its title and the event by the phase name, not by the jack as written.
+    expect(leaving?.querySelector('.ln-cable-flow-text')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('목표 출시 · 완료 → k-wired · 받은함')
+    expect(leaving?.querySelector('.ln-peer-jump')).not.toBeNull()
+
+    // The lane of `k-wired` stands by, so it is among every lane rather than the moving ones.
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-lens-all"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(await waitFor(() => {
+        const btn = container.querySelector('[data-testid="lane-slim-expand-lane:keeper:k-wired"]') as HTMLButtonElement | null
+        expect(btn).not.toBeNull()
+        return btn!
+      }))
+    })
+    const waking = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lane-cable-lane:keeper:k-wired-goal-done/c-0"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect([waking.getAttribute('data-direction'), waking.getAttribute('data-effect')]).toEqual(['in', 'wakes'])
+    const goalLaneTitle = goalBand.closest('[data-testid="lane-workflow-card"]')?.querySelector('.ln-card-title')?.textContent?.trim()
+    expect(goalLaneTitle === undefined || goalLaneTitle === '').toBe(false)
+    expect(waking.querySelector('.ln-peer-jump')?.getAttribute('title')).toBe(`${goalLaneTitle} 카드로 이동`)
+  })
+
   it('brings a lane only cables wire into view from the address, however late the patch list answers', async () => {
     let openGate: () => void = () => undefined
     const gate = new Promise<void>((resolve) => { openGate = resolve })
@@ -5903,6 +5976,26 @@ describe('WorkflowsTab DOM integration', () => {
       }),
     ],
     ['Unknown PatchbayStateRead: PatchbayStateMoved', (patchbay) => ({ ...patchbay, state: { __typename: 'PatchbayStateMoved' } })],
+    [
+      'Unknown PatchbayModuleKind: PLUGIN',
+      (patchbay) => ({
+        ...patchbay,
+        patches: patchbay.patches.map((patch) => ({
+          ...patch,
+          cables: patch.cables.map((cable) => ({ ...cable, from: { ...cable.from, module: { ...NO_MODULE_IDS, kind: 'PLUGIN' } } })),
+        })),
+      }),
+    ],
+    [
+      'A Keeper module carries no name',
+      (patchbay) => ({
+        ...patchbay,
+        patches: patchbay.patches.map((patch) => ({
+          ...patch,
+          cables: patch.cables.map((cable) => ({ ...cable, to: { module: { ...NO_MODULE_IDS, kind: 'KEEPER' } } })),
+        })),
+      }),
+    ],
   ])('refuses a patch list it cannot read whole rather than drawing it as something else: %s', async (refusal, rewriteListAnswer) => {
     stubSingleKeeperLaneServer({
       rewriteListAnswer,

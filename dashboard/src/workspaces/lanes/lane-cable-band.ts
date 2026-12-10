@@ -11,6 +11,7 @@
 import { TimeAgo } from '../../components/common/time-ago'
 import { html } from '../../lib/html'
 import { cableReceiverOf, type LaneCableDirection, type LaneCableLink } from './lane-patch-reach'
+import { laneCableGoalSource } from './lane-cable-goal'
 import type { LaneCableFields, LanePatchLink } from './lanes-patch-links'
 import { shortJackLabel, WAKE_OPTIONS, type PatchbayWakeMode } from './patchbay-model'
 
@@ -29,6 +30,8 @@ export interface LaneCableBandProps {
   /** The server could not read what the cables last fired for, so a cable without a firing is not called unfired. */
   readonly firingsUnread: boolean
   readonly peerLaneOf: (row: LaneCableRow) => LaneCablePeerLane | null
+  /** The title of a Goal the list holds, or null for a Goal it does not hold. */
+  readonly goalTitleOf: (goalId: string) => string | null
   readonly onOpenPatch: (patchId: string) => void
   readonly onJumpToLane: (laneId: string) => void
 }
@@ -198,14 +201,19 @@ export function LaneCableSummary(props: { readonly laneId: string; readonly rows
   `
 }
 
-function renderLastFire(row: LaneCableRow, firingsUnread: boolean) {
+/**
+ * The last firing of a row's cable. A firing of a Goal's own jack is about that Goal, which the row
+ * already names (`namedGoalId`), so its id is not written a second time as the subject.
+ */
+function renderLastFire(row: LaneCableRow, firingsUnread: boolean, namedGoalId: string | null) {
   const silence = laneCableSilence(row)
   const firing = laneCableFiring(row.cable)
   if (firing !== null) {
+    const subject = firing.subject === namedGoalId ? null : firing.subject
     return html`
       <span className="ln-cable-last" data-fired="true">
-        ${firing.at !== null ? html`<${TimeAgo} timestamp=${firing.at} /> 울림` : '울림'}${firing.subject !== null
-          ? html` · <span className="mono">${firing.subject}</span>`
+        ${firing.at !== null ? html`<${TimeAgo} timestamp=${firing.at} /> 울림` : '울림'}${subject !== null
+          ? html` · <span className="mono">${subject}</span>`
           : null}
         ${silence !== null && html`<span className="ln-cable-silence"> · ${silence}</span>`}
       </span>
@@ -239,7 +247,17 @@ export function LaneCableBand(props: LaneCableBandProps) {
       <ul className="ln-cables-list">
         ${laneCableRowsInFlowOrder(rows).map((row) => {
           const peerLane = props.peerLaneOf(row)
-          const flow = `${shortJackLabel(row.cable.fromJack)} → ${shortJackLabel(row.cable.toJack)}`
+          const goalSource = laneCableGoalSource(row.cable, props.goalTitleOf)
+          const toText = shortJackLabel(row.cable.toJack)
+          const fromText = goalSource !== null
+            ? `목표 「${goalSource.name}」 · ${goalSource.event}`
+            : shortJackLabel(row.cable.fromJack)
+          const flow = `${fromText} → ${toText}`
+          // The row writes a Goal by its title, which two Goals can share and the row can cut short. The
+          // hover says the title whole and the id beside it; a Goal known only by its id has just the id.
+          const goalHover = goalSource === null || goalSource.name === goalSource.goalId
+            ? goalSource?.name
+            : `${goalSource.name} · ${goalSource.goalId}`
           const patchName = row.patch.name || row.patch.id
           const effect = laneCableEffect(row)
           const silent = laneCableSilence(row) !== null
@@ -260,11 +278,15 @@ export function LaneCableBand(props: LaneCableBandProps) {
                 aria-label=${`${EFFECT_LABEL[effect]} · ${flow} · ${patchName} 패치 · 패치베이에서 열기`}
                 onClick=${() => props.onOpenPatch(row.patch.id)}
               >
-                <span className="ln-cable-flow-text">${flow}</span>
+                <span className="ln-cable-flow-text">
+                  ${goalSource !== null
+                    ? html`목표 <span className="ln-cable-goal" title=${goalHover}>${goalSource.name}</span> · ${goalSource.event} → ${toText}`
+                    : flow}
+                </span>
                 <span className="ln-cable-patch">${patchName}</span>
               </button>
               <span className="ln-cable-wake">${wakeLabel(row.cable.wake)}</span>
-              ${renderLastFire(row, props.firingsUnread)}
+              ${renderLastFire(row, props.firingsUnread, goalSource !== null ? goalSource.goalId : null)}
               ${peerLane !== null && html`
                 <span className="ln-cable-peer">
                   <button

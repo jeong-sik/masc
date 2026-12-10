@@ -2,9 +2,8 @@
 import { html } from '../../lib/html'
 import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ProviderAdmissionPool } from '../../api/schemas/runtime-resolved'
 import { decodeRuntimeMetrics24h, enrichQuotaScopes } from './quota-scope-view'
-import { QuotasLimitsOverview, QuotasNowOverview, QuotasUsageOverview } from './quotas-overview'
+import { QuotasLimitsOverview, QuotasUsageOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import type { ProviderUsageScope, RuntimeResolution, RuntimeResolvedPayload, SetupAccountEmail } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
@@ -13,17 +12,7 @@ const NOW = 1_700_000_000
 const DAY = 86_400
 const HOUR = 3600
 
-const pool = (name: string, active: number, queue: number): ProviderAdmissionPool => ({
-  pool: name,
-  scope: 'process_endpoint_credential',
-  runtime_ids: [`${name}-rt`],
-  snapshot: { max_slots: 4, active, available: 4 - active, queue_length: queue },
-})
-
-const resolved = (
-  pools: readonly ProviderAdmissionPool[],
-  runtimes: readonly RuntimeResolution[] = [],
-): OverviewRead<RuntimeResolvedPayload> => ({
+const resolved = (runtimes: readonly RuntimeResolution[] = []): OverviewRead<RuntimeResolvedPayload> => ({
   kind: 'ready',
   data: {
     config_path: null,
@@ -33,7 +22,6 @@ const resolved = (
     lanes: [],
     exact_lanes: { state: 'read', lanes: [] },
     assignments: [],
-    provider_admission_pools: pools,
   },
 })
 
@@ -63,50 +51,6 @@ describe('Quotas overview tabs', () => {
   afterEach(() => {
     render(null, { container: host })
     host.remove()
-  })
-
-  const drawPools = (pools: readonly ProviderAdmissionPool[]) => act(() => {
-    render(html`
-      <${QuotasNowOverview}
-        resolved=${resolved(pools)}
-        accounts=${{ kind: 'loading' }}
-        metrics=${{ kind: 'loading' }}
-        nowUnix=${NOW}
-        onInspect=${() => {}}
-      />
-    `, { container: host })
-  })
-  const shown = () => [...host.querySelectorAll('[data-testid^="qo-pool-pool"]')].map((row) => row.getAttribute('data-testid'))
-
-  it('shows the pools that run or wait and folds the idle ones behind one line', () => {
-    drawPools([pool('pool:a', 0, 0), pool('pool:b', 2, 0), pool('pool:c', 0, 0), pool('pool:d', 0, 1)])
-
-    expect(shown()).toEqual(['qo-pool-pool:d', 'qo-pool-pool:b'])
-    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="qo-pools-idle"]')!
-    expect(toggle.textContent?.trim()).toBe('쉬는 풀 2개')
-
-    act(() => toggle.click())
-    expect(shown()).toEqual(['qo-pool-pool:d', 'qo-pool-pool:b', 'qo-pool-pool:a', 'qo-pool-pool:c'])
-    expect(toggle.textContent?.trim()).toBe('접기')
-  })
-
-  it('marks each pool row with what it does, and only a running row carries the turning ring', () => {
-    drawPools([pool('pool:a', 0, 0), pool('pool:b', 2, 1), pool('pool:d', 0, 1)])
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="qo-pools-idle"]')!.click())
-
-    const state = (name: string) => host.querySelector(`[data-testid="qo-pool-${name}"]`)?.getAttribute('data-state')
-    expect([state('pool:b'), state('pool:d'), state('pool:a')]).toEqual(['running', 'queued', 'idle'])
-    expect(host.querySelectorAll('.qo-live-dot')).toHaveLength(1)
-    expect(host.querySelector('[data-testid="qo-pool-pool:b"] .qo-live-dot')).not.toBeNull()
-  })
-
-  it('says nothing runs when every pool is idle and keeps them one press away', () => {
-    drawPools([pool('pool:a', 0, 0), pool('pool:b', 0, 0)])
-
-    const section = host.querySelector('[data-testid="qo-pools"]')!
-    expect(section.textContent).toContain('도는 요청도 기다리는 요청도 없어요.')
-    expect(shown()).toEqual([])
-    expect(host.querySelector('[data-testid="qo-pools-idle"]')?.textContent?.trim()).toBe('쉬는 풀 2개')
   })
 
   it('collapses multi-account pools with unique 1-click account buttons before and after expanding', () => {
@@ -204,7 +148,7 @@ describe('Quotas overview tabs', () => {
       render(html`
         <div>
           <${QuotasLimitsOverview}
-            resolved=${resolved([], runtimes)}
+            resolved=${resolved(runtimes)}
             accounts=${{ kind: 'ready', data: enriched }}
             accountEmails=${emails}
             metrics=${{ kind: 'ready', data: metrics }}
@@ -214,7 +158,7 @@ describe('Quotas overview tabs', () => {
             onOpenAccount=${onOpenAccount}
           />
           <${QuotasUsageOverview}
-            resolved=${resolved([], runtimes)}
+            resolved=${resolved(runtimes)}
             accounts=${{ kind: 'ready', data: enriched }}
             accountEmails=${emails}
             metrics=${{ kind: 'ready', data: metrics }}
@@ -310,7 +254,7 @@ describe('Quotas overview tabs', () => {
     act(() => {
       render(html`
         <${QuotasUsageOverview}
-          resolved=${resolved([], runtimes)}
+          resolved=${resolved(runtimes)}
           accounts=${{ kind: 'ready', data: enriched }}
           metrics=${{ kind: 'ready', data: metrics }}
           keeperCosts=${null}

@@ -39,7 +39,6 @@ import {
 } from '../../api/dashboard-exact-lane-runs'
 import { holdsCallsBack } from './standing-view'
 import type {
-  ProviderAdmissionPool,
   RuntimeProviderAdmission,
   STANDING_CAUSES,
   STANDING_STATES,
@@ -310,7 +309,6 @@ export interface RuntimeResolvedPayload {
   readonly assignments: readonly RuntimeAssignment[]
   readonly media?: RuntimeMediaOverrides | null
   readonly provider_admission?: readonly RuntimeProviderAdmission[]
-  readonly provider_admission_pools?: readonly ProviderAdmissionPool[]
 }
 
 /** GET /api/v1/runtime/accounts: the operator's provider accounts, admin only. */

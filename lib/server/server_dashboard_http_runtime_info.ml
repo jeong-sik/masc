@@ -1570,17 +1570,38 @@ let runtime_parameter_policy_json (rt : Runtime_instance.t) =
     ]
 ;;
 
+(* The admission scope a configuration's sends wait in: its named
+   [admission_account], or its endpoint and credential. *)
+let admission_scope_json (config : Llm_provider.Provider_config.t) =
+  `String
+    (match config.admission_account with
+     | Some (_ : Llm_provider.Provider_config.Admission_account.t) ->
+       "process_admission_account"
+     | None -> "process_endpoint_credential")
+;;
+
+(* A scheduler's slots and queue, [null] when no scheduler answers. *)
+let admission_snapshot_json = function
+  | None -> `Null
+  | Some (snapshot : Llm_provider.Slot_scheduler.snapshot) ->
+    `Assoc
+      [ "max_slots", `Int snapshot.max_slots
+      ; "active", `Int snapshot.active
+      ; "available", `Int snapshot.available
+      ; "queue_length", `Int snapshot.queue_length
+      ]
+;;
+
 let runtime_admission_json (rt : Runtime_instance.t) =
   match rt.execution with
   | Runtime_execution.Agent_core sealed ->
     let config = Runtime_account_access.api_declaration sealed in
     `Assoc
-      [ "scope", Server_dashboard_admission_pools.scope_json config
+      [ "scope", admission_scope_json config
       ; "declared_max", Json_util.int_opt_to_json config.max_concurrent_requests
       ; "enforced_for_runtime", `Bool (Option.is_some config.max_concurrent_requests)
       ; ( "snapshot"
-        , Server_dashboard_admission_pools.snapshot_json
-            (Runtime_account_access.api_admission_snapshot sealed) )
+        , admission_snapshot_json (Runtime_account_access.api_admission_snapshot sealed) )
       ]
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _

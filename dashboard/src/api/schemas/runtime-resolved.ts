@@ -230,15 +230,6 @@ const RuntimeProviderAdmissionSchema = object({
   }),
 })
 
-/** One admission scheduler and the runtimes that wait for it. `pool` names it
-    within one read; `snapshot` is null when no scheduler answers. */
-const ProviderAdmissionPoolSchema = object({
-  pool: string(),
-  scope: ProviderAdmissionScopeSchema,
-  runtime_ids: array(string()),
-  snapshot: nullable(ProviderAdmissionSnapshotSchema),
-})
-
 const RuntimeResolvedResponseSchema = object({
   generated_at_iso: optional(string()),
   source: optional(string()),
@@ -251,11 +242,9 @@ const RuntimeResolvedResponseSchema = object({
   assignments: array(RuntimeAssignmentSchema),
   media: optional(nullable(RuntimeMediaOverridesSchema)),
   provider_admission: optional(array(RuntimeProviderAdmissionSchema)),
-  provider_admission_pools: optional(array(ProviderAdmissionPoolSchema)),
 })
 
 export type RuntimeProviderAdmission = InferOutput<typeof RuntimeProviderAdmissionSchema>
-export type ProviderAdmissionPool = InferOutput<typeof ProviderAdmissionPoolSchema>
 export type RuntimeResolvedResponse = InferOutput<typeof RuntimeResolvedResponseSchema>
 
 export class RuntimeResolvedSchemaDriftError extends SchemaDriftError {

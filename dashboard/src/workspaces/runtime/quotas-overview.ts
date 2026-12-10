@@ -1,9 +1,9 @@
 /**
  * The parts of Quotas's three tabs (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D1):
- * - QuotasNowOverview (지금): the Keeper line and the accounts by the
- *   server's standing (quotas-now-accounts.ts), and the live requests in each
- *   admission slot pool.
+ * - QuotasNowOverview (지금): the turns running now (quotas-now-running.ts),
+ *   the Keeper and Exact lane lines and the accounts by the server's standing
+ *   (quotas-now-accounts.ts).
  * - QuotasLimitsOverview (한도): quota availability grouped by provider pool.
  *   Official client logins of many accounts fold into one row without raw
  *   connection hashes, each account keeps its 5h/7d and credit windows
@@ -32,15 +32,14 @@ import {
   buildProviderPoolView,
   formatRemainingPct,
   humanRuntimeLabel,
-  poolState,
-  poolView,
   type AccountQuotaRow,
   type AccountWindowChip,
-  type PoolRow,
   type ProviderPoolQuotaView,
   type ProviderPoolRow,
 } from './quotas-overview-model'
 import { NowAccountStandings, NowLaneLines, type NowStandingsProps } from './quotas-now-accounts'
+import { NowRunningTurns } from './quotas-now-running'
+import type { RunningTurnsRead } from './use-running-turns'
 import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-overview-parts'
 import { TokensSection } from './quotas-tokens'
 import {
@@ -52,7 +51,6 @@ import {
   type SetupAccountEmail,
 } from './types'
 import './quotas-overview.css'
-import './quotas-pool-rows.css'
 
 export interface QuotasOverviewProps {
   readonly resolved: OverviewRead<RuntimeResolvedPayload>
@@ -787,77 +785,6 @@ function LimitsSection(props: {
   `
 }
 
-// ── 지금 도는 요청 ──
-
-function PoolRowView(props: {
-  readonly row: PoolRow
-  readonly formatRuntimeName: (runtimeId: string) => string
-}) {
-  const { row, formatRuntimeName } = props
-  const rawNames = row.runtimeIds.join(' · ')
-  const displayNames = row.runtimeIds.map(formatRuntimeName).join(' · ')
-  // The border says what the pool is doing; only a running pool moves. The
-  // counts say the same in words, so the motion is decoration.
-  const state = poolState(row)
-  return html`
-    <div className="qo-pool" role="listitem" data-state=${state} data-testid=${`qo-pool-${row.pool}`}>
-      <span className="qo-pool-name mono" title=${displayNames !== rawNames ? `${displayNames} (${rawNames})` : rawNames}>
-        ${state === 'running' && html`<span className="qo-live-dot" aria-hidden="true"></span>`}${displayNames}
-      </span>
-      ${row.kind === 'read'
-        ? html`
-            <span className="qo-meter" aria-hidden="true">
-              <span className="qo-meter-fill" style=${{ width: `${row.max > 0 ? Math.min(100, (row.active / row.max) * 100) : 0}%` }}></span>
-            </span>
-            <span className="mono tnum">
-              ${row.active} / ${row.max} · <span className=${row.queue > 0 ? 'qo-pool-queue' : undefined}>대기 ${row.queue}</span>
-            </span>
-          `
-        : html`<span className="qo-note">읽지 못함</span><span></span>`}
-    </div>
-  `
-}
-
-/** Pools running or queueing a request show at once; pools with nothing to
- *  do fold behind one line, so the few that work are not lost among them. */
-function PoolsSection(props: {
-  readonly resolved: OverviewRead<RuntimeResolvedPayload>
-  readonly formatRuntimeName: (runtimeId: string) => string
-}) {
-  const [idleOpen, setIdleOpen] = useState(false)
-  const read = props.resolved
-  if (read.kind !== 'ready') {
-    return html`<${Section} title="지금 도는 요청" testId="qo-pools">${readNotice(read)}<//>`
-  }
-  const pools = read.data.provider_admission_pools
-  if (pools === undefined) {
-    return html`<${Section} title="지금 도는 요청" testId="qo-pools"><p className="qo-note">이 서버는 슬롯 풀을 보내지 않아요.</p><//>`
-  }
-  const view = poolView(pools)
-  return html`
-    <${Section} title="지금 도는 요청" testId="qo-pools"
-      aside=${view.rows.length > 0 && html`
-        <span className="qo-totals mono tnum">${view.active} / ${view.max} · 대기 ${view.queue}${view.unread > 0 ? ` · 읽지 못한 풀 ${view.unread}` : ''}</span>
-      `}>
-      ${view.rows.length === 0
-        ? html`<p className="qo-note">동시 요청 수를 정한 런타임이 없어요.</p>`
-        : html`
-            ${view.busy.length === 0 && html`<p className="qo-note">도는 요청도 기다리는 요청도 없어요.</p>`}
-            ${(view.busy.length > 0 || idleOpen) && html`
-              <div className="qo-pool-grid" role="list">
-                ${view.busy.map((row) => html`<${PoolRowView} key=${row.pool} row=${row} formatRuntimeName=${props.formatRuntimeName} />`)}
-                ${idleOpen && view.idle.map((row) => html`<${PoolRowView} key=${row.pool} row=${row} formatRuntimeName=${props.formatRuntimeName} />`)}
-              </div>
-            `}
-            ${view.idle.length > 0 && html`
-              <button type="button" className="qo-table-toggle" aria-expanded=${idleOpen} data-testid="qo-pools-idle"
-                onClick=${() => setIdleOpen(!idleOpen)}>${idleOpen ? '접기' : `쉬는 풀 ${view.idle.length}개`}</button>
-            `}
-          `}
-    <//>
-  `
-}
-
 /** The provider pools the accounts read describes, or null until it is read. */
 function usePoolView(props: QuotasOverviewProps): ProviderPoolQuotaView | null {
   const emails = props.accountEmails ?? EMPTY_EMAILS
@@ -888,9 +815,11 @@ function useRuntimeNames(
   )
 }
 
-/** The now tab: the Keeper line, the accounts by the server's standing, and
- *  the requests running now. */
+/** The now tab: the turns running now, the Keeper and Exact lane lines, and
+ *  the accounts by the server's standing. */
 export interface QuotasNowOverviewProps extends QuotasOverviewProps {
+  /** The turns read and the previews the stream brought since (D2). */
+  readonly running: RunningTurnsRead
   /** This session edits the host's provider config: a block on a missing or
    *  refused key links to that account's key (D1). */
   readonly canManageHost: boolean
@@ -898,18 +827,20 @@ export interface QuotasNowOverviewProps extends QuotasOverviewProps {
 }
 
 export function QuotasNowOverview(props: QuotasNowOverviewProps) {
-  const poolViewData = usePoolView(props)
-  const formatRuntimeName = useRuntimeNames(props, poolViewData)
   const standings: NowStandingsProps = { ...props, accountEmails: props.accountEmails ?? EMPTY_EMAILS }
 
   return html`
     <div className="qo" data-testid="quotas-overview">
+      <${NowRunningTurns}
+        turns=${props.running.turns}
+        previews=${props.running.previews}
+        resolved=${props.resolved}
+        accounts=${props.accounts}
+        accountEmails=${standings.accountEmails}
+        onNavigate=${props.onNavigate}
+      />
       <${NowLaneLines} ...${standings} />
       <${NowAccountStandings} ...${standings} />
-      <${PoolsSection}
-        resolved=${props.resolved}
-        formatRuntimeName=${formatRuntimeName}
-      />
     </div>
   `
 }

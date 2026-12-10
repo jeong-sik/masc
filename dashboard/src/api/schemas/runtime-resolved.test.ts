@@ -67,29 +67,6 @@ describe('runtime-resolved schema', () => {
     },
   )
 
-  it('keeps each admission pool once with its runtimes and slots', () => {
-    const pools = [
-      {
-        pool: 'pool:1', scope: 'process_endpoint_credential', runtime_ids: ['rt-a', 'rt-b'],
-        snapshot: { max_slots: 4, active: 1, available: 3, queue_length: 0 },
-      },
-      { pool: 'pool:2', scope: 'process_admission_account', runtime_ids: ['rt-c'], snapshot: null },
-    ]
-    const parsed = parseRuntimeResolvedResponse({
-      ...responseWith(validRuntime), provider_admission_pools: pools,
-    })
-    expect(parsed.provider_admission_pools).toEqual(pools)
-  })
-
-  it('rejects a pool whose scope the dashboard does not know', () => {
-    expect(() => parseRuntimeResolvedResponse({
-      ...responseWith(validRuntime),
-      provider_admission_pools: [
-        { pool: 'pool:1', scope: 'per_request', runtime_ids: ['rt-a'], snapshot: null },
-      ],
-    })).toThrow()
-  })
-
   it('accepts a complete resolved max-context contract', () => {
     const parsed = parseRuntimeResolvedResponse(responseWith(validRuntime))
     expect(parsed.default_runtime).toMatchObject(validRuntime)

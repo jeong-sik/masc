@@ -84,6 +84,11 @@ export interface KeeperActiveTurnPreview {
   /** Why an attempt of the turn failed, as the server words it. It outlasts
    *  the attempt: a later attempt of the same turn still carries it. */
   readonly last_failure: string | null
+  /** The runtime of the turn's latest candidate: the one an attempt was
+   *  dispatched to, or the one whose failure was recorded last, a candidate
+   *  refused before dispatch included. `null` before the first candidate and
+   *  from a server that does not name it. */
+  readonly runtime_id: string | null
   readonly updated_at_unix: number
   readonly revision: number | null
 }

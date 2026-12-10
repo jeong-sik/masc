@@ -170,83 +170,6 @@ let test_admission_counts_do_not_change_standing () =
   check_active 0 (resolved ()) binding
 ;;
 
-(* RFC runtime-and-infra-screens D3: the pools a read lists, one per admission
-   scheduler. The configurations are sealed here and none is published, so
-   no pool has a scheduler to answer a snapshot. *)
-let test_admission_pools_group_by_scheduler () =
-  let config ?admission_account ?max ~url ~key () =
-    Llm_provider.Provider_config.make ~kind:Llm_provider.Provider_config.OpenAI_compat
-      ~model_id:"pool-fixture" ~base_url:url ~api_key:key ?max_concurrent_requests:max
-      ?admission_account ()
-  in
-  let shared =
-    match Llm_provider.Provider_config.Admission_account.of_string "pool-fixture-account" with
-    | Ok account -> account
-    | Error detail -> failf "admission account fixture: %s" detail
-  in
-  let person =
-    match Authz_types.Provider_account_id.of_string "acct-pool-fixture" with
-    | Ok id -> id
-    | Error _ -> fail "provider account fixture"
-  in
-  let host runtime_id config =
-    Server_dashboard_admission_pools.member_of_api ~runtime_id
-      (Runtime_account_access.seal_api config)
-  in
-  let url = "https://pool-a.invalid/v1" in
-  let members =
-    List.filter_map Fun.id
-      [ host "same-key-1" (config ~url ~key:"pool-key-1" ~max:4 ())
-      ; host "other-key" (config ~url ~key:"pool-key-2" ~max:2 ())
-      ; host "same-key-2" (config ~url ~key:"pool-key-1" ~max:4 ())
-      ; host "account-b"
-          (config ~url:"https://pool-b.invalid/v1" ~key:"pool-key-3" ~max:3
-             ~admission_account:shared ())
-      ; host "account-c"
-          (config ~url:"https://pool-c.invalid/v1" ~key:"pool-key-4" ~max:3
-             ~admission_account:shared ())
-      ; host "no-allowance" (config ~url ~key:"pool-key-1" ())
-      ; Server_dashboard_admission_pools.member_of_api ~runtime_id:"person-key"
-          (Runtime_account_access.seal_person_api ~provider_account_id:person
-             (config ~url ~key:"pool-key-1" ~max:4 ()))
-      ]
-  in
-  check (list (list string)) "one row per scheduler, in the order of first members"
-    [ [ "same-key-1"; "same-key-2" ]; [ "other-key" ]; [ "account-b"; "account-c" ] ]
-    (Server_dashboard_admission_pools.group members);
-  let open Yojson.Safe.Util in
-  let rows = Server_dashboard_admission_pools.pools_json members |> to_list in
-  check (list string) "a pool is named by its place in the read"
-    [ "pool:1"; "pool:2"; "pool:3" ]
-    (List.map (fun row -> row |> member "pool" |> to_string) rows);
-  check (list string) "an account name decides the scope"
-    [ "process_endpoint_credential"; "process_endpoint_credential"; "process_admission_account" ]
-    (List.map (fun row -> row |> member "scope" |> to_string) rows);
-  check bool "no scheduler answers an unpublished pool" true
-    (List.for_all (fun row -> row |> member "snapshot" = `Null) rows)
-;;
-
-(* The two bindings of the fixture wait for one scheduler. The resolved read
-   lists them once, with the slots the configuration published; the
-   official clients wait in no pool, and the standing read carries no
-   counters. *)
-let test_admission_pools_in_the_runtime_read () =
-  with_runtimes ~toml:admission_toml @@ fun () ->
-  let open Yojson.Safe.Util in
-  match resolved () |> member "provider_admission_pools" |> to_list with
-  | [ pool ] ->
-    check (list string) "both bindings, nothing else"
-      [ "usage_admission.first_admission"; "usage_admission.second_admission" ]
-      (pool |> member "runtime_ids" |> to_list |> List.map to_string |> List.sort String.compare);
-    check int "the published allowance" 4
-      (pool |> member "snapshot" |> member "max_slots" |> to_int);
-    let config = Workspace.default_config (Filename.get_temp_dir_name ()) in
-    check bool "the standing read leaves the pools out" true
-      (Server_dashboard_runtime_resolved_json.standing ~now:0. ~config
-       |> member "provider_admission_pools" = `Null)
-  | pools -> failf "expected one pool, got %d" (List.length pools)
-;;
-
 let provider_ids row =
   Yojson.Safe.Util.(
     row |> member "providers" |> to_list |> List.map (fun p -> p |> member "id" |> to_string))
@@ -2576,10 +2499,6 @@ let () =
     [ ( "resolved"
       , [ test_case "admission observations do not change standing" `Quick
             test_admission_counts_do_not_change_standing
-        ; test_case "admission pools group by scheduler" `Quick
-            test_admission_pools_group_by_scheduler
-        ; test_case "admission pools in the runtime read" `Quick
-            test_admission_pools_in_the_runtime_read
         ; test_case "rate-limit lifecycle reaches the TUI" `Quick
             test_rate_limit_lifecycle_reaches_the_tui
         ; test_case "failed attempt reaches the TUI" `Quick

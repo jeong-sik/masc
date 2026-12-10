@@ -4387,6 +4387,29 @@ export function PatchbayRack(props: PatchbayRackProps) {
     }
   }
 
+  // The save button sits in 편집, and in 상태 while 보기 holds edits not saved yet.
+  const saveControls = draft !== null && html`
+    <button
+      type="button"
+      className=${`pb-btn ${dirty ? 'pb-btn--primary' : ''}`}
+      data-testid="patchbay-save-btn"
+      disabled=${inWalkthrough || activePreset !== null || isReadOnly || saving || hooksBlockSave || (!dirty && !isNewPatch)}
+      title=${inWalkthrough
+        ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.'
+        : activePreset !== null
+          ? '미리보기는 「이 프리셋 적용」으로 저장합니다. 필요한 그룹을 같이 만듭니다.'
+          : hooksBlockSave ? hooksBlockSaveMessage : undefined}
+      onClick=${() => void handleSavePatch()}
+    >
+      ${saving ? '저장 중…' : dirty ? '저장 *' : '저장'}
+    </button>
+    ${hooksBlockSave && !inWalkthrough && html`
+      <span className="pb-lock-tag pb-lock-tag--inline" data-testid="patchbay-save-blocked" role="note">
+        ${hooksBlockSaveMessage}
+      </span>
+    `}
+  `
+
   return html`
     <section
       className="pb-root"
@@ -4398,74 +4421,195 @@ export function PatchbayRack(props: PatchbayRackProps) {
       }}
     >
       <header className="pb-header" data-testid="patchbay-efficiency-strip">
-        <div className="pb-header-left">
-          ${draft !== null && patchIdentity !== null && html`
-            <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+        <div className="pb-header-state" role="group" aria-label="상태" data-testid="pb-bar-state">
+          <div className="pb-header-line">
+            <span className="pb-tool-label" aria-hidden="true">상태</span>
+            ${draft !== null && patchIdentity !== null && html`
+              <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="pb-lane-head"
+                  data-testid="pb-lane-head-btn"
+                  data-tier=${patchIdentity.tier}
+                  data-archetype=${patchIdentity.archetype ?? undefined}
+                  aria-haspopup="dialog"
+                  aria-expanded=${openPopover === 'head'}
+                  aria-label="패치 종류 · 대표 헤드 설정"
+                  title=${`${patchIdentity.archetype !== null ? `${LANE_ARCHETYPE_META[patchIdentity.archetype].label} · ` : ''}${LANE_TIER_LABELS[patchIdentity.tier]} (클릭하여 변경)`}
+                  onClick=${() => setOpenPopover((p) => (p === 'head' ? null : 'head'))}
+                >
+                  <${LaneHeadTile}
+                    archetype=${patchIdentity.archetype}
+                    topic=${patchIdentity.topic}
+                    theme=${patchIdentity.autoTheme}
+                    seed=${`${draft.id}::${draft.name}`}
+                    cover=${patchIdentity.cover ?? patchIdentity.autoTheme}
+                    autoMode=${patchIdentity.cover === null ? 'curated' : (isPosterCoverSlug(patchIdentity.cover) ? 'poster' : 'pinned')}
+                    size=${patchHeadSize}
+                    live=${hasAnyLiveCable}
+                    tone=${displayedStalled > 0 ? 'warn' : 'idle'}
+                    alt=""
+                  />
+                  <span className="pb-lane-head-meta">
+                    ${patchIdentity.archetype !== null && html`
+                      <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
+                        ${LANE_ARCHETYPE_META[patchIdentity.archetype].label}
+                      </span>
+                    `}
+                    <span className="pb-lane-head-tier">
+                      ${LANE_TIER_LABELS[patchIdentity.tier]}${isHeadManualOverride ? ' · 수동' : ''}
+                    </span>
+                  </span>
+                </button>
+                ${openPopover === 'head' && html`
+                  <${LaneHeadPopover}
+                    testId="pb-lane-head-popover"
+                    currentArchetype=${patchIdentity.archetype}
+                    currentCover=${patchIdentity.cover}
+                    autoTheme=${patchIdentity.autoTheme}
+                    topic=${patchIdentity.topic}
+                    seed=${`${draft.id}::${draft.name}`}
+                    hasOverride=${patchIdentity.hasOverride}
+                    disabled=${isReadOnly}
+                    isAdmin=${props.isAdmin}
+                    aiCoverAvailable=${Boolean(snapshot?.aiCoverAvailable)}
+                    aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
+                    aiGenerating=${aiGenerating}
+                    aiStatusNote=${inWalkthrough ? WALKTHROUGH_AI_COVER_NOTE : aiStatusNote}
+                    onGenerateAiCover=${transport.generateLaneCover !== undefined && !inWalkthrough
+                      ? () => { void handleGeneratePatchAiCover() }
+                      : undefined}
+                    onSelectArchetype=${(nextArch: LaneArchetype | null) =>
+                      mutateDraft((prev) => ({ ...prev, archetype: nextArch }))}
+                    onSelectCover=${(nextCover: string | null) =>
+                      mutateDraft((prev) => ({ ...prev, cover: nextCover }))}
+                    onResetAuto=${() =>
+                      mutateDraft((prev) => ({ ...prev, archetype: null, cover: null }))}
+                    onClose=${() => setOpenPopover(null)}
+                  />
+                `}
+              </div>
+            `}
+
+            <div className="pb-select-wrap">
+              <span
+                className="pb-dot"
+                data-state=${draft?.enabled ? 'idle' : 'off'}
+                title=${draft?.enabled ? '켜짐' : '꺼짐'}
+                aria-hidden="true"
+              ></span>
+              <select
+                className="pb-select"
+                data-testid="patchbay-patch-select"
+                aria-label="패치 선택"
+                value=${activePreset !== null ? `__preset__:${activePreset.id}` : (selectedPatchId ?? '')}
+                disabled=${patches.length === 0 && !isNewPatch && activePreset === null}
+                onChange=${(e: SyntheticEvent<HTMLSelectElement>) => handleSelectPatch(e.currentTarget.value)}
+              >
+                ${activePreset !== null && html`
+                  <option value=${`__preset__:${activePreset.id}`}>${activePreset.shortLabel} (미리보기)</option>
+                `}
+                ${isNewPatch && activePreset === null && draft !== null && html`
+                  <option value=${draft.id}>${draft.name || draft.id} *</option>
+                `}
+                ${patches.length === 0 && !isNewPatch && activePreset === null && html`
+                  <option value="">패치 없음</option>
+                `}
+                ${patches.map((p) => {
+                  // The patch on the rack is listed under the name the reader gave it, saved or not.
+                  const shown = draft !== null && activePreset === null && !isNewPatch && p.id === draft.id ? draft : p
+                  return html`
+                    <option key=${p.id} value=${p.id}>
+                      ${shown.name || shown.id}${patchRequiresOperatorAuthority(p) ? ' (운영자 전용)' : ''}
+                    </option>
+                  `
+                })}
+              </select>
+            </div>
+
+            ${draft !== null && html`
+              <span className="pb-power-state" data-testid="patchbay-power-state" data-on=${draft.enabled ? 'true' : 'false'}>
+                ${draft.enabled ? '켜짐' : '꺼짐'}
+              </span>
               <button
                 type="button"
-                className="pb-lane-head"
-                data-testid="pb-lane-head-btn"
-                data-tier=${patchIdentity.tier}
-                data-archetype=${patchIdentity.archetype ?? undefined}
-                aria-haspopup="dialog"
-                aria-expanded=${openPopover === 'head'}
-                aria-label="패치 종류 · 대표 헤드 설정"
-                title=${`${patchIdentity.archetype !== null ? `${LANE_ARCHETYPE_META[patchIdentity.archetype].label} · ` : ''}${LANE_TIER_LABELS[patchIdentity.tier]} (클릭하여 변경)`}
-                onClick=${() => setOpenPopover((p) => (p === 'head' ? null : 'head'))}
+                className="pb-btn"
+                data-testid="patchbay-toggle-enabled"
+                data-active=${draft.enabled ? 'true' : 'false'}
+                disabled=${isReadOnly || saving}
+                title=${draft.enabled
+                  ? '패치를 끕니다. 저장하면 이 패치의 연결이 신호를 보내지 않습니다.'
+                  : '패치를 켭니다. 저장하면 이 패치의 연결이 신호를 보내기 시작합니다.'}
+                onClick=${() => mutateDraft((p) => ({ ...p, enabled: !p.enabled }))}
               >
-                <${LaneHeadTile}
-                  archetype=${patchIdentity.archetype}
-                  topic=${patchIdentity.topic}
-                  theme=${patchIdentity.autoTheme}
-                  seed=${`${draft.id}::${draft.name}`}
-                  cover=${patchIdentity.cover ?? patchIdentity.autoTheme}
-                  autoMode=${patchIdentity.cover === null ? 'curated' : (isPosterCoverSlug(patchIdentity.cover) ? 'poster' : 'pinned')}
-                  size=${patchHeadSize}
-                  live=${hasAnyLiveCable}
-                  tone=${displayedStalled > 0 ? 'warn' : 'idle'}
-                  alt=""
-                />
-                <span className="pb-lane-head-meta">
-                  ${patchIdentity.archetype !== null && html`
-                    <span className="pb-lane-head-arch" data-archetype=${patchIdentity.archetype}>
-                      ${LANE_ARCHETYPE_META[patchIdentity.archetype].label}
-                    </span>
-                  `}
-                  <span className="pb-lane-head-tier">
-                    ${LANE_TIER_LABELS[patchIdentity.tier]}${isHeadManualOverride ? ' · 수동' : ''}
-                  </span>
-                </span>
+                ${draft.enabled ? '끄기' : '켜기'}
               </button>
-              ${openPopover === 'head' && html`
-                <${LaneHeadPopover}
-                  testId="pb-lane-head-popover"
-                  currentArchetype=${patchIdentity.archetype}
-                  currentCover=${patchIdentity.cover}
-                  autoTheme=${patchIdentity.autoTheme}
-                  topic=${patchIdentity.topic}
-                  seed=${`${draft.id}::${draft.name}`}
-                  hasOverride=${patchIdentity.hasOverride}
-                  disabled=${isReadOnly}
-                  isAdmin=${props.isAdmin}
-                  aiCoverAvailable=${Boolean(snapshot?.aiCoverAvailable)}
-                  aiQuotaExhausted=${aiQuotaExhausted || isAiCoverQuotaExhausted()}
-                  aiGenerating=${aiGenerating}
-                  aiStatusNote=${inWalkthrough ? WALKTHROUGH_AI_COVER_NOTE : aiStatusNote}
-                  onGenerateAiCover=${transport.generateLaneCover !== undefined && !inWalkthrough
-                    ? () => { void handleGeneratePatchAiCover() }
-                    : undefined}
-                  onSelectArchetype=${(nextArch: LaneArchetype | null) =>
-                    mutateDraft((prev) => ({ ...prev, archetype: nextArch }))}
-                  onSelectCover=${(nextCover: string | null) =>
-                    mutateDraft((prev) => ({ ...prev, cover: nextCover }))}
-                  onResetAuto=${() =>
-                    mutateDraft((prev) => ({ ...prev, archetype: null, cover: null }))}
-                  onClose=${() => setOpenPopover(null)}
-                />
-              `}
-            </div>
-          `}
+            `}
+            ${editsOnRack && html`
+              <span className="pb-unsaved-tag" data-testid="patchbay-unsaved-tag" role="status">저장 안 한 변경</span>
+            `}
+            ${viewing && editsOnRack && saveControls}
+            ${isLocked && html`
+              <span
+                className="pb-lock-tag"
+                data-testid="patchbay-lock-badge"
+                title="운영자만 편집·저장할 수 있는 패치입니다"
+              >
+                운영자 전용
+              </span>
+            `}
+            <div className="pb-spec-strip" data-testid="pb-header-spec-strip">
+              <dl className="pb-telemetry" aria-label="패치 요약 지표">
+                <div className="pb-metric" title="활성 목표">
+                  <dd className="mono tnum">${throughput.activeGoalCount}</dd>
+                  <dt>목표</dt>
+                </div>
+                <div className="pb-metric" data-testid="pb-meter-groups" title="연결된 그룹 / 전체 그룹">
+                  <dd className="mono tnum">${displayedPatchedGroups}/${groups.length}</dd>
+                  <dt>그룹</dt>
+                </div>
+                <div className="pb-metric" title="연결된 신호선">
+                  <dd className="mono tnum">${displayedActiveCables}</dd>
+                  <dt>연결</dt>
+                </div>
+                <div className="pb-metric" title=${voicesKnown ? '대기 / 작업 중 담당자' : '서버에 없는 그룹에는 담당자가 없어서 세지 않아요'}>
+                  <dd className="mono tnum">${voicesKnown ? `${idleVoices}/${busyVoices}` : '—'}</dd>
+                  <dt>대기/작업</dt>
+                </div>
+                ${displayedStealQ > 0 && html`
+                  <div className="pb-metric" data-warn="true" title="그룹 대기열">
+                    <dd className="mono tnum">${displayedStealQ}</dd>
+                    <dt>대기열</dt>
+                  </div>
+                `}
+                <div className="pb-metric" data-stalled=${displayedStalled > 0 ? 'true' : 'false'} title="진전 없음 알림">
+                  ${displayedStalled > 0 && html`<span className="pb-dot pb-dot--stall" aria-hidden="true"></span>`}
+                  <dd className="mono tnum">${displayedStalled}</dd>
+                  <dt>정체</dt>
+                </div>
+              </dl>
 
+              <div className="pb-legend" data-testid="pb-flow-legend" aria-label="신호선 상태 범례">
+                <span className="pb-legend-item" title="최근 45초 내 통과했거나 대상이 작업 중">
+                  <span className="pb-legend-line pb-legend-line--live" aria-hidden="true"></span>
+                  지금 흐름
+                </span>
+                <span className="pb-legend-item" title="이전에 통과한 이력이 있는 정적 선">
+                  <span className="pb-legend-line pb-legend-line--warm" aria-hidden="true"></span>
+                  통과 이력
+                </span>
+                <span className="pb-legend-item" title="아직 신호가 지나가지 않은 대기 상태">
+                  <span className="pb-legend-line pb-legend-line--standby" aria-hidden="true"></span>
+                  대기
+                </span>
+                <span className="pb-legend-item" title="통과 조건이 닫혀 차단된 상태">
+                  <span className="pb-legend-line pb-legend-line--blocked" aria-hidden="true"></span>
+                  차단
+                </span>
+              </div>
+
+            </div>
+          </div>
           ${reachedLanes !== null && html`
             <div className="pb-lane-reach" data-testid="pb-lane-reach" role="group" aria-label="이 패치가 닿는 흐름 카드">
               <span className="pb-lane-reach-label">닿는 흐름 카드</span>
@@ -4487,384 +4631,285 @@ export function PatchbayRack(props: PatchbayRackProps) {
             </div>
           `}
 
-          <div className="pb-select-wrap">
-            <span
-              className="pb-dot"
-              data-state=${draft?.enabled ? 'idle' : 'off'}
-              title=${draft?.enabled ? '켜짐' : '꺼짐'}
-              aria-hidden="true"
-            ></span>
-            <select
-              className="pb-select"
-              data-testid="patchbay-patch-select"
-              aria-label="패치 선택"
-              value=${activePreset !== null ? `__preset__:${activePreset.id}` : (selectedPatchId ?? '')}
-              disabled=${patches.length === 0 && !isNewPatch && activePreset === null}
-              onChange=${(e: SyntheticEvent<HTMLSelectElement>) => handleSelectPatch(e.currentTarget.value)}
-            >
-              ${activePreset !== null && html`
-                <option value=${`__preset__:${activePreset.id}`}>${activePreset.shortLabel} (미리보기)</option>
-              `}
-              ${isNewPatch && activePreset === null && draft !== null && html`
-                <option value=${draft.id}>${draft.name || draft.id} *</option>
-              `}
-              ${patches.length === 0 && !isNewPatch && activePreset === null && html`
-                <option value="">패치 없음</option>
-              `}
-              ${patches.map((p) => {
-                // The patch on the rack is listed under the name the reader gave it, saved or not.
-                const shown = draft !== null && activePreset === null && !isNewPatch && p.id === draft.id ? draft : p
-                return html`
-                  <option key=${p.id} value=${p.id}>
-                    ${shown.name || shown.id}${patchRequiresOperatorAuthority(p) ? ' (운영자 전용)' : ''}
-                  </option>
-                `
-              })}
-            </select>
-          </div>
-
-          ${draft !== null && html`
-            <span className="pb-power-state" data-testid="patchbay-power-state" data-on=${draft.enabled ? 'true' : 'false'}>
-              ${draft.enabled ? '켜짐' : '꺼짐'}
-            </span>
-            <button
-              type="button"
-              className="pb-btn"
-              data-testid="patchbay-toggle-enabled"
-              data-active=${draft.enabled ? 'true' : 'false'}
-              disabled=${isReadOnly || saving}
-              title=${draft.enabled
-                ? '패치를 끕니다. 저장하면 이 패치의 연결이 신호를 보내지 않습니다.'
-                : '패치를 켭니다. 저장하면 이 패치의 연결이 신호를 보내기 시작합니다.'}
-              onClick=${() => mutateDraft((p) => ({ ...p, enabled: !p.enabled }))}
-            >
-              ${draft.enabled ? '끄기' : '켜기'}
-            </button>
-            <button
-              type="button"
-              className="pb-btn pb-btn--quiet"
-              data-testid="patchbay-rename-btn"
-              disabled=${isReadOnly || saving || activePreset !== null || inWalkthrough}
-              title="패치 이름과 설명을 바꿉니다"
-              onClick=${() => {
-                clearBar2Modes()
-                setRenaming({ name: draft.name, description: draft.description })
-              }}
-            >
-              이름
-            </button>
-          `}
-
-          <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-            <button
-              type="button"
-              className="pb-btn"
-              data-testid="pb-preset-menu-btn"
-              aria-expanded=${openPopover === 'preset'}
-              aria-pressed=${activePreset !== null}
-              onClick=${() => setOpenPopover((p) => (p === 'preset' ? null : 'preset'))}
-            >
-              프리셋 ▾
-            </button>
-            ${openPopover === 'preset' && html`
-              <div className="pb-popover pb-popover--presets" data-testid="pb-preset-deck" role="menu" aria-label="프리셋">
-                ${serverTemplates.length > 0 && html`
-                  <div className="pb-preset-cat" data-testid="pb-template-list">
-                    <div className="pb-preset-cat-head">서버 템플릿 · 꺼진 초안으로 열려요</div>
-                    ${serverTemplates.map((template) => html`
-                      <button
-                        key=${template.templateId}
-                        type="button"
-                        role="menuitem"
-                        className="pb-pop-item pb-pop-item--preset"
-                        data-testid=${`pb-template-${template.templateId}`}
-                        disabled=${!props.canWrite || saving}
-                        title=${props.canWrite ? undefined : '템플릿을 열려면 쓰기 권한이 필요합니다'}
-                        onClick=${() => handleOpenTemplate(template)}
-                      >
-                        <span className="pb-pop-preset-copy">
-                          <span className="pb-pop-title-row">
-                            <span className="pb-pop-title">${template.patch.name || template.templateId}</span>
-                            <span className="pb-pop-badge pb-pop-badge--count">${template.patch.cables.length}선</span>
-                          </span>
-                          <span className="pb-pop-desc">${template.patch.description}</span>
-                        </span>
-                      </button>
-                    `)}
-                  </div>
-                `}
-                ${PATCHBAY_PRESET_CATEGORIES.map((cat) => {
-                  const items = PATCHBAY_PRESETS.filter((preset) => preset.category === cat.id)
-                  if (items.length === 0) return null
-                  return html`
-                    <div key=${cat.id} className="pb-preset-cat" data-testid=${`pb-preset-cat-${cat.id}`}>
-                      <div className="pb-preset-cat-head">${cat.label}</div>
-                      ${items.map((preset) => {
-                        const pTier = classifyPatchScaleTier(preset.patch, [], preset.archetype)
-                        const pTopic = detectPatchTopic(preset.patch, [])
-                        return html`
-                          <button
-                            key=${preset.id}
-                            type="button"
-                            role="menuitem"
-                            className="pb-pop-item pb-pop-item--preset"
-                            data-testid=${`pb-preset-${preset.id}`}
-                            data-selected=${activePresetId === preset.id ? 'true' : 'false'}
-                            onClick=${() => handleTogglePreset(preset)}
-                          >
-                            <${LaneHeadTile}
-                              archetype=${preset.archetype}
-                              topic=${pTopic}
-                              seed=${preset.id}
-                              cover=${preset.cover}
-                              size="thumb"
-                              alt=""
-                            />
-                            <span className="pb-pop-preset-copy">
-                              <span className="pb-pop-title-row">
-                                <span className="pb-pop-title">${preset.shortLabel}</span>
-                                <span className="pb-pop-badge pb-pop-badge--count">${preset.patch.cables.length}선</span>
-                                <span className="pb-pop-badge" data-archetype=${preset.archetype}>
-                                  ${LANE_ARCHETYPE_META[preset.archetype].label} · ${LANE_TIER_LABELS[pTier]}
-                                </span>
-                              </span>
-                              <span className="pb-pop-desc">${preset.summary}</span>
-                            </span>
-                          </button>
-                        `
-                      })}
-                    </div>
-                  `
-                })}
-              </div>
+        </div>
+        <div className="pb-header-tools">
+          <div className="pb-tool-group" role="group" aria-label="설정" data-testid="pb-group-settings">
+            <span className="pb-tool-label" aria-hidden="true">설정</span>
+            ${draft !== null && html`
+              <button
+                type="button"
+                className="pb-btn pb-btn--quiet"
+                data-testid="patchbay-rename-btn"
+                disabled=${isReadOnly || saving || activePreset !== null || inWalkthrough}
+                title="패치 이름과 설명을 바꿉니다"
+                onClick=${() => {
+                  clearBar2Modes()
+                  setRenaming({ name: draft.name, description: draft.description })
+                }}
+              >
+                이름
+              </button>
             `}
-          </div>
-
-          <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-            <button
-              type="button"
-              className="pb-btn"
-              data-testid="pb-walkthrough-menu-btn"
-              aria-expanded=${openPopover === 'walkthrough'}
-              aria-pressed=${inWalkthrough}
-              onClick=${() => setOpenPopover((p) => (p === 'walkthrough' ? null : 'walkthrough'))}
-            >
-              따라해보기 ▾
-            </button>
-            ${openPopover === 'walkthrough' && html`
-              <div className="pb-popover pb-popover--walkthrough" data-testid="pb-walkthrough-deck" role="menu" aria-label="패치베이 따라해보기 코스">
-                <div className="pb-preset-cat-head">미저장 샌드박스 실습 · 기존 패치에 영향 없음</div>
-                ${PATCHBAY_WALKTHROUGH_TRACKS.map((track) => html`
-                  <button
-                    key=${track.id}
-                    type="button"
-                    role="menuitem"
-                    className="pb-pop-item pb-pop-item--preset"
-                    data-testid=${`pb-walkthrough-${track.id}`}
-                    data-selected=${activeWalkthroughId === track.id ? 'true' : 'false'}
-                    onClick=${() => handleStartWalkthrough(track)}
-                  >
-                    <${LaneHeadTile}
-                      archetype=${track.archetype}
-                      topic="general"
-                      seed=${track.id}
-                      cover=${track.cover}
-                      size="thumb"
-                      alt=""
-                    />
-                    <span className="pb-pop-preset-copy">
-                      <span className="pb-pop-title-row">
-                        <span className="pb-pop-title">${track.title}</span>
-                        <span className="pb-pop-badge pb-pop-badge--count">${track.durationLabel}</span>
-                      </span>
-                      <span className="pb-pop-desc">${track.summary}</span>
-                    </span>
-                  </button>
-                `)}
-              </div>
-            `}
-          </div>
-
-          ${(props.canWrite || inWalkthrough) && !viewing && html`
             <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
               <button
                 type="button"
                 className="pb-btn"
-                data-testid="pb-add-menu-btn"
-                data-walkthrough-target=${walkthroughTargetTestId === 'pb-add-menu-btn' ? 'true' : undefined}
-                aria-expanded=${openPopover === 'add'}
-                onClick=${() => setOpenPopover((p) => (p === 'add' ? null : 'add'))}
+                data-testid="pb-preset-menu-btn"
+                aria-expanded=${openPopover === 'preset'}
+                aria-pressed=${activePreset !== null}
+                onClick=${() => setOpenPopover((p) => (p === 'preset' ? null : 'preset'))}
               >
-                + 추가 ▾
+                프리셋 ▾
               </button>
-              ${openPopover === 'add' && html`
-                <div className="pb-popover" data-testid="pb-add-menu" role="menu" aria-label="모듈 추가">
-                  ${props.canWrite && !inWalkthrough && html`
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pb-pop-item"
-                      data-testid="patchbay-new-patch-btn"
-                      onClick=${() => {
-                        setOpenPopover(null)
-                        clearBar2Modes()
-                        setCreatingPatch(true)
-                        setNewPatchSlug(nextUniqueSlug('patch', takenPatchIds))
-                      }}
-                    >
-                      <span className="pb-pop-title">새 패치</span>
-                      <span className="pb-pop-desc">빈 연결판 만들기</span>
-                    </button>
-                    <div className="pb-pop-sep" role="separator"></div>
-                  `}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="pb-pop-item"
-                    data-testid="pb-add-join"
-                    data-walkthrough-target=${walkthroughTargetTestId === 'pb-add-join' ? 'true' : undefined}
-                    disabled=${isReadOnly}
-                    onClick=${() => handleAddUtility('JOIN')}
-                  >
-                    <span className="pb-pop-title">합류 대기</span>
-                    <span className="pb-pop-desc">여러 신호가 모두 모이면 통과</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="pb-pop-item"
-                    data-testid="pb-add-gate"
-                    disabled=${isReadOnly}
-                    onClick=${() => handleAddUtility('GATE')}
-                  >
-                    <span className="pb-pop-title">통과 조건</span>
-                    <span className="pb-pop-desc">그룹 대기·승인·목표 단계 확인</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="pb-pop-item"
-                    data-testid="pb-add-switch"
-                    disabled=${isReadOnly}
-                    onClick=${() => handleAddUtility('SWITCH')}
-                  >
-                    <span className="pb-pop-title">판정 분기</span>
-                    <span className="pb-pop-desc">승인·반려에 따라 경로 분리</span>
-                  </button>
-                  <div className="pb-pop-sep" role="separator"></div>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="pb-pop-item"
-                    data-testid="pb-add-hook"
-                    disabled
-                    onClick=${openHookBuilder}
-                  >
-                    <span className="pb-pop-title">중간 훅 (아직 실행 안 됨)</span>
-                    <span className="pb-pop-desc">훅을 실행하는 단계(RFC Stage 3) 전까지 서버가 저장하지 않음</span>
-                  </button>
-                  ${props.isAdmin && !inWalkthrough && html`
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pb-pop-item"
-                      data-testid="pb-add-group"
-                      onClick=${() => {
-                        setOpenPopover(null)
-                        clearBar2Modes()
-                        setCreatingGroup(true)
-                      }}
-                    >
-                      <span className="pb-pop-title">새 그룹</span>
-                      <span className="pb-pop-desc">담당 키퍼 그룹 생성</span>
-                    </button>
-                  `}
-                </div>
-              `}
-            </div>
-          `}
-
-          <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
-            <button
-              type="button"
-              className="pb-btn pb-btn--quiet"
-              data-testid="pb-filter-menu-btn"
-              aria-expanded=${openPopover === 'filter'}
-              aria-pressed=${activeFilterCount > 0}
-              onClick=${() => setOpenPopover((p) => (p === 'filter' ? null : 'filter'))}
-            >
-              보기${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ▾
-            </button>
-            ${openPopover === 'filter' && html`
-              <div className="pb-popover pb-popover--wide" role="menu" aria-label="보기 필터">
-                <div className="pb-pop-section">
-                  <span className="pb-bar-label">모듈 분류</span>
-                  <div className="pb-pop-chips">
-                    ${CATEGORY_TABS.map((tab) => html`
-                      <button
-                        key=${tab.id}
-                        type="button"
-                        className="pb-seg-item"
-                        data-testid=${`pb-cat-${tab.id}`}
-                        aria-pressed=${category === tab.id}
-                        onClick=${() => setCategory(tab.id)}
-                      >
-                        ${tab.label}
-                      </button>
-                    `)}
-                  </div>
-                </div>
-                ${goalFilterIds.length > 0 && html`
-                  <div className="pb-pop-section">
-                    <span className="pb-bar-label">목표별 집중</span>
-                    <div className="pb-pop-chips">
-                      <button
-                        type="button"
-                        className="pb-seg-item"
-                        aria-pressed=${focusedGoalId === null}
-                        onClick=${() => setFocusedGoalId(null)}
-                      >
-                        모든 목표
-                      </button>
-                      ${goalFilterIds.map((gid) => html`
+              ${openPopover === 'preset' && html`
+                <div className="pb-popover pb-popover--presets" data-testid="pb-preset-deck" role="menu" aria-label="프리셋">
+                  ${serverTemplates.length > 0 && html`
+                    <div className="pb-preset-cat" data-testid="pb-template-list">
+                      <div className="pb-preset-cat-head">서버 템플릿 · 꺼진 초안으로 열려요</div>
+                      ${serverTemplates.map((template) => html`
                         <button
-                          key=${gid}
+                          key=${template.templateId}
                           type="button"
-                          className="pb-seg-item"
-                          data-testid=${`pb-goal-chip-${gid}`}
-                          aria-pressed=${focusedGoalId === gid}
-                          title=${goalTitleById.get(gid) ?? gid}
-                          onClick=${() => setFocusedGoalId((prev) => (prev === gid ? null : gid))}
+                          role="menuitem"
+                          className="pb-pop-item pb-pop-item--preset"
+                          data-testid=${`pb-template-${template.templateId}`}
+                          disabled=${!props.canWrite || saving}
+                          title=${props.canWrite ? undefined : '템플릿을 열려면 쓰기 권한이 필요합니다'}
+                          onClick=${() => handleOpenTemplate(template)}
                         >
-                          ${goalTitleById.get(gid) ?? gid}
+                          <span className="pb-pop-preset-copy">
+                            <span className="pb-pop-title-row">
+                              <span className="pb-pop-title">${template.patch.name || template.templateId}</span>
+                              <span className="pb-pop-badge pb-pop-badge--count">${template.patch.cables.length}선</span>
+                            </span>
+                            <span className="pb-pop-desc">${template.patch.description}</span>
+                          </span>
                         </button>
                       `)}
                     </div>
+                  `}
+                  ${PATCHBAY_PRESET_CATEGORIES.map((cat) => {
+                    const items = PATCHBAY_PRESETS.filter((preset) => preset.category === cat.id)
+                    if (items.length === 0) return null
+                    return html`
+                      <div key=${cat.id} className="pb-preset-cat" data-testid=${`pb-preset-cat-${cat.id}`}>
+                        <div className="pb-preset-cat-head">${cat.label}</div>
+                        ${items.map((preset) => {
+                          const pTier = classifyPatchScaleTier(preset.patch, [], preset.archetype)
+                          const pTopic = detectPatchTopic(preset.patch, [])
+                          return html`
+                            <button
+                              key=${preset.id}
+                              type="button"
+                              role="menuitem"
+                              className="pb-pop-item pb-pop-item--preset"
+                              data-testid=${`pb-preset-${preset.id}`}
+                              data-selected=${activePresetId === preset.id ? 'true' : 'false'}
+                              onClick=${() => handleTogglePreset(preset)}
+                            >
+                              <${LaneHeadTile}
+                                archetype=${preset.archetype}
+                                topic=${pTopic}
+                                seed=${preset.id}
+                                cover=${preset.cover}
+                                size="thumb"
+                                alt=""
+                              />
+                              <span className="pb-pop-preset-copy">
+                                <span className="pb-pop-title-row">
+                                  <span className="pb-pop-title">${preset.shortLabel}</span>
+                                  <span className="pb-pop-badge pb-pop-badge--count">${preset.patch.cables.length}선</span>
+                                  <span className="pb-pop-badge" data-archetype=${preset.archetype}>
+                                    ${LANE_ARCHETYPE_META[preset.archetype].label} · ${LANE_TIER_LABELS[pTier]}
+                                  </span>
+                                </span>
+                                <span className="pb-pop-desc">${preset.summary}</span>
+                              </span>
+                            </button>
+                          `
+                        })}
+                      </div>
+                    `
+                  })}
+                </div>
+              `}
+            </div>
+
+            ${draft !== null && html`
+              <button
+                type="button"
+                className="pb-btn pb-btn--quiet"
+                data-testid="patchbay-toml-btn"
+                aria-pressed=${showToml}
+                onClick=${() => setShowToml((v) => !v)}
+              >
+                TOML
+              </button>
+            `}
+            <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="pb-btn"
+                data-testid="pb-walkthrough-menu-btn"
+                aria-expanded=${openPopover === 'walkthrough'}
+                aria-pressed=${inWalkthrough}
+                onClick=${() => setOpenPopover((p) => (p === 'walkthrough' ? null : 'walkthrough'))}
+              >
+                따라해보기 ▾
+              </button>
+              ${openPopover === 'walkthrough' && html`
+                <div className="pb-popover pb-popover--walkthrough" data-testid="pb-walkthrough-deck" role="menu" aria-label="패치베이 따라해보기 코스">
+                  <div className="pb-preset-cat-head">미저장 샌드박스 실습 · 기존 패치에 영향 없음</div>
+                  ${PATCHBAY_WALKTHROUGH_TRACKS.map((track) => html`
+                    <button
+                      key=${track.id}
+                      type="button"
+                      role="menuitem"
+                      className="pb-pop-item pb-pop-item--preset"
+                      data-testid=${`pb-walkthrough-${track.id}`}
+                      data-selected=${activeWalkthroughId === track.id ? 'true' : 'false'}
+                      onClick=${() => handleStartWalkthrough(track)}
+                    >
+                      <${LaneHeadTile}
+                        archetype=${track.archetype}
+                        topic="general"
+                        seed=${track.id}
+                        cover=${track.cover}
+                        size="thumb"
+                        alt=""
+                      />
+                      <span className="pb-pop-preset-copy">
+                        <span className="pb-pop-title-row">
+                          <span className="pb-pop-title">${track.title}</span>
+                          <span className="pb-pop-badge pb-pop-badge--count">${track.durationLabel}</span>
+                        </span>
+                        <span className="pb-pop-desc">${track.summary}</span>
+                      </span>
+                    </button>
+                  `)}
+                </div>
+              `}
+            </div>
+
+          </div>
+          <div className="pb-tool-group" role="group" aria-label="편집" data-testid="pb-group-edit">
+            <span className="pb-tool-label" aria-hidden="true">편집</span>
+            ${draft !== null && html`
+              <button
+                type="button"
+                className="pb-btn"
+                data-testid="pb-mode-toggle"
+                data-mode=${rackMode}
+                disabled=${inWalkthrough}
+                title=${inWalkthrough
+                  ? '따라해보기는 편집에서 진행합니다'
+                  : viewing
+                    ? '모든 모듈을 펼치고 연결을 바꿉니다'
+                    : '이 패치가 쓰는 모듈만 봅니다'}
+                onClick=${() => switchRackMode(viewing ? 'edit' : 'view')}
+              >
+                ${viewing ? '편집 시작' : '보기로 돌아가기'}
+              </button>
+            `}
+            ${(props.canWrite || inWalkthrough) && !viewing && html`
+              <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="pb-btn"
+                  data-testid="pb-add-menu-btn"
+                  data-walkthrough-target=${walkthroughTargetTestId === 'pb-add-menu-btn' ? 'true' : undefined}
+                  aria-expanded=${openPopover === 'add'}
+                  onClick=${() => setOpenPopover((p) => (p === 'add' ? null : 'add'))}
+                >
+                  + 추가 ▾
+                </button>
+                ${openPopover === 'add' && html`
+                  <div className="pb-popover" data-testid="pb-add-menu" role="menu" aria-label="모듈 추가">
+                    ${props.canWrite && !inWalkthrough && html`
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="pb-pop-item"
+                        data-testid="patchbay-new-patch-btn"
+                        onClick=${() => {
+                          setOpenPopover(null)
+                          clearBar2Modes()
+                          setCreatingPatch(true)
+                          setNewPatchSlug(nextUniqueSlug('patch', takenPatchIds))
+                        }}
+                      >
+                        <span className="pb-pop-title">새 패치</span>
+                        <span className="pb-pop-desc">빈 연결판 만들기</span>
+                      </button>
+                      <div className="pb-pop-sep" role="separator"></div>
+                    `}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pb-pop-item"
+                      data-testid="pb-add-join"
+                      data-walkthrough-target=${walkthroughTargetTestId === 'pb-add-join' ? 'true' : undefined}
+                      disabled=${isReadOnly}
+                      onClick=${() => handleAddUtility('JOIN')}
+                    >
+                      <span className="pb-pop-title">합류 대기</span>
+                      <span className="pb-pop-desc">여러 신호가 모두 모이면 통과</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pb-pop-item"
+                      data-testid="pb-add-gate"
+                      disabled=${isReadOnly}
+                      onClick=${() => handleAddUtility('GATE')}
+                    >
+                      <span className="pb-pop-title">통과 조건</span>
+                      <span className="pb-pop-desc">그룹 대기·승인·목표 단계 확인</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pb-pop-item"
+                      data-testid="pb-add-switch"
+                      disabled=${isReadOnly}
+                      onClick=${() => handleAddUtility('SWITCH')}
+                    >
+                      <span className="pb-pop-title">판정 분기</span>
+                      <span className="pb-pop-desc">승인·반려에 따라 경로 분리</span>
+                    </button>
+                    <div className="pb-pop-sep" role="separator"></div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pb-pop-item"
+                      data-testid="pb-add-hook"
+                      disabled
+                      onClick=${openHookBuilder}
+                    >
+                      <span className="pb-pop-title">중간 훅 (아직 실행 안 됨)</span>
+                      <span className="pb-pop-desc">훅을 실행하는 단계(RFC Stage 3) 전까지 서버가 저장하지 않음</span>
+                    </button>
+                    ${props.isAdmin && !inWalkthrough && html`
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="pb-pop-item"
+                        data-testid="pb-add-group"
+                        onClick=${() => {
+                          setOpenPopover(null)
+                          clearBar2Modes()
+                          setCreatingGroup(true)
+                        }}
+                      >
+                        <span className="pb-pop-title">새 그룹</span>
+                        <span className="pb-pop-desc">담당 키퍼 그룹 생성</span>
+                      </button>
+                    `}
                   </div>
                 `}
               </div>
             `}
-          </div>
 
-          ${draft !== null && html`
-            <button
-              type="button"
-              className="pb-btn"
-              data-testid="pb-mode-toggle"
-              data-mode=${rackMode}
-              disabled=${inWalkthrough}
-              title=${inWalkthrough
-                ? '따라해보기는 편집에서 진행합니다'
-                : viewing
-                  ? '모든 모듈을 펼치고 연결을 바꿉니다'
-                  : '이 패치가 쓰는 모듈만 봅니다'}
-              onClick=${() => switchRackMode(viewing ? 'edit' : 'view')}
-            >
-              ${viewing ? '편집 시작' : '보기로 돌아가기'}
-            </button>
-            ${editsOnRack && html`
-              <span className="pb-unsaved-tag" data-testid="patchbay-unsaved-tag" role="status">저장 안 한 변경</span>
-            `}
             ${!viewing && editsOnRack && !isNewPatch && !isReadOnly && html`
               <button
                 type="button"
@@ -4877,64 +4922,7 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 변경 버리기
               </button>
             `}
-            ${(!viewing || editsOnRack) && html`
-            <button
-              type="button"
-              className=${`pb-btn ${dirty ? 'pb-btn--primary' : ''}`}
-              data-testid="patchbay-save-btn"
-              disabled=${inWalkthrough || activePreset !== null || isReadOnly || saving || hooksBlockSave || (!dirty && !isNewPatch)}
-              title=${inWalkthrough
-                ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.'
-                : activePreset !== null
-                  ? '미리보기는 「이 프리셋 적용」으로 저장합니다. 필요한 그룹을 같이 만듭니다.'
-                  : hooksBlockSave ? hooksBlockSaveMessage : undefined}
-              onClick=${() => void handleSavePatch()}
-            >
-              ${saving ? '저장 중…' : dirty ? '저장 *' : '저장'}
-            </button>
-            `}
-            ${hooksBlockSave && !inWalkthrough && html`
-              <span className="pb-lock-tag pb-lock-tag--inline" data-testid="patchbay-save-blocked" role="note">
-                ${hooksBlockSaveMessage}
-              </span>
-            `}
-            <div className="pb-seg-group" role="group" aria-label="랙 보기" data-testid="pb-view-toggle">
-              <button
-                type="button"
-                className="pb-seg-item"
-                data-testid="pb-view-shelf"
-                aria-pressed=${rackView === 'shelf'}
-                title="모듈 선반에서 포트를 이어요"
-                onClick=${() => setRackView('shelf')}
-              >
-                선반
-              </button>
-              <button
-                type="button"
-                className="pb-seg-item"
-                data-testid="pb-view-stage"
-                aria-pressed=${rackView === 'stage'}
-                title="신호가 지나는 순서대로 모듈을 한 장씩 봐요"
-                onClick=${() => {
-                  // A cable held over the shelf has no socket to land on here.
-                  setArmedOutJack(null)
-                  setHoveredInJack(null)
-                  setPointer(null)
-                  setRackView('stage')
-                }}
-              >
-                신호 단
-              </button>
-            </div>
-            <button
-              type="button"
-              className="pb-btn pb-btn--quiet"
-              data-testid="patchbay-toml-btn"
-              aria-pressed=${showToml}
-              onClick=${() => setShowToml((v) => !v)}
-            >
-              TOML
-            </button>
+            ${!viewing && saveControls}
             ${!viewing && !isReadOnly && activePreset === null && !inWalkthrough && html`
               <button
                 type="button"
@@ -4957,82 +4945,115 @@ export function PatchbayRack(props: PatchbayRackProps) {
                 </button>
               `}
             `}
-          `}
+          </div>
+          <div className="pb-tool-group pb-tool-group--view" role="group" aria-label="보기" data-testid="pb-group-view">
+            <span className="pb-tool-label" aria-hidden="true">보기</span>
+            <div className="pb-pop-anchor" onClick=${(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="pb-btn pb-btn--quiet"
+                data-testid="pb-filter-menu-btn"
+                aria-expanded=${openPopover === 'filter'}
+                aria-pressed=${activeFilterCount > 0}
+                onClick=${() => setOpenPopover((p) => (p === 'filter' ? null : 'filter'))}
+              >
+                분류${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ▾
+              </button>
+              ${openPopover === 'filter' && html`
+                <div className="pb-popover pb-popover--wide" role="menu" aria-label="보기 필터">
+                  <div className="pb-pop-section">
+                    <span className="pb-bar-label">모듈 분류</span>
+                    <div className="pb-pop-chips">
+                      ${CATEGORY_TABS.map((tab) => html`
+                        <button
+                          key=${tab.id}
+                          type="button"
+                          className="pb-seg-item"
+                          data-testid=${`pb-cat-${tab.id}`}
+                          aria-pressed=${category === tab.id}
+                          onClick=${() => setCategory(tab.id)}
+                        >
+                          ${tab.label}
+                        </button>
+                      `)}
+                    </div>
+                  </div>
+                  ${goalFilterIds.length > 0 && html`
+                    <div className="pb-pop-section">
+                      <span className="pb-bar-label">목표별 집중</span>
+                      <div className="pb-pop-chips">
+                        <button
+                          type="button"
+                          className="pb-seg-item"
+                          aria-pressed=${focusedGoalId === null}
+                          onClick=${() => setFocusedGoalId(null)}
+                        >
+                          모든 목표
+                        </button>
+                        ${goalFilterIds.map((gid) => html`
+                          <button
+                            key=${gid}
+                            type="button"
+                            className="pb-seg-item"
+                            data-testid=${`pb-goal-chip-${gid}`}
+                            aria-pressed=${focusedGoalId === gid}
+                            title=${goalTitleById.get(gid) ?? gid}
+                            onClick=${() => setFocusedGoalId((prev) => (prev === gid ? null : gid))}
+                          >
+                            ${goalTitleById.get(gid) ?? gid}
+                          </button>
+                        `)}
+                      </div>
+                    </div>
+                  `}
+                </div>
+              `}
+            </div>
 
-          ${isLocked && html`
-            <span
-              className="pb-lock-tag"
-              data-testid="patchbay-lock-badge"
-              title="운영자만 편집·저장할 수 있는 패치입니다"
-            >
-              운영자 전용
-            </span>
-          `}
-        </div>
-
-        <div className="pb-header-right pb-spec-strip" data-testid="pb-header-spec-strip">
-          <dl className="pb-telemetry" aria-label="패치 요약 지표">
-            <div className="pb-metric" title="활성 목표">
-              <dd className="mono tnum">${throughput.activeGoalCount}</dd>
-              <dt>목표</dt>
-            </div>
-            <div className="pb-metric" data-testid="pb-meter-groups" title="연결된 그룹 / 전체 그룹">
-              <dd className="mono tnum">${displayedPatchedGroups}/${groups.length}</dd>
-              <dt>그룹</dt>
-            </div>
-            <div className="pb-metric" title="연결된 신호선">
-              <dd className="mono tnum">${displayedActiveCables}</dd>
-              <dt>연결</dt>
-            </div>
-            <div className="pb-metric" title=${voicesKnown ? '대기 / 작업 중 담당자' : '서버에 없는 그룹에는 담당자가 없어서 세지 않아요'}>
-              <dd className="mono tnum">${voicesKnown ? `${idleVoices}/${busyVoices}` : '—'}</dd>
-              <dt>대기/작업</dt>
-            </div>
-            ${displayedStealQ > 0 && html`
-              <div className="pb-metric" data-warn="true" title="그룹 대기열">
-                <dd className="mono tnum">${displayedStealQ}</dd>
-                <dt>대기열</dt>
+            ${draft !== null && html`
+              <div className="pb-seg-group" role="group" aria-label="랙 보기" data-testid="pb-view-toggle">
+                <button
+                  type="button"
+                  className="pb-seg-item"
+                  data-testid="pb-view-shelf"
+                  aria-pressed=${rackView === 'shelf'}
+                  title="모듈 선반에서 포트를 이어요"
+                  onClick=${() => setRackView('shelf')}
+                >
+                  선반
+                </button>
+                <button
+                  type="button"
+                  className="pb-seg-item"
+                  data-testid="pb-view-stage"
+                  aria-pressed=${rackView === 'stage'}
+                  title="신호가 지나는 순서대로 모듈을 한 장씩 봐요"
+                  onClick=${() => {
+                    // A cable held over the shelf has no socket to land on here.
+                    setArmedOutJack(null)
+                    setHoveredInJack(null)
+                    setPointer(null)
+                    setRackView('stage')
+                  }}
+                >
+                  신호 단
+                </button>
               </div>
             `}
-            <div className="pb-metric" data-stalled=${displayedStalled > 0 ? 'true' : 'false'} title="진전 없음 알림">
-              ${displayedStalled > 0 && html`<span className="pb-dot pb-dot--stall" aria-hidden="true"></span>`}
-              <dd className="mono tnum">${displayedStalled}</dd>
-              <dt>정체</dt>
-            </div>
-          </dl>
-
-          <div className="pb-legend" data-testid="pb-flow-legend" aria-label="신호선 상태 범례">
-            <span className="pb-legend-item" title="최근 45초 내 통과했거나 대상이 작업 중">
-              <span className="pb-legend-line pb-legend-line--live" aria-hidden="true"></span>
-              지금 흐름
-            </span>
-            <span className="pb-legend-item" title="이전에 통과한 이력이 있는 정적 선">
-              <span className="pb-legend-line pb-legend-line--warm" aria-hidden="true"></span>
-              통과 이력
-            </span>
-            <span className="pb-legend-item" title="아직 신호가 지나가지 않은 대기 상태">
-              <span className="pb-legend-line pb-legend-line--standby" aria-hidden="true"></span>
-              대기
-            </span>
-            <span className="pb-legend-item" title="통과 조건이 닫혀 차단된 상태">
-              <span className="pb-legend-line pb-legend-line--blocked" aria-hidden="true"></span>
-              차단
-            </span>
+            <button
+              type="button"
+              className="pb-btn pb-btn--sm pb-btn--quiet pb-fullscreen-btn"
+              data-testid="pb-fullscreen-toggle"
+              aria-pressed=${fullscreen}
+              title=${fullscreen ? '랙 전체화면을 닫아요 (Esc)' : '랙만 화면 가득 보여요 (Esc 로 닫아요)'}
+              onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+                e.stopPropagation()
+                setFullscreen((on) => !on)
+              }}
+            >
+              ${fullscreen ? '전체화면 닫기' : '전체화면'}
+            </button>
           </div>
-
-          <button
-            type="button"
-            className="pb-btn pb-btn--sm pb-btn--quiet pb-fullscreen-btn"
-            data-testid="pb-fullscreen-toggle"
-            aria-pressed=${fullscreen}
-            title=${fullscreen ? '랙 전체화면을 닫아요 (Esc)' : '랙만 화면 가득 보여요 (Esc 로 닫아요)'}
-            onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
-              e.stopPropagation()
-              setFullscreen((on) => !on)
-            }}
-          >
-            ${fullscreen ? '전체화면 닫기' : '전체화면'}
-          </button>
         </div>
       </header>
 

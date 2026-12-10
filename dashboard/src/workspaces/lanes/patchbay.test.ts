@@ -3977,11 +3977,15 @@ describe('PatchbayRack DOM integration', () => {
       await press('patchbay-toggle-enabled')
       expect(onRack('patchbay-unsaved-tag')?.textContent?.trim()).toBe('저장 안 한 변경')
 
+      expect(onRack('pb-group-edit')?.contains(onRack('patchbay-save-btn'))).toBe(true)
+
       await press('pb-mode-toggle')
       expect(mode()).toBe('view')
       expect(onRack('patchbay-unsaved-tag')).not.toBeNull()
       expect(onRack('patchbay-power-state')?.textContent?.trim()).toBe('꺼짐')
       const save = onRack('patchbay-save-btn') as HTMLButtonElement
+      // 보기 has no 편집 tools, so the save button waits in the 상태 row.
+      expect(onRack('pb-bar-state')?.contains(save)).toBe(true)
       expect(save.disabled).toBe(false)
       expect(save.textContent?.trim()).toBe('저장 *')
 

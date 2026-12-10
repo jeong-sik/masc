@@ -65,7 +65,7 @@ const SAMPLE_SCHEMA = {
         type: 'string',
         current_value: 'sk-redacted',
         default_value: null,
-        provenance: 'env',
+        provenance: 'env_override',
         reload_scope: 'restart_required',
         secret: true,
         writable: true,

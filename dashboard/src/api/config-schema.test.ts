@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchConfigSchemaApi } from './config-schema'
 
-function schemaWithField(type: string): Response {
+function schemaWithField(type: string, provenance?: unknown): Response {
   return new Response(JSON.stringify({
     schema_version: 1,
     instance_id: 'i1',
@@ -19,6 +19,7 @@ function schemaWithField(type: string): Response {
           full_key: 'keeper.instructions',
           type,
           current_value: '',
+          ...(provenance === undefined ? {} : { provenance }),
           reload_scope: 'next_turn',
           writable: true,
         }],
@@ -45,5 +46,22 @@ describe('fetchConfigSchemaApi field kinds', () => {
     const res = await fetchConfigSchemaApi('keeper:alpha')
     if (!res.ok) throw new Error(res.error.message)
     expect(res.value.categories[0]!.fields[0]!.kind).toEqual({ type: 'text' })
+  })
+})
+
+describe('fetchConfigSchemaApi field provenance', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  // A field whose origin the server did not name read as 'default', so a
+  // screen told the person it held the default value.
+  it('reads a missing or unrecognized provenance as unknown, not default', async () => {
+    for (const provenance of [undefined, 'toml']) {
+      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', provenance)))
+      const res = await fetchConfigSchemaApi('keeper:alpha')
+      if (!res.ok) throw new Error(res.error.message)
+      expect(res.value.categories[0]!.fields[0]!.provenance).toBe('unknown')
+    }
   })
 })

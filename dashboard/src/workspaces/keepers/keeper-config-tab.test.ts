@@ -132,7 +132,7 @@ const CONTEXT_AND_RUNTIME_SCHEMA = {
         enum_values: ['runtime-a', 'runtime-b'],
         current_value: 'runtime-a',
         default_value: null,
-        provenance: 'runtime',
+        provenance: 'project',
         reload_scope: 'next_turn',
         secret: false,
         writable: true,

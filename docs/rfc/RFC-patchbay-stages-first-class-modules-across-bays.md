@@ -130,7 +130,7 @@ type payload_ref_kind =
 
 | 생성자 | wire 태그 | `id` 형식 | 권위 있는 저장소 좌표 | `revision_digest` 정의 |
 |---|---|---|---|---|
-| `Task_ref` | `"task"` | `task_id` | `lib/types/types_core.mli` (backlog) | `전이 ^ ":" ^ sha256(task_id, 전이, 전이 내용)`. 전이 내용은 앞뒤 상태, 그 상태가 적은 사람(맡은·제출한·끝낸 사람), 메모, 이유, 이 전이가 쓴 `handoff_context`(결과·증거)의 digest 다. 판정이 낸 완료는 판정한 주체도 묶는다. 시각과 verification id 는 넣지 않는다(§7.5) |
+| `Task_ref` | `"task"` | `task_id` | `lib/types/types_core.mli` (backlog) | `전이 ^ ":" ^ sha256(task_id, 전이, 전이 내용)`. 전이 내용은 가는 상태, 그 상태가 적은 사람(맡은·제출한·끝낸 사람), 메모, 이유, 이 전이가 쓴 `handoff_context`(결과·증거)의 digest 다. 판정이 낸 완료는 판정한 주체도 묶는다. 출발 상태, 걸린 시간, 시각, verification id 는 넣지 않는다(§7.5) |
 | `Goal_ref` | `"goal"` | `goal_id` | `lib/goal/goal_phase.mli` / `goal_store.mli` | `sha256(goal_id, Goal_phase, criterion_revision, 고리 밖 주체가 낸 마지막 단계 행의 event_id)` (§7.3) |
 | `Verification_ref` | `"verification"` | `verification_id` | `lib/completion_authority_agent.mli` | `verdict_tag ^ ":" ^ verification_id` (`approved` \| `rejected`) |
 | `Addon_output_ref` | `"addon_output"` | `run_id ^ "/" ^ installation_id ^ ":" ^ (output_id \| "act:" ^ action_id)` | `lib/lane_addon/` | 관측 fingerprint 또는 액션 영수증 `sha256` |

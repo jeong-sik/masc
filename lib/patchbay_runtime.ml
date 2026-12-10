@@ -2062,14 +2062,14 @@ let task_move_of_action = function
   | Masc_domain.Release ->
       Patchbay_producer.Transitioned Patchbay_signal.Task_released
 
-(* What a Task move says (RFC §7.5): the status it goes to and that status's
-   performer, the notes, the reason and the handoff's content, each part in
-   a fixed order. An absent part and a present one never read alike. Where
-   the Task came from, how long its phase took and who gave the verdict are
-   left out, so the same submission sent again after a rejection, or in
-   place of one still waiting, says the same thing. Every field of the move
-   is named here, so a field added to it has to be placed (warning 9 in the
-   dev build). *)
+(* What a Task move says (RFC §2.3, §7.5): the status it goes to and that
+   status's performer, the notes, the reason, the handoff's content and the
+   verdict's authority, each part in a fixed order. An absent part and a
+   present one never read alike. Where the Task came from and how long its
+   phase took are left out, so the same submission sent again after a
+   rejection, or in place of one still waiting, says the same thing. Every
+   field of the move is named here, so a field added to it has to be placed
+   (warning 9 in the dev build). *)
 let task_move_revision_digest
     (Workspace_hooks.Task_moved
        {
@@ -2082,7 +2082,7 @@ let task_move_revision_digest
          reason;
          handoff;
          duration_ms = _;
-         authority = _;
+         authority;
        }) =
   let action_tag = Masc_domain.task_action_to_string action in
   let optional = function None -> [ "absent" ] | Some value -> [ "present"; value ] in
@@ -2093,7 +2093,8 @@ let task_move_revision_digest
       @ optional notes
       @ optional reason
       @ optional
-          (Option.map Workspace_task_observation.handoff_content_digest handoff))
+          (Option.map Workspace_task_observation.handoff_content_digest handoff)
+      @ optional (Option.map Masc_domain.completion_authority_actor authority))
 
 (* A created Task says only that it exists. *)
 let task_created_revision_digest ~task_id ~action_tag =

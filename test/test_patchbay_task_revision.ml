@@ -343,11 +343,11 @@ let test_details_carry_a_digest_not_the_handoff () =
     (has_digest written);
   Alcotest.(check bool) "no handoff, no digest" false (has_digest (details None))
 
-(* The digest is made from the move itself. Where the Task came from, how
-   long its phase took and who gave the verdict are not part of what it
-   says; its notes are. Each move goes to the installed observer as the
+(* The digest is made from the move itself. Where the Task came from and how
+   long its phase took are not part of what it says; its notes and the
+   verdict's authority are. Each move goes to the installed observer as the
    backlog hands it over. *)
-let test_a_move_says_the_same_from_any_status_duration_or_authority () =
+let test_a_move_says_the_same_from_any_status_or_duration () =
   with_installed_runtime @@ fun ~config_root ~config ->
   let started_at = "2026-12-09T00:00:00Z" in
   let move ~from_status ?notes ?duration_ms ?authority () =
@@ -382,17 +382,19 @@ let test_a_move_says_the_same_from_any_status_duration_or_authority () =
     (move ~from_status:(D.InProgress { assignee = producer; started_at })
        ~notes:"ship" ());
   Alcotest.(check int) "the first move reaches the cable" 1 (delivered ());
-  observe
-    (move ~from_status:D.Todo ~notes:"ship" ~duration_ms:7
-       ~authority:(D.System_llm_agent { agent_run_id = "judge-1" })
-       ());
-  Alcotest.(check int)
-    "another status, duration and authority say the same thing" 1
+  observe (move ~from_status:D.Todo ~notes:"ship" ~duration_ms:7 ());
+  Alcotest.(check int) "another status and duration say the same thing" 1
     (delivered ());
   observe
     (move ~from_status:(D.InProgress { assignee = producer; started_at })
        ~notes:"ship it" ());
-  Alcotest.(check int) "other notes say something else" 2 (delivered ())
+  Alcotest.(check int) "other notes say something else" 2 (delivered ());
+  observe
+    (move ~from_status:(D.InProgress { assignee = producer; started_at })
+       ~notes:"ship it"
+       ~authority:(D.System_llm_agent { agent_run_id = "judge-1" })
+       ());
+  Alcotest.(check int) "an authority says something else" 3 (delivered ())
 
 let () =
   Alcotest.run "patchbay_task_revision"
@@ -408,8 +410,8 @@ let () =
           Alcotest.test_case "a claim is new when another Keeper claims" `Quick
             test_claim_digest_follows_who_claimed;
           Alcotest.test_case
-            "a move says the same from any status, duration or authority"
-            `Quick test_a_move_says_the_same_from_any_status_duration_or_authority;
+            "a move says the same from any status or duration" `Quick
+            test_a_move_says_the_same_from_any_status_or_duration;
           Alcotest.test_case "the details name the handoff by its digest"
             `Quick test_details_carry_a_digest_not_the_handoff;
         ] );

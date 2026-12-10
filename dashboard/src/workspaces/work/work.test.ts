@@ -4718,7 +4718,7 @@ describe('workspaces/work', () => {
       url: '/api/v1/dashboard/gate/mode',
       body: { mode: 'manual' },
     })
-    expect(container.textContent).toContain('워크스페이스 Gate 모드 → manual')
+    expect(container.textContent).toContain('워크스페이스 Gate 모드: 사람이 하나씩 승인해요')
 
     // Switching to always_allow requires explicit 2-step confirmation
     const modeCallsBefore = calls.filter((c) => c.url === '/api/v1/dashboard/gate/mode').length
@@ -4736,6 +4736,6 @@ describe('workspaces/work', () => {
       url: '/api/v1/dashboard/gate/mode',
       body: { mode: 'always_allow' },
     })
-    expect(container.textContent).toContain('워크스페이스 Gate 모드 → always_allow')
+    expect(container.textContent).toContain('워크스페이스 Gate 모드: 모두 자동으로 허용해요')
   })
 })

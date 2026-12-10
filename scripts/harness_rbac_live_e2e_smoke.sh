@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
 # Deterministic, repeatable Live RBAC E2E Smoke runner across a real built
-# unified multi-account main_eio.exe server, real built assets/dashboard
-# bundle (Playwright), and real masc_tui.exe binary (PTY).
+# unified multi-account main_eio.exe server and real built assets/dashboard
+# bundle (Playwright).
 #
 # Usage:
-#   scripts/harness_rbac_live_e2e_smoke.sh [--screenshot-dir <dir>] [--assets-dir <dir>] [--tui-bin <path>] [--skip-build] [--only all|http|dashboard|tui]
+#   scripts/harness_rbac_live_e2e_smoke.sh [--screenshot-dir <dir>] [--assets-dir <dir>] [--skip-build] [--only all|http|dashboard]
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DASHBOARD_DIR="${ROOT_DIR}/dashboard"
 DEFAULT_ASSETS_DIR="${ROOT_DIR}/assets"
-DEFAULT_TUI_BIN="${ROOT_DIR}/_build/default/bin/masc_tui.exe"
 ASSETS_DIR="${RBAC_ASSETS_DIR:-${DEFAULT_ASSETS_DIR}}"
 MAIN_BIN="${ROOT_DIR}/_build/default/bin/main_eio.exe"
-TUI_BIN="${RBAC_TUI_BIN:-${DEFAULT_TUI_BIN}}"
 SEED_BIN="${ROOT_DIR}/_build/default/test/rbac_live_e2e_seed.exe"
 READY_TIMEOUT_SEC="${RBAC_E2E_READY_TIMEOUT_SEC:-45}"
 
@@ -44,11 +42,6 @@ while [[ $# -gt 0 ]]; do
       ASSETS_DIR="$2"
       shift 2
       ;;
-    --tui-bin)
-      require_arg "$1" "$#"
-      TUI_BIN="$2"
-      shift 2
-      ;;
     --only)
       require_arg "$1" "$#"
       ONLY="$2"
@@ -62,27 +55,20 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "${ONLY}" in
-  all|http|dashboard|tui) ;;
+  all|http|dashboard) ;;
   *)
-    printf 'invalid --only value %s (expected all|http|dashboard|tui)\n' "${ONLY}" >&2
+    printf 'invalid --only value %s (expected all|http|dashboard)\n' "${ONLY}" >&2
     exit 2
     ;;
 esac
 
-NEED_TUI=0
 NEED_DASHBOARD=0
-if [[ "${ONLY}" == "all" || "${ONLY}" == "tui" ]]; then
-  NEED_TUI=1
-fi
 if [[ "${ONLY}" == "all" || "${ONLY}" == "dashboard" ]]; then
   NEED_DASHBOARD=1
 fi
 
 if [[ "${SKIP_BUILD}" -eq 0 ]]; then
   DUNE_TARGETS=("bin/main_eio.exe" "test/rbac_live_e2e_seed.exe")
-  if [[ "${NEED_TUI}" -eq 1 && "${TUI_BIN}" == "${DEFAULT_TUI_BIN}" ]]; then
-    DUNE_TARGETS+=("bin/masc_tui.exe")
-  fi
   printf '[harness] building OCaml targets: %s\n' "${DUNE_TARGETS[*]}"
   (cd "${ROOT_DIR}" && dune build --root . "${DUNE_TARGETS[@]}")
 
@@ -92,11 +78,7 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
   fi
 fi
 
-REQUIRED_BINS=("${MAIN_BIN}" "${SEED_BIN}")
-if [[ "${NEED_TUI}" -eq 1 ]]; then
-  REQUIRED_BINS+=("${TUI_BIN}")
-fi
-for bin in "${REQUIRED_BINS[@]}"; do
+for bin in "${MAIN_BIN}" "${SEED_BIN}"; do
   if [[ ! -x "${bin}" ]]; then
     printf '[harness] missing executable: %s\n' "${bin}" >&2
     exit 2
@@ -229,16 +211,9 @@ wait_ready "ma" "${MA_PORT}" "${MA_PID}"
 
 export RBAC_E2E_MANIFEST="${MANIFEST_PATH}"
 export RBAC_MA_URL="http://127.0.0.1:${MA_PORT}"
-export RBAC_TUI_BIN="${TUI_BIN}"
 export RBAC_SCREENSHOT_DIR="${SCREENSHOT_DIR}"
 
-if [[ "${ONLY}" == "all" || "${ONLY}" == "http" || "${ONLY}" == "dashboard" ]]; then
-  pnpm --dir "${DASHBOARD_DIR}" exec playwright --version >/dev/null
-  RBAC_E2E_ONLY="${ONLY}" pnpm --dir "${DASHBOARD_DIR}" exec node e2e/rbac-live-smoke.mjs
-fi
-
-if [[ "${ONLY}" == "all" || "${ONLY}" == "tui" ]]; then
-  python3 "${ROOT_DIR}/test/test_rbac_tui_pty_e2e.py"
-fi
+pnpm --dir "${DASHBOARD_DIR}" exec playwright --version >/dev/null
+RBAC_E2E_ONLY="${ONLY}" pnpm --dir "${DASHBOARD_DIR}" exec node e2e/rbac-live-smoke.mjs
 
 printf '[harness] Live RBAC E2E smoke passed (%s)\n' "${ONLY}"

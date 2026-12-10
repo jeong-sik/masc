@@ -454,6 +454,68 @@ let test_pending_connector_rows_follow_reprioritization () =
   | rows -> failf "expected Immediate and Low rows, got %d rows" (List.length rows)
 ;;
 
+let test_pending_tool_result_rows_collapse_and_stay_addressable () =
+  let module Queue = Keeper_event_queue in
+  let module State = Keeper_event_queue_state in
+  let module Inventory = Server_keeper_waiting_inventory in
+  let channel =
+    match
+      Keeper_continuation_channel.discord
+        ~guild_id:(Some "waiting-inventory-guild")
+        ~channel_id:"waiting-inventory-channel"
+        ~parent_channel_id:None
+        ~thread_id:None
+        ~reply_to_message_id:"waiting-inventory-message"
+        ~user_id:"waiting-inventory-user"
+        ()
+    with
+    | Ok channel -> channel
+    | Error detail -> fail detail
+  in
+  let post_id receipt_id = "keeper-tool-result:" ^ receipt_id in
+  let tool_result receipt_id arrived_at =
+    { (stimulus ~post_id:(post_id receipt_id) ~arrived_at
+         (Queue.Tool_result_ready { tr_receipt_id = receipt_id; tr_channel = channel }))
+      with urgency = Queue.Immediate
+    }
+  in
+  let receipts = [ "receipt-a"; "receipt-b"; "receipt-c" ] in
+  let state =
+    State.with_pending
+      (queue_of_list (List.mapi (fun i id -> tool_result id (100.0 +. float_of_int i)) receipts))
+      State.empty
+  in
+  let rows =
+    Inventory.For_testing.rows_for_queue_snapshot
+      ~keeper_name:"waiting-inventory-tool-results"
+      ~source:Event_queue_pending
+      ~next_action:"keeper_drain_event_queue"
+      (State.pending_selections state)
+  in
+  match rows with
+  | [ (row : Inventory.waiting_row) ] ->
+    check int "every receipt is counted in one row" 3 (json_int_member "group_count" row.detail);
+    check (option (float 0.)) "oldest arrival of the group" (Some 100.0) row.since;
+    let members = U.(row.detail |> member "group_members" |> to_list) in
+    check (list string) "every receipt is a member"
+      (List.sort String.compare receipts)
+      (List.sort String.compare (List.map (json_string_member "tool_result_receipt_id") members));
+    List.iter
+      (fun member ->
+         let receipt_id = json_string_member "tool_result_receipt_id" member in
+         let source_ref = json_string_member "source_ref" member in
+         let source_incarnation =
+           Int64.of_string (json_string_member "source_incarnation" member)
+         in
+         match State.resolve_pending_selection ~source_ref ~source_incarnation state with
+         | Ok selection ->
+           check string "member address resolves to the receipt it names" (post_id receipt_id)
+             selection.State.source.Queue.post_id
+         | Error detail -> fail detail)
+      members
+  | rows -> failf "expected one aggregate row, got %d rows" (List.length rows)
+;;
+
 let test_event_queue_pending_rows_carry_operator_visible_fields () =
   with_workspace
   @@ fun config ->
@@ -1834,6 +1896,8 @@ let () =
             test_settled_composition_row_names_what_finished
         ; test_case "pending connector groups follow exact reprioritization" `Quick
             test_pending_connector_rows_follow_reprioritization
+        ; test_case "pending tool results collapse into one addressable row" `Quick
+            test_pending_tool_result_rows_collapse_and_stay_addressable
         ; test_case "event queue rows carry operator-visible payload fields" `Quick
             test_event_queue_pending_rows_carry_operator_visible_fields
         ; test_case "keeper-scoped projection excludes other keepers" `Quick

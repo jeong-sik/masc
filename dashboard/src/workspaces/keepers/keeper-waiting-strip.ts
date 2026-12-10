@@ -2,7 +2,7 @@
  * The Keeper's waiting inventory under the chat transcript.
  *
  * Rows of one kind (same `source` and `waiting_on`) collapse into one group
- * line with a count, so 123 tool-result receipts read as one line instead of
+ * line with a count, so 123 rows of one kind read as one line instead of
  * 123 cards. The server's step names (`next_action`) stay in a tooltip: they
  * name the server step that consumes the row, not something the operator does.
  */
@@ -78,7 +78,7 @@ export interface KeeperWaitingMember {
 
 /** The lines an opened group of two or more rows lists, one per row that has
  *  something of its own to say. Rows that share the group's sentence and carry
- *  no reason are only counted, so 123 receipts stay one line, while two
+ *  no reason are only counted, so 123 rows stay one line, while two
  *  rejections of the same kind still show both reasons. */
 export function groupMembers(group: KeeperWaitingGroup): readonly KeeperWaitingMember[] {
   if (group.rows.length < 2) return []

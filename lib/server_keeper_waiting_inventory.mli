@@ -148,9 +148,10 @@ module For_testing : sig
       Exposed for the grouping tests; production reads go through
       [dashboard_json]. *)
 
-  (** Pending queue selections with Connector_attention stimuli collapsed
-      into one row per urgency. Exposed for the grouping tests; production
-      reads go through [dashboard_json]. *)
+  (** Pending queue selections with repeated stimuli folded: Connector_attention
+      and Tool_result_ready into one row per urgency, Schedule_due into one row
+      per schedule. Exposed for the grouping tests; production reads go
+      through [dashboard_json]. *)
   val rows_for_queue_snapshot :
     keeper_name:string ->
     source:waiting_source ->

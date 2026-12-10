@@ -3795,9 +3795,16 @@ let heard_patchbay_notices ~id f =
       (answer, !heard))
 
 (* A patchbay mutation that stores something tells the open racks to read
-   again with one notice; a refused one stored nothing and sends none. *)
+   again with one notice; a refused one stored nothing and sends none. A
+   group seat is announced by the Keeper snapshot invalidation, wired as the
+   server wires it, so a seat write sends one notice, not two. *)
 let test_patchbay_mutations_announce_only_what_they_store () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~base_path ~config ->
+  Masc.Workspace_dataset_event.install_store_observers ();
+  mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+  write_raw
+    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "alpha")
+    "[keeper]\ninstructions = \"Seated by the test.\"\n";
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let mutate ~label ~field ~variables query =
     heard_patchbay_notices ~id:("patchbay-notice:" ^ label) (fun () ->
@@ -3835,6 +3842,21 @@ let test_patchbay_mutations_announce_only_what_they_store () =
                           instructions: $instructions, goals: $goals) {
             __typename } }|}
   in
+  let delete_group ~label =
+    mutate ~label ~field:"deleteKeeperGroup"
+      ~variables:[ ("id", `String "builders") ]
+      {|mutation($id: String!) { deleteKeeperGroup(id: $id) { __typename } }|}
+  in
+  let seat ~label group =
+    mutate ~label ~field:"setKeeperGroup"
+      ~variables:
+        [ ("keeperName", `String "alpha")
+        ; ("groupId", match group with Some id -> `String id | None -> `Null)
+        ]
+      {|mutation($keeperName: String!, $groupId: String) {
+          setKeeperGroup(keeperName: $keeperName, groupId: $groupId) {
+            __typename } }|}
+  in
   let stored_toml =
     "[patch]\nname = \"Announced\"\ndescription = \"\"\n\
      enabled = true\noperator_authority = false\n\n\
@@ -3853,7 +3875,20 @@ let test_patchbay_mutations_announce_only_what_they_store () =
   expect "a stored group" ~answer:"SaveKeeperGroupSuccess" ~notices:1
     (save_group ~label:"group" []);
   expect "a refused group" ~answer:"KeeperGroupValidationFailure" ~notices:0
-    (save_group ~label:"group-refused" [ "goal-does-not-exist" ])
+    (save_group ~label:"group-refused" [ "goal-does-not-exist" ]);
+  expect "a Keeper seated in the group" ~answer:"SetKeeperGroupSuccess" ~notices:1
+    (seat ~label:"seat" (Some "builders"));
+  expect "a seat in a group that is not there" ~answer:"KeeperGroupNotFound"
+    ~notices:0
+    (seat ~label:"seat-missing" (Some "no-such-group"));
+  expect "a group that still has a member" ~answer:"GroupHasMembers" ~notices:0
+    (delete_group ~label:"group-delete-held");
+  expect "a Keeper unseated" ~answer:"SetKeeperGroupSuccess" ~notices:1
+    (seat ~label:"unseat" None);
+  expect "a removed group" ~answer:"DeleteKeeperGroupSuccess" ~notices:1
+    (delete_group ~label:"group-delete");
+  expect "a group that is not there" ~answer:"KeeperGroupNotFound" ~notices:0
+    (delete_group ~label:"group-delete-missing")
 
 (* 15. Mutation.savePatch / deletePatch enforce strict TOML validation and
        2-tier authority (Worker -> Keeper vs Admin -> Operator). *)

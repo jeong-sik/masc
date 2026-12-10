@@ -2550,10 +2550,11 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
 (* GraphQL schema wiring (invoked once at top level by Graphql_api)          *)
 (* ------------------------------------------------------------------------- *)
 
-(* A mutation stored or removed a patch, a Keeper group or a Keeper's group
-   seat, so the open racks read the patchbay again. It runs on the
-   resolver's fiber, after the write and outside the patches lock; a
-   refused or failed write stored nothing and announces nothing. *)
+(* A mutation stored or removed a patch or a Keeper group, so the open
+   racks read the patchbay again. A group seat needs no call here: its write
+   invalidates the Keeper declaration snapshots, which announces it. This
+   runs on the resolver's fiber, after the write and outside the patches
+   lock; a refused or failed write stored nothing and announces nothing. *)
 let announce_stored () =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
@@ -3855,7 +3856,8 @@ let make_fields (type ctx)
               Ok
                 (match outcome with
                 | Set_group_ok view ->
-                    announce_stored ();
+                    (* The seat write invalidated the Keeper declaration
+                       snapshots, and that invalidation announced it. *)
                     set_group_as_success view
                 | Set_group_not_found missing_id ->
                     set_group_as_not_found missing_id

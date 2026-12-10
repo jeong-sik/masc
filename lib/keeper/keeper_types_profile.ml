@@ -809,12 +809,19 @@ module For_testing = struct
   let read_keeper_profile_snapshot = read_keeper_profile_snapshot_with
 end
 
+let snapshots_invalidated_observer : (unit -> unit) Atomic.t =
+  Atomic.make (fun () -> ())
+
+let install_snapshots_invalidated_observer observer =
+  Atomic.set snapshots_invalidated_observer observer
+
 (* A snapshot holds every declaration of its keepers dir, so an in-process
    write of one declaration drops every held snapshot. Per-file parsing is
    bound to exact captured bytes and remains reusable for unchanged files. *)
 let invalidate_keeper_profile_snapshots () =
   Stdlib.Mutex.protect profile_snapshot_mu (fun () ->
-    Hashtbl.reset profile_snapshot_cache)
+    Hashtbl.reset profile_snapshot_cache);
+  Atomic.get snapshots_invalidated_observer ()
 
 let keeper_profile_defaults_materializable_for_name ~base_path name =
   try

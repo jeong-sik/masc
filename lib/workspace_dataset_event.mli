@@ -137,12 +137,14 @@ type dataset =
   | Patchbay
       (** The patchbay rack is worth reading again. Sent when the engine
           commits its state after a pass that fired, when a GraphQL
-          patchbay mutation stores or removes a patch, a Keeper group or a
-          Keeper's group seat, and when a Keeper declaration write moves its
-          Keeper to another group seat. The event names no patch, group or
-          Keeper. Not sent for a file edited outside the server, a member
-          turning busy or idle, a Goal change, or a change in the tools and
-          add-ons the rack offers. *)
+          patchbay mutation stores or removes a patch or a Keeper group, and
+          on every write that invalidates the Keeper declaration snapshots
+          [Query.patchbay] reads: a Keeper's settings, its group seat, its
+          creation or removal, or a group file the config editor writes. The
+          event names no patch, group or Keeper. Not sent for a file edited
+          outside the server (the TUI's Keeper file editor included), a
+          member turning busy or idle, a Goal change, or a change in the
+          tools and add-ons the rack offers. *)
 
 val event_type : string
 
@@ -187,4 +189,6 @@ val install_store_observers :
     {!Repo_store} reports every catalog write attempt, under
     the catalog file lock. {!Keeper_oauth_pending} reports each attempt
     change, under its table lock, as {!Keeper_oauth_attempts}.
-    {!Workspace_agent_record} reports a changed roster row as {!Clients}. *)
+    {!Workspace_agent_record} reports a changed roster row as {!Clients}.
+    {!Keeper_types_profile} reports each invalidation of its Keeper
+    declaration snapshots as {!Patchbay}. *)

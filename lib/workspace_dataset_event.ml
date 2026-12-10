@@ -321,4 +321,6 @@ let install_store_observers ?before_backlog_announce () =
        announce Backlog));
   Keeper_oauth_pending.install_change_observer (fun ~base_path:_ ~keeper ->
     announce (Keeper_oauth_attempts { keeper }));
-  Workspace_agent_record.install_rows_changed_observer (fun _ -> announce Clients)
+  Workspace_agent_record.install_rows_changed_observer (fun _ -> announce Clients);
+  Keeper_types_profile.install_snapshots_invalidated_observer (fun () ->
+    announce Patchbay)

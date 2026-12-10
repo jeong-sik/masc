@@ -3873,6 +3873,48 @@ let test_configuration_removal_retries_exact_revision_without_runtime () =
     check int "completed receipt does not replay cleanup" 2 !calls)
 ;;
 
+(* A removed Keeper leaves the patchbay rack, so a configuration removal tells
+   the open racks to read again, once, through the Keeper snapshot
+   invalidation wired as the server wires it. *)
+let test_configuration_removal_announces_the_patchbay () =
+  Eio_main.run @@ fun env ->
+  install_test_env env;
+  let base_dir = temp_dir "keeper-configuration-removal-notice" in
+  Fun.protect ~finally:(fun () -> R.For_testing.clear (); cleanup_dir base_dir) (fun () ->
+    let config = Masc.Workspace.default_config base_dir in
+    ignore (Masc.Workspace.init config ~agent_name:(Some "operator"));
+    Eio.Switch.run @@ fun sw ->
+    install_owner_inventory_exn ~sw config;
+    Masc.Workspace_dataset_event.install_store_observers ();
+    let module Removal = Masc.Keeper_configuration_removal in
+    let keeper_name = "declared-only" in
+    let path = Filename.concat
+      (Config_dir_resolver.keepers_dir_for_base_path ~base_path:base_dir)
+      (keeper_name ^ ".toml") in
+    write_file path "[keeper]\nautoboot = false\n";
+    let heard = ref 0 in
+    let id = "configuration-removal-patchbay" in
+    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+      ~callback:(fun (event : Masc.Sse.external_event) ->
+        match event.ext_payload with
+        | `Assoc fields
+          when List.assoc_opt "type" fields
+               = Some (`String Masc.Workspace_dataset_event.event_type)
+               && Masc.Workspace_dataset_event.of_fields fields
+                  = Ok Masc.Workspace_dataset_event.Patchbay ->
+          incr heard
+        | _ -> ())
+      ();
+    Fun.protect ~finally:(fun () -> Masc.Sse.unsubscribe_external id) (fun () ->
+      (match Removal.submit ~config ~keeper_name ~actor:"operator"
+         ~cleanup:(fun _ -> Ok ()) with
+       | Ok {state=Removed; _} -> ()
+       | Ok _ -> fail "configuration removal stayed incomplete"
+       | Error error -> fail (Removal.error_to_string error));
+      check bool "manifest is removed" false (Sys.file_exists path);
+      check int "the removal announces the patchbay once" 1 !heard))
+;;
+
 (* [Keeper_dashboard_purge.resolve] runs before [submit] and outside its durable
    lock, so two delete requests can both see the manifest and then serialize
    here. The second one finds the manifest gone and its own deletion already
@@ -6231,6 +6273,8 @@ let () =
         test_configuration_removal_retries_exact_revision_without_runtime;
       test_case "a completed configuration removal answers the race loser" `Quick
         test_configuration_removal_replays_a_completed_deletion;
+      test_case "configuration removal announces the patchbay once" `Quick
+        test_configuration_removal_announces_the_patchbay;
       test_case "a vanished lifecycle reservation is not a completed removal" `Quick
         test_configuration_removal_reports_a_vanished_reservation;
       test_case "a running Librarian does not block start_keepalive" `Quick

@@ -371,6 +371,67 @@ let test_keeper_instructions_keep_line_breaks () =
       (after.value = Wc.Val_string edited))
 ;;
 
+(* The patchbay rack draws Keepers from their declarations, so a config
+   editor write to a Keeper file tells the open racks to read again, once,
+   through the Keeper snapshot invalidation wired as the server wires it. A
+   dry run writes nothing and says nothing. *)
+let test_keeper_file_write_announces_the_patchbay () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    Workspace_dataset_event.install_store_observers ();
+    write_file_raw
+      (Filename.concat base_path ".masc/config/keepers/alpha.toml")
+      "[keeper]\nname = \"alpha\"\ninstructions = \"First rule.\"\n";
+    let sha =
+      match
+        Candle_cfg_api.config_schema_json ~base_path ~target:(Target_keeper "alpha") ()
+        |> ok_or_fail "GET /api/v1/config/schema?target=keeper:alpha"
+        |> Wc.decode_config_schema
+      with
+      | Ok decoded -> decoded.file_sha256
+      | Error msg -> Alcotest.fail ("keeper schema decode failed: " ^ msg)
+    in
+    let patched ~dry_run =
+      let request : Wc.patch_request =
+        { target = Wc.Target_keeper "alpha"
+        ; keeper_name = Some "alpha"
+        ; dry_run
+        ; expected_sha256 = Some sha
+        ; ops =
+            [ Wc.Set_scalar { table = "keeper"; key = "instructions"; value = "Second rule." } ]
+        }
+      in
+      let heard = ref 0 in
+      let id = Printf.sprintf "config-patch-patchbay-%b" dry_run in
+      Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+        ~callback:(fun (event : Sse.external_event) ->
+          match event.ext_payload with
+          | `Assoc fields
+            when List.assoc_opt "type" fields
+                 = Some (`String Workspace_dataset_event.event_type)
+                 && Workspace_dataset_event.of_fields fields
+                    = Ok Workspace_dataset_event.Patchbay ->
+            incr heard
+          | _ -> ())
+        ();
+      Fun.protect
+        ~finally:(fun () -> Sse.unsubscribe_external id)
+        (fun () ->
+          ignore
+            (Candle_cfg_api.config_patch_json
+               ~config
+               ~actor:"tui-test"
+               ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request request))
+               ()
+             |> ok_or_fail "POST /api/v1/config/patch (keeper.instructions)"
+              : Yojson.Safe.t);
+          !heard)
+    in
+    Alcotest.(check int) "a dry run says nothing" 0 (patched ~dry_run:true);
+    Alcotest.(check int) "a written Keeper file announces the patchbay once" 1
+      (patched ~dry_run:false))
+;;
+
 let () =
   Alcotest.run
     "server_config_roundtrip"
@@ -387,6 +448,10 @@ let () =
             "keeper.instructions keeps its line breaks through save and re-read"
             `Quick
             test_keeper_instructions_keep_line_breaks
+        ; Alcotest.test_case
+            "a config editor Keeper write announces the patchbay once"
+            `Quick
+            test_keeper_file_write_announces_the_patchbay
         ] )
     ]
 ;;

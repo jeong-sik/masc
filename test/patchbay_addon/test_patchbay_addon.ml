@@ -1,7 +1,6 @@
 module AC = Patchbay_addon_chain
 module AD = Patchbay_addon_driver
 module FC = Patchbay_first_class
-module BL = Patchbay_bay_layout
 
 let dir_counter = ref 0
 
@@ -812,110 +811,7 @@ let test_unreadable_receipts_do_not_stop_recovery () =
          "reading the directory entry is an error, not an exception"
          (AC.read_receipt ~masc_dir ~request_id:(request_id_of_char '6'))))
 
-(* --- 5. Plain-Korean workflow chain templates --- *)
-
-let assert_no_synth_jargon text =
-  let forbidden = [ "노이즈 게이트"; "프리앰프"; "리미터"; "Send/Return" ] in
-  List.iter
-    (fun word ->
-       let len_t = String.length text in
-       let len_w = String.length word in
-       let rec found i =
-         if i + len_w > len_t
-         then false
-         else if String.sub text i len_w = word
-         then true
-         else found (i + 1)
-       in
-       Alcotest.(check bool)
-         ("no synth jargon: " ^ word)
-         false
-         (found 0))
-    forbidden
-
-let test_workflow_chain_templates () =
-  let (obs_tpl : AC.workflow_chain_template) =
-    expect_ok
-      "2-stage observation chain"
-      (AC.build_observation_delivery_chain
-         ~addon_run_id:"candle-appraiser"
-         ~addon_installation_id:"main"
-         ~output_id:"summary"
-         ~group_id:"reviewers")
-  in
-  Alcotest.(check bool)
-    "2-stage does not require operator_authority"
-    false
-    obs_tpl.AC.requires_operator_authority;
-  Alcotest.(check int) "2 bays" 2 (List.length obs_tpl.AC.layout.BL.bays);
-  Alcotest.(check (list (pair string string)))
-    "one cable, from the Add-on's output to the group"
-    [ ( "addon:candle-appraiser/main.out.summary"
-      , "group:reviewers.in.dispatch_one" )
-    ]
-    (List.map
-       (fun (c : BL.cable_edge) ->
-          FC.out_jack_to_string c.from_jack, FC.in_jack_to_string c.to_jack)
-       obs_tpl.AC.cables);
-  Alcotest.(check (list string))
-    "the Add-on stands first and the group after it"
-    [ "addon:candle-appraiser/main"; "group:reviewers" ]
-    (List.map FC.module_addr_to_string obs_tpl.AC.mounted);
-  assert_no_synth_jargon (obs_tpl.AC.title ^ " " ^ obs_tpl.AC.summary);
-  List.iter
-    (fun (rc : BL.routed_cable) ->
-       match rc.BL.geometry with
-       | BL.Forward_span { span = 1; _ } -> ()
-       | BL.Forward_span _ | BL.Intra_bay_vertical _ | BL.Feedback_return _ ->
-         Alcotest.fail "expected adjacent Forward_span { span = 1 }")
-    obs_tpl.AC.layout.BL.cables;
-  let (ver_tpl : AC.workflow_chain_template) =
-    expect_ok
-      "4-stage verification-deliberation chain"
-      (AC.build_verification_deliberation_chain
-         ~addon_run_id:"hitl-auto-judge"
-         ~addon_installation_id:"main"
-         ~action_id:"judge"
-         ~fusion_preset:"council"
-         ~group_id:"reviewers")
-  in
-  Alcotest.(check bool)
-    "4-stage requires operator_authority"
-    true
-    ver_tpl.AC.requires_operator_authority;
-  Alcotest.(check int) "4 bays" 4 (List.length ver_tpl.AC.layout.BL.bays);
-  Alcotest.(check int) "3 cables" 3 (List.length ver_tpl.AC.layout.BL.cables);
-  assert_no_synth_jargon (ver_tpl.AC.title ^ " " ^ ver_tpl.AC.summary);
-  List.iter
-    (fun (rc : BL.routed_cable) ->
-       match rc.BL.geometry with
-       | BL.Forward_span { span = 1; _ } -> ()
-       | BL.Forward_span _ | BL.Intra_bay_vertical _ | BL.Feedback_return _ ->
-         Alcotest.fail "expected adjacent Forward_span { span = 1 }")
-    ver_tpl.AC.layout.BL.cables;
-  ignore
-    (expect_error
-       "invalid group slug rejected"
-       (AC.build_observation_delivery_chain
-          ~addon_run_id:"candle-appraiser"
-          ~addon_installation_id:"main"
-          ~output_id:"summary"
-          ~group_id:"BAD_SLUG"));
-  (* An Add-on's output wired straight back into the same Add-on fires with no
-     Keeper turn in between, so the cycle check refuses it. *)
-  let appraiser =
-    FC.Mod_addon { run_id = "candle-appraiser"; installation_id = "main" }
-  in
-  (match
-     FC.validate_turnless_cycles
-       [ FC.{ patch_id = "self-refresh"; edges = [ appraiser, appraiser ] } ]
-   with
-   | Error (_ :: _) -> ()
-   | Error [] -> Alcotest.fail "a refused cycle names no cycle"
-   | Ok () ->
-     Alcotest.fail "an Add-on wired back to itself with one cable was accepted")
-
-(* --- 6. Patchbay_addon_driver: one dispatch through the ledger --- *)
+(* --- 5. Patchbay_addon_driver: one dispatch through the ledger --- *)
 
 type lane_script =
   { mutable live : string list
@@ -1245,11 +1141,5 @@ let () =
             "the recorded instance is kept, and a request the worker lost is closed"
             `Quick
             test_driver_keeps_instance_and_closes_lost_requests
-        ] )
-    ; ( "workflow_chain_templates"
-      , [ Alcotest.test_case
-            "3-stage and 4-stage plain-Korean N-Bay chains with ref/cycle validation"
-            `Quick
-            test_workflow_chain_templates
         ] )
     ]

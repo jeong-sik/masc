@@ -318,6 +318,18 @@ let test_turnless_cycles () =
         [ "addon:r/x"; "fusion:joj"; "addon:r/x" ]
         path
   | Ok () | Error _ -> Alcotest.fail "expected cross-patch Turnless_async_cycle");
+  (* One cable from an Add-on back to itself fires with no turn in between *)
+  (match
+     FC.validate_turnless_cycles
+       [ { patch_id = "p1"; edges = [ (addon_x, addon_x) ] } ]
+   with
+  | Error [ FC.Turnless_async_cycle { patch_ids; path } ] ->
+      Alcotest.(check (list string)) "self-loop patch id" [ "p1" ] patch_ids;
+      Alcotest.(check (list string))
+        "self-loop witness"
+        [ "addon:r/x"; "addon:r/x" ]
+        path
+  | Ok () | Error _ -> Alcotest.fail "expected self-loop Turnless_async_cycle");
   (* Cycles broken by Keeper or Group turn boundary are allowed *)
   (match
      FC.validate_turnless_cycles

@@ -3156,6 +3156,23 @@ describe('PatchbayRack DOM integration', () => {
     })
   }
 
+  it('moves to the first patch when the one on the rack was removed elsewhere', async () => {
+    const base = blankRackSnapshot()
+    const wired = { ...storedWithCable().patches[0]!, id: 'other', name: 'other' }
+    const next = { current: blankRackSnapshot() }
+    const { send } = await mountListening({ ...base, patches: [base.patches[0]!, wired] }, next)
+    await choosePatch('other')
+    expect(cableCount()).toBe(1)
+
+    await send(patchbayChanged())
+    // The removed patch's cable leaves with it: the rack holds the first patch.
+    await waitFor(() => {
+      expect(cableCount()).toBe(0)
+    })
+    expect(patchSelect().value).toBe('blank-rack')
+    expect(leavePage()).toBe(false)
+  })
+
   it('opens another patch at once when nothing is unsaved', async () => {
     await mountRack(twoPatchSnapshot())
     await choosePatch('other')

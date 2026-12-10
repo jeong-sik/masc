@@ -2995,7 +2995,11 @@ describe('PatchbayRack DOM integration', () => {
   /** Mounts a loading rack whose observer frames, reconnects and gaps the
    *  test sends. The first read answers `first`; each read after it answers
    *  what `next` holds. */
-  async function mountListening(first: PatchbaySnapshot, next: { current: PatchbaySnapshot }) {
+  async function mountListening(
+    first: PatchbaySnapshot,
+    next: { current: PatchbaySnapshot },
+    onShownPatchChange?: (patchId: string | null) => void,
+  ) {
     const frameListeners = new Set<ObserverListener>()
     const reconnectListeners = new Set<() => void>()
     const resyncListeners = new Set<(reason: string) => void>()
@@ -3021,7 +3025,7 @@ describe('PatchbayRack DOM integration', () => {
       }),
     }
     await act(async () => {
-      render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport }), { container })
+      render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport, onShownPatchChange }), { container })
     })
     await waitFor(() => {
       expect(chassisEl().getAttribute('data-loading')).toBe('false')
@@ -3160,16 +3164,26 @@ describe('PatchbayRack DOM integration', () => {
     const base = blankRackSnapshot()
     const wired = { ...storedWithCable().patches[0]!, id: 'other', name: 'other' }
     const next = { current: blankRackSnapshot() }
-    const { send } = await mountListening({ ...base, patches: [base.patches[0]!, wired] }, next)
+    // The saved patch the rack reports showing. A select whose value names no option
+    // still shows its first one, so the select alone cannot tell the choice moved.
+    const shown: Array<string | null> = []
+    const { send } = await mountListening(
+      { ...base, patches: [base.patches[0]!, wired] },
+      next,
+      (patchId) => shown.push(patchId),
+    )
     await choosePatch('other')
     expect(cableCount()).toBe(1)
+    expect(shown.at(-1)).toBe('other')
 
     await send(patchbayChanged())
-    // The removed patch's cable leaves with it: the rack holds the first patch.
     await waitFor(() => {
-      expect(cableCount()).toBe(0)
+      expect(shown.at(-1)).toBe('blank-rack')
     })
-    expect(patchSelect().value).toBe('blank-rack')
+    // The first patch is on the rack: its identity line is drawn, and the removed
+    // patch's cable left with it.
+    expect(q('pb-lane-head-btn')).not.toBeNull()
+    expect(cableCount()).toBe(0)
     expect(leavePage()).toBe(false)
   })
 

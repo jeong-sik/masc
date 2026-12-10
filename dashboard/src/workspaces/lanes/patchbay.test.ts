@@ -3809,6 +3809,22 @@ describe('PatchbayRack DOM integration', () => {
       expect((onRack('pb-wake-NOW') as HTMLButtonElement).disabled).toBe(true)
     })
 
+    it('lets a pinned flow chip go when Esc puts it down, though the pointer never left it', async () => {
+      await mountRack(handoffSnapshot())
+      // Pressing the chip swaps the chip row for the cable strip under the pointer, so no mouseleave comes.
+      await act(async () => {
+        fireEvent.mouseEnter(onRack('pb-flow-chip-1')!)
+      })
+      await press('pb-flow-chip-1')
+      expect(onRack('patchbay-cable-strip')).not.toBeNull()
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'Escape' })
+      })
+      expect(onRack('patchbay-cable-strip')).toBeNull()
+      expect(onRack('pb-flow-chip-1')?.dataset.active).toBe('false')
+      expect(container.querySelector('.pb-cable--focused')).toBeNull()
+    })
+
     it('draws the whole rack in 편집 and marks the modules the patch does not use', async () => {
       await mountRack(handoffSnapshot())
       await startEditing(container)

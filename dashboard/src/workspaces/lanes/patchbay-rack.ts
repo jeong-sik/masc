@@ -4304,6 +4304,9 @@ export function PatchbayRack(props: PatchbayRackProps) {
                       } else {
                         setArmedOutJack(null)
                         setSelectedInsertId(null)
+                        // The cable strip replaces this chip row under the pointer, so its
+                        // mouseleave never comes; a kept hover would hold the highlight after Esc.
+                        setHoveredFlowId(null)
                         setPinnedFlowId(chip.id)
                         setSelectedCableId(chip.primaryCableId)
                       }

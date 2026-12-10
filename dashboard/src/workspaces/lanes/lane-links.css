@@ -1,5 +1,6 @@
 /* Where `Lanes -> 목록` and `Lanes -> 패치베이` point at each other (lane-patch-reach.ts):
- * the role line under the view switch, the patches a card names, and the lanes a patch head names. */
+ * the role line under the view switch, the patches a card names, the cables a card draws
+ * (lane-cable-band.ts), and the lanes a patch head names. */
 
 .ln-view-role {
   margin: 0;
@@ -12,6 +13,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
+  /* The chips stay inside the cell that holds them, so a long patch name is cut short instead of spilling out. */
+  max-width: 100%;
+  min-width: 0;
 }
 
 .ln-patch-links-label {
@@ -31,6 +35,22 @@
   font-size: var(--fs-10);
   line-height: 1.4;
   cursor: pointer;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* A long patch name is cut short on one line; the state and the kind beside it never wrap. */
+.ln-patch-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ln-patch-chip-state,
+.ln-patch-chip-kind {
+  flex: none;
+  white-space: nowrap;
 }
 
 .ln-patch-chip:hover {
@@ -65,6 +85,160 @@
 [data-theme="light"] .ln-patch-chip-kind[data-archetype="watch"] { color: #9c6607; }
 [data-theme="light"] .ln-patch-chip-kind[data-archetype="solo"] { color: #167a4e; }
 
+/* The patchbay band of a lane card: one row per cable that reaches the lane. */
+.ln-cables {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.ln-cables--empty {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  border-style: dashed;
+}
+
+.ln-cables-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+
+.ln-cables-title {
+  font-size: var(--fs-11);
+  font-weight: 700;
+  color: var(--fg-2);
+}
+
+.ln-cables-count,
+.ln-cables-none {
+  font-size: var(--fs-11);
+  color: var(--fg-3, var(--fg-2));
+}
+
+.ln-cables-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ln-cable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+}
+
+.ln-cable-dir {
+  flex: none;
+  min-width: 4.5em;
+  padding: 1px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-10);
+  font-weight: 700;
+  text-align: center;
+  color: var(--fg-1);
+}
+
+/* Only a cable that wakes the lane is lit; one that tells, enters or leaves keeps the plain pill. */
+.ln-cable[data-effect="wakes"] .ln-cable-dir {
+  border-color: var(--info-border, var(--line-2));
+  color: var(--info-fg, var(--fg-1));
+}
+
+.ln-cables-note {
+  font-size: var(--fs-11);
+  color: var(--warn-fg, var(--fg-2));
+}
+
+.ln-cable-flow {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
+  max-width: 100%;
+  min-width: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ln-cable-flow:hover {
+  border-color: var(--info-border, var(--selection-border));
+  background: var(--bg-3);
+}
+
+.ln-cable-flow:focus-visible {
+  outline: 2px solid var(--info-fg, #4a8eff);
+  outline-offset: 1px;
+}
+
+.ln-cable-flow-text {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ln-cable-patch {
+  font-size: var(--fs-10);
+  color: var(--fg-3, var(--fg-2));
+}
+
+.ln-cable-wake {
+  flex: none;
+  font-size: var(--fs-10);
+  color: var(--fg-3, var(--fg-2));
+}
+
+.ln-cable-last {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ln-cable-last[data-fired="true"] {
+  color: var(--ok-fg, #22b073);
+}
+
+/* The lane at the cable's other end. Its name can be a whole Goal title, so it takes what is left of
+   the row and is cut there; it moves to the next line only when less than its basis is left. The button
+   carries the full name in its title. */
+.ln-cable-peer {
+  display: flex;
+  flex: 1 1 10em;
+  min-width: 0;
+}
+
+.ln-cable[data-silent="true"] .ln-cable-flow-text,
+.ln-cable[data-silent="true"] .ln-cable-last[data-fired="true"] {
+  color: var(--fg-3, var(--fg-2));
+}
+
+.ln-cable[data-silent="true"] .ln-cable-last[data-fired="false"],
+.ln-cable-silence {
+  color: var(--warn-fg, #d99316);
+}
+
 .pb-lane-reach {
   display: inline-flex;
   flex-wrap: wrap;
@@ -98,4 +272,13 @@
 .pb-lane-reach-btn:disabled {
   cursor: default;
   opacity: 0.6;
+}
+
+/* The cables of a lane in one line, on a quiet lane's row. */
+/* The line wraps inside its cell: a lane with every kind of cable prints a long one. */
+.ln-cable-summary {
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

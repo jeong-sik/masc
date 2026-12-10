@@ -48,7 +48,7 @@ import {
   withLaneHeadPick,
   type LaneHeadOverrideMap,
 } from './lane-identity'
-import { laneReachOf, patchTouchesLane } from './lane-patch-reach'
+import { laneReachOf, patchTouchesLane, patchWiringOf } from './lane-patch-reach'
 import { WorkflowsTab } from './workflows-tab'
 import {
   WORKFLOWS_GRAPHQL_KEY,
@@ -254,13 +254,21 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-/** A patch as `PatchbayRelayPatch_patch` reads it, with one cable per pair. */
+interface RelayCableAnswer {
+  readonly wake?: 'NOW' | 'AT_TICK' | 'CARRY'
+  readonly fromJackProduced?: boolean
+  readonly lastSubjectKey?: string
+  readonly lastFiredAt?: number
+}
+
+/** A patch as `PatchbayRelayPatch_patch` and the list's own read see it, with one cable per pair. */
 function relayPatch(
   id: string,
   over: {
     readonly enabled?: boolean
     readonly archetype?: 'GOAL' | 'PIPELINE' | 'WATCH' | 'SOLO' | null
-    readonly cables: ReadonlyArray<readonly [string, string]>
+    /** A cable as its two jacks, and what the server answers about it when that differs from a cable that may ring and never fired. */
+    readonly cables: ReadonlyArray<readonly [string, string, RelayCableAnswer?]>
   },
 ) {
   return {
@@ -275,17 +283,18 @@ function relayPatch(
     bays: [],
     toml: `[patch]\nname = "패치 ${id}"\n`,
     utilities: [],
-    cables: over.cables.map(([fromJack, toJack], i) => ({
+    cables: over.cables.map(([fromJack, toJack, answer], i) => ({
       id: `c-${i}`,
       fromJack,
+      fromJackProduced: answer?.fromJackProduced ?? true,
       toJack,
-      wake: 'NOW',
+      wake: answer?.wake ?? 'NOW',
       whenFilter: 'any',
       excludeActor: false,
       gate: null,
       lastDigest: null,
-      lastSubjectKey: null,
-      lastFiredAt: null,
+      lastSubjectKey: answer?.lastSubjectKey ?? null,
+      lastFiredAt: answer?.lastFiredAt ?? null,
     })),
     inserts: [],
   }
@@ -301,6 +310,13 @@ function graphqlReads(queryName: string): number {
 
 type PatchListAnswer = readonly ReturnType<typeof relayPatch>[] | 'unreadable'
 type RefusedPatchFile = { readonly idOrFile: string; readonly reason: string }
+/** What the stubbed server answers the list's read of the patches with. */
+interface ListPatchbayAnswer {
+  readonly aiCoverAvailable: boolean
+  readonly refusedPatches: readonly RefusedPatchFile[]
+  readonly patches: readonly ReturnType<typeof relayPatch>[]
+  readonly state: { readonly __typename: string }
+}
 
 /**
  * A server with one Keeper `k-solo` holding one Task: the list draws a single lane for it, moving while the
@@ -318,6 +334,14 @@ function stubSingleKeeperLaneServer(server: {
   readonly scheduleAnswers?: () => boolean
   /** The Goal the Task serves at each read; the Goal list then holds that Goal. */
   readonly taskGoalId?: () => string | null
+  /** Keepers beside `k-solo` that hold no Task, schedule or turn. */
+  readonly idleKeepers?: readonly { readonly name: string; readonly group?: string }[]
+  /** Why the server could not read what the cables last fired for; it read the record when absent. */
+  readonly firingsUnreadable?: string
+  /** The list's read of the patches answers only after this settles. */
+  readonly listPatchReadGate?: Promise<void>
+  /** Changes the answer to the list's read before it is sent, to answer what a later server might. */
+  readonly rewriteListAnswer?: (patchbay: ListPatchbayAnswer) => unknown
 } = {}): void {
   const readPatches = (): PatchListAnswer => {
     const answer = server.patches ?? []
@@ -330,11 +354,14 @@ function stubSingleKeeperLaneServer(server: {
       const bodyText = typeof init?.body === 'string' ? init.body : ''
       const asked = `${url} ${bodyText}`
       if (asked.includes('LanesPatchLinksQuery')) {
+        if (server.listPatchReadGate !== undefined) await server.listPatchReadGate
         const patches = readPatches()
         if (patches === 'unreadable') return jsonResponse({ error: 'patch store unavailable' }, 503)
-        return jsonResponse({
-          data: { patchbay: { aiCoverAvailable: false, refusedPatches: refusedOf(server.listRefused), patches } },
-        })
+        const state = server.firingsUnreadable === undefined
+          ? { __typename: 'PatchbayStateLoaded', loaded: true }
+          : { __typename: 'PatchbayStateUnreadable', detail: server.firingsUnreadable }
+        const patchbay: ListPatchbayAnswer = { aiCoverAvailable: false, refusedPatches: refusedOf(server.listRefused), patches, state }
+        return jsonResponse({ data: { patchbay: server.rewriteListAnswer?.(patchbay) ?? patchbay } })
       }
       if (asked.includes('PatchbayRelayQuery')) {
         const patches = readPatches()
@@ -391,7 +418,10 @@ function stubSingleKeeperLaneServer(server: {
     }
     if (url.startsWith('/api/v1/gate/keepers')) {
       return jsonResponse({
-        keepers: [{ name: 'k-solo', status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1' }],
+        keepers: [{ name: 'k-solo' }, ...(server.idleKeepers ?? [])].map((keeper) => ({
+          status: 'active', phase: 'idle', health: 'ok', paused: false, keepalive_running: true, activation_mode: 'always', runtime_id: 'r1',
+          ...keeper,
+        })),
       })
     }
     if (url.includes('/turns')) return jsonResponse({ keepers: [] })
@@ -5547,7 +5577,7 @@ describe('WorkflowsTab DOM integration', () => {
     forgetUnsavedPatch()
   })
 
-  it('drops the chips and says why when a later read of the patch list fails', async () => {
+  it('keeps the patches of the last read and says so when a later read of the patch list fails', async () => {
     let patchesReadable = true
     stubSingleKeeperLaneServer({
       patches: () =>
@@ -5563,15 +5593,35 @@ describe('WorkflowsTab DOM integration', () => {
     })
     expect(container.querySelector('[data-testid="lanes-patch-list-gap"]')).toBeNull()
 
-    // A refresh reads the patch list again and fails: no chip from the older read stays.
+    // A refresh reads the patch list again and fails. The patches decide which Keepers are lanes, so the
+    // last read stays drawn, like the other sources of the list, and the note says it is the last read.
     patchesReadable = false
     await act(async () => {
       fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
     })
-    await waitFor(() => {
-      expect(container.querySelector('[data-testid="lanes-patch-list-gap"]')?.getAttribute('data-gap')).toBe('unread')
+    const note = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lanes-patch-list-gap"]')
+      expect(el?.getAttribute('data-gap')).toBe('stale')
+      return el!
     })
+    expect(note.textContent).toContain('마지막으로 읽은 내용')
+    expect(container.querySelector('.ln-patch-chip[data-testid$="-solo-wake"]')).not.toBeNull()
+  })
+
+  it('says the list drew no cable when the first read of the patch list fails', async () => {
+    stubSingleKeeperLaneServer({ patches: 'unreadable' })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const note = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lanes-patch-list-gap"]')
+      expect(el?.getAttribute('data-gap')).toBe('unread')
+      return el!
+    })
+    expect(note.textContent).toContain('케이블로 이어진 레인')
     expect(container.querySelector('.ln-patch-chip')).toBeNull()
+    // No band either: a card must not say that no cable reaches it on a list that was not read.
+    expect(container.querySelector('[data-testid^="lane-cables-"]')).toBeNull()
   })
 
   it('reads the patches for the list again after a refresh on the rack did not answer', async () => {
@@ -5600,10 +5650,11 @@ describe('WorkflowsTab DOM integration', () => {
     await act(async () => {
       navigate(ROUTE.lanes)
     })
+    // The list reads on its own and fails too: the patches the rack read before stay, marked as the last read.
     await waitFor(() => {
-      expect(container.querySelector('[data-testid="lanes-patch-list-gap"]')?.getAttribute('data-gap')).toBe('unread')
+      expect(container.querySelector('[data-testid="lanes-patch-list-gap"]')?.getAttribute('data-gap')).toBe('stale')
     })
-    expect(container.querySelector('.ln-patch-chip')).toBeNull()
+    expect(container.querySelector('.ln-patch-chip[data-testid$="-solo-wake"]')).not.toBeNull()
     expect(graphqlReads('LanesPatchLinksQuery')).toBe(1)
     forgetUnsavedPatch()
   })
@@ -5626,11 +5677,12 @@ describe('WorkflowsTab DOM integration', () => {
     expect(container.querySelector('.ln-patch-chip[data-testid$="-solo-wake"]')).not.toBeNull()
   })
 
-  it('names the patch files the rack could not read once the list is back, without reading the patches again', async () => {
+  it('draws the patches the rack read once the list is back, then reads them itself for what the rack does not ask', async () => {
     forgetUnsavedPatch()
     stubSingleKeeperLaneServer({
-      patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+      patches: [relayPatch('solo-wake', { cables: [['goal:g-1.out.executing', 'keeper:k-solo.in.inbox', { fromJackProduced: false }]] })],
       rackRefused: [{ idOrFile: 'broken.toml', reason: 'invalid_toml' }],
+      listRefused: [{ idOrFile: 'broken.toml', reason: 'invalid_toml' }],
     })
     navigate(`${ROUTE.lanes}?view=patchbay`)
     await act(async () => {
@@ -5650,8 +5702,277 @@ describe('WorkflowsTab DOM integration', () => {
     expect(note.getAttribute('data-gap')).toBe('refused')
     expect(note.textContent).toContain('broken.toml')
     expect(container.querySelector('.ln-patch-chip[data-testid$="-solo-wake"]')).not.toBeNull()
-    // The rack's read is the list's read: the list did not ask for the patches itself.
-    expect(graphqlReads('LanesPatchLinksQuery')).toBe(0)
+    // The rack's read does not ask whether a cable's jack can ring, so the list reads once more and the
+    // row then says what the list's own read answered.
+    await waitFor(() => expect(graphqlReads('LanesPatchLinksQuery')).toBe(1))
+    await waitFor(() => {
+      expect(container.querySelector('.ln-cable[data-silent="true"] .ln-cable-last')?.textContent?.trim()).toBe('이 잭은 지금 울릴 수 없어요')
+    })
+    forgetUnsavedPatch()
+  })
+
+  it('draws a Keeper that only a cable wires as a lane, with its cables on the quiet row, the band and the trigger slot', async () => {
+    stubSingleKeeperLaneServer({
+      idleKeepers: [{ name: 'k-wired', group: 'makers' }, { name: 'k-idle' }],
+      patches: [
+        relayPatch('hand-off', {
+          cables: [
+            ['keeper:k-solo.out.verdict_approved', 'keeper:k-wired.in.inbox', { lastFiredAt: 1_797_000_000, lastSubjectKey: 't-1' }],
+            ['domain:tasks.out.task_created', 'group:makers.in.dispatch_one'],
+            ['domain:tasks.out.task_created', 'keeper:k-wired.in.inbox', { wake: 'CARRY' }],
+            ['goal:g-1.out.executing', 'keeper:k-wired.in.inbox', { fromJackProduced: false }],
+          ],
+        }),
+      ],
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    // The lane of `k-wired` stands by, so it is among every lane rather than the moving ones.
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lane-cables-lane:keeper:k-solo"]')).not.toBeNull()
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lanes-lens-all"]') as HTMLButtonElement)
+    })
+    const summary = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lane-cable-summary-lane:keeper:k-wired"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    // The quiet row counts what can wake the lane apart from what only tells it and what cannot ring now.
+    expect(summary.textContent?.replace(/\s+/g, ' ').trim().startsWith('케이블 깨움 2 · 알림 1 · 못 울림 1 · ')).toBe(true)
+    // Only the Keeper no cable names stays among the idle Keepers.
+    const idle = container.querySelector('[data-testid="lanes-idle-keepers"]')
+    expect(idle?.textContent).toContain('k-idle')
+    expect(idle?.textContent).not.toContain('k-wired')
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="lane-slim-expand-lane:keeper:k-wired"]') as HTMLButtonElement)
+    })
+    const band = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lane-cables-lane:keeper:k-wired"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect(band.getAttribute('data-count')).toBe('4')
+    const fired = band.querySelector('[data-testid="lane-cable-lane:keeper:k-wired-hand-off/c-0"]')
+    expect(fired?.textContent).toContain('울림 · t-1')
+    // The far end is the lane of `k-solo`, so the row offers the way there.
+    expect(fired?.querySelector('.ln-peer-jump')).not.toBeNull()
+    const wiredCard = band.closest('[data-testid="lane-workflow-card"]')
+    expect(wiredCard?.querySelector('.ln-cell--in')?.textContent).toContain('케이블 1개가 깨워요 · 그룹으로 오는 케이블 1개')
+  })
+
+  it('brings a lane only cables wire into view from the address, however late the patch list answers', async () => {
+    let openGate: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => { openGate = resolve })
+    stubSingleKeeperLaneServer({
+      idleKeepers: [{ name: 'k-wired' }],
+      listPatchReadGate: gate,
+      patches: [relayPatch('hand-off', { cables: [['domain:tasks.out.task_created', 'keeper:k-wired.in.inbox']] })],
+    })
+    const laneId = 'lane:keeper:k-wired'
+    navigate(`${ROUTE.lanes}?lane=${encodeURIComponent(laneId)}`)
+    const mark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+    const missingSaid = () => shellToasts.peek().some((t) => t.id > mark && t.message === '고른 레인이 지금 목록에 없어요.')
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    // Every other source has answered and drawn its lane; the patch list has not, so the request waits.
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lane-head-btn-lane:keeper:k-solo"]')).not.toBeNull()
+    })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(missingSaid()).toBe(false)
+
+    await act(async () => {
+      openGate()
+    })
+    await waitFor(() => {
+      const card = [...container.querySelectorAll('[data-testid="lane-workflow-card"]')]
+        .find((el) => el.querySelector(`[data-testid="lane-head-btn-${laneId}"]`) !== null)
+      expect(card?.getAttribute('data-focused')).toBe('true')
+    })
+    expect(missingSaid()).toBe(false)
+  })
+
+  it('says once on the band that the firing record was not read, instead of calling its cables unfired', async () => {
+    stubSingleKeeperLaneServer({
+      firingsUnreadable: 'state file is locked',
+      patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const band = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lane-cables-lane:keeper:k-solo"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect(band.querySelector('[data-testid="lane-cables-firings-unread-lane:keeper:k-solo"]')).not.toBeNull()
+    expect(band.textContent).not.toContain('아직 울린 적 없어요')
+  })
+
+  it.each<[string, (patchbay: ListPatchbayAnswer) => unknown]>([
+    [
+      'Unknown PatchbayWakeMode: LATER',
+      (patchbay) => ({
+        ...patchbay,
+        patches: patchbay.patches.map((patch) => ({ ...patch, cables: patch.cables.map((cable) => ({ ...cable, wake: 'LATER' })) })),
+      }),
+    ],
+    ['Unknown PatchbayStateRead: PatchbayStateMoved', (patchbay) => ({ ...patchbay, state: { __typename: 'PatchbayStateMoved' } })],
+  ])('refuses a patch list it cannot read whole rather than drawing it as something else: %s', async (refusal, rewriteListAnswer) => {
+    stubSingleKeeperLaneServer({
+      rewriteListAnswer,
+      patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const note = await waitFor(() => {
+      const el = container.querySelector('[data-testid="lanes-patch-list-gap"]')
+      expect(el?.getAttribute('data-gap')).toBe('unread')
+      return el!
+    })
+    expect(note.textContent).toContain(refusal)
+    expect(container.querySelector('.ln-patch-chip')).toBeNull()
+    expect(container.querySelector('[data-testid^="lane-cables-"]')).toBeNull()
+  })
+
+  it('reads the patch list again on an event that may have fired a cable, at most once in ten seconds', async () => {
+    const listeners: Array<(frame: observer.ObserverFrame) => void> = []
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.push(listener)
+      return () => {
+        const idx = listeners.indexOf(listener)
+        if (idx >= 0) listeners.splice(idx, 1)
+      }
+    })
+    const taskEvent = async () => {
+      await act(async () => {
+        const frame = observer.observerFrame('task_updated', '{"type":"task_updated"}')
+        for (const listener of listeners) listener(frame)
+      })
+    }
+    let fired = false
+    stubSingleKeeperLaneServer({
+      patches: () => [
+        relayPatch('solo-wake', {
+          cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox', fired ? { lastFiredAt: 1_797_000_000, lastSubjectKey: 't-1' } : {}]],
+        }),
+      ],
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const lastFire = () => container.querySelector('[data-testid="lane-cable-lane:keeper:k-solo-solo-wake/c-0"] .ln-cable-last')
+    await waitFor(() => expect(lastFire()?.textContent?.trim()).toBe('아직 울린 적 없어요'))
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(1)
+
+    // Ten seconds after the last read began, the next event reads the list again and the row shows the firing.
+    fired = true
+    const realNow = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 11_000)
+    await taskEvent()
+    await waitFor(() => expect(lastFire()?.textContent).toContain('울림 · t-1'))
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
+
+    // An event right after that read waits for the ten seconds to pass: it starts no read of its own.
+    await taskEvent()
+    await new Promise((r) => setTimeout(r, 400))
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
+  })
+
+  it('reads the patch list at once when the event stream resyncs, without waiting out the ten seconds', async () => {
+    const resyncListeners: observer.ResyncListener[] = []
+    vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
+      resyncListeners.push(listener)
+      return () => {
+        const idx = resyncListeners.indexOf(listener)
+        if (idx >= 0) resyncListeners.splice(idx, 1)
+      }
+    })
+    let fired = false
+    stubSingleKeeperLaneServer({
+      patches: () => [
+        relayPatch('solo-wake', {
+          cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox', fired ? { lastFiredAt: 1_797_000_000, lastSubjectKey: 't-1' } : {}]],
+        }),
+      ],
+    })
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const lastFire = () => container.querySelector('[data-testid="lane-cable-lane:keeper:k-solo-solo-wake/c-0"] .ln-cable-last')
+    await waitFor(() => expect(lastFire()?.textContent?.trim()).toBe('아직 울린 적 없어요'))
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(1)
+
+    // The stream was cut and a cable fired meanwhile. The first read began a moment ago.
+    fired = true
+    await act(async () => {
+      for (const listener of resyncListeners) listener('stream-gap')
+    })
+    await waitFor(() => expect(lastFire()?.textContent).toContain('울림 · t-1'))
+    expect(graphqlReads('LanesPatchLinksQuery')).toBe(2)
+  })
+
+  it('waits for a lane only cables wire while the first read of the patch list failed, and finds it once a read answers', async () => {
+    let readable = false
+    stubSingleKeeperLaneServer({
+      idleKeepers: [{ name: 'k-wired' }],
+      patches: () => readable
+        ? [relayPatch('hand-off', { cables: [['domain:tasks.out.task_created', 'keeper:k-wired.in.inbox']] })]
+        : 'unreadable',
+    })
+    const laneId = 'lane:keeper:k-wired'
+    navigate(`${ROUTE.lanes}?lane=${encodeURIComponent(laneId)}`)
+    const mark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+    const missingSaid = () => shellToasts.peek().some((t) => t.id > mark && t.message === '고른 레인이 지금 목록에 없어요.')
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="lanes-patch-list-gap"]')?.getAttribute('data-gap')).toBe('unread')
+      expect(container.querySelector('[data-testid="lane-head-btn-lane:keeper:k-solo"]')).not.toBeNull()
+    })
+    // The note says the cable-wired lanes are not drawn, so the list does not say the lane is missing.
+    await new Promise((r) => setTimeout(r, 300))
+    expect(missingSaid()).toBe(false)
+
+    readable = true
+    await act(async () => {
+      fireEvent.click(container.querySelector('.refresh-btn') as HTMLButtonElement)
+    })
+    await waitFor(() => {
+      const card = [...container.querySelectorAll('[data-testid="lane-workflow-card"]')]
+        .find((el) => el.querySelector(`[data-testid="lane-head-btn-${laneId}"]`) !== null)
+      expect(card?.getAttribute('data-focused')).toBe('true')
+    })
+    expect(missingSaid()).toBe(false)
+  })
+
+  it('has the open rack read again when the session changes, so it names the lanes of the new session', async () => {
+    forgetUnsavedPatch()
+    stubSingleKeeperLaneServer({
+      patches: [relayPatch('solo-wake', { cables: [['domain:tasks.out.task_submitted', 'keeper:k-solo.in.inbox']] })],
+    })
+    navigate(`${ROUTE.lanes}?view=patchbay`)
+    await act(async () => {
+      render(h(WorkflowsTab, { subroute: 'workflows', onNavigate: (path: string) => { navigate(path) }, onInspect: vi.fn() }), { container })
+    })
+    const laneNamed = () => container.querySelector('[data-testid="pb-lane-reach-lane:keeper:k-solo"]') !== null
+    await waitFor(() => expect(laneNamed()).toBe(true))
+    const rackReads = graphqlReads('PatchbayRelayQuery')
+
+    await act(async () => {
+      sessionEpoch.value += 1
+      authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-next-session' })
+    })
+    // The tab forgot the wiring of the session before; the rack reads again and the lane is named again.
+    await waitFor(() => expect(graphqlReads('PatchbayRelayQuery')).toBeGreaterThan(rackReads))
+    await waitFor(() => expect(laneNamed()).toBe(true))
     forgetUnsavedPatch()
   })
 
@@ -5752,7 +6073,7 @@ describe('WorkflowsTab DOM integration', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.startsWith('/graphql')) {
         const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
-        if (asked.includes('LanesPatchLinksQuery')) return jsonResponse({ data: { patchbay: { aiCoverAvailable: false, refusedPatches: [], patches: [] } } })
+        if (asked.includes('LanesPatchLinksQuery')) return jsonResponse({ data: { patchbay: { aiCoverAvailable: false, refusedPatches: [], patches: [], state: { __typename: 'PatchbayStateLoaded', loaded: true } } } })
         if (asked.includes('WorkflowsTabQuery')) {
           workflowsQueryCalls += 1
           if (workflowsQueryCalls === 1) return jsonResponse({ error: 'forbidden for now' }, 403)
@@ -6184,5 +6505,85 @@ describe('foldSchedules: a long schedule list folds without hiding what runs now
     expect(foldSchedules(rows, true, 4).visible).toHaveLength(8)
     expect(foldSchedules(rows.slice(0, 3), false, 4)).toMatchObject({ hidden: 0 })
     expect(foldSchedules([], false, 4)).toEqual({ ordered: [], visible: [], hidden: 0 })
+  })
+})
+
+describe('buildWorkflowLanes: the patchbay wires Keepers into flows', () => {
+  function patchCable(fromJack: string, toJack: string) {
+    return { fromJack, toJack }
+  }
+  const empty = { rack: makeRack([]), subscriptions: null, schedules: [], tasks: [] }
+  const keepers = [
+    makeKeeper('lead', { group: 'leads' }),
+    makeKeeper('maker', { group: 'makers' }),
+    makeKeeper('bystander', { group: 'ops' }),
+  ]
+  const cycle = {
+    enabled: true,
+    cables: [
+      patchCable('goal:g-cycle.out.executing', 'group:leads.in.dispatch_one'),
+      patchCable('domain:tasks.out.task_created', 'keeper:maker.in.inbox'),
+    ],
+  }
+
+  it('draws a Keeper a cable names as a flow that stands by, and leaves the others idle', () => {
+    const snap = buildWorkflowLanes({ ...empty, keepers, goals: [], patchWiring: patchWiringOf([cycle]) })
+    expect(snap.lanes.map((lane) => [lane.keepers.map((k) => k.name), lane.flowPulse])).toEqual([
+      [['lead'], 'standby'],
+      [['maker'], 'standby'],
+    ])
+    expect(snap.idleKeepers.map((k) => k.name)).toEqual(['bystander'])
+  })
+
+  it('keeps a wired Keeper in the flow its work already put it in, with that flow\'s activity', () => {
+    const snap = buildWorkflowLanes({
+      ...empty,
+      keepers,
+      goals: [],
+      tasks: [makeTask('t-1', '화면 고치기', 'InProgress', 'maker', null)],
+      patchWiring: patchWiringOf([cycle]),
+    })
+    const makerLane = snap.lanes.find((lane) => lane.keepers.some((k) => k.name === 'maker'))
+    expect(makerLane?.tasks.map((t) => t.id)).toEqual(['t-1'])
+    expect(makerLane?.flowPulse).not.toBe('standby')
+    expect(snap.lanes).toHaveLength(2)
+  })
+
+  it('draws every member of a wired group as one flow', () => {
+    const crew = [
+      makeKeeper('maker-1', { group: 'makers' }),
+      makeKeeper('maker-2', { group: 'makers' }),
+      makeKeeper('maker-3', { group: 'makers' }),
+      makeKeeper('bystander', { group: 'ops' }),
+    ]
+    const wiring = patchWiringOf([{ enabled: true, cables: [patchCable('domain:tasks.out.task_created', 'group:makers.in.dispatch_one')] }])
+    const snap = buildWorkflowLanes({ ...empty, keepers: crew, goals: [], patchWiring: wiring })
+    expect(snap.lanes.map((lane) => [lane.keepers.map((k) => k.name).sort(), lane.flowPulse])).toEqual([
+      [['maker-1', 'maker-2', 'maker-3'], 'standby'],
+    ])
+    expect(snap.idleKeepers.map((k) => k.name)).toEqual(['bystander'])
+  })
+
+  it('adds a wired Keeper to the flow its group mate already has, which is why the list waits for the patches', () => {
+    const pair = [makeKeeper('alpha', { group: 'ops' }), makeKeeper('bravo', { group: 'ops' })]
+    const tasks = [makeTask('t-1', '화면 고치기', 'InProgress', 'bravo', null)]
+    const wiring = patchWiringOf([{ enabled: true, cables: [patchCable('domain:tasks.out.task_created', 'keeper:alpha.in.inbox')] }])
+    const unread = buildWorkflowLanes({ ...empty, keepers: pair, goals: [], tasks, patchWiring: null })
+    const read = buildWorkflowLanes({ ...empty, keepers: pair, goals: [], tasks, patchWiring: wiring })
+    expect(unread.lanes.map((lane) => lane.keepers.map((k) => k.name).sort())).toEqual([['bravo']])
+    expect(unread.idleKeepers.map((k) => k.name)).toEqual(['alpha'])
+    expect(read.lanes.map((lane) => lane.keepers.map((k) => k.name).sort())).toEqual([['alpha', 'bravo']])
+    expect(read.idleKeepers).toEqual([])
+    // The flow is named after another member once `alpha` joins, so a lane id taken before the patch
+    // list is read may name no card after it.
+    expect(read.lanes[0]!.id).not.toBe(unread.lanes[0]!.id)
+  })
+
+  it('draws no flow from cables while the patch list is not read, or when the patch is switched off', () => {
+    for (const patchWiring of [null, patchWiringOf([{ ...cycle, enabled: false }])]) {
+      const snap = buildWorkflowLanes({ ...empty, keepers, goals: [], patchWiring })
+      expect(snap.lanes).toEqual([])
+      expect(snap.idleKeepers.map((k) => k.name)).toEqual(['bystander', 'lead', 'maker'])
+    }
   })
 })

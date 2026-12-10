@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { lanesTouchedByPatch, patchTouchesLane, type LaneReach, type PatchReachFields } from './lane-patch-reach'
+import {
+  cableReceiverOf,
+  cablesReachingLane,
+  lanesTouchedByPatch,
+  patchTouchesLane,
+  patchWiringOf,
+  type LaneReach,
+  type PatchReachFields,
+} from './lane-patch-reach'
 import type { PatchbayCable } from './patchbay-model'
 
 function cable(fromJack: string, toJack: string): PatchbayCable {
@@ -67,5 +75,107 @@ describe('patchTouchesLane: a patch touches a lane only through an exact module 
       lane({ laneId: 'lane:run:r', groups: ['builders'] }),
     ]
     expect(lanesTouchedByPatch(patch, lanes).map((l) => l.laneId)).toEqual(['lane:keeper:qa', 'lane:run:r'])
+  })
+})
+
+describe('cablesReachingLane: a cable reaches a lane by its two ends', () => {
+  const patches = [
+    {
+      id: 'cycle',
+      cables: [
+        cable('domain:tasks.out.task_created', 'group:makers.in.dispatch_one'),
+        cable('group:makers.out.task_submitted', 'group:reviewers.in.dispatch_one'),
+        cable('group:makers.out.verdict_rejected', 'group:makers.in.route_owner'),
+        cable('group:makers.out.verdict_approved', 'keeper:growth.in.inbox'),
+        cable('tool:masc_goal_measure.out.succeeded', 'utility:gate.in.trigger'),
+      ],
+    },
+  ]
+
+  it('says which way each cable runs and names the far end only when it is a Keeper or a group', () => {
+    const rows = cablesReachingLane(patches, lane({ groups: ['makers'] }))
+    expect(rows.map((row) => [row.cable.toJack, row.direction, row.peer])).toEqual([
+      ['group:makers.in.dispatch_one', 'in', null],
+      ['group:reviewers.in.dispatch_one', 'out', { kind: 'group', id: 'reviewers' }],
+      ['group:makers.in.route_owner', 'within', null],
+      ['keeper:growth.in.inbox', 'out', { kind: 'keeper', name: 'growth' }],
+    ])
+    expect(rows.every((row) => row.patch === patches[0])).toBe(true)
+
+    const reviewers = cablesReachingLane(patches, lane({ groups: ['reviewers'] }))
+    expect(reviewers.map((row) => [row.direction, row.peer])).toEqual([['in', { kind: 'group', id: 'makers' }]])
+  })
+
+  it('names whom of the lane a cable ends at, and tells a Keeper named itself from one named through its group', () => {
+    const rows = cablesReachingLane(patches, lane({ groups: ['makers'] }))
+    expect(rows.map((row) => row.receiver)).toEqual([
+      { kind: 'group', id: 'makers' },
+      null,
+      { kind: 'group', id: 'makers' },
+      null,
+    ])
+    const maker = { name: 'maker-1', group: 'makers' }
+    expect(rows.map((row) => cableReceiverOf(row, maker))).toEqual(['group', null, 'group', null])
+    // A Keeper that only shares the group's name is not in it.
+    expect(rows.map((row) => cableReceiverOf(row, { name: 'makers', group: null }))).toEqual([null, null, null, null])
+
+    const growth = cablesReachingLane(patches, lane({ keeperNames: ['growth'] }))
+    expect(growth.map((row) => row.receiver)).toEqual([{ kind: 'keeper', name: 'growth' }])
+    expect(cableReceiverOf(growth[0]!, { name: 'growth', group: null })).toBe('keeper')
+    expect(cableReceiverOf(growth[0]!, { name: 'other', group: 'growth' })).toBeNull()
+  })
+
+  it('draws a cable to or from an Add-on module of the lane, with no Keeper or group at that end', () => {
+    const addonPatches = [
+      {
+        id: 'publish',
+        cables: [
+          cable('keeper:writer.out.turn_closed', 'addon:run1/wkbl.in.refresh'),
+          cable('addon:run1/wkbl.out.summary', 'keeper:writer.in.inbox'),
+          cable('addon:run1/wkbl.out.summary', 'addon:run1/wkbl.in.act:publish_card'),
+        ],
+      },
+    ]
+    const addonLane = lane({ addonModules: [{ runId: 'run1', installationId: 'wkbl' }] })
+    expect(cablesReachingLane(addonPatches, addonLane).map((row) => [row.direction, row.peer, row.receiver])).toEqual([
+      ['in', { kind: 'keeper', name: 'writer' }, null],
+      ['out', { kind: 'keeper', name: 'writer' }, null],
+      ['within', null, null],
+    ])
+    // Another installation of the same run is another module.
+    expect(cablesReachingLane(addonPatches, lane({ addonModules: [{ runId: 'run1', installationId: 'other' }] }))).toEqual([])
+  })
+
+  it('leaves out a cable whose two ends are outside the lane, and a jack the parser refuses', () => {
+    expect(cablesReachingLane(patches, lane({ keeperNames: ['gate', 'masc_goal_measure', 'makers'] }))).toEqual([])
+    const malformed = [{ id: 'bad', cables: [cable('domain:tasks.out.task_submitted', 'keeper:qa')] }]
+    expect(cablesReachingLane(malformed, lane({ keeperNames: ['qa'] }))).toEqual([])
+  })
+})
+
+describe('patchWiringOf: what the patches that are switched on wire', () => {
+  const cycle = {
+    enabled: true,
+    cables: [
+      cable('goal:g-1.out.executing', 'group:leads.in.dispatch_one'),
+      cable('goal:g-1.out.completed', 'keeper:closer.in.inbox'),
+      cable('domain:tasks.out.task_created', 'group:makers.in.dispatch_one'),
+      cable('keeper:maker-1.out.task_submitted', 'group:reviewers.in.dispatch_one'),
+      cable('domain:goals.out.executing', 'keeper:watcher.in.inbox'),
+    ],
+  }
+
+  it('collects the Keepers and groups at either end of a cable', () => {
+    const wiring = patchWiringOf([cycle])
+    // A source the parsers do not read names no one, but the Keeper or group it wakes is still wired.
+    expect([...wiring.keepers].sort()).toEqual(['closer', 'maker-1', 'watcher'])
+    expect([...wiring.groups].sort()).toEqual(['leads', 'makers', 'reviewers'])
+  })
+
+  it('wires nothing through a patch that is switched off or a jack the parser refuses', () => {
+    const off = patchWiringOf([{ ...cycle, enabled: false }])
+    expect([off.keepers.size, off.groups.size]).toEqual([0, 0])
+    const malformed = patchWiringOf([{ enabled: true, cables: [cable('domain:tasks.out.nope', 'keeper:qa')] }])
+    expect([malformed.keepers.size, malformed.groups.size]).toEqual([0, 0])
   })
 })

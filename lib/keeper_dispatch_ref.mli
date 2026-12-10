@@ -66,10 +66,6 @@ module Turn_caller : sig
   val sender : t -> Keeper_identity.Keeper_id.t option
   (** The sender Keeper a request from this turn is recorded under. [None]
       for a blank name, which leaves the request with the gate. *)
-
-  module For_testing : sig
-    val with_access_caller : keeper_name:string -> Keeper_access.caller -> t
-  end
 end
 
 val dispatch

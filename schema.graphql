@@ -910,6 +910,26 @@ type KeeperToolApproval implements Node {
   timeoutSec: Float!
 }
 
+type KeeperWaitingInventory {
+  keeperCount: Int!
+  waitingKeeperCount: Int!
+  rowCount: Int!
+  totalRowCount: Int!
+  oldestAgeSeconds: Float
+  rows: [KeeperWaitingRow!]!
+}
+
+type KeeperWaitingRow {
+  keeperName: String
+  source: String!
+  waitingOn: String!
+  what: String!
+  wakeProducer: String!
+  since: Float
+  dueAt: Float
+  nextAction: String!
+}
+
 type LaneCoverGeneratorUnavailable {
   reason: String!
 }
@@ -1471,6 +1491,7 @@ type Query {
   gateConnectors: [GateConnector!]!
   gateConnectorNames(connector: String!, scope: GateConnectorNameScope!): GateConnectorNames!
   keeperBoardAttention(keeper: String!): KeeperBoardAttention!
+  keeperWaitingInventory(keeper: String!): KeeperWaitingInventory!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
   gateToolEvents(windowMinutes: Int): GateToolEvents!

@@ -1,0 +1,38 @@
+(* TUI read model for GraphQL [Query.keeperWaitingInventory].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_waiting_inventory_graphql_query.ml] and
+   [keeper_waiting_inventory_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]: the
+   generator declares each as a required variable and builds
+   [get_path ~keeper]. *)
+
+type row = {
+  keeper_name <json name="keeperName"> : string nullable;
+  source : string;
+  waiting_on <json name="waitingOn"> : string;
+  what : string;
+  wake_producer <json name="wakeProducer"> : string;
+  since : float nullable;
+  due_at <json name="dueAt"> : float nullable;
+  next_action <json name="nextAction"> : string;
+}
+
+type inventory = {
+  keeper_count <json name="keeperCount"> : int;
+  waiting_keeper_count <json name="waitingKeeperCount"> : int;
+  row_count <json name="rowCount"> : int;
+  total_row_count <json name="totalRowCount"> : int;
+  oldest_age_seconds <json name="oldestAgeSeconds"> : float nullable;
+  rows : row list;
+}
+
+type query_variables = {
+  keeper : string;
+}
+
+type query_root = {
+  keeper_waiting_inventory <json name="keeperWaitingInventory"> : inventory;
+}

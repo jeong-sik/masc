@@ -555,7 +555,8 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      `n` creates a skill, `R` refreshes the skill catalog).
    - **Quality & Gate**: tool-quality success/latency/failure telemetry
      (`/api/v1/dashboard/tool-quality`), gate tool events
-     (GraphQL `Query.gateToolEvents`), and per-keeper waiting inventory.
+     (GraphQL `Query.gateToolEvents`), and per-keeper waiting inventory
+     (GraphQL `Query.keeperWaitingInventory`).
    - **Prompts & Presets**: 4-section manager (`< / >`) for system
      **Prompts** (`e` override, `x` reset), **Presets** (`n` create, `a`
      restore, `x` delete), **Runtime Params** (`e` set, `x` clear), and live

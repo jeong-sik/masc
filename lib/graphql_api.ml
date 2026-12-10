@@ -69,6 +69,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "gateConnectors", Masc_domain.CanReadState)
   ; ("Query", "gateConnectorNames", Masc_domain.CanReadState)
   ; ("Query", "keeperBoardAttention", Masc_domain.CanReadState)
+  ; ("Query", "keeperWaitingInventory", Masc_domain.CanReadState)
   ; ("Query", "taskLoop", Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Masc_domain.CanReadState)
@@ -6665,6 +6666,111 @@ let keeper_board_attention_typ =
             List.map wrap_keeper_board_attention_error t.errors)
       ]
 
+(* A read of one Keeper's records. The caller's private-read right for that
+   Keeper is judged before the name is looked at, and a context that supplies
+   no judge fails the read instead of listing a Keeper nobody could judge. *)
+let read_readable_keeper ~name (live : live_ctx) keeper read =
+  match live.reads_keeper with
+  | None -> Error "Keeper read judge is not configured"
+  | Some reads_keeper ->
+      if not (reads_keeper keeper) then
+        Error "caller is not authorized for this Keeper"
+      else if not (Keeper_config.validate_name keeper) then
+        Error (Keeper_config.invalid_name_error keeper)
+      else Ok (Domain_pool_ref.submit_io_or_inline ~name read)
+
+(* One Keeper's waiting inventory: the rows the Keeper waits on beside the
+   rows no Keeper owns. [source] and [wakeProducer] carry the names the
+   dashboard read gives them. *)
+let keeper_waiting_row_typ =
+  Schema.obj "KeeperWaitingRow"
+    ~fields:
+      [ Schema.field "keeperName"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_keeper_waiting_inventory.waiting_row) ->
+            r.keeper_name)
+      ; Schema.field "source"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_keeper_waiting_inventory.waiting_row) ->
+            Server_keeper_waiting_inventory.source_to_string r.source)
+      ; Schema.field "waitingOn"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_keeper_waiting_inventory.waiting_row) ->
+            r.waiting_on)
+      ; Schema.field "what"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_keeper_waiting_inventory.waiting_row) ->
+            r.what)
+      ; Schema.field "wakeProducer"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_keeper_waiting_inventory.waiting_row) ->
+            Server_keeper_waiting_inventory.wake_producer_to_string
+              r.wake_producer)
+      ; Schema.field "since"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_keeper_waiting_inventory.waiting_row) ->
+            r.since)
+      ; Schema.field "dueAt"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_keeper_waiting_inventory.waiting_row) ->
+            r.due_at)
+      ; Schema.field "nextAction"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Server_keeper_waiting_inventory.waiting_row) ->
+            r.next_action)
+      ]
+
+let keeper_waiting_inventory_typ =
+  Schema.obj "KeeperWaitingInventory"
+    ~fields:
+      [ Schema.field "keeperCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (s : Server_keeper_waiting_inventory.keeper_summary) ->
+            s.keeper_count)
+      ; Schema.field "waitingKeeperCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (s : Server_keeper_waiting_inventory.keeper_summary) ->
+            s.waiting_keeper_count)
+      ; Schema.field "rowCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (s : Server_keeper_waiting_inventory.keeper_summary) ->
+            List.length s.keeper_rows)
+      ; Schema.field "totalRowCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (s : Server_keeper_waiting_inventory.keeper_summary) ->
+            List.length s.keeper_rows + List.length s.unowned_rows)
+      ; Schema.field "oldestAgeSeconds"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (s : Server_keeper_waiting_inventory.keeper_summary) ->
+            s.oldest_age_seconds)
+      ; Schema.field "rows"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_waiting_row_typ)))
+          ~args:Arg.[]
+          ~resolve:
+            (fun _ (s : Server_keeper_waiting_inventory.keeper_summary) ->
+            s.keeper_rows @ s.unowned_rows)
+      ]
+
 let runtime_defaults_snapshot_typ =
   Schema.obj "RuntimeDefaultsSnapshot"
     ~fields:
@@ -8316,6 +8422,19 @@ let schema : ctx Schema.schema =
                            Keeper_board_attention_status.read
                              ~base_path:live.workspace_config.base_path
                              ~keeper_names:[ keeper ]))))
+    ; Schema.io_field "keeperWaitingInventory"
+        ~typ:(Schema.non_null keeper_waiting_inventory_typ)
+        ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
+        ~resolve:(fun info () keeper ->
+          match
+            authorize_entry info.ctx ~parent:"Query"
+              ~field:"keeperWaitingInventory"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+                  Server_keeper_waiting_inventory.keeper_summary_for_keeper
+                    live.workspace_config ~keeper_name:keeper))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:

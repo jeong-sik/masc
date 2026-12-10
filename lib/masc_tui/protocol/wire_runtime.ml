@@ -91,8 +91,7 @@ let tool_quality_path ?n ?window_hours () =
       "/api/v1/dashboard/tool-quality?n=5000"
 
 let keeper_waiting_inventory_path ~keeper =
-  Printf.sprintf "/api/v1/keepers/%s/waiting-inventory"
-    (percent_encode (String.trim keeper))
+  Keeper_waiting_inventory_graphql_query.get_path ~keeper:(String.trim keeper)
 
 let keeper_board_attention_status_path ~keeper =
   Keeper_board_attention_graphql_query.get_path ~keeper:(String.trim keeper)
@@ -6246,7 +6245,6 @@ type keeper_waiting_row = {
 }
 
 type keeper_waiting_inventory = {
-  schema : string;
   keeper_count : int;
   waiting_keeper_count : int;
   row_count : int;
@@ -6255,45 +6253,69 @@ type keeper_waiting_inventory = {
   rows : keeper_waiting_row list;
 }
 
-let decode_keeper_waiting_row json =
-  let* keeper_name = optional_nonblank_string json "keeper_name" in
-  let* source = required_nonblank_string json "source" in
-  let* waiting_on = required_nonblank_string json "waiting_on" in
-  let* what = required_string_field json "what" in
-  let* wake_producer = required_nonblank_string json "wake_producer" in
-  let* since = optional_finite_float json "since" in
-  let* due_at = optional_finite_float json "due_at" in
-  let* next_action = required_string_field json "next_action" in
+let decode_keeper_waiting_row (r : Keeper_waiting_inventory_graphql_t.row) =
+  let* source = required_text ~what:"keeperWaitingInventory source" r.source in
+  let* waiting_on =
+    required_text ~what:"keeperWaitingInventory waitingOn" r.waiting_on
+  in
+  let* wake_producer =
+    required_text ~what:"keeperWaitingInventory wakeProducer" r.wake_producer
+  in
+  let keeper_name =
+    Option.bind r.keeper_name (fun name ->
+        match String.trim name with "" -> None | trimmed -> Some trimmed)
+  in
   Ok
-    {
-      keeper_name;
-      source;
-      waiting_on;
-      what;
-      wake_producer;
-      since;
-      due_at;
-      next_action;
-    }
+    ({
+       keeper_name;
+       source;
+       waiting_on;
+       what = r.what;
+       wake_producer;
+       since = r.since;
+       due_at = r.due_at;
+       next_action = r.next_action;
+     }
+      : keeper_waiting_row)
 
 let decode_keeper_waiting_inventory json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* schema = required_nonblank_string body "schema" in
-  let keeper_count = int_or_zero body "keeper_count" in
-  let waiting_keeper_count = int_or_zero body "waiting_keeper_count" in
-  let row_count = int_or_zero body "row_count" in
-  let total_row_count = int_or_zero body "total_row_count" in
-  let* oldest_age_seconds = optional_finite_float body "oldest_age_seconds" in
-  let* row_items = optional_list_field body "rows" in
-  let* rows = decode_list "rows" decode_keeper_waiting_row row_items in
+  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_waiting_inventory_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_waiting_inventory_graphql_j.read_query_root
+           (Yojson.Safe.init_lexer ())
+           (Lexing.from_string (Yojson.Safe.to_string normalized)))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeper waiting inventory GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeper waiting inventory GraphQL JSON error: " ^ msg)
+  in
+  let inventory = root.keeper_waiting_inventory in
+  let* keeper_count =
+    nonnegative ~what:"keeperWaitingInventory keeperCount"
+      inventory.keeper_count
+  in
+  let* waiting_keeper_count =
+    nonnegative ~what:"keeperWaitingInventory waitingKeeperCount"
+      inventory.waiting_keeper_count
+  in
+  let* row_count =
+    nonnegative ~what:"keeperWaitingInventory rowCount" inventory.row_count
+  in
+  let* total_row_count =
+    nonnegative ~what:"keeperWaitingInventory totalRowCount"
+      inventory.total_row_count
+  in
+  let* rows = map_result decode_keeper_waiting_row inventory.rows in
   Ok
     {
-      schema;
       keeper_count;
       waiting_keeper_count;
       row_count;
       total_row_count;
-      oldest_age_seconds;
+      oldest_age_seconds = inventory.oldest_age_seconds;
       rows;
     }
 

@@ -1654,7 +1654,6 @@ type keeper_waiting_row = {
 }
 
 type keeper_waiting_inventory = {
-  schema : string;
   keeper_count : int;
   waiting_keeper_count : int;
   row_count : int;

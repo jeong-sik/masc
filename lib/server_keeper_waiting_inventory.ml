@@ -1833,43 +1833,69 @@ let keeper_turns_json_by_name config =
   | errors -> Error (List.map waiting_row_json errors)
 ;;
 
-let dashboard_json_of_snapshot snapshot =
-  let per_keeper = snapshot.per_keeper in
-  let global_rows = snapshot.global_rows in
-  let keeper_json_rows = keeper_json_by_name_snapshot snapshot |> List.map snd in
-  let all_keeper_rows =
+(* What the dashboard read and the typed read both report from one snapshot:
+   how many Keepers there are and how many of them wait, every row of the
+   Keepers and the rows no Keeper owns, and when the oldest row began. *)
+type keeper_summary =
+  { keeper_count : int
+  ; waiting_keeper_count : int
+  ; keeper_rows : waiting_row list
+  ; unowned_rows : waiting_row list
+  ; oldest_since : float option
+  ; oldest_age_seconds : float option
+  }
+
+let summary_of_snapshot snapshot =
+  let keeper_rows =
     List.flatten
       (List.map
          (fun (_keeper_name, _busy, _queue_residence, rows) -> rows)
-         per_keeper)
+         snapshot.per_keeper)
   in
+  let oldest_since =
+    oldest_waiting_since (keeper_rows @ snapshot.global_rows)
+  in
+  { keeper_count = List.length snapshot.keeper_names
+  ; waiting_keeper_count =
+      snapshot.per_keeper
+      |> List.fold_left
+           (fun count (_keeper_name, busy, _queue_residence, rows) ->
+              match keeper_state ~busy rows with
+              | Idle -> count
+              | Busy | Waiting | Deferred -> count + 1)
+           0
+  ; keeper_rows
+  ; unowned_rows = snapshot.global_rows
+  ; oldest_since
+  ; oldest_age_seconds =
+      Option.map (fun ts -> Float.max 0.0 (snapshot.now -. ts)) oldest_since
+  }
+;;
+
+let dashboard_json_of_snapshot snapshot =
+  let summary = summary_of_snapshot snapshot in
+  let global_rows = summary.unowned_rows in
+  let keeper_json_rows = keeper_json_by_name_snapshot snapshot |> List.map snd in
+  let all_keeper_rows = summary.keeper_rows in
   (* One flat list of every pending row across the fleet, so an operator can
      read the whole queue without walking each keeper's nested [waiting_on]
      array. The nested arrays stay for the per-keeper view; this is the same
      rows, not a second summary. *)
   let all_rows = all_keeper_rows @ global_rows in
-  let oldest_since = oldest_waiting_since all_rows in
+  let oldest_since = summary.oldest_since in
   let oldest_age_seconds =
-    match oldest_since with
+    match summary.oldest_age_seconds with
     | None -> `Null
-    | Some ts -> `Float (Float.max 0.0 (snapshot.now -. ts))
+    | Some age -> `Float age
   in
-  let waiting_keeper_count =
-    per_keeper
-    |> List.fold_left
-         (fun count (_keeper_name, busy, _queue_residence, rows) ->
-            match keeper_state ~busy rows with
-            | Idle -> count
-            | Busy | Waiting | Deferred -> count + 1)
-         0
-  in
+  let waiting_keeper_count = summary.waiting_keeper_count in
   `Assoc
     [ "schema", `String "masc.dashboard.keeper_waiting_inventory.v4"
     ; "source", `String "server_keeper_waiting_inventory"
     ; "generated_at", `String (Masc_domain.now_iso ())
     ; "supported_states", `List (List.map (fun value -> `String value) [ "idle"; "busy"; "waiting"; "deferred" ])
     ; "keeper_count_known", `Bool snapshot.keeper_count_known
-    ; "keeper_count", `Int (List.length snapshot.keeper_names)
+    ; "keeper_count", `Int summary.keeper_count
     ; "waiting_keeper_count", `Int waiting_keeper_count
     ; "row_count", `Int (List.length all_keeper_rows)
     ; "global_row_count", `Int (List.length global_rows)
@@ -2079,6 +2105,15 @@ let dashboard_json_for_keeper config ~keeper_name =
     ~read_pending:
       Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
     config
+;;
+
+let keeper_summary_for_keeper config ~keeper_name =
+  read_inventory_snapshot
+    ~keeper_name
+    ~read_pending:
+      Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
+    config
+  |> summary_of_snapshot
 ;;
 
 module For_testing = struct

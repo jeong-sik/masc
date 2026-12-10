@@ -70,6 +70,12 @@ type wake_producer =
   | Keeper_job
   | Read_model_reader
 
+val source_to_string : waiting_source -> string
+(** The name the dashboard read gives a row's [source]. *)
+
+val wake_producer_to_string : wake_producer -> string
+(** The name the dashboard read gives a row's [wake_producer]. *)
+
 type row_bearing =
   | Holds_state  (** The row puts its Keeper in [waiting] or [deferred]. *)
   | Listed_only
@@ -123,6 +129,24 @@ type waiting_row =
   ; next_action : next_action
   ; detail : Yojson.Safe.t
   }
+
+type keeper_summary =
+  { keeper_count : int
+  ; waiting_keeper_count : int
+  ; keeper_rows : waiting_row list
+        (** Every row a Keeper owns, in inventory order. *)
+  ; unowned_rows : waiting_row list  (** The rows no Keeper owns. *)
+  ; oldest_since : float option
+        (** When the oldest row that holds state began. *)
+  ; oldest_age_seconds : float option
+        (** Its age at the time of the read, never negative. *)
+  }
+(** What {!dashboard_json_for_keeper} reports as counts, rows and the oldest
+    age, from the same snapshot, without the per-row detail. *)
+
+val keeper_summary_for_keeper :
+  Workspace.config -> keeper_name:string -> keeper_summary
+(** The typed counterpart of {!dashboard_json_for_keeper}. *)
 
 module For_testing : sig
   val health_json_with_pending_reader :

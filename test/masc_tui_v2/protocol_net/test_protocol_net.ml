@@ -9014,6 +9014,88 @@ let test_board_attention_status_wire () =
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "an answer with errors and no data must fail to decode"
 
+let test_keeper_waiting_inventory_wire () =
+  let path = Wire_runtime.keeper_waiting_inventory_path ~keeper:" alpha 1 " in
+  Alcotest.(check bool) "the read is a GET of /graphql" true
+    (String.starts_with ~prefix:"/graphql?query=" path);
+  Alcotest.(check bool) "the trimmed keeper name travels as a variable" true
+    (String.ends_with
+       ~suffix:
+         ("&variables=" ^ Wire_common.percent_encode {|{"keeper":"alpha 1"}|})
+       path);
+  let inventory =
+    expect_ok "decode_keeper_waiting_inventory"
+      (Wire_runtime.decode_keeper_waiting_inventory
+         (parse_json
+            {|{"data":{"keeperWaitingInventory":{"keeperCount":2,"waitingKeeperCount":1,"rowCount":1,"totalRowCount":2,"oldestAgeSeconds":15.0,
+               "rows":[{"keeperName":"alpha","source":"hitl_pending","waitingOn":"appr-1","what":"Waiting for approval","wakeProducer":"hitl_resolution_hook","since":1795250000.0,"dueAt":null,"nextAction":"resolve"},
+                       {"keeperName":null,"source":"schedule_waiting","waitingOn":"sched-1","what":"","wakeProducer":"schedule_runner","since":null,"dueAt":1795260000.5,"nextAction":""}]}}}|}))
+  in
+  let expected : Wire_runtime.keeper_waiting_inventory =
+    { keeper_count = 2
+    ; waiting_keeper_count = 1
+    ; row_count = 1
+    ; total_row_count = 2
+    ; oldest_age_seconds = Some 15.0
+    ; rows =
+        [ { keeper_name = Some "alpha"
+          ; source = "hitl_pending"
+          ; waiting_on = "appr-1"
+          ; what = "Waiting for approval"
+          ; wake_producer = "hitl_resolution_hook"
+          ; since = Some 1795250000.0
+          ; due_at = None
+          ; next_action = "resolve"
+          }
+        ; { keeper_name = None
+          ; source = "schedule_waiting"
+          ; waiting_on = "sched-1"
+          ; what = ""
+          ; wake_producer = "schedule_runner"
+          ; since = None
+          ; due_at = Some 1795260000.5
+          ; next_action = ""
+          } ]
+    }
+  in
+  Alcotest.(check bool) "the inventory decodes as the server answers it" true
+    (inventory = expected);
+  (match
+     Wire_runtime.decode_keeper_waiting_inventory
+       (parse_json
+          {|{"data":{"keeperWaitingInventory":{"keeperCount":0,"waitingKeeperCount":0,"rowCount":0,"totalRowCount":0,"oldestAgeSeconds":null,"rows":[]}}}|})
+   with
+   | Ok { oldest_age_seconds = None; rows = []; _ } -> ()
+   | Ok _ | Error _ -> Alcotest.fail "an empty inventory decodes with no oldest age");
+  (match
+     Wire_runtime.decode_keeper_waiting_inventory
+       (parse_json
+          {|{"data":{"keeperWaitingInventory":{"keeperCount":1,"waitingKeeperCount":0,"rowCount":-1,"totalRowCount":0,"oldestAgeSeconds":null,"rows":[]}}}|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a negative row count must not decode");
+  (match
+     Wire_runtime.decode_keeper_waiting_inventory
+       (parse_json
+          {|{"data":{"keeperWaitingInventory":{"keeperCount":1,"waitingKeeperCount":1,"rowCount":1,"totalRowCount":1,"oldestAgeSeconds":null,
+             "rows":[{"keeperName":"alpha","source":" ","waitingOn":"appr-1","what":"w","wakeProducer":"p","since":null,"dueAt":null,"nextAction":"n"}]}}}|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a blank source must not decode");
+  (match
+     Wire_runtime.decode_keeper_waiting_inventory
+       (parse_json
+          {|{"data":{"keeperWaitingInventory":{"keeperCount":1,"waitingKeeperCount":1,"rowCount":0,"totalRowCount":0}}}|})
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a missing rows list must not read as an empty one");
+  match
+    Wire_runtime.decode_keeper_waiting_inventory
+      (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
+  with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "an answer with errors and no data must fail to decode"
+
 let test_wave4_layer2_wire_codecs () =
   (* 1. Full Gate snapshot: pending + retry_meta + rules + recent_resolved (server ts/keeper/tool) + hitl *)
   let snap =
@@ -9232,21 +9314,6 @@ let test_wave4_layer2_wire_codecs () =
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "non-string sampling mode must fail to decode");
-  let wi =
-    expect_ok "decode_keeper_waiting_inventory"
-      (Wire_runtime.decode_keeper_waiting_inventory
-         (parse_json
-            {|{
-              "schema": "masc.dashboard.keeper_waiting_inventory.v4",
-              "keeper_count": 1,
-              "waiting_keeper_count": 1,
-              "row_count": 1,
-              "total_row_count": 1,
-              "oldest_age_seconds": 15.0,
-              "rows": [{ "keeper_name": "alpha", "source": "hitl_pending", "waiting_on": "appr-1", "what": "Waiting for approval", "wake_producer": "hitl_resolution_hook", "since": 1795250000.0, "due_at": null, "next_action": "resolve" }]
-            }|}))
-  in
-  Alcotest.(check int) "waiting inventory rows" 1 (List.length wi.rows);
   let hdrs = Wire_runtime.mcp_headers ~method_:"tools/call" ~tool_name:"masc_status" () in
   Alcotest.(check (option string)) "MCP-Protocol-Version" (Some "2026-07-28")
     (List.assoc_opt "MCP-Protocol-Version" hdrs);
@@ -10980,6 +11047,8 @@ let () =
             test_wave4_layer2_wire_codecs;
           Alcotest.test_case "Board-attention status wire" `Quick
             test_board_attention_status_wire;
+          Alcotest.test_case "Keeper waiting inventory wire" `Quick
+            test_keeper_waiting_inventory_wire;
           Alcotest.test_case "Feature Wave 4 Layer 3: Skills Editor/CRUD, Async Requests, Prompts, Presets & Runtime Params" `Quick
             test_wave4_layer3_wire_codecs;
           Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Add-ons & Browser Operator" `Quick

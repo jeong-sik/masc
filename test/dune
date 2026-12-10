@@ -5530,8 +5530,6 @@
 
 (include stanzas/test_stack_e_cross_runtime_circulation.inc)
 
-(include stanzas/rbac_live_e2e_seed.inc)
-
 (include stanzas/test_attachment_store.inc)
 (include stanzas/test_document_renderer.inc)
 (include stanzas/test_doc_rendition_http_reader.inc)

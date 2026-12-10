@@ -1407,7 +1407,6 @@ type fusion_replay_status =
       dropped_running : int;
     }
   | Replay_incomplete of {
-      reason : string;
       lines_read : int;
       malformed_lines : int;
     }

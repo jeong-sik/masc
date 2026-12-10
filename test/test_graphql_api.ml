@@ -583,6 +583,7 @@ let test_permission_set_narrowing_denies_reads () =
     [ ("verificationRuns", "{ verificationRuns { __typename } }")
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
+    ; ("fusionRuns", "{ fusionRuns { generatedAt } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
@@ -631,6 +632,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "runtimeObservables"
     ; "mcpClients"
     ; "keeperToolApprovals"
+    ; "fusionRuns"
     ; "cacheStats"
     ; "runtimeDefaults"
     ; "taskLoop"
@@ -1939,7 +1941,8 @@ let test_runtime_defaults_query () =
       Alcotest.(check bool)
         ("player denied on Query." ^ label)
         true (List.length errs >= 1))
-    [ ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
+    [ ("fusionRuns", "{ fusionRuns { generatedAt } }")
+    ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ]

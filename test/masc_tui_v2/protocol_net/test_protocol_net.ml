@@ -7379,27 +7379,27 @@ let test_wave3_live_wire_codecs () =
   (* Surface 1: Fusion runs snapshot, run detail, config presets, board evidence *)
   let fusion_runs_json =
     parse_json
-      {|{
-        "generated_at": "2026-11-23T08:00:00Z",
-        "replay": { "status": "complete", "lines_read": 12, "malformed_lines": 1, "dropped_running": 0 },
-        "historical_evidence": [
-          { "run_id": "run-hist-1", "post_id": "p-hist-1", "title": "Historical Fusion", "created_at": 1795253000.0 }
+      {|{ "data": { "fusionRuns": {
+        "generatedAt": "2026-11-23T08:00:00Z",
+        "replay": { "state": "COMPLETE", "counts": { "linesRead": 12, "malformedLines": 1, "droppedRunning": 0 } },
+        "historicalEvidence": [
+          { "runId": "run-hist-1", "postId": "p-hist-1", "title": "Historical Fusion", "createdAt": 1795253000.0 }
         ],
         "runs": [
           {
-            "run_id": "run-w3-1",
+            "runId": "run-w3-1",
             "keeper": "alpha-leader",
             "preset": "consensus-3",
-            "topology": "judge_of_judges",
-            "started_at": 1795253800.0,
-            "finished_at": 1795253845.0,
-            "status": "completed",
-            "stage": "done",
-            "decision": "adopt",
-            "summary": "All panelists converged on option B"
+            "topology": "JUDGE_OF_JUDGES",
+            "startedAt": 1795253800.0,
+            "finishedAt": 1795253845.0,
+            "status": {
+              "__typename": "FusionRunCompleted",
+              "decision": "adopt",
+              "summary": "All panelists converged on option B"
+            }
           }
-        ]
-      }|}
+        ] } } }|}
   in
   let fsnap =
     expect_ok "decode_fusion_runs_snapshot"

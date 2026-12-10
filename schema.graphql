@@ -108,6 +108,80 @@ type EvidenceUnresolvable {
   text: String!
 }
 
+type FusionHistoricalEvidence {
+  runId: String!
+  postId: String!
+  title: String!
+  createdAt: Float!
+}
+
+type FusionReplay {
+  state: FusionReplayState!
+  counts: FusionReplayCounts
+}
+
+type FusionReplayCounts {
+  linesRead: Int!
+  malformedLines: Int!
+  droppedRunning: Int!
+}
+
+enum FusionReplayState {
+  NOT_REPLAYED
+  ABSENT
+  COMPLETE
+  INCOMPLETE
+}
+
+type FusionRun {
+  runId: String!
+  keeper: String!
+  preset: String!
+  topology: FusionTopology!
+  startedAt: Float!
+  finishedAt: Float
+  status: FusionRunStatus!
+}
+
+type FusionRunCompleted {
+  decision: String
+  summary: String
+}
+
+type FusionRunFailed {
+  failureCode: String!
+  error: String!
+}
+
+type FusionRunList {
+  generatedAt: String!
+  replay: FusionReplay!
+  historicalEvidence: [FusionHistoricalEvidence!]!
+  runs: [FusionRun!]!
+}
+
+enum FusionRunProgressStage {
+  ACCEPTED
+  PANEL
+  JUDGE
+  COMPUTED
+  RECORDING_EVIDENCE
+}
+
+type FusionRunRunning {
+  stage: FusionRunProgressStage!
+}
+
+union FusionRunStatus = FusionRunCompleted | FusionRunFailed | FusionRunRunning
+
+enum FusionTopology {
+  SIMPLE
+  REFINE
+  CONDITIONAL
+  JUDGE_OF_JUDGES
+  STAGED_JUDGE_OF_JUDGES
+}
+
 union GenerateLaneCoverResult = GenerateLaneCoverSuccess | LaneCoverGeneratorUnavailable | LaneCoverValidationFailure
 
 type GenerateLaneCoverSuccess {
@@ -1233,6 +1307,7 @@ type Query {
   runtimeObservables: RuntimeObservablesSnapshot!
   mcpClients: McpClientsSnapshot!
   keeperToolApprovals: [KeeperToolApproval!]!
+  fusionRuns: FusionRunList!
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!

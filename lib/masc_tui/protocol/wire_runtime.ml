@@ -128,7 +128,7 @@ let runtime_param_clear_path = "/api/v1/runtime/params/clear"
 let connector_unbind_path ~connector =
   "/api/v1/gate/connector/unbind?name=" ^ percent_encode (String.trim connector)
 
-let fusion_runs_path = "/api/v1/dashboard/fusion-runs"
+let fusion_runs_path = Fusion_runs_graphql_query.get_path
 
 let fusion_launch_path ~keeper =
   Printf.sprintf "/api/v1/keepers/%s/fusion" (percent_encode keeper)
@@ -5226,7 +5226,6 @@ type fusion_replay_status =
       dropped_running : int;
     }
   | Replay_incomplete of {
-      reason : string;
       lines_read : int;
       malformed_lines : int;
     }
@@ -5349,73 +5348,124 @@ type fusion_config_options = {
 let int_or_zero json key =
   match optional_int_field json key with Ok (Some n) -> n | Ok None | Error _ -> 0
 
-let decode_fusion_replay_opt body =
-  match optional_object_field body "replay" with
-  | Error _ as err -> err
-  | Ok None -> Ok None
-  | Ok (Some r) -> (
-      let* status = required_nonblank_string r "status" in
-      match status with
-      | "not_replayed" -> Ok (Some Replay_not_replayed)
-      | "absent" -> Ok (Some Replay_absent)
-      | "complete" ->
-          Ok
-            (Some
-               (Replay_complete
-                  {
-                    lines_read = int_or_zero r "lines_read";
-                    malformed_lines = int_or_zero r "malformed_lines";
-                    dropped_running = int_or_zero r "dropped_running";
-                  }))
-      | "incomplete" ->
-          let reason =
-            match optional_nonblank_string r "reason" with
-            | Ok (Some s) -> s
-            | Ok None | Error _ -> "incomplete replay"
-          in
-          Ok
-            (Some
-               (Replay_incomplete
-                  {
-                    reason;
-                    lines_read = int_or_zero r "lines_read";
-                    malformed_lines = int_or_zero r "malformed_lines";
-                  }))
-      | other -> Error (Printf.sprintf "unknown fusion replay status %S" other))
+let map_graphql_fusion_topology : Fusion_runs_graphql_t.topology -> fusion_topology
+    = function
+  | Fusion_runs_graphql_t.SIMPLE -> Simple
+  | Fusion_runs_graphql_t.REFINE -> Refine
+  | Fusion_runs_graphql_t.CONDITIONAL -> Conditional
+  | Fusion_runs_graphql_t.JUDGE_OF_JUDGES -> Judge_of_judges
+  | Fusion_runs_graphql_t.STAGED_JUDGE_OF_JUDGES -> Staged_judge_of_judges
 
-let decode_fusion_historical_evidence_row json =
-  let* run_id = required_nonblank_string json "run_id" in
-  let* post_id = required_nonblank_string json "post_id" in
-  let* title =
-    match optional_string_field json "title" with
-    | Ok (Some s) -> Ok s
-    | Ok None -> Ok run_id
-    | Error _ as err -> err
+let fusion_progress_stage_label : Fusion_runs_graphql_t.progress_stage -> string
+    = function
+  | Fusion_runs_graphql_t.ACCEPTED -> "accepted"
+  | Fusion_runs_graphql_t.PANEL -> "panel"
+  | Fusion_runs_graphql_t.JUDGE -> "judge"
+  | Fusion_runs_graphql_t.COMPUTED -> "computed"
+  | Fusion_runs_graphql_t.RECORDING_EVIDENCE -> "recording_evidence"
+
+let require_nonblank_fusion_field field s =
+  let trimmed = String.trim s in
+  if String.equal trimmed "" then
+    Error (Printf.sprintf "fusionRuns %s must not be blank" field)
+  else Ok trimmed
+
+let map_graphql_fusion_run (row : Fusion_runs_graphql_t.run) =
+  let* run_id = require_nonblank_fusion_field "runId" row.run_id in
+  let* keeper = require_nonblank_fusion_field "keeper" row.keeper in
+  let* preset = require_nonblank_fusion_field "preset" row.preset in
+  let* status, stage, decision, summary =
+    match row.status with
+    | Fusion_runs_graphql_t.FusionRunRunning { stage } ->
+        Ok (Fusion_running, fusion_progress_stage_label stage, None, None)
+    | Fusion_runs_graphql_t.FusionRunCompleted { decision; summary } ->
+        Ok
+          ( Fusion_completed,
+            "completed",
+            nonblank_opt_str decision,
+            nonblank_opt_str summary )
+    | Fusion_runs_graphql_t.FusionRunFailed { failure_code; error } ->
+        let* code = require_nonblank_fusion_field "failureCode" failure_code in
+        Ok (Fusion_failed { code; error }, "failed", None, None)
   in
-  let* created_at_unix =
-    match optional_finite_float json "created_at" with
-    | Ok (Some f) -> Ok f
-    | Ok None -> Ok 0.0
-    | Error _ as err -> err
+  Ok
+    ({
+       run_id;
+       keeper;
+       preset;
+       topology = map_graphql_fusion_topology row.topology;
+       started_at_unix = row.started_at;
+       finished_at_unix = row.finished_at;
+       status;
+       stage;
+       decision;
+       summary;
+     }
+      : fusion_run)
+
+let map_graphql_fusion_replay (replay : Fusion_runs_graphql_t.replay) =
+  match (replay.state, replay.counts) with
+  | Fusion_runs_graphql_t.NOT_REPLAYED, None -> Ok Replay_not_replayed
+  | Fusion_runs_graphql_t.ABSENT, None -> Ok Replay_absent
+  | Fusion_runs_graphql_t.COMPLETE, Some counts ->
+      Ok
+        (Replay_complete
+           {
+             lines_read = counts.lines_read;
+             malformed_lines = counts.malformed_lines;
+             dropped_running = counts.dropped_running;
+           })
+  | Fusion_runs_graphql_t.INCOMPLETE, Some counts ->
+      Ok
+        (Replay_incomplete
+           {
+             lines_read = counts.lines_read;
+             malformed_lines = counts.malformed_lines;
+           })
+  | ( (Fusion_runs_graphql_t.NOT_REPLAYED | Fusion_runs_graphql_t.ABSENT),
+      Some _ ) ->
+      Error "fusionRuns replay: a log that was not read carries counts"
+  | ( (Fusion_runs_graphql_t.COMPLETE | Fusion_runs_graphql_t.INCOMPLETE),
+      None ) ->
+      Error "fusionRuns replay: a log that was read carries no counts"
+
+let map_graphql_fusion_historical_evidence
+    (row : Fusion_runs_graphql_t.historical_evidence) =
+  let* run_id = require_nonblank_fusion_field "historicalEvidence.runId" row.run_id in
+  let* post_id =
+    require_nonblank_fusion_field "historicalEvidence.postId" row.post_id
   in
-  Ok { run_id; post_id; title; created_at_unix }
+  Ok
+    ({ run_id; post_id; title = row.title; created_at_unix = row.created_at }
+      : fusion_historical_evidence)
 
 let decode_fusion_runs_snapshot json =
-  let* _, body = unwrap_v2_or_raw json in
-  let generated_at =
-    match optional_string_field body "generated_at" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Fusion_runs_graphql_t.query_root) =
+    try
+      Ok
+        (Fusion_runs_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("fusionRuns GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("fusionRuns GraphQL JSON error: " ^ msg)
   in
-  let* replay = decode_fusion_replay_opt body in
-  let* hist_items = optional_list_field body "historical_evidence" in
+  let list = root.Fusion_runs_graphql_t.fusion_runs in
+  let* replay = map_graphql_fusion_replay list.replay in
   let* historical_evidence =
-    decode_list "historical_evidence" decode_fusion_historical_evidence_row
-      hist_items
+    decode_list "fusionRuns.historicalEvidence"
+      map_graphql_fusion_historical_evidence list.historical_evidence
   in
-  let* run_items = required_list_field body "runs" in
-  let* runs = decode_list "runs" decode_fusion_run run_items in
-  Ok { generated_at; replay; historical_evidence; runs }
+  let* runs = decode_list "fusionRuns.runs" map_graphql_fusion_run list.runs in
+  Ok
+    {
+      generated_at = list.generated_at;
+      replay = Some replay;
+      historical_evidence;
+      runs;
+    }
 
 let decode_fusion_panel_entry json =
   let* model = required_nonblank_string json "model" in

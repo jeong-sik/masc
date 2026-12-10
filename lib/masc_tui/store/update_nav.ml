@@ -5713,10 +5713,10 @@ let fusion_detail_lines ~width (m : Model.t) ~run_id : styled_line list =
         | None -> Option.map (fun (d : Wire_runtime.fusion_run_detail) -> d.run) detail_opt)
   in
   (match m.runtime.fusion_replay with
-  | Some (Wire_runtime.Replay_incomplete { reason; lines_read; malformed_lines }) ->
+  | Some (Wire_runtime.Replay_incomplete { lines_read; malformed_lines }) ->
       push ~tone:Line_warn
-        (Printf.sprintf "[REPLAY WARNING] incomplete (%s) · %d lines · %d malformed"
-           reason lines_read malformed_lines)
+        (Printf.sprintf "[REPLAY WARNING] incomplete · %d lines · %d malformed"
+           lines_read malformed_lines)
   | Some (Wire_runtime.Replay_complete { malformed_lines; dropped_running; _ })
     when malformed_lines > 0 || dropped_running > 0 ->
       push ~tone:Line_warn

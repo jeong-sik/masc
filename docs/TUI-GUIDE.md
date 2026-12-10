@@ -532,7 +532,7 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    and deduplicated **`exact_lane_runs`** (`D` opens **Exact Run Dive** via
    `GET /api/v1/dashboard/exact-lane-runs/:run_id`).
 4. **Fusion**: dedicated 1st-class tab for live **Fusion** multi-model runs
-   backed by `/api/v1/dashboard/fusion-runs`, `/api/v1/dashboard/fusion-runs/:run_id`,
+   backed by `Query.fusionRuns` via `GET /graphql`, `/api/v1/dashboard/fusion-runs/:run_id`,
    `/api/v1/runtime/config/fusion` (presets for `[f]` Launch modal; graceful
    401/403 handling), and `/api/v1/board/:post_id` (`[e]` or `Enter` inside
    **Fusion Dive** loads linked board evidence). Right pane & **Fusion Dive**

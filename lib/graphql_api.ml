@@ -73,6 +73,7 @@ let field_permissions : (string * string * Masc_domain.permission) list =
   ; ("Query", "patchbayDraft", Masc_domain.CanReadState)
   ; ("Query", "patchbayReseat", Masc_domain.CanReadState)
   ; ("Query", "keeperToolApprovals", Masc_domain.CanReadState)
+  ; ("Query", "fusionRuns", Masc_domain.CanReadState)
   ; ("Node", "Goal", Masc_domain.CanReadState)
   ; ("Node", "McpClient", Masc_domain.CanReadState)
   ; ("Node", "Task", Masc_domain.CanReadState)
@@ -713,6 +714,10 @@ type live_ctx = {
      entry point did not supply a judge; a field that lists per-Keeper rows
      then fails instead of listing every Keeper's. *)
   reads_keeper : (string -> bool) option;
+  (* The Board reader of the caller: which posts the caller may read. [None]
+     when the entry point did not supply one; a field that reads the Board
+     then fails instead of reading it as anyone. *)
+  board_reader : Masc_board_handlers.Board_access.reader option;
   criterion_review_lookup : (Goal_store.goal -> criterion_review_view) Lazy.t;
   verification_lookup :
     (Goal_store.goal -> (verification_record_view, string) result) Lazy.t;
@@ -1292,7 +1297,7 @@ let project_goal_activity config goal_links_lookup =
       Ok lookup
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
-    ?reads_keeper () =
+    ?reads_keeper ?board_reader () =
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> load_tasks_uncached config)
@@ -1314,6 +1319,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       caller;
       read_cache_stats;
       reads_keeper;
+      board_reader;
       criterion_review_lookup =
         lazy (project_criterion_review (Goal_criterion_review.load config));
       verification_lookup = lazy (project_verification config);
@@ -2220,6 +2226,277 @@ let evidence_reference_or_unresolvable reference =
   | Error _ ->
       Evidence_unresolvable
         { evt_reference = reference; evt_target = reference }
+
+(* The Fusion run list. A Keeper's run shows only to a caller who reads that
+   Keeper, and the Board posts of runs the registry no longer holds show by
+   the caller's Board reader (RFC keeper-events-reach-their-readers D6). *)
+let fusion_topology_typ =
+  Schema.enum "FusionTopology"
+    ~values:
+      [ Schema.enum_value "SIMPLE" ~value:Fusion_types.Simple
+      ; Schema.enum_value "REFINE" ~value:Fusion_types.Refine
+      ; Schema.enum_value "CONDITIONAL" ~value:Fusion_types.Conditional
+      ; Schema.enum_value "JUDGE_OF_JUDGES" ~value:Fusion_types.Judge_of_judges
+      ; Schema.enum_value "STAGED_JUDGE_OF_JUDGES"
+          ~value:Fusion_types.Staged_judge_of_judges
+      ]
+
+type fusion_run_progress_stage =
+  | Fusion_stage_accepted
+  | Fusion_stage_panel
+  | Fusion_stage_judge
+  | Fusion_stage_computed
+  | Fusion_stage_recording_evidence
+
+(* A running run that reported no progress yet is accepted. *)
+let fusion_run_progress_stage = function
+  | None | Some Fusion_run_registry.Progress_accepted -> Fusion_stage_accepted
+  | Some (Fusion_run_registry.Progress_panel_running _) -> Fusion_stage_panel
+  | Some (Fusion_run_registry.Progress_judge_running _) -> Fusion_stage_judge
+  | Some (Fusion_run_registry.Progress_computed _) -> Fusion_stage_computed
+  | Some (Fusion_run_registry.Progress_recording_evidence _) ->
+      Fusion_stage_recording_evidence
+
+let fusion_run_progress_stage_typ =
+  Schema.enum "FusionRunProgressStage"
+    ~values:
+      [ Schema.enum_value "ACCEPTED" ~value:Fusion_stage_accepted
+      ; Schema.enum_value "PANEL" ~value:Fusion_stage_panel
+      ; Schema.enum_value "JUDGE" ~value:Fusion_stage_judge
+      ; Schema.enum_value "COMPUTED" ~value:Fusion_stage_computed
+      ; Schema.enum_value "RECORDING_EVIDENCE"
+          ~value:Fusion_stage_recording_evidence
+      ]
+
+let fusion_run_running_typ =
+  Schema.obj "FusionRunRunning"
+    ~fields:
+      [ Schema.field "stage"
+          ~typ:(Schema.non_null fusion_run_progress_stage_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (stage : fusion_run_progress_stage) -> stage)
+      ]
+
+let fusion_run_completed_typ =
+  Schema.obj "FusionRunCompleted"
+    ~fields:
+      [ Schema.field "decision"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~doc:"The judge's decision, when the run ended with a summary."
+          ~resolve:(fun _ ((decision, _) : string option * string option) ->
+            decision)
+      ; Schema.field "summary"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, summary) : string option * string option) ->
+            summary)
+      ]
+
+let fusion_run_failed_typ =
+  Schema.obj "FusionRunFailed"
+    ~fields:
+      [ Schema.field "failureCode"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((code, _) : string * string) -> code)
+      ; Schema.field "error"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, reason) : string * string) -> reason)
+      ]
+
+let fusion_run_status_typ : (ctx, [ `FusionRunStatus ]) Schema.abstract_typ =
+  Schema.union "FusionRunStatus"
+
+let fusion_status_as_running =
+  Schema.add_type fusion_run_status_typ fusion_run_running_typ
+
+let fusion_status_as_completed =
+  Schema.add_type fusion_run_status_typ fusion_run_completed_typ
+
+let fusion_status_as_failed =
+  Schema.add_type fusion_run_status_typ fusion_run_failed_typ
+
+let wrap_fusion_run_status (run : Fusion_run_registry.run) =
+  match run.status with
+  | Fusion_run_registry.Running ->
+      fusion_status_as_running (fusion_run_progress_stage run.progress)
+  | Fusion_run_registry.Completed Fusion_run_registry.Succeeded ->
+      fusion_status_as_completed (None, None)
+  | Fusion_run_registry.Completed
+      (Fusion_run_registry.Succeeded_with_summary { decision; summary }) ->
+      fusion_status_as_completed
+        (Some (Fusion_run_registry.decision_preview_to_string decision),
+         Some summary)
+  | Fusion_run_registry.Completed
+      (Fusion_run_registry.Failed { reason; code }) ->
+      fusion_status_as_failed (code, reason)
+
+let fusion_run_typ =
+  Schema.obj "FusionRun"
+    ~fields:
+      [ Schema.field "runId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Fusion_run_registry.run) -> r.run_id)
+      ; Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Fusion_run_registry.run) -> r.keeper)
+      ; Schema.field "preset"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Fusion_run_registry.run) -> r.preset)
+      ; Schema.field "topology"
+          ~typ:(Schema.non_null fusion_topology_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Fusion_run_registry.run) -> r.topology)
+      ; Schema.field "startedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~doc:"Unix seconds."
+          ~resolve:(fun _ (r : Fusion_run_registry.run) -> r.started_at)
+      ; Schema.field "finishedAt"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~doc:"Unix seconds; null while the run is running."
+          ~resolve:(fun _ (r : Fusion_run_registry.run) -> r.finished_at)
+      ; Schema.field "status"
+          ~typ:(Schema.non_null fusion_run_status_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Fusion_run_registry.run) ->
+            wrap_fusion_run_status r)
+      ]
+
+type fusion_replay_state =
+  | Fusion_replay_not_replayed
+  | Fusion_replay_absent
+  | Fusion_replay_complete
+  | Fusion_replay_incomplete
+
+let fusion_replay_state_typ =
+  Schema.enum "FusionReplayState"
+    ~values:
+      [ Schema.enum_value "NOT_REPLAYED" ~value:Fusion_replay_not_replayed
+      ; Schema.enum_value "ABSENT" ~value:Fusion_replay_absent
+      ; Schema.enum_value "COMPLETE" ~value:Fusion_replay_complete
+      ; Schema.enum_value "INCOMPLETE" ~value:Fusion_replay_incomplete
+      ]
+
+let fusion_replay_counts_typ =
+  Schema.obj "FusionReplayCounts"
+    ~fields:
+      [ Schema.field "linesRead"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Fusion_run_list_view.replay_counts) ->
+            c.lines_read)
+      ; Schema.field "malformedLines"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Fusion_run_list_view.replay_counts) ->
+            c.malformed_lines)
+      ; Schema.field "droppedRunning"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : Fusion_run_list_view.replay_counts) ->
+            c.dropped_running)
+      ]
+
+let fusion_replay_typ =
+  Schema.obj "FusionReplay"
+    ~fields:
+      [ Schema.field "state"
+          ~typ:(Schema.non_null fusion_replay_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Fusion_run_list_view.replay) ->
+            match r with
+            | Fusion_run_list_view.Not_replayed -> Fusion_replay_not_replayed
+            | Fusion_run_list_view.Log_absent -> Fusion_replay_absent
+            | Fusion_run_list_view.Complete _ -> Fusion_replay_complete
+            | Fusion_run_list_view.Incomplete _ -> Fusion_replay_incomplete)
+      ; Schema.field "counts"
+          ~typ:fusion_replay_counts_typ
+          ~args:Arg.[]
+          ~doc:
+            "What the startup replay read; null when the log was not replayed \
+             or does not exist."
+          ~resolve:(fun _ (r : Fusion_run_list_view.replay) ->
+            match r with
+            | Fusion_run_list_view.Not_replayed
+            | Fusion_run_list_view.Log_absent -> None
+            | Fusion_run_list_view.Complete counts
+            | Fusion_run_list_view.Incomplete counts -> Some counts)
+      ]
+
+let fusion_historical_evidence_typ =
+  Schema.obj "FusionHistoricalEvidence"
+    ~fields:
+      [ Schema.field "runId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Fusion_run_list_view.historical_reference) ->
+            h.run_id)
+      ; Schema.field "postId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Fusion_run_list_view.historical_reference) ->
+            h.post_id)
+      ; Schema.field "title"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Fusion_run_list_view.historical_reference) ->
+            h.title)
+      ; Schema.field "createdAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~doc:"Unix seconds of the Board post, not of the run."
+          ~resolve:(fun _ (h : Fusion_run_list_view.historical_reference) ->
+            h.created_at)
+      ]
+
+let fusion_run_list_typ =
+  Schema.obj "FusionRunList"
+    ~fields:
+      [ Schema.field "generatedAt"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((generated_at, _) : string * Fusion_run_list_view.view) ->
+            generated_at)
+      ; Schema.field "replay"
+          ~typ:(Schema.non_null fusion_replay_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, v) : string * Fusion_run_list_view.view) ->
+            v.replay)
+      ; Schema.field "historicalEvidence"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null fusion_historical_evidence_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_, v) : string * Fusion_run_list_view.view) ->
+            v.historical_evidence)
+      ; Schema.field "runs"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null fusion_run_typ)))
+          ~args:Arg.[]
+          ~doc:"Only the runs whose Keeper the caller reads."
+          ~resolve:(fun _ ((_, v) : string * Fusion_run_list_view.view) ->
+            v.runs)
+      ]
+
+(* Fails closed when the entry point supplied no Keeper judge or no Board
+   reader: reading as nobody would list every Keeper's runs, and reading the
+   Board as anyone would show a person another person's posts. *)
+let read_fusion_run_list (live : live_ctx) =
+  match live.reads_keeper, live.board_reader with
+  | Some reads_keeper, Some reader ->
+      let view =
+        Fusion_run_list_view.observe ~reader ~reads_keeper
+          ~registry:(Fusion_run_registry.global ())
+      in
+      Ok (Masc_domain.now_iso (), view)
+  | None, (Some _ | None) -> Error "Keeper read judge is not configured"
+  | Some _, None -> Error "Board reader is not configured"
 
 let goal_measurement_typ : (ctx, [ `GoalMeasurement ]) Schema.abstract_typ =
   Schema.union "GoalMeasurement"
@@ -6979,6 +7256,13 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok live -> visible_keeper_tool_approvals live)
+    ; Schema.io_field "fusionRuns"
+        ~typ:(Schema.non_null fusion_run_list_typ)
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match authorize_entry info.ctx ~parent:"Query" ~field:"fusionRuns" with
+          | Error msg -> Error msg
+          | Ok live -> read_fusion_run_list live)
     ; Schema.io_field "cacheStats"
         ~typ:(Schema.non_null dashboard_cache_stats_typ)
         ~args:Arg.[]
@@ -7139,7 +7423,7 @@ let parse_query_safe query =
   try Graphql_parser.parse query
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
-let handle_query ~config ~caller ?read_cache_stats ?reads_keeper
+let handle_query ~config ~caller ?read_cache_stats ?reads_keeper ?board_reader
     ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     response =
   let operation_name = normalize_operation_name operation_name in
@@ -7163,7 +7447,7 @@ let handle_query ~config ~caller ?read_cache_stats ?reads_keeper
                  | Ok variables ->
                      let ctx =
                        make_live_ctx ~config ~caller ?read_cache_stats
-                         ?reads_keeper ()
+                         ?reads_keeper ?board_reader ()
                      in
                      let result =
                        match variables with
@@ -7187,7 +7471,8 @@ let handle_query ~config ~caller ?read_cache_stats ?reads_keeper
                             body = Yojson.Basic.to_string err_json;
                           }))))
 
-let handle_request ~config ~caller ?read_cache_stats ?reads_keeper body_str :
+let handle_request ~config ~caller ?read_cache_stats ?reads_keeper
+    ?board_reader body_str :
     response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> { status = `Bad_request; body = graphql_error msg }
@@ -7215,7 +7500,7 @@ let handle_request ~config ~caller ?read_cache_stats ?reads_keeper body_str :
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query ~config ~caller ?read_cache_stats ?reads_keeper
-                  ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?board_reader ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
            {

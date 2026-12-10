@@ -1,0 +1,94 @@
+(* TUI read model for GraphQL [Query.fusionRuns]
+   (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [fusion_runs_graphql_query.ml] and
+   [fusion_runs_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type topology = [
+  | SIMPLE <json name="SIMPLE">
+  | REFINE <json name="REFINE">
+  | CONDITIONAL <json name="CONDITIONAL">
+  | JUDGE_OF_JUDGES <json name="JUDGE_OF_JUDGES">
+  | STAGED_JUDGE_OF_JUDGES <json name="STAGED_JUDGE_OF_JUDGES">
+] <ocaml repr="classic">
+
+type progress_stage = [
+  | ACCEPTED <json name="ACCEPTED">
+  | PANEL <json name="PANEL">
+  | JUDGE <json name="JUDGE">
+  | COMPUTED <json name="COMPUTED">
+  | RECORDING_EVIDENCE <json name="RECORDING_EVIDENCE">
+] <ocaml repr="classic">
+
+type replay_state = [
+  | NOT_REPLAYED <json name="NOT_REPLAYED">
+  | ABSENT <json name="ABSENT">
+  | COMPLETE <json name="COMPLETE">
+  | INCOMPLETE <json name="INCOMPLETE">
+] <ocaml repr="classic">
+
+type replay_counts = {
+  lines_read <json name="linesRead"> : int;
+  malformed_lines <json name="malformedLines"> : int;
+  dropped_running <json name="droppedRunning"> : int;
+}
+
+type replay = {
+  state : replay_state;
+  counts : replay_counts nullable;
+}
+
+type historical_evidence = {
+  run_id <json name="runId"> : string;
+  post_id <json name="postId"> : string;
+  title : string;
+  created_at <json name="createdAt"> : float;
+}
+
+type running = {
+  stage : progress_stage;
+}
+
+type completed = {
+  decision : string nullable;
+  summary : string nullable;
+}
+
+type failed = {
+  failure_code <json name="failureCode"> : string;
+  error : string;
+}
+
+type status = [
+  | FusionRunRunning <json name="FusionRunRunning"> of running
+  | FusionRunCompleted <json name="FusionRunCompleted"> of completed
+  | FusionRunFailed <json name="FusionRunFailed"> of failed
+] <ocaml repr="classic">
+
+type run = {
+  run_id <json name="runId"> : string;
+  keeper : string;
+  preset : string;
+  topology : topology;
+  started_at <json name="startedAt"> : float;
+  finished_at <json name="finishedAt"> : float nullable;
+  status : status;
+}
+
+type fusion_runs = {
+  generated_at <json name="generatedAt"> : string;
+  replay : replay;
+  historical_evidence <json name="historicalEvidence"> : historical_evidence list;
+  runs : run list;
+}
+
+type query_root = {
+  fusion_runs <json name="fusionRuns"> : fusion_runs;
+}

@@ -68,6 +68,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         description="Keeper tool approvals",
     ),
     Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/fusion_runs_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/fusion_runs_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/fusion_runs_graphql_query.ml",
+        operation_name="TuiFusionRunsQuery",
+        description="fusionRuns",
+    ),
+    Target(
         atd=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql.atd",
         mli=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql_query.mli",
         ml=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql_query.ml",

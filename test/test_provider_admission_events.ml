@@ -167,10 +167,20 @@ let test_keeper_calls_pass_the_memory_backlog_without_starving_it () =
     (fleet_grant_order ~run_limit:(Some 1))
 ;;
 
-let test_a_provider_without_fairness_keeps_the_fleet_in_arrival_order () =
-  check (list string) "an undeclared policy keeps one FIFO"
+(* A declared class outranks arrival even with no run limit: the contract is
+   "queued in strict Priority > Standard > Background order (within each
+   class, grants follow arrival order)" (Provider_admission.with_admission,
+   packages/agent_core/lib/llm_provider/provider_admission.mli; classes from
+   Standalone_lane.admission_class — Librarian is Background, Verifier is
+   Standard). The queue is drained one grant at a time, so the whole
+   Background backlog is served before the Standard verdict gets a permit.
+   What "no run limit" means here is only that lower classes are not *bounded*
+   while higher classes keep arriving; it never reorders classes. *)
+let test_a_provider_without_fairness_serves_lower_classes_first_without_a_run_limit () =
+  check (list string) "an undeclared run limit keeps the class order, then arrival"
     [ "memory-1"; "memory-2"; "memory-3"
-    ; "keeper-1"; "keeper-2"; "keeper-3"; "judgment-1"; "judgment-2" ]
+    ; "judgment-1"; "judgment-2"
+    ; "keeper-1"; "keeper-2"; "keeper-3" ]
     (fleet_grant_order ~run_limit:None)
 ;;
 
@@ -185,8 +195,9 @@ let () =
             test_an_installed_bus_receives_each_queued_wait
         ; test_case "Keeper calls pass the memory backlog without starving it"
             `Quick test_keeper_calls_pass_the_memory_backlog_without_starving_it
-        ; test_case "a provider without fairness keeps fleet arrival order"
-            `Quick test_a_provider_without_fairness_keeps_the_fleet_in_arrival_order
+        ; test_case "a provider without a run limit keeps class order"
+            `Quick
+            test_a_provider_without_fairness_serves_lower_classes_first_without_a_run_limit
         ] )
     ]
 ;;

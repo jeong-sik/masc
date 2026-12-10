@@ -155,7 +155,7 @@ type inbox_item_view = {
 }
 
 type out_jack_view = {
-  jack : string;
+  jack : Patchbay_first_class.out_jack;
   produced : bool;
 }
 
@@ -208,9 +208,9 @@ type utility_view = {
 
 type cable_view = {
   cable_view_id : string;
-  from_jack : string;
+  from_jack : Patchbay_first_class.out_jack;
   from_jack_produced : bool;
-  to_jack : string;
+  to_jack : Patchbay_first_class.in_jack;
   cable_wake : wake_mode;
   when_filter : string;
   cable_exclude_actor : bool;
@@ -227,55 +227,6 @@ type insert_view = {
   handler_addon : string option;
   insert_gate : string option;
 }
-
-type module_kind =
-  | Module_keeper
-  | Module_group
-  | Module_goal
-  | Module_tasks
-  | Module_verifier
-  | Module_fusion
-  | Module_board
-  | Module_schedule
-  | Module_connector
-  | Module_addon
-  | Module_tool
-  | Module_artifacts
-  | Module_candle
-  | Module_utility
-[@@deriving enumerate]
-
-let module_kind_name = function
-  | Module_keeper -> "KEEPER"
-  | Module_group -> "GROUP"
-  | Module_goal -> "GOAL"
-  | Module_tasks -> "TASKS"
-  | Module_verifier -> "VERIFIER"
-  | Module_fusion -> "FUSION"
-  | Module_board -> "BOARD"
-  | Module_schedule -> "SCHEDULE"
-  | Module_connector -> "CONNECTOR"
-  | Module_addon -> "ADDON"
-  | Module_tool -> "TOOL"
-  | Module_artifacts -> "ARTIFACTS"
-  | Module_candle -> "CANDLE"
-  | Module_utility -> "UTILITY"
-
-let module_kind_of_addr = function
-  | Patchbay_first_class.Mod_keeper _ -> Module_keeper
-  | Patchbay_first_class.Mod_group _ -> Module_group
-  | Patchbay_first_class.Mod_goal _ -> Module_goal
-  | Patchbay_first_class.Mod_tasks -> Module_tasks
-  | Patchbay_first_class.Mod_verifier -> Module_verifier
-  | Patchbay_first_class.Mod_fusion _ -> Module_fusion
-  | Patchbay_first_class.Mod_board _ -> Module_board
-  | Patchbay_first_class.Mod_schedule _ -> Module_schedule
-  | Patchbay_first_class.Mod_connector _ -> Module_connector
-  | Patchbay_first_class.Mod_addon _ -> Module_addon
-  | Patchbay_first_class.Mod_tool _ -> Module_tool
-  | Patchbay_first_class.Mod_artifacts -> Module_artifacts
-  | Patchbay_first_class.Mod_candle -> Module_candle
-  | Patchbay_first_class.Mod_utility _ -> Module_utility
 
 type cable_geometry =
   | Geometry_forward
@@ -296,7 +247,7 @@ type bay_pin_view = {
 
 type placed_module_view = {
   address : string;
-  module_kind : module_kind;
+  module_kind : Graphql_patchbay_jack_parts.module_kind;
   slot_index : int;
 }
 
@@ -802,7 +753,7 @@ let offered_out_jack_view ~utilities ~rings owner port =
   | Ok () ->
       Some
         {
-          jack = Patchbay_first_class.out_jack_to_string jack_val;
+          jack = jack_val;
           produced = rings jack_val;
         }
   | Error _ -> None
@@ -946,7 +897,9 @@ let project_layout (doc : Patchbay_toml.patch_doc) :
                      {
                        address =
                          Patchbay_first_class.module_addr_to_string placed.addr;
-                       module_kind = module_kind_of_addr placed.addr;
+                       module_kind =
+                         Graphql_patchbay_jack_parts.module_kind_of_addr
+                           placed.addr;
                        slot_index = placed.slot_index;
                      })
             in
@@ -1103,9 +1056,9 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
         in
         {
           cable_view_id = cable.id;
-          from_jack = Patchbay_first_class.out_jack_to_string cable.from_jack;
+          from_jack = cable.from_jack;
           from_jack_produced = rings cable.from_jack;
-          to_jack = Patchbay_first_class.in_jack_to_string cable.to_jack;
+          to_jack = cable.to_jack;
           cable_wake = wake_mode_of cable.wake;
           when_filter = Patchbay_toml.filter_to_string cable.filter;
           cable_exclude_actor = cable.exclude_actor;
@@ -1245,7 +1198,10 @@ let load_available_tools ~rings : tool_port_view list =
       | [] -> None
       | tool_out_jacks ->
           let tool_out_ports =
-            List.map (fun (v : out_jack_view) -> v.jack) tool_out_jacks
+            List.map
+              (fun (v : out_jack_view) ->
+                Patchbay_first_class.out_jack_to_string v.jack)
+              tool_out_jacks
           in
           Some
             {
@@ -1354,7 +1310,10 @@ let addon_port_views ~rings (Visible declarations) : addon_port_view list =
              @ [ Patchbay_first_class.Out_all ])
          in
          let addon_out_ports =
-           List.map (fun (v : out_jack_view) -> v.jack) addon_out_jacks
+           List.map
+             (fun (v : out_jack_view) ->
+               Patchbay_first_class.out_jack_to_string v.jack)
+             addon_out_jacks
          in
          {
            run_id = decl.run_id;
@@ -2792,6 +2751,9 @@ let make_fields (type ctx)
        ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
     :
     (ctx, unit) Schema.field list * (ctx, unit) Schema.field list =
+  let jack_parts : ctx Graphql_patchbay_jack_parts.types =
+    Graphql_patchbay_jack_parts.make_types ()
+  in
   let member_status_typ =
     Schema.enum "PatchbayMemberStatus"
       ~values:
@@ -2894,11 +2856,16 @@ let make_fields (type ctx)
         [ Schema.field "jack"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (j : out_jack_view) -> j.jack)
+            ~resolve:(fun _ (j : out_jack_view) ->
+              Patchbay_first_class.out_jack_to_string j.jack)
         ; Schema.field "produced"
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (j : out_jack_view) -> j.produced)
+        ; Schema.field "parts"
+            ~typ:(Schema.non_null jack_parts.out_jack_parts_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (j : out_jack_view) -> j.jack)
         ]
   in
   let out_jack_list_typ =
@@ -3067,13 +3034,23 @@ let make_fields (type ctx)
         ; Schema.field "fromJack"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (c : cable_view) -> c.from_jack)
+            ~resolve:(fun _ (c : cable_view) ->
+              Patchbay_first_class.out_jack_to_string c.from_jack)
         ; Schema.field "fromJackProduced"
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (c : cable_view) -> c.from_jack_produced)
         ; Schema.field "toJack"
             ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) ->
+              Patchbay_first_class.in_jack_to_string c.to_jack)
+        ; Schema.field "from"
+            ~typ:(Schema.non_null jack_parts.out_jack_parts_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) -> c.from_jack)
+        ; Schema.field "to"
+            ~typ:(Schema.non_null jack_parts.in_jack_parts_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (c : cable_view) -> c.to_jack)
         ; Schema.field "wake"
@@ -3151,13 +3128,7 @@ let make_fields (type ctx)
             ~resolve:(fun _ (b : bay_pin_view) -> b.pin_modules)
         ]
   in
-  let module_kind_typ =
-    Schema.enum "PatchbayModuleKind"
-      ~values:
-        (List.map
-           (fun v -> Schema.enum_value (module_kind_name v) ~value:v)
-           all_of_module_kind)
-  in
+  let module_kind_typ = jack_parts.module_kind_typ in
   let cable_geometry_typ =
     Schema.enum "PatchbayCableGeometry"
       ~values:

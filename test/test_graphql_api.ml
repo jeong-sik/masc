@@ -6747,7 +6747,7 @@ let test_patchbay_out_jacks_produced () =
     |> List.map (fun f -> gql_string (gql_member "name" f))
   in
   Alcotest.(check (list string))
-    "PatchbayOutJack fields omit id" [ "jack"; "produced" ] field_names;
+    "PatchbayOutJack fields omit id" [ "jack"; "produced"; "parts" ] field_names;
   let snap =
     exec_ok ~config ~allow_mutations:false
       {|{
@@ -6841,6 +6841,147 @@ let test_keeper_late_approval_attempts_query () =
   Alcotest.(check bool)
     "a Player is refused" true
     (List.length (denied |> member "errors" |> to_list) >= 1)
+
+(* A cable's two ends and every offered out jack carry the grammar's own
+   parse, so the dashboard reads the module, port and argument instead of
+   splitting [fromJack] and [toJack]. *)
+let test_patchbay_jack_parts () =
+  with_workspace @@ fun ~base_path ~config ->
+  let config_root =
+    Config_dir_resolver.config_root_path_for_base_path ~base_path
+  in
+  let groups_dir = Filename.concat config_root "groups" in
+  let patches_dir = Filename.concat config_root "patches" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p groups_dir;
+  mkdir_p patches_dir;
+  mkdir_p keepers_dir;
+  write_raw (Filename.concat groups_dir "reviewers.toml")
+    "[group]\nname = \"Reviewers\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
+  write_raw (Filename.concat keepers_dir "alice.toml")
+    "[keeper]\nname = \"alice\"\ngroup = \"reviewers\"\ninstructions = \"hi\"\n";
+  write_raw (Filename.concat patches_dir "goal-quorum.toml")
+    "[patch]\nname = \"Goal Quorum\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = false\n\n\
+     [[cables]]\nid = \"c-goal\"\nfrom = \"goal:g-1.out.executing\"\n\
+     to = \"group:reviewers.in.quorum:2\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-inbox\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"keeper:alice.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let snap =
+    exec_ok ~config ~allow_mutations:false
+      {|{
+          patchbay {
+            outJacks {
+              jack
+              parts { module { kind address name runId installationId } port argument }
+            }
+            refusedPatches { idOrFile reason detail }
+            patches {
+              id
+              cables {
+                id
+                from { module { kind address name runId installationId } port argument }
+                to { module { kind address name runId installationId } port argument quorum }
+              }
+            }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "patchbay"
+  in
+  let cables =
+    match
+      List.find_opt
+        (fun p -> String.equal (gql_string (gql_member "id" p)) "goal-quorum")
+        (gql_list (gql_member "patches" snap))
+    with
+    | Some p -> gql_list (gql_member "cables" p)
+    | None ->
+        Alcotest.failf "patch goal-quorum not loaded; refused: %s"
+          (Yojson.Safe.to_string (gql_member "refusedPatches" snap))
+  in
+  let cable cid =
+    List.find (fun c -> String.equal (gql_string (gql_member "id" c)) cid) cables
+  in
+  let check_module ~what ~kind ~address ?name m =
+    Alcotest.(check string) (what ^ " kind") kind (gql_string (gql_member "kind" m));
+    Alcotest.(check string)
+      (what ^ " address") address
+      (gql_string (gql_member "address" m));
+    Alcotest.(check (option string))
+      (what ^ " name") name
+      (gql_string_opt (gql_member "name" m));
+    Alcotest.(check (option string))
+      (what ^ " runId") None
+      (gql_string_opt (gql_member "runId" m));
+    Alcotest.(check (option string))
+      (what ^ " installationId") None
+      (gql_string_opt (gql_member "installationId" m))
+  in
+  let goal_from = gql_member "from" (cable "c-goal") in
+  check_module ~what:"c-goal from" ~kind:"GOAL" ~address:"goal:g-1" ~name:"g-1"
+    (gql_member "module" goal_from);
+  Alcotest.(check string)
+    "c-goal from port" "GOAL_EXECUTING"
+    (gql_string (gql_member "port" goal_from));
+  Alcotest.(check (option string))
+    "c-goal from argument" None
+    (gql_string_opt (gql_member "argument" goal_from));
+  let goal_to = gql_member "to" (cable "c-goal") in
+  check_module ~what:"c-goal to" ~kind:"GROUP" ~address:"group:reviewers"
+    ~name:"reviewers" (gql_member "module" goal_to);
+  Alcotest.(check string)
+    "c-goal to port" "GROUP_QUORUM"
+    (gql_string (gql_member "port" goal_to));
+  Alcotest.(check int) "c-goal to quorum" 2 (gql_int (gql_member "quorum" goal_to));
+  let inbox_from = gql_member "from" (cable "c-inbox") in
+  check_module ~what:"c-inbox from" ~kind:"TASKS" ~address:"domain:tasks"
+    (gql_member "module" inbox_from);
+  Alcotest.(check string)
+    "c-inbox from port" "TASK_SUBMITTED"
+    (gql_string (gql_member "port" inbox_from));
+  let inbox_to = gql_member "to" (cable "c-inbox") in
+  check_module ~what:"c-inbox to" ~kind:"KEEPER" ~address:"keeper:alice"
+    ~name:"alice" (gql_member "module" inbox_to);
+  Alcotest.(check string)
+    "c-inbox to port" "KEEPER_INBOX"
+    (gql_string (gql_member "port" inbox_to));
+  Alcotest.(check bool)
+    "c-inbox to quorum" true
+    (gql_member "quorum" inbox_to = `Null);
+  (* Every offered out jack: the parts are the grammar's parse of [jack]. *)
+  let out_jacks = gql_list (gql_member "outJacks" snap) in
+  Alcotest.(check bool) "outJacks offered" true (out_jacks <> []);
+  List.iter
+    (fun row ->
+      let raw = gql_string (gql_member "jack" row) in
+      let parts = gql_member "parts" row in
+      let m = gql_member "module" parts in
+      match Patchbay_first_class.parse_out_jack raw with
+      | Error e -> Alcotest.failf "offered %s does not parse: %s" raw e
+      | Ok jack ->
+          let module P = Masc.Graphql_patchbay_jack_parts in
+          Alcotest.(check string)
+            (raw ^ " kind")
+            (P.module_kind_name (P.module_kind_of_addr jack.Patchbay_first_class.owner))
+            (gql_string (gql_member "kind" m));
+          Alcotest.(check string)
+            (raw ^ " address")
+            (Patchbay_first_class.module_addr_to_string jack.Patchbay_first_class.owner)
+            (gql_string (gql_member "address" m));
+          Alcotest.(check (option string))
+            (raw ^ " name") (P.module_name jack.Patchbay_first_class.owner)
+            (gql_string_opt (gql_member "name" m));
+          Alcotest.(check string)
+            (raw ^ " port")
+            (P.out_port_kind_name (P.out_port_kind jack.Patchbay_first_class.port))
+            (gql_string (gql_member "port" parts));
+          Alcotest.(check (option string))
+            (raw ^ " argument")
+            (P.out_port_argument jack.Patchbay_first_class.port)
+            (gql_string_opt (gql_member "argument" parts)))
+    out_jacks
 
 let () =
   let open Alcotest in
@@ -7004,5 +7145,7 @@ let () =
             `Quick test_patchbay_ai_cover_generation
         ; test_case "PatchbayOutJack produced flags and cable fromJackProduced"
             `Quick test_patchbay_out_jacks_produced
+        ; test_case "cable ends and offered out jacks carry the grammar's parse"
+            `Quick test_patchbay_jack_parts
         ] )
     ]

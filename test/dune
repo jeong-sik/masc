@@ -2713,6 +2713,7 @@
 (include stanzas/test_patchbay_addon_act.inc)
 (include stanzas/test_patchbay_producer.inc)
 (include stanzas/test_patchbay_jack_rings.inc)
+(include stanzas/test_graphql_patchbay_jack_parts.inc)
 (include stanzas/test_patchbay_templates.inc)
 (include stanzas/test_patchbay_scenarios_walk.inc)
 (include stanzas/test_patchbay_reseat.inc)

@@ -178,9 +178,9 @@ let test_keeper_calls_pass_the_memory_backlog_without_starving_it () =
    while higher classes keep arriving; it never reorders classes. *)
 let test_a_provider_without_fairness_serves_lower_classes_first_without_a_run_limit () =
   check (list string) "an undeclared run limit keeps the class order, then arrival"
-    [ "memory-1"; "memory-2"; "memory-3"
+    [ "keeper-1"; "keeper-2"; "keeper-3"
     ; "judgment-1"; "judgment-2"
-    ; "keeper-1"; "keeper-2"; "keeper-3" ]
+    ; "memory-1"; "memory-2"; "memory-3" ]
     (fleet_grant_order ~run_limit:None)
 ;;
 

@@ -8,7 +8,11 @@ decoder and the Dashboard components each carry their own list of words. This
 script reads those lists out of the sources and prints one table, so a word a
 reader takes but the server never emits shows up as a count instead of a guess.
 
-It reads source files only and prints a Markdown table. It exits 2 when a place
+The Dashboard's group bar and diagnostics read the row's `attention` instead,
+the fault verdict `Keeper_status_bridge_blocker.attention_to_yojson` writes. A
+second table counts those words the same way.
+
+It reads source files only and prints Markdown tables. It exits 2 when a place
 it reads from has moved, and never prints an empty column in that case.
 
     python3 scripts/health-words-table.py [repo-root]
@@ -22,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SERVER_FILE = "lib/keeper/keeper_status_runtime.ml"
+ATTENTION_SERVER_FILE = "lib/keeper/keeper_status_bridge_blocker.ml"
 TUI_FILE = "lib/masc_tui/protocol/wire_fleet.ml"
 GROUP_BAR_FILE = "dashboard/src/workspaces/keepers/keeper-group-bar.ts"
 DIAGNOSTICS_FILE = "dashboard/src/api/keeper-diagnostics.ts"
@@ -42,10 +47,11 @@ class Readings:
 
     server: tuple[str, ...]
     tui: tuple[tuple[str, str], ...]  # (word, variant it folds into)
-    group_bar: tuple[str, ...]
-    diagnostics: tuple[str, ...]
     pulse: tuple[str, ...]
     dashboard_fills: tuple[str, ...]  # words the Dashboard writes itself
+    attention_server: tuple[str, ...]
+    attention_diagnostics: tuple[str, ...]  # states decodeKeeperAttention takes
+    attention_group_bar: tuple[str, ...]  # states the group bar compares
 
 
 def _read(root: Path, relative: str) -> str:
@@ -111,18 +117,55 @@ def dashboard_fills(text: str) -> tuple[str, ...]:
     return (match.group(1), match.group(2))
 
 
+def attention_server_words(text: str) -> tuple[str, ...]:
+    start = text.find("let attention_to_yojson = function")
+    end = text.find(";;", start) if start >= 0 else -1
+    if start < 0 or end < 0:
+        raise AnchorMoved(f"{ATTENTION_SERVER_FILE}: attention_to_yojson")
+    words = tuple(re.findall(r'"state", `String "([a-z_]+)"', text[start:end]))
+    if not words:
+        raise AnchorMoved(f"{ATTENTION_SERVER_FILE}: no state in attention_to_yojson")
+    return words
+
+
+def _ts_body(text: str, relative: str, signature: str) -> str:
+    first = text.find(signature)
+    close = text.find("\n}", first) if first >= 0 else -1
+    if close < 0:
+        raise AnchorMoved(f"{relative}: {signature}")
+    return text[first:close]
+
+
+def attention_diagnostics_words(text: str) -> tuple[str, ...]:
+    signature = "export function decodeKeeperAttention("
+    words = tuple(re.findall(r"case '([a-z_]+)':", _ts_body(text, DIAGNOSTICS_FILE, signature)))
+    if not words:
+        raise AnchorMoved(f"{DIAGNOSTICS_FILE}: no state case in {signature}")
+    return words
+
+
+def attention_group_bar_words(text: str) -> tuple[str, ...]:
+    signature = "function isKeeperFaulted("
+    words = tuple(
+        re.findall(
+            r"k\.attention\.state (?:===|!==) '([a-z_]+)'",
+            _ts_body(text, GROUP_BAR_FILE, signature),
+        )
+    )
+    if not words:
+        raise AnchorMoved(f"{GROUP_BAR_FILE}: no attention comparison in {signature}")
+    return words
+
+
 def read_all(root: Path) -> Readings:
     return Readings(
         server=server_words(_read(root, SERVER_FILE)),
         tui=tui_words(_read(root, TUI_FILE)),
-        group_bar=ts_function_words(
-            _read(root, GROUP_BAR_FILE), GROUP_BAR_FILE, "function isKeeperFaulted("
-        ),
-        diagnostics=ts_function_words(
-            _read(root, DIAGNOSTICS_FILE), DIAGNOSTICS_FILE, "export function isKeeperHealthFailing("
-        ),
         pulse=pulse_words(_read(root, PULSE_FILE)),
         dashboard_fills=dashboard_fills(_read(root, ROSTER_FILE)),
+        attention_server=attention_server_words(_read(root, ATTENTION_SERVER_FILE)),
+        attention_diagnostics=attention_diagnostics_words(_read(root, DIAGNOSTICS_FILE)),
+        attention_group_bar=attention_group_bar_words(_read(root, GROUP_BAR_FILE)),
     )
 
 
@@ -141,8 +184,6 @@ def render(readings: Readings) -> str:
     columns: tuple[tuple[str, frozenset[str]], ...] = (
         ("서버가 내보냄", frozenset(server)),
         ("TUI 가 받음", frozenset(tui)),
-        ("그룹 바", frozenset(readings.group_bar)),
-        ("진단", frozenset(readings.diagnostics)),
         ("Pulse", frozenset(readings.pulse)),
         ("Dashboard 가 채움", frozenset(readings.dashboard_fills)),
     )
@@ -168,12 +209,37 @@ def render(readings: Readings) -> str:
         f"서버 낱말에서 올 수 있는 변형: {len({tui[w] for w in server if w in tui})}개",
         f"- 서버가 내보내는데 TUI 가 모르는 낱말: {len(server_unknown_to_tui)}개"
         + (f" ({', '.join(server_unknown_to_tui)})" if server_unknown_to_tui else ""),
-        f"- 그룹 바가 비교하는 낱말 {len(set(readings.group_bar))}개 중 서버·Dashboard 채움에 없는 것: "
-        f"{len(_not_emitted(readings.group_bar, readings))}개",
-        f"- 진단이 비교하는 낱말 {len(set(readings.diagnostics))}개 중 서버·Dashboard 채움에 없는 것: "
-        f"{len(_not_emitted(readings.diagnostics, readings))}개",
         f"- Pulse 가 비교하는 낱말 {len(set(readings.pulse))}개 중 서버·Dashboard 채움에 없는 것: "
         f"{len(_not_emitted(readings.pulse, readings))}개",
+    ]
+    return "\n".join(lines) + "\n" + "\n" + render_attention(readings)
+
+
+def render_attention(readings: Readings) -> str:
+    server = readings.attention_server
+    columns: tuple[tuple[str, frozenset[str]], ...] = (
+        ("서버가 내보냄", frozenset(server)),
+        ("진단이 받음", frozenset(readings.attention_diagnostics)),
+        ("그룹 바", frozenset(readings.attention_group_bar)),
+    )
+    ordered = list(dict.fromkeys(server))
+    for _, words in columns[1:]:
+        ordered += sorted(words - set(ordered))
+    lines = [
+        "| `attention.state` | " + " | ".join(name for name, _ in columns) + " |",
+        "|---|" + "---|" * len(columns),
+    ]
+    for word in ordered:
+        cells = " | ".join(_mark(word in words) for _, words in columns)
+        lines.append(f"| `{word}` | {cells} |")
+    taken = set(readings.attention_diagnostics)
+    lines += [
+        "",
+        f"- 서버가 내보내는 `attention` 낱말: {len(set(server))}개",
+        f"- 진단이 받는 낱말 {len(taken)}개 중 서버가 안 내보내는 것: {len(taken - set(server))}개, "
+        f"서버가 내보내는데 진단이 모르는 것: {len(set(server) - taken)}개",
+        f"- 그룹 바가 비교하는 낱말 {len(set(readings.attention_group_bar))}개 중 서버가 안 내보내는 것: "
+        f"{len(set(readings.attention_group_bar) - set(server))}개",
     ]
     return "\n".join(lines) + "\n"
 

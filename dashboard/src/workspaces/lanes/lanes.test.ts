@@ -5839,7 +5839,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect([waking.getAttribute('data-direction'), waking.getAttribute('data-effect')]).toEqual(['in', 'wakes'])
     const goalLaneTitle = goalBand.closest('[data-testid="lane-workflow-card"]')?.querySelector('.ln-card-title')?.textContent?.trim()
     expect(goalLaneTitle === undefined || goalLaneTitle === '').toBe(false)
-    expect(waking.querySelector('.ln-peer-jump')?.getAttribute('title')).toBe(`${goalLaneTitle} 레인으로 이동`)
+    expect(waking.querySelector('.ln-peer-jump')?.getAttribute('title')).toBe(`${goalLaneTitle} 카드로 이동`)
   })
 
   it('brings a lane only cables wire into view from the address, however late the patch list answers', async () => {

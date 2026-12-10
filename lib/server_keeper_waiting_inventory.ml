@@ -305,9 +305,11 @@ let urgency_what_suffix : Keeper_event_queue.urgency -> string = function
    Pending Tool_result_ready stimuli repeat the same way: every receipt a
    cancelled or yielded turn leaves behind is one row, so a restart that cut
    a turn after 69 host tool calls showed 69 identical rows (2026-12-10).
-   The next turn that completes reads all of them as one carrier and
-   acknowledges them together, so per-receipt rows carry no decision the
-   aggregate loses. They collapse into one row per urgency with the count,
+   The next turn that completes reads every unowned receipt as one carrier
+   and acknowledges them together; a row whose receipt is gone is retired at
+   a later turn entry without spending that turn's admission allowance. So
+   per-receipt rows carry no decision the aggregate loses. They collapse
+   into one row per urgency with the count,
    the oldest arrival, and every member's exact address, receipt id and
    channel in [detail], so the operator boundary can still cancel, transfer, or
    reprioritize any one of them. A single pending receipt renders exactly

@@ -1,0 +1,16 @@
+(* TUI read model for GraphQL [Query.runtimeConfigRaw].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [runtime_config_raw_graphql_query.ml] and
+   [runtime_config_raw_graphql_query.mli]. *)
+
+type runtime_config_raw = {
+  path : string;
+  source_revision <json name="sourceRevision"> : string;
+  source_text <json name="sourceText"> : string;
+}
+
+type query_root = {
+  runtime_config_raw <json name="runtimeConfigRaw"> : runtime_config_raw;
+}

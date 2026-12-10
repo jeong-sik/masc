@@ -13,6 +13,7 @@ val runtime_accounts_path : string
     windows. Admin only (RFC operator-quota-under-accounts §4.2). *)
 
 val runtime_config_raw_path : string
+val runtime_config_raw_read_path : string
 val runtime_config_raw_preview_path : string
 val runtime_assignment_path : string
 val runtime_routing_path : string
@@ -1215,7 +1216,8 @@ type runtime_edit_source = {
   text : string;
 }
 
-val decode_runtime_edit_source : Yojson.Safe.t -> (runtime_edit_source, string) result
+val decode_runtime_config_raw_source :
+  Yojson.Safe.t -> (runtime_edit_source, string) result
 val encode_runtime_edit : runtime_edit_source -> text:string -> Yojson.Safe.t
 
 type runtime_edit_commit = Durable | Durability_unconfirmed

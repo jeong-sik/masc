@@ -606,6 +606,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("publishedArtifactChecks", "{ publishedArtifactChecks { __typename } }")
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
+    ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
     ];
   let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "missing-goal" in
   let denied_node =
@@ -1988,6 +1989,7 @@ let test_runtime_defaults_query () =
     ; ("prompts", "{ prompts { heldBack { key } } }")
     ; ("repositoryPulls", "{ repositoryPulls { repositoriesError } }")
     ; ("publishedArtifactChecks", "{ publishedArtifactChecks { __typename } }")
+    ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
     ]
 
 (* 18. Query.taskLoop(window: $window) accepts JSON string enum variables

@@ -196,3 +196,15 @@
  (deps keeper_tool_approval_modes_graphql.atd)
  (action
   (run atdgen -j -j-std %{deps})))
+
+(rule
+ (targets runtime_config_raw_graphql_t.ml runtime_config_raw_graphql_t.mli)
+ (deps runtime_config_raw_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets runtime_config_raw_graphql_j.ml runtime_config_raw_graphql_j.mli)
+ (deps runtime_config_raw_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

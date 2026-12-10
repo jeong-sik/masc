@@ -887,7 +887,7 @@ let get_request_path = function
   | Get_runtime_metrics -> Wire_runtime.runtime_metrics_path
   | Get_runtime_resolved -> Wire_runtime.runtime_resolved_path
   | Get_runtime_accounts -> Wire_runtime.runtime_accounts_path
-  | Get_runtime_config_raw -> Wire_runtime.runtime_config_raw_path
+  | Get_runtime_config_raw -> Wire_runtime.runtime_config_raw_read_path
   | Get_setup_inventory -> Wire_runtime.setup_inventory_path
   | Get_setup_login_status { owner; login_id } ->
       Wire_runtime.setup_login_status_path owner ~login_id

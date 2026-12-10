@@ -7,6 +7,7 @@ let ( let* ) = Result.bind
 let runtime_resolved_path = "/api/v1/runtime/resolved"
 let runtime_accounts_path = "/api/v1/runtime/accounts"
 let runtime_config_raw_path = "/api/v1/runtime/config/raw"
+let runtime_config_raw_read_path = Runtime_config_raw_graphql_query.get_path
 let runtime_assignment_path = "/api/v1/runtime/config/assignment"
 let runtime_routing_path = "/api/v1/runtime/config/routing"
 let setup_inventory_path = "/api/v1/setup/inventory"
@@ -4624,42 +4625,6 @@ let parse_runtime_assignments_from_toml source_text =
     lines;
   List.rev !acc
 
-let decode_runtime_config_raw_meta json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* source_revision = required_nonblank_string body "source_revision" in
-  let source_text =
-    match optional_string_field body "source_text" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let from_toml =
-    match source_text with
-    | Some text -> parse_runtime_assignments_from_toml text
-    | None -> []
-  in
-  let assignments =
-    if from_toml <> [] then from_toml
-    else
-      match optional_object_field body "model_bindings" with
-      | Ok (Some mb) -> (
-          match optional_list_field mb "assignments" with
-          | Ok rows ->
-              List.filter_map
-                (fun row ->
-                  match
-                    optional_nonblank_string row "keeper_name",
-                    optional_nonblank_string row "runtime_id"
-                  with
-                  | Ok (Some k), Ok (Some r) -> Some (k, r)
-                  | (Ok (Some _ | None) | Error _), (Ok None | Error _)
-                  | (Ok None | Error _), Ok (Some _) ->
-                      None)
-                rows
-          | Error _ -> [])
-      | Ok None | Error _ -> []
-  in
-  Ok { source_revision; source_text; assignments }
-
 type runtime_edit_source = {
   path : string;
   revision : string;
@@ -4683,6 +4648,36 @@ let encode_runtime_edit source ~text =
     ]
 
 type runtime_edit_commit = Durable | Durability_unconfirmed
+
+let decode_runtime_config_raw_source json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Runtime_config_raw_graphql_t.query_root) =
+    try
+      Ok
+        (Runtime_config_raw_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("runtimeConfigRaw GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("runtimeConfigRaw GraphQL JSON error: " ^ msg)
+  in
+  let raw = root.Runtime_config_raw_graphql_t.runtime_config_raw in
+  let path = String.trim raw.path in
+  let revision = String.trim raw.source_revision in
+  if String.equal path "" then Error "runtimeConfigRaw.path must not be blank"
+  else if String.equal revision "" then
+    Error "runtimeConfigRaw.sourceRevision must not be blank"
+  else Ok { path; revision; text = raw.source_text }
+
+let decode_runtime_config_raw_meta json =
+  let* source = decode_runtime_config_raw_source json in
+  Ok
+    {
+      source_revision = source.revision;
+      source_text = Some source.text;
+      assignments = parse_runtime_assignments_from_toml source.text;
+    }
 
 let decode_runtime_edit_commit ~path json =
   let* source = decode_runtime_edit_source json in

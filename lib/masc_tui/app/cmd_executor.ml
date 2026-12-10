@@ -4949,7 +4949,8 @@ let execute_runtime_editor t ~epoch ~ko =
         Eio.Fiber.yield ();
         if is_current () then
           match fetch_and_decode_get_with_endpoint ~timeout_sec:Cmd.heavy_timeout_sec t endpoint
-                  ~path ~decode:Wire_runtime.decode_runtime_edit_source with
+                  ~path:Wire_runtime.runtime_config_raw_read_path
+                  ~decode:Wire_runtime.decode_runtime_config_raw_source with
           | Error failure ->
               notify (Say.make ~ko:"런타임 원문 조회 실패" ~en:"Could not load runtime configuration") (Error failure)
           | Ok source when is_current () ->

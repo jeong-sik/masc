@@ -1,18 +1,20 @@
 /**
- * The Keeper runtime picker (Keeper config tab, `runtime.assignments.runtime`).
+ * The Keeper runtime picker: the Keeper config tab's editor for a
+ * `runtime_target` field.
  *
  * The schema lists every declared lane and every enabled runtime, a few
  * hundred values in file order. The picker shows the picked value with every
  * candidate and its standing, one line per lane (a standing dot per
  * candidate), and the runtimes grouped by account behind one fold; deferred
  * and blocked runtimes fold again inside their account. Standing comes from
- * the server (runtime-resolved), read through the `runtime:resolved` cache
- * entry the Quotas and Lanes tabs also read. Until that document is read, the
- * plain list stands in and says why.
+ * the server (runtime-resolved), read through the shared `runtime:resolved`
+ * cache entry. Until that document is read, the runtime select every other
+ * `runtime_target` field uses stands in; it says when the read failed.
  */
 
 import { html } from '../../lib/html'
 import { useMemo, useState, type SyntheticEvent } from 'react'
+import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
 import { runtimePickerRows } from './keeper-runtime-picker-model'
 import {
   accountGroup,
@@ -37,27 +39,11 @@ export interface KeeperRuntimePickerProps {
   readonly onPick: (value: string) => void
 }
 
-/** The schema's list as it was before: names only. Stands in while the
- *  runtime document is loading or could not be read. */
-function PlainSelect(props: KeeperRuntimePickerProps & { readonly note: string }) {
-  return html`
-    <div className="kp-rtpick">
-      <select
-        className="kp-input"
-        aria-label=${props.fullKey}
-        value=${props.value}
-        onChange=${(e: SyntheticEvent) => props.onPick((e.currentTarget as HTMLSelectElement).value)}
-      >
-        ${props.choices.map((v) => html`<option key=${v} value=${v}>${v}</option>`)}
-      </select>
-      <span className="kp-rtpick-note" role="status">${props.note}</span>
-    </div>
-  `
-}
-
 export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
   const { observed: resolvedObs, nowUnix } = useRuntimeResolved()
   const [query, setQuery] = useState('')
+  // The value the field held when it opened. A fold that holds it opens once,
+  // then stays as the operator leaves it while they pick other values.
   const [openedWith] = useState(props.value)
 
   const resolved = resolvedObs.kind === 'value' ? resolvedObs.data : null
@@ -67,10 +53,17 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
   )
 
   if (rows === null) {
-    const note = resolvedObs.kind === 'loading'
-      ? '런타임 상태를 읽는 중이에요. 이름만 보여요.'
-      : '런타임 상태를 읽지 못했어요. 이름만 보여요.'
-    return html`<${PlainSelect} ...${props} note=${note} />`
+    return html`
+      <${RuntimeTargetSelect}
+        className="kp-input"
+        label=${props.fullKey}
+        values=${props.choices}
+        value=${props.value}
+        emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}
+        emptySelectable=${false}
+        onChange=${props.onPick}
+      />
+    `
   }
 
   const fold: FoldContext = { mode: query.trim() === '' ? 'browse' : 'search', openedWith }
@@ -89,7 +82,7 @@ export function KeeperRuntimePicker(props: KeeperRuntimePickerProps) {
       <section aria-label="레인">
         <h4 className="kp-rtpick-head">레인 ${rows.lanes.length}개</h4>
         ${rows.lanes.length === 0
-          ? html`<p className="kp-rtpick-note">찾는 이름의 레인이 없어요.</p>`
+          ? html`<p className="kp-rtpick-note">${fold.mode === 'search' ? '찾는 이름의 레인이 없어요.' : '선언된 레인이 없어요.'}</p>`
           : html`<ul className="kp-rtpick-list">${rows.lanes.map((lane) => laneRow(lane, props.value, props.onPick))}</ul>`}
       </section>
 

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperConfigTab } from './keeper-config-tab'
+import { NO_RUNTIME_ASSIGNMENT_LABEL } from '../runtime/runtime-target-select'
 import { resourceCache } from '../../core/resource-cache'
 
 const STORED = 'First rule.\nSecond rule.'
@@ -248,7 +249,7 @@ describe('KeeperConfigTab Diff preview', () => {
   })
 })
 
-describe('KeeperConfigTab runtime select', () => {
+describe('KeeperConfigTab runtime picker', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     resourceCache.clearAll()
@@ -277,10 +278,10 @@ describe('KeeperConfigTab runtime select', () => {
     last_success: null,
   })
 
-  // A select shows its first option when its value matches none. With the
-  // verified runtimes ordered first, a Keeper with no assignment would look
-  // assigned to one of them.
-  it('offers verified runtimes first without showing one as assigned to a Keeper that has none', async () => {
+  // The runtime field opens the runtime picker, not a select. A Keeper with no
+  // assignment reads as the default route with no lane or runtime picked, and
+  // a pick reaches the draft the preview and apply buttons send.
+  it('opens the runtime picker with nothing picked for a Keeper that has none, and puts a pick in the draft', async () => {
     const schema = structuredClone(CONTEXT_AND_RUNTIME_SCHEMA)
     Object.assign(schema.categories[0]!.fields[1]!, { current_value: null })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -301,12 +302,16 @@ describe('KeeperConfigTab runtime select', () => {
     }))
 
     const view = render(html`<${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
-    const select = await waitFor(() => view.getByLabelText('runtime.assignments.runtime') as HTMLSelectElement)
-    await waitFor(() => expect(select.querySelector('optgroup')).not.toBeNull())
+    const picker = await waitFor(() => view.getByRole('group', { name: 'runtime.assignments.runtime' }))
+    const pressed = () => [...picker.querySelectorAll('button[aria-pressed="true"]')].map((b) => b.getAttribute('data-choice'))
 
-    expect([...select.querySelectorAll('optgroup option')].map((option) => (option as HTMLOptionElement).value))
-      .toEqual(['runtime-b', 'runtime-a'])
-    expect(select.value).toBe('')
-    expect(select.selectedOptions[0]!.disabled).toBe(true)
+    expect(picker.querySelector('.kp-rtpick-current')?.textContent).toContain(NO_RUNTIME_ASSIGNMENT_LABEL)
+    expect(pressed()).toEqual([])
+    expect([...picker.querySelectorAll('button[data-choice]')].map((b) => b.getAttribute('data-choice')).sort())
+      .toEqual(['runtime-a', 'runtime-b'])
+
+    fireEvent.click(picker.querySelector('button[data-choice="runtime-b"]') as HTMLButtonElement)
+    expect(pressed()).toEqual(['runtime-b'])
+    expect(picker.querySelector('.kp-rtpick-current')?.textContent).toContain('고른 값 · 저장 전')
   })
 })

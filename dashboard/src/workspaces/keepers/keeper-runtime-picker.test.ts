@@ -197,14 +197,14 @@ describe('KeeperRuntimePicker', () => {
     expect(view.container.querySelector('.kp-rtpick-current')?.textContent).toContain('live.same')
   })
 
-  it('shows the plain list and says so when the runtime document cannot be read', async () => {
+  it('falls back to the runtime select and says so when the runtime document cannot be read', async () => {
     stubResolved(() => new Response('{"error":"nope"}', { status: 500, headers: { 'Content-Type': 'application/json' } }))
     const onPick = vi.fn()
     const view = render(html`
       <${KeeperRuntimePicker} fullKey="runtime.assignments.runtime" choices=${CHOICES} value="team" saved="team" onPick=${onPick} />
     `)
 
-    await view.findByText('런타임 상태를 읽지 못했어요. 이름만 보여요.')
+    await view.findByText('런타임 상태를 읽지 못해 상태 없이 보여요.')
     fireEvent.change(view.getByLabelText('runtime.assignments.runtime'), { target: { value: 'ghost' } })
     expect(onPick).toHaveBeenCalledWith('ghost')
   })

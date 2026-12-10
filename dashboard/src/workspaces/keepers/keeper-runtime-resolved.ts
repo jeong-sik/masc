@@ -1,7 +1,7 @@
 /**
  * The runtime document (GET /api/v1/runtime/resolved) for the Keeper runtime
- * picker, kept current. It is the `runtime:resolved` cache entry the Quotas
- * and Lanes tabs also read, under the topics Quotas reads it under.
+ * picker, kept current. It is the shared `runtime:resolved` cache entry,
+ * read with the key, freshness and topics `runtime/types.ts` gives every reader.
  */
 
 import { useEffect, useMemo, useState } from 'react'
@@ -13,20 +13,21 @@ import {
 } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { restClockDelayMs, someRestIsOver } from '../runtime/quota-rest-groups'
-import { loadRuntimeResolved, type RuntimeResolvedPayload } from '../runtime/types'
+import {
+  loadRuntimeResolved,
+  RUNTIME_RESOLVED_KEY,
+  RUNTIME_RESOLVED_TOPICS,
+  RUNTIME_RESOLVED_TTL_MS,
+  type RuntimeResolvedPayload,
+} from '../runtime/types'
 
-const RESOLVED_KEY = 'runtime:resolved'
-const RESOLVED_TTL_MS = 15_000
-// The topics the Quotas tab reads the entry under. A server frame on one of
-// them only marks the cache entry stale; the picker reads again itself.
-const RESOLVED_TOPICS = ['runtime', 'runtime_resolved', 'provider_standing', 'quota', 'config'] as const
 // Frames come in bursts; one read after the burst settles, as the Quotas tab waits.
 const FRAME_SETTLE_MS = 450
 
 function readResolved(reason: 'mount' | 'sse' | 'manual') {
-  return resourceCache.fetch<RuntimeResolvedPayload>(RESOLVED_KEY, loadRuntimeResolved, {
-    ttlMs: RESOLVED_TTL_MS,
-    topics: RESOLVED_TOPICS,
+  return resourceCache.fetch<RuntimeResolvedPayload>(RUNTIME_RESOLVED_KEY, loadRuntimeResolved, {
+    ttlMs: RUNTIME_RESOLVED_TTL_MS,
+    topics: RUNTIME_RESOLVED_TOPICS,
     reason,
   })
 }
@@ -38,7 +39,7 @@ export interface RuntimeResolvedReading {
 }
 
 export function useRuntimeResolved(): RuntimeResolvedReading {
-  const resolvedObs = resourceCache.observeKeepingLastValue<RuntimeResolvedPayload>(RESOLVED_KEY).value
+  const resolvedObs = resourceCache.observeKeepingLastValue<RuntimeResolvedPayload>(RUNTIME_RESOLVED_KEY).value
   const [nowMs, setNowMs] = useState(() => Date.now())
 
   useEffect(() => {
@@ -54,7 +55,7 @@ export function useRuntimeResolved(): RuntimeResolvedReading {
   // The cache only marks the entry stale when the server says a standing
   // moved; each reader reads again itself, as the Quotas tab does.
   useEffect(() => {
-    const watched = new Set<string>(RESOLVED_TOPICS)
+    const watched = new Set<string>(RUNTIME_RESOLVED_TOPICS)
     let timer: ReturnType<typeof setTimeout> | null = null
     const readAfterBurst = () => {
       if (timer !== null) clearTimeout(timer)

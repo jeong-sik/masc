@@ -6,6 +6,7 @@
 
 import { html } from '../../lib/html'
 import { standingBadge, standingSentence, standingShortLabel, standingStateLabel } from '../runtime/standing-view'
+import { NO_RUNTIME_ASSIGNMENT_LABEL } from '../runtime/runtime-target-select'
 import type { RuntimeStanding } from '../runtime/types'
 import {
   laneOpenings,
@@ -199,7 +200,7 @@ export function pickedBlock(rows: RuntimePickerRows, saved: string, value: strin
       return html`
         <div className="kp-rtpick-current">
           ${pickedLabel(value, saved)}
-          <span className="kp-rtpick-note">배정 없음 — 기본 런타임을 써요</span>
+          <span className="kp-rtpick-note">${NO_RUNTIME_ASSIGNMENT_LABEL}</span>
         </div>
       `
     case 'lane':

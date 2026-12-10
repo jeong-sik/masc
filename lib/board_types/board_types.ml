@@ -213,7 +213,7 @@ type post_origin = {
   turn_ref: Ids.Turn_ref.t option;
   source: string option;
   fusion_run_id: string option;
-  fusion_producer: string option;
+  fusion_producer: Agent_id.t option;
 }
 
 (* Constructor for a keeper-authored post's origin. A keeper post
@@ -302,9 +302,39 @@ type reaction_target_type =
   | Reaction_post
   | Reaction_comment
 
+type reaction_target =
+  | Reaction_post_target of Post_id.t
+  | Reaction_comment_target of Comment_id.t
+
+let reaction_target_type_of_target = function
+  | Reaction_post_target _ -> Reaction_post
+  | Reaction_comment_target _ -> Reaction_comment
+
+let reaction_target_id_to_string = function
+  | Reaction_post_target id -> Post_id.to_string id
+  | Reaction_comment_target id -> Comment_id.to_string id
+
+let reaction_target_equal a b =
+  match a, b with
+  | Reaction_post_target x, Reaction_post_target y ->
+    String.equal (Post_id.to_string x) (Post_id.to_string y)
+  | Reaction_comment_target x, Reaction_comment_target y ->
+    String.equal (Comment_id.to_string x) (Comment_id.to_string y)
+  | ( Reaction_post_target _, Reaction_comment_target _
+    | Reaction_comment_target _, Reaction_post_target _ ) ->
+    false
+
+let reaction_target_of_string target_type target_id =
+  match target_type with
+  | Reaction_post ->
+    Result.map (fun id -> Reaction_post_target id) (Post_id.of_string target_id)
+  | Reaction_comment ->
+    Result.map
+      (fun id -> Reaction_comment_target id)
+      (Comment_id.of_string target_id)
+
 type reaction = {
-  target_type: reaction_target_type;
-  target_id: string;
+  target: reaction_target;
   user_id: Agent_id.t;
   emoji: string;
   created_at: float;
@@ -314,14 +344,13 @@ type reaction_summary = {
   emoji: string;
   count: int;
   reacted: bool;
-  recent_user_ids: string list;
+  recent_user_ids: Agent_id.t list;
 }
 
 type reaction_toggle_result = {
   post_id : Post_id.t;
-  target_type: reaction_target_type;
-  target_id: string;
-  user_id: string;
+  target: reaction_target;
+  user_id: Agent_id.t;
   emoji: string;
   reacted: bool;
   summary: reaction_summary list;

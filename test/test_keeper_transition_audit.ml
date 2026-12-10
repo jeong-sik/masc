@@ -99,7 +99,7 @@ let transition ?(prev_phase = KSM.Running) ?(new_phase = KSM.Paused)
     selected_event;
     prev_phase;
     new_phase;
-    transition_outcome = "applied";
+    transition_outcome = Transition_applied;
     wall_clock_at_decision = 1_712_000_000.5;
   }
 
@@ -368,7 +368,7 @@ let test_turn_fsm_emit_transition_appends_wal_row () =
                check string "new_state" "completing"
                  transition.turn_fsm_new_state;
                check string "action" "StreamComplete"
-                 transition.turn_fsm_action;
+                 (Audit.fsm_action_to_string transition.turn_fsm_action);
                check (option bool) "stop before" (Some false)
                  transition.turn_fsm_stop_signaled_before;
                check (option bool) "stop after" (Some false)
@@ -381,7 +381,7 @@ let test_turn_fsm_transition_decoder_is_exact () =
     { turn_fsm_turn_id = 7
     ; turn_fsm_prev_state = "streaming"
     ; turn_fsm_new_state = "completing"
-    ; turn_fsm_action = "StreamComplete"
+    ; turn_fsm_action = Fsm_action Turn_fsm.StreamComplete
     ; turn_fsm_stop_signaled_before = None
     ; turn_fsm_stop_signaled_after = Some false
     ; turn_fsm_wall_clock_at = 123.5
@@ -811,7 +811,7 @@ let test_turn_fsm_sink_failure_is_observed () =
             { turn_fsm_turn_id = 1
             ; turn_fsm_prev_state = "Streaming"
             ; turn_fsm_new_state = "Completing"
-            ; turn_fsm_action = "StreamComplete"
+            ; turn_fsm_action = Fsm_action Turn_fsm.StreamComplete
             ; turn_fsm_stop_signaled_before = None
             ; turn_fsm_stop_signaled_after = None
             ; turn_fsm_wall_clock_at = 1.0

@@ -149,8 +149,8 @@ let load_reactions_under_persistence store =
     let t0 = Time_compat.now () in
     let outcome = Source.read store in
     let add_rows rows = List.iter (fun (reaction : reaction) ->
-      let key = reaction_key ~target_type:reaction.target_type
-        ~target_id:reaction.target_id ~user_id:(Agent_id.to_string reaction.user_id)
+      let key = reaction_key ~target:reaction.target
+        ~user_id:(Agent_id.to_string reaction.user_id)
         ~emoji:reaction.emoji in
       Hashtbl.replace store.reactions key reaction) rows in
     let outcome =

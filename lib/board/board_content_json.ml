@@ -40,7 +40,7 @@ let audience_to_yojson = function
 let post_origin_to_yojson (o : post_origin) : Yojson.Safe.t =
   let fields =
     match o.fusion_producer with
-    | Some producer -> [ "fusion_producer", `String producer ]
+    | Some producer -> [ "fusion_producer", `String (Agent_id.to_string producer) ]
     | None -> []
   in
   let fields =
@@ -312,12 +312,13 @@ let post_origin_of_yojson (json : Yojson.Safe.t) : post_origin decoded =
              && Option.is_none fusion_run_id
           then quiet None
           else (match fusion_run_id, fusion_producer with
-            | None, None -> quiet (Some { turn_ref; source; fusion_run_id; fusion_producer })
+            | None, None ->
+                quiet (Some { turn_ref; source; fusion_run_id; fusion_producer = None })
             | Some _, Some producer ->
               let parsed = agent_id producer in
               { value = Option.map (fun producer_id ->
                   { turn_ref; source; fusion_run_id
-                  ; fusion_producer = Some (Agent_id.to_string producer_id) }) parsed.value
+                  ; fusion_producer = Some producer_id }) parsed.value
               ; diagnostics = parsed.diagnostics
               }
             | Some _, None | None, Some _ -> quiet None)

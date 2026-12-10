@@ -275,16 +275,12 @@ val reaction_summary_to_yojson : reaction_summary -> Yojson.Safe.t
 val reaction_toggle_result_to_yojson : reaction_toggle_result -> Yojson.Safe.t
 val reaction_target_type_to_string : reaction_target_type -> string
 val reaction_target_type_of_string_opt : string -> reaction_target_type option
+val reaction_target_type_of_string_exact : string -> reaction_target_type option
 val compare_reaction_target_type : reaction_target_type -> reaction_target_type -> int
 val valid_reaction_target_type_strings : string list
 val board_reaction_emojis : string list
 
-val reaction_key
-  :  target_type:reaction_target_type
-  -> target_id:string
-  -> user_id:string
-  -> emoji:string
-  -> string
+val reaction_key : target:reaction_target -> user_id:string -> emoji:string -> string
 
 (** {1 Post operations} *)
 
@@ -555,7 +551,7 @@ val list_reactions_batch
   -> targets:(reaction_target_type * string) list
   -> ?user_id:string
   -> unit
-  -> (((reaction_target_type * string) * reaction_summary list) list, board_error) Result.t
+  -> ((reaction_target * reaction_summary list) list, board_error) Result.t
 
 val toggle_reaction
   :  store

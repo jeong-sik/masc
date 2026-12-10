@@ -120,7 +120,7 @@ let vote store ~reader ~voter ~post_id ~direction : (int, board_error) Result.t 
       let staged =
         with_lock store (fun () ->
           let* admission = Board_target_admission.capture store ~reader
-              ~target_type:Reaction_post ~target_id:post_id in
+              ~target:(Reaction_post_target pid) in
           match Hashtbl.find_opt store.posts post_key with
           | None -> Error (Post_not_found post_id)
           | Some _post ->
@@ -209,7 +209,7 @@ let vote_comment store ~reader ~voter ~comment_id ~direction : (int, board_error
       let staged =
         with_lock store (fun () ->
           let* admission = Board_target_admission.capture store ~reader
-              ~target_type:Reaction_comment ~target_id:comment_id in
+              ~target:(Reaction_comment_target cid) in
           match Hashtbl.find_opt store.comments comment_key with
           | None -> Error (Comment_not_found comment_id)
           | Some _cmt ->

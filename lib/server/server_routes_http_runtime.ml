@@ -1098,7 +1098,7 @@ let publish_fleet_stream_reading (snapshot : Health_observation.snapshot) =
     match Fleet_stream_health_section.fleet_of_health_fields snapshot.fields with
     | Ok fleet ->
         Fleet_stream_hub.observe hub ~measured_at:snapshot.computed_at fleet
-    | Error (Fleet_stream_health_section.Not_measured _) -> ()
+    | Error Fleet_stream_health_section.Not_measured -> ()
     | Error (Fleet_stream_health_section.Scan_failed reason) ->
         Fleet_stream_hub.note_degraded hub ~since:snapshot.computed_at reason
     | Error (Fleet_stream_health_section.Unreadable detail) ->

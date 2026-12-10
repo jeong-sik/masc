@@ -283,7 +283,7 @@ let dump_fsm_transitions ~base_path ~keeper ~turn_id =
             ts
             transition.turn_fsm_prev_state
             transition.turn_fsm_new_state
-            transition.turn_fsm_action
+            (Keeper_transition_audit_types.fsm_action_to_string transition.turn_fsm_action)
             stop_fields)
         matches;
     (* An operator scanning for "did this turn reach done?" gets the typed

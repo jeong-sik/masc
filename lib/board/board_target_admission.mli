@@ -10,7 +10,7 @@ type t = private {
     link as well as the post snapshot. Existing orphan rows remain loadable. *)
 
 val capture : store -> reader:Board_access.reader ->
-  target_type:reaction_target_type -> target_id:string -> (t, board_error) result
+  target:reaction_target -> (t, board_error) result
 (** Caller holds persistence then state. Decode complete snapshots, check the
     actual reader, and refuse stale authority/routing fields in the model.
     Closed threads and sub-board posting policy impose no new restriction. *)

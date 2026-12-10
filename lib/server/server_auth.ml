@@ -65,12 +65,16 @@ let mcp_stream_kind request =
   | Some "observer" -> Ok `Observer
   | Some _ -> Error ()
 
+let mcp_path = "/mcp"
+
+let presence_events_path = "/events/presence"
+
 let observer_sse_query_credential_from_request request =
   let path = Http_server_eio.Request.path request in
   match request.Httpun.Request.meth with
   | `GET
-    when (String.equal path "/mcp" && mcp_stream_kind request = Ok `Observer)
-         || String.equal path "/events/presence" ->
+    when (String.equal path mcp_path && mcp_stream_kind request = Ok `Observer)
+         || String.equal path presence_events_path ->
       (match query_param request "token" with
        | None -> Absent_credential
        | Some raw ->

@@ -41,7 +41,14 @@ let with_eio f () =
 ;;
 
 let make_origin ?turn_ref ?source ?fusion_run_id ?fusion_producer () : Board.post_origin =
-  { turn_ref; source; fusion_run_id; fusion_producer }
+  { turn_ref
+  ; source
+  ; fusion_run_id
+  ; fusion_producer =
+      Option.map
+        (fun producer -> Result.get_ok (Board.Agent_id.of_string producer))
+        fusion_producer
+  }
 ;;
 
 let create store ~origin ~content =
@@ -305,7 +312,9 @@ let check_origin_producer_codec canonical =
      Alcotest.(check string) "transferred author remains independent of origin"
        "transferred-owner" (Board.Agent_id.to_string post.author);
      Alcotest.(check (option string)) "producer is canonicalized on decode"
-       (Some "origin-test") (Option.bind post.origin (fun o -> o.Board.fusion_producer))
+       (Some "origin-test")
+         (Option.bind post.origin (fun o ->
+              Option.map Board.Agent_id.to_string o.Board.fusion_producer))
    | None -> Alcotest.fail "valid canonical producer with transferred author was rejected");
   let rejected = replace_key canonical "origin" (origin (`String "bad/producer")) in
   List.iter (fun row ->
@@ -505,8 +514,7 @@ let test_current_reaction_schema_is_exact () =
     | Error error -> Alcotest.fail (Board.show_board_error error)
   in
   let reaction : Board.reaction =
-    { target_type = Board.Reaction_post
-    ; target_id = Board.Post_id.to_string post.id
+    { target = Board.Reaction_post_target post.id
     ; user_id
     ; emoji = "👍"
     ; created_at = Time_compat.now ()

@@ -136,7 +136,10 @@ let publish ~refresh (config : Workspace.config) (request : Publish.request) =
                { reference = preview.profile.reference
                ; snapshot_revision =
                    Skill_catalog_snapshot.snapshot_revision_to_string snapshot_revision
-               ; kind = Keeper_skill_observability.kind_label preview.profile.surface
+               ; kind =
+                   (match preview.profile.surface with
+                    | Keeper_skill_observability.Instruction_skill ->
+                        Publish.Instruction_skill_kind)
                ; diagnostics = preview.diagnostics
                } )
          | Created_but_shadowed { preview; snapshot_revision; winner } ->
@@ -151,7 +154,10 @@ let publish ~refresh (config : Workspace.config) (request : Publish.request) =
                ; snapshot_revision =
                    Skill_catalog_snapshot.snapshot_revision_to_string snapshot_revision
                ; winner
-               ; kind = Keeper_skill_observability.kind_label preview.profile.surface
+               ; kind =
+                   (match preview.profile.surface with
+                    | Keeper_skill_observability.Instruction_skill ->
+                        Publish.Instruction_skill_kind)
                ; diagnostics = preview.diagnostics
                } )
          | Created_but_unpublished { preview; reason } ->
@@ -161,7 +167,10 @@ let publish ~refresh (config : Workspace.config) (request : Publish.request) =
            , Publish.Created_but_unpublished
                { reference = preview.profile.reference
                ; reason
-               ; kind = Keeper_skill_observability.kind_label preview.profile.surface
+               ; kind =
+                   (match preview.profile.surface with
+                    | Keeper_skill_observability.Instruction_skill ->
+                        Publish.Instruction_skill_kind)
                ; diagnostics = preview.diagnostics
                } )
        in

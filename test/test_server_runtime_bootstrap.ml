@@ -1094,10 +1094,13 @@ let test_config_bootstrap_mode_parses_env () =
   check "auto" None;
   check "auto" (Some "");
   check "auto" (Some "auto");
+  check "auto" (Some "AUTO");
   check "empty" (Some "empty");
   check "empty" (Some "EMPTY");
   check "skip" (Some "skip");
-  check "skip" (Some "SKIP")
+  check "skip" (Some "SKIP");
+  (* A misspelled mode seeds nothing. *)
+  check "skip" (Some "emptyy")
 
 let test_bootstrap_empty_mode_creates_scaffold_without_files () =
   with_temp_dir "startup-empty-mode" (fun dir ->
@@ -4480,8 +4483,8 @@ let test_full_health_cold_refresh_timeout_is_timeout_not_error () =
   | Error (Fleet_stream_health_section.Scan_failed Fleet_stream.Scan_timed_out) -> ()
   | Error (Fleet_stream_health_section.Scan_failed Fleet_stream.Scan_failed) ->
     Alcotest.fail "a timed-out cold refresh read as a failed scan"
-  | Error (Fleet_stream_health_section.Not_measured { status }) ->
-    Alcotest.fail ("a timed-out cold refresh read as not measured: " ^ status)
+  | Error Fleet_stream_health_section.Not_measured ->
+    Alcotest.fail "a timed-out cold refresh read as not measured"
   | Error (Fleet_stream_health_section.Unreadable detail) -> Alcotest.fail detail
 
 (* After a refresh that timed out, the fleet section is still the last good
@@ -4528,8 +4531,7 @@ let test_a_rebuilding_snapshot_has_no_fleet_reading () =
   let request = Httpun.Request.create `GET "/health?full=1" in
   let body = Server_routes_http_runtime.make_health_response_json request in
   match Fleet_stream_health_section.fleet_of_health_fields (Yojson.Safe.Util.to_assoc body) with
-  | Error (Fleet_stream_health_section.Not_measured { status }) ->
-    Alcotest.(check string) "the placeholder's word" "warming" status
+  | Error Fleet_stream_health_section.Not_measured -> ()
   | Ok _ -> Alcotest.fail "a snapshot being rebuilt read as a fleet reading"
   | Error (Fleet_stream_health_section.Scan_failed _) ->
     Alcotest.fail "a snapshot being rebuilt read as a failed scan"

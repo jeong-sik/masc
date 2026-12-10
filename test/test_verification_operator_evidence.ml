@@ -33,7 +33,8 @@ let sha256_of data = Agent_core_sha256.(digest_string data |> to_hex)
 let filed_binary ~base_path ~request_id ~index ~format data =
   let body = Store.persist_binary_body ~base_path ~request_id ~index data in
   Store.Evidence_artifact_binary
-    { reference = Printf.sprintf "artifact:shot-%d.%s" index format
+    { reference = Printf.sprintf "artifact:shot-%d.%s" index
+      (Store.binary_format_to_string format)
     ; bytes = String.length data
     ; sha256 = sha256_of data
     ; format
@@ -64,7 +65,7 @@ let previews_of ~base_path items =
 let test_an_image_under_the_ceiling_is_inline () =
   with_base_path (fun base_path ->
     let data = png_of_length 1000 in
-    let item = filed_binary ~base_path ~request_id:"vr-a" ~index:0 ~format:"png" data in
+    let item = filed_binary ~base_path ~request_id:"vr-a" ~index:0 ~format:(Option.get (Store.binary_format_of_string "png")) data in
     Alcotest.(check (list preview_testable))
       "inline with the bytes themselves"
       [ Operator.Inline { body_base64 = Base64.encode_string data } ]
@@ -75,8 +76,8 @@ let test_the_ceiling_is_inclusive_and_one_more_byte_is_withheld () =
     let at = png_of_length ceiling in
     let over = png_of_length (ceiling + 1) in
     let items =
-      [ filed_binary ~base_path ~request_id:"vr-b" ~index:0 ~format:"png" at
-      ; filed_binary ~base_path ~request_id:"vr-b" ~index:1 ~format:"png" over
+      [ filed_binary ~base_path ~request_id:"vr-b" ~index:0 ~format:(Option.get (Store.binary_format_of_string "png")) at
+      ; filed_binary ~base_path ~request_id:"vr-b" ~index:1 ~format:(Option.get (Store.binary_format_of_string "png")) over
       ]
     in
     Alcotest.(check (list preview_testable))
@@ -92,12 +93,12 @@ let test_a_missing_or_unfiled_body_is_named () =
     let unfiled =
       Store.Evidence_artifact_binary
         { reference = "artifact:a.png"; bytes = 100; sha256 = sha256_of data
-        ; format = "png"; body = None }
+        ; format = Option.get (Store.binary_format_of_string "png"); body = None }
     in
     let vanished =
       Store.Evidence_artifact_binary
         { reference = "artifact:b.png"; bytes = 100; sha256 = sha256_of data
-        ; format = "png"; body = Some "evidence/vr-c/9.bin" }
+        ; format = Option.get (Store.binary_format_of_string "png"); body = Some "evidence/vr-c/9.bin" }
     in
     Alcotest.(check (list preview_testable))
       "each missing body has its own cause"
@@ -120,7 +121,7 @@ let test_a_body_path_outside_the_evidence_directory_is_not_read () =
     let with_body body =
       Store.Evidence_artifact_binary
         { reference = "artifact:p.png"; bytes = 100; sha256 = sha256_of data
-        ; format = "png"; body = Some body }
+        ; format = Option.get (Store.binary_format_of_string "png"); body = Some body }
     in
     let refused =
       [ "evidence/../secret.bin"; "evidence/vr-e/../../secret.bin"; outside
@@ -137,11 +138,11 @@ let test_formats_that_never_show_are_not_read () =
        before any read, so it is [Not_image_format] and not a missing body. *)
     let pdf =
       Store.Evidence_artifact_binary
-        { reference = "artifact:r.pdf"; bytes = 5; sha256 = "x"; format = "pdf"; body = None }
+        { reference = "artifact:r.pdf"; bytes = 5; sha256 = "x"; format = Option.get (Store.binary_format_of_string "pdf"); body = None }
     in
     let bare =
       Store.Evidence_artifact_binary
-        { reference = "artifact:r"; bytes = 5; sha256 = "x"; format = "unknown"; body = None }
+        { reference = "artifact:r"; bytes = 5; sha256 = "x"; format = Store.binary_format_of_word "unknown"; body = None }
     in
     Alcotest.(check (list preview_testable))
       "only the four image formats are candidates"
@@ -154,7 +155,7 @@ let test_the_response_budget_is_spent_in_item_order_and_counts_exact_bytes () =
   with_base_path (fun base_path ->
     let images = budget / ceiling in
     let full index =
-      filed_binary ~base_path ~request_id:"vr-d" ~index ~format:"png" (png_of_length ceiling)
+      filed_binary ~base_path ~request_id:"vr-d" ~index ~format:(Option.get (Store.binary_format_of_string "png")) (png_of_length ceiling)
     in
     let items = List.init (images + 1) full in
     let verdicts = previews_of ~base_path items in
@@ -171,10 +172,10 @@ let test_a_withheld_image_does_not_spend_the_budget () =
   with_base_path (fun base_path ->
     let images = budget / ceiling in
     let full index =
-      filed_binary ~base_path ~request_id:"vr-e" ~index ~format:"png" (png_of_length ceiling)
+      filed_binary ~base_path ~request_id:"vr-e" ~index ~format:(Option.get (Store.binary_format_of_string "png")) (png_of_length ceiling)
     in
     let too_big =
-      filed_binary ~base_path ~request_id:"vr-e" ~index:100 ~format:"png"
+      filed_binary ~base_path ~request_id:"vr-e" ~index:100 ~format:(Option.get (Store.binary_format_of_string "png"))
         (png_of_length (ceiling + 1))
     in
     let items = (too_big :: List.init images full) in
@@ -186,7 +187,7 @@ let test_a_withheld_image_does_not_spend_the_budget () =
 let test_other_kinds_have_no_preview_and_json_is_the_persisted_json () =
   with_base_path (fun base_path ->
     let binary =
-      filed_binary ~base_path ~request_id:"vr-f" ~index:0 ~format:"png" (png_of_length 64)
+      filed_binary ~base_path ~request_id:"vr-f" ~index:0 ~format:(Option.get (Store.binary_format_of_string "png")) (png_of_length 64)
     in
     let others =
       [ Store.Evidence_note "tests green"
@@ -244,7 +245,7 @@ let test_changed_bytes_are_withheld_and_the_tui_retains_the_identity_mismatch ()
   with_base_path (fun base_path ->
     let original = png_of_length 100 in
     let replacement = png_signature ^ String.make (100 - String.length png_signature) 'q' in
-    let item = filed_binary ~base_path ~request_id:"vr-changed" ~index:0 ~format:"png" original in
+    let item = filed_binary ~base_path ~request_id:"vr-changed" ~index:0 ~format:(Option.get (Store.binary_format_of_string "png")) original in
     let path = Filename.concat (Common.masc_dir_from_base_path ~base_path) "evidence/vr-changed/0.bin" in
     Fs_compat.save_file path replacement;
     let mismatch : Store.binary_body_identity_mismatch =
@@ -274,10 +275,10 @@ let test_the_tui_decodes_what_the_server_writes () =
   with_base_path (fun base_path ->
     let data = png_of_length 300 in
     let items =
-      [ filed_binary ~base_path ~request_id:"vr-h" ~index:0 ~format:"png" data
-      ; filed_binary ~base_path ~request_id:"vr-h" ~index:1 ~format:"png" (png_of_length (ceiling + 1))
+      [ filed_binary ~base_path ~request_id:"vr-h" ~index:0 ~format:(Option.get (Store.binary_format_of_string "png")) data
+      ; filed_binary ~base_path ~request_id:"vr-h" ~index:1 ~format:(Option.get (Store.binary_format_of_string "png")) (png_of_length (ceiling + 1))
       ; Store.Evidence_artifact_binary
-          { reference = "artifact:r.pdf"; bytes = 5; sha256 = "x"; format = "pdf"; body = None }
+          { reference = "artifact:r.pdf"; bytes = 5; sha256 = "x"; format = Option.get (Store.binary_format_of_string "pdf"); body = None }
       ]
     in
     let request : Store.request_header =
@@ -306,7 +307,7 @@ let access items = Store.Evidence_available {
 let test_download_preserves_original_bytes () =
   with_base_path (fun base_path ->
     let pdf = "%PDF-1.7\n\000original binary\255" in
-    let binary = filed_binary ~base_path ~request_id:"vr-download" ~index:1 ~format:"pdf" pdf in
+    let binary = filed_binary ~base_path ~request_id:"vr-download" ~index:1 ~format:(Option.get (Store.binary_format_of_string "pdf")) pdf in
     let text = "한글\r\nsecond line\r\n" in
     let items = [Store.Evidence_artifact {reference="artifact:report.txt";
       content=text;bytes=String.length text};binary] in
@@ -458,9 +459,9 @@ let test_actual_download_route_and_local_export () =
           Server_auth.publish_server_state state;
           let router=Server_routes_http_routes_verification.add_routes (Masc.Http_server_eio.Router.create ()) in
           let pdf="%PDF-1.7\n" ^ String.make ceiling 'p' in
-          let binary=filed_binary ~base_path:base ~request_id:"vr-http-body" ~index:0 ~format:"pdf" pdf in
+          let binary=filed_binary ~base_path:base ~request_id:"vr-http-body" ~index:0 ~format:(Option.get (Store.binary_format_of_string "pdf")) pdf in
           let png=png_of_length (ceiling+1) in
-          let image=filed_binary ~base_path:base ~request_id:"vr-http-body" ~index:1 ~format:"png" png in
+          let image=filed_binary ~base_path:base ~request_id:"vr-http-body" ~index:1 ~format:(Option.get (Store.binary_format_of_string "png")) png in
           let output=`Assoc ["task_title",`String "download selected evidence";"required_artifacts",`List [];
             "submitted_evidence",`List (List.map Store.submitted_evidence_item_to_yojson [binary;image])] in
           let request=match Verification.create_request ~base_path:base ~task_id:"task-http-download" ~worker:"producer" ~output ~criteria:[] () with

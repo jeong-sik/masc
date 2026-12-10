@@ -5,7 +5,7 @@ module H = Server_mcp_transport_http_headers
 module P = Mcp_transport_protocol
 module R = Login_routes
 
-let path = "/mcp"
+let path = Server_auth.mcp_path
 
 (* What "method not found" calls this endpoint. *)
 let endpoint = "person"

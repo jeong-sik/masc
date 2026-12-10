@@ -1,9 +1,19 @@
 (** Runtime-lens gap rendering and swimlane helpers. *)
 
+type lane =
+  | Lane_keeper
+  | Lane_masc_policy_runtime
+  | Lane_agent_core_agent
+  | Lane_memory_context
+  | Lane_tool_runtime
+
+val lane_to_string : lane -> string
+(** The wire spelling of a lane; the only encoding site. *)
+
 type runtime_lens_gap =
   { code : string
   ; severity : string
-  ; lane : string
+  ; lane : lane
   ; detail : string option
   }
 
@@ -18,7 +28,7 @@ val runtime_lens_swimlane_json :
   Server_dashboard_http_keeper_runtime_manifest_scan.runtime_manifest_scan ->
   runtime_lens_gap list ->
   checkpoint_owner:Runtime_execution.checkpoint_owner option ->
-  lane:string ->
+  lane:lane ->
   label:string ->
   events:Keeper_runtime_manifest.event_kind list ->
   terminal_status:string ->
@@ -34,13 +44,13 @@ val runtime_lens_memory_terminal_status :
   Server_dashboard_http_keeper_runtime_manifest_scan.runtime_manifest_scan -> string
 
 type lane_policy =
-  { lane : string
+  { lane : lane
   ; mandatory_events : Keeper_runtime_manifest.event_kind list
   ; terminal_events : Keeper_runtime_manifest.event_kind list
   }
 
 val lane_policies : lane_policy list
-val event_lane : Keeper_runtime_manifest.event_kind -> string
+val event_lane : Keeper_runtime_manifest.event_kind -> lane
 
 (** [owed_events ~checkpoint_owner events] keeps the events this turn owes.
     [Checkpoint_saved] is owed only when [checkpoint_owner] is
@@ -82,7 +92,8 @@ val finished_turns_checkpoint_owner :
       terminal event does.
     - ["incomplete"] — neither holds.
 
-    A lane with no policy has nothing to check and reads ["complete"]. A lane
+    A lane with no policy has nothing to check and reads ["not_applicable"]:
+    judging it complete would report a proof nobody made. A lane
     that owes no terminal event is never asked for one, so it reads
     ["complete"] as soon as its owed mandatory events are present.
 
@@ -92,7 +103,7 @@ val finished_turns_checkpoint_owner :
 val runtime_lens_swimlane_completeness :
   checkpoint_owner:Runtime_execution.checkpoint_owner option ->
   Server_dashboard_http_keeper_runtime_manifest_scan.runtime_manifest_scan ->
-  string ->
+  lane ->
   string
 (** The AGENT_CORE lane includes history projection observations without
     treating them as context injection or checkpoint completion. *)

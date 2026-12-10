@@ -216,7 +216,7 @@ let clock_edge_json ~idx (row : manifest_row) =
         `String
           (match clock_string_non_empty row "lane" with
            | Some value -> value
-           | None -> event_lane event) );
+           | None -> lane_to_string (event_lane event)) );
       ("event", `String (Keeper_runtime_manifest.event_kind_to_string event));
       ("status", `String row.Keeper_runtime_manifest.status);
       ( "observed_at",

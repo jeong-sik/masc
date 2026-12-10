@@ -1101,14 +1101,15 @@ let emit_reaction_board_signal store (toggled : Board.reaction_toggle_result) =
         { signal =
             { kind =
                 Board_reaction_changed
-                  { target_type = toggled.target_type
-                  ; target_id = toggled.target_id
-                  ; user_id = toggled.user_id
+                  { target_type =
+                      Board.reaction_target_type_of_target toggled.target
+                  ; target_id = Board.reaction_target_id_to_string toggled.target
+                  ; user_id = Board.Agent_id.to_string toggled.user_id
                   ; emoji = toggled.emoji
                   ; reacted = toggled.reacted
                   }
             ; post_id = Board.Post_id.to_string post.id
-            ; author = toggled.user_id
+            ; author = Board.Agent_id.to_string toggled.user_id
             ; title = post.title
             ; content = post.body
             ; hearth = post.hearth
@@ -1119,8 +1120,10 @@ let emit_reaction_board_signal store (toggled : Board.reaction_toggle_result) =
   | Error e ->
       Log.BoardLog.warn
         "board reaction signal skipped: target=%s:%s user=%s emoji=%s: %s"
-        (Board.reaction_target_type_to_string toggled.target_type)
-        toggled.target_id toggled.user_id toggled.emoji
+        (Board.reaction_target_type_to_string
+           (Board.reaction_target_type_of_target toggled.target))
+        (Board.reaction_target_id_to_string toggled.target)
+        (Board.Agent_id.to_string toggled.user_id) toggled.emoji
         (Board_types.show_board_error e)
 
 type reaction_write =
@@ -1151,9 +1154,10 @@ let toggle_reaction ~reader ~target_type ~target_id ~user_id ~emoji =
        emit_board_sse_event ~visibility
          (Reaction_changed
             {
-              target_type = toggled.target_type;
-              target_id = toggled.target_id;
-              user_id = toggled.user_id;
+              target_type =
+                Board.reaction_target_type_of_target toggled.target;
+              target_id = Board.reaction_target_id_to_string toggled.target;
+              user_id = Board.Agent_id.to_string toggled.user_id;
               emoji = toggled.emoji;
               reacted = toggled.reacted;
             })
@@ -1223,9 +1227,25 @@ let list_reactions_batch ~reader ~targets ?user_id () =
                   | Some _ | None -> None)))
           parsed_targets
       in
+      let typed_targets =
+        List.filter_map
+          (fun (target_type, target_id) ->
+             match Board.reaction_target_of_string target_type target_id with
+             | Ok target -> Some target
+             | Error _ -> None)
+          visible_targets
+      in
+      let rows =
+        Board_reactions.reaction_summaries_batch_unlocked
+          store ~targets:typed_targets ?user_id ()
+      in
       Ok
-        (Board_reactions.reaction_summaries_batch_unlocked
-           store ~targets:visible_targets ?user_id ())))
+        (List.map
+           (fun (target, summaries) ->
+              ( ( Board.reaction_target_type_of_target target
+                , Board.reaction_target_id_to_string target )
+              , summaries ))
+           rows)))
 
 let post_visible_in_store ~reader store post_id =
   match Hashtbl.find_opt store.Board.posts post_id with

@@ -10121,7 +10121,12 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
       let fields =
         List.map
           (fun (f : Model.modal_form_field) ->
-            if String.equal f.key "verdict" then { f with value = verdict }
+            if String.equal f.key "verdict"
+            then
+              {
+                f with
+                value = Wire_work.harness_verdict_decision_to_string verdict;
+              }
             else f)
           modal0.fields
       in

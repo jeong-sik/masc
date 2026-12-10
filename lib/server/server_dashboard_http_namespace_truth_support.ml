@@ -108,9 +108,15 @@ let execution_summary_json execution_json =
       ( "continuity_alerts",
         `Int
           (count_where execution_continuity (fun row ->
-               match json_string_field_opt "tone" row with
-               | Some "warn" | Some "bad" -> true
-               | _ -> false)) );
+               match
+                 Option.bind
+                   (json_string_field_opt "tone" row)
+                   Dashboard_utils.tone_of_string
+               with
+               | Some Dashboard_utils.Tone_warn
+               | Some Dashboard_utils.Tone_bad ->
+                 true
+               | Some Dashboard_utils.Tone_ok | None -> false)) );
       ("priority_items", `Int (List.length execution_queue));
       ("keepers", `Int (List.length execution_keepers));
     ]
@@ -180,12 +186,22 @@ let summary_of_reasons ~ok_message reasons =
 let metrics_json entries =
   `Assoc (List.map (fun (key, value) -> (key, `Int value)) entries)
 
+type pillar_status =
+  | Pillar_ok
+  | Pillar_warn
+  | Pillar_bad
+
+let pillar_status_to_string = function
+  | Pillar_ok -> "ok"
+  | Pillar_warn -> "warn"
+  | Pillar_bad -> "bad"
+
 let readiness_pillar_json ~key ~label ~status ~ok_message ~reasons ~metrics =
   `Assoc
     [
       ("key", `String key);
       ("label", `String label);
-      ("status", `String status);
+      ("status", `String (pillar_status_to_string status));
       ("summary", `String (summary_of_reasons ~ok_message reasons));
       ("blocking_reasons", `List (List.map (fun reason -> `String reason) reasons));
       ("metrics", metrics_json metrics);
@@ -255,7 +271,7 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
       ]
   in
   let execution_safety_status =
-    if pending_visible > 0 then "bad" else "ok"
+    if pending_visible > 0 then Pillar_bad else Pillar_ok
   in
   let autonomy_reliability_reasons =
     List.filter_map Fun.id
@@ -269,9 +285,9 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
       ]
   in
   let autonomy_reliability_status =
-    if runtime_blocker_count > 0 then "bad"
-    else if continuity_alerts > 0 then "warn"
-    else "ok"
+    if runtime_blocker_count > 0 then Pillar_bad
+    else if continuity_alerts > 0 then Pillar_warn
+    else Pillar_ok
   in
   let goal_coherence_reasons =
     List.filter_map Fun.id
@@ -283,7 +299,7 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
       ]
   in
   let goal_coherence_status =
-    if unassigned_active_tasks > 0 then "bad" else "ok"
+    if unassigned_active_tasks > 0 then Pillar_bad else Pillar_ok
   in
   let operational_clarity_reasons =
     List.filter_map Fun.id
@@ -296,8 +312,8 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
       ]
   in
   let operational_clarity_status =
-    if missing_audit_live_count > 0 then "warn"
-    else "ok"
+    if missing_audit_live_count > 0 then Pillar_warn
+    else Pillar_ok
   in
   let pillars =
     [
@@ -344,13 +360,16 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
     ]
   in
   let overall_status =
-    if List.exists (fun pillar ->
-      json_string_field_opt "status" pillar = Some "bad") pillars
-    then "bad"
-    else if List.exists (fun pillar ->
-      json_string_field_opt "status" pillar = Some "warn") pillars
-    then "warn"
-    else "ok"
+    let statuses =
+      [ execution_safety_status
+      ; autonomy_reliability_status
+      ; goal_coherence_status
+      ; operational_clarity_status
+      ]
+    in
+    if List.exists (fun status -> status = Pillar_bad) statuses then Pillar_bad
+    else if List.exists (fun status -> status = Pillar_warn) statuses then Pillar_warn
+    else Pillar_ok
   in
   let blocking_count =
     pending_visible + runtime_blocker_count + unassigned_active_tasks
@@ -427,7 +446,7 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
   in
   ( `Assoc
       [
-        ("status", `String overall_status);
+        ("status", `String (pillar_status_to_string overall_status));
         ("decision_required_count", `Int pending_visible);
         ("blocking_count", `Int blocking_count);
         ("pillars", `List pillars);

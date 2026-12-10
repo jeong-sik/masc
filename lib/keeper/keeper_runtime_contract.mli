@@ -13,7 +13,7 @@ val runtime_observability_contract_json_from_fields :
   ?sandbox_profile:string ->
   ?sandbox_root:string ->
   ?sandbox_roots:string list ->
-  ?network_mode:string ->
+  ?network_mode:Keeper_types_profile_sandbox.network_mode ->
   ?runtime_profile:string ->
   unit ->
   Yojson.Safe.t

@@ -1004,6 +1004,18 @@ let with_mcp_workspace publication use =
        let keepers = [ operator_keeper; member_keeper; admin_keeper ] in
        List.iter
          (fun name ->
+            (* A keeper nothing declares is not configured (#36066, audit F386):
+               the profile loader answers [Declaration_not_found] before any
+               meta snapshot is read, so a keeper-memory resource read fails
+               with "Keeper readership metadata unavailable" instead of
+               exercising the readership gate this suite is here to measure.
+               A running server declares each Keeper under the one path
+               [Config_dir_resolver] spells; the fixture does the same. *)
+            Masc_test_deps.declare_fixture_keeper
+              ~base_path:workspace
+              ~sandbox_profile:(Some (Masc_test_deps.fixture_sandbox_profile ()))
+              ~sandbox_image:"base"
+              name;
             let meta = keeper_meta name in
             (match Masc.Keeper_meta_store.replace_snapshot config meta with
              | Ok () -> ()
@@ -1012,6 +1024,16 @@ let with_mcp_workspace publication use =
               (Masc.Keeper_registry.For_testing.register ~base_path:workspace name meta
                : Masc.Keeper_registry.registry_entry))
          keepers;
+       (* A running server reads Keeper owners from the inventory the runtime
+          bootstrap installs (server_runtime_bootstrap calls install_from_store).
+          Without it masc_keeper_delegate_list answers owner_unavailable, which
+          says nothing about the gate this suite is here to exercise. Other
+          suites that drive the same store install it the same way. *)
+       (match Masc.Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
+        | Ok _ -> ()
+        | Error detail ->
+          failf "install owner inventory: %s"
+            (Masc.Keeper_owner_registry.install_error_to_string detail));
        Masc.Keeper_chat_store.append_user_message
          ~base_dir:workspace ~keeper_name:member_keeper ~content:"secret-member-chat" ();
        Masc.Keeper_chat_store.append_user_message
@@ -1119,11 +1141,44 @@ let call_stdio ~env ~sw ~state (fx : Masc_test_rbac_fixture.t) ~pat req_json =
         Eio.Promise.resolve finish ())
       (fun () ->
          Masc.Mcp_server_eio.run_stdio ~zone:fx.zone ~auth_token ~sw ~env:stdio_env state));
-  Eio.Flow.copy_string (Yojson.Safe.to_string req_json ^ "\n") input_writer;
-  let line = Eio.Buf_read.of_flow output ~max_size:(1024 * 1024) |> Eio.Buf_read.line in
-  Eio.Flow.close input_writer;
-  Eio.Promise.await finished;
-  Yojson.Safe.from_string line
+  (* One Buf_read over the server's stdout for the whole call: a fresh reader
+     per message could take the next message's bytes with it. *)
+  let reader = Eio.Buf_read.of_flow output ~max_size:(1024 * 1024) in
+  let write json = Eio.Flow.copy_string (Yojson.Safe.to_string json ^ "\n") input_writer in
+  let read_reply () = Yojson.Safe.from_string (Eio.Buf_read.line reader) in
+  (* The stdio door opens in [Awaiting_initialize]: a bare [tools/call] first
+     line is answered with -32602 "missing, duplicate or invalid params._meta"
+     by the transport admission, before the tool and before any Keeper
+     judgment. A real client opens with the handshake, so this helper does the
+     same: [initialize], [notifications/initialized], then the call. The
+     10s deadline keeps a server that never answers from hanging the suite. *)
+  Eio.Time.with_timeout_exn env#clock 10.0 (fun () ->
+    let initialize =
+      `Assoc
+        [ "jsonrpc", `String "2.0"
+        ; "id", `Int 0
+        ; "method", `String "initialize"
+        ; "params",
+          `Assoc
+            [ "protocolVersion", `String "2025-06-18"
+            ; "capabilities", `Assoc []
+            ; "clientInfo", `Assoc [ "name", `String "keeper-readers-fixture"; "version", `String "0" ]
+            ]
+        ]
+    in
+    write initialize;
+    let handshake = read_reply () in
+    (match Yojson.Safe.Util.member "result" handshake with
+     | `Null ->
+       failf "stdio initialize failed: %s" (Yojson.Safe.to_string handshake)
+     | `Assoc _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ());
+    write (`Assoc [ "jsonrpc", `String "2.0"; "method", `String "notifications/initialized" ]);
+    write req_json;
+    let reply = read_reply () in
+    Eio.Flow.close input_writer;
+    Eio.Promise.await finished;
+    (* The handshake reply is never the tool's answer. *)
+    reply)
 ;;
 
 let mcp_is_error resp =
@@ -1133,7 +1188,12 @@ let mcp_is_error resp =
 ;;
 
 let mcp_error_code resp =
-  Yojson.Safe.Util.(resp |> member "error" |> member "code" |> to_int_option)
+  (* A success response has no "error" member at all: [member "error"] is
+     `Null and digging "code" out of it raises. No error means no code. *)
+  Yojson.Safe.Util.(
+    match member "error" resp with
+    | `Null -> None
+    | err -> member "code" err |> to_int_option)
 ;;
 
 let mcp_has_text resp sub =
@@ -1793,7 +1853,12 @@ let test_operator_confirm_mcp_and_http_auth () =
             check bool ("HTTP unpooled " ^ label ^ " carries denial text") true
               (String_util.contains_substring (Yojson.Safe.to_string body) denied_keeper_text))
          [ "probe", probe_tok; "message", msg_tok; "recover", recover_tok ];
-       (* Stage and refuse via MCP masc_operator_confirm as well. *)
+       (* Operator tools are off the MCP surface: neither masc_operator_action
+          nor masc_operator_confirm has a schema in Config.raw_all_tool_schemas,
+          so the profile gate refuses both with -32601 before any Keeper
+          judgment (RFC outsider-reads, the two-filter paragraph, #56695;
+          profile-gate origin #1378). The stage/confirm gate pair — refused
+          before confirm, passing after — lives on the HTTP route below. *)
        let mcp_staged =
          call admin_session
            (jsonrpc_tool_call
@@ -1804,16 +1869,18 @@ let test_operator_confirm_mcp_and_http_auth () =
                   ; "payload", `Assoc [ "message", `String "via-mcp" ]
                   ]))
        in
-       check bool "MCP stage succeeds" false (mcp_is_error mcp_staged);
-       let mcp_tok =
-         Yojson.Safe.Util.(mcp_tool_payload mcp_staged |> member "confirm_token" |> to_string)
-       in
-       let mcp_refused =
+       check (option int) "MCP masc_operator_action is off the MCP surface (-32601)" (Some (-32601))
+         (mcp_error_code mcp_staged);
+       check bool "MCP masc_operator_action refusal names the endpoint contract" true
+         (mcp_has_text mcp_staged "not available on this MCP endpoint");
+       let mcp_confirm_off_surface =
          call admin_session
-           (jsonrpc_tool_call "masc_operator_confirm" (`Assoc [ "confirm_token", `String mcp_tok ]))
+           (jsonrpc_tool_call
+              "masc_operator_confirm"
+              (`Assoc [ "confirm_token", `String "unused-off-mcp-surface" ]))
        in
-       check bool "MCP confirm refuses unpooled member keeper message" true
-         (mcp_is_error mcp_refused && mcp_has_text mcp_refused denied_keeper_text);
+       check (option int) "MCP masc_operator_confirm is off the MCP surface (-32601)" (Some (-32601))
+         (mcp_error_code mcp_confirm_off_surface);
        (* Sharing member_keeper into shared_pool lets Admin reuse the UNCONSUMED
           probe_tok (Private_read), while message (Private_mutate) and recover
           (Operator_admin) remain 403. *)
@@ -1988,6 +2055,11 @@ let persist_keeper_lane_binding config ~instance_id ~installation_id ~run_id ~ke
       ; ( "lifecycle"
         , Masc.Lane_addon_lifecycle.state_to_json Masc.Lane_addon_lifecycle.Attached )
       ; "execution_authority", `Null
+      ; (* Every retained record a live entry persists carries [resource]
+         (entry_fields_with), even when it is [Null]. A record without the
+         field is a fault before the authorization gate runs, which would
+         hide the refusal this fixture is here to assert. *)
+        "resource", `Null
       ; "visibility", `Assoc [ "kind", `String "keeper"; "keeper", `String keeper ]
       ; ( "source_access"
         , Masc.Lane_addon_sources.access_to_json (Masc.Lane_addon_sources.Keeper keeper) )
@@ -2180,7 +2252,7 @@ max_reply_bytes = 4096
                  [ ( "sources"
                    , `List
                        [ `Assoc
-                           [ "id", `String "s1"
+                           [ "source_id", `String "s1"
                            ; "kind", `String "fusion_run"
                            ; "run_id", `String fusion_run_id
                            ]

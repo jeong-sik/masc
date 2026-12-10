@@ -5,10 +5,24 @@
 
 open Server_dashboard_http_keeper_runtime_manifest_scan
 
+type lane =
+  | Lane_keeper
+  | Lane_masc_policy_runtime
+  | Lane_agent_core_agent
+  | Lane_memory_context
+  | Lane_tool_runtime
+
+let lane_to_string = function
+  | Lane_keeper -> "keeper"
+  | Lane_masc_policy_runtime -> "masc_policy_runtime"
+  | Lane_agent_core_agent -> "agent_core_agent"
+  | Lane_memory_context -> "memory_context"
+  | Lane_tool_runtime -> "tool_runtime"
+
 type runtime_lens_gap =
   { code : string
   ; severity : string
-  ; lane : string
+  ; lane : lane
   ; detail : string option
   }
 
@@ -17,14 +31,14 @@ let runtime_lens_gap_json gap =
     [
       ("code", `String gap.code);
       ("severity", `String gap.severity);
-      ("lane", `String gap.lane);
+      ("lane", `String (lane_to_string gap.lane));
       ("detail", Json_util.string_opt_to_json gap.detail);
     ]
 
 let runtime_lens_gap_codes_for_lane gaps lane =
   gaps
   |> List.filter_map (fun gap ->
-       if String.equal gap.lane lane then Some gap.code else None)
+       if gap.lane = lane then Some gap.code else None)
   |> Json_util.dedupe_keep_order
 
 let runtime_lens_event_count scan event =
@@ -86,13 +100,13 @@ let runtime_lens_memory_terminal_status scan =
     (e.g., missing checkpoint save). *)
 
 type lane_policy =
-  { lane : string
+  { lane : lane
   ; mandatory_events : Keeper_runtime_manifest.event_kind list
   ; terminal_events : Keeper_runtime_manifest.event_kind list
   }
 
 let lane_policies =
-  [ { lane = "keeper"
+  [ { lane = Lane_keeper
     ; mandatory_events =
         [ Keeper_runtime_manifest.Turn_started
         ; Keeper_runtime_manifest.Turn_finished
@@ -111,19 +125,19 @@ let lane_policies =
        keyed the way
        read_runtime_manifest_scan scopes a turn (keeper_name, trace_id,
        keeper_turn_id). *)
-  ; { lane = "masc_policy_runtime"
+  ; { lane = Lane_masc_policy_runtime
     ; mandatory_events = [ Keeper_runtime_manifest.Runtime_routed ]
     ; terminal_events =
         [ Keeper_runtime_manifest.Runtime_completed
         ; Keeper_runtime_manifest.Runtime_failed
         ]
     }
-  ; { lane = "agent_core_agent"
+  ; { lane = Lane_agent_core_agent
     ; mandatory_events = [ Keeper_runtime_manifest.Checkpoint_saved ]
     ; terminal_events =
         [ Keeper_runtime_manifest.Checkpoint_saved ]
     }
-  ; { lane = "memory_context"
+  ; { lane = Lane_memory_context
     ; mandatory_events =
         [ Keeper_runtime_manifest.Context_injected
         ; Keeper_runtime_manifest.Checkpoint_loaded
@@ -139,24 +153,23 @@ let event_lane = function
   | Keeper_runtime_manifest.Skill_preparation_observed | Keeper_runtime_manifest.Preparation_observed
   | Keeper_runtime_manifest.Pre_dispatch_blocked
   | Keeper_runtime_manifest.Receipt_appended
-  | Keeper_runtime_manifest.Turn_finished ->
-    "keeper"
+  | Keeper_runtime_manifest.Turn_finished -> Lane_keeper
   | Keeper_runtime_manifest.Runtime_routed
   | Keeper_runtime_manifest.Runtime_execution_built
   | Keeper_runtime_manifest.Runtime_completed
   | Keeper_runtime_manifest.Runtime_failed
   | Keeper_runtime_manifest.Provider_lane_resolved ->
-    "masc_policy_runtime"
+    Lane_masc_policy_runtime
   | Keeper_runtime_manifest.History_projection_observed
   | Keeper_runtime_manifest.Checkpoint_loaded
   | Keeper_runtime_manifest.Checkpoint_saved ->
-    "agent_core_agent"
+    Lane_agent_core_agent
   | Keeper_runtime_manifest.Context_injected
   | Keeper_runtime_manifest.Event_bus_correlated ->
-    "memory_context"
+    Lane_memory_context
 
 let lane_policy_for_lane lane =
-  List.find_opt (fun policy -> String.equal policy.lane lane) lane_policies
+  List.find_opt (fun policy -> policy.lane = lane) lane_policies
 
 (* Whether one lane event is owed by this turn.
 
@@ -279,7 +292,7 @@ let runtime_lens_swimlane_completeness ~checkpoint_owner scan lane =
 let runtime_lens_swimlane_rendered_completeness ~checkpoint_owner scan lane
     event_count =
   let completeness =
-    if String.equal lane "tool_runtime" && event_count = 0
+    if lane = Lane_tool_runtime && event_count = 0
     then Completeness_not_observed
     else runtime_lens_swimlane_completeness_typed ~checkpoint_owner scan lane
   in
@@ -322,7 +335,7 @@ let runtime_lens_swimlane_json scan gaps ~checkpoint_owner ~lane ~label ~events
   in
   `Assoc
     [
-      ("lane", `String lane);
+      ("lane", `String (lane_to_string lane));
       ("label", `String label);
       ("event_count", `Int event_count);
       ("terminal_status", `String terminal_status);
@@ -348,7 +361,7 @@ let runtime_lens_agent_core_swimlane_json scan gaps ~checkpoint_owner =
     else if observed History_projection_observed then "projection_observed"
     else "empty"
   in
-  runtime_lens_swimlane_json scan gaps ~checkpoint_owner ~lane:"agent_core_agent"
+  runtime_lens_swimlane_json scan gaps ~checkpoint_owner ~lane:Lane_agent_core_agent
     ~label:"AGENT_CORE"
     ~events:[Checkpoint_loaded; Checkpoint_saved; History_projection_observed]
     ~terminal_status ~synthetic_events:[]

@@ -31,6 +31,15 @@ let action_result_status_to_string = function
   | ActionError -> "error"
 ;;
 
+type remote_client_type =
+  | Mcp_remote
+  | Local_api
+
+let remote_client_type_to_string = function
+  | Mcp_remote -> "mcp_remote"
+  | Local_api -> "local_api"
+;;
+
 type confirmation_state =
   | Preview
   | Expired
@@ -48,9 +57,9 @@ type action_log_entry =
   { trace_id : string
   ; actor : string
   ; remote_session_id : string option
-  ; remote_client_type : string
-  ; action_type : string
-  ; target_type : string
+  ; remote_client_type : remote_client_type
+  ; action_type : Operator_action_catalog.t
+  ; target_type : Operator_action_constants.target_type
   ; target_id : string option
   ; delegated_tool : string
   ; confirmation_state : confirmation_state
@@ -68,9 +77,10 @@ let action_log_entry_to_yojson (entry : action_log_entry) =
     [ "trace_id", `String entry.trace_id
     ; "actor", `String entry.actor
     ; "remote_session_id", Json_util.string_opt_to_json entry.remote_session_id
-    ; "remote_client_type", `String entry.remote_client_type
-    ; "action_type", `String entry.action_type
-    ; "target_type", `String entry.target_type
+    ; "remote_client_type", `String (remote_client_type_to_string entry.remote_client_type)
+    ; "action_type", `String (Operator_action_catalog.to_string entry.action_type)
+    ; "target_type"
+      , `String (Operator_action_constants.target_type_to_string entry.target_type)
     ; "target_id", Json_util.string_opt_to_json entry.target_id
     ; "delegated_tool", `String entry.delegated_tool
     ; ( "confirmation_state"

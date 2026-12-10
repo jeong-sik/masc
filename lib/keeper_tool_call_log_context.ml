@@ -134,9 +134,7 @@ let runtime_observability_contract_json_for_call ~keeper_name ~cell () =
          ctx.sandbox_profile)
     ?sandbox_root:ctx.sandbox_root
     ?sandbox_roots:ctx.sandbox_roots
-    ?network_mode:
-      (Option.map Keeper_types_profile_sandbox.network_mode_to_string
-         ctx.network_mode)
+    ?network_mode:ctx.network_mode
     ?runtime_profile:ctx.runtime_profile
     ()
 ;;

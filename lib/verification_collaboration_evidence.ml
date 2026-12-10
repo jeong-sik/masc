@@ -158,7 +158,7 @@ let capture_fusion ~config ~authority ~run_id =
   let* post = Fusion_decision.source_in_workspace ~run_id |> Result.map_error fusion_error in
   let* producer = match post.Board.origin with
     | Some {fusion_run_id=Some actual; fusion_producer=Some producer; _}
-      when actual = run_id && String.trim producer <> "" -> Ok producer
+      when actual = run_id -> Ok (Board.Agent_id.to_string producer)
     | _ -> Error (Source_unavailable "Fusion source has no immutable producer identity") in
   let* () = match authority with
     | Task_producer expected when expected = producer -> Ok ()

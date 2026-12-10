@@ -7,6 +7,12 @@ type action_result_status =
 
 val action_result_status_to_string : action_result_status -> string
 
+type remote_client_type =
+  | Mcp_remote
+  | Local_api
+
+val remote_client_type_to_string : remote_client_type -> string
+
 type confirmation_state =
   | Preview
   | Expired
@@ -19,9 +25,9 @@ type action_log_entry =
   { trace_id : string
   ; actor : string
   ; remote_session_id : string option
-  ; remote_client_type : string
-  ; action_type : string
-  ; target_type : string
+  ; remote_client_type : remote_client_type
+  ; action_type : Operator_action_catalog.t
+  ; target_type : Operator_action_constants.target_type
   ; target_id : string option
   ; delegated_tool : string
   ; confirmation_state : confirmation_state

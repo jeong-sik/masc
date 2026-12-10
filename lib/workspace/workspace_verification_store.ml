@@ -9,7 +9,7 @@ type artifact_payload =
       { data : string  (** the raw bytes as read; the store persists them as the evidence body *)
       ; bytes : int  (** the byte count, measured on the original *)
       ; sha256 : string
-      ; format : string  (** derived from the reference's extension; "unknown" when bare *)
+      ; format : binary_format  (** derived from the reference's extension *)
       }
 
 type artifact_read_result = (artifact_payload, evidence_read_failure) result
@@ -121,37 +121,38 @@ let evidence_read_failure_of_owned_read_failure = function
 
 let binary_format_of_path path =
   let extension = String.lowercase_ascii (Filename.extension path) in
-  if extension = "" then "unknown"
-  else String.sub extension 1 (String.length extension - 1)
+  if extension = ""
+  then None
+  else
+    binary_format_of_string
+      (String.sub extension 1 (String.length extension - 1))
 
 let image_media_type_of_binary_format = function
-  | "png" -> Some "image/png"
-  | "jpeg" | "jpg" -> Some "image/jpeg"
-  | "gif" -> Some "image/gif"
-  | "webp" -> Some "image/webp"
-  | _ -> None
+  | Bmp_png -> Some "image/png"
+  | Bmp_jpeg | Bmp_jpg -> Some "image/jpeg"
+  | Bmp_gif -> Some "image/gif"
+  | Bmp_webp -> Some "image/webp"
+  | Bmp_pdf | Bmp_wav | Bmp_mp3 | Bmp_ogg | Bmp_flac | Bmp_mp4 | Bmp_zip
+  | Bmp_raw _ ->
+      None
 
 (* Whether a reference names a format the store adopts as binary. *)
-let is_binary_artifact_path path =
-  let format = binary_format_of_path path in
-  match format with
-  | "pdf" | "wav" | "mp3" | "ogg" | "flac" | "mp4" | "zip" -> true
-  | _ -> Option.is_some (image_media_type_of_binary_format format)
+let is_binary_artifact_path path = Option.is_some (binary_format_of_path path)
 
 let payload_of_complete_bytes ~path content =
-  if is_binary_artifact_path path
-  then
-    Ok
-      (Binary_payload
-         { data = content
-         ; bytes = String.length content
-         ; format = binary_format_of_path path
-         ; sha256 = Agent_core_sha256.(digest_string content |> to_hex)
-         })
-  else
-    (match scan_utf8 content with
-     | Utf8_valid -> Ok (Text_payload { content; bytes = String.length content })
-     | Utf8_incomplete_at _ | Utf8_invalid -> Error Evidence_invalid_utf8)
+  match binary_format_of_path path with
+  | Some format ->
+      Ok
+        (Binary_payload
+           { data = content
+           ; bytes = String.length content
+           ; format
+           ; sha256 = Agent_core_sha256.(digest_string content |> to_hex)
+           })
+  | None ->
+      (match scan_utf8 content with
+       | Utf8_valid -> Ok (Text_payload { content; bytes = String.length content })
+       | Utf8_incomplete_at _ | Utf8_invalid -> Error Evidence_invalid_utf8)
 
 (* The ceiling on one text artifact. A file under it is read whole: inline up
    to {!verification_evidence_max_bytes}, above that as a stored body. A text
@@ -228,7 +229,9 @@ let artifact_reference_form =
 ;;
 
 let note_reference_form = note_reference_prefix ^ "<text>"
-let resolvable_reference_forms = [ artifact_reference_form; note_reference_form; "board:<post-id>"; "fusion:<run-id>"; "task:<task-id>" ]
+let resolvable_reference_forms =
+  [ artifact_reference_form; note_reference_form ]
+  @ List.map collaboration_reference_form all_collaboration_kinds
 
 let valid_producer_relative_path path =
   Filename.is_relative path

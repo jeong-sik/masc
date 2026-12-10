@@ -55,7 +55,7 @@ let record_json ~scope_id ~observed_at (report : Usage.report) =
 type point = {
   scope_id : string;
   source : string;
-  kind : string;
+  kind : Usage.window_kind;
   limit_id : string option;
   role : Usage.window_role option;
       (* [None] for a row stored before rows carried a role. Only the
@@ -139,16 +139,21 @@ let utilization_of_json json =
 let decode_point json =
   let* scope_id = string "scope_id" json in
   let* source = string "source" json in
-  let* kind = string "kind" json in
+  let* kind_word = string "kind" json in
   (* OpenRouter renamed the display label; retain the same history series.
      Restrict the alias to its source so another provider's label is untouched. *)
-  let kind =
+  let kind_word =
     if String.equal source (Usage.source_to_string Usage.Openrouter_key_read) then
-      match kind with
+      match kind_word with
       | "provider:credit limit" -> "provider:API key credit limit"
       | "provider:credit usage (all time)" -> "provider:API key usage (all time)"
-      | _ -> kind
-    else kind
+      | _ -> kind_word
+    else kind_word
+  in
+  let* kind =
+    match kind_of_stored kind_word with
+    | Some kind -> Ok kind
+    | None -> Error "provider usage history: unknown kind"
   in
   let* limit_id = optional_string "limit_id" json in
   let* role =
@@ -178,7 +183,7 @@ let point_json point =
   `Assoc
     ([ "scope_id", `String point.scope_id
     ; "source", `String point.source
-    ; "kind", `String point.kind
+    ; "kind", kind_json point.kind
     ; "limit_id", Option.fold ~none:`Null ~some:(fun id -> `String id) point.limit_id
     ; "observed_at", `Float point.observed_at
     ; "resets_at", Option.fold ~none:`Null ~some:(fun ts -> `Int ts) point.resets_at
@@ -220,10 +225,27 @@ module Source_day = struct
     compare (a.scope_id, a.source, a.day) (b.scope_id, b.source, b.day)
 end
 
-module Window_key = struct
-  type t = string * string option
+let window_kind_compare a b =
+  match a, b with
+  | Usage.Five_hour, Usage.Five_hour -> 0
+  | Usage.Five_hour, _ -> -1
+  | _, Usage.Five_hour -> 1
+  | Usage.Seven_day, Usage.Seven_day -> 0
+  | Usage.Seven_day, _ -> -1
+  | _, Usage.Seven_day -> 1
+  | Usage.Duration_minutes x, Usage.Duration_minutes y ->
+    Usage.Positive_minutes.compare x y
+  | Usage.Duration_minutes _, _ -> -1
+  | _, Usage.Duration_minutes _ -> 1
+  | Usage.Provider_label x, Usage.Provider_label y -> String.compare x y
 
-  let compare = compare
+module Window_key = struct
+  type t = Usage.window_kind * string option
+
+  let compare (kind_a, limit_a) (kind_b, limit_b) =
+    let by_kind = window_kind_compare kind_a kind_b in
+    if by_kind <> 0 then by_kind
+    else Option.compare String.compare limit_a limit_b
 end
 
 module Scope_day = struct
@@ -461,23 +483,19 @@ let reports_of_readings source readings =
 type reading =
   | Restorable of float * Usage.window
   | Without_role
-  | Kind_not_written of float
 
 let reading_of_point (point : point) =
   match point.role with
   | None -> Without_role
   | Some role ->
-      (match kind_of_stored point.kind with
-       | None -> Kind_not_written point.observed_at
-       | Some kind ->
-           Restorable
-             ( point.observed_at
-             , { Usage.limit_id = point.limit_id
-               ; kind
-               ; role
-               ; utilization = point.utilization
-               ; resets_at = point.resets_at
-               } ))
+      Restorable
+        ( point.observed_at
+        , { Usage.limit_id = point.limit_id
+          ; kind = point.kind
+          ; role
+          ; utilization = point.utilization
+          ; resets_at = point.resets_at
+          } )
 
 (* The latest reading of each window its source's latest complete snapshot
    still states. *)
@@ -506,8 +524,7 @@ let sparse_reports source held =
       (fun (readings, unrestorable) point ->
         match reading_of_point point with
         | Restorable (observed_at, window) -> (observed_at, window) :: readings, unrestorable
-        | Without_role -> readings, unrestorable
-        | Kind_not_written _ -> readings, unrestorable + 1)
+        | Without_role -> readings, unrestorable)
       ([], 0) (stated_points held)
   in
   reports_of_stated source held readings, unrestorable
@@ -515,7 +532,6 @@ let sparse_reports source held =
 type complete_readings =
   | All_restorable of (float * Usage.window) list
   | Some_without_role
-  | Some_kind_not_written of { observed_at : float; count : int }
 
 (* A complete report says every window its source holds, and a window it
    leaves out is one the provider no longer states. The rows of one that
@@ -550,22 +566,12 @@ let complete_reports source held =
             | All_restorable held, Restorable (observed_at, window) ->
                 All_restorable ((observed_at, window) :: held)
             | (All_restorable _ | Some_without_role), Without_role -> Some_without_role
-            | Some_without_role, Restorable _ -> Some_without_role
-            | (All_restorable _ | Some_without_role), Kind_not_written observed_at ->
-                Some_kind_not_written { observed_at; count = 1 }
-            | Some_kind_not_written unread, Kind_not_written observed_at ->
-                Some_kind_not_written
-                  { observed_at = Float.max unread.observed_at observed_at
-                  ; count = unread.count + 1
-                  }
-            | (Some_kind_not_written _ as unread), (Restorable _ | Without_role) -> unread)
+            | Some_without_role, Restorable _ -> Some_without_role)
           (All_restorable []) points
       in
       (match readings with
        | All_restorable readings -> reports_of_stated source held readings, 0
-       | Some_without_role -> [], 0
-       | Some_kind_not_written { observed_at; count } ->
-           [ Unreadable_complete_report { source; observed_at } ], count)
+       | Some_without_role -> [], 0)
 
 let stored_reports t =
   Scope_source_map.fold
@@ -627,7 +633,7 @@ let response_json ~days t =
         let c = String.compare a.scope_id b.scope_id in
         if c <> 0 then c
         else
-          let c = String.compare a.kind b.kind in
+          let c = window_kind_compare a.kind b.kind in
           if c <> 0 then c
           else
             let c = Option.compare String.compare a.limit_id b.limit_id in

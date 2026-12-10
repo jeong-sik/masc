@@ -268,7 +268,9 @@ let test_read_latest_with_files () =
   | Some sid -> check string "first session_id" "sess-002" sid
   | None -> fail "expected session_id for first snapshot");
   (match first.baseline_status with
-  | Some bs -> check string "first baseline_status" "Improved" bs
+  | Some bs ->
+      check bool "first baseline_status" true
+        (Eval_feed.baseline_status_to_string bs = "Improved")
   | None -> fail "expected baseline_status for first snapshot");
   let second = List.nth results 1 in
   check string "second worker_run_id" "run-001" second.worker_run_id;
@@ -393,7 +395,7 @@ let test_snapshot_json_roundtrip () =
           worker_run_id = "run-abc-123";
           timestamp = 1700000000.0;
           verdict;
-          baseline_status = Some "Improved";
+          baseline_status = Some Eval_feed.Improved;
         }
       in
       let json_out = Eval_feed.snapshot_to_json snapshot in

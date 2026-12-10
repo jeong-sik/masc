@@ -27,6 +27,10 @@ val key_of_string : string -> (key, string) result
 val key_to_string : key -> string
 (** Canonical ledger spelling; inverse of {!key_of_string} for named keys. *)
 
+val display_mode_to_string : Msx.display_mode -> string
+(** The canonical wire spelling of a display mode, for JSON renderers that
+    do not link the MSX core directly. *)
+
 val is_bitmap_mode : Msx.display_mode -> bool
 (** Whether a display mode draws pixels rather than a name table:
     GRAPHIC4-7 and the undefined combinations. In those the observation's
@@ -44,7 +48,7 @@ type sprite = {
 
 type observation = {
   frame : int;  (** frames stepped since power-on *)
-  mode : string;  (** {!Msx.display_mode_to_string} *)
+  mode : Msx.display_mode;
   pc : int;
   halted : bool;
   screen_text : string;
@@ -255,7 +259,7 @@ type frame = {
   width : int;
   height : int;
   rgb : string;  (** width*height*3 bytes, row-major RGB *)
-  mode : string;
+  mode : Msx.display_mode;
   cartridge : string option;
   disk : string option;  (** floppy image file name, if one is in the drive *)
 }

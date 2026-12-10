@@ -2,9 +2,9 @@ open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 
-val managed_kind : string
+val managed_kind : Keeper_sandbox_runtime_classify.container_kind
 
-val turn_kind : string
+val turn_kind : Keeper_sandbox_runtime_classify.container_kind
 
 
 type stop_scope = Keeper_sandbox_control_contract.stop_scope =

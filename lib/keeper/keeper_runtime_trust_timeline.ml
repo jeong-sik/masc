@@ -322,8 +322,14 @@ let transition_timeline_event json =
       let prev_phase = Option.value ~default:"unknown" prev_phase in
       let new_phase = Option.value ~default:"unknown" new_phase in
       let transition_outcome =
-        json_string_opt_member "transition_outcome" json
-        |> Option.value ~default:"unknown"
+        match
+          Option.bind
+            (json_string_opt_member "transition_outcome" json)
+            Keeper_transition_audit.transition_outcome_of_string
+        with
+        | Some outcome ->
+          Keeper_transition_audit.transition_outcome_to_string outcome
+        | None -> "unknown"
       in
       let summary =
         Printf.sprintf

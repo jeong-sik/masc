@@ -4483,7 +4483,7 @@ let test_a_binary_payload_is_adopted_and_filed () =
                     { data = png_bytes
                     ; bytes = String.length png_bytes
                     ; sha256 = Agent_core_sha256.(digest_string png_bytes |> to_hex)
-                    ; format = "png"
+                    ; format = Option.get (VS.binary_format_of_string "png")
                     })
              else Error (VS.Evidence_read_error "backend: not found"))
       in
@@ -4536,7 +4536,7 @@ let test_a_filed_binary_body_reads_back_and_only_images_attach () =
           { reference = "artifact:shot.png"
           ; bytes = String.length png_bytes
           ; sha256 = Agent_core_sha256.(digest_string png_bytes |> to_hex)
-          ; format = "png"
+          ; format = Option.get (VS.binary_format_of_string "png")
           ; body
           }
       in
@@ -4558,7 +4558,7 @@ let test_a_filed_binary_body_reads_back_and_only_images_attach () =
               { reference = "artifact:gone.bin"
               ; bytes = 1
               ; sha256 = "x"
-              ; format = "bin"
+              ; format = VS.binary_format_of_word "bin"
               ; body = None
               })
        with
@@ -4585,7 +4585,7 @@ let test_a_filed_binary_body_reads_back_and_only_images_attach () =
               { reference = "artifact:big.png"
               ; bytes = String.length oversized
               ; sha256 = Agent_core_sha256.(digest_string oversized |> to_hex)
-              ; format = "png"
+              ; format = Option.get (VS.binary_format_of_string "png")
               ; body = big_body
               })
        with
@@ -4607,13 +4607,13 @@ let test_a_filed_binary_body_reads_back_and_only_images_attach () =
          Alcotest.failf "the oversized body was unreadable: %s" reason);
       Alcotest.(check (option string))
         "png attaches as an image" (Some "image/png")
-        (VS.image_media_type_of_binary_format "png");
+        (VS.image_media_type_of_binary_format (Option.get (VS.binary_format_of_string "png")));
       Alcotest.(check (option string))
         "jpg attaches as image/jpeg" (Some "image/jpeg")
-        (VS.image_media_type_of_binary_format "jpg");
+        (VS.image_media_type_of_binary_format (Option.get (VS.binary_format_of_string "jpg")));
       Alcotest.(check (option string))
         "a markdown diff does not attach" None
-        (VS.image_media_type_of_binary_format "md"))
+        (VS.image_media_type_of_binary_format (VS.binary_format_of_word "md")))
 
 let test_changed_filed_binary_bodies_do_not_reach_the_judge () =
   with_temp_dir (fun base_path ->
@@ -4629,7 +4629,7 @@ let test_changed_filed_binary_bodies_do_not_reach_the_judge () =
           Fs_compat.save_file path replacement;
           let item = VS.Evidence_artifact_binary
             { reference = Printf.sprintf "artifact:changed-%d.png" index
-            ; bytes = String.length original; sha256 = sha256 original; format = "png"; body } in
+            ; bytes = String.length original; sha256 = sha256 original; format = Option.get (VS.binary_format_of_string "png"); body } in
           (match VS.read_binary_body_base64 ~base_path item with
            | Error (VS.Body_identity_mismatch mismatch) ->
              Alcotest.(check (pair int int)) "both measured sizes are retained"
@@ -4668,7 +4668,7 @@ let test_filed_binary_symlinks_are_not_read () =
       Unix.symlink target path;
       let item = VS.Evidence_artifact_binary
         { reference = "artifact:shot.png"; bytes = String.length data
-        ; sha256 = Agent_core_sha256.(digest_string data |> to_hex); format = "png"; body } in
+        ; sha256 = Agent_core_sha256.(digest_string data |> to_hex); format = Option.get (VS.binary_format_of_string "png"); body } in
       match VS.read_binary_body_base64 ~base_path item with
       | Error (VS.Body_unreadable _) -> ()
       | Ok _ -> Alcotest.fail "a symlink must not borrow a matching file's bytes"
@@ -4703,7 +4703,7 @@ let test_an_unreadable_image_body_is_named_in_the_review_record () =
           { reference
           ; bytes = String.length png_bytes
           ; sha256 = Agent_core_sha256.(digest_string png_bytes |> to_hex)
-          ; format = "png"
+          ; format = Option.get (VS.binary_format_of_string "png")
           ; body
           }
       in

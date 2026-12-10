@@ -558,6 +558,7 @@ let record_fact_change_in_tx ?promotion db ~kind ~previous ~(fact : world_fact) 
 ;;
 
 let replace_fts_in_tx db ~entry_type ~target_id ~title ~body ~facets =
+  let entry_type = fts_entry_kind_to_string entry_type in
   let* () =
     with_stmt db "DELETE FROM world_memory_fts WHERE entry_type = ?1 AND target_id = ?2" (fun stmt ->
       let* () = check db "bind entry_type" (Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT entry_type)) in
@@ -577,6 +578,7 @@ let replace_fts_in_tx db ~entry_type ~target_id ~title ~body ~facets =
 ;;
 
 let delete_fts_in_tx db ~entry_type ~target_id =
+  let entry_type = fts_entry_kind_to_string entry_type in
   with_stmt db "DELETE FROM world_memory_fts WHERE entry_type = ?1 AND target_id = ?2" (fun stmt ->
     let* () = check db "bind et" (Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT entry_type)) in
     let* () = check db "bind tid" (Sqlite3.bind stmt 2 (Sqlite3.Data.TEXT target_id)) in
@@ -929,11 +931,12 @@ let search_fts ~base_path ~query ~limit =
                Decode it the same way rows are decoded; a title that does
                not decode hides the row fail-closed rather than leaking an
                unreadable private scope into search results. *)
-            String.equal entry_type "world_fact"
-            &&
-            match scope_of_string title with
-            | Ok scope -> is_private_scope scope
-            | Error _ -> true
+            (match entry_type with
+             | Fts_world_fact ->
+                 (match scope_of_string title with
+                  | Ok scope -> is_private_scope scope
+                  | Error _ -> true)
+             | Fts_indexed _ -> false)
           in
           match trigram_terms, short_terms with
           | [], [] -> Ok []
@@ -953,12 +956,17 @@ let search_fts ~base_path ~query ~limit =
                    let rc = Sqlite3.step stmt in
                    if rc = Sqlite3.Rc.ROW
                    then (
-                     let entry_type = Sqlite3.column_text stmt 0 in
+                     let entry_type_opt =
+                       fts_entry_kind_of_string (Sqlite3.column_text stmt 0)
+                     in
                      let target_id = Sqlite3.column_text stmt 1 in
                      let title = Sqlite3.column_text stmt 2 in
                      let body = Sqlite3.column_text stmt 3 in
                      let score = Sqlite3.column_double stmt 4 in
-                     if is_hidden_private_fts_row ~entry_type ~title
+                     match entry_type_opt with
+                     | None -> loop acc
+                     | Some entry_type ->
+                         if is_hidden_private_fts_row ~entry_type ~title
                      then loop acc
                      else loop ({ entry_type; target_id; title; body; score } :: acc))
                    else if rc = Sqlite3.Rc.DONE
@@ -1004,12 +1012,17 @@ let search_fts ~base_path ~query ~limit =
                 let rc = Sqlite3.step stmt in
                 if rc = Sqlite3.Rc.ROW
                 then (
-                  let entry_type = Sqlite3.column_text stmt 0 in
+                  let entry_type_opt =
+                    fts_entry_kind_of_string (Sqlite3.column_text stmt 0)
+                  in
                   let target_id = Sqlite3.column_text stmt 1 in
                   let title = Sqlite3.column_text stmt 2 in
                   let body = Sqlite3.column_text stmt 3 in
                   let facets = Sqlite3.column_text stmt 4 in
-                  if is_hidden_private_fts_row ~entry_type ~title
+                  match entry_type_opt with
+                  | None -> loop acc
+                  | Some entry_type ->
+                      if is_hidden_private_fts_row ~entry_type ~title
                   then loop acc
                   else (
                     let haystack = title ^ " " ^ body ^ " " ^ facets in
@@ -1083,13 +1096,18 @@ let search_fts ~base_path ~query ~limit =
                 let rc = Sqlite3.step stmt in
                 if rc = Sqlite3.Rc.ROW
                 then (
-                  let entry_type = Sqlite3.column_text stmt 0 in
+                  let entry_type_opt =
+                    fts_entry_kind_of_string (Sqlite3.column_text stmt 0)
+                  in
                   let target_id = Sqlite3.column_text stmt 1 in
                   let title = Sqlite3.column_text stmt 2 in
                   let body = Sqlite3.column_text stmt 3 in
                   let facets = Sqlite3.column_text stmt 4 in
                   let* trigram_score = column_opt_double stmt 5 in
-                  if is_hidden_private_fts_row ~entry_type ~title
+                  match entry_type_opt with
+                  | None -> loop acc
+                  | Some entry_type ->
+                      if is_hidden_private_fts_row ~entry_type ~title
                   then loop acc
                   else (
                     let haystack = title ^ " " ^ body ^ " " ^ facets in
@@ -1887,10 +1905,10 @@ let upsert_fact_in_tx
     let* () =
       if is_active_lifecycle lifecycle && not (is_private_scope scope)
       then
-        replace_fts_in_tx db ~entry_type:"world_fact" ~target_id:fact_id
+        replace_fts_in_tx db ~entry_type:Fts_world_fact ~target_id:fact_id
           ~title:(scope_to_string scope ^ ":" ^ Types.category_to_string category) ~body:claim
           ~facets:sorted_facets
-      else delete_fts_in_tx db ~entry_type:"world_fact" ~target_id:fact_id
+      else delete_fts_in_tx db ~entry_type:Fts_world_fact ~target_id:fact_id
     in
     let fact =
       { fact_id
@@ -2054,7 +2072,7 @@ let transition_fact_lifecycle_in_tx db ~now ~actor ~fact_id ~to_lifecycle ~reaso
        in
        let* () =
          if not (is_active_lifecycle next_life)
-         then delete_fts_in_tx db ~entry_type:"world_fact" ~target_id:fact_id
+         then delete_fts_in_tx db ~entry_type:Fts_world_fact ~target_id:fact_id
          else Ok ()
        in
        let current = { prev with lifecycle = next_life; revision = next_rev; updated_seq = seq } in
@@ -2120,7 +2138,7 @@ let upsert_index_row_in_tx db ~seq ~(input : index_sync_input) =
          step_done db "upsert world_index" stmt)
   in
   let* () =
-    replace_fts_in_tx db ~entry_type:(index_entry_kind_to_string input.kind)
+    replace_fts_in_tx db ~entry_type:(Fts_indexed input.kind)
       ~target_id:input.entry_id ~title:input.title ~body:(input.summary ^ " " ^ input.uri)
       ~facets:sorted_facets
   in
@@ -2461,7 +2479,7 @@ let sync_index_batch ~base_path ~now ~actor (inputs : index_sync_input list) =
                   step_done db "prune world_index" stmt)
               in
               let* () =
-                delete_fts_in_tx db ~entry_type:(index_entry_kind_to_string e.kind)
+                delete_fts_in_tx db ~entry_type:(Fts_indexed e.kind)
                   ~target_id:e.entry_id
               in
               incr pruned;

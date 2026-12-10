@@ -4,7 +4,7 @@
 
     [Keeper_sandbox_microvm] includes this module. *)
 
-val keeper_vm_container_kind : string
+val keeper_vm_container_kind : Keeper_sandbox_runtime_classify.container_kind
 
 val running_of_nerdctl_state_json : string -> (bool, string) result
 

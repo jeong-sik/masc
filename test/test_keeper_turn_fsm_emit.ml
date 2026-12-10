@@ -45,7 +45,10 @@ let test_emit_transition_carries_typed_record () =
           (r : Keeper_transition_audit.turn_fsm_transition_record) =
         Alcotest.(check string) "previous state" prev r.turn_fsm_prev_state;
         Alcotest.(check string) "new state" state r.turn_fsm_new_state;
-        Alcotest.(check string) "action" action r.turn_fsm_action;
+        Alcotest.(check string)
+          "action"
+          action
+          (Keeper_transition_audit.fsm_action_to_string r.turn_fsm_action);
         Alcotest.(check (option bool)) "stop before" before r.turn_fsm_stop_signaled_before;
         Alcotest.(check (option bool)) "stop after" after r.turn_fsm_stop_signaled_after
       in

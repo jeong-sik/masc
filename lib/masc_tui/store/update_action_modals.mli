@@ -64,7 +64,8 @@ val open_addon_attach_modal :
 val open_addon_ask_modal : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val open_harness_overrule_for_selected :
-  verdict:string -> now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+  verdict:Wire_work.harness_verdict_decision ->
+  now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val open_connector_form_populated : Model.t -> Model.t * Cmd.t list
 

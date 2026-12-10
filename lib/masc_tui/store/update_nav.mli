@@ -186,7 +186,8 @@ val open_global_settings :
 val select_settings_tab : Model.t -> Nav.settings_tab -> Model.t * Cmd.t list
 val open_inline_modal : Model.t -> Nav.inline_action_kind -> Model.t * Cmd.t list
 val open_harness_overrule_for_context :
-  verdict:string -> now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+  verdict:Wire_work.harness_verdict_decision ->
+  now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 val open_schedule_form_populated : Model.t -> Model.t * Cmd.t list
 val check_verification_verdict_precondition :
   Model.t -> Wire_work.verification_request -> (unit, Say.t) result

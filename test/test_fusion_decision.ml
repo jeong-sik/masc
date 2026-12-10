@@ -53,7 +53,7 @@ let with_fixture f = Eio_main.run @@ fun env ->
       let task = Task.Goal_assignment.add_task_with_result config ~goal_id:goal.id ~contract
         ~title:"Evaluate alternatives" ~priority:2 ~description:"Choose and explain" |> require "task" in
       Workspace.claim_task_r config ~agent_name:"fusion-keeper" ~task_id:task.task_id () |> require "claim" |> ignore;
-      let origin : Board.post_origin = {turn_ref=None; source=Some "fusion"; fusion_run_id=Some "run-advice"; fusion_producer=Some "fusion-keeper"} in
+      let origin : Board.post_origin = {turn_ref=None; source=Some "fusion"; fusion_run_id=Some "run-advice"; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "fusion-keeper"))} in
       Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:"run-advice" ~author:"fusion-keeper"
         ~content:"Judge recommends A" ~meta_json:(original_evidence ~task:task.task_id ()) ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:0 ~origin ()
         |> require "real Fusion post" |> ignore;
@@ -318,7 +318,7 @@ let test_read_source_ownership_and_no_adoption () = with_fixture (fun config _ _
     { turn_ref = None
     ; source = Some "fusion"
     ; fusion_run_id = Some "run-advice"
-    ; fusion_producer = Some "fusion-keeper"
+    ; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "fusion-keeper"))
     }
   in
   (match
@@ -343,7 +343,7 @@ let test_read_source_ownership_and_no_adoption () = with_fixture (fun config _ _
     { turn_ref = None
     ; source = Some "fusion"
     ; fusion_run_id = Some "run-mismatch"
-    ; fusion_producer = Some "peer"
+    ; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "peer"))
     }
   in
   (match
@@ -460,7 +460,7 @@ let test_current_work_context () = with_fixture (fun config task_id goal_id ->
 let args_for ~run_id task_id = `Assoc ["run_id", `String run_id; "task_id", `String task_id;
   "decision", `String "adopted"; "choice", `String "Choose B"; "reason", `String "Measured evidence supports it"]
 let fusion_evidence ~run_id meta_json =
-  let origin : Board.post_origin = {turn_ref=None; source=Some "fusion"; fusion_run_id=Some run_id; fusion_producer=Some "fusion-keeper"} in
+  let origin : Board.post_origin = {turn_ref=None; source=Some "fusion"; fusion_run_id=Some run_id; fusion_producer = Some (Result.get_ok (Board.Agent_id.of_string "fusion-keeper"))} in
   Board_dispatch.create_post_once_by_fusion_run_id ~fusion_run_id:run_id ~author:"fusion-keeper"
     ~content:"Judge recommends A" ~meta_json ~post_kind:Board.System_post ~visibility:Board.Unlisted ~ttl_hours:0 ~origin ()
   |> require "Fusion post" |> ignore

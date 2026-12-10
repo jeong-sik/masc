@@ -91,13 +91,19 @@ type confirmation_state =
 val action_result_status_to_string : action_result_status -> string
 val confirmation_state_to_string : confirmation_state -> string
 
+type remote_client_type =
+  | Mcp_remote
+  | Local_api
+
+val remote_client_type_to_string : remote_client_type -> string
+
 type action_log_entry = {
   trace_id : string;
   actor : string;
   remote_session_id : string option;
-  remote_client_type : string;
-  action_type : string;
-  target_type : string;
+  remote_client_type : remote_client_type;
+  action_type : Operator_action_catalog.t;
+  target_type : Operator_action_constants.target_type;
   target_id : string option;
   delegated_tool : string;
   confirmation_state : confirmation_state;
@@ -112,7 +118,7 @@ val append_action_log :
     Pinned because {!Operator_control} reaches it via the
     runtime-include of this module. *)
 
-val remote_client_type_of_context : 'a context -> string
+val remote_client_type_of_context : 'a context -> remote_client_type
 (** Classifies the [mcp_session_id] of an operator
     request context into a wire string (["dashboard"] /
     ["mcp"] / ["unknown"]).  Pinned because

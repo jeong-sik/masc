@@ -234,7 +234,9 @@ let test_stale_flush_preserves_accepted_reaction base_path =
 let test_valid_orphan_survives_compaction base_path =
   let seeded = fresh_store base_path in
   let reaction : Board.reaction =
-    { target_type = Board.Reaction_post; target_id = "p-retained-orphan"
+    { target =
+        Board.Reaction_post_target
+          (Result.get_ok (Board.Post_id.of_string "p-retained-orphan"))
     ; user_id = Result.get_ok (Board.Agent_id.of_string "orphan-reactor")
     ; emoji = "🔥"; created_at = 1.0 } in
   let path = Board.reactions_path seeded in
@@ -253,7 +255,7 @@ let test_valid_orphan_survives_compaction base_path =
     (Fs_compat.load_file path);
   let restarted = fresh_store base_path in
   match require (Board.list_reactions_batch restarted
-    ~targets:[Board.Reaction_post, reaction.target_id] ~user_id:"orphan-reactor" ()) with
+    ~targets:[Board.Reaction_post, Board.reaction_target_id_to_string reaction.target] ~user_id:"orphan-reactor" ()) with
   | [(_, [summary])] ->
     Alcotest.(check int) "the retained orphan remains a source row" 1 summary.count;
     Alcotest.(check bool) "its actor identity is preserved" true summary.reacted
@@ -267,7 +269,7 @@ let test_public_target_spelling_survives_restart base_path =
   let accepted = (require (Board_dispatch.toggle_reaction
     ~reader:Masc_board_handlers.Board_access.Operator ~target_type:Board.Reaction_post
     ~target_id:raw ~user_id:"public-reactor" ~emoji:"🔥")).reaction in
-  Alcotest.(check string) "accepted public receipt uses the canonical target" canonical accepted.target_id;
+  Alcotest.(check string) "accepted public receipt uses the canonical target" canonical (Board.reaction_target_id_to_string accepted.target);
   let restarted = fresh_store base_path in
   Alcotest.(check int) "the strict decoder accepts the row after restart" 1
     (require (Board.reload_reactions restarted));
@@ -277,8 +279,9 @@ let test_public_target_spelling_survives_restart base_path =
    | _ -> Alcotest.fail "raw target spelling lost a persisted reaction");
   match require (Board.list_reactions_batch restarted
     ~targets:[Board.Reaction_post, raw] ~user_id:"public-reactor" ()) with
-  | [((_, target_id), [summary])] ->
-    Alcotest.(check string) "batch result uses the same canonical identity" canonical target_id;
+  | [(target, [summary])] ->
+    Alcotest.(check string) "batch result uses the same canonical identity" canonical
+      (Board.reaction_target_id_to_string target);
     Alcotest.(check int) "the accepted row occurs once" 1 summary.count
   | _ -> Alcotest.fail "batch query disagrees with the accepted target identity"
 

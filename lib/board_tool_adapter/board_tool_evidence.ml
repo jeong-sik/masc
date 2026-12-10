@@ -30,9 +30,9 @@ let comment (value : Board.comment) =
 let reaction ~post_id (value : Board.reaction_toggle_result) =
   Reaction_changed
     { post_id = Board.Post_id.to_string post_id
-    ; target_type = value.target_type
-    ; target_id = value.target_id
-    ; user_id = value.user_id
+    ; target_type = Board.reaction_target_type_of_target value.target
+    ; target_id = Board.reaction_target_id_to_string value.target
+    ; user_id = Board.Agent_id.to_string value.user_id
     ; emoji = value.emoji
     ; reacted = value.reacted
     }

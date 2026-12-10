@@ -149,7 +149,7 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
         `Assoc
           [
             ( "keeper",
-              runtime_lens_swimlane_json swimlane_scan gaps ~checkpoint_owner ~lane:"keeper"
+              runtime_lens_swimlane_json swimlane_scan gaps ~checkpoint_owner ~lane:Lane_keeper
                 ~label:"Keeper"
                 ~events:
                   [
@@ -167,7 +167,7 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
             );
             ( "masc_policy_runtime",
               runtime_lens_swimlane_json swimlane_scan gaps ~checkpoint_owner
-                ~lane:"masc_policy_runtime" ~label:"MASC Runtime"
+                ~lane:Lane_masc_policy_runtime ~label:"MASC Runtime"
                 ~events:
                   [
                     Keeper_runtime_manifest.Runtime_routed;
@@ -183,13 +183,13 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
               runtime_lens_agent_core_swimlane_json swimlane_scan gaps
                 ~checkpoint_owner );
             ( "tool_runtime",
-              runtime_lens_swimlane_json swimlane_scan gaps ~checkpoint_owner ~lane:"tool_runtime"
+              runtime_lens_swimlane_json swimlane_scan gaps ~checkpoint_owner ~lane:Lane_tool_runtime
                 ~label:"Tool Runtime"
                 ~events:[]
                 ~synthetic_events:[]
                 ~terminal_status:"not_observed" );
             ( "memory_context",
-              runtime_lens_swimlane_json swimlane_scan gaps ~checkpoint_owner ~lane:"memory_context"
+              runtime_lens_swimlane_json swimlane_scan gaps ~checkpoint_owner ~lane:Lane_memory_context
                 ~label:"Memory/Context/Checkpoint"
                 ~events:
                   [

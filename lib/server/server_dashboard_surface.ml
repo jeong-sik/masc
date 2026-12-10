@@ -1,7 +1,38 @@
 (** Shared additive envelope for dashboard read models. *)
 
+type cache_state =
+  | Cache_hit
+  | Cache_miss
+  | Cache_request_cache
+  | Cache_timeout_fallback
+  | Cache_initializing
+  | Cache_stale
+  | Cache_fresh
+  | Cache_request_swr_or_inline_compute
+
+let cache_state_to_string = function
+  | Cache_hit -> "hit"
+  | Cache_miss -> "miss"
+  | Cache_request_cache -> "request_cache"
+  | Cache_timeout_fallback -> "timeout_fallback"
+  | Cache_initializing -> "initializing"
+  | Cache_stale -> "stale"
+  | Cache_fresh -> "fresh"
+  | Cache_request_swr_or_inline_compute -> "request_swr_or_inline_compute"
+
+let cache_state_of_string = function
+  | "hit" -> Some Cache_hit
+  | "miss" -> Some Cache_miss
+  | "request_cache" -> Some Cache_request_cache
+  | "timeout_fallback" -> Some Cache_timeout_fallback
+  | "initializing" -> Some Cache_initializing
+  | "stale" -> Some Cache_stale
+  | "fresh" -> Some Cache_fresh
+  | "request_swr_or_inline_compute" -> Some Cache_request_swr_or_inline_compute
+  | _ -> None
+
 type cache_metadata = {
-  state : string;
+  state : cache_state;
   key : string option;
   ttl_s : float option;
   stale : bool;
@@ -65,14 +96,17 @@ let stale_reason json =
 
 let cache_state_of_json ~default json =
   match string_field "cache_state" (projection_diagnostics json) with
-  | Some value -> value
+  | Some value -> (
+      match cache_state_of_string value with
+      | Some state -> state
+      | None -> default)
   | None -> default
 ;;
 
 let make
       ?cache_key
       ?ttl_s
-      ?(cache_state = "request_cache")
+      ?(cache_state = Cache_request_cache)
       ~surface
       ~source
       json
@@ -106,7 +140,7 @@ let to_json envelope =
     ; "generated_at_iso", `String envelope.generated_at_iso
     ; ( "cache"
       , `Assoc
-          [ "state", `String envelope.cache.state
+          [ "state", `String (cache_state_to_string envelope.cache.state)
           ; "key", Json_util.string_opt_to_json envelope.cache.key
           ; "ttl_s", Json_util.float_opt_to_json envelope.cache.ttl_s
           ; "stale", `Bool envelope.cache.stale

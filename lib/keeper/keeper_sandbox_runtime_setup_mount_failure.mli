@@ -11,13 +11,13 @@ val docker_mount_failure_context_suffix :
   ?keeper_name:string ->
   ?image:string ->
   ?status_label:string ->
-  ?container_kind:string -> ?network_label:string -> string -> string
+  ?container_kind:Keeper_sandbox_runtime_classify.container_kind -> ?network_label:string -> string -> string
 val optional_json_string_field :
   'a -> string option -> ('a * [> `String of string ]) list
 val docker_mount_failure_details :
   ?image:string ->
   ?status_label:string ->
-  ?container_kind:string ->
+  ?container_kind:Keeper_sandbox_runtime_classify.container_kind ->
   ?network_label:string ->
   base_path_hash:string ->
   keeper_name:string ->

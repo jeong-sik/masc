@@ -9,38 +9,16 @@ let normalize_reaction_emoji raw =
     Error (Validation_error (Printf.sprintf "Unsupported board reaction emoji: %s" emoji))
 ;;
 
-let canonical_reaction_target_id ~target_type target_id =
-  match target_type with
-  | Reaction_post -> Result.map Post_id.to_string (Post_id.of_string target_id)
-  | Reaction_comment -> Result.map Comment_id.to_string (Comment_id.of_string target_id)
-;;
-
-let canonical_reaction_targets targets =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | (target_type, target_id) :: rest ->
-      let* target_id = canonical_reaction_target_id ~target_type target_id in
-      loop ((target_type, target_id) :: acc) rest
-  in
-  loop [] targets
-;;
-
-let ensure_reaction_target_unlocked store ~target_type ~target_id =
-  match target_type with
-  | Reaction_post ->
-    (match Post_id.of_string target_id with
-     | Error e -> Error e
-     | Ok pid ->
-       if Hashtbl.mem store.posts (Post_id.to_string pid)
-       then Ok ()
-       else Error (Post_not_found target_id))
-  | Reaction_comment ->
-    (match Comment_id.of_string target_id with
-     | Error e -> Error e
-     | Ok cid ->
-       if Hashtbl.mem store.comments (Comment_id.to_string cid)
-       then Ok ()
-       else Error (Comment_not_found target_id))
+let ensure_reaction_target_unlocked store ~(target : reaction_target) =
+  match target with
+  | Reaction_post_target pid ->
+    if Hashtbl.mem store.posts (Post_id.to_string pid)
+    then Ok ()
+    else Error (Post_not_found (Post_id.to_string pid))
+  | Reaction_comment_target cid ->
+    if Hashtbl.mem store.comments (Comment_id.to_string cid)
+    then Ok ()
+    else Error (Comment_not_found (Comment_id.to_string cid))
 ;;
 
 module Reaction_emoji_map = Map.Make (String)
@@ -53,12 +31,10 @@ let compare_reaction_target_type a b =
   | Reaction_comment, Reaction_post -> 1
 ;;
 
-let equal_reaction_target_type a b = compare_reaction_target_type a b = 0
-
 type reaction_summary_bucket =
   { counts : int Reaction_emoji_map.t
   ; reacted : Reaction_emoji_set.t
-  ; recent_users : (string * float) list Reaction_emoji_map.t
+  ; recent_users : (Agent_id.t * float) list Reaction_emoji_map.t
   }
 
 let empty_reaction_summary_bucket =
@@ -69,7 +45,7 @@ let empty_reaction_summary_bucket =
 ;;
 
 let add_reaction_to_summary_bucket bucket ?user_id (reaction : reaction) =
-  let reaction_user_id = Agent_id.to_string reaction.user_id in
+  let reaction_user_id = reaction.user_id in
   let current =
     Reaction_emoji_map.find_opt reaction.emoji bucket.counts
     |> Option.value ~default:0
@@ -89,7 +65,7 @@ let add_reaction_to_summary_bucket bucket ?user_id (reaction : reaction) =
   in
   let reacted =
     match user_id with
-    | Some user when String.equal reaction_user_id user ->
+    | Some user when String.equal (Agent_id.to_string reaction_user_id) user ->
       Reaction_emoji_set.add reaction.emoji bucket.reacted
     | Some _ | None -> bucket.reacted
   in
@@ -125,12 +101,11 @@ let reaction_summaries_of_bucket bucket =
     board_reaction_emojis
 ;;
 
-let reaction_summaries_unlocked store ~target_type ~target_id ?user_id () =
+let reaction_summaries_unlocked store ~(target : reaction_target) ?user_id () =
   let bucket =
     Hashtbl.fold
       (fun _ (reaction : reaction) acc ->
-         if equal_reaction_target_type reaction.target_type target_type
-            && String.equal reaction.target_id target_id
+         if reaction_target_equal reaction.target target
          then add_reaction_to_summary_bucket acc ?user_id reaction
          else acc)
       store.reactions
@@ -152,7 +127,7 @@ let reaction_summaries_batch_unlocked store ~targets ?user_id () =
     if Hashtbl.length store.reactions > 0 then
       Hashtbl.iter
         (fun _ (reaction : reaction) ->
-           let key = reaction.target_type, reaction.target_id in
+           let key = reaction.target in
            match Hashtbl.find_opt target_buckets key with
            | None -> ()
            | Some bucket ->
@@ -182,11 +157,11 @@ let list_reactions store ~target_type ~target_id ?user_id () =
   let user_id = normalize_reaction_user_id user_id in
   with_persist_lock store (fun () ->
     let* () = Board_reactions_source.require_readable store in
-    let* target_id = canonical_reaction_target_id ~target_type target_id in
+    let* target = reaction_target_of_string target_type target_id in
     with_lock store (fun () ->
-      match ensure_reaction_target_unlocked store ~target_type ~target_id with
+      match ensure_reaction_target_unlocked store ~target with
       | Error e -> Error e
-      | Ok () -> Ok (reaction_summaries_unlocked store ~target_type ~target_id ?user_id ())))
+      | Ok () -> Ok (reaction_summaries_unlocked store ~target ?user_id ())))
 ;;
 
 let list_reactions_batch store ~targets ?user_id () =
@@ -194,7 +169,15 @@ let list_reactions_batch store ~targets ?user_id () =
   let user_id = normalize_reaction_user_id user_id in
   with_persist_lock store (fun () ->
     let* () = Board_reactions_source.require_readable store in
-    let* targets = canonical_reaction_targets targets in
+    let* targets =
+      let rec decode acc = function
+        | [] -> Ok (List.rev acc)
+        | (target_type, target_id) :: rest -> (
+            match reaction_target_of_string target_type target_id with
+            | Ok target -> decode (target :: acc) rest
+            | Error _ as error -> error)
+      in
+      decode [] targets in
     with_lock store (fun () ->
       Ok (reaction_summaries_batch_unlocked store ~targets ?user_id ())))
 ;;
@@ -216,28 +199,26 @@ let same_reaction_state (left : reaction option) (right : reaction option) =
   match left, right with
   | None, None -> true
   | Some left, Some right ->
-    equal_reaction_target_type left.target_type right.target_type
-    && String.equal left.target_id right.target_id
+    reaction_target_equal left.target right.target
     && String.equal (Agent_id.to_string left.user_id) (Agent_id.to_string right.user_id)
     && String.equal left.emoji right.emoji
     && Float.equal left.created_at right.created_at
   | None, Some _ | Some _, None -> false
 ;;
 
-let stage_reaction_toggle_unlocked store ~(admission : Board_target_admission.t) ~target_type ~target_id ~user_id ~emoji =
-  match ensure_reaction_target_unlocked store ~target_type ~target_id with
+let stage_reaction_toggle_unlocked store ~(admission : Board_target_admission.t) ~(target : reaction_target) ~user_id ~emoji =
+  match ensure_reaction_target_unlocked store ~target with
   | Error _ as error -> error
   | Ok () ->
     let user_id_string = Agent_id.to_string user_id in
-    let key = reaction_key ~target_type ~target_id ~user_id:user_id_string ~emoji in
+    let key = reaction_key ~target ~user_id:user_id_string ~emoji in
     let previous = Hashtbl.find_opt store.reactions key in
     let desired =
       match previous with
       | Some _ -> None
       | None ->
         Some
-          { target_type
-          ; target_id
+          { target
           ; user_id
           ; emoji
           ; created_at = Time_compat.now ()
@@ -249,12 +230,7 @@ let stage_reaction_toggle_unlocked store ~(admission : Board_target_admission.t)
       (fun () ->
         let reacted = Option.is_some desired in
         let summary =
-          reaction_summaries_unlocked
-            store
-            ~target_type
-            ~target_id
-            ~user_id:user_id_string
-            ()
+          reaction_summaries_unlocked store ~target ~user_id:user_id_string ()
         in
         let snapshot = reactions_jsonl_unlocked store in
         Ok
@@ -264,9 +240,8 @@ let stage_reaction_toggle_unlocked store ~(admission : Board_target_admission.t)
           ; snapshot
           ; outcome =
               { post_id = admission.post_id
-              ; target_type
-              ; target_id
-              ; user_id = user_id_string
+              ; target
+              ; user_id
               ; emoji
               ; reacted
               ; summary
@@ -276,12 +251,7 @@ let stage_reaction_toggle_unlocked store ~(admission : Board_target_admission.t)
 
 let commit_staged_reaction_unlocked store staged =
   let outcome = staged.outcome in
-  match
-    ensure_reaction_target_unlocked
-      store
-      ~target_type:outcome.target_type
-      ~target_id:outcome.target_id
-  with
+  match ensure_reaction_target_unlocked store ~target:outcome.target with
   | Error _ as error -> error
   | Ok () ->
     let current = Hashtbl.find_opt store.reactions staged.key in
@@ -294,8 +264,8 @@ let commit_staged_reaction_unlocked store staged =
         (Io_error
            (Printf.sprintf
               "reaction state changed before durable commit: target=%s user=%s emoji=%s"
-              outcome.target_id
-              outcome.user_id
+              (reaction_target_id_to_string outcome.target)
+              (Agent_id.to_string outcome.user_id)
               outcome.emoji))
     else (
       set_reaction_unlocked store staged.key staged.desired;
@@ -305,7 +275,7 @@ let commit_staged_reaction_unlocked store staged =
 let toggle_reaction store ~reader ~target_type ~target_id ~user_id ~emoji
   : (reaction_toggle_result, board_error) Result.t
   =
-  let* target_id = canonical_reaction_target_id ~target_type target_id in
+  let* target = reaction_target_of_string target_type target_id in
   maybe_sweep store;
   match Agent_id.of_string user_id, normalize_reaction_emoji emoji with
   | Error e, _ -> Error e
@@ -316,8 +286,8 @@ let toggle_reaction store ~reader ~target_type ~target_id ~user_id ~emoji
       let* () = Source.require_readable store in
       let* () = require_posts_source_readable store in
       let* admission, staged = with_lock store (fun () ->
-        let* admission = Board_target_admission.capture store ~reader ~target_type ~target_id in
-        let* staged = stage_reaction_toggle_unlocked store ~admission ~target_type ~target_id ~user_id ~emoji in
+        let* admission = Board_target_admission.capture store ~reader ~target in
+        let* staged = stage_reaction_toggle_unlocked store ~admission ~target ~user_id ~emoji in
         Ok (admission, staged)) in
       let outcome = Source.rewrite_admitted store ~admission staged.snapshot in
       let result = match outcome with

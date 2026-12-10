@@ -9,7 +9,7 @@ let test_transition_json_preserves_observed_facts () =
     ; selected_event = FSM.Operator_pause
     ; prev_phase = FSM.Running
     ; new_phase = FSM.Paused
-    ; transition_outcome = "applied"
+    ; transition_outcome = Transition_applied
     ; wall_clock_at_decision = 1.25
     }
   in
